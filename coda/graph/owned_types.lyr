@@ -13,6 +13,7 @@
 //             kind + 1  number  low  high         a word times so many
 //
 // An owner ends with `free`, with the frame of its slot or with the import of that name.
+// Trees and nullable pointers have records too, see roots.lyr.
 // A function with outcomes has one result in its list, whose type is the outcomes. So a
 // walk over the code needs to know nothing about them.
 let env.core.bool.(bool, false, true)
@@ -44,6 +45,10 @@ let {pub} is_state     := 3
 
 let {pub} has_outcomes := 4
 
+let {pub} is_tree      := 5
+
+let {pub} is_option    := 6
+
 // Where the pointer of an owner or a grant is, or the word of a bound: in the same list,
 // among the inputs of the function, or a value in front of the block. No list or function
 // has number `nowhere`.
@@ -73,6 +78,12 @@ let {pub} shared_changes := 5
 
 // Four bytes for each type with the place of its record.
 let room := 16384
+
+// A tree and a nullable pointer without more about them. Their numbers are the two behind
+// those of all records.
+let {pub} tree   := 20484
+
+let {pub} option := 20485
 
 // The first record ends here.
 let {pub} rows := places.code_stop - 4 * room
@@ -116,11 +127,31 @@ let {pub} family : bytes -> u32 -> u32 :=
     | true  -> match type with
       | _ when type = no_grants -> state
       | _ when type < first     -> type
+      | _ when tree - 1 < type  -> type
       | _ -> match record b type |> cells.load b with
         | 1 -> pointer
         | 2 -> owner
         | 3 -> state
+        | 5 -> tree
+        | 6 -> option
         | _ -> type
+
+// Whether a type is a tree or a nullable pointer.
+let {pub} is_root : bytes -> u32 -> bool :=
+  | b type -> family b type - tree < 2
+
+// Whether two types of one family agree. Two trees need the same shape, and what the others
+// say is for the rules of ownership.
+let {pub} is_same_shape : bytes -> u32 -> u32 -> bool :=
+  | b left right -> match family b left = tree with
+    | false -> true
+    | true  -> shape_of b left = shape_of b right
+
+// The number of the shape of a tree, or one that no module has.
+let {pub} shape_of : bytes -> u32 -> u32 :=
+  | b type -> match record b type with
+    | 0 -> nowhere
+    | _ -> record b type + 2 |> cells.load b
 
 // The place of the number of outcomes if the type is that of several, or 0.
 let {pub} outcomes : bytes -> u32 -> u32 :=
@@ -158,7 +189,7 @@ let has_shared : bytes -> u32 -> u32 -> bool :=
     | _                                      -> true
 
 let {pub} is_one : u32 -> bool :=
-  | type -> type - pointer < 4 + room
+  | type -> type - pointer < 6 + room
 
 // The record that came as number n.
 let {pub} nth : bytes -> u32 -> u32 :=

@@ -48,7 +48,13 @@ let env.package.graph.owned_phis
 
 let env.package.graph.owned_foreign
 
+let env.package.graph.owned_debts
+
 let env.package.graph.owned_paths
+
+let env.package.graph.roots
+
+let env.package.graph.root_rules
 
 let env.package.graph.sight
 
@@ -162,8 +168,8 @@ let instruction : bytes -> u32 -> u32 -> u32 -> u32 :=
     )
     | 144 -> slot b n at v
     | 145 -> (
-      let _ := owned_paths.use b (value b (at + 4));
-      let _ := owned_paths.use b (value b (at + 6));
+      let _ := owned_debts.use b (value b (at + 4));
+      let _ := owned_debts.use b (value b (at + 6));
       owned_grants.free b (state b (at + 6)) (value b (at + 2)) (value b (at + 4))
         |> gives b v
     )
@@ -208,7 +214,9 @@ let instruction : bytes -> u32 -> u32 -> u32 -> u32 :=
     | _ -> match code.operation b at with
       | 151 -> filled b at v
       | 153 -> filled b at v
-      | _   -> code.defined b at |> new_words b v
+      | _ when code.operation b at |> roots.is_instruction ->
+        root_rules.instruction b n at v
+      | _ -> code.defined b at |> new_words b v
 
 // Any other instruction gives no pointer and nothing that has to be used.
 let new_words : bytes -> u32 -> u32 -> u32 :=
@@ -246,14 +254,14 @@ let state : bytes -> u32 -> u32 :=
 
 let takes : bytes -> u32 -> u32 :=
   | b at -> (
-    let _ := value b at |> owned_paths.use b;
+    let _ := value b at |> owned_debts.use b;
     state b at
   )
 
 let gives : bytes -> u32 -> u32 -> u32 :=
   | b v set -> (
     let _ := owned_sets.set_state b v set;
-    owned_paths.owe b v
+    owned_debts.owe b v
   )
 
 let asks : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> bool :=
@@ -347,14 +355,14 @@ let test : bytes -> u32 -> u32 -> u32 :=
 let slot : bytes -> u32 -> u32 -> u32 -> u32 :=
   | b n at v -> (
     let set := takes b (at + 10);
-    let _   := match owned_paths.slot_from b at 0 with
+    let _   := match owned_debts.slot_from b at 0 with
       | true  -> sight.refuse b 16
       | false -> 0;
     let span := owned_sums.make_const b (cells.load4 b (at + 2)) 0;
     let id   := owned_sets.new_object b by_slot n span;
     let _    := owned_sets.set_pointer b v id (cells.load4 b (at + 6)) 0;
     let _    := owned_sets.set_owner b (v + 1) id by_slot 0 at span;
-    let _    := owned_paths.owe b (v + 1);
+    let _    := owned_debts.owe b (v + 1);
     fresh b set id span |> gives b (v + 2)
   )
 
@@ -385,7 +393,7 @@ let offset : bytes -> u32 -> u32 -> u32 :=
 let call : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | b n inputs args results v -> (
     let count := cells.load b results;
-    let _     := cells.load b args |> owned_paths.use_all b (args + 2);
+    let _     := cells.load b args |> owned_debts.use_all b (args + 2);
     let _     := owned_lists.count_up b owned_space.given v count;
     let _     := owned_loans.call b inputs (args + 2) results owned_space.given n;
     owe_all b v count
@@ -395,9 +403,9 @@ let owe_all : bytes -> u32 -> u32 -> u32 :=
   | b v left -> match left with
     | 0 -> 0
     | _ -> (
-      let _ := match owned_sets.kind b v < 2 with
-        | true  -> 0
-        | false -> owned_paths.owe b v;
+      let _ := match owned_sets.is_linear b v with
+        | true  -> owned_debts.owe b v
+        | false -> 0;
       owe_all b (v + 1) (left - 1)
     )
 
@@ -411,7 +419,9 @@ let no_states_from : bytes -> u32 -> u32 -> u32 :=
     | _ -> match cells.load b at |> owned_types.family b with
       | 4097 -> text.stop "unsupported profile"
       | 4098 -> text.stop "unsupported profile"
-      | _    -> no_states_from b (at + 2) (left - 1)
+      | _ when cells.load b at |> owned_types.is_root b ->
+        text.stop "unsupported profile"
+      | _ -> no_states_from b (at + 2) (left - 1)
 
 let ending : bytes -> u32 -> u32 -> u32 -> u32 :=
   | b f n at -> match code.operation b at with
@@ -446,6 +456,8 @@ let ending : bytes -> u32 -> u32 -> u32 -> u32 :=
     )
     // What a reference to outcomes says has no rule in types.md yet.
     | 159 -> text.stop "unsupported profile"
+    | 178 -> root_rules.unpack  b n at
+    | 181 -> root_rules.if_some b n at
     | _   -> 0
 
 let outcome : bytes -> u32 -> u32 -> u32 :=
@@ -455,16 +467,16 @@ let outcome : bytes -> u32 -> u32 -> u32 :=
 
 let return : bytes -> u32 -> u32 -> u32 :=
   | b results list -> (
-    let _ := cells.load b list |> owned_paths.use_all b (list + 2);
-    let _ := owned_paths.none_left b;
+    let _ := cells.load b list |> owned_debts.use_all b (list + 2);
+    let _ := owned_debts.none_left b;
     owned_loans.leave b results (list + 2) 0
   )
 
 // A tail call is a call with a return behind it, for each outcome.
 let tail : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | b f inputs list results -> (
-    let _       := cells.load b list |> owned_paths.use_all b (list + 2);
-    let _       := owned_paths.none_left b;
+    let _       := cells.load b list |> owned_debts.use_all b (list + 2);
+    let _       := owned_debts.none_left b;
     let several := owned_types.outcomes_of b results;
     let own     := code.results b f;
     match several with
@@ -495,39 +507,15 @@ let pass_on : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
     owned_loans.leave b own owned_space.given 0
   )
 
-// Put what an edge hands on into a list, and use it. Return where the values stand that its
-// ending makes for the block: as its inputs, or behind all others for a block that has more
-// edges.
-let hand_on : bytes -> u32 -> u32 :=
-  | b edge -> (
-    let to    := cells.load b edge;
-    let count := cells.load b (edge + 2);
-    let _     := owned_paths.use_all b (edge + 4) count;
-    let _     := cells.copy b (edge + 4) (edge + 4 + 2 * count) owned_space.taken;
-    let first := match owned_paths.is_single b to with
-      | true  -> flow.first_value b to + count
-      | false -> owned_space.made;
-    let more := (flow.start b to |> cells.load b) - count;
-    let _    := owned_lists.count_up b (owned_space.taken + 2 * count) first more;
-    let _    := owned_lists.count_up b owned_space.given first more;
-    first
-  )
-
-// The home of an object that an ending makes for a block.
-let home_at : bytes -> u32 -> u32 :=
-  | b to -> match owned_paths.is_single b to with
-    | true  -> to
-    | false -> owned_sets.homeless
-
 let jump : bytes -> u32 -> u32 -> u32 :=
   | b n edge -> (
-    let _ := hand_on b edge;
+    let _ := owned_paths.send b edge;
     cells.load b edge |> owned_paths.arrive b n
   )
 
 let switch : bytes -> u32 -> u32 -> u32 :=
   | b n at -> (
-    let _     := owned_paths.remember b;
+    let _     := owned_debts.remember b;
     let facts := owned_facts.keep     b;
     let from  := owned_space.tests + 4 * value b (at + 2) |> cells.load4 b;
     cases b n from facts (at + 6) (cells.load b (at + 4)) false
@@ -535,7 +523,7 @@ let switch : bytes -> u32 -> u32 -> u32 :=
 
 let cases : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> bool -> u32 :=
   | b n from facts at left zero -> (
-    let _ := owned_paths.recall b;
+    let _ := owned_debts.recall b;
     let _ := owned_facts.go_back b facts;
     match left with
       | 0 -> (
@@ -603,29 +591,29 @@ let allocate : bytes -> u32 -> u32 -> u32 :=
   | b n at -> (
     let set   := takes b (at + 8);
     let span  := sum b (at + 2);
-    let _     := owned_paths.remember b;
+    let _     := owned_debts.remember b;
     let facts := owned_facts.keep     b;
     let edge  := at + 10;
     let to    := cells.load b edge;
-    let first := hand_on b edge;
+    let first := owned_paths.send b edge;
     let _     := owned_facts.assume_le b span owned_sums.most;
-    let id    := owned_sets.new_object b by_free (home_at b to) span;
+    let id    := owned_sets.new_object b by_free (owned_paths.home_at b to) span;
     let _     := owned_sets.set_pointer b first id (cells.load4 b (at + 4)) 0;
     let _     := owned_sets.set_owner b (first + 1) id by_free 0 0 span;
     let _     := fresh b set id span |> owned_sets.set_state b (first + 2);
     let _     := owned_paths.arrive b n to;
-    let _     := owned_paths.recall b;
+    let _     := owned_debts.recall b;
     let _     := owned_facts.go_back b facts;
     let other := code.after_edge b edge;
-    let last  := hand_on b other;
+    let last  := owned_paths.send b other;
     let _     := owned_sets.set_state b last set;
     cells.load b other |> owned_paths.arrive b n
   )
 
 let invoke : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | b n at what inputs args results -> (
-    let _ := cells.load b args |> owned_paths.use_all b (args + 2);
-    let _ := owned_paths.remember b;
+    let _ := cells.load b args |> owned_debts.use_all b (args + 2);
+    let _ := owned_debts.remember b;
     let (edge, left) := code.first_edge b at;
     owned_types.outcomes_of b results + 2
       |> outcomes b n what inputs (args + 2) (owned_facts.keep b) edge left
@@ -636,12 +624,12 @@ let outcomes :
   | b n what inputs args facts edge left results -> match left with
       | 0 -> 0
       | _ -> (
-        let _  := owned_paths.recall b;
+        let _  := owned_debts.recall b;
         let _  := owned_facts.go_back b facts;
         let to := cells.load b edge;
-        let _  := hand_on b edge;
+        let _  := owned_paths.send b edge;
         let _  := cells.load b (edge + 2) |> owned_foreign.note b what;
-        let _  := home_at b to
+        let _  := owned_paths.home_at b to
           |> owned_loans.call b inputs args results owned_space.given;
         let _ := owned_paths.arrive b n to;
         let (following, rest) := code.next_edge b edge left;

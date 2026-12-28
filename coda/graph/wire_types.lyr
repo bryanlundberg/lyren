@@ -16,6 +16,8 @@ let env.package.graph.owned_types
 
 let env.package.graph.places
 
+let env.package.graph.roots
+
 let env.package.graph.signatures
 
 let env.package.graph.text
@@ -25,6 +27,8 @@ let env.package.graph.wire
 let env.package.graph.wire_owned
 
 let env.package.graph.wire_places
+
+let env.package.graph.wire_roots
 
 let env.package.graph.words
 
@@ -131,14 +135,63 @@ let entry : bytes -> u32 -> u32 :=
         let _ := wire_owned.grants b |> set_number b type;
         note_duty b type
       )
-      | _ -> not_in_graph (x < 7) at;
+      | 5 -> tree b type
+      | 6 -> option b type
+      | _ -> wire.refuse 8 at;
     cells.store4 b (row type) (height b type + 1)
   )
 
-let not_in_graph : bool -> u32 -> u32 :=
-  | is_known at -> match is_known with
-    | true  -> wire.unsupported 0
-    | false -> wire.refuse 8 at
+// Neither of these is a type for owned memory by itself. What a function says about them
+// counts as one for its flags.
+let tree : bytes -> u32 -> u32 :=
+  | b type -> (
+    let (n, to) := owned_types.open b 4;
+    let _ := cells.store b to owned_types.is_tree;
+    let _ := wire_roots.named b |> cells.store b (to + 2);
+    let _ := set_number b type n;
+    note_root b type is_tree
+  )
+
+let option : bytes -> u32 -> u32 :=
+  | b type -> (
+    let _ := wire.needs b wire.has_roots;
+    let (n, to) := owned_types.open b 8;
+    let (x, align) := pointer b;
+    let _ := cells.store b to owned_types.is_option;
+    let _ := cells.store4 b (to + 2) align;
+    let _ := cells.store  b (to + 6) x;
+    let _ := raise b (row type) (height b x);
+    let _ := set_number b type n;
+    note_root b type is_option
+  )
+
+// Read the type of a pointer, and return it with its alignment.
+let pointer : bytes -> (u32, u32) :=
+  | b -> (
+    let at := wire.position b;
+    let x  := wire.number   b;
+    match x with
+      | 5 -> (
+        let _ := wire.needs b wire.has_owned;
+        (x, 1)
+      )
+      | _ -> (
+        let _ := wire.must (is_entry b x) 8 at;
+        let _ := wire.must (form b x = is_pointer) 8 at;
+        (x, its_number b x |> owned_types.record b |> alignment b)
+      )
+  )
+
+let alignment : bytes -> u32 -> u32 :=
+  | b at -> cells.load4 b (at + 2)
+
+// Read the type of a pointer that an instruction names, and return its alignment.
+let {pub} named_pointer : bytes -> u32 :=
+  | b -> (
+    let (x, align) := pointer b;
+    let _ := number b x;
+    align
+  )
 
 // What an entry is. A signature has the place of a list where the others have a 0. Behind
 // it outcomes have the place of their number, which is in front of their lists, and the
@@ -154,6 +207,10 @@ let is_duty        := 3
 
 let is_result_duty := 4
 
+let is_tree        := 5
+
+let is_option      := 6
+
 let form : bytes -> u32 -> u32 :=
   | b type -> match inputs b type with
     | 0 -> match results b type with
@@ -164,6 +221,11 @@ let form : bytes -> u32 -> u32 :=
 let note : bytes -> u32 -> u32 -> u32 :=
   | b type is -> (
     let _ := wire.needs b wire.has_owned;
+    note_root b type is
+  )
+
+let note_root : bytes -> u32 -> u32 -> u32 :=
+  | b type is -> (
     let _ := put (b, wire_places.owned_marks + type - first, 1);
     cells.store4 b (row type + 12) is
   )
@@ -343,6 +405,7 @@ let {pub} is_at_boundary : bytes -> u32 -> bool -> bool :=
     | 8 -> true
     | _ when is_entry b x -> match form b x with
       | _ when form b x = is_result_duty -> is_given |> not
+      | _ when is_result_duty < form b x -> false
       | _                                -> is_outcomes < form b x
     | _                   -> false
 
@@ -433,7 +496,11 @@ let {pub} number : bytes -> u32 -> u32 :=
       | _ when form b type = is_outcomes    -> outcomes_number b type
       | _ -> (
         let _ := put (b, wire_places.type_marks + type - first, 1);
-        its_number b type
+        let n := its_number b type;
+        let _ := match form b type = is_option with
+          | true  -> owned_types.record b n + 6 |> cells.load b |> number b
+          | false -> 0;
+        n
       )
 
 let its_number : bytes -> u32 -> u32 :=
@@ -494,8 +561,8 @@ let copy_numbers : bytes -> u32 -> u32 -> u32 -> u32 :=
       copy_numbers b (at + 2) stop (to + 2)
     )
 
-// Refuse an entry that nothing uses, and an owner whose object a missing import ends, once
-// all of the module was read.
+// Refuse an entry that nothing uses, an owner whose object a missing import ends and a tree
+// without a shape, once all of the module was read.
 let {pub} must_be_used : bytes -> u32 :=
   | b -> used_from b first (first + count b)
 
@@ -512,6 +579,11 @@ let used_from : bytes -> u32 -> u32 -> u32 :=
 let has_end : bytes -> u32 -> bool :=
   | b type -> match form b type with
     | _ when form b type < is_duty -> true
+    | 6 -> true
+    | 5 -> (
+      let at := its_number b type |> owned_types.record b;
+      cells.load b (at + 2) < roots.count b
+    )
     | _ -> (
       let at := its_number b type |> owned_types.record b;
       match cells.load b at with

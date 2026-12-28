@@ -52,6 +52,8 @@ let with_tools : bytes -> u32 :=
     let _      := show "the other tools make the same from both\n";
     let _      := in_child dir "waits" left_out;
     let _      := show "no tool that cannot let a thread sleep takes one that does\n";
+    let _      := in_child dir "trees" no_trees;
+    let _      := show "no tool takes trees that would lose their nodes\n";
     let waits  := every_line dir (own_file "waits_runs.txt") waited;
     let _ := report waits " runs with sleeping threads are the same after the passes\n";
     let texts := every_line dir (own_file "text.txt") disassembled;
@@ -73,6 +75,7 @@ let task := (
   | evaluated
   | printed
   | left_out
+  | no_trees
   | waited
   | disassembled
   | longest
@@ -92,6 +95,7 @@ let answer_line : bytes -> bytes -> task -> u32 :=
     | evaluated    -> run_line dir line
     | printed      -> print_line dir line
     | left_out     -> refuses_waits dir
+    | no_trees     -> refuses_trees dir
     | waited       -> wait_line dir line
     | disassembled -> text_line dir line
     | longest      -> long_texts dir
@@ -290,26 +294,45 @@ let text_before : bytes -> bytes :=
   | name -> match true with
     | _ when same name "optimize"  -> "all\n"
     | _ when same name "component" -> world
+    | _ when same name "run"       -> "100 main\n"
     | _                            -> alloc 0
 
 // The compilers and lowerers refuse `wait` and `wake`, also in a function that nothing
 // calls. The world of the component keeps the function here, which needs a single result.
 let refuses_waits : bytes -> u32 :=
   | dir -> (
-    let _ := refuses dir "compile";
-    let _ := refuses dir "wasi";
-    let _ := refuses dir "halves";
-    let _ := refuses dir "program";
-    refuses dir "component"
+    let edits := "n3 n0 n0 n0 => n1 n0; 01 n3 n4 n2 n0 => 01 n1 n4";
+    bare_module dir "parked" edits "-"
+      |> load
+      |> refuse_all dir "unsupported instruction\n"
   )
 
-let refuses : bytes -> bytes -> u32 :=
-  | dir name -> (
-    let edits   := "n3 n0 n0 n0 => n1 n0; 01 n3 n4 n2 n0 => 01 n1 n4";
-    let module  := bare_module dir "parked" edits "-" |> load;
+// Only the verifier knows trees and nullable pointers, so each other tool says so.
+let refuses_trees : bytes -> u32 :=
+  | dir -> (
+    let answer := "unsupported profile\n";
+    let module := bare_module dir "tree" "-" "-" |> load;
+    let _      := refuse_all dir answer module;
+    let _      := refuses dir answer module "optimize";
+    let _      := refuses dir answer module "convert";
+    let _      := refuses dir answer module "run";
+    refuses dir answer module "dis"
+  )
+
+let refuse_all : bytes -> bytes -> bytes -> u32 :=
+  | dir answer module -> (
+    let _ := refuses dir answer module "compile";
+    let _ := refuses dir answer module "wasi";
+    let _ := refuses dir answer module "halves";
+    let _ := refuses dir answer module "program";
+    refuses dir answer module "component"
+  )
+
+let refuses : bytes -> bytes -> bytes -> bytes -> u32 :=
+  | dir answer module name -> (
     let request := append_bytes dir "request";
     let _       := append_bytes (text_before name) module |> save request;
-    observe_file dir (append_bytes dir name) request 1 "unsupported instruction\n"
+    observe_file dir (append_bytes dir name) request 1 answer
   )
 
 // A run of waits.txt gets its answer from the module as it is and from what all passes make

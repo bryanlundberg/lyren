@@ -22,7 +22,11 @@ let env.package.graph.orders
 
 let env.package.graph.owned_types
 
-let env.package.graph.owned_types.(owner, pointer, state)
+let env.package.graph.owned_types.(option, owner, pointer, state)
+
+let env.package.graph.roots
+
+let env.package.graph.owned_debts
 
 let env.package.graph.imports
 
@@ -40,7 +44,7 @@ let env.package.graph.owned_space
 
 let env.package.graph.owned_rules
 
-let env.package.graph.sight.(define, expect, expect_list, refuse)
+let env.package.graph.sight.(define, expect, expect_list, refuse, seen)
 
 let word := 0
 
@@ -62,6 +66,7 @@ let {pub} front : bytes -> u32 -> u32 :=
       | false -> owned_space.too_large b;
     let _     := cells.store4 b places.grants_left grants_left;
     let first := check.front b;
+    let _     := roots.must_be_laid_out b 0;
     let _     := foreign b imports.first;
     first
   )
@@ -126,11 +131,20 @@ let {pub} function : bytes -> u32 -> u32 :=
         let _ := owned_rules.function b at;
         match sight.refused b with
           | 0 -> 0
-          | _ -> check.stop_as b 70
+          | _ -> stop_in_rules b
       )
       | _ -> check.stop_at b;
     next
   )
+
+// What is wrong with a tree is a rule of the graph, whoever finds it.
+let stop_in_rules : bytes -> u32 :=
+  | b -> match sight.refused b = owned_debts.misshapen with
+    | false -> check.stop_as b 70
+    | true  -> (
+      let _ := cells.store b places.refusal 16;
+      check.stop_at b
+    )
 
 // Go through a function in the order of check.lyr. This alone makes the tables of the blocks
 // and the types of all values, for a tool that comes back to a verified function.
@@ -188,7 +202,9 @@ let any : bytes -> u32 -> u32 -> u32 -> u32 :=
     )
     | _  -> match code.operation b at |> owned_code.is_instruction with
       | true  -> instruction b n at values
-      | false -> check.instruction b n at values
+      | false -> match code.operation b at |> roots.is_instruction with
+        | true  -> root b n at values
+        | false -> check.instruction b n at values
 
 let one_way : bytes -> u32 -> u32 :=
   | b results -> match owned_types.outcomes_of b results with
@@ -262,6 +278,50 @@ let instruction : bytes -> u32 -> u32 -> u32 -> u32 :=
     )
     | _ when code.operation b at |> owned_code.is_atomic -> atomic b n at values
     | _                                                  -> range b n at values
+
+// The same for an operation of roots.lyr.
+let root : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b n at values -> match code.operation b at with
+    | 176 -> cells.load b (at + 2) |> tree b n values
+    | 177 -> (
+      let k := cells.load b (at + 2);
+      let _ := expect b n values pointer (at + 4);
+      let _ := expect b n values owner   (at + 6);
+      let _ := expect b n values state   (at + 8);
+      let _ := match k < roots.count b with
+        | true  -> children b n values (roots.shape b k) (at + 10)
+        | false -> 0;
+      tree b n values k
+    )
+    | 179 -> define b n option values
+    | _   -> (
+      let _ := expect b n values pointer (at + 2);
+      define b n option values
+    )
+
+// Define a tree with a shape, which has to be there.
+let tree : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b n values k -> (
+    let _ := match k < roots.count b with
+      | true  -> 0
+      | false -> refuse b 16;
+    define b n (roots.tree_of b k) values
+  )
+
+// A node has a child for each place of its shape.
+let children : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b n values shape list -> match cells.load b list = roots.count_below b shape with
+    | true  -> children_from b n values shape 0 (list + 2)
+    | false -> refuse b 16
+
+let children_from : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b n values shape k at -> match k < roots.count_below b shape with
+    | false -> 0
+    | true  -> (
+      let type := roots.child_shape b shape k |> roots.tree_of b;
+      let _    := expect b n values type at;
+      children_from b n values shape (k + 1) (at + 2)
+    )
 
 // The orders come first, since no value can mend them, like for flat memory.
 let atomic : bytes -> u32 -> u32 -> u32 -> u32 :=
@@ -347,7 +407,7 @@ let ending : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
       let _      := expect_list b n values (code.inputs b target) (at + 4);
       code.results b target |> edges b n at values
     )
-    | _   -> (
+    | 159 -> (
       let type := sight.called b n at values;
       match type with
         | 0 -> 0
@@ -356,6 +416,47 @@ let ending : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
           signatures.results b type |> edges b n at values
         )
     )
+    | 178 -> (
+      let type := seen b n values (at + 2);
+      let _    := owned_types.family b type = owned_types.tree |> sight.must b;
+      match sight.refused b with
+        | 0 -> opened b n values (owned_types.shape_of b type |> roots.shape b) (at + 4)
+        | _ -> 0
+    )
+    | _   -> (
+      let _ := expect b n values option (at + 2);
+      let _ := match behind b n values (at + 4) 1 with
+        | 0  -> 0
+        | to -> takes b to pointer;
+      code.after_edge b (at + 4) |> nothing b n values
+    )
+
+// The first edge of `unpack` gives the object like `alloc`, and then its children.
+let opened : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b n values shape edge -> (
+    let count := roots.count_below b shape;
+    let at    := behind b n values edge (count + 3);
+    let _     := match at with
+      | 0 -> 0
+      | _ -> (
+        let _ := takes b at pointer;
+        let _ := takes b (at + 2) owner;
+        let _ := takes b (at + 4) state;
+        takes_children b (at + 6) shape 0
+      );
+    code.after_edge b edge |> nothing b n values
+  )
+
+let takes_children : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b at shape k -> match k < roots.count_below b shape with
+    | false -> 0
+    | true  -> (
+      let _ := roots.child_shape b shape k |> roots.tree_of b |> takes b at;
+      takes_children b (at + 2) shape (k + 1)
+    )
+
+let nothing : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b n values edge -> behind b n values edge 0
 
 // The list of outcome k behind the place of their number, or 0 if there is none.
 let outcome : bytes -> u32 -> u32 -> u32 :=

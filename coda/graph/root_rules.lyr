@@ -1,0 +1,234 @@
+// The rules of ownership for trees and nullable pointers, see roots.lyr. `pack` takes a
+// whole object with its owner, its grants and its children, and gives the root of a tree.
+// `unpack` is the way back. Between the two nobody has a grant for a byte of the node, so
+// its bytes and those below it are only reached through the root.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes)
+let env.package.graph.cells
+
+let env.package.graph.code
+
+let env.package.graph.homes
+
+let env.package.graph.owned_debts
+
+let env.package.graph.owned_facts
+
+let env.package.graph.owned_grants
+
+let env.package.graph.owned_paths
+
+let env.package.graph.owned_sets
+
+let env.package.graph.owned_space
+
+let env.package.graph.owned_sums
+
+let env.package.graph.owned_types
+
+let env.package.graph.owned_types.(by_free, by_slot, changes, is_state, writes)
+
+let env.package.graph.roots
+
+let env.package.graph.sight.(refuse)
+
+let value : bytes -> u32 -> u32 :=
+  | b at -> cells.load b at
+
+// Go over the instruction at a place in block n, whose value has number v.
+let {pub} instruction : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b n at v -> match code.operation b at with
+    | 177 -> (
+      let _ := pack b at;
+      tree b v
+    )
+    | 179 -> (
+      let id := owned_sets.new_object b owned_sets.unknown n 0;
+      owned_sets.set_option b v id (cells.load4 b (at + 2)) 0
+    )
+    | 180 -> some b (value b (at + 2)) v
+    | _   -> tree b v
+
+let tree : bytes -> u32 -> u32 :=
+  | b v -> (
+    let _ := owned_sets.set_tree b v;
+    owned_debts.owe b v
+  )
+
+// The address 0 stands for nothing. A pointer has another one if it is in an object that
+// lives, or right behind it. A grant that the function has now shows that. A pointer that
+// `offset` took somewhere else could have any address.
+let some : bytes -> u32 -> u32 -> u32 :=
+  | b p v -> (
+    let id   := owned_sets.pointer_object b p;
+    let from := owned_sets.pointer_offset b p;
+    let _    := match owned_sets.is_dead b id with
+      | true  -> refuse b 13
+      | false -> match is_granted b id from 0 with
+        | true  -> 0
+        | false -> refuse b 12;
+    owned_sets.set_option b v id (owned_sets.pointer_align b p) from
+  )
+
+let is_granted : bytes -> u32 -> u32 -> u32 -> bool :=
+  | b id from k -> match k < cells.load4 b owned_space.unused with
+    | false -> false
+    | true  -> (
+      let v     := owned_space.unused + 4 + 2 * k |> cells.load b;
+      let there := match owned_sets.kind b v = is_state with
+        | false -> false
+        | true  -> (
+          let set := owned_sets.state_of b v;
+          let _   := owned_sets.count b set |> owned_space.spend b;
+          let any := owned_grants.any_mode;
+          owned_grants.look b set id from from any = owned_grants.granted
+        );
+      match there with
+        | true  -> true
+        | false -> is_granted b id from (k + 1)
+    )
+
+// The owner says first what the object is, as for `free`. Then the state has to have all
+// of it and nothing else: values where the shape has no child, and none in the places of
+// the children, which the tool that runs the program fills.
+let pack : bytes -> u32 -> u32 :=
+  | b at -> (
+    let shape   := value b (at + 2) |> roots.shape b;
+    let pointer := value b (at + 4);
+    let owner   := value b (at + 6);
+    let state   := value b (at + 8);
+    let set     := owned_sets.state_of     b state;
+    let id      := owned_sets.owner_object b owner;
+    let _       := owned_debts.use         b owner;
+    let _       := owned_debts.use         b state;
+    let _       := cells.load b (at + 10) |> owned_debts.use_all b (at + 12);
+    let _       := match owned_sets.is_dead b id with
+      | true  -> refuse b 13
+      | false -> 0;
+    let _ := match owned_sets.owner_kind b owner with
+      | _ when owned_sets.owner_kind b owner = by_slot -> refuse b 16
+      | _ when owned_sets.owner_kind b owner = by_free -> begins b pointer id
+      | _                                              -> refuse b 15;
+    let (sums, sets) := owned_space.begin b;
+    let span := roots.extent b shape |> number b;
+    let _    := match owned_sets.owner_size b owner |> owned_facts.prove_eq b span with
+      | true  -> 0
+      | false -> refuse b owned_debts.misshapen;
+    let _ := match owned_sets.pointer_align b pointer < roots.alignment b shape with
+      | true  -> refuse b 8
+      | false -> 0;
+    let _ := owned_space.spend b (roots.count_below b shape + 1);
+    let _ := owned_sets.open b owned_space.third_set;
+    let _ := node b owned_space.third_set shape id 0 0;
+    let _ := owned_sets.keep b owned_space.third_set |> is_whole b set;
+    let _ := owned_space.forget b sums sets;
+    owned_sets.free b id
+  )
+
+let number : bytes -> u32 -> u32 :=
+  | b n -> owned_sums.make_const b n 0
+
+// Nothing is known of an owner with object 0.
+let begins : bytes -> u32 -> u32 -> u32 :=
+  | b pointer id -> match id with
+    | 0 -> refuse b 15
+    | _ -> match owned_sets.begins b pointer id with
+      | true  -> 0
+      | false -> refuse b 15
+
+// Add the ranges of a node to a set, from child k and a place behind the one before it on.
+let node : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b set shape id k behind -> match k < roots.count_below b shape with
+    | false -> values b set id behind (roots.extent b shape)
+    | true  -> (
+      let from := roots.child_offset b shape k;
+      let _    := values b set id behind from;
+      let _    := number b (from + 8) |> owned_sets.add b set id writes (number b from);
+      node b set shape id (k + 1) (from + 8)
+    )
+
+let values : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b set id from to -> match from < to with
+    | false -> 0
+    | true  -> number b to |> owned_sets.add b set id changes (number b from)
+
+// Whether a state has the ranges of a list in the same modes, and no byte beside them.
+let is_whole : bytes -> u32 -> u32 -> u32 :=
+  | b set list -> (
+    let _ := has_each b set list 0;
+    match owned_grants.covers b list set with
+      | true  -> 0
+      | false -> refuse b 12
+  )
+
+let has_each : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b set list k -> match k < owned_sets.count b list with
+    | false -> 0
+    | true  -> (
+      let _    := owned_sets.count b set |> owned_space.spend b;
+      let at   := owned_sets.item list k;
+      let want := owned_sets.grant_mode b at + owned_grants.alike_only;
+      let _    := owned_grants.look b set (owned_sets.grant_object b at)
+          (owned_sets.grant_from b at) (owned_sets.grant_to b at) want
+        |> owned_grants.holds b;
+      has_each b set list (k + 1)
+    )
+
+// The first edge gives the node as `alloc` would, but with values beside the places for the
+// children, and the children behind that. The other one gives nothing.
+let {pub} unpack : bytes -> u32 -> u32 -> u32 :=
+  | b n at -> (
+    let root  := value b (at + 2);
+    let shape := homes.type b root |> owned_types.shape_of b |> roots.shape b;
+    let _     := owned_debts.use b root;
+    let _     := owned_debts.remember b;
+    let facts := owned_facts.keep     b;
+    let edge  := at + 4;
+    let to    := cells.load b edge;
+    let first := owned_paths.send b edge;
+    let span  := roots.extent b shape |> number b;
+    let id    := owned_sets.new_object b by_free (owned_paths.home_at b to) span;
+    let _     := owned_sets.set_pointer b first id (roots.alignment b shape) 0;
+    let _     := owned_sets.set_owner b (first + 1) id by_free 0 0 span;
+    let _     := owned_sets.open b owned_space.first_set;
+    let _     := node b owned_space.first_set shape id 0 0;
+    let _     := owned_sets.close b owned_space.first_set
+      |> owned_sets.set_state b (first + 2);
+    let _ := roots.count_below b shape |> trees b (first + 3);
+    let _ := owned_paths.arrive b n to;
+    nothing b n facts (code.after_edge b edge)
+  )
+
+let trees : bytes -> u32 -> u32 -> u32 :=
+  | b v left -> match left with
+    | 0 -> 0
+    | _ -> (
+      let _ := owned_sets.set_tree b v;
+      trees b (v + 1) (left - 1)
+    )
+
+// Take the edge that gets no more than its own values, with what was known in front of the
+// first one.
+let nothing : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b n facts edge -> (
+    let _ := owned_debts.recall b;
+    let _ := owned_facts.go_back b facts;
+    let _ := owned_paths.send    b edge;
+    cells.load b edge |> owned_paths.arrive b n
+  )
+
+// The pointer on the first edge is the one that `some` got, if the block knows that.
+let {pub} if_some : bytes -> u32 -> u32 -> u32 :=
+  | b n at -> (
+    let option := value b (at + 2);
+    let _      := owned_debts.remember b;
+    let facts  := owned_facts.keep     b;
+    let edge   := at + 4;
+    let first  := owned_paths.send b edge;
+    let _      := owned_sets.pointer_offset b option
+      |> owned_sets.set_pointer b first (owned_sets.pointer_object b option)
+        (owned_sets.pointer_align b option);
+    let _ := cells.load b edge |> owned_paths.arrive b n;
+    nothing b n facts (code.after_edge b edge)
+  )

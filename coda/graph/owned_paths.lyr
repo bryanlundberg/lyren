@@ -26,6 +26,10 @@ let env.package.graph.owned_sums
 
 let env.package.graph.owned_facts
 
+let env.package.graph.owned_debts
+
+let env.package.graph.owned_debts.(some_slot)
+
 let env.package.graph.owned_types.(by_slot)
 
 let env.package.graph.owned_sets
@@ -41,9 +45,6 @@ let env.package.graph.owned_loans
 let env.package.graph.owned_phis
 
 let env.package.graph.sight.(refuse)
-
-// The place of an owner from one of several slots.
-let some_slot := 1
 
 let entry : u32 -> u32 :=
   | n -> owned_space.entries + 32 * n
@@ -82,91 +83,6 @@ let {pub} is_single : bytes -> u32 -> bool :=
 
 let {pub} finish : bytes -> u32 -> u32 :=
   | b n -> owned_facts.keep b |> cells.store4 b (entry n + 12)
-
-// Add an owner or a state to those that have to be used.
-let {pub} owe : bytes -> u32 -> u32 :=
-  | b v -> (
-    let n := cells.load4 b owned_space.unused;
-    let _ := match n < owned_space.unused_room with
-      | true  -> 0
-      | false -> owned_space.too_large b;
-    let _ := cells.store b (owned_space.unused + 4 + 2 * n) v;
-    cells.store4 b owned_space.unused (n + 1)
-  )
-
-let {pub} use : bytes -> u32 -> u32 :=
-  | b v -> match owned_sets.kind b v < 2 with
-    | true  -> 0
-    | false -> (
-      let n := cells.load4 b owned_space.unused;
-      let _ := owned_space.spend b 1;
-      find b v 0 n
-    )
-
-let find : bytes -> u32 -> u32 -> u32 -> u32 :=
-  | b v k n -> match k with
-    | _ when k = n -> refuse b 3
-    | _ -> (
-      let at := owned_space.unused + 4 + 2 * k;
-      match cells.load b at = v with
-        | false -> find b v (k + 1) n
-        | true  -> (
-          let _ := cells.load b (owned_space.unused + 2 + 2 * n) |> cells.store b at;
-          cells.store4 b owned_space.unused (n - 1)
-        )
-    )
-
-let {pub} use_all : bytes -> u32 -> u32 -> u32 :=
-  | b values left -> match left with
-    | 0 -> 0
-    | _ -> (
-      let _ := cells.load b values |> use b;
-      use_all b (values + 2) (left - 1)
-    )
-
-// Before the first of several edges, and before each of them.
-let {pub} remember : bytes -> u32 :=
-  | b -> copy_list b owned_space.unused owned_space.unused_kept
-
-let {pub} recall : bytes -> u32 :=
-  | b -> copy_list b owned_space.unused_kept owned_space.unused
-
-let copy_list : bytes -> u32 -> u32 -> u32 :=
-  | b from to -> (
-    let count := cells.load4 b from;
-    let _     := owned_space.spend b (count / 8 + 1);
-    cells.copy b from (from + 4 + 2 * count) to
-  )
-
-// A function ends here, so nothing may be left.
-let {pub} none_left : bytes -> u32 :=
-  | b -> match cells.load4 b owned_space.unused with
-    | 0 -> 0
-    | _ -> match slot_from b 0 0 with
-      | true  -> refuse b 16
-      | false -> refuse b 4
-
-// Whether an owner that is left belongs to the slot at a place, or to any slot for 0.
-let {pub} slot_from : bytes -> u32 -> u32 -> bool :=
-  | b place k -> match k < cells.load4 b owned_space.unused with
-    | false -> false
-    | true  -> (
-      let v := cells.load b (owned_space.unused + 4 + 2 * k);
-      match is_from b v place with
-        | true  -> true
-        | false -> slot_from b place (k + 1)
-    )
-
-let is_from : bytes -> u32 -> u32 -> bool :=
-  | b v place -> match owned_sets.kind b v with
-    | 2 when owned_sets.owner_kind b v = by_slot -> (
-      let own := owned_sets.owner_place b v;
-      match place with
-        | 0 -> true
-        | _ when own = place -> true
-        | _                  -> own = some_slot
-    )
-    | _                                          -> false
 
 // The entry of a function, or a block that nobody reaches. It knows what its types say.
 let {pub} enter_first : bytes -> u32 -> u32 :=
@@ -208,7 +124,7 @@ let above : u32 -> u32 :=
   | at -> at + 12
 
 let take_back : bytes -> u32 -> u32 :=
-  | b set -> copy_list b set owned_space.unused
+  | b set -> owned_debts.copy_list b set owned_space.unused
 
 let type_at : bytes -> u32 -> u32 -> u32 :=
   | b list k -> cells.load b (list + 2 + 2 * k)
@@ -226,6 +142,10 @@ let joined_simple : bytes -> u32 -> u32 -> u32 -> u32 :=
           | false -> owned_sets.same b from v
         | _ when owned_lists.is_owner b type   -> 0
         | _ when owned_lists.is_state b type   -> 0
+        | _ when owned_lists.is_tree b type    -> owned_sets.set_tree b v
+        | _ when owned_lists.is_option b type  -> match from = v with
+          | true  -> owned_loans.new_option b type v n
+          | false -> owned_sets.same b from v
         | _ -> owned_sums.make_var b v |> owned_sets.set_sum b v;
       joined_simple b n list (k + 1)
     )
@@ -286,9 +206,9 @@ let learn_states : bytes -> u32 -> u32 -> bool -> u32 :=
       let _    := match owned_lists.is_state b type with
         | false -> 0
         | true  -> learn_state b type v first;
-      let _ := match owned_sets.kind b v < 2 with
-        | true  -> 0
-        | false -> owe b v;
+      let _ := match owned_sets.is_linear b v with
+        | true  -> owned_debts.owe b v
+        | false -> 0;
       learn_states b list (k + 1) first
     )
 
@@ -299,6 +219,30 @@ let learn_state : bytes -> u32 -> u32 -> bool -> u32 :=
       | true  -> owned_sets.set_state b v owned_sets.none
       | false -> 0
 
+// Put what an edge hands on into a list, and use it. Return where the values stand that its
+// ending makes for the block: as its inputs, or behind all others for a block that has more
+// edges.
+let {pub} send : bytes -> u32 -> u32 :=
+  | b edge -> (
+    let to    := cells.load b edge;
+    let count := cells.load b (edge + 2);
+    let _     := owned_debts.use_all b (edge + 4) count;
+    let _     := cells.copy b (edge + 4) (edge + 4 + 2 * count) owned_space.taken;
+    let first := match is_single b to with
+      | true  -> flow.first_value b to + count
+      | false -> owned_space.made;
+    let more := (flow.start b to |> cells.load b) - count;
+    let _    := owned_lists.count_up b (owned_space.taken + 2 * count) first more;
+    let _    := owned_lists.count_up b owned_space.given first more;
+    first
+  )
+
+// The home of an object that an ending makes for a block.
+let {pub} home_at : bytes -> u32 -> u32 :=
+  | b to -> match is_single b to with
+    | true  -> to
+    | false -> owned_sets.homeless
+
 // Take the edge from block n to block m, whose inputs get the values in `taken`. All that
 // the edge hands on is used by now.
 let {pub} arrive : bytes -> u32 -> u32 -> u32 :=
@@ -308,7 +252,7 @@ let {pub} arrive : bytes -> u32 -> u32 -> u32 :=
     let _    := bring_owners b m list 0;
     let _    := bring_states b m list 0;
     match flow.order b m with
-      | 0 -> none_left b
+      | 0 -> owned_debts.none_left b
       | _ -> match cells.load4 b (entry m + 4) with
         | 0 -> first_edge b m
         | _ -> next_edge b n m
@@ -324,6 +268,10 @@ let bring_simple : bytes -> u32 -> u32 -> u32 -> u32 :=
         | _ when owned_lists.is_owner b type   -> 0
         | _ when owned_lists.is_state b type   -> 0
         | _ when owned_lists.is_pointer b type -> (
+          let _ := owned_lists.aligned b type from;
+          hand_on b m from k
+        )
+        | _ when owned_lists.is_option b type  -> (
           let _ := owned_lists.aligned b type from;
           hand_on b m from k
         )
@@ -529,7 +477,7 @@ let first_edge : bytes -> u32 -> u32 :=
     let _    := match owned_space.set_stop < stop with
       | true  -> owned_space.too_large b
       | false -> 0;
-    let _ := copy_list b owned_space.unused to;
+    let _ := owned_debts.copy_list b owned_space.unused to;
     let _ := cells.store4 b owned_space.set_end stop;
     cells.store4 b (at + 20) to
   )
@@ -576,13 +524,15 @@ let next_edge : bytes -> u32 -> u32 -> u32 :=
       | false -> false
       | true  -> (
         let _ := owned_space.spend b left;
-        are_among b list left 0
+        owned_debts.are_among b list left 0
       );
     let _ := match same with
       | true  -> 0
-      | false -> match flow.order b m < flow.order b n with
-        | true  -> refuse b 4
-        | false -> refuse b 3;
+      | false -> match owned_debts.only_trees_differ b list with
+        | true  -> refuse b owned_debts.misshapen
+        | false -> match flow.order b m < flow.order b n with
+          | true  -> refuse b 4
+          | false -> refuse b 3;
     let old := cells.load4 b (entry m + 16);
     let now := cells.load4 b owned_space.last_freed;
     match old = now with
@@ -593,22 +543,6 @@ let next_edge : bytes -> u32 -> u32 -> u32 :=
           | true  -> 0
           | false -> refuse b 6
   )
-
-let are_among : bytes -> u32 -> u32 -> u32 -> bool :=
-  | b list left k -> match k with
-    | _ when k = left -> true
-    | _ -> (
-      let v := cells.load b (owned_space.unused + 4 + 2 * k);
-      match is_among b list v left with
-        | false -> false
-        | true  -> are_among b list left (k + 1)
-    )
-
-let is_among : bytes -> u32 -> u32 -> u32 -> bool :=
-  | b list v left -> match left with
-    | 0 -> false
-    | _ when cells.load b (list + 2 + 2 * left) = v -> true
-    | _                                             -> is_among b list v (left - 1)
 
 // Whether each object of one list that block m sees is in the other.
 let are_freed : bytes -> u32 -> u32 -> u32 -> bool :=

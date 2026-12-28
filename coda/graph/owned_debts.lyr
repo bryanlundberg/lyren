@@ -1,0 +1,162 @@
+// The owners, states and trees that have to be used from the place under examination on. Each
+// of them has to be used once on every path, so nothing may be left where a function ends,
+// and all edges to a block leave the same.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes)
+let env.package.graph.cells
+
+let env.package.graph.owned_space
+
+let env.package.graph.owned_types
+
+let env.package.graph.owned_types.(by_slot)
+
+let env.package.graph.owned_sets
+
+let env.package.graph.sight.(refuse)
+
+// The rule G16 for a tree. All others here are those of ownership, which have an F, and
+// among them is an F16. So owned_check.lyr takes a hundred away.
+let {pub} misshapen := 116
+
+// The place of an owner from one of several slots.
+let {pub} some_slot := 1
+
+// Add an owner or a state to those that have to be used.
+let {pub} owe : bytes -> u32 -> u32 :=
+  | b v -> (
+    let n := cells.load4 b owned_space.unused;
+    let _ := match n < owned_space.unused_room with
+      | true  -> 0
+      | false -> owned_space.too_large b;
+    let _ := cells.store b (owned_space.unused + 4 + 2 * n) v;
+    cells.store4 b owned_space.unused (n + 1)
+  )
+
+let {pub} use : bytes -> u32 -> u32 :=
+  | b v -> match owned_sets.is_linear b v with
+    | false -> 0
+    | true  -> (
+      let n := cells.load4 b owned_space.unused;
+      let _ := owned_space.spend b 1;
+      find b v 0 n
+    )
+
+let find : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b v k n -> match k with
+    | _ when k = n -> misuse b v 3
+    | _ -> (
+      let at := owned_space.unused + 4 + 2 * k;
+      match cells.load b at = v with
+        | false -> find b v (k + 1) n
+        | true  -> (
+          let _ := cells.load b (owned_space.unused + 2 + 2 * n) |> cells.store b at;
+          cells.store4 b owned_space.unused (n - 1)
+        )
+    )
+
+// Refuse a use of a value. A tree has a code of its own, whatever is wrong with it.
+let misuse : bytes -> u32 -> u32 -> u32 :=
+  | b v rule -> match owned_sets.kind b v = owned_types.is_tree with
+    | true  -> refuse b misshapen
+    | false -> refuse b rule
+
+let {pub} use_all : bytes -> u32 -> u32 -> u32 :=
+  | b values left -> match left with
+    | 0 -> 0
+    | _ -> (
+      let _ := cells.load b values |> use b;
+      use_all b (values + 2) (left - 1)
+    )
+
+// Before the first of several edges, and before each of them.
+let {pub} remember : bytes -> u32 :=
+  | b -> copy_list b owned_space.unused owned_space.unused_kept
+
+let {pub} recall : bytes -> u32 :=
+  | b -> copy_list b owned_space.unused_kept owned_space.unused
+
+let {pub} copy_list : bytes -> u32 -> u32 -> u32 :=
+  | b from to -> (
+    let count := cells.load4 b from;
+    let _     := owned_space.spend b (count / 8 + 1);
+    cells.copy b from (from + 4 + 2 * count) to
+  )
+
+// A function ends here, so nothing may be left. A tree counts last.
+let {pub} none_left : bytes -> u32 :=
+  | b -> match cells.load4 b owned_space.unused with
+    | 0 -> 0
+    | _ -> match slot_from b 0 0 with
+      | true  -> refuse b 16
+      | false -> match only_trees b 0 with
+        | true  -> refuse b misshapen
+        | false -> refuse b 4
+
+let only_trees : bytes -> u32 -> bool :=
+  | b k -> match k < cells.load4 b owned_space.unused with
+    | false -> true
+    | true  -> (
+      let v := cells.load b (owned_space.unused + 4 + 2 * k);
+      match owned_sets.kind b v = owned_types.is_tree with
+        | true  -> only_trees b (k + 1)
+        | false -> false
+    )
+
+// Whether an owner that is left belongs to the slot at a place, or to any slot for 0.
+let {pub} slot_from : bytes -> u32 -> u32 -> bool :=
+  | b place k -> match k < cells.load4 b owned_space.unused with
+    | false -> false
+    | true  -> (
+      let v := cells.load b (owned_space.unused + 4 + 2 * k);
+      match is_from b v place with
+        | true  -> true
+        | false -> slot_from b place (k + 1)
+    )
+
+let is_from : bytes -> u32 -> u32 -> bool :=
+  | b v place -> match owned_sets.kind b v with
+    | 2 when owned_sets.owner_kind b v = by_slot -> (
+      let own := owned_sets.owner_place b v;
+      match place with
+        | 0 -> true
+        | _ when own = place -> true
+        | _                  -> own = some_slot
+    )
+    | _                                          -> false
+
+let {pub} are_among : bytes -> u32 -> u32 -> u32 -> bool :=
+  | b list left k -> match k with
+    | _ when k = left -> true
+    | _ -> (
+      let v := cells.load b (owned_space.unused + 4 + 2 * k);
+      match is_among b list v left with
+        | false -> false
+        | true  -> are_among b list left (k + 1)
+    )
+
+let is_among : bytes -> u32 -> u32 -> u32 -> bool :=
+  | b list v left -> match left with
+    | 0 -> false
+    | _ when cells.load b (list + 2 + 2 * left) = v -> true
+    | _                                             -> is_among b list v (left - 1)
+
+// Whether each owner and state that is left is in the list too, and the other way round.
+let {pub} only_trees_differ : bytes -> u32 -> bool :=
+  | b list -> match rest_among b owned_space.unused list 0 with
+    | false -> false
+    | true  -> rest_among b list owned_space.unused 0
+
+let rest_among : bytes -> u32 -> u32 -> u32 -> bool :=
+  | b list other k -> match k < cells.load4 b list with
+    | false -> true
+    | true  -> (
+      let v    := cells.load b (list + 4 + 2 * k);
+      let here := match owned_sets.kind b v = owned_types.is_tree with
+        | true  -> true
+        | false -> cells.load4 b other |> is_among b other v;
+      match here with
+        | true  -> rest_among b list other (k + 1)
+        | false -> false
+    )

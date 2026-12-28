@@ -1,0 +1,148 @@
+// The shapes in a module of Wire v2, and which of them something uses. The types and the
+// bodies stand in front of the table and name a shape by its number. So roots.lyr looks at
+// the layouts, and at a number that no shape has, once all of the module was read.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes, get, put)
+let env.package.graph.cells
+
+let env.package.graph.owned_types
+
+let env.package.graph.roots
+
+let env.package.graph.wire
+
+let env.package.graph.wire_places
+
+// Read the number of a shape that a type or an operand names, and note the use.
+let {pub} named : bytes -> u32 :=
+  | b -> (
+    let _ := wire.needs b wire.has_roots;
+    let k := wire.number b;
+    let _ := match k < roots.most with
+      | true  -> mark b k
+      | false -> 0;
+    in_cell k
+  )
+
+let in_cell : u32 -> u32 :=
+  | k -> match k < owned_types.nowhere with
+    | true  -> k
+    | false -> owned_types.nowhere
+
+let mark : bytes -> u32 -> u32 :=
+  | b k -> match is_used b k with
+    | true  -> 0
+    | false -> (
+      let at := place k;
+      put (b, at, get (b, at) + bit (k % 8))
+    )
+
+let is_used : bytes -> u32 -> bool :=
+  | b k -> get (b, place k) / bit (k % 8) % 2 = 1
+
+let place : u32 -> u32 :=
+  | k -> wire_places.shape_marks + k / 8
+
+let bit : u32 -> u32 :=
+  | i -> match i with
+    | 0 -> 1
+    | _ -> 2 * bit (i - 1)
+
+let {pub} read_all : bytes -> u32 :=
+  | b -> (
+    let at    := wire.position b;
+    let total := wire.count b roots.most;
+    let _     := wire.must (0 < total) 4 at;
+    let _     := wire.needs b wire.has_roots;
+    let _     := roots.begin b total;
+    shapes b 0 total
+  )
+
+// The order in the module counts, since two shapes can be alike.
+let shapes : bytes -> u32 -> u32 -> u32 :=
+  | b k total -> match k with
+    | _ when k = total -> 0
+    | _ -> (
+      let at     := wire.position b;
+      let length := literal b;
+      let align  := literal b;
+      let count  := wire.items b;
+      let to     := roots.add b k length align at count;
+      let _      := children b to count;
+      shapes b (k + 1) total
+    )
+
+let children : bytes -> u32 -> u32 -> u32 :=
+  | b to left -> match left with
+    | 0 -> 0
+    | _ -> (
+      let _ := literal b |> cells.store4 b to;
+      let _ := wire.number b |> in_cell |> cells.store b (to + 4);
+      children b (to + 6) (left - 1)
+    )
+
+// A size, an alignment or an offset. Those of other objects have the same limit.
+let literal : bytes -> u32 :=
+  | b -> (
+    let n := wire.number b;
+    let _ := wire.must_fit (n < 2147483648);
+    n
+  )
+
+// Refuse a shape that no type and no operand leads to, once all of the module was read. The
+// ones that are left to look at stand where cells have waited, each of them once.
+let {pub} must_be_used : bytes -> u32 :=
+  | b -> (
+    let stop := first_ones b 0 wire_places.waiting |> reached b wire_places.waiting;
+    let _    := wire_places.reach b wire_places.top_waiting stop;
+    used_from b 0
+  )
+
+let first_ones : bytes -> u32 -> u32 -> u32 :=
+  | b k to -> match k < roots.count b with
+    | false -> to
+    | true  -> match is_used b k with
+      | false -> first_ones b (k + 1) to
+      | true  -> (
+        let _ := cells.store b to k;
+        first_ones b (k + 1) (to + 2)
+      )
+
+let reached : bytes -> u32 -> u32 -> u32 :=
+  | b at stop -> match at with
+    | _ when at = stop -> stop
+    | _ -> cells.load b at
+      |> roots.shape b
+      |> below b stop 0
+      |> reached b (at + 2)
+
+let below : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b to i shape -> match i < roots.count_below b shape with
+    | false -> to
+    | true  -> (
+      let k := roots.child_shape b shape i;
+      match is_new b k with
+        | false -> below b to (i + 1) shape
+        | true  -> (
+          let _ := mark b k;
+          let _ := cells.store b to k;
+          below b (to + 2) (i + 1) shape
+        )
+    )
+
+// One that is not there leaves the fault to roots.lyr.
+let is_new : bytes -> u32 -> bool :=
+  | b k -> match k < roots.count b with
+    | false -> false
+    | true  -> match is_used b k with
+      | true  -> false
+      | false -> true
+
+let used_from : bytes -> u32 -> u32 :=
+  | b k -> match k < roots.count b with
+    | false -> 0
+    | true  -> (
+      let _ := roots.shape b k |> roots.offset b |> wire.must (is_used b k) 8;
+      used_from b (k + 1)
+    )

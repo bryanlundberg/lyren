@@ -1,0 +1,181 @@
+// Trees and nullable pointers in the graph, the profile F4 of Wire v2. A module declares
+// shapes, each with the size and the alignment of a node and the places of its children.
+// The shapes stand among the types of owned_types.lyr, one behind the other, and each one
+// is the type of a tree with it at the same time:
+//
+//   tree      5  shape                                          from the table of types
+//             5  shape  size  align  offset  count  CHILD...     what the module declares
+//   CHILD     offset  shape                              an offset takes two cells
+//   option    6  align  type                                    a pointer or nothing
+//
+// The size, the alignment and the offset in the module take two cells. The latter and the
+// type of the pointer in the module are for the reader alone. The operations have the
+// numbers of Wire v2:
+//
+//   empty     176  shape
+//   pack      177  shape  value  value  value  LIST of values      pointer, owner, state
+//   unpack    178  value  EDGE  EDGE                               an ending
+//   null      179  align                                           two cells
+//   some      180  value
+//   if_some   181  value  EDGE  EDGE                               an ending
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes, get)
+let env.package.graph.cells
+
+let env.package.graph.owned_types
+
+let env.package.graph.places
+
+let env.package.graph.text
+
+let {pub} empty   := 176
+
+let {pub} pack    := 177
+
+let {pub} unpack  := 178
+
+let {pub} null    := 179
+
+let {pub} some    := 180
+
+let {pub} if_some := 181
+
+// The most shapes of a module, and what a place for a child takes.
+let {pub} most := 2048
+
+let slot       := 8
+
+let {pub} is_instruction : u32 -> bool :=
+  | op -> match op with
+    | 176 -> true
+    | 177 -> true
+    | 179 -> true
+    | 180 -> true
+    | _   -> false
+
+let {pub} is_ending : u32 -> bool :=
+  | op -> match op with
+    | 178 -> true
+    | 181 -> true
+    | _   -> false
+
+// The number of shapes that the module declares.
+let {pub} count : bytes -> u32 :=
+  | b -> cells.load b places.shape_count
+
+// Note that the shapes come next, before the first of them is added.
+let {pub} begin : bytes -> u32 -> u32 :=
+  | b total -> (
+    let _ := cells.store b places.shape_first (owned_types.count b);
+    cells.store b places.shape_count total
+  )
+
+// Add shape k with so many children, and return the place of the first one.
+let {pub} add : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b k length align from children -> (
+    let (_, at) := owned_types.open b (18 + 6 * children);
+    let _ := cells.store b at owned_types.is_tree;
+    let _ := cells.store  b (at + 2)  k;
+    let _ := cells.store4 b (at + 4)  length;
+    let _ := cells.store4 b (at + 8)  align;
+    let _ := cells.store4 b (at + 12) from;
+    let _ := cells.store  b (at + 16) children;
+    at + 18
+  )
+
+// The place of shape k, which the module has.
+let {pub} shape : bytes -> u32 -> u32 :=
+  | b k -> cells.load b places.shape_first + k |> owned_types.nth b
+
+let {pub} extent : bytes -> u32 -> u32 :=
+  | b at -> cells.load4 b (at + 4)
+
+let {pub} alignment : bytes -> u32 -> u32 :=
+  | b at -> cells.load4 b (at + 8)
+
+let {pub} count_below : bytes -> u32 -> u32 :=
+  | b at -> cells.load b (at + 16)
+
+let {pub} offset : bytes -> u32 -> u32 :=
+  | b at -> cells.load4 b (at + 12)
+
+let child : u32 -> u32 -> u32 :=
+  | at k -> at + 18 + 6 * k
+
+let {pub} child_offset : bytes -> u32 -> u32 -> u32 :=
+  | b at k -> child at k |> cells.load4 b
+
+let {pub} child_shape : bytes -> u32 -> u32 -> u32 :=
+  | b at k -> child at k + 4 |> cells.load b
+
+// The type of a tree with shape k. One that the module does not have gives a type that
+// fits none.
+let {pub} tree_of : bytes -> u32 -> u32 :=
+  | b k -> match k < count b with
+    | true  -> owned_types.first + cells.load b places.shape_first + k
+    | false -> owned_types.tree
+
+// Refuse a table of shapes that breaks a rule for the layout of a node. It belongs to no
+// function, so the refusal names the shape. No tree has to be unfolded for this.
+let {pub} must_be_laid_out : bytes -> u32 -> u32 :=
+  | b k -> match k < count b with
+    | false -> 0
+    | true  -> (
+      let _ := match shape b k |> is_laid_out b with
+        | true  -> 0
+        | false -> refuse k;
+      must_be_laid_out b (k + 1)
+    )
+
+let refuse : u32 -> u32 :=
+  | k -> (
+    let _ := text.show    "G16@shapes.";
+    let _ := text.decimal k;
+    text.stop ""
+  )
+
+let is_laid_out : bytes -> u32 -> bool :=
+  | b at -> (
+    let step := alignment b at;
+    match is_power step with
+      | false -> false
+      | true  -> match count_below b at with
+        | 0 -> 0 < extent b at
+        | _ when step < slot -> false
+        | _                  -> children_stand b at 0 0
+  )
+
+let is_power : u32 -> bool :=
+  | n -> match n with
+    | 0                -> false
+    | 1                -> true
+    | _ when n % 2 = 0 -> is_power (n / 2)
+    | _                -> false
+
+// Whether the children from k on stand behind a place, one behind the other and inside of
+// the node. A size and an offset are less than 2^31.
+let children_stand : bytes -> u32 -> u32 -> u32 -> bool :=
+  | b at k behind -> match k < count_below b at with
+    | false -> true
+    | true  -> (
+      let from := child_offset b at k;
+      match is_place b at from behind with
+        | false -> false
+        | true  -> match child_shape b at k < count b with
+          | false -> false
+          | true  -> children_stand b at (k + 1) (from + slot)
+    )
+
+let is_place : bytes -> u32 -> u32 -> u32 -> bool :=
+  | b at from behind -> match true with
+    | _ when from < behind             -> false
+    | _ when extent b at < from + slot -> false
+    | _                                -> from % slot = 0
+
+// End a tool that does not have these forms, once the reader has found no fault. This is no
+// verdict about the module.
+let {pub} must_be_absent : bytes -> u32 :=
+  | b -> match get (b, places.has_roots) with
+    | 0 -> 0
+    | _ -> text.stop "unsupported profile"
