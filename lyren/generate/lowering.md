@@ -288,8 +288,7 @@ its value. Status 1 means it failed and already dropped what it held.
   `a % 3`, which for words are the same pair. A zero numeral is a type error, as in the
   checker, so no test stands before the division. Any other divisor `y` gets the check
   of [chapter 16](../.x/spec/16-division.md#failure-and-evidence): the step
-  `match y with | 0 -> (noted_failure m 1, 0) | _ -> (0, x / y)` fails as a refused
-  request does,
+  `match y with | 0 -> zero_failed m | _ -> (0, x / y)` fails as a refused request does,
   and word 52 of the machine keeps the two apart. The checker decides which divisors may
   fail and names those that its prover showed to be no zero, see `mark_places` in
   [conversions.lyr](conversions.lyr). They get no test. The test still stands where an
