@@ -148,25 +148,38 @@ stays with its inputs, and what one call meets counts for all (MEM.SHARE.280-282
 
 ### Functions
 
-The type of a function shows neither what it captured nor what a prefix was given. The
-checker keeps beside it whether one of those has to stay, as it does for a future. That
-goes to another name, to a written type, to the type that several arms share and to each
-of the clauses that an input selects. A function or a future that a call gives may keep
-any argument of that call. If one may not cross, neither may the result: a `fork` of it
-is `unsupported sync`, since only the body could tell, and an ownership error where the
-body did. So `add r` for an `rc`, a `slice (cell u32)` or a `ptr u32` stays, and for
-a `box u32` it can cross ([EFF.TASK.852](../.x/tests/effects/tasks/forks.lyr)).
+The type of a function does not show what it captured or what a prefix was given. So a
+function may cross only where the checker knows that it may, and
+[relays.lyr](relays.lyr) keeps that beside the arrow. An arrow starts without an answer,
+and a `fork` of a function without one is `unsupported sync`. Few places give an answer:
+
+- A clause value tells what it captured. A declared function and an operation of the
+  prelude keep nothing.
+- An input may cross, since the callers answer for it once the function sends it.
+- Another name, a written type and several arms take the worst answer of what goes
+  there.
+- What a call gives takes the worst answer of the callee and of all arguments, in each
+  part and in each future. The body may drop an argument, but its type does not say so.
+  So `add r` for an `rc`, a `slice (cell u32)` or a `ptr u32` stays, and for a `box u32`
+  it can cross ([EFF.TASK.852](../.x/tests/effects/tasks/forks.lyr)).
+- A function in a field of a record, in a payload of a sum or behind `new` never tells,
+  since the declaration does not show what a value holds there. Where a type parameter
+  stands for the function, the argument of the type tells.
+
+Each argument is checked against arrows of its own, so one call says nothing of another
+one (EFF.TASK.851). A place or a cell that a function is lent may hold another function
+after the call, so there nobody can tell.
 
 A function may send its input to a task. Then each argument has to cross, also as a part
-of a tuple. The verdict stands at the name of that function. [relays.lyr](relays.lyr)
-follows an input that goes on: as the argument of such a function, or captured by a
-function or a future that goes. Which captured input goes is not told apart, so all do.
-An input that only runs here stays free. What one call brings says nothing of another
-one (EFF.TASK.851). The attacks named `task_` in
+of a tuple. The verdict stands at the name of that function. Every argument leaves a
+link from the input to where it came from, since a function of a recursive group may
+turn out to send it later. Which input goes with a function or a future that was made
+here is not told apart, so all go that were captured, passed on or named. An input that
+only runs here stays free. The attacks named `task_` in
 [tests/soundness/ownership](../../tests/soundness/ownership) show both sides.
 
-A written `future t` does not tell what it keeps. So it never crosses, whatever a
-call gives for it, and each call that takes one may still await it here.
+A written `future t` does not tell what it keeps. So it never crosses, whatever a call
+gives for it, and each call that takes one may still await it here.
 
 ## Suspension
 

@@ -7,11 +7,11 @@ let env.core.num.(u32)
 let env.s0.mem.(bytes, get, put)
 
 let set_runs : bytes -> u32 -> u32 -> u32 :=
-  | e ty runs -> put (e, ty + 3, usage_of e ty + hiding_of e ty + runs)
+  | e ty runs -> put (e, ty + 3, usage_of e ty + told_of e ty + runs)
 
 // The same with what is lost of it.
 let runs_known : bytes -> u32 -> u32 :=
-  | e ty -> get (e, ty + 3) - usage_of e ty - hiding_of e ty
+  | e ty -> get (e, ty + 3) - usage_of e ty - told_of e ty
 
 let known_runs : bytes -> u32 -> u32 :=
   | e ty -> match limited e ty with
@@ -283,6 +283,7 @@ let use_of_head : bytes -> bytes -> u32 -> u32 :=
   | b e head -> (
     let found := find_local b e (unwrapped b head);
     let index := found - 1;
+    let _     := store_word e crossing_head (node_start b head + 1);
     match true with
       | _ when found = 0 -> use_shared
       | _ when counts_calls e index -> (
@@ -458,23 +459,26 @@ let start_calls : bytes -> u32 -> u32 :=
       | true  -> store_word e made_handler 0
       | false -> 0;
     let _ := store_word e calls_texts texts;
-    let _ := start_hiding e (resolve e callee);
+    let _ := start_holding e (resolve e callee);
     store_word e calls_kept (known_runs e (resolve e callee))
   )
 
 // An argument goes into the first input of the callee, see take_argument.
 let pass_argument : bytes -> bytes -> u32 -> u32 -> bool :=
   | b e callee argument -> (
-    let domain := type_first e callee;
-    let around := open_input e domain;
     let _      := pass_on b e callee argument;
+    let slots  := call_slots e (type_first e callee);
+    let given  := with_input e callee slots;
+    let around := open_input e slots;
+    let notes  := load_word e elaborate_told;
     let _      := claim_calls b e argument 0;
     let fits   := match traces e with
-      | true  -> traced_argument b e callee argument
-      | false -> take_used b e callee argument;
+      | true  -> traced_argument b e given argument
+      | false -> take_used b e given argument;
     let _   := pass_clauses b e callee argument;
     let own := close_input e around;
-    let _   := relay_argument b e callee argument own;
+    let _   := settle_argument b e callee slots argument;
+    let _   := name_input e slots (type_first e callee) notes;
     let _   := supply e callee own;
     fits
   )
@@ -514,7 +518,6 @@ let supply : bytes -> u32 -> u32 -> u32 :=
     let runs := match holds_supplied rest with
       | true  -> newer held (load_word e calls_kept)
       | false -> known_runs e (resolve e (type_second e callee));
-    let _ := hold_brought e (type_first e callee) taken;
     store_word e calls_kept runs
   )
 
@@ -531,9 +534,10 @@ let written_input : bytes -> u32 -> bool :=
 // A field of a record is declared, so its type takes a function as an input does.
 let fits_field : bytes -> bytes -> u32 -> u32 -> bool :=
   | b e value ty -> (
-    let around := open_input e ty;
+    let slots  := slots_of e ty captures_untold;
+    let around := open_input e slots;
     let _      := store_word e calls_domain (load_word e calls_domain + of_field);
-    let fits   := check_against b e value ty use_consume;
+    let fits   := check_against b e value slots use_consume;
     let _      := close_input e around;
     fits
   )

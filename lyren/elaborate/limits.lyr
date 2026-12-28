@@ -47,7 +47,11 @@ let results_agree : bytes -> u32 -> u32 -> bool :=
       | _ when holds_supplied (runs_of e found) ->
         rerun e found (newer (runs_brought e left wanted) (known_runs e right))
       | _                                       -> type_second e right;
-    unify e asks gives
+    let fits := unify e asks gives;
+    let _    := match resolve e asks = wanted with
+      | true  -> 0
+      | false -> tell_function e wanted (captures_of e (resolve e asks));
+    fits
   )
 
 // How often a function may run that holds what an input of the left arrow supplies,
@@ -415,95 +419,4 @@ let hold_prefix : bytes -> u32 -> u32 :=
       | 0 -> set_runs e t runs_held
       | 6 -> set_runs e t runs_held
       | _ -> 0
-  )
-
-// A function that owns something may not cross to a task if that may not, and no part
-// of its type tells. So the last byte of an arrow has one more bit, which goes wherever
-// the number of its calls goes: from a body to the function, with the arguments of a
-// call to what the call gives, and to a type that stands for several functions.
-let runs_hiding := 64
-
-let hiding_of : bytes -> u32 -> u32 :=
-  | e t -> match type_kind e t with
-    | 10 -> get (e, t + 3) / runs_hiding % 2 * runs_hiding
-    | _  -> 0
-
-let hide_captures : bytes -> u32 -> u32 -> u32 :=
-  | e t answer -> match type_kind e t with
-    | 12 when 0 < answer % 3 -> (
-      let _ := hide_captures e (type_first e t) answer;
-      hide_captures e (type_second e t) answer
-    )
-    | 10 -> match answer with
-      | 1 -> add_note e t note_stays
-      | 2 when hiding_of e t = 0 -> put (e, t + 3, get (e, t + 3) + runs_hiding)
-      | _                        -> 0
-    | _  -> 0
-
-// The answer of captures_stay or captures_untold for a function, or zero.
-let captures_of : bytes -> u32 -> u32 :=
-  | e arrow -> match true with
-    | _ when has_note e arrow note_stays -> captures_stay
-    | _ when 0 < hiding_of e arrow       -> captures_untold
-    | _                                  -> 0
-
-// What a call gives may hold what the call was given. A function tells whether it does,
-// and a future does not.
-let hide_result : bytes -> u32 -> u32 -> u32 :=
-  | e callee ty -> (
-    let free := match free_of e ty a_function with
-      | true  -> free_of e ty a_future
-      | false -> false;
-    match true with
-      | _ when elaborate_failed e -> ty
-      | _ when free               -> ty
-      | _ when 0 < get (e, calls_hiding) % 4 -> hidden_parts e ty
-      | _ when takes_staying e callee ty     -> hidden_parts e ty
-      | _                                    -> ty
-  )
-
-// Whether an argument that the callee took before it gave ty may not cross. A function
-// among them says so when it is passed, see hold_brought.
-let takes_staying : bytes -> u32 -> u32 -> bool :=
-  | e callee ty -> (
-    let t := resolve e callee;
-    match true with
-      | _ when t = resolve e ty              -> false
-      | _ when opposite (is_arrow e t)       -> false
-      | _ when opposite (elaborate_step e 0) -> true
-      | _ -> match passage_of e (type_first e t) for_itself 0 passage_levels with
-        | may_cross     -> takes_staying e (type_second e t) ty
-        | never_crosses -> true
-        | not_told      -> true
-  )
-
-let hidden_parts : bytes -> u32 -> u32 :=
-  | e ty -> (
-    let t    := resolve e ty;
-    let kind := type_kind e t;
-    match kind with
-      | _ when t = 0 -> ty
-      | 10 when holds_supplied (runs_of e t) -> (
-        let made := renoted e t (noted_word e t) (type_first e t) (type_second e t) 0;
-        let _    := copy_arrow_erasure e t made 0 0;
-        let _    := hide_captures e made captures_untold;
-        made
-      )
-      | 14 when type_second e t % 4 - 1 < 2  -> ty
-      | 14 -> (
-        let row := type_effects e t;
-        new_type e (noted_word e t) (type_first e t) captures_written row 0
-      )
-      | _ when kind - type_ref < 3        -> ty
-      | _ when opposite (holds_part kind) -> ty
-      | _ when type_first e t = 0         -> ty
-      | _ when opposite (branch e 0)      -> ty
-      | _ -> (
-        let first  := ascend e (hidden_parts e (type_first e t));
-        let second := match kind with
-          | 33 -> hidden_parts e (type_second e t)
-          | 44 -> hidden_parts e (type_second e t)
-          | _  -> type_second e t;
-        rebuilt e t (noted_word e t) first second 0
-      )
   )

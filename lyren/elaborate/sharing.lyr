@@ -94,14 +94,45 @@ let pins_lock : bytes -> u32 -> bool :=
 let future_passage : bytes -> u32 -> u32 -> u32 -> passage :=
   | e t result depth -> match type_second e t % 4 with
     | 1 -> held_back e t
-    | 2 -> not_told
-    | _ -> function_passage e t result depth
+    | 3 -> later_passage e t result depth
+    | _ -> not_told
+
+let fields_passage : bytes -> u32 -> arrival -> u32 -> u32 -> passage -> passage :=
+  | e field how inside depth found -> match field with
+      | 0 -> found
+      | _ -> (
+        let part := passage_of e (field_type e field) how inside (depth - 1);
+        fields_passage e (next_field e field) how inside depth (worse found part)
+      )
+
+// The payloads of a sum or the fields of a record as declared. A parameter in them
+// stands for the argument, which is read apart.
+let declared_passage : bytes -> u32 -> arrival -> u32 -> passage :=
+  | e index how depth -> match family_record e index with
+      | true  ->
+        fields_passage e (declared_first e index) how (index + 1) depth may_cross
+      | false ->
+        payloads_passage e index (first_constructor e index) how depth may_cross
+
+let payloads_passage : bytes -> u32 -> u32 -> arrival -> u32 -> passage -> passage :=
+  | e index constructor how depth found -> (
+    let ty   := declaration_type e constructor;
+    let part := match type_kind e ty with
+      | _ when opposite (declaration_state e constructor = 2) -> not_told
+      | 10 -> passage_of e (type_first e ty) how (index + 1) (depth - 1)
+      | _  -> may_cross;
+    let all  := worse found part;
+    let next := later_constructor e index constructor;
+    match next with
+      | 0 -> all
+      | _ -> payloads_passage e index next how depth all
+  )
 
 // What join and race keep of a child. The second word of a task is its scope.
 let child_captures : bytes -> u32 -> u32 :=
   | e child -> match type_kind e child = type_future with
     | true  -> type_second e child
-    | false -> 0
+    | false -> captures_cross
 
 // One future stands for two: join and race run both, and the arms of a match give one
 // of them. So a capture that stays keeps the whole here, in either order. As in
@@ -109,10 +140,10 @@ let child_captures : bytes -> u32 -> u32 :=
 let worse_captures : u32 -> u32 -> u32 :=
   | left right -> match left % 4 with
     | 1 -> left
-    | 2 when opposite (right % 4 = captures_stay) -> left
+    | 3 when opposite (right % 4 = captures_cross) -> right
+    | 3 -> left
     | _ -> match right % 4 with
       | 1 -> right
-      | 2 -> right
       | _ -> left
 
 // Two futures come together inside of a type, as in the options that two arms give, in
@@ -121,9 +152,9 @@ let worse_captures : u32 -> u32 -> u32 :=
 let meet_captures : bytes -> u32 -> u32 -> bool :=
   | e left right -> (
     let kept := worse_captures (type_second e left) (type_second e right);
-    let _    := match kept % 4 - 1 < 2 with
-      | false -> 0
-      | true  -> say_captures e left kept + say_captures e right kept;
+    let _    := match kept % 4 = captures_cross with
+      | true  -> 0
+      | false -> say_captures e left kept + say_captures e right kept;
     true
   )
 
@@ -375,7 +406,7 @@ let counted_call : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
       | _                         -> meet_result b e callee argument expected 64;
     let result := match elaborate_failed e with
       | true  -> 0
-      | false -> apply_call b e head callee argument (earlier_input b e node);
+      | false -> apply_operation b e head callee argument (earlier_input b e node);
     let _ := match member with
       | makes_strong  -> (
         let payload := type_first e callee;

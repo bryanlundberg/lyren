@@ -38,10 +38,11 @@ let passage := (
 )
 
 // Whether a task gets a value for itself, by a move, a copy or an exclusive loan,
-// or shares its place.
+// or shares its place. What a function gives comes later, and the call then tells.
 let arrival := (
   | for_itself
   | with_others
+  | from_call
 )
 
 // The table of the captures: how many futures are being checked around the
@@ -134,7 +135,7 @@ let close_crossing_state : bytes -> (u32, u32) -> u32 -> u32 :=
 
 let mark_closure_crossing : bytes -> u32 -> u32 -> u32 :=
   | e answer ty -> (
-    let _ := hide_captures e (resolve e ty) (answer % 4);
+    let _ := tell_function e ty answer;
     ty
   )
 
@@ -194,9 +195,9 @@ let note_crossing : bytes -> u32 -> u32 -> u32 -> u32 :=
         let arrives := arrival_of how;
         let forked  := open / 65536;
         let _       := match 0 < forked with
-          | false -> capture_input e index
+          | false -> link_input e index
           | true  -> match index < forked - 1 with
-            | true  -> mark_crossed e (binding_type e index) arrives passage_levels
+            | true  -> send_binding e index arrives
             | false -> 0;
         let before := load_word e crossing_changed;
         let passed := passage_of e (binding_type e index) arrives 0 passage_levels;
@@ -222,16 +223,16 @@ let mark_crossed : bytes -> u32 -> arrival -> u32 -> u32 :=
         let _ := add_note e t note_sends;
         match how with
           | with_others -> add_note e t note_stays
-          | for_itself  -> 0
+          | _           -> 0
       )
       | 48   -> (
         let _ := add_note e t note_sends;
         match how with
           | with_others -> add_note e t note_stays
-          | for_itself  -> 0
+          | _           -> 0
       )
       | 10   -> send_function e t
-      | 14   -> mark_crossed e first how (depth - 1) + send_made e
+      | 14   -> mark_crossed e first how (depth - 1)
       | 68   -> mark_crossed e first for_itself (depth - 1)
       | 75   -> 0
       | 76   -> mark_crossed e first with_others (depth - 1)
@@ -240,7 +241,7 @@ let mark_crossed : bytes -> u32 -> arrival -> u32 -> u32 :=
       | 9    -> mark_crossed e (lent_alone e first) how (depth - 1)
       | 15   -> match how with
         | with_others -> 0
-        | for_itself  -> mark_crossed e first for_itself (depth - 1)
+        | _           -> mark_crossed e first for_itself (depth - 1)
       | 6    -> mark_crossed e (type_second e t) how (depth - 1)
       | 43   -> match first with
         | 0 -> 0
@@ -319,13 +320,13 @@ let passage_of : bytes -> u32 -> arrival -> u32 -> u32 -> passage :=
       | _ when opposite (elaborate_step e 0) -> not_told
       | 15   -> match how with
         | with_others -> held_back e t
-        | for_itself  -> passage_of e first for_itself inside (depth - 1)
+        | _           -> passage_of e first for_itself inside (depth - 1)
       | 8    -> passage_of e first with_others inside (depth - 1)
       | 28   -> passage_of e first with_others inside (depth - 1)
       | 6    -> passage_of e (type_second e t) how inside (depth - 1)
       | 16   -> fields_passage e first how inside depth may_cross
       | 9    -> passage_of e (lent_alone e first) how inside (depth - 1)
-      | 10   -> function_passage e t (type_second e t) depth
+      | 10   -> function_passage e t how depth
       | 12   -> (
         let own := passage_of e first how inside (depth - 1);
         match type_second e t with
@@ -355,11 +356,11 @@ let passage_of : bytes -> u32 -> arrival -> u32 -> u32 -> passage :=
       | 75   -> held_back e t
       | 76   -> shared_passage e first inside (depth - 1)
       | 77   -> match how with
-        | for_itself  -> passage_of e first for_itself inside (depth - 1)
         | with_others -> (
           let _ := note_shared_lock e how;
           shared_passage e first inside (depth - 1)
         )
+        | _           -> passage_of e first for_itself inside (depth - 1)
       | kind -> match sent_parts_of kind with
         | holds_none  -> may_cross
         | holds_first -> passage_of e first how inside (depth - 1)
@@ -375,10 +376,10 @@ let passage_of : bytes -> u32 -> arrival -> u32 -> u32 -> passage :=
 // which is outside of any body.
 let note_shared_lock : bytes -> arrival -> u32 :=
   | e how -> match how with
-    | for_itself  -> 0
     | with_others -> match load_word e crossing_open % 256 with
       | 0 -> 0
       | _ -> store_word e crossing_changed 1
+    | _           -> 0
 
 let worse : passage -> passage -> passage :=
   | left right -> match left with
@@ -389,48 +390,24 @@ let worse : passage -> passage -> passage :=
       | may_cross     -> not_told
       | not_told      -> not_told
 
-// What a function or a future retains shows in its effects. What it gives may be a
-// loan of a cell that it retains.
-let function_passage : bytes -> u32 -> u32 -> u32 -> passage :=
-  | e t result depth -> match true with
-    | _ when has_note e t note_stays -> held_back e t
-    | _ when 0 < hiding_of e t       -> not_told
-    | _ when row_has (type_effects e t) effect_state -> not_told
-    | _ -> match passage_of e result for_itself 0 (depth - 1) with
+// A function that nobody has told of may keep anything.
+let function_passage : bytes -> u32 -> arrival -> u32 -> passage :=
+  | e t how depth -> match captures_of e t with
+    | 1 -> held_back e t
+    | 2 -> not_told
+    | 0 -> match how with
+      | from_call -> later_passage e t (type_second e t) depth
+      | _         -> not_told
+    | _ -> later_passage e t (type_second e t) depth
+
+// Nobody looks into a cell without state. What is given may be a loan of one.
+let later_passage : bytes -> u32 -> u32 -> u32 -> passage :=
+  | e t result depth -> match row_has (type_effects e t) effect_state with
+    | true  -> not_told
+    | false -> match passage_of e result from_call 0 (depth - 1) with
       | may_cross     -> may_cross
       | never_crosses -> not_told
       | not_told      -> not_told
-
-let fields_passage : bytes -> u32 -> arrival -> u32 -> u32 -> passage -> passage :=
-  | e field how inside depth found -> match field with
-      | 0 -> found
-      | _ -> (
-        let part := passage_of e (field_type e field) how inside (depth - 1);
-        fields_passage e (next_field e field) how inside depth (worse found part)
-      )
-
-// The payloads of a sum or the fields of a record as declared. A parameter in them
-// stands for the argument, which is read apart.
-let declared_passage : bytes -> u32 -> arrival -> u32 -> passage :=
-  | e index how depth -> match family_record e index with
-      | true  ->
-        fields_passage e (declared_first e index) how (index + 1) depth may_cross
-      | false ->
-        payloads_passage e index (first_constructor e index) how depth may_cross
-
-let payloads_passage : bytes -> u32 -> u32 -> arrival -> u32 -> passage -> passage :=
-  | e index constructor how depth found -> (
-    let ty   := declaration_type e constructor;
-    let part := match type_kind e ty with
-      | _ when opposite (declaration_state e constructor = 2) -> not_told
-      | 10 -> passage_of e (type_first e ty) how (index + 1) (depth - 1)
-      | _  -> may_cross;
-    let all  := worse found part;
-    let next := later_constructor e index constructor;
-    match next with
-      | 0 -> all
-      | _ -> payloads_passage e index next how depth all
-  )
 
 // Whether the source writes future e here.
 let retains : bytes -> bytes -> u32 -> bool :=
@@ -452,6 +429,7 @@ let check_crossing : bytes -> u32 -> bool -> u32 -> u32 -> u32 -> u32 :=
       | false -> false;
     let _ := match answer % 4 with
       | 1 when answer = captures_stay -> refuse_capture e direct since fork
+      | 0 -> unsupported e missing_sync at
       | 1 -> refuse_capture e direct since (answer / 4)
       | 2 when answer = captures_written -> unsupported e missing_sync at
       | 2            -> unsupported e missing_sync (answer / 4)
@@ -626,9 +604,10 @@ let proven_passage : bytes -> u32 -> u32 -> u32 -> passage :=
           | false -> for_itself;
         given_crosses e t how
       )
-      | 10 when has_note e ty note_sends     -> match has_note e t note_stays with
-        | true  -> held_back e t
-        | false -> may_cross
+      | 10 when has_note e ty note_sends     -> match captures_of e t with
+        | 1 -> held_back e t
+        | 2 -> not_told
+        | _ -> may_cross
       | _ when opposite (kind = type_kind e t) -> may_cross
       | _ when opposite (holds_part kind)      -> may_cross
       | _ -> (

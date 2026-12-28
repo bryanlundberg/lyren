@@ -140,8 +140,8 @@ start with `lyren/syntax/arena.lyr`, [tree.lyr](tree.lyr) and the first six of t
 30. [forms.lyr](forms.lyr) reads the type that a tree denotes, and
     [holes.lyr](holes.lyr) refuses a lone `_` in the place of a value.
 31. [calls.lyr](calls.lyr) and [limits.lyr](limits.lyr) tell
-    [how often a function may run](calls.md). [relays.lyr](relays.lyr) tells which
-    inputs go to a task by way of another function.
+    [how often a function may run](calls.md). [relays.lyr](relays.lyr) tells
+    which functions may [cross to a task](sharing.md#functions).
 32. [kinds.lyr](kinds.lyr) binds the type parameters that braces name, and
     [polymorphic.lyr](polymorphic.lyr) reads the types of
     [polymorphic inputs](declarations.md#polymorphic-inputs), from which
