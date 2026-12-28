@@ -10,6 +10,15 @@ Suite 75 tests [`next_coda`](../../../../lyren/coda/README.md) end-to-end.
    `//coda/graph:verify`. Its `main` value in `//coda/graph:evaluate` is
    compared directly against the Lyren reference evaluator (`next_run` +
    `next_observe`).
+   In [`bitwise`](programs.txt), `mix_u16` takes five steps for three bitwise
+   operations, a shift and a return. The old [lowering](../../../../lyren/coda/ops.lyr)
+   masked each intermediate result and took eight. The left shift in
+   `shift_u8` still has to wrap 264 to 8 before the right shift gives 4.
+   In [`bit_widths`](effect_programs.txt), the mask −64 selects just the
+   sign bit of an `i7`, while 63 selects the other six bits. Both neighboring
+   values outside that range must fail conversion. Complementing the low
+   32 bits set in a `u33` leaves only bit 32 set, as the two words of
+   [`bit_flip_high`](cases.txt) show.
    In [`bounded`](programs.txt), `bounded_cost` gives `ovf_all_i8` ten units of
    fuel for three operations, three offsets from the signed minimum, three
    unsigned comparisons and the return. The previous

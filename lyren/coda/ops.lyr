@@ -22,9 +22,8 @@ let lower_prefix : bytes -> bytes -> bytes -> u32 -> u32 -> (u32, u32) :=
         match ir_goes_on e f with
           | false -> (0, 0)
           | true  -> (
-            let ones := emit_all_ones e f (coda_is_wide e ty) at;
-            let raw  := emit_binary e f op_xor v ones at;
-            ir_vlist_one e f (emit_normalize e f raw ty at) at
+            let mask := emit_complement_mask e f ty at;
+            ir_vlist_one e f (emit_binary e f op_xor v mask at) at
           )
       )
       | _ when numeral_node b node ->
@@ -86,6 +85,8 @@ let lower_arith :
       )
   )
 
+// Both operands have the same integer type. Above its width, &, | and ^
+// combine two zeros or repeat the operation on the two sign bits.
 let lower_bitwise :
   bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
   | b e f node left right op at -> (
@@ -100,10 +101,7 @@ let lower_bitwise :
         let vr := lower_scalar b e f right at;
         match ir_goes_on e f with
           | false -> (0, 0)
-          | true  -> (
-            let raw := emit_binary e f op vl vr at;
-            ir_vlist_one e f (emit_normalize e f raw ty at) at
-          )
+          | true  -> ir_vlist_one e f (emit_binary e f op vl vr at) at
       )
   )
 
@@ -545,10 +543,14 @@ let lower_scalar : bytes -> bytes -> bytes -> u32 -> u32 -> u32 :=
       | _             -> unsupported e missing_expression at
   )
 
-let emit_all_ones : bytes -> bytes -> bool -> u32 -> u32 :=
-  | e f wide at -> match wide with
-    | true  -> emit_const64 e f 4294967295 4294967295 at
-    | false -> emit_const32 e f 4294967295 at
+// Flip the sign extension too, but leave unsigned padding zero.
+// Without a marked width, keep the original whole-word complement.
+let emit_complement_mask : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | e f ty at -> match coda_int_width e ty with
+    | 0 -> emit_const32 e f 4294967295 at
+    | _ when opposite (coda_int_signed e ty) -> coda_emit_max e f ty at
+    | w when 32 < w -> emit_const64 e f 4294967295 4294967295 at
+    | _             -> emit_const32 e f 4294967295 at
 
 let emit_bool_not : bytes -> bytes -> u32 -> u32 -> u32 :=
   | e f vid at -> (
