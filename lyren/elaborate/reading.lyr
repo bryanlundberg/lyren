@@ -15,8 +15,8 @@ let env.deps.prover.goals
 let env.deps.prover.search
 let env.deps.prover.steps
 
-// What the note of a place says, see settle.lyr. The note of a binder is a step, whose
-// number is far below these.
+// What the note of a place says, see settle.lyr. A binder, an ordinary assignment
+// and a match arm keep steps below these numbers for observations.lyr.
 let note_wanted  := 65535
 
 let note_proved  := 65534
@@ -228,7 +228,7 @@ let read_name : bytes -> bytes -> bytes -> u32 -> u32 :=
           let _ := use_name b e node;
           match note_of e binder with
             | 0 -> (
-              let step := input_value b e p binder;
+              let step := input_step b e p binder;
               let _    := note e binder step;
               step
             )
@@ -253,6 +253,29 @@ let steady : bytes -> bytes -> u32 -> bool :=
         | _ -> true
       | _ -> false
   )
+
+// A Boolean input makes one choice for every use, even across several
+// observations of a place written in a match.
+let input_step : bytes -> bytes -> bytes -> u32 -> u32 :=
+  | b e p binder -> match boolean_input b e binder with
+    | false -> input_value b e p binder
+    | true  -> (
+      let choice := steps.add_below p 2;
+      steps.add_number p 1 steps.exact_form |> steps.compare p steps.less choice
+    )
+
+let boolean_input : bytes -> bytes -> u32 -> bool :=
+  | b e binder -> match true with
+    | _ when binder = 0 -> false
+    | _ when opposite (type_kind e (stated_type b e binder) = type_bool) -> false
+    | _ when opposite (steady b e binder) -> false
+    | _ -> whole_input b binder (load_word e clause_inputs)
+
+let whole_input : bytes -> u32 -> u32 -> bool :=
+  | b binder input -> match input with
+    | 0 -> false
+    | _ when named_input b input = binder -> true
+    | _                                   -> whole_input b binder (next_sibling b input)
 
 // A minus right before a number makes a numeral, which is 0 less that number. The mark
 // of its type is on the whole. The prefix ! denies a truth value.
@@ -519,28 +542,6 @@ let read_tuple : bytes -> bytes -> bytes -> u32 -> u32 :=
         | _ -> steps.add_unread p
     )
 
-// let x := e; names the value of e in what follows. The last part gives the value.
-let read_sequence : bytes -> bytes -> bytes -> u32 -> u32 :=
-  | b e p part -> (
-    let next := next_sibling b part;
-    match node_kind b part with
-      | 22 -> (
-        let pattern := first_child b part;
-        let step    := read_operand b e p (last_sibling b pattern);
-        let _       := read_pattern b e p pattern (steps.known step);
-        let _       := start_place b e p pattern (last_sibling b pattern);
-        match next with
-          | 0 -> step
-          | _ -> read_sequence b e p next
-      )
-      | _  -> (
-        let step := read_value b e p part;
-        match next with
-          | 0 -> step
-          | _ -> read_sequence b e p next
-      )
-  )
-
 // xs[i] := e; reads e, then i. The local that x := e; or x.y := e; writes was lent
 // exclusively, so each use of it reads another value, see read_name. If one ever were
 // not, a local would hold several values, so no question gets an answer. A direct
@@ -550,6 +551,9 @@ let read_write : bytes -> bytes -> bytes -> u32 -> u32 :=
   | b e p node -> (
     let place := unwrapped b (first_child b node);
     let given := read_value b e p (next_sibling b (first_child b node));
+    let _     := match note_of e node with
+      | 0 -> note e node given
+      | _ -> 0;
     let named := match refined_row e node with
       | 0 -> (0, 0)
       | _ -> write_step b e p node place given;

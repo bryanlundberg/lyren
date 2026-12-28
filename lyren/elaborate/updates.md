@@ -75,6 +75,28 @@ error, and one of any other name an ownership error.
 - Unsupported are a value that holds a loan, a linear value, a future, a provider or an
   atomic, a value of a type parameter and a write through a loan in a field.
 
+## Evidence across mutation
+
+For a copy of a `nat`, [observations.lyr](observations.lyr) follows the place from
+its local `mut` binding in the same sequence. A store gives the place the value
+of its right side. A saved copy keeps its own value. For a field, a write to a
+sibling preserves it and a record written to a parent supplies new fields by
+label. Simultaneous assignment uses the values saved before any write.
+
+After an unguarded match with two arms on a Boolean input, each arm relates the
+copy to the last store on that path. An arm without a write carries the entering
+value. A bound must hold on both paths. The checker gives up the connection on
+an unknown use such as lending the place to a call. An unrelated suspension
+leaves a private place alone.
+
+The [effect row](effects.md) can include a bounds check for an immediate copy
+after storing an unconstrained input. A proof about that input keeps the
+decision for the prover. Inferring a check for a mix of known and unknown
+values after a join is still unsupported.
+
+See [chapter 26](../.x/spec/26-destruction.md#evidence-across-mutation) and
+[MEM.FACT](../.x/tests/ownership/evidence/).
+
 ## Places without a first value
 
 `let x : t := mut mem.uninit;` reserves a place that holds nothing yet, by [chapter

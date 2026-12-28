@@ -235,7 +235,9 @@ proofs of a unit and gives it the verdict `internal` if they are in doubt.
 [cases.lyr](cases.lyr) what its clauses say of a state with a payload,
 [current.lyr](current.lyr) what is in a place now,
 [place_paths.lyr](place_paths.lyr) which place is a part of another one and
-[starts.lyr](starts.lyr) what a new record puts there. After masks.lyr come these.
+[starts.lyr](starts.lyr) what a new record puts there.
+[observations.lyr](observations.lyr) follows [copies of natural numbers](updates.md#evidence-across-mutation)
+through stores and matches. After masks.lyr come these.
 
 1. [scope.lyr](scope.lyr) and spellings.lyr, the eleventh of the list above, find the
    declaration that a name in a layout query refers to.

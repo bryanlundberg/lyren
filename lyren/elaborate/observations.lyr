@@ -1,0 +1,286 @@
+// Evidence across mutation, chapter 26. At a copy, follow the stores to just the
+// requested place since its local began. A store names the step of its right side,
+// never another evaluation of it. The copy keeps that step even after another write.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes, slack)
+
+let read_sequence : bytes -> bytes -> bytes -> u32 -> u32 :=
+  | b e p first -> read_parts_from b e p first first
+
+let read_parts_from : bytes -> bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b e p start part -> (
+    let next := next_sibling b part;
+    let step := match node_kind b part with
+      | 22 -> (
+        let pattern := first_child b part;
+        let value   := last_sibling b pattern;
+        let given   := read_operand b e p value;
+        let step    := copied_value b e p start part value given;
+        let _       := read_pattern b e p pattern (steps.known step);
+        let _       := start_place b e p pattern value;
+        step
+      )
+      | 25 -> (
+        let wrote := read_value b e p part;
+        let value := next_sibling b (first_child b part);
+        let _     := match note_of e part with
+          | 0 -> 0
+          | given when given < note_refined ->
+            note e part (copied_step b e p start part value given)
+          | _                               -> 0;
+        wrote
+      )
+      | _  -> read_value b e p part;
+    match next with
+      | 0 -> step
+      | _ -> read_parts_from b e p start next
+  )
+
+// Simultaneous assignment first binds a tuple of saved values (together.lyr).
+// Only plain projections can be read in any order.
+let copied_value : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b e p start stop written given -> (
+    let node := unwrapped b written;
+    match node_kind b node = tree_tuple with
+      | false -> copied_step b e p start stop node given
+      | true  -> match copies_only b e (first_child b node) with
+        | false -> given
+        | true  -> copied_tuple b e p start stop (first_child b node) given
+  )
+
+let copies_only : bytes -> bytes -> u32 -> bool :=
+  | b e part -> match part with
+    | 0 -> true
+    | _ when copy_root b e (unwrapped b part) = 0 -> false
+    | _ when opposite (integer_form e (stated_type b e part) = integer_exact) -> false
+    | _ -> copies_only b e (next_sibling b part)
+
+let copied_tuple : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b e p start stop part given -> match part with
+    | 0 -> 0
+    | _ when slack () < reading_calls -> given
+    | _ -> (
+      let (one, rest) := steps.components p (steps.known given);
+      let step := copied_step b e p start stop part (steps.step_of p one);
+      copied_tuple b e p start stop (next_sibling b part) (steps.step_of p rest)
+        |> steps.add_pair p step
+    )
+
+let copied_step : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b e p start stop written given -> (
+    let node := unwrapped b written;
+    let root := copy_root b e node;
+    match true with
+      | _ when root = 0                 -> given
+      | _ when slack () < reading_calls -> given
+      | _ when opposite (integer_form e (stated_type b e node) = integer_exact) ->
+        given
+      | _ -> match initial_store b e start stop root with
+        | 0 -> given
+        | binding -> (
+          let value := lent_value b e (last_sibling b (first_child b binding));
+          let step  := stored_part b e p node root value;
+          match stores_until b e p (next_sibling b binding) stop root node step with
+            | 0     -> given
+            | known -> known
+        )
+    )
+
+let copy_root : bytes -> bytes -> u32 -> u32 :=
+  | b e node -> match node_kind b node with
+    | 1 -> local_binder e node
+    | 26 when step_count b node 0 < most_steps -> field_root b e node
+    | _                                        -> 0
+
+// A loan can already have writers. Only a new place in this sequence starts a trace.
+let initial_store : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b e part stop root -> match true with
+    | _ when part = stop -> 0
+    | _ when part = 0    -> 0
+    | _ when opposite (elaborate_step e (node_start b part)) -> 0
+    | _ when node_kind b part = tree_binding ->
+      match plain_name b (first_child b part) = root with
+        | false -> initial_store b e (next_sibling b part) stop root
+        | true  -> match type_kind e (stated_type b e root) with
+          | 9 -> 0
+          | 8 -> 0
+          | _ when lent_value b e (last_sibling b (first_child b part)) = 0 -> 0
+          | _                                                               -> part
+    | _ -> initial_store b e (next_sibling b part) stop root
+
+// A field of a record literal, in the order of the labels of the load.
+let stored_part : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b e p node place value -> match value with
+    | 0 -> 0
+    | _ -> (
+      let field := projected_value b e node place value;
+      match field with
+        | 0 -> 0
+        | _ -> stored_number b e p field
+    )
+
+let projected_value : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b e node place value -> match true with
+    | _ when slack () < reading_calls     -> 0
+    | _ when node_kind b node = tree_name -> match node_kind b place = tree_name with
+      | true  -> unwrapped b value
+      | false -> 0
+    | _ when same_path b e node place     -> unwrapped b value
+    | _ -> (
+      let parent := projected_value b e (holder_of b node) place value;
+      match node_kind b parent = tree_tuple with
+        | true  -> initial_field b (first_child b parent) (last_step b node)
+        | false -> 0
+    )
+
+let initial_field : bytes -> u32 -> u32 -> u32 :=
+  | b part name -> match part with
+    | 0 -> 0
+    | _ when field_name b part = 0 -> 0
+    | _ when same_name b name (field_name b part) ->
+      unwrapped b (field_initializer b part)
+    | _ -> initial_field b (next_sibling b part) name
+
+let stored_number : bytes -> bytes -> bytes -> u32 -> u32 :=
+  | b e p node -> match node_kind b node with
+    | 1 -> match local_binder e node with
+      | 0 -> 0
+      | binder when steady b e binder -> read_name b e p node
+      | _                             -> 0
+    | 2 when word_numeral b node ->
+      steps.add_number p (word_value b node) steps.exact_form
+    | 7 -> (
+      let head := first_child b node;
+      let arg  := only_argument b node;
+      match true with
+        | _ when arg = 0 -> 0
+        | _ when opposite (node_kind b head = tree_name)            -> 0
+        | _ when opposite (marked_meaning e head = prelude_meaning) -> 0
+        | _ when opposite (word_code b head = word_nat)             -> 0
+        | _ when plain_count b arg ->
+          steps.add_number p (word_value b arg) steps.exact_form
+        | _                        -> 0
+    )
+    | _ -> 0
+
+let stores_until :
+  bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b e p part stop root node step -> match true with
+    | _ when part = stop -> step
+    | _ when part = 0    -> 0
+    | _ when opposite (elaborate_step e (node_start b part)) -> 0
+    | _ when slack () < reading_calls -> 0
+    | _ -> (
+      let after := after_store b e p part root node step;
+      match after with
+        | 0 -> 0
+        | _ -> stores_until b e p (next_sibling b part) stop root node after
+    )
+
+let after_store : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b e p part root node step -> (
+    let first := first_child b part;
+    let place := unwrapped b first;
+    match node_kind b part with
+      | 25 when copy_root b e place = root -> (
+        let value := unwrapped b (next_sibling b first);
+        match true with
+          | _ when same_path b e node value -> match same_path b e node place with
+            | true  -> step
+            | false -> 0
+          | _ when uses_root b e value root -> 0
+          | _ when same_path b e node place -> match stored_number b e p value with
+            | 0     -> match note_of e part with
+              | known when known < note_refined -> known
+              | _                               -> 0
+            | known -> known
+          | _ when node_kind b place = tree_name -> stored_part b e p node place value
+          | _ when node_kind b node = tree_name  -> 0
+          | _ when compare_parts b e node place = parts_apart -> step
+          | _ -> stored_part b e p node place value
+      )
+      | 22 -> (
+        let value := unwrapped b (last_sibling b first);
+        let (name, _) := pattern_parts b first;
+        match true with
+          | _ when opposite (uses_root b e value root) -> step
+          | _ when node_kind b value = tree_match ->
+            join_stores b e p value root node step
+          | _ when node_kind b value = tree_tuple ->
+            match copies_only b e (first_child b value) with
+              | true  -> step
+              | false -> 0
+          | _ when copy_root b e value = root     ->
+            match integer_form e (stated_type b e name) = integer_exact with
+              | true  -> step
+              | false -> 0
+          | _                                     -> 0
+      )
+      | _ when uses_root b e part root -> 0
+      | _                              -> step
+  )
+
+// An unaccounted use may lend the local, including to a closure or a future.
+let uses_root : bytes -> bytes -> u32 -> u32 -> bool :=
+  | b e node root -> match node_kind b node with
+    | _ when opposite (elaborate_step e (node_start b node)) -> true
+    | 1 -> local_binder e node = root
+    | _ -> children_use b e (first_child b node) root
+
+let children_use : bytes -> bytes -> u32 -> u32 -> bool :=
+  | b e child root -> match child with
+    | 0 -> false
+    | _ when uses_root b e child root -> true
+    | _                               -> children_use b e (next_sibling b child) root
+
+// For an exhaustive pair of unguarded arms, the second runs exactly when
+// the first pattern fails. Reuse the test that read_arms put on that edge.
+let join_stores : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b e p value root node step -> (
+    let first   := first_arm b value;
+    let other   := next_sibling b first;
+    let subject := unwrapped b (first_child b value);
+    match true with
+      | _ when slack () < reading_calls -> 0
+      | _ when other = 0                -> 0
+      | _ when 0 < next_sibling b other -> 0
+      | _ when 0 < clause_guard b first + clause_guard b other       -> 0
+      | _ when opposite (node_kind b subject = tree_name)            -> 0
+      | _ when opposite (boolean_input b e (local_binder e subject)) -> 0
+      | _ when note_of e first = 0 -> 0
+      | _ -> (
+        let left  := arm_store b e p first root node step;
+        let right := arm_store b e p other root node step;
+        match true with
+          | _ when left = 0     -> 0
+          | _ when right = 0    -> 0
+          | _ when left = right -> left
+          | _                   -> either_store p (note_of e first) left right
+      )
+  )
+
+let arm_store : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b e p arm root node step -> (
+    let body := unwrapped b (arm_value b arm);
+    match node_kind b body = tree_sequence with
+      | true  -> stores_until b e p (first_child b body) 0 root node step
+      | false -> after_store b e p body root node step
+  )
+
+// Tono can check a model of disjunctions of single comparisons.
+let either_store : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | p flag left right -> (
+    let result := steps.add_free p steps.exact_form;
+    let _      := on_edge p (steps.deny p flag) result left;
+    let _      := on_edge p flag result right;
+    result
+  )
+
+let on_edge : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | p absent result value -> (
+    let lo := steps.compare p steps.atmost value  result;
+    let hi := steps.compare p steps.atmost result value;
+    let _  := steps.hold p (steps.add_either p absent lo);
+    steps.hold p (steps.add_either p absent hi)
+  )

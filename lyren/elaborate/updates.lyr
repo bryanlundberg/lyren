@@ -416,3 +416,45 @@ let left_empty : bytes -> u32 -> bool :=
   | e index -> match is_mutable e (index + 1) with
     | true  -> binding_moved e index
     | false -> false
+
+// When a copy immediately follows a whole store, it has the same range as
+// the stored input. The effect row needs to know this before settling.
+let bind_after : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b e binding previous -> (
+    let open  := copies_open b e binding previous;
+    let index := bind_element b e binding;
+    let _     := match open with
+      | true  -> open_copy b e binding index
+      | false -> 0;
+    index
+  )
+
+let copies_open : bytes -> bytes -> u32 -> u32 -> bool :=
+  | b e binding previous -> match previous with
+    | 0 -> false
+    | _ when opposite (node_kind b previous = tree_assignment) -> false
+    | _ -> (
+      let place := first_child b previous;
+      let value := next_sibling b place;
+      let from  := declaration_body b (first_child b binding);
+      let dest  := named_local b e place;
+      let input := named_local b e value;
+      let ty    := noted_type e (unwrapped b place);
+      match true with
+        | _ when dest = 0  -> false
+        | _ when input = 0 -> false
+        | _ when opposite (named_local b e from = dest) -> false
+        | _ when is_mutable e input -> false
+        | _ when opposite (integer_form e ty = integer_exact) -> false
+        | _                                                   -> zero_state e input = 1
+    )
+
+let open_copy : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b e binding index -> match true with
+    | _ when elaborate_failed e                 -> 0
+    | _ when opposite (index < binding_count e) -> 0
+    | _ when opposite (binding_name e index = first_child b (first_child b binding)) ->
+      0
+    | _ when integer_form e (resolve e (binding_type e index)) = integer_exact ->
+      note_zero e (index + 1) 1
+    | _                                                                        -> 0

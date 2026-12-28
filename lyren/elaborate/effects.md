@@ -247,8 +247,9 @@ with which a [handler](handlers.md) answers a request, which may not fail.
 
 The prover answers only when all types are known, so a row that the body gives cannot
 wait for it. Where no row is written, an index, a bound of a range, the count of a shift
-or a number to convert gets a check if it is an input or a name of an arm and nothing in scope speaks
-of its value: `| (i : u32) -> xs[i]` has `fail bounds` in its row, and
+or a number to convert gets a check if it is an input, a name of an arm or an immediate
+[copy of a stored input](updates.md#evidence-across-mutation) and nothing in scope
+speaks of its value. For example, `| (i : u32) -> xs[i]` has `fail bounds` in its row, and
 `with attempt (xs[i])` catches it. `| (n : u32) -> u8 n` has `fail out_of_range`. Any
 other place there without a proof is unsupported, and so is one beside a value that has
 to be used.

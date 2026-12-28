@@ -328,7 +328,10 @@ fails shows its exit status, never a verdict.
   prints `, zero (...)` for a single-clause `target`, which `zero` compares.
 - A rejection must print the word of its rule at an offset within the text
   of its `at`, as in `rejected scope@13`. The checker's
-  [report.lyr](../../elaborate/report.lyr) names the words. `scope` covers
+  [report.lyr](../../elaborate/report.lyr) names the words. At a call that needs
+  a proof, `missing_evidence` and `refuted_precondition` give `evidence` at the
+  call (MEM.FACT.002 and 005). An index known to equal the length gives
+  `out_of_range`, reported as `type` at the index (MEM.FACT.028). `scope` covers
   `unbound_name`, `unbound_index` and `forward_reference` at the earlier use
   (INF.NAME.004, 008 and 021), as well as `private_name`, `duplicate_name` and
   `misplaced_import` (LIB.MOD.004, 007 and 006), and `unsolved_hole` at a lone `_`
