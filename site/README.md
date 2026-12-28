@@ -121,8 +121,9 @@ the project printed. The pages about dependent types, from 66 on, show programs 
 show programs of [std](guide/examples/std). [Another test](../tests/next/guide/series.lyr)
 compares them with these files and with the transcript of their answers. A row of a table
 that starts with a function, as `option.map`, has the type that its module declares.
-When adding a topic, raise `page_count`, then update the chapter search terms and the
-[frame tests](tests/frames.lyr).
+When adding a topic, raise `page_count`, for a proof `library_start` as well, and add
+its slug, title and search words. The [frame tests](tests/frames.lyr) count from these
+two numbers.
 A page that moves gets lines in [public/_redirects](public/_redirects), one with and one
 without the last slash.
 
