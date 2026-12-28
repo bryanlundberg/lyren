@@ -283,10 +283,10 @@ The [transcript](../../tests/next/untyped/transcript.txt) shows each form.
 
 ### In the command
 
-`lyr check` shows the same items with the same codes, as errors or
-warnings. Only a missing `)`, `]` or `}` reads differently there, since a line of it
-shows one place alone. It stands at the sign that nothing closes, as
-`This ( has no ) that closes it. Since times takes 2 inputs, write (times 2 3)`.
+`lyr check` shows the same items with the same codes, as errors or warnings, such as
+`Expected } to close the hole on its line`. Only a missing close of a group reads
+differently there, since a line of it shows one place alone. It stands at the sign that
+nothing closes, as `This ( has no ) that closes it. Since times takes 2 inputs, write (times 2 3)`.
 [inputs.lyr](inputs.lyr) counts these inputs in the tree, as no checker sees a unit with
 an open group. It says so only of a name that the unit declares once and binds nowhere
 else, whose result cannot be a function, and only for the first 12 calls that it looks
