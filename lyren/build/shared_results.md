@@ -104,24 +104,33 @@ other build products or the selection of native processor suites.
 
 ### Local cost check
 
-On an Apple M5 with the macOS arm64 boot driver, copy the
+Measured on an Apple M5 with the macOS arm64 boot driver from the integration
+of 7e30e8f52 with 98df117a1. To repeat the file tests, copy the
 [small suite](../../tests/example-suite.lyr) and the
 [recursive suite](tests/recursive.lyr) to a private directory as `tiny.lyr`
 and `suite.lyr`. Warm each once without sharing, then run a writer with
-an empty slot (15.19 ms and 96.46 ms respectively). Leave the store alone.
+an empty slot (18.01 ms and 244.17 ms respectively). Leave the store alone.
 Apply each edit independently to `suite.lyr`. Alternate the order of the
 plain and read-only commands over 11 pairs per row. Compare stdout and
 check stderr for each hit. Median wall times include startup and compilation.
 
 | S0 input | Plain | Reader | Reader min–max | Hits |
 | --- | ---: | ---: | ---: | ---: |
-| Small | 15.40 ms | 15.01 ms | 14.69–15.69 ms | 0/11 |
-| Recursive, unchanged | 90.48 ms | 15.95 ms | 15.46–16.90 ms | 11/11 |
-| Unused `write x` changed to `write (x + 3)` | 88.67 ms | 15.82 ms | 15.13–16.55 ms | 11/11 |
-| Live `x + x` changed to `x * 2` | 91.42 ms | 90.53 ms | 87.57–99.82 ms | 0/11 |
+| Small | 16.17 ms | 16.70 ms | 14.47–23.99 ms | 0/11 |
+| Recursive, unchanged | 91.49 ms | 22.50 ms | 20.28–33.88 ms | 11/11 |
+| Unused `write x` changed to `write (x + 3)` | 91.96 ms | 20.84 ms | 18.69–33.86 ms | 11/11 |
+| Live `x + x` changed to `x * 2` | 92.36 ms | 91.08 ms | 88.11–103.34 ms | 0/11 |
+| Label, unchanged | 86.09 ms | 21.43 ms | 20.26–33.28 ms | 11/11 |
+| Label, unused multiplier changed | 89.42 ms | 20.68 ms | 19.59–22.29 ms | 11/11 |
+
+For the two label rows, use `//app:spec` in a fresh copy of the
+[native replay's](tests/inline_results.lyr) `result_workspace`. Seed it with
+a writer (212.24 ms for the 45,329-byte image). Follow each unchanged pair
+with a read-only audit (104.34 ms median). Then replace `n * 3735928559`
+in `shared/constant.lyr` with `n * 733` and repeat the pairs without audits.
 
 The reader still builds the image. The short suite shows the cost of a
-miss. Both passes of `lyr ci check --jobs 4` passed 546 cases locally
+miss. Both passes of `lyr ci check --jobs 4` passed 557 cases locally
 with zero report restores. The recursive workload measures a potential
 saving for compute-heavy suites, with no measured saving for this CI task.
 
