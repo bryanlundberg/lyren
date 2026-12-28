@@ -22,6 +22,11 @@ and [overfull](overfull.lyr) grow a string by 16 bytes at a time. Doubling it
 instead leaves free rooms that the later texts can reuse, moving the boundary
 that the two programs measure.
 
+With 16 MiB the first run of a program has
+[fuel](../../../lyren/generate/program.md) for 80 billion instructions. If it needs
+more, the run through Coda is compared with `NAME.256.out`, and the replay asks for that
+file.
+
 On Linux on x86-64 each program is built a second time
 [through Coda](../../../lyren/generate/program.md#through-coda) and has to do the same.
 The suite fails if fewer than 110 runs go through Coda. Raise the number in replay.lyr
