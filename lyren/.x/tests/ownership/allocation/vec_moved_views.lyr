@@ -1,7 +1,8 @@
 // MEM.ALLOC - 43 and 26, views of texts that move between vecs and functions. A vec
 // that takes elements of another one by vec.pour takes on the loans that the other one
 // keeps, see vec_texts.lyr for push and writes, and a function that a vec is lent to or
-// that gives one back keeps the loans of its elements by its type.
+// that gives one back keeps the loans of its elements by its type. So does a generic
+// function of a vec a, whose a the caller's views stand for.
 
 // vec.pour 0 xs ys moves every element of xs into ys, which takes on the loan.
 let view_poured := (
@@ -195,5 +196,146 @@ let given_back_outlives := (
     rule := escaping_loan,
     at := (line := 15, text := "both (string.view first) (string.view first)"),
     message := "names would keep the views of first after first ends.",
+  ),
+)
+
+// A generic helper puts what it is given into a vec that the caller lends it, and the
+// caller's vec takes on the loan of the view there.
+let generic_push := (
+  id := "MEM.ALLOC.774",
+  source := raw """
+    let r := arena 8
+
+    let keep : a -> mut (vec a) -> () / alloc, state :=
+      | x xs -> (
+        let _ := vec.push x xs;
+        ()
+      )
+
+    let main : () -> u32 / alloc, state, fail bounds :=
+      | () -> (
+        let text : string  := "kept";
+        let xs   : vec str := mut (vec.empty_in r ());
+        keep (string.view text) xs;
+        str.len xs[0]
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (status := pass, value := "4", native := pass),
+)
+
+// A generic function gives back a vec of what it was given, which keeps the loan by
+// its type.
+let generic_wrap := (
+  id := "MEM.ALLOC.775",
+  source := raw """
+    let r := arena 8
+
+    let wrap : a -> vec a / alloc :=
+      | x -> (
+        let xs := mut (vec.empty_in r ());
+        vec.push x xs;
+        xs
+      )
+
+    let main : () -> u32 / alloc, fail bounds :=
+      | () -> (
+        let text : string := "kept";
+        let words := wrap (string.view text);
+        str.len words[0]
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (status := pass, value := "4", native := pass),
+)
+
+let generic_push_older := (
+  id := "MEM.ALLOC.776",
+  source := raw """
+    let r := arena 8
+
+    let keep : a -> mut (vec a) -> () / alloc, state :=
+      | x xs -> (
+        let _ := vec.push x xs;
+        ()
+      )
+
+    let main : () -> u32 / alloc, state, fail bounds :=
+      | () -> (
+        let xs   : vec str := mut (vec.empty_in r ());
+        let text : string  := "kept";
+        keep (string.view text) xs;
+        str.len xs[0]
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := escaping_loan,
+    at := (line := 13, text := "(string.view text) xs;"),
+    message := "xs ends after text, so keep would leave the view of text in it.",
+  ),
+)
+
+let generic_wrap_escapes := (
+  id := "MEM.ALLOC.777",
+  source := raw """
+    let r := arena 8
+
+    let wrap : a -> vec a / alloc :=
+      | x -> (
+        let xs := mut (vec.empty_in r ());
+        vec.push x xs;
+        xs
+      )
+
+    let escape : () -> vec str / alloc :=
+      | () -> (
+        let text : string := "gone";
+        wrap (string.view text)
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := escaping_loan,
+    at := (line := 13, text := "wrap (string.view text)"),
+    message := "The vec keeps the view of text, which ends with the function.",
+  ),
+)
+
+let generic_pop_escapes := (
+  id := "MEM.ALLOC.778",
+  source := raw """
+    let r := arena 8
+
+    let first : mut (vec a) -> option a / state :=
+      | xs -> vec.pop xs
+
+    let escape : () -> option str / alloc, state :=
+      | () -> (
+        let text : string  := "kept";
+        let xs   : vec str := mut (vec.empty_in r ());
+        vec.push (string.view text) xs;
+        first xs
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := escaping_loan,
+    at := (line := 11, text := "first xs"),
+    message := "first gives back the view of text, which ends with the function.",
   ),
 )

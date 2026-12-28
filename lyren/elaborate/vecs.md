@@ -133,12 +133,15 @@ let main :=
   `text` ends, a move of `text` while the vec is used later is an ownership error, and
   what `vec.pop`, an index or a view of the vec gives back keeps the loans, so none of
   them leaves the place that `text` ends with. `vec.pour n ys xs` gives `xs` what `ys`
-  took on, where a local names each of them, so a vec of literals pours too. A vec
-  behind an input or in a capture and a view of a temporary stay unsupported, and so
-  does `mem.swap` of such a vec. See the
+  took on, where a local names each of them, so a vec of literals pours too. A use of a
+  generic function of `vec a`, as `keep : a -> mut (vec a) -> ()` or `wrap : a -> vec a`,
+  may let `a` be such a text: the caller's vec takes on the loans of the arguments, and
+  what the function gives back keeps them by its type (`vec_known`). A vec behind an
+  input or in a capture and a view of a temporary stay unsupported, and so does
+  `mem.swap` of such a vec. See the
   [texts](../.x/tests/ownership/allocation/vec_texts.lyr), MEM.ALLOC.730–733 and
   750–766, and the [views that move](../.x/tests/ownership/allocation/vec_moved_views.lyr),
-  767–773.
+  767–778.
 - **Vecs of vecs.** A `vec (vec t)` owns the vecs in it, and so does one
   whose elements are records, options or sums with vecs. Each vec has the arena of
   its own provider, which must last as long as the vec that it goes into. `vec.push
