@@ -11,7 +11,7 @@ Suite 75 tests [`next_coda`](../../../../lyren/coda/README.md) end-to-end.
    compared directly against the Lyren reference evaluator (`next_run` +
    `next_observe`).
    [Pointer guards](pointer_programs.txt) run in both modes. Library mode writes
-   the module for the eight [cases](cases.txt) before the runner reads them.
+   the module for the twelve [cases](cases.txt) before the runner reads them.
    Program mode also compares the entry point with the evaluator.
    In [`bitwise`](programs.txt), `mix_u16` takes five steps for three bitwise
    operations, a shift and a return. The old [lowering](../../../../lyren/coda/ops.lyr)
