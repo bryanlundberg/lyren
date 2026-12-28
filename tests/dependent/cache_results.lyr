@@ -37,26 +37,29 @@ let compose := opaque
       chain (second (f x a).0 (f x a).1 (f x b).1).1 (first x a b).1
     )
 
-// Model the transitive user computation as a tree. The compiler boundary
-// must classify every primitive and include every callee. If any leaf
-// might use an ambient capability, the corresponding branch lacks evidence.
+// Model a finite execution with its unused definitions. Only a declaration
+// outside the call closure may stand on the right of unused. A live branch
+// needs evidence for both callees, including in tail position.
 let code : type 0 := (
   | local    (nat -> nat)
   | external step
   | sequence (code, code)
+  | unused   (code, code)
 )
 
 let meaning :=
   | (p : code) : step ->
     elim (| (q : code) -> step) lift (| (f : step) -> f) (
       | (args : (code, code)) (f g : step) -> follow f g
-    ) p
+    ) (| (args : (code, code)) (f g : step) -> f) p
 
 let closed :=
   | (p : code) : type 0 ->
     elim (| (q : code) -> type 0) (
       | (f : nat -> nat) -> 0 = 0
-    ) (| (f : step) -> pure f) (| (args : (code, code)) (a b : type 0) -> (a, b)) p
+    ) (| (f : step) -> pure f) (
+      | (args : (code, code)) (a b : type 0) -> (a, b)
+    ) (| (args : (code, code)) (a b : type 0) -> a) p
 
 let certify :=
   | (p : code) : (closed p -> pure (meaning p)) ->
@@ -66,6 +69,10 @@ let certify :=
       | (args : (code, code)) (left : closed args.0 -> pure (meaning args.0))
         (right : closed args.1 -> pure (meaning args.1)) (h : closed (sequence args)) ->
           compose (meaning args.0) (meaning args.1) (left h.0) (right h.1)
+    ) (
+      | (args : (code, code)) (left : closed args.0 -> pure (meaning args.0))
+        (right : closed args.1 -> pure (meaning args.1)) (h : closed (unused args)) ->
+          left h
     ) p
 
 // Only the successful branch of the original runner can issue this row.
@@ -93,6 +100,9 @@ let certified_replay := opaque
 
 let read_state :=
   | (x s : nat) : (nat, nat) -> (s, s)
+
+let dead_reader :=
+  | (f : nat -> nat) : closed (unused (local f, external read_state)) -> refl
 
 let change_state :=
   | (x s : nat) : (nat, nat) -> (x, s + 1)

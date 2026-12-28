@@ -17,11 +17,11 @@ let suite : dialect_choice -> u32 -> u32 -> u32 -> u32 :=
 
 let suite_in_s0 : u32 -> u32 -> u32 -> u32 :=
   | dir path plan -> (
-    let input    := file_suite_input path;
-    let unit     := suite_unit path input;
+    let input := file_suite_input path;
+    let (unit, trusted) := prepared_suite (analyze suite_tool path input);
     let expanded := literal expanded_suite;
     match plan with
-      | 0 -> tested_suite path input (c0_unit expanded unit)
+      | 0 -> tested_suite path input (c0_unit expanded unit) (file_unit (unit, trusted))
       | _ -> (
         let output := join dir (append (literal ".work/") plan);
         let _      := publish_code output (native_code unit expanded);
@@ -32,10 +32,8 @@ let suite_in_s0 : u32 -> u32 -> u32 -> u32 :=
 // The runtime, LF, then the suite the translator lowered. When a suite asks
 // for memory, the header is the first line of the answer. It opens the unit, on
 // the first line of the runtime, so no line moves.
-let suite_unit : u32 -> u32 -> u32 :=
-  | path source -> with_runtime (analyze suite_tool path source)
-
-let with_runtime : u32 -> u32 :=
+// Only the runtime is trusted. Keep the user memory line outside its span.
+let prepared_suite : u32 -> (u32, (u32, u32)) :=
   | lowered -> (
     let runtime := append (suite_runtime 0) (lf 0);
     let b       := buffer lowered;
@@ -43,9 +41,10 @@ let with_runtime : u32 -> u32 :=
       | _ when equal_chunk b 0 "let env.memory" 0 14 -> (
         let end    := line_end b 0;
         let header := append (slice lowered 0 end) (literal " ");
-        cat header runtime (slice lowered (end + 1) (length lowered))
+        let unit   := cat header runtime (slice lowered (end + 1) (length lowered));
+        (unit, (end + 1, length runtime))
       )
-      | _                                            -> append runtime lowered
+      | _ -> (append runtime lowered, (0, length runtime))
   )
 
 // Test sources are linked with the runtime text. Use those same bytes
@@ -57,16 +56,13 @@ let suite_runtime : u32 -> u32 :=
 // the handle without the failure bit, passes through unchanged before lyr
 // exits with status 1. LYREN_TEST_CASE reaches the program on stdin, and a
 // suite runs only the cases whose titles contain it.
-let run_test : shared_result -> u32 -> u32 -> u32 :=
-  | entry image cases -> (
+let test_output : u32 -> u32 -> u32 :=
+  | image cases -> (
     let result := run_image image cases;
     let _      := out (result % 2147483648);
     match end_of result with
-      | finished report -> (
-        let _ := share_built entry report;
-        0
-      )
-      | stopped _ -> fail test_failure
+      | finished report -> report
+      | stopped _       -> fail test_failure
   )
 
 // LYREN_TEST_CASE or 0. macOS needs two processes to read it, so it is kept, plus
@@ -364,6 +360,12 @@ let compile_product : u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
       | _ when is_component mode -> component dir source mode core
       | _                        -> core
   )
+
+let suite_unit : u32 -> u32 -> u32 :=
+  | path source -> with_runtime (analyze suite_tool path source)
+
+let with_runtime : u32 -> u32 :=
+  | lowered -> (let (unit, _) := prepared_suite lowered; unit)
 
 let product_tools : u32 -> unit_kind -> bool -> [u32] :=
   | mode kind has_full -> (

@@ -23,9 +23,13 @@ let result_proof : u32 -> u32 -> u32 :=
     let _     := prints driver work args "";
     let _     := edit work leaf "(same : y = x)" "(same : x = x)";
     let _     := refuses driver work args "error[E37]";
-    let bad   := "let bad := | (s : nat) : s = s + 1 -> observed (leaf (|";
-    let end   := " (n : nat) -> n)) s\n";
-    let _     := save path (cat model (literal bad) (literal end));
+    let _     := save path model;
+    let _     := edit work leaf "unused (local f, external read_state)"
+      "sequence (local f, external read_state)";
+    let _   := refuses driver work args "error[E38]";
+    let bad := "let bad := | (s : nat) : s = s + 1 -> observed (leaf (|";
+    let end := " (n : nat) -> n)) s\n";
+    let _   := save path (cat model (literal bad) (literal end));
     refuses driver work args "error[E37]"
   )
 
@@ -45,7 +49,34 @@ let check_results : u32 -> u32 -> u32 :=
     let _      := prints writer a args success_report;
     let (shown, hit) := answered reader b args 0;
     let _ := ensure (is shown success_report) "The cached label report changed.\n";
-    reports hit "Restored  test result"
+    let _ := reports hit "Restored  test result";
+    swapped_reports store reader a
+  )
+
+// Put two intact reports with identical stdout in the wrong slots.
+// Even the right output cannot compensate for a different request.
+let swapped_reports : u32 -> u32 -> u32 -> u32 :=
+  | store reader dir -> (
+    let names := must_run (literal "ls\t-A") 0 store;
+    let b     := buffer names;
+    let x     := text_at b "report-" 0;
+    let y     := text_at b "report-" (x + 1);
+    let _     := ensure (y < length names) "Expected file and label reports.\n";
+    let _     := ensure (text_at b "report-" (y + 1) = size b) "Unexpected report.\n";
+    let a     := join store (slice names x (line_end b x));
+    let c     := join store (slice names y (line_end b y));
+    let one   := file a;
+    let _     := save a (file c);
+    let _     := save c one;
+    let _     := executed reader dir "\ttest\tpure.lyr";
+    executed reader dir "\ttest\t//app:spec"
+  )
+
+let executed : u32 -> u32 -> bytes -> u32 :=
+  | reader dir args -> (
+    let (shown, err) := answered reader dir args 0;
+    let _ := ensure (is shown success_report) "The fresh report changed.\n";
+    no_replay err "Restored  test result"
   )
 
 let compare_reports : u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
@@ -84,7 +115,7 @@ let result_workspace : u32 -> bytes -> u32 :=
     let _   := edit dir ".config.lyr" "b0)" add;
     let _   := edit dir "app/.config.lyr" "binary, external" "suite, binary, external";
     let _   := edit dir "app/.config.lyr" "[run]" "[run, suite (name := \"spec\")]";
-    let src := file (literal "tests/example-suite.lyr");
+    let src := file (literal "lyren/build/tests/recursive.lyr");
     let _   := save (under dir "pure.lyr")     src;
     let _   := save (under dir "app/spec.lyr") src;
     dir
@@ -127,12 +158,16 @@ let no_replay : u32 -> bytes -> u32 :=
 
 let effectful_result : u32 -> u32 -> u32 -> u32 :=
   | writer reader dir -> (
-    let _ := edit dir "pure.lyr" "let double"
-      "let env.s0.io.(write)\nlet emit : u32 -> u32 :=\n | x -> write x\nlet double";
-    let _    := edit dir "pure.lyr" "x + x" "(let _ := emit 65; x + x)";
+    let _    := edit dir "pure.lyr" "x + x" "(let _ := via 65; x + x)";
     let args := "\ttest\tpure.lyr";
     let (expected, _) := answered writer dir args 0;
     let (got, err)    := answered reader dir args 0;
-    let _ := ensure (same got expected) "Changed output of a test with I/O.\n";
-    no_replay err "Restored  test result"
+    let _   := reports got "A";
+    let _   := ensure (same got expected) "Changed output of a test with I/O.\n";
+    let _   := no_replay err "Restored  test result";
+    let mem := "let env.s0.mem.(slack)\nlet env.s0.io";
+    let _   := edit dir "pure.lyr" "let env.s0.io" mem;
+    let _   := edit dir "pure.lyr" "via 65" "slack ()";
+    let _   := prints writer dir args success_report;
+    executed reader dir args
   )

@@ -1,0 +1,70 @@
+// Two little-endian words give the offset and length of the trusted runtime
+// in the expanded S0 unit that follows. Emit P only if every user primitive
+// outside the pure subset belongs to an unreachable function.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.io.(read, write)
+let env.s0.mem.(alloc, bytes, get)
+
+let main : u32 -> u32 :=
+  | _ -> (
+    let first := span_word 0;
+    let n     := span_word 0;
+    let b     := alloc arena_size;
+    // As in body_key, retain calls even to leaves that C0 would copy.
+    let _     := save b at_calls (leaf_limit + 1);
+    let count := analyze b true;
+    let end   := suspects b token_rows (first, n) 0;
+    match end with
+      | 4294967295 -> 0
+      | _ -> (
+        let base := word b at_runtime_end;
+        let root := word b (word b at_main + 16);
+        let _    := shake_clear b 0 count;
+        let _    := shake_visit b base (shake_add b root base 0);
+        dead_only b 0 end
+      )
+  )
+
+let span_word : u32 -> u32 :=
+  | _ -> read 0 + read 0 * 256 + read 0 * 65536 + read 0 * 16777216
+
+// Keep one start PC per suspect function over the spent source, below
+// the registers. The live table will reuse the tokens. A value or clause
+// group lacks a single ordinary function entry, so decline it on doubt.
+let suspects : bytes -> u32 -> (u32, u32) -> u32 -> u32 :=
+  | b p trusted dst -> match word b p with
+    | 0   -> dst
+    | 128 -> (
+      let end := body_end b (p + 24) 0;
+      let id  := word b (p + 12);
+      match suspect b (p + 12) end trusted with
+        | true  -> match true with
+          | _ when 4294967290 < word b (id + 8) -> 4294967295
+          | _ when word b (p + 4) < p + 24      -> 4294967295
+          | _ when word b (p + 4) < end -> (
+            let _ := save b dst (word b (id + 16));
+            suspects b end trusted (dst + 4)
+          )
+          | _                           -> 4294967295
+        | false -> suspects b end trusted dst
+    )
+    | _   -> 4294967295
+
+// Module resolution has removed imports. The compiler retains the token
+// kinds through type checking. Use the same primitive ranges as atom,
+// allowing size (141). Even a shadowed word can cause a conservative miss.
+let suspect : bytes -> u32 -> u32 -> (u32, u32) -> bool :=
+  | b p end (first, n) -> match word b p with
+    | _ when p = end -> false
+    | _ when word b (p + 8) - first < n -> suspect b (p + 12) end (first, n)
+    | 140                -> true
+    | k when k - 142 < 4 -> true
+    | k when k - 150 < 3 -> true
+    | _                  -> suspect b (p + 12) end (first, n)
+
+let dead_only : bytes -> u32 -> u32 -> u32 :=
+  | b i end -> match i with
+    | _ when i = end -> write 80
+    | _ when get (b, live_rows + word b i) = 0 -> dead_only b (i + 4) end
+    | _                                        -> 0

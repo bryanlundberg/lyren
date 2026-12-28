@@ -3,7 +3,7 @@
 // A binary, even one that happens to print the same lines, is not a suite.
 let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
-let env.s0.mem.(bytes, get, size)
+let env.s0.mem.(alloc, bytes, get, size)
 
 let test_product : planning -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | planned source plan target place -> (
@@ -16,13 +16,13 @@ let test_product : planning -> u32 -> u32 -> u32 -> u32 -> u32 :=
         // Take it from the build snapshot, never by reopening a source.
         let path := artifact (dir, target, dev, output_mode mode);
         let (image, input) := build_changed path planned source plan target its_bytes [];
-        tested_suite target input image
+        tested_suite target input image label_rows
       )
       | _ -> (
         let image := build_for its_bytes planned source plan target dev;
         match mode with
-          | 66 -> run_test unshared image (chosen_cases 0)
-          | 84 -> run_test unshared image (chosen_cases 0)
+          | 66 -> plain_test image (chosen_cases 0)
+          | 84 -> plain_test image (chosen_cases 0)
           | _  -> run_suite dir place
       )
   )
@@ -33,55 +33,120 @@ let result_directory : u32 -> u32 :=
     | in_memory -> shared_directory 0
     | in_file   -> 0
 
-let tested_suite : u32 -> u32 -> u32 -> u32 :=
-  | target input image -> (
+let suite_material := (
+  | file_unit (u32, (u32, u32))
+  | label_rows
+)
+
+let report_key := new (u32, u32, u32, u32)
+
+let plain_test : u32 -> u32 -> u32 :=
+  | image cases -> (let _ := test_output image cases; 0)
+
+let tested_suite : u32 -> u32 -> u32 -> suite_material -> u32 :=
+  | target input image source -> (
     let cases := chosen_cases 0;
-    let entry := match result_directory 0 with
-      | 0     -> unshared
-      | store -> suite_entry store target input image cases;
-    match entry with
-      | fetched report -> (
-        let _ := note "Restored  test result\n";
-        out report
+    match result_directory 0 with
+      | 0                -> plain_test image cases
+      | _ when input = 0 -> plain_test image cases
+      | _ when 1048576 < length input -> plain_test image cases
+      | store -> (
+        let key  := report_key (target, input, image, cases);
+        let hint := cache_key target input cases;
+        let path := cat store (literal "/report-") hint;
+        let data := read_slot (buffer path) (image_limit + 64);
+        let hit  := match length data with
+          | n when 64 < n -> verified_image (report_request key) data
+          | _             -> 0;
+        match hit with
+          | 0 -> fresh_report path key source
+          | _ -> (let _ := note "Restored  test result\n"; out hit)
       )
-      | _              -> run_test entry image cases
   )
 
-let suite_entry : u32 -> u32 -> u32 -> u32 -> u32 -> shared_result :=
-  | store target input image cases -> match input with
-    | 0 -> unshared
-    | _ when 1048576 < length input -> unshared
-    | _ -> match closed_suite (buffer input) 0 with
-      | false -> unshared
-      | true  -> directory_entry store "lyren-s0-test-v1\x00"
-        [target, input, image, cases, ..runner_tools 0]
+// The short filename is only a hint. Bind the full framed request and
+// stdout together in one SHA-256 operation. A collision costs a miss.
+// An empty slot never needs a digest or a compiler pass on a reader.
+let report_request : report_key -> u32 :=
+  | (report_key (target, input, image, cases)) -> (
+    let tools := [
+      tool "suite_key", tool suite_tool, tool interfaces_tool, tool "c0_wide",
+      ..runner_tools 0
+    ];
+    let fields := own_tools [target, input, image, cases, ..tools];
+    with_fields (literal "lyren-s0-test-v2\x00") fields
+  )
 
-// C0 has no function values. In the complete user unit, exclude every
-// spelling of stream access, mutable memory, stack observation, and any
-// way back into the trusted runner. The suite expander adds the runner
-// only afterwards. Check even comments, titles and longer names. A false
-// refusal costs a run. See the S0 primitive table and c0/core/lexer.lyr.
-let closed_suite : bytes -> u32 -> bool :=
-  | b i -> match i with
+// Run first. Time is only an admission policy, never evidence of purity.
+// Keep cheap tests off disk and pay for analysis only on a slow success.
+let fresh_report : u32 -> report_key -> suite_material -> u32 :=
+  | path key source -> (
+    let report_key (_, input, image, cases) := key;
+    let (_, access) := cache_options 0;
+    let publish := match access with
+      | use_shared (_, writer) -> writer
+      | _                      -> false;
+    match publish with
+      | true  -> (
+        let start  := milliseconds 0;
+        let report := test_output image cases;
+        match milliseconds 0 - start with
+          | ms when ms < 12 -> 0
+          | _ when certified_suite source input image ->
+            share_product (disk_slot path) (report_request key) report
+          | _                                         -> 0
+      )
+      | false -> plain_test image cases
+  )
+
+let certified_suite : suite_material -> u32 -> u32 -> bool :=
+  | source input image -> match outside_runner (buffer input) 0 "main" "suite_" with
+    | false -> false
+    | true  -> match source with
+      | file_unit pair -> pure_unit pair
+      | label_rows     -> match record_byte input 0 with
+        | 84 -> match end_of (try_image (tool interfaces_tool) input) with
+          | stopped _       -> false
+          | finished linked -> pure_label linked image
+        | _  -> pure_label input image
+
+// User code must not name the runner or its entry point. Keep this
+// check even for dead helpers. C0 resolves the remaining calls, including
+// calls through a partial application or in tail position.
+let outside_runner : bytes -> u32 -> bytes -> bytes -> bool :=
+  | b i entry prefix -> match i with
     | _ when size b = i -> true
-    | _ -> match observes b i (get (b, i)) with
-      | true  -> false
-      | false -> closed_suite b (i + 1)
-
-let observes : bytes -> u32 -> u32 -> bool :=
-  | b i c -> match c with
-    | 97  -> spelling b i "alloc"
-    | 103 -> spelling b i "get"
-    | 109 -> spelling b i "main"
-    | 112 -> spelling b i "put"
-    | 114 -> spelling b i "read"
-    | 115 -> match spelling b i "slack" with
-      | true  -> true
-      | false -> spelling b i "suite_"
-    | 119 -> spelling b i "write"
-    | _   -> false
+    | _ -> match get (b, i) with
+      | 109 when spelling b i entry  -> false
+      | 115 when spelling b i prefix -> false
+      | _                            -> outside_runner b (i + 1) entry prefix
 
 let spelling : bytes -> u32 -> bytes -> bool :=
   | b i name -> match size b < i + size name with
     | true  -> false
     | false -> equal_chunk b i name 0 (size name)
+
+// Even on a local or shared B0 hit, reconstruct a label from its captured
+// rows and check the image before attributing a proof to it.
+let pure_label : u32 -> u32 -> bool :=
+  | input image -> match end_of (try_image (tool suite_tool) input) with
+    | stopped _ -> false
+    | finished lowered -> (
+      let (unit, trusted) := prepared_suite lowered;
+      match end_of (try_image (tool "c0_wide") unit) with
+        | finished built -> match same built image with
+          | true  -> pure_unit (unit, trusted)
+          | false -> false
+        | stopped _ -> false
+    )
+
+let pure_unit : (u32, (u32, u32)) -> bool :=
+  | (unit, (first, n)) -> (
+    let header := alloc 8;
+    let _      := store_word header 0 first;
+    let _      := store_word header 4 n;
+    let query  := append (literal header) unit;
+    match end_of (try_image (tool "suite_key") query) with
+      | finished answer -> is answer "P"
+      | stopped _       -> false
+  )
