@@ -8,11 +8,12 @@
 // A blank is a space, a tab or one of the ASCII bytes 10 to 13, which end lines and
 // pages. No function looks at a locale, and none changes the case of a letter. There
 // is no list of parts yet: split and lines give them to a function one after another.
+let env.core.array.(slice)
 let env.core.bool.(bool, decide_bool, false, true)
 let env.core.num.(u8, u32)
 let env.core.option.(none, option, some)
 let env.core.result.(err, ok)
-let env.core.text.(str, string)
+let env.core.text.(bytes, str, string)
 
 // Whether two texts have the same bytes. Two spellings of one letter differ, as "\u{e9}"
 // and "e\u{301}" do, and so do the cases and the widths of a letter.
@@ -21,12 +22,12 @@ let {pub} equal : str -> str -> bool :=
 
 // Whether a text starts with another one. Every text starts with an empty one.
 let {pub} starts : str -> str -> bool :=
-  | part text -> fits 0 (str.len part) 0 part text
+  | part text -> fits 0 0 (str.bytes part) (str.bytes text)
 
 // Whether a text ends with another one. Every text ends with an empty one.
 let {pub} ends : str -> str -> bool :=
   | part text when str.len text < str.len part -> false
-  | part text -> fits 0 (str.len part) (str.len text - str.len part) part text
+  | part text -> fits 0 (str.len text - str.len part) (str.bytes part) (str.bytes text)
 
 // Whether a text stands somewhere in another one.
 let {pub} has : str -> str -> bool :=
@@ -35,15 +36,15 @@ let {pub} has : str -> str -> bool :=
     | some _ -> true
 
 // The offset at which a text stands in another one for the first time. An empty one
-// stands at 0. A search tries every offset, so it takes the product of the lengths if
-// the two texts are alike everywhere, and close to the length of the text else.
+// stands at 0. A search looks for the first byte and compares the rest where that
+// stands, so it takes the product of the lengths if the two texts are alike everywhere,
+// and close to the length of the text else.
 let {pub} find : str -> str -> option u32 :=
-  | part text -> seek 0 part text
+  | part text -> seek 0 (str.bytes part) (str.bytes text)
 
 // The offset at which it stands for the last time. An empty one stands at the end.
 let {pub} find_last : str -> str -> option u32 :=
-  | part text when str.len text < str.len part -> none
-  | part text -> seek_back (str.len text - str.len part) part text
+  | part text -> seek_back (str.bytes part) (str.bytes text)
 
 // What stands before and after the first gap, or none without a gap.
 let {pub} cut : str -> str -> option (str, str) :=
@@ -78,11 +79,11 @@ let {pub} trim : str -> str :=
 
 // The text without the blanks at its start.
 let {pub} trim_start : str -> str :=
-  | text -> between (first_solid 0 (str.len text) text) (str.len text) text
+  | text -> between (first_solid 0 (str.bytes text)) (str.len text) text
 
 // The text without the blanks at its end.
 let {pub} trim_end : str -> str :=
-  | text -> between 0 (last_solid (str.len text) text) text
+  | text -> between 0 (last_solid (str.len text) (str.bytes text)) text
 
 // Give the parts between the gaps to step, from left to right, each with what the step
 // before made. n gaps make n + 1 parts, some of them empty. So a text without a gap is
@@ -131,33 +132,58 @@ let {pub} matches : str -> str -> bool :=
 
 // Whether part stands at an offset, from its byte i on. It compares byte by byte, so
 // a search takes no part of the text.
-let fits : u32 -> u32 -> u32 -> str -> str -> bool :=
-  | i stop at part text when apart (str.get i part) (str.get (at + i) text) -> false
-  | i stop at part text when i < stop -> fits (i + 1) stop at part text
-  | _ _ _ _ _ -> true
-
-let apart : option u8 -> option u8 -> bool :=
-  | none _ -> false
-  | (some x) (some y) when x = y -> false
-  | _ _ -> true
+let fits : u32 -> u32 -> bytes -> bytes -> bool :=
+  | i at part data when i < slice.len part ∧ at + i < slice.len data -> (
+    match data[at + i] with
+      | octet when octet = part[i] -> fits (i + 1) at part data
+      | _                          -> false
+  )
+  | i _ part _ -> decide_bool (i = slice.len part)
 
 // The first offset from at on at which part stands.
-let seek : u32 -> str -> str -> option u32 :=
-  | _ part text when str.len text < str.len part -> none
-  | at part text -> seek_on at (str.len text - str.len part) part text
+let seek : u32 -> bytes -> bytes -> option u32 :=
+  | _ part data when slice.len data < slice.len part       -> none
+  | at part data when slice.len data - slice.len part < at -> none
+  | at part data when 0 < slice.len part ->
+    seek_on part[0] at (slice.len data - slice.len part) part data
+  | at _ _ -> some at
 
-let seek_on : u32 -> u32 -> str -> str -> option u32 :=
-  | at stop _ _ when stop < at -> none
-  | at stop part text -> match fits 0 (str.len part) at part text with
-    | true             -> some at
-    | _ when at < stop -> seek_on (at + 1) stop part text
-    | _                -> none
+// Only where the first byte of part stands is the rest of it compared. at is not behind
+// stop, the last offset at which all of part has room.
+let seek_on : u8 -> u32 -> u32 -> bytes -> bytes -> option u32 :=
+  | first at stop part data when at < slice.len data -> (
+    match data[at] with
+      | octet when octet = first -> (
+        match fits 1 at part data with
+          | true             -> some at
+          | _ when at < stop -> seek_on first (at + 1) stop part data
+          | _                -> none
+      )
+      | _ when at < stop -> seek_on first (at + 1) stop part data
+      | _                -> none
+  )
+  | _ _ _ _ _ -> none
 
-let seek_back : u32 -> str -> str -> option u32 :=
-  | at part text -> match fits 0 (str.len part) at part text with
-    | true          -> some at
-    | _ when 0 < at -> seek_back (at - 1) part text
-    | _             -> none
+// The last offset at which part stands.
+let seek_back : bytes -> bytes -> option u32 :=
+  | part data when slice.len data < slice.len part -> none
+  | part data when 0 < slice.len part ->
+    back_on part[0] (slice.len data - slice.len part) part data
+  | _ data -> some (slice.len data)
+
+let back_on : u8 -> u32 -> bytes -> bytes -> option u32 :=
+  | first at part data when at < slice.len data -> (
+    match data[at] with
+      | octet when octet = first -> (
+        match fits 1 at part data with
+          | true          -> some at
+          | _ when 0 < at -> back_on first (at - 1) part data
+          | _             -> none
+      )
+      | _ when 0 < at -> back_on first (at - 1) part data
+      | _             -> none
+  )
+  | _ _ _ _ -> none
 
 let around : str -> str -> u32 -> (str, str) :=
   | gap text at -> (between 0 at text, between (at + str.len gap) (str.len text) text)
@@ -171,50 +197,64 @@ let between : u32 -> u32 -> str -> str :=
     | err _   -> ""
 
 // The first offset from at on that has no blank, or the end.
-let first_solid : u32 -> u32 -> str -> u32 :=
-  | at _ text when solid (str.get at text) -> at
-  | at stop text when at < stop            -> first_solid (at + 1) stop text
-  | at _ _ -> at
+let first_solid : u32 -> bytes -> u32 :=
+  | at data when at < slice.len data -> (
+    match blank data[at] with
+      | true  -> first_solid (at + 1) data
+      | false -> at
+  )
+  | at _ -> at
 
 // The last offset up to at that has no blank before it.
-let last_solid : u32 -> str -> u32 :=
+let last_solid : u32 -> bytes -> u32 :=
   | 0 _ -> 0
-  | at text when solid (str.get (at - 1) text) -> at
-  | at text -> last_solid (at - 1) text
+  | at data when at - 1 < slice.len data -> (
+    match blank data[at - 1] with
+      | true  -> last_solid (at - 1) data
+      | false -> at
+  )
+  | at _ -> at
 
-let solid : option u8 -> bool :=
-  | (some 32)               -> false
-  | (some c) when c - 9 < 5 -> false
-  | _                       -> true
+// The bytes that a trim goes past are blanks, so those tests come first.
+let blank : u8 -> bool :=
+  | 32 -> true
+  | octet when octet - 9 < 5 -> true
+  | _                        -> false
 
 // The parts from an offset on. Each gap takes a byte at least, so left, which counts
 // the bytes down, is not 0 before the last part.
 let parts : u32 -> u32 -> str -> (b -> str -> b / e) -> b -> str -> b / e :=
   | 0 from gap step made text    -> step made (between from (str.len text) text)
-  | left from gap step made text -> match seek from gap text with
-    | none    -> step made (between from (str.len text) text)
-    | some at ->
-      parts (left - 1) (at + str.len gap) gap step (
-        step made (between from at text)
-      ) text
+  | left from gap step made text ->
+    match seek from (str.bytes gap) (str.bytes text) with
+      | none    -> step made (between from (str.len text) text)
+      | some at ->
+        parts (left - 1) (at + str.len gap) gap step (
+          step made (between from at text)
+        ) text
 
 // The words from an offset on. Each one takes a byte at least, so left, which counts
 // the bytes down, is not 0 before the last word.
 let words_on : u32 -> u32 -> (b -> str -> b / e) -> b -> str -> b / e :=
   | 0 _ _ made _ -> made
   | left from step made text -> (
-    let start := first_solid from  (str.len text) text;
-    let stop  := first_blank start (str.len text) text;
+    let start := first_solid from  (str.bytes text);
+    let stop  := first_blank start (str.bytes text);
     match start < stop with
       | false -> made
       | true -> words_on (left - 1) stop step (step made (between start stop text)) text
   )
 
-// The first offset from at on that has a blank, or the end.
-let first_blank : u32 -> u32 -> str -> u32 :=
-  | at stop text -> match (at < stop, solid (str.get at text)) with
-    | (true, true) -> first_blank (at + 1) stop text
-    | _            -> at
+// The first offset from at on that has a blank, or the end. Most bytes of a word stand
+// behind the space, so that test comes first.
+let first_blank : u32 -> bytes -> u32 :=
+  | at data when at < slice.len data -> (
+    match data[at] with
+      | octet when 32 < octet  -> first_blank (at + 1) data
+      | octet when blank octet -> at
+      | _                      -> first_blank (at + 1) data
+  )
+  | at _ -> at
 
 let or_whole : str -> option str -> str :=
   | _ (some rest) -> rest

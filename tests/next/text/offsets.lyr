@@ -1,0 +1,142 @@
+// env.std.text searches by the first byte of a part, and a native program may look at
+// eight bytes at a time. So every part is looked for in every slice of a longer text,
+// at each alignment and end, and the answers are compared with those of a search that
+// reads one byte after another with str.get.
+let env.core.bool.(bool, decide_bool, false, true)
+let env.core.effect.(diverge, log)
+let env.core.num.(u32)
+let env.core.option.(none, option, some)
+let env.core.result.(err, ok)
+let env.core.text.(str, string)
+let env.std.text
+
+let main :=
+  | () -> (
+    log "plain ${from_on 0 plain 0}";
+    log "wide ${from_on 0 wide 0}"
+  )
+
+let plain : str := "abaabaaab,abaab\nxaabb ab,,aaaaaaaaaaaab\r\nabaabaaabx"
+
+let wide : str := "é😀é café, été\n😀😀 éé,aaaaaaaaé, café\u{a0}é😀"
+
+let part : u32 -> str :=
+  | 0  -> ""
+  | 1  -> "a"
+  | 2  -> "b"
+  | 3  -> ","
+  | 4  -> "\n"
+  | 5  -> "aa"
+  | 6  -> "ab"
+  | 7  -> "aab"
+  | 8  -> ",,"
+  | 9  -> "abaabaaab"
+  | 10 -> "aaaaaaaaab"
+  | 11 -> "é"
+  | 12 -> "😀"
+  | 13 -> "é😀"
+  | 14 -> "été"
+  | 15 -> "😀😀 "
+  | 16 -> "café, été\n"
+  | _  -> "not there"
+
+// How many answers were wrong for the slices that start at from or later.
+let from_on : u32 -> str -> u32 -> u32 / log, diverge :=
+  | from whole wrong when from ≤ str.len whole -> (
+    let found := to_on from from whole wrong;
+    from_on (from + 1) whole found
+  )
+  | _ _ wrong -> wrong
+
+let to_on : u32 -> u32 -> str -> u32 -> u32 / log, diverge :=
+  | from to whole wrong when to ≤ str.len whole -> (
+    let found := match str.slice from to whole with
+      | ok slice -> parts_on 0 slice wrong
+      | err _    -> wrong;
+    to_on from (to + 1) whole found
+  )
+  | _ _ _ wrong -> wrong
+
+let parts_on : u32 -> str -> u32 -> u32 / log, diverge :=
+  | i slice wrong when i < 18 -> (
+    let found := asked (part i) slice;
+    match found with
+      | 0 -> ()
+      | _ -> log "wrong: [${part i}] in [${slice}]";
+    parts_on (i + 1) slice (wrong + found)
+  )
+  | _ _ wrong -> wrong
+
+let asked : str -> str -> u32 / diverge :=
+  | gap slice -> (
+    let first := first_of gap slice;
+    let last  := last_of gap slice;
+    let size  := str.len gap;
+    let full  := str.len slice;
+    let head  := size ≤ full ∧ stands 0 0 gap slice;
+    let tail  := size ≤ full ∧ stands 0 (full - size) gap slice;
+    let find  := differs (text.find gap slice) first;
+    let back  := differs (text.find_last gap slice) last;
+    let start := unlike (text.starts gap slice) head;
+    let end   := unlike (text.ends   gap slice) tail;
+    let again := text.replace gap gap slice;
+    let same  := unlike (text.equal (string.view again) slice) true;
+    let count := text.split gap counted 0 slice;
+    let cuts  := unlike (decide_bool (count = pieces (full + 1) 0 gap slice)) true;
+    find + back + start + end + same + cuts
+  )
+
+let counted : u32 -> str -> u32 :=
+  | n _ -> n + 1
+
+let differs : option u32 -> option u32 -> u32 :=
+  | none none -> 0
+  | (some a) (some b) when a = b -> 0
+  | _ _ -> 1
+
+let unlike : bool -> bool -> u32 :=
+  | true true   -> 0
+  | false false -> 0
+  | _ _         -> 1
+
+// Whether part stands at an offset, from its byte i on.
+let stands : u32 -> u32 -> str -> str -> bool :=
+  | i at part whole when i < str.len part -> (
+    match (str.get i part, str.get (at + i) whole) with
+      | (some x, some y) when x = y -> stands (i + 1) at part whole
+      | _                           -> false
+  )
+  | _ _ _ _ -> true
+
+let first_of : str -> str -> option u32 / diverge :=
+  | part whole when str.len part ≤ str.len whole -> first_on 0 part whole
+  | _ _ -> none
+
+let first_on : u32 -> str -> str -> option u32 / diverge :=
+  | at part whole when at ≤ str.len whole - str.len part -> (
+    match stands 0 at part whole with
+      | true  -> some at
+      | false -> first_on (at + 1) part whole
+  )
+  | _ _ _ -> none
+
+let last_of : str -> str -> option u32 :=
+  | part whole when str.len part ≤ str.len whole ->
+    last_on (str.len whole - str.len part) part whole
+  | _ _ -> none
+
+let last_on : u32 -> str -> str -> option u32 :=
+  | at part whole -> match stands 0 at part whole with
+    | true          -> some at
+    | _ when 0 < at -> last_on (at - 1) part whole
+    | _             -> none
+
+// How many parts the gaps cut a text into, counted from an offset on.
+let pieces : u32 -> u32 -> str -> str -> u32 :=
+  | 0 _ _ _ -> 1
+  | left at gap whole when 0 < str.len gap ∧ at + str.len gap ≤ str.len whole -> (
+    match stands 0 at gap whole with
+      | true  -> 1 + pieces (left - 1) (at + str.len gap) gap whole
+      | false -> pieces (left - 1) (at + 1) gap whole
+  )
+  | _ _ _ _ -> 1
