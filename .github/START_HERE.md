@@ -169,9 +169,12 @@ checked refinements and local record updates. After `./x boot`, build
 refusals. The [generator](../lyren/generate/guards.md) keeps known effects
 across passes with the same mechanism. A match statement can return several
 updated records from its arms. See [the match cases](../tests/compiler/modules/cases/matches.txt)
-for untouched records, shadowing and nested matches. Private helpers return
-a single updated record to direct callers. Suite 67 still refuses a public
-function that would need a new calling convention.
+for untouched records, shadowing and nested matches. Helpers return a single
+updated record to direct callers. At the
+[public border](../lyren/modules/README.md#public-record-updates)
+an S0 caller passes `(update := p,)` and keeps the returned record. Suite 67
+checks imported calls, stale callers and the refusal of inputs needing proof.
+
 The [frame graph](../lyren/coda/frame_graph.lyr) finds strongly connected
 components first for declarations, then for Wire calls after resolving
 their targets. Both searches keep the return path in the same table.

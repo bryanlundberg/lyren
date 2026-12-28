@@ -16,10 +16,24 @@ that begins with an import, as `let env.case.shared_shapes`, stands behind the m
 far whose names begin with `shared`. So the checker reads them once more, and the text of
 the case uses the ones of the program.
 [driver.lyr](driver.lyr) prints what each `answer` gives. A second run for each letter
-calls a function of the case `border` with a number, a part or a length that its type does
+calls a public function with a number, a part or a length that its type does
 not have, and has to end with exit 1. The calls with the last value of each type come
 before it, and a run with these alone has to end well. The checker has to accept every
 source, also those that the writer refuses.
+
+The [public record update cases](cases/imports.txt) write three modules in
+separate runs. `shared_updates` exports a read-only function and two updates,
+one on full words and one on a record with a byte. `shared_relay` imports
+the byte update under a new name. Starting at `(1, 2)`, it increments the
+byte and adds the new byte to the second field, giving `(2, 4)`.
+`public_loan` imports only the relay. Two more additions leave the copy at
+4 and the updated value at 8, so its answer is 48.
+
+The S0 driver calls both conventions directly, checks the wrap at 255 and
+passes 256 on input `m`. [The replay](replay.lyr) also adds one stale call
+at a time to the accepted program. C0 must report a type error (`E11`) for
+both directions of disagreement about the
+[update label](../../../lyren/modules/README.md#public-record-updates).
 
 Each of these changes to the writer made the suite fail:
 

@@ -102,13 +102,40 @@ same order for each tuple and the pattern that receives it. The match runs
 once. See `two_arm_writes`, `record_order`, `shadowed_record` and
 `nested_records` in the [match cases](../../tests/compiler/modules/cases/matches.txt).
 
-A private `mut point -> () / state` helper can write fields of its single
-record parameter in its body block. In S0 the helper takes and returns a
-`point`. The direct statement `bump a;` binds the returned record for the
-next use of the local `a`. The writer decides this before emitting any
-callers, so the helper may follow its caller. It refuses a public helper
-that writes through the loan and calls in expressions that would lose the
-new value. A read-only helper keeps its unit result.
+A `mut point -> () / state` helper can write fields of its single record
+parameter directly in its body block. Inside the module its implementation
+takes and returns a `point`. The statement `bump a;` binds the returned
+record for the next use of the local `a`. The writer refuses a call in an
+expression that would lose this binding.
+
+### Public record updates
+
+The checker enforces exclusive access in the source. At the S0 border a
+function that updates its argument takes a labelled product
+`(update : point,)` and returns a `point`.
+A read-only function still takes the record directly and returns unit.
+An S0 caller of the
+[update module](../../tests/compiler/modules/cases/imports.txt) can write
+
+```lyren
+let p := shared_updates.point (x := 255, y := 2);
+let () := shared_updates.look p;
+let next := shared_updates.bump (update := p,);
+```
+
+The border checks the fields before the first write. Here `x` wraps to zero
+and the next write adds that zero to `y`. The caller sees both writes in
+`next`. Its old `p` still holds 255 and 2. An S0 caller that explicitly
+discards the result keeps only the old value. The writer refuses a public
+update of a record containing a buffer, since copying it could retain an
+alias to the same storage.
+
+Each run of the writer reads the checked declarations of the unit, including
+imports, before it writes any calls. It uses the same direct field writes
+to choose the convention on both sides. Rebuild callers when a function
+starts or stops writing its parameter. C0 rejects a label mismatch in
+either direction, even for `let _ := shared_updates.bump p`, where a change
+to the result type alone would let the stale call pass.
 
 The [border](border.lyr) still sees the original type. It refuses a refined
 input even inside a record because S0 can supply any value of the carrier.
