@@ -480,6 +480,26 @@ to each comparison and gives K, except where allocation must fail.
 | 184–185 | `nat` and `usage` in either order | Unequal |
 | 186–187 | Same result with different input usages or domains | Unequal |
 
+### Nested function types
+
+Bytes 188–191 leave three records for a common variable and the two
+bindings. Bytes 188 and 189 use the outer input as the usage of the
+next input. Bytes 190 and 191 use it as the next domain. On each odd
+byte the right side refers to a free variable instead. The probe expects
+equality only on the even bytes and gives K for all four checks.
+Byte 192 repeats 188 with room for two records and gives E39@94.
+
+For a longer comparison, send this line to the dependent checker.
+
+`let main := | (r : usage) (f : forall (p0 p1 : usage) (v @ p0 : nat) -> nat) (g : (forall (q0 q1 : usage) (w @ q0 : nat) -> nat) -> nat) -> g f`
+
+Extend both groups in order through p127 and q127, with single spaces
+and no trailing newline. Both uses refer to the first input, so the
+call checks. Changing `w @ q0` to `w @ q1` gives E37@1190 at f.
+To count allocations in a separate build, emit the tag once per successful
+call to [`node`](../../../lyren/compiler/dependent/arena.lyr). The count
+includes elaboration and kernel checks.
+
 ## Function eta
 
 The [scopes probe](../../../lyren/compiler/dependent/tests/cases.scopes.lyr)

@@ -38,6 +38,7 @@ let {super} copy_case : bytes -> u32 -> u32 :=
 
 let {super} tamper : bytes -> u32 -> u32 -> u32 :=
   | b id entry -> match id with
+    | _ when 187 < id -> compare_types   b id
     | _ when 179 < id -> compare_results b id
     | _ when 173 < id -> compare_usages b id (first b entry)
     | _ when 159 < id -> change_eta b id (first b entry)
@@ -543,7 +544,6 @@ let change_eta : bytes -> u32 -> u32 -> u32 :=
 // matching inputs, even though neither body mentions them.
 let compare_results : bytes -> u32 -> u32 :=
   | b id -> (
-    let save  := arena.load32 b 20;
     let nat   := node b 34 0 0 0 0;
     let usage := node b 35 0 0 0 0;
     let x     := fresh b;
@@ -559,12 +559,46 @@ let compare_results : bytes -> u32 -> u32 :=
       | 185 -> (node b 11 0 x nat   usage, node b 11 0 y nat   nat)
       | 186 -> (node b 11 0 x usage nat,   node b 11 0 y usage nat)
       | _   -> (node b 11 0 x usage nat,   node b 11 0 y nat   nat);
-    let _    := arena.store32 b 20 (arena.blocks b);
+    compare_with_room b left right 0 (id < 183)
+  )
+
+// One common key and two bindings must suffice even when the inner
+// input refers to the outer one. On odd bytes it refers to a free key.
+let compare_types : bytes -> u32 -> u32 :=
+  | b id -> (
+    let nat := node b 34 0 0 0 0;
+    let p   := fresh b;
+    let q   := fresh b;
+    let ref := match id % 2 with
+      | 0 -> q
+      | _ -> fresh b;
+    let (domain, left, right) := match id with
+      | _ when id - 190 < 2 -> (
+        let ty := node b 3 0 (level b 0 0) 0 0;
+        (ty, node b 11 0 (fresh b) p nat, node b 11 0 (fresh b) ref nat)
+      )
+      | _ -> (
+        let v := node b 1 0 0 p   0;
+        let w := node b 1 0 0 ref 0;
+        (node b 35 0 0 0 0, node b 11 0 v nat nat, node b 11 0 w nat nat)
+      );
+    let lhs  := node b 11 0 p domain left;
+    let rhs  := node b 11 0 q domain right;
+    let room := match id with
+      | 192 -> 40
+      | _   -> 60;
+    compare_with_room b lhs rhs room (id % 2 = 0)
+  )
+
+let compare_with_room : bytes -> u32 -> u32 -> u32 -> bool -> u32 :=
+  | b left right room equal -> (
+    let save := arena.load32 b 20;
+    let _    := arena.store32 b 20 (arena.blocks b - room);
     let same := convertible b left right;
     let _    := arena.store32 b 20 save;
     match true with
       | _ when arena.failed b -> 0
-      | _ when id < 183 -> match same with
+      | _ when equal -> match same with
         | true  -> 0
         | false -> write 256
       | _ -> match same with

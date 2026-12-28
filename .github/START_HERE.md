@@ -412,6 +412,12 @@ can delay opening the body across explicit inputs. Suite 20 checks that
 [the kernel](../lyren/compiler/dependent/kernel_calls.lyr) still catches
 a wrong argument, even an unused one.
 
+When comparing
+[nested function types](../tests/compiler/evidence/usages.md#nested-function-types),
+the checker carries both renamings to the next input. Suite 20 checks
+the inner usage and domain with room for just the outer variable and
+its two bindings.
+
 When a long natural equality hides the right side of a goal for `refl`,
 the [diagnostic](../lyren/compiler/dependent/paths.md#reading-a-long-equality-error)
 can show a differing constant, a term on only one side or a differing

@@ -350,6 +350,14 @@ each binding against its own original key, that parameter and its own
 outer environment before either body opens. See the
 [comparison probes](../../../tests/compiler/evidence/usages.md#comparing-two-binders).
 
+When both bodies are function types, [`compare_open`](substitution.lyr)
+passes the two environments to the next binder, as it does for two
+lambdas. In the example above, the check of v and w looks up p and q
+in their own environments. It can compare the two uses without copying
+the rest of either type. Each step still spends one level of recursion.
+If the forms differ, the checker opens both terms before comparing them.
+See the [space checks](../../../tests/compiler/evidence/usages.md#nested-function-types).
+
 ## Function eta
 
 Agreement at zero does not make `| x -> f 0` equal to f. The
