@@ -1,0 +1,78 @@
+// Find the first input for which forwarding x & mask across a store8
+// loses the truncation. Each mask fits ten bits, so higher bits of x
+// cannot affect either answer.
+let env.core.bool.(false, true)
+let env.core.num.(u32)
+let env.s0.mem.(alloc, bytes)
+
+let forward_line : bytes -> bytes -> u32 :=
+  | dir line -> (
+    let mask     := scale_number (part line 2);
+    let _        := require (mask < 1024) "mask outside sweep";
+    let first    := first_difference mask 0;
+    let safe     := first = 1024;
+    let expected := match safe with
+      | true  -> "safe"
+      | false -> digits first;
+    let _        := require (same expected (part line 4)) line;
+    let input    := append_bytes dir "stored.json";
+    let other    := append_bytes dir "forward.json";
+    let after    := append_bytes dir "loaded.json";
+    let before   := byte_module mask ",[\"load8\",0]" "4";
+    let proposal := byte_module mask "" "3";
+    let _        := save input before;
+    let _        := save other proposal;
+    let _        := optimized dir "optimize" (part line 3) input "loaded.json";
+    let _        := match safe with
+      | true  -> expect line after proposal
+      | false -> expect line after before;
+    let _ := check_forward dir input mask first false;
+    let _ := check_forward dir after mask first false;
+    check_forward dir other mask first true
+  )
+
+let first_difference : u32 -> u32 -> u32 :=
+  | mask x -> match x with
+    | 1024 -> 1024
+    | _ when 255 < masked x mask -> x
+    | _                          -> first_difference mask (x + 1)
+
+let masked : u32 -> u32 -> u32 :=
+  | x mask -> match mask with
+    | 0 -> 0
+    | _ -> x % 2 * (mask % 2) + 2 * masked (x / 2) (mask / 2)
+
+let byte_module : u32 -> bytes -> bytes -> bytes :=
+  | mask read result -> (
+    let start := "{\"version\":1,\"memory\":1,\"exports\":[\"f\"],\"functions\":[\n";
+    let name  := "  {\"name\":\"f\",\"results\":[\"i32\"],\"blocks\":[\n";
+    let args  := "    {\"args\":[\"i32\",\"i32\"],\"body\":[";
+    let code  := append_bytes (scale_const mask) ",[\"and\",1,2],[\"store8\",0,3]";
+    let body  := append_bytes code read;
+    let ret   := append_bytes "],\"end\":[\"return\"," result;
+    let end   := append_bytes ret "]}\n  ]}\n]}\n";
+    append_bytes (append_bytes start name) (append_bytes args (append_bytes body end))
+  )
+
+// Replay the witness and its predecessor. For a safe mask try all ten
+// bits set. Even the forwarded module still has to trap at the page end.
+let check_forward : bytes -> bytes -> u32 -> u32 -> bool -> u32 :=
+  | dir module mask first forwarded -> (
+    let _ := observe_file dir (append_bytes dir "check") module 0 (alloc 0);
+    let _ := must_run dir module "1000 f 65536 0" "trap\n";
+    let _ := forward_value dir module mask (first - 1) forwarded;
+    match first with
+      | 1024 -> 0
+      | _    -> forward_value dir module mask first forwarded
+  )
+
+let forward_value : bytes -> bytes -> u32 -> u32 -> bool -> u32 :=
+  | dir module mask x forwarded -> (
+    let word  := masked x mask;
+    let value := match forwarded with
+      | true  -> word
+      | false -> word % 256;
+    let request := append_bytes "1000 f 65535 " (digits x);
+    let answer  := append_bytes "return " (append_bytes (digits value) "\n");
+    must_run dir module request answer
+  )

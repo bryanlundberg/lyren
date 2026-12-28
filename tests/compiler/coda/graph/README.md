@@ -253,6 +253,7 @@ For the module `window`, [windows.lyr](windows.lyr) gives the edit to a generato
 
 | Module | Shows |
 | --- | --- |
+| [byte_forward](forward.md) | When a stored word can replace a byte load |
 | [divmod](modules/divmod.json) | A quotient used in the same block and below it, a zero divisor, the least signed word, separate branches, mixed signs and a power of two |
 | [triangle](modules/triangle.json), [triangle_closed](modules/triangle_closed.json) | Triangular numbers with an initial sum and unsigned wraparound. These functions need no memory, so the machine model and board can run them too |
 | [byte_sum](modules/byte_sum.json), [byte_sum_grouped](modules/byte_sum_grouped.json) | A byte sum with a short suffix, unaligned loads and both sides of the memory limit. Only the cases in data.txt need the start data |
