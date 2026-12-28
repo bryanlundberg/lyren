@@ -45,7 +45,7 @@ a part.
 
 ## Runs
 
-The [runs](../graph/README.md#runs) of the graph suites, the
+The [runs](../graph/runs.md) of the graph suites, the
 [programs of C0](../lift/README.md#tables) for the lifter and 60 generated modules become
 commands, before and after all passes. They do the same in a component as in the
 interpreter. The engine of the Wasm suite has 256 frames, so the suite names the few

@@ -9,7 +9,7 @@ says about the same module. CI runs it in the job `processors`.
 Each module loses its words of 64 bits first, through the pass
 [narrow](../../../../coda/graph/halves.md). It runs these modules:
 
-- The [runs of suite 51](../graph/README.md#runs) that end with a result or a trap, as they
+- The [runs of suite 51](../graph/runs.md) that end with a result or a trap, as they
   are and after all passes. [wrap.lyr](../machine/wrap.lyr) gives each module a `main`. The
   runs with wide accesses, `copy` and `fill` are among them.
 - All rows of [numbers.json](../graph/numbers.json) in one program, which finds a wrong one

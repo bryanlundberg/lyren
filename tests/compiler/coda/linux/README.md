@@ -23,10 +23,10 @@ argument. So nothing has to tell the system about foreign programs.
 
 Each runs these modules:
 
-- The [runs of suite 51](../graph/README.md#runs) that end with a result or a trap,
+- The [runs of suite 51](../graph/runs.md) that end with a result or a trap,
   as they are and after all passes. [wrap.lyr](../machine/wrap.lyr) gives each
   module a `main`.
-- The runs of [sends.txt](../graph/README.md#runs), if the target has `send` and `stop`.
+- The runs of [sends.txt](../graph/runs.md), if the target has `send` and `stop`.
 - The [programs of the lifter](../lift/README.md), from C0 over the passes.
 - Modules of [grow.lyr](../graph/README.md#generated-modules), 40 of the kind
   `values` and 40 of the kind `crowded`, which has many values in slots.
@@ -95,8 +95,8 @@ of [floatless.txt](floatless.txt). Its lines `NAME | OLD => NEW | MODULE | REQUE
 a program so that it has what the lowerer does not know, and LINE is the answer. No target is without them so far. One
 that does runs
 
-- the [runs of floats.txt](../graph/README.md#runs),
-- all rows of [floats.json and conversions.json](../graph/README.md#runs), as
+- the [runs of floats.txt](../graph/runs.md),
+- all rows of [floats.json and conversions.json](../graph/runs.md), as
   [float_rows.lyr](../graph/float_rows.lyr) writes them into a program, before and after all
   passes. The program compares the results itself, and is started once more for each row that
   has to trap,
@@ -107,7 +107,7 @@ that does runs
 The file also says whether the target knows
 [references](../../../../coda/graph/references.md#on-a-processor), in `refers`. One that does
 not has to refuse the programs of [referenceless.txt](referenceless.txt). One that does runs the
-[runs of references.txt](../graph/README.md#runs) and the lines of
+[runs of references.txt](../graph/runs.md) and the lines of
 [references.txt](references.txt) here, in the form of programs.txt. In these the units end
 around a call through a reference, inputs move over the reference, and the
 [room](../../../../coda/graph/README.md#actions) admits as many calls as it can and then one
@@ -119,13 +119,13 @@ whose form is that of unbounded.txt.
 [vectorless.txt](vectorless.txt), whose form is that of floatless.txt. One that has them runs
 in its second suite, for which [vectors.lyr](vectors.lyr) sets `only_vectors`:
 
-- the [runs of vectors.txt](../graph/README.md#runs), which have each operation in each shape,
+- the [runs of vectors.txt](../graph/runs.md), which have each operation in each shape,
 - 40 modules of grow.lyr of the kind `lanes`, where vectors, floats and words live side by
   side, also over calls, edges and in slots,
 - the lines of [vectors.txt](vectors.txt) here, in the form of programs.txt. They call the
   module [packed_lanes](../graph/modules/packed_lanes.json).
 
-Every target runs [features.txt](../graph/README.md#runs), whose functions
+Every target runs [features.txt](../graph/runs.md), whose functions
 [need AVX2](../../../../coda/graph/features.md) behind a test. `asks` says whether the
 programs of a target ask their processor. Then `/proc/cpuinfo` says which way they have to
 take, and [features.lyr](features.lyr) gives them more to do:
@@ -152,7 +152,7 @@ programs of [threadless.txt](threadless.txt).
 In the same way `shares` says whether the target knows
 [atomic forms](../../../../coda/graph/atomics.md#on-a-processor). One that does not has to refuse
 the programs of [atomicless.txt](atomicless.txt), which have each of them. One that does runs the
-[runs of atomics.txt](../graph/README.md#runs) and the lines of [atomics.txt](atomics.txt) here,
+[runs of atomics.txt](../graph/runs.md) and the lines of [atomics.txt](atomics.txt) here,
 where the units end right before a trap. If it also `binds` imports, it runs
 [contended.txt](contended.txt) from the module
 [contended](../graph/modules/contended.json), where two processes share the memory and meet
@@ -175,7 +175,7 @@ load can come first there, which aarch64 itself does not allow. On a Mac
 processor.
 
 Every target has the [actions of flat memory](../../../../coda/graph/README.md#actions). It
-runs the [runs of flat.txt and data.txt](../graph/README.md#runs), and the programs of
+runs the [runs of flat.txt and data.txt](../graph/runs.md), and the programs of
 [flat.txt](flat.txt) here, whose units end right before a `copy`, a `fill` or an access that
 would trap. The lines `top_*` run at the end of the largest memory, for which the interpreter has
 no room. The system has to promise a program 4 GiB, of which it touches a few pages.

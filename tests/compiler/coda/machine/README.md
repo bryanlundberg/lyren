@@ -180,7 +180,7 @@ The suite runs on Linux and x86-64, so it cannot start the code.
 the lowerer writes. It takes a word apart as the manual of the processor does
 and shares nothing with the encoder. [state.lyr](state.lyr) has the registers
 and [memory.lyr](memory.lyr) the loads and stores. The arithmetic is that of the
-interpreter, whose results [suite 3](../graph/README.md#runs) compares with
+interpreter, whose results [suite 3](../graph/runs.md) compares with
 Python.
 
 [scalars.lyr](scalars.lyr) has the instructions for floats. The caller of the model rounds
@@ -294,7 +294,7 @@ line for the user is no answer.
 
 [Suite 64](programs.lyr) runs four kinds of programs:
 
-- The [runs of suite 51](../graph/README.md#runs) that end with a result or a
+- The [runs of suite 51](../graph/runs.md) that end with a result or a
   trap. [wrap.lyr](wrap.lyr) gives the module a `main` that calls the export of
   the request and writes the results as bytes. The interpreter runs the same
   module, before and after all passes.

@@ -211,7 +211,7 @@ folder and says where a link in it leads.
 [threads](../../../coda/system/README.md#threads). The model of [suite 64](../coda/machine/README.md#programs)
 has one thread, so nothing else runs this code. It compares with two tables:
 
-- The [runs of the interpreter](../coda/graph/README.md#runs) that have one end. A race is no end
+- The [runs of the interpreter](../coda/graph/runs.md) that have one end. A race is no end
   of a program, nobody counts its steps, and a run that shows the limit of seven threads or takes
   turns has another one here. A thread whose recursion has no bound gets no program.
 - [threads.txt](threads.txt) has what the interpreter has no room for, such as a recursion of

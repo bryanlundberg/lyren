@@ -40,7 +40,7 @@ behavior a line there:
 | --- | --- |
 | A rule of the format | [cases.txt](../../../tests/compiler/coda/graph/README.md), one valid module and one that the rule refuses |
 | A frame or a table of Wire v2 | [cases.txt](../../../tests/compiler/coda/wire/README.md) of suite 85, with a change of a module that breaks only that rule. For a body, graphs.txt there. For the writer, [written.txt](../../../tests/compiler/coda/wire/README.md#the-way-back) of suite 86, with a line for each module of the graph suites |
-| What an instruction does | [runs.txt](../../../tests/compiler/coda/graph/README.md#runs), whose answers also come from WebAssembly |
+| What an instruction does | [runs.txt](../../../tests/compiler/coda/graph/runs.md), whose answers also come from WebAssembly |
 | A pass | [passes.txt](../../../tests/compiler/coda/graph/README.md#passes), and its word in the passes that suite 52 compares |
 | The choice of registers | [refused.txt](../../../tests/compiler/coda/machine/README.md#wrong-allocators), with a mistake that the witness has to refuse |
 | An instruction of aarch64 | [words.txt](../../../tests/compiler/coda/machine/README.md#instructions), and a case of the [model](../../../tests/compiler/coda/machine/processor.lyr) from the manual of the processor |
