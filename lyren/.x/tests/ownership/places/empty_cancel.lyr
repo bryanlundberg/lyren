@@ -1,0 +1,336 @@
+// MEM.PLACE - Chapters 26 and 29. Writes that give another task a turn.
+
+// After each pause continue the same initializer and commit its value once.
+let resume_twice := (
+  id := "MEM.PLACE.223",
+  source := raw """
+    let give_turn : () -> () / async
+
+    let point := (
+      x : u32,
+      y : u32
+    )
+
+    let child : () -> u32 / async, log, state :=
+      | () -> (
+        let p : point := mut mem.uninit;
+        p.x := 2;
+        p.y := (
+          log "before";
+          give_turn ();
+          log "middle";
+          give_turn ();
+          log "after";
+          p.x + 5
+        );
+        log "stored ${p.y}";
+        p.y + 0
+      )
+
+    let main :=
+      | () -> (
+        let (a, b) := (
+          join (
+            future (child ()),
+            future (
+              log "other";
+              u32 4
+            )
+          )
+        ).await;
+        log "returned";
+        a + b
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (
+    status := pass,
+    trace := ("before", "other", "middle", "after", "stored 7", "returned"),
+    drops := (),
+    native := pass,
+    heap := "0",
+  ),
+)
+
+// The last field has no value when the child loses the race.
+let before_publication := (
+  id := "MEM.PLACE.224",
+  source := raw """
+    let give_turn : () -> () / async
+
+    let first  := new (box u32)
+
+    let second := new (box u32)
+
+    let trio   := (
+      x : first,
+      y : second,
+      z : u32
+    )
+
+    let child : () -> u32 / async, log, state, alloc, fail oom :=
+      | () -> (
+        let p : trio := mut mem.uninit;
+        p.y := second (box 2);
+        p.x := first (box 1);
+        p.z := (
+          log "ready";
+          give_turn ();
+          log "resumed";
+          u32 3
+        );
+        u32 1
+      )
+
+    let main :=
+      | () -> (
+        let n := (
+          race (
+            future (child ()),
+            future (
+              log "winner";
+              u32 4
+            )
+          )
+        ).await;
+        log "returned";
+        n
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (
+    status := pass,
+    trace := ("ready", "winner", "returned"),
+    drops := ("child", "child", "child", "child"),
+    destroys := ("first", "box", "second", "box"),
+    native := pass,
+    heap := "2",
+  ),
+)
+
+// The pending replacement ends first. The old owner is still live.
+let replacement := (
+  id := "MEM.PLACE.225",
+  source := raw """
+    let give_turn : () -> () / async
+
+    let first  := new (box u32)
+
+    let second := new (box u32)
+
+    let trio   := (
+      x : first,
+      y : second,
+      z : u32
+    )
+
+    let child : () -> u32 / async, log, state, alloc, fail oom :=
+      | () -> (
+        let p : trio := mut mem.uninit;
+        p.y := second (box 2);
+        p.x := first (box 1);
+        p.y := (
+          let t := second (box 4);
+          log "ready";
+          give_turn ();
+          log "resumed";
+          t
+        );
+        u32 1
+      )
+
+    let main :=
+      | () -> (
+        let n := (
+          race (
+            future (child ()),
+            future (
+              log "winner";
+              u32 4
+            )
+          )
+        ).await;
+        log "returned";
+        n
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (
+    status := pass,
+    trace := ("ready", "winner", "returned"),
+    drops := ("child", "child", "child", "child", "child", "child"),
+    destroys := ("second", "box", "first", "box", "second", "box"),
+    native := pass,
+    heap := "3",
+  ),
+)
+
+// After publication cancellation drops the record in declaration order reversed.
+let published := (
+  id := "MEM.PLACE.226",
+  source := raw """
+    let give_turn : () -> () / async
+
+    let first  := new (box u32)
+
+    let second := new (box u32)
+
+    let trio   := (
+      x : first,
+      y : second,
+      z : u32
+    )
+
+    let child : () -> u32 / async, log, state, alloc, fail oom :=
+      | () -> (
+        let p : trio := mut mem.uninit;
+        p.y := second (box 2);
+        p.x := first (box 1);
+        p.z := 3;
+        log "ready";
+        give_turn ();
+        log "resumed";
+        u32 1
+      )
+
+    let main :=
+      | () -> (
+        let n := (
+          race (
+            future (child ()),
+            future (
+              log "winner";
+              u32 4
+            )
+          )
+        ).await;
+        log "returned";
+        n
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (
+    status := pass,
+    trace := ("ready", "winner", "returned"),
+    drops := ("child", "child", "child", "child", "child"),
+    destroys := ("trio", "second", "box", "first", "box"),
+    native := pass,
+    heap := "2",
+  ),
+)
+
+// The earlier field can be read even when the later write never runs.
+let earlier := (
+  id := "MEM.PLACE.227",
+  source := raw """
+    let give_turn : () -> () / async
+
+    let point := (
+      x : u32,
+      y : u32
+    )
+
+    let child : () -> u32 / async, log, state :=
+      | () -> (
+        let p : point := mut mem.uninit;
+        p.x := 1;
+        let _ := with defer
+          log "${p.x}";
+        log "ready";
+        give_turn ();
+        p.y := 2;
+        u32 1
+      )
+
+    let main :=
+      | () -> (
+        let n := (
+          race (
+            future (child ()),
+            future (
+              log "winner";
+              u32 4
+            )
+          )
+        ).await;
+        log "returned";
+        n
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (
+    status := pass,
+    trace := ("ready", "winner", "1", "returned"),
+    drops := (),
+    native := pass,
+    heap := "0",
+  ),
+)
+
+// Writing y after the pause cannot satisfy a deferred read on cancellation.
+let too_late := (
+  id := "MEM.PLACE.228",
+  source := raw """
+    let give_turn : () -> () / async
+
+    let point := (
+      x : u32,
+      y : u32
+    )
+
+    let child : () -> u32 / async, log, state :=
+      | () -> (
+        let p : point := mut mem.uninit;
+        p.x := 1;
+        let _ := with defer
+          log "${p.y}";
+        log "ready";
+        give_turn ();
+        p.y := 2;
+        u32 1
+      )
+
+    let main :=
+      | () -> (
+        let n := (
+          race (
+            future (child ()),
+            future (
+              log "winner";
+              u32 4
+            )
+          )
+        ).await;
+        log "returned";
+        n
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := uninitialized,
+    at := (line := 13, text := "p.y"),
+    message := "The place may still be empty.",
+  ),
+)

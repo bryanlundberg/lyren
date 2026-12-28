@@ -19,6 +19,7 @@ say of them.
 | place_complete | Writing z publishes the same record. Its fields end in reverse declaration order. | `heap+2 heap+1 heap-2 heap-1`, then `value 7` |
 | place_arms | Each arm fills the same two fields in its own order. | `heap+2 heap+1 heap-1 heap-2 heap+3 heap+4 heap-4 heap-3`, then `value 12` |
 | place_failed | The last write fails before publication. | `heap+2 heap+1 heap-1 heap-2`, then `value 9` |
+| place_cancel | Cancellation drops the unfinished replacement before the live fields and before the parent returns. | `heap+2 heap+1 heap+4 log ready log winner heap-4 heap-1 heap-2 log returned`, then `value 4` |
 | place_replace | The old fields end newest first and the new record ends in reverse declaration order. | `heap+2 heap+1 heap+3 heap+4 heap-1 heap-2 heap-4 heap-3`, then `value 7` |
 | place_recursive | Each invocation drops its own fields on return. | `heap+12 heap+2 heap+11 heap+1 heap+10 heap+0 heap-0 heap-10 heap-1 heap-11 heap-2 heap-12`, then `value 1` |
 | place_lent | A last call takes a loan of a field, the address of a place or a function that holds it. The place ends after the call. | `value (7, 4, 4, (7, 6))` |

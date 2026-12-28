@@ -246,14 +246,19 @@ that wait already and goes on where it was, so two tasks can alternate, as
 A native program has the same order, see [turns](../generate/turns.md). The
 evaluator walks the tree, so a pause has to leave the native frames of the walk and
 make them again. [pauses.lyr](pauses.lyr) does so for the levels that can keep what they
-hold: a body, a sequence, the initializer of a local, an array element, the subject
-and an arm of a match, a call and the await of a future. A suspended array literal
+hold: a body, a sequence, the initializer of a local, the right side of a write to
+a local or its field, an array element, the subject and an arm of a match, a call
+and the await of a future. A suspended write keeps the target node. It resolves
+the place only when the right side succeeds. On cancellation the right side ends
+before the old fields, as in
+[MEM.PLACE.223–228](../.x/tests/ownership/places/empty_cancel.lyr).
+A suspended array literal
 keeps its cursor and the hidden owners of the finished elements. Resumption continues
 at that cursor. Cancellation releases the owners in reverse order, as in
 [RUN.UNIT.369 and 370](../.x/tests/evaluation/units/owned_collections.lyr).
 A turn is `unsupported` elsewhere:
 
-- in an operand, an argument, a guard and under a handler,
+- in an operand, an argument, a guard, an indexed or traced write and under a handler,
 - in a scope inside a task or a child, where others that no queue has would have to run
   too,
 - beside a task in a `race`, or in a `join` that has other children too,
