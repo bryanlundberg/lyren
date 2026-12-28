@@ -17,10 +17,11 @@ let suite : dialect_choice -> u32 -> u32 -> u32 -> u32 :=
 
 let suite_in_s0 : u32 -> u32 -> u32 -> u32 :=
   | dir path plan -> (
-    let unit     := suite_unit path (file_suite_input path);
+    let input    := file_suite_input path;
+    let unit     := suite_unit path input;
     let expanded := literal expanded_suite;
     match plan with
-      | 0 -> tested (c0_unit expanded unit)
+      | 0 -> tested_suite path input (c0_unit expanded unit)
       | _ -> (
         let output := join dir (append (literal ".work/") plan);
         let _      := publish_code output (native_code unit expanded);
@@ -56,13 +57,16 @@ let suite_runtime : u32 -> u32 :=
 // the handle without the failure bit, passes through unchanged before lyr
 // exits with status 1. LYREN_TEST_CASE reaches the program on stdin, and a
 // suite runs only the cases whose titles contain it.
-let tested : u32 -> u32 :=
-  | image -> (
-    let result := run_image image (chosen_cases 0);
+let run_test : shared_result -> u32 -> u32 -> u32 :=
+  | entry image cases -> (
+    let result := run_image image cases;
     let _      := out (result % 2147483648);
     match end_of result with
-      | finished _ -> 0
-      | stopped _  -> fail test_failure
+      | finished report -> (
+        let _ := share_built entry report;
+        0
+      )
+      | stopped _ -> fail test_failure
   )
 
 // LYREN_TEST_CASE or 0. macOS needs two processes to read it, so it is kept, plus
@@ -144,13 +148,7 @@ let test : planning -> u32 -> u32 -> u32 -> u32 :=
         let _ := full_target dir root target dev;
         run_suite dir place
       )
-      | in_s0   -> (
-        let image := build_for its_bytes planned source plan target dev;
-        match record_byte plan 0 with
-          | 66 -> tested image
-          | 84 -> tested image
-          | _  -> run_suite dir place
-      )
+      | in_s0   -> test_product planned source plan target place
   )
 
 let build : planning -> u32 -> u32 -> u32 -> u32 -> u32 :=
@@ -225,7 +223,10 @@ let build_in_s0 : product_use -> planning -> u32 -> u32 -> u32 -> u32 -> u32 :=
       | 0 -> use
       | _ -> its_bytes;
     match unchanged_product path planned plan b mode reach with
-      | no_product prepared   -> build_changed path planned source plan target reach prepared
+      | no_product prepared -> (
+        let (image, _) := build_changed path planned source plan target reach prepared;
+        image
+      )
       | product_of (n, image) -> (
         let _ := checked_wasm dir source mode image flags;
         let _ := report_build path n reused;
@@ -256,7 +257,7 @@ let prepared_module := new (u32, bytes, u32)
 let full_row := new (u32, u32, bytes, u32, u32, u32)
 
 let build_changed :
-  u32 -> planning -> u32 -> u32 -> u32 -> product_use -> [prepared_module] -> u32 :=
+  u32 -> planning -> u32 -> u32 -> u32 -> product_use -> [prepared_module] -> (u32, u32) :=
   | path planned source plan target use prepared -> (
     let planning (dir := dir, ..) := planned;
     let b     := buffer plan;
@@ -321,7 +322,7 @@ let build_changed :
         | 0 -> made
         | _ -> reused;
     let _ := report_build path (length image) state;
-    image
+    (image, s0_snapshot full data)
   )
 
 let build_uncached :
@@ -509,6 +510,11 @@ let second_letter : bytes -> unit_kind :=
   | plan -> match get (plan, 1) with
     | 84 -> native_suite
     | _  -> plain_unit
+
+let s0_snapshot : [full_row] -> u32 -> u32 :=
+  | full data -> match full with
+    | []       -> data
+    | [_, .._] -> 0
 
 // The last source is the S0 consumer. Keep its length and the ranges of
 // the full-dialect rows so they can stand in separate fields of the key.

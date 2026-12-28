@@ -38,10 +38,40 @@ let wide_turn : u32 -> u32 :=
 
 // The module that lift writes for a request in front of an image, after the passes.
 let lifted : u32 -> u32 -> bytes -> u32 :=
-  | target image request ->
-    append (literal request) image
-      |> through_coda target "lift"
-      |> improved target "all\n"
+  | target image request -> lifted_module target image request "all\n"
+
+// A complete optimized module can go to several writers. Never store a
+// continuation, a refusal or the plain program used after a refusal.
+let lifted_module : u32 -> u32 -> bytes -> bytes -> u32 :=
+  | target image request passes -> (
+    let entry := match shared_directory 0 with
+      | 0     -> unshared
+      | store -> directory_entry store "lyren-lift-v1\x00"
+        [tool "lift", literal request, image, tool optimize_tool, literal passes];
+    match entry with
+      | fetched module -> restored_module module
+      | _ -> (
+        let module := append (literal request) image
+          |> through_coda target "lift"
+          |> improved target passes;
+        keep_module entry module
+      )
+  )
+
+let restored_module : u32 -> u32 :=
+  | module -> (
+    let _ := note "Restored  Coda module\n";
+    module
+  )
+
+let keep_module : shared_result -> u32 -> u32 :=
+  | entry module -> (
+    let _ := match module with
+      | 0 -> 0
+      | _ when starts module "CODA" -> share_built entry module
+      | _                           -> 0;
+    module
+  )
 
 let wasi_output : u32 -> u32 -> u32 :=
   | target image -> wasm_output wasi_tool target (literal "") image
@@ -57,9 +87,7 @@ let component_output : u32 -> u32 -> u32 :=
 // behind everything else, so the addresses of the rest are short.
 let wasm_output : bytes -> u32 -> u32 -> u32 -> u32 :=
   | writer target world image -> (
-    let module := append (literal "FE") image
-      |> through_coda target "lift"
-      |> improved target "small\n";
+    let module := lifted_module target image "FE" "small\n";
     match module with
       | 0 -> 0
       | _ -> append world module |> through_coda target writer

@@ -1,0 +1,111 @@
+// The public input stands for every keyed byte, including the case filter.
+// The second argument is hidden state. A pure computation cannot observe it
+// or change it. The trusted runner turns its value into the test report.
+let env.core.num.(nat)
+let env.core.proof.(elim, refl)
+let env.core.universe.(type)
+
+let step := nat -> nat -> (nat, nat)
+
+let pure :=
+  | (f : step) : type 0 -> ∀ (x a b : nat) -> ((f x a).0 = (f x b).0, (f x a).1 = a)
+
+let lift :=
+  | (f : nat -> nat) (x s : nat) : (nat, nat) -> (f x, s)
+
+let leaf :=
+  | (f : nat -> nat) : pure (lift f) -> | (x a b : nat) -> (refl, refl)
+
+let follow :=
+  | (f g : step) (x s : nat) : (nat, nat) -> g (f x s).0 (f x s).1
+
+let chain := opaque
+  | {x y z : nat} (p : x = y) (q : y = z) : x = z ->
+    elim (| (w : nat) (h : y = w) -> x = w) p q
+
+let mapped := opaque
+  | (f : nat -> nat) {x y : nat} (p : x = y) : f x = f y ->
+    | i -> f (p i)
+
+// Every callee must be covered. A pure wrapper around an arbitrary call
+// supplies no such proof.
+let compose := opaque
+  | (f g : step) (first : pure f) (second : pure g) : pure (follow f g) ->
+    | (x a b : nat) -> (
+      chain (second (f x a).0 (f x a).1 (f x b).1).0
+        (mapped (| (k : nat) -> (g k (f x b).1).0) (first x a b).0),
+      chain (second (f x a).0 (f x a).1 (f x b).1).1 (first x a b).1
+    )
+
+// Model the transitive user computation as a tree. The compiler boundary
+// must classify every primitive and include every callee. If any leaf
+// might use an ambient capability, the corresponding branch lacks evidence.
+let code : type 0 := (
+  | local    (nat -> nat)
+  | external step
+  | sequence (code, code)
+)
+
+let meaning :=
+  | (p : code) : step ->
+    elim (| (q : code) -> step) lift (| (f : step) -> f) (
+      | (args : (code, code)) (f g : step) -> follow f g
+    ) p
+
+let closed :=
+  | (p : code) : type 0 ->
+    elim (| (q : code) -> type 0) (
+      | (f : nat -> nat) -> 0 = 0
+    ) (| (f : step) -> pure f) (| (args : (code, code)) (a b : type 0) -> (a, b)) p
+
+let certify :=
+  | (p : code) : (closed p -> pure (meaning p)) ->
+    elim (| (q : code) -> closed q -> pure (meaning q)) (
+      | (f : nat -> nat) (h : closed (local f)) -> leaf f
+    ) (| (f : step) (h : pure f) -> h) (
+      | (args : (code, code)) (left : closed args.0 -> pure (meaning args.0))
+        (right : closed args.1 -> pure (meaning args.1)) (h : closed (sequence args)) ->
+          compose (meaning args.0) (meaning args.1) (left h.0) (right h.1)
+    ) p
+
+// Only the successful branch of the original runner can issue this row.
+let success :=
+  | (f : step) (ok : nat -> nat) (x a saved : nat) : type 0 -> (
+    (f x a).0 = saved,
+    ok saved = 1
+  )
+
+// A hit replaces execution with the saved result and leaves the caller's
+// state alone. A different filter or tool requires a new input equality.
+let replay := opaque
+  | (f : step) (ok : nat -> nat) (closed : pure f) (x y a b saved : nat)
+    (row : success f ok x a saved) (same : y = x)
+    : ((f y b).0 = saved, ((f y b).1 = b, ok saved = 1)) -> (
+      chain (mapped (| (k : nat) -> (f k b).0) same) (chain (closed x b a).0 row.0),
+      ((closed y b a).1, row.1)
+    )
+
+let certified_replay := opaque
+  | (p : code) (proof : closed p) (ok : nat -> nat) (x y a b saved : nat)
+    (row : success (meaning p) ok x a saved) (same : y = x)
+    : ((meaning p y b).0 = saved, ((meaning p y b).1 = b, ok saved = 1)) ->
+      replay (meaning p) ok (certify p proof) x y a b saved row same
+
+let read_state :=
+  | (x s : nat) : (nat, nat) -> (s, s)
+
+let change_state :=
+  | (x s : nat) : (nat, nat) -> (x, s + 1)
+
+let observed :=
+  | (h : pure read_state) (s : nat) : s = s + 1 -> (h 0 s (s + 1)).0
+
+let changed :=
+  | (h : pure change_state) (s : nat) : s + 1 = s -> (h 0 s s).1
+
+// Once the module is established, a new writer must still run. The writer
+// (including its target, options and budget) need not be the original one.
+let lower := opaque
+  | (compile write : nat -> nat) (x y module : nat) (made : compile x = module)
+    (same : y = x) : write (compile y) = write module ->
+      mapped write (chain (mapped compile same) made)

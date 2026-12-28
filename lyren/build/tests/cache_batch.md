@@ -448,7 +448,7 @@ unit() {
   bash .x/join.sh tests/compiler/memory.lyr lyren/build/native/records.lyr \
     .x/{native_host,build_steps,workspace,coda_tools}.lyr \
     lyren/build/cache_selection.lyr lyren/build/tests/{copies,inline}.lyr \
-    lyren/build/tests/inline_{words,index,reads,selection,windows,origins,provider,staging,exec}.lyr |
+    lyren/build/tests/inline_{words,index,reads,selection,windows,origins,provider,staging,exec,results}.lyr |
     "$work/bind" | "$work/link"
 }
 if [ "$(uname)" = Darwin ]; then

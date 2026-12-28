@@ -39,8 +39,9 @@ relative to `lyren/build/`.
    `build/new.lyr`, `build/commands.lyr` and `cli/main.lyr`
 
 Paths with `cli/` or `build/` and the command modules are relative to `lyren/`.
-In group 6 insert `body_keys.lyr`, `shared_cache.lyr`, `http_cache.lyr` and
-`cache_selection.lyr` in that order between `packages.lyr` and `toolchain.lyr`.
+In group 6 insert `body_keys.lyr`, `shared_cache.lyr`, `http_cache.lyr`,
+`cache_selection.lyr` and `test_results.lyr` in that order between
+`packages.lyr` and `toolchain.lyr`.
 
 Join the listing with [join.sh](../../../../.x/join.sh), which empties the lines
 that hold only a comment, and bind it with the

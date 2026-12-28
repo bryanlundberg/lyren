@@ -1,0 +1,138 @@
+// Run on the packaged driver. Producer and consumer have different local
+// products. Only the cache directory travels between them.
+let env.core.bool.(false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes, size)
+
+let verify_products : u32 -> u32 -> bool -> u32 :=
+  | tools work darwin -> (
+    let driver := under tools "lyr";
+    let _      := result_proof driver work;
+    let _      := check_results driver work;
+    verify_windows tools work darwin
+  )
+
+// A different input and a reader of hidden state each lack a premise.
+let result_proof : u32 -> u32 -> u32 :=
+  | driver work -> (
+    let model := file (literal "tests/dependent/cache_results.lyr");
+    let leaf  := "results.lyr";
+    let path  := under work leaf;
+    let args  := "\tcheck\t--dependent\tresults.lyr";
+    let _     := save path model;
+    let _     := prints driver work args "";
+    let _     := edit work leaf "(same : y = x)" "(same : x = x)";
+    let _     := refuses driver work args "error[E37]";
+    let bad   := "let bad := | (s : nat) : s = s + 1 -> observed (leaf (|";
+    let end   := " (n : nat) -> n)) s\n";
+    let _     := save path (cat model (literal bad) (literal end));
+    refuses driver work args "error[E37]"
+  )
+
+let success_report := "ok should double\nok wraps\n2 passed\n"
+
+let check_results : u32 -> u32 -> u32 :=
+  | driver work -> (
+    let store  := under work "results";
+    let _      := system_call "mkdir\t" store;
+    let writer := cat driver (literal "\t--write-shared-cache\t") store;
+    let reader := cat driver (literal "\t--shared-cache\t") store;
+    let a      := result_workspace work "producer";
+    let b      := result_workspace work "consumer";
+    let _      := compare_modules writer reader a b;
+    let _      := compare_reports driver writer reader a b;
+    let args   := "\ttest\t//app:spec";
+    let _      := prints writer a args success_report;
+    let (shown, hit) := answered reader b args 0;
+    let _ := ensure (is shown success_report) "The cached label report changed.\n";
+    reports hit "Restored  test result"
+  )
+
+let compare_reports : u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | driver writer reader a b -> (
+    let test := "\ttest\tpure.lyr";
+    let want := success_report;
+    let _    := prints writer a test want;
+    let (report, err) := answered reader b test 0;
+    let _        := ensure (is report want) "The cached report changed.\n";
+    let _        := reports err "Restored  test result";
+    let _        := prints driver b test want;
+    let filtered := literal "/usr/bin/env\tLYREN_TEST_CASE=wraps\t";
+    let selected := append filtered reader;
+    let _        := prints selected b test "ok wraps\n1 passed, 1 filtered out\n";
+    let _        := failed_result writer reader b test;
+    effectful_result writer reader b
+  )
+
+let failed_result : u32 -> u32 -> u32 -> bytes -> u32 :=
+  | writer reader dir args -> (
+    let _ := edit dir "pure.lyr" "double 2" "double 3";
+    let (wrong, _) := answered writer dir args 1;
+    let _ := reports wrong "FAIL should double";
+    let (again, err) := answered reader dir args 1;
+    let _ := ensure (same wrong again) "The failure changed.\n";
+    let _ := no_replay err "Restored  test result";
+    edit dir "pure.lyr" "double 3" "double 2"
+  )
+
+let result_workspace : u32 -> bytes -> u32 :=
+  | work name -> (
+    let dir := copy_fixture work "packages" name;
+    let add := "b0),\nprofile (name:=\"fast\",backend:=x64_linux (),optimize:=true)";
+    let _   := edit dir ".config.lyr" "let env.std.build.(b0,"
+      "let env.core.bool.(true)\nlet env.std.build.(x64_linux, b0,";
+    let _   := edit dir ".config.lyr" "b0)" add;
+    let _   := edit dir "app/.config.lyr" "binary, external" "suite, binary, external";
+    let _   := edit dir "app/.config.lyr" "[run]" "[run, suite (name := \"spec\")]";
+    let src := file (literal "tests/example-suite.lyr");
+    let _   := save (under dir "pure.lyr")     src;
+    let _   := save (under dir "app/spec.lyr") src;
+    dir
+  )
+
+let compare_modules : u32 -> u32 -> u32 -> u32 -> u32 :=
+  | writer reader a b -> (
+    let args := "\tbuild\t//app:run\t--profile\tfast";
+    let _    := prints writer a args "";
+    let (_, err) := answered reader b args 0;
+    let _    := reports err "Restored  Coda module";
+    let leaf := ".work/fast/app/run";
+    let _    := ensure (same (file (under a leaf)) (file (under b leaf)))
+      "Lowering a restored module changed the program.\n";
+    let _ := edit b "app/main.lyr" "write 65" "write 66";
+    let (_, fresh) := answered reader b args 0;
+    let _ := no_replay fresh "Restored  Coda module";
+    compare_full writer reader a b
+  )
+
+let compare_full : u32 -> u32 -> u32 -> u32 -> u32 :=
+  | writer reader a b -> (
+    let src := literal "let env.std.io.(println)\nlet main := | () -> println \"hi\"\n";
+    let _   := save (under a "hello.lyr") src;
+    let _   := save (under b "hello.lyr") src;
+    let args := "\tbuild\t--dialect\tfull\thello.lyr\t--out\thello";
+    let _    := prints writer a args "";
+    let (_, err) := answered reader b args 0;
+    let _ := reports err "Restored  Coda module";
+    let (one, _) := answered (under a "hello") a "" 0;
+    let (two, _) := answered (under b "hello") b "" 0;
+    let _ := reports one "hi\n";
+    ensure (same one two) "The restored full-dialect program changed.\n"
+  )
+
+let no_replay : u32 -> bytes -> u32 :=
+  | err tag -> match err with
+    | 0 -> 0
+    | _ -> ensure (text_at (buffer err) tag 0 = length err + 1) "Unexpected replay.\n"
+
+let effectful_result : u32 -> u32 -> u32 -> u32 :=
+  | writer reader dir -> (
+    let _ := edit dir "pure.lyr" "let double"
+      "let env.s0.io.(write)\nlet emit : u32 -> u32 :=\n | x -> write x\nlet double";
+    let _    := edit dir "pure.lyr" "x + x" "(let _ := emit 65; x + x)";
+    let args := "\ttest\tpure.lyr";
+    let (expected, _) := answered writer dir args 0;
+    let (got, err)    := answered reader dir args 0;
+    let _ := ensure (same got expected) "Changed output of a test with I/O.\n";
+    no_replay err "Restored  test result"
+  )
