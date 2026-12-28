@@ -29,17 +29,92 @@ let word_option := 8
 let extractor_nodes := 24
 
 // Write out the forms that no later stage reads: templates, spreads, derived
-// functions, chains, extractors, quotations and lazy inputs.
+// functions, chains, extractors, quotations and lazy inputs. Scan once for a
+// conservative bitmask of which forms appear so absent passes skip their walks.
 let write_forms : bytes -> u32 -> u32 -> u32 :=
   | b unit last -> (
-    let _ := open_templates b unit syntax_node_base last;
-    let _ := expand_spreads b unit syntax_node_base last;
-    let _ := open_derivations b unit last;
-    let _ := write_chains b syntax_node_base last 0;
-    let _ := open_extractors b unit syntax_node_base last 0;
-    let _ := open_quotes b unit last;
-    open_lazies b unit last
+    let seen := scan_forms b syntax_node_base last 0;
+    let _    := match seen % 2 with
+      | 0 -> 0
+      | _ -> open_templates b unit syntax_node_base last;
+    let _ := match seen / 2 % 2 with
+      | 0 -> 0
+      | _ -> expand_spreads b unit syntax_node_base last;
+    let _ := match seen / 4 % 2 with
+      | 0 -> 0
+      | _ -> open_derivations b unit last;
+    let _ := match seen / 8 % 2 with
+      | 0 -> 0
+      | _ -> write_chains b syntax_node_base last 0;
+    let _ := match seen / 16 % 2 with
+      | 0 -> 0
+      | _ -> open_extractors b unit syntax_node_base last 0;
+    let _ := match seen / 32 % 2 with
+      | 0 -> 0
+      | _ -> open_quotes b unit last;
+    match seen / 64 % 2 with
+      | 0 -> 0
+      | _ -> open_lazies b unit last
   )
+
+let scan_forms : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b node last mask -> match node < last with
+    | false -> mask
+    | true  -> match node_kind b node with
+      | 1  -> scan_forms b (node + 20) last (scan_form_name b node mask)
+      | 17 -> scan_forms b (node + 20) last (with_form_bit mask 16)
+      | 32 -> scan_forms b (node + 20) last (with_form_bit mask 8)
+      | 34 -> scan_forms b (node + 20) last (with_form_bit mask 2)
+      | _  -> scan_forms b (node + 20) last mask
+
+let scan_form_name : bytes -> u32 -> u32 -> u32 :=
+  | b node mask -> match node_fact b node with
+    | 0   -> scan_form_word   b node mask
+    | 255 -> scan_form_linked b node mask
+    | _   -> mask
+
+let scan_form_linked : bytes -> u32 -> u32 -> u32 :=
+  | b node mask -> match spelling_name b node with
+    | 0    -> mask
+    | name -> scan_form_word b name mask
+
+let scan_form_word : bytes -> u32 -> u32 -> u32 :=
+  | b name mask -> (
+    let start := node_start b name;
+    let at    := syntax_source_base + start;
+    match node_end b name - start with
+      | 4 -> scan_form_four b at mask
+      | 5 -> match text_at b at 5 (packed 113 117 111 116) 101 with
+        | true  -> with_form_bit mask 32
+        | false -> mask
+      | 6 -> scan_form_six b at mask
+      | 8 -> match text_at b at 8 (packed 116 101 109 112) (packed 108 97 116 101) with
+        | true  -> with_form_bit mask 1
+        | false -> mask
+      | _ -> mask
+  )
+
+let scan_form_four : bytes -> u32 -> u32 -> u32 :=
+  | b at mask -> (
+    let word := load_word b at;
+    match true with
+      | _ when word = packed 101 120 112 114 -> with_form_bit mask 32
+      | _ when word = packed 108 97 122 121  -> with_form_bit mask 64
+      | _                                    -> mask
+  )
+
+let scan_form_six : bytes -> u32 -> u32 -> u32 :=
+  | b at mask -> match true with
+    | _ when text_at b at 6 (packed 115 112 108 105) (packed 99 101 0 0)  ->
+      with_form_bit mask 32
+    | _ when text_at b at 6 (packed 100 101 114 105) (packed 118 101 0 0) ->
+      with_form_bit mask 4
+    | _                                                                   -> mask
+
+let with_form_bit : u32 -> u32 -> u32 :=
+  | mask bit -> match mask / bit % 2 with
+    | 0 -> mask + bit
+    | _ -> mask
 
 // Open the extractors of every match, inner ones first, and measure the nodes above.
 let open_extractors : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=

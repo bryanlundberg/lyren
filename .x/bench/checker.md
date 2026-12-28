@@ -349,3 +349,58 @@ is 144.9 KiB (limit 192 KiB), and `lsp_check` grows by 80 bytes from 1,238.6 KiB
 builds matched byte for byte in exit status and output across all 78,438 paired runs
 (`next_groups` `G`, `W`, `I`, `P` with 7,970 `W` passes, and `lsp_check` `C`, `W`: 0
 differences).
+
+## Fast paths in `lsp_parse` and syntax arena writes · 2026-12-28
+
+Parsing a full-dialect source unit in `lsp_parse` repeated full-tree scans for seven
+desugaring passes, read source bytes one at a time, scanned pure-ASCII units again for
+combining marks, and wrote token and node headers byte by byte:
+
+- [extractors.lyr](../../lyren/elaborate/extractors.lyr) adds a single conservative
+  prescan (`scan_forms`) before the seven passes of `write_forms` (`open_templates`,
+  `expand_spreads`, `open_derivations`, `write_chains`, `open_extractors`,
+  `open_quotes`, `open_lazies`) returning a 7-bit presence mask so absent passes skip
+  their arena walks.
+- [quotes.lyr](../../lyren/elaborate/quotes.lyr),
+  [derivations.lyr](../../lyren/elaborate/derivations.lyr),
+  [lazies.lyr](../../lyren/elaborate/lazies.lyr),
+  [stages.lyr](../../lyren/elaborate/stages.lyr), and
+  [templates.lyr](../../lyren/elaborate/templates.lyr) switch uncoded-keyword checks to
+  `uncoded_name` + `text_is`, dispatch on `node_kind` before spelling checks, and simplify
+  `spells_lazy` to scan `tree_apply` nodes directly.
+- [leaves.lyr](../../lyren/elaborate/leaves.lyr) dispatches `write_fact` on `node_kind`
+  before reading spans and guards `find_prelude` on `length - 2 < 12` (all real prelude
+  words have length 2..13); [link.lyr](../../lyren/elaborate/link.lyr) skips empty child
+  recursion in `link_tree` and skips `imported_as` when `load_word l 4 = import_base`.
+- [parse_requests.lyr](../../lyren/elaborate/parse_requests.lyr) batches source reads four
+  bytes at a time via `put4` while tracking whether any non-ASCII byte appeared, skipping
+  `number_names` on pure-ASCII units; [parse.lyr](../../lyren/elaborate/parse.lyr) unrolls
+  `write_arena_bytes` to 16 bytes per iteration.
+- [groups.lyr](../../lyren/syntax/groups.lyr),
+  [tokens.lyr](../../lyren/syntax/tokens.lyr),
+  [blocks.lyr](../../lyren/syntax/blocks.lyr), and
+  [scopes.lyr](../../lyren/syntax/scopes.lyr) pack the 4-byte node header in `write_node`
+  into one `store_word`, write token margin directly in `add_token_margin`, and split
+  `block_handler_step` out of `block_handler`.
+
+Instructions of `lsp_parse` in millions as x86-64 code, counted by callgrind of valgrind
+3.19 on `639fc20dcd` alone and with these changes on top. All `LTI4` outputs and exit
+codes match byte for byte:
+
+| Workload | Mode | Input, SHA-256 | Instructions | Change |
+| --- | --- | --- | ---: | ---: |
+| [flat physics engine](../../lyren/examples/realworld/physics/flat_native.lyr) | `I` | `8aea96a2a7a4` | 75.62 → 60.30 | −20.3 % |
+| [encoding/json/numbers](../../tests/next/encoding/json/numbers.lyr) | `I` | `aacf1b6204f2` | 61.29 → 50.69 | −17.3 % |
+| [hash_maps/groups](../../tests/next/hash_maps/groups.lyr) | `I` | `d3e7c9847c73` | 22.17 → 17.76 | −19.9 % |
+| [havlak](awfy/havlak.lyr) | `I` | `458b1f233ad2` | 20.26 → 16.15 | −20.3 % |
+| [map/few](../../tests/next/map/few.lyr) | `I` | `dab90f49006d` | 10.52 → 8.22 | −21.8 % |
+| [heaps/walks](../../tests/next/heaps/walks.lyr) | `I` | `074b1c12fc4b` | 8.73 → 7.02 | −19.6 % |
+| [hello](../../tests/next/hello.lyr) (tiny control) | `I` | `550de5265418` | 0.214 → 0.173 | −19.2 % |
+
+The x86-64 `lsp_parse` binary grows by 4.1 KiB from 540,113 B (527.5 KiB) to 544,288 B
+(531.5 KiB; [limit](../tool_sizes.lyr) raised from 528 to 544 KiB). Shared syntax tools
+stay under their ceilings: `lsp_syntax` is 313.6 KiB (limit 320 KiB) and `fmt_next` is
+254.5 KiB (limit 256 KiB). Across all 13,204 tracked `.lyr` files, both builds matched
+byte for byte in exit status and output across all 26,408 paired runs (`I` and `E`:
+13,201 `LTI4` `I` passes, 11,503 `E` passes, 0 differences), plus 92 explicit boundary,
+NFC/combining-mark, `R` rereading, and aliased-keyword controls with 0 differences.
