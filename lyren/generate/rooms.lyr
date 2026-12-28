@@ -37,14 +37,16 @@ let widest_places : bytes -> bytes -> u32 -> u32 -> u32 :=
 // Whether a call may make a value that keeps its argument, as some, ok, err and the
 // constructors do, or call a stored function whose argument goes into a place. Their
 // names are not in the table yet, so any name that is no function of the unit counts
-// as one of them.
+// as one of them. Look through grouped and curried prefixes so a direct call like
+// (fold 0) k (some 4) does not widen places unless it over-applies its declaration.
 let keeps_argument : bytes -> bytes -> u32 -> bool :=
   | g b node -> (
-    let head  := first_child b node;
+    let (head, count) := call_head b node 0;
     let index := find_declared g b head;
     match node_kind b head with
-      | 7  -> true
-      | 8  -> true
+      | 10 -> true
+      | 12 -> inputs_of b head < count
+      | 17 -> true
       | 26 -> true
       | 30 -> true
       | 1  -> match index with
@@ -53,9 +55,22 @@ let keeps_argument : bytes -> bytes -> u32 -> bool :=
           let value := declared_value g (index - 1);
           match node_kind b value = tree_clauses with
             | false -> true
-            | true  -> inputs_of b value < nodes_from b (next_sibling b head) 0
+            | true  -> inputs_of b value < count
         )
       | _  -> false
+  )
+
+// The innermost callee behind grouped and nested applications, and the total number
+// of arguments supplied across those applications.
+let call_head : bytes -> u32 -> u32 -> (u32, u32) :=
+  | b node count -> (
+    let inner := unwrapped b node;
+    match node_kind b inner = tree_apply with
+      | false -> (inner, count)
+      | true  -> (
+        let head := first_child b inner;
+        call_head b head (count + nodes_from b (next_sibling b head) 0)
+      )
   )
 
 // The most words that a function among node and those after it holds.

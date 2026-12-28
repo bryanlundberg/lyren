@@ -476,7 +476,8 @@ let same_input_owned_arg := (
   ),
 )
 
-// A callback capturing more than three words fits the widened place when passed to fs[i].
+// A callback capturing more than three words fits the widened place when passed
+// directly to fs[i].
 let same_input_captured_callback := (
   id := "EFF.JOIN.075",
   source := raw """
@@ -537,4 +538,85 @@ let same_input_tuple := (
     verdict := accept,
   ),
   execute := (status := pass, value := "(2, 1)", native := pass),
+)
+
+// Failing higher-order array elements preserve ok and err payloads across defer.
+let same_input_fail_value := (
+  id := "EFF.JOIN.077",
+  source := raw """
+    let boom : u8 -> u8 / fail u32 :=
+      | x -> fail (u32 x + 100)
+
+    let calm : u8 -> u8 :=
+      | x -> x + 5
+
+    let a : (u8 -> u8 / fail u32) -> u8 :=
+      | _ -> 2
+
+    let b : (u8 -> u8 / fail u32) -> u8 / log, fail u32 :=
+      | f -> (
+        let _ := with defer
+          log "inner";
+        f 7
+      )
+
+    let run_at : fin 2 -> (u8 -> u8 / fail u32) -> result u8 u32 / log :=
+      | i cb -> (
+        let fs := [a, b];
+        with attempt
+          let _ := with defer
+            log "outer"
+          fs[i] cb
+      )
+
+    let main : () -> (result u8 u32, result u8 u32, result u8 u32) / log :=
+      | () -> (run_at 0 boom, run_at 1 calm, run_at 1 boom)
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (status := pass, value := "(ok 2, ok 12, err 107)", native := pass),
+)
+
+// A grouped over-applied call returning a stored higher-order function still widens
+// the place for a wide callback.
+let same_input_grouped_overapply := (
+  id := "EFF.JOIN.078",
+  source := raw """
+    let a : (u8 -> u8 / log) -> u8 :=
+      | _ -> 2
+
+    let b : (u8 -> u8 / log) -> u8 / log :=
+      | f -> f 1
+
+    let pick :=
+      | () -> (
+        let fs := [a, b];
+        fs[1]
+      )
+
+    let main : () -> u8 / log :=
+      | () -> (
+        let c1 : u8 := 1;
+        let c2 : u8 := 2;
+        let c3 : u8 := 3;
+        let c4 : u8 := 4;
+        (
+          (pick ()) (
+            | x -> (
+              log "cap";
+              x + c1 + c2 + c3 + c4
+            )
+          )
+        )
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (status := pass, value := "11", native := pass),
 )

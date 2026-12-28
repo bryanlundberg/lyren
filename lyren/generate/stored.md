@@ -112,6 +112,7 @@ arm that gives a function tells the arrow.
 | --- | --- |
 | A function that takes a captured owner, so that it may run only once | unsupported `expression` |
 | A function that holds more than three words where nothing written tells it, as `a` and `b` of `let (a, b) := both ();` that are `u64` | unsupported `expression` |
+| A function that holds more than three words and reaches a stored higher-order function through an intermediate function, as `through i cb` calling `fs[i] cb`, since only syntactic call sites are measured | unsupported `expression` |
 | One that holds more than 13 words | unsupported `expression` |
 | One that holds more than eight locals | limit 14 |
 | A function that holds another place with a function | unsupported `expression` |
