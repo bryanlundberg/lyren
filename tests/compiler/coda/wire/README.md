@@ -81,6 +81,17 @@ For each module of written.txt the bytes of Wire v2 also have to be valid, the s
 one more round and after `write`, and all passes and `narrow` have to make the same module
 from both formats. `convert` writes the bytes of cw01.hex from the text of that module.
 
+[mixed_order.txt](mixed_order.txt) returns nine different words. Their rows
+in the constant table are 0 through 8 for 0, −1, 1, −2, 2, −3, 3, −4 and 4.
+The operands name rows 7, 5, 3 then 6, 8 then 2, 4 then 1, 0. The
+[writer](../../../../coda/graph/wire_order.lyr) has four runs to merge.
+Three edits in [kept.txt](kept.txt) leave a single row at the end.
+It stays there, goes between rows 6 and 8 after four decreasing pairs,
+or goes to the front. Missing the fifth run would leave 8 before 7
+in the middle case. The request `r65536` in
+[most.txt](most.txt) puts zero last in a full table. The other 65,535
+row numbers all have to fit in the space for a merge.
+
 The result `coda` stands for a module that is a text of Wire v2, NAME.coda. Suite 86 assembles
 it and holds the Wire v1 of it to the same.
 

@@ -299,6 +299,10 @@ For [Wire v2](../coda/graph/wire.md#the-graph-of-a-module), the
 [reader](../coda/graph/wire_cells.lyr) writes simple operations directly
 after their literals. [A subtraction](../tests/compiler/coda/wire/wrapped.txt)
 checks operand order, both halves of a charge and the place of a refusal.
+The [writer](../coda/graph/wire_order.lyr) reuses the constant slots
+to merge runs of row numbers.
+[Suite 86](../tests/compiler/coda/wire/README.md#the-way-back) checks
+four runs and the largest left side of a merge.
 The [dependent specializer](../lyren/compiler/dependent/specialize.md#executing-on-real-inputs)
 drops written zero inputs from calls to supplied operations. The S0 wrapper
 takes the remaining scalars in order.

@@ -22,66 +22,101 @@ let {pub} table := (
   | of_constants
 )
 
-// Sort so many numbers from a place on. A heap has the last of them at its top.
+// As in lyren/coda/wire2_tables.lyr, each run except possibly the last
+// has at least two rows. Halving the bound takes at most 15 splits for
+// 65,536 rows. A single run needs no merge.
 let {pub} sort : bytes -> table -> u32 -> u32 -> u32 :=
-  | b by at count -> (
-    let _ := heap b by at (count / 2) count;
-    drain b by at count
-  )
-
-let heap : bytes -> table -> u32 -> u32 -> u32 -> u32 :=
-  | b by at left count -> match left with
-    | 0 -> 0
-    | _ -> (
-      let _ := sift b by at (left - 1) count;
-      heap b by at (left - 1) count
+  | b by at count -> match count < 2 with
+    | true  -> 0
+    | false -> (
+      let _ := runs b by at (at + 4 * count) ((count + 1) / 2);
+      0
     )
 
-let drain : bytes -> table -> u32 -> u32 -> u32 :=
-  | b by at count -> match count with
-    | 0 -> 0
-    | 1 -> 0
+// Sort up to limit runs and return the place of the first unread row.
+// Once both sides are sorted, only the boundary can be out of order.
+let runs : bytes -> table -> u32 -> u32 -> u32 -> u32 :=
+  | b by at stop limit -> match limit with
+    | 1 -> run b by at stop
     | _ -> (
-      let _ := swap b at (at + 4 * (count - 1));
-      let _ := sift b by at 0 (count - 1);
-      drain b by at (count - 1)
+      let half := limit / 2;
+      let mid  := runs b by at stop half;
+      match mid = stop with
+        | true  -> stop
+        | false -> (
+          let last := runs b by mid stop (limit - half);
+          let _    := match earlier b by mid with
+            | false -> 0
+            | true  -> (
+              let _ := cells.copy b at mid wire_space.slots;
+              merge b by wire_space.slots mid last at
+            );
+          last
+        )
     )
 
-let swap : bytes -> u32 -> u32 -> u32 :=
-  | b left right -> (
-    let x := cells.load4 b left;
-    let _ := cells.load4 b right |> cells.store4 b left;
-    cells.store4 b right x
-  )
+// Only a strictly decreasing run is reversed. Equal rows keep their order.
+let run : bytes -> table -> u32 -> u32 -> u32 :=
+  | b by at stop -> match at + 4 < stop with
+    | false -> stop
+    | true  -> (
+      let down := earlier b by (at + 4);
+      let last := run_end b by (at + 8) stop down;
+      let _    := match down with
+        | true  -> reverse b at (last - 4)
+        | false -> 0;
+      last
+    )
 
-// Move entry i down until none below it comes later.
-let sift : bytes -> table -> u32 -> u32 -> u32 -> u32 :=
-  | b by at i count -> (
-    let first := 2 * i + 1;
-    match first < count with
-      | false -> 0
-      | true  -> (
-        let child := later b by at first count;
-        match is_before b by at i child with
-          | false -> 0
-          | true  -> (
-            let _ := swap b (at + 4 * i) (at + 4 * child);
-            sift b by at child count
-          )
-      )
-  )
+let earlier : bytes -> table -> u32 -> bool :=
+  | b by at -> precedes b by (cells.load4 b at) (cells.load4 b (at - 4))
 
-// The later one of two entries below another, if there are two.
-let later : bytes -> table -> u32 -> u32 -> u32 -> u32 :=
-  | b by at first count -> match first + 1 < count with
-      | false -> first
-      | true  -> match is_before b by at first (first + 1) with
-        | true  -> first + 1
-        | false -> first
+let run_end : bytes -> table -> u32 -> u32 -> bool -> u32 :=
+  | b by at stop down -> match at < stop with
+    | false -> stop
+    | true  -> (
+      let less := earlier b by at;
+      let same := match down with
+        | true  -> less
+        | false -> match less with
+          | true  -> false
+          | false -> true;
+      match same with
+        | true  -> run_end b by (at + 4) stop down
+        | false -> at
+    )
 
-let is_before : bytes -> table -> u32 -> u32 -> u32 -> bool :=
-  | b by at i k ->
-    precedes b by (cells.load4 b (at + 4 * i)) (cells.load4 b (at + 4 * k))
+let reverse : bytes -> u32 -> u32 -> u32 :=
+  | b at last -> match at < last with
+    | false -> 0
+    | true  -> (
+      let x := cells.load4 b at;
+      let _ := cells.load4 b last |> cells.store4 b at;
+      let _ := cells.store4 b last x;
+      reverse b (at + 4) (last - 4)
+    )
+
+// The constant slots are free after wire_gather has read the bodies.
+// The printer leaves them free for this sort too. Even 65,535 row
+// numbers fit. The gap before right has one place per unread left row.
+// When it closes, the rest of the right side is already in place.
+let merge : bytes -> table -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b by left right stop to -> match true with
+    | _ when to = right   -> 0
+    | _ when right = stop -> cells.copy b left (left + (right - to)) to
+    | _ -> (
+      let x := cells.load4 b left;
+      let y := cells.load4 b right;
+      match precedes b by y x with
+        | true  -> (
+          let _ := cells.store4 b to y;
+          merge b by left (right + 4) stop (to + 4)
+        )
+        | false -> (
+          let _ := cells.store4 b to x;
+          merge b by (left + 4) right stop (to + 4)
+        )
+    )
 
 // Whether row x comes in front of row y. Neither does if they are equal.
 let {pub} precedes : bytes -> table -> u32 -> u32 -> bool :=

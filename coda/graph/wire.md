@@ -53,7 +53,7 @@ These files write a module, and use the numbers and orders of the reader:
 | [wire_marks.lyr](wire_marks.lyr) | The profiles of the module and the flags of a function |
 | [wire_foreign.lyr](wire_foreign.lyr) | Imports |
 | [wire_pool.lyr](wire_pool.lyr), [wire_entries.lyr](wire_entries.lyr), [wire_literals.lyr](wire_literals.lyr) | The strings, types and constants without a second one of each |
-| [wire_order.lyr](wire_order.lyr) | A sort in place, and which entry comes first |
+| [wire_order.lyr](wire_order.lyr) | Merging runs of row numbers, and which entry comes first |
 | [wire_sink.lyr](wire_sink.lyr) | Bytes, integers and frames of sections |
 | [wire_space.lyr](wire_space.lyr) | Where the tables of the writer stand |
 
@@ -169,6 +169,16 @@ repository which of these holds.
 The writer uses the graph up: it leaves the number of each literal in its cells. It has read
 the whole graph before the first byte goes out, so an answer from below stands alone. It
 does not verify. A tool calls it with a graph that check.lyr has accepted.
+
+After [gathering](wire_gather.lyr) the last use of a literal, the writer
+can borrow the constant slots to [sort](wire_order.lyr) strings, constants
+and types. It reverses strictly decreasing runs and merges adjacent runs
+only when the first row on the right precedes the last on the left.
+It copies just the row numbers on the left. There can be at most 65,535
+of them, since the right has at least one. The [printer](dis_types.lyr)
+leaves the slots free for types too. [Suite 85](../../tests/compiler/coda/wire/places.lyr)
+checks the space and [suite 86](../../tests/compiler/coda/wire/README.md#the-way-back)
+puts the first of 65,536 constants last.
 
 A module can be too large for its own reader. Each constant that an operand names becomes
 an instruction of the graph there, and 16,384 values are the most for a function. A pass
