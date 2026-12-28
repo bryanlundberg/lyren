@@ -99,6 +99,9 @@ let main : u32 -> u32 :=
     let _    := match sends with
       | false -> 0
       | true  -> every_line dir (fixture "sends.txt") stated;
+    let _ := match same target "x64_linux" with
+      | true  -> in_child dir "s50000" many_writes
+      | false -> 0;
     let _ := every_line dir (fixture "unbounded.txt") unbounded;
     let _ := show "modules without a bound for the stack were refused\n";
     let _ := every_line dir "tests/compiler/coda/machine/sizes.txt" sized;
@@ -175,6 +178,7 @@ let task := (
   | built
   | estranged
   | named
+  | many_writes
   | wrapped
   | sent
   | lifted
@@ -205,6 +209,7 @@ let answer_line : bytes -> bytes -> task -> u32 :=
     | built         -> build_tools   dir
     | estranged     -> build_strange dir
     | named         -> with_names dir
+    | many_writes   -> write_sums dir line
     | wrapped       -> wrap_line dir line
     | sent          -> send_line dir line
     | lifted        -> lift_line dir line
@@ -254,6 +259,32 @@ let build_tools : bytes -> u32 :=
     let _ := in_both_formats dir tools;
     build_wide dir "tests/compiler/coda/machine/wrap.lyr" "wrap"
   )
+
+// Let the lowerer choose its own turns. Only f0 runs, but every function has long
+// streaks of writes. The interpreter cannot take a module this large.
+let write_sums : bytes -> bytes -> u32 :=
+  | dir request -> (
+    let files := append_bytes (graph_file "output.lyr ")
+      "tests/compiler/coda/wire/literals.lyr";
+    let _    := build_tool dir files "literals";
+    let raw  := append_bytes dir "sums" |> written dir "literals" request;
+    let from := append_bytes dir "sums.json";
+    // wrap reads two copies with a line break between them.
+    let _      := append_files (alloc 4096) from raw "/dev/null";
+    let module := module_as_program dir from "1 f0 0";
+    let _      := make_whole dir (append_bytes dir "program") module (code_path dir);
+    let wanted := outcome (sum_bytes (alloc 4096) 0, "return", 0);
+    end_on dir "/dev/null" |> must_match wanted
+  )
+
+// f0 writes the low byte of each number from 1 to 4096.
+let sum_bytes : bytes -> u32 -> bytes :=
+  | text i -> match i with
+    | _ when i = size text -> text
+    | _ -> (
+      let _ := put (text, i, (i + 1) % 256);
+      sum_bytes text (i + 1)
+    )
 
 // The program with a table of its functions is the one without it, but for six bytes of
 // the header that tell where the table is. Those of the table stand behind all others.

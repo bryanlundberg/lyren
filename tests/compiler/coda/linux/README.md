@@ -50,6 +50,16 @@ the [prices](../../../../coda/machine/README.md#prices) are still high enough. I
 `far_across` functions call others that are more than 1 MiB away on riscv64. Another
 program writes to a pipe that nobody reads.
 
+Suite 69 also gives [literals.lyr](../wire/literals.lyr) the request `s50000`
+and [wraps](../machine/wrap.lyr) the result with `1 f0 0`. The x86-64 lowerer
+used to run out of fuel while writing the program from JSON
+([#4066](https://github.com/ubugeeei-prod/lyren/issues/4066)). It now finds the
+end of each [streak](../../../../coda/arch/x64/README.md#streaks) once and counts
+values and instructions while measuring its cost. The test lets the lowerer
+choose its turns and compares the final programs from both formats. Only `f0`
+runs, so the output must be the low bytes of 1 through 4,096. The separate case
+of many sums live at once on the other processors remains open.
+
 Two modules are about the [bound of the stack](../../../../coda/machine/README.md#the-bound-of-the-stack).
 [wide](../graph/modules/wide.json) nests as many calls as its room admits, which take more
 than 8 MiB, and then one more. [nested](../graph/modules/nested.json) goes round with tail
