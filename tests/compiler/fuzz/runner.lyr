@@ -36,8 +36,9 @@ let main : u32 -> u32 :=
     let _ := fuzz_refused lyr "\tfuzz\tlsp_parse\t--runs\t2\t--seed\t1\textra"
       "Unexpected argument extra.";
     let _ := fuzz_help lyr;
-    let _ := fuzz_failure tools work;
-    out (literal "fuzz: parse, check, layout, native, refusals, help and a failure\n")
+    let _ := fuzz_failure    tools work;
+    let _ := fuzz_difference tools work;
+    out (literal "fuzz: parse, check, layout, native, refusals, help and failures\n")
   )
 
 // A clean run exits 0, prints its tally and nothing on stderr.
@@ -123,4 +124,56 @@ let fuzz_copy : u32 -> u32 -> bytes -> bytes -> u32 :=
     let _        := save_mode (under copy to) (file source) 448;
     let identity := file (append source (literal ".id"));
     save (append (under copy to) (literal ".id")) identity
+  )
+
+// A difference is reported. A shell script stands in for fuzz_program beside a
+// copy of the tools. It writes a program that holds more than the two pages of
+// the native run, so only the evaluator gives its value.
+let fuzz_difference : u32 -> u32 -> u32 :=
+  | tools work -> (
+    let copy    := under work "native-tools";
+    let from    := append tools (literal "/.");
+    let places  := cat from (literal "\t") copy;
+    let _       := must_run (append (literal "cp\t-R\t") places) 0 0;
+    let program := fuzz_standin 0;
+    let script  := cat (literal "#!/bin/sh\nprintf '%s' '") program (literal "'\n");
+    let _       := save_mode (under copy "fuzz_program") script 448;
+    let args    := "\tfuzz\tnative\t--seed\t7\t--runs\t3";
+    let code    := fuzz_lyr (under copy "lyr") args;
+    let _       := ensure (code = 1) "lyr fuzz passed a difference.\n";
+    let _       := ensure (length (stream 1) = 0) "lyr fuzz printed a tally.\n";
+    let saved   := literal ".work/fuzz/native/7.lyr";
+    let named   := cat (literal "fuzz native: seed 7 failed, saved ") saved (lf 0);
+    let told    := append program (fuzz_both_answers 0);
+    let both    := append told named;
+    let _       := fuzz_expect (stream 2) both "lyr fuzz told it wrong.\n";
+    fuzz_expect (file saved) program "lyr fuzz saved another source.\n"
+  )
+
+// What lyr fuzz tells of the stand-in: a value here and oom there.
+let fuzz_both_answers : u32 -> u32 :=
+  | _ -> (
+    let first := literal "evaluator: status 0, stdout:\nvalue 7\nstderr:\n";
+    let next  := literal "native: status 256, stdout:\nstderr:\n";
+    let last  := literal "main failed with oom\n";
+    cat first next last
+  )
+
+// Three boxes of 32 KiB, where two pages have room for no more than two.
+let fuzz_standin : u32 -> u32 :=
+  | _ -> (
+    let imports := literal "let env.core.num.(u32)\n\n";
+    let maker   := literal "let wide : () -> box (array u32 8192) ";
+    let effects := literal "/ alloc, state, fail oom :=\n";
+    let opening := literal "  | () -> (\n    let xs := stack.array u32 8192;\n";
+    let closing := literal "    box xs\n  )\n\n";
+    let entry   := literal "let main : () -> u32 / alloc, state, fail oom :=\n";
+    let clause  := literal "  | () -> (\n    let a := wide ();\n";
+    let others  := literal "    let b := wide ();\n    let c := wide ();\n";
+    let drops   := literal "    let _ := drop a;\n    let _ := drop b;\n";
+    let value   := literal "    let _ := drop c;\n    7\n  )\n";
+    let top     := cat imports maker   effects;
+    let middle  := cat opening closing entry;
+    let bottom  := cat clause others (append drops value);
+    cat top middle bottom
   )
