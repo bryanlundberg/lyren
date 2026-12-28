@@ -61,6 +61,16 @@ A length and the bound of a `fin` still take no call. The evaluator and the gene
 compute these again, and no program reads an endpoint.
 [TYP.TERM](../.x/tests/types/terms/endpoints.lyr) shows each decided case.
 
+For fixed-width integers the checker also reads an equality in a signature,
+as in `(n : u16) -> (n = n)` or `(n : u16) -> path n n`.
+A named input or a typed decimal numeral within
+the index range can stand at either end. The endpoints must have the same
+integer type. The input does not become a natural that could index an array.
+The [application](runtime_indices.lyr) substitutes the argument before the
+result fixes an unknown type.
+[INF.PIPE.009 and 045–052](../.x/tests/inference/pipelines/inputs.lyr)
+compare pipes and calls, the numbers and their types. These are checks only.
+
 ## Guarded arguments
 
 In `| i when i < 4 -> at i`, a local `i : u32` can supply a `fin 4` input
