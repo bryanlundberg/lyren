@@ -43,7 +43,7 @@ The largest possible `i` there is 2. Adding 1 fits in `u32`, so the exact natura
 
 Tono searches for a certificate, a sequence of steps supporting the goal under the session facts. It replays its answer. The [second replay](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/audit/README.md) reads the same session, goal and certificate with separate code. It works back from the conclusion and evaluates polynomials at selected points to recover coefficients.
 
-Why duplicate the arithmetic? Search and the first replay once shared a mistake in expanding a product inside a sum. Both accepted `2 < 2 * (x * (x + 3) + 1)`. Substitute 0 to get `2 < 2`. Independent arithmetic can catch that error. Both readers can still agree on a session that translated the source incorrectly.
+Duplicating the arithmetic prevents shared bugs. Search and the first replay once shared a mistake in expanding a product inside a sum. Both accepted `2 < 2 * (x * (x + 3) + 1)`. Substitute 0 to get `2 < 2`. Independent arithmetic can catch that error. Both readers can still agree on a session that translated the source incorrectly.
 
 ## Distinguish an open goal from a dispute {#verdict}
 

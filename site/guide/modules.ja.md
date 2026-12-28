@@ -36,7 +36,7 @@ let main :=
 
 フル方言の起点ファイルがパッケージに属していない場合，`env.text.lines` は起点のあるディレクトリから `text/lines.lyr` または `text/lines/lines.lyr` を探します．パッケージ内での `env.package.lines` の起点はインポートを書くファイルが属するパッケージです．パッケージ `kit` で `env.package` だけを指定するとルートの `kit.lyr` を選びます．
 
-ワークスペース内のパッケージ `kit` にある `lines.lyr` は `env.deps.kit.lines` です．`env.std.text.ascii` はワークスペースのメンバー `std` を使い，それがなければドライバーに同梱されたライブラリを使います．[フル方言の解決規則](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/build/next.md#modules-and-files)では，ファイル名が `match.lyr` のように予約語を含む場合のパスは `env.match_` です．
+ワークスペース内のパッケージ `kit` にある `lines.lyr` は `env.deps.kit.lines` です．`env.std.text.ascii` はワークスペースのメンバー `std` を使い，それがなければドライバーに同梱されたライブラリを使います．[フル方言の解決規則](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/build/next.md#modules-and-files)では，ファイル名が `match.lyr` のように予約語と一致する場合のパスは `env.match_` です．
 
 ## 修飾名と名前を列挙するインポート {#selection}
 

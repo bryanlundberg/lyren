@@ -29,9 +29,9 @@ The [unchecked version](https://github.com/ubugeeei-prod/lyren/blob/main/tests/s
 
 The [soundness suite](https://github.com/ubugeeei-prod/lyren/blob/main/tests/soundness/README.md#the-promise) groups several goals under one word. Each needs its own evidence.
 
-For proofs, can a closed term inhabit the empty type? Consistency would rule that out under the stated assumptions. For programs, can an accepted computation get stuck, access dead storage or perform an effect its contract excludes? [Type safety](/learn/soundness-types/) and [ownership and memory safety](/learn/soundness-memory/) describe different parts of this question.
+For proofs, the question is whether a closed term can inhabit the empty type. Consistency would rule that out under the stated assumptions. For programs, the question is whether an accepted computation can get stuck, access dead storage or perform an effect its contract excludes. [Type safety](/learn/soundness-types/) and [ownership and memory safety](/learn/soundness-memory/) describe different parts of this question.
 
-For translation, do the evaluator, generator and Coda agree on observable behavior? For a library, does each operation keep its specified contract for every admissible input? Even perfect agreement between two executions of the same mistaken library algorithm could leave that last question open.
+For translation, the question is whether the evaluator, generator and Coda agree on observable behavior. For a library, the question is whether each operation keeps its specified contract for every admissible input. Even perfect agreement between two executions of the same mistaken library algorithm could leave that last question open.
 
 ## Check what the kernel received {#records}
 
@@ -39,7 +39,7 @@ Consider the [universe test](https://github.com/ubugeeei-prod/lyren/blob/main/te
 
 In the dependent checker, [check_all](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/compiler/dependent/declarations.lyr) elaborates the source and arranges for the kernel to derive types again from records. For a call, the kernel checks the argument against the domain and the result against substitution into the result type.
 
-Both passes share records, conversion code and a process. If the reader recorded a different argument, the kernel could correctly check the wrong statement. Counting uses in a body also rests on the elaborator. The [trusted base](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/compiler/dependent/trusted.md) lists these dependencies alongside the compiler and hardware. See [the trusted kernel](/learn/soundness-kernel/) for the boundary in detail.
+Both passes share records, conversion code and a process. If the parser recorded a different argument, the kernel could correctly check the wrong statement. Counting uses in a body also rests on the elaborator. The [trusted base](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/compiler/dependent/trusted.md) lists these dependencies alongside the compiler and hardware. See [the trusted kernel](/learn/soundness-kernel/) for the boundary in detail.
 
 ## Follow a numerical proof {#replay}
 
@@ -61,7 +61,7 @@ For `value` and `failed`, the evaluator must reach the expected end. If generati
 
 The [comparison across other corpora](https://github.com/ubugeeei-prod/lyren/blob/main/tests/compiler/soundness/corpora.lyr) tracks missing native runs separately. An entry in [evaluated.txt](https://github.com/ubugeeei-prod/lyren/blob/main/tests/compiler/soundness/evaluated.txt) explains a missing comparison. It cannot excuse a native answer that disagrees.
 
-## From a test to a theorem {#obligations}
+## Tests and theorems {#obligations}
 
 The [kernel specification](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/.x/spec/12-kernel.md#soundness-obligations) sets a higher bar for certification. For pure terms it calls for proofs about substitution, conversion and preservation, including that closed naturals and Booleans have canonical forms. For running programs it requires a step argument covering the store, permissions and cleanup under explicit scheduler and foreign assumptions.
 

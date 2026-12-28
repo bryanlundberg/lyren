@@ -70,7 +70,7 @@ Both this escape test and the cell test ask for `refused`. [Suite 70](https://gi
 
 ## Account for cleanup on each exit {#cleanup}
 
-Imagine a record containing a file handle and a buffer. Under the [partial move rules](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/.x/spec/26-destruction.md), if the destructor needs the handle and the module permits taking the buffer, the caller can receive the buffer. The remaining record must still close the handle once. Dropping both original fields would also destroy the caller's buffer. Skipping the whole record would lose the close.
+Imagine a record containing a file handle and a buffer. Under the [partial move rules](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/.x/spec/26-destruction.md), if the destructor needs the handle and the module permits taking the buffer, the caller can receive the buffer. The remaining record must still close the handle once. Dropping both original fields would also destroy the caller's buffer. Skipping cleanup for the whole record would leave the handle open.
 
 For supported tuples and records the [generator](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/generate/owners.md) keeps one cleanup entry for the intact value. Its [drop helper](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/generate/owners.lyr#L97-L110) visits later parts first. When a pattern splits a value, the bound names take responsibility for their parts and unnamed parts still have cleanup entries. A guard only borrows, so a failed guard leaves the value available for the next arm.
 

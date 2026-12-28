@@ -37,7 +37,7 @@ value ()
 
 ## 範囲を調べる {#range}
 
-`u32` は 0 から 4,294,967,295 まで数えます．そこに `+` で 1 を足すと，答えは 0 になります．`checked.add` は代わりに `none` を返します．
+`u32` は 0 から 4,294,967,295 までの数を表せます．そこに `+` で 1 を足すと，答えは 0 になります．`checked.add` は代わりに `none` を返します．
 
 ```lyren full
 let env.core.(
@@ -64,7 +64,7 @@ let sum : u32 -> u32 -> string :=
 too large for a u32
 ```
 
-`i64` は 9,223,372,036,854,775,807 まで，`u64` はその約 2 倍まで数えます．引き算と掛け算には `checked.sub` と `checked.mul` があります．
+`i64` は 9,223,372,036,854,775,807 まで，`u64` はその約 2 倍まで表せます．引き算と掛け算には `checked.sub` と `checked.mul` があります．
 
 ## 金額を計算する {#money}
 
@@ -108,7 +108,7 @@ let with_tax : ref decimal -> decimal / fail cause :=
 12,90 has no digit at offset 2
 ```
 
-`decimal (units := 1081, places := 3)` は 1.081 です．積は正確で，小数点以下が 5 桁あります．どう丸めるかはプログラムが決めます．どの手順にも答えがないことがあり，[`?`](/ja/learn/std-option/) がそれを呼び出し元に渡します．
+`decimal (units := 1081, places := 3)` は 1.081 です．積は正確で，小数点以下が 5 桁あります．どう丸めるかはプログラムが決めます．どの手順でも失敗して答えが得られないことがあり，[`?`](/ja/learn/std-option/) がそれを呼び出し元に渡します．
 
 ## 日付を求める {#date}
 
@@ -174,7 +174,7 @@ let told : option duration -> string :=
 13 hours and 30 minutes
 ```
 
-`time.read` が返す時刻は，世界のどこでも同じ瞬間を指します．そのため `time.between` は，時差があっても正しく数えます．時刻と日付は型が違うので，取り違えると検査で見つかります．
+`time.read` が返す時刻は，世界のどこでも同じ瞬間を指します．そのため `time.between` は，時差があっても正しく計算します．時刻と日付は型が違うので，取り違えると検査で見つかります．
 
 ## decimal の関数 {#decimals}
 
@@ -184,9 +184,9 @@ let told : option duration -> string :=
 | `decimal.shown` | `ref decimal -> string` | すべての桁を書く |
 | `decimal.plus` | `ref decimal -> ref decimal -> result decimal cause` | 足す |
 | `decimal.less` | `ref decimal -> ref decimal -> result decimal cause` | 引く |
-| `decimal.times` | `ref decimal -> ref decimal -> result decimal cause` | 掛ける．桁は両方の和になる |
-| `decimal.over` | `rounding -> u32 -> ref decimal -> ref decimal -> result decimal cause` | 割る．桁の数を決める |
-| `decimal.rounded` | `rounding -> u32 -> ref decimal -> result decimal cause` | 決めた桁に丸める |
+| `decimal.times` | `ref decimal -> ref decimal -> result decimal cause` | 掛ける．小数点以下の桁数は両方の和になる |
+| `decimal.over` | `rounding -> u32 -> ref decimal -> ref decimal -> result decimal cause` | 割って，指定した桁数に丸める |
+| `decimal.rounded` | `rounding -> u32 -> ref decimal -> result decimal cause` | 指定した桁数に丸める |
 | `decimal.share` | `u64 -> ref decimal -> result shares cause` | 端数を失わずに分ける |
 
 ## 日付と時刻の関数 {#times}
@@ -195,8 +195,8 @@ let told : option duration -> string :=
 | --- | --- | --- |
 | `calendar.read` | `str -> result date problem` | `2026-12-28` のような日付を読む |
 | `calendar.show` | `ref date -> string` | 日付を書く |
-| `calendar.add_days` | `i64 -> ref date -> option date` | 何日か後の日付 |
-| `calendar.add_months` | `short_month -> i64 -> ref date -> option date` | 何か月か後の日付 |
+| `calendar.add_days` | `i64 -> ref date -> option date` | 指定した日数だけ後の日付 |
+| `calendar.add_months` | `short_month -> i64 -> ref date -> option date` | 指定した月数だけ後の日付 |
 | `calendar.days_between` | `ref date -> ref date -> option i64` | 2 つの日付の間の日数 |
 | `calendar.day_of_week` | `ref date -> weekday` | 曜日 |
 | `time.read` | `str -> result instant problem` | 時差の付いた時刻を読む |
@@ -206,7 +206,7 @@ let told : option duration -> string :=
 | `time.of` | `unit -> i64 -> option duration` | 単位と数から長さを作る |
 | `time.whole` | `unit -> ref duration -> i64` | 長さに含まれる単位の数 |
 
-処理にかかった時間を測るには `env.std.host.now` を使います．今日の日付を教える関数は，まだありません．
+処理にかかった時間を測るには `env.std.host.now` を使います．今日の日付を返す関数は，まだありません．
 
 :::sources
 [小数と分数](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/std/next/exact.md) · [日付と時刻](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/std/time/README.md) · [env.std.math](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/std/next/math.md) · [整数](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/std/next/README.md)

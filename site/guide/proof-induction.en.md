@@ -1,6 +1,6 @@
 # Induction on natural numbers
 
-The sum of the numbers from 0 to `n` is `n * (n + 1) / 2`. For 100 this is 5050. A test shows this for single numbers only. A proof by induction shows it for every number, and it has two parts, one for 0 and one for the step from `k` to `k + 1`.
+The sum of the numbers from 0 to `n` is `n * (n + 1) / 2`. For 100 this is 5050. A test shows this for individual numbers only. A proof by induction shows it for every number, and it has two parts, one for 0 and one for the step from `k` to `k + 1`.
 
 ## The program {#program}
 
@@ -53,7 +53,7 @@ guess.lyr:7:33  error[E38] Declared result mismatch. Expected (5050 = 5000), fou
 
 ## The proof with `elim` {#gauss}
 
-`gauss` calls `elim` in the same way as `sum`. The type of its result is a claim, `2 * sum k = k * (k + 1)`. The factor 2 on the left avoids a division.
+`gauss` calls `elim` in the same way as `sum`. The type of its result is a claim, `2 * sum k = k * (k + 1)`. The factor 2 on the left avoids division.
 
 For 0 both sides are 0, and `refl` proves the claim.
 

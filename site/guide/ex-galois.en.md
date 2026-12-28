@@ -197,7 +197,7 @@ Open in Playground
 
 ## Read a field element {#basis}
 
-Enter four decimal digits abcd on the first line. They denote a + b√2 + c√3 + d√6 in K = ℚ(√2, √3). The supplied 0110 has no rational or √6 component. The four coordinates are unique. If √3 were r + s√2 with rational r,s, squaring would give 2rs = 0 and hence require either 3 or 3/2 to be a rational square. Neither is. Adjoining each root therefore doubles the degree.
+Enter four decimal digits abcd on the first line. They denote a + b√2 + c√3 + d√6 in K = ℚ(√2, √3). The supplied 0110 has no rational or √6 component. The four coordinates are unique. If √3 were r + s√2 with rational r, s, squaring would give 2rs = 0 and hence require either 3 or 3/2 to be a rational square. Neither is. Adjoining each root therefore doubles the degree.
 
 ## Follow the orbit {#orbit}
 

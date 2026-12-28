@@ -4,7 +4,7 @@
 
 ## 二つの箱を渡す {#run}
 
-完全版の方言で書かれた [arenas.lyr](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/compiler/examples/next/arenas.lyr) を開きます．この版のドライバーを用意して，リポジトリのルートで `lyr run --interpret lyren/compiler/examples/next/arenas.lyr` を実行します．元の例と比べられるように，同じ場所に複製を作り，そちらで実験しましょう．
+`full` 方言で書かれた [arenas.lyr](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/compiler/examples/next/arenas.lyr) を開きます．このチェックアウトからビルドしたドライバを用意して，リポジトリのルートで `lyr run --interpret lyren/compiler/examples/next/arenas.lyr` を実行します．元の例と比べられるように，同じ場所に複製を作り，そちらで実験しましょう．
 
 ```lyren
 let env.core.(mem.(alloc, arena, box), num.(u32))
@@ -21,7 +21,7 @@ let count : box u32 -> box u32 -> u32 :=
   | a b -> 2
 ```
 
-[実行記録](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/compiler/examples/next/transcript.txt) では最後に `value 2` が出て，終了コードは 0 です．ソースの一番下にある `2` に注目してください．これが答えを決める定数です．複製の `box 2` を `box 9` に変えたらどうなるでしょうか．`count` の本体は `a` も `b` も読まないので，結果はやはり 2 です．この戻り値からは，使った記憶領域の量は分かりません．
+[実行記録](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/compiler/examples/next/transcript.txt) では最後に `value 2` が出て，終了コードは 0 です．ソースの一番下にある `2` に注目してください．これが答えを決める定数です．複製の `box 2` を `box 9` に変え，実行する前に結果を予想してみましょう．`count` の本体は `a` も `b` も読まないので，結果はやはり 2 です．この戻り値からは，使った記憶領域の量は分かりません．
 
 ## 確保のたびに枠を一つ消す {#slots}
 
@@ -37,7 +37,7 @@ let count : box u32 -> box u32 -> u32 :=
 
 ## 同じアリーナをもう一度使う {#reuse}
 
-今度は二組の箱を順番に処理するとします．最初の呼び出しが終わって箱が破棄されたところで，紙に線を引いてください．消した枠を何個戻せるでしょうか．この評価器ではゼロです．中身を破棄しても，確保した二枠は使用済みのままです．同じアリーナから次の一組を確保すると，合計で四枠使います．
+今度は二組の箱を順番に処理するとします．最初の呼び出しが終わって箱が破棄されたところで，紙に線を引いてください．この評価器では，使用済みの枠は 1 つも元に戻りません．中身を破棄しても，確保した二枠は使用済みのままです．同じアリーナから次の一組を確保すると，合計で四枠使います．
 
 [同じテスト集](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/.x/tests/evaluation/units/storage.lyr) の `spent_slot` を追うと，一枠だけのハンドラーを別々の `with` で二度使っています．記録されるのは `first` だけです．`with` を出ると以前の供給元に戻りますが，再び入っても容量は復活しません．供給元をコピーしても，元と同じ枠を共有します．
 
@@ -61,6 +61,6 @@ let main :=
 
 ## 演習　最後に残るログを予想する {#exercise}
 
-箱の中身を作る式が `payload` と記録してから 1 を返します．毎回新しいゼロ枠のアリーナを使い，確保の外側で失敗を受け止めます．`box` と `box.init` のどちらにログが残るでしょうか．一枠空いていた場合も考えてください．
+箱の中身を作る式が `payload` とログを出してから 1 を返します．毎回新しい容量 0 のアリーナを使い，確保の外側で失敗を受け止めます．`box` と `box.init` のどちらにログが残るでしょうか．一枠空いていた場合も考えてください．
 
 答えは[評価のテスト](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/.x/tests/evaluation/units/storage.lyr) の `strict_payload` と `reserved_first` で確かめられます．通常の `box` は中身を先に計算するので，その後の確保に失敗してもログが残ります．`box.init` は先に枠を要求するので，失敗すればログを出す式には進みません．一枠あれば，どちらもログを出して箱を完成できます．成功する場合だけを試すと，この順序の違いを見落とします．

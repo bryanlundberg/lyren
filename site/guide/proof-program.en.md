@@ -1,6 +1,6 @@
 # Types with a condition in a program
 
-The program on this page shares twelve coins among some people. The division has no result for zero people. The program tests the number once, and the type of the number keeps a proof of the test. Functions behind the test divide without another one.
+The program on this page shares twelve coins among some people. The division has no result for zero people. The program tests the number once, and the type of the number keeps a proof of the test. Functions called after the test divide without checking again.
 
 ## The program {#program}
 
@@ -51,11 +51,11 @@ value ()
 
 ## `refine`, a type with a condition {#type}
 
-The earlier pages wrote a number and its proof as a pair. `refine` is the short form of such a pair in programs. `positive` is `u32` with the condition `0 < n`, and every value of it comes with a proof of that. `each` divides by a `positive`, so its divisor is never 0. It has no test and cannot fail. Its type shows this, since the result has no effect `fail`.
+The earlier pages wrote a number and its proof as a pair. `refine` is the short form of such a pair in programs. `positive` is `u32` with the condition `0 < n`, and every value of this type comes with a proof of that condition. `each` divides by a `positive`, so its divisor is never 0. It has no test and cannot fail. Its type shows this, since the result does not have the `fail` effect.
 
 ## A proof from a test {#guard}
 
-The program does not write the proof. `share` tests `0 < people`, and the checker uses this condition in the clause behind the test. It proves what `positive` needs. The last clause has no such condition, and it returns `none`.
+The program does not write the proof. `share` tests `0 < people`, and the checker uses this condition in the body of that clause. It proves what `positive` needs. The last clause has no such condition, and it returns `none`.
 
 Without the test, the checker cannot prove the condition.
 
@@ -82,7 +82,7 @@ open.lyr:18:38  warning[N31] Nothing proves that this value meets the condition 
   |                                      ^
 ```
 
-A number that breaks the condition is an error in the source.
+A number that violates the condition causes a compile-time error.
 
 ```lyren
 let main :=
@@ -97,7 +97,7 @@ nobody.lyr:15:30  error[N30] This value does not meet the condition of its type
 
 ## The compiled program {#erased}
 
-Only the checker uses the proof. The compiled program holds a plain `u32`, and `each` contains no test. A second version of the program without `positive`, with the division directly behind the test in `share`, compiles to the same bytes.
+Only the checker uses the proof. The compiled program holds a plain `u32`, and `each` contains no test. A second version of the program without `positive`, with the division directly after the test in `share`, compiles to the same bytes.
 
 ## `lyr check` and `lyr check --dependent` {#styles}
 

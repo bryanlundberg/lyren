@@ -53,7 +53,7 @@ Pass the rate to `k`. Passing the total 210 would combine it with the price agai
 
 In the [local run](#section-3), why does the transcript end in `value ()` when the two totals are 220 and 238? Start inside the first log message. The operation returns 10 to the multiplication. The product is 2000, the tax is 20 and the handler's last clause receives 220. That number fills the hole in the message.
 
-The second message starts a fresh calculation at 200. Its product is 3800, so it prints 238 after the country name. The last action of `main` is to log that message. Its result is `()`. To inspect the number directly, make `with taxed 19` with `total 200` below it the whole body of `main`. Now the result itself is 238.
+The second message starts a fresh calculation at 200. Its product is 3800, so it prints 238 after the country name. The last action of `main` is to log that message. Its result is `()`. To inspect the number directly, replace the body of `main` with `with taxed 19` followed by `total 200`. Now the result itself is 238.
 
 What if the first message shows 620 for a rate of 5? Work backwards. The extra 420 is twice 210, so the [continuation](#trace-rate) received 210 as its percentage. Pass 5 instead. The calculation itself will add 10 to the price.
 

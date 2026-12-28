@@ -154,7 +154,7 @@ Ada and Leo and Mio
 | --- | --- | --- |
 | `text.lines` | `(b -> str -> b / e) -> b -> str -> b / e` | 途中の答えを持って，行を順に見る |
 | `text.words` | `(b -> str -> b / e) -> b -> str -> b / e` | 単語を順に見る |
-| `text.split` | `str -> (b -> str -> b / e) -> b -> str -> b / e` | 区切りの間を順に見る |
+| `text.split` | `str -> (b -> str -> b / e) -> b -> str -> b / e` | 区切りで分けた部分を順に見る |
 | `text.cut` | `str -> str -> option (str, str)` | 最初の区切りの前と後ろ |
 | `text.trim` | `str -> str` | 両端の空白を除く |
 | `text.has` | `str -> str -> bool` | テキストを含むか |
@@ -162,7 +162,7 @@ Ada and Leo and Mio
 | `text.starts` | `str -> str -> bool` | テキストで始まるか |
 | `text.drop_start` | `str -> str -> option str` | 先頭のテキストを除いた残り |
 | `text.find` | `str -> str -> option u32` | テキストが最初に現れる位置 |
-| `text.parts` | `str -> str -> list string / alloc, fail oom` | 区切りの間をリストにする |
+| `text.parts` | `str -> str -> list string / alloc, fail oom` | 区切りで分けた部分をリストにする |
 | `text.join` | `str -> ref (list string) -> string` | リストのテキストを区切りでつなぐ |
 | `text.replace` | `str -> str -> str -> string` | テキストを置き換える |
 | `text.repeat` | `u32 -> str -> string` | テキストを繰り返す |

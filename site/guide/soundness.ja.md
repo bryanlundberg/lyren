@@ -1,6 +1,6 @@
 # 健全性とは何か
 
-検査を通ったプログラムでも，関数の型に書いてある失敗は実行時に起こります．ゼロ除算を例に，関数の型からテストが期待する最後の一行までを追います．
+検査を通ったプログラムでも，関数の型に書いてある失敗は実行時に起こり得ます．ゼロ除算を例に，関数の型からテストが期待する最後の一行までを追います．
 
 ## 呼び出し側から約束を読む {#division}
 
@@ -29,7 +29,7 @@ let half : u32 -> u32 / fail zero_divisor :=
 
 [健全性のテスト群](https://github.com/ubugeeei-prod/lyren/blob/main/tests/soundness/README.md#the-promise) が掲げる目標には，それぞれ別の根拠が必要です．
 
-証明については，空の型を持つ閉じた項を作れるかが問題です．所定の仮定の下でそのような項が存在しないことを無矛盾性と呼びます．プログラムについては，検査に通った計算が行き詰まったり，解放済みの領域を読んだり，契約にないエフェクトを起こしたりしないかを問います．[型安全性](/ja/learn/soundness-types/) と [所有権とメモリ安全性](/ja/learn/soundness-memory/) で詳しく扱います．
+証明については，空の型を持つ閉じた項を作れるかが問題です．所定の仮定の下でそのような項が存在しないことを無矛盾性と呼びます．プログラムについては，検査に通った計算が行き詰まったり，解放済みの領域にアクセスしたり，契約にないエフェクトを起こしたりしないかを問います．[型安全性](/ja/learn/soundness-types/) と [所有権とメモリ安全性](/ja/learn/soundness-memory/) で詳しく扱います．
 
 変換については，評価器とコード生成器と Coda で観測できる振る舞いが一致するかを調べます．ライブラリについては，それぞれの操作が許されたすべての入力で仕様を満たすかを問います．同じ誤ったアルゴリズムを二通りの方法で実行して結果が一致しても，最後の問いは残ります．
 
@@ -39,7 +39,7 @@ let half : u32 -> u32 / fail zero_divisor :=
 
 依存型検査器の [check_all](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/compiler/dependent/declarations.lyr) はソースを精緻化し，できたレコードからカーネルに型を再導出させます．関数適用なら，引数が入力の型に合うか，結果の型が引数を代入して得た型と一致するかを調べます．
 
-両者はレコードや変換のコードを共有し，同じプロセスで動きます．読み取り時に別の引数を記録すれば，カーネルが正しく検査しても命題が違ってしまいます．本体での使用回数の集計も精緻化器に依存します．[信頼する部分の一覧](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/compiler/dependent/trusted.md) にはコンパイラやハードウェアも含まれます．詳しくは [信頼の基盤とカーネル](/ja/learn/soundness-kernel/) を参照してください．
+両者はレコードや変換判定のコードを共有し，同じプロセスで動きます．読み取り時に別の引数を記録すれば，カーネルが正しく検査しても命題が違ってしまいます．本体での使用回数の集計も精緻化器に依存します．[信頼する部分の一覧](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/compiler/dependent/trusted.md) にはコンパイラやハードウェアも含まれます．詳しくは [信頼の基盤とカーネル](/ja/learn/soundness-kernel/) を参照してください．
 
 ## 数値の証明を追う {#replay}
 
@@ -51,13 +51,13 @@ let half : u32 -> u32 / fail zero_divisor :=
 
 `x` を 0 にすると右辺は 2 になり，主張は `2 < 2` になります．同じ計算を繰り返せば誤りも繰り返しかねません．現在は数の表現も多項式の評価方法も異なる実装で証明書をもう一度調べます．両方が確認した証明だけを採用し，食い違えば `internal proof` で検査を止めます．
 
-それでも両者が読む目標の記述は共通です．[スイート 73](https://github.com/ubugeeei-prod/lyren/blob/main/tests/compiler/audit/README.md) では選んだプログラムから証明を取り出し，アダプターを介して依存型のカーネルにも渡し，改変した例も試します．この追加の比較はテストで行います．普段の二重検査の前提は [証明の検査と仮定](/ja/learn/soundness-proof/) で扱います．
+それでも両者が読む証明目標の記述は共通です．[スイート 73](https://github.com/ubugeeei-prod/lyren/blob/main/tests/compiler/audit/README.md) では選んだプログラムから証明を取り出し，アダプターを介して依存型のカーネルにも渡し，改変した例も試します．この追加の比較はテストで行います．普段の二重検査の前提は [証明の検査と仮定](/ja/learn/soundness-proof/) で扱います．
 
 ## スイート 70 の結果を読む {#verdicts}
 
 [判定処理](https://github.com/ubugeeei-prod/lyren/blob/main/tests/compiler/soundness/judge.lyr) は各ファイルの期待値を読みます．`rejected coverage` なら網羅性の規則による拒否が必要です．より広い `refused` なら機能が未対応でも通る場合があります．構文の誤り，未定義の名前，検査の上限到達ではこの期待を満たせません．よく似た正常例を並べると，どこまで検査できたかを判断できます．
 
-`value` と `failed` では評価器が指定の結末に達し，コードを生成できた場合はネイティブ実行でも一致する必要があります．言語上の失敗を正しく報告した場合も，判定処理はプロセスの終了値に 0 を要求し，失敗の文面を確認します．終了値だけではどの出口を通ったか分かりません．
+`value` と `failed` では評価器が期待される結果に達し，コードを生成できた場合はネイティブ実行でも一致する必要があります．言語上の失敗を正しく報告した場合も，判定処理はプロセスの終了値に 0 を要求し，失敗の文面を確認します．終了値だけではどの出口を通ったか分かりません．
 
 [ほかのテスト群との比較](https://github.com/ubugeeei-prod/lyren/blob/main/tests/compiler/soundness/corpora.lyr) ではネイティブ実行ができない例を別に集計します．[evaluated.txt](https://github.com/ubugeeei-prod/lyren/blob/main/tests/compiler/soundness/evaluated.txt) に記録できるのは比較できない理由です．実行結果の不一致は許されません．
 
@@ -65,9 +65,9 @@ let half : u32 -> u32 / fail zero_divisor :=
 
 [カーネル仕様](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/.x/spec/12-kernel.md#soundness-obligations) は認証に必要な証明を定めています．純粋な項では代入，変換，型保存に加え，自然数や真偽値の閉じた項が標準形を持つことも対象です．実行時にはスケジューラーや外部コードへの仮定を明示し，記憶領域，権限，後始末の責任を一歩ごとに追う必要があります．
 
-[コンパイラの正しさ](/ja/learn/soundness-code/) にはさらに，消去後も必要な観測が保たれること，各変換が実行履歴，失敗，資源の上限，呼び出し規約を保つことの証明や変換証明書の検査が必要です．最後の整数の一致で確かめられるのは一つの観測だけです．
+[コンパイラの正しさ](/ja/learn/soundness-code/) にはさらに，消去後も必要な観測が保たれること，各低水準化が実行履歴，失敗，資源の上限，呼び出し規約を保つことの証明や変換証明書の検査が必要です．最後の整数の一致で確かめられるのは一つの観測だけです．
 
-仕様は各命題に意味論の版，依存関係，検査器のビルド，仮定を結び付けた台帳と独立した再検査を求めます．[認証の要件](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/.x/spec/41-semantics.md#certification) は紙上の議論，有限の検査，独立に検査した定理を区別します．テストの成功や自己コンパイルの結果の一致だけで全体の健全性は導けません．
+仕様は各命題に意味論の版，依存関係，検査器のビルド，仮定を結び付けた台帳と，独立した再検査を求めます．[認証の要件](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/.x/spec/41-semantics.md#certification) は紙上の議論，有限の検査，独立に検査した定理を区別します．テストの成功や自己コンパイルの結果の一致だけで全体の健全性は導けません．
 
 ## 練習問題 — 三つの観測を読み分ける {#exercise}
 

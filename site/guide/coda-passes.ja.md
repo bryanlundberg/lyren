@@ -1,6 +1,6 @@
 # Coda の最適化
 
-比較を消しても分岐の行き先が逆にならないのはなぜでしょうか．関数を 1 つ選び，`fold` と `dead` による書き換えを追います．次に，`loads` がメモリに書いた 1 バイトを再利用できる条件を調べます．
+Coda は分岐の行き先を逆転させずに比較を消せます．関数を 1 つ選び，`fold` と `dead` による書き換えを追います．次に，`loads` がメモリに書いた 1 バイトを再利用できる条件を調べます．
 
 ## 元の分岐を読む {#branch}
 
@@ -44,7 +44,7 @@
 
 ## 変更の記録とモジュールを取り出す {#report}
 
-Linux x86-64 または Apple シリコン搭載の Mac で[ツールの準備手順](https://github.com/ubugeeei-prod/lyren/blob/main/coda/README.md#try-it)に従い，ツールのディレクトリを `P` に設定します．引き続きリポジトリのルートで Bash を使います．Wire v2 のテキスト（`.coda`）を一度アセンブルし，両方の要求に同じバイナリ（`.cw`）を渡します．パスの順序は [passes.txt](https://github.com/ubugeeei-prod/lyren/blob/main/tests/compiler/coda/graph/passes.txt) の `turned` と `turned_counted` に合わせます．
+Linux x86-64 または Apple シリコン搭載の Mac で[ツールの準備手順](https://github.com/ubugeeei-prod/lyren/blob/main/coda/README.md#try-it)に従い，ツールのディレクトリを `P` に設定します．引き続きリポジトリのルートで Bash を使います．Wire v2 のテキスト（`.coda`）を一度アセンブルし，`report` と `write` の両方に同じバイナリ（`.cw`）を渡します．パスの順序は [passes.txt](https://github.com/ubugeeei-prod/lyren/blob/main/tests/compiler/coda/graph/passes.txt) の `turned` と `turned_counted` に合わせます．
 
 ```text
 M=tests/compiler/coda/graph/modules
@@ -74,7 +74,7 @@ for x in 9 0; do
 done
 ```
 
-[runs.txt](https://github.com/ubugeeei-prod/lyren/blob/main/tests/compiler/coda/graph/runs.txt) にあるとおり，`return 18` が 2 回，次に `return 7` が 2 回出ます．この 2 例で行き先の取り違えを検出できます．すべての入力で成り立つ理由を考えるには，入力をゼロとそれ以外に分けます．どちらの組でも，書き換えの前後で同じ入力に同じ処理を施します．
+[runs.txt](https://github.com/ubugeeei-prod/lyren/blob/main/tests/compiler/coda/graph/runs.txt) にあるとおり，`return 18` が 2 回，次に `return 7` が 2 回出ます．この 2 例で行き先の取り違えを検出できます．すべての入力で成り立つ理由を考えるには，入力をゼロとそれ以外に分けます．どちらの場合でも，書き換えの前後で同じ入力に同じ処理を施します．
 
 ## 比較の結果を使う別の箇所を探す {#uses}
 
@@ -101,7 +101,7 @@ done
 
 `loads forward_byte 2` と `loads trunc_byte 1` を探してみましょう．このパスは 1 つのブロックの中で，アドレスとアクセス幅が一致する操作を追います．そのブロックからしか入れないブロックには，記録した情報を引き継ぎます．関数を呼び出すとメモリの内容が変わり得るので，それまでに記録した情報を破棄します．
 
-## 課題　結果を使わない読み込みを消せるか {#exercise}
+## 課題　結果を使わない読み込みを消す {#exercise}
 
 同じモジュールには 1 ページ分，つまり 65,536 バイトのメモリがあります．`@unused_oob` は引数のアドレスから 4 バイト読み，定数の 7 を返します．`dead` でこの読み込みを消しても安全でしょうか．アドレス 0 と 65536 で試し，さらに 4 バイトを読み切れる最後の開始位置を求めてください．
 

@@ -54,7 +54,7 @@ value ()
 
 ## 単語を数える {#update}
 
-`map.update` はキーの値を変えます．変える関数と，最初の数を渡します．
+`map.update` はキーの値を変えます．値を変える関数と，初期値となる数を渡します．
 
 ```lyren full
 let env.core.(
@@ -96,7 +96,7 @@ tea: 2
 the: 3
 ```
 
-`text.words count (map.empty ())` は，単語とそれまでのマップを `count` に 1 つずつ渡します．`map.look` はキーの順に項目を見るので，単語は並んで出てきます．
+`text.words count (map.empty ())` は，単語とそれまでのマップを `count` に 1 つずつ渡します．`map.look` はキーの順に項目を見るので，単語は並んだ順に出てきます．
 
 ## 多い順に並べる {#sort}
 
@@ -213,7 +213,7 @@ juice is new
 | `map.get` | `(ref k -> ref k -> ordering / e) -> ref k -> ref {m} (map k v) -> option (ref {m} v) / e` | キーの値を調べる |
 | `map.contains` | `(ref k -> ref k -> ordering / e) -> ref k -> ref (map k v) -> bool / e` | キーがあるか |
 | `map.update` | `(ref k -> ref k -> ordering / e) -> (v -> v / e) -> v -> k -> map k v -> map k v / e, alloc, fail oom` | キーの値を変える．なければ作る |
-| `map.insert` | `(ref k -> ref k -> ordering / e) -> k -> v -> map k v -> change k v / e, alloc, fail oom` | 値を入れ，前の値を教える |
+| `map.insert` | `(ref k -> ref k -> ordering / e) -> k -> v -> map k v -> change k v / e, alloc, fail oom` | 値を入れ，以前あった値も返す |
 | `map.remove` | `(ref k -> ref k -> ordering / e) -> ref k -> map k v -> removal k v / e, alloc, fail oom` | キーと値を取り除く |
 | `map.look` | `(b -> ref k -> ref v -> b / e) -> b -> ref (map k v) -> b / e` | 項目を順に見る |
 | `map.size` | `ref (map k v) -> u32` | 項目の数 |
@@ -231,7 +231,7 @@ juice is new
 | `set.look` | `(b -> ref a -> b / e) -> b -> ref (set a) -> b / e` | 項目を順に見る |
 | `set.size` | `ref (set a) -> u32` | 項目の数 |
 
-このマップと集合は変わりません．`put` や `insert` は古いものを使い切り，新しいものを返します．キーがとても多いときのために，その場で変わるマップが 2 つあります．`env.std.hash_map` はキーを速く見つけ，`env.std.sorted_map` は次のキーも見つけます．
+このマップと集合は中身が書き換わりません．`put` や `insert` は古いものを使い切り，新しいものを返します．キーがとても多いときのために，その場で書き換わるマップが 2 つあります．`env.std.hash_map` はキーを速く見つけ，`env.std.sorted_map` は次のキーも見つけます．
 
 :::sources
 [env.std.map と env.std.set](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/std/next/map.md) · [env.std.hash_map](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/std/next/hash_map.md) · [env.std.sorted_map](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/std/next/sorted_map.md) · [順序](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/std/next/cmp.lyr)

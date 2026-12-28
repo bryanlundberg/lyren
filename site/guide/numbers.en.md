@@ -41,7 +41,7 @@ In [frames.lyr](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/compiler/
 
 ## Comparisons and equality {#comparison}
 
-`<`, `>`, `≤` and `≥` compare operands of one type and produce `bool`. The same eight one bits represent different numbers. `i8 (-1) < 1` holds and `u8 255 < 1` does not. Chained comparisons are unsupported here. Join two tests with `∧`. A guard can test `x = y` directly. To return a Boolean for integer equality use `decide_bool (x = y)`.
+`<`, `>`, `≤` and `≥` compare operands of one type and produce `bool`. The same bit pattern of eight ones represents different numbers. `i8 (-1) < 1` holds and `u8 255 < 1` does not. Chained comparisons are unsupported here. Join two tests with `∧`. A guard can test `x = y` directly. To return a Boolean for integer equality use `decide_bool (x = y)`.
 
 ## Division and remainder {#division}
 

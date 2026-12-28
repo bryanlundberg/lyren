@@ -1,6 +1,6 @@
 # A number with a proof
 
-Some functions work only for even numbers. Such a function can test its input, and then it also needs code for an odd one. In Lyren it can take a proof that the number is even instead. The checker checks the proof before the program runs, so the function has no failure to handle.
+Some functions work only for even numbers. Such a function can test its input, and then it also needs code for an odd one. In Lyren it can take a proof that the number is even instead. The checker verifies the proof before the program runs, so the function has no failure to handle.
 
 ## The program {#program}
 
@@ -41,7 +41,7 @@ For `six` the checker puts 6 and 3 into the third type and gets `6 = 2 * 3`. It 
 
 ## An odd number is refused {#odd}
 
-Replace `six` by this line and save the file as `seven.lyr`.
+Replace `six` with this line and save the file as `seven.lyr`.
 
 ```lyren
 let seven : even := (7, (3, refl))
@@ -54,13 +54,13 @@ seven.lyr:10:29  error[E37] Argument type mismatch. Expected (7 = 6), found (7 =
   = help: Check the argument against the domain after substituting earlier inputs.
 ```
 
-The type asks for a proof of `7 = 2 * 3`. The checker computes the right side and shows `7 = 6`. `refl` proves `7 = 7`, which is another claim. With 4 as the half the message says `7 = 8`. No half fits, so no value of type `even` starts with 7.
+The type asks for a proof of `7 = 2 * 3`. The checker computes the right side and shows `7 = 6`. `refl` proves `7 = 7`, which is a different claim. With 4 as the half the message says `7 = 8`. No half fits, so no value of type `even` starts with 7.
 
 ## A function that returns a proof {#double}
 
 `double` takes any number and returns an even one. The half is its input, so the third part has to prove `2 * n = 2 * n`. The value of `n` is unknown here, but both sides are the same expression, and `refl` proves the claim.
 
-The caller of `double` gets the proof with the number and does not test it again. `twice_is_sum` proves a claim about every number in the same way. The checker sorts the terms of sums and products of unknown numbers, so it turns `2 * n` and `n + n` into the same expression. This does not prove the formula for `0 + 1 + … + n`. That proof needs induction.
+The caller of `double` gets the proof with the number and does not need to test it. `twice_is_sum` proves a claim about every number in the same way. The checker sorts the terms of sums and products of unknown numbers, so it turns `2 * n` and `n + n` into the same expression. This does not prove the formula for `0 + 1 + … + n`. That proof needs induction.
 
 ## Exercise: odd numbers {#exercise}
 

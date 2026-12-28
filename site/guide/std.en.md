@@ -125,11 +125,11 @@ let text_of : bytes -> string :=
     | err at  -> "no text from byte ${at} on"
 ```
 
-The first text is `a rose is a rose is a rose`. The second one is the same without its last bytes, and the third one is no packed text at all. The program says so and goes on. Compare its lines with the [recorded run](https://github.com/ubugeeei-prod/lyren/blob/main/tests/next/compress/transcript.txt).
+The first text is `a rose is a rose is a rose`. The second one is the same without its last bytes, and the third one is not packed text at all. The program says so and goes on. Compare its lines with the [recorded run](https://github.com/ubugeeei-prod/lyren/blob/main/tests/next/compress/transcript.txt).
 
-The number in `deflate.into 1000` is the most bytes that the program takes. A thousand packed bytes can stand for a million, so the function asks for that number. If the data is longer, the error is `too_large`.
+The number in `deflate.into 1000` is the maximum number of bytes the program accepts. A thousand packed bytes can stand for a million, so the function asks for that number. If the data is longer, the error is `too_large`.
 
-`deflate.into` gives bytes and not a text. `str.from_utf8` checks them, and only then does the program have a `str`.
+`deflate.into` gives bytes, not text. `str.from_utf8` checks them, and only then does the program have a `str`.
 
 ## Exercise — keep a valid prefix {#exercise}
 

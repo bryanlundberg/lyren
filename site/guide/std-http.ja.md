@@ -49,7 +49,7 @@ value ()
 
 ## 要求に答える {#answer}
 
-サーバーは，要求を受け取って返事を返す関数です．`http.play` は，テキストに書いた要求でその関数を呼びます．このプログラムにネットワークは要りません．
+サーバーは，要求を受け取って応答を返す関数です．`http.play` は，テキストに書いた要求でその関数を呼びます．このプログラムにネットワークは要りません．
 
 ```lyren
 let env.core.(
@@ -94,7 +94,7 @@ a name is missing
 nothing is here
 ```
 
-`app` の節が，それぞれ 1 つのパスに答えます．`query "name"` は，アドレスの `?` の後ろの値を読みます．値がないこともあるので，[option](/ja/learn/std-option/) です．`missing` はステータス 404 を返します．
+`app` の各節が，1 つのパスに答えます．`query "name"` は，アドレスの `?` の後ろの値を読みます．値がないこともあるので，[option](/ja/learn/std-option/) です．`missing` はステータス 404 を返します．
 
 `app` の 2 つ目の引数は，サーバーの状態です．このサーバーは何も覚えないので，状態は `()` です．
 
@@ -155,7 +155,7 @@ let main :=
 
 [Web サーバー](/ja/learn/ex-server/)は，投票の数を状態として覚えます．[フロントエンドを作る](/ja/learn/ex-frontend/)の画面にはボタンがあり，クリックするとプログラムの関数が呼ばれます．
 
-## 返事 {#replies}
+## 応答 {#replies}
 
 | 名前 | 型 | 送るもの |
 | --- | --- | --- |
@@ -163,11 +163,11 @@ let main :=
 | `http.html` | `string -> reply s` | ページ |
 | `http.json` | `string -> reply s` | JSON のテキスト |
 | `http.sent` | `string -> string -> reply s` | `"text/css"` のような，ほかの種類のテキスト |
-| `http.moved` | `string -> reply s` | ブラウザを別のパスに移す |
+| `http.moved` | `string -> reply s` | ブラウザを別のパスへ移動させる |
 | `http.wrong` | `string -> reply s` | 要求のどこが間違っているかを伝える |
-| `http.status` | `u32 -> reply s -> reply s` | ステータスを変えた返事 |
-| `http.with_field` | `string -> string -> reply s -> reply s` | ヘッダーフィールドを 1 つ足した返事 |
-| `http.keeping` | `s -> reply s -> reply s` | 返事と，次の要求のための新しい状態 |
+| `http.status` | `u32 -> reply s -> reply s` | ステータスを変えた応答 |
+| `http.with_field` | `string -> string -> reply s -> reply s` | ヘッダーフィールドを 1 つ足した応答 |
+| `http.keeping` | `s -> reply s -> reply s` | 応答と，次の要求のための新しい状態 |
 
 ## ページの関数 {#html}
 

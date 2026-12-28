@@ -50,7 +50,7 @@ The order has a byte that does not belong there at offset 13
 value ()
 ```
 
-`json.parse` reads the text. `json.find` follows the names of a path and gives an [option](/learn/std-option/). `some (text name)` also checks that the value is a text and no number.
+`json.parse` reads the text. `json.find` follows the names of a path and gives an [option](/learn/std-option/). `some (text name)` also checks that the value is a text and not a number.
 
 `attempt` turns a failure into a [result](/learn/std-option/), and `json.message` says what is wrong and at which byte.
 
@@ -118,7 +118,7 @@ let main :=
 }
 ```
 
-`nil` is an object without members, and each `json.put` adds one. `members` makes a JSON value of them. `json.encode` in place of `json.indented 2` writes it on one line. Both escape quotes and line ends in a text.
+`nil` is an object without members, and each `json.put` adds one. `members` makes a JSON value of them. `json.encode` in place of `json.indented 2` writes it on one line. Both escape quotes and line breaks in a text.
 
 ## Read a CSV table {#csv}
 
@@ -154,7 +154,7 @@ let told : ref (list string) -> () / log :=
 
 `csv.rows` gives a list of rows, and each row is a list of texts. The first row has the names of the columns, and `list.drop 1` leaves it out. A cell in quotes can contain a comma.
 
-`csv.comma` names the sign between two cells. `csv.semicolon`, `csv.tab` and `csv.bar` are the others.
+`csv.comma` names the separator between two cells. `csv.semicolon`, `csv.tab` and `csv.bar` are the others.
 
 ## Turn CSV into JSON {#convert}
 
@@ -207,14 +207,14 @@ A cell is a text, so `pieces` is a text in the JSON too. [Texts](/learn/std-text
 | --- | --- | --- |
 | `json.parse` | `str -> json / alloc, fail oom, fail problem` | Reads a text as a value |
 | `json.find` | `str -> ref {r} json -> option (ref {r} json) / alloc, fail oom` | Follows a path such as `/items/0/name` |
-| `json.member` | `str -> ref {r} json -> option (ref {r} json)` | The value for a name of an object |
-| `json.item` | `u32 -> ref {r} json -> option (ref {r} json)` | The value at a place of an array |
+| `json.member` | `str -> ref {r} json -> option (ref {r} json)` | The value of a named member in an object |
+| `json.item` | `u32 -> ref {r} json -> option (ref {r} json)` | The value at a given position in an array |
 | `json.put` | `str -> json -> list (string, json) -> list (string, json) / alloc, fail oom` | Adds a member or changes its value |
 | `json.encode` | `ref json -> string / alloc, fail oom` | Writes a value on one line |
 | `json.indented` | `u32 -> ref json -> string / alloc, fail oom` | Writes it with a line for each member |
 | `json.message` | `problem -> string` | Says what is wrong with a text |
 
-`json.parse` accepts only what the standard allows. A comma behind the last item is a problem, and so are two members with one name.
+`json.parse` accepts only what the standard allows. A comma after the last item is a problem, and so are two members with the same name.
 
 ## Functions for CSV {#tables}
 

@@ -62,7 +62,7 @@ Why does the checker point to `end` when the header says `two`? The [record](htt
 let reply : packet := (two, (7, (9, end)))
 ```
 
-Compare E38 in [reject/levels.lyr](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/compiler/examples/dependent/reject/levels.lyr). Here the declared result of `let all : type 0 := type 0` conflicts with the body. To keep the body, declare `type 1` because `type 0` itself lives one level up.
+Compare E38 in [reject/levels.lyr](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/compiler/examples/dependent/reject/levels.lyr). Here the declared type of `let all : type 0 := type 0` conflicts with the body. To keep the body, declare `type 1` because `type 0` itself lives one level up.
 
 ## Exercise — distinguish three failed runs {#status}
 

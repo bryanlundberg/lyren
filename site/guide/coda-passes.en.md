@@ -1,6 +1,6 @@
 # Coda optimization
 
-How can Coda remove a comparison without reversing a branch? Follow `fold` and `dead` through one function, then see when `loads` can reuse a byte from memory.
+Coda can remove a comparison without reversing a branch. Follow `fold` and `dead` through one function, then see when `loads` can reuse a byte from memory.
 
 ## Read the original branch {#branch}
 
@@ -99,7 +99,7 @@ for module in loads loads_after; do
 done
 ```
 
-Look for `loads forward_byte 2` and `loads trunc_byte 1`. This pass tracks matching addresses and widths within one block, and on into a block that only this one leads to. A call can change memory, so the pass discards what it knew before the call.
+Look for `loads forward_byte 2` and `loads trunc_byte 1`. This pass tracks matching addresses and widths within one block, and into any successor block reachable only from it. A call can change memory, so the pass discards what it knew before the call.
 
 ## Exercise — remove an unused load {#exercise}
 

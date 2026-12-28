@@ -6,9 +6,9 @@
 
 [read.lyr](https://github.com/ubugeeei-prod/lyren/blob/main/tests/next/encoding/hex/read.lyr) を開いてください．`let env.std.encoding.hex` とあります．`hex.encode` の定義は，呼び出し元のファイルの方言によって違います．
 
-方言は，ファイルを置いたディレクトリで決まります．[tests/next の設定](https://github.com/ubugeeei-prod/lyren/blob/main/tests/next/.config.lyr) は方言に `full` を指定しています．[full の hex](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/std/next/encoding/hex.lyr) では英字の大小を選んでからバイト列を渡します．S0 のプログラムが同じ import を書くと，ライブラリの移行が済むまでは[別のモジュール](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/std/encoding/hex.lyr)が選ばれます．
+方言は，ファイルを置いたディレクトリで決まります．[tests/next の設定](https://github.com/ubugeeei-prod/lyren/blob/main/tests/next/.config.lyr) は方言に `full` を指定しています．[full の hex](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/std/next/encoding/hex.lyr) では大文字か小文字かを選んでからバイト列を渡します．S0 のプログラムが同じ import を書くと，ライブラリの移行が済むまでは[別のモジュール](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/std/encoding/hex.lyr)が選ばれます．
 
-移行が済んだモジュールには版が一つしかありません．`env.std.compress.deflate` は[その例](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/std/compress/deflate.lyr)で，[設定](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/std/compress/.config.lyr)に `dialect := full` とあります．
+移行が済んだモジュールにはバージョンが一つしかありません．`env.std.compress.deflate` は[その例](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/std/compress/deflate.lyr)で，[設定](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/std/compress/.config.lyr)に `dialect := full` とあります．
 
 まずはファイルを元の場所で実行しましょう．方言を明示しないと，[ドライバー](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/build/next.md) はファイルのあるディレクトリから親へと設定を探します．
 

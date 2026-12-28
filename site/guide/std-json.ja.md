@@ -209,7 +209,7 @@ let entry : list string -> json / alloc, fail oom :=
 | `json.find` | `str -> ref {r} json -> option (ref {r} json) / alloc, fail oom` | `/items/0/name` のようなパスをたどる |
 | `json.member` | `str -> ref {r} json -> option (ref {r} json)` | オブジェクトの名前に対する値 |
 | `json.item` | `u32 -> ref {r} json -> option (ref {r} json)` | 配列のその位置の値 |
-| `json.put` | `str -> json -> list (string, json) -> list (string, json) / alloc, fail oom` | メンバーを足す．値を変える |
+| `json.put` | `str -> json -> list (string, json) -> list (string, json) / alloc, fail oom` | メンバーを足すか，値を変える |
 | `json.encode` | `ref json -> string / alloc, fail oom` | 値を 1 行で書く |
 | `json.indented` | `u32 -> ref json -> string / alloc, fail oom` | メンバーごとに改行して書く |
 | `json.message` | `problem -> string` | テキストのどこがおかしいかを言葉にする |

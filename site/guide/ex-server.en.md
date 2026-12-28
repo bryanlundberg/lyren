@@ -3,7 +3,7 @@
 This program is a web server that counts votes for tea and coffee. The function `app` takes a request and gives the reply. The library `env.std.http` reads the requests, calls `app` and sends the replies.
 
 :::hint How the server keeps the votes
-The reply to a vote contains the new count, and the library gives this count to `app` with the next request. The program changes no variable.
+The reply to a vote contains the new count, and the library gives this count to `app` with the next request. The program mutates no variables.
 :::
 
 [Open the project](https://github.com/ubugeeei-prod/lyren/tree/main/lyren/examples/server)
@@ -35,7 +35,7 @@ let voted : votes -> reply votes :=
 
 ## Run it {#run}
 
-Build the program and start it. It tells you where it listens.
+Build the program and start it. It prints the address it is listening on.
 
 ```text
 $ lyr build lyren/examples/server/poll.lyr --out .work/poll
@@ -43,7 +43,7 @@ $ .work/poll
 http://127.0.0.1:8080/
 ```
 
-Vote from a second terminal. `-L` follows the reply to the new score, as a browser does after a form.
+Vote from a second terminal. `-L` follows the reply to the new score, as a browser does after submitting a form.
 
 ```text
 $ curl http://127.0.0.1:8080/score
@@ -56,7 +56,7 @@ no milk here
 
 ## Test it without a network {#script}
 
-`app` opens no port and writes no file, so a test can call it too. With this `main` in place of the first one, the program reads its requests from a text, one on each line. [script.lyr](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/examples/server/script.lyr) is that program:
+`app` opens no port and writes no file, so a test can call it too. With this `main` in place of the first one, the program reads its requests from plain text, one per line. [script.lyr](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/examples/server/script.lyr) is that program:
 
 ```lyren
 let env.std.(http, io.(print))
@@ -107,7 +107,7 @@ nothing is here
 
 ## Routes {#routes}
 
-Each line of `app` is a request on the left and its reply on the right. A `post` has a path and a body, and the pattern looks at both at once: `("/vote", "tea")` is a vote for tea, and `("/vote", other)` is a vote for anything else. Whatever no line takes is `missing`.
+Each line of `app` is a request on the left and its reply on the right. A `post` has a path and a body, and the pattern looks at both at once: `("/vote", "tea")` is a vote for tea, and `("/vote", other)` is a vote for anything else. Any request that matches no earlier line falls through to `missing`.
 
 ## State {#state}
 
@@ -117,11 +117,11 @@ A vote builds the next `votes` from the old one. `http.keeping v` puts it into t
 
 | Task | What the library does |
 | --- | --- |
-| The bytes of a request | Reads them, also when they come in pieces |
-| The length of a reply | Counts it, and sends no body to a `HEAD` |
+| The bytes of a request | Reads them, even when they arrive in pieces |
+| The length of a reply | Computes it, and omits the body for a `HEAD` request |
 | 404 and 405 | Knows from `app` which paths and methods there are |
-| Limits | Takes 8,192 bytes of a head, 65,536 of a body and 30 seconds for a request |
-| Defenses | Refuses requests that two readers could read in two ways, and replies whose fields hold a line end |
+| Limits | Allows up to 8,192 bytes for headers, 65,536 bytes for a body and 30 seconds per request |
+| Defenses | Refuses requests that two parsers could interpret differently, and replies whose header fields contain a line break |
 
 :::sources
 [env.std.http](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/std/next/http.md) · [The attacks that it is tested with](https://github.com/ubugeeei-prod/lyren/blob/main/tests/next/http/attacks.lyr)

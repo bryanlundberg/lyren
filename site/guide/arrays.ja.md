@@ -63,7 +63,7 @@ let main :=
       | none   -> 0
 ```
 
-手元のツールチェーンを準備し，リポジトリのルートで `lyr run --interpret lyren/compiler/examples/next/arrays.lyr` を実行します．[実行記録](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/compiler/examples/next/transcript.txt#L54-L57)の最初の `28` は，9 にマスクをかけて調べた日数を `log` で表示したものです．次に評価器が `value 28` と表示するのは，ガードを使う関数に 1 を渡すと `some 28` が得られ，`match` がその中の数を取り出して返すからです．
+手元のツールチェーンを準備し，リポジトリのルートで `lyr run --interpret lyren/compiler/examples/next/arrays.lyr` を実行します．[実行記録](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/compiler/examples/next/transcript.txt#L54-L57)の最初の `28` は，9 にマスクをかけて調べた日数を `println` で表示したものです．次に評価器が `value 28` と表示するのは，ガードを使う関数に 1 を渡すと `some 28` が得られ，`match` がその中の数を取り出して返すからです．
 
 手元のコピーで `in_month 1` だけを `in_month 12` に変えます．最初の表示は 28 のままで，戻り値は 0 に変わります．この 0 を用意したのは `main` の中の `match` です．表の中には 0 が入っている場所は一つもありません．
 

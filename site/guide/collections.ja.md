@@ -14,7 +14,7 @@
 
 [places.lyr](https://github.com/ubugeeei-prod/lyren/blob/main/tests/next/list/places.lyr) では 3 要素のリストの添字 2 で最後の組が得られ，添字 3 では `none` になります．読み終えた後で `list.reverse xs` が元のリストを消費します．結果の添字 0 を読むと，今度は `item 2` と書かれた組が得られます．
 
-[looks.lyr](https://github.com/ubugeeei-prod/lyren/blob/main/tests/next/list/looks.lyr) は判定のたびに値を記録します．4，5，6 に対する条件が `4 < n` なら，`any` は 5 で，`all` は 4 で止まります．`nil` に対しては一度も判定せず，`any` は偽，`all` は真を返します．全員が合格し，かつ合格者が少なくとも 1 人必要なら，空でないことも確認します．
+[looks.lyr](https://github.com/ubugeeei-prod/lyren/blob/main/tests/next/list/looks.lyr) は判定のたびに値を記録します．4，5，6 に対する条件が `4 < n` なら，`any` は 5 で，`all` は 4 で止まります．`nil` に対しては一度も判定せず，`any` は偽，`all` は真を返します．すべての要素が条件を満たし，かつ要素が少なくとも 1 つ必要なら，空でないことも確認します．
 
 ## append，take，zip，sort と所有権の移動 {#move}
 
@@ -26,7 +26,7 @@
 
 `list.map` は各要素を変換関数に移します．`list.filter` は判定に要素を貸しますが，リスト自体は消費します．`list.find` も消費し，最初の一致を `option a` として返します．変換が失敗し得る場合は `result b c` を返す関数を `list.try_map` に渡します．すべて成功した場合に `ok` の中に変換済みのリストが入ります．
 
-[tried.lyr](https://github.com/ubugeeei-prod/lyren/blob/main/tests/next/list/tried.lyr) に `coins 3`，`sold_out`，`coins 5` を渡すと，[実行記録](https://github.com/ubugeeei-prod/lyren/blob/main/tests/next/list/transcript.txt) には `read 3`，`one: sold out` と出ます．その後に `read 5` は出ず，エラーに途中までのリストも残りません．この記録では `tried.lyr` と `places.lyr` は評価器で，`rows.lyr` は評価器とネイティブの両方で実行されています．ネイティブで使いたい場合は操作と要素型の組ごとに実績を確認します．
+[tried.lyr](https://github.com/ubugeeei-prod/lyren/blob/main/tests/next/list/tried.lyr) に `coins 3`，`sold_out`，`coins 5` を渡すと，[実行記録](https://github.com/ubugeeei-prod/lyren/blob/main/tests/next/list/transcript.txt) には `read 3`，`one: sold out` と出ます．その後に `read 5` は出ず，エラーに途中までのリストも残りません．この記録では `tried.lyr` と `places.lyr` は評価器で，`rows.lyr` は評価器とネイティブの両方で実行されています．ネイティブで使いたい場合は操作と要素型の組ごとに対応状況を確認します．
 
 ## iter.filtering と mapping をひとつの fold にまとめる {#steps}
 

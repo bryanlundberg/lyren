@@ -24,7 +24,7 @@ For the bytes `[1, 44, 7, 9]`, the first two positions are available. Shift 1 le
 
 ## Move the start of the view {#offset}
 
-Find the two calls to `told` in [frames.lyr](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/compiler/examples/next/frames.lyr). The range `packet[0..4]` includes position 0 and stops just before 4. The second call lends `packet[0..1]`. The array still holds four bytes, but the view contains only byte 1. The guard fails, `length` returns `none` and `told` chooses the short-packet message.
+Find the two calls to `told` in [frames.lyr](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/compiler/examples/next/frames.lyr). The range `packet[0..4]` includes position 0 and stops just before 4. The second call lends `packet[0..1]`. The array still holds four bytes, but the view contains only the first byte, 1. The guard fails, `length` returns `none` and `told` chooses the short-packet message.
 
 Predict the result for `packet[2..4]`. The [slice rules](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/elaborate/slices.md) give a length of `4 - 2`. Inside the function, `xs[0]` now names `packet[2]` and `xs[1]` names `packet[3]`. The result is `some 1801` because 7 times 256 plus 9 is 1801. Using `xs[2]` to reach the 7 would count the offset twice and go past the view.
 
@@ -104,7 +104,7 @@ The [model checker used on the homepage](https://github.com/ubugeeei-prod/lyren/
 
 With a threshold of two, we discover states zero, one, two and three. Consumption takes two back to zero and three back to one. The final mask is 15. Change the threshold to one and a single arrival followed by a read violates the property. Bit four adds 16, giving 31. [Switch the guard on the homepage](/#idea) to compare the two results computed at build time.
 
-Exercise. Can a threshold of three cause a short read? No. The mask is still 15. Yet if the sender stops after two bytes, the receiver can wait forever. The property we checked says nothing about progress.
+Exercise: can a threshold of three cause a short read? No. The mask is still 15. Yet if the sender stops after two bytes, the receiver can wait forever. The property we checked says nothing about progress.
 
 ## Prove a fact for every chunk size {#theorem}
 

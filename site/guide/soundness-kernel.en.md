@@ -51,7 +51,7 @@ let loop :=
 
 At 0 the argument of `p` becomes `0 ∧ 1`. At 1 it becomes `1 ∧ 0`. Both give 0, so both ends are `x`. The [version promising x = y](https://github.com/ubugeeei-prod/lyren/blob/main/tests/soundness/kernel/dimension_never_one.lyr) expects E38. Its right end would have to compute to the arbitrary `y`.
 
-Why keep the expression in the middle? Under the [cubical rules](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/.x/spec/12-kernel.md#cubical-core), dimensions form a free De Morgan algebra. With `i` still free, `i ∧ ¬ i` does not simplify to 0. The two endpoints do not cover the interval. Conversion, the check for equality by computation, cannot conclude that every point of this loop is `x`.
+The expression in the middle remains unsimplified. Under the [cubical rules](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/.x/spec/12-kernel.md#cubical-core), dimensions form a free De Morgan algebra. With `i` still free, `i ∧ ¬ i` does not simplify to 0. The two endpoints do not cover the interval. Conversion, the check for equality by computation, cannot conclude that every point of this loop is `x`.
 
 ## Fit the sides of a box together {#faces}
 
@@ -67,7 +67,7 @@ For a map `f : a -> b`, the fiber over `y` consists of an `x` and a path `y = f 
 
 The resulting path computes to `a` at 0 and `b` at 1. At a free dimension the [glued type](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/.x/spec/47-glued-types.md) retains the map and proofs. Even changing just the [proofs for the same map](https://github.com/ubugeeei-prod/lyren/blob/main/tests/soundness/kernel/path_forgets_its_proofs.lyr) defeats the proposed equality by `refl`. [Transport along the path](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/.x/spec/47-glued-types.md#transport-along-glued-types) applies the map. In a closed type such as a declared sum without parameters, `transport (ua f g s c d) x = f x` holds by `refl`. Over an assumed type `b` a transport along `b` remains, and an induction proves the equation. So a value [moves between two equivalent types](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/compiler/examples/dependent/carry.lyr), and a function on one becomes a function on the other. An [erased input must not choose between two paths](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/.x/spec/47-glued-types.md#erased-inputs-and-paths-between-types), because each path can move the value to a different result. Such a program gets E49, or its transport stays neutral and code generation gives E47.
 
-## Exercise — can a circle collapse to its base? {#circle}
+## Exercise — collapsing a circle to its base {#circle}
 
 The [circle fixture](https://github.com/ubugeeei-prod/lyren/blob/main/tests/soundness/kernel/circle_ends_at_its_base.lyr) declares a point `base` and a path constructor `loop : base = base`. Which claims can `refl` establish, `loop 0 = base` and `loop = refl`? Would checking both endpoints settle the second claim?
 

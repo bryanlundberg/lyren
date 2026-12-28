@@ -57,14 +57,14 @@ direct.lyr:14:13  error[E38] Declared result mismatch. Expected vec a n, found v
 `elim` works on an equality too. It has only one case, since `refl` is the only way to make an equality.
 
 - The first part says what depends on the number, here `| (k : nat) (q : m = k) -> vec a k`.
-- The second is the value for the case that `k` is `m` itself. Here it is the list `xs` with the type `vec a m`.
+- The second is the value for the case where `k` is `m` itself. Here it is the list `xs` with the type `vec a m`.
 - The last is the proof `h : m = n`. The result has the type for `k = n`, which is `vec a n`.
 
 The values of the list stay the same. Only the type changes.
 
 ## Symmetry and transitivity {#flip}
 
-The same rule exchanges the two sides of an equality. In `flipped` the statement is `z = x`. When `z` is `x`, this reads `x = x`, and `refl` proves it. Rewriting with `h` replaces `z` by `y`, and the result is `y = x`. `chained` starts with a proof of `x = y` and uses `g` to replace `y` by `z`.
+The same rule swaps the two sides of an equality. In `flipped` the statement is `z = x`. When `z` is `x`, this reads `x = x`, and `refl` proves it. Rewriting with `h` replaces `z` with `y`, and the result is `y = x`. `chained` starts with a proof of `x = y` and uses `g` to replace `y` with `z`.
 
 ## The direction of an equality {#against}
 
@@ -85,7 +85,7 @@ against.lyr:25:23  error[E37] Argument type mismatch. Expected vec a m, found ve
 
 ## Proofs from a comparison {#compare}
 
-On this page `h` is an input. A function that compares two numbers can return such a proof in the case where they are equal. `compare` on the page about [sorted lists](/learn/proof-sorted/) does this for orders. The laws of `+` and `*` need no rewriting, since the checker computes with them. It accepts a list of `m + n` values as one of `n + m` values.
+On this page `h` is an input. A function that compares two numbers can return such a proof in the case where they are equal. `compare` on the page about [sorted lists](/learn/proof-sorted/) does this for ordering. The laws of `+` and `*` need no rewriting, since the checker computes with them. It accepts a list of `m + n` values as one of `n + m` values.
 
 ## Sources {#sources}
 

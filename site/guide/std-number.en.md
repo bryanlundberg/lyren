@@ -174,7 +174,7 @@ let told : option duration -> string :=
 13 hours and 30 minutes
 ```
 
-`time.read` gives an instant, which is the same everywhere. So `time.between` counts right across time zones. An instant and a date have different types, so the checker refuses one in the place of the other.
+`time.read` gives an instant, which is the same everywhere. So `time.between` measures accurately across time zones. An instant and a date have different types, so the checker refuses one in place of the other.
 
 ## Functions for decimals {#decimals}
 
@@ -183,10 +183,10 @@ let told : option duration -> string :=
 | `decimal.read` | `str -> result decimal problem` | Reads a decimal |
 | `decimal.shown` | `ref decimal -> string` | Writes it with all its places |
 | `decimal.plus` | `ref decimal -> ref decimal -> result decimal cause` | Adds |
-| `decimal.less` | `ref decimal -> ref decimal -> result decimal cause` | Takes away |
+| `decimal.less` | `ref decimal -> ref decimal -> result decimal cause` | Subtracts |
 | `decimal.times` | `ref decimal -> ref decimal -> result decimal cause` | Multiplies, with the places of both |
-| `decimal.over` | `rounding -> u32 -> ref decimal -> ref decimal -> result decimal cause` | Divides, to so many places |
-| `decimal.rounded` | `rounding -> u32 -> ref decimal -> result decimal cause` | Rounds to so many places |
+| `decimal.over` | `rounding -> u32 -> ref decimal -> ref decimal -> result decimal cause` | Divides, rounding to the given number of places |
+| `decimal.rounded` | `rounding -> u32 -> ref decimal -> result decimal cause` | Rounds to the given number of places |
 | `decimal.share` | `u64 -> ref decimal -> result shares cause` | Shares an amount without losing a cent |
 
 ## Functions for dates and instants {#times}
@@ -195,18 +195,18 @@ let told : option duration -> string :=
 | --- | --- | --- |
 | `calendar.read` | `str -> result date problem` | Reads a date such as `2026-12-28` |
 | `calendar.show` | `ref date -> string` | Writes it |
-| `calendar.add_days` | `i64 -> ref date -> option date` | So many days later |
-| `calendar.add_months` | `short_month -> i64 -> ref date -> option date` | So many months later |
+| `calendar.add_days` | `i64 -> ref date -> option date` | The given number of days later |
+| `calendar.add_months` | `short_month -> i64 -> ref date -> option date` | The given number of months later |
 | `calendar.days_between` | `ref date -> ref date -> option i64` | How many days lie between two dates |
 | `calendar.day_of_week` | `ref date -> weekday` | The day of the week |
 | `time.read` | `str -> result instant problem` | Reads an instant with its offset |
 | `time.show` | `ref instant -> string` | Writes it in UTC |
-| `time.later` | `ref duration -> ref instant -> option instant` | The instant so much later |
+| `time.later` | `ref duration -> ref instant -> option instant` | The instant after the given duration |
 | `time.between` | `ref instant -> ref instant -> option duration` | How long it is from one instant to the other |
-| `time.of` | `unit -> i64 -> option duration` | A duration of so many units |
+| `time.of` | `unit -> i64 -> option duration` | A duration of the given number of units |
 | `time.whole` | `unit -> ref duration -> i64` | How many whole units a duration has |
 
-A program that measures how long something takes asks `env.std.host.now`. The library has no function for the date of today yet.
+A program that measures how long something takes calls `env.std.host.now`. The library has no function for today's date yet.
 
 :::sources
 [Decimals and ratios](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/std/next/exact.md) · [Dates and times](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/std/time/README.md) · [env.std.math](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/std/next/math.md) · [Whole numbers](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/std/next/README.md)

@@ -191,12 +191,12 @@ branches 1 of 2 (50%)
 | `testing.suite` | `(() -> () / (ended, e)) -> exit / log, e` | ケースを実行し，結果を出力する |
 | `testing.it` | `string -> (() -> () / (missed, note, e)) -> () / log, ended, e` | 題名の付いた 1 つのケース |
 | `testing.expect` | `string -> string -> () / missed` | 2 つのテキストを比べる |
-| `sample.each` | `u32 -> (() -> () / (missed, note, draw, e)) -> () / missed, note, alloc, diverge, e` | 決めた回数だけ，無作為の入力で調べる |
+| `sample.each` | `u32 -> (() -> () / (missed, note, draw, e)) -> () / missed, note, alloc, diverge, e` | 指定した回数だけ，無作為の入力で調べる |
 | `sample.up_to` | `u64 -> u64 / draw` | 0 から上限までの数 |
-| `sample.between` | `i64 -> i64 -> i64 / draw` | 2 つの限度の間の数 |
+| `sample.between` | `i64 -> i64 -> i64 / draw` | 指定した範囲内の数 |
 | `sample.flag` | `() -> bool / draw` | `true` か `false` |
-| `sample.index` | `u32 -> u32 / draw` | 項目の数より小さい位置 |
-| `sample.text` | `u32 -> string / draw, alloc, fail oom, diverge` | 決めた文字数までのテキスト |
+| `sample.index` | `u32 -> u32 / draw` | 指定した項目数の中の 1 つの位置 |
+| `sample.text` | `u32 -> string / draw, alloc, fail oom, diverge` | 指定した文字数までのテキスト |
 
 :::sources
 [env.std.testing](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/std/next/testing.md) · [env.std.testing.sample](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/std/next/sample.md)

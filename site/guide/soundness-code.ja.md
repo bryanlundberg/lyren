@@ -54,11 +54,11 @@ let f : mut (vec u32) -> u32 -> u32 / state, fail bounds :=
 
 `cut` は末尾の要素を 2 回取り出して 7 を返します．長さはもうゼロです．枝は選択済みなので 77 を返す枝に戻ることはありません．読み取りが `fail bounds` を要求し，呼び出し側の `with attempt` が捕捉します．期待する結果は `value err bounds` です．[対の例](https://github.com/ubugeeei-prod/lyren/blob/main/tests/soundness/code/proved_index_then_cut_twin.lyr) は呼び出し前に 2 を読み取って保存し，7 を足すので `value ok 9` になります．
 
-可変ベクタが長さを保つと分かっている使い方を外れると，検査器は[長さの情報を破棄](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/elaborate/sized.lyr) します．証明がなければ[生成された読み取り処理](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/generate/vecs.md) が現在の長さと添字を比較します．排他的に借用した別のベクタを変更してもこの境界が保たれる理由は，[所有権とメモリ安全性](/ja/learn/soundness-memory/) で扱った借用の規則から分かります．
+可変ベクタが長さを保つと保証された使い方の範囲を出ると，検査器は[長さの情報を破棄](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/elaborate/sized.lyr) します．証明がなければ[生成された読み取り処理](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/generate/vecs.md) が現在の長さと添字を比較します．排他的に借用した別のベクタを変更してもこの境界が保たれる理由は，[所有権とメモリ安全性](/ja/learn/soundness-memory/) で扱った借用の規則から分かります．
 
 ## 比較器が見る範囲 {#comparison}
 
-期待値が明記された例では，[ended](https://github.com/ubugeeei-prod/lyren/blob/main/tests/compiler/soundness/judge.lyr#L183-L213) が評価器の結果の末尾を調べ，ネイティブ実行があれば出力の末尾と終了ステータスも調べます．捕捉されない失敗を期待する場合も，このテストでは終了ステータスはゼロです．評価器が付けたソース位置を除いて失敗の値を比較します．プロセスの異常終了では代用できません．評価器だけで終わった例ではネイティブ実行の裏付けは得られません．
+期待値が明記された例では，[ended](https://github.com/ubugeeei-prod/lyren/blob/main/tests/compiler/soundness/judge.lyr#L183-L213) が評価器の終了結果を調べ，ネイティブ実行があれば出力の末尾と終了ステータスも調べます．捕捉されない失敗を期待する場合も，このテストでは終了ステータスはゼロです．評価器が付けたソース位置を除いて失敗の値を比較します．プロセスの異常終了では代用できません．評価器だけで終わった例ではネイティブ実行の裏付けは得られません．
 
 [他のテスト集との比較](https://github.com/ubugeeei-prod/lyren/blob/main/tests/compiler/soundness/corpora.lyr#L60-L123) では評価器の結果を基準にします．ログも比べますが，評価器の行に `other` が含まれるとログの比較を省きます．値の中の `other` は成分 1 個に対応し，その周囲は一致する必要があります．比較器自体のテストには成分の不足や過剰も含まれます．[例外の一覧](https://github.com/ubugeeei-prod/lyren/blob/main/tests/compiler/soundness/evaluated.txt) は未対応の式などを記録します．一覧への記載は一致の証拠にはなりません．
 
@@ -66,13 +66,13 @@ let f : mut (vec u32) -> u32 -> u32 / state, fail bounds :=
 
 ここからは Coda の [loads パス](https://github.com/ubugeeei-prod/lyren/blob/main/coda/graph/loads.lyr) を個別に見ます．一つの基本ブロック内でアドレス，アクセス幅，値を記録します．同じアドレスに同じ幅でアクセスできたなら，固定長のメモリにその範囲が収まると分かります．関数呼び出しはメモリを書き換える可能性があるため，記録を消します．書き込みがあれば，アドレスを表す名前が違っていても以前の記録を捨てます．
 
-[alias_clobber](https://github.com/ubugeeei-prod/lyren/blob/main/tests/compiler/coda/graph/modules/loads.coda#L20-L22) ではアドレス 0 に 11 を，次のアドレスに 22 を書いてから 0 のワードを読みます．[実行例](https://github.com/ubugeeei-prod/lyren/blob/main/tests/compiler/coda/graph/actions.txt#L192-L198) の期待値は，2 回目のアドレスが 0 なら 22，4 なら 11 です．[変換後の期待形](https://github.com/ubugeeei-prod/lyren/blob/main/tests/compiler/coda/graph/modules/loads_after.coda#L20-L22) は読み取りを残します．11 に置き換える誤りは，領域が重ならない例だけでは見つかりません．
+[alias_clobber](https://github.com/ubugeeei-prod/lyren/blob/main/tests/compiler/coda/graph/modules/loads.coda#L20-L22) ではアドレス 0 に 11 を，2 つ目のアドレスに 22 を書いてから 0 のワードを読みます．[実行例](https://github.com/ubugeeei-prod/lyren/blob/main/tests/compiler/coda/graph/actions.txt#L192-L198) の期待値は，2 回目のアドレスが 0 なら 22，4 なら 11 です．[変換後の期待形](https://github.com/ubugeeei-prod/lyren/blob/main/tests/compiler/coda/graph/modules/loads_after.coda#L20-L22) は読み取りを残します．11 に置き換える誤りは，領域が重ならない例だけでは見つかりません．
 
 ## 変換後の形と振る舞いを調べる {#evidence}
 
 局所的な変換で[最適化器](https://github.com/ubugeeei-prod/lyren/blob/main/coda/graph/way.lyr#L214-L236) は新しい関数を検査し，拒否されると以前の版を残します．しかし定数 11 でも型は合います．そこで[スイート 52](https://github.com/ubugeeei-prod/lyren/blob/main/tests/compiler/coda/graph/passes.lyr) は期待する変換結果を調べるほか，パスの前後で実行を比較します．終了する例では出力と消費した資源の単位数も調べます．
 
-[演算の走査テスト](https://github.com/ubugeeei-prod/lyren/blob/main/tests/compiler/coda/graph/README.md#L505-L509) は，リテラルに対する演算と同じ値を入力で渡した演算を比べます．1 バイトの全値を選んだ相手と組み合わせます．意図的に異なる入力を与えた例では差を検出する必要があります．比較そのものの検査にもなりますが，より広いビット幅の値の大部分は対象外です．
+[演算の走査テスト](https://github.com/ubugeeei-prod/lyren/blob/main/tests/compiler/coda/graph/README.md#L505-L509) は，リテラルに対する演算と同じ値を入力で渡した演算を比べます．1 バイトのすべての値に対し，選んだいくつかの相手側の値と組み合わせて試します．意図的に異なる入力を与えた例では差を検出する必要があります．比較そのものの検査にもなりますが，より広いビット幅の値の大部分は対象外です．
 
 [証明付きコンパイラ](/ja/learn/ex-compiler/#kernel) では，任意の初期スタックに対する定理を Lyren の依存型検査器に渡せます．左右の値を逆にした主張がどこで拒否されるかも確認できます．
 

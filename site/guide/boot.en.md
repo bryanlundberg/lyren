@@ -20,7 +20,7 @@ The bootstrap starts from the compiler image and a native translator. It builds 
 
 ## Check which dialect the driver chose {#dialect}
 
-Why does `check` know how to read the example? Start beside `frames.lyr`. The [package configuration](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/compiler/examples/next/.config.lyr) declares `full`. The examples under `reject/` inherit that setting too. Moving a copy into an S0 package can change the diagnosis even when every byte of the file stays the same.
+Start beside `frames.lyr` to see how `check` chooses a dialect for the example. The [package configuration](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/compiler/examples/next/.config.lyr) declares `full`. The examples under `reject/` inherit that setting too. Moving a copy into an S0 package can change the diagnosis even when every byte of the file stays the same.
 
 If a copy fails, repeat the check with `--dialect full` immediately after `check`, before the filename. If it now passes, look for the nearest configuration that specifies a dialect. An explicit option wins over that setting. With several files in one command, start the search at the last file.
 

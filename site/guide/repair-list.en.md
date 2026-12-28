@@ -45,7 +45,7 @@ The pattern `link (x, rest)` takes one element off the front. For `link (7, empt
 Keep the empty case and the call on `rest`. Change the addition in the second clause and run again.
 
 :::answer Check your answer
-Use `1 + count rest`. Each nonempty list contributes one before the results are added up. The lengths are 0, 1 and 3, so the program prints `P`.
+Use `1 + count rest`. Each nonempty list adds 1 to the count of the rest. The lengths are 0, 1 and 3, so the program prints `P`.
 :::
 
 ## Sources {#sources}

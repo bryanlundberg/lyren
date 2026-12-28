@@ -15,7 +15,7 @@ let title : ref book -> str :=
 
 [実行記録](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/compiler/examples/next/transcript.txt) には `Lyra` が 2 回並び，その後で `shred novel` が本を消費して 212 を返します．題名のバイト数だけが必要なら，本が手元にあるうちに `str.len (title novel)` で読み取れます．
 
-`str` を受け取る引数に直接書いたリテラルは借用できます．式を埋め込んだ文字列の型は `string` です．埋め込みのないリテラルを型指定なしで束縛した場合の既定型は，[チェッカーの説明](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/elaborate/rules.md) では `string`，[言語仕様](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/.x/spec/14-data.md) では `str` です．束縛の時点で意図した型を書き，所有する文字列を読み取り用の関数に渡すときは `string.view` を明示します．
+`str` 型の引数に直接渡したリテラルは借用できます．式を埋め込んだ文字列の型は `string` です．埋め込みのないリテラルを型指定なしで束縛した場合の既定型は，[チェッカーの説明](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/elaborate/rules.md) では `string`，[言語仕様](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/.x/spec/14-data.md) では `str` です．束縛の時点で意図した型を書き，所有する文字列を読み取り用の関数に渡すときは `string.view` を明示します．
 
 ## bytes リテラルと UTF-8 の検証 {#bytes}
 
@@ -49,7 +49,7 @@ let setting : string -> str -> string :=
     | some (name, value) -> "${shown}[${text.trim name}: ${text.trim value}]"
 ```
 
-[settings.lyr](https://github.com/ubugeeei-prod/lyren/blob/main/tests/next/text/settings.lyr) の `text.lines` は空文字列から始めて各行をこの関数に渡します．等号がない行では累積値をそのまま返します．`title = 1 + 1 = 2` の 2 個目の等号は値に残ります．`text.trim` は両端から ASCII の空白と値が 9 から 13 のバイトを除きます．結果は元の文字列を借りたままです．[kept.lyr](https://github.com/ubugeeei-prod/lyren/blob/main/tests/next/text/kept.lyr) のように関数内で作った文字列を切り詰めて借用のまま返すと，[検査結果](https://github.com/ubugeeei-prod/lyren/blob/main/tests/next/text/transcript.txt) は N30 です．
+[settings.lyr](https://github.com/ubugeeei-prod/lyren/blob/main/tests/next/text/settings.lyr) の `text.lines` は空文字列から始めて各行をこの関数に渡します．等号がない行では累積値をそのまま返します．`title = 1 + 1 = 2` の 2 個目の等号は値に残ります．`text.trim` は両端から ASCII の空白と値が 9 から 13 のバイトを除きます．結果は元の文字列を借りたままです．[kept.lyr](https://github.com/ubugeeei-prod/lyren/blob/main/tests/next/text/kept.lyr) のように関数内で作った文字列の空白を `text.trim` で除いて借用のまま返すと，[検査結果](https://github.com/ubugeeei-prod/lyren/blob/main/tests/next/text/transcript.txt) は N30 です．
 
 ## 練習問題　バイト数に上限のある欄 {#budget}
 

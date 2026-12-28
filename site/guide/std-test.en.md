@@ -71,11 +71,11 @@ FAIL knows words that end in x
 lyr: Test failed.
 ```
 
-The report shows both texts, and the other cases still run. The command ends with the status 1, so a script or a CI job stops there.
+The report shows both texts, and the other cases still run. The command exits with status 1, so a script or a CI job stops there.
 
 ## Test a failure {#failure}
 
-A function with `fail` in its type can leave without an answer. `attempt` makes a [result](/learn/std-option/) of that, and the test looks at its reason.
+A function with `fail` in its type can end without an answer. `attempt` makes a [result](/learn/std-option/) of that, and the test looks at its reason.
 
 ```lyren full
 let env.core.(
@@ -191,12 +191,12 @@ branches 1 of 2 (50%)
 | `testing.suite` | `(() -> () / (ended, e)) -> exit / log, e` | Runs the cases and prints the report |
 | `testing.it` | `string -> (() -> () / (missed, note, e)) -> () / log, ended, e` | One case with its title |
 | `testing.expect` | `string -> string -> () / missed` | Compares two texts |
-| `sample.each` | `u32 -> (() -> () / (missed, note, draw, e)) -> () / missed, note, alloc, diverge, e` | Runs a check with so many random inputs |
+| `sample.each` | `u32 -> (() -> () / (missed, note, draw, e)) -> () / missed, note, alloc, diverge, e` | Runs a check with the given number of random inputs |
 | `sample.up_to` | `u64 -> u64 / draw` | A number from 0 to a limit |
 | `sample.between` | `i64 -> i64 -> i64 / draw` | A number between two limits |
 | `sample.flag` | `() -> bool / draw` | `true` or `false` |
-| `sample.index` | `u32 -> u32 / draw` | A place in so many items |
-| `sample.text` | `u32 -> string / draw, alloc, fail oom, diverge` | A text of at most so many characters |
+| `sample.index` | `u32 -> u32 / draw` | A position within the given number of items |
+| `sample.text` | `u32 -> string / draw, alloc, fail oom, diverge` | A text of at most the given number of characters |
 
 :::sources
 [env.std.testing](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/std/next/testing.md) · [env.std.testing.sample](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/std/next/sample.md)

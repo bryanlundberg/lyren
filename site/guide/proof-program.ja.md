@@ -82,7 +82,7 @@ open.lyr:18:38  warning[N31] Nothing proves that this value meets the condition 
   |                                      ^
 ```
 
-条件に合わない数をソースに書いた場合も，エラーになります．
+条件に合わない数を直接書いた場合は，エラーになります．
 
 ```lyren
 let main :=

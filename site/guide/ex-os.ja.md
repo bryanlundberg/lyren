@@ -6,7 +6,7 @@
 受信箱に入るのは 1 バイトだけです．6 ティック目と 15 ティック目で，C が実行する命令のアドレスを比べてみましょう．
 :::
 
-実機に近い例では，QEMU でディスクから起動し，Notes に文字を打ってから Tab を押してみてください．どのタスクがキーを読み，どの順番で２枚のウィンドウを描き直すでしょうか．[プロジェクトを開く](https://github.com/ubugeeei-prod/lyren/tree/main/lyren/examples/os)
+実機に近い例では，QEMU でディスクから起動し，Notes に文字を打ってから Tab を押してみてください．どのタスクがキーを読み，どの順番で 2 枚のウィンドウを描き直すでしょうか．[プロジェクトを開く](https://github.com/ubugeeei-prod/lyren/tree/main/lyren/examples/os)
 
 ```lyren
 let env.core.bool.(bool, false, true)

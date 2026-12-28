@@ -3,7 +3,7 @@
 音の高さと音量をどちらも 65 とします．値が同じでも，別々の型を使えば，引数の取り違えをコンパイラが検出できます．
 
 :::hint どちらも 65 なら入れ替えてもいい？
-`play note` を `play loud` に変えてみよう．エラーメッセージにはどんな型の名前が出てくるかな．
+`play note` を `play loud` に変えてみましょう．エラーメッセージにはどんな型の名前が出てくるでしょうか．
 :::
 
 ```lyren
@@ -102,7 +102,7 @@ full 方言で実行すると，`A+` が表示され，改行されます．
 
 ## 実習　投稿履歴に署名を付ける {#wrappers-byline}
 
-掲示板の履歴を 1 件ずつ印刷します．投稿番号に続いて投稿者の番号を載せ，後からその人の投稿をたどれるようにします．S0 の例 [identifiers.lyr](/ja/playground/?example=identifiers) を Playground で開き，入力を空にして実行します．[テストの期待値](https://github.com/ubugeeei-prod/lyren/blob/main/tests/compiler/playground/programs.lyr)は `post 42 by user 7` と改行です．
+掲示板の履歴を 1 件ずつ出力します．投稿番号に続いて投稿者の番号を載せ，後からその人の投稿をたどれるようにします．S0 の例 [identifiers.lyr](/ja/playground/?example=identifiers) を Playground で開き，入力を空にして実行します．[テストの期待値](https://github.com/ubugeeei-prod/lyren/blob/main/tests/compiler/playground/programs.lyr)は `post 42 by user 7` と改行です．
 
 `main` を読むと，先に用意するのは投稿者の `author` で，先に表示するのは投稿の `reply` です．表示順を変えても番号の意味が分かるように，それぞれの接頭辞をどの関数が引き受けているか探してください．
 
@@ -110,7 +110,7 @@ full 方言で実行すると，`A+` が表示され，改行されます．
 
 `show_post` は `post_id n` で番号を取り出し，`emit "post "` に続けて `emit n` を呼びます．`show_user` は `user_id` を受け取り，先に `user ` と書きます．両方の関数で，何の番号かを表示するところまで型の違いを利用し，数字の書き方は共通の `emit` に任せています．
 
-試しに `show_user author` を `show_user reply` にすると E11 になります．一方，`show_user` の中で接頭辞だけを `"post "` に書き換えても，元の呼び出しは検査を通ります．型が合っていても紙には `post 42 by post 7` と出ます．出力のテストには数字と一緒に接頭辞も残しましょう．
+試しに `show_user author` を `show_user reply` にすると E11 になります．一方，`show_user` の中で接頭辞だけを `"post "` に書き換えても，元の呼び出しは検査を通ります．型が合っていても出力は `post 42 by post 7` になります．出力のテストには数字と一緒に接頭辞も残しましょう．
 
 ## 表示した番号をもう一度使いたい {#wrappers-receipt}
 

@@ -1,6 +1,6 @@
 # Budget an arena
 
-How much room do two boxes need if the function that takes them never opens either one? Start with four slots, find the smallest budget that works, then track down a storage error that persists however much room you give the program.
+Measure how much room two boxes need even when the function that takes them never opens either one. Start with four slots, find the smallest budget that works, then track down a storage error that persists however much room you give the program.
 
 ## Run the two-box program {#run}
 
@@ -37,7 +37,7 @@ Check your prediction against `full_arena` in the [storage cases](https://github
 
 ## Reuse the same provider {#reuse}
 
-Suppose you want to process two pairs in succession. Draw a line after the first call when its boxes have been dropped. How many squares can you erase? In this evaluator the answer is zero. The payloads are gone, but the arena still counts both requests. A second pair from the same arena brings the total to four.
+Suppose you want to process two pairs in succession. Draw a line after the first call when its boxes have been dropped. In this evaluator you can erase zero squares. The payloads are gone, but the arena still counts both requests. A second pair from the same arena brings the total to four.
 
 Follow `spent_slot` in the [same tests](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/.x/tests/evaluation/units/storage.lyr). Two separate `with` expressions reuse one handler with a single slot. Only `first` appears. Leaving a handler restores the previous provider. Entering it again does not renew the budget. Even a copy of the provider shares its slots.
 

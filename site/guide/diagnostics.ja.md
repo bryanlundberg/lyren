@@ -6,7 +6,7 @@
 
 まず [CLI の診断形式](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/build/README.md#cli-diagnostics)と[フル方言のコード一覧](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/build/next.md#L189-L197)を参照します．フル方言では N1 から N33 がフロントエンド，N34 から N37 が評価器，N38 と N39 がコード生成器の診断です．実行記録で角括弧に入った数字だけが並ぶ行は終了値です．
 
-例えば[ドライバーの記録](https://github.com/ubugeeei-prod/lyren/blob/main/tests/next/transcript.txt#L63-L73)では `first.lyr` の `write` に N30 が出ます．書き換える前にヘルプの行を読みます．このファイルは S0 なら受理されます．`lyr check --dialect s0 first.lyr` と[方言を明示した検査](https://github.com/ubugeeei-prod/lyren/blob/main/tests/next/transcript.txt#L184-L185)は `[0]` で終わります．S0 のソースにはこの指定を使えます．`lyr check --dependent` で証明を検査した場合は[依存型検査器の記録](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/compiler/examples/dependent/transcript.txt)で E コードを探します．
+例えば[ドライバーの記録](https://github.com/ubugeeei-prod/lyren/blob/main/tests/next/transcript.txt#L63-L73)では `first.lyr` の `write` に N30 が出ます．書き換える前にヘルプの行を読みます．このファイルは S0 なら受理されます．`lyr check --dialect s0 first.lyr` のように[方言を明示した検査](https://github.com/ubugeeei-prod/lyren/blob/main/tests/next/transcript.txt#L184-L185)は `[0]` で終わります．S0 のソースにはこの指定を使えます．`lyr check --dependent` で証明を検査した場合は[依存型検査器の記録](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/compiler/examples/dependent/transcript.txt)で E コードを探します．
 
 ## パス，文字単位の列，バイト位置 {#locations}
 
@@ -62,10 +62,10 @@ let reply : packet := (two, (7, end))
 let reply : packet := (two, (7, (9, end)))
 ```
 
-[reject/levels.lyr](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/compiler/examples/dependent/reject/levels.lyr) の E38 と比べます．こちらは `let all : type 0 := type 0` の宣言した結果型と本体が食い違います．`type 0` 自体が一段上に属するため，本体を保つなら結果型を `type 1` にします．
+[reject/levels.lyr](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/compiler/examples/dependent/reject/levels.lyr) の E38 と比べます．こちらは `let all : type 0 := type 0` で宣言した型と本体が食い違います．`type 0` 自体が一段上に属するため，本体を保つなら宣言する型を `type 1` にします．
 
 ## 練習問題 —— 三つの実行失敗を見分ける {#status}
 
 `stop.lyr`，`wide.lyr`，`budget.lyr` の[三つの実行記録](https://github.com/ubugeeei-prod/lyren/blob/main/tests/next/transcript.txt#L74-L94)を読みます．プログラムに書いた失敗まで実際に進んだのはどれでしょうか．
 
-[stop.lyr](https://github.com/ubugeeei-prod/lyren/blob/main/tests/next/stop.lyr) だけです．`before` を記録した後，`checked 7` が `n < 3` を満たさず，処理されなかった失敗が N34 と終了値 1 で報告されます．`wide.lyr` の N35 と終了値 2 は評価器が式に未対応という意味です．[budget.lyr](https://github.com/ubugeeei-prod/lyren/blob/main/tests/next/budget.lyr) の N36 と終了値 3 は評価器のステップ数の上限です．回数を減らしてループを確かめます．どちらの警告からも元の入力に対する結果は分かりません．
+[stop.lyr](https://github.com/ubugeeei-prod/lyren/blob/main/tests/next/stop.lyr) だけです．`before` を記録した後，`checked 7` が `n < 3` を満たさず，処理されなかった失敗が N34 と終了値 1 で報告されます．`wide.lyr` の N35 と終了値 2 は評価器が式に未対応という意味です．[budget.lyr](https://github.com/ubugeeei-prod/lyren/blob/main/tests/next/budget.lyr) の N36 と終了値 3 は評価器がステップ数の上限に達したという意味です．回数を減らしてループを確かめます．どちらの警告からも元の入力に対する結果は分かりません．

@@ -1,6 +1,6 @@
 # An index with a proof of its bound
 
-A list of three values has the indices 0, 1 and 2. In many languages reading index 3 is an error while the program runs, and in some it reads memory behind the list. The function on this page takes a proof that the index is below the length, so the checker refuses index 3 before the program runs.
+A list of three values has the indices 0, 1 and 2. In many languages reading index 3 is an error while the program runs, and in some it reads memory past the end of the list. The function on this page takes a proof that the index is below the length, so the checker refuses index 3 before the program runs.
 
 ## The program {#program}
 
@@ -44,7 +44,7 @@ lyr check --dependent index.lyr
 
 ## The type of `at` {#type}
 
-`at` takes a list of `n` values, an index `i`, and a proof of `i < n`. Its result is an `a`. It returns no `option` and cannot fail.
+`at` takes a list of `n` values, an index `i`, and a proof of `i < n`. Its result is an `a`. It does not return an `option` and cannot fail.
 
 In `at days 1 refl` the proof has to show `1 < 3`. Both numbers are known, so the checker computes whether this holds, and accepts `refl` as the proof.
 
@@ -65,7 +65,7 @@ For natural numbers `3 < 3` means the same as `4 ≤ 3`, and the checker shows t
 
 ## A list of unknown length {#unknown}
 
-`second` works for every list with at least two values. The value of `n` is unknown here, but `1 < n + 2` holds for every `n`, and the checker proves it with `refl`. The caller gives no proof, because the type of the list already says that it has two values.
+`second` works for every list with at least two values. The value of `n` is unknown here, but `1 < n + 2` holds for every `n`, and the checker proves it with `refl`. The caller gives no proof, because the type of the list already says that it has at least two values.
 
 This version takes a list of `n + 1` values, and index 1 is refused.
 
@@ -85,7 +85,7 @@ If `n` is 0, the list has only one value.
 
 ## The body of `at` {#body}
 
-The body goes through the list and the index together. For `nil` the proof says `i < 0`. No number is below 0, so this case never happens, and `elim` on such a proof gives a result of any type.
+The body goes through the list and the index together. For `nil` the proof says `i < 0`. No natural number is below 0, so this case never happens, and `elim` on such a proof gives a result of any type.
 
 For `cons` there are two cases. Index 0 takes the first value. Index `j + 1` reads index `j` of the remaining list and passes the proof `h` on. The proof has the right type, because `j + 1 < k + 1` and `j < k` mean the same.
 

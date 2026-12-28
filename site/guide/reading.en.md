@@ -12,7 +12,7 @@ The six chapters on [soundness](/learn/soundness/) explain what holds for a prog
 
 The next seven chapters run larger programs in the browser. To boot the OS or inspect instructions emitted by the JIT, follow the build and test instructions in the [project directory](https://github.com/ubugeeei-prod/lyren/tree/main/lyren/examples).
 
-[An OS kernel in miniature](/learn/ex-os/) · [Build a browser](/learn/ex-browser/) · [A JavaScript engine](/learn/ex-js/) · [A compiler with a proof](/learn/ex-compiler/) · [An HTTP server](/learn/ex-server/) · [Galois theory](/learn/ex-galois/) · [An interactive frontend](/learn/ex-frontend/).
+[An OS kernel in miniature](/learn/ex-os/) · [Build a browser](/learn/ex-browser/) · [A JavaScript engine](/learn/ex-js/) · [A compiler with a proof](/learn/ex-compiler/) · [An HTTP server](/learn/ex-server/) · [Galois theory](/learn/ex-galois/) · [An interactive frontend](/learn/ex-frontend/)
 
 ## Bounds from a condition {#why}
 
@@ -20,7 +20,7 @@ Suppose a function decodes the first two bytes as a number whenever the length i
 
 In the branch where the condition holds, the compiler knows that the indices 0 and 1 are smaller than the length. So neither read needs a bounds check in the generated code, and the programmer writes no separate proof.
 
-That proof says the bytes exist. It says nothing about their order. Decode 1 followed by 44 with the high byte first and you get 300. Read them in reverse and you get 11265. Both programs pass the bounds check. [Borrowed slices](/learn/native/) shows what the check of the bounds covers and what is left to tests.
+That proof says the bytes exist. It says nothing about their order. Decode 1 followed by 44 with the high byte first and you get 300. Read them in reverse and you get 11265. Both programs pass the bounds check. [Borrowed slices](/learn/native/) shows what the bounds check covers and what is left to tests.
 
 ## What the type of a function says {#promises}
 

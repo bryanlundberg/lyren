@@ -40,9 +40,9 @@ lyr check --dependent circle.lyr
 
 ## `reverse` を 2 回使った結果 {#back}
 
-`back_again` は，円周のすべての `x` について，`reverse (reverse x)` が `x` に等しいことを証明します．`base` の場合の証明は，定数のパス `still base` です．`loop` の途中の点では，`loop (¬(¬i))` が `loop i` に等しいので，証明の値は点 `j` によらず一定です．
+`back_again` は，円周のすべての `x` について，`reverse (reverse x)` が `x` に等しいことを証明します．`base` の場合の証明は，定数パス `still base` です．`loop` の途中の点では，`loop (¬(¬i))` が `loop i` に等しいので，証明の値は点 `j` によらず一定です．
 
-## `loop` と定数のパス {#trivial}
+## `loop` と定数パス {#trivial}
 
 `loop` と `still base` は，始点も終点も同じです．この 2 つが等しいことは，`refl` では証明できません．
 
@@ -57,7 +57,7 @@ trivial.lyr:17:36  error[E38] Declared result mismatch. Expected (loop = | i -> 
   = help: Check the body against its result type. The universe of type u is type (u + 1).
 ```
 
-右辺の `| i -> base` は，定数のパスです．`loop` は，途中でほかの値を取ります．このエラーは，`refl` が証明にならないことだけを示しています．ほかの証明もないことは，ホモトピー型理論の定理です．
+右辺の `| i -> base` は，定数パスです．`loop` は，途中でほかの値を取ります．このエラーは，`refl` が証明にならないことだけを示しています．ほかの証明もないことは，ホモトピー型理論の定理です．
 
 ## 練習問題：逆向きの逆向き {#exercise}
 

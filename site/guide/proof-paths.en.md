@@ -1,6 +1,6 @@
 # Paths and equal functions
 
-The functions `counted` and `direct` compute the double of a number in two ways. This page proves that they give the same result for each input, and then that the two functions are equal. Every statement about one of them then holds for the other. The proof uses that an equality in Lyren is a path.
+The functions `counted` and `direct` compute the double of a number in two ways. This page proves that they give the same result for each input, and then that the two functions are equal. Every statement about one of them then holds for the other. The proof uses the fact that an equality in Lyren is a path.
 
 ## The program {#program}
 
@@ -35,7 +35,7 @@ lyr check --dependent same.lyr
 
 ## Two functions with the same results {#two}
 
-`counted` adds 2 as often as `n` says, and `direct` multiplies. For a literal such as 3 both compute to the same number. For an input `n` they do not, so `refl` does not prove that the functions are equal. `agree` proves it for each number by [induction](/learn/proof-induction/).
+`counted` adds 2 `n` times, and `direct` multiplies by 2. For a literal such as 3 both compute to the same number. For an input `n` they do not, so `refl` does not prove that the functions are equal. `agree` proves it for each number by [induction](/learn/proof-induction/).
 
 ## Equalities as paths {#path}
 
@@ -62,7 +62,7 @@ ends.lyr:12:7  error[E38] Declared result mismatch. Expected ((m + 2) = (n + 2))
 
 `agree n` is a path from `counted n` to `direct n`, one for each `n`. `same` has to be a path between functions, so at the point `i` it has to give a function. This function takes `n` and returns `agree n i`. At 0 it is `counted`, and at 1 it is `direct`.
 
-The proof only exchanges the order of the inputs `n` and `i`. Some other languages have no proof of this rule and add it as an axiom.
+The proof only swaps the order of the inputs `n` and `i`. Some other languages have no proof of this rule and add it as an axiom.
 
 ## Exercise: a statement about the other function {#exercise}
 

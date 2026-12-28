@@ -66,7 +66,7 @@ Count one [unit of fuel](https://github.com/ubugeeei-prod/lyren/blob/main/coda/.
 
 ## Diagnose a missing value {#visibility}
 
-Why not return the last addition directly? Try input zero, then change the return in the text on its way to the assembler. Run these commands in the [same session](#run).
+See what happens if you return the last addition directly. Try input zero, then change the return in the text on its way to the assembler. Run these commands in the [same session](#run).
 
 ```text
 { echo '3 sum 0'; cat "$D/sum.cw"; } | "$P/evaluate"

@@ -1,6 +1,6 @@
 # Compiler correctness
 
-A product with zero is zero, but the compiler must not skip the other operand if that has an effect. This page follows a test of that rule from its source to native execution, and then a separate test of the optimizer of Coda.
+A product with zero is zero, but the compiler must not skip the other operand if that has an effect. This page follows a test of that rule from its source to native execution, and then a separate test of Coda's optimizer.
 
 ## Behavior that translation must keep {#observations}
 

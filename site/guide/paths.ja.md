@@ -28,7 +28,7 @@ let symm : ∀ {u : level} {a : type u} {x y : a} -> x = y -> y = x :=
 
 `h : x = y` と `k : y = z` があるとき，`trans h k` は `k` に関する帰納法を使います．動く端点を `w` とすると目標は `x = w` です．`k` の始点は `y` なので，最初に必要な証明は `h` です．ここに `refl` を置くには `x` と `y` が計算で一致しなければなりません．
 
-`f : a -> b` に対して `cong f h` が与えるのは `f x = f y` です．最初の目標は `f x = f x` なので `refl` が使えます．`f` が返す値は型そのものでも構いません．この性質を使うと，通信規約の版に応じて利用できる応答の型を決められます．
+`f : a -> b` に対して `cong f h` が与えるのは `f x = f y` です．最初の目標は `f x = f x` なので `refl` が使えます．`f` が返す値は型そのものでも構いません．この性質を使うと，プロトコルのバージョンに応じて利用できる応答の型を決められます．
 
 ## 応答の型の間で値を輸送する {#transport}
 
@@ -65,8 +65,8 @@ let reverse : circle -> circle := elim (
 
 ## 練習問題 — 向きを二度反転する {#exercise}
 
-`reverse (reverse (loop i))` を計算してください．次に，両端が同じというだけで `loop` と `base` に留まるパスの等しさを `refl` で証明できるか考えます．
+`reverse (reverse (loop i))` を計算してください．次に，両端が同じというだけで `base` に留まるパスと `loop` の等しさを `refl` で証明できるか考えます．
 
 一度反転すると `loop (¬i)`，二度反転すると `loop i` です．`back_again` の `(| i j -> loop i)` は証明の次元 `j` が動く間，その点を固定します．`i` の両端ではどちらも `base` に留まるため，点に与えた処理と一致します．
 
-[一定のパスとの比較](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/compiler/examples/dependent/reject/circle.lyr)は失敗します．両端が一致すると二つのパスの型は同じになります．それでも変数 `i` での点を計算すると，一方は `loop i`，他方は `base` です．[検査記録](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/compiler/examples/dependent/transcript.txt)では `let trivial : loop = still := refl` に E38 が出ます．ここから分かるのは計算だけではこの証明が通らないことです．正しい二つのファイルは `lyr check --dependent` で何も表示せず検査に通ります．
+[定数パスとの比較](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/compiler/examples/dependent/reject/circle.lyr)は失敗します．両端が一致すると二つのパスの型は同じになります．それでも変数 `i` での点を計算すると，一方は `loop i`，他方は `base` です．[検査記録](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/compiler/examples/dependent/transcript.txt)では `let trivial : loop = still := refl` に E38 が出ます．ここから分かるのは計算だけではこの証明が通らないことです．正しい二つのファイルは `lyr check --dependent` で何も表示せず検査に通ります．

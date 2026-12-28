@@ -1,6 +1,6 @@
 # スライスとリスト
 
-スライスは配列の一部で，リストはプログラムの実行中に伸ばせます．このページでは，1 週間の勤務時間を合計し，休みの日を探し，いちばん稼いだ 3 日を選びます．
+スライスは配列の一部で，リストはプログラムの実行中に伸ばせます．このページでは，1 週間の勤務時間を合計し，休みの日を探し，稼ぎの多い 3 日を選びます．
 
 ## 合計する {#look}
 
@@ -107,7 +107,7 @@ let show : ref u32 -> () / log :=
 
 ## 並べ替えて選ぶ {#pipeline}
 
-このプログラムは，いちばん稼いだ 3 日を選びます．どの手順も，前の手順からリストを受け取ります．
+このプログラムは，稼ぎの多い 3 日を選びます．どの手順も，前の手順からリストを受け取ります．
 
 ```lyren full
 let env.core.(
@@ -147,7 +147,7 @@ let show : ref u32 -> () / log :=
 105 euros
 ```
 
-`list.sort` には，2 つの項目のどちらが先かを教えます．`words` は 2 つの数を比べる関数で，`most_first` はそれを逆の順で呼びます．`u32 y` は，借りている `y` の数そのものです．
+`list.sort` には，2 つの項目のどちらが先かを教えます．`words` は 2 つの数を比べる関数で，`most_first` は引数を逆の順にして呼びます．`u32 y` は，借りている `y` の中身の数です．
 
 ## リストを 2 回使う {#twice}
 
@@ -215,7 +215,7 @@ twice.lyr:9:45  error[N30] An earlier use moved pays, and a value of type list u
 | `list.each` | `(ref a -> () / e) -> ref (list a) -> () / e` | 項目ごとに何かをする．リストは残る |
 | `list.size` | `ref (list a) -> u32` | 項目の数．リストは残る |
 
-`alloc` は関数がメモリを求めることを，`fail oom` は足りないかもしれないことを表します．`slice.map` のほかのスライスの関数には，どちらもありません．
+`alloc` は関数がメモリを求めることを，`fail oom` は足りないかもしれないことを表します．`slice.map` 以外のスライスの関数には，どちらもありません．
 
 :::sources
 [env.std.slice](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/std/next/slice.md) · [env.std.list](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/std/next/list.md) · [伸びる配列](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/std/next/vec.md)

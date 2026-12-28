@@ -26,7 +26,7 @@ lyr check --dependent sorted.lyr
 
 ## The type of sorted lists {#type}
 
-`sorted low` is the type of lists whose values are all at least `low`. An empty list has this type for every `low`. `cons` takes a value `x`, a proof of `low ≤ x`, and a list of the type `sorted x`. All values behind `x` are therefore at least `x`, so the whole list is sorted.
+`sorted low` is the type of lists whose values are all at least `low`. An empty list has this type for every `low`. `cons` takes a value `x`, a proof of `low ≤ x`, and a list of the type `sorted x`. All values after `x` are therefore at least `x`, so the whole list is sorted.
 
 In `times` the three proofs are `0 ≤ 9`, `9 ≤ 12` and `12 ≤ 12`. The numbers are known, so `refl` proves each of them.
 
@@ -43,7 +43,7 @@ unsorted.lyr:13:50  error[E37] Argument type mismatch. Expected (12 ≤ 9), foun
   = help: Check the argument against the domain after substituting earlier inputs.
 ```
 
-Behind 12 every value has to be at least 12, and 9 is less.
+After 12, every value has to be at least 12, but 9 is less.
 
 ## Insert a value {#insert}
 
@@ -90,11 +90,11 @@ let more :
   insert times 3 refl = cons (2, refl, cons (3, refl, cons (5, refl, nil))) := refl
 ```
 
-`insert` compares the new value `x` with each value of the list, which is called `y.0`. If `x ≤ y.0`, it puts `x` in front, and uses the proof `a` to put the old list behind `x`. Otherwise it keeps `y.0` in front, and uses the proof `b` to insert `x` into the rest.
+`insert` compares the new value `x` with each value of the list, which is called `y.0`. If `x ≤ y.0`, it puts `x` in front and uses the proof `a` to put the old list after `x`. Otherwise it keeps `y.0` in front, and uses the proof `b` to insert `x` into the rest.
 
 ## The two cases swapped {#swapped}
 
-This version keeps `y.0` in front although `x ≤ y.0`.
+This version keeps `y.0` in front even though `x ≤ y.0`.
 
 ```lyren
 let insert : ∀ {low : nat} -> sorted low -> ∀ (x : nat) -> low ≤ x -> sorted low :=

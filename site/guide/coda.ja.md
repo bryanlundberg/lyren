@@ -66,7 +66,7 @@ D=$(mktemp -d .work/coda.XXXXXXXX)
 
 ## 参照できない値を見つける {#visibility}
 
-最後の足し算の結果を直接返してはいけないのでしょうか．[先ほどのセッション](#run)で引数に 0 を渡してみます．次に，アセンブラに渡すときだけ戻り値を書き換えます．
+最後の足し算の結果を直接返そうとすると何が起きるか確かめます．[先ほどのセッション](#run)で引数に 0 を渡してみます．次に，アセンブラに渡すときだけ戻り値を書き換えます．
 
 ```text
 { echo '3 sum 0'; cat "$D/sum.cw"; } | "$P/evaluate"
@@ -99,4 +99,4 @@ M=tests/compiler/coda/graph/modules/moves.coda
 
 [実行規則](https://github.com/ubugeeei-prod/lyren/blob/main/coda/.x/spec/semantics.md#execution)では，行き先の入力に値を割り当てる前に，渡す引数をすべて読み取ります．最初に戻るときは元の 2 と 1 を取り出し，次に戻るときはもう一度順序を逆にします．[インタプリタのテスト](https://github.com/ubugeeei-prod/lyren/blob/main/tests/compiler/coda/graph/runs.txt)の期待値は順に `return 2 1` と `return 1 2` です．
 
-紙の上で両方とも 2 になったら，`%2` を読む前に上書きしています．コンパイラがレジスタ間で値を移すときにも，同じ誤りに注意が必要です．次の [Coda の最適化](/ja/learn/coda-passes/)では，引数を渡す分岐の向きが変わる例を追います．
+紙の上で両方とも 2 になったら，`%2` を読む前に上書きしています．コンパイラがレジスタ間で値を移すときにも，同じ誤りに注意が必要です．次の [Coda の最適化](/ja/learn/coda-passes/)では，引数を渡す分岐先が変わる例を追います．

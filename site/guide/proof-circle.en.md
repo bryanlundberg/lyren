@@ -36,11 +36,11 @@ lyr check --dependent circle.lyr
 
 ## A function on the circle {#elim}
 
-`elim` takes one result for each constructor, as for [any other sum](/learn/proof-cases/). For a path constructor the result is a path. `reverse` maps `base` to `base` and `loop` to the same path in the other direction. While the point `i` goes from 0 to 1, `¬i` goes from 1 to 0.
+`elim` takes one result for each constructor, as for [any other sum](/learn/proof-cases/). For a path constructor the result is a path. `reverse` maps `base` to `base` and `loop` to the same path in the other direction. As the point `i` goes from 0 to 1, `¬i` goes from 1 to 0.
 
 ## `reverse` applied twice {#back}
 
-`back_again` proves that `reverse (reverse x)` is `x` for every `x` of the circle. For `base` the proof is `still base`, the constant path. For a point of `loop`, `loop (¬(¬i))` is `loop i`, so the proof is constant in its own point `j`.
+`back_again` proves that `reverse (reverse x)` is `x` for every `x` on the circle. For `base` the proof is `still base`, the constant path. For a point on `loop`, `loop (¬(¬i))` is `loop i`, so the proof is constant in `j`.
 
 ## `loop` and the constant path {#trivial}
 
@@ -57,11 +57,11 @@ trivial.lyr:17:36  error[E38] Declared result mismatch. Expected (loop = | i -> 
   = help: Check the body against its result type. The universe of type u is type (u + 1).
 ```
 
-On the right, `| i -> base` is the constant path. `loop` has other values between its ends. The message only says that `refl` is no proof. That no other proof exists is a theorem of homotopy type theory.
+On the right, `| i -> base` is the constant path. `loop` has other values between its ends. The message only says that `refl` is not a proof. That no other proof exists is a theorem of homotopy type theory.
 
 ## Exercise: the inverse of the inverse {#exercise}
 
-Which point is `reverse (loop (¬i))`? Write the path through these points for all `i`, and prove which path it is.
+What point is `reverse (loop (¬i))`? Write the path through these points for all `i`, and prove which path it is.
 
 :::answer Check your answer
 It is `loop i`, so the path is `loop`.

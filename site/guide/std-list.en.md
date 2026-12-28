@@ -147,7 +147,7 @@ let show : ref u32 -> () / log :=
 105 euros
 ```
 
-`list.sort` wants to know which of two items comes first. `words` compares two numbers, and `most_first` asks it the other way round. `u32 y` is the number behind the loan `y`.
+`list.sort` wants to know which of two items comes first. `words` compares two numbers, and `most_first` passes them in the reverse order. `u32 y` reads the number from the loan `y`.
 
 ## Use a list twice {#twice}
 
@@ -211,7 +211,7 @@ twice.lyr:9:45  error[N30] An earlier use moved pays, and a value of type list u
 | `list.find` | `(ref a -> bool / e) -> list a -> option a / e` | The first item that passes a test |
 | `list.take` | `u32 -> list a -> list a / alloc, fail oom` | The first few items |
 | `list.append` | `list a -> list a -> list a / alloc, fail oom` | Two lists as one |
-| `list.reverse` | `list a -> list a / alloc, fail oom` | The last item first |
+| `list.reverse` | `list a -> list a / alloc, fail oom` | Reverses the order of the items |
 | `list.each` | `(ref a -> () / e) -> ref (list a) -> () / e` | Does something with each item, and the list stays |
 | `list.size` | `ref (list a) -> u32` | How many items there are, and the list stays |
 

@@ -52,7 +52,7 @@ let told : () -> str -> () / log :=
 
 [fmt.grouped](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/std/next/fmt.lyr) は数字の並びに区切りを挿入します．[sizes.lyr](https://github.com/ubugeeei-prod/lyren/blob/main/tests/next/fmt/sizes.lyr) は桁を区切ってから `fmt.right 10` で列を右にそろえます．[出力](https://github.com/ubugeeei-prod/lyren/blob/main/tests/next/fmt/transcript.txt) には `7,340,032` と表示されます．コンマを含むと `parse.natural` に渡しても失敗するので，計算用には元の数値を残します．
 
-`u32` でサイズを計算する場合，[num.arithmetic](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/std/next/num/arithmetic.lyr) には `fail overflow` を持つ演算があります．次の [bitmap.lyr](https://github.com/ubugeeei-prod/lyren/blob/main/tests/next/arithmetic/bitmap.lyr) の抜粋では，画素ごとに 4 バイト，ヘッダーに 54 バイトを計上します．
+`u32` でサイズを計算する場合，[num.arithmetic](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/std/next/num/arithmetic.lyr) には `fail overflow` を持つ演算があります．次の [bitmap.lyr](https://github.com/ubugeeei-prod/lyren/blob/main/tests/next/arithmetic/bitmap.lyr) の抜粋では，画素ごとに 4 バイトを掛け，ヘッダーの 54 バイトを加えます．
 
 ```lyren
 let env.core.(effect.(fail), num.(u32))
@@ -67,7 +67,7 @@ let bitmap : u32 -> u32 -> u32 / fail overflow :=
 
 ## 練習問題　サイズの計算が失敗した箇所を特定する {#overflow}
 
-縦横が 40000 と 30000 の画像を計算する場合と，640 と 480 の画像を 1000000 バイトの領域に収める場合を比べます．それぞれどの演算で失敗するでしょうか．
+1000000 バイトの領域に収める前提で，40000 × 30000 の画像と 640 × 480 の画像のサイズを計算する場合を比べます．それぞれどの演算で失敗するでしょうか．
 
 前者の画素数は収まりますが，4 倍すると 4800000000 になり，`u32` の最大値を超えます．後者の画像はヘッダー込みで 1228854 バイトです．失敗するのはその後，`all |> less (bitmap width height)` で領域の容量から画像のサイズを引くときです．[演算の記録](https://github.com/ubugeeei-prod/lyren/blob/main/tests/next/arithmetic/transcript.txt) では両方の実行方式で `too large` と `too small` を区別しています．
 
@@ -75,10 +75,10 @@ let bitmap : u32 -> u32 -> u32 / fail overflow :=
 
 到着順に処理するには [queue.push と queue.pop](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/std/next/queue.lyr) を使います．`nobody` と `first (item, rest)` を場合分けし，返された残りの列を引き継ぎます．[tickets.lyr](https://github.com/ubugeeei-prod/lyren/blob/main/tests/next/queue/tickets.lyr) では Ada が抜けた後に Mio が加わり，[評価器の記録](https://github.com/ubugeeei-prod/lyren/blob/main/tests/next/queue/transcript.txt) では Leo が Mio より先です．
 
-キー順に読む場合，[map.insert](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/std/next/map.lyr) の結果は `added next` か `replaced (before, next)` です．[phones.lyr](https://github.com/ubugeeei-prod/lyren/blob/main/tests/next/map/phones.lyr) の[ネイティブ実行](https://github.com/ubugeeei-prod/lyren/blob/main/tests/next/map/transcript.txt) では Ada の古い番号が報告され，`map.look` の一覧には新しい番号が出ます．その場で集計する [hash_map.update](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/std/next/hash_map.lyr) にはハッシュ関数と等値判定を渡します．[words.lyr](https://github.com/ubugeeei-prod/lyren/blob/main/tests/next/hash_maps/words.lyr) は茶，牛乳，茶の順に数え，[両方の実行](https://github.com/ubugeeei-prod/lyren/blob/main/tests/next/hash_maps/transcript.txt) でキーは 2 種類，茶の個数は 2 になります．
+キー順に読む場合，[map.insert](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/std/next/map.lyr) の結果は `added next` か `replaced (before, next)` です．[phones.lyr](https://github.com/ubugeeei-prod/lyren/blob/main/tests/next/map/phones.lyr) の[ネイティブ実行](https://github.com/ubugeeei-prod/lyren/blob/main/tests/next/map/transcript.txt) では Ada の古い番号が報告され，`map.look` の一覧には新しい番号が出ます．その場で集計する [hash_map.update](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/std/next/hash_map.lyr) にはハッシュ関数と等値判定を渡します．[words.lyr](https://github.com/ubugeeei-prod/lyren/blob/main/tests/next/hash_maps/words.lyr) は `"tea"`，`"milk"`，`"tea"` の順に数え，[両方の実行](https://github.com/ubugeeei-prod/lyren/blob/main/tests/next/hash_maps/transcript.txt) でキーは 2 種類，`"tea"` の個数は 2 になります．
 
 ## ファイルを扱う fs，path，host {#files}
 
-パスの組み立てには [path.join](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/std/fs/path.lyr) を使います．[fs.read](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/std/fs/fs.lyr) は `string` のパスを受け取り `result bytes io_error` を返します．`fs.read_to_string` はパスを借用し，内容が UTF-8 として正しいかを調べます．どちらも `fs.read` を宣言します．文字列の書き込みには `fs.write` が必要です．[host](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/std/next/host.lyr) には引数を読む `argument` と失敗の理由を説明する `reason` があります．
+パスの組み立てには [path.join](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/std/fs/path.lyr) を使います．[fs.read](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/std/fs/fs.lyr) は `string` のパスを受け取り `result bytes io_error` を返します．`fs.read_to_string` はパスを借用し，内容が UTF-8 として正しいかを調べます．どちらも `fs.read` エフェクトを宣言します．文字列の書き込みには `fs.write` エフェクトが必要です．[host](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/std/next/host.lyr) には引数を読む `argument` と失敗の理由を説明する `reason` があります．
 
 [tree.lyr](https://github.com/ubugeeei-prod/lyren/blob/main/tests/next/fs/tree.lyr) は値が 255 のバイトに続けて 0 を書きます．書き込みは成功しますが，文字列として読み出すと[ネイティブ実行の記録](https://github.com/ubugeeei-prod/lyren/blob/main/tests/next/fs/transcript.txt) に `it is no text` と出ます．[ファイル操作のガイド](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/std/fs/README.md) が対応先として挙げているのは Linux x86-64 と macOS arm64 です．

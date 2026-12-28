@@ -42,7 +42,7 @@ Run with `Az9_B` on standard input. Expect `UL..U` followed by a newline. The tw
 
 ## Follow the guards in order {#section-2}
 
-For `A`, the test `b < 65` fails and `b < 91` succeeds. That leaves exactly 65 through 90 for the arm that returns 85, the byte for `U`. The next guard catches the punctuation between the two alphabets before it can reach the arm for `L`.
+For `A`, the test `b < 65` fails and `b < 91` succeeds. That leaves exactly 65 through 90 for the arm that returns 85, the byte for `U`. The next guard catches the punctuation between uppercase and lowercase letters before it can reach the arm for `L`.
 
 ## Test the edges {#section-3}
 

@@ -43,7 +43,7 @@ Open in Playground
 
 ## Run it {#section-1}
 
-With `ABCDE` on standard input, expect `BADCE` and a newline. The pairs `AB` and `CD` change places within each pair. The last `E` stays put.
+With `ABCDE` on standard input, expect `BADCE` and a newline. Within each of the pairs `AB` and `CD`, the two bytes change places. The last `E` stays put.
 
 ## Stop between reads {#section-2}
 

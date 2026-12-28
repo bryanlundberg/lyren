@@ -1,6 +1,6 @@
 # Maps and sets
 
-A map holds one value for each key, and a set holds each item once. This page looks up prices, counts the words of a text, sorts them by their number and finds the new words in another text.
+A map holds one value for each key, and a set holds each item once. This page looks up prices, counts the words in a text, sorts them by count and finds the new words in another text.
 
 ## Look up a value {#get}
 
@@ -50,7 +50,7 @@ value ()
 
 `map.put` gives a map with one more entry. `map.get` gives an [option](/learn/std-option/), since there may be no such key.
 
-`by_name` says how to compare two keys. A map keeps its keys in order and finds them by it, so all functions that look for a key take the order first. Always give one map the same one.
+`by_name` says how to compare two keys. A map keeps its keys in order and finds them by it, so all functions that look for a key take the order first. Always pass the same order for a given map.
 
 ## Count words {#update}
 
@@ -98,9 +98,9 @@ the: 3
 
 `text.words count (map.empty ())` hands the words to `count` one after another, together with the map so far. `map.look` goes through the entries in the order of the keys, so the words come out sorted.
 
-## Sort by the number {#sort}
+## Sort by count {#sort}
 
-To sort by the numbers, make a [list](/learn/std-list/) of the entries.
+To sort by count, make a [list](/learn/std-list/) of the entries.
 
 ```lyren full
 let env.core.(
@@ -158,7 +158,7 @@ the: 3
 tea: 2
 ```
 
-`by` makes an order for entries from the one for numbers, and `reversed` turns it round.
+`by` makes an order for entries from the one for numbers, and `reversed` reverses it.
 
 ## Find new words with a set {#set}
 
@@ -202,7 +202,7 @@ let by_name := texts |> by (| (name : ref string) -> string.view name)
 juice is new
 ```
 
-`the` stands in the first text twice, and in the set once.
+`the` appears twice in the first text, and once in the set.
 
 ## Functions for maps {#maps}
 
@@ -213,7 +213,7 @@ juice is new
 | `map.get` | `(ref k -> ref k -> ordering / e) -> ref k -> ref {m} (map k v) -> option (ref {m} v) / e` | The value under a key |
 | `map.contains` | `(ref k -> ref k -> ordering / e) -> ref k -> ref (map k v) -> bool / e` | Whether the key is there |
 | `map.update` | `(ref k -> ref k -> ordering / e) -> (v -> v / e) -> v -> k -> map k v -> map k v / e, alloc, fail oom` | Changes the value under a key, or starts one |
-| `map.insert` | `(ref k -> ref k -> ordering / e) -> k -> v -> map k v -> change k v / e, alloc, fail oom` | Puts a value and tells which one stood there |
+| `map.insert` | `(ref k -> ref k -> ordering / e) -> k -> v -> map k v -> change k v / e, alloc, fail oom` | Puts a value and reports what was there before |
 | `map.remove` | `(ref k -> ref k -> ordering / e) -> ref k -> map k v -> removal k v / e, alloc, fail oom` | Takes a key and its value out |
 | `map.look` | `(b -> ref k -> ref v -> b / e) -> b -> ref (map k v) -> b / e` | Goes through the entries in order |
 | `map.size` | `ref (map k v) -> u32` | How many entries there are |
@@ -231,7 +231,7 @@ juice is new
 | `set.look` | `(b -> ref a -> b / e) -> b -> ref (set a) -> b / e` | Goes through the items in order |
 | `set.size` | `ref (set a) -> u32` | How many items there are |
 
-A map and a set of this kind never change. `put` and `insert` use the old one up and give a new one. For very many keys there are two maps that change in place: `env.std.hash_map` finds a key quickly, and `env.std.sorted_map` also finds the key that comes next.
+A map and a set of this kind never change. `put` and `insert` use the old one up and give a new one. For large numbers of keys, there are two maps that change in place: `env.std.hash_map` finds a key quickly, and `env.std.sorted_map` also finds the key that comes next.
 
 :::sources
 [env.std.map and env.std.set](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/std/next/map.md) · [env.std.hash_map](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/std/next/hash_map.md) · [env.std.sorted_map](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/std/next/sorted_map.md) · [Orders](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/std/next/cmp.lyr)

@@ -73,7 +73,7 @@ In the original tab, use `"A B\nC"` for `letter` and keep `println letter`. The 
 
 Run the program and transfer the output, including its final newline, to standard input in the other tab. Expect `2 3 6`. What if every seat needs a two-letter name? Keep the spaces and you still have three words. The lines `AA BB` and `CC` give `2 3 9`.
 
-## Exercise: a wider aisle and the number of seats {#hello-aisle}
+## Exercise — a wider aisle and the number of seats {#hello-aisle}
 
 Put a second space between A and B. The inspector reports `2 3 7`. Find `place_of` in `count.lyr`. It classifies space, tab and newline as `gap`. The function `word_start` adds one only when a gap gives way to a word. However many spaces precede B, the counter adds just one seat when B arrives.
 

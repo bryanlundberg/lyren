@@ -226,7 +226,7 @@ let told : str -> string / alloc, fail oom, state, diverge :=
 | `regex.first` | `str -> mut regex -> option hit / alloc, fail oom, state, diverge` | 最初に一致する位置 |
 | `regex.after` | `hit -> str -> mut regex -> option hit / alloc, fail oom, state, diverge` | 次に一致する位置 |
 | `regex.part` | `hit -> str -> str` | その位置のテキスト |
-| `regex.captured` | `str -> mut regex -> option (list string) / alloc, fail oom, state, diverge` | 最初の一致のグループのテキスト |
+| `regex.captured` | `str -> mut regex -> option (list string) / alloc, fail oom, state, diverge` | 最初に一致した部分の各グループのテキスト |
 | `regex.fold` | `(b -> hit -> b / e) -> b -> str -> mut regex -> b / alloc, fail oom, state, diverge, e` | 途中の答えを持って，一致を順に見る |
 | `regex.split` | `(b -> str -> b / e) -> b -> str -> mut regex -> b / alloc, fail oom, state, diverge, e` | 一致の間の部分を順に見る |
 | `regex.replace` | `str -> str -> mut regex -> mut builder -> () / alloc, fail oom, state, diverge` | 一致した所を置き換えたテキストを書く |

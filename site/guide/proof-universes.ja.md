@@ -30,7 +30,7 @@ lyr check --dependent twice.lyr
 
 ## 暗黙の引数 {#implicit}
 
-`{a : type u}` のように波かっこで囲んだ引数を，暗黙の引数と呼びます．呼び出すときには書かず，検査器が決めます．`five` で渡すのは `nat` から `nat` への関数なので，`a` は `nat` です．3 に 2 回適用すると 5 になり，`refl` で証明できます．
+`{a : type u}` のように波括弧で囲んだ引数を，暗黙の引数と呼びます．呼び出すときには書かず，検査器が決めます．`five` で渡すのは `nat` から `nat` への関数なので，`a` は `nat` です．3 に 2 回適用すると 5 になり，`refl` で証明できます．
 
 ## 型の型 {#membership}
 
@@ -65,7 +65,7 @@ small.lyr:17:18  error[E37] Argument type mismatch. Expected type 0, found type 
   = help: Check the argument against the domain after substituting earlier inputs.
 ```
 
-印は `pair` に付いています．`a` は `type 0` に属する型でなければならないのに，`type 0` という型が属するのは `type 1` だからです．レベル 0 の型を，レベル 1 の型として使うことはできません．
+`^` は `pair` の下を指しています．`a` は `type 0` に属する型でなければならないのに，`type 0` という型が属するのは `type 1` だからです．レベルは厳密に区別されるため，レベル 0 の型をレベル 1 の型として使うこともできません．
 
 ## 自分自身を含む型 {#membership-all}
 

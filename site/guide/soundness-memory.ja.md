@@ -4,7 +4,7 @@
 
 ## 値を使える名前 {#owner}
 
-所有者は値を別の人に渡せます．この操作を移動と呼びます．移動後は元の名前でその値を使えません．一方，借用では所有者が後始末の責任を持ったまま，一時的に値を使わせます．[moved_once](https://github.com/ubugeeei-prod/lyren/blob/main/tests/soundness/ownership/moved_once.lyr) と [moved_twice](https://github.com/ubugeeei-prod/lyren/blob/main/tests/soundness/ownership/moved_twice.lyr) の `work` を比べます．
+所有者は値を別の所有者に渡せます．この操作を移動と呼びます．移動後は元の名前でその値を使えません．一方，借用では所有者が後始末の責任を持ったまま，一時的に値を使わせます．[moved_once](https://github.com/ubugeeei-prod/lyren/blob/main/tests/soundness/ownership/moved_once.lyr) と [moved_twice](https://github.com/ubugeeei-prod/lyren/blob/main/tests/soundness/ownership/moved_twice.lyr) の `work` を比べます．
 
 ```lyren
 let env.core.num.(u32)
@@ -78,9 +78,9 @@ let main :=
 
 ## 保証の範囲 {#limits}
 
-[実行時の証明課題](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/.x/spec/12-kernel.md#soundness-obligations) は，型の合うプログラム，妥当な記憶状態，未履行の線形な義務から出発します．各ステップで型，有効な権限，後始末の責任を保つ必要があります．実行は値を返すか，許された効果を起こすか，規約に従って中断するか，許された場合に発散します．安全なアクセスで行き詰まればこの目標に反します．
+[実行時の証明課題](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/.x/spec/12-kernel.md#soundness-obligations) は，型の合うプログラム，妥当な記憶状態，残っている線形義務から出発します．各ステップで型，有効な権限，後始末の責任を保つ必要があります．実行は値を返すか，許された効果を起こすか，規約に従って中断するか，許された場合に発散します．安全なアクセスで行き詰まればこの目標に反します．
 
-バッファ内のアドレスにも[有効な割り当て元と権限](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/.x/spec/23-provenance.md) が必要です．並行実行の[メモリモデル](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/.x/spec/22-memory.md) では，寿命の終了や領域の再利用も，重なる範囲へのアクセスと衝突します．時計の上で片方が先に終わっても同期関係は生じません．データ競合を排除するにはスケジューラや外部コードについての仮定を明示する必要があります．
+バッファ内のアドレスにも[有効な割り当て元と権限](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/.x/spec/23-provenance.md) が必要です．並行実行の[メモリモデル](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/.x/spec/22-memory.md) では，寿命の終了や領域の再利用も，重なる範囲へのアクセスと衝突します．実時間の上で片方が先に終わっても同期関係は生じません．データ競合を排除するにはスケジューラや外部コードについての仮定を明示する必要があります．
 
 ここまでの例が調べるのは個々の経路です．[依存型検査器のカーネル](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/compiler/dependent/trusted.md#what-the-kernel-cannot-see) は型に書かれた使用回数を比較し，本体での使用回数の集計はエラボレータに委ねます．その判定から次期方言の所有権検査や生成された後始末の正しさ全般を導くことはできません．
 

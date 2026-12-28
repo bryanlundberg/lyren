@@ -42,7 +42,7 @@ Follow the last line of the body. Each `.await` retrieves the number from its ow
 
 With a driver from this revision, run `lyr run --interpret lyren/compiler/examples/next/tasks.lyr` at the repository root. Compare the three lines with the [transcript](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/compiler/examples/next/transcript.txt). It shows `left works`, `right works` and `value 25`, then status 0.
 
-In a copy, try `right.await + left.await`. The [reference evaluator](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/interpret/ownership.md) lets the body continue after each fork. Awaiting a waiting task runs the pending tasks of this scope in fork order. Neither worker pauses here. The left message still comes first, even when you ask for the right result first. This trace measures no parallel speedup.
+In a copy, try `right.await + left.await`. The [reference evaluator](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/interpret/ownership.md) lets the body continue after each fork. Awaiting an unfinished task runs the pending tasks of this scope in fork order. Neither worker pauses here. The left message still comes first, even when you ask for the right result first. This trace measures no parallel speedup.
 
 ## Exercise — distinguish the two results {#order}
 

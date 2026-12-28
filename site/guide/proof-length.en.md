@@ -43,11 +43,11 @@ There is no output, because the checker accepts the file.
 
 ## A type for each length {#family}
 
-`vec` takes a type `a` and gives a type for every number. `vec u32 2` and `vec u32 3` are two different types. `nil` belongs to length 0. `cons` takes a value and a list of `k` values and returns a list of `k + 1` values. Every list is built with these two, so the number in its type is the number of its values.
+`vec` takes a type `a` and gives a type for every number. `vec u32 2` and `vec u32 3` are two different types. `nil` has length 0. `cons` takes a value and a list of `k` values and returns a list of `k + 1` values. Every list is built with these two, so the number in its type is the number of its values.
 
 `append` returns a `vec a (m + n)`. A caller leaves out the inputs in braces. The checker finds `a`, `m` and `n` in the types of the two lists.
 
-The body uses `elim`, which goes through a list from its end. It takes three inputs in front of the list.
+The body uses `elim`, which goes through a list from its end. It takes three inputs before the list.
 
 - The type of the result for a list of `k` values, here `vec a (k + n)`.
 - The result for `nil`, here `ys`.
@@ -98,10 +98,10 @@ The length says nothing about the order of the values. An `append` that swaps tw
 
 ## Exercise: add a value at the end {#exercise}
 
-Write `add`, which puts one value behind a list. Say in its type how long the result is.
+Write `add`, which puts one value at the end of a list. Say in its type how long the result is.
 
 :::answer Check your answer
-The result has one value more, and `append` joins the lists. The function `one` makes a list of one value. It is needed because `cons (x, nil)` alone does not say which type the list has.
+The result has one more value, and `append` joins the lists. The function `one` makes a list of one value. It is needed because `cons (x, nil)` alone does not say what type the list has.
 
 ```lyren
 let one : ∀ {a : type 0} -> a -> vec a 1 :=

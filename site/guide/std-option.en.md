@@ -35,7 +35,7 @@ value ()
 
 ## Use a default {#default}
 
-A time without minutes means the full hour. `option.or_value` takes the pair to use in that case:
+A time without minutes is on the hour. `option.or_value` takes the pair to use in that case:
 
 ```lyren
 let env.core.text.(str, string)
@@ -145,16 +145,16 @@ The checker finds the missing case before the program runs.
 
 ## Functions for options {#options}
 
-The option is the last input, so each function can stand behind a `|>`.
+The option is the last input, so each function can follow `|>`.
 
 | Name | Type | What it does |
 | --- | --- | --- |
 | `option.or_value` | `a -> option a -> a` | The value, or this one |
 | `option.map` | `(a -> b / e) -> option a -> option b / e` | Changes the value |
-| `option.and_then` | `(a -> option b / e) -> option a -> option b / e` | Goes on with a step that may find nothing itself |
+| `option.and_then` | `(a -> option b / e) -> option a -> option b / e` | Continues with a step that may itself find nothing |
 | `option.filter` | `(ref a -> bool / e) -> option a -> option a / e` | Keeps the value only if it passes a test |
 | `option.or_else` | `(() -> option a / e) -> option a -> option a / e` | Looks elsewhere if there is no value |
-| `option.flatten` | `option (option a) -> option a` | Makes one option of two |
+| `option.flatten` | `option (option a) -> option a` | Combines two nested options into one |
 | `option.fold` | `b -> (a -> b / e) -> option a -> b / e` | One answer for `none`, one for `some` |
 
 ## Functions for results {#results}
@@ -164,9 +164,9 @@ The option is the last input, so each function can stand behind a `|>`.
 | `result.or_value` | `a -> result a c -> a` | The value, or this one |
 | `result.map` | `(a -> b / e) -> result a c -> result b c / e` | Changes the value |
 | `result.map_err` | `(c -> d / e) -> result a c -> result a d / e` | Changes the reason |
-| `result.and_then` | `(a -> result b c / e) -> result a c -> result b c / e` | Goes on with a step that may fail itself |
+| `result.and_then` | `(a -> result b c / e) -> result a c -> result b c / e` | Continues with a step that may itself fail |
 | `result.or_else` | `(c -> result a d / e) -> result a c -> result a d / e` | Tries something else after a failure |
-| `result.from_option` | `c -> option a -> result a c` | Gives a reason to a missing value |
+| `result.from_option` | `c -> option a -> result a c` | Attaches a reason to a missing value |
 | `result.to_option` | `result a c -> option a` | Drops the reason |
 | `result.fold` | `(a -> b / e) -> (c -> b / e) -> result a c -> b / e` | One answer for `ok`, one for `err` |
 

@@ -37,9 +37,9 @@ lyr run dates.lyr
 value ()
 ```
 
-`\d` is a digit, and `\d{4}` is four of them. `raw` stands before the quotes, so that a `\` in the text is only a `\`.
+`\d` is a digit, and `\d{4}` is four of them. `raw` goes before the quotes, so that a `\` in the text is just a `\`.
 
-`regex.parse_in` reads the expression once and keeps it in `room`, which has 1,000,000 bytes here. `regex.fold` calls `told` for each match. `day` says where the match stands, and `regex.part` gives its text.
+`regex.parse_in` reads the expression once and keeps it in `room`, which has 1,000,000 bytes here. `regex.fold` calls `told` for each match. `day` says where the match is, and `regex.part` gives its text.
 
 An expression remembers what it learns about the texts, and later searches are faster. So it is `mut`.
 
@@ -75,7 +75,7 @@ tea is no order number
 TE2045 is no order number
 ```
 
-`regex.whole` is `true` if nothing is left over. `TE2045` has one digit too many. `regex.occurs` would accept it, since `TE204` stands in it.
+`regex.whole` is `true` if nothing is left over. `TE2045` has one digit too many. `regex.occurs` would accept it, since `TE204` appears in it.
 
 ## Take a match apart {#groups}
 
@@ -137,7 +137,7 @@ let main :=
 Tea on 24.12.2026, cake on 06.01.2027.
 ```
 
-`$1` stands for the text of the first group. `regex.replace` writes into a `builder`, a text that grows in its place.
+`$1` stands for the text of the first group. `regex.replace` writes into a `builder`, a text that grows in place.
 
 ## Split {#split}
 
@@ -165,7 +165,7 @@ salt
 milk
 ```
 
-The expression takes the blanks around a comma or a semicolon, so the parts have none.
+The expression matches the spaces around a comma or a semicolon, so the parts have none.
 
 ## Read an expression from outside {#problem}
 
@@ -205,11 +205,11 @@ let told : str -> string / alloc, fail oom, state, diverge :=
 
 | Form | Matches |
 | --- | --- |
-| `abc`, `.` | These characters, any character but a line end |
+| `abc`, `.` | These characters, any character except a newline |
 | `[a-z]`, `[^a-z]` | A character of a class, any other one |
 | `\d`, `\w`, `\s` | A digit, a letter or digit, a space |
-| `x*`, `x+`, `x?`, `x{2,5}` | None or more, one or more, one or none, two to five |
-| `x\|y` | `x` or else `y` |
+| `x*`, `x+`, `x?`, `x{2,5}` | Zero or more, one or more, zero or one, two to five |
+| `x\|y` | `x` or `y` |
 | `(x)`, `(?:x)` | A group, and one that does not count |
 | `^`, `$`, `\b` | The start and the end of the text, the edge of a word |
 
@@ -225,7 +225,7 @@ The [reference](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/std/regex
 | `regex.whole` | `str -> mut regex -> bool / alloc, fail oom, state, diverge` | Whether the whole text is a match |
 | `regex.first` | `str -> mut regex -> option hit / alloc, fail oom, state, diverge` | The place of the first match |
 | `regex.after` | `hit -> str -> mut regex -> option hit / alloc, fail oom, state, diverge` | The place of the next match |
-| `regex.part` | `hit -> str -> str` | The text at such a place |
+| `regex.part` | `hit -> str -> str` | The text at a match position |
 | `regex.captured` | `str -> mut regex -> option (list string) / alloc, fail oom, state, diverge` | The texts of the groups of the first match |
 | `regex.fold` | `(b -> hit -> b / e) -> b -> str -> mut regex -> b / alloc, fail oom, state, diverge, e` | Goes from match to match with an answer so far |
 | `regex.split` | `(b -> str -> b / e) -> b -> str -> mut regex -> b / alloc, fail oom, state, diverge, e` | Does the same with the parts between the matches |

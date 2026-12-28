@@ -75,7 +75,7 @@ let cell : bytes -> [bytes] -> [bytes] -> bytes :=
   | name names cells -> csv.under name names cells |> maybe.or_value ""
 ```
 
-For the middle purchase, `cell "yen" names cells` gives the text `340`. The [decimal reader](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/std/num/README.md) checks the entire field. On `digits.spells`, the program adds the word to the category found under `for`. The first tea purchase opens a total of 1200, the trip opens a second total of 340 and the last purchase changes the first total to 1280.
+For the middle purchase, `cell "yen" names cells` gives the text `340`. The [decimal reader](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/std/num/README.md) checks the entire field. On `digits.spells`, the program adds the parsed number to the category found under `for`. The first tea purchase opens a total of 1200, the trip opens a second total of 340 and the last purchase changes the first total to 1280.
 
 Watch the two ways data can disappear. A missing column becomes the empty string in `cell`. Then `total` skips a row on either `digits.no_digit` or `digits.too_large`. A misspelled `yen` heading can therefore leave a perfectly rectangular file with no totals. To report that mistake once, check the header before processing purchases. Keep `csv.missing` distinct from `csv.found ""` until you decide what each should mean.
 

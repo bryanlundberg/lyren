@@ -31,7 +31,7 @@ value ()
 
 ## リストをファイルに保存する {#file}
 
-このプログラムは，買い物リストに項目を足し，リストを表示し，消します．プログラムを新しいディレクトリに `shop.lyr` として保存し，そこに `shop.txt` がない状態で実行します．
+このプログラムは，買い物リストに項目を足したり，リストを表示したり，消したりできます．プログラムを新しいディレクトリに `shop.lyr` として保存し，そこに `shop.txt` がない状態で実行します．
 
 ```lyren full
 let env.core.(
@@ -151,7 +151,7 @@ tue.txt has 2 lines
 wed.txt: there is no such file
 ```
 
-`arguments ()` は[リスト](/ja/learn/std-list/)を返し，`list.look` は終了ステータスをファイルからファイルへ渡していきます．`main` が `failure 1` を返すと，プログラムはステータス 1 で終わります．そのため，ファイルが足りなかったことがスクリプトにも伝わります．`warn` はエラー出力に書くので，出力には混ざりません．
+`arguments ()` は[リスト](/ja/learn/std-list/)を返し，`list.look` は終了ステータスをファイルからファイルへ渡していきます．`main` が `failure 1` を返すと，プログラムはステータス 1 で終わります．そのため，ファイルがなかったことがスクリプトにも伝わります．`warn` はエラー出力に書くので，標準出力には混ざりません．
 
 ## ファイルの関数 {#files}
 
@@ -160,14 +160,14 @@ wed.txt: there is no such file
 | `fs.read_to_string` | `ref string -> result string io_error / fs.read` | ファイル全体をテキストとして読む |
 | `fs.write_text` | `ref string -> ref string -> result () io_error / fs.write` | テキストをファイルの中身にする |
 | `fs.append_text` | `ref string -> ref string -> result () io_error / fs.write` | ファイルの終わりにテキストを足す |
-| `fs.exists` | `ref string -> bool / fs.read` | そこに何かがあるか |
-| `fs.metadata` | `ref string -> result facts io_error / fs.read` | 種類，大きさ，最後の変更 |
+| `fs.exists` | `ref string -> bool / fs.read` | そのパスにファイルやフォルダがあるか |
+| `fs.metadata` | `ref string -> result facts io_error / fs.read` | 種類，大きさ，最後の更新時刻 |
 | `fs.copy` | `ref string -> ref string -> result () io_error / fs.read, fs.write` | ファイルをコピーする |
-| `fs.rename` | `ref string -> ref string -> result () io_error / fs.write` | 移動する．名前を変える |
+| `fs.rename` | `ref string -> ref string -> result () io_error / fs.write` | 移動するか，名前を変える |
 | `fs.remove_file` | `ref string -> result () io_error / fs.write` | ファイルを消す |
 | `fs.create_dir_all` | `ref string -> result () io_error / fs.read, fs.write` | フォルダを上の階層ごと作る |
 | `fs.read_dir` | `ref string -> result listing io_error / fs.read` | フォルダの中身．`fs.entries` で順に見る |
-| `path.join` | `str -> str -> string` | フォルダの後ろに名前を付ける |
+| `path.join` | `str -> str -> string` | フォルダのパスに名前をつなぐ |
 | `path.name` | `str -> str` | パスの最後の部分 |
 
 `io_error` は，`missing`，`denied`，`full` のように，失敗の理由を表します．
@@ -181,7 +181,7 @@ wed.txt: there is no such file
 | `host.warn` | `ref string -> () / io` | エラー出力に 1 行書く |
 | `host.reason` | `io_error -> string` | 失敗の理由を言葉にする |
 
-`--seed 4` のようなオプションは `env.std.flags` で読みます．メモリに入らないほど大きなファイルは，[`env.std.text.scan`](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/std/next/scan.md) で 1 行ずつ読みます．
+`--seed 4` のようなオプションは `env.std.flags` で読みます．メモリに収まらないほど大きなファイルは，[`env.std.text.scan`](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/std/next/scan.md) で 1 行ずつ読みます．
 
 :::sources
 [env.std.fs](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/std/fs/README.md) · [env.std.fs.path](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/std/fs/path.md) · [env.std.host](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/std/next/host.md) · [env.std.process](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/std/next/process.md)

@@ -146,7 +146,7 @@ One after the other, the lengths add up. Together, the longer one decides. `ref 
 
 ## Say that there may be none {#option}
 
-Which note opens a tune? A tune of rests has none, so the answer is a sum again. `option` is in the library: `none`, or `some` with a value.
+A tune of rests has no opening note, so finding the first note returns a sum again. `option` is in the library: `none`, or `some` with a value.
 
 ```lyren
 let env.core.(mem.(ref), option.(none, option, some))

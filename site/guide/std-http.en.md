@@ -1,6 +1,6 @@
 # Web pages and HTTP
 
-This page writes a menu in HTML, answers requests with texts and sends a page to a browser.
+This page writes a menu in HTML, answers requests with text and sends a page to a browser.
 
 ## Write a page {#page}
 
@@ -43,13 +43,13 @@ lyr run menu.lyr
 value ()
 ```
 
-`show` writes HTML on the page. `row` is a function that makes one line of the menu, and `menu` calls it twice. `markup` makes an `element` of the line, and an `element` can stand in the HTML of another function.
+`show` writes HTML to the page. `row` is a function that makes one line of the menu, and `menu` calls it twice. `markup` turns the line into an `element`, and an `element` can go inside the HTML of another function.
 
-A text in `${ }` is written so that a browser shows `&` and `<`. A name that a person has typed cannot add markup to the page. [The table of the library](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/std/next/html.md#templates) says what else can stand in `${ }`.
+A text in `${ }` is written so that a browser shows `&` and `<`. A name that a person has typed cannot add markup to the page. [The table of the library](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/std/next/html.md#templates) says what else can go inside `${ }`.
 
 ## Answer requests {#answer}
 
-A server is a function from a request to a reply. `http.play` calls it with the requests of a text, so this program needs no network.
+A server is a function from a request to a reply. `http.play` calls it with requests from a text, so this program needs no network.
 
 ```lyren
 let env.core.(
@@ -94,7 +94,7 @@ a name is missing
 nothing is here
 ```
 
-Each clause of `app` answers one path. `query "name"` reads the value behind the `?` in the address. It may be missing, so it is an [option](/learn/std-option/). `missing` answers with the status 404.
+Each clause of `app` answers one path. `query "name"` reads the value after the `?` in the address. It may be missing, so it is an [option](/learn/std-option/). `missing` answers with status 404.
 
 The second input of `app` is the state of the server. This one has none, so its state is `()`.
 
@@ -159,10 +159,10 @@ Start it with `lyr run serve.lyr` and open `http://localhost:8080/`. The program
 
 | Name | Type | What it sends |
 | --- | --- | --- |
-| `http.text` | `string -> reply s` | A plain text |
+| `http.text` | `string -> reply s` | Plain text |
 | `http.html` | `string -> reply s` | A page |
-| `http.json` | `string -> reply s` | A text in JSON |
-| `http.sent` | `string -> string -> reply s` | A text of another kind, such as `"text/css"` |
+| `http.json` | `string -> reply s` | JSON text |
+| `http.sent` | `string -> string -> reply s` | Text of another kind, such as `"text/css"` |
 | `http.moved` | `string -> reply s` | Sends the browser to another path |
 | `http.wrong` | `string -> reply s` | Says what is wrong with the request |
 | `http.status` | `u32 -> reply s -> reply s` | The same reply with another status |
@@ -173,15 +173,15 @@ Start it with `lyr run serve.lyr` and open `http://localhost:8080/`. The program
 
 | Name | Type | What it does |
 | --- | --- | --- |
-| `html.show` | `{n : nat} -> template part n -> () / html a` | HTML with holes, on the page |
-| `html.markup` | `{n : nat} -> template part n -> element / html a` | HTML with holes, for a hole of other HTML |
+| `html.show` | `{n : nat} -> template part n -> () / html a` | Writes HTML with holes to the page |
+| `html.markup` | `{n : nat} -> template part n -> element / html a` | HTML with holes, for a hole in other HTML |
 | `html.on` | `a -> click / html a` | The message of a button, for a hole in its tag |
 | `html.url` | `str -> address` | An address, for `href="${ }"` |
 | `html.css` | `string -> () / html a` | A style sheet for the page |
 | `html.render` | `(() -> () / (html (), e)) -> string / e` | The HTML that a block writes |
 | `html.page` | `string -> (() -> () / (html (), e)) -> string / e` | A whole document with a title |
 
-The library also has a function for each element, such as `h1`, `p`, `ul` and `table`. `with h1` opens a block, and the lines below it say what stands in the element.
+The library also has a function for each element, such as `h1`, `p`, `ul` and `table`. `with h1` opens a block, and the lines below it say what goes inside the element.
 
 :::sources
 [env.std.http](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/std/next/http.md) · [env.std.html](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/std/next/html.md)

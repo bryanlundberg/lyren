@@ -1,10 +1,10 @@
 # 二つのタスクを待つ
 
-二つの数をそれぞれ二乗し，結果を足します．タスクが画面に書く文字列と，呼び出し側に返す数値を分けて記録しましょう．次に，結果を待つ順番を入れ替えて，どこに違いが現れるかを確かめます．
+二つの数をそれぞれ二乗し，結果を足します．タスクが出力する文字列と，呼び出し側に返す数値を分けて記録しましょう．次に，結果を待つ順番を入れ替えて，どこに違いが現れるかを確かめます．
 
 ## 仕事の内容から読む {#work}
 
-完全版の方言の [tasks.lyr](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/compiler/examples/next/tasks.lyr) を開きます．上半分を隠して，最後の宣言から読んでみましょう．
+`full` 方言の [tasks.lyr](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/compiler/examples/next/tasks.lyr) を開きます．上半分を隠して，最後の宣言から読んでみましょう．
 
 ```lyren full
 let env.core.(
@@ -40,7 +40,7 @@ let main :=
 
 ## メッセージの順番を確かめる {#trace}
 
-この版のドライバーを使い，リポジトリのルートで `lyr run --interpret lyren/compiler/examples/next/tasks.lyr` を実行します．出力の三行を[実行記録](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/compiler/examples/next/transcript.txt) と比べてください．`left works`，`right works`，`value 25` の順で，終了コードは 0 です．
+このリビジョンのドライバを使い，リポジトリのルートで `lyr run --interpret lyren/compiler/examples/next/tasks.lyr` を実行します．出力の三行を[実行記録](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/compiler/examples/next/transcript.txt) と比べてください．`left works`，`right works`，`value 25` の順で，終了コードは 0 です．
 
 複製を作り，和を `right.await + left.await` に変えてみましょう．[参照評価器](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/interpret/ownership.md) では，タスクを登録した後も本体の処理が進みます．待機中のタスクに対して結果を求めると，同じスコープで待機しているタスクが登録順に動きます．今回は途中で休止する仕事がありません．右の結果を先に求めても，最初のログは左です．この記録だけでは並列実行による速度の差は分かりません．
 
@@ -64,10 +64,10 @@ let main :=
     job.await
 ```
 
-このままではスコープがタスク自体を返してしまいます．検査器は 7 行目の `with` を N30 で指し，終了コード 1 を返します．先ほどの `main` に倣い，`job` の束縛と `job.await` を同じスコープの内側に入れましょう．境界を越える値は数値の 1 になります．スコープの直後まで待つと，もう手遅れです．
+このままではスコープがタスク自体を返してしまいます．検査器は 7 行目の `with` を N30 で指し，終了コード 1 を返します．先ほどの `main` に倣い，`job` の束縛と `job.await` を同じスコープの内側に入れましょう．境界を越える値は数値の 1 になります．スコープを出た直後に `await` するのでは，すでに手遅れです．
 
 ## 演習　タスクの失敗を受け止める {#failure}
 
 [failed_task](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/.x/tests/evaluation/units/tasks.lyr) では，一つ目が 1 を返し，二つ目が `err 9` を伝え，三つ目がハンドルを持っています．本体が待つのは一つ目だけです．外側の `attempt` の結果と，三つ目の仕事が始まるかを予想しましょう．
 
-評価器は二つ目の失敗でスコープを終了します．待機中の三つ目は開始せず，取り込んでいたハンドルを破棄します．外側の結果は `err 9` です．[検査規則](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/elaborate/rules.md) ではタスクの失敗はスコープの効果に含まれます．内側で待つ式だけを囲んでも捕捉できません．個別の仕事の結果として失敗を受け取りたい場合は，その仕事の `future` の中に `with attempt` を置きます．
+評価器は二つ目の失敗でスコープを終了します．待機中の三つ目は開始せず，取り込んでいたハンドルを破棄します．外側の結果は `err 9` です．[検査規則](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/elaborate/rules.md) ではタスクの失敗はスコープの効果に含まれます．スコープ内で `await` の式だけを `with attempt` で囲んでも，この失敗は捕捉できません．個別の仕事の結果として失敗を受け取りたい場合は，その仕事の `future` の中に `with attempt` を置きます．

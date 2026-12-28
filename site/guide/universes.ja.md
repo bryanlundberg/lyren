@@ -1,12 +1,12 @@
 # 宇宙とレベル
 
-値には型があり，その型は宇宙に属します．Lyren の依存型検査器で多相関数の呼び出しを読むには，まず関数が何を受け取るかを特定し，そこから何回「その型は何か」とたどったかを数えます．
+値には型があり，その型は宇宙に属します．Lyren の依存型検査器で多相関数の呼び出しを読むには，まず関数が何を受け取るかを特定し，その型を何回たどるかを数えます．
 
 ## 宇宙への所属と type u {#membership}
 
 `7 : u32` から始めます．次の二段は `u32 : type 0` と `type 0 : type 1` です．一般に `type u` は `type (u + 1)` に属します．[依存型検査器](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/compiler/dependent/README.md)の宇宙には累積性がありません．`type 1` を要求する場所に，一段下の宇宙に属するという理由だけで `u32` を渡すことはできません．
 
-[reject/levels.lyr](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/compiler/examples/dependent/reject/levels.lyr) の `let all : type 0 := type 0` は宇宙をそれ自身に所属させようとします．E38 が示す期待型は `type 0`，実際の型は `type 1` です．右辺を残すなら宣言した結果のレベルを一段上げます．宣言をレベル 0 に保つなら，右辺には `bool` のような小さい型を置きます．
+[reject/levels.lyr](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/compiler/examples/dependent/reject/levels.lyr) の `let all : type 0 := type 0` は宇宙をそれ自身に所属させようとします．E38 が示す期待型は `type 0`，実際の型は `type 1` です．右辺を残すなら宣言した型のレベルを一段上げます．宣言をレベル 0 に保つなら，右辺には `bool` のような小さい型を置きます．
 
 ## レベル引数と暗黙の引数 {#implicit}
 
@@ -43,7 +43,7 @@ let grid : square := ((1, 2), (3, 4))
 
 `a : type u` と `b : type v` に対し，関数型 `a -> b` は `type (max u v)` に属します．結果の型が引数に依存する場合も最大値を取ります．`type 0 -> type 0` では左右の型がそれぞれレベル 1 に属するので，最大値も 1 です．
 
-変数を含む最大値から項を取り除けるのは，ほかの項が常にそれ以上になる場合です．レベルは零から始まるので `max (u + 1) (max u 1)` は `u + 1` に簡約できます．一方，`max u 1` を単に `u` とすると零で食い違います．宣言の先頭で束縛するレベル引数を，通常の関数が実行時の値として受け取ることはできません．
+変数を含む最大値から項を取り除けるのは，ほかの項が常にそれ以上になる場合です．レベルは 0 から始まるので `max (u + 1) (max u 1)` は `u + 1` に簡約できます．一方，`max u 1` を単に `u` とすると `u` が 0 のときに食い違います．レベル引数は宣言の先頭に置きます．通常の関数がレベルを実行時の値として受け取ることはできません．
 
 ## 高ランク多相と ∀ の作用域 {#rank}
 
@@ -66,7 +66,7 @@ let pick : choice -> (u32, bool) -> (u32, bool) -> (u32, bool) :=
 
 ## 練習問題 — 二つの射影を追う {#exercise}
 
-`pick second (7, true) (9, false)` を紙の上で計算してください．結果の最初の成分しか使わない場合，二つの整数を受け取って零を返す関数で `second` を置き換えられるでしょうか．
+`pick second (7, true) (9, false)` を紙の上で計算してください．結果の最初の成分しか使わない場合，二つの整数を受け取って 0 を返す関数で `second` を置き換えられるでしょうか．
 
 整数の呼び出しは 9 を，真偽値の呼び出しは `false` を選ぶので，答えは `(9, false)` です．`first` に変えると `(7, true)` になります．例ではどちらの等式も `refl` で確かめています．[整数専用の関数](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/compiler/examples/dependent/reject/ranks.lyr)には型引数がなく，真偽値も扱えません．`pick` に渡した時点で E37 が出ます．後から結果の一部だけを取り出しても，引数への要求は変わりません．
 

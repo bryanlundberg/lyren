@@ -17,7 +17,7 @@ let right : ∀ (n : nat) -> n < n -> true = false :=
   | n h -> elim (| (_h : n < n) -> true = false) h
 ```
 
-ここで閉じた項は関数です．結論の等式を取り出すには，自然数と，その数が自分自身より小さいという証拠を渡す必要があります．条件を満たす自然数はありません．この不可能な順序関係の除去規則から指定した結論を導けます．では 2 か所の `n < n` を `n ≤ 0` に替えるとどうでしょうか．今度は 0 が仮定を満たします．[変更後の証明](https://github.com/ubugeeei-prod/lyren/blob/main/tests/soundness/kernel/order_that_holds_refuted.lyr)の期待値は E37 です．
+ここで閉じた項は関数です．結論の等式を取り出すには，自然数と，その数が自分自身より小さいという証拠を渡す必要があります．条件を満たす自然数はありません．この不可能な順序関係の除去規則から指定した結論を導けます．2 か所の `n < n` を `n ≤ 0` に替えてみます．今度は 0 が仮定を満たします．[変更後の証明](https://github.com/ubugeeei-prod/lyren/blob/main/tests/soundness/kernel/order_that_holds_refuted.lyr)の期待値は E37 です．
 
 ## 不透明な定義の根拠をたどる {#opaque}
 
@@ -43,13 +43,13 @@ let after : u32 -> u8 :=
 
 Tono はセッション内の事実から目標を導く手順を証明書として探索し，自ら再検査します．[二つ目の検査器](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/audit/README.md)は独自のコードで同じセッション，目標，証明書を読みます．結論から根拠へとさかのぼり，多項式の係数は選んだ点での値から復元します．
 
-なぜ算術まで別々に実装するのでしょうか．かつて探索と最初の再検査が，和の中の積を展開する処理で同じ誤りを共有していました．両者が認めた式は `2 < 2 * (x * (x + 3) + 1)` です．0 を代入すると `2 < 2` になります．算術を独立に実装すればこの種の誤りを検出できます．ただしソースを誤って翻訳したセッションを読めば，両者の答えがそろっていても元の主張を保証できません．
+算術を別々に実装するのは，共通の誤りを防ぐためです．かつて探索と最初の再検査が，和の中の積を展開する処理で同じ誤りを共有していました．両者が認めた式は `2 < 2 * (x * (x + 3) + 1)` です．0 を代入すると `2 < 2` になります．算術を独立に実装すればこの種の誤りを検出できます．ただしソースを誤って翻訳したセッションを読めば，両者の答えがそろっていても元の主張を保証できません．
 
 ## 未解決と判定の不一致を分ける {#verdict}
 
 探索の上限に達した問いは未解決です．失敗が許されたエフェクトなら実行時に検査できる場合があります．比較の[反証](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/prove/README.md#answers)には逆の主張の証明に加え，事実が漏れなく表現され，すべてを満たす値があることが必要です．仮定が矛盾していれば両方向を証明できるからです．
 
-Tono が証明を報告すると，[confirmed_by_both](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/prove/search.lyr) は二つ目の検査器に `confirmed` を要求します．`refused` も `unknown` も判定の不一致として記録されます．別の探索が成功しても，その単位の判定は `internal proof` になります．
+Tono が証明を報告すると，[confirmed_by_both](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/prove/search.lyr) は二つ目の検査器に `confirmed` を要求します．`refused` も `unknown` も判定の不一致として記録されます．別の探索が成功しても，その翻訳単位の判定は `internal proof` になります．
 
 ## カーネルのために項を再構成する {#adapter}
 

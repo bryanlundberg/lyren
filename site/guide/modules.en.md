@@ -15,7 +15,7 @@ let {pub} double : u32 -> u32 :=
 let env.module := env.demo.scale
 ```
 
-Read the last line backwards. It closes the declarations above it under the path `env.demo.scale`. An explicit closing header lets a file supplied to the driver live elsewhere than its path suggests. When the driver discovers a file by import, a conflicting header disqualifies it.
+Start at the last line and read upwards. It closes the declarations above it under the path `env.demo.scale`. An explicit closing header lets a file supplied to the driver live elsewhere than its path suggests. When the driver discovers a file by import, a conflicting header disqualifies it.
 
 The final module has no closing header. This is where the checker looks for `main`. In [uses.lyr](https://github.com/ubugeeei-prod/lyren/blob/main/tests/next/uses.lyr) the import precedes the first declaration.
 

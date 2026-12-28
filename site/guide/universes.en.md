@@ -47,7 +47,7 @@ A symbolic maximum drops a term only when another always bounds it. `max (u + 1)
 
 ## Higher rank and the scope of ∀ {#rank}
 
-In [ranks.lyr](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/compiler/examples/dependent/ranks.lyr) the caller supplies a choice and the body decides which types to use it at.
+In [ranks.lyr](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/compiler/examples/dependent/ranks.lyr) the caller supplies a choice function and the body decides which types to apply it to.
 
 ```lyren
 let env.core.(
@@ -62,7 +62,7 @@ let pick : choice -> (u32, bool) -> (u32, bool) -> (u32, bool) :=
   | choose x y -> (choose u32 x.0 y.0, choose bool x.1 y.1)
 ```
 
-The quantifier sits inside the type of an input to `pick`. This is the higher rank. The level 1 of `choice` comes from the domain `type 0` of that quantifier. Its body `a -> a -> a` lives at level zero. The input can quantify over types here, but cannot quantify over levels.
+The quantifier sits inside the type of an input to `pick`. This makes the type higher-rank. The level 1 of `choice` comes from the domain `type 0` of that quantifier. Its body `a -> a -> a` lives at level zero. The input can quantify over types here, but cannot quantify over levels.
 
 ## Exercise — trace both projections {#exercise}
 

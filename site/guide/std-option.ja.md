@@ -1,6 +1,6 @@
 # option と result
 
-`option` は値を 1 つ持つか，何も持ちません．`result` は値を持つか，値がない理由を持ちます．この 2 つを使って，小さな時計を 1 歩ずつ作ります．
+`option` は値を 1 つ持つか，何も持ちません．`result` は値を持つか，値がない理由を持ちます．この 2 つを使って，小さな時計を少しずつ作ります．
 
 ## テキストを切る {#option}
 
@@ -31,11 +31,11 @@ no colon in 7
 value ()
 ```
 
-`text.cut ":" time` は，最初のコロンでテキストを切ります．`7:30` なら `some ("7", "30")`，`7` なら `none` です．`match` にはそれぞれの行があります．最後の行の `value ()` は `main` の戻り値を示します．
+`text.cut ":" time` は，最初のコロンでテキストを切ります．`7:30` なら `some ("7", "30")`，`7` なら `none` です．`match` には，その両方に対応する行があります．最後の行の `value ()` は `main` の戻り値を示します．
 
 ## 代わりの値を使う {#default}
 
-分のない時刻は，ちょうどの時刻を表します．`option.or_value` には，そのときに使う組を渡します．
+分のない時刻は，0 分の時刻を表します．`option.or_value` には，そのときに使う組を渡します．
 
 ```lyren
 let env.core.text.(str, string)
@@ -85,7 +85,7 @@ let told : str -> string :=
 24 is too large
 ```
 
-`ok` は数を，`err` は問題を持っています．`parse.message` は問題を言葉にします．
+`ok` は数を，`err` は問題を持っています．`parse.message` は問題の内容を文字列にします．
 
 ## 手順をつなぐ {#steps}
 
@@ -125,9 +125,9 @@ let minutes : str -> u64 / fail problem :=
 7:90 is too large
 ```
 
-`(parse.natural 23 hour)?` は数を取り出します．数の代わりに問題があれば，`minutes` はそこで終わり，問題を呼び出し元に渡します．型の `/ fail problem` はそのことを表しています．`attempt problem` が結末を `result` に戻すので，`told` は時の間違いも分の間違いも 1 か所で扱えます．
+`(parse.natural 23 hour)?` は数を取り出します．数ではなく問題があれば，`minutes` はそこで終わり，問題を呼び出し元に渡します．型の `/ fail problem` はそのことを表しています．`attempt problem` が結果を `result` に戻すので，`told` は時の間違いも分の間違いも 1 か所で扱えます．
 
-## 場合の書き忘れ {#forget}
+## 分岐の書き忘れ {#forget}
 
 `| err what` で始まる行を消し，`forgotten.lyr` として保存して検査します．
 
@@ -141,11 +141,11 @@ forgotten.lyr:17:13  error[N30] Some values match nothing here, such as err _. A
   |             ^
 ```
 
-足りない場合は，プログラムを動かす前に検査で見つかります．
+書き忘れた分岐は，プログラムを動かす前に検査で見つかります．
 
 ## option の関数 {#options}
 
-option が最後の引数なので，`|>` の後ろに置くと読みやすくなります．
+option が最後の引数なので，どの関数も `|>` の後ろに置けます．
 
 | 名前 | 型 | すること |
 | --- | --- | --- |
@@ -153,7 +153,7 @@ option が最後の引数なので，`|>` の後ろに置くと読みやすく�
 | `option.map` | `(a -> b / e) -> option a -> option b / e` | 中の値を変える |
 | `option.and_then` | `(a -> option b / e) -> option a -> option b / e` | 見つからないかもしれない次の手順に進む |
 | `option.filter` | `(ref a -> bool / e) -> option a -> option a / e` | 条件に合う値だけを残す |
-| `option.or_else` | `(() -> option a / e) -> option a -> option a / e` | 値がなければ別の所を探す |
+| `option.or_else` | `(() -> option a / e) -> option a -> option a / e` | 値がなければ別の方法で得る |
 | `option.flatten` | `option (option a) -> option a` | 二重の option を 1 つにする |
 | `option.fold` | `b -> (a -> b / e) -> option a -> b / e` | `none` と `some` のそれぞれに答えを決める |
 

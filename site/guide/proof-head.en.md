@@ -52,7 +52,7 @@ lyr check --dependent head.lyr
 
 ## The type of head {#type}
 
-`head` takes a `vec a (n + 1)`. `n + 1` is at least 1 for every `n`, so an empty list has the wrong type. The result is an `a` and no `option`. `tail` takes the same lists and returns a `vec a n`, which has one value less.
+`head` takes a `vec a (n + 1)`. `n + 1` is at least 1 for every `n`, so an empty list has the wrong type. The result is an `a`, not an `option`. `tail` takes the same lists and returns a `vec a n`, which has one fewer value.
 
 The checker accepts `head (tail days)`, because `days` has three values and `tail days` has two, and 2 is `1 + 1`.
 
@@ -71,7 +71,7 @@ nothing.lyr:37:25  error[E37] Argument type mismatch. Expected vec u32 (n + 1), 
   = help: Check the argument against the domain after substituting earlier inputs.
 ```
 
-`head` wants a length of the form `n + 1`, and the list has length 0. No number `n` makes the two equal.
+`head` expects a length of the form `n + 1`, but the list has length 0. No number `n` makes the two equal.
 
 ## The case of nil in the body {#parts}
 
@@ -81,7 +81,7 @@ nothing.lyr:37:25  error[E37] Argument type mismatch. Expected vec u32 (n + 1), 
 
 ## Two lists of the same length {#zip}
 
-`zip` takes two lists of the same length `n` and returns a list of pairs. No value is left over, so the function needs no rule for that. Add these lines behind the definitions above.
+`zip` takes two lists of the same length `n` and returns a list of pairs. No value is left over, so the function needs no rule for that. Add these lines after the definitions above.
 
 ```lyren
 // Pair the values of two lists of the same length.

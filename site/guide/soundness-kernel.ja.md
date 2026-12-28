@@ -6,7 +6,7 @@ Lyren が受理した証明を信頼するには，どの部分が正しく動�
 
 `t : A` は「項 `t` の型は `A` である」と読みます．`A` が主張を表すとき，`t` はその証拠です．自由変数のない項を閉じた項と呼びます．体系が無矛盾なら，空の型 `void` を持つ閉じた項は存在しません．これは[健全性の約束](https://github.com/ubugeeei-prod/lyren/blob/main/tests/soundness/README.md#the-promise)の一つです．個々の項の検査で答えられる問いは，もっと限定されています．
 
-ある結論を信頼するために正しく動く必要があるもの全体を，信頼基盤（TCB）と呼びます．まずメモリ上の記録についての判断を考えます．ソースにも同じことが書いてあると言うには，読み取ったコードも信頼する必要があります．実行時の振る舞いについては，[コンパイラの正しさ](/ja/learn/soundness-code/)に関する別の証明が必要です．
+ある結論を信頼するために正しく動く必要があるもの全体を，信頼基盤（TCB）と呼びます．まずメモリ上の記録についての判断を考えます．ソースにも同じことが書いてあると言うには，ソースを読み取った側のコードも信頼する必要があります．実行時の振る舞いについては，[コンパイラの正しさ](/ja/learn/soundness-code/)に関する別の証明が必要です．
 
 ## 宇宙の階層 {#universes}
 
@@ -37,7 +37,7 @@ let right := small (type 0)
 
 `small` に戻ります．両方の検査は宇宙の階層を同じ関数で比較します．[信頼基盤の調査記録](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/compiler/dependent/trusted.md#code-that-both-halves-use)によると，意図的に `below` を変更し，ある階層をそれ自身より低いと判定させると，両方が `type 0 : type 0` を受理しました．共有する変換判定や算術，記録の操作にも同じ注意が必要です．[共有部分を試す負例](https://github.com/ubugeeei-prod/lyren/blob/main/tests/compiler/evidence/shared.lyr)は，エラボレーション後の記録を壊すテストを補います．
 
-数値の読み間違いは，検査に届く主張そのものを変えます．また本体での入力の使用回数は，エラボレーション中に [uses.lyr](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/compiler/dependent/uses.lyr) が数えます．カーネルも[正規形](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/.x/spec/12-kernel.md#usage-in-a-normal-form)で同じ注釈を調べますが，`x * 0` のように計算で消えた使用は見つけられません．[実行上の前提](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/compiler/dependent/trusted.md#what-else-has-to-hold)には起動イメージ，C0 とその低水準化処理，メモリの挙動，全バイトを渡して終了状態を確認する呼び出し側，システムとハードウェアも含まれます．深さや記録数の上限は E39 です．プロセスが停止しただけでは受理を確認できません．
+数値の読み間違いは，検査に届く主張そのものを変えます．また本体での入力の使用回数は，エラボレーション中に [uses.lyr](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/compiler/dependent/uses.lyr) が数えます．カーネルも[正規形](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/.x/spec/12-kernel.md#usage-in-a-normal-form)で同じ検査を行いますが，`x * 0` のように計算で消えた使用は見つけられません．[実行上の前提](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/compiler/dependent/trusted.md#what-else-has-to-hold)には起動イメージ，C0 とその低水準化処理，メモリの挙動，全バイトを渡して終了状態を確認する呼び出し側，システムとハードウェアも含まれます．深さや記録数の上限は E39 です．プロセスが停止しただけでは受理を確認できません．
 
 ## パスの両端を計算する {#dimensions}
 
@@ -51,7 +51,7 @@ let loop :=
 
 0 での `p` の引数は `0 ∧ 1`，1 では `1 ∧ 0` です．どちらも 0 なので両端は `x` です．[結果を x = y とした例](https://github.com/ubugeeei-prod/lyren/blob/main/tests/soundness/kernel/dimension_never_one.lyr)の期待値は E38 です．右端を計算しても任意の `y` にはなりません．
 
-では途中の式も 0 に簡約できるでしょうか．[キュービカルな規則](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/.x/spec/12-kernel.md#cubical-core)では次元は自由ド・モルガン代数をなします．`i` が自由なままでは `i ∧ ¬ i` は 0 に簡約されません．両端だけでは区間全体を覆えないからです．計算による等しさを調べる変換判定では，このループ上のすべての点が `x` だとは言えません．
+途中の式はそのまま残ります．[キュービカルな規則](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/.x/spec/12-kernel.md#cubical-core)では次元は自由ド・モルガン代数をなします．`i` が自由なままでは `i ∧ ¬ i` は 0 に簡約されません．両端だけでは区間全体を覆えないからです．計算による等しさを調べる変換判定では，このループ上のすべての点が `x` だとは言えません．
 
 ## 箱の側面を合わせる {#faces}
 
@@ -67,7 +67,7 @@ let loop :=
 
 得られるパスは 0 で `a`，1 で `b` に計算されます．次元が自由なとき，[貼り合わせた型](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/.x/spec/47-glued-types.md)は写像と証明を保持します．[同じ写像の証明だけを替えた例](https://github.com/ubugeeei-prod/lyren/blob/main/tests/soundness/kernel/path_forgets_its_proofs.lyr)でも `refl` による等しさの証明は通りません．[このパスに沿う移送](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/.x/spec/47-glued-types.md#transport-along-glued-types)は写像を適用します．引数のない宣言済みの直和のような閉じた型では，`transport (ua f g s c d) x = f x` を `refl` で証明できます．仮定した型 `b` の上では `b` に沿う移送が残り，等式は帰納法で証明します．こうして値は[同値な二つの型の間を移り](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/compiler/examples/dependent/carry.lyr)，一方の型の上の関数はもう一方の型の上の関数になります．二つのパスは同じ値を異なる結果に移しうるため，[消去される入力でパスを選ぶことはできません](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/.x/spec/47-glued-types.md#erased-inputs-and-paths-between-types)．そのようなプログラムは E49 になるか，移送が中立項のまま残ってコード生成が E47 になります．
 
-## 演習 — 円を基点に縮められるか {#circle}
+## 演習 — 円を基点に縮める主張 {#circle}
 
 [円の例](https://github.com/ubugeeei-prod/lyren/blob/main/tests/soundness/kernel/circle_ends_at_its_base.lyr)には点 `base` とパス構成子 `loop : base = base` があります．`loop 0 = base` と `loop = refl` のうち，`refl` で証明できるのはどちらでしょうか．後者は両端を調べれば決まるでしょうか．
 

@@ -40,9 +40,9 @@ let main :=
     total
 ```
 
-関数と引数を空白で区切って適用します．合計の式は `(worth gold) + ((worth silver) * 3)` と読めます．`println (spoken total)` の括弧は，内側の呼び出しの結果を外側に渡すためのものです．二つの行が上から順に出て，最後の式が列全体の値を決めます．
+関数と引数を空白で区切って適用します．合計の式は `(worth gold) + ((worth silver) * 3)` と読めます．`println (spoken total)` の括弧は，内側の呼び出しの結果を外側に渡すためのものです．2 行の出力が上から順に表示され，最後の式が式列全体の値を決めます．
 
-行末の節の矢印や定義の `:=` からブロックを始められます．続く手順の行頭を最初の手順に揃えます．[構文解析の解説](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/syntax/README.md) には，区切りを明示する `(let x := 1; x + 1)` という形もあります．局所束縛の後には次の手順が必要です．呼び出し元に渡す値でブロックを終えます．
+行末の節の矢印や定義の `:=` からブロックを始められます．続く行の字下げを最初の行に揃えます．[構文解析の解説](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/syntax/README.md) には，区切りを明示する `(let x := 1; x + 1)` という形もあります．局所束縛の後には次の手順が必要です．呼び出し元に渡す値でブロックを終えます．
 
 ## パターンとガードと既定の節 {#patterns}
 
@@ -76,7 +76,7 @@ let main :=
 
 ## 名前の探索と隠蔽 {#scope}
 
-`main` から同じ単位の後方にある `worth` を参照できます．局所変数が見えるのは初期化式の後からです．`let x := x;` の右辺には外側の `x` が必要で，なければ未定義です．後の局所束縛で前の名前を隠せます．[探索規則](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/elaborate/rules.md) では局所名，宣言，プレリュードの順に優先します．トップレベルで同じ名前を二度宣言するとエラーです．
+`main` から同じファイル内の後ろにある `worth` を参照できます．局所変数が見えるのは初期化式の後からです．`let x := x;` の右辺には外側の `x` が必要で，なければ未定義です．後の局所束縛で前の名前を隠せます．[探索規則](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/elaborate/rules.md) では局所名，宣言，プレリュードの順に優先します．トップレベルで同じ名前を二度宣言するとエラーです．
 
 ## S0 と next と依存型の例 {#dialects}
 
@@ -86,4 +86,4 @@ let main :=
 
 [reject/steps.lyr](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/compiler/examples/next/reject/steps.lyr) の `worth` は銅貨と銀貨だけを扱います．`main` から銀貨の値だけを尋ねるように変えると直るでしょうか．修正後，元の財布の例では何が表示されるでしょうか．
 
-網羅性は `coin` の全体について調べます．[実行記録](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/compiler/examples/next/transcript.txt) では最初の節を指す N30 が `gold` を挙げています．`| gold -> 400` を戻します．拒否例の短い `main` で求めるのは金貨一枚の 400 です．元の長い例では 20 を三つ足して 460 です．`spoken` の 0 と 1 の節はどちらも一致せず，出力は `a purse of 460`，`many`，`value 460` となります．
+網羅性は `coin` の全体について調べます．[実行記録](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/compiler/examples/next/transcript.txt) では最初の節を指す N30 が `gold` を挙げています．`| gold -> 400` を戻します．拒否される例の短い `main` で求めるのは金貨一枚の 400 です．元の長い例では 20 を三つ足して 460 です．`spoken` の 0 と 1 の節はどちらも一致せず，出力は `a purse of 460`，`many`，`value 460` となります．

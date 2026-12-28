@@ -69,7 +69,7 @@ The mark is under `pair`. Here `a` must have the type `type 0`, and the type of 
 
 ## A type that contains itself {#membership-all}
 
-With a single `type` that contains itself, every statement has a proof, also `0 = 1`. The checker refuses such a type.
+With a single `type` that contains itself, every statement has a proof, even `0 = 1`. The checker refuses such a type.
 
 ```lyren
 let all : type 0 := type 0
@@ -84,14 +84,14 @@ all.lyr:3:21  error[E38] Declared result mismatch. Expected type 0, found type 1
 
 ## The level of a function type {#maximum}
 
-The type `nat -> nat` has the level 0, like both of its sides. The type of `pair` is `type 0 -> type 0`. Both sides have the level 1, and so does the whole type. If the sides have the levels `u` and `v`, the function type has the level `max u v`.
+The type `nat -> nat` has level 0, like both of its sides. The type of `pair` is `type 0 -> type 0`. Both sides have level 1, and so does the whole type. If the sides have levels `u` and `v`, the function type has level `max u v`.
 
 ## Exercise: the level of a type {#exercise}
 
-Which level does the type `type 0 -> nat` have? Can it be the `a` of `twice`?
+What level does the type `type 0 -> nat` have? Can it be the `a` of `twice`?
 
 :::answer Check your answer
-The left side has the level 1, and `nat` has the level 0. The larger one is 1. `twice` takes a type of any level, so it can be `a`, and `u` is 1.
+The left side has level 1, and `nat` has level 0. The larger one is 1. `twice` takes a type of any level, so it can be `a`, and `u` is 1.
 :::
 
 ## Sources {#sources}

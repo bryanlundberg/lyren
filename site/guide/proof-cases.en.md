@@ -30,7 +30,7 @@ lyr check --dependent cases.lyr
 
 ## A result for each constructor {#elim}
 
-`elim` chooses a result by the constructor of a value. Its first input is the type of the result, here `| (x : light) -> light`. Then follow the results, one for each constructor in the order of the type. The last input is the light. In `next`, red gives green, green gives amber and amber gives red.
+`elim` chooses a result by the constructor of a value. Its first input is the type of the result, here `| (x : light) -> light`. The results follow, one for each constructor in the order declared in the type. The last input is the light. In `next`, red gives green, green gives amber and amber gives red.
 
 If one of the three results is missing, the call has the wrong type and the checker refuses it.
 

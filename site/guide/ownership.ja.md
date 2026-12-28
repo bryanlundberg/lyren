@@ -49,7 +49,7 @@ lyr=$(cat .work/boot-path)
 "$lyr" check lyren/compiler/examples/next/reject/owners.lyr
 ```
 
-2 番目のサンプルでは `shred novel + shred novel` と書いています．最初の呼び出しで所有権が移ったため，2 回目の `novel` でエラー N30 が出ます．ページ数を読んだ後も呼び出し側で本を使うには，引数を `ref book` にして借用します．この例は手元の Lyren を `full` モードで実行してください．ブラウザの S0 ではメモリの扱いが異なります．
+2 番目のサンプルでは `shred novel + shred novel` と書いています．最初の呼び出しで所有権が移ったため，2 回目の `novel` でエラー N30 が出ます．ページ数を読んだ後も呼び出し側で本を使うには，引数を `ref book` にして借用します．この例は手元の Lyren の `full` モードで実行してください．ブラウザの S0 ではメモリの扱いが異なります．
 
 ## 最後の使用箇所に印を付ける {#order}
 
@@ -79,19 +79,19 @@ lyr=$(cat .work/boot-path)
 
 ## 実習　左右の箱を入れ替える {#turn-boxes}
 
-左右に一つずつ数を入れた箱を置き，入れ替えるたびに回数を記録する装置を考えます．[MEM.OWN.203](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/.x/tests/ownership/owners/refilled_parts.lyr#L51-L96) の `pair` は，二つの `box u32` と数値 `n` を持つレコードです．左の中身，右の中身，記録の順に紙に書くと，初めは `(1, 2, 3)` です．
+左右に一つずつ数を入れた箱を置き，入れ替えるたびに回数を記録する装置を考えます．[MEM.OWN.203](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/.x/tests/ownership/owners/refilled_parts.lyr#L51-L96) の `pair` は，二つの `box u32` と数値 `n` を持つレコードです．左の中身，右の中身，回数の順に紙に書くと，初めは `(1, 2, 3)` です．
 
-`p := turn p` を一回行うと `(2, 1, 4)`，二回で `(1, 2, 5)`，三回で `(2, 1, 6)` です．最後に `eat` が左を 100 倍，右を 10 倍して記録を足すと，期待値の 216 になります．各欄が一桁のうちは，百の位を見るだけで左右が入れ替わったかどうかを確認できます．
+`p := turn p` を一回行うと `(2, 1, 4)`，二回で `(1, 2, 5)`，三回で `(2, 1, 6)` です．最後に `eat` が左を 100 倍，右を 10 倍して回数を足すと，期待値の 216 になります．各欄が一桁のうちは，百の位を見るだけで左右が入れ替わったかどうかを確認できます．
 
 ## 値が戻るたびに箱を数える {#turn-drops}
 
 二回目に左が 1 に戻ったとき，最初の箱はまだあるでしょうか．`turn` の引数は `pair` なので，右辺を計算するために `p` の中身を丸ごと渡します．`get` は箱を借りて数を読み，`box` はその数を入れる箱を新しく作ります．左辺の `p` に収まるのは新しいレコードです．
 
-初めの二箱に三回分の六箱を足すと，作った箱は八つです．テストの `destroys` を `pair, box, box` の三つずつに区切り，`drops` の同じ位置で破棄した関数を調べます．最初の三組は `turn`，最後の一組は `eat` です．毎回作り直せば左右の値を読む手順は単純ですが，そのたびに領域が必要です．`turn` の型にも `alloc` と確保に失敗する可能性を示す `fail oom` が現れます．
+初めの二箱に三回分の六箱を足すと，作った箱は八つです．テストの `destroys` を `pair, box, box` の三つずつに区切り，`drops` の同じ位置を見てどの関数が破棄したかを調べます．最初の三組は `turn`，最後の一組は `eat` です．毎回作り直せば左右の値を読む手順は単純ですが，そのたびに領域が必要です．`turn` の型にも `alloc` と確保に失敗する可能性を示す `fail oom` が現れます．
 
 ## 代入の途中で失敗したら {#replacement-failure}
 
-[MEM.OWN.204](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/.x/tests/ownership/owners/refilled_parts.lyr#L99-L143) では `p := bad p` を `with attempt` で囲みます．`bad` は古いレコードを受け取ってから 2 を理由に失敗します．続く `u32 1` には到達せず，`r` は `err 2` になります．失敗を受け取った時点で，古いレコードと二箱はすでに `bad` が破棄しています．
+[MEM.OWN.204](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/.x/tests/ownership/owners/refilled_parts.lyr#L99-L143) では `p := bad p` を `with attempt` で囲みます．`bad` は古いレコードを受け取ってから，エラーコード 2 で失敗します．続く `u32 1` には到達せず，`r` は `err 2` になります．失敗を受け取った時点で，古いレコードと二つの箱はすでに `bad` が破棄しています．
 
 そこで空いた場所に `(4, 5, 6)` を表すレコードを書き込みます．この代入で古い箱をもう一度破棄すると，二重に破棄したことになります．新しい組を `eat` に渡した結果は `(err 2, 456)` で，破棄の記録には `bad` と `eat` が三回ずつ並びます．
 

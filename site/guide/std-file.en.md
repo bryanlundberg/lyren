@@ -106,13 +106,13 @@ value ()
 
 `main` looks at two arguments at once, and each line of the `match` is one way to call the program. `fs.append_text` makes the file if there is none.
 
-Each step with a file gives a result. `missing` is no failure here, as nobody has written a list yet. For any other cause, `reason` gives a text to print.
+Each step with a file gives a result. `missing` is not a failure here, as nobody has written a list yet. For any other cause, `reason` gives a text to print.
 
 The type of a function says what it does to the disk: `show` has `fs.read` and cannot write.
 
 ## Read several files {#many}
 
-Save this as `lines.lyr` in the same directory. Give `mon.txt` three lines and `tue.txt` two, each ending in a newline. Leave `wed.txt` absent.
+Save this as `lines.lyr` in the same directory. Give `mon.txt` three lines and `tue.txt` two, each ending in a newline. Do not create `wed.txt`.
 
 ```lyren full
 let env.core.(
@@ -151,23 +151,23 @@ tue.txt has 2 lines
 wed.txt: there is no such file
 ```
 
-`arguments ()` gives a [list](/learn/std-list/), and `list.look` carries the status from file to file. A `main` that gives `failure 1` leaves with the status 1, so a script notices that a file was missing. `warn` writes to the error stream and keeps the output clean.
+`arguments ()` gives a [list](/learn/std-list/), and `list.look` carries the status from file to file. A `main` that returns `failure 1` exits with status 1, so a script notices that a file was missing. `warn` writes to the error stream and keeps the output clean.
 
 ## Functions for files {#files}
 
 | Name | Type | What it does |
 | --- | --- | --- |
 | `fs.read_to_string` | `ref string -> result string io_error / fs.read` | Reads a whole file as a text |
-| `fs.write_text` | `ref string -> ref string -> result () io_error / fs.write` | Makes a text the whole file |
+| `fs.write_text` | `ref string -> ref string -> result () io_error / fs.write` | Writes a text as the whole file |
 | `fs.append_text` | `ref string -> ref string -> result () io_error / fs.write` | Puts a text at the end of a file |
-| `fs.exists` | `ref string -> bool / fs.read` | Whether something stands there |
+| `fs.exists` | `ref string -> bool / fs.read` | Whether something exists at that path |
 | `fs.metadata` | `ref string -> result facts io_error / fs.read` | Its kind, its size and its last change |
 | `fs.copy` | `ref string -> ref string -> result () io_error / fs.read, fs.write` | Copies a file |
 | `fs.rename` | `ref string -> ref string -> result () io_error / fs.write` | Moves it or gives it another name |
 | `fs.remove_file` | `ref string -> result () io_error / fs.write` | Removes a file |
 | `fs.create_dir_all` | `ref string -> result () io_error / fs.read, fs.write` | Makes a folder and those above it |
-| `fs.read_dir` | `ref string -> result listing io_error / fs.read` | What stands in a folder, for `fs.entries` |
-| `path.join` | `str -> str -> string` | Puts a name behind a folder |
+| `fs.read_dir` | `ref string -> result listing io_error / fs.read` | What is in a folder, for `fs.entries` |
+| `path.join` | `str -> str -> string` | Appends a name to a folder path |
 | `path.name` | `str -> str` | The last part of a path |
 
 An `io_error` says why something did not work, such as `missing`, `denied` or `full`.
@@ -177,11 +177,11 @@ An `io_error` says why something did not work, such as `missing`, `denied` or `f
 | Name | Type | What it does |
 | --- | --- | --- |
 | `host.arguments` | `() -> list string / alloc, fail oom, io` | All arguments as a list |
-| `host.variable` | `ref string -> result (option string) io_error / process` | A variable of the environment |
+| `host.variable` | `ref string -> result (option string) io_error / process` | An environment variable |
 | `host.warn` | `ref string -> () / io` | Writes a line to the error stream |
 | `host.reason` | `io_error -> string` | What went wrong, in words |
 
-`env.std.flags` reads options such as `--seed 4`. A file that is too large for the memory goes through [`env.std.text.scan`](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/std/next/scan.md), line by line.
+`env.std.flags` reads options such as `--seed 4`. A file that is too large for memory can be read line by line with [`env.std.text.scan`](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/std/next/scan.md).
 
 :::sources
 [env.std.fs](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/std/fs/README.md) · [env.std.fs.path](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/std/fs/path.md) · [env.std.host](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/std/next/host.md) · [env.std.process](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/std/next/process.md)

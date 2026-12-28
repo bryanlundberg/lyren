@@ -74,7 +74,7 @@ $ .work/poll
 http://127.0.0.1:8080/
 ```
 
-Two buttons appear, each with a bar and a count. Click one, and the page shows the new votes. Only browsers on this computer reach the page, and all of them see the same votes.
+Two buttons appear, each with a bar and a count. Click one, and the page shows the new votes. Only browsers on this computer can reach the page, and all of them see the same votes.
 
 ## Test it without a browser {#script}
 
@@ -94,7 +94,7 @@ let script := """
   """
 ```
 
-The program prints the text of the page at first and after each click:
+The program prints the text of the page initially and after each click:
 
 ```text
 Tea or coffee?
@@ -120,11 +120,11 @@ The page has no button for milk, and the last lines say so.
 
 ## The page {#view}
 
-`show` writes HTML on the page. A value in `${ }` keeps its type: a text becomes words and never markup, and a number becomes digits. If `name` were `<b>`, the button would say `<b>`.
+`show` writes HTML to the page. A value in `${ }` keeps its type: a string becomes plain text and never markup, and a number becomes digits. If `name` were `<b>`, the button would say `<b>`.
 
-`row` is a component: a function that is called once for tea and once for coffee. Its inputs are a name, a message and two numbers. `markup` makes an `element` of its HTML, and only an `element` can stand in the page as HTML.
+`row` is a component: a function that is called once for tea and once for coffee. Its inputs are a name, a message and two numbers. `markup` turns its HTML into an `element`, and only an `element` can appear in the page as HTML.
 
-`css` takes an ordinary style sheet. It can stand next to the elements that it belongs to. The page contains the sheet once, also if a component is used several times.
+`css` takes an ordinary style sheet. It can live next to the elements it styles. The page includes the sheet only once, even if a component is used several times.
 
 ## What a click does {#click}
 
@@ -139,8 +139,8 @@ The type `() / html message` says that a page can send a `message` and nothing e
 
 | Task | What the library does |
 | --- | --- |
-| `&lt;` for `<` | Escapes every text in a hole |
-| Places where a text could run a program | Writes the word `misplaced` there instead of the text |
+| `&lt;` for `<` | Escapes every string inside `${ }` |
+| Places where text could run code | Writes the word `misplaced` there instead of the text |
 | Names that join a button to its code | Finds the message of the button that was clicked |
 | Routes and forms | Makes the page one form and reads what comes back |
 | Defenses | Refuses clicks that another site sends and requests for a foreign host name |

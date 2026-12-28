@@ -18,7 +18,7 @@ let after : u32 -> u8 :=
 
 `i = 2` ならガードを通り，最後の値 40 を読みます．`i = 3` なら関数は 0 を返します．ガードを `i < 4` に変えると 3 も通ってしまい，存在しない 5 バイト目を読もうとします．
 
-最初の分岐では，ガードの条件を前提にできます．配列を読む箇所で示すべき目標は `i + 1 < 4` です．Lyren の証明器はプログラムをたどり，その箇所で使える前提を集めます．Tono が受け取るのは型の付いた項と前提です．Lyren で配列やガードをどう書くかを知らなくても，この問いに答えられます．
+最初の分岐では，ガードの条件を前提にできます．配列を読む箇所で示すべき目標は `i + 1 < 4` です．Lyren の証明器はプログラムをたどり，その箇所で使える前提を集めます．Tono が受け取るのは型の付いた項と前提です．そのため Tono は，Lyren で配列やガードをどう書くかを知らなくても，この問いに答えられます．
 
 ## 一つ先の添字から今の添字を推論する {#weaken}
 
@@ -75,7 +75,7 @@ lyr=$(cat .work/boot-path)
 "$lyr" check lyren/compiler/examples/next/reject/arrays.lyr
 ```
 
-[最初のプログラム](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/compiler/examples/next/arrays.lyr)は 28 を出力し，戻り値も 28 になります．一方は 9 と 7 のビットごとの論理積を取って 1 を得ます．もう一方は `m < 12` を確かめてから添字 1 を使います．どちらも 2 月の日数を読みます．
+[最初のプログラム](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/compiler/examples/next/arrays.lyr)は 28 を出力し，戻り値も 28 になります．2 か所の配列参照のうち，一方は 9 と 7 のビットごとの論理積を取って 1 を得ます．もう一方は `m < 12` を確かめてから添字 1 を使います．どちらも 2 月の日数を読みます．
 
 次のコマンドは[実行記録](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/compiler/examples/next/transcript.txt)のとおり，`days[m]` で N30 を報告し，終了ステータス 1 で終わります．[拒否される関数](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/compiler/examples/next/reject/arrays.lyr)を呼ぶ箇所では 1 を渡していますが，引数の型は 12 も許します．ガードを戻して範囲外の場合も処理すれば，どの呼び出しでも安全に読めます．
 
