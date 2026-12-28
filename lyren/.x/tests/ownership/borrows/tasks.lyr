@@ -285,3 +285,202 @@ let joined_over_scopes := (
   ),
   execute := (status := pass, value := "4", native := pass),
 )
+
+// The outer task returns the loan of x through apply. Only that result leaves
+// the inner scope, so the parent can write y while v still borrows x.
+let joined_callback_loan := (
+  id := "MEM.BORROW.404",
+  source := raw """
+    let apply : (ref u32 -> ref u32 / e) -> ref u32 -> ref u32 / e :=
+      | f x -> f x
+
+    let tell : ref u32 -> ref u32 / log :=
+      | x -> (
+        log "${x}";
+        x
+      )
+
+    let view : ref u32 -> ref u32 :=
+      | x -> x
+
+    let main : () -> u32 / log, async :=
+      | () -> (
+        let x := mut (u32 7);
+        let y := mut (u32 9);
+        let v := with (scope 2) (
+          let t := fork (future (apply tell x));
+          with scope (
+            let u := fork (future (view y));
+            match (join (t, u)).await with
+              | (a, _) -> a
+          )
+        );
+        y := 4;
+        v + y
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (status := pass, value := "11", native := pass),
+)
+
+// Changing just the destination of the write would overwrite what v reads.
+let joined_callback_write := (
+  id := "MEM.BORROW.405",
+  source := raw """
+    let apply : (ref u32 -> ref u32 / e) -> ref u32 -> ref u32 / e :=
+      | f x -> f x
+
+    let tell : ref u32 -> ref u32 / log :=
+      | x -> (
+        log "${x}";
+        x
+      )
+
+    let view : ref u32 -> ref u32 :=
+      | x -> x
+
+    let main : () -> u32 / log, async :=
+      | () -> (
+        let x := mut (u32 7);
+        let y := mut (u32 9);
+        let v := with (scope 2) (
+          let t := fork (future (apply tell x));
+          with scope (
+            let u := fork (future (view y));
+            match (join (t, u)).await with
+              | (a, _) -> a
+          )
+        );
+        x := 4;
+        v + y
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := overlapping_loans,
+    at := (line := 25, text := "x := 4"),
+    message := "The first result of join still borrows x.",
+  ),
+)
+
+// Calling apply with tell makes e stand for log. The outer scope has that
+// effect even though the inner scope awaits the task.
+let joined_callback_effect := (
+  id := "MEM.BORROW.406",
+  source := raw """
+    let apply : (ref u32 -> ref u32 / e) -> ref u32 -> ref u32 / e :=
+      | f x -> f x
+
+    let tell : ref u32 -> ref u32 / log :=
+      | x -> (
+        log "${x}";
+        x
+      )
+
+    let view : ref u32 -> ref u32 :=
+      | x -> x
+
+    let main : () -> u32 / async :=
+      | () -> (
+        let x := mut (u32 7);
+        let y := mut (u32 9);
+        let v := with (scope 2) (
+          let t := fork (future (apply tell x));
+          with scope (
+            let u := fork (future (view y));
+            match (join (t, u)).await with
+              | (a, _) -> a
+          )
+        );
+        y := 4;
+        v + y
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := effect,
+    at := (line := 13, text := ": () -> u32 / async"),
+    message := "The signature leaves out the log of tell.",
+  ),
+)
+
+// Chapter 21, Sharing and asynchronous work. Only u may run on another worker.
+// The callback in t may borrow c on the worker that awaits the join.
+let local_callback_loan := (
+  id := "MEM.BORROW.407",
+  law := "R025",
+  source := raw """
+    let apply : (ref u32 -> ref u32 / e) -> ref u32 -> ref u32 / e :=
+      | f x -> f x
+
+    let main : () -> () / log, state, async :=
+      | () -> (
+        let x := u32 7;
+        let c := cell (u32 9);
+        with (scope 2) (
+          let t := future (
+            apply (
+              | (n : ref u32) -> (
+                log "${cell.get c}";
+                n
+              )
+            ) x
+          );
+          let u := fork (future (u32 4));
+          match (join (t, u)).await with
+            | (a, b) -> log "${a + b}"
+        )
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (status := pass, trace := ("9", "11"), native := pass),
+)
+
+// Forking the same t would let another worker share c.
+let forked_callback_loan := (
+  id := "MEM.BORROW.408",
+  law := "R025",
+  source := raw """
+    let apply : (ref u32 -> ref u32 / e) -> ref u32 -> ref u32 / e :=
+      | f x -> f x
+
+    let main : () -> () / log, state, async :=
+      | () -> (
+        let x := u32 7;
+        let c := cell (u32 9);
+        with (scope 2) (
+          let t := future (
+            apply (
+              | (n : ref u32) -> (
+                log "${cell.get c}";
+                n
+              )
+            ) x
+          );
+          let u := fork (future (u32 4));
+          match (join (fork t, u)).await with
+            | (a, b) -> log "${a + b}"
+        )
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := missing_sync,
+    at := (line := 12, text := "c}"),
+    message := "The callback in t borrows a cell that cannot be shared.",
+  ),
+)
