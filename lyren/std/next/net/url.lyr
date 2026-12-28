@@ -1,0 +1,214 @@
+// env.std.net.url: the parts of a URL or a relative link, as in RFC 3986.
+// Each text is a view into the input. Keep escapes as they stand, since %2F is
+// part of a name where / separates two names.
+let env.core.array.(slice)
+let env.core.bool.(bool, decide_bool, false, true)
+let env.core.effect.(attempt, fail)
+let env.core.num.(u8, u32)
+let env.core.option.(none, option, some)
+let env.core.result.(err, ok)
+let env.core.text.(bytes, str)
+let env.std.encoding.hex
+let env.std.net.address
+let env.std.parse.(natural)
+let env.std.text
+
+// The host of [::1] is ::1. A port keeps its leading zeros.
+let {pub} authority := (
+  user : option str,
+  host : str,
+  port : option str,
+)
+
+let {pub} parts := (
+  scheme   : option str,
+  server   : option authority,
+  path     : str,
+  query    : option str,
+  fragment : option str,
+)
+
+let {pub} flaw := (
+  | control_character
+  | wrong_escape
+  | wrong_scheme
+  | wrong_user
+  | wrong_host
+  | wrong_port
+)
+
+let {pub} problem := (
+  at   : u32,
+  what : flaw,
+)
+
+// A missing sign gives none. A sign with no text behind it gives some "".
+// Take the fragment first, since a question mark in it belongs to it.
+let {pub} parse : str -> parts / fail problem :=
+  | source -> (
+    let end := str.len source;
+    let (question, hash) := bounds end 0 source (str.bytes source) end end;
+    let (before, fragment) := separate hash source;
+    let (start, query) := separate question before;
+    let (scheme, rest) := scheme_of start;
+    let (server, path) := server_of (str.len start - str.len rest) rest;
+    parts (
+      scheme   := scheme,
+      server   := server,
+      path     := path,
+      query    := query,
+      fragment := fragment,
+    )
+  )
+
+// Find the first ? and # while checking the whole text for controls and bad
+// escapes. A missing sign has the offset of the end. Each step takes at
+// least one byte and an escape takes three.
+let bounds : u32 -> u32 -> str -> bytes -> u32 -> u32 -> (u32, u32) / fail problem :=
+  | left at source data question hash when 0 < left ∧ at < slice.len data -> (
+    match data[at] with
+      | 37 -> (
+        match with (attempt hex.problem) (hex.byte_at (at + 1) source) with
+          | ok _  -> bounds (left - 1) (at + 3) source data question hash
+          | err _ -> wrong wrong_escape at
+      )
+      | c when c < 32 ∨ (c = 127) -> wrong control_character at
+      | 63 when at < question ∧ at < hash ->
+        bounds (left - 1) (at + 1) source data at hash
+      | 35 when at < hash -> bounds (left - 1) (at + 1) source data question at
+      | _                 -> bounds (left - 1) (at + 1) source data question hash
+  )
+  | _ _ _ _ question hash -> (question, hash)
+
+let wrong : flaw -> u32 -> a / fail problem :=
+  | what at -> fail (problem (at := at, what := what))
+
+let separate : u32 -> str -> (str, option str) :=
+  | at source when at < str.len source -> (
+    (part 0 at source, some (part (at + 1) (str.len source) source))
+  )
+  | _ source -> (source, none)
+
+// Each cut is at an ASCII sign, hence between characters.
+let part : u32 -> u32 -> str -> str :=
+  | from stop source -> match str.slice from stop source with
+    | ok found -> found
+    | err _    -> ""
+
+// Only a colon in the first segment ends a scheme.
+let scheme_of : str -> (option str, str) / fail problem :=
+  | source -> match text.cut ":" source with
+    | none -> (none, source)
+    | some (name, _) when text.has "/" name             -> (none, source)
+    | some (name, rest) when is_scheme (str.bytes name) -> (some name, rest)
+    | _                                                 -> wrong wrong_scheme 0
+
+let is_scheme : bytes -> bool :=
+  | data when 0 < slice.len data ∧ letter data[0] -> scheme_tail 1 data
+  | _                                             -> false
+
+let letter : u8 -> bool :=
+  | c -> c - 65 < 26 ∨ c - 97 < 26
+
+let scheme_tail : u32 -> bytes -> bool :=
+  | at data when at < slice.len data -> (
+    let c := data[at];
+    match scheme_byte c with
+      | true  -> scheme_tail (at + 1) data
+      | false -> false
+  )
+  | _ _ -> true
+
+let scheme_byte : u8 -> bool :=
+  | 43 -> true
+  | 45 -> true
+  | 46 -> true
+  | c  -> alphanumeric c
+
+let alphanumeric : u8 -> bool :=
+  | c -> letter c ∨ c - 48 < 10
+
+let server_of : u32 -> str -> (option authority, str) / fail problem :=
+  | at source -> match text.drop_start "//" source with
+    | none -> (none, source)
+    | some rest -> (
+      let (name, path) := before_sign "/" rest;
+      (some (read_server (at + 2) name), path)
+    )
+
+// Keep the slash of a path or the colon of a port with what follows it.
+let before_sign : str -> str -> (str, str) :=
+  | sign source -> match text.find sign source with
+    | none    -> (source, "")
+    | some at -> (part 0 at source, part at (str.len source) source)
+
+let read_server : u32 -> str -> authority / fail problem :=
+  | at source -> match text.cut "@" source with
+    | none -> read_host none at source
+    | some (user, rest) -> (
+      let stop := past_name true 0 (str.bytes user);
+      match stop < str.len user with
+        | true  -> wrong wrong_user (at + stop)
+        | false -> read_host (some user) (at + stop + 1) rest
+    )
+
+let read_host : option str -> u32 -> str -> authority / fail problem :=
+  | user at source -> match text.drop_start "[" source with
+    | some rest -> (
+      match text.cut "]" rest with
+        | some (host, tail) -> (
+          check_six at host;
+          with_port user host (at + str.len host + 2) tail
+        )
+        | none -> (
+          check_six at rest;
+          wrong wrong_host (at + str.len source)
+        )
+    )
+    | none -> (
+      let (host, tail) := before_sign ":" source;
+      let stop := past_name false 0 (str.bytes host);
+      match stop < str.len host with
+        | true  -> wrong wrong_host (at + stop)
+        | false -> with_port user host (at + stop) tail
+    )
+
+let check_six : u32 -> str -> () / fail problem :=
+  | at host -> match with (attempt address.problem) (address.parse host) with
+    | ok (address.v6 _) -> ()
+    | _                 -> wrong wrong_host at
+
+let with_port : option str -> str -> u32 -> str -> authority / fail problem :=
+  | user host _  ""   -> authority (user := user, host := host, port := none)
+  | user host at tail -> match text.drop_start ":" tail with
+    | none -> wrong wrong_host at
+    | some port when is_port port ->
+      authority (user := user, host := host, port := some port)
+    | _                           -> wrong wrong_port (at + 1)
+
+let is_port : str -> bool :=
+  | ""   -> true
+  | port -> match natural 65535 port with
+    | ok _  -> true
+    | err _ -> false
+
+// Both names allow letters, digits, ! $ % & ' ( ) * + , - . ; = _ ~ and
+// escapes. Only the name of the user may have a colon.
+let past_name : bool -> u32 -> bytes -> u32 :=
+  | user at data when at < slice.len data -> (
+    let c := data[at];
+    match in_name c ∨ (user ∧ decide_bool (c = 58)) with
+      | true  -> past_name user (at + 1) data
+      | false -> at
+  )
+  | _ at _ -> at
+
+let in_name : u8 -> bool :=
+  | 33  -> true
+  | 59  -> true
+  | 61  -> true
+  | 95  -> true
+  | 126 -> true
+  | c   -> alphanumeric c ∨ c - 36 < 11
+
+let env.module := env.std.net.url

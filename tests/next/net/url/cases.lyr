@@ -1,0 +1,96 @@
+// A dash stands for a missing part and an empty field for a present empty one.
+// The examples and the offsets include those of std/net/url_spec.lyr.
+let env.std.net.url
+let env.std.testing.(expect, it, missed, suite)
+let env.std.text
+
+let main :=
+  | () -> with suite (
+    with (it "takes URLs and relative links apart") (
+      reads
+        "https://u:p@example.org:00443/a%2Fb?q=a+b#here"
+        "https|u:p@example.org:00443|/a%2Fb|q=a+b|here";
+      reads
+        "ldap://[2001:db8::7]/c=GB?objectClass?one"
+        "ldap|-@2001:db8::7:-|/c=GB|objectClass?one|-";
+      reads "urn:example:animal:ferret:nose" "urn|-|example:animal:ferret:nose|-|-";
+      reads "a+b-C.d2:e"    "a+b-C.d2|-|e|-|-";
+      reads "../a:b//c"     "-|-|../a:b//c|-|-";
+      reads "/a 茶?b:c#d?e" "-|-|/a 茶|b:c|d?e";
+      reads "//a?b/c@d"     "-|-@a:-||b/c@d|-"
+    );
+    with (it "distinguishes absent parts from empty ones") (
+      reads ""       "-|-||-|-";
+      reads "?#"     "-|-|||";
+      reads "#a?b#c" "-|-||-|a?b#c";
+      reads "file:///a"  "file|-@:-|/a|-|-";
+      reads "//@:/?"     "-|@:|/||-";
+      reads "http://a:/" "http|-@a:|/|-|-"
+    );
+    with (it "keeps the spelling of the authority") (
+      reads "//a%40b@%41:0" "-|a%40b@%41:0||-|-";
+      reads "//[::ffff:192.0.2.1]:65535/" "-|-@::ffff:192.0.2.1:65535|/|-|-";
+      reads "//a!$&'()*+,-.;=_~" "-|-@a!$&'()*+,-.;=_~:-||-|-"
+    );
+    with (it "checks the entire text before taking it apart") (
+      reads "http://a/%2g" "9 escape";
+      reads "/茶?b=%"      "7 escape";
+      reads "a b:c#%a"     "6 escape";
+      reads "http://a/\r\nHost: b" "9 control";
+      reads "//x?q=\u{7f}" "6 control";
+      reads "x#\t" "2 control"
+    );
+    with (it "refuses a bad scheme or authority at its byte offset") (
+      reads "a b:c" "0 scheme";
+      reads "1a:c"  "0 scheme";
+      reads ":a"    "0 scheme";
+      reads "http://good.example\\@evil.example" "19 user";
+      reads "http://a@b@c" "10 host";
+      reads "http://a b/"  "8 host";
+      reads "//茶/"        "2 host";
+      reads "http://[::1"  "11 host";
+      reads "http://[1.2.3.4]" "7 host";
+      reads "//[1::2::3]"      "2 host";
+      reads "//[::1]x"         "7 host";
+      reads "http://a:65536"   "9 port";
+      reads "http://a:8a"      "9 port";
+      reads "//[::1]:%38%30"   "8 port";
+      reads "//a:18446744073709551616" "4 port"
+    );
+    with (it "borrows the parts of a string while it is alive") (
+      let source := "https://example.org/${42}?tea";
+      expect (shown (string.view source)) "https|-@example.org:-|/42|tea|-"
+    );
+    with (it "finds the query and fragment after a long escaped path") (
+      let path   := text.repeat 3000 "雪/%20";
+      let source := "https://example.org/${path}?q=a#b";
+      expect (shown (string.view source)) "https|-@example.org:-|/${path}|q=a|b"
+    )
+  )
+
+let reads : str -> string -> () / alloc, missed :=
+  | source wanted -> expect (shown source) wanted
+
+let shown : str -> string / alloc :=
+  | source -> match with (attempt url.problem) (url.parse source) with
+    | ok p    -> (
+      let first := "${part p.scheme}|${server p.server}|${p.path}";
+      "${first}|${part p.query}|${part p.fragment}"
+    )
+    | err why -> "${why.at} ${name why.what}"
+
+let part : option str -> str :=
+  | some s -> s
+  | none   -> "-"
+
+let server : option url.authority -> string / alloc :=
+  | some a -> "${part a.user}@${a.host}:${part a.port}"
+  | none   -> "-"
+
+let name : url.flaw -> str :=
+  | url.control_character -> "control"
+  | url.wrong_escape      -> "escape"
+  | url.wrong_scheme      -> "scheme"
+  | url.wrong_user        -> "user"
+  | url.wrong_host        -> "host"
+  | url.wrong_port        -> "port"

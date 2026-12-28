@@ -28,7 +28,7 @@ Read on 2026-12-26: the standard library of go1.27.5, `core`, `alloc` and `std` 
 | 11 | [`sorted_map` and `sorted_set`](next/sorted_map.md): a map in the order of its keys that changes in place, with the next key and all between two | none | `BTreeMap`, `BTreeSet` | `sorted_map`, `sorted_set` | `hash_map` has no order, and the [map](next/map.md) that has one makes new nodes for each change | done |
 | 12 | [`vec`](next/vec.md): `insert`, `split_off`, `extend` for items that move | `slices.Insert` | `Vec` | `insert`, `drain` of `array` | The rest of step 1 | done |
 | 13 | [`regex`](next/regex.md) | `regexp` | none | `Regex` in `string` | A search that `find` and `matches` of a [text](next/text.md) cannot say. The [library in S0](regex/README.md) shows the contract | done |
-| 14 | `net.url` | `net/url` | none | `net/url` | The [parts of a text with %](next/encoding.md#texts-inside-of-a-url) are here, the address around them is not | next |
+| 14 | [`net.url`](next/url.md) | `net/url` | none | `net/url` | Programs need the parts of a link to follow it | parse done |
 | 15 | `compress.deflate` | `compress/gzip` | none | `compress/gzip` | Files and answers of servers come packed, and the [checksums](checksum/README.md) of both formats are here | open |
 | 16 | `text.diff` | none for programs | none | `diff` | A test that misses could show the lines that differ | open |
 
@@ -47,12 +47,12 @@ that, and `lazy`, which [functional.md](functional.md) decides.
 
 ## Where to pick up
 
-Steps 1 to 13 are on main, and none of the others has begun. The
+Steps 1 to 13 are on main. Step 14 starts with [reading a URL](next/url.md). The
 [library in S0](README.md) has a part of each, whose cases show what the answers are:
 
 | Step | In S0 | To decide or to write |
 | --- | --- | --- |
-| 14, `net.url` | [`url` and `query`](net/README.md#urls): `parse`, `join`, `resolve`, the target and the host of a request, and the pairs of a query | S0 gives new texts for the parts. A record with an `option str` for each part can lend them from the text, evaluated and native |
+| 14, `net.url` | [`url` and `query`](net/README.md#urls) | Write `join` for the borrowed parts, then `resolve`, the target and the host of a request, and the pairs of a query |
 | 15, `compress.deflate` | [Unpacking](compress/README.md) a stream of RFC 1951 with a limit for its size | Packing, and the frames of gzip and zlib with their [checksums](checksum/README.md) |
 | 16, `text.diff` | [`changes` and `unified`](text/diff.lyr), by the search of Myers | The same on slices of lines, and whether `expect` of [testing](next/testing.md) shows it |
 
