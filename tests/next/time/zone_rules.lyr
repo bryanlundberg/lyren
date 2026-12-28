@@ -14,19 +14,24 @@ let main : () -> () / log, alloc, fail oom :=
     offsets ();
     shifts ();
     order ();
-    invalid_tail ()
+    invalid_tail ();
+    priority ();
+    behind ()
   )
 
 let offsets : () -> () / log, alloc, fail oom :=
   | () -> (
     println "offsets";
     test (zone.changing (duration 0, nil));
-    test (zone.fixed (duration (-86399999999999)));
-    test (zone.fixed (duration 86399999999999));
-    test (zone.fixed (duration (-86400000000000)));
-    test (zone.fixed (duration 86400000000000));
-    test (zone.fixed (duration (-9223372036854775808)))
+    fixed (-86399999999999);
+    fixed 86399999999999;
+    fixed (-86400000000000);
+    fixed 86400000000000;
+    fixed (-9223372036854775808)
   )
+
+let fixed : i64 -> () / log :=
+  | n -> test (zone.fixed (duration n))
 
 let test : ref zone.rules -> () / log :=
   | region -> (
@@ -94,3 +99,46 @@ let invalid_tail : () -> () / log, alloc, fail oom :=
     println (verdict (zone.start_of_day region date));
     println (verdict (zone.day_length   region date))
   )
+
+// Even a rejected gap or overlap, or a conversion that cannot fit, must
+// report the bad final change.
+let priority : () -> () / log, alloc, fail oom :=
+  | () -> (
+    let changes := cons (change 0 1, cons (change 172800000000000 1, nil));
+    let up      := zone.changing (duration (-1), changes);
+    let back    := cons (change 0 0, cons (change 172800000000000 0, nil));
+    let down    := zone.changing (duration 1, back);
+    let wall    := time.local (nanoseconds := 0,);
+    let low     := -9223372036854775808;
+    let date    := calendar.date (day := 9223372036854775807,);
+    invalid (zone.resolve zone.reject up   wall);
+    invalid (zone.resolve zone.reject down wall);
+    invalid (zone.at up (time.instant (nanoseconds := low,)));
+    invalid (zone.resolve zone.earlier down (time.local (nanoseconds := low,)));
+    invalid (zone.start_of_day up date);
+    invalid (zone.day_length   up date)
+  )
+
+// A bad change behind the bound is found on the way there, and the spacing
+// across the bound still counts.
+let behind : () -> () / log, alloc, fail oom :=
+  | () -> (
+    let close := cons (change 0 1, cons (change 172799999999999 0, nil));
+    let near  := zone.changing (duration 0, close);
+    let same  := cons (change 0 1, cons (change 172800000000000 1, nil));
+    let flat  := zone.changing (duration 0, same);
+    let high  := 9223372036854775807;
+    let date  := calendar.date (day := 5,);
+    let after := time.local (nanoseconds := 86400000000001,);
+    invalid (zone.at near (time.instant (nanoseconds := 1,)));
+    invalid (zone.at near (time.instant (nanoseconds := high,)));
+    invalid (zone.at flat (time.instant (nanoseconds := high,)));
+    invalid (zone.resolve zone.reject near after);
+    invalid (zone.resolve zone.reject flat (time.local (nanoseconds := high,)));
+    invalid (zone.start_of_day near date);
+    invalid (zone.day_length   flat date)
+  )
+
+let invalid : result a zone.problem -> () / log :=
+  | (err zone.invalid_rules) -> ()
+  | _                        -> println "expected invalid rules"
