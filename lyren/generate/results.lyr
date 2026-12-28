@@ -1,7 +1,7 @@
 // Values of result t e, whose types are in products.lyr. A value is a tag, 0 for ok
 // and 1 for err, and the words of what it carries, then zeros up to the words of the
 // larger of t and e. The context can give the whole type to expect_result, or
-// only the other alternative to pass_result.
+// only the other alternative to put_result.
 let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
 let env.s0.mem.(bytes, put)
@@ -72,52 +72,40 @@ let lower_result : bytes -> bytes -> u32 -> (u32, u32) :=
 // The words wait on the unwind stack, as lower_onto leaves them.
 let result_onto : bytes -> bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
   | g b node tag argument -> (
-    let at := node_start b node;
-    let ty := match argument with
+    let inner := unwrapped b node;
+    let ty    := match argument with
       | 0 -> 0
-      | _ -> marked_type g b (unwrapped b node);
-    let head := first_child b (unwrapped b node);
+      | _ -> marked_type g b inner;
     match ty with
-      | 0 -> not_lowered g at
-      | _ when opposite (tells_outcome g b ty head) -> mistyped g b node
-      | _ -> (
-        let _ := push_unwind g 0 (constant_operand tag) at;
-        let (found, words) := lower_onto g b argument;
-        finish_result g b argument tag ty found words at
-      )
+      | 0 -> not_lowered g (node_start b node)
+      | _ when tells_outcome g b ty (first_child b inner) ->
+        put_result g b node tag argument ty 0 0 0
+      | _                                                 -> mistyped g b node
   )
 
-// In result a e, ok x can tell a while the result of the call tells e.
-// Leave the tag and payload on the unwind stack until both widths are known.
-let pass_result :
-  bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | g b row pattern node first tag payload -> (
-    let at      := node_start b node;
-    let written := input_after b first tag;
-    let _       := expect_written g b row written payload;
-    let _       := push_unwind g 0 (constant_operand tag) at;
+// A generic call can learn one alternative from the payload and the
+// other from its context. Keep the tag and payload until both widths are known.
+let put_result :
+  bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | g b node tag payload known row pattern written -> (
+    let at := node_start b node;
+    let _  := push_unwind g 0 (constant_operand tag) at;
     let (found, words) := lower_onto g b payload;
     let ty := match true with
+      | _ when 0 < known           -> known
       | _ when generation_failed g -> 0
       | _ when match_known g b row written found at -> expected_input g b row pattern
       | _                                           -> 0;
+    let _ := match true with
+      | _ when 0 < known -> 0
+      | _ when ty = 0    -> lacking g lacking_instance at
+      | _ when tells_outcome g b ty (first_child b (unwrapped b node)) -> 0
+      | _ -> refuse g violated_type at;
     match true with
-      | _ when generation_failed g -> 0
-      | _ when ty = 0              -> lacking g lacking_instance at
-      | _ when opposite (tells_outcome g b ty (first_child b (unwrapped b node))) ->
-        refuse g violated_type at
-      | _ -> (
-        let (_, count) := finish_result g b payload tag ty found words at;
-        count
-      )
+      | _ when generation_failed g -> (0, 0)
+      | _ when checked_type g b payload found (part_type g ty tag) = 0 -> (0, 0)
+      | _ -> (ty, 1 + words + push_zeros g (words_of ty - 1 - words) 0 at)
   )
-
-let finish_result :
-  bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
-  | g b argument tag ty found words at -> match true with
-    | _ when generation_failed g -> (0, 0)
-    | _ when checked_type g b argument found (part_type g ty tag) = 0 -> (0, 0)
-    | _ -> (ty, 1 + words + push_zeros g (words_of ty - 1 - words) 0 at)
 
 // What an ok or an err carries has the type that the result gives it.
 let expect_result : bytes -> bytes -> u32 -> u32 -> u32 :=
