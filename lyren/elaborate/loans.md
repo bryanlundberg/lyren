@@ -453,7 +453,9 @@ These uses are `unsupported region`, and never accepted.
   as such a call, as in `some (box 5)` where an `option (ref (box u32))` is expected.
   So `take (some (box 5))` is refused too, although the box could live until `take` has
   ended. Once a chapter says so, `end_call` in [passing.lyr](passing.lyr) can leave the
-  temporaries of a constructor to the call around it.
+  temporaries of a constructor to the call around it. A sure loan of a dropped temporary
+  that escapes a body cannot outlive it even then and is rejected for ownership, while
+  intra-body uses and doubtful loans stay `unsupported region`.
 - A call that may [store](#what-a-call-stores) a loan of a place of this
   computation in a cell of it, or one that no type tells about.
 - Some calls whose failure may [carry a loan](rules.md) of

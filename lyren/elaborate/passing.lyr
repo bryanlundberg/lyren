@@ -407,15 +407,24 @@ let temporary_stays : u32 -> u32 -> bool -> bool :=
       | true  -> doubtful
       | false -> true
 
-// Report a temporary that escapes a body. A proven escape supersedes an earlier
-// live-loan uncertainty from reading a local bound to that temporary.
-let escape_temporary : bytes -> bool -> u32 -> u32 :=
-  | e doubtful at -> (
-    let _ := match true with
-      | _ when doubtful            -> 0
-      | _ when live_loan_unclear e -> forget_verdict e
-      | _                          -> 0;
-    loan_conflict e doubtful at
+// Report a temporary that escapes a body. Never touch an existing verdict
+// when flow ended or when the row did not come from returning a local whose
+// read just produced the current live-loan uncertainty.
+let escape_temporary : bytes -> u32 -> u32 -> bool -> u32 -> u32 :=
+  | e place flags doubtful at -> match true with
+    | _ when flow_ended e -> 0
+    | _ when doubtful     -> loan_conflict e true at
+    | _ when place = place_dropped -> match mask_has flags loan_slot with
+      | true  -> replace_live_loan e at
+      | false -> loan_conflict e false at
+    | _                            -> loan_conflict e false at
+
+let replace_live_loan : bytes -> u32 -> u32 :=
+  | e at -> (
+    let _ := match live_loan_unclear e with
+      | true  -> forget_verdict e
+      | false -> 0;
+    reject_because e reason_lent 0 rule_ownership at
   )
 
 let live_loan_unclear : bytes -> bool :=
@@ -424,33 +433,27 @@ let live_loan_unclear : bytes -> bool :=
     | _ when opposite (verdict_detail e = missing_region) -> false
     | _ -> load_word e told_reason = reason_live_loan
 
-// Whether the final local name of a sequence holds a sure loan of a dropped
-// temporary that would escape if the sequence returns into a body result.
-let returns_dropped_local : bytes -> bytes -> u32 -> u32 -> u32 -> bool :=
-  | b e first trailing kept -> match true with
-    | _ when 0 < trailing -> false
-    | _ when first = 0    -> false
+// Whether the final local name of a sequence just produced the current
+// live-loan uncertainty by reading a sure loan of a dropped temporary.
+let returned_dropped_local : bytes -> bytes -> u32 -> bool -> bool :=
+  | b e element clean -> match true with
+    | _ when opposite clean -> false
+    | _ when flow_ended e   -> false
     | _ when opposite (live_loan_unclear e) -> false
-    | _ when loan_free e kept               -> false
-    | _ -> (
-      let last  := last_element b first 65536;
-      let inner := match last with
-        | 0 -> 0
-        | _ -> unwrapped b last;
-      match true with
-        | _ when inner = 0 -> false
-        | _ when opposite (node_kind b inner = tree_name) -> false
-        | _ -> match find_local b e inner with
-          | 0     -> false
-          | found -> holds_sure_dropped e 0 found
-    )
+    | _ -> dropped_local_verdict b e (unwrapped b element)
 
-let last_element : bytes -> u32 -> u32 -> u32 :=
-  | b node fuel -> match fuel with
-    | 0 -> 0
-    | _ -> match next_sibling b node with
-      | 0    -> node
-      | next -> last_element b next (fuel - 1)
+let dropped_local_verdict : bytes -> bytes -> u32 -> bool :=
+  | b e inner -> match true with
+    | _ when inner = 0 -> false
+    | _ when opposite (node_kind b inner = tree_name) -> false
+    | _ -> match find_local b e inner with
+      | 0     -> false
+      | found -> dropped_verdict_matches e found
+
+let dropped_verdict_matches : bytes -> u32 -> bool :=
+  | e found -> match holds_sure_dropped e 0 found with
+    | false -> false
+    | true  -> load_word e verdict_place = load_word e (stale_row (found - 1))
 
 let holds_sure_dropped : bytes -> u32 -> u32 -> bool :=
   | e i holder -> match i < loan_count e with
