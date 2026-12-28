@@ -58,7 +58,7 @@ let lower_stack_array : bytes -> bytes -> u32 -> u32 -> (u32, u32) :=
           | _ when elaborate_failed e -> (0, 0)
           | _ when total = 0          -> ir_vlist_one e f (emit_const32 e f 0 at) at
           | _ -> (
-            let addr := fr_alloc_slot e f (coda_ptr_guard_size f total) align at;
+            let addr := fr_alloc_slot e f total align at;
             let _    := emit_fill e f addr (emit_const32 e f 0 at)
               (emit_const32 e f total at) at;
             ir_vlist_one e f addr at
@@ -84,7 +84,7 @@ let lower_array_lit : bytes -> bytes -> bytes -> u32 -> u32 -> (u32, u32) :=
         let addr   := match true with
           | _ when elaborate_failed e -> 0
           | _ when total = 0          -> emit_const32 e f 0 at
-          | _ -> fr_alloc_slot e f (coda_ptr_guard_size f total) align at;
+          | _                         -> fr_alloc_slot e f total align at;
         let inner := first_child b node;
         let first := match node_kind b inner = tree_tuple with
           | true  -> first_child b inner
@@ -298,15 +298,28 @@ let lower_place_apply : bytes -> bytes -> bytes -> u32 -> u32 -> (u32, u32) :=
   | b e f node at -> (
     let head := first_child b node;
     let arg  := next_sibling b head;
-    match true with
-      | _ when word_code b head = word_mut -> match marked_meaning e head with
+    match word_code b head = word_mut with
+      | true  -> match marked_meaning e head with
         | means_nothing    -> lower_place_addr b e f arg at
         | means_prelude    -> lower_place_addr b e f arg at
         | means_local _    -> (unsupported e missing_expression at, 0)
         | means_declared _ -> (unsupported e missing_expression at, 0)
-      | _ -> (
+      | false -> lower_place_call b e f node at
+  )
+
+// Only a call returning `mut t` or a handle/array target yields a flat-memory
+// address; a by-value `ref t` or plain scalar return is never an address.
+let lower_place_call : bytes -> bytes -> bytes -> u32 -> u32 -> (u32, u32) :=
+  | b e f node at -> (
+    let raw := resolve e (coda_node_type b e node);
+    let ty  := coda_unloan e raw;
+    let ok  := match type_kind e raw = type_mut with
+      | true  -> true
+      | false -> coda_is_heap_mut_target e ty;
+    match ok with
+      | false -> (unsupported e missing_expression at, 0)
+      | true  -> (
         let (vs, vc) := lower_apply b e f node false at;
-        let ty := coda_unloan e (coda_node_type b e node);
         match true with
           | _ when elaborate_failed e -> (0, 0)
           | _ when vc = 1             -> (ir_vlist_at f vs, ty)

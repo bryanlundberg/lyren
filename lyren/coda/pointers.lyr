@@ -9,18 +9,20 @@
 //   - Chapter 24 layout is 8 bytes, 8-byte aligned (matching sysv64), stored via
 //     `coda_load_pair32` / `coda_store_pair32`.
 //   - `ptr.from_ref` on an immutable local or non-loan value parameter promotes
-//     that binder to a frame slot (`fr_flag_mut_local`) with a trailing 1-byte
-//     guard; `mut` locals and frame arrays also reserve a trailing 1-byte guard
-//     so distinct stack slots never touch at a one-past address.
+//     that binder to a frame slot (`fr_flag_mut_local`), and `fr_alloc_slot`
+//     reserves a trailing 1-byte guard on every frame slot in units with raw
+//     pointers so distinct stack slots never touch at a one-past address.
 //   - Adjacent record fields and adjacent array elements sit directly adjacent
 //     per Chapter 24 layout, so one-past of field/element `i` equals the base
-//     address of `i + 1`. `ptr.read`, `ptr.read_unaligned`, `ptr.write`, and
-//     `ptr.write_unaligned` therefore enforce `cur_addr == origin_base` via
-//     `check`, trapping on one-past, straddling, or misaligned accesses rather
-//     than reading or overwriting neighboring fields, elements, or locals.
-//   - `ptr.from_ref` on a by-value `ref t` parameter has no caller address in
-//     `next_coda`, so it refuses cleanly (`unsupported expression`) without
-//     creating a dangling frame pointer.
+//     address of `i + 1`. Deriving one-past without accessing it stays allowed
+//     per Chapter 23; `ptr.read`, `ptr.read_unaligned`, `ptr.write`, and
+//     `ptr.write_unaligned` enforce `cur_addr == origin_base` via `check`,
+//     trapping on one-past, straddling, or misaligned accesses rather than
+//     reading or overwriting neighboring fields, elements, or locals.
+//   - `ptr.from_ref` on a by-value `ref t` parameter or `ref t`-returning call
+//     has no caller address in `next_coda`, so it refuses cleanly (`unsupported
+//     expression`) without creating a dangling pointer or reading a scalar as
+//     an address.
 let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
 let env.s0.mem.(bytes)
@@ -146,7 +148,7 @@ let coda_ptr_promote_local :
       | _ -> (
         let sz   := larger 1 (coda_layout_size e rt at);
         let al   := coda_layout_align e rt at;
-        let addr := fr_alloc_slot e f (sz + 1) al at;
+        let addr := fr_alloc_slot e f sz al at;
         let _    := coda_layout_store e f rt addr 0 vs at;
         let _    := fr_bind_place e f pat addr fr_flag_mut_local at;
         true
