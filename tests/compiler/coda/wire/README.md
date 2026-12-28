@@ -68,9 +68,12 @@ whole, and the other gets `unsupported size` alone. So does an example behind
 
 ## The way back
 
-Suite 86 runs [written.lyr](written.lyr), which takes modules from Wire v1 to Wire v2 and
-back with `convert`. The way ends in the same bytes unless the text has something that Wire
-v2 [cannot say](../../../../coda/graph/wire.md#the-way-back), and then a line says what.
+Suite 86 runs [written.lyr](written.lyr). For a `coda` row it assembles the
+[graph fixture](../graph/README.md) once, takes it through Wire v1 and back
+and runs the original assembled bytes for each request. Other rows start in
+Wire v1 and go through Wire v2 and back with `convert`. If the text has
+something that Wire v2 [cannot say](../../../../coda/graph/wire.md#the-way-back),
+the row says what changes.
 
 | Table | A line | What it states |
 | --- | --- | --- |

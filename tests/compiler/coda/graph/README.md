@@ -1,4 +1,34 @@
-# Verifying, running, compiling and optimizing Wire v1
+# Verifying, running, compiling and optimizing Coda graphs
+
+The tables use the same module name for both formats. For a static
+[text of Wire v2](../../../../coda/graph/asm.md) such as
+[scattered](modules/scattered.coda), [modules.lyr](modules.lyr) assembles it
+once per suite and keeps a Wire v1 copy for the
+[comparison of both readers](../README.md#both-formats) and for `wrap`.
+[Suite 86](../wire/README.md#the-way-back) runs the assembled bytes directly.
+
+To move another fixture, start with a `file` row in
+[written.txt](../wire/written.txt). Check for direct readers, edits to JSON
+and expectations about the printed module. Keep invalid inputs in JSON.
+With the [tools](../../../../coda/README.md#try-it) in `P`, check the original
+bytes before replacing the file:
+
+```bash
+set -eo pipefail
+dir=$(mktemp -d)
+base=tests/compiler/coda/graph/modules/NAME
+"$P/convert" < "$base.json" > "$dir/old.cw"
+"$P/coda_dis" < "$dir/old.cw" > "$base.coda"
+"$P/coda_asm" < "$base.coda" > "$dir/new.cw"
+cmp "$dir/old.cw" "$dir/new.cw"
+"$P/convert" < "$dir/new.cw" | cmp "$base.json" -
+```
+
+Change the row to `NAME | coda` and update links. Suite 2 checks that both
+forms print the exact text. Suite 86 compares the bytes after a round trip,
+the passes and `narrow`. Run the suites that use the module too.
+
+## Verifier cases
 
 [Suite 3](verify.lyr) gives the [verifier of Wire v1](../../../../coda/graph/README.md)
 one module for each line of [cases.txt](cases.txt) and compares the exact answer: silence
@@ -91,12 +121,12 @@ the steps of `compile`.
 | [calls](modules/calls.json) | Calls with several results, tail calls, both types and a switch |
 | [moves](modules/moves.json) | An edge that swaps two values, recursion, and division |
 | [basics](modules/basics.json) | One operation in each function, and a call |
-| [late](modules/late.json) | A function with 17 inputs behind the one that calls it |
+| [late](modules/late.coda) | A function with 17 inputs behind the one that calls it |
 | [passing](modules/passing.json) | More inputs and results than aarch64 has registers for, in calls, tail calls and an export |
 | [spread](modules/spread.json) | One input and 17 results |
 | [costly](modules/costly.json) | Endless loops of transitions that take long |
 | [names](modules/names.json) | Two names with the same place in the table of names |
-| [literals](modules/literals.json) | The numbers on both sides of each length that WebAssembly has for a literal |
+| [literals](modules/literals.coda) | The numbers on both sides of each length that WebAssembly has for a literal |
 | [longer](modules/longer.json) | Words of 32 bits in operations on 64, where `extend_u` stands between. Includes literals on both sides of 0, results of operations, a sign, a loop, two arms, more words than registers and two i64 arguments that trade places at a tail call |
 | [products](modules/products.json) | The upper half of a product of 64 bits: beside the lower one, with a literal on either side, of a number with itself, with more values than registers and of what a call gives |
 | [scaled](modules/scaled.json) | Sums with a multiple of 2, 4 or 8, as a product or a shift, on either side and of both widths, up to the bits that go over the end. Beside them stand sums with other factors, a count of the whole width, a multiple that something else reads or that another block has, and a shift of 32 bits in a sum of 64 |
@@ -108,8 +138,8 @@ the steps of `compile`.
 | [sends](modules/sends.json) | Bytes for a stream from each end of the memory, behind waiting output and in the middle of units, and a run that ends with a status |
 | [flat](modules/flat.json), [held_places](modules/held_places.json), [held_atomics](modules/held_atomics.json), [held_vectors](modules/held_vectors.json) | Accesses of two and eight bytes, `copy` and `fill` at each end of the memory, over each other and between other actions; plus accesses of each width at the last literal that an instruction of aarch64 can hold and at the next one, where one side reads through a register what the other one wrote |
 | [data](modules/data.json) | Start data at both ends of the memory, two segments that touch, and the zeros around them |
-| [scattered](modules/scattered.json) | Segments a few bytes apart, on both sides of the distance at which [programs](../../../../coda/system/README.md#start-data) copy them apart, over the end of a page and at the end of the memory |
-| [unread](modules/unread.json) | Start data in a module without a load |
+| [scattered](modules/scattered.coda) | Segments a few bytes apart, on both sides of the distance at which [programs](../../../../coda/system/README.md#start-data) copy them apart, over the end of a page and at the end of the memory |
+| [unread](modules/unread.coda) | Start data in a module without a load |
 | [ranges](modules/ranges.json) | `copy` and `fill` of words and single bytes, up, down and at both ends of the memory, with all registers in use, and the wide accesses with values in registers, in slots and as literals |
 | [imports](modules/imports.json) | An import of each origin, with each type at the boundary |
 | [floats](modules/floats.json) | Each [operation on floats](../../../../coda/graph/floats.md) with each type. The bits of a NaN through memory, an edge and a call, a sum over a loop, and endless loops of the operations that take long |
@@ -121,8 +151,8 @@ the steps of `compile`.
 | [lightest](modules/lightest.json) | One word more than AArch64 has registers for, which has fewer uses than each of the others. So it is the one that goes to a slot |
 | [restored](modules/restored.json) | One to seven values that live across a call which can trap, and a recursion that keeps one |
 | [bits_carried](modules/bits_carried.json), [bits_words](modules/bits_words.json) | Words that are [only the bits of a float](../../../../coda/machine/README.md#words-that-are-bits-of-floats): at the ends of the memory, more of them than there are registers, on edges that swap them, with a NaN that is put right after its loop, and some that have to stay words |
-| [untouched](modules/untouched.json) | Floats that are only moved: over a call, around a loop and from a literal |
-| [made](modules/made.json) | Floats that no list of types and no literal names |
+| [untouched](modules/untouched.coda) | Floats that are only moved: over a call, around a loop and from a literal |
+| [made](modules/made.coda) | Floats that no list of types and no literal names |
 | [packed_lanes](modules/packed_lanes.json) | More vectors than there are registers, in slots, over a call and around a loop where each changes its place, and the one NaN in a lane. A digit for each lane says what it is, or 1 where it has the bits that it should |
 | [repaired_lanes](modules/repaired_lanes.json) | Vectors whose NaN is [put right](../../../../coda/graph/vectors.md#one-nan) by one test in WebAssembly: several of both shapes, more than can wait, one whose local gets a value from the memory before that, and one that both ways of a switch store |
 | [vectors_carried](modules/vectors_carried.json) | A vector that is only loaded and stored, so nothing else says that the module has [fewer pages](../../../../coda/graph/vectors.md#in-the-interpreter) |
@@ -139,44 +169,44 @@ the steps of `compile`.
 | [referred](modules/referred.json) | References in front of each pass, see [below](#passes) |
 | [atomics](modules/atomics.json) | Each [atomic form](../../../../coda/graph/atomics.md) with each width, a lock and a fence |
 | [atomic_each](modules/atomic_each.json) | Each operation of a read-modify-write and a compare-and-swap with each width, one value as every input, and more values around them than registers |
-| [fullest](modules/fullest.json) | The last bytes of the largest memory that the interpreter keeps |
+| [fullest](modules/fullest.coda) | The last bytes of the largest memory that the interpreter keeps |
 | [ordered](modules/ordered.json) | Atomic forms and fences in front of each pass, see [below](#passes) |
 | [threads](modules/threads.json), [crews](modules/crews.json) | [Threads](../../../../coda/graph/threads.md) with each way to use a handle, the orders that hand on a word, each kind of race, the room, the streams and the ends of a run. The second one has inputs of each type with and without a register, recursion in a thread, more threads than a tool can have at a time, streams that several threads use, a float and a vector over a `join`, and ends while others wait or run |
 | [pointed](modules/pointed.json) | A reference that no list of types names |
-| [through](modules/through.json) | A reference that is used twice, over a call and in blocks below its own |
+| [through](modules/through.coda) | A reference that is used twice, over a call and in blocks below its own |
 | [indirect](modules/indirect.json) | Calls through references right where the units or the room end, with inputs in other places and on the stack, and cycles of them whose charges show no bound |
 | [contended](modules/contended.json) | Two processes that change the same words with [atomic forms](../../../../coda/graph/atomics.md), as [programs for Linux](../linux/README.md) |
 | [together](modules/together.json) | The same with functions of C, as a [program on a Mac](../../../../lyren/build/tests/README.md) |
 | [called](modules/called.json) | The same kinds of calls as a [program of this machine](../../../../lyren/build/tests/README.md) |
-| [most](modules/most.json) | A memory of 1 GiB and its last bytes |
+| [most](modules/most.coda) | A memory of 1 GiB and its last bytes |
 | [top](modules/top.json) | The largest memory, which ends at 2^32: accesses, `copy` and `fill` at its end, at literals around 2^31, with more values than registers and at sums with literals behind 2^31 |
 | [distant](modules/distant.json) | Accesses at sums with literals behind comparisons that say enough for a [distance](../../../../coda/arch/x64/README.md#distances) and behind some that do not, over both ends of an i32, with sums that something else needs, and with more distances than one place of the table |
-| [made_once](modules/made_once.json) | Literals that a processor may make once for several uses: in one block, for a word of 64 bits, and in two arms where neither dominates the other |
+| [made_once](modules/made_once.coda) | Literals that a processor may make once for several uses: in one block, for a word of 64 bits, and in two arms where neither dominates the other |
 | [loop_literals](modules/loop_literals.json) | Literals that a processor may make in front of the loops that use them: one and several in a loop, more than it shares in two loops, one inside of the other, equal ones in front of and behind a loop, a switch on a comparison in block 0, a word of 64 bits beside one of 32 and a function with a call |
 | [loop_literals_checked](modules/loop_literals_checked.json) | The same in a loop with accesses that need no check, which stand behind where the literals were |
-| [wide_literals](modules/wide_literals.json) | Literals of 64 bits that a processor may keep behind the function: one for two arms, numbers that share one of their halves, the same number in a loop without a call and in one with a call, and more numbers than the lowerer has rows for |
+| [wide_literals](modules/wide_literals.coda) | Literals of 64 bits that a processor may keep behind the function: one for two arms, numbers that share one of their halves, the same number in a loop without a call and in one with a call, and more numbers than the lowerer has rows for |
 | [loops_beside_calls](modules/loops_beside_calls.json) | Literals of words and floats in loops without a call, in functions that call something in front of them, around them, on one of two ways to them or behind them, and words in loops with a call in each turn, one of them from a loop inside |
-| [inside](modules/inside.json), [reckoned](modules/reckoned.json) | Accesses right at the end of the memory behind a comparison, behind an access of another width, below one, and in a block that both answers of a comparison lead to, for a target that [leaves out checks](../../../../coda/machine/README.md#accesses-that-are-inside). In `reckoned` the address is only known by its parts: a base below what is left of the memory, the same with a multiple, sums and products that wrap, a value that is not greater than another one, and inputs of loops. Each has a neighbour for which the parts say too little |
-| [compared](modules/compared.json), [compared_floats](modules/compared_floats.json), [compared_vectors](modules/compared_vectors.json) | Switches on a comparison with literals behind it, for a lowerer that [moves the comparison](../../../../coda/machine/README.md#where-values-live) up to the switch: literals of both widths, the comparison read on an edge and behind the switch, literals read in a later block, two such blocks and a loop, a comparison of floats, which stays, and literals of vectors |
+| [inside](modules/inside.coda), [reckoned](modules/reckoned.json) | Accesses right at the end of the memory behind a comparison, behind an access of another width, below one, and in a block that both answers of a comparison lead to, for a target that [leaves out checks](../../../../coda/machine/README.md#accesses-that-are-inside). In `reckoned` the address is only known by its parts: a base below what is left of the memory, the same with a multiple, sums and products that wrap, a value that is not greater than another one, and inputs of loops. Each has a neighbour for which the parts say too little |
+| [compared](modules/compared.json), [compared_floats](modules/compared_floats.coda), [compared_vectors](modules/compared_vectors.json) | Switches on a comparison with literals behind it, for a lowerer that [moves the comparison](../../../../coda/machine/README.md#where-values-live) up to the switch: literals of both widths, the comparison read on an edge and behind the switch, literals read in a later block, two such blocks and a loop, a comparison of floats, which stays, and literals of vectors |
 | [bounded](modules/bounded.json) | Accesses at sums of a literal and a value that no comparison limits, but its own operation: a byte, half a word, a remainder, a mask, a shift or a product. Beside them are the same operations with too large a result or with a second operand that nobody knows, where the sum begins again at 0 |
-| [stacked](modules/stacked.json), [stacked_floats](modules/stacked_floats.json) | Values that can wait on the [stack of WebAssembly](../../../../coda/graph/webassembly.md): a load in front of a store and of a `write`, an address that is read again behind the value for it, an edge whose last value writes to a local, an i64 whose halves cancel, and floats that never were words |
+| [stacked](modules/stacked.json), [stacked_floats](modules/stacked_floats.coda) | Values that can wait on the [stack of WebAssembly](../../../../coda/graph/webassembly.md): a load in front of a store and of a `write`, an address that is read again behind the value for it, an edge whose last value writes to a local, an i64 whose halves cancel, and floats that never were words |
 | [lengths](modules/lengths.json) | A `copy` of each length up to 136 bytes by a distance, up or down, and a number for the words at both ends and in the middle of each |
-| [distances](modules/distances.json) | One `copy` of up to 3,001 bytes, up or down by 1 to 3,001 bytes, and a number for all words of the memory after it. A target may do long copies in another way than short ones, and those by a few bytes in a third one |
+| [distances](modules/distances.coda) | One `copy` of up to 3,001 bytes, up or down by 1 to 3,001 bytes, and a number for all words of the memory after it. A target may do long copies in another way than short ones, and those by a few bytes in a third one |
 | [top_long](modules/top_long.json) | A word of 64 bits in the largest memory |
-| [top_data](modules/top_data.json), [top_send](modules/top_send.json) | Start data on both sides of 2^31 and up to the last byte of the largest memory, and that byte for a stream |
+| [top_data](modules/top_data.coda), [top_send](modules/top_send.json) | Start data on both sides of 2^31 and up to the last byte of the largest memory, and that byte for a stream |
 | [shown](modules/shown.json) | Exports, imports, start data, references and functions that only a part of the exports needs, for [components](../component/README.md#what-stays) |
 | [shown_sums](modules/shown_sums.coda), [shown_peek](modules/shown_peek.coda), [shown_chosen](modules/shown_chosen.coda), [shown_step](modules/shown_step.json) | What some of these exports need of it, reduced by hand |
 | [texts](modules/texts.coda) | Exports with strings and what a host calls around them, for [components](../component/README.md#what-stays) |
 | [texts_echo](modules/texts_echo.coda), [texts_title](modules/texts_title.coda), [texts_count](modules/texts_count.coda) | What some of these exports need of it, reduced by hand |
 | [frames](modules/frames.json) | Functions that give back all room that they take, over branches, loops and calls |
-| [unlike](modules/unlike.json), [tilted](modules/tilted.json) | A function that takes 65,535 bytes of room on one way and fewer on the other, and one with 300 and 100 bytes |
+| [unlike](modules/unlike.coda), [tilted](modules/tilted.coda) | A function that takes 65,535 bytes of room on one way and fewer on the other, and one with 300 and 100 bytes |
 | [nested](modules/nested.json) | Two calls that fill the room, tail calls in a circle, and cycles of calls whose charges show no bound |
 | [wide](modules/wide.json) | More calls than a stack of 8 MiB holds, and all of them have room |
-| [charges](modules/charges.json) | Units and room in each size that an instruction of aarch64 can hold, and those that it cannot |
+| [charges](modules/charges.coda) | Units and room in each size that an instruction of aarch64 can hold, and those that it cannot |
 | [places](modules/places.json) | Addresses that are literals, checks behind a comparison, and a routine for a byte with all registers in use |
 | [spent](modules/spent.json), [pages](modules/pages.json) | All units of a program, with no memory and with 17 pages |
 | [streaks](modules/streaks.json) | Several bytes of the input or the output in a row, as words, as halves, in the wrong order, where the word is gone and others with one value take its register, and where units, room or bytes end in between |
-| [deep](modules/deep.json), [long](modules/long.json) | Many open calls, and more output than a buffer holds |
+| [deep](modules/deep.json), [long](modules/long.coda) | Many open calls, and more output than a buffer holds |
 | [unknown](modules/unknown.json) | An instruction that does not exist |
 
 A refusal tells little unless the same module without the fault is valid, so each module
@@ -259,7 +289,7 @@ For the module `window`, [windows.lyr](windows.lyr) gives the edit to a generato
 | [sought](modules/sought.json), [sought_words](modules/sought_words.json) | Loops that look for a byte: with one test and two limits, with three tests, with a byte that nobody knows and two ways into the loop, and with a switch over the byte. Beside them stand a loop with steps of two, one that goes on as long as it finds the byte, and one that asks for a byte from outside of the loop. The lines `sought_*` each break one condition, up to both sides of a number. The runs in data.txt have the byte at each end of a word, bytes behind it that a borrow makes look the same, limits less than a word away and the last word of the memory |
 | [sought_arms](modules/sought_arms.json) | Loops over bytes whose turns go one of two ways, by `lt_u` in both orders, by `eq` and by a switch, with writes, calls and a trap on the ways. Only the last one leads from the test to the next block itself, so `seek` may change no other |
 | [sought_beside](modules/sought_beside.json) | A loop that looks for a byte while another [thread](../../../../coda/graph/threads.md) writes the second one behind it. Nothing races, and `seek` would read both in one word |
-| [fitting](modules/fitting.json), [fitting_assured](modules/fitting_assured.json), [fitting_placed](modules/fitting_placed.json) | Loops that [ask in front](../../../../coda/graph/assured.md) whether their addresses are inside: with an item each turn, every second one, a literal number of turns, a first turn that comes from outside, a value that is read behind the loop, writes between the checks, an access behind a condition, and a number that bounds the index beside a value. Beside them stand a base that changes, a long loop with one check, a way out from the middle whose value is read behind the loop, a loop that compares nothing with its index and a comparison with a sign. The runs have a base that wraps to a valid address and one that ends right at the memory. In `fitting_placed` each block stands behind those that dominate it, which is their order in Wire v2. The module `crowded` has one more such loop, and [crowded.lyr](crowded.lyr) says what EDIT does to it |
+| [fitting](modules/fitting.json), [fitting_assured](modules/fitting_assured.json), [fitting_placed](modules/fitting_placed.coda) | Loops that [ask in front](../../../../coda/graph/assured.md) whether their addresses are inside: with an item each turn, every second one, a literal number of turns, a first turn that comes from outside, a value that is read behind the loop, writes between the checks, an access behind a condition, and a number that bounds the index beside a value. Beside them stand a base that changes, a long loop with one check, a way out from the middle whose value is read behind the loop, a loop that compares nothing with its index and a comparison with a sign. The runs have a base that wraps to a valid address and one that ends right at the memory. In `fitting_placed` each block stands behind those that dominate it, which is their order in Wire v2. The module `crowded` has one more such loop, and [crowded.lyr](crowded.lyr) says what EDIT does to it |
 | [ahead](modules/ahead.json), [ahead_twice](modules/ahead_twice.json) | Loops that test their numbers against limits: two neighbours with a step that nobody knows, a loop that counts down by a comparison and one that does so by a switch, one with an early way out, and one with products and two limits. Beside them stand loops that need a value behind an early way out, have two jumps back, call a function, go down with their number, write in their first block or choose between two ways, and all of those stay. The runs in data.txt have too few rounds, the last number at its limit and one behind it, and sums that wrap |
 | [abreast](modules/abreast.json), [abreast_twice](modules/abreast_twice.json) | Loops over numbers side by side: a product and a sum with a value of the caller, a square root and a quotient while a number counts down, words with a load behind a store, a copy to the place in front, and one value for all. Beside them stand a copy to the place behind, numbers that differ from round to round, two widths, and a step that is wider than the access, and all of those stay. Each adds up the memory at the end. In vectors.txt the two lists are apart, the same, or overlap by parts of a vector, the rounds are too few or no multiple of four, and some numbers are a NaN with bits of its own |
 | [across](modules/across.json), [across_twice](modules/across_twice.json) | Loops around others whose rounds each make one number: weights over neighbours with a 0 in place of those behind the end and of a sum below 0, in both widths, and words that go back to their place. Beside them stand a round that reads what a later one writes, and a store in front of a switch, and all of those stay. In vectors.txt the ranges overlap, end in the middle of a vector, behind the memory or nowhere, and the rounds are too few |
@@ -287,7 +317,7 @@ For the module `window`, [windows.lyr](windows.lyr) gives the edit to a generato
 | [carried](modules/carried.json), [carried_dropped](modules/carried_dropped.json) | Inputs of a loop that never change go. Two that swap stay |
 | [forwarded_inputs](modules/forwarded_inputs.json) | Input 2 waits for 7, then for its replacement 3. An unreachable edge has no say. Changing the last argument to block 2 keeps both inputs of the loop |
 | [join_inputs](modules/join_inputs.json) | Each list starts with two copies of value 0. The first three results need the first value, the first disagreement and the rest of the list respectively. Only the fourth input of the join can go |
-| [queued_inputs](modules/queued_inputs.json) | When 3 becomes 0, input 4 goes on the stack. When 2 then becomes 1, input 4 still needs to hear when 1 becomes 0 in the next round |
+| [queued_inputs](modules/queued_inputs.coda) | When 3 becomes 0, input 4 goes on the stack. When 2 then becomes 1, input 4 still needs to hear when 1 becomes 0 in the next round |
 | [paired_prefix](modules/paired_prefix.json) | Case 1 alone gives both halves of the same word. Its lower half also comes from the default edge. Giving value 2 for the upper half in case 1 leaves no pair |
 | [later_literal](modules/later_literal.json) | Block 3 uses the value of block 2. When that value becomes a literal in the next round, only block 2 gains a literal |
 | [chain](modules/chain.json), [chain_straight](modules/chain_straight.json) | Blocks join, two empty ones go, and an endless empty loop stays |
@@ -330,7 +360,7 @@ For the module `window`, [windows.lyr](windows.lyr) gives the edit to a generato
 | [growth](modules/growth.json) | Six calls to a heavier function just fit into the half that a module may grow by. With one charge less they do not, and the light calls still go |
 | [detours](modules/detours.json), [detours_taken](modules/detours_taken.json) | Edges with literals pass one block, two and eight, with their charges, output and a division by 0, to a case, to a default and to a place that others reach too. They stay in front of the first block of a loop, a call, a ninth operation, a 33rd instruction, a number that nobody knows and a value that is needed later |
 | [threaded](modules/threaded.json), [threaded_after](modules/threaded_after.json), [thread_actions](modules/thread_actions.json) | The numbers 1 and 0 of a test decide the next switch, and the one behind it. A literal of the passed block that is needed later moves to the first block |
-| [doubled](modules/doubled.json) | Three blocks add a number to itself six times each. To follow both operands each time would take 262,144 steps for one edge |
+| [doubled](modules/doubled.coda) | Three blocks add a number to itself six times each. To follow both operands each time would take 262,144 steps for one edge |
 | [foreign](modules/foreign.json), [foreign_local](modules/foreign_local.json) | Calls of an import that nobody reads, that repeat and that get one number stay as they are, and so does an import that nothing calls. In the second module `peek` is an ordinary function, and the same passes change each of these calls |
 | [inexact](modules/inexact.json), [inexact_less](modules/inexact_less.json) | With floats, only two equal operations with the same order of operands become one, and an unused one goes unless it can trap. x + 0, x * 1, x - x, x / x, sums in another order, and sums of literals stay. In `round` the root moves but the product takes the previous result and stays |
 | [coefficients](modules/coefficients.json), [coefficients_once](modules/coefficients_once.json) | In `scale` the loop adds twice a square root divided by an input. All six instructions that make this number move together. In `checked` the root moves but the two conversions to words stay behind their charges |
@@ -489,7 +519,7 @@ modules](../../../../coda/graph/halves.md) to the module that it reads. A line o
   is lost or low halves with a sign. A stated run has to give another answer for each. Its
   form is `NAME | OLD => NEW | MODULE | REQUEST`.
 
-[taken](modules/taken.json) has two names already that the program wants for itself.
+[taken](modules/taken.coda) has two names already that the program wants for itself.
 
 ## Generated modules
 

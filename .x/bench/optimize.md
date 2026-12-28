@@ -45,7 +45,7 @@ What went wrong on the way: with fewer walks two of the wrong lowerers in the
 [lists of mistakes](../../tests/compiler/coda/linux/README.md#mistakes) had nothing left to
 replace, and two more did nothing wrong any more. Each has a mistake again that its test
 notices. One of them needed a
-[module of its own](../../tests/compiler/coda/graph/modules/tilted.json), whose two ways take
+[module of its own](../../tests/compiler/coda/graph/modules/tilted.coda), whose two ways take
 100 and 300 bytes.
 
 ## All passes in one request · 2026-12-28

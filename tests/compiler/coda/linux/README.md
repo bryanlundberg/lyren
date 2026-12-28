@@ -37,11 +37,11 @@ has to give the same program.
 [programs.txt](programs.txt) states what the interpreter does not say: the exit
 status and the line on stderr. Its lines end a budget exactly or one unit too
 early, fill the stack, and use all pages. Those with the module
-[owing](../graph/modules/owing.json) run out of units while the code still
+[owing](../graph/modules/owing.coda) run out of units while the code still
 [owes](../../../../coda/arch/x64/README.md#units) some, right before a check, an access or
-a tail call that would trap or go on. The module [filled](../graph/modules/filled.json)
+a tail call that would trap or go on. The module [filled](../graph/modules/filled.coda)
 fills the buffer of the output more than once, and
-[copied](../graph/modules/copied.json) that of the input. The line has `A times 300000`
+[copied](../graph/modules/copied.coda) that of the input. The line has `A times 300000`
 for a long input or output of one byte. The module [edges](../graph/modules/edges.json)
 writes a word and reads its bytes, and divides the smallest numbers by -1. The module
 [streaks](../graph/modules/streaks.json) moves [several bytes at
@@ -186,7 +186,7 @@ NAME | MODULE | REQUEST | END
 
 Every target has the lines of programs.txt with
 [start data](../../../../coda/system/README.md#start-data), from the module
-[scattered](../graph/modules/scattered.json) and from two of limits.lyr with much of it.
+[scattered](../graph/modules/scattered.coda) and from two of limits.lyr with much of it.
 
 The file of a target says whether it `binds` [imports](../../../../coda/system/README.md#imports).
 A target that does runs [imports.txt](imports.txt), whose form is that of flat.txt. The

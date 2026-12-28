@@ -54,7 +54,7 @@ what the other way must bring.
 
 In [hash](../graph/modules/hash.json), `mix` uses its first input between
 two calls to `rotate`. Recording only the last call loses that input. In
-block 2 of `ways` in [through](../graph/modules/through.json), the product
+block 2 of `ways` in [through](../graph/modules/through.coda), the product
 immediately before the call must survive it. Starting the result range one
 value too early loses the product.
 

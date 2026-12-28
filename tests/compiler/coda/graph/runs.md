@@ -34,7 +34,7 @@ an end of the memory. The suite also builds it with a copy that overwrites bytes
 reads them, and it has to notice that.
 
 Those of [data.txt](data.txt) read the [start data](../../../../coda/graph/data.md) of
-[data](modules/data.json), [scattered](modules/scattered.json) and
+[data](modules/data.json), [scattered](modules/scattered.coda) and
 [byte_sum](modules/byte_sum.json) and go all of these ways, too. The suite also gives
 the interpreter the longest segment that it can keep and one with a byte more. The
 programs for [Linux](../linux/README.md) and [macOS](../machine/README.md) have start
