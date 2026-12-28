@@ -1,10 +1,11 @@
 // Boundary limbs, odd and even unrolled loop lengths, shift edge cases and the
 // multiplication and division cutovers (few = 48, far = 96).
 let env.core.(
-  effect.(attempt, fail),
+  array.(vec),
+  effect.(attempt, fail, state),
   failure.(oom, zero_divisor),
-  mem.(alloc, ref),
-  num.(u32),
+  mem.(alloc, mut, ref),
+  num.(u32, u64),
   result.(err, ok),
   text.(str, string),
 )
@@ -12,6 +13,8 @@ let env.std.(
   num.(hexadecimal),
   num.big,
   num.big.(big),
+  num.limbs,
+  option.(none, some),
   testing.(expect, it, missed, suite),
 )
 
@@ -97,6 +100,27 @@ let main :=
       check_div_cutover 95
       check_div_cutover 96
       check_div_cutover 97
+    with it "takes exact square roots around squares and top-word boundaries"
+      check_small_roots ()
+      check_root_limbs 1
+      check_root_limbs 2
+      check_root_limbs 4
+      check_root_limbs 8
+      check_root_limbs 32
+      check_root_limbs 64
+    with it "normalizes padded limb rows and agrees across 15, 16 and 17-limb roots"
+      check_padded_zero 1
+      check_padded_zero 3
+      check_padded_zero 4
+      check_padded_zero 5
+      check_padded_root 0 9  3 "1:3"
+      check_padded_root 0 16 4 "1:4"
+      check_padded_root 1 1  2 "1:4294967296"
+      check_root_limbs 15
+      check_root_limbs 16
+      check_root_limbs 17
+    with it "finds exact gcds across zero, coprime, shared-power and Fibonacci pairs"
+      check_gcds ()
 
 let check_carry : u32 -> () / missed, alloc, fail oom :=
   | n -> (
@@ -134,6 +158,97 @@ let check_div_cutover : u32 -> () / missed, alloc, fail oom :=
     let want := "${shown (base |> big.plus (big.of 3))} 4";
     expect (div_pair num d) want
   )
+
+let check_small_roots : () -> () / missed, alloc, fail oom :=
+  | () -> (
+    expect (root_hex (big.of 0)) "0";
+    expect (root_hex (big.of 1)) "1";
+    expect (root_hex (big.of 2)) "1";
+    expect (root_hex (big.of 3)) "1";
+    expect (root_hex (big.of 4)) "2";
+    let u64_max := big.of_u64 0xffffffffffffffff;
+    let u64_hi  := u64_max |> big.plus (big.of 1);
+    expect (root_hex u64_max) "ffffffff";
+    expect (root_hex u64_hi)  "100000000"
+  )
+
+let check_root_limbs : u32 -> () / missed, alloc, fail oom :=
+  | n -> (
+    let one  := big.of 1;
+    let top  := (one |> big.doubled (64 * n)) |> big.less one;
+    let edge := (one |> big.doubled (32 * n)) |> big.less one;
+    expect (root_hex top) (shown edge);
+    let low_s := one |> big.doubled (32 * n - 1);
+    check_around_square low_s;
+    let mid_s := (low_s |> big.plus (one |> big.doubled (16 * n))) |> big.plus one;
+    check_around_square mid_s;
+    check_around_square edge
+  )
+
+let check_around_square : ref big -> () / missed, alloc, fail oom :=
+  | s -> (
+    let one := big.of 1;
+    let sq  := s |> big.power 2;
+    expect (root_hex (sq |> big.less one)) (shown (s |> big.less one));
+    expect (root_hex sq) (shown s);
+    expect (root_hex (sq |> big.plus one)) (shown s)
+  )
+
+let check_padded_zero : u32 -> () / missed, alloc, fail oom :=
+  | n -> (
+    let zs := limbs.zeros n;
+    expect "${vec.len (limbs.root (vec.view zs))}" "0"
+  )
+
+let check_padded_root : u32 -> u64 -> u32 -> str -> () / missed, alloc, fail oom :=
+  | i v pad_len want -> (
+    let xs := mut (limbs.zeros (i + 1 + pad_len));
+    set_limb i v xs;
+    let r := limbs.root (vec.view xs);
+    expect "${vec.len r}:${limbs.digit 0 (vec.view r)}" "${want}"
+  )
+
+let set_limb : u32 -> u64 -> mut {r} (vec u64) -> () / state r :=
+  | i v xs when i < vec.len xs -> (
+    xs[i] := v;
+  )
+  | _ _ _ -> ()
+
+let check_gcds : () -> () / missed, alloc, fail oom :=
+  | () -> (
+    let zero := big.of 0;
+    let (a, b) := fib_pair 240 (big.of 1) (big.of 2);
+    let three := big.of 3;
+    let shift := big.of 1 |> big.doubled 64;
+    expect (gcd_hex zero zero) "0";
+    expect (gcd_hex zero a)    (shown a);
+    expect (gcd_hex a    zero) (shown a);
+    expect (gcd_hex a    a)    (shown a);
+    expect (gcd_hex a b) "1";
+    expect (gcd_hex (a |> big.times three) (b |> big.times three)) "3";
+    expect (gcd_hex (a |> big.doubled 64) (b |> big.doubled 64)) (shown shift);
+    expect (gcd_hex (big.of 6) (b |> big.times (big.of 6))) "6";
+    let (c, d) := fib_pair 900 (big.of 1) (big.of 2);
+    expect (gcd_hex c d) "1";
+    expect (
+      gcd_hex (c |> big.doubled 128) (d |> big.doubled 128)
+    ) (shown (big.of 1 |> big.doubled 128))
+  )
+
+let fib_pair : u32 -> big -> big -> (big, big) / alloc, fail oom :=
+  | 0 a b -> (a, b)
+  | n a b -> (
+    let c := a |> big.plus b;
+    fib_pair (n - 1) b c
+  )
+
+let root_hex : ref big -> string / alloc, fail oom :=
+  | x -> match big.root x with
+    | some r -> shown r
+    | none   -> "none"
+
+let gcd_hex : ref big -> ref big -> string / alloc, fail oom :=
+  | x y -> shown (x |> big.gcd y)
 
 let hex : str -> big / alloc, fail oom :=
   | text -> match big.parse_in hexadecimal text with
