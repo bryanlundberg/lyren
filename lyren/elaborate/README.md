@@ -1,14 +1,13 @@
 # Next-dialect checking
 
-This library checks a complete next-dialect tree from the
-[syntax library](../syntax/) without running it. It covers the fragment
-that [pure guards](../.x/spec/06-guards.md) need: typed clauses, nominal
-types, options, shared and exclusive loans, effects and ownership. S0,
-C0 and the [dependent checker](../compiler/dependent/) keep their own
+This library checks a complete next-dialect tree from the [syntax library](../syntax/)
+without running it. It covers the fragment that [pure guards](../.x/spec/06-guards.md)
+need: typed clauses, nominal types, options, shared and exclusive loans, effects and
+ownership. S0, C0 and the [dependent checker](../compiler/dependent/) keep their own
 rules.
 
-[lyr check](../build/next.md) runs
-the filters below on a file or on several that it joins.
+[lyr check](../build/next.md) runs the filters below on a file or on several that it
+joins.
 
 The parse filter builds a tree image for the checker. The files in
 [parse.files](parse.files) give the source order. The filter reads
@@ -25,11 +24,10 @@ function with [dictionaries](dictionaries.md) an input for each.
 [rereading.lyr](rereading.lyr) which declarations an edit
 [leaves alone](../syntax/reread.md).
 
-The checker comes in two units, since one does not fit the wide
-compiler's limits with room for more rules. The first checks scopes,
-types, effects and ownership and writes a *checked image*. The second,
-the settling filter, reads that image with the tree image, makes the
-checks that need only finished types and prints the verdict.
+The checker comes in two units, since one does not fit the wide compiler's limits with
+room for more rules. The first checks scopes, types, effects and ownership and writes a
+*checked image*. The second, the settling filter, reads that image with the tree image,
+makes the checks that need only finished types and prints the verdict.
 
 A written function type gives a leading field path its receiver. For example,
 `let side : mut (left : u32, right : u32) -> mut u32 := .right` checks as
@@ -462,25 +460,23 @@ For an order that an atomic operation may not have, `order` gives what takes it,
 success order of a failed comparison and the orders that fit. These are asked of the
 rules in [atomics.lyr](atomics.lyr) themselves, so the text cannot part from them.
 
-In a clause of a handler, `resumed` is at the second use of the rest.
-`dropped` is at a path that never calls the rest, `hole_rest` at a `_` written for it
-and `lost_rest` at a name for the rest of an operation that never comes back.
-[handlers.lyr](handlers.lyr) tells them apart by the detail of the word that it leaves.
-`spends` gives the type and the name of what a clause uses up from outside, though each
-request runs it again.
+In a clause of a handler, `resumed` is at the second use of the rest. `dropped` is at a
+path that never calls the rest, `hole_rest` at a `_` written for it and `lost_rest` at a
+name for the rest of an operation that never comes back. [handlers.lyr](handlers.lyr)
+tells them apart by the detail of the word that it leaves. `spends` gives the type and
+the name of what a clause uses up from outside, though each request runs it again.
 `leaves` gives the failures of a clause, or else the operation that never comes back,
-and `lacks` what a clause answers and the computation of the handler does not name,
-with `*` behind a request to the host, which the row behind the result may have to
-name too, and `+` behind an operation whose entry takes types that are not known there.
-No clause may fail, so `leaves` advises to handle it there and names no row.
-`letter_has` gives a request or a failure that a letter would hold although a row of the
-function names it beside that letter, and `letter_may` the same where the effects only
-have a letter that may stand for it. The marks behind them are those of
-`lacks`. The letter pairs keep an operation without its types, so with `+` the message
-asks for them without spelling them.
-`no_dictionary` and `two_dictionaries` give the type of the dictionary that a call leaves
-out, `same_dictionary` that of a second canonical one, and `foreign_dictionary` that of one
-in a module that does not own it.
+and `lacks` what a clause answers and the computation of the handler does not name, with
+`*` behind a request to the host, which the row behind the result may have to name too,
+and `+` behind an operation whose entry takes types that are not known there. No clause
+may fail, so `leaves` advises to handle it there and names no row. `letter_has` gives a
+request or a failure that a letter would hold although a row of the function names it
+beside that letter, and `letter_may` the same where the effects only have a letter that
+may stand for it. The marks behind them are those of `lacks`. The letter pairs keep an
+operation without its types, so with `+` the message asks for them without spelling
+them. `no_dictionary` and `two_dictionaries` give the type of the dictionary that a call
+leaves out, `same_dictionary` that of a second canonical one, and `foreign_dictionary`
+that of one in a module that does not own it.
 
 Two loans whose regions differ are spelled alike, so their types would say nothing.
 `apart` gives the names of the region that is wanted and of the one that was found, and
