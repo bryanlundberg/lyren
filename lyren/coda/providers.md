@@ -62,8 +62,19 @@ frame of the function that makes it, and only the first `arena` of a constant of
 `provider` has a slot of its own. So a function that makes a counter in its frame, and
 whose result or failure can hold a provider or a function, is refused as
 `unsupported memory` at the `arena`, in every mode and with or without a scope. That
-takes in a constant with a second `arena` and one that holds providers in an array. What
-a function gives from an input or a constant is still there.
+takes in a constant with a second `arena` and one that holds providers in an array.
 
-The checker refuses the other ways out: writes through a `mut` input or a cell, a vector
-that leaves its arena, and a returned closure that names a local one.
+What a function gives from an input or a constant is still there. Only the types are
+asked, though, so a function that makes a counter for itself and passes on a `cell`, a
+`ref`, a slice or a vector of providers is refused as well. A sum that names itself
+holds what its constructors hold, so a list of numbers holds no provider. The walk goes
+12 types deep and takes what lies deeper to hold one. Sums that name one another through
+`option (box …)` take three of these each, so a chain of five is refused.
+
+The checker refuses the other ways out: a vector that leaves its arena, a returned
+closure that names a local one, and a write of `arena n` into a place of the caller, as
+in `slot := arena n`, `mem.replace slot (some (arena n))`, `cell.set c (some (arena n))`
+and `vector.push (arena n) xs`. Only the checker stops these writes, since no result or
+failure shows them, and it calls three of the four `unsupported` rather than rejected.
+Once it takes one of them, the lowering has to refuse it too. The `arena_*_caller`
+attacks on [ownership](../../tests/soundness/ownership) fail on that day.

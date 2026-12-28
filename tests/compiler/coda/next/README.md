@@ -244,10 +244,14 @@ Suite 75 tests [`next_coda`](../../../../lyren/coda/README.md) end-to-end.
    in the frame of a function that has ended: passed down in `counter_passed_down`, given
    back from an input in `counter_given_back`, given by a function for a constant in
    `counter_constant`, and made and kept in `counter_kept`. Each fills its arena after
-   another call has taken the stack. The `counter_` rows of [refusals.txt](refusals.txt)
-   give the counter of their own frame instead, in each form that the checker takes, also
-   from a constant that holds it in an array or makes a second one. Before the refusal they
-   were accepted, and a vector or a scope then counted in that other call's frame.
+   another call has taken the stack. `counter_beside_list` gives a list, which names
+   itself and holds no provider, as `scratch_beside_list` and `scratch_beside_sums` of
+   [memory_programs.txt](memory_programs.txt) do in a library. The rows of
+   [counter_refusals.txt](counter_refusals.txt) make a counter where the result or a
+   failure can hold a provider: their own counter in each form that the checker takes,
+   also from a constant that holds it in an array or makes a second one, or only what an
+   input holds. Before the refusal they were accepted, and those that give their own
+   counter then counted in another call's frame.
    [frames.lyr](frames.lyr) runs 10,000,000 tail calls that pass an
    array and 1,000,000 that make a cell and an array, each in 64 bytes of room, and
    1,000,000 tail calls of a generic function over an array in 192. It gives a program one
@@ -276,10 +280,11 @@ Suite 75 tests [`next_coda`](../../../../lyren/coda/README.md) end-to-end.
    itself through a box. The next search starts at `nums` and must visit
    it again. Reusing the first search's marks gives `limit depth` at
    `box nil` instead of the required memory refusal.
-5. Every module in [refusals.txt](refusals.txt) and in
+5. Every module in [refusals.txt](refusals.txt), in
    [partial_refusals.txt](partial_refusals.txt), which has some of partial
-   applications, is accepted by `lsp_settle` and refused cleanly by `next_coda` with
-   exit 1 and the expected verdict and source offset. In `callback_width` the last input is a `u128`. It is a
+   applications, and in [counter_refusals.txt](counter_refusals.txt) is accepted by
+   `lsp_settle` and refused cleanly by `next_coda` with exit 1 and the expected
+   verdict and source offset. In `callback_width` the last input is a `u128`. It is a
    leaf for [frame planning](../../../../lyren/coda/ref_plan.lyr) but too
    wide for [lowering](../../../../lyren/coda/types.lyr). Skipping that
    check moves the diagnostic from the lambda to the declaration of `read`.
@@ -289,7 +294,7 @@ Suite 75 tests [`next_coda`](../../../../lyren/coda/README.md) end-to-end.
    [`inst_constructors`](instance_programs.txt) is the control, whose guesses are right.
 6. [formats.lyr](formats.lyr) asks `next_coda` for each program above in Wire v2 too and
    compares it with what `//coda/graph:convert` makes of the JSON, byte by byte. The
-   cases in `refusals.txt` have to fail alike. [Suite 84](../api/README.md) checks
+   cases of both refusal tables have to fail alike. [Suite 84](../api/README.md) checks
    World mode. A generated module of 507 functions leaves one byte free in the
    JSON buffer. Changing its last factor from 13 to 113 or 1113 makes the final
    three bytes fill or cross the limit. In each case only `limit steps@0` may

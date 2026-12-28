@@ -111,9 +111,9 @@ let fr_has_scopes : bytes -> bool :=
 // through the node records, as fr_count_texts does.
 //
 // Code that nothing reaches cannot use up the limit on depth here. The walk of
-// coda_needs_no_slots goes down only from a tuple or a constructor into a part, a tree of
-// more than syntax_height_limit levels is refused, and the 14 tuples in one another that
-// it leaves room for take 70 of the 240 frames.
+// coda_needs_no_slots goes down only from a tuple or a constructor into a part, a tree
+// of more than syntax_height_limit levels is refused, and the 14 tuples in one another
+// that it leaves room for take 70 of the 240 frames.
 let fr_find_scopes : bytes -> bytes -> bytes -> u32 -> u32 -> u32 :=
   | b e f node last -> match node < last with
     | false -> 0
@@ -139,87 +139,98 @@ let coda_scope_selects : bytes -> bytes -> u32 -> bool :=
 // result or in a failure. Whatever it gives from an input or a constant is still there.
 // This is asked for each counter in a frame, also of a constant, since only the first
 // `arena` of a constant of type `provider` has a slot of its own.
+//
+// The walk keeps the declared types that it has met in the list of coda_validate_type,
+// which is empty while a function is lowered, and empties it again.
 let coda_frame_counter : bytes -> bytes -> u32 -> u32 :=
-  | e f at -> match true with
-    | _ when coda_holds_provider e (fr_fn_res_ty f) 0 at ->
-      unsupported e missing_memory at
-    | _ when coda_fail_holds_provider e f 0 (load_word f eff_fn_meta_base) at ->
-      unsupported e missing_memory at
-    | _ -> fr_alloc_slot e f 4 4 at
+  | e f at -> (
+    let given := coda_gives_provider e f at;
+    let _     := store_word f coda_val_count_off 0;
+    match given with
+      | true  -> unsupported e missing_memory at
+      | false -> fr_alloc_slot e f 4 4 at
+  )
+
+let coda_gives_provider : bytes -> bytes -> u32 -> bool :=
+  | e f at -> match coda_holds_provider e f (fr_fn_res_ty f) 0 at with
+    | true  -> true
+    | false ->
+      coda_fail_holds_provider e f 0 (load_word f eff_fn_meta_base) at
 
 let coda_fail_holds_provider : bytes -> bytes -> u32 -> u32 -> u32 -> bool :=
   | e f i count at -> match i < count with
     | false -> false
     | true  -> (
       let failed := load_word f (eff_fn_row_base + i * 4);
-      match coda_holds_provider e failed 0 at with
+      match coda_holds_provider e f failed 0 at with
         | true  -> true
         | false -> coda_fail_holds_provider e f (i + 1) count at
     )
 
 // Whether a value of type ty can have a provider in it. A function may have captured
-// one, and a recursive sum counts as one that has.
-let coda_holds_provider : bytes -> u32 -> u32 -> u32 -> bool :=
-  | e ty depth at -> (
+// one. A type that goes deeper than the walk counts as one that has.
+let coda_holds_provider : bytes -> bytes -> u32 -> u32 -> u32 -> bool :=
+  | e f ty depth at -> (
     let t := resolve e ty;
     match true with
       | _ when t = 0      -> false
       | _ when 12 < depth -> true
       | _ -> match type_kind e t with
-        | 6 when 0 < fields_of e t ->
-          coda_fields_hold_provider e (fields_of e t) (depth + 1) at
-        | 6  -> coda_holds_provider e (type_second e t) (depth + 1) at
-        | 7  -> coda_holds_provider e (type_first  e t) (depth + 1) at
-        | 8  -> coda_holds_provider e (type_first  e t) (depth + 1) at
-        | 9  -> coda_holds_provider e (type_first  e t) (depth + 1) at
+        | 6  -> coda_named_holds_provider e f t (depth + 1) at
+        | 7  -> coda_holds_provider e f (type_first e t) (depth + 1) at
+        | 8  -> coda_holds_provider e f (type_first e t) (depth + 1) at
+        | 9  -> coda_holds_provider e f (type_first e t) (depth + 1) at
         | 10 -> true
-        | 15 -> coda_holds_provider       e (type_first     e t) (depth + 1) at
-        | 27 -> coda_fields_hold_provider e (coda_fields_of e t) (depth + 1) at
-        | 28 -> coda_holds_provider       e (type_first     e t) (depth + 1) at
-        | 29 -> coda_holds_provider       e (type_first     e t) (depth + 1) at
-        | 30 -> coda_holds_provider       e (type_first     e t) (depth + 1) at
+        | 15 -> coda_holds_provider e f (type_first e t) (depth + 1) at
+        | 27 -> coda_holds_provider e f (type_first e t) (depth + 1) at
+        | 28 -> coda_holds_provider e f (type_first e t) (depth + 1) at
+        | 29 -> coda_holds_provider e f (type_first e t) (depth + 1) at
+        | 30 -> coda_holds_provider e f (type_first e t) (depth + 1) at
         | 31 -> true
-        | 33 -> coda_pair_holds_provider e t (depth + 1) at
-        | 43 -> coda_sum_holds_provider  e t (depth + 1) at
-        | 44 -> coda_pair_holds_provider e t (depth + 1) at
-        | 46 -> coda_holds_provider e (type_first e t) (depth + 1) at
+        | 33 -> coda_pair_holds_provider  e f t (depth + 1) at
+        | 43 -> coda_named_holds_provider e f t (depth + 1) at
+        | 44 -> coda_pair_holds_provider  e f t (depth + 1) at
+        | 46 -> coda_holds_provider e f (type_first e t) (depth + 1) at
         | _  -> false
   )
 
-let coda_sum_holds_provider : bytes -> u32 -> u32 -> u32 -> bool :=
-  | e t depth at -> (
-    let index := type_second e t;
-    match true with
-      | _ when family_record e index ->
-        coda_fields_hold_provider e (fields_of e t) depth at
-      | _ when 0 < sum_shape e index -> true
-      | _ -> coda_ctors_hold_provider e t (first_constructor e index) depth at
-  )
+// A record, a sum or another declared type, which may name itself through a box or a
+// vector. One that the walk has met holds nothing that the walk does not find there.
+let coda_named_holds_provider : bytes -> bytes -> u32 -> u32 -> u32 -> bool :=
+  | e f t depth at -> match true with
+    | _ when coda_val_record e f t -> false
+    | _ when 0 < fields_of e t     ->
+      coda_fields_hold_provider e f (fields_of e t) depth at
+    | _ when type_kind e t = 6     ->
+      coda_holds_provider e f (type_second e t) depth at
+    | _ when family_record e (type_second e t) -> false
+    | _ -> coda_ctors_hold_provider e f t
+      (first_constructor e (type_second e t)) depth at
 
-let coda_pair_holds_provider : bytes -> u32 -> u32 -> u32 -> bool :=
-  | e t depth at -> match coda_holds_provider e (type_first e t) depth at with
+let coda_pair_holds_provider : bytes -> bytes -> u32 -> u32 -> u32 -> bool :=
+  | e f t depth at -> match coda_holds_provider e f (type_first e t) depth at with
     | true  -> true
     | false -> match type_second e t with
       | 0 -> false
-      | _ -> coda_holds_provider e (type_second e t) depth at
+      | _ -> coda_holds_provider e f (type_second e t) depth at
 
-let coda_fields_hold_provider : bytes -> u32 -> u32 -> u32 -> bool :=
-  | e field depth at -> match field with
+let coda_fields_hold_provider : bytes -> bytes -> u32 -> u32 -> u32 -> bool :=
+  | e f field depth at -> match field with
     | 0 -> false
-    | _ -> match coda_holds_provider e (field_type e field) depth at with
+    | _ -> match coda_holds_provider e f (field_type e field) depth at with
       | true  -> true
-      | false -> coda_fields_hold_provider e (next_field e field) depth at
+      | false -> coda_fields_hold_provider e f (next_field e field) depth at
 
-let coda_ctors_hold_provider : bytes -> u32 -> u32 -> u32 -> u32 -> bool :=
-  | e t ctor depth at -> match ctor with
+let coda_ctors_hold_provider : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> bool :=
+  | e f t ctor depth at -> match ctor with
     | 0 -> false
     | _ -> (
       let payload := coda_ctor_payload e ctor t at;
       let held    := match payload with
         | 0 -> false
-        | _ -> coda_holds_provider e payload depth at;
+        | _ -> coda_holds_provider e f payload depth at;
       match held with
         | true  -> true
-        | false -> coda_ctors_hold_provider e t
+        | false -> coda_ctors_hold_provider e f t
           (later_constructor e (type_second e t) ctor) depth at
     )
