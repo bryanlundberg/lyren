@@ -38,18 +38,42 @@ let {super} spend_at : bytes -> u32 -> u32 -> u32 -> u32 :=
 // arguments, 1, 2 for unrestricted, or the key of a usage parameter q.
 // Save both the previous and requested multipliers on the call stack.
 // The latter is independent of what the register holds on return.
-let {super} push : bytes -> u32 -> (u32, u32) :=
+let {super} push : bytes -> u32 -> (u32, u32, u32, u32) :=
   | b m -> (
     let outer := load32 b 56;
     let _     := store32 b 56 m;
-    (outer, m)
+    let (widest, nearest) := enter_input b;
+    (outer, m, widest, nearest)
   )
 
-let {super} pop : bytes -> (u32, u32) -> u32 :=
+let {super} pop : bytes -> (u32, u32, u32, u32) -> u32 :=
   | b frame -> (
-    let (outer, expected) := frame;
+    let (outer, expected, widest, nearest) := frame;
     let _ := kernel_uses.verify_context b expected;
+    let _ := store32 b (arena.suspects b) widest;
+    let _ := store32 b (arena.suspects b + 4) nearest;
     store32 b 56 outer
+  )
+
+// The words of arena.suspects say which inputs without a limit take what is read here:
+// the outermost one, the innermost one and the one whose argument comes next. An input
+// is known by its name in the source. Only a message uses that.
+let enter_input : bytes -> (u32, u32) :=
+  | b -> (
+    let at      := arena.suspects b;
+    let widest  := load32 b at;
+    let nearest := load32 b (at + 4);
+    let next    := load32 b (at + 8);
+    let _       := match next with
+      | 0 -> 0
+      | _ -> (
+        let _ := match widest with
+          | 0 -> store32 b at next
+          | _ -> 0;
+        let _ := store32 b (at + 4) next;
+        store32 b (at + 8) 0
+      );
+    (widest, nearest)
   )
 
 // An empty environment has no local demand to record.
@@ -159,7 +183,92 @@ let {super} met : bytes -> u32 -> u32 -> u32 -> u32 -> bool :=
         store32 b (local + 16) 2
       )
       | _                                                     -> 0;
-    terms.honoured b usage local
+    let fits := terms.honoured b usage local;
+    let _    := match fits with
+      | true  -> 0
+      | false -> blame b env local body;
+    fits
+  )
+
+// If an erased input only breaks its usage because functions take it without a limit and
+// never use it, keep the names of such an input and its function for the message.
+let blame : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b env local body -> (
+    let at := arena.suspects b;
+    match load32 b (at + 12) with
+      | _ when arena.failed b  -> 0
+      | seen when seen = local ->
+        match kernel_uses.chooses b env (first b local) body with
+          | true  -> 0
+          | false -> match tell b (load32 b (at + 16)) with
+            | 0 -> tell b (load32 b (at + 20))
+            | _ -> 0
+      | _                      -> 0
+  )
+
+let tell : bytes -> u32 -> u32 :=
+  | b id -> match id with
+    | 0 -> 0
+    | _ -> (
+      let cell  := owner b id 1024 0;
+      let entry := second b cell;
+      let value := match tag_of b (first b entry) with
+        | 67 -> first b (first b entry)
+        | _  -> first b entry;
+      match tag_of b entry with
+        | 19 when is_idle b id value (second b entry) -> (
+          let _ := store32 b 36 id;
+          store32 b 40 (first b cell)
+        )
+        | _                                           -> 0
+    )
+
+// The cell (31) of the checked declaration that holds the name id: of all that start
+// before it the last one.
+let owner : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b id left best -> match left with
+    | 0 -> best
+    | _ -> (
+      let slot := arena.buckets b + (left - 1) * 4;
+      owner b id (left - 1) (last_before b id (load32 b slot) best)
+    )
+
+let last_before : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b id cell best -> match cell with
+    | 0 -> best
+    | _ -> (
+      let next := third b cell;
+      match tag_of b cell with
+        | 31 when is_between b best cell id -> last_before b id next cell
+        | _                                 -> last_before b id next best
+    )
+
+// Whether the name of a cell stands before id, and behind the name of the best cell.
+let is_between : bytes -> u32 -> u32 -> u32 -> bool :=
+  | b best cell id -> (
+    let at := arena.at_pos b (first b cell);
+    match best with
+      | _ when arena.at_pos b id < at -> false
+      | 0 -> true
+      | _ -> arena.at_pos b (first b best) < at
+  )
+
+// Whether a function never uses the input that its type names id. The key of an input
+// stands just before its local, which counts the uses.
+let is_idle : bytes -> u32 -> u32 -> u32 -> bool :=
+  | b id value ty -> match tag_of b value with
+    | 12 when tag_of b ty = 11 -> match third b (first b ty) = id with
+      | true  -> counts_none b (first b value)
+      | false -> is_idle b id (third b value) (third b ty)
+    | 12 when tag_of b ty = 17 -> is_idle b id (third b value) (third b ty)
+    | _                        -> false
+
+let counts_none : bytes -> u32 -> bool :=
+  | b key -> (
+    let local := key + 20;
+    match tag_of b local with
+      | 19 when first b local = key -> third b local = 0
+      | _                           -> false
   )
 
 // Every name in scope, for the sum that a declaration introduces.
@@ -206,6 +315,9 @@ let {super} multiplier : bytes -> u32 -> u32 :=
     let actual := match arena.zero_inferred b key with
       | true  -> 0
       | false -> scaled b (second b key);
+    let _ := match actual with
+      | 2 when second b key = 0 -> store32 b (arena.suspects b + 8) (third b key)
+      | _                       -> 0;
     kernel_uses.verify_scale b key outer actual
   )
 
@@ -253,8 +365,40 @@ let {super} occurrence : bytes -> u32 -> u32 -> u32 :=
     | _ when tag_of b (second b local) = 70 -> 0
     | _ -> (
       let event := arena.node b 93 0 local key (load32 b 56);
+      let _     := suspect b local;
       store32 b (local + 4) event
     )
+
+// A use of an erased input is an error already. Keep the first input that has one, and
+// of the inputs that take it those that take all of its uses.
+let suspect : bytes -> u32 -> u32 :=
+  | b local -> (
+    let usage := second b (first b local);
+    let at    := arena.suspects b;
+    match tag_of b usage with
+      | 2 when first b usage = 0 -> match load32 b (at + 12) with
+        | 0 -> (
+          let _ := store32 b (at + 12) local;
+          let _ := store32 b (at + 16) (load32 b at);
+          store32 b (at + 20) (load32 b (at + 4))
+        )
+        | seen when seen = local -> (
+          let _ := keep_common b (at + 16);
+          keep_common b (at + 20)
+        )
+        | _                      -> 0
+      | _                        -> 0
+  )
+
+let keep_common : bytes -> u32 -> u32 :=
+  | b place -> (
+    let id := load32 b place;
+    let at := arena.suspects b;
+    match true with
+      | _ when id = load32 b at       -> 0
+      | _ when id = load32 b (at + 4) -> 0
+      | _                             -> store32 b place 0
+  )
 
 // A local entry sums its runtime demand in the third field. Uses on one
 // path add up. A single use of q stays symbolic, and every other sum is

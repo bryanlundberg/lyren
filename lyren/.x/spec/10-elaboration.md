@@ -509,9 +509,11 @@ a lifetime. Reject unsupported transports on resource-bearing types.
 
 ### Inferred erasure and explicit zero
 
-Infer runtime relevance per binder. An explicit zero is a checked upper
-bound of zero runtime uses. Parentheses or braces determine how the caller
-supplies an argument, independently of relevance.
+Infer runtime relevance per binder of a clause without a declared type. Callers
+rely on a signature, so no change of the body changes it silently. It retains each
+input without `@ 0`, even if the body never uses that input. An explicit zero is a
+checked upper bound of zero runtime uses. Parentheses or braces determine how the
+caller supplies an argument, independently of relevance.
 
 | Binder | Argument | Runtime contract |
 | --- | --- | --- |

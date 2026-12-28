@@ -26,6 +26,7 @@ let erasure_replay : bytes -> u32 :=
     let _   := comment_cases dir cli;
     let _   := symbol_cases dir cli;
     let _   := inference_cases dir cli 0;
+    let _   := advice_cases dir cli 0;
     let _   := inserted_cases dir cli (inserted_locals 0) 0;
     numeral_cases dir cli 0
   )
@@ -171,6 +172,57 @@ let inference_cases : bytes -> bytes -> u32 -> u32 :=
         | _ -> rejected_as dir source status code;
       inference_cases dir cli (i + 1)
     )
+
+let advice_cases : bytes -> bytes -> u32 -> u32 :=
+  | dir cli i -> match i with
+    | 6 -> 0
+    | _ -> (
+      let (source, answer) := advice_case i;
+      let status := cli_status dir cli "D" source;
+      let _      := require_row source (status = 1);
+      let _      := expect cli (append_bytes dir "stdout") answer;
+      advice_cases dir cli (i + 1)
+    )
+
+// An erased argument for an input that is used by a signature alone. E49 names the
+// function with that signature, also if the call uses another name for it or leaves the
+// input out. It says nothing if the body uses the input, if the argument has another
+// use or if the input has no name.
+let advice_case : u32 -> (bytes, bytes) :=
+  | 0 -> (
+    let told := append_bytes "E49@81" (advice "skip" "n");
+    (skip_call "(n m : nat)" "b" "skip k 3", told)
+  )
+  | 1 -> (skip_call "(n m : nat)" "a" "skip k 3", "E49@81\n")
+  | 2 -> (skip_call "(n m : nat)" "b" "skip k k", "E49@81\n")
+  | 3 -> (skip_call "nat -> nat"  "b" "skip k 3", "E49@80\n")
+  | 4 -> (
+    let skip := "let skip : (n m : nat) -> nat := | a b -> b\nlet same := skip\n";
+    let call := "let use := | (k @ 0 : nat) : nat -> same k 3";
+    (append_bytes skip call, append_bytes "E49@75" (advice "skip" "n"))
+  )
+  | _ -> (
+    let skip := "let skip : {n : nat} -> 3 = n -> nat := | p -> 7\n";
+    let call := "let use : (k @ 0 : nat) -> 3 = k -> nat := | k p -> skip p";
+    (append_bytes skip call, append_bytes "E49@94" (advice "skip" "n"))
+  )
+
+// A function of two numbers that gives one of them, and a call with an erased k.
+let skip_call : bytes -> bytes -> bytes -> bytes :=
+  | inputs result call -> (
+    let head := append_bytes "let skip : " inputs;
+    let skip := append_bytes (append_bytes head " -> nat := | a b -> ") result;
+    let use  := append_bytes "\n\nlet use : (k @ 0 : nat) -> nat := | k -> " call;
+    append_bytes skip use
+  )
+
+let advice : bytes -> bytes -> bytes :=
+  | name input -> (
+    let owner := append_bytes (append_bytes " The signature of " name) " takes ";
+    let taken := append_bytes owner input;
+    let idle  := " at run time, but the body never uses it. Write ";
+    append_bytes (append_bytes (append_bytes taken idle) input) " @ 0 there.\n"
+  )
 
 // The declarations of the fixture and the first locals of one more.
 let inserted_locals : u32 -> bytes :=

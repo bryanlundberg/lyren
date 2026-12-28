@@ -515,13 +515,13 @@ let shared :=
 - A name after `@` resolves before its own binder and must be an earlier
   `usage` parameter. An unknown or later name reports E32, any other kind
   E48. Level binders take no usage.
-- The checker multiplies each use of a local by its position: zero in
-  types and in arguments to an `@ 0` input, unchanged for `@ 1`, `q` for
-  `@ q` and unrestricted elsewhere. An `@ 0` input then needs no use, an
-  `@ 1` input exactly one and an `@ q` input exactly one use at `q`.
-  Otherwise E49 names the binder. Products other than `q` times `q` are
-  unrestricted, which only rejects more programs. An implicit argument that the
-  checker inserts counts like a written one.
+- The checker multiplies each use of a local by its position: zero in types and in
+  arguments to an `@ 0` input, unchanged for `@ 1`, `q` for `@ q` and unrestricted
+  elsewhere. An `@ 0` input then needs no use, an `@ 1` input exactly one and an `@ q`
+  input exactly one use at `q`. Otherwise E49 names the binder. If the value only goes
+  to an input that a function never uses, E49 says to write `@ 0` in its signature.
+  Products other than `q` times `q` are unrestricted, which only rejects more programs.
+  An implicit argument that the checker inserts counts like a written one.
 - The usage and braces belong to the binder key. Substitution keeps them
   and conversion compares them, so a function that reads its input cannot
   stand in for `∀ (v @ 0 : nat) -> u32`.
