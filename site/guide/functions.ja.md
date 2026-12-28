@@ -81,7 +81,7 @@ Playground で開く
 
 受信箱の一覧を作ります．手元に本文が届いている項目もあれば，長さだけが先に届く項目もあります．一覧には空なら `zero`，データがあれば `some bytes` と表示します．本文が届いた途端に見出しが変わってしまうと，利用者は新しい内容が来たと勘違いしそうです．二つの入力から同じ見出しを作る方法を考えましょう．
 
-[clauses.lyr](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/playground/examples/clauses.lyr) を Playground に貼り，標準入力は空にします．`main` の二つの `print` は，それぞれ見出しの先頭を表す位置 0 から書き始めます．[テストの期待値](https://github.com/ubugeeei-prod/lyren/blob/main/tests/compiler/playground/programs.lyr)は 1 行目が `zero`，2 行目が `some bytes` です．改行は `describe` が返す各見出しの末尾に入っています．
+[clauses.lyr](/ja/playground/?example=clauses) を Playground で開き，標準入力は空にします．`main` の二つの `print` は，それぞれ見出しの先頭を表す位置 0 から書き始めます．[テストの期待値](https://github.com/ubugeeei-prod/lyren/blob/main/tests/compiler/playground/programs.lyr)は 1 行目が `zero`，2 行目が `some bytes` です．改行は `describe` が返す各見出しの末尾に入っています．
 
 ## 型で節を絞り，長さで文言を決める {#functions-domain}
 

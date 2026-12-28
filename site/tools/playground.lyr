@@ -1,0 +1,211 @@
+// The part of the Playground for the full dialect: the tools that lyr check and lyr exec
+// run, as WebAssembly, the modules of env.std in one file, and the examples.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(alloc, bytes, get, put, size)
+let env.deps.compiler.backends.native.file_process.(host_entries)
+let env.deps.compiler.backends.native.host_process.(host_close)
+let env.deps.driver.native.host.(append_bytes, open_file, transfer, arg, no_args)
+let env.site.tools.ssg_io.(scratch, folder, load, join, drain, check)
+let env.site.tools.stages.(image, full, generate, copies, for_full)
+
+let {pub} full_dialect : bytes -> u32 :=
+  | buf -> (
+    let _       := full "full_actions" ["site/tools/full_actions.lyr"];
+    let _       := full "next_run"     ["lyren/interpret/run.files"];
+    let _       := full "next_observe" ["lyren/interpret/observe.files"];
+    let _       := full "lsp_syntax"   ["lyren/lsp/syntax.files"];
+    let _       := full "fmt_next"     ["lyren/fmt/next.files"];
+    let _       := bound "unit"    "lyren/playground/unit.files";
+    let _       := bound "imports" "lyren/playground/imports.files";
+    let modules := [
+      "full_actions", "unit", "lsp_parse", "next_groups", "lsp_check", "lsp_settle",
+      "next_run", "next_observe", "lsp_syntax", "fmt_next", "imports",
+    ];
+    let _        := generate for_full modules buf;
+    let wasm     := "site/public/playground/wasm/";
+    let _        := copies modules ".wasm" (scratch "") wasm buf;
+    let _        := library (append_bytes wasm "library.txt") buf;
+    let examples := "site/public/playground/examples/full/";
+    let _        := folder examples;
+    copies [
+      "hello", "words", "table", "order", "week", "tax", "site",
+    ] ".lyr" "site/guide/examples/std/" examples buf
+  )
+
+// These two share files with the driver of lyr, which can ask the host. Only bind takes
+// the names of the host functions, and none of them is called here.
+let bound : bytes -> bytes -> u32 :=
+  | name files -> (
+    let _ := join (arg ("--raw", arg (files, no_args)));
+    image "bind" name (scratch "joined")
+  )
+
+// Each module of the full dialect stands behind its path and in front of a zero byte, and
+// one more zero ends the file. unit.lyr reads it.
+//
+// While the standard library moves out of S0, some of these modules lie in next and some
+// beside it, and lyr looks into next first. Here all have the path that they had in next.
+let library : bytes -> bytes -> u32 :=
+  | out buf -> (
+    let fd := open_file out 577 420;
+    let _  := check fd out;
+    let _  := modules fd buf next_root "" in_full;
+    let _  := modules fd buf std_root  "" in_s0;
+    let _  := check (transfer false fd "\x00" 0) out;
+    check (host_close fd) out
+  )
+
+let std_root : bytes := "lyren/std/"
+
+let next_root : bytes := "lyren/std/next/"
+
+let dialect := (
+  | in_s0
+  | in_full
+)
+
+let modules : u32 -> bytes -> bytes -> bytes -> dialect -> u32 :=
+  | fd buf root folder spoken -> (
+    let path := append_bytes root folder;
+    each_module fd buf root folder spoken (names_in path)
+  )
+
+// The configuration of a package says its dialect. Its name comes first, since a dot is in
+// front of each letter.
+let each_module : u32 -> bytes -> bytes -> bytes -> dialect -> [bytes] -> u32 :=
+  | fd buf root folder spoken names -> match names with
+    | [] -> 0
+    | [name, ..rest] -> (
+      let place := append_bytes folder name;
+      let path  := append_bytes root   place;
+      let now   := match is name config with
+        | true  -> spoken_in buf (load path buf) 0
+        | false -> spoken;
+      let _ := match true with
+        | _ when is name config            -> 0
+        | _ when is_apart place            -> 0
+        | _ when ends_with name "/"        -> modules fd buf root place now
+        | _ when ends_with name "spec.lyr" -> 0
+        | _ -> match now with
+          | in_s0   -> 0
+          | in_full -> module_text fd buf path (append_bytes next_root place);
+      each_module fd buf root folder now rest
+    )
+
+let config : bytes := ".config.lyr"
+
+// The words of env.core need no module here, and the examples are none.
+let is_apart : bytes -> bool :=
+  | place -> match true with
+    | _ when is place "next/"     -> true
+    | _ when is place "core/"     -> true
+    | _ when is place "examples/" -> true
+    | _                           -> false
+
+let is : bytes -> bytes -> bool :=
+  | a b -> match size a = size b with
+    | false -> false
+    | true  -> is_at a 0 b 0
+
+let spoken_in : bytes -> u32 -> u32 -> dialect :=
+  | b n i -> match i with
+    | _ when i = n -> in_s0
+    | _ when is_at b i "dialect := full" 0 -> in_full
+    | _                                    -> spoken_in b n (i + 1)
+
+let module_text : u32 -> bytes -> bytes -> bytes -> u32 :=
+  | fd buf path shown -> (
+    let _ := check (transfer false fd (append_bytes shown "\n") 0) path;
+    let _ := drain fd buf 0 (load path buf) path;
+    check (transfer false fd "\x00" 0) path
+  )
+
+let ends_with : bytes -> bytes -> bool :=
+  | name end -> match size name < size end with
+    | true  -> false
+    | false -> is_at name (size name - size end) end 0
+
+let is_at : bytes -> u32 -> bytes -> u32 -> bool :=
+  | b i part n -> match n with
+    | _ when n = size part -> true
+    | _ when get (b, i + n) = get (part, n) -> is_at b i part (n + 1)
+    | _                                     -> false
+
+// The sources and the folders of a folder in the order of their bytes, so that each build
+// writes the same file. A folder ends with a slash, and of the names with a dot in front
+// only the configuration counts.
+let names_in : bytes -> [bytes] :=
+  | root -> (
+    let fd    := open_file root 0 0;
+    let _     := check fd root;
+    let names := entries root fd (alloc 8192) [];
+    let _     := check (host_close fd) root;
+    names
+  )
+
+let entries : bytes -> u32 -> bytes -> [bytes] -> [bytes] :=
+  | root fd room names -> (
+    let n := check (host_entries (fd, 0, size room, room)) root;
+    match n with
+      | 0 -> names
+      | _ -> entries root fd room (records room 0 n (get (room, 0)) names)
+  )
+
+// getdents64 writes the length of a record at 16 and the kind in front of the name.
+let records : bytes -> u32 -> u32 -> u32 -> [bytes] -> [bytes] :=
+  | room i n offset names -> match i = n with
+    | true  -> names
+    | false -> (
+      let next := i + get (room, i + 16) + get (room, i + 17) * 256;
+      let name := word_from room (i + offset);
+      let more := match get (room, i + offset - 1) with
+        | _ when starts_hidden name -> names
+        | 4 -> insert (append_bytes name "/") names
+        | _ when ends_with name ".lyr" -> insert name names
+        | _                            -> names;
+      records room next n offset more
+    )
+
+let starts_hidden : bytes -> bool :=
+  | name -> match get (name, 0) with
+    | 46 -> is_other name config
+    | _  -> false
+
+let is_other : bytes -> bytes -> bool :=
+  | a b -> match is a b with
+    | true  -> false
+    | false -> true
+
+let word_from : bytes -> u32 -> bytes :=
+  | room at -> (
+    let name := alloc (zero_from room at - at);
+    copied room at name 0
+  )
+
+let zero_from : bytes -> u32 -> u32 :=
+  | room at -> match get (room, at) with
+    | 0 -> at
+    | _ -> zero_from room (at + 1)
+
+let copied : bytes -> u32 -> bytes -> u32 -> bytes :=
+  | room at name n -> match n with
+    | _ when n = size name -> name
+    | _ -> (
+      let _ := put (name, n, get (room, at + n));
+      copied room at name (n + 1)
+    )
+
+let insert : bytes -> [bytes] -> [bytes] :=
+  | name names -> match names with
+    | [] -> [name]
+    | [first, ..rest] -> match comes_first name first 0 with
+      | true  -> [name, ..names]
+      | false -> [first, ..insert name rest]
+
+let comes_first : bytes -> bytes -> u32 -> bool :=
+  | a b i -> match i with
+    | _ when i = size a              -> true
+    | _ when i = size b              -> false
+    | _ when get (a, i) = get (b, i) -> comes_first a b (i + 1)
+    | _                              -> get (a, i) < get (b, i)

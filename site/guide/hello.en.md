@@ -80,7 +80,7 @@ Temporarily replace the last expression with `write 256`. The value fits in an S
 
 Give each seat a letter. Put a space between seats in the same row and a newline at the end of each row. This tiny venue has A and B in front and C behind them. Before you send the plan to the printer, check that the program receiving it can see two rows and three seats.
 
-Use [count.lyr](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/playground/examples/count.lyr) as your inspector. Paste its source into Playground in another tab. First give it two lines of standard input, `one two` and `three`. Press Return after the last line too. The [recorded test result](https://github.com/ubugeeei-prod/lyren/blob/main/tests/compiler/playground/programs.lyr) is `2 3 14`. The columns count newlines, words and bytes, in that order. The first line takes eight bytes including the space and newline. The second takes six.
+Use [count.lyr](/playground/?example=count) as your inspector. Open it in Playground in another tab. First give it two lines of standard input, `one two` and `three`. Press Return after the last line too. The [recorded test result](https://github.com/ubugeeei-prod/lyren/blob/main/tests/compiler/playground/programs.lyr) is `2 3 14`. The columns count newlines, words and bytes, in that order. The first line takes eight bytes including the space and newline. The second takes six.
 
 ## Write out the seats {#hello-seat-bytes}
 

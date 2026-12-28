@@ -84,7 +84,7 @@ With `0` the program writes 48 and you see `0`. With `7` it writes 55 and you se
 
 ## Workshop — capitalize parts labels {#guards-labels}
 
-Prepare labels for a shelf. Convert lowercase ASCII letters in part numbers to capitals and keep digits, hyphens and spaces in place. Paste [uppercase.lyr](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/playground/examples/uppercase.lyr) into Playground. Start with the [test input](https://github.com/ubugeeei-prod/lyren/blob/main/tests/compiler/playground/programs.lyr), `hello, playground` followed by a newline. Expect `HELLO, PLAYGROUND` and a newline. Conversion continues on both sides of the comma and the single space survives.
+Prepare labels for a shelf. Convert lowercase ASCII letters in part numbers to capitals and keep digits, hyphens and spaces in place. Open [uppercase.lyr](/playground/?example=uppercase) in Playground. Start with the [test input](https://github.com/ubugeeei-prod/lyren/blob/main/tests/compiler/playground/programs.lyr), `hello, playground` followed by a newline. Expect `HELLO, PLAYGROUND` and a newline. Conversion continues on both sides of the comma and the single space survives.
 
 Now try `az-19 B`. Of the values read by `copy`, only the end marker never reaches `upper`. The rest pass through one at a time. Only the first two bytes change. How can one guard check both ends of the lowercase alphabet?
 

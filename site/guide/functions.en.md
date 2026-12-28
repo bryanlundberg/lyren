@@ -81,7 +81,7 @@ Binding `mark` evaluates `signal` once. Two writes use that result, so you see `
 
 Build an inbox preview. Some messages have arrived in full. For others, only the length has arrived. Label an empty message `zero` and one with data `some bytes`. If a label changes as soon as the body arrives, a reader might think the contents have changed. How can both forms of input produce the same label?
 
-Paste [clauses.lyr](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/playground/examples/clauses.lyr) into Playground and leave standard input empty. Both calls to `print` in `main` start at position 0, the beginning of each label. The [test expects](https://github.com/ubugeeei-prod/lyren/blob/main/tests/compiler/playground/programs.lyr) `zero` on the first line and `some bytes` on the second. Each label returned by `describe` includes its own trailing newline.
+Open [clauses.lyr](/playground/?example=clauses) in Playground and leave standard input empty. Both calls to `print` in `main` start at position 0, the beginning of each label. The [test expects](https://github.com/ubugeeei-prod/lyren/blob/main/tests/compiler/playground/programs.lyr) `zero` on the first line and `some bytes` on the second. Each label returned by `describe` includes its own trailing newline.
 
 ## Narrow the clauses by type and choose the wording by length {#functions-domain}
 

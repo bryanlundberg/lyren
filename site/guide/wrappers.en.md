@@ -90,7 +90,7 @@ The program checks. The pitch is now 63, so the first byte is `?`. The volume is
 
 ## Workshop — add a byline to a post history {#wrappers-byline}
 
-Print a forum history one entry at a time. Follow the post number with the author’s number so a reader can find other posts by the same person. Paste [identifiers.lyr](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/playground/examples/identifiers.lyr) into Playground and run it with empty input. The [test expects](https://github.com/ubugeeei-prod/lyren/blob/main/tests/compiler/playground/programs.lyr) `post 42 by user 7` followed by a newline.
+Print a forum history one entry at a time. Follow the post number with the author’s number so a reader can find other posts by the same person. Open [identifiers.lyr](/playground/?example=identifiers) in Playground and run it with empty input. The [test expects](https://github.com/ubugeeei-prod/lyren/blob/main/tests/compiler/playground/programs.lyr) `post 42 by user 7` followed by a newline.
 
 In `main`, the program binds `author` first and prints `reply` first. Find the functions responsible for the prefixes that tell a reader what each number means even if you rearrange the line.
 

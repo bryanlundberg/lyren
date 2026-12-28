@@ -1,5 +1,6 @@
 // One action per worker. The page owns the 10 s deadline and the Stop button.
-// actions.lyr owns the job. The binary worker shares tool, invoke and decoder.
+// actions.lyr owns the job of an S0 program and full_actions.lyr one of the full
+// dialect. The binary worker shares tool, invoke and decoder.
 'use strict'
 
 const encoder = new TextEncoder()
@@ -74,16 +75,29 @@ async function batch(actions, command, input) {
   return dispatch(actions, next, 0, total, table.length, parts)
 }
 
-async function perform({ action, source, input = '' }) {
+// The input of a tool: the bytes of the command, then what it names. A name with a dot
+// is an asset, which one job loads once.
+async function gather({ head = [], input }, buffers) {
+  const parts = [Uint8Array.from(head)]
+  for (const name of [input].flat()) {
+    if (!buffers[name] && name.includes('.')) {
+      buffers[name] = new Uint8Array(await (await asset(name)).arrayBuffer())
+    }
+    parts.push(buffers[name])
+  }
+  return parts
+}
+
+async function perform({ action, source, input = '', dialect = 's0' }) {
   const program = encoder.encode(source)
   const stdin = encoder.encode(input)
   const buffers = { source: program, stdin }
   const name = encoder.encode(typeof action === 'string' ? action : '')
-  const actions = await tool('actions')
+  const actions = await tool(dialect === 'full' ? 'full_actions' : 'actions')
   let command = dispatch(actions, 0, 0, program.length, stdin.length, [name])
   let result
   for (;;) {
-    const { fail, detail, reply, attach, compile, save, limit } = command
+    const { fail, detail, reply, attach, compile, save, limit, skip = 0 } = command
     if (fail) throw new Error(fail + (detail ? result.error : ''))
     if (command.prefixes) {
       command = await batch(actions, command, buffers[command.input])
@@ -98,12 +112,16 @@ async function perform({ action, source, input = '' }) {
       }
       return reply
     }
-    const target = module || await tool(command.tool)
-    result = invoke(target, buffers[command.input], limit)
-    if (save) buffers[save] = result.bytes
+    const [target, [head, ...tail]] =
+      await Promise.all([module || tool(command.tool), gather(command, buffers)])
+    result = invoke(target, head, limit, tail)
+    if (save) buffers[save] = result.bytes.subarray(skip)
+    // Capture 0 asks for the output of a success, 1 for that of a failure and 2 for both.
     const failed = Number(Boolean(result.error))
-    const parts = command.capture === failed ? [result.bytes] : []
-    command = dispatch(actions, command.next, failed, result.bytes.length, 0, parts)
+    const wanted = [failed, 2].includes(command.capture)
+    const parts = wanted ? [result.bytes] : []
+    for (const name of command.with || []) parts.push(buffers[name])
+    command = dispatch(actions, command.next, failed, result.bytes.length, command.keep || 0, parts)
   }
 }
 

@@ -80,7 +80,7 @@ Playground で開く
 
 一つの席に英字を一つ割り当て，横に並ぶ席を空白で，列の終わりを改行で示すことにします．前列に A と B，後列に C がある小さな会場です．印刷係に渡す前に，出力を受け取った側からも 2 列，3 席に見えるか確かめましょう．
 
-検品には [count.lyr](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/playground/examples/count.lyr) を使います．別のタブでこのソースを Playground に貼り，まず標準入力に `one two` と `three` の 2 行を入れます．最後の行でも改行します．[テストに記録された答え](https://github.com/ubugeeei-prod/lyren/blob/main/tests/compiler/playground/programs.lyr)は `2 3 14` です．左から改行，単語，バイトの数です．最初の行は空白と改行を含めて 8 バイト，次は 6 バイトです．
+検品には [count.lyr](/ja/playground/?example=count) を使います．別のタブで Playground に開き，まず標準入力に `one two` と `three` の 2 行を入れます．最後の行でも改行します．[テストに記録された答え](https://github.com/ubugeeei-prod/lyren/blob/main/tests/compiler/playground/programs.lyr)は `2 3 14` です．左から改行，単語，バイトの数です．最初の行は空白と改行を含めて 8 バイト，次は 6 バイトです．
 
 ## 席を一つずつ書き出す {#hello-seat-bytes}
 

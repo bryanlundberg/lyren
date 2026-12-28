@@ -115,7 +115,8 @@ For chapters 0–30, bit 5 selects Japanese. Commands 64 and 65 search the catal
 Later chapters use byte pairs starting at 128, English first. The build combines
 the two catalogs for the Playground. Entries tagged tutorial have matching
 source and input files in both language editions. An entry tagged program shows a
-project of the full dialect, which the Playground cannot run yet. The
+project of the full dialect with several files or a host, so it has no button for the
+Playground. The
 [page test](../tests/next/guide/pages.lyr) compares it with that project and with what
 the project printed. The pages about dependent types, from 66 on, show programs of
 [proofs](guide/examples/proofs), and those about the library, from `library_start` on,
@@ -140,9 +141,17 @@ without the last slash.
   [Language switching](ui/bindings.lyr) uses the [browser library](../lyren/std/web/browser.lyr)
   to generate `public/bindings.js`. JavaScript handles browser APIs, graphics,
   DOM events, file downloads and worker lifetime. See [the visual system](DESIGN.md).
-- The editor accepts the [S0 dialect](../lyren/playground/README.md).
-  More advanced guide examples use the local full dialect or the independent
-  dependent checker. They link to their sources and give local commands.
+- The editor checks, runs and formats programs of the full dialect in the browser. The
+  filters of `lyr check` and `lyr exec` run there as WebAssembly, in the order that
+  [full_actions.lyr](tools/full_actions.lyr) gives, and
+  [full_replies.lyr](tools/full_replies.lyr) writes what the page shows.
+  [The build](tools/playground.lyr) also puts all modules of env.std into `library.txt`.
+  See [how the program gets them](../lyren/playground/README.md#programs-of-the-full-dialect).
+  The programs come from [std](guide/examples/std), and the
+  [worker test](tests/worker.cjs) compares each one there with its transcript.
+- The examples and the tutorial in [S0](../lyren/playground/README.md) stay until the guide
+  has none of them. For these the editor also shows types, B0, x86-64 and WebAssembly.
+  A shared link says `dialect=full`, and one without it holds S0.
 - `symbols.lyr` builds a tolerant single-file index with approximate types
   and UTF-16 positions. It handles at most 4096 tokens. This is not the full
   language server. Check uses the pinned C0 compiler. It may accept a valid

@@ -12,10 +12,11 @@ const status = $('message')
 const tabs = [...$('tabs').children]
 const run = $('run')
 const runLabel = run.textContent
-const counters = tabs[2]
+const counters = tabs.find(tab => tab.dataset.view === 'errors')
 const link = document.querySelector('.lang')
 const state = {
-  view: 'types', output: null, problems: [], artifact: null, symbols: [],
+  dialect: 'full', fixable: false,
+  view: 'output', output: null, problems: [], artifact: null, symbols: [],
   references: null, running: false, failure: '', symbolError: '', version: 0
 }
 const editor = connect({
@@ -84,6 +85,11 @@ function panel(view = state.view) {
     }
     if (state.failure) out.append(element('p','warn',state.failure))
   } else if (view === 'errors') {
+    if (state.fixable) {
+      const fix = element('button', 'back', t('Write the missing imports', '不足している import を追加'))
+      fix.onclick = () => act('fix')
+      out.append(fix)
+    }
     if (!state.problems.length) caption(state.failure || t('No problems reported.', '検出された問題はありません．'))
     for (const p of state.problems) row(p, p.code, p.message, p.line + ':' + p.column)
   } else {
@@ -94,8 +100,9 @@ for (const tab of tabs) tab.onclick = () => {
   state.references = null
   panel(tab.dataset.view)
 }
-function problems(rows) {
+function problems(rows, fixable = false) {
   state.problems = rows
+  state.fixable = fixable
   counters.textContent = 'Problems' + (rows.length ? ' ' + rows.length : '')
   counters.classList.toggle('warn', !!rows.length)
 }
@@ -127,10 +134,29 @@ function request(action, slot = 'main') {
       timer = setTimeout(() => fail(t('Timed out after 10 seconds.', '10 秒で処理を停止しました．')), 10000)
       worker.onmessage = e => finish(e.data)
       worker.onerror = worker.onmessageerror = () => fail(t('Worker failed.', 'ワーカーを起動できませんでした．'))
-      worker.postMessage({action, source:source.value, input:action === 'run' ? stdin.value : ''})
+      const input = action === 'run' && state.dialect === 's0' ? stdin.value : ''
+      worker.postMessage({action, source:source.value, input, dialect:state.dialect})
     } catch (error) { fail(String(error)) }
   })
 }
+// The tools for S0 also give types and code. The ones for the full dialect check, run and
+// format a program.
+function speak(dialect) {
+  state.dialect = dialect
+  const s0 = dialect === 's0'
+  for (const node of document.querySelectorAll('[data-s0]')) node.hidden = !s0
+  for (const tab of tabs) tab.hidden = !s0 && !['output', 'errors'].includes(tab.dataset.view)
+  $('dialect').textContent = s0 ? 'Lyren S0' : 'Lyren'
+  editor.setWords(s0 ? undefined : fullWords)
+  const tab = tabs.find(tab => tab.dataset.view === state.view)
+  if (s0) state.view = 'types'
+  else if (tab.hidden) state.view = 'output'
+}
+const fullWords = [
+  'let', 'match', 'with', 'when', 'new', 'true', 'false', 'env', 'println', 'some', 'none',
+  'ok', 'err', 'option', 'result', 'string', 'str', 'bool', 'u32', 'i32', 'f64', 'ref',
+  'attempt', 'fail', 'alloc', 'oom'
+]
 async function index(version) {
   const result = await request('symbols','symbols')
   if (!result || version !== state.version) return
@@ -150,7 +176,8 @@ function changed(reset = false) {
   stop('main')
   stop('symbols')
   state.symbols = []
-  state.symbolError = t('Indexing…', '解析中…')
+  const s0 = state.dialect === 's0'
+  state.symbolError = s0 ? t('Indexing…', '解析中…') : ''
   state.references = state.artifact = state.output = null
   state.failure = ''
   problems([])
@@ -158,10 +185,13 @@ function changed(reset = false) {
   editor.setSymbols([])
   panel()
   notify(t('Checking…','検査中…'))
-  indexTimer = setTimeout(() => index(version), reset ? 0 : 130)
-  compileTimer = setTimeout(() => act('compile'), reset ? 0 : 330)
+  if (s0) indexTimer = setTimeout(() => index(version), reset ? 0 : 130)
+  compileTimer = setTimeout(() => act(s0 ? 'compile' : 'follow'), reset ? 0 : 330)
 }
-async function act(action) {
+// To follow the edits is to check them without a change of the panel.
+async function act(wish) {
+  const follows = wish === 'follow' || wish === 'compile'
+  const action = wish === 'follow' ? 'check' : wish
   clearTimeout(compileTimer)
   const version = state.version
   const start = performance.now()
@@ -183,19 +213,21 @@ async function act(action) {
     state.output = result.output
     state.written = result.written
   }
-  if (action === 'format' && result.ok) {
-    if (result.output === source.value) return notify(t('Already formatted.', '整形済みです．'))
+  if (['format','fix'].includes(action) && result.ok) {
+    if (result.output === source.value) {
+      return notify(t('Nothing to change.', '変更はありません．'))
+    }
     const position = source.selectionStart
     source.setRangeText(result.output, 0, source.value.length, 'start')
     source.setSelectionRange(position,position)
     changed(true)
     return
   }
-  problems(result.diagnostics)
+  problems(result.diagnostics, result.fixable)
   if (!result.ok) {
     state.failure = result.error
     notify(result.diagnostics[0]?.code || t('Stopped', '停止しました'),true)
-    if (action === 'compile' && state.view === 'types') return
+    if (follows && state.view === 'types') return
     panel(action === 'run' && !result.diagnostics.length ? 'output' : 'errors')
     return
   }
@@ -203,7 +235,7 @@ async function act(action) {
     notify('Lint · ' + result.total + duration)
     return panel('errors')
   }
-  if (action === 'check') panel('errors')
+  if (wish === 'check') panel('errors')
   else if (state.view !== 'types' || action === 'run') panel()
   const label = result.fragment ? t('Checked · no main','検査済み · main なし') :
     action === 'run' ? t('Finished','実行完了') : t('Checked', '検査済み')
@@ -223,9 +255,12 @@ stdin.oninput = () => {
 }
 $('shortcuts').onclick = () => $('help').showModal()
 
-// Keep source and input in a fragment. The origin receives neither in the URL.
+// Keep source and input in a fragment. The origin receives neither in the URL. A link
+// without a dialect is from the time when the Playground had S0 alone.
 function fragment() {
-  return '#' + new URLSearchParams({code:source.value,input:stdin.value})
+  const code = source.value
+  return '#' + new URLSearchParams(state.dialect === 's0' ? {code,input:stdin.value} :
+    {code,dialect:'full'})
 }
 $('share').onclick = () => {
   $('url').value = location.origin + location.pathname + fragment()
@@ -249,6 +284,12 @@ const inputs = {
   frames:'5:hello,5:lyren,\n12:cut short,', postfix:'3 4 + 2 *\n10 2 - 4 /\n7 0 /\n1 +\n2 3\n'
 }
 const examples = {
+  'full/hello':t('Web application','Web アプリケーション'),
+  'full/words':t('Count words','単語を数える'), 'full/week':t('Sums of slices','スライスの合計'),
+  'full/order':t('Read JSON','JSON を読む'), 'full/tax':t('Decimal numbers','十進数の計算'),
+  'full/site':t('Web page','Web ページ')
+}
+const examplesInS0 = {
   uppercase:t('Uppercase','大文字に変換'), count:t('Word count','単語を数える'),
   frames:t('Framed input','フレームの読み取り'), clauses:t('Clauses','パターンと節'),
   identifiers:t('Identifiers','識別子'), postfix:t('Postfix calculator','逆ポーランド記法の電卓'),
@@ -260,6 +301,8 @@ function group(title, items) {
   for (const [key,name] of items) group.append(new Option(name,key))
   example.append(group)
 }
+const inFull = name => name.startsWith('full/') ||
+  (name === 'shared' && params.get('dialect') === 'full')
 async function file(name) {
   const response = await fetch('/playground/examples/' + name)
   if (!response.ok) throw Error(t('Could not load example.', 'サンプルを読み込めません．'))
@@ -287,9 +330,12 @@ async function choose(name) {
   const id = ++ticket
   source.readOnly = stdin.readOnly = true
   try {
+    const full = inFull(name)
     const values = name === 'shared' ? [params.get('code'),params.get('input') || ''] :
-      await Promise.all([file(name+'.lyr'), Object.hasOwn(examples,name) ? inputs[name] || '' : file(name+'.in')])
+      full ? [await file(name + '.lyr'), ''] : await Promise.all([file(name+'.lyr'),
+        Object.hasOwn(examplesInS0,name) ? inputs[name] || '' : file(name+'.in')])
     if (id !== ticket) return
+    speak(full ? 'full' : 's0')
     original = values
     active = example.value = name
     history.replaceState(null,'',location.pathname + (name === 'shared' ? location.hash : '?example=' + name))
@@ -309,14 +355,15 @@ $('reset').onclick = () => {
 }
 example.onchange = () => choose(example.value)
 group(t('Examples','サンプル'),Object.entries(examples))
+group(t('Examples in S0','S0 のサンプル'),Object.entries(examplesInS0))
 try {
   const items = await (await fetch('/playground/examples/index.json')).json()
-  group(t('Tutorial','チュートリアル'),items.filter(i => i.section === 'tutorial').map(i => [i.slug,i[lang]]))
+  group(t('Tutorial in S0','S0 のチュートリアル'),items.filter(i => i.section === 'tutorial').map(i => [i.slug,i[lang]]))
 } catch { notify(t('Tutorial unavailable.','チュートリアルを読み込めません．'),true) }
 if (params.has('code')) {
   example.append(new Option(t('Shared program','共有されたプログラム'),'shared'))
   choose('shared')
 } else {
   const name = new URLSearchParams(location.search).get('example')
-  choose([...example.options].some(o => o.value === name) ? name : 'uppercase')
+  choose([...example.options].some(o => o.value === name) ? name : 'full/hello')
 }

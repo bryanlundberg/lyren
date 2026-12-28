@@ -497,7 +497,7 @@ the row names. Nothing waits for an answer.
 
 | Decision | Where to read on |
 | --- | --- |
-| S0 goes away step by step. A workspace that names no dialect gets the full one, then forms, Playground and guide, programs that read, units, directories and the seed | [#4409](https://github.com/ubugeeei-prod/lyren/issues/4409) |
+| S0 goes away step by step. A workspace that names no dialect gets the full one, and the Playground runs it. Next are the forms and the guide, then programs that read, units, directories and the seed | [#4409](https://github.com/ubugeeei-prod/lyren/issues/4409) |
 | The generator takes no more work on speed, since C0 has room for 7 % more of it | [Its limits](../lyren/generate/limits.md#room-for-the-generator-itself) |
 | `println`, `print` and `debug` are imported from `env.std.io`. The code base moves to them by directory, then a `log` without its import becomes an error | [Output](../lyren/.x/spec/30-execution.md#output) |
 | A function has one form, `let f : a -> b -> c := \| x y -> …`, and no types where the checker finds them | [Contributing](CONTRIBUTING.md) |

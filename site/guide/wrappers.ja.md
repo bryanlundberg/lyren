@@ -90,7 +90,7 @@ Playground で開く
 
 ## 実習　投稿履歴に署名を付ける {#wrappers-byline}
 
-掲示板の履歴を 1 件ずつ印刷します．投稿番号に続いて投稿者の番号を載せ，後からその人の投稿をたどれるようにします．[identifiers.lyr](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/playground/examples/identifiers.lyr) を Playground に貼り，入力を空にして実行します．[テストの期待値](https://github.com/ubugeeei-prod/lyren/blob/main/tests/compiler/playground/programs.lyr)は `post 42 by user 7` と改行です．
+掲示板の履歴を 1 件ずつ印刷します．投稿番号に続いて投稿者の番号を載せ，後からその人の投稿をたどれるようにします．[identifiers.lyr](/ja/playground/?example=identifiers) を Playground で開き，入力を空にして実行します．[テストの期待値](https://github.com/ubugeeei-prod/lyren/blob/main/tests/compiler/playground/programs.lyr)は `post 42 by user 7` と改行です．
 
 `main` を読むと，先に用意するのは投稿者の `author` で，先に表示するのは投稿の `reply` です．表示順を変えても番号の意味が分かるように，それぞれの接頭辞をどの関数が引き受けているか探してください．
 

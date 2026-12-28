@@ -18,7 +18,7 @@ if (typeof document === 'undefined') {
   }
 }
 
-const words = [
+const wordsOfS0 = [
   'let', 'match', 'with', 'when', 'new', 'true', 'false', 'u32', 'bool', 'bytes',
   'read', 'write', 'alloc', 'get', 'put', 'get4', 'put4', 'size', 'slack',
 ]
@@ -33,6 +33,7 @@ export function connect({ onEdit, onRun, onUses, notify }) {
   const history = []
   const index = new LineIndex()
   const lines = index.starts
+  let words = wordsOfS0
   let code = '', rows = [], fallback = null, nodes = 0
   let worker, pending, releaseTab = false, menuIndex = 0, menuAt = -1
   let awaitingSymbols = -1
@@ -419,5 +420,5 @@ export function connect({ onEdit, onRun, onUses, notify }) {
   if (globalThis.ResizeObserver) new ResizeObserver(size).observe(source)
   refresh()
   size()
-  return { refresh, setSymbols, jump }
+  return { refresh, setSymbols, jump, setWords(list = wordsOfS0) { words = list } }
 }

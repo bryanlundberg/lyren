@@ -1,0 +1,252 @@
+// The replies of full_actions.lyr to the page: what a program wrote and the findings with
+// their places in the source. A finding is a row, N<code>@<offset>, a space and its
+// message, in which a TAB can stand before what to do. The offset counts bytes from the
+// start of the unit. The page counts UTF-16 units from the start of the source.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.io.(write)
+let env.s0.mem.(alloc, bytes, get, put, size)
+let env.std.cmp.(same)
+let env.std.encoding.json.strings
+let env.std.io.print.(text, decimal)
+let env.std.text.copy.(concat, slice, take)
+let env.std.text.find.(is_at)
+let env.std.text.scan.(back_until, line_end, next_line, past_digits, past_name, until)
+
+let {pub} failed_with : bytes -> u32 :=
+  | reason -> (
+    let _ := text "{\"fail\":";
+    let _ := strings.print reason;
+    write 125
+  )
+
+// A check without a finding.
+let {pub} silent : () -> u32 :=
+  | () -> text "{\"reply\":{\"ok\":true,\"output\":\"\",\"diagnostics\":[]}}"
+
+let {pub} formatted_as : bytes -> u32 :=
+  | source -> (
+    let _ := text "{\"reply\":{\"ok\":true,\"diagnostics\":[],\"output\":";
+    let _ := strings.print source;
+    text "}}"
+  )
+
+let {pub} refused_with : bytes -> bytes -> u32 -> u32 :=
+  | rows source library -> (
+    let _ := text "{\"reply\":{\"ok\":false,\"output\":\"\"";
+    findings rows source library
+  )
+
+// The observer writes what the program gave, a NUL and then a row for each reason that
+// stopped it. In the output a NUL stands twice, and one before a letter begins a line of
+// debug, which the page shows where it came.
+let {pub} reported_as : bytes -> bytes -> u32 -> u32 :=
+  | report source library -> (
+    let split  := back_until 0 report (size report);
+    let rows   := slice split (size report) report;
+    let output := without_unit (shown_output report (split - 1));
+    let _      := text "{\"reply\":{\"written\":";
+    let _      := decimal (size output);
+    let _      := text ",\"output\":";
+    let _      := strings.print output;
+    let _      := text ",\"ok\":";
+    match is_at "exit " rows 0 with
+      | true  -> ended_with rows
+      | false -> (
+        let _ := match size rows with
+          | 0 -> text "true"
+          | _ -> text "false";
+        findings rows source library
+      )
+  )
+
+// A program can end itself with a status, as one of env.std.test does.
+let ended_with : bytes -> u32 :=
+  | row -> (
+    let status := slice 5 (line_end row 0) row;
+    let _      := match same status "0" with
+      | true  -> text "true,\"error\":\"\""
+      | false -> (
+        let _ := text "false,\"error\":";
+        strings.print (concat ["The program ended with status ", status])
+      );
+    text ",\"diagnostics\":[]}}"
+  )
+
+// Most programs give () at their end, which tells a reader nothing.
+let without_unit : bytes -> bytes :=
+  | output -> match size output with
+    | n when n < 9 -> output
+    | n when is_at "value ()\n" output (n - 9) -> take (n - 9) output
+    | _                                        -> output
+
+let shown_output : bytes -> u32 -> bytes :=
+  | report end -> (
+    let output := alloc end;
+    take (copy_output report 0 end output 0) output
+  )
+
+let copy_output : bytes -> u32 -> u32 -> bytes -> u32 -> u32 :=
+  | report i end output n -> match i < end with
+    | false -> n
+    | true  -> match get (report, i) with
+      | 0 when get (report, i + 1) = 0 -> (
+        let _ := put (output, n, 0);
+        copy_output report (i + 2) end output (n + 1)
+      )
+      | 0    -> copy_output report (i + 2) end output n
+      | byte -> (
+        let _ := put (output, n, byte);
+        copy_output report (i + 1) end output (n + 1)
+      )
+
+// A row of request I of next_groups is the path of an import, @ and the first use of a word
+// of it, and @ and where the import would go. The last row is that of the program if it
+// lacks any.
+let {pub} lacks_imports : bytes -> u32 -> bool :=
+  | rows library -> match size rows with
+    | 0 -> false
+    | n -> (
+      let first := back_until 10 rows (n - 1);
+      let sign  := until 64 rows first;
+      library < number rows (sign + 1) (past_digits rows (sign + 1)) 0 + 1
+    )
+
+// The page offers to write the imports with this reply.
+let {pub} unimported_as : bytes -> bytes -> u32 -> u32 :=
+  | rows source library -> (
+    let _ := text "{\"reply\":{\"ok\":false,\"output\":\"\",\"fixable\":true";
+    let _ := text ",\"error\":\"Missing import\",\"diagnostics\":[";
+    let _ := each_import rows 0 source library true;
+    text "]}}"
+  )
+
+let each_import : bytes -> u32 -> bytes -> u32 -> bool -> u32 :=
+  | rows i source library begins -> match i < size rows with
+    | false -> 0
+    | true  -> (
+      let sign := until 64 rows i;
+      let at   := number rows (sign + 1) (past_digits rows (sign + 1)) 0;
+      let next := next_line rows i;
+      match at < library with
+        | true  -> each_import rows next source library begins
+        | false -> (
+          let _ := match begins with
+            | true  -> 0
+            | false -> write 44;
+          let message := concat ["Missing import let ", slice i sign rows];
+          let _       := placed_finding "N42" (at - library) source message;
+          each_import rows next source library false
+        )
+    )
+
+// The rest of a reply: the first finding as the error, and all of them.
+let findings : bytes -> bytes -> u32 -> u32 :=
+  | rows source library -> (
+    let _ := text ",\"error\":";
+    let _ := match size rows with
+      | 0 -> text "\"\""
+      | _ -> strings.print (message_of rows 0);
+    let _ := text ",\"diagnostics\":[";
+    let _ := each_finding rows 0 source library;
+    text "]}}"
+  )
+
+let each_finding : bytes -> u32 -> bytes -> u32 -> u32 :=
+  | rows i source library -> match i < size rows with
+    | false -> 0
+    | true  -> (
+      let _ := match i with
+        | 0 -> 0
+        | _ -> write 44;
+      let _ := finding rows i source library;
+      each_finding rows (next_line rows i) source library
+    )
+
+let finding : bytes -> u32 -> bytes -> u32 -> u32 :=
+  | rows i source library -> (
+    let sign := until 64 rows i;
+    let at   := number rows (sign + 1) (past_digits rows (sign + 1)) 0;
+    let from := inside source at library;
+    placed_finding (slice i sign rows) from source (message_of rows i)
+  )
+
+let placed_finding : bytes -> u32 -> bytes -> bytes -> u32 :=
+  | code from source message -> (
+    let line  := back_until 10 source from;
+    let start := units source 0 from 0;
+    let _     := text "{\"code\":";
+    let _     := strings.print code;
+    let _     := text ",\"line\":";
+    let _     := decimal (lines_before source from 0 1);
+    let _     := text ",\"column\":";
+    let _     := decimal (units source line from 0 + 1);
+    let _     := text ",\"start\":";
+    let _     := decimal start;
+    let _     := text ",\"end\":";
+    let _     := decimal (units source from (word_end source from) start);
+    let _     := text ",\"message\":";
+    let _     := strings.print message;
+    write 125
+  )
+
+let number : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | rows i end sum -> match i < end with
+    | false -> sum
+    | true  -> number rows (i + 1) end (10 * sum + get (rows, i) - 48)
+
+// A finding in the library, which only a fault of the library can give, stands at the
+// start of the source.
+let inside : bytes -> u32 -> u32 -> u32 :=
+  | source at library -> match at < library with
+    | true  -> 0
+    | false -> match at - library with
+      | from when size source < from -> size source
+      | from -> from
+
+let message_of : bytes -> u32 -> bytes :=
+  | rows i -> (
+    let from := until 32 rows i + 1;
+    let end  := line_end rows i;
+    let tab  := until 9 rows from;
+    match tab < end with
+      | true  -> concat [slice from tab rows, ". ", slice (tab + 1) end rows]
+      | false -> of_the_page (slice from end rows)
+  )
+
+// The hint of lyr for this one speaks of files.
+let of_the_page : bytes -> bytes :=
+  | said -> match same said "Not checked yet: unsupported import" with
+    | true  ->
+      "The Playground does not have this module, only those of env.core and env.std"
+    | false -> said
+
+let lines_before : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | source end i line -> match i < end with
+    | false -> line
+    | true  -> match get (source, i) with
+      | 10 -> lines_before source end (i + 1) (line + 1)
+      | _  -> lines_before source end (i + 1) line
+
+// The word at a place, or one character.
+let word_end : bytes -> u32 -> u32 :=
+  | source from -> match past_name source from with
+    | _ when size source < from + 1 -> from
+    | end when from < end           -> end
+    | _                             -> past_character source (from + 1)
+
+let past_character : bytes -> u32 -> u32 :=
+  | source i -> match i < size source with
+    | false -> i
+    | true  -> match get (source, i) / 64 with
+      | 2 -> past_character source (i + 1)
+      | _ -> i
+
+// Count the UTF-16 units from a byte to another. A character of four bytes has two.
+let units : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | source i end n -> match i < end with
+    | false -> n
+    | true  -> match get (source, i) with
+      | byte when byte / 64 = 2 -> units source (i + 1) end n
+      | byte when 239 < byte    -> units source (i + 1) end (n + 2)
+      | _                       -> units source (i + 1) end (n + 1)

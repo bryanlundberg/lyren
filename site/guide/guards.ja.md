@@ -84,7 +84,7 @@ Playground で開く
 
 ## 実習　部品ラベルの英字を大文字にそろえる {#guards-labels}
 
-棚に貼るラベルを作ります．品番の英小文字を大文字にそろえ，数字，ハイフン，空白は元の位置に残します．[uppercase.lyr](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/playground/examples/uppercase.lyr) を Playground に貼り，まず [テスト用の入力](https://github.com/ubugeeei-prod/lyren/blob/main/tests/compiler/playground/programs.lyr) と同じく `hello, playground` の後で改行します．期待する出力は `HELLO, PLAYGROUND` と改行です．コンマの前後で変換が続き，空白も一つ残ります．
+棚に貼るラベルを作ります．品番の英小文字を大文字にそろえ，数字，ハイフン，空白は元の位置に残します．[uppercase.lyr](/ja/playground/?example=uppercase) を Playground で開き，まず [テスト用の入力](https://github.com/ubugeeei-prod/lyren/blob/main/tests/compiler/playground/programs.lyr) と同じく `hello, playground` の後で改行します．期待する出力は `HELLO, PLAYGROUND` と改行です．コンマの前後で変換が続き，空白も一つ残ります．
 
 次に `az-19 B` を試しましょう．`copy` が読み取ったバイトのうち，入力の終わりを示す値だけは `upper` に届きません．残りは一つずつ変換されます．このうち値が変わるのは先頭の 2 バイトです．どうして一つのガードで英小文字の両端を判定できるのでしょうか．
 
