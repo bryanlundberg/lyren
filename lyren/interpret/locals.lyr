@@ -423,11 +423,12 @@ let evaluate_linear : bytes -> bytes -> u32 -> u32 -> u32 :=
 // hidden owner, which evaluate gives to the call in its turn, and which
 // drops with the call's bindings when the stage fails first. An element
 // stays with its vec and only waits as a loan. Of a place that the stage may
-// write a copy waits. One with a resource in it stays where it is, as no stage
-// may write what the call then takes. The same pipeline may run again inside the
-// stage, so the call puts back the input that waited before, which this gives.
-let run_input : bytes -> bytes -> u32 -> u32 :=
-  | b v input -> (
+// write a copy waits, also of an element. One with a resource in it stays where it
+// is, as no stage may write what the call then takes. The same pipeline may run again
+// inside the stage, so the call puts back the input that waited before, which this
+// gives. node is the call.
+let run_input : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b v node input -> (
     let outer  := load_word v 68;
     let _      := put4 (v, 68, 0);
     let before := load_word v 76;
@@ -441,12 +442,11 @@ let run_input : bytes -> bytes -> u32 -> u32 :=
     let waits := match place with
       | true  -> waits_as_copy b v input
       | false -> 0 < input;
-    let (mode, state) := match stays with
-      | true  -> (take_loan, held_pending)
-      | false -> (take_consume, held_owner);
-    let value := match waits with
-      | false -> 0
-      | true  -> evaluate b v input mode;
+    let (value, state) := match waits with
+      | false -> (0, held_owner)
+      | true  -> match stays with
+        | true  -> waiting_element b v node input
+        | false -> (evaluate b v input take_consume, held_owner);
     let _ := match true with
       | _ when run_halted v   -> 0
       | _ when opposite waits -> 0
@@ -457,6 +457,22 @@ let run_input : bytes -> bytes -> u32 -> u32 :=
       );
     outer
   )
+
+// The value of an element that is the input of the call node, and how it is held.
+let waiting_element : bytes -> bytes -> u32 -> u32 -> (u32, u32) :=
+  | b v node input -> (
+    let value := evaluate b v input take_loan;
+    match element_stays b v node input value with
+      | true  -> (value, held_pending)
+      | false -> (taken_apart b v input take_consume value, held_owner)
+  )
+
+// Its index runs once, so whether it bears a resource shows only behind that.
+let element_stays : bytes -> bytes -> u32 -> u32 -> u32 -> bool :=
+  | b v node input value -> match true with
+    | _ when run_halted v           -> true
+    | _ when bears_resource v value -> true
+    | _ -> opposite (stage_writes b v (first_child b node) input)
 
 let waiting_input : bytes -> u32 :=
   | v -> load_word v 68 / run_binding_limit
