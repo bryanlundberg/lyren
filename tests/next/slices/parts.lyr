@@ -1,0 +1,169 @@
+// Every part of an array of six numbers, of which two are the same. A list of the same
+// numbers answers the same questions with other programs, so the two have to agree.
+let env.core.array.(slice)
+let env.core.bool.(bool, decide_bool, false, true)
+let env.core.effect.(fail)
+let env.core.failure.(oom)
+let env.core.mem.(alloc, ref)
+let env.core.num.(u32)
+let env.core.option.(none, option, some)
+let env.core.text.(string)
+let env.std.cmp.(ordering, reversed, words)
+let env.std.list
+let env.std.list.(list)
+let env.std.slice
+let env.std.testing.(expect, it, missed, suite)
+
+let main :=
+  | () -> with suite (
+    with (it "takes in each item in turn")     (every joined);
+    with (it "lends an item, if it is there")  (every lent);
+    with (it "makes a list of answers")        (every mapped);
+    with (it "finds the first that passes")    (every found);
+    with (it "tells whether some or all pass") (every passed);
+    with (it "counts") (every counted);
+    with (it "finds the least and the greatest")     (every ends);
+    with (it "takes and drops as many as there are") (every shared)
+  )
+
+let every : (slice u32 -> () / e) -> () / e :=
+  | test -> (
+    let xs := [u32 3, 1, 4, 1, 5, 2];
+    each_start test xs[0..6] 0
+  )
+
+let each_start : (slice u32 -> () / e) -> slice u32 -> u32 -> () / e :=
+  | test xs from when from < slice.len xs -> (
+    test xs[from..from];
+    each_end test xs from from;
+    each_start test xs (from + 1)
+  )
+  | _ _ _ -> ()
+
+let each_end : (slice u32 -> () / e) -> slice u32 -> u32 -> u32 -> () / e :=
+  | test xs from last when from ≤ last ∧ last < slice.len xs -> (
+    test xs[from..last + 1];
+    each_end test xs from (last + 1)
+  )
+  | _ _ _ _ -> ()
+
+let same_as : slice u32 -> list u32 / alloc, fail oom :=
+  | xs -> list.build (slice.len xs) (| i -> number_at i xs)
+
+let number_at : u32 -> slice u32 -> u32 :=
+  | i xs when i < slice.len xs -> xs[i] + 0
+  | _ _ -> 0
+
+let joined : slice u32 -> () / missed, alloc, fail oom :=
+  | xs -> (
+    let line := slice.look with_next "" xs;
+    let same := same_as xs;
+    expect line (list.look with_next "" same)
+  )
+
+let with_next : string -> ref u32 -> string :=
+  | line x -> "${line} ${x}"
+
+let lent : slice u32 -> () / missed, alloc, fail oom :=
+  | xs -> (
+    let same := same_as xs;
+    expect (shown (slice.at 2 xs)) (shown (list.at 2 same));
+    expect (shown (slice.first xs)) (shown (list.at 0 same));
+    let turned := same_as xs |> list.reverse;
+    expect (shown (slice.last xs)) (shown (list.at 0 turned))
+  )
+
+let shown : option (ref u32) -> string :=
+  | (some x) -> "${x}"
+  | none     -> "none"
+
+let mapped : slice u32 -> () / missed, alloc, fail oom :=
+  | xs -> (
+    let texts := slice.map name_of xs;
+    let same  := same_as xs |> list.map (| x -> name_of x);
+    expect (list.fold beside "" texts) (list.fold beside "" same)
+  )
+
+let name_of : ref u32 -> string :=
+  | x -> "no. ${x}"
+
+let beside : string -> string -> string :=
+  | line name -> "${line}, ${name}"
+
+let found : slice u32 -> () / missed, alloc, fail oom :=
+  | xs -> (
+    let place := slice.position (above 2) xs;
+    let same  := same_as xs |> list.find (above 2);
+    expect (told (item_at place xs)) (told same);
+    expect "${slice.any (above 2) (before place xs)}" "false"
+  )
+
+let above : u32 -> ref u32 -> bool :=
+  | least x -> least < x
+
+let item_at : option u32 -> slice u32 -> option u32 :=
+  | (some i) xs -> some (number_at i xs)
+  | none _      -> none
+
+let before : option u32 -> slice u32 -> slice u32 :=
+  | (some i) xs -> slice.take i xs
+  | none xs     -> xs
+
+let told : option u32 -> string :=
+  | some x -> "${x}"
+  | none   -> "none"
+
+let passed : slice u32 -> () / missed, alloc, fail oom :=
+  | xs -> (
+    let same := same_as xs;
+    expect "${slice.any (above 3) xs}" "${list.any (above 3) same}";
+    expect "${slice.all (above 1) xs}" "${list.all (above 1) same}"
+  )
+
+let counted : slice u32 -> () / missed, alloc, fail oom :=
+  | xs -> (
+    let same := same_as xs |> list.filter (above 1);
+    expect "${slice.count (above 1) xs}" "${list.size same}"
+  )
+
+let ends : slice u32 -> () / missed, alloc, fail oom :=
+  | xs -> (
+    first_of rising xs;
+    first_of (rising |> reversed) xs
+  )
+
+let rising : ref u32 -> ref u32 -> ordering :=
+  | x y -> words (u32 x) (u32 y)
+
+// The item is the one that sorting puts first, and none like it stands before it.
+let first_of :
+  (ref u32 -> ref u32 -> ordering) -> slice u32 -> () / missed, alloc, fail oom :=
+  | order xs -> (
+    let place  := slice.least order xs;
+    let item   := item_at place xs;
+    let sorted := same_as xs |> list.sort order;
+    expect (told item) (told (list.find (| (_ : ref u32) -> true) sorted));
+    expect (told (slice.position (like item) xs)) (told place)
+  )
+
+let like : option u32 -> ref u32 -> bool :=
+  | (some y) x -> decide_bool (x = y)
+  | none _     -> false
+
+let shared : slice u32 -> () / missed, alloc, fail oom :=
+  | xs -> (
+    split_at 0 xs;
+    split_at 2 xs;
+    split_at 9 xs
+  )
+
+let split_at : u32 -> slice u32 -> () / missed, alloc, fail oom :=
+  | n xs -> (
+    let front := same_as xs |> list.take n;
+    expect (line_of (slice.take n xs)) (list.look with_next "" front);
+    let back := same_as xs |> list.drop n;
+    expect (line_of (slice.drop n xs)) (list.look with_next "" back)
+  )
+
+let line_of : slice u32 -> string :=
+  | xs -> slice.look with_next "" xs

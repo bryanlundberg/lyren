@@ -1,0 +1,121 @@
+// env.std.slice: what can be asked of the values that lie side by side in an array or a
+// vec.
+//
+// The slice comes last in every function. Nothing here copies an item, and each function
+// ends, since a slice has a last item. What at, first, last, take and drop give is a
+// part of the slice.
+let env.core.array.(slice)
+let env.core.bool.(bool, false, true)
+let env.core.effect.(fail)
+let env.core.failure.(oom)
+let env.core.mem.(alloc, ref)
+let env.core.num.(u32)
+let env.core.option.(none, option, some)
+let env.std.cmp.(less, ordering)
+let env.std.list
+let env.std.list.(cons, list, nil)
+
+// A loan of the item behind the first n.
+let {pub} at : u32 -> slice a -> option (ref a) :=
+  | n xs when n < slice.len xs -> some xs[n]
+  | _ _ -> none
+
+let {pub} first : slice a -> option (ref a) :=
+  | xs -> at 0 xs
+
+let {pub} last : slice a -> option (ref a) :=
+  | xs when 0 < slice.len xs -> some xs[slice.len xs - 1]
+  | _                        -> none
+
+// Take in a loan of each item, the first item first.
+let {pub} look : (b -> ref a -> b / e) -> b -> slice a -> b / e :=
+  | step start xs -> looked step start xs 0
+
+let looked : (b -> ref a -> b / e) -> b -> slice a -> u32 -> b / e :=
+  | step so_far xs i when i < slice.len xs -> looked step (step so_far xs[i]) xs (i + 1)
+  | _ so_far _ _ -> so_far
+
+let {pub} each : (ref a -> () / e) -> slice a -> () / e :=
+  | act xs -> visited act xs 0
+
+let visited : (ref a -> () / e) -> slice a -> u32 -> () / e :=
+  | act xs i when i < slice.len xs -> (
+    act xs[i];
+    visited act xs (i + 1)
+  )
+  | _ _ _ -> ()
+
+// A list of what f gives of each item.
+let {pub} map : (ref a -> b / e) -> slice a -> list b / e, alloc, fail oom :=
+  | f xs -> mapped f xs 0 nil |> list.reverse
+
+let mapped :
+  (ref a -> b / e) -> slice a -> u32 -> list b -> list b / e, alloc, fail oom :=
+  | f xs i made when i < slice.len xs -> mapped f xs (i + 1) (cons (f xs[i], made))
+  | _ _ _ made -> made
+
+// How many items pass.
+let {pub} count : (ref a -> bool / e) -> slice a -> u32 / e :=
+  | test xs -> counted test xs 0 0
+
+let counted : (ref a -> bool / e) -> slice a -> u32 -> u32 -> u32 / e :=
+  | test xs n i when i < slice.len xs -> (
+    match test xs[i] with
+      | true  -> counted test xs (n + 1) (i + 1)
+      | false -> counted test xs n (i + 1)
+  )
+  | _ _ n _ -> n
+
+// The place of the first item that passes.
+let {pub} position : (ref a -> bool / e) -> slice a -> option u32 / e :=
+  | test xs -> position_from test xs 0
+
+let position_from : (ref a -> bool / e) -> slice a -> u32 -> option u32 / e :=
+  | test xs i when i < slice.len xs -> (
+    match test xs[i] with
+      | true  -> some i
+      | false -> position_from test xs (i + 1)
+  )
+  | _ _ _ -> none
+
+let {pub} any : (ref a -> bool / e) -> slice a -> bool / e :=
+  | test xs -> match position test xs with
+    | some _ -> true
+    | none   -> false
+
+let {pub} all : (ref a -> bool / e) -> slice a -> bool / e :=
+  | test xs -> passing test xs 0
+
+let passing : (ref a -> bool / e) -> slice a -> u32 -> bool / e :=
+  | test xs i when i < slice.len xs -> (
+    match test xs[i] with
+      | true  -> passing test xs (i + 1)
+      | false -> false
+  )
+  | _ _ _ -> true
+
+// The place of the least item, the first one of several. For the greatest, turn the
+// order with cmp.reversed.
+let {pub} least : (ref a -> ref a -> ordering / e) -> slice a -> option u32 / e :=
+  | order xs when 0 < slice.len xs -> some (least_from order xs 0 1)
+  | _ _ -> none
+
+let least_from : (ref a -> ref a -> ordering / e) -> slice a -> u32 -> u32 -> u32 / e :=
+  | order xs best i when i < slice.len xs ∧ best < i -> (
+    match order xs[i] xs[best] with
+      | less -> least_from order xs i    (i + 1)
+      | _    -> least_from order xs best (i + 1)
+  )
+  | _ _ best _ -> best
+
+// The first n items, or all if there are fewer.
+let {pub} take : u32 -> slice a -> slice a :=
+  | n xs when n ≤ slice.len xs -> xs[0..n]
+  | _ xs -> xs
+
+// All but the first n items, or none if there are fewer.
+let {pub} drop : u32 -> slice a -> slice a :=
+  | n xs when n ≤ slice.len xs -> xs[n..slice.len xs]
+  | _ xs -> xs[0..0]
+
+let env.module := env.std.slice

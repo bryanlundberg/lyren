@@ -141,7 +141,7 @@ A function on a type of numbers belongs into the module of that type, as
 | Module | Takes over | Today | Needs | Effect | Size |
 | --- | --- | --- | --- | --- | --- |
 | `iter` | Go `iter` | Library: [traversals of words](iter/README.md) | `parameters`, `dictionaries`, `closures`, `storage` | caller's | large |
-| `slice` | `bsearch` of `stdlib.h`, `lfind` of `search.h`, Go `slices` | Library: [word slices](collections/README.md#fixed-storage) | `storage`, `views`, `closures` | none | medium |
+| `slice` | `bsearch` of `stdlib.h`, `lfind` of `search.h`, Go `slices` | Next dialect: [questions about items](next/slice.md), and `sort` and `search` of a [vec](next/vec.md). Library: [word slices](collections/README.md#fixed-storage) | `storage`, `views`, `closures` | none | medium |
 | `slice.sort` | `qsort` of `stdlib.h`, Go `sort`, `slices` | Next dialect: [`sort` and `sort_unstable`](next/vec.md) of a vec. Library: [sorted words](collections/README.md#words-in-order) | `storage`, `dictionaries` | caller's | medium |
 | `vec` | `realloc` of `stdlib.h`, Go `append` | Next dialect: [`search`, `sort`, `retain`, `remove` and twenty-four more](next/vec.md). Library: [fixed word vec](collections/README.md#fixed-storage) | `parameters`, `storage`, `views`. Growth also needs `destructors`, `failure`. | alloc for growth | large |
 | `deque` | Go `container/ring` | Next dialect: [pushes and pops at both ends, `at`, `rotate` and nine more](next/deque.md). Library: [word ring](collections/README.md#fixed-storage) | `storage`, `views` | alloc for growth | medium |

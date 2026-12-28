@@ -14,6 +14,7 @@ the module header that gives its import path.
 | [host.lyr](host.lyr) | `env.std.host`, see [the host](host.md) |
 | [list.lyr](list.lyr) | `env.std.list`, see [lists](list.md) |
 | [vec.lyr](vec.lyr) and [vec/fill.lyr](vec/fill.lyr) | `env.std.vec`, see [vecs of items](vec.md) |
+| [slice.lyr](slice.lyr) | `env.std.slice`, see [slices](slice.md) |
 | [non_empty.lyr](non_empty.lyr) | `env.std.non_empty`, see [lists that have an item](non_empty.md) |
 | [queue.lyr](queue.lyr) | `env.std.queue`, see [queues](queue.md) |
 | [tree.lyr](tree.lyr) | `env.std.tree`, see [trees in order](tree.md) |
