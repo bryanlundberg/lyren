@@ -129,12 +129,13 @@ If the second replay does not confirm a certificate, one of the two is wrong. Th
 goal stays open, and `disputed` tells the reader, who gives the unit the verdict
 `internal proof` whatever else holds.
 
-The program may never reach a place: a call before it may fail, run forever or request
-an operation whose handler does not come back. Then the call came back for the values
-that get there, and no step says which ones those are. So the reader holds an unread
-statement behind such a call, and nothing behind it is refuted. What it proves stays
-proved. `with attempt (...)` takes every failure in it, so the program always goes on
-behind one that can only fail. See [leaving.lyr](../elaborate/leaving.lyr).
+The program may never reach a place. A call before it may fail, run forever or request
+an operation whose handler does not come back, and a check at run time may fail, as that
+of `xs[i]`, `div a b` or `u8 n`. Then the program went on for the values that get there,
+and no step says which ones those are. So the reader holds an unread statement behind
+such a call or operation, and nothing behind it is refuted. What it proves stays proved.
+`with attempt (...)` takes every failure in it, so the program always goes on behind one
+that can only fail. See [leaving.lyr](../elaborate/leaving.lyr).
 
 A statement is refuted otherwise: some values satisfy every fact and not the statement.
 None of them may stand for a result, as that of a call, which the program may know better
