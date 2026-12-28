@@ -246,7 +246,9 @@ verifier refuses, and says so before it says that a module is unsupported.
 [Lists](../../../../coda/graph/code.lyr) at offsets 2, 4 and 6 end at 6, 12 and 16.
 A shuffle skips 16 bytes. The [lowerer](../../../../coda/machine/operands.lyr) passes
 literals, stops at endings and reads the reference of `call_ref` and `tail_ref` at
-offset 2. Only `call`, `call_ref`, `spawn` and `join` give the search their number.
+offset 2. Both calls still read it when their list at offset 8 is empty.
+The empty range after an owned `free` starts at 8 too and has no reference.
+Only `call`, `call_ref`, `spawn` and `join` give the search their number.
 
 ## Runs
 

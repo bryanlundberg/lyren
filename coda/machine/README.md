@@ -33,7 +33,12 @@ call puts what it passes: words and wide values each take the first registers of
 last, so a walk resumes at the end of the range. A literal has an empty range
 just behind it. At a block ending the walk stays put and `at_end` reads what
 the ending uses. Both `call_ref` and `tail_ref` also read one reference before
-the list. Its place is given separately by `called`.
+the list. In both calls the operation, reference, signature and list length
+take four cells. Even an empty argument list therefore starts eight bytes
+after the operation. The allocator looks up the operation only at this
+offset to find the reference. The same offset can occur after an eight-byte
+instruction such as [free](../graph/owned_code.lyr). The witness checks
+the operation directly with `called`.
 
 ### Words that are bits of floats
 

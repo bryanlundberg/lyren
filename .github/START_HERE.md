@@ -280,6 +280,8 @@ The [lowerer](../coda/machine/operands.lyr) uses the operand offsets of the
 [Coda vocabulary](../coda/graph/vocabulary.lyr) and resumes at the end of each
 range. [Suite 3](../tests/compiler/coda/graph/README.md#operand-places) checks
 the graph and machine walks, empty ranges and both calls through a reference.
+The allocator only checks for a reference when the operand range starts
+eight bytes in. The suite also checks an owned `free` at that offset.
 
 The [Coda passes](../coda/graph/README.md#optimize-a-module) now reuse
 dominating quotients and recognize two integer reductions. The `inputs`
