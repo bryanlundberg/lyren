@@ -6,7 +6,7 @@
 let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
 let env.s0.io.(read, write)
-let env.s0.mem.(alloc, bytes, get, put, size)
+let env.s0.mem.(alloc, bytes, get, put)
 let env.deps.compiler.steps
 let env.package.align
 let env.package.blocks
@@ -544,9 +544,10 @@ let refuse_reordering : u32 -> u32 -> u32 -> u32 :=
 // Lay out only text that is UTF-8 throughout. In another encoding, the byte
 // of a quote or a bar can be a part of some character. And leave a text alone
 // when the layout would make other steps of its lines.
-let laid_out : bytes -> bytes -> steps.reading -> steps.reading -> bool -> bool :=
-  | b edits source laid ok -> match true with
-      | _ when utf8_valid_prefix b < size b -> false
+let laid_out :
+  bytes -> bytes -> steps.reading -> steps.reading -> bool -> u32 -> bool :=
+  | b edits source laid ok n -> match true with
+      | _ when utf8_valid_prefix b < n -> false
       | _ when ok -> match mark (b, edits, 0, 0, false, file_start) with
         | true  -> (
           let kept := keeps_steps b edits source laid 0 steps.expects_any;
@@ -563,15 +564,14 @@ let spelling := (
   | in_blocks
 )
 
+let buffers := new (bytes, steps.reading, steps.reading, align.page)
+
 // Write the layout of a source of n bytes, or the source if it has none.
-let finish : bytes -> bytes -> u32 -> bool -> bool -> spelling -> u32 :=
-  | b edits n ok crlf form -> (
-    let source := steps.fresh blocks.depth;
-    let laid   := steps.fresh blocks.depth;
-    match laid_out b edits source laid ok with
+let finish : bytes -> buffers -> u32 -> bool -> bool -> spelling -> u32 :=
+  | b (buffers (edits, source, laid, page)) n ok crlf form -> (
+    match laid_out b edits source laid ok n with
       | false -> print.part b 0 n
       | true  -> (
-        let page := align.new_page 0;
         let text := align.begin page table.max_width;
         let _    := render text b edits 0 crlf;
         let _    := match form with
@@ -581,37 +581,74 @@ let finish : bytes -> bytes -> u32 -> bool -> bool -> spelling -> u32 :=
       )
   )
 
-let ingest : bytes -> bytes -> u32 -> u32 -> u32 -> bool -> bool -> spelling -> u32 :=
-  | b edits i x window ok crlf form -> match x = 4294967295 with
-      | true  -> finish b edits i ok crlf form
-      | false -> match i = 65535 with
-        | true  -> (let prefix := print.part b 0 i; unchanged x window i)
-        | false -> (
-          let _       := put (b, i, x);
-          let next    := refuse_reordering window x i;
-          let allowed := match x with
-            | 0               -> false
-            | _ when layout x -> true
-            | _               -> printed x;
-          let safe := match ok with
-            | true  -> allowed
-            | false -> false;
-          let has_cr := match x = 13 with
-            | true  -> true
-            | false -> crlf;
-          ingest b edits (i + 1) (read 0) next safe has_cr form
-        )
+let input_end  := 4294967295
 
-// A source stands alone, or behind a byte with which lyr fmt says how to write
-// its sequences. UTF-8 holds neither of the two.
+let source_end := 255
+
+let ingest :
+  bytes -> buffers -> u32 -> u32 -> u32 -> bool -> bool -> spelling -> u32 -> u32 :=
+  | b work i x window ok crlf form stop -> match true with
+    | _ when x = stop -> (
+      let _ := match stop with
+        | 255 -> restart b work i
+        | _   -> 0;
+      finish b work i ok crlf form
+    )
+    | _ when x = input_end -> write 256
+    | _ when i = 65535     -> match stop with
+      | 255 -> write 256
+      | _   -> (let prefix := print.part b 0 i; unchanged x window i)
+    | _ -> (
+      let _       := put (b, i, x);
+      let next    := refuse_reordering window x i;
+      let allowed := match x with
+        | 0               -> false
+        | _ when layout x -> true
+        | _               -> printed x;
+      let safe := match ok with
+        | true  -> allowed
+        | false -> false;
+      let has_cr := match x = 13 with
+        | true  -> true
+        | false -> crlf;
+      ingest b work (i + 1) (read 0) next safe has_cr form stop
+    )
+
+// Only the gaps and shifts of this source can be read. A new parenthesis clears
+// its own arm, and a word of zeros ends the source even for four-byte lookups.
+let restart : bytes -> buffers -> u32 -> u32 :=
+  | b (buffers (edits, source, laid, _)) n -> (
+    let _ := little.store b 0 n;
+    let _ := copy.fill edits 0 (n + 1) 0;
+    let _ := copy.fill edits 0 (n + 1) shift_base;
+    let _ := put (edits, 65540, 0);
+    let _ := copy.fill edits 0 (block_state + 4 - shift_state) shift_state;
+    let _ := steps.restart source blocks.depth;
+    steps.restart laid blocks.depth
+  )
+
+// The same framing as fmt_next. S0 lays out files at the full width only.
+let batch : bytes -> buffers -> u32 -> u32 :=
+  | b work width -> match true with
+    | _ when width = input_end -> 0
+    | _ when width = table.max_width -> (
+      let _ := ingest b work 0 (read 0) 0 true false as_written source_end;
+      let _ := write source_end;
+      batch b work (read 0)
+    )
+    | _                              -> write 256
+
+// UTF-8 holds none of the bytes that select a batch or the form of sequences.
 let main : u32 -> u32 :=
   | _ -> (
-    let b     := alloc 65540;
-    let edits := alloc (block_state + 4);
-    let x     := read 0;
-    let (y, form) := match x with
-      | 254 -> (read 0, as_written)
-      | 255 -> (read 0, in_blocks)
-      | _   -> (x, as_written);
-    ingest b edits 0 y 0 true false form
+    let b      := alloc 65540;
+    let edits  := alloc (block_state + 4);
+    let source := steps.fresh blocks.depth;
+    let laid   := steps.fresh blocks.depth;
+    let work   := buffers (edits, source, laid, align.new_page 0);
+    match read 0 with
+      | 252 -> batch b work (read 0)
+      | 254 -> ingest b work 0 (read 0) 0 true false as_written input_end
+      | 255 -> ingest b work 0 (read 0) 0 true false in_blocks  input_end
+      | x   -> ingest b work 0 x 0 true false as_written input_end
   )

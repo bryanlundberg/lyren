@@ -7,7 +7,7 @@
 let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
 let env.s0.io.(write)
-let env.s0.mem.(alloc, bytes, get, put)
+let env.s0.mem.(alloc, bytes, get, put, size)
 let env.package.labels
 let env.package.lines
 let env.package.table
@@ -19,19 +19,26 @@ let env.std.encoding.little
 let env.std.io.print
 let env.std.text.scan
 
-// A text and a row for each of its lines. Several texts take turns in one page.
-let {package} page := new (bytes, bytes)
+// Several texts take turns in one page. Its columns have to last as long as
+// its rows, since a formatter cannot free the buffers of an earlier text.
+let {package} page := new (bytes, bytes, bytes, bytes)
 
 let {package} new_page : u32 -> page :=
-  | _ -> page (alloc (text_limit + 12), alloc (table.row_size * table.max_lines))
+  | _ -> (
+    let text := alloc (text_limit + 12);
+    let rows := alloc (table.row_size * table.max_lines);
+    page (text, rows, table.new_columns 0, table.new_columns 0)
+  )
 
 // Text goes to the page until it is full. Then the text and all that follows leave as
 // they are, without alignment. The page keeps the length of its text, the columns of a
 // line and the bytes of its rows behind the text. What the last text left is gone.
 let {package} begin : page -> u32 -> bytes :=
-  | (page (text, rows)) columns -> (
+  | (page (text, rows, headers, values)) columns -> (
     let _ := clear text 0 (little.load text text_limit);
     let _ := clear rows 0 (little.load text (text_limit + 8));
+    let _ := clear headers 0 (size headers);
+    let _ := clear values  0 (size values);
     let _ := little.store text 0 text_limit;
     let _ := little.store text 0 (text_limit + 8);
     let _ := little.store text columns (text_limit + 4);
@@ -71,7 +78,7 @@ let {package} growth := (
 // Align the buffered text and write it, or write it as it is when it would
 // grow by more than that.
 let {package} flush : page -> growth -> u32 :=
-  | (page (text, rows)) gain -> (
+  | (page (text, rows, headers, values)) gain -> (
     let n := little.load text text_limit;
     match n = text_limit with
       | true  -> 0
@@ -82,10 +89,8 @@ let {package} flush : page -> growth -> u32 :=
         match count with
           | 0 -> write_text text 0 n
           | _ -> (
-            let used    := (count + 1) * table.row_size;
-            let _       := little.store text used (text_limit + 8);
-            let headers := table.new_columns 0;
-            let values  := table.new_columns 0;
+            let used := (count + 1) * table.row_size;
+            let _    := little.store text used (text_limit + 8);
             let _    := table.find (text, rows, headers, count, 0, table.header_table);
             let _    := align_lines (text, rows, count, 0);
             let _    := align_types (text, rows, count, 0);

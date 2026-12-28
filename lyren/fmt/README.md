@@ -90,10 +90,10 @@ the files after the last of them is laid out. The first file that cannot be read
 or that a filter gives up on ends the command with status 1. The files before it
 are done, and none behind it changes.
 
-The sources of the full dialect in a group take [one run of `fmt_next`](#next-dialect)
-together, up to 64 KiB of them, which stays below the fuel of one run. A run that
-stops says nothing about its other files, so then each of them gets a run of its
-own. S0 files and Markdown pages are laid out one at a time.
+Sources in one folder share a run of their dialect's filter, up to 64 KiB in
+all. Markdown, configurations, files with byte 255 and S0 files over 65,535
+bytes go alone, as do files with `--blocks`. If a run stops, each file gets its
+own run to find the first error and keep the layouts before it.
 
 Each command runs a filter installed beside `lyr`. The
 [workspace builder](../../.x/workspace.lyr) lists `fmt` with the shared
@@ -108,7 +108,9 @@ pass](#one-pass-for-both-dialects), and all of them import modules of the
 [standard library](../std/README.md#modules), which `.x/join.sh` puts in front of
 them. A [boot](../../.x/checks.md) builds it. The
 resulting `workspace-tools/fmt` filter takes a source file on stdin and writes
-the formatted bytes to stdout.
+the formatted bytes to stdout. As in `fmt_next`, byte 252 opens a batch. Each
+source starts with its width (88 for S0) and ends with byte 255. The filter
+ends each layout with the same byte.
 
 It changes spacing between top-level declarations and around sum constructors.
 A declaration has one blank line before it. An import after another, with

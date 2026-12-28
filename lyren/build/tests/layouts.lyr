@@ -19,6 +19,7 @@ let main : u32 -> u32 :=
     let _      := programs_in_texts driver texts;
     let _      := many_texts driver texts;
     let _      := batched_files driver (under (arg 2) "batches");
+    let _      := batched_s0    driver (under (arg 2) "s0 batches");
     out (literal "Layout checks passed.\n")
   )
 
@@ -290,6 +291,43 @@ let batched_files : u32 -> u32 -> u32 :=
     let _ := ensure (layout_runs told 0 0 = 1) "Other runs for one batch.\n";
     let _ := holds dir "g.lyr" (literal "let f :=\n  | x y -> x + y\n");
     missing_beside_broken driver dir
+  )
+
+// Six layouts exhaust the S0 arena if each allocates its own column buffers.
+// The missing file makes the group report its runs and ends the write.
+let batched_s0 : u32 -> u32 -> u32 :=
+  | driver dir -> (
+    let _    := system_call "mkdir\t" dir;
+    let _    := save (under dir ".config.lyr") (literal package);
+    let long := "let longer:=| x y ->x+y\r\n";
+    let _    := save (under dir "long.lyr") (literal long);
+    let _    := save_all dir loose ["short.lyr", "last.lyr"];
+    let _    := save_all dir "let a := 1\n" ["a.lyr", "b.lyr", "c.lyr", "d.lyr"];
+    let args :=
+      "\tfmt\t--write\tlong.lyr\ta.lyr\tb.lyr\tc.lyr\td.lyr\tshort.lyr\tgone.lyr";
+    let (written, err) := answered driver dir args 1;
+    let _ := ensure (is written "long.lyr\nshort.lyr\n") "Wrong S0 write order.\n";
+    let _ := reports err "Missing source file gone.lyr";
+    let _ := holds dir "long.lyr"  (literal "let longer:=\r\n  | x y ->x+y\r\n");
+    let _ := holds dir "short.lyr" (literal "let f:=\n  | x y ->x+y\n");
+    let _ := ensure (layout_runs err 0 0 = 1) "Expected one S0 formatter run.\n";
+    refused_s0 driver dir
+  )
+
+// A refusal after some output must name the offending file alone. Only the
+// layouts before it are written, even when the filter started on all three.
+let refused_s0 : u32 -> u32 -> u32 :=
+  | driver dir -> (
+    let bad  := literal "let a:=1 // \xe2\x80\xae\n";
+    let _    := save (under dir "bad.lyr") bad;
+    let _    := save (under dir "first.lyr") (literal loose);
+    let args := "\tfmt\t--write\tfirst.lyr\tbad.lyr\tlast.lyr";
+    let (written, err) := answered driver dir args 1;
+    let _ := ensure (is written "first.lyr\n") "Wrote past an S0 refusal.\n";
+    let _ := reports err "bad.lyr:1:13  error[E2]";
+    let _ := holds dir "first.lyr" (literal "let f:=\n  | x y ->x+y\n");
+    let _ := holds dir "bad.lyr" bad;
+    stays dir "last.lyr"
   )
 
 // A missing file is named also where the configuration of its folder is an error.
