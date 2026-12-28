@@ -6,11 +6,11 @@
 // and leave any other letter as it is, in every language.
 //
 // span and same copy nothing. upper and lower build a string.
-let env.core.bool.(bool, decide_bool, false, true)
+let env.core.array.(slice)
+let env.core.bool.(bool, false, true)
 let env.core.num.(u8, u32)
-let env.core.option.(none, option, some)
 let env.core.result.(err, ok)
-let env.core.text.(str, string)
+let env.core.text.(bytes, str, string)
 
 let {pub} class := (
   | control
@@ -39,75 +39,91 @@ let {pub} class_of : u8 -> class :=
 // The first part is empty if the first byte has none, and the second one if all do.
 let {pub} span : (class -> bool) -> str -> (str, str) :=
   | keep text -> (
-    let at := last_kept 0 (str.len text) keep text;
+    let at := kept 0 keep (str.bytes text);
     (between 0 at text, between at (str.len text) text)
   )
 
 // Whether two texts are equal once each letter from A to Z is a small one. Two empty
 // texts are.
 let {pub} same : str -> str -> bool :=
-  | a b when str.len a = str.len b -> alike 0 (str.len a) a b
-  | _ _ -> false
+  | a b -> (
+    let x := str.bytes a;
+    let y := str.bytes b;
+    match true with
+      | _ when slice.len x = slice.len y -> alike 0 x y
+      | _                                -> false
+  )
 
 // The text with a small letter for each one from A to Z.
 let {pub} lower : str -> string :=
-  | text -> turned (str.len text) 0 small_letter text ""
+  | text -> lowered 0 0 (str.bytes text) text ""
 
 // The text with a capital for each letter from a to z.
 let {pub} upper : str -> string :=
-  | text -> turned (str.len text) 0 capital text ""
+  | text -> raised 0 0 (str.bytes text) text ""
 
-let last_kept : u32 -> u32 -> (class -> bool) -> str -> u32 :=
-  | at stop keep text -> match (at < stop, admitted keep (str.get at text)) with
-    | (true, true) -> last_kept (at + 1) stop keep text
-    | _            -> at
-
-let admitted : (class -> bool) -> option u8 -> bool :=
-  | keep found -> match found with
-    | none   -> false
-    | some c -> keep (class_of c)
-
-let alike : u32 -> u32 -> str -> str -> bool :=
-  | at stop a b -> match (at < stop, agree (str.get at a) (str.get at b)) with
-    | (true, true)  -> alike (at + 1) stop a b
-    | (true, false) -> false
-    | (false, _)    -> true
-
-let agree : option u8 -> option u8 -> bool :=
-  | a b -> decide_bool (small a = small b)
-
-// A byte as a small letter, or 256 behind the end.
-let small : option u8 -> u32 :=
-  | none -> 256
-  | (some c) when c - 65 < 26 -> u32 c + 32
-  | (some c) -> u32 c
-
-// What is made, and then the text from an offset on. turn gives the letter for a byte
-// that changes. The bytes before it go over together, and they end a letter, since the
-// byte that changes is one. left counts the letters that may still change.
-let turned : u32 -> u32 -> (option u8 -> option str) -> str -> string -> string :=
-  | 0 _ _ _ made -> made
-  | left from turn text made -> (
-    let to   := resting from (str.len text) turn text;
-    let more := "${made}${between from to text}";
-    match turn (str.get to text) with
-      | none        -> more
-      | some letter -> turned (left - 1) (to + 1) turn text "${more}${letter}"
+// The offset of the first byte from at on that keep does not admit, or the end.
+let kept : u32 -> (class -> bool) -> bytes -> u32 :=
+  | at keep data when at < slice.len data -> (
+    match keep (class_of data[at]) with
+      | true  -> kept (at + 1) keep data
+      | false -> at
   )
+  | at _ _ -> at
 
-// The offset of the first byte from at on that changes, or the end.
-let resting : u32 -> u32 -> (option u8 -> option str) -> str -> u32 :=
-  | at stop turn text -> match (at < stop, turn (str.get at text)) with
-    | (true, none) -> resting (at + 1) stop turn text
-    | _            -> at
+// Whether the bytes of two texts of one length are alike from an offset on.
+let alike : u32 -> bytes -> bytes -> bool :=
+  | at a b when (at < slice.len a) ∧ (at < slice.len b) -> (
+    match true with
+      | _ when a[at] = b[at]             -> alike (at + 1) a b
+      | _ when small a[at] = small b[at] -> alike (at + 1) a b
+      | _                                -> false
+  )
+  | _ _ _ -> true
 
-let small_letter : option u8 -> option str :=
-  | (some c) when c - 65 < 26 -> some (letter (c - 65) "abcdefghijklmnopqrstuvwxyz")
-  | _                         -> none
+// A byte, or the small letter for a capital.
+let small : u8 -> u8 :=
+  | c when c - 65 < 26 -> c + 32
+  | c -> c
 
-let capital : option u8 -> option str :=
-  | (some c) when c - 97 < 26 -> some (letter (c - 97) "ABCDEFGHIJKLMNOPQRSTUVWXYZ")
-  | _                         -> none
+// lower and upper. made has the text before from, and at is the next byte to read. The
+// bytes from from to at do not change. They go over together with the next letter that
+// does, or at the end. A from of 0 at the end means that no letter changed. A letter
+// that changes is one byte, so a letter starts at from and at.
+let lowered : u32 -> u32 -> bytes -> str -> string -> string :=
+  | from at data text made when at < slice.len data -> (
+    let c := data[at];
+    match c - 65 < 26 with
+      | false -> lowered from (at + 1) data text made
+      | true  -> (
+        let changed := letter (c - 65) "abcdefghijklmnopqrstuvwxyz";
+        let more    := joined made from at text changed;
+        lowered (at + 1) (at + 1) data text more
+      )
+  )
+  | 0 _ _ text _ -> "${text}"
+  | from at _ _ made when from = at -> made
+  | from at _ text made             -> "${made}${between from at text}"
+
+let raised : u32 -> u32 -> bytes -> str -> string -> string :=
+  | from at data text made when at < slice.len data -> (
+    let c := data[at];
+    match c - 97 < 26 with
+      | false -> raised from (at + 1) data text made
+      | true  -> (
+        let changed := letter (c - 97) "ABCDEFGHIJKLMNOPQRSTUVWXYZ";
+        let more    := joined made from at text changed;
+        raised (at + 1) (at + 1) data text more
+      )
+  )
+  | 0 _ _ text _ -> "${text}"
+  | from at _ _ made when from = at -> made
+  | from at _ text made             -> "${made}${between from at text}"
+
+// What is made, the text between two offsets and a letter, in one string.
+let joined : string -> u32 -> u32 -> str -> str -> string :=
+  | made from to _ letter when from = to -> "${made}${letter}"
+  | made from to text letter             -> "${made}${between from to text}${letter}"
 
 let letter : u8 -> str -> str :=
   | n alphabet -> between (u32 n) (u32 n + 1) alphabet
