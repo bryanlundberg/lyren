@@ -432,15 +432,22 @@ let enclose :
     let (ty, lost, status) := match true with
       | _ when generation_failed g -> (
         let _ := clear_needed_watch g from 0 inner_floor;
+        let _ := leave_wrapper g false (opposite kept) status1 (status1 + 1) wr1 wp1;
         (ty1, false, status1)
       )
       | _ when need_outer -> (
         let _ := clear_needed_watch g from outer_floor inner_floor;
+        let _ := leave_wrapper g false (opposite kept) status1 (status1 + 1) wr1 wp1;
         (ty1, false, status1)
       )
       | _ when replay     ->
         enclose_replay g b protected rest trailing kept from outer_floor inner_floor
           floor groups prev_left around at
+      | _ when need_here  -> (
+        let _ := clear_needed_watch g from outer_floor inner_floor;
+        let _ := leave_wrapper g false (opposite kept) status1 (status1 + 1) wr1 wp1;
+        (ty1, true, status1)
+      )
       | _ -> (
         let _    := clear_needed_watch g from outer_floor inner_floor;
         let _    := leave_wrapper g false (opposite kept) status1 (status1 + 1) wr1 wp1;
@@ -473,11 +480,12 @@ let enclose_replay :
     let _    := leave_wrapper g false (opposite kept) status2 (status2 + 1) wr2 wp2;
     let _    := check_attempt g status2 (node_start b protected);
     let _    := set_region g status2 more2;
-    let lost := match 0 < pause_register g 24 with
+    let lost := match wr2 < pause_register g 4 with
       | true  -> true
       | false ->
         restore_attempt g inner_floor noted2 left2 status2 (node_start b protected)
           gone2;
+    let _ := clear_watched_range g from outer_floor inner_floor;
     (ty2, lost, status2)
   )
 
@@ -538,3 +546,118 @@ let discard_result : bytes -> u32 -> u32 -> u32 -> u32 :=
       let _ := emit_undoing g (drop_action g inner) (status + 1);
       emit_on_line g 2 "| _ -> 0;"
     )
+
+let enclose_mark_base  := 46812
+
+let enclose_mark_limit := 16
+
+let enclose_task_base  := 48096
+
+let enclose_task_limit := 102
+
+let save_enclose_tasks : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | g i tasks saved -> match i < tasks with
+    | false -> 0
+    | true  -> (
+      let record := task_record i;
+      let slot   := enclose_task_base + 4 + (saved + i) * 12;
+      let _      := store_word g slot (load_word g (record + 4));
+      let _      := store_word g (slot + 4) (load_word g (record + 8));
+      let _      := store_word g (slot + 8) (load_word g (record + 12));
+      save_enclose_tasks g (i + 1) tasks saved
+    )
+
+let restore_enclose_tasks : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | g i tasks saved -> match i < tasks with
+    | false -> 0
+    | true  -> (
+      let record := task_record i;
+      let slot   := enclose_task_base + 4 + (saved + i) * 12;
+      let _      := store_word g (record + 4) (load_word g slot);
+      let _      := store_word g (record + 8)  (load_word g (slot + 4));
+      let _      := store_word g (record + 12) (load_word g (slot + 8));
+      restore_enclose_tasks g (i + 1) tasks saved
+    )
+
+let push_enclose_mark : bytes -> bool :=
+  | g -> (
+    let depth := load_word g enclose_mark_base;
+    let tasks := task_register g 12;
+    let saved := load_word g enclose_task_base;
+    match true with
+      | _ when enclose_mark_limit < depth + 1     -> false
+      | _ when enclose_task_limit < saved + tasks -> false
+      | _ -> (
+        let base := enclose_mark_base + 4 + depth * 80;
+        let _    := store_word g base (output_size g);
+        let _    := store_word g (base + 4)  (load_word      g 36);
+        let _    := store_word g (base + 8)  (load_word      g 40);
+        let _    := store_word g (base + 12) (load_word      g generate_flat_words);
+        let _    := store_word g (base + 16) (load_word      g generate_call_rooms);
+        let _    := store_word g (base + 20) (part_word      g 12);
+        let _    := store_word g (base + 24) (pause_register g 4);
+        let _    := store_word g (base + 28) (pause_register g 8);
+        let _    := store_word g (base + 32) (pause_register g 24);
+        let _    := store_word g (base + 36) (local_count  g);
+        let _    := store_word g (base + 40) (unwind_count g);
+        let _    := store_word g (base + 44) (unwind_floor g);
+        let _    := store_word g (base + 48) (task_register  g 0);
+        let _    := store_word g (base + 52) (load_word      g task_awaited_count);
+        let _    := store_word g (base + 56) (load_word      g generate_never_seen);
+        let _    := store_word g (base + 60) (load_word      g 68);
+        let _    := store_word g (base + 64) (load_word      g 84);
+        let _    := store_word g (base + 68) (load_word      g 88);
+        let _    := store_word g (base + 72) (pause_register g 12);
+        let _    := store_word g (base + 76) (tasks + saved * 65536);
+        let _    := save_enclose_tasks g 0 tasks saved;
+        let _    := store_word g enclose_task_base (saved + tasks);
+        let _    := store_word g enclose_mark_base (depth + 1);
+        true
+      )
+  )
+
+let pop_enclose_mark : bytes -> bool -> u32 :=
+  | g pushed -> match pushed with
+    | false -> 0
+    | true  -> (
+      let depth := load_word g enclose_mark_base - 1;
+      let base  := enclose_mark_base + 4 + depth * 80;
+      let _     := store_word g enclose_task_base (load_word g (base + 76) / 65536);
+      store_word g enclose_mark_base depth
+    )
+
+let restore_enclose_mark : bytes -> u32 :=
+  | g -> (
+    let depth := load_word g enclose_mark_base - 1;
+    let base  := enclose_mark_base + 4 + depth * 80;
+    let start := load_word g base;
+    let vars  := load_word g (base + 4);
+    let past  := load_word g (base + 28);
+    let _     := match past < pause_register g 8 with
+      | true  -> clear_registers g (absent_mark 0) (wrapper_record 0)
+      | false -> 0;
+    let _      := restart_arms g start (load_word g (base + 24)) past;
+    let _      := set_pause_register g 12 (load_word g (base + 72));
+    let _      := set_pause_register g 24 (load_word g (base + 32));
+    let _      := set_part g 12 (load_word g (base + 20));
+    let _      := store_word g 36 vars;
+    let _      := clear_bound_above g (vars + 1);
+    let _      := store_word g 40 (load_word g (base + 8));
+    let _      := store_word g generate_flat_words (load_word g (base + 12));
+    let _      := store_word g generate_call_rooms (load_word g (base + 16));
+    let _      := store_word g 20 (load_word g (base + 36));
+    let _      := store_word g 28 (load_word g (base + 40));
+    let _      := store_word g 32 (load_word g (base + 44));
+    let _      := set_task_register g 0 (load_word g (base + 48));
+    let _      := store_word g task_awaited_count  (load_word g (base + 52));
+    let _      := store_word g generate_never_seen (load_word g (base + 56));
+    let _      := store_word g 68 (load_word g (base + 60));
+    let _      := store_word g 84 (load_word g (base + 64));
+    let _      := store_word g 88 (load_word g (base + 68));
+    let packed := load_word g (base + 76);
+    let tasks  := packed % 65536;
+    let _      := set_task_register g 12 tasks;
+    let _      := restore_enclose_tasks g 0 tasks (packed / 65536);
+    let _      := store_word g generate_failure_base 0;
+    store_word g (generate_failure_base + 4) 0
+  )

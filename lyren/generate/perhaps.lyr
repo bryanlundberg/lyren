@@ -532,7 +532,6 @@ let bind_watched_rows : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
         | _ when cell = 0            -> 0
         | _ when cell = watched_need -> 0
         | _ -> (
-          let _ := set_watched g entry 0;
           match generation_failed g with
             | true  -> 0
             | false -> (
@@ -557,6 +556,18 @@ let bind_watched_rows : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
       bind_watched_rows g (row + 1) low high at
     )
 
+let clear_watched_range : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | g row low high -> match row < given_word g 0 with
+    | false -> 0
+    | true  -> (
+      let entry := row_word g row 4 % local_changes;
+      let _     := match true with
+        | _ when entry < low + 1 -> 0
+        | _ when high < entry    -> 0
+        | _                      -> set_watched g entry 0;
+      clear_watched_range g (row + 1) low high
+    )
+
 let bind_watched : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | g cell operand action at -> (
     let count := dropped_words action;
@@ -579,70 +590,3 @@ let clear_bound_above : bytes -> u32 -> u32 :=
       let _ := put (g, bound_mark number, 0);
       clear_bound_above g (number + 1)
     )
-
-let enclose_mark_base  := 46812
-
-let enclose_mark_limit := 32
-
-let push_enclose_mark : bytes -> bool :=
-  | g -> (
-    let depth := load_word g enclose_mark_base;
-    match depth < enclose_mark_limit with
-      | false -> false
-      | true  -> (
-        let base := enclose_mark_base + 4 + depth * 72;
-        let _    := store_word g base (output_size g);
-        let _    := store_word g (base + 4)  (load_word      g 36);
-        let _    := store_word g (base + 8)  (load_word      g 40);
-        let _    := store_word g (base + 12) (load_word      g generate_flat_words);
-        let _    := store_word g (base + 16) (load_word      g generate_call_rooms);
-        let _    := store_word g (base + 20) (part_word      g 12);
-        let _    := store_word g (base + 24) (pause_register g 4);
-        let _    := store_word g (base + 28) (pause_register g 8);
-        let _    := store_word g (base + 32) (pause_register g 24);
-        let _    := store_word g (base + 36) (local_count  g);
-        let _    := store_word g (base + 40) (unwind_count g);
-        let _    := store_word g (base + 44) (unwind_floor g);
-        let _    := store_word g (base + 48) (task_register g 0);
-        let _    := store_word g (base + 52) (load_word     g task_awaited_count);
-        let _    := store_word g (base + 56) (load_word     g generate_never_seen);
-        let _    := store_word g (base + 60) (load_word     g 68);
-        let _    := store_word g (base + 64) (load_word     g 84);
-        let _    := store_word g (base + 68) (load_word     g 88);
-        let _    := store_word g enclose_mark_base (depth + 1);
-        true
-      )
-  )
-
-let pop_enclose_mark : bytes -> bool -> u32 :=
-  | g pushed -> match pushed with
-    | false -> 0
-    | true  -> store_word g enclose_mark_base (load_word g enclose_mark_base - 1)
-
-let restore_enclose_mark : bytes -> u32 :=
-  | g -> (
-    let depth := load_word g enclose_mark_base - 1;
-    let base  := enclose_mark_base + 4 + depth * 72;
-    let start := load_word g base;
-    let vars  := load_word g (base + 4);
-    let _     := restart_arms g start (load_word g (base + 24))
-      (load_word g (base + 28));
-    let _ := set_pause_register g 24 (load_word g (base + 32));
-    let _ := set_part g 12 (load_word g (base + 20));
-    let _ := store_word g 36 vars;
-    let _ := clear_bound_above g (vars + 1);
-    let _ := store_word g 40 (load_word g (base + 8));
-    let _ := store_word g generate_flat_words (load_word g (base + 12));
-    let _ := store_word g generate_call_rooms (load_word g (base + 16));
-    let _ := store_word g 20 (load_word g (base + 36));
-    let _ := store_word g 28 (load_word g (base + 40));
-    let _ := store_word g 32 (load_word g (base + 44));
-    let _ := set_task_register g 0 (load_word g (base + 48));
-    let _ := store_word g task_awaited_count  (load_word g (base + 52));
-    let _ := store_word g generate_never_seen (load_word g (base + 56));
-    let _ := store_word g 68 (load_word g (base + 60));
-    let _ := store_word g 84 (load_word g (base + 64));
-    let _ := store_word g 88 (load_word g (base + 68));
-    let _ := store_word g generate_failure_base 0;
-    store_word g (generate_failure_base + 4) 0
-  )
