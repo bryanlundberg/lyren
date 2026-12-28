@@ -311,6 +311,10 @@ The [block order](../coda/graph/wire_layout.lyr) lets the writer count
 values in both formats together until a dominator stands too late.
 [A function](../tests/compiler/coda/graph/modules/late_parents.json) checks
 the two counts where a pair of blocks moves ahead.
+While [gathering](../coda/graph/wire_gather.lyr) the writer records
+literals in graph order. In
+[literal_slots](../tests/compiler/coda/graph/modules/literal_slots.json)
+`main` reuses the same places for inputs and both results of a call.
 The [dependent specializer](../lyren/compiler/dependent/specialize.md#executing-on-real-inputs)
 drops written zero inputs from calls to supplied operations. The S0 wrapper
 takes the remaining scalars in order.

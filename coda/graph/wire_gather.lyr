@@ -115,13 +115,18 @@ let functions : bytes -> u32 -> u32 -> u32 -> u32 :=
       let _     := wire_marks.begin_function b;
       let _     := field b k 1 |> wire_entries.use b;
       let _     := field b k 1 |> note_signature b;
-      let set   := field b k 6 |> cells.load b |> names.needs b;
+      let start := field b k 6;
+      let set   := cells.load b start |> names.needs b;
       let _     := note_needs b set 0;
-      let count := field b k 6 |> wire_layout.find b;
-      let _     := wire_grants.settle b count;
-      let _     := cells.clear b (row k + 16) (row k + 24);
-      let _     := blocks b k 0 count;
-      let _     := match wire_layout.has_cycle b 0 count with
+      // Grants can ask about a literal before the walk reaches it.
+      let count := match owned_types.count b with
+        | 0 -> wire_layout.survey b start
+        | _ -> wire_layout.find   b start;
+      let _ := wire_grants.settle b count;
+      let (values, steps) := blocks b 0 count 0 0 0;
+      let _ := set_field b k 4 values;
+      let _ := set_field b k 5 steps;
+      let _ := match wire_layout.has_cycle b 0 count with
         | true  -> wire_marks.note b wire_flags.cycle
         | false -> 0;
       let _ := set_field b k 2 (wire_marks.flags b + needs_step * set);
@@ -216,22 +221,23 @@ let note_callee : bytes -> u32 -> u32 :=
 
 // Add up the values and the instructions too. The inputs of the entry are those of the
 // signature.
-let blocks : bytes -> u32 -> u32 -> u32 -> u32 :=
-  | b k n count -> match n with
-    | _ when n = count -> 0
+let blocks : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | b n count v w steps -> match n with
+    | _ when n = count -> (w, steps)
     | _ -> (
-      let list := flow.start  b n;
-      let last := flow.ending b n;
-      let _    := match n with
+      let list  := flow.start b n;
+      let first := code.after_list b list;
+      let last  := flow.ending b n;
+      let _     := match n with
         | 0 -> 0
-        | _ -> parameters b (list + 2) (code.after_list b list);
-      let _ := cells.load b list |> instructions b k (code.after_list b list) last 0;
+        | _ -> parameters b (list + 2) first;
+      let given := cells.load b list;
+      let _     := wire_layout.clear b v given;
+      let (next, more, used) :=
+        instructions b first last (v + given) (w + given) steps;
       let _ := ending b last;
-      blocks b k (n + 1) count
+      blocks b (n + 1) count next more used
     )
-
-let raise : bytes -> u32 -> u32 -> u32 -> u32 :=
-  | b k i more -> field b k i + more |> set_field b k i
 
 let parameters : bytes -> u32 -> u32 -> u32 :=
   | b at stop -> match at with
@@ -245,23 +251,25 @@ let parameters : bytes -> u32 -> u32 -> u32 :=
       parameters b (at + 2) stop
     )
 
-// The block has so many instructions and values in front of these. A literal is neither in
-// the module.
-let instructions : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | b k at stop count values -> match at with
-    | _ when at = stop -> (
-      let _ := raise b k 4 values;
-      raise b k 5 count
-    )
+// Values in the graph (v), values in the module (w) and instructions
+// in the module. Every operand names an earlier value of the graph,
+// so its entry tells us already whether it is a literal.
+let instructions : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> (u32, u32, u32) :=
+  | b at stop v w steps -> match at with
+    | _ when at = stop -> (v, w, steps)
     | _ -> (
-      let (next, more) := code.step b at values;
+      let (next, more) := code.step b at v;
       match code.is_literal b at with
-        | true  -> instructions b k next stop count values
+        | true  -> (
+          let _ := wire_layout.mark b v at;
+          instructions b next stop more w steps
+        )
         | false -> (
+          let _ := wire_layout.clear b v (more - v);
           let _ := evidence b at next;
           let (one, from, last) := code.operands b at;
           let _ := use_all b one from last;
-          instructions b k next stop (count + 1) more
+          instructions b next stop more (w + more - v) (steps + 1)
         )
     )
 

@@ -95,6 +95,15 @@ Between the two walks of `main`, the function `through` puts block 3
 fourth again. That place must be free when `main` needs it for block 5.
 The [runs](../graph/runs.txt) check the result 7x + 20 on two inputs.
 
+In [literal_slots](../graph/modules/literal_slots.json) `seed` leaves
+eight literals that nobody uses. In the same places `main` has its input,
+both results of `pair`, two inputs of a block, a sum, the literal 3 and
+another block input. Only the literal in place 6 goes into the table
+from `main`. It serves twice in the next block. Two calls of `seed` give
+no results, so counting one value for each call would give one too many
+even with the two results of `pair`. The body has six instructions and
+nine values in Wire v2. Its result is 6x + 18.
+
 For each module of written.txt the bytes of Wire v2 also have to be valid, the same after
 one more round and after `write`, and all passes and `narrow` have to make the same module
 from both formats. `convert` writes the bytes of cw01.hex from the text of that module.

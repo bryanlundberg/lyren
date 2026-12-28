@@ -191,7 +191,17 @@ The writer uses the graph up: it leaves the number of each literal in its cells.
 the whole graph before the first byte goes out, so an answer from below stands alone. It
 does not verify. A tool calls it with a graph that check.lyr has accepted.
 
-After [gathering](wire_gather.lyr) the last use of a literal, the writer
+While [gathering](wire_gather.lyr) the writer only needs to know which
+values are literals and where those literals stand. Each operand names
+an [earlier value](../.x/spec/instructions.md#1-rules-for-all-of-them).
+The walk can therefore record a literal at its definition and clear the
+entries of other values as it meets them. Inputs and all results of a
+call can reuse places left by the previous function. A grant can ask
+about a literal before that walk, so with owned types the writer still
+prepares the entries first. Making the bodies later assigns the numbers
+in module order.
+
+After the last use of a literal, the writer
 can borrow the constant slots to [sort](wire_order.lyr) strings, constants
 and types. It reverses strictly decreasing runs and merges adjacent runs
 only when the first row on the right precedes the last on the left.
