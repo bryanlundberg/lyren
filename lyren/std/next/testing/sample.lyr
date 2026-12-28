@@ -26,7 +26,6 @@ let {pub} draw : u64 -> u32 -> u64 / draw
 // numbers that missed something, which found counts. tries is how many more may run to
 // find a smaller one.
 let choices := (
-  fresh : bool,
   state : u64,
   tries : u32,
   found : u32,
@@ -154,7 +153,6 @@ let recorded : u32 -> u64 -> mut {r} prefix -> result u64 progress / alloc, stat
 let empty_in : provider -> u64 -> choices :=
   | p seed ->
     choices (
-      fresh := true,
       state := seed,
       tries := most_tries,
       found := 0,
@@ -168,7 +166,7 @@ let first_missed :
   u32 -> u32 -> (() -> () / (missed, note, draw, e)) -> mut {r} choices ->
     u32 / alloc, state r, diverge, e :=
   | n count body c when n < count -> (
-    match misses body c with
+    match misses body true c.state c.plan c.made with
       | true  -> (
         keep c;
         n
@@ -177,18 +175,26 @@ let first_missed :
   )
   | n _ _ _ -> n
 
-// Whether the next sample misses something. Nobody hears what and what it notes.
+// Only the initial search draws fresh numbers. Shrinking reads the plan.
+// The draw clause needs neither the shrink counters nor the smallest row.
 let misses :
-  (() -> () / (missed, note, draw, e)) -> mut {r} choices -> bool / alloc, state r, e :=
-  | body c -> (
-    vector.truncate 0 c.made;
+  (() -> () / (missed, note, draw, e)) -> bool -> mut {r} u64 -> ref (vector u64) ->
+    mut {r} (vector u64) -> bool / alloc, state r, e :=
+  | body fresh seed plan made -> (
+    vector.truncate 0 made;
     let quiet : bool -> (
       () -> () / (missed, note, draw, e)
     ) -> bool / alloc, state r, e :=
-      | _ (missed _ k)          -> k true  ()
-      | found (note _ k)        -> k found ()
-      | found (draw most one k) -> k found (answer most one c)
-      | found _                 -> found;
+      | _ (missed _ k)   -> k true  ()
+      | found (note _ k) -> k found ()
+      | found (draw most one k) -> k found (
+        record (
+          match fresh with
+            | true  -> fresh_number most one seed
+            | false -> planned (vector.len made) most plan
+        ) made
+      )
+      | found _ -> found;
     with (quiet false) (body ())
   )
 
@@ -219,7 +225,6 @@ let replay :
 // What the last sample drew is the smallest row so far.
 let keep : mut {r} choices -> () / state r :=
   | c -> (
-    c.fresh := false;
     c.found := c.found + 1;
     mem.swap c.made c.least
   )
@@ -285,7 +290,7 @@ let improves :
     | 0 -> false
     | n -> (
       c.tries := n - 1;
-      match misses body c with
+      match misses body false c.state c.plan c.made with
         | true  -> keep_smaller c
         | false -> false
     )
@@ -369,16 +374,6 @@ let row : u32 -> slice u64 -> string -> string / diverge :=
   | i xs text when i < slice.len xs   -> row (i + 1) xs "${text}, ${xs[i]}"
   | _ _ text -> text
 
-let answer : u64 -> u32 -> mut {r} choices -> u64 / alloc, state r :=
-  | most one c -> (
-    let n := match c.fresh with
-      | true  -> fresh_number most one c
-      | false -> planned (vector.len c.made) most c.plan;
-    match vector.push n c.made with
-      | ok _  -> n
-      | err _ -> 0
-  )
-
 // Behind the end of a row stand zeros, since nothing makes a sample simpler. A sample
 // whose row has no room for more goes on with them, too, as a run on that row will.
 let planned : u32 -> u64 -> ref (vector u64) -> u64 :=
@@ -386,36 +381,40 @@ let planned : u32 -> u64 -> ref (vector u64) -> u64 :=
     | n when n < most -> n
     | _               -> most
 
+// A full row keeps answering zero, as replay will beyond the recorded prefix.
+let record : u64 -> mut {r} (vector u64) -> u64 / alloc, state r :=
+  | n made -> match vector.push n made with
+    | ok _  -> n
+    | err _ -> 0
+
 let step : u64 := 0x9e3779b97f4a7c15
 
 // One in eight numbers is the first, the second, the last or the one before it, since
 // that is where a program goes wrong. Three in eight have any count of digits, and so
 // are often small, and the others are each as likely as any other. Few numbers need
 // none of this.
-let fresh_number : u64 -> u32 -> mut {r} choices -> u64 / state r :=
-  | most 0 c   -> (
-    c.state := c.state + step;
-    let word := hash.mix c.state;
-    match word >> 61 with
-      | _ when most < 16 -> within most word
-      | 0                -> edge most (word & 3)
-      | n when n < 4     -> within most (hash.mix word >> (some_digits most word & 63))
-      | _ -> within most ((word & 0x1fffffffffffffff) | (hash.mix word << 61))
-  )
-  // Advance once even when the weight or bound forces zero. Keep this in the
-  // draw itself to avoid an extra evaluator call for each number.
-  | most one c -> (
-    let next := c.state + step;
-    c.state := next;
-    match most with
-      | 0              -> 0
-      | _ when one = 1 -> 0
-      | bound -> (
+// Even a draw with only one possible answer advances the seed once.
+let fresh_number : u64 -> u32 -> mut {r} u64 -> u64 / state r :=
+  | most one seed -> (
+    let next := seed + step;
+    seed := next;
+    match one with
+      | 0 -> (
         let word := hash.mix next;
-        match mod (u32 (word >> 32)) one with
-          | 0                -> 0
-          | _ when bound = 1 -> 1
-          | _                -> 1 + mod (hash.mix word) bound
+        match word >> 61 with
+          | _ when most < 16 -> within most word
+          | 0                -> edge most (word & 3)
+          | n when n < 4 -> within most (hash.mix word >> (some_digits most word & 63))
+          | _ -> within most ((word & 0x1fffffffffffffff) | (hash.mix word << 61))
+      )
+      | 1 -> 0
+      | _ when most = 0 -> 0
+      | weight -> (
+        let word := hash.mix next;
+        match mod (u32 (word >> 32)) weight with
+          | 0               -> 0
+          | _ when most = 1 -> 1
+          | _               -> 1 + mod (hash.mix word) most
       )
   )
 

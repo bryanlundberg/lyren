@@ -85,6 +85,10 @@ let word : u32 -> mut {r} builder -> () / draw, alloc, fail oom, state r, diverg
   smaller sample is one that the body could have drawn, also where one draw depends on
   another. The report names the row, then what the body [notes](testing.md), then what it
   missed.
+- **Nested samples.** Each call keeps its own seed and row. In
+  [nested.lyr](../../../tests/next/testing/nested.lyr) a second test runs between
+  two draws. The outer test still draws `1, 0, 3` and shrinks it to `1, 0, 2`.
+  Only its note reaches the report.
 - **What gets smaller.** Up to eight numbers in a row go at once, and a search finds how
   small each one can be with the others as they are. It trades nothing between two numbers.
   So the row above stays at 2⁶³ and 0, though 1 and 2⁶⁴ - 2 miss the same thing and come
