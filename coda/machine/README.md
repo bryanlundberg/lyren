@@ -52,8 +52,8 @@ it, since the processor keeps the result in its flags.
 
 [Wire v2](../graph/wire.md) puts each literal right in front of what uses it. So the
 literals that a switch hands to its edges stand between it and its comparison. Before
-anything else looks at a function, [tests.lyr](tests.lyr) moves such a comparison of two
-words behind them. That changes the numbers of these values, so every operand that names
+anything else looks at a function, [tests.lyr](tests.lyr) moves such a comparison
+behind them. That changes the numbers of these values, so every operand that names
 one follows.
 
 ## How a spot is chosen
