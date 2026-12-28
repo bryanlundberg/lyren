@@ -41,6 +41,12 @@ two to make, [alike.lyr](alike.lyr) lets a later use in the same or a dominated 
 register of the first one. A function with a call keeps them apart, since the value would
 need a register that the function has to save. At most four literals of a function are shared.
 
+A literal that a loop uses would still be made in every turn. So [early.lyr](early.lyr) first
+moves one of each such number to the end of block 0, which comes before every loop, since no
+edge leads to it. It takes the numbers of the deepest loops first and then those with the most
+uses, and they count against the same four. A function of more than 1,024 blocks or 4,095
+edges stays as it is.
+
 A power of two as the divisor of an unsigned division turns into a shift or a mask.
 For a word and any other literal above 2, [the quotient](quotients.lyr) comes from
 the upper half of a 64-bit product by shifting (and adding the dividend when needed),
@@ -521,6 +527,7 @@ The programs for this processor are in [targets](../../targets/README.md#program
 | [charges.lyr](charges.lyr) | Units and room |
 | [debts.lyr](debts.lyr) | Deferred payments and the trap exit |
 | [alike.lyr](alike.lyr) | Literals that are made once for several uses |
+| [early.lyr](early.lyr) | Literals of loops that are made in front of them |
 | [lower.lyr](lower.lyr) | The names of the [shared lowerer](../../machine/README.md#registers-only) |
 | [streams.lyr](streams.lyr) | The buffers for input and output |
 | [ranges.lyr](ranges.lyr) | The routines that copy and fill a range of the memory |
