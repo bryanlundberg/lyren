@@ -111,6 +111,7 @@ search without a bound spends the steps of `compile`.
 | [imports](modules/imports.json) | An import of each origin, with each type at the boundary |
 | [floats](modules/floats.json) | Each [operation on floats](../../../../coda/graph/floats.md) with each type. The bits of a NaN through memory, an edge and a call, a sum over a loop, and endless loops of the operations that take long |
 | [scalars](modules/scalars.json) | Floats at the boundary of an export for C, beside words, without an action |
+| [restored](modules/restored.json) | One to seven values that live across a call which can trap, and a recursion that keeps one |
 | [untouched](modules/untouched.json) | Floats that are only moved: over a call, around a loop and from a literal |
 | [made](modules/made.json) | Floats that no list of types and no literal names |
 | [packed_lanes](modules/packed_lanes.json) | More vectors than there are registers, in slots, over a call and around a loop where each changes its place, and the one NaN in a lane. A digit for each lane says what it is, or 1 where it has the bits that it should |
@@ -648,9 +649,8 @@ modules](../../../../coda/graph/halves.md) to the module that it reads. A line o
 pairs of [twos_drawn.lyr](twos_drawn.lyr). It takes a kind and a seed, and the same two always
 give the same module. Every run of such a module ends, since each block that a loop can
 come back to takes one from a budget. The last function of a module is a small leaf, so that
-`inline` has calls to replace. The interpreter and the compiled code have to
-agree on 40 tame and 40 wild modules, before and after the passes. The passes
-may not add a step to any of them.
+`inline` has calls to replace. The interpreter and the compiled code have to agree on 40 tame
+and 40 wild modules, before and after the passes, without adding a step to any of them.
 
 | Kind | Loops |
 | --- | --- |
@@ -661,6 +661,5 @@ may not add a step to any of them.
 | `pairs` | As in a `lanes` one, but most operations on vectors come in twos with operands that belong together or not |
 | `crowded` | As in a tame one, but many more values live at once, also across calls. A function has up to 30 inputs and 20 results. [Suite 55](../machine/README.md) uses it |
 
-To look for faults with more seeds, build `grow`, `run`, `compile`, `optimize`
-and `engine` as the suite does and repeat its steps. A seed that shows a fault
-becomes a module with a line in runs.txt, after it has been cut down.
+To look for faults with more seeds, build `grow`, `run`, `compile`, `optimize` and `engine` as
+the suite does and repeat its steps. A reduced failing seed becomes a module in runs.txt.

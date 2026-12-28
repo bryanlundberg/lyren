@@ -2,7 +2,10 @@
 // restore are at the bottom, the one with the return address first, and the
 // slots are above them. x29 stays on the frame of the entry, whose word 13
 // has the lowest place that the stack may reach. The entry keeps x29 and x30
-// in the first two words and x19 to x28 of its caller behind them.
+// in the first two words and x19 to x28 of its caller behind them. An exported
+// entry leaves out each pair of these that no function of the module changes.
+// A trap skips the ends of the functions that it leaves, so the entry has to
+// keep what any of them can change, not only its own function.
 //
 // Words 12 and 15 hold argc and argv of a program for macOS (word 12 is the
 // result place in an exported entry instead). Word 14 has how the caller
@@ -15,8 +18,9 @@
 // They are full only for a moment: the code fills them right before a call, a
 // tail call or a return, and the code that goes on empties them first. So one
 // place is enough for all functions, and a tail call needs no deeper stack.
+let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
-let env.s0.mem.(bytes)
+let env.s0.mem.(bytes, get, put)
 let env.package.graph.cells
 
 let env.package.arch.bank
@@ -41,15 +45,22 @@ let {pub} rounding := 14
 
 let {pub} argv     := 15
 
+// Which registers of its caller an entry keeps. What the functions change is known once
+// all of them have their code.
+let {pub} kept := (
+  | all
+  | changed
+)
+
 // Open and close the frame of an entry.
-let {pub} open : bytes -> u32 -> u32 :=
-  | b to -> (
+let {pub} open : bytes -> kept -> u32 -> u32 :=
+  | b which to -> (
     let next := match cells.load b tables.passed_words with
       | 0 -> to
       | _ ->
         encoder.sub_number b 1 encoder.stack encoder.stack (sizes.passed_bytes b) to;
     encoder.push_two b 29 30 steps.own_words next
-      |> callers b saving
+      |> callers b saving which
       |> encoder.add_number b 1 29 encoder.stack 0
       |> keep_rounding b
       |> round b
@@ -60,11 +71,11 @@ let keep_rounding : bytes -> u32 -> u32 :=
     | 0 -> encoder.mode b bank.spare to |> encoder.store b bank.spare 29 rounding
     | _ -> to
 
-let {pub} close : bytes -> u32 -> u32 :=
-  | b to -> (
+let {pub} close : bytes -> kept -> u32 -> u32 :=
+  | b which to -> (
     let next := round_as_caller b to
       |> encoder.add_number b 1 encoder.stack 29 0
-      |> callers b restoring
+      |> callers b restoring which
       |> encoder.pop_two b 29 30 steps.own_words;
     match cells.load b tables.passed_words with
       | 0 -> encoder.return b next
@@ -100,7 +111,20 @@ let {pub} enter : bytes -> u32 -> u32 -> u32 :=
         | _ -> encoder.load b 16 29 limit next
           |> encoder.compare_stack b 16
           |> jumps.to_known b (branches.jump_if encoder.below) tables.crowded;
+      let _ := note b bank.first_kept;
       each b saving bank.first_kept (held b) 0 more
+    )
+
+// Remember for the entries which registers this function changes. Exports never touch
+// x26 to x28 because actions.ready stops on memory/charges/atomics and debts are off.
+let note : bytes -> u32 -> u32 :=
+  | b spot -> match spot with
+    | _ when bank.last_kept < spot -> 0
+    | _ -> (
+      let _ := match sizes.is_used b spot with
+        | 0 -> 0
+        | _ -> put (b, tables.changed + spot - bank.first_kept, 1);
+      note b (spot + 1)
     )
 
 // Take the frame down, and return.
@@ -151,10 +175,23 @@ let {pub} two : bytes -> direction -> u32 -> u32 -> u32 -> u32 -> u32 :=
     | restoring -> encoder.load_two  b x y encoder.stack k to
 
 // Save or restore the registers of the caller of an entry.
-let callers : bytes -> direction -> u32 -> u32 :=
-  | b way to -> from b way 19 to
+let callers : bytes -> direction -> kept -> u32 -> u32 :=
+  | b way which to -> from b way which 19 to
 
-let from : bytes -> direction -> u32 -> u32 -> u32 :=
-  | b way x to -> match x with
+let from : bytes -> direction -> kept -> u32 -> u32 -> u32 :=
+  | b way which x to -> match x with
     | 29 -> to
-    | _  -> two b way x (x + 1) (x - 17) to |> from b way (x + 2)
+    | _  -> (
+      let next := match keeps_two b which x with
+        | true  -> two b way x (x + 1) (x - 17) to
+        | false -> to;
+      from b way which (x + 2) next
+    )
+
+let keeps_two : bytes -> kept -> u32 -> bool :=
+  | b which x -> match which with
+    | all     -> true
+    | changed -> 0 < is_changed b x + is_changed b (x + 1)
+
+let is_changed : bytes -> u32 -> u32 :=
+  | b x -> get (b, tables.changed + x + 1 - bank.first_kept)

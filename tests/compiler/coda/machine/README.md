@@ -237,6 +237,11 @@ or sets `fpcr` one that the model does not know. A module that
 [cannot tell its mode](../../../../coda/arch/aarch64/README.md#floats-and-vectors) still gives
 its results then, so its code has none of them. One that computes with floats stops.
 
+Those of [entries.txt](entries.txt) do the same to the instructions that keep a pair of x19 to
+x28. An entry has one for each pair that a function of the module
+[changes](../../../../coda/arch/aarch64/README.md#calls-and-frames) and for no other. The model
+looks at these registers after every run, also after a trap and without room.
+
 ## Programs
 
 [system.lyr](system.lyr) starts a [program](../../../../coda/arch/aarch64/README.md#programs)

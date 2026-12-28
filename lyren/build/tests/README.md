@@ -190,7 +190,9 @@ budget. A difference names the unit, the program and the input. CI takes the see
 others at the end. Linux needs no SDK and no linker, so there they stand behind the
 number of jobs. On a Mac `check_links` also compiles some
 [functions of C](../../../tests/compiler/coda/linux/README.md#functions-of-c), links them
-with programs of Coda and runs these. To run all of it:
+with programs of Coda and runs these. `check_exports` links a
+[caller in C](../../../tests/compiler/coda/linked/caller.c) with exports of Coda and looks
+whether it gets its registers back. To run all of it:
 
 ```sh
 work=$(dirname "$(cat .work/boot-path)") sdk=$(xcrun --sdk macosx --show-sdk-path)

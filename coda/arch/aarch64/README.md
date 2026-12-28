@@ -163,7 +163,11 @@ An exported function has an [entry](entry.lyr) with the type
 | 2 | A call found no room, since the stack may grow by 256 KiB. The interpreter calls this `inconclusive room`, not a trap |
 
 The entry keeps x29 on its own frame. So a trap can leave from any depth by
-moving x29 to the stack pointer.
+moving x29 to the stack pointer. The functions that it leaves do not restore their
+registers then, so the entry keeps them for the caller: each pair of x19 to x28 that
+some function of the module changes. Most small modules change none. This is known behind
+the last function, so the ways out stand there, and a trap gets to them through a jump
+in front of the first one. A program keeps all of them.
 
 ## Object file
 

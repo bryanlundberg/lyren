@@ -438,16 +438,20 @@ let check_links : place -> u32 :=
         let source := literal "tests/compiler/coda/machine/wrap.lyr";
         let image  := compile_filter tools "wrap" source;
         let wrap   := direct_program at (literal "wrap") image;
-        let flags  := literal "/usr/bin/cc\t-arch\tarm64\t-mmacosx-version-min=13.0\t";
-        let from   := literal "\t-O2\t-c\ttests/compiler/coda/linked/callee.c\t-o\t";
-        let system := append (literal "-isysroot\t") sdk;
-        let line   := cat (append flags system) from (under work "callee.o");
-        let _      := must_run line 0 0;
+        let from   := literal "-c\ttests/compiler/coda/linked/callee.c\t-o\t";
+        let _      := append from (under work "callee.o") |> compile_c sdk;
         let linked := file (literal "tests/compiler/coda/linux/symbols.txt");
         let _      := each_link at wrap unlimited linked 0;
         let small  := file (literal "tests/compiler/coda/linux/stacks.txt");
         each_link at wrap limited small 0
       )
+  )
+
+let compile_c : u32 -> u32 -> u32 :=
+  | sdk rest -> (
+    let flags := literal "/usr/bin/cc\t-arch\tarm64\t-mmacosx-version-min=13.0\t-O2\t";
+    let line  := cat (append flags (literal "-isysroot\t")) sdk (literal "\t");
+    must_run (append line rest) 0 0
   )
 
 let allowance := (
@@ -542,6 +546,31 @@ let must_end : u32 -> u32 -> u32 -> u32 -> u32 :=
         | false -> end;
     let _ := must_be request (same output wanted) "C gives something else.\n";
     must_be request (same said kind) "It ends otherwise.\n"
+  )
+
+// Exports that C calls on a Mac, from an object without a library of Coda. The caller
+// puts a number in each callee-saved register, and all must survive a return, a trap
+// and a full stack.
+let check_exports : place -> u32 :=
+  | at -> (
+    let place (tools := tools, work := work, kind := kind, ..) := at;
+    match kind with
+      | linux -> 0
+      | mac (sdk, _) -> (
+        let files  := literal "coda/targets/exports.files";
+        let image  := compile_filter tools "exports" files;
+        let lower  := direct_program at (literal "exports") image;
+        let module := literal "tests/compiler/coda/graph/modules/restored.json" |> file;
+        let object := under work "restored.o";
+        let _      := run_filter lower module |> save object;
+        let caller := literal "tests/compiler/coda/linked/caller.c\t";
+        let exe    := under work "restored";
+        let ends   := cat object (literal "\t-o\t") exe;
+        let _      := append caller ends |> compile_c sdk;
+        let status := filter_status exe 0;
+        let _      := log (stream 1);
+        ensure (status = 0) "An export lost a register of its caller.\n"
+      )
   )
 
 // Programs with a `room` on this machine, including a Mac: `wide` takes more than 8 MiB
