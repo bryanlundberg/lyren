@@ -28,6 +28,13 @@ refuse a vector.
 [seats.lyr](seats.lyr) says what a spot stands for, and [passing.lyr](passing.lyr) where a
 call puts what it passes: words and wide values each take the first registers of their kind.
 
+[operands.lyr](operands.lyr) reads the offset of the first operand from the
+[vocabulary](../graph/vocabulary.lyr). The operands in consecutive cells come
+last, so a walk resumes at the end of the range. A literal has an empty range
+just behind it. At a block ending the walk stays put and `at_end` reads what
+the ending uses. Both `call_ref` and `tail_ref` also read one reference before
+the list. Its place is given separately by `called`.
+
 ### Words that are bits of floats
 
 [aarch64](../arch/aarch64/README.md#words-that-are-the-bits-of-a-float) and

@@ -226,10 +226,10 @@ The [Wire v2 writer](../coda/graph/wire.md#the-way-back) packs short
 operand numbers with their opcode. [Suite 86](../tests/compiler/coda/wire/sink.txt)
 checks the bytes and the refusals at the end of the section store.
 
-The [Coda vocabulary](../coda/graph/vocabulary.lyr) gives each instruction
-the byte offset of its operands. Endings keep their last list in the
-same table. [Suite 3](../tests/compiler/coda/graph/README.md#operand-places)
-checks both walks, including the separate reference of a `call_ref`.
+The [lowerer](../coda/machine/operands.lyr) uses the operand offsets of the
+[Coda vocabulary](../coda/graph/vocabulary.lyr) and resumes at the end of each
+range. [Suite 3](../tests/compiler/coda/graph/README.md#operand-places) checks
+the graph and machine walks, empty ranges and both calls through a reference.
 
 The [Coda passes](../coda/graph/README.md#optimize-a-module) now reuse
 dominating quotients and recognize two integer reductions. The `inputs`

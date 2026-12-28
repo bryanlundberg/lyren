@@ -1,29 +1,27 @@
-// Which values an instruction or an ending uses, as the places of the first
-// operand and after the last one. A call through a reference uses that one as well, which
-// does not stand beside the values that it passes. So `called` has its place.
+// The operands in consecutive cells, from the first up to the place behind
+// the last. A call through a reference also reads a cell outside that range.
 let env.core.num.(u32)
-let env.s0.mem.(bytes)
+let env.s0.mem.(bytes, get)
+let env.package.graph.places
+
+let env.package.graph.cells
+
 let env.package.graph.words
 
 let env.package.graph.code
 
+// The operands of an instruction come last. Even for an empty range the
+// second place is the next instruction. At an ending we stay put, since
+// the same table would give the offset of its last list instead.
 let {pub} of : bytes -> u32 -> (u32, u32) :=
-  | b at -> match code.form b at with
-    | words.literal     -> (0, 0)
-    | words.pair        -> (at + 2, at + 6)
-    | words.single      -> (at + 2, at + 4)
-    | words.calling     -> (at + 6, code.after_list b (at + 4))
-    | words.acting      -> (at + 2, code.after b at)
-    | words.charging    -> (0, 0)
-    | words.on_vectors  -> (code.first_vector b at, code.after b at)
-    | words.on_floats   -> (at + 2, code.after b at)
-    | words.referring   -> (0, 0)
-    | words.testing     -> (0, 0)
-    | words.calling_ref -> (at + 8, code.after b at)
-    | words.atomic      -> (at + 4, code.after b at)
-    | words.spawning    -> (at + 6, code.after b at)
-    | words.joining     -> (at + 2, code.after b at)
-    | words.formless    -> (0, 0)
+  | b at -> (
+    let cell := cells.load b at;
+    let next := code.after_cell b at cell;
+    match get (b, places.lists + cell % 256) with
+      | _ when next = at -> (at, at)
+      | 0                -> (next, next)
+      | offset           -> (at + offset, next)
+  )
 
 // The values on the edges are not among those of an ending.
 let {pub} at_end : bytes -> u32 -> (u32, u32) :=
@@ -36,8 +34,8 @@ let {pub} at_end : bytes -> u32 -> (u32, u32) :=
     | words.tail_ref -> (at + 8, code.after_list b (at + 6))
     | words.endless  -> (0, 0)
 
-// The reference through which an instruction or an ending calls, in the same form.
-let {pub} called : bytes -> u32 -> (u32, u32) :=
+// The place of the reference of a call_ref or tail_ref, or 0.
+let {pub} called : bytes -> u32 -> u32 :=
   | b at -> match code.operation b at with
-    | _ when words.goes_through (code.operation b at) -> (at + 2, at + 4)
-    | _                                               -> (0, 0)
+    | op when words.goes_through op -> at + 2
+    | _                             -> 0
