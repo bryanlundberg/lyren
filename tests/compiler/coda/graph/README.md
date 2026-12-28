@@ -443,14 +443,21 @@ to be. What takes the place of an operation has to be its result.
 
 For [bit facts](../../../../coda/graph/bounds.md#bits-of-a-word) it also takes
 every three-bit number with every mask of fixed bits and repeats both in the
-top three bits. For all 4,096 pairs, each bit of the concrete sum, literal
-product, AND, OR and XOR must fit the answer. Both samples must fit their
-join. In [stretched](stretched.lyr) `b4095` keeps the first and last product's
+top three bits. For all 4,096 pairs, each bit of the concrete sum, difference,
+literal product, AND, OR and XOR must fit the answer. The unsigned difference
+must also reach the inferred lower bound. Both samples must fit their join.
+In [stretched](stretched.lyr) `b4095` keeps the first and last product's
 low bits. With one more product the first must still fold.
 Compare the last index, exit and trip count with repeated addition for
 every seed, step and limit from 0 to 15. Repeat with the seed and limit at
 the top of the word. Walk a second input up and down near both ends.
 Every visit from halfway through the loop to its exit must fit the bounds.
+
+[Conflicting masks](modules/mask_conflicts.coda) force a bit on in one
+operand and off in the other. Try both orders, an input from a join, a
+literal and a comparison inside a loop. In `distance` the difference can
+be 4 or 8. Its low three bits still vary. In `possible` the operands can
+be equal. In `ordered` they can differ by one or occur in either order.
 
 [Loop bounds](loops.md) covers the seed intervals, coupled steps,
 relative indices and guards used to remove checks from counted loops.

@@ -129,9 +129,18 @@ the same word. Keep the longer one. Intersect its bounds with the bounds
 from the turn interval, but save only the masks for later bit operations.
 The endpoints of an arbitrary interval need not be valid masks.
 
-A nonzero residue rules out equality, even with no trip count. This can
-remove an unreachable exit. The loop can still trap or run forever.
-The residue of a difference alone cannot establish unsigned order.
+A nonzero residue rules out equality, even with no trip count. A bit
+required in one operand and forbidden in the other does too. Test both
+directions by intersecting one `must` with the other `may`. A missing
+required bit proves that the operands differ even when lower bits vary.
+Either proof can remove an unreachable exit. The loop can still trap or
+run forever. A difference alone cannot establish unsigned order.
+
+If the difference is a multiple of `unit` and cannot be zero, its least
+possible unsigned value is at least `unit`. Recover that power of two
+by negating the `may` mask of the zero residue, which is `-unit`. Keep
+the masks unchanged. Both 4 and 8 are positive multiples of 4, but only
+one of them has the bit of weight 4 set.
 
 For trip counts a switch tests an i32 comparison. Its sole case
 must be 0 or 1. Either arm can enter the only block that jumps back.
