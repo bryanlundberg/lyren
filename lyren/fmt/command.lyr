@@ -219,64 +219,51 @@ let gather_sources :
     | _ -> (
       let formatters (_, _, _, (files, choice, shown)) := forms;
       let path := load_word files (i * 4);
-      let from := match i = first with
+      let from := match same_folder (load_word files (first * 4)) path with
         | true  -> first
-        | false -> match same_folder (load_word files (first * 4)) path with
-          | true  -> first
-          | false -> (
-            let _ := lay_batch forms fd waiting first i;
-            i
-          );
-      let leaf    := slice path shown (length path);
-      let batched := match written_in leaf ".md" with
-        | true  -> false
-        | false -> match dialect_of choice path with
-          | in_full -> true
-          | in_s0   -> false;
-      match batched with
+        | false -> flush_batch forms fd waiting first i;
+      let source := match found_at (buffer path) with
+        | readable handle -> read_fd handle
+        | unopened why    -> (
+          let _ := flush_batch forms fd waiting from i;
+          refuse_source why path
+        );
+      match joins_batch choice path shown source with
         | false -> (
-          let _ := lay_batch forms fd waiting from i;
-          let _ := lay_one forms fd i (source_file path);
+          let _ := flush_batch forms fd waiting from i;
+          let _ := lay_one forms fd i source;
           gather_sources forms fd waiting (i + 1) (i + 1) end 0
         )
         | true  -> (
-          let source := match found_at (buffer path) with
-            | readable handle -> read_fd handle
-            | unopened _ -> (
-              let _ := lay_batch forms fd waiting from i;
-              source_file path
-            );
           let amount := length source;
-          let lone   := match batch_bytes < amount with
-            | true  -> true
-            | false -> match plain_bytes (buffer source) 0 amount with
-              | true  -> false
-              | false -> true;
-          let before := match from = i with
-            | true  -> 0
-            | false -> total;
-          let start := match lone with
-            | true  -> i + 1
-            | false -> match batch_bytes < before + amount with
-              | true  -> i
-              | false -> from;
-          let _ := match start = from with
-            | true  -> 0
-            | false -> lay_batch forms fd waiting from i;
-          match lone with
-            | true  -> (
-              let _ := lay_one forms fd i source;
-              gather_sources forms fd waiting start start end 0
-            )
-            | false -> (
-              let _    := store_word waiting ((i - start) * 4) source;
-              let more := match start = from with
-                | true  -> before + amount
-                | false -> amount;
-              gather_sources forms fd waiting start (i + 1) end more
-            )
+          let whole  := match from = i with
+            | true  -> amount
+            | false -> total + amount;
+          let start := match batch_bytes < whole with
+            | true  -> flush_batch forms fd waiting from i
+            | false -> from;
+          let in_batch := match start = from with
+            | true  -> whole
+            | false -> amount;
+          let _ := store_word waiting ((i - start) * 4) source;
+          gather_sources forms fd waiting start (i + 1) end in_batch
         )
     )
+
+// Lay out the files that wait. The next batch starts at i.
+let flush_batch : formatters -> u32 -> bytes -> u32 -> u32 -> u32 :=
+  | forms fd waiting first i -> (
+    let _ := lay_batch forms fd waiting first i;
+    i
+  )
+
+let joins_batch : dialect_choice -> u32 -> u32 -> u32 -> bool :=
+  | choice path shown source -> match true with
+    | _ when written_in (slice path shown (length path)) ".md" -> false
+    | _ when batch_bytes < length source -> false
+    | _ -> match dialect_of choice path with
+      | in_full -> plain_bytes (buffer source) 0 (length source)
+      | in_s0   -> false
 
 let same_folder : u32 -> u32 -> bool :=
   | one two -> same (parent_dir (whole_path one)) (parent_dir (whole_path two))
@@ -306,7 +293,7 @@ let lay_batch : formatters -> u32 -> bytes -> u32 -> u32 -> u32 :=
       let found := open_pieces "files\x00";
       let _     := add_piece   found "\xfc"  0 1;
       let _     := add_sources found waiting 0 count;
-      match end_of (run_image full (close_pieces found)) with
+      match end_of (try_image full (close_pieces found)) with
         | stopped _     -> lay_alone forms fd waiting first first past
         | finished laid -> (
           let b := buffer laid;

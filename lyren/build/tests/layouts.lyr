@@ -255,10 +255,13 @@ let repeated_text : u32 -> u32 -> u32 :=
 let full_package :=
   "let env.std.build.(full, package)\n\nlet {pub} app := package (dialect := full,)\n"
 
+let broken_package :=
+  "let env.std.build.(full, package)\n\nlet {pub} app := package (dialect := fool,)\n"
+
 // Sources of the full dialect take one process together. A limit ends it, and then each
 // file gets a run of its own: those before the limit are done, and the error names its
 // file. A source larger than a batch and one that holds a byte 255, which ends a source
-// in a batch, never join one.
+// in a batch, never join one. So the runs are a with b, c, d, e, f with g, and then f.
 let batched_files : u32 -> u32 -> u32 :=
   | driver dir -> (
     let _    := system_call "/bin/mkdir\t" dir;
@@ -275,9 +278,30 @@ let batched_files : u32 -> u32 -> u32 :=
     let (printed, err) := answered driver dir args 1;
     let _      := ensure (same printed done) "A batch named the wrong files.\n";
     let _      := reports err "f.lyr: Depth limit";
+    let _      := ensure (layout_runs err 0 0 = 6) "Other runs for the batches.\n";
     let laying := "\tfmt\t--write\ta.lyr\tb.lyr\td.lyr\tg.lyr";
     let _      := printed_names driver dir laying 0 "a.lyr\nb.lyr\nd.lyr\ng.lyr\n";
-    holds dir "g.lyr" (literal "let f :=\n  | x y -> x + y\n")
+    let _      := holds dir "g.lyr" (literal "let f :=\n  | x y -> x + y\n");
+    missing_beside_broken driver dir
+  )
+
+// A missing file is named also where the configuration of its folder is an error.
+let missing_beside_broken : u32 -> u32 -> u32 :=
+  | driver dir -> (
+    let _    := system_call "/bin/mkdir\t" (under dir "bad");
+    let _    := save (under dir "bad/.config.lyr") (literal broken_package);
+    let args := "\tfmt\t--check\ta.lyr\tbad/gone.lyr";
+    let (_, err) := answered driver dir args 1;
+    reports err "Missing source file bad/gone.lyr"
+  )
+
+// The driver of the suites writes a line for each start of the formatter, see trace.lyr.
+let layout_runs : u32 -> u32 -> u32 -> u32 :=
+  | err i count -> (
+    let at := text_at (buffer err) "#layout\n" i;
+    match at < length err with
+      | true  -> layout_runs err (at + 8) (count + 1)
+      | false -> count
   )
 
 let append_dir : u32 -> u32 -> u32 :=
