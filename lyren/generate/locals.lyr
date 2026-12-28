@@ -92,7 +92,8 @@ let drop_each : bytes -> u32 -> u32 -> u32 -> u32 :=
 // Each element is bound or discarded in turn, and the last one is the value of the
 // sequence, whose entries on the unwind stack lie above entry. It began at start
 // levels of its function. A binding or trailing semicolon at the end leaves unit.
-// A step of type never has already emitted its exit. Nothing takes its value.
+// Even after a discarded failure the last expression gives the sequence its
+// type. Only a missing binding prevents lowering the rest.
 let lower_steps : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> bool -> (u32, u32) :=
   | g b element place entry start trailing -> (
     let rest := next_sibling b element;
@@ -112,15 +113,19 @@ let lower_steps : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> bool -> (u32, u3
       | _ when nests_rest g b element -> nested_binding g b element rest trailing
       | _ when last -> lower g b element
       | _ -> (
-        let past  := pause_register g 8;
-        let mark  := load_word g task_awaited_count;
-        let limit := task_register g 0;
-        let ty    := match node_kind b element = tree_binding with
+        let past    := pause_register g 8;
+        let mark    := load_word g task_awaited_count;
+        let limit   := task_register g 0;
+        let missing := match node_kind b element = tree_binding with
           | true  -> bind_element g b element rest
-          | false -> discard_element g b element;
+          | false -> (
+            let (ty, operand) := lower_unused g b element;
+            let _ := discard g ty operand at;
+            false
+          );
         match true with
-          | _ when ty = type_never -> (ty, 0)
-          | _ when rest = 0        -> (type_unit, 0)
+          | _ when rest = 0 -> (type_unit,  0)
+          | _ when missing  -> (type_never, 0)
           | _ -> (
             let next := match protected_rest b element with
               | 0 -> rest
@@ -146,13 +151,6 @@ let unwind_after : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
       );
     let _ := pass_tasks g mark limit 0 at;
     next
-  )
-
-let discard_element : bytes -> bytes -> u32 -> u32 :=
-  | g b element -> (
-    let (ty, operand) := lower_unused g b element;
-    let _ := discard g ty operand (node_start b element);
-    ty
   )
 
 let lower_unused : bytes -> bytes -> u32 -> (u32, u32) :=
@@ -227,22 +225,26 @@ let open_scope : bytes -> bytes -> u32 -> u32 -> bool -> (u32, u32) :=
 
 // let x := e; binds one name or the wildcard, let x : t := e; does so with the type t,
 // and let (a, b) := e; takes the value apart, see openings.lyr. A local function is not
-// read yet. rest is the first element that may use the names.
-let bind_element : bytes -> bytes -> u32 -> u32 -> u32 :=
+// read yet. Return whether the initialiser failed to supply names for rest.
+let bind_element : bytes -> bytes -> u32 -> u32 -> bool :=
   | g b binding rest -> (
     let patterns := first_child b binding;
     let pattern  := match opens_value b binding with
       | true  -> linear_binder g b binding
       | false -> first_child b patterns;
     let after := next_sibling b patterns;
-    match true with
+    let ty    := match true with
       | _ when node_detail b binding = binding_with -> 0
       | _ when pattern = 0 -> bind_opening g b binding
       | _ when opposite (node_kind b pattern = tree_name) ->
         lacking g lacking_expression (node_start b binding)
       | _ when node_kind b after = tree_signature ->
         bind_typed g b pattern after rest
-      | _                                         -> bind_value g b pattern after rest
+      | _                                         -> bind_value g b pattern after rest;
+    match true with
+      | _ when opposite (ty = type_never) -> false
+      | _ when pattern = 0                -> true
+      | _                                 -> opposite (wildcard_name b pattern)
   )
 
 // let x := e; has the type that the checker told for x, if it told one. A local

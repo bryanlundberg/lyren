@@ -635,8 +635,8 @@ randomness, usage annotations, linear values in parts, captures and awaits,
 another module, updates of [products with labels](products.md) that no
 record declares, positional record arguments, spreads of a value whose
 [labels the source does not show](products.md#spreads), leading-dot projections
-as standalone stages or inferred from ordinary calls, labeled or
-`lazy` payloads, [delayed inputs and `force`](../.x/tests/evaluation/programs/endings.lyr)
+as standalone stages or inferred from ordinary calls, labeled or `lazy` payloads,
+[delayed inputs and `force`](../.x/tests/evaluation/programs/endings.lyr)
 (RUN.PROG.316–317), a record with parameters that holds one of its
 own type, a loan or a cell by its declaration, selections inside an import list,
 a selected name in a pattern that is no constructor, scopes beyond one module
