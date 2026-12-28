@@ -1,10 +1,9 @@
-// Write a module of Wire v1 with so many different literals, each of which has a use. A
-// function adds up to 4,096 of them. The request is the decimal number.
-// With an `r` in front the zero stands last. With an `s` in front
-// it writes so many sums of two literals, which all differ, and has few literals for that.
-// With a `t` it groups the same sums by 2,048 so fold can finish before share runs.
+// Write a module with so many different literals. A function adds up to 4,096 of them. The
+// request is the decimal number. With an `r` in front the zero stands last. With an `s` in
+// front it writes so many sums of two literals, which all differ, and has few literals for
+// that. With a `t` it groups the same sums by 2,048 so fold can finish before share runs.
 // With a `p` it writes a function with so many pointers, and behind them a block whose type
-// names a literal. The writer makes a type for that, where the rules of ownership had pointers.
+// is like that of an input.
 let env.memory := 4
 
 let env.core.num.(u32)
@@ -23,7 +22,7 @@ let main : u32 -> u32 :=
 
 let without_pointers : u32 -> u32 :=
   | x -> (
-    let _ := show "{\"version\":1,\"exports\":[\"f0\"],\"functions\":[";
+    let _ := show "coda 2 {\n  export @f0\n";
     let _ := match x with
       | 114 -> (
         let count := wanted 0 (read 0);
@@ -32,7 +31,7 @@ let without_pointers : u32 -> u32 :=
       | 115 -> wanted 0 (read 0) |> functions sums 4096 0
       | 116 -> wanted 0 (read 0) |> functions sums 2048 0
       | _   -> wanted 0 x |> functions literals 4096 0;
-    show "]}"
+    show "}\n"
   )
 
 let wanted : u32 -> u32 -> u32 :=
@@ -44,17 +43,14 @@ let functions : form -> u32 -> u32 -> u32 -> u32 :=
   | each part from count -> match count with
     | _ when from = count -> 0
     | _ -> (
-      let _ := match from with
-        | 0 -> 0
-        | _ -> write 44;
-      let _    := show "{\"name\":\"f";
+      let _    := show "  @f";
       let _    := decimal (from / part);
-      let _    := show "\",\"results\":[],\"blocks\":[{\"args\":[\"i32\"],\"body\":[";
+      let _    := show "(%0: i32) -> () {\n  ^0:\n";
       let stop := match count - from with
         | _ when count - from < part -> count
         | _                          -> from + part;
       let _ := additions each from stop 1;
-      let _ := show "],\"end\":[\"return\"]}]}";
+      let _ := show "    <-\n  }\n";
       functions each part stop count
     )
 
@@ -63,66 +59,68 @@ let additions : form -> u32 -> u32 -> u32 -> u32 :=
   | each n stop v -> match n with
     | _ when n = stop -> 0
     | _ -> (
-      let _ := match v with
-        | 1 -> 0
-        | _ -> write 44;
-      let given := match each with
-        | literals      -> addition n v
-        | rotated count -> addition ((n + 1) % count) v
+      let _ := show "    ";
+      let _ := name v;
+      let _ := show " := ";
+      let _ := match each with
+        | literals      -> addition n
+        | rotated count -> addition ((n + 1) % count)
         | sums          -> sum n v;
-      additions each (n + 1) stop (v + given)
+      additions each (n + 1) stop (v + 1)
     )
 
-// Add a literal to the input, and return how many values that takes.
-let addition : u32 -> u32 -> u32 :=
-  | n v -> (
+let name : u32 -> u32 :=
+  | v -> (
+    let _ := write 37;
+    decimal v
+  )
+
+// Add a literal to the input.
+let addition : u32 -> u32 :=
+  | n -> (
+    let _ := show "%0 + ";
     let _ := literal n;
-    let _ := show ",[\"add\",0,";
-    let _ := decimal v;
-    let _ := write 93;
-    2
+    write 10
   )
 
 // Write out n + 1 as a sum.
 let sum : u32 -> u32 -> u32 :=
   | n v -> (
     let _ := n / 1000 * 1000 + 1 |> literal;
-    let _ := write 44;
+    let _ := show " + ";
     let _ := literal (n % 1000);
-    let _ := show ",[\"add\",";
-    let _ := decimal v;
-    let _ := write 44;
-    let _ := decimal (v + 1);
-    let _ := show "],[\"write\",";
-    let _ := decimal (v + 2);
-    let _ := write 93;
-    3
+    let _ := show "\n    write ";
+    let _ := name v;
+    write 10
   )
 
 let literal : u32 -> u32 :=
   | n -> (
-    let _ := show "[\"const\",\"i32\",";
     let _ := decimal n;
-    write 93
+    show ":i32"
   )
 
 let with_pointers : u32 -> u32 :=
   | count -> (
-    let _ := show "{\"version\":1,\"exports\":[\"f\"],\"functions\":[{\"name\":\"f\",";
-    let _ := show "\"results\":[\"state\"],\"blocks\":[{\"args\":[[\"ptr\",8],";
-    let _ := show "[\"ptr\",16],[\"ptr\",32],[\"state\",[0,0,16,\"rw\"]],";
-    let _ := show "\"i64\",[\"ptr\",64]],";
-    let _ := show "\"body\":[[\"const\",\"i64\",2,0]";
-    let _ := pointers count;
-    let _ := show "],\"end\":[\"jump\",[1,0,3]]},{\"args\":[[\"ptr\",8],";
-    let _ := show "[\"state\",[0,0,[\"at\",[\"val\",6],8],\"rw\"]]],";
-    show "\"body\":[],\"end\":[\"trap\"]}]}]}"
+    let _ := show "coda 2 {\n  export @f\n  @f(%0: ptr(8), %1: ptr(16), %2: ptr(32), ";
+    let _ := show "%3: state[%0: 0..16 rw], %4: i64, %5: ptr(64)) -> state[] {\n";
+    let _ := show "  ^0:\n";
+    let _ := pointers 6 (count + 6);
+    let _ := show "    -> ^1(%0, %3)\n  ^1(";
+    let _ := name (count + 6);
+    let _ := show ": ptr(8), ";
+    let _ := name (count + 7);
+    let _ := show ": state[";
+    let _ := name (count + 6);
+    show ": 0..16 rw]):\n    !!\n  }\n}\n"
   )
 
-let pointers : u32 -> u32 :=
-  | count -> match count with
-    | 0 -> 0
+let pointers : u32 -> u32 -> u32 :=
+  | v stop -> match v with
+    | _ when v = stop -> 0
     | _ -> (
-      let _ := show ",[\"offset\",0,4]";
-      pointers (count - 1)
+      let _ := show "    ";
+      let _ := name v;
+      let _ := show " := off %0, %4\n";
+      pointers (v + 1) stop
     )

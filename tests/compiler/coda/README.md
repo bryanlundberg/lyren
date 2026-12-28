@@ -64,8 +64,7 @@ These get JSON until [Wire v1 goes](../../../coda/.x/spec/roadmap.md#the-order-o
 - Suites 85 and 86, which test `convert` itself.
 
 A table whose lines edit a program, as [refused_programs.txt](machine/refused_programs.txt)
-does, edits its text. `\n` in the edit is a line break. `json OLD => NEW` edits the JSON of
-the program instead, for a mistake that no text can hold.
+does, edits its text. `\n` in the edit is a line break.
 
 Outside of these suites, the [workspace fixture](../../../lyren/build/tests/coda.lyr)
 builds the tools as a package, and the
