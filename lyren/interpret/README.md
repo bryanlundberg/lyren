@@ -28,7 +28,8 @@ join these files in this order.
 1. [values.lyr](values.lyr) makes values, resources, captures and texts
    with the values of their holes, and wraps integers.
 2. [evaluate.lyr](evaluate.lyr) evaluates names, calls and groups in frames
-   of bindings.
+   of bindings. [snapshots.lyr](snapshots.lyr) notes what a call of `log`, `print`,
+   `println` or `debug` writes, for `debug` with a copy of the value as it is then.
 3. [facts.lyr](facts.lyr) keeps what a run finds out once about a node: the
    declaration that a name denotes, the binder of a local, the scalar of a type
    and the value of a numeral. [shapes.lyr](shapes.lyr) does so for a pattern,
@@ -474,7 +475,7 @@ source offset, as in `invalid 2@318`.
 | Outcome | Detail |
 | --- | --- |
 | `invalid` | 1 a moved value was used, 2 a resource was dropped twice, 3 one leaked, 4 no arm matched, 5 a view was used after what it lends was dropped, 6 a loan conflict: a call would start with an exclusive loan of a resource that another input holds, or a resource would move while a call that has not started holds a loan of it |
-| `unsupported` | 1 an expression, 2 a call, also of a function whose body is [foreign](../elaborate/bindings.md#foreign-functions), 3 a loan that another value would keep, 4 no `main` of unit or a foreign one, 5 a capture or a supplied argument that owns a resource or holds a future, 6 an [operation of the host](record.md) that no recorded run answers |
+| `unsupported` | 1 an expression, 2 a call, also of a function whose body is [foreign](../elaborate/bindings.md#foreign-functions), 3 a loan that another value would keep, 4 no `main` of unit or a foreign one, 5 a capture or a supplied argument that owns a resource or holds a future, 6 an [operation of the host](record.md) that no recorded run answers, 7 a value that `debug` has no text for |
 | `limit` | 1 declarations, 2 bindings, 3 events, 4 resources, 5 values, 6 steps, 7 depth |
 
 An invalid outcome means the checker accepted a unit it should have
@@ -490,11 +491,12 @@ outcome.
 `lyr exec` runs a unit with request `P`, so the observer prints
 what the program gave: each entry of `log` on a line of its own, what `print` and
 `println` [write](../.x/spec/30-execution.md#output) as it is and, after a completed
-run, `value` and main's value. If that value is an
-[exit](../.x/spec/30-execution.md#program-entry), it has no line. After the last NUL
-come the row `exit 7` of such a program, with which `lyr` ends, and then rows for the
-user, in which no NUL stands: why the run stopped, if it did, and that [something did
-not fit](texts.md#limits) into these lines. A row, as
+run, `value` and main's value. What `debug` shows is a line for the error output, so it
+stands behind a NUL and a `d`, and a NUL that the program writes is two. If that value
+is an [exit](../.x/spec/30-execution.md#program-entry), it has no line. After the last
+NUL come the row `exit 7` of such a program, with which `lyr` ends, and then rows for
+the user, in which no NUL stands: why the run stopped, if it did, and that [something
+did not fit](texts.md#limits) into these lines. A row, as
 `N34@81 main failed with "too large"`, goes to the CLI diagnostics, and the first one
 decides the exit status.
 

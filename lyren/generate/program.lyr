@@ -50,19 +50,22 @@ let machine_kept_base := 176624
 
 // In a worker one more than the file for its texts, and away_once above that if its task
 // cannot run again, see program_away.lyr.
-let machine_away      := 176780
+let machine_away := 176780
 
-let machine_slot_base := 176784
+// 1 while debug writes, whose line goes to the error output. Three free words follow.
+let machine_aside     := 176784
+
+let machine_slot_base := 176800
 
 // The tag of slot 0, its payload words and the slot behind it in the free list. The first
 // machine_tag_count records are no slots, see slots_ready.
-let machine_slot_tag    := 176786
+let machine_slot_tag    := 176802
 
-let machine_slot_first  := 176788
+let machine_slot_first  := 176804
 
-let machine_slot_second := 176792
+let machine_slot_second := 176808
 
-let machine_slot_next   := 176796
+let machine_slot_next   := 176812
 
 let machine_tag_count   := 256
 
@@ -111,7 +114,7 @@ let log_start : bytes -> u32 :=
 let log_end : bytes -> u32 :=
   | m -> (
     let _ := machine_write m 10;
-    machine_flush m 1
+    machine_send m
   )
 
 // print and println write a text as it is.
@@ -137,8 +140,18 @@ let machine_write : bytes -> u32 -> u32 :=
     let _    := put (m, machine_output_base + used, c);
     let _    := set_word m 48 (used + 1);
     match used + 1 = machine_output_capacity with
-      | true  -> machine_flush m 1
+      | true  -> machine_send m
       | false -> 0
+  )
+
+let machine_send : bytes -> u32 :=
+  | m -> machine_flush m (1 + word_at m machine_aside)
+
+// What waits goes to its own output first, so the lines of both keep their order.
+let machine_turn : bytes -> u32 -> u32 :=
+  | m aside -> (
+    let _ := machine_send m;
+    set_word m machine_aside aside
   )
 
 // Give the output that waits to the stream, 1 or 2.
@@ -146,25 +159,29 @@ let machine_flush : bytes -> u32 -> u32 :=
   | m stream -> (
     let used := word_at m 48;
     let away := word_at m machine_away;
-    match stream with
-      | 1 when away_once < away -> (
+    let fits := match stream < 3 with
+      | true  -> away
+      | false -> 0;
+    match away_once < fits with
+      | true  -> (
         let _ := match used with
           | 0 -> 0
-          | _ -> worker_output m away used;
+          | _ -> worker_output m away used (stream - 1);
         set_word m 48 0
       )
-      | _ -> (
+      | false -> (
         let _ := set_word m 48 0;
         send_output m stream machine_output_base used
       )
   )
 
 // A worker cannot write stdout. Its private file starts with chunks
-// of the log, each prefixed by the byte count at 48. Zero terminates
-// the stream before the result texts or a failure report.
-let worker_output : bytes -> u32 -> u32 -> u32 :=
-  | m away used -> (
+// of the log, each prefixed by the byte count at 48, with the highest bit for a line of
+// debug. Zero terminates the stream before the result texts or a failure report.
+let worker_output : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | m away used aside -> (
     let file := away - away_once - 1;
+    let _    := set_word m 48 (used + aside * away_once);
     let (failed, _) := give_rest m file 48 4;
     let (lost, _) := give_rest m file machine_output_base used;
     match failed + lost with
@@ -173,10 +190,7 @@ let worker_output : bytes -> u32 -> u32 -> u32 :=
   )
 
 let end_worker_output : bytes -> u32 -> u32 :=
-  | m away -> (
-    let _ := set_word m 48 0;
-    worker_output m away 0
-  )
+  | m away -> worker_output m away 0 0
 
 // The system may take less than it is given. An error is above every count.
 let send_output : bytes -> u32 -> u32 -> u32 -> u32 :=

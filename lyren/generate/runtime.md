@@ -39,7 +39,8 @@ provider's name, `+`, `!` or `-`, then `N` for a payload that holds a
 handle or a block, or its first word otherwise. A log entry is an event too, `log`
 and its text, in order with the others, so `(log "start"; note 4)`
 prints `log start`, then the callee's `log note`. So is a text of `print` or `println`,
-and only `print_part` of program.lyr writes its octets as they are. The evaluator's
+and only `print_part` of program.lyr writes its octets as they are. `debug` gives an
+event `log value 3`, as its line has it. The evaluator's
 request `L` lists the same entries, as in `logs start,note`. A log entry
 and a reported value spell their text as the evaluator prints it, so
 one line holds any text: a quote, a backslash and a `$` take a

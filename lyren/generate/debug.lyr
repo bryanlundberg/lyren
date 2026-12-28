@@ -1,0 +1,85 @@
+// debug x writes the value of x to the error output, as a program shows what main
+// gives, and gives x back. The words of x wait on the unwind stack, so an owner in them
+// stays with the caller, and a loan stays one.
+//
+// The program has one helper for each type that it shows. A type has more bits than the
+// number of a helper has room for, see helpers.lyr, so a helper has the row of its type
+// in the table at generate_shown_base instead: how many rows there are, the number in
+// front of the levels of arrays, see first_level, and then the types.
+let env.core.bool.(false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes)
+
+let generate_shown_limit := 64
+
+let lower_debug : bytes -> bytes -> u32 -> u32 -> (u32, u32) :=
+  | g b argument at -> (
+    let (ty, words) := lower_onto g b argument;
+    let seen := owner_of ty;
+    match true with
+      | _ when generation_failed g -> (0,  0)
+      | _ when ty = type_never     -> (ty, 0)
+      | _ when shown_value g seen  -> (
+        let first := unwind_count g - words + 1;
+        let _     := note_effect g;
+        let _     := reserve_wildcard g at;
+        let _     := emit_on_line g 0 "let _ := ";
+        let _     := call_helper g helper_debug (shown_row g seen 0);
+        let _     := emit_debugged g b first words;
+        (ty, gather_words g b words at)
+      )
+      | _                          -> failed_pair (lacking g lacking_expression at)
+  )
+
+// The argument of debug where an expression applies it, or zero.
+let debugged : bytes -> bytes -> u32 -> u32 :=
+  | g b node -> (
+    let head := first_child b node;
+    match true with
+      | _ when opposite (node_kind b node = tree_apply) -> 0
+      | _ when opposite (debug_word b head)             -> 0
+      | _ when 0 < find_local g b head    -> 0
+      | _ when 0 < find_declared g b head -> 0
+      | _                                 -> next_sibling b head
+  )
+
+// The words behind the first one go through the machine, as those of any result.
+let emit_debugged : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | g b first words -> match words with
+    | 0 -> emit_text g " m 0 0;"
+    | _ -> (
+      let _ := emit_text g " m (0";
+      let _ := leave_words g b (first + 1) 0 (words - 1);
+      let _ := emit_text g ") ";
+      let _ := emit_operand g b (unwind_operand g first);
+      emit_byte g 59
+    )
+
+let shown_place : u32 -> u32 :=
+  | row -> generate_shown_base + 8 + row * 4
+
+let forget_shown : bytes -> u32 :=
+  | g -> store_word g generate_shown_base 0
+
+let shown_row : bytes -> u32 -> u32 -> u32 :=
+  | g ty row -> match true with
+    | _ when row = generate_shown_limit -> exceeded g exceeded_instances 0
+    | _ when row = load_word g generate_shown_base -> (
+      let _ := store_word g (shown_place row) ty;
+      let _ := store_word g generate_shown_base (row + 1);
+      row
+    )
+    | _ when load_word g (shown_place row) = ty    -> row
+    | _                                            -> shown_row g ty (row + 1)
+
+let emit_debugger : bytes -> bytes -> u32 -> u32 :=
+  | g b row -> (
+    let ty := load_word g (shown_place row);
+    let _  := store_word g (generate_shown_base + 4) ((row + 1) * 100000);
+    let _  := emit_text g "m : bytes) (_ result : u32) : u32 -> (";
+    let _  := emit_text g "\n      let _ := debug_start m;\n      let _ := say m \"";
+    let _  := say_value g b ty 0;
+    let _  := emit_text g "\";\n      debug_end m\n    )\n";
+    let _  := emit_levels g b ty 0;
+    store_word g (generate_shown_base + 4) 0
+  )

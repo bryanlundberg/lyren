@@ -2,7 +2,8 @@
 
 [Library modules of the next dialect](README.md)
 
-`env.std.io` writes a text to the output of the program.
+`env.std.io` writes a text to the output of the program, and shows a value to the
+author of the program.
 
 ```text
 $ cat greet.lyr
@@ -26,9 +27,10 @@ value ()
 | --- | --- |
 | `println text` | The text and a line end |
 | `print text` | The text alone, so the next one goes on in the same line |
+| `debug value` | A line about the value, to the error output, see [below](#look-at-a-value) |
 
-Both write the text as it is and spell nothing. Both have the effect `log`, so the type
-of a function says that it writes, and both give `()`.
+`print` and `println` write the text as it is, spell nothing and give `()`. All three
+have the effect `log`, so the type of a function says that it writes.
 
 `log` of [env.core.effect](../core/effect.lyr) writes a text too, but as a literal
 spells it: `log "a\nb"` gives the one line `a\nb`. An entry can therefore never look
@@ -66,13 +68,66 @@ language, as `log` is, and [core/io.lyr](../core/io.lyr) declares it. As a value
 have the type `string -> () / log`, so `println` can be the function that another one
 takes. It takes the string then, as the type says.
 
+## Look at a value
+
+`debug` shows a value of any type, as the last line of a program shows what `main`
+gives, and gives the value back. So it fits into a pipe, and nothing around it changes:
+
+```text
+$ cat look.lyr
+let env.core.num.(u32)
+let env.std.io.(debug)
+
+let double : u32 -> u32 :=
+  | n -> n * 2
+
+let main :=
+  | () ->
+    4
+      |> debug
+      |> double
+      |> debug
+$ lyr exec look.lyr
+value 4
+value 8
+value 8
+```
+
+The first two lines are on the error output, so they do not mix with what the program
+gives to the next one.
+
+The type is `{a : type 0} -> a -> a / log`. An owner goes in and comes out, since the
+next function in a pipe may need it, and an input `ref a` could not give it on. To look
+at a value that stays where it is, lend it: `debug (ref name)` shows the name and gives
+the loan back. The effect is that of any output. A silent `debug` would look like a
+function that does nothing, and the optimizer may drop or move a call of such a one.
+
+A function, a cell and what else has no line of its own is
+[unsupported](../../.x/spec/30-execution.md#output). It never shows as an empty text.
+
 ## Order
 
 One order holds for `print`, `println` and `log`. The output shows what they write in
 the order of the calls, in front of the value of `main`, and a task that runs [beside
-others](../../generate/turns.md) hands over what it wrote with its result. Each call
-gives its text to the system before it returns, so a question is there before the
-program waits for its answer. [flush.lyr](../../../tests/next/io/flush.lyr) checks that.
+others](../../generate/turns.md) hands over what it wrote with its result. The system
+has all of it before the program waits for input, so a question is there before its
+answer. [flush.lyr](../../../tests/next/io/flush.lyr) checks that. It also has it before
+a line of `debug`, so both outputs together show the order of the calls on a terminal.
+
+## What a line costs
+
+100,000 lines of `println` into a file, on an Apple M-series processor:
+
+| Program | Time | In the system |
+| --- | --- | --- |
+| Compiled by [Coda](../../coda/README.md) | 11 ms | 2 ms |
+| Compiled by the [generator](../../generate/README.md) | 291 ms | 259 ms |
+
+Coda collects the output of a program and gives it away in large pieces. The program of
+the generator still asks the system once for each call. It can collect as well: the
+buffer has to be empty before the program ends, before it stops with a failure, before
+it reads input, before anything goes to the error output and before a task gets a worker
+of its own. That is open.
 
 The [transcript](../../../tests/next/io/transcript.txt) runs all of this in the
 evaluator and as native programs.

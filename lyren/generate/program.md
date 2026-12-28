@@ -5,7 +5,10 @@ each request, drop and heap count. This page describes the other one, which
 [lyr build](../build/next.md#native-programs) makes. It
 prints what `lyr exec` prints: each log entry on a line, spelled as a
 value's text is, what `print` and `println` write as it is, and then `value` with main's
-value.
+value. `debug` writes such a line for any value to the error output. The program has a
+helper for each type that it shows so, see [debug.lyr](debug.lyr), and all that waits
+for the output goes out first. A worker hands both over in its file, where a chunk for
+the error output has the highest bit of its length.
 
 Request `P` asks for it. The entry ends with that value and then the program:
 

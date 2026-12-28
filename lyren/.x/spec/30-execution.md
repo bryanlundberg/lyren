@@ -82,10 +82,26 @@ Each call only reads its text, a `string` or a `str`, for as long as it runs, an
 The effect is `log` for all three, since the difference is in the octets alone. So no
 pure function prints, and no optimization drops, repeats or moves a call.
 
-The output has one order: that of the calls, and then the value of `main`. When a call
-returns, the system has its octets. What a program wrote before it failed stays in the
+The output has one order: that of the calls, and then the value of `main`. The system
+has all octets of the calls so far before the program performs an operation of the host,
+writes to its error output or ends. So what it wrote before it failed stays in the
 output. A trace of the [evaluator](../../interpret/README.md) has an entry for each
 call.
+
+`debug v` from `env.std.io` shows a value to the author of the program. It writes one
+line to the error output, `value ` and what the last line of a program would show if
+`main` gave `v`, and gives `v` back:
+
+```lyren
+let {pub} debug : {a : type 0} -> a -> a / log
+```
+
+The value goes in and comes out, so a call fits into a pipe, as in
+`read path |> debug |> parse`, also where the next function takes an owner. An input
+`ref a` could not give the owner on. `debug (ref v)` shows a value that stays where it
+is and gives the loan back. The call has the effect `log`, so it stands in the row of
+the function as any output does, and no optimization drops or moves it. A type whose
+values have no such line, as a function or a cell, makes the program `unsupported`.
 
 ## Operation preconditions
 

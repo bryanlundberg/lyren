@@ -1,0 +1,110 @@
+// What a program writes: the events of log, print, println and debug. The observer
+// prints them after the run, see report.lyr. A text never changes, but another place
+// may hold something else by then, so debug keeps a copy that nothing writes.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes)
+
+// A value that no output shows, as a function, a cell or a vector.
+let lacking_form := 7
+
+// log, print and println give unit, and debug what it took, a loan as the loan that it
+// is. What it lends stays where it is and drops there.
+let write_event : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | v value word at -> match true with
+    | _ when word = word_debug -> (
+      let shown := snapshot v value at;
+      match true with
+        | _ when run_halted v -> 0
+        | _ -> (
+          let _ := observe v event_log shown word at;
+          value
+        )
+    )
+    | _ when loan_node v value -> lacking v lacking_loan at
+    | _ when value_kind v value = value_loan -> lacking v lacking_loan at
+    | _ -> (
+      let _ := observe v event_log value word at;
+      shared_value shared_unit
+    )
+
+// A copy of a value as it is now, through its loans and down to its last part.
+let snapshot : bytes -> u32 -> u32 -> u32 :=
+  | v value at -> match value_kind v value with
+    | _ when run_halted v -> 0
+    | 1  -> fresh_copy v value at
+    | 2  -> fresh_copy v value at
+    | 3  -> value
+    | 4  -> value
+    | 5  -> with_word v value 8 (snapshot v (value_second v value) at) at
+    | 6  -> value
+    | 7  -> with_word v value 4 (snapshot v (value_first v value) at) at
+    | 14 -> with_word v value 4 (snapshot_links v (value_first v value) at) at
+    | 19 -> snapshot v (value_first v value) at
+    | 22 when value_second v value = 0 -> value
+    | 22 -> with_word v value 8 (snapshot v (value_second v value) at) at
+    | 23 -> snapshot_links v value at
+    | 24 -> fresh_copy v value at
+    | 27 -> snapshot_array v value at
+    | 29 -> with_word v value 4 (snapshot v (value_first v value) at) at
+    | 32 -> value
+    | 34 -> value
+    | 36 -> value
+    | 41 -> value
+    | 43 -> value
+    | 44 -> value
+    | 45 -> value
+    | 46 -> value
+    | 66 -> value
+    | _  -> lacking v lacking_form at
+
+// The fields of a record or the components of a product.
+let snapshot_links : bytes -> u32 -> u32 -> u32 :=
+  | v link at -> match true with
+    | _ when run_halted v -> 0
+    | _ when link = 0     -> 0
+    | _ -> (
+      let _    := take_steps v 1;
+      let part := snapshot v (value_first v link) at;
+      let made := with_word v link 4 part at;
+      let rest := snapshot_links v (value_second v link) at;
+      match run_halted v with
+        | true  -> 0
+        | false -> (
+          let _ := store_word v (made + 8) rest;
+          made
+        )
+    )
+
+// An array or a slice gives an array with rows of its own.
+let snapshot_array : bytes -> u32 -> u32 -> u32 :=
+  | v array at -> (
+    let count := value_second v array;
+    let _     := take_steps v count;
+    let rows  := load_word v 12;
+    let _     := snapshot_rows v count at;
+    let _     := fill_snapshot v array rows 0 at;
+    new_value v value_array rows count 0 at
+  )
+
+let snapshot_rows : bytes -> u32 -> u32 -> u32 :=
+  | v count at -> match count with
+    | 0 -> 0
+    | _ when run_halted v -> 0
+    | _ -> (
+      let _ := new_value v value_element 0 0 0 at;
+      snapshot_rows v (count - 1) at
+    )
+
+let fill_snapshot : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | v array rows i at -> match true with
+    | _ when run_halted v             -> 0
+    | _ when i = value_second v array -> 0
+    | _ -> (
+      let element := value_first v (element_place v array i at);
+      let shown   := snapshot v element at;
+      let _       := match run_halted v with
+        | true  -> 0
+        | false -> store_word v (rows + i * 16 + 4) shown;
+      fill_snapshot v array rows (i + 1) at
+    )

@@ -60,7 +60,8 @@ supplies `true`, `false`, `some`, `none`, `ok : t -> result t e`,
 `atomic.new`, `atomic.load` and
 the other operations on [atomic cells](atomics.md),
 `log : string -> () / log`, whose call reads a `str` too, and with an import of
-`env.core.io` `print` and `println` of the same type, `fail : a -> b / fail a`, which
+`env.core.io` `print` and `println` of the same type and `debug : a -> a / log`,
+`fail : a -> b / fail a`, which
 raises its input and never returns, a constructor for each integer type, such as
 `u8 : u8 -> u8` in `u8 3`, the constructors `f32 : f32 -> f32` and `f64 : f64 -> f64`,
 `checked.add`, `overflowing.add` and `saturating.add` on two integers of one type and
