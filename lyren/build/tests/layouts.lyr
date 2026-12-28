@@ -18,6 +18,7 @@ let main : u32 -> u32 :=
     let texts  := under (arg 2) "layouts of texts";
     let _      := programs_in_texts driver texts;
     let _      := many_texts driver texts;
+    let _      := batched_files driver (under (arg 2) "batches");
     out (literal "Layout checks passed.\n")
   )
 
@@ -250,6 +251,34 @@ let repeated_text : u32 -> u32 -> u32 :=
   | text n -> match n with
     | 0 -> literal ""
     | _ -> append text (repeated_text text (n - 1))
+
+let full_package :=
+  "let env.std.build.(full, package)\n\nlet {pub} app := package (dialect := full,)\n"
+
+// Sources of the full dialect take one process together. A limit ends it, and then each
+// file gets a run of its own: those before the limit are done, and the error names its
+// file. A source larger than a batch and one that holds a byte 255, which ends a source
+// in a batch, never join one.
+let batched_files : u32 -> u32 -> u32 :=
+  | driver dir -> (
+    let _    := system_call "/bin/mkdir\t" dir;
+    let _    := save (under dir ".config.lyr") (literal full_package);
+    let _    := save_all dir loose ["a.lyr", "b.lyr", "d.lyr", "g.lyr"];
+    let line := literal "// A line of a comment, which makes this source large.\n";
+    let bulk := repeated_text (repeated_text line 40) 32;
+    let _    := save (under dir "c.lyr") (append (literal loose) bulk);
+    let _    := save (under dir "e.lyr") (append (literal "// \xff\n") (literal loose));
+    let deep := cat (literal "let f:=") (repeated "(" 40) (literal "1\n");
+    let _    := save (under dir "f.lyr") deep;
+    let args := "\tfmt\t--check\ta.lyr\tb.lyr\tc.lyr\td.lyr\te.lyr\tf.lyr\tg.lyr";
+    let done := literal "a.lyr\nb.lyr\nc.lyr\nd.lyr\n";
+    let (printed, err) := answered driver dir args 1;
+    let _      := ensure (same printed done) "A batch named the wrong files.\n";
+    let _      := reports err "f.lyr: Depth limit";
+    let laying := "\tfmt\t--write\ta.lyr\tb.lyr\td.lyr\tg.lyr";
+    let _      := printed_names driver dir laying 0 "a.lyr\nb.lyr\nd.lyr\ng.lyr\n";
+    holds dir "g.lyr" (literal "let f :=\n  | x y -> x + y\n")
+  )
 
 let append_dir : u32 -> u32 -> u32 :=
   | dir first -> append first (under dir "cases2")

@@ -177,7 +177,7 @@ let format_lanes : formatters -> format_mode -> u32 -> u32 :=
       | _                    -> stopped_group forms mode results shown
   )
 
-let group_files := 8
+let group_files := 16
 
 // The first file of each group and the one behind its last.
 let format_groups : u32 -> u32 -> (bytes, bytes) :=
@@ -199,24 +199,162 @@ let set_groups : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
     )
 
 // A lane writes a row for each of its files with another layout: the number of the
-// file, as a word, and the layout as a record.
+// file, as a word, and the layout as a record. Sources of the full dialect wait for each
+// other and take one process, as the programs in raw texts do (texts.lyr).
 let lay_out_group : formatters -> u32 -> u32 -> u32 -> u32 :=
-  | forms fd i end -> match end - i with
+  | forms fd i end ->
+    gather_sources forms fd (alloc (group_files * 4)) i i end 0
+
+// The formatter has fuel for one run, so the sources of a batch together stay below what
+// it can lay out: half of the source limit of 128 KiB. It ran out at 221 KiB.
+let batch_bytes := 65536
+
+// The files from first to i wait with so many bytes, and waiting has their sources. What
+// can end the command, such as a file that cannot be read or the configuration of another
+// folder, comes after the rows of all files before it.
+let gather_sources :
+  formatters -> u32 -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | forms fd waiting first i end total -> match end - i with
+    | 0 -> lay_batch forms fd waiting first i
+    | _ -> (
+      let formatters (_, _, _, (files, choice, shown)) := forms;
+      let path := load_word files (i * 4);
+      let from := match i = first with
+        | true  -> first
+        | false -> match same_folder (load_word files (first * 4)) path with
+          | true  -> first
+          | false -> (
+            let _ := lay_batch forms fd waiting first i;
+            i
+          );
+      let leaf    := slice path shown (length path);
+      let batched := match written_in leaf ".md" with
+        | true  -> false
+        | false -> match dialect_of choice path with
+          | in_full -> true
+          | in_s0   -> false;
+      match batched with
+        | false -> (
+          let _ := lay_batch forms fd waiting from i;
+          let _ := lay_one forms fd i (source_file path);
+          gather_sources forms fd waiting (i + 1) (i + 1) end 0
+        )
+        | true  -> (
+          let source := match found_at (buffer path) with
+            | readable handle -> read_fd handle
+            | unopened _ -> (
+              let _ := lay_batch forms fd waiting from i;
+              source_file path
+            );
+          let amount := length source;
+          let lone   := match batch_bytes < amount with
+            | true  -> true
+            | false -> match plain_bytes (buffer source) 0 amount with
+              | true  -> false
+              | false -> true;
+          let before := match from = i with
+            | true  -> 0
+            | false -> total;
+          let start := match lone with
+            | true  -> i + 1
+            | false -> match batch_bytes < before + amount with
+              | true  -> i
+              | false -> from;
+          let _ := match start = from with
+            | true  -> 0
+            | false -> lay_batch forms fd waiting from i;
+          match lone with
+            | true  -> (
+              let _ := lay_one forms fd i source;
+              gather_sources forms fd waiting start start end 0
+            )
+            | false -> (
+              let _    := store_word waiting ((i - start) * 4) source;
+              let more := match start = from with
+                | true  -> before + amount
+                | false -> amount;
+              gather_sources forms fd waiting start (i + 1) end more
+            )
+        )
+    )
+
+let same_folder : u32 -> u32 -> bool :=
+  | one two -> same (parent_dir (whole_path one)) (parent_dir (whole_path two))
+
+let lay_one : formatters -> u32 -> u32 -> u32 -> u32 :=
+  | forms fd i source -> write_layout fd i source (laid_out forms i source)
+
+let write_layout : u32 -> u32 -> u32 -> u32 -> u32 :=
+  | fd i source laid -> match same source laid with
+    | true  -> 0
+    | false -> (
+      let words := alloc 8;
+      let _     := store_word words 0 i;
+      let _     := store_word words 4 (length laid);
+      let _     := write_all fd words 0 8;
+      emit_data fd laid
+    )
+
+// A run that stops, such as at a mistake or a limit in one source, says nothing about the
+// others. Then each file of the batch gets a run of its own, which names it.
+let lay_batch : formatters -> u32 -> bytes -> u32 -> u32 -> u32 :=
+  | forms fd waiting first past -> match past - first with
+    | 0     -> 0
+    | 1     -> lay_one forms fd first (load_word waiting 0)
+    | count -> (
+      let formatters (full, _, _, _) := forms;
+      let found := open_pieces "files\x00";
+      let _     := add_piece   found "\xfc"  0 1;
+      let _     := add_sources found waiting 0 count;
+      match end_of (run_image full (close_pieces found)) with
+        | stopped _     -> lay_alone forms fd waiting first first past
+        | finished laid -> (
+          let b := buffer laid;
+          match layouts_in b 0 (length laid) 0 = count with
+            | true  -> settle_batch forms fd waiting laid b first first past 0
+            | false -> lay_alone forms fd waiting first first past
+        )
+    )
+
+// Each source goes behind its columns and in front of a byte 255.
+let add_sources : pieces -> bytes -> u32 -> u32 -> u32 :=
+  | found waiting i count -> match count - i with
+    | 0 -> 0
+    | _ -> (
+      let source := load_word waiting (i * 4);
+      let _      := add_piece found (page_form 0) 1 2;
+      let _      := add_piece found (buffer source) 0 (length source);
+      let _      := add_piece found "\xff" 0 1;
+      add_sources found waiting (i + 1) count
+    )
+
+let layouts_in : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b i end count -> match end - i with
+    | 0 -> count
+    | _ -> match get (b, i) with
+      | 255 -> layouts_in b (i + 1) end (count + 1)
+      | _   -> layouts_in b (i + 1) end count
+
+let lay_alone : formatters -> u32 -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | forms fd waiting first i past -> match past - i with
+    | 0 -> 0
+    | _ -> (
+      let _ := lay_one forms fd i (load_word waiting ((i - first) * 4));
+      lay_alone forms fd waiting first (i + 1) past
+    )
+
+// The layout of file i starts at byte at.
+let settle_batch :
+  formatters -> u32 -> bytes -> u32 -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | forms fd waiting laid b first i past at -> match past - i with
     | 0 -> 0
     | _ -> (
       let formatters (_, _, _, (files, _, _)) := forms;
-      let source := source_file (load_word files (i * 4));
-      let laid   := laid_out forms i source;
-      let _      := match same source laid with
-        | true  -> 0
-        | false -> (
-          let words := alloc 8;
-          let _     := store_word words 0 i;
-          let _     := store_word words 4 (length laid);
-          let _     := write_all fd words 0 8;
-          emit_data fd laid
-        );
-      lay_out_group forms fd (i + 1) end
+      let end  := layout_end b at;
+      let path := load_word files (i * 4);
+      let text := slice laid at end |> laid_texts forms in_full path;
+      let _    := write_layout fd i (load_word waiting ((i - first) * 4)) text;
+      settle_batch forms fd waiting laid b first (i + 1) past (end + 1)
     )
 
 // Take the rows of the groups from i on, and count them.

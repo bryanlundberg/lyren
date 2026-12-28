@@ -84,11 +84,16 @@ A test that names a line of the text, such as `at := (line := 4, text := "x")` i
 [conformance cases](../.x/tests/README.md), moves by hand with its text.
 `--dialect` leaves all of them alone, since the root gives them a dialect of their own.
 
-Several files are laid out at the same time, one group of eight for each
+Several files are laid out at the same time, one group of 16 for each
 processor, but the paths come in the order of the arguments. `--write` changes
 the files after the last of them is laid out. The first file that cannot be read
 or that a filter gives up on ends the command with status 1. The files before it
 are done, and none behind it changes.
+
+The sources of the full dialect in a group take [one run of `fmt_next`](#next-dialect)
+together, up to 64 KiB of them, which stays below the fuel of one run. A run that
+stops says nothing about its other files, so then each of them gets a run of its
+own. S0 files and Markdown pages are laid out one at a time.
 
 Each command runs a filter installed beside `lyr`. The
 [workspace builder](../../.x/workspace.lyr) lists `fmt` with the shared
