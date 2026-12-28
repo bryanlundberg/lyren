@@ -139,8 +139,8 @@ outer binding of the same name. Construction substitutes the supplied natural in
 later component types, and pattern matching opens each dependent component with a
 fresh natural parameter, as [dependent.lyr](../.x/tests/types/products/dependent.lyr)
 shows. Projecting `p.n` yields plain `nat`; projecting a component whose type
-depends on an earlier label, borrowing a depended-on label exclusively, or
-destructuring a `mut` loan of a dependent product remains `unsupported`.
+depends on an earlier label, writing or borrowing a depended-on label exclusively,
+or destructuring a `mut` loan of a dependent product remains `unsupported`.
 
 ## Spreads
 
