@@ -64,7 +64,7 @@ These files follow.
 | [literals.lyr](literals.lyr) decodes the literals of texts and of `bytes`. | |
 | [sums.lyr](sums.lyr) reads the [sums](sums.md), their constructors and fields and finds those that copy. | |
 | [reach.lyr](reach.lyr) finds the declarations that `main` needs, and [collect.lyr](collect.lyr) collects their names, reads providers, writes the table and is the filter. | |
-| [asked.lyr](asked.lyr) finds the declaration of a name anew each time, since declarations still come. | [known.lyr](known.lyr) remembers it for each node, with the sum of its spelling and the parts of a written type. |
+| [asked.lyr](asked.lyr) finds the declaration of a name anew each time, since declarations still come. | [known.lyr](known.lyr) remembers it for each node, with the sum of its spelling and the parts of a written type, and finds what a clause's own spelling of a parameter stands for. |
 | | [expressions.lyr](expressions.lyr) lowers names, literals, groups and sequences, and emits the steps that can fail. |
 | | [locals.lyr](locals.lyr) lowers the elements of a sequence and binds its names, and [openings.lyr](openings.lyr) a binding by pattern. |
 | | [parts.lyr](parts.lyr) goes on with a long sequence in [another function](parts.md). |
