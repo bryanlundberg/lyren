@@ -1,0 +1,212 @@
+// Write a word at once where a program writes it byte by byte:
+//
+//   store8 a x; store8 (a + 1) (x / 256); store8 (a + 2) (x / 65536); store8 (a + 3) ..
+//
+// is `store32 a x`, since a word has its lowest byte first. Each byte can be shifted down
+// or divided, and cut to its lowest eight bits, which a store of a byte does anyway.
+//
+// The word is written where its last byte was. All four stores stand in one block, and
+// nothing between them reads or changes the memory. A check or a charge may stand there,
+// since what the memory holds after a trap is no part of a run. Checks say of all four
+// bytes that they are inside of the memory, so none of the stores could have trapped.
+//
+// gather.lyr goes over the function and asks here about each instruction.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes)
+let env.package.graph.places
+
+let env.package.graph.cells
+
+let env.package.graph.words
+
+let env.package.graph.code
+
+let env.package.graph.stand
+
+let env.package.graph.regroup
+
+// The room behind the records of gather.lyr and in front of `ranges.extent`: how many bytes
+// of a word have been found, the root of the address of its first byte and what is added
+// to it, the word, the value with that address and the places of the bytes. Then the words
+// to write, with the place of the last byte, the address and the word.
+let {pub} room := places.notes + 442376
+
+let found      := room
+
+let root       := room + 4
+
+let there      := room + 8
+
+let whole      := room + 12
+
+let address    := room + 14
+
+let bytes_at   := room + 16
+
+let word_count := room + 32
+
+let written    := room + 36
+
+let word_room  := 2400
+
+let {pub} open_function : bytes -> u32 :=
+  | b -> (
+    let _ := cells.store b word_count 0;
+    forget b
+  )
+
+// A word ends with its block, and where something reads or changes the memory.
+let {pub} forget : bytes -> u32 :=
+  | b -> cells.store b found 0
+
+// Whether the bytes before an instruction can wait until the one behind it.
+let {pub} lets_wait : bytes -> u32 -> bool :=
+  | b at -> match code.form b at with
+    | words.literal     -> true
+    | words.pair        -> true
+    | words.single      -> true
+    | words.charging    -> true
+    | words.on_floats   -> true
+    | words.referring   -> true
+    | words.testing     -> true
+    | words.acting      -> code.operation b at = 31
+    | words.calling     -> false
+    | words.calling_ref -> false
+    | words.on_vectors  -> false
+    | words.atomic      -> false
+    | words.spawning    -> false
+    | words.joining     -> false
+    | words.formless    -> false
+
+// A byte is stored at `key + sum`, surely inside of the memory. Return 1 if that is the
+// last one of a word.
+let {pub} store : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b at key sum -> (
+    let (x, place) := byte_of b (operand b (at + 4));
+    let count   := cells.load b found;
+    let follows := match count with
+      | 0 -> false
+      | _ when 0 < (place - count)            -> false
+      | _ when 0 < (cells.load b whole - x)   -> false
+      | _ when 0 < (cells.load4 b root - key) -> false
+      | _                                     -> cells.load4 b there + count = sum;
+    match follows with
+      | true  -> next_byte b at count
+      | false -> first_byte b at key sum x place
+  )
+
+let first_byte : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b at key sum x place -> match place with
+    | 0 -> (
+      let _ := cells.store4 b root  key;
+      let _ := cells.store4 b there sum;
+      let _ := cells.store  b whole x;
+      let _ := cells.store b address (operand b (at + 2));
+      let _ := cells.store4 b bytes_at at;
+      let _ := cells.store  b found    1;
+      0
+    )
+    | _ -> (
+      let _ := forget b;
+      0
+    )
+
+let next_byte : bytes -> u32 -> u32 -> u32 :=
+  | b at count -> match count with
+    | 3 -> (
+      let _ := forget b;
+      end_word b at (cells.load b word_count)
+    )
+    | _ -> (
+      let _ := cells.store4 b (bytes_at + 4 * count) at;
+      let _ := cells.store b found (count + 1);
+      0
+    )
+
+let end_word : bytes -> u32 -> u32 -> u32 :=
+  | b at n -> match n < word_room with
+    | false -> 0
+    | true  -> (
+      let row := written + 8 * n;
+      let _   := cells.store4 b row at;
+      let _   := cells.store b (row + 4) (cells.load b address);
+      let _   := cells.store b (row + 6) (cells.load b whole);
+      let _   := cells.store b word_count (n + 1);
+      let _   := cells.load4 b bytes_at |> stand.settle b;
+      let _   := cells.load4 b (bytes_at + 4) |> stand.settle b;
+      let _   := cells.load4 b (bytes_at + 8) |> stand.settle b;
+      let _   := regroup.move_to b at regroup.with_word;
+      stand.shape b
+    )
+
+// Note the address and the word of each store that becomes one of 32 bits. The notes
+// stand where gather.lyr had its facts, so this comes behind them. Return how many.
+let {pub} apply : bytes -> u32 :=
+  | b -> apply_from b (cells.load b word_count) 0
+
+let apply_from : bytes -> u32 -> u32 -> u32 :=
+  | b count n -> match n with
+    | _ when n = count -> count
+    | _ -> (
+      let row  := written + 8 * n;
+      let note := cells.load4 b row |> stand.note_place b;
+      let _    := cells.load b (row + 4) |> cells.store b note;
+      let _    := cells.load b (row + 6) |> cells.store b (note + 2);
+      apply_from b count (n + 1)
+    )
+
+let operand : bytes -> u32 -> u32 :=
+  | b at -> cells.load b at |> stand.carrier b
+
+// A stored value as a value and the number of the byte that it has lowest, up to 3.
+let byte_of : bytes -> u32 -> (u32, u32) :=
+  | b v -> (
+    let x  := without_mask b v;
+    let at := stand.definition b x;
+    match at with
+      | 0 -> (x, 0)
+      | _ -> match bytes_down b at with
+        | 0 -> (x, 0)
+        | n -> (operand b (at + 2), n)
+  )
+
+// The value without a remainder by 256 or a mask of the lowest byte.
+let without_mask : bytes -> u32 -> u32 :=
+  | b v -> (
+    let at := stand.definition b v;
+    match at with
+      | 0 -> v
+      | _ -> match cells.load b at with
+        | 5 -> match number_at b (at + 4) with
+          | 256 -> operand b (at + 2)
+          | _   -> v
+        | 8 -> match number_at b (at + 4) with
+          | 255 -> operand b (at + 2)
+          | _   -> v
+        | _ -> v
+  )
+
+// How many bytes an instruction of 32 bits moves a word down, or 0.
+let bytes_down : bytes -> u32 -> u32 :=
+  | b at -> match cells.load b at with
+    | 4  -> match number_at b (at + 4) with
+      | 256      -> 1
+      | 65536    -> 2
+      | 16777216 -> 3
+      | _        -> 0
+    | 12 -> match number_at b (at + 4) with
+      | 8  -> 1
+      | 16 -> 2
+      | 24 -> 3
+      | _  -> 0
+    | _  -> 0
+
+// The number of a literal, or 4294967295 if the operand at a place is none.
+let {pub} number_at : bytes -> u32 -> u32 :=
+  | b place -> (
+    let v := operand b place |> stand.resolve b;
+    match stand.meaning_of v with
+      | stand.other_value -> 4294967295
+      | stand.known       -> stand.low b v
+  )

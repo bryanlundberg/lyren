@@ -121,6 +121,22 @@ A check that `ranges` has proved and taken away says nothing here, so such a loa
 Every lowerer takes a load at any address. Linux on riscv64 may be slow at one that is not
 [aligned](../arch/riscv64/README.md).
 
+## Words that a program writes byte by byte
+
+`store8 a x; store8 (a + 1) (x / 256); ...` puts the four bytes of a word side by side.
+`gather` also writes these with one `store32`, see [scatter.lyr](scatter.lyr). A byte may
+be divided or shifted down, and cut with `rem_u` 256 or a mask of 255.
+
+- The word is written where its last byte was. The four stores stand in one block, the
+  lowest byte first, and nothing between them reads or changes the memory.
+- A check or a charge may stand between them, since what the memory holds after a trap is
+  no part of a run.
+- Checks say of all four bytes that they are inside of the memory. Else the stores stay.
+- The address needs no alignment, as for a load.
+
+The highest byte first, words of 64 bits and bytes in several blocks are not joined yet.
+So an index that the program compares with a length between two bytes keeps them apart.
+
 ## Order
 
 `checks` comes behind `frames`, `once` and the last `line`, which take charges out of the way
@@ -146,6 +162,7 @@ foresees each of these checks, so the time gets hardly shorter.
 | [loads.lyr](loads.lyr) | The states of the memory, and the facts of each block above those of its dominators |
 | [checks.lyr](checks.lyr) | Checks that are there already, and one for several |
 | [gather.lyr](gather.lyr) | Bytes that make a word, and one load for them |
+| [scatter.lyr](scatter.lyr) | The same for stores |
 | [stand.lyr](stand.lyr) | Actions that go, and other numbers in comparisons |
 
 The modules `loads`, `reread` and `rechecked` of the

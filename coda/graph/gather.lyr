@@ -34,6 +34,9 @@ let env.package.graph.checks
 
 let env.package.graph.regroup
 
+let env.package.graph.scatter
+let env.package.graph.scatter.(number_at)
+
 // What a pass writes while it visits a function ends in front of `ranges.extent`, 462,176
 // bytes behind places.notes. Behind that stand the tables that all functions share, such as
 // the summaries that `dead` reads, so a table past it makes another pass wrong. This pass
@@ -43,7 +46,8 @@ let env.package.graph.regroup
 //   the states of loads.lyr are written in the notes, from 197,632 on; its own facts stand
 //   there only while the pass `loads` runs, and joined.lyr keeps its tables at
 //   `stand.grafted`. The writing at the end makes its notes there.
-// - The records, from 278,532 behind the counts of regroup.lyr to 442,376.
+// - The records, from 278,532 behind the counts of regroup.lyr to 442,376. Behind these
+//   scatter.lyr has its words until 461,612.
 
 // For each address that checks say something about, 1 more than the number of the last fact
 // about it.
@@ -98,9 +102,10 @@ let {pub} function : bytes -> u32 -> u32 -> u32 -> u32 :=
           let _    := cells.store b fact_count   0;
           let _    := cells.store b record_count 0;
           let _    := regroup.forget b;
+          let _    := scatter.open_function b;
           let _    := loads.open_states b reached blocks;
           let _    := walk b reached 0;
-          apply b 0 values 0
+          scatter.apply b + apply b 0 values 0
         )
   )
 
@@ -118,6 +123,7 @@ let has_byte : bytes -> u32 -> u32 -> bool :=
   | b at last -> match at with
     | _ when at = last                -> false
     | _ when code.operation b at = 27 -> true
+    | _ when code.operation b at = 33 -> true
     | _                               -> has_byte b (code.after b at) last
 
 // Find out which bytes each value holds, in the order of the blocks.
@@ -130,6 +136,7 @@ let walk : bytes -> u32 -> u32 -> u32 :=
       let v     := flow.first_value b n + cells.load b list;
       let last  := flow.ending b n;
       let state := loads.enter_state b n;
+      let _     := scatter.forget b;
       let after := body b n (code.after_list b list) last v state;
       let _     := loads.leave_state b last after;
       walk b reached (k + 1)
@@ -148,7 +155,16 @@ let body : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
 
 let look : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | b n at v state -> match code.operation b at with
-    | 27 -> byte b n at v state
+    | 33 -> written b n at
+    | _ when scatter.lets_wait b at -> value b n at v state
+    | 27 -> (
+      let _ := scatter.forget b;
+      byte b n at v state
+    )
+    | _  -> scatter.forget b
+
+let value : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b n at v state -> match code.operation b at with
     | 31 -> learn b n at
     | 1  -> joined b at v state
     | 9  -> joined b at v state
@@ -160,6 +176,19 @@ let look : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
 
 let operand : bytes -> u32 -> u32 :=
   | b at -> cells.load b at |> stand.carrier b
+
+// A byte store that surely runs without a trap can be a part of a word.
+let written : bytes -> u32 -> u32 -> u32 :=
+  | b n at -> (
+    let (from, times, there) := checks.base_of b (operand b (at + 2)) 1 0
+      checks.most_steps;
+    let inside := match times < 65536 with
+      | false -> false
+      | true  -> is_inside b n from times there;
+    match inside with
+      | true  -> scatter.store b at (from + 65536 * times) there
+      | false -> scatter.forget b
+  )
 
 let byte : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | b n at v state -> (
@@ -296,15 +325,6 @@ let below : bytes -> u32 -> u32 :=
         let _ := put (b, record b v + 15, 2);
         stand.definition b v |> consume b
       )
-  )
-
-// The number of a literal, or 4294967295 if the operand at a place is none.
-let number_at : bytes -> u32 -> u32 :=
-  | b place -> (
-    let v := operand b place |> stand.resolve b;
-    match stand.meaning_of v with
-      | stand.other_value -> 4294967295
-      | stand.known       -> stand.low b v
   )
 
 // A shift by whole bytes. The count goes by the width.
