@@ -19,10 +19,10 @@ its value. Status 1 means it failed and already dropped what it held.
   entry. A request or a call that fails opens a group whose first arm undoes the live
   entries newest first: it drops handles and restores providers, then returns the
   failure. The rest of the function nests in the second arm.
-- **Handlers.** A handler is an ordinary value. `alloc p` evaluates `p`
-  once and holds its number, so it copies and can be bound, reused and
-  returned, and it reaches what `p` reaches. Making or binding it
-  requests nothing and installs nothing. `attempt` holds nothing.
+- **Handlers.** A handler is an ordinary value. `alloc p` evaluates `p` once and holds
+  its number, so it copies and can be bound, reused and returned, and it reaches what
+  `p` reaches. Making or binding it requests nothing and installs nothing. `attempt`
+  holds nothing. A product and a clause value may hold either, see value_region.
 - **Scopes.** `with h (e)` evaluates `h` once under the surrounding provider. For `alloc
   p` it installs `p`, evaluates `e` right there and restores the previous provider on
   success and in every failure arm. Nothing delays `e` in a thunk, wraps its value or

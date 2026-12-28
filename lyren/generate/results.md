@@ -140,6 +140,4 @@ a bare `fail` in a row, an initializer of a field that raises, and a kept attemp
 around a call of the function that it is in where no row tells the type. A kept attempt
 right around a division counts its divisor as one that may be zero, also where the
 checker proved it, and so does a call of a function without a signature. A handler
-`attempt e` of another `e`, as `attempt (ref t)` or `attempt (option u32)`, and the
-handler `alloc p` in a product or in what a clause value captures, since it reaches what
-`p` reaches.
+`attempt e` of another `e`, as `attempt (ref t)` or `attempt (option u32)`.

@@ -363,7 +363,7 @@ The [value programs](README.md#value-programs), output, checks and evaluation.
 | closure_tail | 100,000 tail calls that pass a function on. | `value 100005` |
 | closure_unread | A generic function that a binding names without an arrow, and nothing calls. | `value 3` |
 | closure_owner | A clause that takes an owned tree. | `value 5` |
-| closure_provider | A clause that names a handler. | unsupported input at `h` |
+| closure_provider | A clause that names the handler `alloc p`, which it holds. | `value 3` |
 | closure_choice | A match whose arms give two functions. | `value 2` |
 | closure_wide | A function returns a clause that holds two words. | `value 19` |
 | closure_spread | A match gives a function that holds four values, a scope a clause and five tail calls another. | `r+3 r-3`, `log three` twice, then `value 5000000001` |
