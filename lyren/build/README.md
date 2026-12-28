@@ -160,14 +160,14 @@ test runtime.
 | Limit of a target | Past it |
 | --- | --- |
 | 1,600,000 bytes of sources with their comments | A message without a place, or `T1` for a file suite |
-| 327,678 tokens | `E5` |
+| 425,982 tokens | `E5` |
 | 16,384 different names, with those of its locals and labels | `E3` |
-| 455,000 instructions before C0 removes unreachable code | `E6` |
+| 555,000 instructions before C0 removes unreachable code | `E6` |
 | 65,536 instructions of the image, for LLVM, WebAssembly and `lyr profile` | A message with their number |
 
 `lyr build`, `lyr test`, `lyr exec` and `lyr profile` share these
 limits. `lyr check` and `lyr types` read the unit of
-[one file](packages.md#one-file) with those of C0, so up to 1,835,007 bytes. The [templates](templates/) and the
+[one file](packages.md#one-file) with those of C0, so up to 2,359,295 bytes. The [templates](templates/) and the
 [configuration](../compiler/build/) have the limits of the plain C0: 122,879
 bytes, 33,097 tokens, 4,096 names and 51,136 instructions. The
 [limit checks](tests/limits.lyr) build a target on both sides of each limit.

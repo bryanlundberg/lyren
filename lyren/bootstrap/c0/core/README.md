@@ -129,9 +129,9 @@ Frames do not escape a call.
 
 Every limit above comes from the places in layout.lyr. The arena leaves no
 room to raise one of them alone. The file [layout_wide.lyr](layout_wide.lyr)
-asks for 9 MiB of memory. It reads 1,835,007 source bytes, 327,678 tokens and
-16,384 interned names and emits up to 455,000 instructions. The next
-dialect's filters need 1.1 to 1.4 for each token, so they run out of tokens
+asks for 12 MiB of memory. It reads 2,359,295 source bytes, 425,982 tokens and
+16,384 interned names and emits up to 555,000 instructions. The next
+dialect's filters need 1.1 to 1.4 for each token, so either can run out
 first. Not every tool takes an image of that [length](../../b0/README.md#length).
 Build that compiler from the same core and entry. The seed refuses an image that
 asks for more than 1 MiB, so build the lowerer of this tree before it:

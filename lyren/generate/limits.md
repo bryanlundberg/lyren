@@ -132,9 +132,9 @@ small functions gives 98 KB of code. One that reads and writes JSON gives 203 an
 297 of the rows of limit 1, and
 [one with CSV, base64, sums and a map](../../tests/next/units/many.lyr)
 as well gives 315 and takes 500. On 28 December 2026 the generator's
-joined unit had 86 % of the 1,835,007 input bytes and 93 % of the 327,678 tokens that the
+joined unit had 67 % of the 2,359,295 input bytes and 72 % of the 425,982 tokens that the
 [wide compiler](../bootstrap/c0/core/README.md#units-with-more-tokens) reads and gave
-93 % of its 455,000 instructions. The collect filter's had 15 % of the bytes and of the
+76 % of its 555,000 instructions. The collect filter's had 15 % of the bytes and of the
 tokens, with the text and fragment decoders. In one unit, before the
 collect filter took the declarations, generation had 81,152 bytes and 21,964 tokens, so
 the next feature had no room. The parser's node builders, which took 1,626 bytes and 525
@@ -153,12 +153,13 @@ C0 compiles the filter `next_generate` as one unit, so its own source has limits
 
 | Of the unit | Size | What C0 takes | Share |
 | --- | ---: | ---: | ---: |
-| Bytes | 1,571,509 | 1,835,007 | 86 % |
-| Tokens | 305,341 | 327,678 | 93 % |
-| Instructions | 423,201 | 455,000 | 93 % |
+| Bytes | 1,571,509 | 2,359,295 | 67 % |
+| Tokens | 305,341 | 425,982 | 72 % |
+| Instructions | 423,201 | 555,000 | 76 % |
 
-The unit grew by 14 % in one day. An image of B0 ends at 458,752 instructions, so C0
-cannot be given much more. Therefore work on the speed of programs goes into
+The unit grew by 14 % in one day. An image of B0 ends at 557,056 instructions, for which
+the process linker for Linux may spend nearly its whole budget, so C0 cannot be given
+more. Therefore work on the speed of programs goes into
 [next_coda](../coda/README.md) and the passes of [Coda](../../coda/graph/README.md), and
 the generator takes repairs and what the language needs in both. A larger change says in
 its pull request what it adds to the rows `C0 wide next_generate` of the job `report`.

@@ -276,7 +276,7 @@ reached later, so the split does not change which error a unit reports.
 
 Join each unit with [join.sh](../../.x/join.sh), as the workspace builder does,
 and compile it with the [wide compiler](../bootstrap/c0/core/README.md#units-with-more-tokens),
-which reads 1,835,007 bytes and 327,678 tokens. Joined, the checker takes
+which reads 2,359,295 bytes and 425,982 tokens. Joined, the checker takes
 1,367,200 bytes and 261,100 tokens, the settling filter with the prover 733,300 bytes
 and 153,400 tokens, and the parse filter 384,000 bytes and 76,200 tokens.
 The [group filter](#recursive-groups) checks recursive groups before
