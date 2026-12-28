@@ -651,7 +651,8 @@ unsupported, because the functions that dispatch on them refuse the rest. A know
 still get a new rule: the checker lets its values copy, an element takes no storage, or a
 constant names one place. So each such property has a list there, and a form that is not on
 it is refused. `lower_expr` takes a value and asks `coda_hands_on`. Only a loan may use
-`lower_lent`, which reads an address without a second owner. A value that moves has one
+`lower_lent`, which reads an address without a second owner. A value of type `ref` or `mut`
+hands on the place that it lends, since a copy would end with its frame. One that moves has one
 owner too, but its place can get a new value, and arrays and cells are written where they
 are. So `lower_moves_array` gives what moves out of such a place memory of its own.
 
