@@ -395,24 +395,21 @@ block unless its body can define both the comparison and a later value.
 [Suite 55](../tests/compiler/coda/machine/README.md#wrong-lowerers) checks
 the final block with exactly one sum after the comparison.
 
-The [Coda passes](../coda/graph/README.md#optimize-a-module) now reuse
-dominating quotients and recognize two integer reductions. The `inputs`
-pass revisits the users of a changed value and keeps one argument from
-each agreeing prefix. [Suite 52](../tests/compiler/coda/graph/apart.lyr)
-drops all 3,200 inputs in a chain and all 3,001 in each of eight chains
-with a common exit per function. [Three results](../tests/compiler/coda/graph/modules/join_inputs.coda)
-check which arguments have to stay. Keep the shortcut separate from
-the links between edges. [Case 1](../tests/compiler/coda/graph/modules/paired_prefix.coda)
-gives [both halves](../coda/graph/shorter.md#halves-that-a-block-gets)
-where the default gives only the lower half.
-When the chain settles backwards, `inputs` visits the replacements
-in reverse order to shorten them before rewriting. The `r4094` case
-in [suite 52](../tests/compiler/coda/graph/passes.txt) uses every
-block the verifier allows and adds a single literal.
-A [one-block graph](../coda/graph/flow.lyr) has just the entry in its
-dominator tree. [Suite 3](../tests/compiler/coda/graph/README.md#operand-places)
-checks the lone entry after another graph, and the positions and counts of
-edges for jumps, switches and endings for owned memory and trees.
+The [Coda passes](../coda/graph/README.md#optimize-a-module) reuse dominating
+quotients and recognize two integer reductions. `inputs` revisits users of changed
+values, keeps one argument per agreeing prefix and shortens chains in reverse.
+Keep shortcuts separate from edge links. [Suite 52](../tests/compiler/coda/graph/apart.lyr)
+drops 3,200 inputs in one chain and 3,001 in each of eight with a common exit.
+[Three results](../tests/compiler/coda/graph/modules/join_inputs.coda) test what stays.
+[Case 1](../tests/compiler/coda/graph/modules/paired_prefix.coda) gives
+[both halves](../coda/graph/shorter.md#halves-that-a-block-gets), the default only the lower.
+[`r4094`](../tests/compiler/coda/graph/passes.txt) fills the block limit with one new literal.
+[`uncalled`](../coda/graph/uncalled.lyr) scans each body at most once and stops when
+all have a mark. A [tail target](../tests/compiler/coda/graph/modules/targets.coda)
+stays until `dead` drops its unreachable caller block.
+[Suite 3](../tests/compiler/coda/graph/README.md#operand-places) checks a lone entry
+as its own dominator tree after another graph, and edge positions and counts
+for jumps, switches and endings for owned memory and trees.
 
 The [general dominator search](../coda/graph/flow.lyr) keeps the depth-first
 tree and its postorder when every reachable edge starts in the subtree

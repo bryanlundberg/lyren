@@ -1,5 +1,6 @@
 // Leave out the functions that no export reaches through calls, references and threads. Imports
 // stay, since each has to be found before a run starts, also one that nothing calls.
+let env.core.bool.(false, true)
 let env.core.num.(u32)
 let env.s0.mem.(bytes)
 let env.package.graph.places
@@ -10,16 +11,14 @@ let env.package.graph.names
 
 let env.package.graph.code
 
-let env.package.graph.flow
-
 let env.package.graph.stand
 
 // Mark the functions that stay. A list has those whose calls are still to
 // be followed.
-let {pub} choose : bytes -> u32 :=
-  | b -> (
+let {pub} choose : bytes -> u32 -> u32 :=
+  | b count -> (
     let _ := clear b 0 (cells.load4 b places.name_count);
-    exports b 0 0 |> follow b
+    exports b 0 0 |> follow b count
   )
 
 let clear : bytes -> u32 -> u32 -> u32 :=
@@ -38,47 +37,53 @@ let exports : bytes -> u32 -> u32 -> u32 :=
 // An import calls nothing and keeps the mark 0, which other passes read as no body.
 let reach : bytes -> u32 -> u32 -> u32 :=
   | b waiting f -> match names.mark b f with
-    | _ when names.code b f |> code.is_import b -> waiting
-    | 0 -> (
-      let _ := names.set_mark b f 1;
-      let _ := cells.store b (stand.spare + 2 * waiting) f;
-      waiting + 1
-    )
+    | 0 -> match names.code b f |> code.is_import b with
+      | true  -> waiting
+      | false -> (
+        let _ := names.set_mark b f 1;
+        let _ := cells.store b (stand.spare + 2 * waiting) f;
+        waiting + 1
+      )
     | _ -> waiting
 
-let follow : bytes -> u32 -> u32 :=
-  | b waiting -> match waiting with
+// Each body goes on the stack at most once. Of the bodies not yet scanned,
+// exactly those waiting have a mark. When that covers all of them, no edge
+// could add another one. The count excludes imports, as does reach.
+let follow : bytes -> u32 -> u32 -> u32 :=
+  | b left waiting -> match waiting with
     | 0 -> 0
+    | _ when waiting = left -> 0
     | _ -> (
-      let f     := cells.load b (stand.spare + 2 * (waiting - 1));
-      let at    := names.code b f;
-      let _     := flow.survey b at;
-      let count := code.blocks b at |> cells.load b;
-      blocks b 0 count (waiting - 1) |> follow b
+      let f    := cells.load b (stand.spare + 2 * (waiting - 1));
+      let list := names.code b f |> code.blocks b;
+      let from := code.after_list b (list + 2);
+      calls b from (cells.load b list) (waiting - 1) |> follow b (left - 1)
     )
 
-let blocks : bytes -> u32 -> u32 -> u32 -> u32 :=
-  | b n count waiting -> match n with
-    | _ when n = count -> waiting
-    | _ -> (
-      let last := flow.ending b n;
-      let from := flow.start b n |> code.after_list b;
-      let more := calls b from last waiting;
-      let all  := match code.operation b last with
-        | 25 -> cells.load b (last + 2) |> reach b more
-        | _  -> more;
-      blocks b (n + 1) count all
-    )
-
+// Walk all blocks, even those the entry cannot reach. Their names must still
+// resolve. In the profiles the optimizer accepts, next_open stops at a call,
+// a reference, a spawn or the ending. A call through a reference has no name.
 let calls : bytes -> u32 -> u32 -> u32 -> u32 :=
-  | b at last waiting -> (
+  | b at left waiting -> (
     let open := code.next_open b at;
-    match open with
-      | _ when open = last -> waiting
-      | _ -> (
-        let more := match code.operation b open with
-          | 63 -> waiting
-          | _  -> cells.load b (open + 2) |> reach b waiting;
-        calls b (code.after b open) last more
+    let op   := code.operation b open;
+    match op with
+      | 21 -> calls b (code.after b open) left (named b open waiting)
+      | 62 -> calls b (code.after b open) left (named b open waiting)
+      | 63 -> calls b (code.after b open) left waiting
+      | 70 -> calls b (code.after b open) left (named b open waiting)
+      | _  -> (
+        let more := match op with
+          | 25 -> named b open waiting
+          | _  -> waiting;
+        match left with
+          | 1 -> more
+          | _ -> (
+            let from := code.after_ending b open |> code.after_list b;
+            calls b from (left - 1) more
+          )
       )
   )
+
+let named : bytes -> u32 -> u32 -> u32 :=
+  | b at waiting -> cells.load b (at + 2) |> reach b waiting

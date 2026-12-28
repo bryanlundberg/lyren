@@ -305,6 +305,7 @@ For the module `window`, [windows.lyr](windows.lyr) gives the edit to a generato
 
 | Module | Shows |
 | --- | --- |
+| [targets](modules/targets.coda) | Two calls to the same function, a reference, a thread and tail calls. Redirect the last new edge to an earlier target and exactly one function goes. The tail call in an unreachable block keeps its target until `dead` drops the block. |
 | [byte_forward](forward.md) | When a stored word can replace a byte load |
 | [divmod](modules/divmod.coda) | A quotient used in the same block and below it, a zero divisor, the least signed word, separate branches, mixed signs and a power of two |
 | [triangle](modules/triangle.coda), [triangle_closed](modules/triangle_closed.coda) | Triangular numbers with an initial sum and unsigned wraparound. These functions need no memory, so the machine model and board can run them too |
