@@ -19,6 +19,7 @@ one also if it finds nothing else in it.
 | `x + y - (x and y) * 2` | `x xor y` |
 | `x * (1 shl n)` for words of 32 bits | `x shl n` |
 | `x / (1 shl n)` without a sign | `x shr_u n` |
+| `(x * n) * k` with literals n and k, for words of 32 bits | `x * (n * k)` |
 | `(x + c) * k + d` with literals c, k and d | `x * k + (c * k + d)` |
 
 C0 writes the first for a `match` on a `bool`, and the [lifter](../lift/README.md) the
@@ -30,7 +31,12 @@ register then, and `ranges` learns something about x.
 S0 has no operator on bits. Its programs write the [first four](../../lyren/generate/bits.lyr)
 as sums and products, and the [lifter](../lift/README.md) knows the `and` and the
 `1 shl n` in them. The last row is the place of an element in a table: with one number
-behind the product, a load can [add it by itself](../arch/x64/README.md#distances).
+behind the product, a load can [add it by itself](../arch/x64/README.md#distances). The
+row above it is the place of a field of such an element, whose number counts elements of
+several words.
+
+`dead` keeps only what the shorter form reads. So [plain.lyr](plain.lyr) has to write that
+form wherever `order_of` finds one. Its shortcut `is_final` has a line for each row.
 
 ## Sums of an inner sum
 

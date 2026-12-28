@@ -13,6 +13,8 @@ let env.package.graph.stand
 
 let env.package.graph.packed
 
+let env.package.graph.packed.(operation_at)
+
 let equal := words.first_comparison
 
 // What a switch looks at: its operand, or the value that the operand asks about. The place
@@ -171,6 +173,7 @@ let is_zero : bytes -> u32 -> bool :=
 let {pub} order := (
   | wide
   | under   (u32, u32)
+  | grouped (u32, u32)
   | joined  (u32, u32, u32)
   | spread  (u32, u32, u32)
   | shifted (u32, u32, u32)
@@ -187,8 +190,15 @@ let {pub} order_of : bytes -> u32 -> order :=
       (cells.load b (at + 4) |> stand.resolve b)
     | 2   -> joined_of b 0 at
     | 3   -> match by_power b (at + 4) (at + 2) 11 with
-      | wide        -> by_power b (at + 2) (at + 4) 11
+      | wide -> match by_power b (at + 2) (at + 4) 11 with
+        | wide        -> grouped_of b at
+        | under way   -> under way
+        | grouped way -> grouped way
+        | joined way  -> joined way
+        | spread way  -> spread way
+        | shifted way -> shifted way
       | under way   -> under way
+      | grouped way -> grouped way
       | joined way  -> joined way
       | spread way  -> spread way
       | shifted way -> shifted way
@@ -205,7 +215,7 @@ let {pub} order_of : bytes -> u32 -> order :=
           packed.lower_at b x |> raised at
         )
         | _  -> wide
-    | 16 when stand.is_compared b at -> stand.compared_with b at |> replaced (at + 2)
+    | 16 when stand.is_compared b at -> under (at + 2, stand.compared_with b at)
     | 16  -> match small b (at + 4) with
       | none   -> wide
       | some k -> cells.load b (at + 2) |> stand.resolve b |> pair_at b |> times_of b k
@@ -226,9 +236,6 @@ let sum_of : bytes -> u32 -> u32 -> order :=
     | stand.other_value -> match stand.meaning_of x with
       | stand.known       -> spread_of b (stand.low b x) (pair_at b y)
       | stand.other_value -> wide
-
-let replaced : u32 -> u32 -> order :=
-  | place n -> under (place, n)
 
 // The product must be a word, too.
 let times_of : bytes -> u32 -> u32 -> order :=
@@ -266,6 +273,20 @@ let by_power : bytes -> u32 -> u32 -> u32 -> order :=
       | _  -> wide
   )
 
+// A product with a number of another one has a single number, which wraps as they do. The
+// place of a field in an element of a list multiplies twice, by its words and their bytes.
+let grouped_of : bytes -> u32 -> order :=
+  | b at -> match small b (at + 4) with
+    | none   -> wide
+    | some k -> (
+      let inner := part_at b (at + 2);
+      match operation_at b inner with
+        | 3 -> match small b (inner + 4) with
+          | none   -> wide
+          | some n -> grouped (inner + 2, k * n)
+        | _ -> wide
+    )
+
 // The type stands in the upper byte of an operation. A sum of both words is less by
 // their common bits, or by the product of these with 2.
 let joined_of : bytes -> u32 -> u32 -> order :=
@@ -292,11 +313,6 @@ let part_at : bytes -> u32 -> u32 :=
   | b place -> match place with
     | 0 -> 0
     | _ -> cells.load b place |> stand.resolve b |> pair_at b
-
-let operation_at : bytes -> u32 -> u32 :=
-  | b at -> match at with
-    | 0 -> 0
-    | _ -> cells.load b at
 
 // The place that names the factor beside a 2, or 0.
 let doubled : bytes -> u32 -> u32 :=
