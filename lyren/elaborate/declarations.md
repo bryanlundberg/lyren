@@ -23,11 +23,11 @@ overload sets. The [other rules](rules.md) hold inside them.
   than the signature has. Of several clauses the signature chooses those whose first
   input has the head that it accepts, as of an overload set, and says nothing about the
   others. For a name without a signature, see [polymorphic inputs](#polymorphic-inputs)
-  and [what the uses and the other clauses tell](awaited.md). At a top-level
-  declaration with one input, constructors of the same type in every clause give
-  the match its domain. In [TYP.CLAUSE.070](../.x/tests/types/clauses/values.lyr),
-  `none` and `some _` give `option a`. Each call can choose its own `a`. Those of
-  [a local or several inputs](../../tests/next/untyped/transcript.txt) need a signature.
+  and [what the uses and the other clauses tell](awaited.md). At a declaration or a
+  local with one input, constructors of the same type in every clause give the match
+  its domain: in [TYP.CLAUSE.070](../.x/tests/types/clauses/values.lyr) and its local
+  twin 147, `none` and `some _` give `option a`, and each call can choose its own `a`.
+  Those of [several inputs](../../tests/next/untyped/transcript.txt) need a signature.
 - **Clause values without a type.** A name alone also takes its type from a
   function type that the checker knows and no signature writes beside it, as
   in `twice (| x -> x + 1)` for `twice : (u32 -> u32) -> u32`, in a field of a
