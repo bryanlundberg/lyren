@@ -178,43 +178,44 @@ let {pub} read_dir : ref string -> result listing io_error / fs.read :=
 // Each name follows a letter for its kind and ends with a NUL.
 let take_names : ref string -> result string u32 / fs.read
 
-// Match each part against entry names and sort the paths once, across all directories.
+// Match one name on each pass. A long path costs no stack for its parents.
 let {pub} glob :
   str -> ref string -> result (list string) io_error / alloc, fail oom, fs.read :=
   | pattern path -> with attempt io_error
-    let paths := searched deepest pattern path nil
+    let paths := levels deepest pattern (cons ("${path}", nil))
     list.sort by_path paths
 
 let by_path := texts |> by (| (path : ref string) -> string.view path)
 
-let searched :
-  u32 -> str -> ref string -> list string ->
-    list string / alloc, fail oom, fail io_error, fs.read :=
-  | 0 _ _ _ -> fail failed
-  | left pattern path paths -> match read_dir path with
-    | err cause -> fail cause
-    | ok found  -> (
-      let dir := string.view path;
-      match cut "/" pattern with
-        | none -> entries (matching pattern dir) paths found
-        | some (part, rest) ->
-          entries (
-            | (so_far : list string) (kind : file_type) (name : str) ->
-              descend (left - 1) part rest dir so_far kind name
-          ) paths found
+let levels :
+  u32 -> str -> list string -> list string / alloc, fail oom, fail io_error, fs.read :=
+  | _ _ nil -> nil
+  | 0 _ _   -> fail failed
+  | left pattern dirs -> match cut "/" pattern with
+    | none -> list.fold (searched pattern true) nil dirs
+    | some (part, rest) -> (
+      let children := list.fold (searched part false) nil dirs;
+      levels (left - 1) rest children
     )
 
-// Only an entry supplied by the directory can become the next path.
-let descend :
-  u32 -> str -> str -> str -> list string -> file_type -> str ->
+let searched :
+  str -> bool -> list string -> string ->
     list string / alloc, fail oom, fail io_error, fs.read :=
-  | left part rest dir paths kind name when matches part name -> (
+  | part last paths dir -> match read_dir dir with
+    | err cause -> fail cause
+    | ok found  -> entries (matching part last (string.view dir)) paths found
+
+// Only an entry supplied by the directory can become the next path.
+let matching :
+  str -> bool -> str -> list string -> file_type -> str ->
+    list string / alloc, fail oom, fail io_error, fs.read :=
+  | part last dir paths kind name when matches part name -> (
     let child := join name dir;
-    match can_enter kind child with
-      | true  -> searched left rest child paths
+    match last ∨ can_enter kind child with
+      | true  -> cons (child, paths)
       | false -> paths
   )
-  | _ _ _ _ paths _ _ -> paths
+  | _ _ _ paths _ _ -> paths
 
 // Some file systems omit the kind. Ask about the entry itself, even for a link.
 let can_enter : file_type -> ref string -> bool / fail io_error, fs.read :=
@@ -227,11 +228,6 @@ let can_enter : file_type -> ref string -> bool / fail io_error, fs.read :=
         | _         -> false
   )
   | _ _ -> false
-
-let matching :
-  str -> str -> list string -> file_type -> str -> list string / alloc, fail oom :=
-  | pattern dir paths _ name when matches pattern name -> cons (join name dir, paths)
-  | _ _ paths _ _ -> paths
 
 // Give the kind and the name of each entry to step, with what it has made of those
 // before. The names . and .. are not among them. A few file systems do not say what an
