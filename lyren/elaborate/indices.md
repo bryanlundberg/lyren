@@ -30,6 +30,33 @@ width of a constant: `size + size` is 400 where `size` is the `u8` 200.
 
 [TYP.INDEX](../.x/tests/types/indices/closed.lyr) shows each case.
 
+## Endpoints of a path
+
+`path x y` holds two such numbers, and `refl` proves it where they are equal. By
+[chapter 10](../.x/spec/10-elaboration.md#proof-boundary) conversion computes with
+total, transparent definitions, so an endpoint may also call functions:
+
+```lyren
+let double :=
+  | (k : nat) -> k + k
+
+let even :=
+  | (n : nat) : path (double (succ n)) (2 * n + 2) -> refl
+```
+
+[endpoints.lyr](endpoints.lyr) unfolds `succ` and each declared function of one clause
+that names its inputs, takes and gives `nat` and has no effect. A name in the body is an
+input of that function or a declaration, never a local of the caller.
+
+| Call in an endpoint | Verdict |
+| --- | --- |
+| One with an effect, also `diverge` | `rejected type` at the call, since a type runs nothing |
+| Of a local, of a function by cases or on another type, or with too few arguments | `unsupported type` at the call |
+
+A length and the bound of a `fin` still take no call. The evaluator and the generator
+compute these again, and no program reads an endpoint.
+[TYP.TERM](../.x/tests/types/terms/endpoints.lyr) shows each decided case.
+
 ## Guarded arguments
 
 In `| i when i < 4 -> at i`, a local `i : u32` can supply a `fin 4` input

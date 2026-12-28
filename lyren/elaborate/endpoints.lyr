@@ -1,0 +1,257 @@
+// The endpoints of path x y, which refl joins if conversion makes them one. By chapter
+// 10 conversion computes with total, transparent definitions, so id n is n under
+// let id := | x -> x, and succ n is n + 1.
+//
+// A call is unfolded here if its function is declared, has one clause of names alone,
+// takes and gives nat and has no effect. Its body is then a term over what the call
+// passes. Any other call stays unsupported, and one with an effect is an error, since a
+// type runs nothing. Lengths and bounds go without calls: the evaluator and the
+// generator compute those again, see indices.lyr, and no program reads an endpoint.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes)
+
+let endpoint_value : bytes -> bytes -> u32 -> u32 :=
+  | b e written -> match unfolds_call b e written with
+    | false -> index_value b e written
+    | true  -> computed_term b e 0 written (node_start b (unwrapped b written))
+
+// Whether a term calls a declared function or succ.
+let unfolds_call : bytes -> bytes -> u32 -> bool :=
+  | b e written -> (
+    let node  := unwrapped b written;
+    let first := first_child b node;
+    match node_kind b node with
+      | 6 when branch e (node_start b node) ->
+        match ascended e (unfolds_call b e first) with
+          | true  -> true
+          | false -> unfolds_call b e (next_sibling b first)
+      | 7 -> match called_term b e 0 first with
+        | calls_nothing    -> false
+        | calls_successor  -> true
+        | calls_function _ -> true
+      | _ -> false
+  )
+
+// What the head of a call names: succ, or a declared function by its place. A name that
+// a local or an input of the unfolded function has is neither.
+let term_callee := (
+  | calls_nothing
+  | calls_successor
+  | calls_function u32
+)
+
+let called_term : bytes -> bytes -> u32 -> u32 -> term_callee :=
+  | b e given head -> (
+    let named  := node_kind b head = tree_name;
+    let hidden := match given with
+      | _ when opposite named -> true
+      | 0 -> 0 < find_local b e head
+      | _ -> 0 < term_given b e given head;
+    let declared := match hidden with
+      | true  -> 0
+      | false -> find_declaration b e head;
+    match declared with
+      | _ when hidden -> calls_nothing
+      | 0 -> match spells_successor b head with
+        | true  -> calls_successor
+        | false -> calls_nothing
+      | _ -> match node_kind b (unwrapped b (declaration_value e (declared - 1))) with
+        | 12 -> calls_function (declared - 1)
+        | _  -> calls_nothing
+  )
+
+// The index that a term of type nat computes to. given holds what the call passed to
+// the inputs of the function whose body this is, or is zero for a term of the endpoint
+// itself. A finding in a body belongs to the endpoint, so at stays the place there.
+let computed_term : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b e given written at -> (
+    let node := unwrapped b written;
+    match branch e at with
+      | false -> 0
+      | true  -> (
+        let value := match node_kind b node with
+          | 1 -> named_term b e given node at
+          | 2 when word_numeral b node -> counted_term b e given node at
+          | 6 -> joined_term b e given node at
+          | 7 -> applied_term b e given node at
+          | _ -> unsupported e missing_type_form at;
+        let _ := ascend e 0 + place_verdict e at;
+        match elaborate_failed e with
+          | true  -> 0
+          | false -> value
+      )
+  )
+
+// An input, an index or a stable nat, or a declared nat. A number of another type is no
+// term of type nat.
+let named_term : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b e given name at -> (
+    let passed := match given with
+      | 0 -> 0
+      | _ -> term_given b e given name;
+    let input := match given with
+      | 0 -> index_input b e name
+      | _ -> 0;
+    let declared := find_declaration b e name;
+    let hidden   := match given with
+      | 0 -> 0 < find_local b e name
+      | _ -> false;
+    match true with
+      | _ when 0 < passed -> type_second e passed
+      | _ when 0 < input  -> index_at e input
+      | _ when hidden     -> refused_term b e name at
+      | _ when opposite (declares_nat b e declared) -> match given with
+        | 0 -> refused_term b e name at
+        | _ -> unsupported e missing_type_form at
+      | _ -> declared_index b e (declared - 1) at
+  )
+
+let declares_nat : bytes -> bytes -> u32 -> bool :=
+  | b e declared -> match declared with
+    | 0 -> false
+    | _ -> (
+      let ty := resolve e (check_declaration b e (declared - 1));
+      match declaration_kind e (declared - 1) with
+        | 3 -> integer_form e ty = integer_exact
+        | _ -> false
+    )
+
+// An index finds the error in most names that are no nat, as in one that nothing binds.
+let refused_term : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b e name at -> (
+    let _ := named_index b e name;
+    unsupported e missing_type_form at
+  )
+
+// What the call passed for a name, or zero: a record with the name, the index and the
+// record of the next input.
+let term_given : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b e given name -> match given with
+    | 0 -> 0
+    | _ when opposite (elaborate_step e nowhere) -> 0
+    | _ -> (
+      let input := type_first e given;
+      let named := match wildcard b input with
+        | true  -> false
+        | false -> same_name b input name;
+      match named with
+        | true  -> given
+        | false -> term_given b e (type_effects e given) name
+    )
+
+let counted_term : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b e given node at -> (
+    let _ := match given with
+      | 0 -> note_numerals b e node
+      | _ -> 0;
+    let value := word_value b node;
+    match closed_index value with
+      | true  -> value
+      | false -> unsupported e missing_type_form at
+  )
+
+let joined_term : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b e given node at -> (
+    let first := first_child b node;
+    let left  := computed_term b e given first (term_place b given first at);
+    let next  := next_sibling b first;
+    let right := computed_term b e given next (term_place b given next at);
+    match node_detail b node with
+      | _ when elaborate_failed e -> 0
+      | 43 -> added_index e left right
+      | 42 -> product_index e left right
+      | _  -> unsupported e missing_type_form at
+  )
+
+let term_place : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b given node at -> match given with
+    | 0 -> node_start b (unwrapped b node)
+    | _ -> at
+
+let applied_term : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b e given node at -> (
+    let head     := first_child b node;
+    let argument := next_sibling b head;
+    match called_term b e given head with
+      | calls_nothing   -> match given with
+        | 0 when effectful_index_call b e node -> reject_rule e rule_type at
+        | _                                    -> unsupported e missing_type_form at
+      | calls_successor -> match next_sibling b argument with
+        | 0 when 0 < argument -> (
+          let place := term_place b given argument at;
+          added_index e (computed_term b e given argument place) 1
+        )
+        | _                   -> unsupported e missing_type_form at
+      | calls_function index -> unfolded_term b e given index argument at
+  )
+
+let unfolded_term : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b e given index argument at -> (
+    let _        := check_declaration b e index;
+    let clause   := first_child b (unwrapped b (declaration_value e index));
+    let patterns := first_child b clause;
+    let plain    := match true with
+      | _ when 0 < next_sibling b clause -> false
+      | _ when node_kind b (next_sibling b patterns) = tree_guard -> false
+      | _ -> names_types_alone e (parameters_of e index);
+    let ty := match plain with
+      | true  -> declaration_value_type b e index 0 at
+      | false -> unsupported e missing_type_form at;
+    let passed := pass_terms b e given (first_child b patterns) argument ty 0 at;
+    match passed with
+      | _ when elaborate_failed e -> 0
+      | 0 -> unsupported e missing_type_form at
+      | _ -> computed_term b e passed (clause_body b clause) at
+  )
+
+// The body may name an index of the signature, as n under {n : nat}, which no argument
+// here tells. The parameters are known once the declaration is checked.
+let names_types_alone : bytes -> u32 -> bool :=
+  | e parameter -> match true with
+    | _ when parameter = 0 -> true
+    | _ when opposite (elaborate_step e nowhere)     -> false
+    | _ when parameter_sort e parameter = sort_index -> false
+    | _ -> names_types_alone e (type_second e parameter)
+
+// Give each input its argument from the left on, as many as the clause has, and return
+// the records that term_given reads.
+let pass_terms :
+  bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b e given pattern argument ty passed at -> (
+    let t     := resolve e ty;
+    let arrow := type_kind e t = type_arrow;
+    let name  := match pattern with
+      | 0 -> 0
+      | _ -> written_name b pattern;
+    match true with
+      | _ when elaborate_failed e             -> 0
+      | _ when opposite (elaborate_step e at) -> 0
+      | _ when pattern + argument = 0 -> match counts_nat e t with
+        | true  -> passed
+        | false -> unsupported e missing_type_form at
+      | _ when opposite arrow       -> unsupported e missing_type_form at
+      | _ when 0 < type_effects e t -> reject_rule e rule_type at
+      | _ when pattern = 0          -> unsupported e missing_type_form at
+      | _ when argument = 0         -> unsupported e missing_type_form at
+      | _ when braced b pattern     -> unsupported e missing_type_form at
+      | _ when opposite (node_kind b name = tree_name)  ->
+        unsupported e missing_type_form at
+      | _ when opposite (counts_nat e (type_first e t)) ->
+        unsupported e missing_type_form at
+      | _ -> (
+        let value := computed_term b e given argument (term_place b given argument at);
+        let next  := new_type e 0 name value passed at;
+        let after := next_sibling b argument;
+        pass_terms b e given (next_sibling b pattern) after (type_second e t) next at
+      )
+  )
+
+// Whether a type is nat, which an input of any type becomes here.
+let counts_nat : bytes -> u32 -> bool :=
+  | e ty -> (
+    let t := resolve e ty;
+    match type_kind e t = type_meta with
+      | true  -> unify e t (new_scalar e type_integer integer_exact nowhere)
+      | false -> integer_form e t = integer_exact
+  )

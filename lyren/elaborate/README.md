@@ -137,7 +137,8 @@ start with `lyren/syntax/arena.lyr`, [tree.lyr](tree.lyr) and the first six of t
     [views.lyr](views.lyr) keeps a call that needs an array
     [as a slice](slices.md#what-is-missing) until its loans have met.
 29. [guards.lyr](guards.lyr) checks arms, and [joins.lyr](joins.lyr) joins types.
-30. [forms.lyr](forms.lyr) reads the type that a tree denotes.
+30. [forms.lyr](forms.lyr) reads the type that a tree denotes, and
+    [holes.lyr](holes.lyr) refuses a lone `_` in the place of a value.
 31. [calls.lyr](calls.lyr) and [limits.lyr](limits.lyr) tell
     [how often a function may run](calls.md).
 32. [kinds.lyr](kinds.lyr) binds the type parameters that braces name, and
@@ -195,7 +196,8 @@ start with `lyren/syntax/arena.lyr`, [tree.lyr](tree.lyr) and the first six of t
     outlives its [arena](regions.md). The last one also checks `.await`.
 46. [constants.lyr](constants.lyr) checks `comptime e`, and
     [indices.lyr](indices.lyr) computes the index of a type, binds
-    `{n : nat}` and finds it from the arguments.
+    `{n : nat}` and finds it from the arguments. [endpoints.lyr](endpoints.lyr)
+    unfolds the calls in the [ends of a path](indices.md#endpoints-of-a-path).
 47. [host_words.lyr](host_words.lyr) lists the [operations of the host](host.md), and
     [host.lyr](host.lyr) holds their types. [requests.lyr](requests.lyr) holds those of
     the unit, [scoped.lyr](scoped.lyr) checks their [handlers](handlers.md), and

@@ -101,7 +101,7 @@ as covered. Cases from tests/cases keep their IDs and observations as
 | TYP.USAGE | [Usage annotations](../spec/04-typed-clauses.md#usage-annotations) | [Annotations](types/usage/annotations.lyr), [rejections](types/usage/rejections.lyr), [counted](types/usage/counted.lyr) |
 | TYP.ERASE | [Inferred erasure](../spec/10-elaboration.md#inferred-erasure-and-explicit-zero) | [Inputs](types/erasure/inputs.lyr), [calls](types/erasure/calls.lyr), [evidence](types/erasure/evidence.lyr), [interfaces](types/erasure/interfaces.lyr) |
 | TYP.INDEX | [Runtime indices](../spec/10-elaboration.md#runtime-indices), [closed indices](../spec/42-inference.md#closed-indices) | [Reads](types/indices/reads.lyr), [closed](types/indices/closed.lyr), [inputs](types/indices/inputs.lyr), [sums](types/indices/sums.lyr) |
-| TYP.TERM | [From source to an explicit term](../spec/10-elaboration.md#from-source-to-an-explicit-term) | [Steps](types/terms/steps.lyr) |
+| TYP.TERM | [From source to an explicit term](../spec/10-elaboration.md#from-source-to-an-explicit-term) | [Steps](types/terms/steps.lyr), [endpoints](types/terms/endpoints.lyr), [holes](types/terms/holes.lyr) |
 | TYP.IDENT | [Binding and identity](../spec/10-elaboration.md#binding-and-identity) | [Openings](types/identity/openings.lyr), [origins](types/identity/origins.lyr), [unit](types/identity/unit.lyr), [quantities](types/identity/quantities.lyr) |
 | INF.USE | [Usage inference](../spec/10-elaboration.md#usage-inference-and-polymorphism), [higher-order use](../spec/10-elaboration.md#higher-order-use) | [Contracts](inference/usage/contracts.lyr), [calls](inference/usage/calls.lyr) |
 | INF.VIEW | [Borrowed views](../spec/10-elaboration.md#borrowed-views) | [Built-ins](inference/views/builtins.lyr), [overlaps](inference/views/overlaps.lyr), [projections](inference/views/projections.lyr), [certificates](inference/views/certificates.lyr) |
@@ -329,9 +329,9 @@ fails shows its exit status, never a verdict.
   of its `at`, as in `rejected scope@13`. The checker's
   [report.lyr](../../elaborate/report.lyr) names the words. `scope` covers
   `unbound_name`, `unbound_index` and `forward_reference` at the earlier use
-  (INF.NAME.004, 008 and 021), as well as `private_name`, `duplicate_name`
-  and `misplaced_import` (LIB.MOD.004, 007 and 006).
-  What a public name shows without writing it is `scope` at that name, so
+  (INF.NAME.004, 008 and 021), as well as `private_name`, `duplicate_name` and
+  `misplaced_import` (LIB.MOD.004, 007 and 006), and `unsolved_hole` at a lone `_`
+  (TYP.TERM.009). What a public name shows without writing it is `scope` there, so
   `private_failure` is scope, as EFF.FAIL.057 observes. A value where a type or an
   effect belongs is `type` at that name, so `kind_mismatch` is type, as INF.NAME.006 and
   EFF.ROW.061 observe. A letter that stands for both in one signature is `type` at the
