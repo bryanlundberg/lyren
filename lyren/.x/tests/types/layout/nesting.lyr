@@ -1,8 +1,8 @@
 // TYP.LAYOUT - 24, Explicit layouts: the forms compose by nesting. The inner
 // form puts the fields in their places, and layout (align n) around it raises
-// the alignment to n and rounds the size up to n. Its sizes and offsets below
-// are those of clang 17 for x86-64 Linux, whose aligned attribute on a struct
-// does the same.
+// the alignment to n and rounds the size up to n. The record examples use
+// clang 17 for x86-64 Linux, whose aligned attribute on a struct does the same.
+// The sums below follow the tag and niche rules of chapter 24.
 
 // The C record takes 24 bytes, and the next multiple of 16 is 32.
 let aligned_size := (
@@ -228,4 +228,148 @@ let nested_construction := (
       | w -> w.magic
     """,
   check := (status := pass, checker := next, verdict := accept,),
+)
+
+// Two names and none take codes 2, 3 and 4 of the bool at byte four.
+let packed_spare_codes := (
+  id := "TYP.LAYOUT.216",
+  source := raw """
+    let entry := (
+      key  : u32,
+      live : bool,
+    )
+
+    let tight := layout packed entry
+
+    let slot  := (
+      | empty
+      | gone
+      | used tight
+    )
+
+    let main :=
+      | () -> (mem.align_of slot, mem.offset_of tight live, mem.size_of (option slot))
+    """,
+  check := (status := pass, checker := next, verdict := accept,),
+  execute := (status := pass, value := "(1, 4, 5)", native := pass),
+)
+
+// The two names exhaust fin 254. The option adds a tag before the five bytes.
+let packed_last_codes := (
+  id := "TYP.LAYOUT.217",
+  source := raw """
+    let entry := (
+      key  : u32,
+      code : fin 254,
+    )
+
+    let tight := layout packed entry
+
+    let slot  := (
+      | used tight
+      | empty
+      | gone
+    )
+
+    let main :=
+      | () -> (mem.size_of slot, mem.size_of (option slot))
+    """,
+  check := (status := pass, checker := next, verdict := accept,),
+  execute := (status := pass, value := "(5, 6)", native := pass),
+)
+
+// The zero-byte record in TYP.LAYOUT.215 still sets the payload alignment.
+let aligned_empty_payload := (
+  id := "TYP.LAYOUT.218",
+  source := raw """
+    let empty   := (item : fin 1,)
+
+    let quarter := layout (align 536870912) (layout packed empty)
+
+    let shape   := (
+      | low  u8
+      | high quarter
+    )
+
+    let main :=
+      | () -> (
+        mem.align_of quarter,
+        mem.align_of shape,
+        mem.size_of  quarter,
+        mem.offset_of quarter item,
+      )
+    """,
+  check := (status := pass, checker := next, verdict := accept,),
+  execute := (status := pass, value := "(536870912, 536870912, 0, 0)", native := pass),
+)
+
+// With three payloads the bool cannot carry the tag. The shared area starts
+// at 2^28 and takes as many bytes. The packed u32 stays at byte one.
+let aligned_shared_area := (
+  id := "TYP.LAYOUT.219",
+  source := raw """
+    let entry := (
+      live : bool,
+      key  : u32,
+    )
+
+    let block := layout (align 268435456) (layout packed entry)
+
+    let shape := (
+      | wide block
+      | tiny u8
+      | word u64
+    )
+
+    let main :=
+      | () -> (mem.size_of shape, mem.align_of shape, mem.offset_of block key)
+    """,
+  check := (status := pass, checker := next, verdict := accept,),
+  execute := (status := pass, value := "(536870912, 268435456, 1)", native := pass),
+)
+
+// A name fits in the bool, so no tag pushes the sum past the size limit.
+let largest_aligned_payload := (
+  id := "TYP.LAYOUT.220",
+  source := raw """
+    let entry := (live : bool,)
+
+    let block := layout (align 1073741824) (layout packed entry)
+
+    let slot  := (
+      | empty
+      | used block
+    )
+
+    let main :=
+      | () -> (mem.size_of slot, mem.align_of slot)
+    """,
+  check := (status := pass, checker := next, verdict := accept,),
+  execute := (status := pass, value := "(1073741824, 1073741824)", native := pass),
+)
+
+// Sharing the representation of tight gives slot no field of its own.
+let offset_on_sum := (
+  id := "TYP.LAYOUT.221",
+  source := raw """
+    let entry := (live : bool,)
+
+    let tight := layout packed entry
+
+    let slot  := (
+      | empty
+      | used tight
+    )
+
+    let main :=
+      | () -> mem.offset_of slot live
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := type_mismatch,
+    at := (line := 11, text := "live"),
+    message := "The field live belongs to the payload of used.",
+  ),
 )
