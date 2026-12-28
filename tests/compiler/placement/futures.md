@@ -47,7 +47,7 @@ and the evaluator say of them.
 | join_order | Joins of two futures, of a join, of one future and of none. | `log made`, `log a`, `log b`, then `value ((6, ("k", true)), (1, (2, ())), (3,), ())` |
 | join_tasks | A join of two tasks and a future. | `log a` to `log e`, then `value ((2, 1, 4), 3)` |
 | join_failed | A child that fails, so the next one never starts. | `log a`, `log b`, then `value err 7` |
-| race_first | The first child of a race wins, and a task that loses still runs in its scope. | `log a`, `log d`, `log e`, `log c`, then `value (1, 4)` |
+| race_first | The first child wins. A submitted loser that never started is [cancelled before publication](../../../lyren/.x/spec/29-concurrency.md#closing-and-publication). | `log a`, `log d`, `log e`, then `value (1, 4)` |
 | race_numeral | A numeral whose type another child tells. | unsupported expression at `race` |
 | join_arm | Two arms that give joins. | unsupported expression at the first `join` |
 | join_returned | A function that gives a join. | unsupported expression at `join` |
