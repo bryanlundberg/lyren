@@ -1,0 +1,76 @@
+// put and update against programs of insert, remove and get that do the same, on maps of
+// 0 to 7 keys and on each key from 0 to 7, there or not.
+let env.core.(
+  arith.(div, rem),
+  effect.(fail),
+  failure.(oom),
+  mem.(alloc, ref),
+  num.(u32),
+  text.(string),
+)
+let env.std.(
+  cmp.(by, ordering, words),
+  map,
+  map.(added, map, missing, removed, replaced, under),
+  testing.(expect, it, missed, suite),
+)
+
+let main :=
+  | () -> with suite (
+    with (it "puts what insert puts") (every same_put);
+    with (it "updates as remove and insert do") (every same_update);
+    with (it "keeps the key that is there") (resident ())
+  )
+
+let every : (u32 -> u32 -> () / e) -> () / e :=
+  | test -> each_pair test 64
+
+let each_pair : (u32 -> u32 -> () / e) -> u32 -> () / e :=
+  | _ 0    -> ()
+  | test n -> (
+    test (div (n - 1) 8) (rem (n - 1) 8);
+    each_pair test (n - 1)
+  )
+
+// The keys 0, 3, 6, 1, 4, 7, 2 as far as n goes, each with ten times itself.
+let filled : u32 -> map u32 u32 / alloc, fail oom :=
+  | 0 -> map.empty ()
+  | n -> (
+    let key := rem ((n - 1) * 3) 8;
+    inserted key (key * 10) (filled (n - 1))
+  )
+
+let inserted : u32 -> u32 -> map u32 u32 -> map u32 u32 / alloc, fail oom :=
+  | key value m -> match map.insert rising key value m with
+    | added next         -> next
+    | replaced (_, next) -> next
+
+let same_put : u32 -> u32 -> () / missed, alloc, fail oom :=
+  | n key ->
+    expect (told (map.put rising key 5 (filled n))) (told (inserted key 5 (filled n)))
+
+let same_update : u32 -> u32 -> () / missed, alloc, fail oom :=
+  | n key -> (
+    let next := map.update rising (| (x : u32) -> 2 * x + 1) 100 key (filled n);
+    let same := match map.remove rising key (filled n) with
+      | missing rest                 -> inserted key 201 rest
+      | removed (under (_, x), rest) -> inserted key (2 * x + 1) rest;
+    expect (told next) (told same)
+  )
+
+let told : ref (map u32 u32) -> string :=
+  | m -> map.look (| (line : string) (k x : ref u32) -> "${line} ${k}:${x}") "" m
+
+let rising := words |> by (| (x : ref u32) -> u32 x)
+
+// An order that looks at the tens alone finds 12 and 17 equal.
+let resident : () -> () / missed, alloc, fail oom :=
+  | () -> (
+    let tens := words |> by (| (x : ref u32) -> div x 10);
+    let m    :=
+      map.empty ()
+        |> map.put tens 12 1
+        |> map.update tens (| (x : u32) -> x + 1) 0 17;
+    expect (told m) " 12:2";
+    expect (told (map.put tens 17 9 m)) " 12:9"
+  )

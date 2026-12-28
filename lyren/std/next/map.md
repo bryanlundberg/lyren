@@ -59,6 +59,8 @@ value ()
 | --- | --- |
 | `empty ()` | A map without entries |
 | `insert order key value m` | `added m`, or `replaced (before, m)` with the value that stood under the key |
+| `put order key value m` | The map with the value under the key, whatever stood there |
+| `update order act start key m` | The map with `act` of the value under the key. A new key gets `act start` |
 | `remove order key m` | `removed (under (key, value), m)`, or `missing m` with the map as it was |
 | `get order key m` | A loan of the value under the key, or `none` |
 | `contains order key m` | Whether the key is there |
@@ -79,7 +81,8 @@ value ()
   and only its value changes. `remove` gives that key back.
 - One map has one order. A map does not know which function that is, so a program that
   uses two orders gets a map that finds some of its entries and not others.
-- `insert` and `remove` use the map up and give the next one, and nothing is copied. A
+- `insert`, `put`, `update` and `remove` use the map up and give the next one, and nothing
+  is copied. A
   program that asks the [old map](../../../tests/next/map/moved.lyr) is rejected.
 - `size` counts the entries, so it takes longer for a larger map.
 
