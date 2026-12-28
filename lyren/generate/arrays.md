@@ -74,8 +74,9 @@ skips empty slots. See [runtime_elements.lyr](runtime_elements.lyr) and the
   21](../.x/spec/21-resources.md#copying)), and no write to one copy shows in the other.
   A use by value takes the block itself if it is the last use: the result of the
   function, or where nothing else in the function names the array but elements read or
-  written before. An element in the same call as the use counts as a name, as the call
-  may lend it. Other uses of copying elements make a block with `block_copy`.
+  written before, and parts such as `xs[a..b]` that `vector.append` took, which keeps a
+  copy of them. An element or a part in the same call as the use counts as a name, as the
+  call may lend it. Other uses of copying elements make a block with `block_copy`.
   An array of boxes moves as a whole. A mutable local retains its empty block for
   a later write, and the destination takes all the slots. A function value that uses
   an array by value owns a copy, and a use of that function, as a call, copies what it

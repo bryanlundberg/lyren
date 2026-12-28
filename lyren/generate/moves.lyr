@@ -20,8 +20,8 @@ let array_moves : bytes -> bytes -> u32 -> bool :=
     match true with
       | _ when opposite (lies_in b whole name) -> false
       | _ when gives_result b result name      -> true
-      | _ when several -> opposite (named_in_arms b clauses name false)
-      | _              -> opposite (named_beside  b whole   name false)
+      | _ when several -> opposite (named_in_arms g b clauses name false)
+      | _              -> opposite (named_beside  g b whole   name false)
   )
 
 // The body of the clause that a name lies in, or zero.
@@ -78,14 +78,14 @@ let clause_around : bytes -> u32 -> u32 -> u32 :=
 
 // Whether node or a sibling after it names the array beside the use at name. kept says
 // that an element may be read later than it stands there.
-let named_beside : bytes -> u32 -> u32 -> bool -> bool :=
-  | b node name kept -> match true with
+let named_beside : bytes -> bytes -> u32 -> u32 -> bool -> bool :=
+  | g b node name kept -> match true with
     | _ when node = 0 -> false
-    | _ when named_within b node name kept -> true
-    | _ -> named_beside b (next_sibling b node) name kept
+    | _ when named_within g b node name kept -> true
+    | _ -> named_beside g b (next_sibling b node) name kept
 
-let named_within : bytes -> u32 -> u32 -> bool -> bool :=
-  | b node name kept -> (
+let named_within : bytes -> bytes -> u32 -> u32 -> bool -> bool :=
+  | g b node name kept -> (
     let kind  := node_kind b node;
     let first := child_of b node;
     let holds := lies_in b node name;
@@ -96,35 +96,42 @@ let named_within : bytes -> u32 -> u32 -> bool -> bool :=
       | _ when kind = tree_patterns -> false
       | _ when kind = tree_match    -> (
         let arms := child_of b (sibling_of b first);
-        match named_within b first name kept with
+        match named_within g b first name kept with
           | true  -> true
-          | false -> named_in_arms b arms name kept
+          | false -> named_in_arms g b arms name kept
       )
       | _ when kind = tree_clauses  -> match holds with
         | true  -> true
-        | false -> named_beside b first name true
+        | false -> named_beside g b first name true
       | _ when holds -> match kind with
-        | _ when kind = tree_assignment -> named_beside b first name true
-        | _ when kind = tree_index      -> named_beside b first name true
-        | _ when kind = tree_apply      -> named_beside b first name true
-        | _                             -> named_beside b first name kept
-      | _ when delays b node -> named_beside b first name true
+        | _ when kind = tree_assignment -> named_beside g b first name true
+        | _ when kind = tree_index      -> named_beside g b first name true
+        | _ when kind = tree_apply      -> named_beside g b first name true
+        | _                             -> named_beside g b first name kept
+      | _ when delays b node -> named_beside g b first name true
+      | _ when appends_behind g b node name kept -> (
+        let part  := next_sibling b first;
+        let range := sibling_of b (child_of b (unwrapped b part));
+        match named_within g b range name kept with
+          | true  -> true
+          | false -> named_beside g b (next_sibling b part) name kept
+      )
       | _ when opposite kept -> match reads_before b node name with
-        | true  -> named_beside b (next_sibling b first) name false
-        | false -> named_beside b first name false
-      | _                    -> named_beside b first name true
+        | true  -> named_beside g b (next_sibling b first) name false
+        | false -> named_beside g b first name false
+      | _                    -> named_beside g b first name true
   )
 
 // Only one arm runs, so the others say nothing about a use in the body of one. After a
 // guard another arm may run.
-let named_in_arms : bytes -> u32 -> u32 -> bool -> bool :=
-  | b first name kept -> (
+let named_in_arms : bytes -> bytes -> u32 -> u32 -> bool -> bool :=
+  | g b first name kept -> (
     let clause := clause_around b first name;
     let parts  := child_of b clause;
     match clause with
-      | 0 -> named_beside b first name kept
-      | _ when lies_in b (last_sibling b parts) name -> named_beside b parts name kept
-      | _                                            -> named_beside b first name true
+      | 0 -> named_beside g b first name kept
+      | _ when lies_in b (last_sibling b parts) name -> named_beside g b parts name kept
+      | _                                            -> named_beside g b first name true
   )
 
 // Whether a node is xs[i] for the array xs, in front of the use. What a call wrote to
@@ -140,6 +147,35 @@ let reads_before : bytes -> u32 -> u32 -> bool :=
       | _ when node_with b index tree_infix operator_range -> false
       | _ -> node_start b node < node_start b name
   )
+
+let appends_behind : bytes -> bytes -> u32 -> u32 -> bool -> bool :=
+  | g b node name kept -> match kept with
+    | true  -> false
+    | false -> appends_part g b node name
+
+// Whether a node appends a part of the array, xs[i..j], in front of the use. The vector
+// gets copies of the elements and keeps no loan, so the part is read as an element is.
+let appends_part : bytes -> bytes -> u32 -> u32 -> bool :=
+  | g b node name -> match node_kind b node = tree_apply with
+    | false -> false
+    | true  -> match calls_append g b (child_of b node) with
+      | false -> false
+      | true  -> (
+        let part    := unwrapped b (sibling_of b (child_of b node));
+        let operand := unwrapped b (child_of b part);
+        let index   := child_of b (sibling_of b (child_of b part));
+        match true with
+          | _ when opposite (node_kind b part = tree_index)               -> false
+          | _ when opposite (node_kind b operand = tree_name)             -> false
+          | _ when opposite (node_with b index tree_infix operator_range) -> false
+          | _ when opposite (same_spelling b operand name)                -> false
+          | _ -> node_start b node < node_start b name
+      )
+
+let calls_append : bytes -> bytes -> u32 -> bool :=
+  | g b head -> match called_member g b head with
+    | appends -> true
+    | _       -> false
 
 // future e and a fork run e later.
 let delays : bytes -> u32 -> bool :=
