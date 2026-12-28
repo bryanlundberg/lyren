@@ -307,6 +307,14 @@ eight wide took all native fuel before.
 a call that gives a record of nested records is accepted
 ```
 
+The proof that a write [surely escapes](../../../lyren/elaborate/regions.md#a-write-that-surely-escapes)
+looks back over the earlier writes of the place. 250 of them took all steps of the
+checker. Now it reads each once, and the suite writes 1000, into a vec and into a cell.
+
+```text
+a box that escapes after 1000 other writes is rejected
+```
+
 A constant that names another one, as `let other := three`, is the same
 number as a divisor. The checker follows at most eight of them, since each
 takes a search. The suite writes chains of 8 and of 119 constants. The first

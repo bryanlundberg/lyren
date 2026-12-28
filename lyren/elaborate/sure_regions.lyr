@@ -130,7 +130,7 @@ let local_region : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
     | 0     -> 0
     | found -> (
       let name  := binding_name e (found - 1);
-      let last  := bound_before b e (use - 20) name;
+      let last  := used_before b e (use - 20) name;
       let value := match last with
         | 0 -> let_value b e name (name + 20) use
         | _ -> written_value b e last;
@@ -168,21 +168,56 @@ let one_name : bytes -> bytes -> u32 -> u32 -> bool :=
   | b e found use -> match true with
     | _ when lent_elsewhere e found 0 -> false
     | _ when input_reaches e found 0  -> false
-    | _ -> only_written b e (use - 20) (binding_name e (found - 1)) use
+    | _ ->
+      only_written b e (use - 20) (binding_name e (found - 1)) 0 (node_start b use)
 
-let only_written : bytes -> bytes -> u32 -> u32 -> u32 -> bool :=
-  | b e node name use -> match bound_before b e node name with
-    | 0    -> true
-    | last -> match written_value b e last with
-      | 0     -> false
-      | value -> (
-        let done := match next_sibling b last with
-          | 0 -> last + 20
-          | _ -> value + 20;
-        match in_steps b e done (done + 20) use with
-          | true  -> only_written b e (last - 20) name use
-          | false -> false
-      )
+// One walk back from the use. target is what the write around this node names, or zero.
+// around is where the first part starts that may not run in place: any but a group, a
+// sequence, a let and a scope of an arena. A write behind that offset is in such a part,
+// as each node here ends before the use.
+let only_written : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> bool :=
+  | b e node name target around -> (
+    let start := node_start b node;
+    let named := written_local b e node name;
+    let first := match true with
+      | _ when runs_in_place b e node -> around
+      | _ when start < around         -> start
+      | _                             -> around;
+    match true with
+      | _ when node < name + 1               -> true
+      | _ when opposite (elaborate_step e 0) -> false
+      | _ when target = node            -> only_written b e (node - 20) name 0 around
+      | _ when uses_local b e node name -> false
+      | _ when named = 0 -> only_written b e (node - 20) name target first
+      | _ when opposite (start < around) -> false
+      | _ -> only_written b e (node - 20) name named first
+  )
+
+let runs_in_place : bytes -> bytes -> u32 -> bool :=
+  | b e node -> match node_kind b node with
+    | 8  -> true
+    | 10 -> true
+    | 22 -> true
+    | 28 -> serves_scope b e node
+    | _  -> false
+
+// The use of the local that a write names as its place, or zero for any other node.
+let written_local : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b e node name -> (
+    let head  := first_child b node;
+    let given := match node_kind b node with
+      | 7  -> next_sibling b head
+      | 25 -> head
+      | _  -> 0;
+    let place := match node_kind b node with
+      | 7 when family_word b e head = word_vec -> next_sibling b given
+      | _                                      -> given;
+    match true with
+      | _ when place = 0 -> 0
+      | _ when opposite (uses_local b e place name) -> 0
+      | _ when written_value b e place = 0          -> 0
+      | _                                           -> place
+  )
 
 // Whether something keeps a loan of the place of a local, or the local itself keeps one
 // of another place. What the body being checked captured is the same name.
@@ -229,26 +264,36 @@ let may_be_lent : bytes -> u32 -> bool -> bool :=
       | _                     -> opposite (keeps_any e (j + 1) 0)
   )
 
-// The last node before this one that spells the local, or zero.
-let named_before : bytes -> bytes -> u32 -> u32 -> u32 :=
+// Whether a node uses the local. Another one of the same spelling has another mark. A
+// name without one is not checked yet, as in a delayed cleanup, which runs later than it
+// stands, unless it is a label.
+let uses_local : bytes -> bytes -> u32 -> u32 -> bool :=
+  | b e node name -> match true with
+    | _ when opposite (node_kind b node = tree_name) -> false
+    | _ when opposite (same_name b node name)        -> false
+    | _ when load_half e (mark_row node + 2) = 0     -> opposite (labels_part b node)
+    | _                                              -> selector_binds b e name node
+
+// Whether a name is the label in (x := e) or in e.x.
+let labels_part : bytes -> u32 -> bool :=
+  | b node -> match next_sibling b node with
+    | 0     -> match node_kind b (node + 20) = tree_select with
+      | true  -> next_sibling b (first_child b (node + 20)) = node
+      | false -> false
+    | value -> match node_kind b (value + 20) = tree_assignment with
+      | false -> false
+      | true  -> match node_detail b (value + 20) = role_update with
+        | true  -> false
+        | false -> first_child b (value + 20) = node
+
+// The last use of the local before this node, or zero. Without steps for the walk that is
+// the binder, which holds no value.
+let used_before : bytes -> bytes -> u32 -> u32 -> u32 :=
   | b e node name -> match true with
     | _ when node < name + 1               -> 0
-    | _ when opposite (elaborate_step e 0) -> 0
-    | _ when node_kind b node = tree_name -> match same_name b node name with
-      | true  -> node
-      | false -> named_before b e (node - 20) name
-    | _                                   -> named_before b e (node - 20) name
-
-// The last use of the local before this node, or zero. Another local of the same spelling
-// has another mark. A name without one is not checked yet, as in a delayed cleanup, which
-// runs later than it stands.
-let bound_before : bytes -> bytes -> u32 -> u32 -> u32 :=
-  | b e node name -> match named_before b e node name with
-    | 0    -> 0
-    | last -> match true with
-      | _ when load_half e (mark_row last + 2) = 0 -> last
-      | _ when selector_binds b e name last        -> last
-      | _                                          -> bound_before b e (last - 20) name
+    | _ when opposite (elaborate_step e 0) -> name
+    | _ when uses_local b e node name      -> node
+    | _                                    -> used_before b e (node - 20) name
 
 // The value that a write moves into the place that this name is, or zero where the name
 // stands for anything else. A node comes right after its last child.
@@ -292,21 +337,6 @@ let pushes_element : bytes -> u32 -> bool :=
     | moves_parts    -> false
     | gives_view     -> false
     | no_member      -> false
-
-// Whether a write runs whenever the use behind it does: around it stand only groups, the
-// steps of a sequence, the value of a let and a scope of an arena.
-let in_steps : bytes -> bytes -> u32 -> u32 -> u32 -> bool :=
-  | b e inner node last -> match true with
-    | _ when node = last -> true
-    | _ when opposite (elaborate_step e 0) -> false
-    | _ when node_start b inner < node_start b node ->
-      in_steps b e inner (node + 20) last
-    | _ -> match node_kind b node with
-      | 8  -> in_steps b e inner (node + 20) last
-      | 10 -> in_steps b e inner (node + 20) last
-      | 22 -> in_steps b e inner (node + 20) last
-      | 28 when serves_scope b e node -> in_steps b e inner (node + 20) last
-      | _                             -> false
 
 // Where a use of a place has to start so that it comes before the end of the arena of a
 // region. The arena that a local owns ends with the scope of the local, which the first

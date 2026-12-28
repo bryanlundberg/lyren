@@ -16,8 +16,10 @@ rejection.
 
 Four cases beside these are rejected, since the value that a write moves is built around
 the new box: region_sum, region_record, region_second, where another arena serves
-something in between, and region_later, which has a function below its use, whose own
-arena must not hide the one in question. See
+something in between, region_later, which has a function below its use, whose own
+arena must not hide the one in question, and region_labelled, where a label is spelled
+like the place. The suite also writes a program with 1000 writes before the one that
+escapes, which must not use up the steps of the checker. See
 [a write that surely escapes](../../../lyren/elaborate/regions.md#a-write-that-surely-escapes).
 
 Seven more cases, from region_write to region_match, leave by a write or by
