@@ -139,7 +139,12 @@ Each of these changes makes the suite fail:
 - A `stack.array` that keeps the words of its block: unwritten ends with `value 6`.
 - Texts that do not count the blocks of arrays: shared completes.
 - A block that has the word of its size within its power of two: tables stops before
-  its first entry.
+  its second line.
+- A buffer that always moves to another block when it grows: tables stops there, too.
+- A buffer that grows in its place although a free block has the new size: regrown says
+  that the array space is full.
+- A buffer that asks for one word more than it takes to grow in its place: brimful says
+  so, too. One that asks for four words less: overfull ends with a value.
 - A table that takes no space: constants gives another prime.
 - Built texts that start where the tables lie: constants gives another prime.
 - A worker that serves requests for the arena of its caller: spread gives another count
