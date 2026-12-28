@@ -131,6 +131,10 @@ own, see [open_numbers.lyr](open_numbers.lyr). It is one number that nobody know
   is for two pairs that were written twice, and where a generic function takes the parts
   of one. Where only one of two function types names its number, they do not agree.
 
+The [binder cases](../.x/tests/inference/pipelines/binders.lyr) check these rules
+for calls and pipelines with `nat` and `u8` inputs. An annotated clause may rename
+an input when its result still refers to the number bound by the signature.
+
 ## Sums and products
 
 `n` may stand in a sum and in a product with a number, as in `array u8 (2 * n + 1)`:
