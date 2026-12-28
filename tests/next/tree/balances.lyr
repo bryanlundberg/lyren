@@ -1,0 +1,151 @@
+// Strict AVL invariants and semantics across insert rotations (LL, RR, LR, RL),
+// equal-key replacement, take, remove, pop draining, and union.
+let env.core.(
+  arith.(div, mod),
+  bool.(false, true),
+  effect.(fail, log),
+  failure.(oom),
+  mem.(alloc, ref),
+  num.(u32),
+  text.(string),
+)
+let env.std.(
+  cmp.(by, ordering, words),
+  tree,
+  tree.(absent, even, first, item, left, nobody, right, taken, tip, tree),
+)
+
+let main :=
+  | () -> (
+    let ll := three 30 20 10;
+    let rr := three 10 20 30;
+    let lr := three 30 10 20;
+    let rl := three 10 30 20;
+    log "rot ${tag ll} ${tag rr} ${tag lr} ${tag rl}";
+    let built  := build 1 40 (tree.empty ());
+    let pruned := take_checks built;
+    let popped := pop_all 45 0 0 pruned;
+    log "pop ${popped}";
+    let left_t :=
+      tree.empty ()
+        |> tree.insert tens 31
+        |> tree.insert tens 14
+        |> tree.insert tens 55
+        |> tree.insert tens 21;
+    let right_t :=
+      tree.empty ()
+        |> tree.insert tens 18
+        |> tree.insert tens 72
+        |> tree.insert tens 29
+        |> tree.insert tens 44;
+    let merged    := tree.union tens left_t right_t;
+    let e_left    := tree.union tens (tree.empty ()) (three 18 72 29);
+    let e_right   := tree.union tens (three 31 14 55) (tree.empty ());
+    let union_sum := sum_keys merged;
+    let empties   := "${tag e_left} ${tag e_right}";
+    log "union ${tag merged} ${tree.size merged} ${union_sum} ${empties}";
+    let l_row := "${tag e_left} ${tree.size e_left}${ordered e_left}";
+    let r_row := "${tag e_right} ${tree.size e_right}${ordered e_right}";
+    log "empty ${l_row} | ${r_row}";
+    let base_t :=
+      tree.empty ()
+        |> tree.insert tens 12
+        |> tree.insert tens 24;
+    let rep := tree.insert tens 17 base_t;
+    log "rep ${tag rep} ${sum_keys rep}"
+  )
+
+let three : u32 -> u32 -> u32 -> tree u32 / alloc, fail oom :=
+  | a b c ->
+    tree.empty ()
+      |> tree.insert own a
+      |> tree.insert own b
+      |> tree.insert own c
+
+let build : u32 -> u32 -> tree u32 -> tree u32 / alloc, fail oom :=
+  | i n t -> match i < n with
+    | false -> t
+    | true  -> (
+      let k := mod (i * 17) 37;
+      build (i + 1) n (tree.insert own k t)
+    )
+
+let take_checks : tree u32 -> tree u32 / alloc, fail oom, log :=
+  | t -> (
+    let (r99, t) := match tree.take (at 99) t with
+      | absent rest     -> ("absent",     rest)
+      | taken (x, rest) -> ("taken ${x}", rest);
+    let (r17, t) := match tree.take (at 17) t with
+      | absent rest     -> ("absent",     rest)
+      | taken (x, rest) -> ("taken ${x}", rest);
+    log "take ${r99} ${r17}";
+    t
+      |> tree.remove (at 0)
+      |> tree.remove (at 18)
+      |> tree.remove (at 36)
+      |> tree.remove (at 99)
+  )
+
+let pop_all : u32 -> u32 -> u32 -> tree u32 -> string / alloc, fail oom :=
+  | 0 count _ t -> (
+    match tree.pop t with
+      | nobody -> "${count} ok"
+      | _      -> "leftover"
+  )
+  | fuel count prev t -> match sound t with
+    | broken   -> "broken"
+    | height _ -> pop_step (fuel - 1) count prev (tree.pop t)
+
+let pop_step : u32 -> u32 -> u32 -> tree.front u32 -> string / alloc, fail oom :=
+  | _ count _ nobody -> "${count} ok"
+  | fuel 0     _    (first (x, rest)) -> pop_all fuel 1 x rest
+  | fuel count prev (first (x, rest)) -> (
+    match prev < x with
+      | false -> "order ${prev} ${x}"
+      | true  -> pop_all fuel (count + 1) x rest
+  )
+
+let sum_keys : ref (tree u32) -> u32 :=
+  | t -> tree.look (| (acc : u32) (n : ref u32) -> acc + u32 n) 0 t
+
+let ordered : ref (tree u32) -> string / alloc, fail oom :=
+  | t -> tree.look (| (acc : string) (n : ref u32) -> "${acc} ${u32 n}") "" t
+
+let tag : ref (tree u32) -> string :=
+  | t -> match sound t with
+    | broken   -> "broken"
+    | height _ -> "ok"
+
+let own  := words |> by (| (n : ref u32) -> u32 n)
+
+let tens := words |> by (| (n : ref u32) -> div (u32 n) 10)
+
+let at : u32 -> ref u32 -> ordering :=
+  | wanted n -> words wanted (u32 n)
+
+let measure := (
+  | height u32
+  | broken
+)
+
+let sound : ref (tree u32) -> measure :=
+  | tip             -> height 0
+  | (item (_, tip)) -> height 1
+  | (item (_, left  (l, r))) -> higher (sound l) (sound r)
+  | (item (_, right (l, r))) -> higher (sound r) (sound l)
+  | (item (_, even  (l, r))) -> same_height (sound l) (sound r)
+  | _                        -> broken
+
+let higher : measure -> measure -> measure :=
+  | left_h right_h -> match left_h with
+    | broken   -> broken
+    | height n -> match right_h with
+      | height m when m + 1 = n -> height (n + 1)
+      | _                       -> broken
+
+let same_height : measure -> measure -> measure :=
+  | left_h right_h -> match left_h with
+    | broken   -> broken
+    | height n -> match right_h with
+      | height m when m = n -> height (n + 1)
+      | _                   -> broken
