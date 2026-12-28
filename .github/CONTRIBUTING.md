@@ -197,6 +197,9 @@ a stable interface.
 
 Prefer clause patterns when they can express the cases directly.
 Binding the input just to match it again hides the rule.
+Put ordered tests in `when` guards on function clauses where the dialect
+allows it. If local values decide the result, match the value you inspect
+or use a short-circuit condition. Keep checks before the operations they guard.
 
 ```lyren
 let env.core.bool.(false, true)

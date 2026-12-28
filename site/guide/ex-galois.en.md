@@ -144,13 +144,13 @@ let same : q -> q -> bool :=
   | left right -> (
     let q (a,b,c,d) := left;
     let q (e,f,g,h) := right;
-    (match true with
-      | _ when a = e -> match b = f with
+    match a = e with
+      | false -> false
+      | true  -> match b = f with
         | false -> false
         | true  -> match c = g with
-          | true  -> d = h
           | false -> false
-      | _            -> false)
+          | true  -> d = h
   )
 
 let image : q -> u32 -> q :=

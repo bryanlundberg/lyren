@@ -125,11 +125,11 @@ let schedule : tree -> (tree, u32) :=
     | branch (op, l, r) -> (
       let (a, p) := schedule l;
       let (b, q) := schedule r;
-      match true with
-        | _ when q < p   -> (branch (op, a, b), p)
-        | _ when p = q   -> (branch (op, a, b), p + 1)
-        | _ when op = 45 -> (branch (op, a, b), q + 1)
-        | _              -> (branch (op, b, a), q)
+      match op with
+        | _ when q < p -> (branch (op, a, b), p)
+        | _ when p = q -> (branch (op, a, b), p + 1)
+        | 45           -> (branch (op, a, b), q + 1)
+        | _            -> (branch (op, b, a), q)
     )
 
 let digit : u32 -> bool :=
