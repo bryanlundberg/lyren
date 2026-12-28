@@ -511,6 +511,20 @@ have a letter that may stand for it. The marks behind them are those of
 `lacks`. The letter pairs keep an operation without its types, so with `+` the message
 asks for them without spelling them.
 
+Two loans whose regions differ are spelled alike, so their types would say nothing.
+`apart` gives the names of the region that is wanted and of the one that was found, and
+`apart_bare` the first alone, where no region can be named for the other: a loan of a
+local value, one of an input or a field without a region, or one that arguments of
+different regions joined into, of which the checker keeps neither. `apart_held` gives the
+region of a loan that a function holds. `apart_between` gives two names where two types
+are compared in both directions, or two function types, and nothing tells which is
+wanted. `apart_functions` has no name. `apart_place` is for a place that is lent to
+an input of a named region. The names are read where the comparison fails, while the
+signature's are in scope, see [apart.lyr](apart.lyr). They wait beside the reason, which the checker
+reads again, and they are told where the two types differ in regions alone, see
+[alike.lyr](alike.lyr), so none of it decides a verdict. No
+message advises to give two loans one region, since a caller may have two.
+
 A type without a spelling, or with one of more than 64 bytes, leaves its place empty.
 For an index `xs[i]` that nothing proves these are the types of `xs` and `i`, and behind
 `stated` it is the source of an equality. Where a type lacks a field, the names of those

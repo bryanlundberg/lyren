@@ -466,7 +466,24 @@ let reason_may_hide := 107
 // A lone _ stands where a value belongs, of the type that goes with it if one is known.
 let reason_hole  := 108
 
-let reason_limit := 109
+// A loan of one region stands where another is wanted: the name of the wanted one and
+// that of the found one. apart_bare has none for the found one, apart_held one that a
+// function holds, and apart_between cannot say which of the two is wanted. apart_place
+// names a place that may end first and apart_functions speaks of two function types,
+// see apart.lyr.
+let reason_apart           := 109
+
+let reason_apart_bare      := 110
+
+let reason_apart_place     := 111
+
+let reason_apart_functions := 112
+
+let reason_apart_held      := 113
+
+let reason_apart_between   := 114
+
+let reason_limit := 115
 
 // Note what the next verdict is about.
 let note_reason : bytes -> u32 -> u32 -> u32 -> u32 :=
@@ -476,25 +493,17 @@ let note_reason : bytes -> u32 -> u32 -> u32 -> u32 :=
     store_word e noted_second second
   )
 
+let regions_noted : bytes -> bool :=
+  | e -> (
+    let past := load_word e told_reason - reason_apart;
+    past < reason_limit - reason_apart
+  )
+
 // Keep a failed arithmetic constraint as the enclosing types disagree.
 let index_conflict : u32 -> bool :=
   | reason -> match reason = reason_multiple with
     | true  -> true
     | false -> reason = reason_square
-
-// A new comparison must not inherit an earlier failed constraint.
-// A missing type only propagates the failure already recorded.
-let start_comparison : bytes -> u32 -> u32 -> u32 :=
-  | e first second -> match true with
-    | _ when first = 0  -> 0
-    | _ when second = 0 -> 0
-    | _ when index_conflict (load_word e noted_reason) -> store_word e noted_reason 0
-    | _                                                -> 0
-
-let note_mismatch : bytes -> u32 -> u32 -> u32 -> u32 :=
-  | e reason first second -> match index_conflict (load_word e noted_reason) with
-    | true  -> 0
-    | false -> note_reason e reason first second
 
 // Keep the note for this verdict. Types that disagree say nothing of another rule.
 let tell_reason : bytes -> u32 -> u32 -> u32 :=
@@ -503,14 +512,33 @@ let tell_reason : bytes -> u32 -> u32 -> u32 :=
     let typed := match kind = verdict_rejected with
       | true  -> detail = rule_type
       | false -> false;
-    let reason := match true with
-      | _ when typed                 -> noted
-      | _ when index_conflict noted  -> 0
-      | _ when noted < reason_beyond -> 0
-      | _                            -> noted;
-    let _ := store_word e told_reason reason;
-    let _ := store_word e told_first (load_word e noted_first);
-    store_word e told_second (load_word e noted_second)
+    let side_told := match typed with
+      | true  -> told_regions_note e noted
+      | false -> false;
+    match side_told with
+      | true  -> 0
+      | false -> (
+        let reason := match true with
+          | _ when typed                 -> noted
+          | _ when index_conflict noted  -> 0
+          | _ when noted < reason_beyond -> 0
+          | _                            -> noted;
+        let _ := store_word e told_reason reason;
+        let _ := store_word e told_first (load_word e noted_first);
+        store_word e told_second (load_word e noted_second)
+      )
+  )
+
+// Whether the note of two regions is the one to tell. A comparison of types that found
+// them to differ in more has dropped it, see alike.lyr.
+let told_regions_note : bytes -> u32 -> bool :=
+  | e noted -> (
+    let of_types := match noted = reason_differs with
+      | true  -> true
+      | false -> noted = reason_expects;
+    match of_types with
+      | false -> false
+      | true  -> regions_noted e
   )
 
 // A lifetime the checker cannot establish is not a proven violation.
@@ -525,13 +553,6 @@ let reject_because : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | e reason ty rule at -> (
     let _ := note_reason e reason ty 0;
     reject_rule e rule at
-  )
-
-// A value has another type than its place expects.
-let refuse_type : bytes -> u32 -> u32 -> u32 -> u32 :=
-  | e expected found at -> (
-    let _ := note_mismatch e reason_expects expected found;
-    reject_rule e rule_type at
   )
 
 // A word of the language that names nothing alone.

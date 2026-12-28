@@ -1,0 +1,280 @@
+// The note of two regions, and whether two types differ in regions alone, since only
+// then do the words for two regions speak of what went wrong, see apart.lyr. Only the
+// checker links this file, as the filters that share refusals.lyr lay out their arena
+// in another way. The test solves nothing and goes by the types: two that are spelled
+// alike as far as a message shows may still differ.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes)
+
+// Two regions that did not meet are noted beside the reason, since that one is read
+// again to choose what to check next, see refuse_alternative in joins.lyr, and no note
+// of regions may steer that. They wait in the words of the verdict's reason, which
+// nothing reads before a verdict, and so none of them is written behind one.
+let note_regions_apart : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | e reason first second -> match elaborate_failed e with
+    | true  -> 0
+    | false -> (
+      let _ := store_word e told_reason reason;
+      let _ := store_word e told_first  first;
+      store_word e told_second second
+    )
+
+// The note of two regions belongs to the refusal that its comparison leads to. Where
+// the check goes on to another expression instead, a later refusal must not print it.
+let forget_apart : bytes -> u32 :=
+  | e -> match elaborate_failed e with
+    | true  -> 0
+    | false -> match regions_noted e with
+      | true  -> store_word e told_reason 0
+      | false -> 0
+
+// A new comparison must not inherit an earlier failed constraint.
+// A missing type only propagates the failure already recorded.
+let start_comparison : bytes -> u32 -> u32 -> u32 :=
+  | e first second -> match true with
+    | _ when first = 0  -> 0
+    | _ when second = 0 -> 0
+    | _ -> (
+      let _ := forget_apart e;
+      match index_conflict (load_word e noted_reason) with
+        | true  -> store_word e noted_reason 0
+        | false -> 0
+    )
+
+// The note as it stands, for a comparison of both directions.
+let apart_note : bytes -> (u32, u32, u32) :=
+  | e -> (
+    let note := (
+      load_word e told_reason,
+      load_word e told_first,
+      load_word e told_second
+    );
+    note
+  )
+
+// Put back the note of the first direction, which failed, after the second one, which
+// may fit and then leaves none.
+let keep_note : bytes -> bool -> (u32, u32, u32) -> u32 :=
+  | e fitted (reason, first, second) -> match fitted with
+    | true  -> 0
+    | false -> note_regions_apart e reason first second
+
+// Note two types that do not fit. Around two regions they say more than the note of
+// these unless they differ in regions alone, so then the types are what is told.
+let note_mismatch : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | e reason first second -> match index_conflict (load_word e noted_reason) with
+    | true  -> 0
+    | false -> (
+      let _ := match regions_noted e with
+        | false -> 0
+        | true  -> match regions_explain e first second with
+          | true  -> 0
+          | false -> forget_apart e;
+      note_reason e reason first second
+    )
+
+// A value has another type than its place expects.
+let refuse_type : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | e expected found at -> (
+    let _ := note_mismatch e reason_expects expected found;
+    reject_rule e rule_type at
+  )
+
+// The parts that the walk goes into. Beyond them two types count as different.
+let alike_depth := 16
+
+// Whether the regions explain that the type found does not fit the one wanted. An
+// input that takes a loan also gets a value, or a loan of another kind, to lend.
+let regions_explain : bytes -> u32 -> u32 -> bool :=
+  | e wanted found -> (
+    let loan := resolve e wanted;
+    let lent := resolve e found;
+    match true with
+      | _ when alike_types e loan lent alike_depth -> true
+      | _ when opposite (lends_kind e loan)        -> false
+      | _ when alike_types e (type_first e loan) lent alike_depth -> true
+      | _ when opposite (lends_kind e lent) -> false
+      | _ ->
+        alike_types e (type_first e loan) (type_first e lent) alike_depth
+  )
+
+let lends_kind : bytes -> u32 -> bool :=
+  | e t -> match type_kind e t with
+    | 8  -> true
+    | 9  -> true
+    | 28 -> true
+    | _  -> false
+
+// An unknown may still be anything, so it differs from nothing. A numeral whose type is
+// still open is one.
+let alike_types : bytes -> u32 -> u32 -> u32 -> bool :=
+  | e first second depth -> (
+    let left  := resolve e first;
+    let right := resolve e second;
+    let kind  := type_kind e left;
+    match true with
+      | _ when left = right      -> true
+      | _ when is_unsettled kind -> true
+      | _ when is_unsettled (type_kind e right) -> true
+      | _ when depth = 0 -> false
+      | _ when opposite (kind = type_kind e right) -> false
+      | _ -> alike_words e left right (depth - 1)
+  )
+
+let is_unsettled : u32 -> bool :=
+  | kind -> match kind with
+    | 11 -> true
+    | 50 -> true
+    | _  -> false
+
+// What the words of a type record say, by its kind.
+let kind_rule := (
+  | rule_word     // the first word is no type and says all, the others are unused
+  | rule_none // any two of the kind agree, as providers do
+  | rule_held     // the first word is a type, the second a region or unused
+  | rule_counted // a type, then a word that says something else, as a length
+  | rule_pair     // two types
+  | rule_exact // so two of them agree only with equal words
+)
+
+// The kinds are those of types.lyr and of the files beside it.
+let rule_of_kind : u32 -> kind_rule :=
+  | kind -> match kind with
+    // Scalars, a nominal type by its declaration and an effect variable.
+    | _ when kind < 7 -> rule_word
+    | 13              -> rule_word
+    | _ when kind - 18 < 9 -> rule_word
+    // fin n has its bound in an index word. Floating formats, further integers and
+    // never, then lanes, masks, errors of an allocation, numbers, failures and has.
+    | 36 -> rule_word
+    | _ when kind - 37 < 5 -> rule_word
+    | 45 -> rule_word
+    | 53 -> rule_word
+    | 54 -> rule_word
+    | 56 -> rule_word
+    | 59 -> rule_word
+    | 65 -> rule_word
+    | 67 -> rule_word
+    // A provider and what allocates from one stand for their arena. A feature.
+    | 31 -> rule_none
+    | 32 -> rule_none
+    | 81 -> rule_none
+    // option, ref, mut, cell, box, vector, ptr, ptr_mut, atomic, linear, mutex, the
+    // error of a lock and the counted owners, whose second word tells their arena.
+    | _ when kind - 7 < 3 -> rule_held
+    | 15 -> rule_held
+    | 29 -> rule_held
+    | 30 -> rule_held
+    | 34 -> rule_held
+    | 35 -> rule_held
+    | 52 -> rule_held
+    | 58 -> rule_held
+    | 68 -> rule_held
+    | _ when kind - 74 < 6 -> rule_held
+    // A future and what it keeps, a layout of a record, a slice or an array and its
+    // length, a sum and its declaration, a refinement and its predicate and a guard
+    // and whether it recovers.
+    | 14 -> rule_counted
+    | 27 -> rule_counted
+    | 28 -> rule_counted
+    | 43 -> rule_counted
+    | 46 -> rule_counted
+    | 66 -> rule_counted
+    | 69 -> rule_counted
+    // An arrow, a result, a product and an applied parameter.
+    | 10 -> rule_pair
+    | 33 -> rule_pair
+    | 44 -> rule_pair
+    | 48 -> rule_pair
+    | _  -> rule_exact
+
+let alike_words : bytes -> u32 -> u32 -> u32 -> bool :=
+  | e left right depth -> (
+    let first  := type_first   e left = type_first   e right;
+    let second := type_second  e left = type_second  e right;
+    let third  := type_effects e left = type_effects e right;
+    match rule_of_kind (type_kind e left) with
+      | rule_word    -> first
+      | rule_none    -> true
+      | rule_held    -> alike_held e (type_first e left) (type_first e right) depth
+      | rule_counted -> match second with
+        | false -> false
+        | true  -> match alike_rest e left right third with
+          | false -> false
+          | true  ->
+            alike_held e (type_first e left) (type_first e right) depth
+      | rule_pair    -> alike_pair e left right depth
+      | rule_exact   -> match first with
+        | false -> false
+        | true  -> match second with
+          | false -> false
+          | true  -> third
+  )
+
+// The third word of a kind that rule_counted: the effects of a future, the layout
+// code of a layout, which stands in the kind's word, the region of a slice and what
+// a refinement or a guard says there.
+let alike_rest : bytes -> u32 -> u32 -> bool -> bool :=
+  | e left right third -> match type_kind e left with
+    | 14 -> alike_effects e (type_effects e left) (type_effects e right)
+    | 27 -> same_layout e left right
+    | 28 -> true
+    | _  -> third
+
+// The type that a word holds, or zero in both.
+let alike_held : bytes -> u32 -> u32 -> u32 -> bool :=
+  | e first second depth -> match first with
+    | 0 -> second = 0
+    | _ -> match second with
+      | 0 -> false
+      | _ -> alike_types e first second depth
+
+let alike_pair : bytes -> u32 -> u32 -> u32 -> bool :=
+  | e left right depth -> (
+    let more := match type_kind e left with
+      | 10 -> alike_arrows e left right
+      | 33 -> type_effects e left = type_effects e right
+      | 44 -> component_label e left = component_label e right
+      | _  -> true;
+    match more with
+      | false -> false
+      | true  -> match alike_held e (type_first e left) (type_first e right) depth with
+        | false -> false
+        | true  ->
+          alike_held e (type_second e left) (type_second e right) depth
+  )
+
+// What two function types say of the use of their input and of their effects. A row
+// that names the state of a region says it for another one, too. How often a function
+// runs is written nowhere and is judged behind its inputs and results.
+let alike_arrows : bytes -> u32 -> u32 -> bool :=
+  | e left right -> match usage_of e left = usage_of e right with
+    | false -> false
+    | true  -> alike_effects e (type_effects e left) (type_effects e right)
+
+let alike_effects : bytes -> u32 -> u32 -> bool :=
+  | e wanted found -> match true with
+    | _ when opposite (effect_bits wanted = effect_bits found)          -> false
+    | _ when opposite (row_covers e (names_of wanted) (names_of found)) -> false
+    | _ -> row_covers e (names_of found) (names_of wanted)
+
+// Whether each name of a row stands in the other row, apart from regions and from
+// variables that are still open to any effects.
+let row_covers : bytes -> u32 -> u32 -> bool :=
+  | e names others -> match names with
+    | 0 -> true
+    | _ -> (
+      let name := first_name e names;
+      match true with
+        | _ when is_region name  -> row_covers e (later_names e names) others
+        | _ when solvable e name -> row_covers e (later_names e names) others
+        | _ when opposite (row_lists e others name) -> false
+        | _ -> row_covers e (later_names e names) others
+    )
+
+let row_lists : bytes -> u32 -> u32 -> bool :=
+  | e names name -> match names with
+    | 0 -> false
+    | _ when first_name e names = name -> true
+    | _                                -> row_lists e (later_names e names) name
