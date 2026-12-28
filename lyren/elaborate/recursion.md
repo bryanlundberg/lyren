@@ -184,10 +184,12 @@ that starts a failing loop or at the escaping use.
 One clause that writes the type of each input and of its result says as much as a
 signature, so it may call itself, alone or in a circle:
 
-```lyren
-let env.core.array.(array)
-let env.core.mem.(ref)
-let env.core.num.(nat, u32)
+```lyren full
+let env.core.(
+  array.(array),
+  mem.(ref),
+  num.(nat, u32),
+)
 
 let sum :=
   | {n @ 0 : nat} (xs : ref (array u32 n)) (stop i total : u32) {h @ 0 : stop ≤ n}

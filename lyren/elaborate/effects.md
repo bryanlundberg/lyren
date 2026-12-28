@@ -226,11 +226,13 @@ if a proof shows it. Without a proof either way
 the program runs, if the row around it names the failure. The row is the one that the
 clause or its signature writes:
 
-```lyren
-let env.core.array.(array)
-let env.core.effect.(fail)
-let env.core.failure.(bounds)
-let env.core.num.(u32)
+```lyren full
+let env.core.(
+  array.(array),
+  effect.(fail),
+  failure.(bounds),
+  num.(u32),
+)
 
 let xs : array u32 4 := [1, 2, 3, 4]
 

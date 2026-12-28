@@ -4,11 +4,13 @@ A failure may carry a value. [Chapter 21](../.x/spec/21-resources.md) gives
 `fail e`, `attempt` and `x?`, and `result t e` is the type of what an attempt
 gives:
 
-```lyren
-let env.core.effect.(attempt, fail)
-let env.core.num.(u32)
-let env.core.result.(err, ok, result)
-let env.core.text.(string)
+```lyren full
+let env.core.(
+  effect.(attempt, fail),
+  num.(u32),
+  result.(err, ok, result),
+  text.(string),
+)
 
 let checked : u32 -> result u32 string :=
   | n -> match n with

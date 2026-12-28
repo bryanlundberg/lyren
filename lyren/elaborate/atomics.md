@@ -4,10 +4,12 @@ What the [checker](README.md) asks of `atomic t` and its operations, after
 [chapter 22](../.x/spec/22-memory.md#operations).
 [MEM.ATOMIC](../.x/tests/ownership/atomics/orders.lyr) shows the rules.
 
-```lyren
-let env.core.mem.(ref)
-let env.core.num.(u16)
-let env.core.sync.(acquire, atomic, release)
+```lyren full
+let env.core.(
+  mem.(ref),
+  num.(u16),
+  sync.(acquire, atomic, release),
+)
 
 let publish : ref (atomic u16) -> u16 -> () / sync :=
   | a n -> atomic.store a n release

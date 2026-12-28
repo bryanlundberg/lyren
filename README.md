@@ -28,13 +28,15 @@ from the conditions of a program and compiles it to native code.
 The packet declares a length of 300 in its first two bytes. Give the parser the
 whole header, then lend it just one byte.
 
-```lyren
-let env.core.array.(array, slice)
-let env.core.effect.(log)
-let env.core.mem.(ref)
-let env.core.num.(u8, u16)
-let env.core.option.(none, option, some)
-let env.core.text.(string)
+```lyren full
+let env.core.(
+  array.(array, slice),
+  effect.(log),
+  mem.(ref),
+  num.(u8, u16),
+  option.(none, option, some),
+  text.(string),
+)
 
 let main :=
   | () ->
@@ -112,10 +114,12 @@ of `work` says exactly which effect the caller must account for.
 Whatever a function does besides giving a result stands behind the slash of its type.
 Here it asks for a tax rate, and the caller answers:
 
-```lyren
-let env.core.arith.(div)
-let env.core.effect.(log)
-let env.core.num.(u32)
+```lyren full
+let env.core.(
+  arith.(div),
+  effect.(log),
+  num.(u32),
+)
 
 let main :=
   | () ->
@@ -153,9 +157,8 @@ native program. [Operations and handlers](lyren/elaborate/handlers.md) has the l
 Here the compiler builds a four-entry Gray code table. Only the four values
 `[0, 1, 3, 2]` need to survive into the program.
 
-```lyren
-let env.core.array.(array)
-let env.core.num.(u32)
+```lyren full
+let env.core.(array.(array), num.(u32))
 
 let codes : array u32 4 := comptime [gray 0, gray 1, gray 2, gray 3]
 

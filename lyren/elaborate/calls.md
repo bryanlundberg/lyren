@@ -49,9 +49,8 @@ passed to an input, stored in a field or matched where the callee does not track
 environment. A new value that an input only lends is an owner that the prefix holds,
 since no place has it, so its one call ends it:
 
-```lyren
-let env.core.mem.(ref)
-let env.core.num.(u32)
+```lyren full
+let env.core.(mem.(ref), num.(u32))
 
 let handle := new u32
 

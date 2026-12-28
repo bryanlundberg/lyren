@@ -3,10 +3,12 @@
 A function may ask whoever calls it for a proof, as [chapter
 10](../.x/spec/10-elaboration.md#inferred-erasure-and-explicit-zero) writes it:
 
-```lyren
-let env.core.array.(array)
-let env.core.mem.(ref)
-let env.core.num.(nat, u32)
+```lyren full
+let env.core.(
+  array.(array),
+  mem.(ref),
+  num.(nat, u32),
+)
 
 let at :=
   | {n @ 0 : nat} (xs : ref (array u32 n)) (i : u32) {h @ 0 : i < n} : u32 -> xs[i]

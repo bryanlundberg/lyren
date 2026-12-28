@@ -48,9 +48,8 @@ At the outer depth of a clause body, a bare bar ends the clause.
 
 ## One name, two inputs
 
-```lyren
-let env.core.bool.(bool, true)
-let env.core.num.(u8, u32)
+```lyren full
+let env.core.(bool.(bool, true), num.(u8, u32))
 
 let apply : (a -> a -> b) -> a -> b :=
   | f x -> f x x

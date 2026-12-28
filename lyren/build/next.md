@@ -430,9 +430,8 @@ world greeter {
 each export is the `{pub}` function of the last file with this name, `_` for `-`, and with
 the same types:
 
-```lyren
-let env.core.num.(u32)
-let env.core.text.(string)
+```lyren full
+let env.core.(num.(u32), text.(string))
 
 let env.module := env.demo.greet
 

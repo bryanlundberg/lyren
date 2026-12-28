@@ -27,9 +27,8 @@ the same bytes, and the second one reads each of them first, with the
 same bytes, so no read copies any, and a text that starts with a hole goes on behind
 the text in that hole if nothing was written since:
 
-```lyren
-let env.core.num.(u32)
-let env.core.text.(string)
+```lyren full
+let env.core.(num.(u32), text.(string))
 
 let stars : u32 -> string -> string :=
   | n made -> match n with
@@ -63,9 +62,8 @@ the word, and so does a part of one, over the same octets: a printable ASCII oct
 `$` and a backslash included, takes `\xHH`. So `bytes "a\u{e9}"` prints
 `bytes "a\xc3\xa9"`.
 
-```lyren
-let env.core.num.(u32)
-let env.core.text.(bytes, str)
+```lyren full
+let env.core.(num.(u32), text.(bytes, str))
 
 let title : str -> u32 -> bytes :=
   | rule line -> """

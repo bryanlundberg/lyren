@@ -39,11 +39,13 @@ apart, since the proof of `i` at most `i + 4` shows that the sum does not wrap.
 `slice.len xs : u32` counts the elements. What a program compares with it proves an
 index or a range:
 
-```lyren
-let env.core.array.(slice)
-let env.core.bool.(decide_bool)
-let env.core.num.(u8, u32)
-let env.core.text.(bytes)
+```lyren full
+let env.core.(
+  array.(slice),
+  bool.(decide_bool),
+  num.(u8, u32),
+  text.(bytes),
+)
 
 let after : u8 -> bytes -> u32 -> bytes :=
   | mark text i when i < slice.len text ∧ decide_bool (text[i] = mark) ->

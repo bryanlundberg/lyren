@@ -11,10 +11,12 @@ come from another one. The RUN.PTR cases, for
 [parts](../.x/tests/evaluation/units/pointer_parts.lyr), and the `ptr_` cases of the
 [execution suite](../../tests/compiler/execution/README.md) observe them.
 
-```lyren
-let env.core.mem.(mut)
-let env.core.num.(u32)
-let env.core.ptr.(ptr, unsafe)
+```lyren full
+let env.core.(
+  mem.(mut),
+  num.(u32),
+  ptr.(ptr, unsafe),
+)
 
 let main :=
   | () ->

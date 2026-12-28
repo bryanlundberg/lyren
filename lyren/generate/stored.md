@@ -85,9 +85,8 @@ in places of one arrow are such a choice.
 
 ## Arms that give different functions
 
-```lyren
-let env.core.bool.(bool, false, true)
-let env.core.num.(u32)
+```lyren full
+let env.core.(bool.(bool, false, true), num.(u32))
 
 let pick : bool -> u32 -> u32 :=
   | b -> match b with
@@ -125,9 +124,8 @@ arm that gives a function tells the arrow.
 A function that holds another place stays unsupported on purpose. A place is a row of
 one size, so `g` in
 
-```lyren
-let env.core.num.(u32)
-let env.core.option.(none, some)
+```lyren full
+let env.core.(num.(u32), option.(none, some))
 
 let main :=
   | () ->

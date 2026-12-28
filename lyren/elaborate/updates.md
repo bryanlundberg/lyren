@@ -7,9 +7,8 @@ How the [checker](README.md) treats an assignment to a
 The last use of the result releases the loan. When `ref` reborrows an exclusive
 loan, writes through the parent must wait until that last use.
 
-```lyren
-let env.core.mem.(mut)
-let env.core.num.(u32)
+```lyren full
+let env.core.(mem.(mut), num.(u32))
 
 let main :=
   | () ->
@@ -227,11 +226,13 @@ mem.replace : mut {r} a -> a -> a / state r
 mem.swap    : mut {r} a -> mut {s} a -> () / state r, state s
 ```
 
-```lyren
-let env.core.effect.(state)
-let env.core.mem.(box, mem, mut)
-let env.core.num.(u32)
-let env.core.option.(none, option)
+```lyren full
+let env.core.(
+  effect.(state),
+  mem.(box, mem, mut),
+  num.(u32),
+  option.(none, option),
+)
 
 let take : mut (option (box u32)) -> option (box u32) / state :=
   | slot -> mem.replace slot none

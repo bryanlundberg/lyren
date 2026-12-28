@@ -102,13 +102,12 @@ filters ask.
 A module whose path starts with `env.core` declares a word of the prelude, by [chapter
 17](../.x/spec/17-library.md#declared-words):
 
-```lyren
+```lyren full
 let {pub} just : a -> option a := env.builtin.some
 
 let env.module := env.core.option
 
-let env.core.num.(u32)
-let env.core.option.(just, option)
+let env.core.(num.(u32), option.(just, option))
 
 let read : option u32 -> u32 :=
   | (just x) -> x

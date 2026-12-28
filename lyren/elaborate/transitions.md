@@ -233,11 +233,13 @@ Then the step is asked for each value of the type, until the program reads the p
 An input or a local that holds a value itself, and no loan, never changes. So what a `match`
 says about it holds at each later use in the arm:
 
-```lyren
-let env.core.bool.(bool, false, true)
-let env.core.mem.(ref)
-let env.core.result.(err, ok)
-let env.core.sync.(acq_rel, atomic, relaxed)
+```lyren full
+let env.core.(
+  bool.(bool, false, true),
+  mem.(ref),
+  result.(err, ok),
+  sync.(acq_rel, atomic, relaxed),
+)
 
 let start : ref (atomic run) -> run -> bool / sync :=
   | c old -> match old with

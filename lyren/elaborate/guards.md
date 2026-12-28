@@ -47,9 +47,8 @@ show each case.
 
 ## Text patterns
 
-```lyren
-let env.core.num.(u32)
-let env.core.text.(str)
+```lyren full
+let env.core.(num.(u32), text.(str))
 
 let price : (str, u32) -> u32 :=
   | ("tea", n) when n < 3 -> n * 4
@@ -78,10 +77,12 @@ What follows from that:
 
 ## Extractors
 
-```lyren
-let env.core.arith.(div, mod)
-let env.core.num.(u32)
-let env.core.option.(none, option, some)
+```lyren full
+let env.core.(
+  arith.(div, mod),
+  num.(u32),
+  option.(none, option, some),
+)
 
 let half : u32 -> option u32 :=
   | n -> match mod n 2 with
@@ -101,9 +102,8 @@ arm, by [chapter 2](../.x/spec/02-language.md#grouping-and-evaluation). The pars
 writes the `match` out, so no later stage has a rule for it, see
 [extractors.lyr](extractors.lyr):
 
-```lyren
-let env.core.num.(u32)
-let env.core.option.(some)
+```lyren full
+let env.core.(num.(u32), option.(some))
 
 let halves : u32 -> u32 :=
   | 0 -> 0
@@ -215,12 +215,14 @@ let append : mut list -> u32 -> () / state, alloc, fail oom, diverge :=
 `box p` opens a box and matches what it holds against `p`. Without a pattern after it
 `box` is a name, and a local or a declaration named `box` hides the word.
 
-```lyren
-let env.core.effect.(fail)
-let env.core.failure.(oom)
-let env.core.mem.(alloc, box)
-let env.core.num.(u32)
-let env.core.option.(none, option, some)
+```lyren full
+let env.core.(
+  effect.(fail),
+  failure.(oom),
+  mem.(alloc, box),
+  num.(u32),
+  option.(none, option, some),
+)
 
 let first : option (box (box u32)) -> box u32 / alloc, fail oom :=
   | some (box b) -> b

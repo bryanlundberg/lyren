@@ -11,9 +11,8 @@ types yet. The next-dialect filters take extents.lyr alone and walk the
 with [layouts.lyr](../../elaborate/layouts.lyr). Callers build them with the
 constructors, which spell the types as the specification does:
 
-```lyren
-let env.core.num.(fin)
-let env.core.option.(option)
+```lyren full
+let env.core.(num.(fin), option.(option))
 
 let probe := option (option (fin 254))
 ```

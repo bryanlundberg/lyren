@@ -206,10 +206,9 @@ alternatives `{a,b}` of a shell are two patterns here.
 [table.lyr](table.lyr) lays rows of cells out as lines, with the columns below
 each other:
 
-```lyren
+```lyren full
 let env.core.num.(u32)
-let env.std.io.print
-let env.std.text.table
+let env.std.(io.print, text.table)
 
 let stock := [
   ["item", "count", "note"],

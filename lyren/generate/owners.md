@@ -3,9 +3,8 @@
 How the [generator](README.md) keeps a tuple or a record with a part that owns a slot, a
 block or a vec, and who drops it. [owners.lyr](owners.lyr) has the code.
 
-```lyren
-let env.core.mem.(box)
-let env.core.num.(u32)
+```lyren full
+let env.core.(mem.(box), num.(u32))
 
 let keep :=
   | (n : u32) -> (box n, n + 1)
@@ -51,9 +50,8 @@ may lend one that owns something, but it moves none.
 A function value is a product of what it holds, see [lowering.md](lowering.md), so it
 holds any number of owners, also tuples and records with owners and other functions:
 
-```lyren
-let env.core.mem.(box)
-let env.core.num.(u32)
+```lyren full
+let env.core.(mem.(box), num.(u32))
 
 let later : box u32 -> box u32 -> u32 :=
   | a b -> (| () -> eat a + eat b)

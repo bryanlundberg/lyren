@@ -119,12 +119,14 @@ the whole error keeps the loan and follows the guard rules below. Matching
 `poisoned h` gives the handle its type. It admits `mutex.get` and
 `mutex.write` just like a guard. Only a recovery handle admits `repair`.
 
-```lyren
-let env.core.bool.(bool, decide_bool, false)
-let env.core.effect.(state)
-let env.core.mem.(mut, ref)
-let env.core.num.(u32)
-let env.core.result.(err)
+```lyren full
+let env.core.(
+  bool.(bool, decide_bool, false),
+  effect.(state),
+  mem.(mut, ref),
+  num.(u32),
+  result.(err),
+)
 
 let valid : u32 -> bool :=
   | n -> decide_bool (n = 8)

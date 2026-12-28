@@ -97,9 +97,8 @@ unsupported in the checker.
 
 ## Records with type parameters
 
-```lyren
-let env.core.bool.(bool)
-let env.core.text.(string)
+```lyren full
+let env.core.(bool.(bool), text.(string))
 
 let entry :=
   | k v -> (key : k, value : v)

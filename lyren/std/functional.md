@@ -151,11 +151,9 @@ lives in the module of its type, and a caller writes it down.
 
 **Target**
 
-```lyren
-let env.core.num.(nat)
-let env.core.text.(str)
-let env.std.fold.gather
-let env.std.nat
+```lyren full
+let env.core.(num.(nat), text.(str))
+let env.std.(fold.gather, nat)
 
 let item := (
   name  : str,
@@ -238,10 +236,9 @@ Rankings combine like values, since they are values:
 
 **Target**
 
-```lyren
+```lyren full
 let env.core.num.(nat)
-let env.std.list.(sort)
-let env.std.text
+let env.std.(list.(sort), text)
 
 let roster :=
   | people -> (
@@ -431,10 +428,9 @@ and it already does what conduit, streaming, fs2 and ZIO streams are for.
 
 **Target**
 
-```lyren
+```lyren full
 let env.core.effect.(fail, log)
-let env.std.fs
-let env.std.host.(io_error)
+let env.std.(fs, host.(io_error))
 
 let first_errors : fs.path -> () / fs.read, log, fail io_error :=
   | path ->

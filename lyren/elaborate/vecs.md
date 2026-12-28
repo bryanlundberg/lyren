@@ -5,10 +5,12 @@ rules](rules.md). [vecs.lyr](vecs.lyr) checks the part of
 [collection storage](../.x/spec/43-operations.md#collection-storage) that this
 page names, and the [evaluator](../interpret/storage.md#vecs) runs it.
 
-```lyren
-let env.core.array.(vec)
-let env.core.mem.(arena, mut)
-let env.core.num.(u8)
+```lyren full
+let env.core.(
+  array.(vec),
+  mem.(arena, mut),
+  num.(u8),
+)
 
 let r := arena 9
 
@@ -142,11 +144,13 @@ let main :=
 
 ## Proofs about a length
 
-```lyren
-let env.core.array.(vec)
-let env.core.effect.(diverge, state)
-let env.core.mem.(mut)
-let env.core.num.(u32)
+```lyren full
+let env.core.(
+  array.(vec),
+  effect.(diverge, state),
+  mem.(mut),
+  num.(u32),
+)
 
 let double : mut (vec u32) -> u32 -> () / state, diverge :=
   | xs i when i < vec.len xs -> (

@@ -3,12 +3,14 @@
 How the [generator](README.md) keeps an option or a [result](results.md) whose value
 owns storage. The code is in [holders.lyr](holders.lyr).
 
-```lyren
-let env.core.effect.(fail)
-let env.core.failure.(oom)
-let env.core.mem.(alloc, box)
-let env.core.num.(u32)
-let env.core.option.(none, option, some)
+```lyren full
+let env.core.(
+  effect.(fail),
+  failure.(oom),
+  mem.(alloc, box),
+  num.(u32),
+  option.(none, option, some),
+)
 
 let first_or : u32 -> option (box u32) -> box u32 / alloc, fail oom :=
   | _ (some b) -> b
@@ -67,11 +69,13 @@ let first_or : u32 -> option (box u32) -> box u32 / alloc, fail oom :=
 record in the table of the cells. `mut (option (box u32))` as an input is the numbers of
 these records. This holds in a unit that writes a local or names `mem`.
 
-```lyren
-let env.core.effect.(state)
-let env.core.mem.(box, mem, mut)
-let env.core.num.(u32)
-let env.core.option.(none, option)
+```lyren full
+let env.core.(
+  effect.(state),
+  mem.(box, mem, mut),
+  num.(u32),
+  option.(none, option),
+)
 
 let take : mut (option (box u32)) -> option (box u32) / state :=
   | slot -> mem.replace slot none

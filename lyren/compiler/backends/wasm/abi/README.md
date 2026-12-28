@@ -97,9 +97,8 @@ representation, both numbers here. An own handle belongs to the instance
 until it is given away or dropped. A borrow handle belongs to one call, and
 the guest has to drop it before that call returns.
 
-```lyren
-let env.core.num.(u32)
-let env.core.text.(bytes)
+```lyren full
+let env.core.(num.(u32), text.(bytes))
 
 let borrow_once : bytes -> u32 -> u32 -> u32 -> handles.outcome :=
   | table call resource representation ->

@@ -14,11 +14,9 @@ pins it. No answer depends on the machine or on a language that it is set to.
 | [text.unicode.series](series.lyr) | The [form of lists](#tables), for what no table can hold |
 | [text.unicode.codes](codes.lyr) | Texts from code points in hexadecimal, for the suites |
 
-```lyren
-let env.core.bool.(false, true)
-let env.core.num.(u32)
-let env.std.io.print
-let env.std.text.unicode
+```lyren full
+let env.core.(bool.(false, true), num.(u32))
+let env.std.(io.print, text.unicode)
 
 // How many of the code points below 256 are letters.
 let letters : unicode.table -> u32 -> u32 -> u32 :=
@@ -137,10 +135,9 @@ East Asian Width calls ambiguous. A program has to decide itself what a tab does
 | `title` | `to_title` | The case of a word in a title. A text is one word here: its first letter is a capital, and all others are small. |
 | `fold` | `to_folded` | A form that is the same for two texts that differ only in case |
 
-```lyren
+```lyren full
 let env.core.num.(u32)
-let env.std.io.print
-let env.std.text.unicode.case
+let env.std.(io.print, text.unicode.case)
 
 let main : u32 -> u32 :=
   | _ -> (

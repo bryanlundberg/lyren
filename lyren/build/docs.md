@@ -58,9 +58,8 @@ a clause on the line of `:=` to a line of its own, two spaces in, and the
 page shows its head there already. Later lines of such a head keep their
 indentation as written.
 
-```lyren
-let env.core.bool.(false, true)
-let env.core.num.(u32)
+```lyren full
+let env.core.(bool.(false, true), num.(u32))
 
 /// The checked sum of two words.
 let checked_add : (u32, u32) -> checked_u32 :=

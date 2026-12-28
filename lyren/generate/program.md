@@ -245,9 +245,8 @@ status beside it, which each step that waits for a call checks, and all of them
 pass the machine on. The programs are these, and `sum` folds the tree that
 functions such as `grow_2` double:
 
-```lyren
-let env.core.effect.(diverge)
-let env.core.num.(u32, u64)
+```lyren full
+let env.core.(effect.(diverge), num.(u32, u64))
 
 let fib : u32 -> u32 / diverge :=
   | (n : u32) -> match n with

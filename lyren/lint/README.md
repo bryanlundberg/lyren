@@ -211,9 +211,8 @@ Unicode display cells. CRLF counts as one line break.
 Try moving long arguments onto aligned lines. For a repeated group of
 arguments, give the group a type or extract a helper with a clear purpose.
 
-```lyren
-let env.core.bool.(bool, false, true)
-let env.core.num.(u32)
+```lyren full
+let env.core.(bool.(bool, false, true), num.(u32))
 
 let choose : (bool, u32, u32) -> u32 :=
   | (enabled, when_enabled, when_disabled) -> match enabled with

@@ -6,11 +6,13 @@ How a program holds the vecs of
 [its page](../elaborate/vecs.md), and
 [runtime_vecs.lyr](runtime_vecs.lyr) is their runtime.
 
-```lyren
-let env.core.array.(vec)
-let env.core.effect.(state)
-let env.core.mem.(alloc, arena, mut)
-let env.core.num.(u8)
+```lyren full
+let env.core.(
+  array.(vec),
+  effect.(state),
+  mem.(alloc, arena, mut),
+  num.(u8),
+)
 
 let r := arena 15
 

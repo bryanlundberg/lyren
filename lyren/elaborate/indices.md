@@ -78,10 +78,12 @@ fix it before the call takes `i`. A guard against 4 says too little if
 
 `{n : nat}` before the inputs makes `n` an index that no call writes:
 
-```lyren
-let env.core.array.(array)
-let env.core.mem.(ref)
-let env.core.num.(fin, nat, u32)
+```lyren full
+let env.core.(
+  array.(array),
+  mem.(ref),
+  num.(fin, nat, u32),
+)
 
 let at : {n : nat} -> ref (array u32 n) -> fin n -> u32 :=
   | xs i -> xs[i]
@@ -105,10 +107,12 @@ unsupported. [Its cases](../.x/tests/types/indices/inputs.lyr) show what runs.
 
 `n` may stand in a sum and in a product with a number, as in `array u8 (2 * n + 1)`:
 
-```lyren
-let env.core.array.(array)
-let env.core.mem.(ref)
-let env.core.num.(nat, u32)
+```lyren full
+let env.core.(
+  array.(array),
+  mem.(ref),
+  num.(nat, u32),
+)
 
 let first : {n : nat} -> ref (array u32 (n + 1)) -> u32 :=
   | xs -> xs[0]
@@ -134,9 +138,8 @@ Ask the [settling filter](README.md#run-the-filters-by-hand) for `I` on
 the same checked image and tree as for `C`. Given this source, including
 the line break between the two declarations,
 
-```lyren
-let env.core.array.(array)
-let env.core.num.(nat, u8)
+```lyren full
+let env.core.(array.(array), num.(nat, u8))
 
 let shape := {n @ 0 : nat} -> array u8 (n * n) -> array u8 n
 
@@ -168,9 +171,8 @@ even if the checker already knows the indexes of earlier uses.
 Ask the checker for `M` and the [settling filter](README.md#run-the-filters-by-hand)
 for `J`. Here the first input gives the area and the second gives one side.
 
-```lyren
-let env.core.array.(array)
-let env.core.num.(nat, u8)
+```lyren full
+let env.core.(array.(array), num.(nat, u8))
 
 let shape :=
   {n @ 0 : nat} -> {m @ 0 : nat} -> array u8 (n * m) -> array u8 m -> array u8 n
@@ -210,9 +212,8 @@ of `I`. A refusal gives only the verdict of `C`.
 Ask the checker for `K` and the settling filter for `J`. A third array
 gives a length the checker can already predict.
 
-```lyren
-let env.core.array.(array)
-let env.core.num.(nat, u8)
+```lyren full
+let env.core.(array.(array), num.(nat, u8))
 
 let shape :=
   {n @ 0 : nat} -> {m @ 0 : nat} -> array u8 (n * m) -> array u8 m -> array u8 n -> u8
@@ -326,9 +327,8 @@ An input of a function may ask for a function that takes every length, as anothe
 may ask for every type, see
 [polymorphic inputs](declarations.md#polymorphic-inputs):
 
-```lyren
-let env.core.array.(array)
-let env.core.num.(nat, u8, u32)
+```lyren full
+let env.core.(array.(array), num.(nat, u8, u32))
 
 let both : ({n : nat} -> array u8 n -> u32) -> u32 :=
   | f -> f [1, 2, 3] + f [4]

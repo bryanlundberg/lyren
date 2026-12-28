@@ -143,10 +143,12 @@ a sortedness proof and a permission cost nothing at run time in the same way.
 | If wrong | A load outside the allocation. This is the worst case on this page, so a certificate that fails puts the check back. |
 | Prior work | [Dependent types for bounds checks][xi], [proof-carrying code][pcc], [ABCD][abcd] without proofs |
 
-```lyren
-let env.core.array.(array)
-let env.core.mem.(ref)
-let env.core.num.(fin, nat, u8)
+```lyren full
+let env.core.(
+  array.(array),
+  mem.(ref),
+  num.(fin, nat, u8),
+)
 
 let byte_at :=
   | {n @ 0 : nat} (xs : ref (array u8 n)) (i : fin n) : u8 -> xs[i]
@@ -168,10 +170,12 @@ effect `fail bounds`.
 | If wrong | A carry is lost, and the program continues with the wrong number. |
 | Prior work | [ABCD][abcd] |
 
-```lyren
-let env.core.arith.(checked)
-let env.core.num.(u32)
-let env.core.option.(none, option)
+```lyren full
+let env.core.(
+  arith.(checked),
+  num.(u32),
+  option.(none, option),
+)
 
 let next_page : u32 -> option u32 :=
   | n -> match n with
@@ -195,9 +199,8 @@ intervals choose 32-bit registers for indices and 8-bit lanes for vectors.
 | If wrong | Output is lost, doubled or out of order. |
 | Prior work | [Effect-dependent optimisations][effects] |
 
-```lyren
-let env.core.effect.(log)
-let env.core.num.(u32)
+```lyren full
+let env.core.(effect.(log), num.(u32))
 
 let square : u32 -> u32 :=
   | n -> n * n
@@ -260,10 +263,12 @@ stays inside one thread: scheduling (G6) and vector lanes (V1, V2).
 | If wrong | A valid payload reads as `none`. |
 | Prior work | [Bit-Stealing Made Legal][bits], the [representation][option] of `Option` in Rust |
 
-```lyren
-let env.core.bool.(bool, false, true)
-let env.core.num.(fin)
-let env.core.option.(none, option, some)
+```lyren full
+let env.core.(
+  bool.(bool, false, true),
+  num.(fin),
+  option.(none, option, some),
+)
 
 let index := new (fin 200)
 
@@ -430,9 +435,8 @@ checker accepts the example.
 | If wrong | Cleanup is skipped or runs twice. |
 | Prior work | [Generalized evidence passing][evidence] |
 
-```lyren
-let env.core.effect.(attempt, fail)
-let env.core.num.(u32)
+```lyren full
+let env.core.(effect.(attempt, fail), num.(u32))
 
 let positive : u32 -> u32 / fail :=
   | n -> match n with
@@ -461,9 +465,8 @@ and no closure is made. The next checker accepts the example.
 | If wrong | A jump outside the table. For this reason bytes from outside are [decoded and checked](../../lyren/compiler/layout/README.md) before they become a sum. |
 | Prior work | – |
 
-```lyren
-let env.core.bool.(bool, false, true)
-let env.core.num.(u16)
+```lyren full
+let env.core.(bool.(bool, false, true), num.(u16))
 
 let port  := new u16
 

@@ -6,9 +6,8 @@ named native targets. The files in this directory apply the rest of the
 profile. Each is a module named after its path. A file of another member
 imports it so:
 
-```lyren
-let env.deps.compiler.backends.native.abi
-let env.deps.compiler.backends.native.abi.records
+```lyren full
+let env.deps.(compiler.backends.native.abi, compiler.backends.native.abi.records)
 ```
 
 `abi.member` and `records.check` are then the declarations that this

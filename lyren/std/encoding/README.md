@@ -244,10 +244,9 @@ limit. The text has to be UTF-8, and
 Files in JSON Lines hold most of the cases of this repository. `inside` gives
 the lines of such a text, and `after` goes from one to the next:
 
-```lyren
+```lyren full
 let env.core.num.(u32)
-let env.std.encoding.json
-let env.std.io.print
+let env.std.(encoding.json, io.print)
 
 // Print the name of each line.
 let names : json.document -> u32 -> u32 -> u32 :=

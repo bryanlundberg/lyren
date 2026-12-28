@@ -92,11 +92,9 @@ and count. The counter is local, so the function is pure from outside.
 
 **Target**
 
-```lyren
-let env.core.mem.(mut)
-let env.core.num.(nat)
-let env.std.tree
-let env.std.tree.(tree)
+```lyren full
+let env.core.(mem.(mut), num.(nat))
+let env.std.(tree, tree.(tree))
 
 let numbered : tree a -> tree (nat, a) :=
   | t -> (

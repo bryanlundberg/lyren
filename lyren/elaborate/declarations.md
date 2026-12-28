@@ -445,9 +445,8 @@ By [chapter 26](../.x/spec/26-destruction.md#declaring-a-destructor) a `drop` be
 type of its module is the destructor of that type. A `drop` that breaks the contract of
 one is `rejected destructor` at its name:
 
-```lyren
-let env.core.mem.(ref)
-let env.core.num.(u32)
+```lyren full
+let env.core.(mem.(ref), num.(u32))
 
 let file := new u32
 
@@ -501,9 +500,8 @@ The type of a local function introduces parameters as that of a declaration does
 they belong to the local. The function may read what is around it, so this is how a
 handler comes to know a local:
 
-```lyren
-let env.core.bool.(bool)
-let env.core.num.(u32)
+```lyren full
+let env.core.(bool.(bool), num.(u32))
 
 let ask : u32 -> u32 / ask
 
