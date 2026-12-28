@@ -1,0 +1,104 @@
+// A poll worker runs a single non-suspending future on a private copy
+// of the machine. The parent keeps the original frame until join.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes)
+
+let away_frame : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | m child scope _ _ mode -> (
+    let frame := frame_new m 2 65538 child;
+    let _     := block_put m frame 2 scope;
+    let _     := block_put m frame 3 (mode / 2);
+    frame
+  )
+
+let away_turn : bytes -> u32 -> u32 -> (u32, u32, u32) :=
+  | m f w -> (
+    let scope := block_word m f 2;
+    let mask  := block_word m f 3;
+    let child := frame_child m f;
+    let spare := block_word m scope 5;
+    match true with
+      | _ when 0 < w                -> resume m child w
+      | _ when spare = 0            -> resume m child 0
+      | _ when 0 < word_at m 0      -> resume m child 0
+      | _ when host_call 12 0 0 = 0 -> resume m child 0
+      | _ -> (
+        let _ := poll_captures m child mask 2 true;
+        match host_call 3 0 0 with
+          | 0   -> poll_child m child
+          | job -> (
+            let request := loop_submit m 0 0;
+            let _       := block_put m request 5  9;
+            let _       := block_put m request 7  job;
+            let _       := block_put m request 8  scope;
+            let _       := block_put m request 9  child;
+            let _       := block_put m request 10 mask;
+            let _       := block_put m scope 5 (spare - 1);
+            (3, request, 0)
+          )
+      )
+  )
+
+let poll_captures : bytes -> u32 -> u32 -> u32 -> bool -> u32 :=
+  | m child mask i pin -> match mask with
+    | 0 -> 0
+    | _ -> (
+      let _ := match mask % 2 with
+        | 0 -> 0
+        | _ -> match pin with
+          | true  -> pin_mutex m (block_word m child i)
+          | false -> unpin_mutex m (block_word m child i);
+      poll_captures m child (mask / 2) (i + 1) pin
+    )
+
+let poll_child : bytes -> u32 -> (u32, u32, u32) :=
+  | m child -> (
+    let (status, a, b) := resume m child 0;
+    let _ := match status with
+      | 0 -> host_call 6 a b
+      | 1 -> host_call 13 (word_at m 52) 0
+      | _ -> machine_fault m "worker suspended";
+    (machine_fault m "worker returned", 0, 0)
+  )
+
+let poll_finish : bytes -> u32 -> (u32, u32, u32) :=
+  | m request -> (
+    let (status, a, b) := away_finish m request;
+    let _ := loop_drop m request;
+    (loop_moved m status, a, b)
+  )
+
+// Joining also retires a cancelled request. A running worker may
+// still hold the last write, so never unpin before it has stopped.
+let away_finish : bytes -> u32 -> (u32, u32, u32) :=
+  | m request -> match block_word m request 5 with
+    | 9 -> (
+      let job    := block_word m request 7;
+      let scope  := block_word m request 8;
+      let child  := block_word m request 9;
+      let _      := host_call 4 job 0;
+      let _      := poll_captures m child (block_word m request 10) 2 false;
+      let _      := block_drop m child;
+      let _      := block_put m scope 5 (block_word m scope 5 + 1);
+      let status := host_call 5 job 0;
+      let first  := host_call 5 job 1;
+      let second := host_call 5 job 2;
+      match status with
+        | 0 -> (0, first, second)
+        | _ -> failed_with m first
+    )
+    | _ -> (
+      let (first, second, third) := driver_finish m request;
+      let _ := keep m 1 third;
+      (0, first, second)
+    )
+
+let away_cancel : bytes -> u32 -> u32 :=
+  | m request -> match block_word m request 5 with
+    | 9 -> (
+      let reason := word_at m 52;
+      let (_, _, _) := away_finish m request;
+      set_word m 52 reason
+    )
+    | _ -> driver_cancel m request

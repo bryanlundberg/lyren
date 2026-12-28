@@ -28,8 +28,8 @@
 // else it starts at home. Here it then waits for a request as for any other, see
 // loops.lyr. program_away.lyr has what depends on the system.
 //
-// Only the program of a user has other workers. A test runs all tasks on one, in the
-// order of the reference evaluator.
+// Native programs and poll builds with workers can send tasks away.
+// Placement replay runs all tasks in reference evaluator order.
 let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
 let env.s0.mem.(bytes)
@@ -47,11 +47,16 @@ let home_register := 2768
 // Whether the task that runs a future of type known may leave. head is the name fork.
 let may_leave : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> bool :=
   | g b head argument known at -> match true with
-    | _ when generation_failed g                 -> false
-    | _ when load_word g generate_call_rooms = 0 -> false
+    | _ when generation_failed g -> false
     | _ when pause_register g home_register % 2 = 1  -> false
     | _ when pause_register g away_register = 0      -> false
     | _ when opposite (node_kind b head = tree_name) -> false
+    | _ when load_word g generate_call_rooms = 0 -> match true with
+      | _ when pause_register g wasm_workers_register = 0 -> false
+      | _ when 0 < pause_register g home_register         -> false
+      | _ when node_height b head < 128 -> false
+      | _ when talks b argument         -> false
+      | _                               -> wasm_may_leave g b known at
     | _ when node_height b head < 128 -> match talks b argument with
       | false -> false
       | true  -> match pause_register g home_register with
@@ -66,6 +71,42 @@ let may_leave : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> bool :=
       | false -> false
     | _ when may_pause g (shape_code g known - 1) -> false
     | _                                           -> may_come_back g b known at
+
+// A poll worker returns at most two plain words. The parent can drop
+// the saved frame without replaying any ownership operations. Only
+// directly borrowed mutexes share storage with its private snapshot.
+let wasm_may_leave : bytes -> bytes -> u32 -> u32 -> bool :=
+  | g b known at -> (
+    let index := shape_code g known - 1;
+    let (raised, _) := recorded_failures g index;
+    match true with
+      | _ when 0 < raised        -> false
+      | _ when may_pause g index -> false
+      | _ when mask_has (pause_flags g index) names_arena -> false
+      | _ when 31 < words_of known                -> false
+      | _ when opposite (wasm_captures g known 0) -> false
+      | _ -> (
+        let result := function_type g b index at;
+        match true with
+          | _ when 2 < words_of result -> false
+          | _ when owned result        -> false
+          | _                          -> plain_words g result
+      )
+  )
+
+let wasm_captures : bytes -> u32 -> u32 -> bool :=
+  | g known i -> match i = part_count g known with
+    | true  -> true
+    | false -> (
+      let part := part_type g known i;
+      let safe := match true with
+        | _ when is_mutex (owner_of part) -> is_shared_part g part
+        | _ when owned part               -> false
+        | _                               -> plain_words g part;
+      match safe with
+        | true  -> wasm_captures g known (i + 1)
+        | false -> false
+    )
 
 let shared_frame : bytes -> u32 -> bool :=
   | g known -> match pause_register g home_register with

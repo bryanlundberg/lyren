@@ -2,6 +2,11 @@
 
 [Workspace configuration](README.md)
 
+Use [`lyr build --wasm-poll`](web/poll.md) for async programs
+in the full dialect. It emits a core module, optionally with JavaScript and
+TypeScript declarations. Add [`--workers`](web/workers.md) for parallel
+forks and Atomics-backed locks.
+
 ## WebAssembly profiles
 
 Run lyr build //app:main --profile wasip1 in a new project. All four

@@ -1,0 +1,154 @@
+# Run Lyren forks on Web Workers
+
+Use `lyr build --wasm-poll --workers` to let a numbered
+[`scope`](../../generate/turns.md#tasks-on-other-workers) run eligible forks
+in parallel. Ordinary [poll builds](poll.md) keep their two imports and
+single-threaded scheduler. The worker option changes the Wasm ABI. For a
+given ABI, `--js` and `--types` change only the companion files.
+
+Start with the [poll setup](poll.md#prepare-the-example) and keep the same
+shell. The [example](../../../tests/compiler/wasm/poll/workers.lyr) runs
+once with one thread and once with four. Two forks add 10 and 20 to the
+same mutex containing 1. Another returns a pair. Both runs must read 31
+after the joins, whichever writer went first.
+
+## Generate the host
+
+```bash
+tasks=tests/compiler/wasm/poll/workers.lyr
+"$lyr" build --dialect full --wasm-poll --workers --js "$tasks" \
+  --out "$out/parallel.wasm"
+(
+  cd "$out"
+  node --input-type=module <<'JS'
+import { readFile } from 'node:fs/promises'
+import { run } from './parallel.js'
+
+const wasm = await readFile('./parallel.wasm')
+process.stdout.write(await run({ wasm, maxWorkers: 3 }))
+JS
+)
+```
+
+Expect `value ((31, 2, 3), (31, 5, 6))` and a newline. Keep
+`parallel.js`, `parallel.worker.js`, `parallel.d.ts` and `parallel.wasm`
+together. The generated ES module uses `node:worker_threads` in Node.js
+and module Workers in the browser. The browser can fetch the sibling Wasm
+itself, so `await run({ maxWorkers: 3 })` is enough.
+
+Serve the browser example from a secure context such as HTTPS or localhost.
+Enable [cross-origin isolation](https://developer.mozilla.org/en-US/docs/Web/API/Window/crossOriginIsolated)
+for the page and its workers. For a same-origin example, serve these headers
+and check `globalThis.crossOriginIsolated` on the page.
+
+```http
+Cross-Origin-Opener-Policy: same-origin
+Cross-Origin-Embedder-Policy: require-corp
+```
+
+Each call to `run` creates an independent group. `maxWorkers` limits the
+number of outstanding children across scopes, from 0 to 16, default 16.
+A scope of size n can use at most n − 1 children. Use `maxWorkers: 0` to
+run locally, including on a page without `SharedArrayBuffer`. The generated
+host rejects a positive limit there. A failed Worker rejects the run and
+the host terminates the remaining children. A guest cancellation joins
+already started tasks before releasing their shared records.
+
+## Which tasks leave the parent
+
+The [generator](../../generate/away.lyr) selects private, non-suspending
+fork bodies with plain captures or direct loans of a mutex or reader-writer
+lock containing plain data. A frame can carry up to 31 captured words and
+return up to two plain words. Tasks using timers, logging, owned captures,
+value-carrying failures or nested workers stay local. Units with counted
+handles also stay local. The parent handles timers through the same
+`wait(seconds, nanos)` Promise hook as an ordinary poll build.
+
+Each child gets a fresh Worker and a private 17-page memory snapshot
+including both stacks. The host shares the compiled module and a separate
+table of lock records. No Wasm heap pointer is shared. Startup and copying
+cost time, so use coarse tasks. A CPU-intensive local task can occupy the
+calling thread until its next suspension. This path uses neither JSPI nor
+WASI component futures.
+
+## Supply a host
+
+Omit `--js` to write only Wasm or use `--types` for the
+[raw declarations](poll_worker_abi.d.ts). This minimal Node host reports
+zero available workers. It runs the same program locally without the JS
+bindings or any shared memory. It expects a program without timers.
+
+```bash
+tasks=tests/compiler/wasm/poll/workers.lyr
+"$lyr" build --dialect full --wasm-poll --workers "$tasks" \
+  --out "$out/manual.wasm"
+"$lyr" build --dialect full --wasm-poll --workers --types "$tasks" \
+  --out "$out/typed.wasm"
+(
+  cd "$out"
+  node --input-type=module <<'JS'
+import { readFile } from 'node:fs/promises'
+
+const wasm = await readFile('./manual.wasm')
+const output = []
+const { instance } = await WebAssembly.instantiate(wasm, { env: {
+  control(op) {
+    if (op === 12) return 0
+    throw new Error('Unexpected operation ' + op)
+  },
+  write(byte) { output.push(byte) },
+} })
+if (instance.exports.poll(0) !== 0) throw new Error('Expected immediate success')
+process.stdout.write(Buffer.from(output))
+JS
+)
+```
+
+The result is the same as in the parallel example. To run real workers,
+follow the [parent](poll_parallel.js), [child](poll.worker.js) and
+[shared driver](poll_machine.js) templates. Both sides import synchronous
+`env.write(byte)` and `env.control(op, a, b) -> i32`. All arguments are i32.
+The [ticket rules](poll.md#host-contract) apply independently to each
+instance. Operations 1, 4 and 10 suspend. Record the operation, wait after
+`poll` returns a positive ticket, then resume with that exact ticket.
+Return zero from control unless the table specifies another reply.
+
+| Op | Action |
+| --- | --- |
+| 1 | Wait for `a >>> 0` seconds and `b` nanoseconds. |
+| 12 | Return 1 if a child can start, otherwise 0. Always return 0 in a child. |
+| 3 | Snapshot the parent and launch a child. Return a fresh positive job ID. |
+| 4 | Wait for job `a` to finish. |
+| 5 | Return word `b` of the joined job `a`. Read 0, 1, 2 in order and retire the job on 2. |
+| 6 | Finish the child with result words `[0, a, b]`. |
+| 13 | Finish the child with failure words `[1, a, 0]`. |
+| 7 | Return an atomic load of shared word `a`. |
+| 8 | Exchange shared word `a` for `b` and return the old word. |
+| 9 | Try to reserve state word `a` for request `b`. Return 0, 1 or 3 as below. |
+| 10 | Wait while the same request is busy. The guest retries operation 9 on resume. |
+| 11 | Release state word `a` with mode `b` and notify waiters. |
+
+Copy `memory.buffer.slice(0)` and the values of mutable globals `pc`,
+`sp` and `rp` **inside** operation 3. Transfer the copy with the compiled
+module and shared table. Instantiate the same module in the child, restore
+the four fields, then call `poll(0)`. The PC already points past the fork
+instruction. A fresh instance reads a zero reply and follows the child
+branch. The parent receives the job ID and can start more tasks before
+joining. Discard the group on a trap or worker failure. Replaying a fork
+could duplicate a write.
+
+Allocate an `Int32Array` over a zeroed `SharedArrayBuffer(512 * 176)` per
+run. The parent [pins the records](../../generate/program_mutexes.lyr)
+before copying a frame and unpins after joining. State 0 is free, 1 is a
+writer, 3 means poisoned, and 4 times the reader count represents readers.
+Requests 0 and 1 are exclusive, 2 and 3 shared. Odd requests can wait.
+Use compare-exchange to acquire a free writer or add 4 for a reader.
+Return 1 for a conflict. On poison, reserve an exclusive writer and return
+3 for recovery. Return 0 on ordinary acquisition. Release mode 4 stores 0,
+5 stores 3 and 6 atomically subtracts 4. Notify after publishing.
+
+Before parking, reload the state and check that it still conflicts. Pass
+that observed state to [`Atomics.waitAsync`](https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Atomics/waitAsync).
+An intervening release can return immediately. The generated host uses a
+short asynchronous timer on engines without this API. Never block the
+browser's main thread on a lock.

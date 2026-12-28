@@ -1,4 +1,4 @@
-// The runtime of a test, beside runtime.lyr and those of integers. The providers count:
+// The bounded machine for placement replay and poll. In runtime_trace.lyr,
 // each grant, failed request and payload cleanup prints one event. A slot is never
 // reused, so at the end the machine can check that each slot was initialized once,
 // dropped at most once and, after a success, owned exactly once by the result.
@@ -342,16 +342,6 @@ let buffer_kept : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
 let buffer_drop : bytes -> u32 -> u32 -> u32 :=
   | m _ block -> block_drop m block
 
-let print_room : bytes -> u32 -> u32 -> u32 -> u32 :=
-  | m provider sign count -> (
-    let _ := print_label m (provider_record provider) 0;
-    let _ := write sign;
-    let _ := write 91;
-    let _ := machine_decimal m count;
-    let _ := write 93;
-    write 10
-  )
-
 // An event names the provider by its label.
 let name_provider : bytes -> u32 -> bytes -> u32 :=
   | m record label -> match 23 < size label with
@@ -367,22 +357,6 @@ let print_label : bytes -> u32 -> u32 -> u32 :=
     | true  -> (
       let _ := write (get (m, record + 8 + i));
       print_label m record (i + 1)
-    )
-
-// An event names the provider, then + for a grant, ! for a failed request or - for a
-// cleanup, then the payload: N when it holds a handle or a block, else its first word.
-let print_event : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | m provider sign layout first -> match provider = hidden_provider with
-      | true  -> 0
-      | false -> (
-      let _ := print_label m (provider_record provider) 0;
-      let _ := write sign;
-      let _ := match layout / 2 % 2 with
-        | 1 -> write 78
-        | _ -> match layout / 8 with
-          | 0 -> machine_decimal m first
-          | _ -> write 78;
-      write 10
     )
 
 let slots_ready : bytes -> u32 :=
@@ -510,9 +484,6 @@ let slot_drop : bytes -> u32 -> u32 :=
 let worker_count : bytes -> u32 -> u32 -> (u32, u32) :=
   | m _ _ -> (machine_fault m "shared count in a local run", 0)
 
-let worker_mutex : bytes -> u32 -> u32 -> (u32, u32) :=
-  | m _ _ -> (machine_fault m "shared mutex in a local run", 0)
-
 // A slot with two owned fields links the waiting slots through its last
 // word. The walk visits the last field first. A zero ends the list.
 let drop_from : bytes -> u32 -> u32 -> u32 :=
@@ -616,20 +587,18 @@ let machine_finish : bytes -> u32 -> u32 -> u32 -> u32 :=
         | _ -> 0;
     let _ := check_blocks m outcome result held;
     let _ := no_live_slot m 0;
-    let _ := machine_text m "heap " 0;
-    let _ := machine_decimal m (word_at m 8);
-    let _ := write 10;
-    match outcome with
-      | 1 -> (
-        let _ := machine_text m "fail " 0;
-        match raised_value m 1 with
-          | 0 -> (
-            let _ := machine_text m (failure_name m) 0;
-            write 10
-          )
-          | _ -> 0
+    machine_report m outcome
+  )
+
+let report_failure : bytes -> u32 :=
+  | m -> (
+    let _ := machine_text m "fail " 0;
+    match raised_value m 1 with
+      | 0 -> (
+        let _ := machine_text m (failure_name m) 0;
+        write 10
       )
-      | _ -> machine_text m "success\n" 0
+      | _ -> 0
   )
 
 // The program itself prints the value that main failed with.
@@ -641,8 +610,8 @@ let failure_ends : bytes -> u32 :=
 
 // The driver of the event loop, see loops.lyr of the generator. The words of the loop
 // follow the texts: the first request, the last reading of the clock, the round and
-// whether it moved anything on. The clock is a number from zero, so a test never waits. It
-// stands still while a task can go on and then moves to the next deadline.
+// whether it moved anything on. The clock starts at zero. The selected driver_wait
+// advances it when no task can go on.
 let driver_submit : bytes -> u32 -> (u32, u32) :=
   | m _ -> (word_at m (machine_loop_base + 4), word_at m (machine_loop_base + 8))
 
@@ -655,12 +624,3 @@ let driver_finish : bytes -> u32 -> (u32, u32, u32) :=
       | 0 -> (0, 0, 0)
       | 2 -> vec_finish m request
       | _ -> (block_word m request 7, block_word m request 8, block_word m request 9)
-
-let driver_wait : bytes -> u32 -> u32 -> u32 -> u32 :=
-  | m seconds nanos idle -> match idle with
-    | 0 -> 0
-    | 2 -> 0
-    | _ -> (
-      let _ := set_word m (machine_loop_base + 4) seconds;
-      set_word m (machine_loop_base + 8) nanos
-    )

@@ -1,0 +1,142 @@
+// lyr build --wasm-poll [--workers] [--js|--types] FILE... [--out NAME.wasm].
+// A choice of host changes only the files beside the Wasm module.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes)
+
+let poll_host := (
+  | bare_wasm
+  | typed_host
+  | js_host
+)
+
+let build_poll : dialect_choice -> native_room -> u32 -> u32 :=
+  | choice (native_room (memory, stack)) at -> (
+    let _ := match memory with
+      | usual_memory   -> 0
+      | asked_memory _ -> fail "--wasm-poll has fixed memory. Omit --memory.";
+    let _        := ensure (stack = 0) "--wasm-poll has fixed stacks. Omit --stack.";
+    let parallel := matches (option at) "--workers";
+    let start    := match parallel with
+      | true  -> at + 1
+      | false -> at;
+    let (host, after) := match option start with
+      | _ when matches (option start) "--js"    -> (js_host,    start + 1)
+      | _ when matches (option start) "--types" -> (typed_host, start + 1)
+      | _                                       -> (bare_wasm, start);
+    let (workers, first) := match true with
+      | _ when parallel -> (true, after)
+      | _ when matches (option after) "--workers" -> (true, after + 1)
+      | _                                         -> (false, after);
+    let _ := match unit_dialect choice first with
+      | in_full -> 0
+      | in_s0   -> s0_unit first " is in S0. --wasm-poll needs the full dialect.";
+    let files := unit_files first;
+    let place := wasm_path first;
+    let _     := check_place place files;
+    let stem  := poll_stem place;
+    let types := append stem (literal ".d.ts");
+    let js    := append stem (literal ".js");
+    let child := append stem (literal ".worker.js");
+    let _     := match host with
+      | bare_wasm  -> 0
+      | typed_host -> check_place types files
+      | js_host    -> (
+        let _ := check_place types files;
+        let _ := check_place js    files;
+        match workers with
+          | true  -> check_place child files
+          | false -> 0
+      );
+    let (wasm, state) := poll_program files workers;
+    let _ := poll_bindings host workers types js child;
+    let _ := publish_poll place wasm;
+    report_build place (length wasm) state
+  )
+
+let poll_stem : u32 -> u32 :=
+  | path -> (
+    let n := length path;
+    match true with
+      | _ when length (basename path) < 6 -> fail "Expected NAME.wasm after --out."
+      | _ when is (slice path (n - 5) n) ".wasm" -> slice path 0 (n - 5)
+      | _ -> fail "Expected NAME.wasm after --out."
+  )
+
+// Like a native build, key the checked unit by its joined sources, runtime
+// and tools. Bindings are read on every request, even on a cache hit.
+let poll_program : bytes -> bool -> (u32, product_state) :=
+  | files workers -> (
+    let source  := joined_source files;
+    let runtime := file (sibling_path (literal "poll_runtime"));
+    let (emitter, extra) := match workers with
+      | true  -> ("wasm_worker", file (sibling_path (literal "poll_workers")))
+      | false -> ("wasm_poll", 0);
+    let checks := ["lsp_parse", "next_groups", "lsp_check", "lsp_settle", "next_run"];
+    let makers := ["next_collect", "next_generate", "c0_wide", emitter];
+    let inputs := named_tools checks (own_tools [source, runtime, extra]);
+    let key    := named_tools makers inputs;
+    let first  := append (literal ".work/next/.cache/") (digest_of key 0);
+    let (path, old) := kept_program first key;
+    match length old with
+      | 0 -> (
+        let wasm := poll_unit files source runtime extra emitter;
+        let (_, saved) := make_program path (wasm_bytes wasm) key;
+        (saved, made)
+      )
+      | _ -> (old, reused)
+  )
+
+// V and W both report main's value. W can emit away points. Link
+// their handlers only when the generated unit also defines resume.
+let poll_unit : bytes -> u32 -> u32 -> u32 -> bytes -> u32 :=
+  | files source runtime extra emitter -> (
+    let unit    := accepted_unit files source for_value;
+    let plain   := valued_image files unit;
+    let table   := generated files "next_collect" "" [plain];
+    let request := match extra with
+      | 0 -> "V"
+      | _ -> "W";
+    let text   := generated files "next_generate" request [plain, table, solution unit];
+    let prefix := match true with
+      | _ when starts text "// Generated from a full-dialect unit.\n" -> runtime
+      | _ when starts text "// Generated from a full-dialect unit with floats\n"  ->
+        runtime
+      | _ when starts text "// Generated from a full-dialect unit with workers\n" ->
+        append runtime extra
+      | _ when starts text
+          "// Generated from a full-dialect unit with floats and workers\n" ->
+        append runtime extra
+      | _ -> fail "--wasm-poll does not support external I/O.";
+    let image := assembled "c0_wide" (append prefix text);
+    assembled emitter image
+  )
+
+let poll_bindings : poll_host -> bool -> u32 -> u32 -> u32 -> u32 :=
+  | host workers types js child -> match host with
+    | bare_wasm -> 0
+    | _ -> (
+      let (raw, script, declarations) := match workers with
+        | true  -> ("poll_worker_abi.d.ts", "poll_parallel.js", "poll_parallel.d.ts")
+        | false -> ("poll_abi.d.ts", "poll.js", "poll.d.ts");
+      let abi := file (sibling_path (literal raw));
+      match host with
+        | js_host -> (
+          let glue := file (sibling_path (literal script));
+          let api  := file (sibling_path (literal declarations));
+          let _    := match workers with
+            | true  -> (
+              let worker := file (sibling_path (literal "poll.worker.js"));
+              publish_poll child worker
+            )
+            | false -> 0;
+          let _ := publish_poll js glue;
+          publish_poll types (cat abi (lf 0) api)
+        )
+        | _       -> publish_poll types abi
+    )
+
+let publish_poll : u32 -> u32 -> u32 :=
+  | place content -> match same (optional place) content with
+    | true  -> 0
+    | false -> publish_file place content 420

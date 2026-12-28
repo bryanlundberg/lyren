@@ -1,0 +1,48 @@
+// Core module for generate/runtime_poll.lyr. PC and the two B0 stacks already
+// survive a return to the host. Keep the fuel counter across polls as well.
+let env.core.num.(u32)
+let env.s0.mem.(bytes)
+let env.package.backends.wasm.lower
+let env.package.backends.wasm.lower.(fixed, poll_module)
+let env.package.backends.wasm.templates.(body, poll_loop)
+
+let main : u32 -> u32 :=
+  | _ -> (
+    let (image, n, table) := lower.prepared 0;
+    let io     := poll_io   table;
+    let entry  := poll_loop table;
+    let prefix := poll_header n;
+    lower.code_section image table n (lower.helper_count poll_module)
+  )
+
+// Read opens a private command and pushes zero. Write validates every byte.
+// Global 7 is zero for ordinary output, one for an opcode and 2..9 for the
+// little-endian timer bytes at 0x108004, beyond both stacks. Opcode 0 sets
+// global 8 to -1. Opcode 1 calls env.wait after its eighth byte and sets
+// global 3 to 2. PC already points to the instruction after the Write.
+let poll_io : bytes -> u32 :=
+  | t -> (
+    let input := body t 18
+      "\x00\x23\x07\x04\x40\x00\x0b\x41\x01\x24\x07\x41\x00\x10\x02\x0b";
+    body t 19
+      "\x01\x01\x7f\x10\x03\x10\x07\x21\x00\x23\x07\x45\x04\x40\x20\x00\x10\x01\x0f\x0b\x23\x07\x41\x01\x46\x04\x40\x20\x00\x45\x04\x40\x41\x7f\x24\x08\x41\x00\x24\x07\x0f\x0b\x20\x00\x41\x01\x47\x04\x40\x00\x0b\x41\x02\x24\x07\x0f\x0b\x23\x07\x20\x00\x3a\x00\x82\x80\x42\x23\x07\x41\x01\x6a\x24\x07\x23\x07\x41\x0a\x46\x04\x40\x41\x00\x24\x07\x41\x84\x80\xc2\x00\x28\x02\x00\x41\x88\x80\xc2\x00\x28\x02\x00\x10\x00\x41\x02\x24\x03\x0b\x0b"
+  )
+
+// Globals 0..4 as in wasm1, then ticket, remaining fuel (i64), command
+// cursor and terminal status. Only the host can acknowledge a timer.
+let poll_header : u32 -> u32 :=
+  | n -> (
+    let start := lower.magic 0;
+    let types := fixed 1 (
+      "\x05\x60\x00\x01\x7f\x60\x01\x7f\x00\x60\x00\x00\x60\x01\x7f\x01\x7f\x60\x02\x7f\x7f\x00"
+    );
+    let imports := fixed 2 "\x02\x03env\x04wait\x00\x04\x03env\x05write\x00\x01";
+    let defined := lower.functions n poll_module;
+    let table   := lower.table_section n;
+    let memory  := fixed 5 "\x01\x01\x11\x11";
+    let globals := fixed 6 (
+      "\x09\x7f\x01\x41\x00\x0b\x7f\x01\x41\x00\x0b\x7f\x01\x41\x00\x0b\x7f\x01\x41\x00\x0b\x7f\x01\x41\x00\x0b\x7f\x01\x41\x00\x0b\x7e\x01\x42\x80\xe4\x97\xd0\x12\x0b\x7f\x01\x41\x00\x0b\x7f\x01\x41\x00\x0b"
+    );
+    let export := fixed 7 "\x01\x04poll\x00\x08";
+    lower.elements n poll_module
+  )

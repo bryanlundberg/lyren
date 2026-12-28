@@ -26,8 +26,10 @@ C0 leaves out the functions that a program does not reach, so the condition save
 the others no instruction, but 19,400 of the bytes and 5,900 of the tokens that C0
 reads.
 
-The rest depends on who runs it. [runtime_events.lyr](runtime_events.lyr) is for a
-test and shows what happened to each slot. This page describes it, and
+The rest depends on who runs it. [runtime_events.lyr](runtime_events.lyr) supplies
+the bounded machine. Tests join [runtime_trace.lyr](runtime_trace.lyr) to show
+what happened to each slot. The [Wasm poll build](../build/web/poll.md) joins
+[runtime_poll.lyr](runtime_poll.lyr) instead. This page describes the test machine, and
 [Programs of a user](program.md) what program.lyr does instead. Either file lays
 out the tables of the machine, grants and drops the slots and defines
 `machine_write`, `log_start`, `log_end`, `print_part`, `machine_fault` for a broken rule

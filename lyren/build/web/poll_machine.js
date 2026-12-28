@@ -1,0 +1,70 @@
+// The shared record layout is defined in generate/program_mutexes.lyr.
+// Only the state word arbitrates ownership. The holder publishes the
+// payload before releasing it. State 3 grants exclusive recovery.
+function busy(state, request) {
+  return state === 1 || (state >= 4 && request < 2)
+}
+
+function reserve(words, index, request) {
+  for (;;) {
+    const state = Atomics.load(words, index)
+    if (busy(state, request)) return 1
+    const next = state === 3 || request < 2 ? 1 : state + 4
+    if (Atomics.compareExchange(words, index, state, next) === state) {
+      return state === 3 ? 3 : 0
+    }
+  }
+}
+
+function park(words, index, request) {
+  const state = Atomics.load(words, index)
+  if (!busy(state, request)) return
+  // A release between load and wait returns "not-equal" immediately.
+  if (Atomics.waitAsync) return Atomics.waitAsync(words, index, state).value
+  return new Promise(resolve => setTimeout(resolve, 1))
+}
+
+// Each instance owns its stacks, poll tickets and fuel. Only the mutex
+// records are shared. A child starts with a fresh zero fork reply.
+async function drive(module, words, host, snapshot) {
+  let pending, result
+  function control(op, a, b) {
+    switch (op) {
+      case 1: pending = () => host.wait(a >>> 0, b); break
+      case 3: return host.spawn(machine)
+      case 4: pending = () => host.join(a); break
+      case 5: return host.word(a, b)
+      case 6: result = [0, a, b]; break
+      case 7: return Atomics.load(words, a)
+      case 8: return Atomics.exchange(words, a, b)
+      case 9: return reserve(words, a, b)
+      case 10: pending = () => park(words, a, b); break
+      case 11:
+        if (b === 6) Atomics.sub(words, a, 4)
+        else Atomics.store(words, a, b === 5 ? 3 : 0)
+        Atomics.notify(words, a)
+        break
+      case 12: return snapshot ? 0 : host.available()
+      case 13: result = [1, a, b]; break
+      default: throw new Error('Unknown Lyren worker operation ' + op)
+    }
+    return 0
+  }
+  const output = []
+  const env = { control, write(byte) { output.push(byte) } }
+  const machine = (await WebAssembly.instantiate(module, { env })).exports
+  if (snapshot) {
+    new Uint8Array(machine.memory.buffer).set(new Uint8Array(snapshot.memory))
+    for (const key of ['pc', 'sp', 'rp']) machine[key].value = snapshot[key]
+  }
+  let ticket = machine.poll(0)
+  while (ticket > 0) {
+    await host.suspend(pending())
+    ticket = machine.poll(ticket)
+  }
+  const text = new TextDecoder().decode(Uint8Array.from(output))
+  if (ticket < 0) throw new Error(text.trimEnd())
+  if (!snapshot) return text
+  if (!result || text) throw new Error(text || 'Worker exited without a result')
+  return result
+}

@@ -152,14 +152,14 @@ number to its own type runs, and a unit whose `main` needs a refinement is an
 `unsupported declaration`. Either filter prints one verdict line instead and traps, so
 no partial table or program escapes, and a verdict of the collect filter is the
 generator's: the first verdict wins, as in one filter. The request names the build
-restriction: `G` none, `H` `no_heap`, `A` `no_alloc`. `V` has none, and its program also
-prints main's value after the outcome, see [Values](#values). These four write the
-program of a test. Join [runtime.lyr](runtime.lyr),
-[runtime_texts.lyr](runtime_texts.lyr), [runtime_integers.lyr](runtime_integers.lyr),
-[runtime_quotients.lyr](runtime_quotients.lyr), [runtime_utf8.lyr](runtime_utf8.lyr),
-[runtime_elements.lyr](runtime_elements.lyr),
+restriction: `G` none, `H` `no_heap`, `A` `no_alloc`. `V` also prints
+[main's value](#values). `W` adds [poll workers](../build/web/workers.md).
+For placement tests join [runtime.lyr](runtime.lyr), [runtime_texts.lyr](runtime_texts.lyr),
+[runtime_integers.lyr](runtime_integers.lyr), [runtime_quotients.lyr](runtime_quotients.lyr),
+[runtime_utf8.lyr](runtime_utf8.lyr), [runtime_elements.lyr](runtime_elements.lyr),
 [runtime_vecs.lyr](runtime_vecs.lyr), [runtime_turns.lyr](runtime_turns.lyr),
-[runtime_counts.lyr](runtime_counts.lyr), [runtime_events.lyr](runtime_events.lyr) and
+[runtime_counts.lyr](runtime_counts.lyr), [runtime_events.lyr](runtime_events.lyr),
+[runtime_trace.lyr](runtime_trace.lyr) and
 the program with one LF between them and compile the result with C0. If the first line
 of the program says `with floats`, also join the files of [floats.files](floats.files)
 after runtime_quotients.lyr, and if it ends in `with host` the files of a [recorded

@@ -1,6 +1,7 @@
 # B0 to WebAssembly
 
-Join one entry file, [wasm1.lyr](wasm1.lyr) or [wasi1.lyr](wasi1.lyr), with the
+Join one entry file, [wasm1.lyr](wasm1.lyr), [wasi1.lyr](wasi1.lyr),
+[poll.lyr](poll.lyr) or [worker.lyr](worker.lyr), with the
 modules that it imports and compile the unit with C0. The
 result consumes one [B0 image](../../../bootstrap/b0/) from standard input and
 writes a WebAssembly binary. It supports programs with one MiB of
@@ -9,11 +10,10 @@ asks for more. Check the process status before using the output. The reader
 validates all records before emission,
 including unreachable instructions. The limit is 81,920 instructions, although `lyr build` stops at 65,536. A
 longer image ends with exit 1 after the line `image limit`.
-[lower.lyr](lower.lyr) holds the validation and the lowering both targets share,
+[lower.lyr](lower.lyr) holds the validation and the lowering all targets share,
 and [templates.lyr](templates.lyr) the function bodies that every module has. Each
 entry file holds its target's types, imports, memory and exports, its
-Read and Write bodies and its generator, so neither emitter carries the
-other target's code. What a module may take of its host and give to it is
+Read and Write bodies and its generator. What a module may take of its host and give to it is
 decided by the [boundary modules](abi/README.md).
 
 On Linux x86-64, run these commands from the repository root. Check each command before continuing.
@@ -45,6 +45,20 @@ example writes the byte 65. The host supplies both imports even when the
 program never reads input. No WASI imports are used. A second invocation,
 reentry from an import, or invalid execution raises a WebAssembly trap.
 The module exposes only byte I/O. Halt discards any remaining operands.
+
+## Poll module
+
+Use [`lyr build --wasm-poll`](../../../build/web/poll.md) with full-dialect sources.
+Its B0 image requires [runtime_poll.lyr](../../../generate/runtime_poll.lyr).
+Read begins a private command. Write sends the command's bytes or passes
+ordinary output to the host. A timer suspends at an instruction boundary.
+The exported `poll(i32) -> i32` preserves the program counter, both stacks
+and the remaining fuel across waits. See the [host contract](../../../build/web/poll.md#host-contract).
+
+The [worker ABI](../../../build/web/workers.md#supply-a-host) replaces
+`env.wait` with `env.control` and exports private memory and three globals.
+The host copies these at a fork instruction. Both poll emitters share the
+dispatcher in [templates.lyr](templates.lyr).
 
 ## WASI Preview 1 command
 

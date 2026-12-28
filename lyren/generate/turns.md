@@ -222,12 +222,13 @@ complete. The word is a descriptor or says that the
 driver itself takes note of the answer. It knows nothing of programs or files. So a request of another
 kind needs a function that submits it and its answer, and no other way to wait.
 
-There are two drivers:
+The drivers choose when to advance the clock.
 
 | Driver | Where | How it waits |
 | --- | --- | --- |
 | [program_loop.lyr](program_loop.lyr) | A program of a user | It sleeps in the system until a descriptor is ready or the monotonic clock reaches the deadline: in `epoll_wait` on Linux, see [queue_process.lyr](../compiler/backends/native/queue_process.lyr), and elsewhere in `poll`, see [poll_process.lyr](../compiler/backends/native/poll_process.lyr) |
-| [runtime_events.lyr](runtime_events.lyr) | A test, as in the evaluator | Its clock is a number, which moves to the deadline at once. A program or a file has the answer of the recorded run when it is submitted |
+| [runtime_trace.lyr](runtime_trace.lyr) | A test, as in the evaluator | Its clock is a number, which moves to the deadline at once. A program or a file has the answer of the recorded run when it is submitted |
+| [runtime_poll.lyr](runtime_poll.lyr) | [Wasm poll](../build/web/poll.md) | It returns a ticket to the host and advances to the next deadline when the host resumes it |
 
 The driver of a program makes its queue for epoll with the first descriptor. If the
 system has none or refuses a descriptor, the driver closes the queue and uses `poll` from
@@ -316,6 +317,10 @@ This way waits alike with `epoll` and `poll`. A driver that hands accept, read a
 to io_uring can take its place, since the requests stay the same.
 
 ## Tasks on other workers
+
+The [Wasm worker build](../build/web/workers.md) uses the same scope
+budget with a narrower set of captures and results. Its [poll driver](poll_workers.lyr)
+joins by job ID. The system threads and pipes below apply to native programs.
 
 `with (scope n) (e)` lets up to `n - 1` tasks of `e` run at the same time as the rest of
 the program:

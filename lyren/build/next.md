@@ -16,6 +16,8 @@ To build and start one program, use `lyr run [--bin NAME | FILE.lyr] [-- args]`.
 - `lyr run app/main.lyr` selects a source file directly. You can also name
   [other files](#modules-and-files) before the entry file. `lyr check FILE.lyr`
   checks the unit alone. `lyr build FILE.lyr` writes a [native program](#native-programs).
+  Choose [`--wasm-poll`](#asynchronous-wasm) for a resumable Wasm module or
+  [`--world`](#components) for a component.
 - Pass arguments after `--`, as in `lyr run --bin main -- one "two words"`.
   The program starts in the directory where you invoked `lyr`. Its output and
   exit status reach the caller.
@@ -526,6 +528,20 @@ and status 2. The evaluator supports this call. Compare the
 [cli/program.lyr](../cli/program.lyr) joins the filters, and
 [its programs](../generate/program.md) have a page with the memory that they
 take and [how fast they are](../generate/program.md#speed).
+
+## Asynchronous Wasm
+
+`lyr build --wasm-poll [--workers] [--js|--types] FILE... [--out NAME.wasm]` builds the
+full-dialect unit with a `poll` export. The default output is
+`.work/next/NAME.wasm`, named after the last source. Add `--js` for
+`NAME.js` and `NAME.d.ts`, or `--types` for declarations for your own host.
+In an S0 workspace put `--dialect full` before `--wasm-poll`.
+
+Add [`--workers`](web/workers.md) to let numbered scopes start parallel
+forks with shared mutexes. With `--js` this also writes `NAME.worker.js`.
+The host acknowledges timer waits. The module has fixed memory and stacks,
+so the native sizing options do not apply. See the [two hosting
+examples](web/poll.md) for the JS Promise API and the raw Wasm contract.
 
 ## Components
 

@@ -1,0 +1,55 @@
+// Placement replay prints the provider events, heap count and outcome.
+let env.core.bool.(false, true)
+let env.core.num.(u32)
+let env.s0.io.(write)
+let env.s0.mem.(bytes)
+
+let print_room : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | m provider sign count -> (
+    let _ := print_label m (provider_record provider) 0;
+    let _ := write sign;
+    let _ := write 91;
+    let _ := machine_decimal m count;
+    let _ := write 93;
+    write 10
+  )
+
+// An event names the provider, then + for a grant, ! for a failed request or - for a
+// cleanup, then the payload: N when it holds a handle or a block, else its first word.
+let print_event : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | m provider sign layout first -> match provider = hidden_provider with
+      | true  -> 0
+      | false -> (
+      let _ := print_label m (provider_record provider) 0;
+      let _ := write sign;
+      let _ := match layout / 2 % 2 with
+        | 1 -> write 78
+        | _ -> match layout / 8 with
+          | 0 -> machine_decimal m first
+          | _ -> write 78;
+      write 10
+    )
+
+let machine_report : bytes -> u32 -> u32 :=
+  | m outcome -> (
+    let _ := machine_text m "heap " 0;
+    let _ := machine_decimal m (word_at m 8);
+    let _ := write 10;
+    match outcome with
+      | 1 -> report_failure m
+      | _ -> machine_text m "success\n" 0
+  )
+
+// With no external clock, advance immediately to the next deadline.
+let driver_wait : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | m seconds nanos idle -> match idle with
+    | 0 -> 0
+    | 2 -> 0
+    | _ -> (
+      let _ := set_word m (machine_loop_base + 4) seconds;
+      set_word m (machine_loop_base + 8) nanos
+    )
+
+let worker_mutex : bytes -> u32 -> u32 -> (u32, u32) :=
+  | m _ _ ->
+    (machine_fault m "shared mutex in a local run", 0)
