@@ -144,6 +144,12 @@ without the last slash.
 
 ## Add a contributor
 
+The [shared header](ui/shell.lyr) links to Contributors in both languages.
+At 1100 px and below the same link appears in the menu. The home footer
+also keeps its link. After a build, run
+`node --test --test-name-pattern="primary navigation" site/tests/ui.mjs`
+to check the links and current page in both languages.
+
 [people.lyr](ui/people.lyr) holds the people of `/contributors/` and `/ja/contributors/`:
 the name on GitHub, the role, one or two sentences in both languages and three commits.
 [contributors.lyr](ui/contributors.lyr) writes the page from it. Take what a person works on

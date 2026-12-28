@@ -34,3 +34,28 @@ test('keyboard selection keeps tabs, visible panels and focus synchronized', asy
   assert.deepEqual([a.tabIndex, b.tabIndex], [0, -1])
   app.dispose()
 })
+
+for (const [root, label] of [['', 'Contributors'], ['ja/', 'コントリビューター']]) {
+  test(`primary navigation and home footer link to ${label}`, () => {
+    const href = `/${root}contributors/`
+    const link = `<a href="${href}">${label}</a>`
+    const paths = ['', 'contributors/', 'learn/reading/', 'learn/hello/',
+      'playground/', 'ui/']
+    for (const path of paths) {
+      const page = file(root + path + 'index.html')
+      const nav = page.match(/<nav id="primary"[^>]*>([\s\S]*?)<\/nav>/)?.[1]
+      assert.ok(nav, root + path)
+      const current = [...nav.matchAll(/href="([^"]+)" aria-current="page"/g)]
+      const active = path ? [`/${root}${path}`] : []
+      assert.deepEqual(current.map(m => m[1]), active, root + path)
+      const links = nav.match(/<a href="[^"]*\/contributors\/"[^>]*>[^<]*<\/a>/g)
+      const expected = path === 'contributors/'
+        ? `<a href="${href}" aria-current="page">${label}</a>` : link
+      assert.deepEqual(links, [expected], root + path)
+      if (!path) {
+        const footer = page.match(/<footer>([\s\S]*?)<\/footer>/)?.[1]
+        assert.ok(footer?.includes(link), root + 'footer')
+      }
+    }
+  })
+}
