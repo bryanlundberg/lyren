@@ -1,8 +1,8 @@
 // Which declarations of the library a unit needs, see joined.lyr.
 //
 // A word names something of its own file, unless it stands behind a dot, as in vec.len, or
-// an import lists it. Then it counts for the modules whose name is the word in front of the
-// dot or of the list, since a module has no other name in a program. The words of an import
+// in a list behind one. Then it counts for the modules whose name is the word in front of
+// the dot or of the list, since a module has no other name in a program. The words of an import
 // that gives a name another one count for the whole unit.
 //
 // A set of words is a table of bytes, and the key of each word has the module that it
@@ -129,6 +129,7 @@ let note_line : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> (u32, u32) 
           | 9 when hash = 0  -> note_line b words whose (i + 1) end 0 front
           | 13 when hash = 0 -> note_line b words whose (i + 1) end 0 front
           | 47 when hash = 0 -> note_slash b words whose i end front
+          | 40 when hash = 0 -> note_group b words whose i end front
           | _ when in_word c -> (
             let longer := (hash + c) * 2654435769;
             note_line b words whose (i + 1) end longer front
@@ -145,6 +146,40 @@ let module_before : u32 -> u32 -> u32 -> u32 :=
   | sign whose name -> match sign with
     | 46 -> name
     | _  -> whose
+
+// A group behind a dot, as in list.(sum := fold), takes its names from the module in front
+// of it. The rest of the line reads them once more, for the file and for inner groups.
+let note_group : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | b words whose i end front -> (
+    let _ := match front = whose with
+      | true  -> 0
+      | false -> note_grouped b words front (i + 1) end 0 0;
+    note_line b words whose (i + 1) end 0 whose
+  )
+
+// Note each word from i on up to the parenthesis that ends the group, on any line. depth
+// counts the inner ones around i. A comment may hold a parenthesis of its own.
+let note_grouped : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b words from i end hash depth -> match i < end with
+    | false -> 0
+    | true  -> (
+      let next := word_step b i end;
+      match i < next with
+        | true  -> (
+          let longer := hash_letter b i next hash;
+          note_grouped b words from next end longer depth
+        )
+        | false -> (
+          let after := note_either words from hash from (i + 1);
+          match get (b, i) with
+            | 41 when depth = 0 -> 0
+            | 41                -> note_grouped b words from after end 0 (depth - 1)
+            | 40                -> note_grouped b words from after end 0 (depth + 1)
+            | 47 when starts_comment b i end false ->
+              note_grouped b words from (feed_from b i end) end 0 depth
+            | _ -> note_grouped b words from after end 0 depth
+        )
+    )
 
 let note_slash : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
   | b words whose i end front -> match starts_comment b i end (front = whose) with
