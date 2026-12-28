@@ -224,8 +224,7 @@ resumes behind even a literal, stops at an ending and finds the reference of
 [Suite 51](runs.lyr) reads [runs.txt](runs.txt). Each line is `NAME | MODULE | REQUEST |
 ANSWER`, a [request](../../../../coda/graph/README.md#run-a-module) to the interpreter
 and the whole answer. The answers were worked out from the rules by hand, including the
-fuel: `sum 5` takes two transitions before its loop, five in each round and two after
-it.
+fuel: `sum 5` takes two transitions before its loop, five a round and two after it.
 
 The lines of [actions.txt](actions.txt) have the same form. Their modules have
 [actions](../../../../coda/graph/README.md#actions) and run in both the interpreter and
