@@ -8,12 +8,12 @@
 // a few numbers can work out the rest, so none of them may guard a secret.
 let env.core.(
   arith.(bits),
-  bool.(bool),
+  bool.(bool, false, true),
   effect.(diverge),
   mem.(ref),
   num.(f64, i64, u32, u64),
 )
-let env.std.(hash, num.u32.(rotate_right), num.u64.(count_ones))
+let env.std.(hash, num.u64.(count_ones))
 
 // The number of a generator and its four words. The type is a new one, since a tuple of
 // numbers would copy. Only the functions below make one, as each generator reads the
@@ -66,19 +66,24 @@ let {pub} next : source -> (u64, source) :=
   | (source (_, a,     b,    c, d)) -> next_scrambled a b c d
 
 let next_mixed : u64 -> u64 -> (u64, source) :=
-  | state step -> (hash.mix (state + step), stepping (state + step) step)
+  | state step -> (
+    let next_state := state + step;
+    (hash.mix next_state, source (0, next_state, step, 0, 0))
+  )
 
 let next_permuted : u64 -> u64 -> (u64, source) :=
   | low odd -> (
     let high := pcg_step odd low;
-    (permuted high * 4294967296 + permuted low, streaming (pcg_step odd high) odd)
+    ((permuted high << 32) | permuted low, source (1, pcg_step odd high, odd, 0, 0))
   )
 
 // The 32 bits that PCG32 makes of its state: the highest five turn the ones below them.
 let permuted : u64 -> u64 :=
   | state -> (
     let word := u32 ((state ^ (state >> 18)) >> 27 & 0xffffffff);
-    u64 (rotate_right (u32 (state >> 59)) word)
+    let rot  := u32 (state >> 59);
+    let left := (0 - rot) & 31;
+    u64 ((word >> rot) | (word << left))
   )
 
 let next_scrambled : u64 -> u64 -> u64 -> u64 -> (u64, source) :=
@@ -132,12 +137,49 @@ let odd_step : u64 -> u64 :=
 // draws again where a number would favour some, less than twice on average, and no
 // number of draws is certain to be enough, which the effect says.
 let {pub} up_to : u64 -> source -> (u64, source) / diverge :=
-  | most s -> accepted most (ones_below most) (next s)
+  | most s -> (
+    let mask := ones_below most;
+    match s with
+      | source (0, state, step, _, _) -> accepted_mixed    most mask state step
+      | source (1, state, odd,  _, _) -> accepted_permuted most mask state odd
+      | source (_, a,     b,    c, d) -> accepted_scrambled most mask a b c d
+  )
 
-let accepted : u64 -> u64 -> (u64, source) -> (u64, source) / diverge :=
-  | most mask (word, s) -> match word & mask with
-    | n when n ≤ most -> (n, s)
-    | _               -> accepted most mask (next s)
+// The rejection loops inline each generator step so rejected draws stay in scalar
+// registers without tag dispatch or packing the 5-word source tuple.
+let accepted_mixed : u64 -> u64 -> u64 -> u64 -> (u64, source) / diverge :=
+  | most mask state step -> (
+    let next_state := state + step;
+    match (hash.mix next_state) & mask with
+      | n when n ≤ most -> (n, source (0, next_state, step, 0, 0))
+      | _               -> accepted_mixed most mask next_state step
+  )
+
+let accepted_permuted : u64 -> u64 -> u64 -> u64 -> (u64, source) / diverge :=
+  | most mask low odd -> (
+    let high       := pcg_step odd low;
+    let next_state := pcg_step odd high;
+    let word       := (permuted high << 32) | permuted low;
+    match word & mask with
+      | n when n ≤ most -> (n, source (1, next_state, odd, 0, 0))
+      | _               -> accepted_permuted most mask next_state odd
+  )
+
+let accepted_scrambled :
+  u64 -> u64 -> u64 -> u64 -> u64 -> u64 -> (u64, source) / diverge :=
+  | most mask a b c d -> (
+    let third  := c ^ a;
+    let fourth := d ^ b;
+    let next_a := a ^ fourth;
+    let next_b := b ^ third;
+    let next_c := third ^ (b << 17);
+    let next_d := fourth << 45 | fourth >> 19;
+    let b5     := b * 5;
+    let word   := (b5 << 7 | b5 >> 57) * 9;
+    match word & mask with
+      | n when n ≤ most -> (n, source (2, next_a, next_b, next_c, next_d))
+      | _               -> accepted_scrambled most mask next_a next_b next_c next_d
+  )
 
 // Ones from the highest bit of a number down.
 let ones_below : u64 -> u64 :=
@@ -152,11 +194,16 @@ let ones_below : u64 -> u64 :=
 
 // A number from one end to the other, both included, in whatever order they come.
 let {pub} between : i64 -> i64 -> source -> (i64, source) / diverge :=
-  | one other s when one ≤ other -> above one   (up_to (word other - word one)   s)
-  | one other s -> above other (up_to (word one   - word other) s)
+  | one other s -> (
+    let a := word one;
+    let b := word other;
+    match one ≤ other with
+      | true  -> above_word a (up_to (b - a) s)
+      | false -> above_word b (up_to (a - b) s)
+  )
 
-let above : i64 -> (u64, source) -> (i64, source) :=
-  | least (n, s) -> (number (word least + n), s)
+let above_word : u64 -> (u64, source) -> (i64, source) :=
+  | least (n, s) -> (number (least + n), s)
 
 // The bits of a signed number as a word, and back.
 let word : i64 -> u64 :=
@@ -164,22 +211,45 @@ let word : i64 -> u64 :=
   | n            -> u64 (n & 0x7fffffffffffffff)
 
 let number : u64 -> i64 :=
-  | n -> match n >> 63 with
-    | 0 -> i64 (n & 0x7fffffffffffffff)
-    | _ -> i64 (n & 0x7fffffffffffffff) + (-9223372036854775808)
+  | n -> (i64 (n & 0x7fffffffffffffff) | (i64 (n >> 63) << 63))
 
 // A number from 0 up to 1, without the 1: one of the 2^53 multiples of 2^-53.
+// Each arm inlines the generator step to avoid round-tripping source through memory.
 let {pub} unit : source -> (f64, source) :=
-  | s -> (
-    let (n, rest) := next s;
-    (fraction n, rest)
+  | (source (0, state, step, _, _)) -> (
+    let next_state := state + step;
+    (fraction (hash.mix next_state), source (0, next_state, step, 0, 0))
+  )
+  | (source (1, low, odd, _, _))    -> (
+    let high := pcg_step odd low;
+    (
+      fraction ((permuted high << 32) | permuted low),
+      source (1, pcg_step odd high, odd, 0, 0),
+    )
+  )
+  | (source (_, a, b, c, d)) -> (
+    let third  := c ^ a;
+    let fourth := d ^ b;
+    let b5     := b * 5;
+    (
+      fraction ((b5 << 7 | b5 >> 57) * 9),
+      source (
+        2,
+        a ^ fourth,
+        b ^ third,
+        third ^ (b << 17),
+        fourth << 45 | fourth >> 19,
+      ),
+    )
   )
 
+// The low 52 bits of n >> 11 form the fraction of a number in [0.5, 1).
+// Subtracting 0.5 when bit 63 is clear is exact by Sterbenz's lemma.
 let fraction : u64 -> f64 :=
   | n -> (
-    let above_one := bits.f64 (0x3ff0000000000000 + (n >> 12));
-    let last      := bits.f64 (0x3ca0000000000000 * (n >> 11 & 1));
-    above_one - 1.0 + last
+    let base := bits.f64 (0x3fe0000000000000 | ((n >> 11) & 0xfffffffffffff));
+    let half := bits.f64 (0x3fe0000000000000 & ((n >> 63) - 1));
+    base - half
   )
 
 // Whether something happens that has this probability: never at 0 or below, always at 1
