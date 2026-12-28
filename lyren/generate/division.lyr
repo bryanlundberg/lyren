@@ -31,9 +31,8 @@ let lower_division : bytes -> bytes -> u32 -> u32 -> (u32, u32) :=
           | _ when opposite (integer_type left_type) -> mistyped g b left
           | _ when opposite (right_type = left_type) ->
             failed_pair (mismatched g b right right_type left_type)
-          | _ when divisor = divisor_zero   -> mistyped g b right
-          | _ when divides_partly left_type -> not_lowered g at
-          | _ when wide_type left_type ->
+          | _ when divisor = divisor_zero -> mistyped g b right
+          | _ when wide_type left_type    ->
             divided_words g b left_type operation first second divisor at
           | _ when divisor = divisor_unread ->
             checked_division g b left_type operation first second at
@@ -46,15 +45,6 @@ let lower_division : bytes -> bytes -> u32 -> u32 -> (u32, u32) :=
           )
       )
   )
-
-// The runtime divides numbers of 64 and 128 bits. One of another width beyond a word
-// would need its quotient cut to that width.
-let divides_partly : u32 -> bool :=
-  | ty -> match is_sized ty with
-    | false -> false
-    | true  -> match integer_bits ty with
-      | 128 -> false
-      | _   -> wide_type ty
 
 let checked_division :
   bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
@@ -104,8 +94,10 @@ let emit_operation : bytes -> u32 -> u32 :=
     | _ -> emit_text g "rem"
 
 // Several words pass through no pair of a status and a value, so the divisor is
-// checked in a step of its own. Four words divide by a function of
-// runtime_quotients.lyr, which takes the operation and whether there is a sign.
+// checked in a step of its own. Two words divide as a u64 or an i64 and more as a u128
+// or an i128. A number of another width has zeros or copies of its sign above its bits,
+// so it is the same number there. Only the least one by -1 gives a quotient that needs
+// one bit more than the type has, so a signed quotient is cut to it.
 let divided_words :
   bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
   | g b ty operation first second divisor at -> (
@@ -113,28 +105,74 @@ let divided_words :
     let _     := match divisor = divisor_unread with
       | false -> 0
       | true  -> check_words g b second words at;
-    let low := begin_words g words at;
-    let _   := match true with
-      | _ when 2 < words -> (
-        let _ := emit_text    g "quad_divided m ";
-        let _ := emit_decimal g operation;
-        match signed_integer ty with
-          | true  -> emit_text g " 1"
-          | false -> emit_text g " 0"
-      )
-      | _ when signed_integer ty -> (
-        let _ := emit_text g "wide_signed_";
-        emit_operation g operation
-      )
-      | _ -> (
-        let _ := emit_text g "wide_";
-        emit_operation g (4 - operation % 2)
-      );
-    let _ := emit_values g b first  words;
-    let _ := emit_values g b second words;
-    let _ := emit_byte g 59;
-    (ty, low)
+    let low := begin_words g (words + words % 2) at;
+    let _   := emit_divider g ty operation words;
+    let _   := emit_filled g b ty first  words;
+    let _   := emit_filled g b ty second words;
+    let _   := emit_byte g 59;
+    match true with
+      | _ when opposite (signed_integer ty) -> (ty, low)
+      | _ when operation % 2 = 0            -> (ty, low)
+      | _ when type_span ty = 0             -> (ty, low)
+      | _                                   -> (ty, cut_words g b ty low words at)
   )
+
+// Four words divide by a function of runtime_quotients.lyr, which takes the operation
+// and whether there is a sign.
+let emit_divider : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | g ty operation words -> match true with
+    | _ when 2 < words -> (
+      let _ := emit_text    g "quad_divided m ";
+      let _ := emit_decimal g operation;
+      match signed_integer ty with
+        | true  -> emit_text g " 1"
+        | false -> emit_text g " 0"
+    )
+    | _ when signed_integer ty -> (
+      let _ := emit_text g "wide_signed_";
+      emit_operation g operation
+    )
+    | _ -> (
+      let _ := emit_text g "wide_";
+      emit_operation g (4 - operation % 2)
+    )
+
+// The words of an operand, and a fourth one above three.
+let emit_filled : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | g b ty operand words -> (
+    let _ := emit_values g b operand words;
+    match words % 2 with
+      | 0 -> 0
+      | _ -> match signed_integer ty with
+        | false -> emit_text g " 0"
+        | true  -> (
+          let _ := emit_text g " (0 - ";
+          let _ := emit_operand g b (operand + words - 1);
+          emit_text g " / 2147483648)"
+        )
+  )
+
+// New variables with the words from low on, the highest one cut to the type.
+let cut_words : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | g b ty low words at -> (
+    let result := begin_words g words at;
+    let _      := emit_byte g 40;
+    let _      := emit_listed g b low (words - 1);
+    let _      := emit_byte g 40;
+    let _      := emit_operand g b (low + words - 1);
+    let _      := emit_cut  g ty;
+    let _      := emit_text g ");";
+    result
+  )
+
+let emit_listed : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | g b operand count -> match count with
+    | 0 -> 0
+    | _ -> (
+      let _ := emit_operand g b operand;
+      let _ := emit_text g ", ";
+      emit_listed g b (operand + 1) (count - 1)
+    )
 
 let check_words : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
   | g b divisor words at -> (

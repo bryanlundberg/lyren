@@ -1,7 +1,7 @@
 # Programs of wide integers
 
-The [value programs](values.md) of `u128` and `i128`, and what the checker and
-the evaluator say of them.
+The [value programs](values.md) of `u128`, `i128` and the widths below them, and what
+the checker and the evaluator say of them.
 
 | Program | Shows | Observed |
 | --- | --- | --- |
@@ -24,11 +24,12 @@ the evaluator say of them.
 | quad_right | `i128 1 >> 1` shifts out the only set bit and copies a zero sign bit. | `value 0` |
 | quad_divided | The four divisions of `u128` and `i128` by inputs: digits that the highest words overestimate, every mix of signs, the least number by -1 and random pairs. | the lines that Python's integers give |
 | quad_proved | Divisors that a numeral, an arm for zero or a guard keeps from zero in functions without an effect, and an attempt around another one. | seven logs, then `value (true, false)` |
+| divide_between | The four divisions of types of 33 to 127 bits, which take two words, three or four: the edges of each type, the least number by -1, random pairs and a divisor of zero. | the lines that Python's integers give |
 | quad_zero | A divisor of zero after a log. | `log before`, then `fail zero_divisor` |
 
-The numbers in the `.out` files of quad_unsigned, quad_signed, quad_divided and
-quad_proved come from Python, whose integers have any size. The programs hold the pairs as numerals,
-so nothing computes them on the way.
+The numbers in the `.out` files of quad_unsigned, quad_signed, quad_divided,
+quad_proved and divide_between come from Python, whose integers have any size. The
+programs hold the pairs as numerals, so nothing computes them on the way.
 
 The checker accepts every program here that passes but quad_failed, which it
 leaves unsupported for an expression, and quad_refused, for its effects. It

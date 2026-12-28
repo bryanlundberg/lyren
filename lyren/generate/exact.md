@@ -7,6 +7,12 @@ cut to the rest after each operation, as a `u8` is. So a `u24` is one word and a
 two. A signed one keeps copies of its sign above its bits. The functions that a program
 writes for `u128` serve these widths too, as `sum_i33`.
 
+`div` and its siblings take a number of up to 64 bits as a `u64` or an `i64` and a
+longer one as a `u128` or an `i128`, since the zeros or signs above its bits make it the
+same number there. A remainder is smaller than its divisor and an unsigned quotient is
+no more than its dividend, so neither is cut. A signed quotient is, for the least number
+by -1.
+
 The numerals of a type below eight bits can cover it, so a match on a `u1` with arms for
 0 and 1 needs no other one.
 
@@ -38,7 +44,6 @@ shows.
 
 ## Not yet
 
-- `div` and its siblings of a type of 33 to 127 bits other than 64.
 - Integers of more than 128 bits, unsupported `name`.
 - Sums of exact numbers behind a let binding, as `y + 1` after `let y := nat x;`.
 - A cell of a `nat` or an `int`, as of a `u128`.
