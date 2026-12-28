@@ -72,10 +72,12 @@ it, since the processor keeps the result in its flags.
 
 [Wire v2](../graph/wire.md) puts each literal right in front of what uses it. So the
 literals that a switch hands to its edges stand between it and its comparison. Before
-allocation, [tests.lyr](tests.lyr) can move a comparison of two words past
-them. It can also pass other word operations that produce a single value
-without trapping or reading the comparison. The moved values change
-numbers, so every operand that names one follows.
+allocation, [tests.lyr](tests.lyr) moves the comparison past them if the
+processor can test it directly. All can test words, aarch64 can also test
+floats and x86-64 can test `flt` and `fle`. [upward.lyr](upward.lyr) puts loop
+literals before the same comparisons. A comparison can also pass a word operation
+that gives one value without trapping or reading it. All operands follow the
+new numbers of the moved values.
 
 The comparison must be defined in the body of this block and at least
 one more value must follow it. If the inputs end just before value `first`

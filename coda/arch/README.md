@@ -35,6 +35,7 @@ order the moves and close the branches. They ask a processor three questions.
 | | `keeper` | A spot for no value. Moves that form a circle keep one there |
 | `forms` | `operand`, `held` | Which operand an instruction holds as a literal, so that it needs no register for it |
 | | `writes_literals` | Whether each instruction can write a literal for itself |
+| | `can_test` | Which comparisons a switch can test directly |
 | | `subject`, `subject_of` | Whether a switch or a `check` takes over the comparison right in front of it, by its flags or as a part of the branch. The comparison then has no result |
 | `branches` | `step` | How many bytes the places in the code are apart |
 | | `wait` | Write a branch to a target that has no place yet. Its last four bytes carry a number |
