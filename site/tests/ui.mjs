@@ -70,6 +70,7 @@ for (const ja of [false, true]) {
   const title = ja ? 'コアチーム' : 'Core Team'
   const others = ja ? 'コントリビューター' : 'Contributors'
   const sponsor = ja ? 'スポンサーになる' : 'Sponsor'
+  const work = ja ? '主な貢献' : 'Selected work'
 
   test(`${title} groups profiles and links only public Sponsors listings`, () => {
     const html = file(root + 'contributors/index.html')
@@ -86,19 +87,38 @@ for (const ja of [false, true]) {
         const image = name === 'mizchi' ? photo : `https://avatars.githubusercontent.com/${name}?s=192`
         assert.ok(entry.includes(`<img src="${image}"`), name)
         const profiles = entry.match(/<ul class="profiles">([\s\S]*?)<\/ul>/)[1]
-        const links = [...profiles.matchAll(/<a href="(https:[^"]+)"\s+aria-label="([^"]+)">([^<]+)<\/a>/g)]
+        const anchors = /<a href="(https:[^"]+)"\s+aria-label="([^"]+)"(?: title="([^"]+)")?>(.*?)<\/a>/gs
+        const links = [...profiles.matchAll(anchors)].map(([, href, label, title, body]) => {
+          const text = body.replace(/<svg [^>]*aria-hidden="true".*?<\/svg>/s, '').trim()
+          if (href.startsWith('https://github.com/sponsors/')) assert.equal(text, sponsor)
+          if (title || href.startsWith('https://github.com/sponsors/')) {
+            assert.match(body, /<svg [^>]*aria-hidden="true"[^>]*>\s*<path /)
+          }
+          assert.ok(title || text)
+          assert.equal(label, (title ?? text) + ' · ' + name)
+          return { href, text: title ?? text }
+        })
         assert.equal(links.length, profiles.match(/<a /g).length)
-        for (const [, , label, text] of links) assert.equal(label, text + ' · ' + name)
-        assert.ok(links.some(([, href, , text]) =>
+        assert.ok(links.some(({ href, text }) =>
           href === 'https://x.com/' + (handles[name] ?? name) && text === 'X'), name)
-        const sponsors = links.filter(([, href]) => href.startsWith('https://github.com/sponsors/'))
-        assert.deepEqual(sponsors.map(([, href, , text]) => [href, text]),
-          name === 'takymt' ? [] : [[`https://github.com/sponsors/${name}`, sponsor]])
-        assert.ok(entry.includes(`/commits/main/?author=${name}"`))
-        assert.ok(entry.match(/\/lyren\/commit\/[a-f0-9]{12}"/g).length >= 4)
+        const sponsors = links.filter(({ href }) => href.startsWith('https://github.com/sponsors/'))
+        assert.deepEqual(sponsors, name === 'takymt' ? [] :
+          [{ href: `https://github.com/sponsors/${name}`, text: sponsor }])
+        const [visible, details] = entry.split('<details>')
+        assert.ok(details?.includes('</details>'), name)
+        const lead = visible.match(/<p>([^<]+)<\/p>\s*$/)[1].trim()
+        assert.match(lead, ja ? /^[^．]+．$/ : /^.+\.$/)
+        if (!ja) assert.ok(!lead.includes('. '), name)
+        assert.ok(!visible.includes('/lyren/commit/'))
+        const body = details.split('</details>')[0]
+        assert.ok(body.includes(`<summary aria-label="${work} · ${name}">${work}</summary>`))
+        assert.match(body, /<p>[^<]+<\/p>\s*<ul class="work">/)
+        assert.ok(body.includes(`/commits/main/?author=${name}"`))
+        assert.ok(body.match(/\/lyren\/commit\/[a-f0-9]{12}"/g).length >= 4)
       }
     }
     assert.equal(html.match(/href="https:\/\/github.com\/sponsors\//g).length, 9)
+    assert.equal(html.match(/\/lyren\/commit\/[a-f0-9]{12}"/g).length, 59)
   })
 }
 
