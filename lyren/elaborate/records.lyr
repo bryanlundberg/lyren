@@ -163,7 +163,8 @@ let field_named : bytes -> bytes -> u32 -> u32 -> u32 :=
 // Keep the latest projection of a place in a packed record, which may lie at
 // any address, for lend_place: a field of that record, or a part of such a
 // field that the path reaches without a loan. found is the type of the
-// receiver, and held the record that it holds or lends.
+// receiver, and held the record that it holds or lends. An index passes
+// the saved element of the array field, since its index may read other fields.
 let note_packed : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | b e node found held field -> (
     let receiver := unwrapped b (first_child b node);
@@ -175,21 +176,28 @@ let note_packed : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
     match within with
       | false -> 0
       | true  -> (
+        let element := match node_kind b node = tree_index with
+          | true  -> field
+          | false -> packed_element b e held field;
         let _ := store_word e elaborate_packed_place node;
-        store_word e elaborate_packed_field field
+        store_word e elaborate_packed_field element
       )
   )
 
-// Whether a component is lent from a product in a packed record. The settling
-// filter reads the alignment of a field from its written type and has no such rule
-// for a component.
-let packed_component : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> bool :=
-  | b e found held part receiver how -> match true with
-    | _ when how = use_consume -> false
-    | _ when how = use_discard -> false
-    | _ when opposite (type_kind e part = type_product) -> false
-    | _ when opposite (found = held) -> false
-    | _ -> load_word e elaborate_packed_place = unwrapped b receiver
+// A component keeps a shared label, which may have been written first on a
+// different type. Find its own ascription in the product that contains it.
+let packed_element : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b e held part -> match type_kind e part with
+    | 17 -> field_element e part
+    | _  -> (
+      let name := match type_kind e held with
+        | 6 -> first_child b (declaration_value e (type_first e held))
+        | _ -> field_name b (load_word e elaborate_packed_field);
+      let product := unwrapped b (next_sibling b name);
+      match node_kind b product = tree_tuple with
+        | true  -> explicit_field b (first_child b product) (component_label e part)
+        | false -> 0
+    )
 
 // Lend the place that an argument names to a call or a text hole. Chapter 23
 // forms no misaligned reference, so one in a packed record is lent only if its
@@ -210,12 +218,10 @@ let lend_place : bytes -> bytes -> u32 -> bool :=
 // shared use reads the field in place instead, so it need not copy: a text hole, see
 // renders, the next projection of a path, a callee, which is a function and copies, or
 // a ref input, which lends p for the call, see projected_place, so a mut loan of p in
-// the same call conflicts. Moving a field that does not copy would leave the rest of
-// the record live, and a mut input would hold an exclusive loan of the field's own
-// place: both need places inside a record, which this fragment lacks. A receiver whose
-// type is still unknown has no fields to choose from, and full Lyren waits until it is
-// known. Any other type without the field, a scalar or a record that declares no such
-// label, is a type error at the member.
+// the same call conflicts. An exclusive use needs a place that lend_field can write.
+// A receiver whose type is still unknown has no fields to choose from, and full Lyren
+// waits until it is known. Any other type without the field, a scalar or a record that
+// declares no such label, is a type error at the member.
 let project_field : bytes -> bytes -> u32 -> u32 -> u32 :=
   | b e node how -> (
     let receiver := first_child b node;
@@ -261,8 +267,6 @@ let project_field : bytes -> bytes -> u32 -> u32 -> u32 :=
           let _ := note_reason e reason_part held fields;
           reject_rule e rule_type (node_start b member)
         )
-      | _ when packed_component b e found held field receiver how ->
-        unsupported e missing_expression at
       | _ when how = use_exclusive -> (
         let _ := note_packed b e node found held field;
         lend_field b e node found (opened b e held (part_type e field) at) at longest

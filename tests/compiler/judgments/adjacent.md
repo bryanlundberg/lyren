@@ -253,6 +253,8 @@ The programs beside the scenarios of the [replay](README.md).
 | [linear_awaited](cases/linear_awaited.lyr) | linear_alone | An await while a linear value waits. A cancellation there may not consume it, so it is unsupported. |
 | [linear_lent](cases/linear_lent.lyr) | linear_alone | No chapter says whether `ref t` takes a loan of a `linear t`, so it is unsupported and no type error. |
 | [product_position](cases/product_position.lyr) | sum_pair_name | `p.0` is a component of a pair in full Lyren: unsupported, never a type error. A pattern takes the pair apart. |
+| [packed_position](cases/packed_position.lyr) | product_position | A loan of `t.q.1` still needs positional selection. |
+| [packed_product](cases/packed_product.lyr) | packed_position | Lending the whole product `t.q` needs an alignment the checker does not know. |
 | [layout_budget](cases/layout_budget.lyr) | judgments_max | The offset of a field after 8^4 bytes takes more steps than a layout query has: unsupported, and never the number of a walk that was cut short. |
 | [layout_queries](cases/layout_queries.lyr) | layout_budget | 64 queries of a nested record take more steps than those of a unit have together: `limit steps`, where the checker used to run out of native fuel and print nothing. |
 | [layout_forms](cases/layout_forms.lyr) | layout_queries | Two alignments of a record of 4^6 C records take more steps than a unit has: `limit steps`, where the checker used to run out of native fuel and print nothing. |

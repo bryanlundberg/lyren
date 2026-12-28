@@ -410,7 +410,8 @@ let packed_component_lent := (
       | (t : tight) -> peek t.q.b
     """,
   check := (
-    status := pending,
+    status := pass,
+    checker := next,
     verdict := reject,
     rule := type_mismatch,
     at := (line := 12, text := "t.q.b"),
@@ -489,4 +490,172 @@ let absent_spread_component := (
     at := (line := 5, text := "w"),
     message := "The product has no component w.",
   ),
+)
+
+// Chapter 24 permits loans at any byte, even of a zero-sized fin 1.
+let packed_byte_components := (
+  id := "TYP.PROD.183",
+  law := "R080",
+  source := raw """
+    let wide := (
+      q : (a : u8, b : u32, c : bool, d : fin 1),
+      n : u8
+    )
+
+    let tight := layout packed wide
+
+    let see : ref u8 -> ref bool -> ref (fin 1) -> u32 :=
+      | a c d -> 0
+
+    let change : mut u8 -> u32 :=
+      | a -> 0
+
+    let read : ref tight -> u32 :=
+      | t -> see t.q.a t.q.c t.q.d
+
+    let write : mut tight -> u32 :=
+      | t -> change (mut t.q.a)
+    """,
+  check := (status := pass, checker := next, verdict := accept,),
+)
+
+// An exclusive loan needs the same alignment as a shared one.
+let packed_component_exclusive := (
+  id := "TYP.PROD.184",
+  law := "R080",
+  source := raw """
+    let wide := (
+      q : (a : u8, b : u16),
+      n : u8
+    )
+
+    let tight := layout packed wide
+
+    let change : mut u16 -> u32 :=
+      | b -> 0
+
+    let write : mut tight -> u32 :=
+      | t -> change (mut t.q.b)
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := type_mismatch,
+    at := (line := 12, text := "t.q.b"),
+    message := "A u16 in a packed record may start at an odd address.",
+  ),
+)
+
+// Raising the alignment of the record leaves its fields where they were.
+// The first c in this unit has a different type.
+let aligned_packed_path := (
+  id := "TYP.PROD.185",
+  law := "R080",
+  source := raw """
+    let wide := (
+      tag : (c : u8,),
+      a   : (b : (c : u32,),)
+    )
+
+    let tight := layout (align 4) (layout packed wide)
+
+    let see : ref u32 -> u32 :=
+      | c -> 0
+
+    let read : ref tight -> u32 :=
+      | t -> see t.a.b.c
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := type_mismatch,
+    at := (line := 12, text := "t.a.b.c"),
+    message := "The inner c still needs four-byte alignment.",
+  ),
+)
+
+// Packing starts partway along this path.
+let packed_inside_plain := (
+  id := "TYP.PROD.186",
+  law := "R080",
+  source := raw """
+    let pair := new (
+      x : u64,
+      y : u8
+    )
+
+    let wide := (
+      n : u8,
+      q : pair
+    )
+
+    let outer := (p : layout packed wide,)
+
+    let see : ref u64 -> u32 :=
+      | x -> 0
+
+    let read : ref outer -> u32 :=
+      | t -> see t.p.q.x
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := type_mismatch,
+    at := (line := 17, text := "t.p.q.x"),
+    message := "The packed field p may place q at any byte.",
+  ),
+)
+
+// Only a loan into the packed record needs the alignment of the component.
+let packed_component_copied := (
+  id := "TYP.PROD.187",
+  source := raw """
+    let wide := (
+      q : (a : u8, b : u32),
+      n : u8
+    )
+
+    let tight  := layout packed wide
+
+    let raised := layout (align 4) tight
+
+    let see : ref u32 -> u32 :=
+      | x -> 0
+
+    let whole : ref tight -> ref raised -> u32 :=
+      | t r -> (
+        let x := t.q.b;
+        see x
+      )
+
+    let call : tight -> raised -> u32 :=
+      | t r -> whole t r
+
+    let plain : ref wide -> u32 :=
+      | t -> see t.q.b
+    """,
+  check := (status := pass, checker := next, verdict := accept,),
+)
+
+// The loan in q points outside the packed record, where x is aligned.
+let packed_component_link := (
+  id := "TYP.PROD.188",
+  source := raw """
+    let point := (x : u32,)
+
+    let wide  := (
+      q : (link : ref point,),
+      n : u8
+    )
+
+    let see : ref u32 -> u32 :=
+      | x -> 0
+
+    let read : ref (layout packed wide) -> u32 :=
+      | t -> see t.q.link.x
+    """,
+  check := (status := pass, checker := next, verdict := accept,),
 )

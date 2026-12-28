@@ -80,6 +80,13 @@ A label that the product lacks is a type error at the member, and no function in
 scope fills the gap, as [selections.lyr](../.x/tests/types/products/selections.lyr)
 shows.
 
+Inside a [packed record](layouts.md#explicit-layouts), a path such as `t.q.b`
+may copy the value of `b`. A `ref` or `mut` input may borrow it only when its
+written type has alignment one. The checker follows the selection to the
+component's own type, even when another product uses the same label.
+Borrowing [the whole product](../../tests/compiler/judgments/cases/packed_product.lyr)
+is unsupported while its alignment is unknown.
+
 `config.port` reads the component of a `let settings := new (port : u32, retries : u32)`
 too, as [chapter 2](../.x/spec/02-language.md) does. The value of a type of its own
 never copies, so the read leaves `config` where it is, and a move takes all of it, as
@@ -187,11 +194,10 @@ value holds has no known part in the type of a function's result, so a move of w
 lends is unsupported while the value lives. A default in `new (w : u8, h : u8 := 3)` is
 unsupported in the type itself.
 
-An update of a component is unsupported. So are moving
-a component that does not copy out of `p`, a `mut` input of one, one lent from a
-product in a packed record, and components of which only some have a label, a type whose
-component names an earlier label, as `(n : nat, i : fin n)`, and a component that
-states its type in a constant with a signature, as `x : u8 := 1` in
+An update of a component is unsupported. So are moving a component that does
+not copy out of `p`, a product with labels on only some components, a type
+whose component names an earlier label, as `(n : nat, i : fin n)`, and a component
+that states its type in a constant with a signature, as `x : u8 := 1` in
 `let p : (x : u8,) := (x : u8 := 1,)`, since no chapter says what it means there.
 
 `let pair := (u8, u8)` is a product of two constructors, which
