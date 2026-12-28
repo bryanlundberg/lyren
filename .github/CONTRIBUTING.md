@@ -267,7 +267,9 @@ bindings that merely pass a result along.
   Keep a line intact when wrapping would change exact bytes in a fixture.
 - The workspace task `layout` runs `lyr fmt --check` on every source and page, and
   `lyr fmt --write` repairs what it names. A fixture whose bytes a test needs
-  stands in `fixtures` of the [root](../.config.lyr).
+  stands in `fixtures` of the [root](../.config.lyr). In a pull request
+  [autofix.ci](workflows/autofix.yml) pushes that repair as a commit of its own, but
+  for pages below `.github`. Fetch it before your next push.
 - The workspace task `lint_code_width` runs the [width rule](../.x/lint/code_width.lyr).
   It reads the `lyr` blocks of Markdown too. No source directive is needed.
   Keep new files free of lint headers.

@@ -89,8 +89,8 @@ The [Nix workflow](../.github/workflows/nix.yml) also builds a new project on Li
 
 Run `nix fmt` or `./x dev -c treefmt` to format Nix files. Add `--ci` to the latter
 to check formatting. The [autofix.ci workflow](../.github/workflows/autofix.yml)
-uses the same formatter. Applying fixes to pull requests requires the
-[autofix.ci GitHub App](https://autofix.ci/).
+runs the same formatter and `lyr fmt --write` on pull requests. Applying fixes to
+them requires the [autofix.ci GitHub App](https://autofix.ci/).
 
 ## On Apple silicon
 
