@@ -53,7 +53,7 @@ backup: absent.txt: there is no such file
 | `remove_dir_all path` | both | Removes a directory and all that is in it. It goes along no link, also if [another program](#another-program-in-the-same-tree) puts one there meanwhile |
 | `read_dir path` | `fs.read` | The names in a directory, for `entries` |
 | `entries step made found` | that of `step` | Gives the kind and the name of each entry to `step`, one after another |
-| [`glob pattern path`](#matching-names) | `fs.read`, `alloc`, `fail oom` | The paths of the matching entries in one directory, in text order |
+| [`glob pattern path`](#matching-names) | `fs.read`, `alloc`, `fail oom` | The matching paths below a directory, in text order |
 | `metadata path` | `fs.read` | The `facts` of what stands there or where a link leads |
 | `symlink_metadata path` | `fs.read` | The `facts` of the link itself |
 | `exists`, `is_file`, `is_dir`, `is_symlink` | `fs.read` | A `bool`, which is `false` if the system does not tell |
@@ -90,16 +90,23 @@ it only reads, which is an effect error.
 
 `fs.glob "*.lyr" "src"` reads `src` once. If it holds `b.lyr`, `a.lyr`, `notes.txt` and
 a directory `lib` with `c.lyr` in it, the answer is `ok` with the two paths `src/a.lyr`
-and `src/b.lyr`, in that order.
+and `src/b.lyr`, in that order. In the same directory `fs.glob "*/*.lyr" "src"`
+gives only `src/lib/c.lyr`.
 
 - [`text.matches`](../next/text.md) tests the whole name of each entry. A `*` stands
   for any text, even the empty text. Every other character stands for itself.
-- Names that start with a dot count too. Directories and links can match, but the
-  search never enters them. A name contains no `/`, so `lib/*` matches nothing.
-- Each path is [`path.join`](path.md) of the name and the directory. The result owns
+- Each `/` starts another name. Only a matching directory can supply it. The search
+  takes names from `read_dir`, which leaves out `.` and `..`. An empty part, as in
+  `/lib`, `lib//a` or `lib/`, matches no name. Names that start with a dot count.
+- The last part can match a file, a directory or a link. The search skips links on
+  the way down. If the [kind is missing](../../../tests/next/fs/kinds.run), it asks
+  `symlink_metadata`. The starting path follows links as `read_dir` does. Another
+  program can replace an entry between a lookup and a read.
+- Each path is [`path.join`](path.md) of the name and its directory. The result owns
   the strings and sorts them by [`cmp.texts`](../next/README.md#orders).
-- No matches give `ok` with an empty list. If `read_dir` fails, its error passes
-  through. Even a literal name [requires a read](../../../tests/next/fs/unread.lyr).
+- No matches give `ok` with an empty list. An error reading a directory or looking
+  up a kind [ends the search](../../../tests/next/fs/denied.run), even after a match.
+  Even a literal name [requires a read](../../../tests/next/fs/unread.lyr).
 
 ## A file piece by piece
 
