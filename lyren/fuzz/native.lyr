@@ -16,12 +16,19 @@ let fuzz_native_pages := "\x02"
 // Three steps of six statements, see program.lyr.
 let fuzz_native_drawn := 18
 
+// Where the heap of a drawn program starts in its module: 320 bytes below the end
+// of the two pages that the ballast of program.lyr leaves. A change of next_coda
+// that moves it, such as one of its frames or its texts, has to be met by a change
+// of the ballast, or a lost box and oom would mean nothing.
+let fuzz_native_heap := "[\"const\",\"i32\",38848]"
+
 // What a program gave: the status of its process, its stdout and its stderr.
 let fuzz_native_gave := new (u32, u32, u32)
 
 // What a run of both sides came to. A failure has a kind, by which a smaller
 // program is held to the same failure, and what to print about it. The kind of
-// another stdout is 1 and that of a filter's fault 2. A status of a process is
+// another stdout is 1, that of a filter's fault 2 and that of a heap at another
+// place 3. A status of a process is
 // below 65,536, so 65,536 and the status of the native program is one kind, and
 // 131,072 and a status that no drawn program gives to lyr is another.
 let fuzz_native_end := (
@@ -42,13 +49,21 @@ let fuzz_native_once : u32 -> u32 -> u32 :=
     match fuzz_native_judge source with
       | fuzz_ended end -> fuzz_native_leave end
       | fuzz_broke (kind, _) -> (
-        let dropped := fuzz_native_shrink seed kind 0 0 0;
-        let laps    := fuzz_native_fewer seed kind    dropped;
-        let smaller := fuzz_native_draw  seed dropped laps;
-        let _       := log smaller;
-        let _       := fuzz_native_judge smaller |> fuzz_native_told;
+        // No smaller program moves the heap back.
+        let smaller := match kind with
+          | 3 -> source
+          | _ -> fuzz_native_smallest seed kind;
+        let _ := log smaller;
+        let _ := fuzz_native_judge smaller |> fuzz_native_told;
         fuzz_stop target seed smaller
       )
+  )
+
+let fuzz_native_smallest : u32 -> u32 -> u32 :=
+  | seed kind -> (
+    let dropped := fuzz_native_shrink seed kind 0 0 0;
+    let laps    := fuzz_native_fewer seed kind dropped;
+    fuzz_native_draw seed dropped laps
   )
 
 // The source that a seed draws without the statements that dropped names, with
@@ -148,7 +163,24 @@ let fuzz_native_front : bytes -> u32 -> fuzz_native_object :=
     | finished image  -> match ask "lsp_check" "M" [image] with
       | stopped verdict -> fuzz_native_without "lsp_check" verdict
       | finished marked ->
-        fuzz_native_module target [literal fuzz_native_pages, marked, image]
+        fuzz_native_room target [literal fuzz_native_pages, marked, image]
+
+// Only the JSON of a module can be searched, so next_coda writes it once for this.
+let fuzz_native_room : bytes -> [u32] -> fuzz_native_object :=
+  | target texts -> match ask "next_coda" "P" texts with
+    | stopped verdict -> fuzz_native_without "next_coda" verdict
+    | finished module ->
+      match mentions (buffer module) fuzz_native_heap with
+        | true  -> fuzz_native_module target texts
+        | false -> no_object (fuzz_broke (3, fuzz_native_moved 0))
+
+let fuzz_native_moved : u32 -> u32 :=
+  | _ -> (
+    let what := literal "next_coda starts the heap of this program at another ";
+    let why  := literal "place than lyr fuzz native expects. ";
+    let see  := literal "See lyren/fuzz/program.lyr.\n";
+    cat what why see
+  )
 
 // As in lyr build, a module that Wire v2 cannot hold, or of which it gives no
 // object, goes once more in JSON.

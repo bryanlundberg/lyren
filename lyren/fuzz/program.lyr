@@ -1,5 +1,5 @@
 // The program generator of lyr fuzz native. It reads "SEED", or "SEED DROPPED
-// TURNS", and writes one program of the next dialect that owns memory. The same
+// TURNS HELD", and writes one program of the next dialect that owns memory. The same
 // input always gives the same program.
 //
 // The program has three steps of six statements. A turn runs the steps. Behind
@@ -7,10 +7,15 @@
 // a block that was given back twice shows as a wrong number.
 //
 // lyr fuzz native gives the program two pages of memory, and main holds arrays
-// in boxes while the turns run: five of 16 KiB and one each of 8, 2 and 1 KiB.
-// About 300 bytes of the heap are left, room for some 40 boxes of a u32. So a
-// box that is lost in one turn of six ends a run of 300 turns with oom. The
+// in boxes while the turns run: five of 16 KiB and one each of 8 KiB, 1 KiB, 512
+// and 256 bytes. That leaves 320 bytes of the heap, room for 40 boxes of a u32.
+// So a box that is lost in one turn of six ends a run of 300 turns with oom. The
 // evaluator allows the steps for about a thousand turns, three times as many.
+//
+// next_coda starts the heap behind the frames and behind the room of every
+// string literal of the source. So each log line of a statement is one of those
+// in say, which every program has in full, and native.lyr refuses to judge a
+// program whose heap starts elsewhere.
 //
 // Each statement draws from a seed of its own, and bit i of DROPPED leaves out
 // statement i. That is how a failing program becomes smaller: the other
@@ -48,12 +53,13 @@ let main : u32 -> u32 :=
     let _       := put4 (b, seed, first);
     let dropped := number 0;
     let turns   := number 0;
+    let held    := number 0;
     let _       := preamble 0;
     let _       := each_step b 0 dropped;
     let _       := turn_function b;
-    main_function b (match turns with
+    main_function (match turns with
       | 0 -> 300
-      | _ -> turns)
+      | _ -> turns) held
   )
 
 // The next decimal number of the input, up to a space or the end.
@@ -247,14 +253,22 @@ let mine : bytes -> bytes -> u32 :=
   | b letter -> name letter (get4 (b, here))
 
 // A log line in the last two turns only, or a long loop would print forever.
-let note : bytes -> bytes -> u32 :=
-  | b text -> (
-    let _ := show "match n < 3 with | true -> log \"";
-    let _ := name "s" (get4 (b, step));
-    let _ := name "." (get4 (b, here));
-    let _ := show text;
-    show "\" | false -> ()"
+let note : bytes -> u32 -> u32 :=
+  | b word -> (
+    let own := get4 (b, step) * statements + get4 (b, here);
+    let _   := show "match n < 3 with | true -> say ";
+    let _   := decimal (own * 4 + word);
+    show " | false -> ()"
   )
+
+// The four lines that a statement may log, as say numbers them.
+let say_in     := 0
+
+let say_failed := 1
+
+let say_even   := 2
+
+let say_odd    := 3
 
 let turn_function : bytes -> u32 :=
   | _ -> (
@@ -274,8 +288,10 @@ let turn_steps : u32 -> u32 :=
       turn_steps (i + 1)
     )
 
-let main_function : bytes -> u32 -> u32 :=
-  | _ turns -> (
+// held boxes of a u32 more than the statements own stay until the program ends.
+// lyr fuzz asks for none, and its suite measures the free heap with them.
+let main_function : u32 -> u32 -> u32 :=
+  | turns held -> (
     let _ := show "\nlet main : () -> u32";
     let _ := show row;
     let _ := show "  | () -> (\n";
@@ -283,6 +299,8 @@ let main_function : bytes -> u32 -> u32 :=
     let _ := show "    let b := rest ();\n";
     let _ := show "    let c := fine ();\n";
     let _ := show "    let d := finer ();\n";
+    let _ := show "    let e := finest ();\n";
+    let _ := each_held 0 held;
     let _ := show "    let v := turn ";
     let _ := decimal turns;
     let _ := show " 0;\n";
@@ -290,8 +308,18 @@ let main_function : bytes -> u32 -> u32 :=
     let _ := show "    let _ := drop b;\n";
     let _ := show "    let _ := drop c;\n";
     let _ := show "    let _ := drop d;\n";
+    let _ := show "    let _ := drop e;\n";
     show "    v\n  )\n"
   )
+
+let each_held : u32 -> u32 -> u32 :=
+  | i held -> match held - i with
+    | 0 -> 0
+    | _ -> (
+      let _ := name "    let x" i;
+      let _ := show " := box (u32 0);\n";
+      each_held (i + 1) held
+    )
 
 // The boxes that main holds, so that little of the two pages is left.
 let ballasts := 5

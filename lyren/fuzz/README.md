@@ -77,9 +77,16 @@ The program has two pages of memory. Two things make a wrong drop visible:
 - Behind each statement it makes two new boxes and mixes both into its result,
   so a block that was given back twice gives a wrong number.
 - `main` holds arrays in boxes while the loop runs: five of 16 KiB and one each
-  of 8, 2 and 1 KiB. About 300 bytes of the heap are left, so a box that is
-  lost in one turn of six ends a run of 300 turns with `oom`. The evaluator has
-  no such limit.
+  of 8 KiB, 1 KiB, 512 and 256 bytes. 320 bytes of the heap are left, so a box
+  that is lost in one turn of six ends a run of 300 turns with `oom`. The
+  evaluator has no such limit.
+
+`next_coda` starts the heap behind the frames and behind the room of every
+string literal of the source. So the log lines of all statements are literals of
+one function, `say`, which every program has in full. The target looks for the
+start of the heap in the module and fails a program whose heap is elsewhere with
+a line that says so, before a change of the frames or the texts could show as
+`oom`.
 
 The evaluator has to give a value: a drawn program catches all that it can fail
 with but `oom`, so another end of an accepted program is a failure by itself.
