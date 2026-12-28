@@ -80,7 +80,7 @@ let bits_read := (
       )
     """,
   check := (status := pass, checker := next, verdict := accept,),
-  execute := (status := pass, value := "(5, 63, 4)", native := pending),
+  execute := (status := pass, value := "(5, 63, 4)", native := pass),
 )
 
 // blue starts at the third bit of the second byte.
@@ -171,4 +171,203 @@ let lent_copy := (
       )
     """,
   check := (status := pass, checker := next, verdict := accept,),
+)
+
+// Signed and unsigned bit fields across byte boundaries keep their signs and values
+// in memory.
+let signed_bits_array := (
+  id := "TYP.LAYOUT.608",
+  source := raw """
+    let header := (
+      a : i5,
+      b : u6,
+      c : i7,
+      d : u14,
+    )
+
+    let wire := layout packed header
+
+    let main :=
+      | () -> (
+        let xs := [
+          wire (a := -13, b := 45, c := -61, d := 12345),
+          wire (a := 15,  b := 0,  c := 63,  d := 16383),
+        ];
+        (
+          xs[0].a,
+          xs[0].b,
+          xs[0].c,
+          xs[0].d,
+          xs[1].a,
+          xs[1].b,
+          xs[1].c,
+          mem.size_of wire,
+        )
+      )
+    """,
+  check := (status := pass, checker := next, verdict := accept,),
+  execute := (
+    status := pass,
+    value := "(-13, 45, -61, 12345, 15, 0, 63, 4)",
+    native := pass,
+  ),
+)
+
+// A 63-bit signed bit field starting at bit 7 crosses nine bytes cleanly.
+let wide_bits_array := (
+  id := "TYP.LAYOUT.609",
+  source := raw """
+    let wide := (
+      pad : u7,
+      big : i63,
+      end : u2,
+    )
+
+    let wire := layout packed wide
+
+    let main :=
+      | () -> (
+        let xs := [
+          wire (pad := 85, big := -4611686018427387904, end := 3),
+          wire (pad := 42, big := 4611686018427387903,  end := 2),
+        ];
+        (xs[0].pad, xs[0].big, xs[0].end, xs[1].big, mem.size_of wire)
+      )
+    """,
+  check := (status := pass, checker := next, verdict := accept,),
+  execute := (
+    status := pass,
+    value := "(85, -4611686018427387904, 3, 4611686018427387903, 9)",
+    native := pass,
+  ),
+)
+
+// A packed bit field record crosses function boundaries and cell replacement intact.
+let bits_function_and_cell := (
+  id := "TYP.LAYOUT.610",
+  source := raw """
+    let color := (
+      red   : u5,
+      green : u6 := 63,
+      blue  : u5,
+    )
+
+    let wire := layout packed color
+
+    let make : u5 -> u5 -> wire :=
+      | r b -> wire (red := r, blue := b)
+
+    let read_green : ref (layout packed color) -> u6 :=
+      | w -> w.green
+
+    let main :=
+      | () -> (
+        let c   := cell (make 3 5);
+        let old := cell.replace c (wire (red := 1, green := 2, blue := 3));
+        let cur := cell.get c;
+        (old.red, read_green old, old.blue, cur.red, cur.green, cur.blue)
+      )
+    """,
+  check := (status := pass, checker := next, verdict := accept,),
+  execute := (status := pass, value := "(3, 63, 5, 1, 2, 3)", native := pass),
+)
+
+// A trailing bool after bit fields keeps its niche inside an option.
+let bits_niche_option := (
+  id := "TYP.LAYOUT.611",
+  source := raw """
+    let tagged := (
+      a    : u5,
+      b    : u6,
+      flag : bool,
+    )
+
+    let wire := layout packed tagged
+
+    let main :=
+      | () -> (
+        let xs : array (option wire) 2 := [
+          none,
+          some (wire (a := 21, b := 45, flag := true)),
+        ];
+        match xs[1] with
+          | some w -> (w.a, w.b, w.flag, mem.size_of wire, mem.size_of (option wire))
+          | none   -> (0, 0, false, 0, 0)
+      )
+    """,
+  check := (status := pass, checker := next, verdict := accept,),
+  execute := (status := pass, value := "(21, 45, true, 3, 3)", native := pass),
+)
+
+// Returning a bit field layout directly formats as its underlying record.
+let bits_returned_value := (
+  id := "TYP.LAYOUT.612",
+  source := raw """
+    let color := (
+      red   : u5,
+      green : u6 := 63,
+      blue  : u5,
+    )
+
+    let wire := layout (align 4) (layout packed color)
+
+    let main :=
+      | () -> wire (red := 3, blue := 5)
+    """,
+  check := (status := pass, checker := next, verdict := accept,),
+  execute := (
+    status := pass,
+    value := "color (red 3, green 63, blue 5)",
+    native := pass,
+  ),
+)
+
+// Out-of-order labels are rejected when constructing a packed bit field record.
+let bits_wrong_order := (
+  id := "TYP.LAYOUT.613",
+  source := raw """
+    let color := (
+      red   : u5,
+      green : u6 := 63,
+      blue  : u5,
+    )
+
+    let wire := layout (align 4) (layout packed color)
+
+    let main :=
+      | () -> wire (blue := 5, red := 3)
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := type_mismatch,
+    at := (line := 10, text := "red"),
+    message := "Give each field in the order of the declaration.",
+  ),
+)
+
+// A packed bit field layout does not convert implicitly to its plain record.
+let bits_to_plain := (
+  id := "TYP.LAYOUT.614",
+  source := raw """
+    let color := (
+      red   : u5,
+      green : u6 := 63,
+      blue  : u5,
+    )
+
+    let wire := layout packed color
+
+    let bad : wire -> color :=
+      | w -> w
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := type_mismatch,
+    at := (line := 10, text := "-> w"),
+    message := "No implicit conversion joins wire and color.",
+  ),
 )
