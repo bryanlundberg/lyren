@@ -1,118 +1,105 @@
-// Compare what the next-dialect checker said about each construction row
-// with the row's expect field. Standard input holds one line per fixture,
-// `<id> <verdict>` as the checker's filters printed it, then the rows of
-// lyren/.x/tests/defaults.jsonl and the adjacent cases, then the
-// fixtures. The verdict's word must spell the row's status. An adjacent
-// case also names the rule of a rejection or the missing feature of an
-// unsupported program. An accepted scenario row also
-// ran in the evaluator, whose observation follows its verdict and must be
-// a completed run. The listing keeps each rule and run, so rows.txt pins
-// them.
-let env.core.bool.(false, true)
-let env.core.num.(u32)
-let env.s0.io.(write)
-let env.s0.mem.(alloc, bytes, get)
+// Suite 39. The S0 entry supplies spans from the shared JSONL reader and
+// prints the selected part of each verdict. Span ends are exclusive.
+let env.core.(
+  array.(slice),
+  bool.(bool, decide_bool, false, true),
+  effect.(diverge),
+  num.(u32),
+  text.(bytes),
+)
+
+let {pub} verdict_result := (
+  | wrong_status
+  | wrong_rule
+  | incomplete_run
+  | show_until u32
+)
+
+// The line, the fixture id and the verdict word have different delimiters.
+let part := (
+  | whole_line
+  | row_id
+  | verdict_word
+)
+
+let boundary : part -> u32 -> bool :=
+  | _ 10            -> true
+  | row_id 58       -> true
+  | row_id 32       -> true
+  | verdict_word 32 -> true
+  | verdict_word 64 -> true
+  | _ _             -> false
+
+let part_end : bytes -> part -> u32 -> u32 -> u32 / diverge :=
+  | input kind i stop when i < stop ∧ i < slice.len input -> (
+    match boundary kind (u32 input[i]) with
+      | true  -> i
+      | false -> part_end input kind (i + 1) stop
+  )
+  | _ _ _ stop -> stop
 
 // The first line that starts with a brace, or n.
-let first_row : bytes -> u32 -> u32 -> u32 :=
-  | input i n -> match i with
-    | _ when i < n -> match get (input, i) with
+let {pub} first_row : bytes -> u32 -> u32 -> u32 / diverge :=
+  | input i n when i < n ∧ i < slice.len input -> (
+    match input[i] with
       | 123 -> i
-      | _   -> first_row input (line_end input i n + 1) n
-    | _            -> n
+      | _   -> first_row input (part_end input whole_line i n + 1) n
+  )
+  | _ _ n -> n
 
-// The verdict that follows the id in its line, or an empty span at stop.
-let verdict_of : bytes -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
-  | input i stop id id_stop -> match i with
-    | _ when i < stop -> (
-      let finish  := line_end input i stop;
-      let spelled := name_end input i finish;
-      match spelled with
-        | _ when same_spans input i spelled id id_stop -> (spelled + 1, finish)
-        | _ -> verdict_of input (finish + 1) stop id id_stop
-    )
-    | _               -> (stop, stop)
+let bytes_match : bytes -> u32 -> bytes -> u32 -> u32 -> bool / diverge :=
+  | _ _ _ _ 0 -> true
+  | a i b j left when i < slice.len a ∧ j < slice.len b -> (
+    match decide_bool (a[i] = b[j]) with
+      | true  -> bytes_match a (i + 1) b (j + 1) (left - 1)
+      | false -> false
+  )
+  | _ _ _ _ _ -> false
 
-// A verdict word ends at a space, at the offset sign or with its line.
-let word_end : bytes -> u32 -> u32 -> u32 :=
-  | input i stop -> match i with
-    | _ when i < stop -> match get (input, i) with
-      | 32 -> i
-      | 64 -> i
-      | _  -> word_end input (i + 1) stop
-    | _               -> stop
+let same_part : bytes -> u32 -> u32 -> (u32, u32) -> bool / diverge :=
+  | input i stop (start, end) when stop - i = end - start ->
+    bytes_match input i input start (stop - i)
+  | _ _ _ _ -> false
 
-// Return the end of what the listing shows: the verdict's word and detail,
-// or the whole line of a scenario row that ran.
-let compare_verdict : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | input start stop said said_end -> (
-    let (status, status_end) := text_field input "\"status\"" start stop;
-    let (named, named_end) := text_field input "\"rule\"" start stop;
-    let (rule, rule_end) := match named_end - named with
-      | 0 -> text_field input "\"feature\"" start stop
-      | _ -> (named, named_end);
-    let (case, case_end) := text_field input "\"neighbor\"" start stop;
-    let verb := word_end input said said_end;
-    let noun := match said_end - verb with
+// Stop at the end of the id's own line even if the verdict is missing.
+let {pub} verdict_of : bytes -> u32 -> u32 -> (u32, u32) -> (u32, u32) / diverge :=
+  | input i stop id when i < stop -> (
+    let finish  := part_end input whole_line i stop;
+    let spelled := part_end input row_id     i finish;
+    match same_part input i spelled id with
+      | true  -> (spelled + 1, finish)
+      | false -> verdict_of input (finish + 1) stop id
+  )
+  | _ _ stop _ -> (stop, stop)
+
+// Keep the rule or feature but drop the offset. An accepted scenario must
+// have a completed run, and the listing keeps that entire observation.
+let {pub} compare_verdict :
+  bytes -> (u32, u32) -> (u32, u32) -> (u32, u32) -> bool -> bytes -> bytes ->
+    verdict_result / diverge :=
+  // A bare id has no separator. Reject it before subtracting span ends.
+  | _ (said, stop) _ _ _ _ _ when stop < said -> wrong_status
+  | input (said, stop) status rule adjacent accepted entries -> (
+    let verb := part_end input verdict_word said stop;
+    let noun := match stop - verb with
       | 0 -> verb
-      | _ -> word_end input (verb + 1) said_end;
-    let same_rule := match rule_end - rule with
-      | 0 -> true
-      | _ -> same_spans input (verb + 1) noun rule rule_end;
-    let ran := match said_end - verb with
-      | 0 -> false
-      | _ -> spells input " entries " verb 0;
-    let accepted := same_text input said verb "accepted";
+      | _ -> part_end input verdict_word (verb + 1) stop;
+    let (start, end) := rule;
+    let status_ok := same_part input said verb status;
+    let rule_ok   := match start < end with
+      | true  -> verb < stop ∧ same_part input (verb + 1) noun rule
+      | false -> true;
+    let runs := match decide_bool (verb - said = slice.len accepted) with
+      | true  -> bytes_match input said accepted 0 (slice.len accepted)
+      | false -> false;
     match true with
-      | _ when opposite (same_spans input said verb status status_end) ->
-        fail_replay "verdict" "differs from the status"
-      | _ when opposite same_rule -> fail_replay "verdict" "names another rule"
-      | _ when opposite accepted  -> noun
-      | _ when case < case_end    -> noun
-      | _ when ran                -> said_end
-      | _                         -> fail_replay "run" "did not complete"
-  )
-
-let check_row : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | input start stop rows fixtures n -> (
-    let (id, id_stop) := text_field input "\"id\"" start stop;
-    let found := find_fixture input fixtures n id id_stop;
-    let (said, said_end) := verdict_of input 0 rows id id_stop;
-    let _ := print_span input id id_stop;
-    let _ := write 32;
-    match true with
-      | _ when found = n -> (
-        let _ := print_text "pending\n" 0;
-        0
+      | _ when ¬status_ok -> wrong_status
+      | _ when ¬rule_ok   -> wrong_rule
+      | _ when adjacent   -> show_until noun
+      | _ when runs -> (
+        match bytes_match input verb entries 0 (slice.len entries) with
+          | true  -> show_until stop
+          | false -> incomplete_run
       )
-      | _ when said = said_end -> fail_replay "verdict" "missing for a fixture"
-      | _ -> (
-        let shown := compare_verdict input start stop said said_end;
-        let _     := print_span input said shown;
-        let _     := write 10;
-        1
-      )
-  )
-
-let check_rows : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | input i rows fixtures n matched -> match i with
-    | _ when i < fixtures -> (
-      let stop := line_end input i fixtures;
-      let used := match stop - i with
-        | 0 -> 0
-        | _ -> check_row input i stop rows fixtures n;
-      check_rows input (stop + 1) rows fixtures n (matched + used)
-    )
-    | _                   -> matched
-
-let main : u32 -> u32 :=
-  | _ -> (
-    let input    := alloc replay_input_limit;
-    let n        := read_input input 0;
-    let rows     := first_row     input 0    n;
-    let fixtures := first_fixture input rows n;
-    let matched  := check_rows input rows rows fixtures n 0;
-    match count_fixtures input fixtures n 0 - matched with
-      | 0 -> print_text "defaults: every fixture checked against its row\n" 0
-      | _ -> fail_replay "fixtures" "a fixture has no row or two rows"
+      | _           -> show_until noun
   )

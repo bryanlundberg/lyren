@@ -11,12 +11,18 @@ but the first load the parse filter's tree image instead of parsing. For every
 the checker on it with request `C`. For each accepted scenario program,
 request `E` of the settling filter then writes the resolutions of its `default`
 calls, and the evaluator runs the image with them with request `L`. A
-separate comparator,
-the parser with the shared row reading of [rows.lyr](../guards/rows.lyr)
-and [check.lyr](check.lyr), reads those verdicts and runs, the rows, the
-adjacent [cases.jsonl](cases.jsonl) and the programs. Its listing must
+separate comparator reads those verdicts and runs, the rows, the adjacent
+[cases.jsonl](cases.jsonl) and the programs. Its listing must
 match [rows.txt](rows.txt). The [pinned programs](#pinned-cases) are
 listed the same way and must match [pins.txt](pins.txt).
+
+For [#4409](https://github.com/ubugeeei-prod/lyren/issues/4409), the suite
+lowers [check.lyr](check.lyr) from full Lyren with
+[`next_module`](../../../lyren/modules/README.md). It finds verdicts by id,
+checks the status, rule and run, and selects the span to print. The S0
+[entry](entry.lyr) reads the fields with [rows.lyr](../guards/rows.lyr)
+and writes the listing. Moving that entry requires a full-dialect row
+reader and a way to run its stream I/O in the native suite.
 
 The replay never chooses a program or an answer by id. For each row it
 reads `expect`, finds the program whose first line names that id and
@@ -122,6 +128,10 @@ evaluator's run, as a scenario row shows it.
 
 Each of these changes made the comparison fail.
 
+- Leaving only the id on a verdict line, even when the next line spells
+  the expected verdict: `verdict: differs from the status`. The native
+  [bare id control](../native/checker.lyr) requires exit status 1.
+
 - Expecting `rejected` for case edge: `verdict: differs from the status`.
 - Expecting rule `ownership` for case byte: `verdict: names another rule`.
 - The checker from before constructor clauses: row direct is
@@ -169,8 +179,7 @@ Each of these changes made the comparison fail.
 ## Run on Apple silicon
 
 Take the parse filter, the checker and the evaluator from the
-[last boot](../../../lyren/elaborate/README.md#run-the-filters-by-hand) and
-build the comparator below like any C0 unit after trimming it. Write each
+[last boot](../../../lyren/elaborate/README.md#run-the-filters-by-hand). Write each
 program's image with request `I` of the parse filter, run the checker's
 filters on it with request `C` and prefix each verdict with the program's
 id. For an accepted scenario program, write its resolutions with request
@@ -182,10 +191,25 @@ the programs, in the order of `default_rows` and `default_cases` in
 replay.lyr. List the pinned programs of `default_pins` the same way, each
 accepted one with its run, and compare those lines with pins.txt.
 
-```text
-bash .x/join.sh lyren/syntax/parser.files \
-  lyren/elaborate/{words,print}.lyr tests/compiler/guards/rows.lyr \
-  tests/compiler/defaults/check.lyr > compare.lyr
-```
+Set `w` to the private directory under `.work` holding the comparator
+input as `input` and the pin listing as `pins`. Run from the repository
+root using the packed driver and its adjacent tools.
 
-The trimmed comparator takes about 71,000 bytes.
+```bash
+set -eo pipefail
+lyr=${LYREN:-$(cat .work/boot-path)}
+t=$(dirname "$lyr")/workspace-tools
+d=tests/compiler/defaults
+"$lyr" check --dialect full "$d/check.lyr"
+bash .x/join.sh --lower-full "$t" "$d/check.lyr" > "$w/verdicts.lyr"
+bash .x/join.sh --tools "$t" lyren/syntax/parser.files \
+  lyren/elaborate/{words,print}.lyr tests/compiler/guards/rows.lyr \
+  "$w/verdicts.lyr" "$d/entry.lyr" > "$w/compare.lyr"
+"$t/c0_wide" < "$w/compare.lyr" > "$w/compare.b0"
+"$t/darwin_arm64" < "$w/compare.b0" > "$w/compare.o"
+/usr/bin/ld -arch arm64 -platform_version macos 13.0 13.0 \
+  -syslibroot "$(xcrun --show-sdk-path)" -lSystem -o "$w/compare" "$w/compare.o"
+"$w/compare" < "$w/input" > "$w/rows"
+cmp "$d/rows.txt" "$w/rows"
+cmp "$d/pins.txt" "$w/pins"
+```
