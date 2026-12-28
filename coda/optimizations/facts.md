@@ -436,10 +436,10 @@ let positive : u32 -> u32 / fail :=
     | _ -> n
 
 let main : () -> u32 :=
-  | () -> (
-    with attempt (positive 0);
+  | () ->
+    with attempt
+      positive 0
     7
-  )
 ```
 
 After inlining, `fail` is a jump to the end of the scope. No frame is walked

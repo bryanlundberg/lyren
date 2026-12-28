@@ -23,9 +23,12 @@ let main :=
   )
 
 let told : str -> string / alloc, fail oom :=
-  | text -> match with (attempt csv.problem) (csv.fold csv.comma count 0 text) with
-    | ok sum  -> "${sum} pieces"
-    | err why -> "The list ${csv.message why}."
+  | text ->
+    let counted := with attempt csv.problem
+      csv.fold csv.comma count 0 text
+    match counted with
+      | ok sum  -> "${sum} pieces"
+      | err why -> "The list ${csv.message why}."
 
 let count : u32 -> u32 -> u32 -> str -> u32 :=
   | sum _ 1 cell -> (

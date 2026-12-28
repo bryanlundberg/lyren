@@ -40,18 +40,22 @@ let quarter : u32 -> u32 / fail string :=
 
 ## 失敗を値として受け取る {#attempt}
 
-ファイルの先頭にプログラムの入り口を置きます．それぞれの `quarter` の直前にある開き括弧と，対になる閉じ括弧を探してください．その範囲の計算全体を `with attempt` で囲んでいます．
+ファイルの先頭にプログラムの入り口を置きます．それぞれの `with attempt` の下で，一段右に寄った行を見てください．その行の計算全体が `attempt` の内側で動きます．
 
 ```lyren
 let env.core.effect.(attempt, log)
 
 let main :=
   | () ->
-    log (told (with attempt (quarter 12)))
-    log (told (with attempt (quarter 6)))
+    let twelve := with attempt
+      quarter 12
+    let six := with attempt
+      quarter 6
+    log (told twelve)
+    log (told six)
 ```
 
-[結果の型に関する規則](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/elaborate/results.md)から，どちらの `with attempt` の式も型は `result u32 string` です．各行の横に，`told` に届く値を書き出しましょう．最初は `ok 3`，次は `err "3 is odd"` です．ここまで来れば，呼び出し側ではどちらの結果もパターンで場合分けできます．
+[結果の型に関する規則](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/elaborate/results.md)から，どちらの `with attempt` の式も型は `result u32 string` です．`told` に渡している 2 行の横に，`twelve` と `six` の値を書き出しましょう．最初は `ok 3`，次は `err "3 is odd"` です．ここまで来れば，呼び出し側ではどちらの結果もパターンで場合分けできます．
 
 試しに紙の上で，内側の `halve` だけを `with attempt` で囲んでみましょう．すると内側の式の型は `result` になりますが，外側の `halve` が受け取るのは数です．計算全体を囲むと，途中の 2 回の割り算では数をそのまま受け渡せます．
 

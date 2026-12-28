@@ -19,7 +19,12 @@ let twice : u32 -> u32 / fail string :=
   | n -> (checked n)? + 1
 
 let main :=
-  | () -> (with attempt (twice 4), with attempt (twice 0))
+  | () ->
+    let four := with attempt
+      twice 4
+    let none := with attempt
+      twice 0
+    (four, none)
 ```
 
 `main` gives `(ok 9, err "zero")`.

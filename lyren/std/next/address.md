@@ -17,9 +17,12 @@ let main :=
   )
 
 let seen : str -> string :=
-  | source -> match with (attempt address.problem) (address.parse source) with
-    | ok found -> "${address.text found} is ${named (address.kind_of found)}"
-    | err why  -> "${source} ${address.message why}"
+  | source ->
+    let parsed := with attempt address.problem
+      address.parse source
+    match parsed with
+      | ok found -> "${address.text found} is ${named (address.kind_of found)}"
+      | err why  -> "${source} ${address.message why}"
 
 let named : address.kind -> str :=
   | address.unspecified -> "unspecified"
@@ -89,11 +92,15 @@ let main :=
   )
 
 let admitted : str -> str -> string :=
-  | local client -> match with (attempt block.problem) (block.parse local) with
-    | err why  -> "${local} ${block.message why}"
-    | ok whole -> match with (attempt address.problem) (address.parse client) with
-      | err why -> "${client} ${address.message why}"
-      | ok it   -> "${client} ${word (block.holds whole (address.unmapped it))}"
+  | local client ->
+    let range := with attempt block.problem
+      block.parse local
+    let caller := with attempt address.problem
+      address.parse client
+    match (range, caller) with
+      | (err why, _)      -> "${local} ${block.message why}"
+      | (_, err why)      -> "${client} ${address.message why}"
+      | (ok whole, ok it) -> "${client} ${word (block.holds whole (address.unmapped it))}"
 
 let word : bool -> str :=
   | true  -> "comes in"

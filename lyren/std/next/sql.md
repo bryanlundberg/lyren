@@ -19,10 +19,9 @@ let find : i64 -> string -> statement / alloc, fail oom :=
       |> sql.bind (words name)
 
 let main :=
-  | () -> with attempt (
-    let found := find 36 "' or 'a' = 'a";
+  | () -> with attempt
+    let found := find 36 "' or 'a' = 'a"
     (found.text, vec.len found.values)
-  )
 $ lyr exec find.lyr
 value ok ("select id from people where age = ? and name = ?", 2)
 ```

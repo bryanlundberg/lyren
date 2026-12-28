@@ -81,9 +81,12 @@ let main :=
   )
 
 let read : str -> string / alloc :=
-  | digits -> match with (attempt hex.problem) (hex.text digits) with
-    | ok found -> found
-    | err why  -> "[${digits}] ${hex.message why}"
+  | digits ->
+    let text := with attempt hex.problem
+      hex.text digits
+    match text with
+      | ok found -> found
+      | err why  -> "[${digits}] ${hex.message why}"
 $ lyr exec read.lyr
 48c3a9
 Hé
@@ -156,7 +159,9 @@ let main :=
 
 let read : str -> string / alloc :=
   | signs ->
-    match with (attempt base64.problem) (base64.text base64.standard signs) with
+    let text := with attempt base64.problem
+      base64.text base64.standard signs
+    match text with
       | ok found -> found
       | err why  -> "[${signs}] ${base64.message why}"
 $ lyr exec read.lyr
@@ -241,13 +246,14 @@ let main :=
   )
 
 let read : str -> string / alloc :=
-  | body -> (
-    let room := arena 64;
-    let xs : vec u8 := mut (vec.empty_in room ());
-    match with (attempt base64.problem) (pem.into xs body) with
+  | body ->
+    let room := arena 64
+    let xs : vec u8 := mut (vec.empty_in room ())
+    let read := with attempt base64.problem
+      pem.into xs body
+    match read with
       | ok _  -> hex.encode hex.lower (vec.view xs)
       | err _ -> "no Base64"
-  )
 $ lyr exec page.lyr
 -----BEGIN GREETING-----\naGVsbG8sIHdvcmxk\n-----END GREETING-----\n
 GREETING: 68656c6c6f2c20776f726c64, then the rest
@@ -368,9 +374,12 @@ let main :=
   )
 
 let read : str -> string / alloc :=
-  | source -> match with (attempt hex.problem) (percent.text source) with
-    | ok found -> found
-    | err why  -> "${source} ${hex.message why}"
+  | source ->
+    let text := with attempt hex.problem
+      percent.text source
+    match text with
+      | ok found -> found
+      | err why  -> "${source} ${hex.message why}"
 $ lyr exec page.lyr
 https://example.org/search?q=caf%C3%A9%20%26%20tea%2F2
 café & tea/2

@@ -17,12 +17,12 @@ let env.core.num.(u32)
 let env.core.ptr.(ptr, unsafe)
 
 let main :=
-  | () -> (
-    let x := mut (u32 42);
-    let p := ptr.from_mut x;
-    with unsafe (ptr.write p 7);
+  | () ->
+    let x := mut (u32 42)
+    let p := ptr.from_mut x
+    with unsafe
+      ptr.write p 7
     x
-  )
 ```
 
 This run gives `value 7`. With `let y := x;` before the write it stops as

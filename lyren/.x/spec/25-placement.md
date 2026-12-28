@@ -18,12 +18,12 @@ let tree :=
 let sample :=
   | -> node (leaf 1, leaf 2)
 
-let a := with (alloc r) (leaf 42)
+let a := with alloc r
+  leaf 42
 
-let b := (
-  let _ := with (alloc r);
+let b :=
+  let _ := with alloc r
   sample ()
-)
 ```
 
 ## Scope and evaluation
@@ -37,11 +37,13 @@ two leaves in `r` with the previous provider restored between calls.
 ```lyren
 let env.s0.mem.(alloc)
 
-let local  := alloc r
+let local := alloc r
 
-let first  := with local (leaf 1)
+let first := with local
+  leaf 1
 
-let second := with local (leaf 2)
+let second := with local
+  leaf 2
 ```
 
 Nested calls inherit the nearest provider unless
@@ -57,7 +59,8 @@ let env.core.mem.(alloc)
 
 let x := leaf 42
 
-let y := with (alloc r) (x)
+let y := with alloc r
+  x
 ```
 
 The first binding constructs once under the previous provider. The second
@@ -133,7 +136,7 @@ let one : u32 -> list / alloc, fail oom :=
   | x -> cons (x, nil)
 ```
 
-`with attempt` takes the failure and `with (alloc r)` chooses who serves the request.
+`with attempt` takes the failure and `with alloc r` chooses who serves the request.
 Neither takes `alloc` out of the row, since an arena is storage too. A guard has no
 row, so it constructs no such value.
 
@@ -179,6 +182,6 @@ success. Compare traces and inspect generated code at zero and release
 optimization, including through separate compilation. Scenario rows state
 the required semantic observation. [Suite 41](../../../tests/compiler/placement/)
 replays the earlier stage spelling. Its `alloc.in r e` corresponds to
-`with (alloc r) (e)`. The target has no special lazy call to `alloc.in`.
+`with alloc r` around `e`. The target has no special lazy call to `alloc.in`.
 The suite also replays the [handler cases](../tests/placement/handlers.jsonl),
 which use the new syntax.

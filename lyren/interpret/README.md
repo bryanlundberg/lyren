@@ -432,13 +432,11 @@ let risky :=
   | (h : handle) : u32 -> fail (reason 7)
 
 let keep :=
-  | (h : handle) : u32 -> (
-    with attempt (
-      risky (handle 2);
+  | (h : handle) : u32 ->
+    with attempt
+      risky (handle 2)
       log "after"
-    );
     3
-  )
 
 let main :=
   | () -> keep (handle 1)

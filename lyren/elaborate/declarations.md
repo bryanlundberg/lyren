@@ -498,14 +498,16 @@ let env.core.num.(u32)
 let ask : u32 -> u32 / ask
 
 let main : () -> (u32, bool) :=
-  | () -> (
-    let base := 5;
+  | () ->
+    let base := 5
     let give : (() -> a / (ask, e)) -> a / e :=
       | (ask n k) -> k (n + base)
-      | x         -> x;
-    let sum := with give (ask 1 + ask 2);
-    (sum, with give (ask 1 < sum))
-  )
+      | x         -> x
+    let sum := with give
+      ask 1 + ask 2
+    let less := with give
+      ask 1 < sum
+    (sum, less)
 ```
 
 - **Own letters.** A letter that nothing around the local has bound is a type or an

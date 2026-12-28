@@ -86,7 +86,7 @@ The first design had 30 features. Seven need forms of their own
 | Dictionaries and type parameters | Specialized. What stays open is a record of function references |
 | Handlers | A direct call where the handler is known. Else a function reference, or a state machine if the rest of the computation is captured |
 | `async` and futures | A state machine whose storage the caller owns |
-| Threads, channels, locks | [`thread`, `wait` and `wake`](host.md#4-threads) and library code with atomics on flat memory; per-worker TLS (`with (scope n)`) uses target TLS or worker-context pointers |
+| Threads, channels, locks | [`thread`, `wait` and `wake`](host.md#4-threads) and library code with atomics on flat memory; per-worker TLS (`with scope n`) uses target TLS or worker-context pointers |
 | Loans, regions, proofs, usage | Nothing at run time. Owners become [tokens](memory.md), and a loan is a grant that [comes back from a call](memory.md#6-lending-to-a-call) |
 | Destructors | Calls on every path that leaves the scope, in the order of [chapter 26][l26] |
 | Distinct types with one layout | The same words. Coda has no nominal types, so a boundary that must keep them apart needs a wrapper |
@@ -241,7 +241,7 @@ own objects, lend them to calls and return them. These things are left.
 | 5 | A thread that gets a `state`, and two threads with a grant for the same bytes | `thread` passes a word | A thread that takes a list of grants as a call does, and gives them back at its join |
 | 6 | An owned object in a tree, a list or a sum that stays a value | A `state` is never stored | [Shapes](memory.md#9-pointers-in-memory), step F4. The [verifier](../../graph/roots.md) has them |
 | 7 | `option (ref a)` in one word, which [Lyren promises][l24] on native targets | `ptr` has no null, and an address in flat memory has 4 bytes | A pointer that may be absent, with an ending that asks. It comes with F4 |
-| 8 | In owned memory: an empty vector without a request, two providers of storage (`with (alloc r)`), bulk arena reset, a leak that Lyren permits, C-layout records passed by value in `imports`/`exports`, and stored `has f` evidence passed to open callees | No form | One small form or rule for each |
+| 8 | In owned memory: an empty vector without a request, two providers of storage (`with alloc r`), bulk arena reset, a leak that Lyren permits, C-layout records passed by value in `imports`/`exports`, and stored `has f` evidence passed to open callees | No form | One small form or rule for each |
 
 Flat memory is a way around 4 to 6 and parts of 8.
 

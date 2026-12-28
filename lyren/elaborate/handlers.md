@@ -16,7 +16,8 @@ let give : u32 -> (() -> a / (ask, e)) -> a / e :=
   )
 
 let main : () -> u32 :=
-  | () -> with (give 21) (ask () + ask ())
+  | () -> with give 21
+    ask () + ask ()
 ```
 
 `main` is 42. The [requests](../.x/tests/effects/handlers/requests.lyr) run more
@@ -203,10 +204,10 @@ entry itself then, although its type does not show it:
 
 ```lyren
 let both : t -> (t, t) :=
-  | v -> (
-    let (r, _) := with (keep v) (get (), get ());
+  | v ->
+    let (r, _) := with keep v
+      (get (), get ())
     r
-  )
 ```
 
 `both` takes a number or a text of its own. A box is unsupported `effects` where somebody

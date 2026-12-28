@@ -363,7 +363,8 @@ let bytes_for_c : str -> result u32 u32 / alloc, fail oom :=
     | err zero -> err zero
 
 let main :=
-  | () -> with attempt (bytes_for_c "tea", bytes_for_c "a\u{0}b")
+  | () -> with attempt
+    (bytes_for_c "tea", bytes_for_c "a\u{0}b")
 $ lyr exec name.lyr
 value ok (ok 4, err 1)
 ```

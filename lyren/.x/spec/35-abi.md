@@ -115,13 +115,13 @@ literals.
    word.
 4. An author can only vouch for what holds at every call. Whether a raw pointer is
    valid depends on the call, so a signature with one among its inputs must name
-   `unsafe`, and the caller takes the obligation with `with unsafe (e)`. Any other
+   `unsafe`, and the caller takes the obligation with `with unsafe`. Any other
    signature may name it as well.
 5. A call for a target that no arm names is an error before code generation. A
    declaration that nobody calls is none.
 6. `comptime` and the reference evaluator run no foreign code. A call there is
    refused, never replaced.
-7. `with unsafe (e)` takes an obligation. It does not say that `e` does nothing, so an
+7. `with unsafe` takes an obligation. It does not say that its block does nothing, so an
    empty row is no proof of that. Each call of foreign code runs as often as the source
    says and in that order. No implementation drops one, joins it with an equal one,
    moves it over another one or runs it while it builds, also in a guard and in a
@@ -142,7 +142,8 @@ let ly_put : u32 -> u32 / unsafe := foreign (
 )
 
 let put : u32 -> u32 / io :=
-  | n -> with unsafe (ly_put n)
+  | n -> with unsafe
+    ly_put n
 ```
 
 A caller of `put` has `io` in its row, too. But a handler of `io` around that caller

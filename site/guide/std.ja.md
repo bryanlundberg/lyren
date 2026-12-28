@@ -62,12 +62,15 @@ let env.core.text.(str, string)
 let env.std.encoding.hex
 
 let read : str -> string / alloc :=
-  | digits -> match with (attempt hex.problem) (hex.text digits) with
-    | ok found -> found
-    | err why  -> "[${digits}] ${hex.message why}"
+  | digits ->
+    let text := with attempt hex.problem
+      hex.text digits
+    match text with
+      | ok found -> found
+      | err why  -> "[${digits}] ${hex.message why}"
 ```
 
-`hex.text` の型には `alloc` と `fail problem` が並んでいます．`with (attempt hex.problem)` で失敗を受け止めると，`match` で `ok` と `err` に分けて扱えます．両方の分岐で文字列を返すので，`read` の型に残るエフェクトは `alloc` だけです．
+`hex.text` の型には `alloc` と `fail problem` が並んでいます．`with attempt hex.problem` で失敗を受け止めると，`match` で `ok` と `err` に分けて扱えます．両方の分岐で文字列を返すので，`read` の型に残るエフェクトは `alloc` だけです．
 
 入力の先頭を 0 として数えます．`48c3a` の最後の `a` は位置 4 にあり，対になる桁が位置 5 に必要です．`48 c3 a9` では次の桁が来るはずの位置 2 に空白があります．[テスト](https://github.com/ubugeeei-prod/lyren/blob/main/tests/next/encoding/hex/cases.lyr)には `0x66` も登場します．先頭の 0 は読めますが，位置 1 の `x` で止まります．
 

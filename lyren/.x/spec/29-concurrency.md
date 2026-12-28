@@ -48,7 +48,7 @@ let env.core.num.(u32)
 let env.core.task.(fork, future, scope)
 
 let main :=
-  | () -> with scope (
+  | () -> with scope
     let job := fork (
       future (
         let total := cell (u32 1);
@@ -57,27 +57,25 @@ let main :=
         cell.set total step;
         step
       )
-    );
+    )
     job.await
-  )
 ```
 
 * A scope uses the worker of its parent unless it states a number of workers.
-  `with (scope n) (e)` lets the tasks of `e` run on up to `n` of them, and the
+  `with scope n` lets the tasks of its block run on up to `n` of them, and the
   worker of the parent is one of the `n`. So 0 and 1 ask for no other worker.
-  `n` is a `u32` and is known before `e` starts:
+  `n` is a `u32` and is known before the block starts:
 
 ```lyren
 let env.core.num.(u32)
 let env.core.task.(async, fork, future, scope)
 
 let total : u32 -> u32 / async :=
-  | workers -> with (scope workers) (
-    let left  := fork (future (u32 20));
-    let right := fork (future (u32 22));
-    let sum   := left.await;
+  | workers -> with scope workers
+    let left  := fork (future (u32 20))
+    let right := fork (future (u32 22))
+    let sum   := left.await
     sum + right.await
-  )
 
 let main :=
   | () -> total 4
@@ -168,8 +166,8 @@ let collect :=
     (join (future (with attempt (x?)), future (with attempt (y?)))).await
 
 let stop :=
-  | (x : result u8 u16) (y : result u8 u32) ->
-    with attempt ((join (future (x?), future (y?))).await)
+  | (x : result u8 u16) (y : result u8 u32) -> with attempt
+    (join (future (x?), future (y?))).await
 ```
 
 Collect returns a pair of results. Both children can report errors as

@@ -262,17 +262,17 @@ requires reusable captures and a reusable handler. Each invocation still
 has its own one-shot continuation. Reject a handler that outlives a loan
 in its environment, even if it has never been installed.
 
-```lyren
+```lyren full
 let env.s0.mem.(alloc)
 
 let local := alloc r
 
-let one   := with local (leaf 42)
-
-let two   := (
-  let _ := with local;
+let one   := with local
   leaf 42
-)
+
+let two :=
+  let _ := with local
+  leaf 42
 ```
 
 In prefix position, `with` takes a handler and a body. The body is a block on the lines
@@ -345,12 +345,23 @@ let caught : (() -> a / (stop x, e)) -> result a x / e :=
   | x              -> ok x
 
 let main : () -> u32 :=
-  | () -> with (give 21) (ask () + ask ())
+  | () -> with give 21
+    ask () + ask ()
 ```
 
-`main` is 42. The order of two handlers decides what survives. With the state outside,
-`with (keep 0) (with caught (stop (put 1)))` is `(err (), 1)`. With the state inside,
-`with caught (with (keep 0) (stop (put 1)))` is `err ()`.
+`main` is 42. The order of two handlers decides what survives:
+
+```text
+let outside := with keep 0
+  with caught
+    stop (put 1)
+
+let inside := with caught
+  with keep 0
+    stop (put 1)
+```
+
+With the state outside the value is `(err (), 1)`. With the state inside it is `err ()`.
 
 1. A request pattern stands in the last column of a clause, never in an arm of `match`
    and never inside another pattern. There it is an error, because the subject of a
@@ -404,7 +415,7 @@ let main : () -> u32 :=
 A test gives a program its input by rule 10. This handler answers the time, which is
 the only operation of `clock`, so nothing is left for the host:
 
-```lyren
+```lyren full
 let env.core.num.(u32)
 
 let take_time : () -> (u32, u32) / clock
@@ -414,11 +425,10 @@ let ticking : u32 -> (() -> a / (clock, e)) -> a / e :=
   | _ x                -> x
 
 let main : () -> (u32, u32) :=
-  | () -> with (ticking 5) (
-    let (first, _) := take_time ();
-    let (second, _) := take_time ();
+  | () -> with ticking 5
+    let (first, _) := take_time ()
+    let (second, _) := take_time ()
     (first, second)
-  )
 ```
 
 `main` is `(5, 6)`. The scheduler answers `give_turn` and `pass_time`, so no clause names
@@ -438,7 +448,8 @@ let give : (() -> u32 / (ask, e)) -> u32 / e :=
   | x         -> x
 
 let main : () -> u32 :=
-  | () -> with give (ask 1 + ask 2)
+  | () -> with give
+    ask 1 + ask 2
 ```
 
 The row of `with h (body)` is what evaluating `h` requests, what the body requests and

@@ -115,12 +115,11 @@ let same : ref u32 -> u32 :=
   | x -> u32 x
 
 let main :=
-  | () -> with attempt (
-    let answers : memo u32 u32 := mut (memo.empty ());
-    let first  := memo.recall order square same 3 answers;
-    let second := memo.recall order square same 3 answers;
+  | () -> with attempt
+    let answers : memo u32 u32 := mut (memo.empty ())
+    let first  := memo.recall order square same 3 answers
+    let second := memo.recall order square same 3 answers
     (first, second, memo.size answers)
-  )
 $ lyr exec squares.lyr
 square 3
 value ok (9, 9, 1)

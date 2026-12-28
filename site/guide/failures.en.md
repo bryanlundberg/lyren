@@ -40,18 +40,22 @@ With 6, the first call gives 3. The outer call then fails on 3. With 5, the inne
 
 ## Turn a failure into a result {#attempt}
 
-Put the entry point at the top. Locate the closing parenthesis paired with the one immediately before each `quarter`. That entire calculation runs inside `with attempt`.
+Put the entry point at the top. Look at the line below each `with attempt`, one step further right. That entire calculation runs inside the attempt.
 
 ```lyren
 let env.core.effect.(attempt, log)
 
 let main :=
   | () ->
-    log (told (with attempt (quarter 12)))
-    log (told (with attempt (quarter 6)))
+    let twelve := with attempt
+      quarter 12
+    let six := with attempt
+      quarter 6
+    log (told twelve)
+    log (told six)
 ```
 
-The [rules for results](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/elaborate/results.md) give each attempt the type `result u32 string`. Write the values reaching `told` beside the two lines. The first is `ok 3`. The second is `err "3 is odd"`. Now the caller can inspect either outcome using ordinary patterns.
+The [rules for results](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/elaborate/results.md) give each attempt the type `result u32 string`. Write the values of `twelve` and `six` beside the two lines that pass them to `told`. The first is `ok 3`. The second is `err "3 is odd"`. Now the caller can inspect either outcome using ordinary patterns.
 
 Try enclosing only the inner `halve` in an attempt on paper. Its output would be a result, while the outer `halve` expects a number. Keeping the attempt around the whole calculation lets both divisions work directly with numbers.
 

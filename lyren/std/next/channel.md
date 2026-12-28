@@ -54,7 +54,7 @@ Both ends can send. The texts come out whole and in the order in which they went
 - **A task leaves its worker only without `fail` in its effects**, as
   [turns.md](../../generate/turns.md#tasks-on-other-workers) says. So `receive` answers
   with an error if it has no memory. If the task allocates itself, put
-  `with (attempt oom)` around that.
+  `with attempt oom` around that.
 - **What a program receives stays in its memory** until it ends, as with
   [connections](tcp.md#what-this-version-does-not-do).
 - **The evaluator does not run it yet**, since `receive` pauses inside of an `attempt`. Use

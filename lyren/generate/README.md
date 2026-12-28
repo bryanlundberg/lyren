@@ -200,7 +200,8 @@ let sample :=
 let r := arena 3
 
 let main :=
-  | -> with (alloc r) (sample ())
+  | -> with alloc r
+    sample ()
 ```
 
 `sample` becomes this function. Both leaves are built before the parent requests its

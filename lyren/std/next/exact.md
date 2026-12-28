@@ -23,9 +23,12 @@ let left : () -> rational.ratio / fail rational.cause :=
   )
 
 let main :=
-  | () -> match with attempt (left ()) with
-    | ok rest -> rational.shown rest
-    | err _   -> "none"
+  | () ->
+    let rest := with attempt
+      left ()
+    match rest with
+      | ok cake -> rational.shown cake
+      | err _   -> "none"
 $ lyr exec num/f64.lyr \
     num/wide.lyr num/rational.lyr cake.lyr
 value "4/9"
@@ -83,15 +86,14 @@ let env.std.num.interval
 let env.std.num.rational
 
 let main :=
-  | () -> with attempt (
-    let off    := (rational.of 1 20)?;
-    let short  := (rational.of 3 2)?;
-    let long   := (rational.of 7 3)?;
-    let width  := (short |> interval.around off)?;
-    let height := (long |> interval.around off)?;
-    let area   := (width |> interval.times height)?;
+  | () -> with attempt
+    let off    := (rational.of 1 20)?
+    let short  := (rational.of 3 2)?
+    let long   := (rational.of 7 3)?
+    let width  := (short |> interval.around off)?
+    let height := (long |> interval.around off)?
+    let area   := (width |> interval.times height)?
     interval.shown area
-  )
 $ lyr exec area.lyr
 value ok "[3973/1200, 4433/1200]"
 ```
@@ -140,9 +142,12 @@ let bill : () -> decimal / fail cause :=
   )
 
 let main :=
-  | () -> match with attempt (bill ()) with
-    | ok total -> (decimal.shown total, parts total)
-    | err _    -> ("none", "none")
+  | () ->
+    let billed := with attempt
+      bill ()
+    match billed with
+      | ok total -> (decimal.shown total, parts total)
+      | err _    -> ("none", "none")
 
 let parts : decimal -> string :=
   | total -> match total |> decimal.share 4 with

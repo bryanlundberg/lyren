@@ -259,7 +259,9 @@ let env.package.lines.(count)
 let env.std.testing.(expect, it, suite)
 
 let main :=
-  | () -> with suite (with (it "counts lines") (expect "${count "one\ntwo"}" "2"))
+  | () -> with suite
+    with it "counts lines"
+      expect "${count "one\ntwo"}" "2"
 ```
 
 As a `binary` of the package it also runs with `lyr test //app:spec`.

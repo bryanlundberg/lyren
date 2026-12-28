@@ -172,13 +172,12 @@ $ cat turn.lyr
 let env.std.num.matrix
 
 let main :=
-  | () -> with attempt (
-    let points := matrix.made 2 2 (| (i : u32) (j : u32) -> [1, 4, 2, 5][i * 2 + j & 3]);
-    let turn   := matrix.made 2 2 (| (i : u32) (j : u32) -> [0, -1, 1, 0][i * 2 + j & 3]);
+  | () -> with attempt
+    let points := matrix.made 2 2 (| (i : u32) (j : u32) -> [1, 4, 2, 5][i * 2 + j & 3])
+    let turn   := matrix.made 2 2 (| (i : u32) (j : u32) -> [0, -1, 1, 0][i * 2 + j & 3])
     match turn |> matrix.times points with
       | ok made -> (matrix.shape made, matrix.at 0 1 made, matrix.at 1 1 made)
       | err e   -> (e.left, none, none)
-  )
 $ lyr exec turn.lyr
 value ok ((2, 2), some -5, some 4)
 ```
@@ -221,15 +220,14 @@ let up : dual -> dual :=
       |> dual.plus (still 1)
 
 let main :=
-  | () -> with attempt (
+  | () -> with attempt
     let formula :=
       name "x"
         |> term.times (name "x")
         |> term.plus (number 3 |> term.times (name "x"))
-        |> term.plus (number 1);
-    let slope   := term.slope "x" (| (_ : str) -> f64 2) formula;
+        |> term.plus (number 1)
+    let slope   := term.slope "x" (| (_ : str) -> f64 2) formula
     (dual.derived up 2, slope, term.shown formula)
-  )
 $ lyr exec slopes.lyr
 value ok ((11, 7), 7, "x * x + 3 * x + 1")
 ```

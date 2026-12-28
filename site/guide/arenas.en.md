@@ -14,7 +14,9 @@ let main :=
   | () ->
     let scratch := arena 4
     with alloc scratch
-      count (box 1) (box 2)
+      let first  := box 1
+      let second := box 2
+      count first second
 
 let count : box u32 -> box u32 -> u32 :=
   | a b -> 2
@@ -26,7 +28,7 @@ The [transcript](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/compiler
 
 Draw four empty squares for `scratch`. In the [reference evaluator](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/interpret/storage.md), `arena 4` supplies four slots. Each box here owns one slot and a `u32` payload. The 4 is a count of slots. Multiplying the number of boxes by the byte width of a word would answer a different question.
 
-Read `with alloc scratch` as a choice of who supplies storage for the enclosed expression. Cross off one square for `box 1` and another for `box 2`. Both arguments have to exist before the function can return its constant. Two squares remain. The result is a number, so carrying it out keeps neither box alive.
+Read `with alloc scratch` as a choice of who supplies storage for the steps below it. Cross off one square for `box 1` and another for `box 2`. Both arguments have to exist before the function can return its constant. Two squares remain. The result is a number, so carrying it out keeps neither box alive.
 
 ## Find the first request that fails {#limit}
 
@@ -50,14 +52,14 @@ let env.core.num.(u32)
 
 let main :=
   | () ->
-    let kept    := cell (box (u32 0))
+    let kept    := box (u32 0) |> cell
     let scratch := arena 4
-    let _       := with alloc scratch
+    with alloc scratch
       box 1 |> cell.set kept
     u32 1
 ```
 
-The older cell `kept` survives the younger arena. The write would leave that cell holding a box whose storage has ended. Discarding the result of `cell.set` with `_` still performs the write. Even the final `u32 1` cannot undo it. The checker points at `with` on line 9 with N30 and exits with status 1. Compare the [region rules](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/elaborate/regions.md) with the original program, where only the number leaves. To keep a count, finish consuming the boxes inside and save the number.
+The older cell `kept` survives the younger arena. The write would leave that cell holding a box whose storage has ended. The scope itself gives only `()`, but it performs the write. Even the final `u32 1` cannot undo it. The checker points at `with` on line 9 with N30 and exits with status 1. Compare the [region rules](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/elaborate/regions.md) with the original program, where only the number leaves. To keep a count, finish consuming the boxes inside and save the number.
 
 ## Exercise — predict the last log {#exercise}
 

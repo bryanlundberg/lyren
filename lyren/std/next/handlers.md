@@ -23,7 +23,8 @@ let seat : string -> string / get u32, put u32 :=
   | name -> "${name} has ${ticket ()}"
 
 let main : () -> ((string, string), u32) :=
-  | () -> with (run 1) (seat "Ada", seat "Alan")
+  | () -> with run 1
+    (seat "Ada", seat "Alan")
 $ lyr exec lyren/std/next/state.lyr tickets.lyr
 value (("Ada has 1", "Alan has 2"), 3)
 ```
@@ -36,12 +37,12 @@ calls of `run` have a state each, and nothing outside of them has one.
 | `state.get ()` | The state |
 | `state.put s` | `()`, and `s` is the state |
 | `state.update f` | `()`, and `f` of the state is the state |
-| `with (state.run s) (e)` | The value of `e` and the last state, from `s` on |
+| `with state.run s` | The value of its block and the last state, from `s` on |
 | `reader.ask ()` | The value that the caller gave |
-| `with (reader.give r) (e)` | The value of `e`, where `ask ()` is `r` |
-| `with (reader.within f) (e)` | The value of `e`, where `ask ()` is `f` of the answer outside |
+| `with reader.give r` | The value of its block, where `ask ()` is `r` |
+| `with reader.within f` | The value of its block, where `ask ()` is `f` of the answer outside |
 | `writer.tell w` | `()`, and `w` is told |
-| `with writer.collect (e)` | The value of `e` and a list of all that it told, the first one first |
+| `with writer.collect` | The value of its block and a list of all that it told, the first one first |
 
 - **One type at a time.** A row with `get u32` reads a number, and `get bool` in another
   row a truth value. The types tell the states apart. Two states of

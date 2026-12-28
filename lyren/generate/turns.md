@@ -229,7 +229,7 @@ to io_uring can take its place, since the requests stay the same.
 `with (scope n) (e)` lets up to `n - 1` tasks of `e` run at the same time as the rest of
 the program:
 
-```lyren
+```lyren full
 let env.core.effect.(diverge)
 let env.core.num.(u32)
 let env.core.task.(fork, future, scope)
@@ -240,12 +240,11 @@ let count : u32 -> u32 -> u32 / diverge :=
     | _ -> count (n - 1) (s * 31 + n)
 
 let main :=
-  | () -> with (scope 3) (
-    let left  := fork (future (count 40000000 1));
-    let right := fork (future (count 40000000 2));
-    let own   := count 1000 3;
+  | () -> with scope 3
+    let left  := fork (future (count 40000000 1))
+    let right := fork (future (count 40000000 2))
+    let own   := count 1000 3
     own + left.await + right.await
-  )
 ```
 
 Each such task gets a [thread](../compiler/backends/native/workers.md) with a copy of the
@@ -311,22 +310,21 @@ A task with `net` in its row waits in a loop of its own, with its own `epoll`, `
 `race`. So a server answers on as many workers as its scope states, and all of them take
 their callers from one port:
 
-```lyren
+```lyren full
 let env.core.effect.(diverge)
 let env.core.mem.(ref)
 let env.core.task.(async, fork, future, scope)
 let env.std.net.tcp
 
 let serve : ref tcp.listener -> () / async, net, diverge :=
-  | at -> with (scope 4) (
-    let first  := fork (future (answer_all at));
-    let second := fork (future (answer_all at));
-    let third  := fork (future (answer_all at));
-    answer_all at;
-    first.await;
-    second.await;
+  | at -> with scope 4
+    let first  := fork (future (answer_all at))
+    let second := fork (future (answer_all at))
+    let third  := fork (future (answer_all at))
+    answer_all at
+    first.await
+    second.await
     third.await
-  )
 ```
 
 What such a task said to another program cannot be said again. So it never runs a second

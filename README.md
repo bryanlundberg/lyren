@@ -117,8 +117,12 @@ let env.core.num.(u32)
 
 let main :=
   | () ->
-    log "Japan:   ${with (taxed 10) (total 200)}"
-    log "Germany: ${with (taxed 19) (total 200)}"
+    let japan := with taxed 10
+      total 200
+    let germany := with taxed 19
+      total 200
+    log "Japan:   ${japan}"
+    log "Germany: ${germany}"
 
 let total : u32 -> u32 / rate :=
   | net -> net + div (net * rate ()) 100
@@ -161,9 +165,9 @@ let gray : u32 -> u32 :=
   garbage collector and no reference count. A loan reads or changes the value
   meanwhile, and [using it after a move](lyren/compiler/examples/next/reject/owners.lyr)
   does not compile.
-- **You say where memory comes from.** `with (alloc scratch) (work ())` serves each
-  allocation of `work` from [an arena](lyren/compiler/examples/next/arenas.lyr), which
-  gives everything back at once.
+- **You say where memory comes from.** `with alloc scratch` serves each allocation of the
+  block below it from [an arena](lyren/compiler/examples/next/arenas.lyr), which gives
+  everything back at once.
 - **What needs no memory takes none.** Tuples, records and functions held in a value
   are plain machine words. A function that ends by calling itself runs in one frame.
 - **Work moves to the compiler.** `comptime` leaves [a finished

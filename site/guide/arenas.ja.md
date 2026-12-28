@@ -14,7 +14,9 @@ let main :=
   | () ->
     let scratch := arena 4
     with alloc scratch
-      count (box 1) (box 2)
+      let first  := box 1
+      let second := box 2
+      count first second
 
 let count : box u32 -> box u32 -> u32 :=
   | a b -> 2
@@ -26,7 +28,7 @@ let count : box u32 -> box u32 -> u32 :=
 
 紙に `scratch` 用の四角を四つ描きます．[参照評価器](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/interpret/storage.md) では，`arena 4` が用意するのは四つの枠です．この例の箱は一つにつき一枠を使い，`u32` の値を所有します．4 の単位は枠です．箱の個数に整数のバイト数を掛けても，ここで指定する容量は求まりません．
 
-`with alloc scratch` は，囲んだ式が記憶領域を要求したときの供給元を選びます．`box 1` で一枠，`box 2` でもう一枠を消しましょう．関数が定数を返す時点では，二つの引数がどちらも作られています．空きは二枠です．外に持ち出すのは数値だけなので，結果を使うために箱を残す必要はありません．
+`with alloc scratch` は，その下に一段下げて書いた処理が記憶領域を要求したときの供給元を選びます．`box 1` で一枠，`box 2` でもう一枠を消しましょう．関数が定数を返す時点では，二つの引数がどちらも作られています．空きは二枠です．外に持ち出すのは数値だけなので，結果を使うために箱を残す必要はありません．
 
 ## 最初に失敗する要求を探す {#limit}
 
@@ -50,14 +52,14 @@ let env.core.num.(u32)
 
 let main :=
   | () ->
-    let kept    := cell (box (u32 0))
+    let kept    := box (u32 0) |> cell
     let scratch := arena 4
-    let _       := with alloc scratch
+    with alloc scratch
       box 1 |> cell.set kept
     u32 1
 ```
 
-先に作ったセル `kept` は，後から作ったアリーナが消えた後も残ります．書き込みを許すと，セルの中には置き場所を失った箱が残ります．`_` で `cell.set` の戻り値を捨てても，書き込み自体は起きます．最後に `u32 1` を返しても取り消せません．検査器は 9 行目の `with` を N30 で指し，終了コード 1 を返します．[領域の規則](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/elaborate/regions.md) と最初の例を見比べてください．個数を残す目的なら，内側で箱を使い終え，得られた数値を保存します．
+先に作ったセル `kept` は，後から作ったアリーナが消えた後も残ります．書き込みを許すと，セルの中には置き場所を失った箱が残ります．`with` の結果は `()` だけですが，書き込み自体は起きます．最後に `u32 1` を返しても取り消せません．検査器は 9 行目の `with` を N30 で指し，終了コード 1 を返します．[領域の規則](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/elaborate/regions.md) と最初の例を見比べてください．個数を残す目的なら，内側で箱を使い終え，得られた数値を保存します．
 
 ## 演習　最後に残るログを予想する {#exercise}
 

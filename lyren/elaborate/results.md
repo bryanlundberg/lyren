@@ -152,9 +152,12 @@ let check : str -> u32 -> u32 / fail str :=
   | _ n    -> n
 
 let main :=
-  | () -> match with (attempt str) (check "three" 0) with
-    | ok n  -> n
-    | err t -> str.len t
+  | () ->
+    let checked := with attempt str
+      check "three" 0
+    match checked with
+      | ok n  -> n
+      | err t -> str.len t
 ```
 
 This gives 5. A failure drops what the frames on its way own, so a text of such an
@@ -191,10 +194,13 @@ let work : u64 -> u32 / alloc, fail oom, fail bounds :=
   )
 
 let main :=
-  | () -> match with attempt (work 9) with
-    | ok n        -> n
-    | err (inl _) -> 0
-    | err (inr _) -> 1
+  | () ->
+    let worked := with attempt
+      work 9
+    match worked with
+      | ok n        -> n
+      | err (inl _) -> 0
+      | err (inr _) -> 1
 ```
 
 The order of the alternatives follows from the types and from nothing else, so another
@@ -257,9 +263,12 @@ let env.core.num.(u8, u32)
 let env.core.result.(err, ok)
 
 let retry : (u32 -> u32 / (fail u8, e)) -> u32 -> u32 / fail u8, e :=
-  | f n -> match with (attempt u8) (f n) with
-    | ok x  -> x
-    | err _ -> f (n + 5)
+  | f n ->
+    let first := with attempt u8
+      f n
+    match first with
+      | ok x  -> x
+      | err _ -> f (n + 5)
 ```
 
 By rule 8 of [chapter 28](../.x/spec/28-computation.md#handlers-by-clauses) a letter

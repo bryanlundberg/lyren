@@ -606,11 +606,10 @@ its value. Status 1 means it failed and already dropped what it held.
   let env.core.num.(u32)
 
   let swap : ref {q} (cell t) -> u32 / state q :=
-    | c -> (
-      let _ := with (alloc r);
-      cell.set c (leaf 2);
+    | c ->
+      let _ := with alloc r
+      cell.set c (leaf 2)
       5
-    )
   ```
 
 - **Pointers and writes.** `with unsafe (e)` is `e`. A write to a place ends every

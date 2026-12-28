@@ -11,7 +11,7 @@ $ cat read.lyr
 let env.std.encoding.json
 let env.std.encoding.json.(items, json, members, text, whole)
 let env.std.list
-let env.std.list.(cons, nil)
+let env.std.list.(cons, list, nil)
 
 let source : str := raw """
   {"id": 7, "tags": ["new", "caf\u00e9"], "sum": 1.50}
@@ -25,9 +25,9 @@ let main :=
     log (told "/tags/2" order);
     log (checked "{\"id\": 7,}");
     log (checked "{\"id\": 7, \"id\": 8}");
-    let name := ("name", text "Hé \"x\"");
-    let list := cons (whole 1, cons (whole 2, nil));
-    let more := cons (("sizes", items list), nil);
+    let name : (string, json) := ("name", text "Hé \"x\"");
+    let sizes := cons (whole 1, cons (whole 2, nil));
+    let more : list (string, json) := cons (("sizes", items sizes), nil);
     log (json.encode (members (cons (name, more))))
   )
 
@@ -37,9 +37,12 @@ let told : str -> ref json -> string / alloc, fail oom :=
     | none   -> "${path} is nothing"
 
 let checked : str -> string / alloc, fail oom :=
-  | source -> match with (attempt json.problem) (json.parse source) with
-    | ok _    -> "fine"
-    | err why -> "The order ${json.message why}."
+  | source ->
+    let order := with attempt json.problem
+      json.parse source
+    match order with
+      | ok _    -> "fine"
+      | err why -> "The order ${json.message why}."
 $ lyr exec read.lyr
 {\"id\":7,\"tags\":[\"new\",\"café\"],\"sum\":1.5}
 /tags/1 is \"café\"

@@ -27,10 +27,9 @@ let between : () -> () / draw, missed :=
   )
 
 let main :=
-  | () ->
-    with suite (
-      with (it "the middle of two numbers lies between them") (each 1000 between)
-    )
+  | () -> with suite
+    with it "the middle of two numbers lies between them"
+      each 1000 between
 $ lyr test middle.lyr
 FAIL the middle of two numbers lies between them
   sample 1 of 1000 drew 9223372036854775808, 0
@@ -133,8 +132,10 @@ a vec and checks all runs of up to four steps. Each step can push or pop
 at either end. With the empty run, that gives 1 + 4 + 16 + 64 + 256 = 341 rows.
 
 ```lyren
-with (it "a deque has the items of a vec") (each 1000 (| () -> rows 60));
-with (it "all deque runs of up to four steps") (exhaustive 341 (| () -> rows 5))
+with it "a deque has the items of a vec"
+  each 1000 (| () -> rows 60)
+with it "all deque runs of up to four steps"
+  exhaustive 341 (| () -> rows 5)
 ```
 
 The first draw picks a length below 60 or 5. Each later draw tries its answers

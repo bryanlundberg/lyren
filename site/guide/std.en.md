@@ -62,12 +62,15 @@ let env.core.text.(str, string)
 let env.std.encoding.hex
 
 let read : str -> string / alloc :=
-  | digits -> match with (attempt hex.problem) (hex.text digits) with
-    | ok found -> found
-    | err why  -> "[${digits}] ${hex.message why}"
+  | digits ->
+    let text := with attempt hex.problem
+      hex.text digits
+    match text with
+      | ok found -> found
+      | err why  -> "[${digits}] ${hex.message why}"
 ```
 
-The signature of `hex.text` lists `alloc` and `fail problem`. The handler `with (attempt hex.problem)` gives the match an `ok` or an `err`. Both arms produce a string, so only `alloc` remains in the signature of `read`.
+The signature of `hex.text` lists `alloc` and `fail problem`. The handler `with attempt hex.problem` gives the match an `ok` or an `err`. Both arms produce a string, so only `alloc` remains in the signature of `read`.
 
 Count from zero in the input digits. In `48c3a`, the final `a` is at position 4 and needs a partner at 5. In `48 c3 a9`, the reader finds a space where the next digit should be, at 2. The [test cases](https://github.com/ubugeeei-prod/lyren/blob/main/tests/next/encoding/hex/cases.lyr) also try `0x66`. The reader accepts the first zero and stops at the `x` at 1.
 

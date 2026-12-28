@@ -25,17 +25,17 @@ let main :=
   )
 
 let show : list str -> () / alloc, fail oom, log :=
-  | arguments -> (
-    let options := cons (switch "dry-run", cons (setting "seed", nil));
-    match with (attempt flags.problem) (flags.parse options arguments) with
+  | arguments ->
+    let options := cons (switch "dry-run", cons (setting "seed", nil))
+    let parsed  := with attempt flags.problem
+      flags.parse options arguments
+    match parsed with
       | err why  -> log "--${why.name} ${flags.message why.what}"
-      | ok found -> (
+      | ok found ->
         match flags.value_of "seed" found with
           | some value -> log "seed ${value}"
-          | none       -> log "no seed";
+          | none       -> log "no seed"
         list.fold said () (flags.operands found)
-      )
-  )
 
 let said : () -> str -> () / log :=
   | () name -> log "operand ${name}"

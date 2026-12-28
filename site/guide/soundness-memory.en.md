@@ -59,8 +59,10 @@ let env.core.num.(u32)
 let main :=
   | () ->
     let xs :=
-      let r := arena 3
-      [box (u32 1), with (alloc r) (box 2)]
+      let r     := arena 3
+      let short := with alloc r
+        box 2
+      [box (u32 1), short]
     peek xs[1]
 ```
 

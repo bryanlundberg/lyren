@@ -23,15 +23,13 @@ let count : u64 -> u32 -> u32 / diverge :=
     | 0 -> count (div n 2)   (done + 1)
     | _ -> count (3 * n + 1) (done + 1)
 
-let main := | () -> with suite (
-  with (it "one is there already") (
-    expect "${steps 1}" "0"
-  );
-  with (it "goes up before it comes down") (
-    expect "${steps 6}"  "8";
-    expect "${steps 27}" "111"
-  )
-)
+let main :=
+  | () -> with suite
+    with it "one is there already"
+      expect "${steps 1}" "0"
+    with it "goes up before it comes down"
+      expect "${steps 6}"  "8"
+      expect "${steps 27}" "111"
 $ lyr test steps.lyr
 ok one is there already
 ok goes up before it comes down
@@ -41,8 +39,8 @@ ok goes up before it comes down
 | Function | What it does |
 | --- | --- |
 | `expect found wanted` | Compares two texts. A text shows most values, as `"${n}"` |
-| `with (it title) (body)` | A case with the expectations of `body` |
-| `with suite (cases)` | The report, and the `exit` for `main`: a failure if a case was wrong or if there was none |
+| `with it title` | A case with the expectations of its block |
+| `with suite` | The report over the cases of its block, and the `exit` for `main`: a failure if a case was wrong or if there was none |
 | `missed (found, wanted)` | The operation behind `expect` when the texts differ |
 | `note line` | The operation that says something about the case. The report has it only if something was missed |
 | `ended right` | The operation at the end of a case |
