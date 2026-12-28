@@ -45,10 +45,11 @@ At last the suite builds the [settling filter](../../../lyren/elaborate/README.m
 guard allows one element too many has to be rejected by the one and has to get
 `internal proof` from the other one. A program with a right guard is accepted by both.
 
-Then [kernel.lyr](kernel.lyr) runs the settling filter with request `P` on eleven
+Then [kernel.lyr](kernel.lyr) runs the settling filter with request `P` on twelve
 next-dialect programs covering unsigned-word indexing, multiplicative grid bounds,
 division, shifts, narrowing conversions, signed-as-natural differences, disjunction
-case splits, erased proof claims, refinements, 64-bit loops and the source trimmer.
+case splits, erased proof claims, refinements, 64-bit loops, standalone lemmas and the
+source trimmer.
 Every confirmed frame goes through the dependent kernel adapter (`adapter`
 from [suite 33](../solver/README.md)), which must accept every frame (`K`). A tampered
 copy of a captured prover frame that tightens its goal constant without changing the

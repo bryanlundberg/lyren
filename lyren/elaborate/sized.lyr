@@ -16,6 +16,9 @@ let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
 let env.s0.mem.(bytes, slack)
 
+// How many times read_sized has recorded a length step for a loose binder.
+let sized_noted := 1014244
+
 let forget_lengths : bytes -> bytes -> u32 :=
   | e p -> store_word e sized_floor (steps.count p)
 
@@ -50,12 +53,15 @@ let holds_row : bytes -> bytes -> u32 -> bool :=
 
 // The name stands where its vec may change.
 let pass_name : bytes -> bytes -> u32 -> u32 :=
-  | b e node -> match loose_binder b e node with
-    | 0 -> pass_fields b e (unwrapped b node)
-    | _ -> (
-      let _ := store_word e sized_passed (load_word e sized_passed + 1);
-      note e (loose_binder b e node) 0
-    )
+  | b e node -> (
+    let binder := loose_binder b e node;
+    match binder with
+      | 0 -> pass_fields b e (unwrapped b node)
+      | _ -> (
+        let _ := store_word e sized_passed (load_word e sized_passed + 1);
+        note e binder 0
+      )
+  )
 
 // The step of a value whose length is asked.
 let read_sized : bytes -> bytes -> bytes -> u32 -> u32 :=
@@ -68,6 +74,7 @@ let read_sized : bytes -> bytes -> bytes -> u32 -> u32 :=
       | _ when load_word e sized_floor < note_of e binder -> note_of e binder
       | _ -> (
         let step := steps.add_free p length_form;
+        let _    := store_word e sized_noted (load_word e sized_noted + 1);
         let _    := note e binder step;
         step
       )
@@ -77,12 +84,16 @@ let read_sized : bytes -> bytes -> bytes -> u32 -> u32 :=
 // a name was passed on since then. A name that was passed on has lost its older length by
 // then. A name that no argument passes keeps it: nobody else has an exclusive loan of
 // what it stands for, since each use of it ends the others.
-let end_passing : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
-  | b e p node before start -> match load_word e sized_passed = before with
+let end_passing : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b e p node before noted start -> match load_word e sized_passed = before with
       | true  -> 0
       | false -> (
-        let _ := forget_asked b e p (first_child b node) start;
-        forget_fields_from e start (load_word e field_count)
+        let _ := match load_word e sized_noted = noted with
+          | true  -> 0
+          | false -> forget_asked b e p (first_child b node) start;
+        match load_word e field_count with
+          | 0 -> 0
+          | n -> forget_fields_from e start n
       )
 
 // Forget the lengths behind the step start of the names in this node and in those that
@@ -92,12 +103,26 @@ let forget_asked : bytes -> bytes -> bytes -> u32 -> u32 -> u32 :=
     | 0 -> 0
     | _ when slack () < reading_calls -> forget_lengths e p
     | _ -> (
-      let binder := loose_binder b e node;
-      let _      := match binder with
-        | 0 -> forget_asked b e p (written_child b node) start
-        | _ when start < note_of e binder -> note e binder 0
-        | _                               -> 0;
+      let _ := match written_child b node with
+        | 0     -> forget_named b e node start
+        | child -> forget_asked b e p child start;
       forget_asked b e p (next_sibling b node) start
+    )
+
+// Only a local whose recorded length is newer than start can be a loose binder to clear.
+let forget_named : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b e node start -> match node_kind b node = tree_name with
+    | false -> 0
+    | true  -> (
+      let meaning := marked_meaning e node;
+      let binder  := syntax_node_base + (meaning - 1) * 20;
+      match true with
+        | _ when meaning = 0 -> 0
+        | _ when opposite (meaning < declared_meaning) -> 0
+        | _ when opposite (start < note_of e binder)   -> 0
+        | _ when opposite (holds_row b e binder)       -> 0
+        | _ when steady b e binder -> 0
+        | _                        -> note e binder 0
     )
 
 // Whether a head is vec.len of the prelude.

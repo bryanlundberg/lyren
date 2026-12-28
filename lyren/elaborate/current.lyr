@@ -51,14 +51,17 @@ let tell_stepped : bytes -> bytes -> u32 -> u32 -> u32 :=
       tell_stepped b e (i + 1) count
     )
 
-// The types from t on tell whether any refinement has states. A value of one brings a
-// fact also where nothing asks for its own proof.
+// The types from t on tell whether any refinement appears and whether one has states.
 let tell_states : bytes -> u32 -> u32 :=
   | e t -> match true with
     | _ when opposite (t < load_word e 12)                 -> 0
     | _ when opposite (load_word e t % 256 = type_refined) -> tell_states e (t + 16)
-    | _ when refines_states e t -> store_word e tags_told 1
-    | _                         -> tell_states e (t + 16)
+    | _ -> (
+      let _ := store_word e has_refined 1;
+      match refines_states e t with
+        | true  -> store_word e tags_told 1
+        | false -> tell_states e (t + 16)
+    )
 
 let table_row : u32 -> u32 -> u32 :=
   | table i -> table + i * 12
@@ -160,9 +163,10 @@ let remember_write : bytes -> bytes -> (u32, u32) -> u32 -> u32 :=
   )
 
 let keep_fields : bytes -> bytes -> (u32, u32) -> u32 -> u32 :=
-  | b e place i -> match i < most_places with
-    | false -> 0
-    | true  -> (
+  | b e place i -> match true with
+    | _ when load_word e stepped_made = 0 -> 0
+    | _ when opposite (i < most_places)   -> 0
+    | _ -> (
       let row := table_row current_places i;
       let _   := match stays_known b e row place with
         | true  -> 0
@@ -199,19 +203,21 @@ let rename_step : bytes -> u32 -> u32 -> u32 -> u32 :=
 // write through a loan (stepped_handler_writes). A function may have captured the place,
 // and a loan may lend it.
 let use_name : bytes -> bytes -> u32 -> u32 :=
-  | b e node -> (
-    let meaning := match node_kind b node = tree_name with
-      | true  -> marked_meaning e node
-      | false -> 0;
-    let binder := syntax_node_base + (meaning - 1) * 20;
-    match true with
-      | _ when meaning = 0 -> 0
-      | _ when opposite (meaning < declared_meaning) -> 0
-      | _ when opposite (steady b e binder)          -> keep_fields b e (meaning, 0) 0
-      | _ when gives_integer b e binder              -> 0
-      | _ when type_kind e (marked_type b e binder) = type_bool -> 0
-      | _                                                       -> forget_current e
-  )
+  | b e node -> match load_word e stepped_made with
+    | 0 -> 0
+    | _ -> (
+      let meaning := match node_kind b node = tree_name with
+        | true  -> marked_meaning e node
+        | false -> 0;
+      let binder := syntax_node_base + (meaning - 1) * 20;
+      match true with
+        | _ when meaning = 0 -> 0
+        | _ when opposite (meaning < declared_meaning) -> 0
+        | _ when opposite (steady b e binder)          -> keep_fields b e (meaning, 0) 0
+        | _ when gives_integer b e binder              -> 0
+        | _ when type_kind e (marked_type b e binder) = type_bool -> 0
+        | _                                                       -> forget_current e
+    )
 
 // Whether an expression is a field that holds a number, a truth value or a state itself.
 let gives_field : bytes -> bytes -> u32 -> bool :=

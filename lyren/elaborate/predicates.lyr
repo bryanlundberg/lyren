@@ -7,6 +7,9 @@ let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
 let env.s0.mem.(bytes, slack)
 
+// Nonzero if any refinement type appears in the unit, set by tell_states.
+let has_refined := 1014248
+
 // The note of a value that waits for the proof of a refinement: this and the number of
 // its row among the checks. The notes of reading.lyr are steps below it and answers
 // above every row.
@@ -14,12 +17,14 @@ let note_refined := 32768
 
 // The row of the value, counted from one, or zero.
 let refined_row : bytes -> u32 -> u32 :=
-  | e node -> (
-    let row := note_of e node - note_refined;
-    match row < unsettled_limit with
-      | true  -> row + 1
-      | false -> 0
-  )
+  | e node -> match load_word e has_refined with
+    | 0 -> 0
+    | _ -> (
+      let row := note_of e node - note_refined;
+      match row < unsettled_limit with
+        | true  -> row + 1
+        | false -> 0
+    )
 
 let state_predicate : bytes -> bytes -> bytes -> u32 -> u32 -> u32 :=
   | b e p refined step -> (
@@ -57,44 +62,51 @@ let some_product : bytes -> bytes -> u32 -> u32 :=
     )
 
 let refines_product : bytes -> bytes -> u32 -> bool :=
-  | b e written -> match stated_type b e written with
+  | b e written -> match load_word e has_refined with
     | 0 -> false
-    | _ when opposite (states_refined b e written) -> false
-    | _ -> type_kind e (marked_type b e written) = type_product
+    | _ -> match stated_type b e written with
+      | 0 -> false
+      | _ when opposite (states_refined b e written) -> false
+      | _ -> type_kind e (marked_type b e written) = type_product
 
 // The type of a value may say what holds for it. While its own proof is still asked
 // for, that would prove itself.
 let know_refined : bytes -> bytes -> bytes -> u32 -> u32 -> u32 :=
-  | b e p written step -> (
-    let node := unwrapped b written;
-    let ty   := stated_type b e node;
-    let _    := match true with
-      | _ when ty = 0 -> 0
-      | _ when opposite (type_kind e ty = type_refined) -> 0
-      | _ when 0 < refined_row e node -> 0
-      | _                             -> state_predicate b e p ty step |> steps.hold p;
-    step
-  )
+  | b e p written step -> match load_word e has_refined with
+    | 0 -> step
+    | _ -> (
+      let node := unwrapped b written;
+      let ty   := stated_type b e node;
+      let _    := match true with
+        | _ when ty = 0 -> 0
+        | _ when opposite (type_kind e ty = type_refined) -> 0
+        | _ when 0 < refined_row e node -> 0
+        | _ -> state_predicate b e p ty step |> steps.hold p;
+      step
+    )
 
 let ask_refined : bytes -> bytes -> bytes -> u32 -> u32 -> u32 :=
-  | b e p node step -> (
-    let row := refined_row e node;
-    let _   := match row with
-      | 0 -> 0
-      | _ when node_kind b node = tree_assignment -> 0
-      | _ -> (
-        let ty := load_word b (unsettled_base + row * 12 - 4);
-        steps.ask p steps.valid (state_predicate b e p ty step) 0 node
-      );
-    step
-  )
+  | b e p node step -> match load_word e has_refined with
+    | 0 -> step
+    | _ -> (
+      let row := refined_row e node;
+      let _   := match row with
+        | 0 -> 0
+        | _ when node_kind b node = tree_assignment -> 0
+        | _ -> (
+          let ty := load_word b (unsettled_base + row * 12 - 4);
+          steps.ask p steps.valid (state_predicate b e p ty step) 0 node
+        );
+      step
+    )
 
 // Each input of a refinement in a pattern, from the given part on, is a value from
 // here on. So what holds for it does so in every arm, and not only where it is used
 // first.
 let know_inputs : bytes -> bytes -> bytes -> u32 -> u32 :=
-  | b e p part -> match part with
-    | 0 -> 0
+  | b e p part -> match true with
+    | _ when load_word e has_refined = 0 -> 0
+    | _ when part = 0                 -> 0
     | _ when slack () < reading_calls -> 0
     | _ -> (
       let _ := match binds_refined b e part with

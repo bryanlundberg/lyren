@@ -157,3 +157,39 @@ The two runs were side by side, so this frees a processor and brings little on t
 The machine was busy, so there are no times. A unit that fails a check of `lsp_settle` pays
 for it, since the second run now waits for the first one. `lyr check` of a unit without
 `comptime` and the editor ask for the verdict alone, as before.
+
+## Declarations without questions · 2026-12-28
+
+When any place in a unit asks the prover a question, `prove_unit` read every declaration
+body in the unit and called `read_value` over it, even when no node inside asked for a
+proof. On units with no refinement types (`type_refined`), `know_inputs`, `know_refined`,
+`refines_product`, `ask_refined` and `carrier_of` still checked every node and pattern;
+without stepped refinements, `use_name` and `keep_fields` still walked `current_places`;
+and `end_passing` walked argument trees in `forget_asked` even when `read_sized` had not
+recorded a length step during the call.
+
+[asking.lyr](../../lyren/elaborate/asking.lyr) now checks via `written_child` whether a
+declaration holds any note from `want_proofs` or a lemma clause (`clause_claim`) unless a
+refinement or step predicate itself holds one, and skips declarations with none. Selected
+declarations still read every clause so shared step-buffer limits stay unchanged.
+`tell_states` records `has_refined` in its existing type-table scan so refinement hooks
+return early when absent; `use_name` and `keep_fields` return early when `stepped_made`
+is zero; and `read_sized` counts new length notes (`sized_noted`) so `end_passing` skips
+`forget_asked` when no loose binder gained a step during the call.
+
+Instructions of `lsp_settle` in millions as x86-64 code, counted by callgrind of valgrind
+3.19. `ed78486b5` stands alone and with these changes on top. All outputs match byte for
+byte:
+
+| Workload | Input, SHA-256 | Instructions | Change |
+| --- | --- | ---: | ---: |
+| [havlak](awfy/havlak.lyr) (joined, `E`) | `d70f64a69a79` | 4.50 → 1.82 | −59.4 % |
+| [flat physics engine](../../lyren/examples/realworld/physics/flat_native.lyr) (joined, `E`) | `21b9765cef11` | 26.54 → 13.63 | −48.6 % |
+| [encoding/json/numbers](../../tests/next/encoding/json/numbers.lyr) (joined, `E`) | `68aba4027e74` | 31.95 → 25.95 | −18.8 % |
+| [heaps/walks](../../tests/next/heaps/walks.lyr) (joined, `E`) | `e4fd0e5875a3` | 2.51 → 2.07 | −17.4 % |
+| [budget_between_questions](../../tests/soundness/numbers/budget_between_questions.lyr) (`C`) | `47a220797b88` | 12.16 → 12.33 | +1.4 % |
+
+The last row is a stepped-refinement stress case where every declaration asks proofs, so
+the `has_wanted` scan adds 1.4 %. Both builds gave identical output bytes and exit status
+across all 12,574 tracked `.lyr` files that parse for requests `E`, `C`, `W` and `P`
+(50,296 paired runs, 0 differences).
