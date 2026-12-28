@@ -398,15 +398,20 @@ let look_again : bytes -> u32 -> u32 :=
     | true  -> line_rang m
     | false -> wake_hearers m (word_at m machine_loop_base) file
 
-// The rings have the last record.
+// Leave the ring just behind the requests. A larger buffer from a previous
+// call may have room for more descriptors than the system lets us poll.
 let ask_poll : bytes -> u32 -> u32 -> u32 :=
   | m count left -> (
     let records := waiting_records (count + 1);
-    let last    := size records - 8;
-    let _       := enter_waiting m records (word_at m machine_loop_base) 0;
-    let _       := set_word records last (ring_file m);
-    let _       := set_word records (last + 4) 1;
-    let ready   := host_poll (left, records);
+    let last    := enter_waiting m records (word_at m machine_loop_base) 0;
+    let _       := clear_rest records last;
+    let _       := match ring_file m with
+      | 4294967295 -> 0
+      | _ -> (
+        let _ := set_word records last (ring_file m);
+        set_word records (last + 4) 1
+      );
+    let ready := host_poll (left, records);
     match host_failed ready with
       | true  -> 0
       | false -> (
@@ -456,26 +461,32 @@ let record_room : u32 -> u32 -> u32 :=
     | true  -> record_room count (room * 2)
     | false -> room
 
-// One record for each request that waits, in the order of the list. The system passes
-// over a descriptor below zero, as the records behind them have.
+// One record for each request that waits, in the order of the list.
+// Give the offset of the next record.
 let enter_waiting : bytes -> bytes -> u32 -> u32 -> u32 :=
-  | m records request at -> match at = size records with
-    | true  -> 0
-    | false -> (
-      let waits := match request with
-        | 0 -> 0
-        | _ -> block_word m request 6;
-      let next := match request with
-        | 0 -> 0
-        | _ -> block_word m request 4;
+  | m records request at -> match request with
+    | 0 -> at
+    | _ -> (
+      let waits := block_word m request 6;
+      let next  := block_word m request 4;
       match waits with
-        | 0 when 0 < request -> enter_waiting m records next at
-        | 4294967295         -> enter_waiting m records next at
+        | 0          -> enter_waiting m records next at
+        | 4294967295 -> enter_waiting m records next at
         | _ -> (
           let _ := set_word records at (waits - 1);
           let _ := set_word records (at + 4) (wanted_mode m request);
           enter_waiting m records next (at + 8)
         )
+    )
+
+// host_poll can leave off a tail of (-1, 0, 0) records.
+let clear_rest : bytes -> u32 -> u32 :=
+  | records at -> match at = size records with
+    | true  -> 0
+    | false -> (
+      let _ := set_word records at 4294967295;
+      let _ := set_word records (at + 4) 0;
+      clear_rest records (at + 8)
     )
 
 // The answer is in the upper half of the second word. The descriptor has no use then.

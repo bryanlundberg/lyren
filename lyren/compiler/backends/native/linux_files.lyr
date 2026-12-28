@@ -165,17 +165,21 @@ let linux_time : bytes -> u32 :=
     nanos + place
   )
 
-// poll (records, count, time). The caller asks again after a signal, since it knows
-// what is left of the time.
+// poll counts even ignored descriptors against the file limit. Trim only
+// trailing (-1, 0, 0) records, whose answer is already zero.
 let linux_poll : bytes -> u32 :=
   | b -> (
     let check   := elf_require 3;
     let records := linux_literal b;
-    // mov esi, ecx / shr esi, 3
-    let count := elf_two 137 206 + elf_three 193 238 3;
-    let time  := linux_access b 139 83 244;
-    let call  := linux_kernel 7;
-    check + records + (count + time + call) + linux_result b 3
+    // mov esi, ecx / shr esi, 3 / mov edx, -1 / test esi, esi / jz done
+    let count := elf_two 137 206 + elf_three 193 238 3 + elf_immediate 186 4294967295;
+    let empty := elf_two 133 246 + elf_two 116 11;
+    // next: cmp [rdi + rsi * 8 - 8], rdx / jne done / dec esi / jnz next
+    let last := elf_three 72 57 84 + elf_two 247 248;
+    let trim := elf_two 117 4 + elf_two 255 206 + elf_two 117 245;
+    let time := linux_access b 139 83 244;
+    let call := linux_kernel 7;
+    check + records + (count + empty + last + trim) + (time + call) + linux_result b 3
   )
 
 // epoll_ctl takes the request as it is: 1 adds and 2 drops. It has the record last, and
