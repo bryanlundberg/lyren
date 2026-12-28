@@ -9,12 +9,12 @@
 // env.std.math.
 
 let env.core.arith.(bits, ieee)
-let env.core.array.(array)
+let env.core.array.(array, slice)
 let env.core.bool.(bool, false, true)
 let env.core.num.(f32, f64, i32, i64, u8, u32, u64)
 let env.core.option.(none, option, some)
 let env.core.result.(err, ok, result)
-let env.core.text.(str)
+let env.core.text.(bytes, str)
 let env.std.num.(problem, stray, unfinished)
 let env.std.num.exact_f64
 let env.std.num.lemire
@@ -251,115 +251,117 @@ let first_high : u64 -> array u8 8 :=
 // the literal 1e999, and near zero a zero, both with the sign of the text. So a problem
 // is never outside.
 let {pub} parse : str -> result f64 problem :=
-  | text -> match byte 0 text with
-    | 45 -> below_zero (unsigned 1 text)
-    | 43 -> unsigned 1 text
-    | _  -> unsigned 0 text
+  | text -> (
+    let data := str.bytes text;
+    match byte 0 data with
+      | 45 -> below_zero (unsigned 1 data)
+      | 43 -> unsigned 1 data
+      | _  -> unsigned 0 data
+  )
 
 let below_zero : result f64 problem -> result f64 problem :=
   | (ok x) -> ok (signed minus x)
   | found  -> found
 
-let unsigned : u32 -> str -> result f64 problem :=
-  | at text -> in_front at 0 at text
+let unsigned : u32 -> bytes -> result f64 problem :=
+  | at data -> in_front at 0 at data
 
 // The scan keeps the digits as a number w below 10^19 and the power of ten that belongs
 // behind it, and cut tells whether digits were left out. Zeros in front leave w at 0, so
 // they never count. These are the digits in front of the point, from the offset from on.
-let in_front : u32 -> u64 -> u32 -> str -> result f64 problem :=
-  | at w from text -> match byte at text with
-    | c when at < str.len text ∧ c - 48 < 10 ∧ w < 1000000000000000000 ->
-      in_front (at + 1) (w * 10 + u64 (c & 15)) from text
+let in_front : u32 -> u64 -> u32 -> bytes -> result f64 problem :=
+  | at w from data -> match byte at data with
+    | c when at < slice.len data ∧ c - 48 < 10 ∧ w < 1000000000000000000 ->
+      in_front (at + 1) (w * 10 + u64 (c & 15)) from data
     | c when c - 48 < 10 -> (
-      let stop := past_digits at text;
-      pointed stop (i64 (stop - at)) w true text
+      let stop := past_digits at data;
+      pointed stop (i64 (stop - at)) w true data
     )
-    | _ when at = from   -> missing at text
-    | _                  -> pointed at 0 w false text
+    | _ when at = from   -> missing at data
+    | _                  -> pointed at 0 w false data
 
 // Where digits in front of the point were left out, w has no room for those behind it.
-let pointed : u32 -> i64 -> u64 -> bool -> str -> result f64 problem :=
-  | at power w cut text -> match byte at text with
+let pointed : u32 -> i64 -> u64 -> bool -> bytes -> result f64 problem :=
+  | at power w cut data -> match byte at data with
     | 46 when cut -> (
-      let stop := past_digits (at + 1) text;
+      let stop := past_digits (at + 1) data;
       match stop with
-        | _ when stop = at + 1 -> missing stop text
-        | _                    -> powered stop power w true text
+        | _ when stop = at + 1 -> missing stop data
+        | _                    -> powered stop power w true data
     )
-    | 46 -> behind (at + 1) w (at + 1) text
-    | _  -> powered at power w cut text
+    | 46 -> behind (at + 1) w (at + 1) data
+    | _  -> powered at power w cut data
 
 // The digits behind the point, from the offset from on. Each one that w takes lowers
 // the power of ten.
-let behind : u32 -> u64 -> u32 -> str -> result f64 problem :=
-  | at w from text -> match byte at text with
-    | c when at < str.len text ∧ c - 48 < 10 ∧ w < 1000000000000000000 ->
-      behind (at + 1) (w * 10 + u64 (c & 15)) from text
+let behind : u32 -> u64 -> u32 -> bytes -> result f64 problem :=
+  | at w from data -> match byte at data with
+    | c when at < slice.len data ∧ c - 48 < 10 ∧ w < 1000000000000000000 ->
+      behind (at + 1) (w * 10 + u64 (c & 15)) from data
     | _ -> (
-      let stop := past_digits at text;
+      let stop := past_digits at data;
       match stop with
-        | _ when stop = from -> missing from text
-        | _                  -> powered stop (0 - i64 (at - from)) w (at < stop) text
+        | _ when stop = from -> missing from data
+        | _                  -> powered stop (0 - i64 (at - from)) w (at < stop) data
     )
 
 // The digits end at stop.
-let powered : u32 -> i64 -> u64 -> bool -> str -> result f64 problem :=
-  | stop power w cut text -> match byte stop text with
-    | _ when stop = str.len text -> ok (made stop power w cut text)
-    | 69  -> raised_by stop power w cut text
-    | 101 -> raised_by stop power w cut text
+let powered : u32 -> i64 -> u64 -> bool -> bytes -> result f64 problem :=
+  | stop power w cut data -> match byte stop data with
+    | _ when stop = slice.len data -> ok (made stop power w cut data)
+    | 69  -> raised_by stop power w cut data
+    | 101 -> raised_by stop power w cut data
     | _   -> err (stray stop)
 
-let raised_by : u32 -> i64 -> u64 -> bool -> str -> result f64 problem :=
-  | stop power w cut text -> match byte (stop + 1) text with
-    | 45 -> exponent (-1) (stop + 2) stop power w cut text
-    | 43 -> exponent 1 (stop + 2) stop power w cut text
-    | _  -> exponent 1 (stop + 1) stop power w cut text
+let raised_by : u32 -> i64 -> u64 -> bool -> bytes -> result f64 problem :=
+  | stop power w cut data -> match byte (stop + 1) data with
+    | 45 -> exponent (-1) (stop + 2) stop power w cut data
+    | 43 -> exponent 1 (stop + 2) stop power w cut data
+    | _  -> exponent 1 (stop + 1) stop power w cut data
 
-let exponent : i64 -> u32 -> u32 -> i64 -> u64 -> bool -> str -> result f64 problem :=
-  | side from stop power w cut text -> match past_digits from text with
-    | done when done = from -> missing from text
-    | done when done = str.len text ->
-      ok (made stop (side * power_of from done 0 text + power) w cut text)
+let exponent : i64 -> u32 -> u32 -> i64 -> u64 -> bool -> bytes -> result f64 problem :=
+  | side from stop power w cut data -> match past_digits from data with
+    | done when done = from -> missing from data
+    | done when done = slice.len data ->
+      ok (made stop (side * power_of from done 0 data + power) w cut data)
     | done -> err (stray done)
 
 // An exponent. One that is larger than the length of every text stays as it is, since
 // no digits can make up for it.
-let power_of : u32 -> u32 -> i64 -> str -> i64 :=
-  | at stop n text -> match at with
+let power_of : u32 -> u32 -> i64 -> bytes -> i64 :=
+  | at stop n data -> match at with
     | _ when stop ≤ at         -> n
     | _ when 1000000000000 < n -> n
-    | _ -> power_of (at + 1) stop (n * 10 + i64 (byte at text & 15)) text
+    | _ -> power_of (at + 1) stop (n * 10 + i64 (byte at data & 15)) data
 
 // The number that w * 10^power says. With digits left out it lies from there to below
 // (w + 1) * 10^power. Both ends round to the same f64 for all but texts very close to
 // halfway between two numbers, and these read all of their digits again. The digits end
 // at stop, and w has 19 of them.
-let made : u32 -> i64 -> u64 -> bool -> str -> f64 :=
-  | stop power w cut text -> (
+let made : u32 -> i64 -> u64 -> bool -> bytes -> f64 :=
+  | stop power w cut data -> (
     let low := lemire.nearest w power;
     match cut with
       | false -> low
       | true  -> match bits.u64 (lemire.nearest (w + 1) power) with
         | high when high = bits.u64 low -> low
-        | _                             -> exact_f64.value 0 stop (power + 19) text
+        | _                             -> exact_f64.value 0 stop (power + 19) data
   )
 
-let missing : u32 -> str -> result f64 problem :=
-  | at text when at < str.len text -> err (stray at)
+let missing : u32 -> bytes -> result f64 problem :=
+  | at data when at < slice.len data -> err (stray at)
   | _ _ -> err unfinished
 
 // The first offset from at on without a digit, and the byte there, which is no digit
 // at the end of the text either.
-let past_digits : u32 -> str -> u32 :=
-  | at text -> match byte at text with
-    | _ when str.len text ≤ at -> at
-    | c when c - 48 < 10       -> past_digits (at + 1) text
-    | _                        -> at
+let past_digits : u32 -> bytes -> u32 :=
+  | at data -> match byte at data with
+    | _ when slice.len data ≤ at -> at
+    | c when c - 48 < 10         -> past_digits (at + 1) data
+    | _                          -> at
 
-let byte : u32 -> str -> u8 :=
-  | at text -> match str.get at text with
-    | some c -> c
-    | none   -> 0
+let byte : u32 -> bytes -> u8 :=
+  | at data when at < slice.len data -> data[at]
+  | _ _ -> 0
 
 let env.module := env.std.num.f64
