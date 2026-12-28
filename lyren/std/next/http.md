@@ -109,12 +109,43 @@ a line end makes the reply 500, and so does a program that writes `Content-Lengt
 [attacks.lyr](../../../tests/next/http/attacks.lyr) and
 [replies.lyr](../../../tests/next/http/replies.lyr) try all of it.
 
+## Which names it answers to
+
+A page on another site can make the name of that site lead to this computer (DNS
+rebinding). Its scripts then reach a server that listens here, and the browser takes
+both for one site. Only the name in `Host` still tells them apart, so a program states
+the names that are its own:
+
+```lyren
+let env.core.mem.(ref)
+let env.core.num.(u32)
+let env.std.http
+let env.std.http.(get, missing, reply, request)
+
+let main :=
+  | () -> http.serve 8080 (http.at_localhost 8080 app) 0
+
+let app : request -> ref u32 -> reply u32 :=
+  | (get "/") _ -> http.text "only for this computer"
+  | _ _         -> missing
+```
+
+| Function | Answers to |
+| --- | --- |
+| `at_localhost port app` | `localhost`, `127.0.0.1` and `[::1]` with this port |
+| `at_hosts names app` | The names of an array, as `["poll.example", "localhost:8080"]` |
+
+Any other request gets 421, whatever its method. Capital letters count as small ones,
+and the port 80 may stand there or not. `serve` alone answers to every name.
+[hosts.lyr](../../../tests/next/http/hosts.lyr) tries both functions.
+
 ## Running it
 
 | Function | What it does |
 | --- | --- |
 | `serve port app start` | Answers programs on this computer, and tells the address |
 | `serve_at address port app start` | The same at another address, where `"0.0.0.0"` lets everybody in |
+| `serve_known address port app start` | The same for an `app` that gets the port as its first input. For port 0 it is the free one that the computer has chosen |
 | `play app start script` | The answers to a script |
 | `talk app start bytes` | The bytes that go back over one connection, and the last state |
 | `server.answer_at app start listener` | Answers at a [listener](tcp.md) that the program has opened |
@@ -124,4 +155,5 @@ without a pause, so it has the state for itself, and a slow one holds up all oth
 
 Not there yet: TLS, HTTP/2, bodies in pieces or as bytes, files, cookies, and a pattern
 for a part of a path, as the 7 of `/notes/7`. A handler has to [cut](text.md) that out
-itself. Nothing checks which site a form came from.
+itself. Nothing checks which site a form came from, except in
+[a page of env.std.html](html.md#a-page-that-people-use).

@@ -11,7 +11,7 @@ let env.core.option.(none, option, some)
 let env.core.result.(err, ok)
 let env.core.task.(async, future, join, race)
 let env.core.text.(str, string)
-let env.std.host.(exit, failure, print, print_error)
+let env.std.host.(exit, failure, io_error, print, print_error)
 let env.std.host
 let env.std.http.exchange.(answered)
 let env.std.http.message.(answer, field, noted, query, reply, request)
@@ -37,26 +37,36 @@ let {pub} serve_at :
   string -> u32 ->
     (request -> ref s -> reply s / (query, field, alloc, fail oom, diverge)) -> s ->
     exit / io, net, async, state, alloc, fail oom, diverge :=
+  | address port app start -> serve_known address port (anywhere app) start
+
+let anywhere :
+  (request -> ref s -> reply s / (query, field, alloc, fail oom, diverge)) -> u32 ->
+    request -> ref s -> reply s / query, field, alloc, fail oom, diverge :=
+  | app _ sent state -> app sent state
+
+// The same for a program that asks for its port first. For the port 0 that is the free
+// one which the computer has chosen.
+let {pub} serve_known :
+  string -> u32 ->
+    (u32 -> request -> ref s -> reply s / (query, field, alloc, fail oom, diverge)) ->
+    s -> exit / io, net, async, state, alloc, fail oom, diverge :=
   | address port app start -> match tcp.listen address port (
-    | (at : ref tcp.listener) -> (
-      told_where "${address}" at;
-      answer_at app start at;
-      failure 1
-    )
+    | (at : ref tcp.listener) -> match tcp.port_of at with
+      | err cause -> no_port port cause
+      | ok open   -> (
+        let _ := print "http://${address}:${open}/\n";
+        answer_at (app open) start at;
+        failure 1
+      )
   ) with
     | ok status -> status
-    | err cause -> (
-      let _ := print_error "port ${port}: ${host.reason cause}\n";
-      failure 1
-    )
+    | err cause -> no_port port cause
 
-let told_where : string -> ref tcp.listener -> () / io, net :=
-  | address at -> match tcp.port_of at with
-    | ok port -> (
-      let _ := print "http://${address}:${port}/\n";
-      ()
-    )
-    | err _   -> ()
+let no_port : u32 -> io_error -> exit / io :=
+  | port cause -> (
+    let _ := print_error "port ${port}: ${host.reason cause}\n";
+    failure 1
+  )
 
 // Answer whoever calls at a port that the caller has opened. It does not come back.
 let {pub} answer_at :

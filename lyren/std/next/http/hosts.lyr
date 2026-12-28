@@ -1,0 +1,64 @@
+// env.std.http.hosts: a server that answers to its own names only.
+//
+// A page on another site can make the name of that site lead to this computer (DNS
+// rebinding). The browser then takes both for one site, and only the name in Host tells
+// them apart.
+let env.core.bool.(bool, false)
+let env.core.effect.(diverge, fail)
+let env.core.failure.(oom)
+let env.core.mem.(alloc, ref)
+let env.core.num.(nat, u32)
+let env.core.option.(none, some)
+let env.core.text.(str, string)
+let env.std.http.message.(field, query, reply, request, status, wrong)
+let env.std.sized.(len)
+let env.std.text
+let env.std.text.ascii
+
+// The names of a program that serve has put at this port of this computer.
+let {pub} at_localhost :
+  u32 -> (request -> ref s -> reply s / (query, field, alloc, fail oom, diverge)) ->
+    request -> ref s -> reply s / query, field, alloc, fail oom, diverge :=
+  | port app asked state -> (
+    let name := "localhost:${port}";
+    let four := "127.0.0.1:${port}";
+    let six  := "[::1]:${port}";
+    let all  := [string.view name, string.view four, string.view six];
+    at_hosts all app asked state
+  )
+
+// The same program, for requests to these names. Any other request gets 421. A name has
+// its port as in a browser, so "poll.example" is the one at port 80 or behind a proxy.
+let {pub} at_hosts :
+  {n : nat} -> array str n ->
+    (request -> ref s -> reply s / (query, field, alloc, fail oom, diverge)) ->
+    request -> ref s -> reply s / query, field, alloc, fail oom, diverge :=
+  | names app asked state -> match field "host" with
+    | some host when one_of (string.view host) (ref names) (len names) ->
+      app asked state
+    | _ -> wrong "no server of this name is here" |> status 421
+
+let one_of : {n : nat} -> str -> ref (array str n) -> u32 -> bool :=
+  | _ _ 0 -> false
+  | host names i when i - 1 < len names ->
+    same_host host names[i - 1] ∨ one_of host names (i - 1)
+  | _ _ _ -> false
+
+// Whether two texts name one host with one port, as "Tea.example" and "tea.example:80".
+let {pub} same_host : str -> str -> bool :=
+  | one other -> ascii.same (bare one) (bare other)
+
+// A name without the port that a browser leaves out.
+let bare : str -> str :=
+  | host -> match text.drop_end ":80" host with
+    | some name when whole name -> name
+    | _                         -> host
+
+// Whether no port is left in a name. The colons of an address stand in brackets.
+let whole : str -> bool :=
+  | name -> match (text.cut ":" name, text.drop_end "]" name) with
+    | (none, _)   -> true
+    | (_, some _) -> true
+    | _           -> false
+
+let env.module := env.std.http.hosts

@@ -1,0 +1,94 @@
+// Which names of a server its program answers to. A page elsewhere that makes its own
+// name lead to this computer asks with that name.
+let env.core.effect.(diverge, fail)
+let env.core.failure.(oom)
+let env.core.mem.(alloc, ref)
+let env.core.num.(u32)
+let env.core.text.(str, string)
+let env.std.http
+let env.std.http.(field, get, missing, post, query, reply, request)
+let env.std.option
+let env.std.testing.(expect, it, missed, suite)
+let env.std.text
+
+let main :=
+  | () -> with suite (
+    with (it "answers to the names of this computer") (
+      here "Host: localhost:8080"     "200 1";
+      here "Host: 127.0.0.1:8080"     "200 1";
+      here "Host: [::1]:8080"         "200 1";
+      here "Host: LocalHost:8080"     "200 1";
+      here "hOsT:   localhost:8080  " "200 1"
+    );
+    with (it "answers to no other name") (
+      here "Host: evil.example:8080" "421 0";
+      here "Host: evil.example" "421 0";
+      here "Host: localhost:8080.evil.example" "421 0";
+      here "Host: evil.example/localhost:8080" "421 0";
+      here "Host: evil-localhost:8080"         "421 0";
+      here "Host: localhost.:8080" "421 0";
+      here "Host: 127.0.0.1.evil.example:8080" "421 0";
+      here "Host: 127.1:8080"   "421 0";
+      here "Host: 0.0.0.0:8080" "421 0"
+    );
+    with (it "answers to no other port") (
+      here "Host: localhost:8081"    "421 0";
+      here "Host: localhost"         "421 0";
+      here "Host: localhost:80"      "421 0";
+      here "Host: localhost:8080:80" "421 0";
+      here "Host: localhost:08080"   "421 0";
+      here "Host: localhost:8080:8080" "421 0"
+    );
+    with (it "wants exactly one name") (
+      here "Accept: text/plain" "400 0";
+      here "Host:" "400 0";
+      here "Host: localhost:8080\r\nHost: localhost:8080" "400 0";
+      here "Host: localhost:8080, evil.example" "421 0"
+    );
+    with (it "takes port 80 for none, as a browser does") (
+      asked (http.at_localhost 80 app) "POST" "HTTP/1.1" "Host: localhost"    "200 1";
+      asked (http.at_localhost 80 app) "POST" "HTTP/1.1" "Host: localhost:80" "200 1";
+      asked (
+        http.at_hosts ["Poll.Example"] app
+      ) "POST" "HTTP/1.1" "Host: poll.example" "200 1";
+      asked (http.at_hosts ["a", "b:81"] app) "POST" "HTTP/1.1" "Host: b:81" "200 1";
+      asked (http.at_hosts ["a", "b:81"] app) "POST" "HTTP/1.1" "Host: b"    "421 0"
+    );
+    with (it "says the same to every method, and to HTTP/1.0 without a name") (
+      asked (http.at_localhost 8080 app) "GET"     "HTTP/1.1" "Host: evil" "421 0";
+      asked (http.at_localhost 8080 app) "HEAD"    "HTTP/1.1" "Host: evil" "421 0";
+      asked (http.at_localhost 8080 app) "OPTIONS" "HTTP/1.1" "Host: evil" "421 0";
+      asked (http.at_localhost 8080 app) "DELETE"  "HTTP/1.1" "Host: evil" "421 0";
+      asked (
+        http.at_localhost 8080 app
+      ) "OPTIONS" "HTTP/1.1" "Host: localhost:8080" "204 0";
+      asked (http.at_localhost 8080 app) "POST" "HTTP/1.0" "Accept: text/plain" "421 0"
+    )
+  )
+
+// A program that counts what is sent to it.
+let app : request -> ref u32 -> reply u32 / query, field, alloc, fail oom, diverge :=
+  | (post ("/", _)) n -> http.text "counted" |> http.keeping (n + 1)
+  | (get "/") n       -> http.text "${n}"
+  | _ _               -> missing
+
+let here : string -> string -> () / missed, alloc, fail oom, diverge :=
+  | field wanted -> asked (http.at_localhost 8080 app) "POST" "HTTP/1.1" field wanted
+
+// The status of the reply to one request with this field, and the count after it.
+let asked :
+  (request -> ref u32 -> reply u32 / (query, field, alloc, fail oom, diverge)) -> str ->
+    str -> string -> string -> () / missed, alloc, fail oom, diverge :=
+  | app verb version field wanted -> (
+    let sent := "${verb} / ${version}\r\n${field}\r\nContent-Length: 0\r\n\r\n";
+    let (said, count) := http.talk app 0 (string.view sent |> str.bytes);
+    expect "${status_of (string.view said)} ${count}" wanted
+  )
+
+// 200 for "HTTP/1.1 200 OK".
+let status_of : str -> str :=
+  | said -> (
+    let (_, later) := text.cut " " said |> option.or_value ("", "");
+    let (status, _) := text.cut " " later |> option.or_value ("", "");
+    status
+  )
