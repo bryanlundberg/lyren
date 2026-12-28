@@ -27,6 +27,7 @@ value "[width: 88][title: 1 + 1 = 2]"
 
 | Function | Answer |
 | --- | --- |
+| `byte_len` | How many bytes the text has, as `str.len` says |
 | `equal x` | Whether the text has the same bytes as `x` |
 | `starts x`, `ends x`, `has x` | Whether `x` stands at the start, at the end or anywhere |
 | `matches pattern` | Whether all of the text follows a pattern such as `*.lyr` |
@@ -69,7 +70,9 @@ The [programs](../../../tests/next/text/) try chosen texts and the laws. Python'
 bytes give the lines of their [transcript](../../../tests/next/text/transcript.txt).
 [equal.lyr](../../../tests/next/text/equal.lyr) runs the comparisons of
 [INF.TEXT.025 to 030](../../.x/tests/operations/unicode/comparison.lyr) and more beside
-them, also as a native program.
+them, also as a native program. [byte_len.lyr](../../../tests/next/text/byte_len.lyr) does
+so for [INF.TEXT.013 to 018](../../.x/tests/operations/unicode/units.lyr). These cases stay
+pending, since they expect the type `index` where the checker says `u32`, as for `str.len`.
 
 ## Signatures and laws
 
@@ -79,6 +82,7 @@ one from 9 to 13.
 
 | Path | Inputs | Result |
 | --- | --- | --- |
+| text.byte_len | str | u32 |
 | text.equal, starts, ends, has, matches | str, str | bool |
 | text.find, find_last | str, str | option u32 |
 | text.cut, cut_last | str, str | option (str, str) |
@@ -96,6 +100,7 @@ once for each part, from left to right, and lines once for each line, which ends
 line feed and leaves out one carriage return before it.
 
 ```text
+byte_len (x + t) = byte_len x + byte_len t
 equal x t if and only if x and t have the same length and the same byte at each offset
 starts x t if and only if find x t = some 0
 ends x (t + x) and starts x (x + t)
