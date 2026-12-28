@@ -327,6 +327,8 @@ place of `x64_linux` below, and [on_macos.lyr](on_macos.lyr) that of
    size, after 1,000 tail calls, to a row in another order and with cells in and around
    arrays.
    [vec_programs.txt](vec_programs.txt) holds `vec.append` and `vec.truncate`.
+   `turned_parts` has `vec.turn` and `vec.pour`, also where the other vec has no room.
+   `turned_sizes` has parts of one byte and more for each way that a turn takes.
    `parts_append` shows by the capacity which slots a part asks for, and `parts_refused`
    that a refusal adds no item and costs no slot. `parts_kinds` has items with a gap
    behind them and items without a size, `parts_order` logs which input runs first,

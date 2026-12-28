@@ -1,0 +1,357 @@
+// Items of a vec that move, within it and to another vec. No item is dropped or copied, so
+// what one owns goes along with its bytes.
+let env.core.bool.(false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes)
+
+// The function for items of whole words of four bytes, and the one for all others.
+let rt_turn       := 56
+
+let rt_turn_bytes := 57
+
+// Lower `vec.turn from middle to xs`: the items from middle up to to come before those from
+// from up to middle.
+let lower_vec_turn :
+  bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | b e f node from_arg at -> (
+    let middle_arg := vec_argument b from_arg;
+    let to_arg     := vec_argument b middle_arg;
+    match second_vec b e to_arg at with
+      | no_vec -> (0, 0)
+      | vec_of (vec_arg, elem) -> (
+        let stride := heap_type_bytes e f elem at;
+        let first  := match node_detail b node = call_piped with
+          | true  -> lower_scalar b e f vec_arg at
+          | false -> 0;
+        let from   := lower_scalar b e f from_arg   at;
+        let middle := lower_scalar b e f middle_arg at;
+        let to     := lower_scalar b e f to_arg     at;
+        let vptr   := match node_detail b node = call_piped with
+          | true  -> first
+          | false -> lower_scalar b e f vec_arg at;
+        match true with
+          | _ when opposite (ir_goes_on e f) -> (0, 0)
+          | _ when stride = 0                -> (0, 0)
+          | _ -> (
+            let id := match stride % 4 with
+              | 0 -> rt_turn
+              | _ -> rt_turn_bytes;
+            let args := command_pair e f vptr (emit_const32 e f stride at);
+            let _    := ir_vlist_push e f from   at;
+            let _    := ir_vlist_push e f middle at;
+            let _    := ir_vlist_push e f to     at;
+            let _    := emit_rt_call_n e f id args 5 0 at;
+            (0, 0)
+          )
+      )
+  )
+
+let vec_argument : bytes -> u32 -> u32 :=
+  | b arg -> match arg with
+    | 0 -> 0
+    | _ -> next_sibling b arg
+
+// Lower `vec.pour n ys xs`: the items of ys behind the first n go to the end of xs, which
+// asks for all slots at once. The answer is that of one push, and a refusal changes nothing.
+let lower_vec_pour :
+  bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | b e f node n_arg at -> (
+    let from_arg := vec_argument b n_arg;
+    match second_vec b e from_arg at with
+      | no_vec -> (0, 0)
+      | vec_of (vec_arg, elem) -> (
+        let stride := heap_type_bytes e f elem at;
+        let piped  := node_detail b node = call_piped;
+        let first  := match piped with
+          | true  -> lower_scalar b e f vec_arg at
+          | false -> 0;
+        let n    := lower_scalar b e f n_arg    at;
+        let from := lower_scalar b e f from_arg at;
+        let xs   := match piped with
+          | true  -> first
+          | false -> lower_scalar b e f vec_arg at;
+        match true with
+          | _ when opposite (ir_goes_on e f) -> (0, 0)
+          | _ when stride = 0                -> (unsupported e missing_type_form at, 0)
+          | _ -> lower_vec_poured e f n from xs stride (coda_layout_align e elem at) at
+      )
+  )
+
+let lower_vec_poured :
+  bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | e f n from xs stride al at -> (
+    let last   := ir_new_i32_block e f 1;
+    let some   := ir_new_block e f 0 0 at;
+    let moved  := ir_new_block e f 0 0 at;
+    let one    := emit_const32 e f 1 at;
+    let len_p  := heap_addr_at e f from 4 at;
+    let length := emit_load32 e f len_p at;
+    let fewer  := emit_binary e f op_lt_u n length at;
+    let _      := ir_end_test e f fewer some 0 0 last (ir_vlist_push e f one at) 1;
+    let _      := ir_enter_block f some;
+    let part   := coda_elem_addr e f (emit_load32 e f from at) n stride at;
+    let count  := emit_binary e f op_sub length n at;
+    let (tag, _) := lower_vec_append_ir e f xs part count stride al at;
+    let fits   := ir_vlist_at f tag;
+    let answer := ir_vlist_push e f fits at;
+    let _      := ir_end_test e f fits moved 0 0 last answer 1;
+    let _      := ir_enter_block f moved;
+    let _      := emit_store32 e f len_p n at;
+    let _      := ir_end_jump f last (ir_vlist_push e f one at) 1;
+    coda_finish_join e f last 1 at
+  )
+
+let turn_emit_parts : bytes -> bytes -> bytes -> bytes -> u32 :=
+  | b e o f -> (
+    let _ := match host_is_needed o rt_turn with
+      | true  -> turn_emit b e o f rt_turn 4
+      | false -> 0;
+    match host_is_needed o rt_turn_bytes with
+      | true  -> turn_emit b e o f rt_turn_bytes 1
+      | false -> 0
+  )
+
+// rt_turn(vec, stride, from, middle, to) -> (): nothing changes unless from < middle < to
+// and all items before to are there. A block has the bytes of both parts, `place` is where
+// the left one starts, and the lengths are in bytes.
+let turn_emit : bytes -> bytes -> bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b e o f id step -> (
+    let vec    := ir_begin_words e f 5 0;
+    let stride := vec + 1;
+    let from   := vec + 2;
+    let middle := vec + 3;
+    let to     := vec + 4;
+    let some   := ir_new_block e f 0 0 0;
+    let both   := ir_new_block e f 0 0 0;
+    let known  := ir_new_block e f 0 0 0;
+    let done   := ir_new_block e f 0 0 0;
+    let head   := ir_new_i32_block e f 3;
+    let length := emit_load32 e f (heap_addr_at e f vec 4 0) 0;
+    let _      := host_when e f (emit_binary e f op_lt_u from middle 0) some done;
+    let _      := ir_enter_block f some;
+    let _      := host_when e f (emit_binary e f op_lt_u middle to 0) both done;
+    let _      := ir_enter_block f both;
+    let _      := host_when e f (emit_binary e f op_lt_u length to 0) done known;
+    let _      := ir_enter_block f known;
+    let start  := emit_binary e f op_mul from stride 0;
+    let place  := emit_binary e f op_add (emit_load32 e f vec 0) start 0;
+    let left  := emit_binary e f op_mul (emit_binary e f op_sub middle from 0) stride 0;
+    let right := emit_binary e f op_mul (emit_binary e f op_sub to middle 0) stride 0;
+    let args  := command_pair e f place left;
+    let _     := ir_vlist_push e f right 0;
+    let _     := ir_end_jump f head args 3;
+    let _     := turn_emit_round e f head done step;
+    let _     := ir_enter_block f done;
+    let _     := ir_end_return f 0 0;
+    host_print b e o f id
+  )
+
+// The longest part that goes to the other end of the block. A longer one trades places
+// with as many bytes there, where they stay, and the rest is a smaller block.
+let turn_few := 128
+
+let turn_emit_round : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | e f head done step -> (
+    let ends  := ir_new_i32_block e f 2;
+    let trade := ir_new_i32_block e f 6;
+    let fore  := ir_new_block e f 0 0 0;
+    let back  := ir_new_block e f 0 0 0;
+    let _     := ir_enter_block     f head;
+    let place := ir_blk_args_vstart f head;
+    let left  := place + 1;
+    let right := place + 2;
+    let split := emit_binary e f op_add place left 0;
+    let _     := host_when e f (emit_binary e f op_lt_u left right 0) fore back;
+    let _     := ir_enter_block f fore;
+    let _     := turn_when_few e f ends left 0;
+    let after := emit_binary e f op_sub right left 0;
+    let _     := turn_to_trade e f trade place left left split left after;
+    let _     := ir_enter_block f back;
+    let _     := turn_when_few e f ends right 1;
+    let start := emit_binary e f op_sub split right 0;
+    let rest  := emit_binary e f op_sub left  right 0;
+    let _     := turn_to_trade e f trade start right right place rest right;
+    let _     := turn_emit_trade e f trade head done step;
+    turn_emit_ends e f ends done place step
+  )
+
+// Go to `ends` if a part has few bytes, and otherwise on.
+let turn_when_few : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | e f ends count right -> (
+    let many := ir_new_block e f 0 0 0;
+    let few  := emit_binary e f op_lt_u count (emit_const32 e f (turn_few + 1) 0) 0;
+    let args := command_pair e f count (emit_const32 e f right 0);
+    let _    := ir_end_test e f few ends args 2 many 0 0;
+    ir_enter_block f many
+  )
+
+// `count` bytes from `from` on trade places with those `apart` bytes behind them. Then the
+// next round has the place and the lengths of the parts.
+let turn_to_trade :
+  bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | e f trade from count apart place left right -> (
+    let args := command_pair e f from count;
+    let _    := ir_vlist_push e f apart 0;
+    let _    := ir_vlist_push e f place 0;
+    let _    := ir_vlist_push e f left  0;
+    let _    := ir_vlist_push e f right 0;
+    ir_end_jump f trade args 6
+  )
+
+// Eight bytes trade places at a time, and at the end those that are left over: 4 of them,
+// or up to 7 where an item is no multiple of 4.
+let turn_emit_trade : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | e f trade head done step -> (
+    let over  := ir_new_block e f 0 0 0;
+    let last  := ir_new_block e f 0 0 0;
+    let more  := ir_new_block e f 0 0 0;
+    let _     := ir_enter_block     f trade;
+    let from  := ir_blk_args_vstart f trade;
+    let whole := emit_binary e f op_and (from + 1) (emit_const32 e f 4294967288 0) 0;
+    let even  := emit_binary e f op_add from whole 0;
+    let stop  := emit_binary e f op_add from (from + 1) 0;
+    let _     := turn_emit_loop e f from even (from + 2) 8 over;
+    let _     := ir_enter_block f over;
+    let _     := host_when e f (emit_binary e f op_eq even stop 0) last more;
+    let _     := ir_enter_block f more;
+    let _     := match step with
+      | 4 -> (
+        let _ := turn_trade e f even (from + 2) 4;
+        ir_end_jump f last 0 0
+      )
+      | _ -> turn_emit_loop e f even stop (from + 2) step last;
+    let _    := ir_enter_block f last;
+    let args := command_pair e f (from + 3) (from + 4);
+    let _    := ir_vlist_push e f (from + 5) 0;
+    ir_end_test e f (from + 4) head args 3 done 0 0
+  )
+
+let turn_emit_loop : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | e f from stop apart step behind -> (
+    let loop  := ir_new_i32_block e f 1;
+    let _     := ir_end_jump f loop (ir_vlist_push e f from 0) 1;
+    let _     := ir_enter_block     f loop;
+    let at    := ir_blk_args_vstart f loop;
+    let _     := turn_trade e f at apart step;
+    let next  := emit_binary e f op_add at (emit_const32 e f step 0) 0;
+    let again := ir_vlist_push e f next 0;
+    ir_end_test e f (emit_binary e f op_eq next stop 0) behind 0 0 loop again 1
+  )
+
+let turn_trade : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | e f at apart step -> (
+    let other := emit_binary e f op_add at apart 0;
+    let a     := turn_load e f step at;
+    let z     := turn_load e f step other;
+    let _     := turn_store e f step at z;
+    turn_store e f step other a
+  )
+
+let turn_load : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | e f step at -> match step with
+    | 8 -> emit_load64 e f at 0
+    | 4 -> emit_load32 e f at 0
+    | _ -> emit_load8  e f at 0
+
+let turn_store : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | e f step at word -> match step with
+    | 8 -> emit_store64 e f at word 0
+    | 4 -> emit_store32 e f at word 0
+    | _ -> emit_store8  e f at word 0
+
+// ends(count, right): the last `count` bytes of the block come to its front if `right` is
+// 1, and otherwise the first ones to its end. Up to 16 of them wait in values while one
+// copy moves all others.
+let turn_emit_ends : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | e f ends done place step -> (
+    let part   := ir_new_i32_block e f 1;
+    let later  := ir_new_block e f 0 0 0;
+    let _      := ir_enter_block     f ends;
+    let count  := ir_blk_args_vstart f ends;
+    let right  := count + 1;
+    let most   := emit_const32 e f 16 0;
+    let some   := ir_vlist_push e f most  0;
+    let all    := ir_vlist_push e f count 0;
+    let over   := emit_binary e f op_lt_u most count 0;
+    let _      := ir_end_test e f over part some 1 part all 1;
+    let _      := ir_enter_block     f part;
+    let n      := ir_blk_args_vstart f part;
+    let whole  := emit_binary e f op_add (place + 1) (place + 2) 0;
+    let others := emit_binary e f op_sub whole  n      0;
+    let ahead  := emit_binary e f op_mul others right  0;
+    let shift  := emit_binary e f op_mul n      right  0;
+    let from   := emit_binary e f op_add place  ahead  0;
+    let to     := emit_binary e f op_add place  shift  0;
+    let behind := emit_binary e f op_sub others ahead  0;
+    let onto   := emit_binary e f op_add place  behind 0;
+    let old    := emit_binary e f op_add place (emit_binary e f op_sub n shift 0) 0;
+    let _      := turn_emit_sizes e f (from, onto, to, old) others n step later;
+    let _      := ir_enter_block f later;
+    let left   := emit_binary e f op_sub count n 0;
+    let args   := command_pair e f left right;
+    ir_end_test e f left ends args 2 done 0 0
+  )
+
+// The two words at both ends of the part have all its bytes, and may share some.
+let turn_emit_sizes :
+  bytes -> bytes -> (u32, u32, u32, u32) -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | e f at others n step later -> (
+    let wide  := ir_new_block e f 0 0 0;
+    let small := ir_new_block e f 0 0 0;
+    let eight := emit_const32 e f 8 0;
+    let _     := host_when e f (emit_binary e f op_lt_u n eight 0) small wide;
+    let _     := ir_enter_block f wide;
+    let _     := turn_emit_part e f at others n 8 later;
+    let _     := ir_enter_block f small;
+    match step with
+      | 4 -> turn_emit_word e f at others later
+      | _ -> (
+        let word := ir_new_block e f 0 0 0;
+        let tiny := ir_new_block e f 0 0 0;
+        let four := emit_const32 e f 4 0;
+        let _    := host_when e f (emit_binary e f op_lt_u n four 0) tiny word;
+        let _    := ir_enter_block f word;
+        let _    := turn_emit_part e f at others n 4 later;
+        let _    := ir_enter_block f tiny;
+        turn_emit_tiny e f at others n later
+      )
+  )
+
+let turn_emit_part :
+  bytes -> bytes -> (u32, u32, u32, u32) -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | e f (from, onto, to, old) others n size later -> (
+    let last := emit_binary e f op_sub n (emit_const32 e f size 0) 0;
+    let a    := turn_load e f size from;
+    let z    := turn_load e f size (emit_binary e f op_add from last 0);
+    let _    := emit_copy e f to old others 0;
+    let _    := turn_store e f size onto a;
+    let _    := turn_store e f size (emit_binary e f op_add onto last 0) z;
+    ir_end_jump f later 0 0
+  )
+
+// Below 8 only 4 is left where each length is a multiple of it.
+let turn_emit_word :
+  bytes -> bytes -> (u32, u32, u32, u32) -> u32 -> u32 -> u32 :=
+  | e f (from, onto, to, old) others later -> (
+    let word := emit_load32 e f from 0;
+    let _    := emit_copy e f to old others 0;
+    let _    := emit_store32 e f onto word 0;
+    ir_end_jump f later 0 0
+  )
+
+// One byte to three: the first, the last and the one in the middle.
+let turn_emit_tiny :
+  bytes -> bytes -> (u32, u32, u32, u32) -> u32 -> u32 -> u32 -> u32 :=
+  | e f (from, onto, to, old) others n later -> (
+    let one  := emit_const32 e f 1 0;
+    let half := emit_binary e f op_shr_u n one 0;
+    let last := emit_binary e f op_sub   n one 0;
+    let a    := emit_load8 e f from 0;
+    let m    := emit_load8 e f (emit_binary e f op_add from half 0) 0;
+    let z    := emit_load8 e f (emit_binary e f op_add from last 0) 0;
+    let _    := emit_copy e f to old others 0;
+    let _    := emit_store8 e f onto a 0;
+    let _    := emit_store8 e f (emit_binary e f op_add onto half 0) m 0;
+    let _    := emit_store8 e f (emit_binary e f op_add onto last 0) z 0;
+    ir_end_jump f later 0 0
+  )

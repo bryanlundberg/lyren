@@ -269,3 +269,134 @@ let turn : u32 -> u32 -> u32 / alloc, state, fail oom, fail bounds, diverge :=
 
 let main : () -> u32 / alloc, state, fail oom, fail bounds, diverge :=
   | () -> turn 30 0
+
+=== turned_parts
+// `vec.turn` brings two neighbouring parts into the other order, and `vec.pour` moves items
+// to another vec, or none if they have no room there.
+let filled : u32 -> u32 -> mut (vec u32) -> u32 / alloc, state, diverge :=
+  | from to xs when from < to -> (
+    let _ := vec.push from xs;
+    filled (from + 1) to xs
+  )
+  | _ _ _ -> 0
+
+let folded : slice u32 -> u32 -> u32 -> u32 / diverge :=
+  | xs i acc when i < slice.len xs -> folded xs (i + 1) (acc * 31 + xs[i])
+  | _ _ acc -> acc
+
+let turns : u32 -> u32 -> mut (vec u32) -> u32 -> u32 / state, diverge, fail bounds :=
+  | 4 _ _ acc  -> acc
+  | a 4 xs acc -> turns (a + 1) 0 xs acc
+  | a b xs acc -> (
+    vec.turn a (a + b) 7 xs;
+    turns a (b + 1) xs (folded (vec.view xs) 0 acc)
+  )
+
+let poured : result () a -> u32 :=
+  | ok _  -> 1
+  | err _ -> 0
+
+let main :
+  () -> (u32, u32, u32, u32, (u32, u32), u32, u32) / alloc, state, diverge, fail bounds :=
+  | () -> (
+    let r  := arena 1024;
+    let xs := mut (vec.empty_in r ());
+    let ys := mut (vec.empty_in r ());
+    let _  := filled 0 7 xs;
+    let _  := filled 20 24 ys;
+    let a  := turns 0 0 xs 7;
+    let b  := vec.pour 3 xs ys |> poured;
+    let small := arena 1;
+    let zs := mut (vec.empty_in small ());
+    let c  := vec.pour 0 xs zs |> poured;
+    (a, b, c, vec.len zs, (vec.len xs, vec.len ys), folded (vec.view xs) 0 0,
+      folded (vec.view ys) 0 0)
+  )
+
+=== turned_sizes
+// Up to 16 bytes of a short part wait in values while all others move, and two long parts
+// trade places. Each vec turns back, so in the end all is where it was.
+let row := (
+  a : u32,
+  b : u32,
+  c : u32,
+  d : u32,
+  e : u32
+)
+
+let r := arena 100000
+
+let octets : u32 -> u32 -> mut (vec u8) -> () / alloc, state, diverge :=
+  | n stop xs when n < stop -> (
+    let _ := vec.push (u8 (n * 7 & 255)) xs;
+    octets (n + 1) stop xs
+  )
+  | _ _ _ -> ()
+
+let rows : u32 -> u32 -> mut (vec row) -> () / alloc, state, diverge :=
+  | n stop xs when n < stop -> (
+    let _ := vec.push (a := n, b := n * 3, c := n * 5, d := n * 7, e := n * 11) xs;
+    rows (n + 1) stop xs
+  )
+  | _ _ _ -> ()
+
+let octet_sum : u32 -> u32 -> ref (vec u8) -> u32 / state, diverge :=
+  | i sum xs when i < vec.len xs -> octet_sum (i + 1) (sum * 31 + u32 xs[i]) xs
+  | _ sum _ -> sum
+
+let row_sum : u32 -> u32 -> ref (vec row) -> u32 / state, diverge :=
+  | i sum xs when i < vec.len xs -> (
+    let x := xs[i];
+    row_sum (i + 1) ((((sum * 31 + x.a) * 31 + x.b) * 31 + x.c) * 31 + x.d + x.e) xs
+  )
+  | _ sum _ -> sum
+
+// How many bytes and rows the left part has.
+let octets_of : u32 -> u32 :=
+  | 0 -> 1
+  | 1 -> 3
+  | 2 -> 6
+  | 3 -> 15
+  | 4 -> 27
+  | 5 -> 131
+  | 6 -> 149
+  | 7 -> 163
+  | 8 -> 283
+  | _ -> 296
+
+let rows_of : u32 -> u32 :=
+  | 0 -> 1
+  | 1 -> 5
+  | 2 -> 9
+  | 3 -> 19
+  | 4 -> 20
+  | _ -> 37
+
+let turn_octets : u32 -> u32 -> mut (vec u8) -> u32 / state, diverge :=
+  | n sum xs when n < 10 -> (
+    let left := octets_of n;
+    vec.turn 1 (1 + left) 299 xs;
+    let next := octet_sum 0 sum xs;
+    vec.turn 1 (299 - left) 299 xs;
+    turn_octets (n + 1) next xs
+  )
+  | _ sum _ -> sum
+
+let turn_rows : u32 -> u32 -> mut (vec row) -> u32 / state, diverge :=
+  | n sum xs when n < 6 -> (
+    let left := rows_of n;
+    vec.turn 0 left 39 xs;
+    let next := row_sum 0 sum xs;
+    vec.turn 0 (39 - left) 39 xs;
+    turn_rows (n + 1) next xs
+  )
+  | _ sum _ -> sum
+
+let main : () -> (u32, u32, u32, u32) / alloc, state, diverge :=
+  | () -> (
+    let xs := mut (vec.empty_in r ());
+    let ys := mut (vec.empty_in r ());
+    octets 0 300 xs;
+    rows 0 40 ys;
+    (turn_octets 0 1 xs, octet_sum 0 0 xs, turn_rows 0 1 ys, row_sum 0 0 ys)
+  )
