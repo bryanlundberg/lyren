@@ -260,7 +260,8 @@ Suite 75 tests [`next_coda`](../../../../lyren/coda/README.md) end-to-end.
    takes the stack with another call before it reads. All but `payload_in_result`, the
    control, gave another answer before the payload was copied to the caller, as
    `fail_payload_left_the_frame` of [failure_programs.txt](failure_programs.txt) did in a
-   library.
+   library. `payload_between_columns` fails between two calls, and `verify` refused its
+   module while the second call wrote over the types of the block that ends the copy.
    [frames.lyr](frames.lyr) runs 10,000,000 tail calls that pass an
    array and 1,000,000 that make a cell and an array, each in 64 bytes of room, and
    1,000,000 tail calls of a generic function over an array in 192. It gives a program one
