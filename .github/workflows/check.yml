@@ -10,7 +10,7 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 jobs:
   bootstrap:
-    runs-on: blacksmith-4vcpu-ubuntu-2404
+    runs-on: blacksmith-32vcpu-ubuntu-2404
     timeout-minutes: 8
     steps:
       - {uses: actions/checkout@v7, with: {persist-credentials: false}}
@@ -21,7 +21,7 @@ jobs:
           bash .x/join.sh $api .x/{build_steps,workspace}.lyr lyren/build/tests/{diagnostics,cache,contracts,filter_io,workspace}.lyr | "$work/bind" | "$work/link" > "$work/fixtures"
           chmod 700 "$work/fixtures" && "$work/fixtures" "$work"
   check:
-    runs-on: blacksmith-4vcpu-ubuntu-2404
+    runs-on: blacksmith-32vcpu-ubuntu-2404
     timeout-minutes: 8
     steps:
       - {uses: actions/checkout@v7, with: {persist-credentials: false}}
@@ -35,20 +35,26 @@ jobs:
       - name: Run the checks
         env: {ALL: "${{ (github.event_name != 'pull_request' || runner.debug == '1') && '--all' || '' }}"}
         run: '"$(cat .work/boot-path)" ci $ALL'
-      # The first push to main in each half hour also runs on a Mac. A key can be
-      # saved only once, so of several pushes one finds its own number behind it.
-      - {id: slot, if: github.event_name == 'push', run: 'echo "$GITHUB_RUN_ID" > mac-slot; echo "key=mac-slot-$(($(date +%s) / 1800))" >> "$GITHUB_OUTPUT"'}
-      - {if: github.event_name == 'push', uses: actions/cache/save@v5, with: {path: mac-slot, key: '${{ steps.slot.outputs.key }}'}}
-      - {id: saved, if: github.event_name == 'push', uses: actions/cache/restore@v5, with: {path: mac-slot, key: '${{ steps.slot.outputs.key }}'}}
+  # The first push to main in each half hour also runs on a Mac. A key can be
+  # saved only once, so of several pushes one finds its own number behind it.
+  # This decision runs beside the checks, so the Mac starts at once.
+  slot:
+    if: github.event_name == 'push'
+    runs-on: blacksmith-32vcpu-ubuntu-2404
+    timeout-minutes: 2
+    steps:
+      - {id: slot, run: 'echo "$GITHUB_RUN_ID" > mac-slot; echo "key=mac-slot-$(($(date +%s) / 1800))" >> "$GITHUB_OUTPUT"'}
+      - {uses: actions/cache/save@v5, with: {path: mac-slot, key: '${{ steps.slot.outputs.key }}'}}
+      - {id: saved, uses: actions/cache/restore@v5, with: {path: mac-slot, key: '${{ steps.slot.outputs.key }}'}}
       - {id: turn, if: steps.saved.outputs.cache-hit == 'true', run: 'echo "mac=$(cat mac-slot)" >> "$GITHUB_OUTPUT"'}
     outputs: {mac: '${{ steps.turn.outputs.mac }}'}
   main-on-a-mac:
-    needs: check
-    if: github.event_name == 'push' && needs.check.outputs.mac == github.run_id
+    needs: slot
+    if: github.event_name == 'push' && needs.slot.outputs.mac == github.run_id
     concurrency: {group: main-on-a-mac, cancel-in-progress: false}
     uses: ./.github/workflows/mac.yml
   native:
-    runs-on: blacksmith-4vcpu-ubuntu-2404
+    runs-on: blacksmith-32vcpu-ubuntu-2404
     timeout-minutes: 8
     steps:
       - {uses: actions/checkout@v7, with: {persist-credentials: false}}
@@ -76,7 +82,7 @@ jobs:
   # Programs for processors that this machine does not have run in QEMU, as any other
   # program of this user.
   processors:
-    runs-on: blacksmith-4vcpu-ubuntu-2404
+    runs-on: blacksmith-32vcpu-ubuntu-2404
     timeout-minutes: 5
     steps:
       - {uses: actions/checkout@v7, with: {persist-credentials: false}}
@@ -108,7 +114,7 @@ jobs:
     if: github.event_name == 'push'
     uses: ./.github/workflows/differential.yml
   components:
-    runs-on: blacksmith-4vcpu-ubuntu-2404
+    runs-on: blacksmith-32vcpu-ubuntu-2404
     timeout-minutes: 15
     steps:
       - {uses: actions/checkout@v7, with: {persist-credentials: false}}
@@ -143,18 +149,19 @@ jobs:
           .work/nightly/publish --check "$GITHUB_SHA"
 
   nightly:
-    needs: [bootstrap, check, native, processors, main-on-a-mac, report, differential, components]
+    needs: [bootstrap, check, slot, native, processors, main-on-a-mac, report, differential, components]
     if: >-
       ${{ !cancelled() && github.repository == 'ubugeeei-prod/lyren' &&
           github.event_name == 'push' && github.ref == 'refs/heads/main' &&
           needs.bootstrap.result == 'success' && needs.check.result == 'success' &&
+          needs.slot.result == 'success' &&
           needs.native.result == 'success' && needs.processors.result == 'success' &&
           needs.report.result == 'success' && needs.differential.result == 'success' &&
           needs.components.result == 'success' &&
           (needs.main-on-a-mac.result == 'success' ||
-           (needs.main-on-a-mac.result == 'skipped' && needs.check.outputs.mac != github.run_id)) }}
+           (needs.main-on-a-mac.result == 'skipped' && needs.slot.outputs.mac != github.run_id)) }}
     permissions: {contents: write, actions: read}
-    runs-on: ubuntu-24.04
+    runs-on: blacksmith-32vcpu-ubuntu-2404
     timeout-minutes: 20
     steps:
       - {uses: actions/checkout@v7, with: {persist-credentials: false}}
