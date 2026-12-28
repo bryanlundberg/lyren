@@ -86,3 +86,20 @@ Keep the traps for an unreachable target in `apart`, a doubling input
 in `flee` and a masked value in `masked`. In `choice` the same predecessor
 supplies a distance of 4 or 8. Only the second case traps. In `ordered`,
 the changing upper limit must still allow the fifth check to fail.
+
+In `miss` and `apart` the gap starts at 6 and changes by 4 per turn.
+It cannot reach zero. The optimized loops have no exit edge, but the
+check still traps when the counter reaches 3.
+
+[Word distances](modules/word_distances.coda) checks the low bits of
+differences. In `stripes` the residue 2 modulo 4 excludes both zero and
+the greatest word. In `same` subtracting the scales leaves 16. Reducing
+19 to 11 makes the fourth bit vary. In `borrow` either incoming value
+ends in binary `001`. Subtracting a word ending in `100` gives `101`.
+The other edge in `fork` allows a zero difference.
+
+In `moving` one input advances by 13 and the other by 5. The difference
+stays at 5 modulo 8 through wrap and on exit, even though the trip count
+is unknown. A gap of 8 instead lets them meet after one turn in `catch`.
+Keep the checks for unsigned order in `ordered` and distinct inputs in
+`independent`.

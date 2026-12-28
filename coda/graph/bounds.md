@@ -114,6 +114,25 @@ share this substitution. For instance, seeds `x` and `4*x + 3` with steps
 1 and 4 keep a difference of 3 after scaling the first input by 4. Two
 independent seeds with identical bounds need not have the same value.
 
+The difference may still have fixed low bits. For a gap `d + k*s`
+every turn has the residue of `d` modulo the greatest power of two
+dividing `s`. A zero rate gives a constant. Without such a recurrence,
+use the [same rule as for streams](vectors.md#loops-in-lanes) on the two
+affine expressions. Thus `19*x + 7 - 3*x` always ends in four bits
+representing 7, and `8*x + 1 - (12*y + 3)` always ends in binary `10`.
+
+The [masks of the operands](value_facts.lyr) can supply another residue,
+for instance after a join. Subtract their required bits and take the
+common power of two dividing their two masks of varying bits. This
+allows a borrow into every higher position. Both proofs give a suffix of
+the same word. Keep the longer one. Intersect its bounds with the bounds
+from the turn interval, but save only the masks for later bit operations.
+The endpoints of an arbitrary interval need not be valid masks.
+
+A nonzero residue rules out equality, even with no trip count. This can
+remove an unreachable exit. The loop can still trap or run forever.
+The residue of a difference alone cannot establish unsigned order.
+
 For trip counts a switch tests an i32 comparison. Its sole case
 must be 0 or 1. Either arm can enter the only block that jumps back.
 That block must have no other way in. Record which arm enters it so the
@@ -201,8 +220,8 @@ other solutions fit in a word. For instance, subtracting 2^30 from zero
 reaches 2^30 after three turns, then again every four turns.
 
 Use a positive count for both ends of the exit interval. A zero distance,
-a zero step or an unreachable target supplies no positive count. This
-analysis leaves the guard and any earlier trap in place.
+a zero step or an unreachable target supplies no positive count. The
+separate residue proof can rule out an exit. Keep any earlier trap.
 
 ### Relative indices
 
