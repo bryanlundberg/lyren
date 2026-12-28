@@ -622,7 +622,8 @@ several clauses without a pattern but for those of one input `(p : t)` or one tu
 `(p : t, q : u)` whose types agree, see [clause_groups.lyr](clause_groups.lyr), what
 [function values](lowering.md) and
 [their places](stored.md#not-yet) lack, what [products with owners](owners.md#not-yet)
-lack, a field whose type only its initializer tells,
+lack, a field whose type only its initializer tells but for one whose value names a
+field before it, as `b` in `(a : u8 := 1, b := a)`,
 what [tasks and joins](lowering.md) lack, a constructor or a prelude word as a
 function, a parameter of a sum or a record that only a later argument or a later use
 tells, a type parameter that stands for a loan that the list of type parameters above

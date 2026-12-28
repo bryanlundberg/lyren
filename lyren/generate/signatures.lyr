@@ -128,11 +128,53 @@ let record_parts : bytes -> bytes -> u32 -> u32 :=
     let value := declared_value g index;
     let outer := enter_row g (applied_row g index);
     let count := match node_kind b value = tree_apply with
-      | false -> field_types g b (first_part b (fields_written b value)) 0
+      | false -> (
+        let first := first_part b (fields_written b value);
+        field_types g b first first 0
+      )
       | true  -> nominal_part g b (sibling_of b (first_child b value));
     let _ := enter_row g outer;
     count
   )
+
+// The type of a field of a record, the one that it writes, as a does in
+// (a : u8 := 1, b := a). Where only its value types it, as for b, that value may see
+// the fields before it, as chapter 07 says, and a name of one of them gives its type.
+// Any other value of such a field is unsupported yet.
+let record_field_type : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | g b first field -> (
+    let place := written_field b field;
+    match node_kind b place = tree_ascription with
+      | true  -> kept_written g b (next_sibling b (first_child b place)) lacking_field
+      | false -> initialized_type g b first field
+  )
+
+let initialized_type : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | g b first field -> (
+    let named := earlier_field b first field (initializer_name b field);
+    match named with
+      | 0 -> lacking g lacking_field (node_start b field)
+      | _ -> record_field_type g b first named
+  )
+
+// The name that the value of a field is, or zero.
+let initializer_name : bytes -> u32 -> u32 :=
+  | b field -> match node_kind b field = tree_assignment with
+    | false -> 0
+    | true  -> (
+      let value := unwrapped b (next_sibling b (first_child b field));
+      match node_kind b value = tree_name with
+        | true  -> value
+        | false -> 0
+    )
+
+// The field before field from first on whose label is name, or zero.
+let earlier_field : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b first field name -> match true with
+    | _ when name = 0      -> 0
+    | _ when first = field -> 0
+    | _ when same_spelling b (field_label b first) name -> first
+    | _ -> earlier_field b (next_sibling b first) field name
 
 // A sum of the unit is read again where it is declared, which reports what a payload
 // lacks. Nothing reads an instance or a record again that something else holds, so what
