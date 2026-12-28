@@ -546,7 +546,7 @@ ranges halt inputs inline share thread line embed uncalled fold share thread lin
 share ranges dead line embed uncalled thread line loads checks gather dead line embed move uncalled inline move uncalled
 jumps move uncalled jumps move uncalled inputs share ranges dead thread frames fold given wholes once loads fold share dead
 embed uncalled thread line loads inputs fold share ranges line checks gather checks dead inputs fold dead hoist ahead seek
-assured line charges dead uncalled
+assured dead share hoist line charges dead uncalled
 ```
 
 `./x boot` and [`lyr build`](../arch/x64/README.md#programs-of-lyr-build) use it.

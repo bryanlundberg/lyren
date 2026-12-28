@@ -143,6 +143,21 @@ factors combine, the new literal also stands in front of the loop. After `dead` 
 sum and product thus cost two instructions even if the old literal was outside the
 loop. See [scaled_return](../../tests/compiler/coda/graph/modules/scaled_return.json).
 
+A literal around the sum goes the same way, as in `k + (base + i)`. The address of an element
+is such a sum if a program has its memory behind something else: k is the place of the memory
+there. The new base is `base + k`, and the loop has one addition less:
+
+```text
+loop (i)                      basek = base + k
+  s = base + i                loop (i)
+  p = k + s                     p = i + basek
+```
+
+In front of an access stands a check of `s` in most programs. It reads s too, so the sum stays
+as long as the check does. [`assured`](assured.md) takes that away. So `dead`, `share` and
+another `hoist` come behind it. `share` alone would bring the literal back to the outside, so it
+has to come before.
+
 Several sums of one base with one factor share the product. A function has up to 32
 such sums, each of which needs room for at most four more values. A loop with a call
 has none, as for all that this pass moves.
@@ -154,7 +169,8 @@ A product whose index only changes in the outer one of two loops leaves the inne
 whole, and its base the outer one.
 
 On Apple M5 heapsort takes 7.0 % fewer instructions, fannkuch-redux 6.4 % and spectral-norm
-2.0 %. The cycles stay the same within what two runs differ by.
+2.0 %. The cycles stay the same within what two runs differ by. The literals take another
+9.8 % of heapsort, 6.8 % of nbody, 4.8 % of sieve and 4.8 % of fannkuch-redux.
 
 ## A value that few ways read
 

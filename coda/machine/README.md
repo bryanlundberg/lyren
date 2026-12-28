@@ -500,7 +500,10 @@ parts:
   switches of the loop say how great the value can be at its end.
 - `x + base` with `base < end - m`, where a comparison says that x is not greater than m. The
   two may be the same multiple of others. Then the sum is less than `end`, if m itself is not
-  greater.
+  greater. Behind x or base there can also be a literal, which comes to that number, unless
+  the two together could wrap.
+
+The least number that one of these gives counts.
 
 This can save a comparison in the [copy of a loop](../graph/assured.md) whose tests hold.
 Each access has 64 visits for values and incoming edges together, with at most eight
