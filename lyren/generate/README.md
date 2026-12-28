@@ -411,8 +411,12 @@ at `inc false`, passes here, and only the checker rejects it.
 An input whose type neither the clause nor a signature writes, as `n` in
 `(| n -> n * 3)` or `let double := | n -> n + n`, has the type that an arrow says
 where the function meets one, as `u32` for `(f : u32 -> u32)`, and that of the
-argument otherwise. The argument alone tells no type that owns storage, since only
-the checker knows whether the body takes the value or borrows it.
+argument otherwise.
+[Chapter 10](../.x/spec/10-elaboration.md#which-names-can-be-omitted) gives such an
+input a letter, so it takes an owner as `(x : a)` does: the call moves the argument
+in, and the body moves it on or drops it. A local of such clauses, as
+`let same := | x -> x;`, stays open as one with a written letter does, unless the
+checker told its type, see [polymorphic inputs](polymorphic.md).
 
 An input whose type is an arrow, as `(f : u32 -> u32)`, takes a function value: the name
 of a function, a clause in parentheses, as `(| (x : u32) -> x + k)`, or a call with too

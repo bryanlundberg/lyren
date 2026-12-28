@@ -62,6 +62,13 @@ instances take the same words. A local that no use names has no code. `is_genera
 [locals.lyr](locals.lyr) tells such a local from one whose letters the function around
 has bound, which has one instance in each instance of that function.
 
+A local that writes no type, as `let same := | x -> x;`, is the same function, since
+[chapter 10](../.x/spec/10-elaboration.md#which-names-can-be-omitted) generalizes it at
+the binding. `opens_letter` keeps it open where its clauses name a letter, as an input
+without a type does, and the checker told no type for the local. A local whose type
+the checker told keeps that type. An input without a type takes an owner as a written
+letter does, so `use (| x -> x)` may hand `f` a box.
+
 ## Not yet
 
 - A function that is one instance already is unsupported `instance`. The checker calls
@@ -73,7 +80,5 @@ has bound, which has one instance in each instance of that function.
   `declaration`.
 - `let g := f;` of such an input or local is unsupported `instance`, as for any generic
   function.
-- A clause that writes no type for its input, as `| x -> x`, takes no owner, so
-  `f (box 1)` needs a declared function.
 
 The [programs](../../tests/compiler/placement/polymorphic.md) show most of these.

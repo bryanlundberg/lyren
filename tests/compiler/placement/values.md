@@ -476,9 +476,9 @@ The [value programs](README.md#value-programs), output, checks and evaluation.
 | enum_other | A constructor of another enumeration. | rejected type at `shut` |
 | open_told | Clauses that write no type for their input, which an arrow says. | `heap+N heap-N`, then `value (50, 5, 0, 3, dim)` |
 | open_called | Functions whose arguments tell the types of their inputs, at several types. | `log a`, `log b`, then `value ((8, 144), (4, "x"), (3, (true, true)), some ("a", true))` |
-| open_owned | A list for such an input, which the function might borrow. | unsupported instance at the argument |
+| open_owned | A list for such an input, which the function takes and drops. | `heap+N heap-N`, then `value 3` |
 | open_guessed | A numeral for one whose body asks for a `u8`. | unsupported expression at `u8` |
-| open_held | A binding of such a clause. | unsupported instance at `add` |
+| open_held | A binding of such a clause, which each call opens at its argument. | `value 7` |
 | alias_behind | Names of a type and a value that stand behind their uses. | `value 6` |
 | refined_alone | A [refinement](../../../lyren/elaborate/refinements.md) without the answer of the checker, which this replay does not ask. | unsupported declaration at `positive` |
 
