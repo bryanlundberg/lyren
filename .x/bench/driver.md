@@ -4,6 +4,25 @@ Measurements of `lyr`, the process that reads configurations, finds sources, com
 keys and starts the tools. [optimize.md](optimize.md) has the time of the largest tool,
 and [latency.md](latency.md) that of whole commands on a Mac.
 
+## bind and link through Coda on a Mac · 2026-12-28
+
+An Apple M5 Max with macOS 27.2, at `f7453e661` alone and with this change. A boot on
+Linux makes the packaged `bind` and `link` through Coda. On a Mac the package had the
+programs that the plain linker writes at the start of a boot, whose code is that of a
+stack machine. Now the packer makes both once more from the same texts, as it does every
+filter. The input is the unit that `lyr build` of [havlak](awfy/havlak.lyr) binds, and
+then the table that comes out. Retired instructions as `/usr/bin/time -l` counts them, of
+which about 12 million start a process:
+
+| Tool | Instructions, millions | After | Cycles, millions | After | Bytes | After |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| `bind` | 296.1 | 56.5 | 62.5 | 20.5 | 496,120 | 149,272 |
+| `link` | 234.9 | 51.0 | 53.5 | 18.4 | 413,560 | 149,272 |
+
+All filters of that build took 1,416 million before, so it takes 17 % fewer. A program that
+[next_coda](../../lyren/coda/README.md) lowers needs neither tool and gains nothing. The
+machine was busy, so there are no times.
+
 ## lyr through Coda · 2026-12-27
 
 The machine is the one of [the other measurements](optimizer.md), and the tools before are

@@ -31,7 +31,8 @@ let stage := (
 
 let writer_tool_count := 5
 
-let job_count         := darwin_unit_count - 1
+// The first job makes two units, and the last two are bind and link.
+let job_count := darwin_unit_count + 1
 
 let main : u32 -> u32 :=
   | _ -> (
@@ -47,8 +48,6 @@ let main : u32 -> u32 :=
     let _      := run_stage (writer_tools old) writer_tool_count jobs;
     let _      := run_stage (workspace_tools old) job_count jobs;
     let _      := identify (install_texts dir);
-    let _      := package_tool at "bind";
-    let _      := package_tool at "link";
     let helper := tool_source dir "darwin.lyr\t";
     let _      := apple_process at old digested_process "lyr-tools" helper;
     let driver := under dir "lyr";
@@ -284,8 +283,10 @@ let make_again : place -> u32 -> u32 :=
 let build_job : place -> standing -> u32 -> u32 :=
   | at old i -> match i with
     | 0 -> bootstrap_pair at old
-    | _ when is_writer_darwin (i + 1) -> 0
-    | _                               -> build_unit at old (i + 1)
+    | _ when i = darwin_unit_count     -> package_tool at old "link"
+    | _ when i = darwin_unit_count - 1 -> package_tool at old "bind"
+    | _ when is_writer_darwin (i + 1)  -> 0
+    | _                                -> build_unit at old (i + 1)
 
 let is_writer_darwin : u32 -> bool :=
   | i -> match i < 9 + filter_count with
@@ -329,13 +330,19 @@ let apple_loaders : place -> u32 -> u32 -> u32 :=
     link_object at dir "lyr-sys" (run_filter generator 0)
   )
 
-// lyr build FILE binds and links with the tools of the launcher. They have
-// no digest yet.
-let package_tool : place -> bytes -> u32 :=
-  | at name -> (
-    let place (work := work, dir := dir, ..) := at;
-    let path := under dir name;
-    let made := append (under work name) (literal "\t");
-    let _    := system_call "/bin/ln\t" (append made path);
-    identify path
+// lyr build FILE binds and links with the same texts as the boot. The programs of the
+// boot come from the plain linker, so Coda makes faster ones here.
+let package_tool : place -> standing -> bytes -> u32 :=
+  | at old name -> (
+    let place (work := work, dir := dir, way := way, ..) := at;
+    match way with
+      | by_coda -> (
+        let unit := file (append (under work name) (literal ".lyr"));
+        apple_process at old digested name unit
+      )
+      | by_link -> (
+        let made := append (under work name) (literal "\t");
+        let _    := system_call "/bin/ln\t" (append made (under dir name));
+        identify (under dir name)
+      )
   )

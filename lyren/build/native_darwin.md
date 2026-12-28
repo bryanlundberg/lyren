@@ -594,8 +594,8 @@ command during a boot. Do this once more with Ctrl-Z and `fg`, with Ctrl-C, and
 with `kill -9` for `.work/lyre` and for the shell. The prompt must read the
 command, and `stty -a` must show `icanon` and `echo`.
 
-The builder links `bind` and `link` into `workspace-tools/`, where they build
-[next-dialect programs](../generate/program.md#packaged-tools).
+The packer makes `bind` and `link` for `workspace-tools/` once more, through Coda.
+There they build [next-dialect programs](../generate/program.md#packaged-tools).
 
 The private `lyr` symlink appears last. Keep it with
 `workspace-tools/`. Rebuild into a new directory when the tools change.
