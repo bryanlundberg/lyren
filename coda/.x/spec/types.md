@@ -331,7 +331,7 @@ what upstream may have to raise when a program reaches a limit.
 | Types or operands in one list | 128 | 1,024 |
 | Bytes of a name | 96 | 96 |
 | Cases of a switch | 1,024 | None |
-| Flat memory | 255 pages (16,384 in #3291; up to [65,536](host.md#11-memory) proposed, capped on Wasm32 by reserved pages) | There was none |
+| Flat memory | [65,536 pages](semantics.md#actions), subject to [target limits](extensions.md#f0) | There was none |
 
 The new forms need these besides.
 

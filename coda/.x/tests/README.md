@@ -31,3 +31,8 @@ and pass rows also describe target requirements. Use the
 [fields](../spec/later.md#8-refused-modules) are explained in the specification. A case
 with the status `main` has the answer of the upstream verifier. A `proposed` one belongs
 to a form that no reader has yet.
+
+`memory_too_large` asks for one page beyond the [Wire limit](../spec/semantics.md#actions).
+In [suite 3](../../../tests/compiler/coda/graph/cases.txt), `memory_most` accepts
+65,536 pages and `memory_many` refuses 65,537. These cases run the verifier
+without allocating the memory of the program.
