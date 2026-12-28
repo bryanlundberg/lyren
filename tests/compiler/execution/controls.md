@@ -317,6 +317,8 @@ Each of these changes made the replay fail when its cases were added.
   ptr_child_captured and ptr_child_cleanup then complete.
 - Dropping what a cancelled child holds as part of its parent. Case ptr_child_cleanup
   then completes.
+- Dropping the result of a child that is done as part of its parent. Cases ptr_child_held
+  and ptr_child_beside then complete.
 - Not marking the origins of a place that a pause takes away. Cases ptr_child_paused
   and ptr_child_narrowed then end `invalid 8`, and the second one alone if only the
   origin itself is asked and none above it.

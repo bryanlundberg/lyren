@@ -109,7 +109,8 @@ pointers. So an access of any other place through a pointer is `unsupported 5` i
 even where no other child uses that place:
 
 - The place was bound before the child had its turn. `run_child` keeps the number of
-  those bindings. The cleanup of a cancelled child counts as part of it.
+  those bindings. The cleanup of a cancelled child counts as part of it, and so does the
+  drop of a result that a child gave and nobody takes.
 - The place belongs to another child that has paused. Its bindings wait outside the
   table then, so each origin of the place has a mark until they are back. Without it such
   a place would look as if it had ended.

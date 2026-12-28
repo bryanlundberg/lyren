@@ -465,6 +465,9 @@ Each case changes one thing next to a row or another case.
 | [ptr_child_part](cases/ptr_child_part.lyr) | ptr_child_body | The same for a field of a record: `unsupported 5`. |
 | [ptr_child_captured](cases/ptr_child_captured.lyr) | ptr_child_body | The pointer names what the task captured and does not hold: `unsupported 5`. |
 | [ptr_child_cleanup](cases/ptr_child_cleanup.lyr) | ptr_child_writes | What a cancelled child still runs is part of it: `unsupported 5`. |
+| [ptr_child_held](cases/ptr_child_held.lyr) | ptr_child_cleanup | Two children are done when the third one fails. The join drops both results, whose destructors write `x`: `unsupported 5`. |
+| [ptr_child_beside](cases/ptr_child_beside.lyr) | ptr_child_held | The same for the result of a child beside a task that fails: `unsupported 5`. |
+| [ptr_child_dropped](cases/ptr_child_dropped.lyr) | ptr_child_held | The destructor of each dropped result points to its own local alone, so both run. |
 | [ptr_child_paused](cases/ptr_child_paused.lyr) | ptr_child_finished | `y` waits with its child and did not end, so the read is not invalid: `unsupported 5`. |
 | [ptr_child_narrowed](cases/ptr_child_narrowed.lyr) | ptr_child_paused | The narrowed pointer is newer than the pause and names the same place: `unsupported 5`. |
 | [ptr_child_resumed](cases/ptr_child_resumed.lyr) | ptr_child_paused | The child that holds `y` reads it itself once it goes on. |
