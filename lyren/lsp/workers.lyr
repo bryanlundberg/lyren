@@ -1,0 +1,123 @@
+// Messages about a value that may not go to another worker.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes, get, size)
+
+// The type of a value, the part of it that stays if that is another one, and the name
+// that a task captures. Each of them may be missing, and a type that is too long to
+// show is a ?. advice starts the sentence that names what would cross, or is empty.
+let kept_text :
+  bytes -> bytes -> (u32, u32) -> (u32, u32) -> (u32, u32) -> bytes -> u32 :=
+  | out text ty part name advice -> match true with
+    | _ when has_part name -> (
+      let _ := put_text out "The task captures " 0;
+      let _ := put_part out text name;
+      match true with
+        | _ when opposite (has_part ty) ->
+          put_text out ", whose value may not go to another worker" 0
+        | _ when unspelled text ty ->
+          untyped_text out text part advice ", whose "
+        | _ -> (
+          let _ := put_text out " of type " 0;
+          typed_text out text ty part advice true
+        )
+    )
+    | _ when opposite (has_part ty) -> put_text out
+      "This would hand another worker a value that stays on its own worker" 0
+    | _ when unspelled text ty ->
+      untyped_text out text part advice "This hands another worker a value whose "
+    | _ -> (
+      let _ := put_text out "This hands another worker a value of type " 0;
+      typed_text out text ty part advice false
+    )
+
+// What follows the type of the value. captured tells that a task names it.
+let typed_text :
+  bytes -> bytes -> (u32, u32) -> (u32, u32) -> bytes -> bool -> u32 :=
+  | out text ty part advice captured -> (
+    let _ := put_part out text ty;
+    match true with
+      | _ when opposite (has_part part) -> (
+        let _    := put_text out ", which " 0;
+        let held := match part_starts text ty "cell " with
+          | false -> what_stays text ty
+          | true  -> match captured with
+            | true  -> "may move to a task but not be shared with one"
+            | false -> "may not be shared between workers";
+        let _ := put_text out held 0;
+        advised_text out advice "to share it"
+      )
+      | _ when unspelled text part ->
+        put_text out ". A part of it may not go to another worker" 0
+      | _ -> (
+        let _ := put_text out ". Its part of type " 0;
+        part_text out text part advice
+      )
+  )
+
+// A value whose type is too long to show. lead ends in front of the word part.
+let untyped_text : bytes -> bytes -> (u32, u32) -> bytes -> bytes -> u32 :=
+  | out text part advice lead -> (
+    let _ := put_text out lead 0;
+    match true with
+      | _ when opposite (has_part part) -> (
+        let _ :=
+          put_text out "type is too long to show. It stays on its own worker" 0;
+        advised_text out advice "to share it"
+      )
+      | _ when unspelled text part ->
+        put_text out "part may not go to another worker" 0
+      | _ -> (
+        let _ := put_text out "part of type " 0;
+        part_text out text part advice
+      )
+  )
+
+// The part that stays and what holds for it.
+let part_text : bytes -> bytes -> (u32, u32) -> bytes -> u32 :=
+  | out text part advice -> (
+    let _    := put_part out text part;
+    let _    := put_text out " "  0;
+    let held := match part_starts text part "cell " with
+      | true  -> "may not be shared between workers"
+      | false -> what_stays text part;
+    let _ := put_text out held 0;
+    advised_text out advice "in its place"
+  )
+
+let advised_text : bytes -> bytes -> bytes -> u32 :=
+  | out advice tail -> match size advice with
+    | 0 -> 0
+    | _ -> (
+      let _ := put_text out advice 0;
+      put_text out tail 0
+    )
+
+let unspelled : bytes -> (u32, u32) -> bool :=
+  | text part -> (
+    let (from, stop) := part;
+    match stop = from + 1 with
+      | true  -> get (text, from) = 63
+      | false -> false
+  )
+
+// What holds for a value of the type that this part of the text spells.
+let what_stays : bytes -> (u32, u32) -> bytes :=
+  | text kept -> match true with
+    | _ when part_starts text kept "future " ->
+      "holds a value that stays on its own worker"
+    | _ when part_starts text kept "rc "     -> "stays on its own worker"
+    | _ when part_starts text kept "weak "   -> "stays on its own worker"
+    | _ when part_has_arrow text kept ->
+      "keeps a value that stays on its own worker"
+    | _                               -> "stays on its own worker"
+
+// Whether the part has a > in it, as each function type does.
+let part_has_arrow : bytes -> (u32, u32) -> bool :=
+  | text part -> (
+    let (from, stop) := part;
+    match true with
+      | _ when from = stop           -> false
+      | _ when get (text, from) = 62 -> true
+      | _                            -> part_has_arrow text (from + 1, stop)
+  )

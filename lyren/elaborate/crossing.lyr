@@ -325,7 +325,7 @@ let passage_of : bytes -> u32 -> arrival -> u32 -> u32 -> passage :=
       | _ when depth = 0 -> not_told
       | _ when opposite (elaborate_step e 0) -> not_told
       | 15   -> match how with
-        | with_others -> never_crosses
+        | with_others -> held_back e t
         | for_itself  -> passage_of e first for_itself inside (depth - 1)
       | 8    -> passage_of e first with_others inside (depth - 1)
       | 28   -> passage_of e first with_others inside (depth - 1)
@@ -334,8 +334,8 @@ let passage_of : bytes -> u32 -> arrival -> u32 -> u32 -> passage :=
       | 9    -> passage_of e (lent_alone e first) how inside (depth - 1)
       | 10   -> function_passage e t (type_second e t) depth
       | 14   -> future_passage e t first depth
-      | 34   -> never_crosses
-      | 35   -> never_crosses
+      | 34   -> held_back e t
+      | 35   -> held_back e t
       | 43   -> (
         let part := match first with
           | 0 -> may_cross
@@ -351,9 +351,9 @@ let passage_of : bytes -> u32 -> arrival -> u32 -> u32 -> passage :=
         let _ := note_shared_lock e how;
         passage_of e first for_itself inside (depth - 1)
       )
-      | 69   -> never_crosses
-      | 74   -> never_crosses
-      | 75   -> never_crosses
+      | 69   -> held_back e t
+      | 74   -> held_back e t
+      | 75   -> held_back e t
       | 76   -> shared_passage e first inside (depth - 1)
       | 77   -> match how with
         | for_itself  -> passage_of e first for_itself inside (depth - 1)
@@ -394,7 +394,7 @@ let worse : passage -> passage -> passage :=
 // loan of a cell that it retains.
 let function_passage : bytes -> u32 -> u32 -> u32 -> passage :=
   | e t result depth -> match true with
-    | _ when has_note e t note_stays                 -> never_crosses
+    | _ when has_note e t note_stays                 -> held_back e t
     | _ when row_has (type_effects e t) effect_state -> not_told
     | _ -> match passage_of e result for_itself 0 (depth - 1) with
       | may_cross     -> may_cross
@@ -444,15 +444,15 @@ let retains : bytes -> bytes -> u32 -> bool :=
 // fork takes a future. direct tells that the source writes future e there, whose
 // captures are all known. The type of any other future may come from another one,
 // as in two arms.
-let check_crossing : bytes -> u32 -> bool -> u32 -> u32 -> u32 :=
-  | e future direct at fork -> (
+let check_crossing : bytes -> u32 -> bool -> u32 -> u32 -> u32 -> u32 :=
+  | e future direct at fork since -> (
     let answer := type_second e future;
     let named  := match direct with
       | true  -> answer % 4 = captures_cross
       | false -> false;
     let _ := match answer % 4 with
-      | 1 when answer = captures_stay -> reject_rule e rule_ownership fork
-      | 1            -> reject_rule e rule_ownership (answer / 4)
+      | 1 when answer = captures_stay -> refuse_capture e direct since fork
+      | 1            -> refuse_capture e direct since (answer / 4)
       | 2            -> unsupported e missing_sync (answer / 4)
       | _ when named -> 0
       | _ when row_has (type_effects e future) effect_state ->
@@ -460,7 +460,7 @@ let check_crossing : bytes -> u32 -> bool -> u32 -> u32 -> u32 :=
       | _                                                   -> 0;
     match passage_of e (type_first e future) for_itself 0 passage_levels with
       | may_cross     -> 0
-      | never_crosses -> reject_rule e rule_ownership at
+      | never_crosses -> refuse_value e (type_first e future) at
       | not_told      -> unsupported e missing_sync at
   )
 
@@ -571,7 +571,7 @@ let answer_types : bytes -> u32 -> u32 :=
         | _ -> proven_passage e declared used passage_levels;
       let _ := match proven with
         | may_cross     -> 0
-        | never_crosses -> reject_rule e rule_ownership at
+        | never_crosses -> refuse_given e declared used at
         | not_told      -> 0;
       let given := match declared with
         | 0 -> may_cross
@@ -598,7 +598,7 @@ let answer_proven : bytes -> u32 -> u32 :=
         | _ -> proven_passage e declared used passage_levels;
       let _ := match proven with
         | may_cross     -> 0
-        | never_crosses -> reject_rule e rule_ownership (load_word e (row + 8))
+        | never_crosses -> refuse_given e declared used (load_word e (row + 8))
         | not_told      -> 0;
       answer_proven e (i + 1)
     )
@@ -617,16 +617,16 @@ let proven_passage : bytes -> u32 -> u32 -> u32 -> passage :=
         let how := match has_note e ty note_stays with
           | true  -> with_others
           | false -> for_itself;
-        passage_of e t how 0 passage_levels
+        given_crosses e t how
       )
       | 48 when has_note e ty note_sends     -> (
         let how := match has_note e ty note_stays with
           | true  -> with_others
           | false -> for_itself;
-        passage_of e t how 0 passage_levels
+        given_crosses e t how
       )
       | 10 when has_note e ty note_sends     -> match has_note e t note_stays with
-        | true  -> never_crosses
+        | true  -> held_back e t
         | false -> may_cross
       | _ when opposite (kind = type_kind e t) -> may_cross
       | _ when opposite (holds_part kind)      -> may_cross

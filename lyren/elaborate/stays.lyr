@@ -1,0 +1,202 @@
+// What the reason of a verdict tells where a value would go to another worker and may
+// not: its type, the part of it that stays and, for a capture, its name. Nothing here
+// decides a verdict, see crossing.lyr.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes)
+
+// A walk has met a part that stays. It is kept while a reason is being asked for, as
+// noted_reason tells.
+let held_back : bytes -> u32 -> passage :=
+  | e t -> (
+    let _ := match load_word e noted_reason = reason_kept with
+      | true  -> store_word e noted_second t
+      | false -> 0;
+    never_crosses
+  )
+
+// Whether what a use gives for a type parameter may cross. The value that may not is
+// kept like the part of it.
+let given_crosses : bytes -> u32 -> arrival -> passage :=
+  | e t how -> (
+    let found := passage_of e t how 0 passage_levels;
+    let asked := load_word e noted_reason = reason_kept;
+    let _     := match found with
+      | never_crosses -> match asked with
+        | true  -> store_word e noted_first t
+        | false -> 0
+      | _             -> 0;
+    found
+  )
+
+// Refuse a future for a name that it captures. Only where the source writes the future
+// at the fork are the rows of its body known: they start at since.
+let refuse_capture : bytes -> bool -> u32 -> u32 -> u32 :=
+  | e direct since at -> match committed e at with
+    | false -> 0
+    | true  -> (
+      let name := match direct with
+        | false -> 0
+        | true  -> staying_name e since;
+      match name with
+        | 0 -> tell_kept e 0 0 0
+        | _ -> tell_kept e (binding_type e (name - 1)) 0 (binding_name e (name - 1))
+    )
+
+// Refuse a value without a name: what a task gives.
+let refuse_value : bytes -> u32 -> u32 -> u32 :=
+  | e ty at -> match committed e at with
+    | false -> 0
+    | true  -> tell_kept e ty 0 0
+
+// Refuse what a use gives for a type parameter. The walk that proved that it cannot go
+// tells which value that is and which part of it.
+let refuse_given : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | e declared used at -> match committed e at with
+    | false -> 0
+    | true  -> (
+      let saved := open_verdict e;
+      let notes := open_notes   e;
+      let _     := proven_passage e declared used passage_levels;
+      let (value, part) := (load_word e noted_first, load_word e noted_second);
+      let _ := close_notes   e notes;
+      let _ := close_verdict e saved;
+      match value with
+        | 0 -> tell_kept e part  part 0
+        | _ -> tell_kept e value part 0
+    )
+
+// Reject before anything is asked about the reason, so that no walk for it can change
+// the verdict. Whether this is the verdict of the unit.
+let committed : bytes -> u32 -> bool :=
+  | e at -> match elaborate_failed e with
+    | true  -> false
+    | false -> (
+      let _ := reject_rule e rule_ownership at;
+      verdict e = verdict_rejected
+    )
+
+// The name, counted from one, of the capture that captures_answer chose, or zero: the
+// first row from i on that stays, among the names that the body does not bind itself.
+let staying_name : bytes -> u32 -> u32 :=
+  | e i -> match i < crossing_limit with
+    | false -> 0
+    | true  -> (
+      let row  := load_word e (crossing_rows + i * 8);
+      let name := row / 4;
+      match true with
+        | _ when opposite (row % 4 = captures_stay) -> staying_name e (i + 1)
+        | _ when binding_count e < name             -> staying_name e (i + 1)
+        | _                                         -> name
+    )
+
+// Note the value, the part of it that stays and the name of the capture as the reason
+// of the verdict. part is zero where it is still to be found.
+let tell_kept : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | e ty part node -> (
+    let saved := open_verdict e;
+    let notes := open_notes   e;
+    let found := match part with
+      | 0 -> kept_part e ty
+      | _ -> part;
+    let reason := kept_reason e found;
+    let _      := close_notes   e notes;
+    let _      := close_verdict e saved;
+    let told   := match node with
+      | 0 -> 0
+      | _ -> (node - syntax_node_base) / 20 + 1;
+    let _ := store_word e told_call   told;
+    let _ := store_word e told_reason reason;
+    let _ := store_word e told_first  ty;
+    store_word e told_second found
+  )
+
+// The steps that a walk for a reason may take.
+let probe_steps := 4096
+
+// The walks that word a reason are those that refused, which take steps and leave
+// notes. They run behind the verdict, so all that they can change is put back: here
+// the verdict, which a walk past its steps would write again, and what it keeps.
+let open_verdict : bytes -> ((u32, u32, u32, u32), (u32, u32, u32, u32)) :=
+  | e -> (
+    let ruling := (
+      load_word e verdict_kind,
+      load_word e verdict_about,
+      load_word e verdict_place,
+      load_word e 32
+    );
+    let kept := (
+      load_word e told_reason,
+      load_word e told_first,
+      load_word e told_second,
+      load_word e no_duty
+    );
+    let _ := store_word e verdict_kind 0;
+    let _ := store_word e 32 (elaborate_step_limit - probe_steps);
+    (ruling, kept)
+  )
+
+let close_verdict : bytes -> ((u32, u32, u32, u32), (u32, u32, u32, u32)) -> u32 :=
+  | e (ruling, kept) -> (
+    let (was_kind,   was_about, was_place,  was_steps) := ruling;
+    let (was_reason, was_first, was_second, was_duty)  := kept;
+    let _ := store_word e verdict_kind  was_kind;
+    let _ := store_word e verdict_about was_about;
+    let _ := store_word e verdict_place was_place;
+    let _ := store_word e 32 was_steps;
+    let _ := store_word e told_reason was_reason;
+    let _ := store_word e told_first  was_first;
+    let _ := store_word e told_second was_second;
+    store_word e no_duty was_duty
+  )
+
+// And here the words that the walks write. Its reason asks them for the part that
+// stays.
+let open_notes : bytes -> (u32, u32, u32, u32) :=
+  | e -> (
+    let notes := (
+      load_word e noted_reason,
+      load_word e noted_first,
+      load_word e noted_second,
+      load_word e crossing_changed
+    );
+    let _ := note_reason e reason_kept 0 0;
+    notes
+  )
+
+let close_notes : bytes -> (u32, u32, u32, u32) -> u32 :=
+  | e (was_reason, was_first, was_second, was_changed) -> (
+    let _ := note_reason e was_reason was_first was_second;
+    store_word e crossing_changed was_changed
+  )
+
+// The part of a type that stays, or zero. A task may have the value for itself or share
+// its place.
+let kept_part : bytes -> u32 -> u32 :=
+  | e ty -> match ty with
+    | 0 -> 0
+    | _ -> (
+      let _ := match passage_of e ty for_itself 0 passage_levels with
+        | never_crosses -> never_crosses
+        | _             -> passage_of e ty with_others 0 passage_levels;
+      load_word e noted_second
+    )
+
+// An arc may take the content of an rc to another worker if it may be shared.
+let kept_reason : bytes -> u32 -> u32 :=
+  | e part -> match part with
+    | 0 -> reason_kept
+    | _ -> (
+      let t    := resolve e part;
+      let kind := type_kind e t;
+      match true with
+        | _ when opposite (transfer_kind kind = type_rc) -> reason_kept
+        | _ when opposite (content_shared e t)           -> reason_kept
+        | _ when kind = type_rc -> reason_kept_arc
+        | _                     -> reason_kept_weak
+    )
+
+let content_shared : bytes -> u32 -> bool :=
+  | e t -> match shared_passage e (type_first e t) 0 passage_levels with
+    | may_cross -> true
+    | _         -> false

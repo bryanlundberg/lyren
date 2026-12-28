@@ -469,6 +469,12 @@ does not know it. `open` gives the operation and, if one is known, the name at t
 as in `open	ask u32	ask`. [host.lyr](host.lyr) decides what `main` may name, for the
 verdict and for the reason.
 
+Where a value would go to another worker and may not, `kept` gives its type, the part of
+it that stays if that is not the whole, and the name that the task captures. Each may be
+missing, and `?` stands for a type too long to show. `kept_arc` and `kept_weak` say
+that an arc or a weak arc in the place of that part would cross. They are asked for
+behind the verdict, by walks that leave no trace on it, see [stays.lyr](stays.lyr).
+
 A type without a spelling, or with one of more than 64 bytes, leaves its place empty.
 For an index `xs[i]` that nothing proves these are the types of `xs` and `i`, and behind
 `stated` it is the source of an equality. Where a type lacks a field, the names of those
