@@ -106,7 +106,8 @@ value ()
   `vector.push` gives an item back with the cause of the refusal and `insert` without it,
   since a type cannot name `alloc_error` yet.
 
-`search` and `bound` look at one item for each digit that the length has in base two.
+`search` and `bound` take at most one step per binary digit of the length to find
+the boundary. If an item stands there, `search` compares it again for equality.
 `insert` and `remove` move each item behind the place by one, all in one step of the
 [prelude](../../elaborate/vectors.md), `vector.turn`. `swap_remove` moves one item. For the
 sorts, [steps](../../../tests/next/vectors/steps.lyr) counts how often 2,000 items are
@@ -156,6 +157,38 @@ orders of the items, as all alike or up and down, at 17 lengths up to 4,099, and
 600 vectors, which are long enough for `sort` to merge. The
 [transcript](../../../tests/next/vectors/transcript.txt) runs them as native programs and
 shows the error for an [order of another type](../../../tests/next/vectors/mixed.lyr).
+
+## Finding the first equal item
+
+The [Counting 2 solution](https://atcoder.jp/contests/ABC231/editorial/3085)
+keeps the middle as a possible answer on equality. The
+[Counting Haybales solution](https://usaco.org/current/data/sol_haybales_silver_dec16.html)
+counts through the equal keys instead. That difference matters for duplicates.
+The [search tests](../../../tests/next/vectors/search.lyr) count groups of three
+directly at lengths just below, at and above powers of two through 1,024.
+
+The order takes loans and can log or fail. The test shows which of the three
+equal items it sees and where it stops on failure. The fixed steps of
+[binary lifting](https://probablydance.com/2023/04/27/beautiful-branchless-binary-search/)
+can change those calls. With eight items the first probe here is at index 4,
+followed by 2 or 6. For any nonempty range of length `n`, the two possible
+second probes are at offsets `n >> 2` from the start and `(n - 1) >> 2` from
+just past the middle. Each needs an item in its half.
+
+[Khuong and Morin, listing 2](https://arxiv.org/pdf/1509.05053) use a uniform
+search for random queries on a sorted array. A variant that preserved our probes
+used a mask to select the start and subtracted one before halving the length
+only when going right. On an M2 Max at `54184becb` that took 230 ms instead
+of 257 ms for [two million searches](../../../.x/bench/std/search.lyr) but
+186 ms instead of 58 ms with the query modulus reduced from 300,000 to 3.
+
+For [#3829](https://github.com/ubugeeei-prod/lyren/issues/3829) the library
+keeps the branches and computes both offsets from the original length.
+At `9c3098166` on the same Mac, this took 251 ms instead of 255 ms and 54 ms
+instead of 57 ms respectively. Build each version from the root with
+`"$(cat .work/boot-path)" build --dialect full .x/bench/std/search.lyr --out .work/search_run`.
+These are whole process medians on macOS 26.6.2, alternating the order after
+one warmup pair, 15 pairs for the original input and five for the three keys.
 
 ## Copies of one item
 
