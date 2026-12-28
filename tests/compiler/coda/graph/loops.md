@@ -75,3 +75,14 @@ after wrap. In `split` only some seeds wrap, so the exit can still trap.
 Keep the checks for independent inputs, a moving limit and the opposite
 guard. [bounds.lyr](bounds.lyr) compares the count with repeated addition
 for all 65,536 pairs of steps and distances confined to the top byte.
+
+[Moving targets](modules/meetings.coda) start 24 apart in `toward` and
+move by 4 and -2. Four turns read the bytes at offsets 0, 4, 8 and 12.
+In `twice` the left side of the equation `2*i + 5 = j` advances by 8.
+The other side advances by 3. Raising its step to 4 makes the distance
+of 15 impossible to close. In `closing` two constant seeds meet at 13.
+
+Keep the traps for an unreachable target in `apart`, a doubling input
+in `flee` and a masked value in `masked`. In `choice` the same predecessor
+supplies a distance of 4 or 8. Only the second case traps. In `ordered`,
+the changing upper limit must still allow the fifth check to fail.

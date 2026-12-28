@@ -117,8 +117,8 @@ independent seeds with identical bounds need not have the same value.
 For trip counts a switch tests an i32 comparison. Its sole case
 must be 0 or 1. Either arm can enter the only block that jumps back.
 That block must have no other way in. Record which arm enters it so the
-body and the exit keep their own turn intervals. Take the least and greatest
-limit from a literal or a value available before the header. A second input
+body and the exit keep their own turn intervals. For unsigned order take
+the limit from a literal or a value available before the header. A second input
 of the header could change on every visit. Report such a limit separately
 from the literal 0.
 
@@ -177,6 +177,19 @@ When the body runs on true of `≠` or false of `=`, find the first turn
 `n` where `step * n = limit - seed` modulo 2^32. The difference must be
 exact. Use either two constants or a fixed distance on entry. A wrap can
 take the counter to the target even when it crosses the target earlier.
+
+Both sides can move. Split each affine operand into its form on entry and
+its change per turn. A literal or a base that strictly dominates the header
+has rate zero. A header input must have a known increment on the back edge.
+Scale that increment by the coefficient of the input. A computation in the
+header whose base cannot be traced gives no rate.
+
+For `left = right` use the initial distance `right - left` and the rate
+`left_step - right_step`. For example, compare `2*i + 5` with `j`, starting
+with `i = x` and `j = 2*x + 20`. When the increments are 4 and 3 the
+initial distance is 15 and it shrinks by 5 per turn. The values first
+meet on turn three for every `x`. This argument does not establish how
+the two values compare in unsigned order.
 
 For each factor of two in the nonzero step, halve the step, the distance
 and the modulus. An odd distance at any such division makes the target

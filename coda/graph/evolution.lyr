@@ -123,43 +123,32 @@ let guard : bytes -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
       | _                                 -> (0, 0)
   )
 
-let stopping := (
-  | ordered u32
-  | at_target
-)
-
-// A loop that runs on true of != or false of = stops at equality.
-// For an inclusive order test swap the operands. When k <u i is false
-// the loop continues while i <= k.
+// One in closed means the body runs on false. For unsigned order
+// swap the operands and include the endpoint. For equality select
+// the opcode that makes a match exit the loop.
 let bound : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
-  | b h first last next d flip -> match true with
-    | _ when stand.is_operation b d 16 ->
-      operands b h first last next d (ordered flip)
-    | _ when stand.is_operation b d (15 - flip) ->
-      operands b h first last next d at_target
-    | _                                         -> (0, 0)
-
-let operands : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> stopping -> (u32, u32) :=
-  | b h first last next d stop -> (
-    let swap := match stop with
-      | ordered closed -> closed
-      | at_target      -> 0;
-    let x := cells.load b (d + 2 + 2 * swap);
-    let y := cells.load b (d + 4 - 2 * swap);
-    match x - first with
-      | i when i < last - first ->
-        counter b h x (cells.load b (next + 2 * i)) y false stop
-      | _ -> match y - first with
+  | b h first last next d closed -> match stand.is_operation b d 16 with
+    | false -> match stand.is_operation b d (15 - closed) with
+      | false -> (0, 0)
+      | true  ->
+        meeting b h first last next (cells.load b (d + 2)) (cells.load b (d + 4))
+    | true  -> (
+      let x := cells.load b (d + 2 + 2 * closed);
+      let y := cells.load b (d + 4 - 2 * closed);
+      match x - first with
         | i when i < last - first ->
-          counter b h y (cells.load b (next + 2 * i)) x true stop
-        | _                       -> (0, 0)
-  )
+          counter b h x (cells.load b (next + 2 * i)) y false closed
+        | _ -> match y - first with
+          | i when i < last - first ->
+            counter b h y (cells.load b (next + 2 * i)) x true closed
+          | _                       -> (0, 0)
+    )
 
 // Reflect limit <u i as (most - i) <u (most - limit). The endpoints
 // exchange places and the step changes sign. Only the trip calculation
 // sees this coordinate. The saved inputs keep their original steps.
-let counter : bytes -> u32 -> u32 -> u32 -> u32 -> bool -> stopping -> (u32, u32) :=
-  | b h v next k down stop -> match affine.increment b v next with
+let counter : bytes -> u32 -> u32 -> u32 -> u32 -> bool -> u32 -> (u32, u32) :=
+  | b h v next k down closed -> match affine.increment b v next with
     | affine.unknown    -> (0, 0)
     | affine.fixed step -> (
       let (low, high, changing) := limit b h k;
@@ -175,31 +164,74 @@ let counter : bytes -> u32 -> u32 -> u32 -> u32 -> bool -> stopping -> (u32, u32
         | _ when changing -> (0, 0)
         | _ when down     ->
           trips (top - last) (top - first) (0 - step)
-            (top - high) (top - low) gap stop
-        | _               -> trips first last step low high gap stop
+            (top - high) (top - low) gap closed
+        | _               -> trips first last step low high gap closed
     )
 
-// Equality needs an exact difference, either from the seed and limit
-// themselves or from their common affine base. Reflecting both terms
-// negates both the difference and the step, preserving the first hit.
-let trips :
-  u32 -> u32 -> u32 -> u32 -> u32 -> affine.distance -> stopping -> (u32, u32) :=
-  | first last step low high gap stop -> match stop with
-    | at_target -> (
-      let n := match gap with
-        | affine.fixed d -> bounds.landing step d
-        | affine.unknown -> match last - first with
-          | 0 when low = high -> bounds.landing step (low - first)
-          | _                 -> 0;
-      (n, n)
-    )
-    // An inclusive limit needs a successor. At the greatest word the
-    // guard cannot fail, so do not infer a finite count.
-    | ordered closed -> match high + closed with
-      | end when end < high -> (0, 0)
-      | end -> match gap with
-        | affine.fixed d -> bounds.turns_at_gap last step (d + closed) end
-        | affine.unknown -> bounds.turns first last step (low + closed) end
+// An inclusive upper bound needs an exclusive successor. At the greatest
+// word the guard cannot fail, so do not infer a finite trip count.
+let trips : u32 -> u32 -> u32 -> u32 -> u32 -> affine.distance -> u32 -> (u32, u32) :=
+  | first last step low high gap closed -> match high + closed with
+    | end when end < high -> (0, 0)
+    | end -> match gap with
+      | affine.fixed d -> bounds.turns_at_gap last step (d + closed) end
+      | affine.unknown -> bounds.turns first last step (low + closed) end
+
+let path := (
+  | untracked
+  | tracked (u32, (u32, u32, u32))
+)
+
+// True of != and false of = run until the two sides meet. Their
+// difference changes by the difference of their scaled increments.
+// This argument is independent of unsigned order, even across wrap.
+let meeting : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | b h first last next x y -> match motion b h first last next x with
+    | untracked -> (0, 0)
+    | tracked (i, left) -> match motion b h first last next y with
+      | untracked -> (0, 0)
+      | tracked (j, right) -> (
+        let gap := match affine.difference right left with
+          | affine.fixed d -> affine.fixed d
+          | affine.unknown -> on_entry b h right left;
+        match gap with
+          | affine.unknown -> (0, 0)
+          | affine.fixed d -> (
+            let n := bounds.landing (i - j) d;
+            (n, n)
+          )
+      )
+
+// Describe an operand by its rate and its affine form at turn zero.
+// A header input still has its seed bounds here. Check the back edge
+// before using them. A computed value in the header can vary even if
+// the affine walk could not see how.
+let motion : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> path :=
+  | b h first last next v -> (
+    let form := affine.form b v;
+    let (base, m, p) := form;
+    let x := base - 1;
+    match base with
+      | 0 -> tracked (0, form)
+      | _ when stand.is_i32_literal b x ->
+        tracked (0, (0, 0, p + m * stand.word_of b x))
+      | _ -> (
+        let rate := match x - first with
+          | i when i < last - first    ->
+            affine.increment b x (cells.load b (next + 2 * i))
+          | _ when homes.block b x = h -> affine.unknown
+          | _ when flow.dominates b (homes.block b x) h -> affine.fixed 0
+          | _                                           -> affine.unknown;
+        match rate with
+          | affine.unknown    -> untracked
+          | affine.fixed step -> (
+            let seed := match notes.least b x with
+              | k when k = notes.greatest b x -> (0, 0, p + m * k)
+              | _                             -> form;
+            tracked (m * step, seed)
+          )
+      )
+  )
 
 // Both the guard and the comparisons in the loop use this jump to
 // recover the initial expressions. Count edges, not predecessors.

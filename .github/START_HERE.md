@@ -444,9 +444,9 @@ next, add that to [crew.md](../coda/graph/crew.md). For full-dialect
 [kept.lyr](../tests/compiler/coda/graph/kept.lyr) checks size and relocation.
 
 `ranges` counts [turns to equality](../coda/graph/bounds.md#stopping-at-equality)
-even across wrap. In [suite 52](../tests/compiler/coda/graph/README.md#passes)
-`around 4` takes 38 Wasm steps after the passes, down from 68. Next, try
-two moving inputs by subtracting their steps as well as their seeds.
+for two moving indices. In [suite 52](../tests/compiler/coda/graph/loops.md)
+`twice -4` takes 68 Wasm steps after the passes, down from 98. Next, use
+the distance between indices to check which loads can run in lanes.
 
 The [lifter](../coda/lift/README.md) indexes function heads and marks
 loops in the two frame records. The [reader](../coda/lift/image.lyr)
