@@ -485,6 +485,15 @@ two possible jumps from one switch in `choice`. The last two varying inputs
 in `j4052` share a seed and step. Their 42 width slots just fit. In `j4053`
 there is no room for all widths, so neither difference should fold.
 
+[Step distances](modules/step_distances.coda) compares a changing index
+with a limit derived from the same input. In `window` the gap is 11 and
+the step is 4, so three turns read bytes 4 through 15. In `tail` the gap
+is 12. Starting at -13 as an unsigned word reaches the greatest word in
+three turns. Starting at -12 wraps the limit to zero and skips the body.
+With a gap of 11, `slip -12` wraps on its third step and traps on the
+fourth visit. Keep the trap in `moving`, where the limit changes on every
+turn, and the different counts from the two entries in `choice`.
+
 [Lane pairs](modules/lane_pairs.coda) starts two pointers from a common
 base. Check the emitted blocks for a distance of 16 bytes (no alias test)
 and 4 bytes (scalar). In `fork` one switch can supply either distance,

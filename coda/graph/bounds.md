@@ -131,6 +131,20 @@ The smallest seed and largest limit give the most. For counts in `[L, H]`
 with `H > 0` the header sees turns `0..H`, the body `0..H-1` and the exit
 `L..H`. The edge facts have the same lifetime as the other facts of a switch.
 
+The two intervals can overlap even though the limit stays a fixed distance
+from the seed. On the same incoming jump, subtract the seed's affine form
+from the invariant limit's form. If their difference is a constant `d`,
+the limit is `seed + d` modulo 2^32. A wrap here skips the loop. Otherwise
+the counter takes `ceil(d / step)` turns provided the last addition fits.
+
+Compute the distance travelled with the progression from 0 to `d`. Reject
+a wrap even from 0. Check the greatest seed plus the distance, or the
+greatest limit plus the overshoot. Include zero turns whenever the limit
+could wrap. For instance, a gap of 12 with step 4 needs no overshoot. A
+gap of 11 needs one spare unit at the end. Without it the counter could
+wrap and enter the body again. Keep the independent interval calculation
+when no fixed distance is known.
+
 For each saved input check how many steps fit from its greatest seed going
 up or its least seed going down, by division before multiplying. Only then
 use the two endpoints as unsigned bounds. For example, `i` starts at zero

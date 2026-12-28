@@ -130,8 +130,28 @@ let counter : bytes -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
     | affine.unknown    -> (0, 0)
     | affine.fixed step -> (
       let (low, high) := limit b h k;
-      bounds.turns (notes.least b v) (notes.greatest b v) step low high
+      let first := notes.least    b v;
+      let last  := notes.greatest b v;
+      let gap   := match first with
+        | _ when first = last -> affine.unknown
+        | _ when low = high   -> affine.unknown
+        | _                   -> on_entry b h (affine.form b k) (v + 1, 1, 0);
+      match gap with
+        | affine.fixed d -> bounds.turns_at_gap last step d high
+        | affine.unknown -> bounds.turns first last step low high
     )
+
+// Both the guard and the comparisons in the loop use this jump to
+// recover the initial expressions. Count edges, not predecessors.
+let on_entry : bytes -> u32 -> (u32, u32, u32) -> (u32, u32, u32) -> affine.distance :=
+  | b h left right -> match cells.load b (door h + 2) with
+    | 1 -> match affine.entry b h (flow.parent b h + 1) with
+      | 0    -> affine.unknown
+      | edge -> (
+        let x := affine.incoming b edge left;
+        affine.difference x (affine.incoming b edge right)
+      )
+    | _ -> affine.unknown
 
 // A literal may be defined in the header. Any other bound must be
 // available on entry: another input's seed does not bound later visits.
@@ -286,12 +306,7 @@ let coupled : bytes -> (u32, u32, u32) -> (u32, u32, u32) -> affine.distance :=
           let wa    := width b row (a - first);
           match bounds.greater wa (width b row (c - first)) with
             | 0 -> affine.fixed (p + m * cells.load4 b u - q - n * cells.load4 b v)
-            | _ when cells.load b (row + 2) = 1 -> (
-              let edge := affine.entry b h (flow.parent b h + 1);
-              let x    := affine.incoming b edge left;
-              affine.difference x (affine.incoming b edge right)
-            )
-            | _                                 -> affine.unknown
+            | _ -> on_entry b h left right
         )
         | _ -> affine.unknown
       | _            -> affine.unknown
