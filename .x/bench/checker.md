@@ -193,3 +193,55 @@ The last row is a stepped-refinement stress case where every declaration asks pr
 the `has_wanted` scan adds 1.4 %. Both builds gave identical output bytes and exit status
 across all 12,574 tracked `.lyr` files that parse for requests `E`, `C`, `W` and `P`
 (50,296 paired runs, 0 differences).
+
+## Fast paths in `lsp_check` · 2026-12-28
+
+Several hot helpers in `lsp_check` repeated work for common scalar, unborrowed or
+unchanged cases:
+
+- [loan_types.lyr](../../lyren/elaborate/loan_types.lyr) did not cache `free_record`
+  answers for `shows_none` (`inside = most_word`), and checked `has_room` before cache
+  hits and non-recursive leaves. Recording `unsure_free` when a type parameter (`kind 42`)
+  is met under `most_word` keeps parameterized records uncached while caching closed ones;
+  `has_room` now runs only before recursive walks.
+- [ownership.lyr](../../lyren/elaborate/ownership.lyr) ran `lend_argument` projection and
+  field lookup even when the callee's parameter was not `ref` or `mut`, allocating
+  temporary instantiated record fields in `selects_loan` and discarding them. Checking
+  `domain - 8 < 2` first skips that work, and `end_argument` and `end_value` skip
+  `loan_free` when no loans were added since `base`.
+- [regions.lyr](../../lyren/elaborate/regions.lyr),
+  [copies.lyr](../../lyren/elaborate/copies.lyr), and
+  [stores.lyr](../../lyren/elaborate/stores.lyr) add scalar and leaf fast paths to
+  `used_place_type` (`plain_for_use`), `bring_type`, `copies_as_read`, and
+  `keeps_functions`.
+- [flow.lyr](../../lyren/elaborate/flow.lyr) specializes `copy_states` when
+  `cancel_reading` is zero, [unify.lyr](../../lyren/elaborate/unify.lyr) and
+  [alike.lyr](../../lyren/elaborate/alike.lyr) fast-path `first = second` and guard
+  `forget_notes` / `start_comparison` on nonzero reason words, and
+  [scope.lyr](../../lyren/elaborate/scope.lyr),
+  [words.lyr](../../lyren/elaborate/words.lyr),
+  [marks.lyr](../../lyren/elaborate/marks.lyr), and
+  [records.lyr](../../lyren/elaborate/records.lyr) remove duplicate name lookups.
+
+Instructions of `lsp_check` in millions as x86-64 code, counted by callgrind of valgrind
+3.19 on `57c644abb4` alone and with these changes on top. Inputs are full joined tree
+images captured from `lyr check --dialect full`:
+
+| Workload | Input, SHA-256 | Instructions | Change |
+| --- | --- | ---: | ---: |
+| [flat physics engine](../../lyren/examples/realworld/physics/flat_native.lyr) (`C`) | `09ea643d236f` | 97.43 → 90.93 | −6.7 % |
+| [encoding/json/numbers](../../tests/next/encoding/json/numbers.lyr) (`C`) | `5196e8c166af` | 138.08 → 128.43 | −7.0 % |
+| [hash_maps/groups](../../tests/next/hash_maps/groups.lyr) (`C`) | `3428cfda1a87` | 36.33 → 34.16 | −6.0 % |
+| [map/few](../../tests/next/map/few.lyr) (`C`) | `dc511f36ba0f` | 17.89 → 16.85 | −5.8 % |
+| [havlak](awfy/havlak.lyr) (`C`) | `66f36a8f73d1` | 59.23 → 29.02 | −51.0 % |
+| [heaps/walks](../../tests/next/heaps/walks.lyr) (`C`) | `bd6bff0a377a` | 11.35 → 10.69 | −5.8 % |
+| [hello](../../tests/next/hello.lyr) (`C`) | `084c8aa8fa04` | 0.171 → 0.166 | −2.9 % |
+
+On `havlak`, skipping unnecessary `used_place_type` recursion keeps the first pass inside
+the native stack reserve so `elaborate_nested` does not re-check the unit a second time.
+The x86-64 `lsp_check` binary grows from 1,234.1 KiB to 1,239.0 KiB (limit 1,280 KiB).
+Downstream `lsp_settle` (`C`, `W`, `P`, `E`) and `next_coda` (`P`) outputs match byte for
+byte on all workloads (`havlak` `E` stays 1,844 bytes with one-pass type offsets, and its
+`C`, `W`, `P`, and `next_coda` outputs match byte for byte). Across all 12,797 tracked
+`.lyr` files that parse, `M` headers and downstream `lsp_settle` `C`, `W`, and `P` outputs
+matched across all 38,391 paired runs with 0 differences.

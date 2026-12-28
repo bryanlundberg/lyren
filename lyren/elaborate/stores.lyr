@@ -209,36 +209,40 @@ let brings_some : bytes -> bytes -> u32 -> u32 -> u32 -> bool :=
 // The type that a declared callee is held to by the check of its clauses, or
 // zero for any other callee, as an overload set.
 let held_to : bytes -> bytes -> u32 -> u32 :=
-  | b e head -> (
-    let found    := find_declaration b e head;
-    let declared := match found with
-      | 0 -> 0
-      | _ -> declaration_type e (found - 1);
-    match true with
-      | _ when 0 < find_local b e head -> 0
-      | _ when opposite (type_kind e declared = type_arrow) -> 0
-      | _ -> match node_kind b (declaration_value e (found - 1)) = tree_clauses with
-        | true  -> declared
+  | b e head -> match 0 < find_local b e head with
+    | true  -> 0
+    | false -> (
+      let found    := find_declaration b e head;
+      let declared := match found with
+        | 0 -> 0
+        | _ -> declaration_type e (found - 1);
+      match type_kind e declared = type_arrow with
         | false -> 0
-  )
+        | true  -> (
+          let body := declaration_value e (found - 1);
+          match node_kind b body = tree_clauses with
+            | true  -> declared
+            | false -> 0
+        )
+    )
 
 // The declared type that governs which loans a callee may store into its storage
 // inputs: a top-level declaration or an input parameter with a function type.
 let store_held : bytes -> bytes -> u32 -> u32 :=
-  | b e head -> (
-    let declared := held_to b e head;
-    let found    := find_local b e (unwrapped b head);
-    match true with
-      | _ when 0 < declared -> declared
-      | _ when found = 0    -> 0
-      | _ when input_word e (found - 1) = 0 -> 0
-      | _ -> (
-        let ty := resolve e (binding_type e (found - 1));
-        match type_kind e ty = type_arrow with
-          | true  -> ty
-          | false -> 0
-      )
-  )
+  | b e head -> match held_to b e head with
+    | 0 -> (
+      let found := find_local b e (unwrapped b head);
+      match true with
+        | _ when found = 0 -> 0
+        | _ when input_word e (found - 1) = 0 -> 0
+        | _ -> (
+          let ty := resolve e (binding_type e (found - 1));
+          match type_kind e ty = type_arrow with
+            | true  -> ty
+            | false -> 0
+        )
+    )
+    | declared -> declared
 
 // The input with a number, or zero after the last one.
 let nth_input : bytes -> u32 -> u32 -> u32 :=
@@ -304,9 +308,20 @@ let store_callee_into :
 // Whether a type shows a function or a pending future in some part. Its marks tell what
 // goes into a type parameter.
 let keeps_functions : bytes -> u32 -> bool :=
-  | e ty -> match shows_none e ty a_function with
-    | true  -> opposite (shows_none e ty a_later_future)
-    | false -> true
+  | e ty -> (
+    let t    := resolve e ty;
+    let kind := type_kind e t;
+    match kind with
+      | _ when kind < type_nominal -> false
+      | _ when kind - type_u64 < 8 -> false
+      | _ when kind - type_ptr < 8 -> false
+      | 10 -> true
+      | 14 -> true
+      | 51 -> true
+      | _  -> match shows_none e t a_function with
+        | true  -> opposite (shows_none e t a_later_future)
+        | false -> true
+  )
 
 let shows_none : bytes -> u32 -> sought -> bool :=
   | e ty what -> 0 < free_within e ty what most_word free_levels free_types

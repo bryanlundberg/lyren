@@ -99,7 +99,67 @@ let states_merge   := 2
 let states_unknown := 3
 
 let copy_states : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | e row from i end how -> match i < end with
+  | e row from i end how -> match load_word e cancel_reading with
+    | 0     -> match how with
+      | 0 -> save_states e row from i end
+      | 1 -> restore_states e row from i end
+      | 3 -> unknown_states e row from i end
+      | _ -> merge_states e row from i end
+    | frame -> copy_states_cancel e frame row from i end how
+
+let save_states : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | e row from i end -> match i < end with
+    | false -> 0
+    | true  -> (
+      let here  := get (e, binding_row i + 8);
+      let saved := row + (i - from);
+      let mask  := match mask_has here state_moved with
+        | true  -> parted_fields e i
+        | false -> 0;
+      let _ := put (e, saved + parted_shift, mask);
+      let _ := put (e, saved, here);
+      save_states e row from (i + 1) end
+    )
+
+let restore_states : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | e row from i end -> match i < end with
+    | false -> 0
+    | true  -> (
+      let saved := row + (i - from);
+      let _     := put (e, parted_marks + i, get (e, saved + parted_shift));
+      let _     := put (e, binding_row i + 8, joined_state (get (e, saved)));
+      restore_states e row from (i + 1) end
+    )
+
+let unknown_states : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | e row from i end -> match i < end with
+    | false -> 0
+    | true  -> (
+      let here  := get (e, binding_row i + 8);
+      let saved := row + (i - from);
+      let _     := put (e, saved + parted_shift, 0);
+      let _ := put (e, saved, without_flag (without_flag here state_moved) state_kept);
+      unknown_states e row from (i + 1) end
+    )
+
+let merge_states : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | e row from i end -> match i < end with
+    | false -> 0
+    | true  -> (
+      let here  := get (e, binding_row i + 8);
+      let saved := row + (i - from);
+      let _     := match mask_has here state_moved with
+        | false -> 0
+        | true  -> (
+          let slot := saved + parted_shift;
+          put (e, slot, unite (get (e, slot)) (parted_fields e i) 1)
+        );
+      let _ := put (e, saved, unite (get (e, saved)) (path_state here) 1);
+      merge_states e row from (i + 1) end
+    )
+
+let copy_states_cancel : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | e frame row from i end how -> match i < end with
     | false -> 0
     | true  -> (
       let state := binding_row i + 8;
@@ -107,15 +167,13 @@ let copy_states : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
       let here  := get (e, state);
       let there := get (e, saved);
       let _     := copy_parted e i (saved + parted_shift) here how;
-      let _     := match load_word e cancel_reading with
-        | 0     -> 0
-        | frame -> copy_cancel e frame i saved how;
-      let _ := match how with
+      let _     := copy_cancel e frame i saved how;
+      let _     := match how with
         | 0 -> put (e, saved, here)
         | 1 -> put (e, state, joined_state there)
         | 3 -> put (e, saved, without_flag (without_flag here state_moved) state_kept)
         | _ -> put (e, saved, unite there (path_state here) 1);
-      copy_states e row from (i + 1) end how
+      copy_states_cancel e frame row from (i + 1) end how
     )
 
 // The fields that a name lost go the way of its state. One that did not move lost none.

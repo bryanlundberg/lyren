@@ -23,18 +23,44 @@ let note_regions_apart : bytes -> u32 -> u32 -> u32 -> u32 :=
 // The note of two regions belongs to the refusal that its comparison leads to. Where
 // the check goes on to another expression instead, a later refusal must not print it.
 let forget_apart : bytes -> u32 :=
-  | e -> match elaborate_failed e with
-    | true  -> 0
-    | false -> match regions_noted e with
-      | true  -> store_word e told_reason 0
-      | false -> 0
+  | e -> match load_word e told_reason with
+    | 0 -> 0
+    | _ -> match elaborate_failed e with
+      | true  -> 0
+      | false -> match regions_noted e with
+        | true  -> store_word e told_reason 0
+        | false -> 0
 
 // Two types that fit leave no note of what differed on the way.
 let forget_notes : bytes -> u32 :=
   | e -> (
-    let _ := forget_apart e;
-    store_word e noted_reason 0
+    let _ := match load_word e told_reason with
+      | 0 -> 0
+      | _ -> forget_apart e;
+    match load_word e noted_reason with
+      | 0 -> 0
+      | _ -> store_word e noted_reason 0
   )
+
+// Fast path when unify compares a nonzero type address with itself.
+let same_type_fast : bytes -> bool :=
+  | e -> match true with
+    | _ when elaborate_failed e -> false
+    | _ when load_word e 40 < elaborate_depth_limit -> (
+      let _ := forget_notes e;
+      true
+    )
+    | _ -> (
+      let _ := exhausted e limit_depth 0;
+      false
+    )
+
+let unify_recovered : bytes -> u32 -> u32 -> u32 -> u32 -> bool :=
+  | e first second l r -> match l = r with
+    | true  -> true
+    | false -> match unify_same e l r with
+      | true  -> true
+      | false -> differ e first second
 
 // A new comparison must not inherit an earlier failed constraint.
 // A missing type only propagates the failure already recorded.
@@ -43,10 +69,14 @@ let start_comparison : bytes -> u32 -> u32 -> u32 :=
     | _ when first = 0  -> 0
     | _ when second = 0 -> 0
     | _ -> (
-      let _ := forget_apart e;
-      match index_conflict (load_word e noted_reason) with
-        | true  -> store_word e noted_reason 0
-        | false -> 0
+      let _ := match load_word e told_reason with
+        | 0 -> 0
+        | _ -> forget_apart e;
+      match load_word e noted_reason with
+        | 0 -> 0
+        | reason -> match index_conflict reason with
+          | true  -> store_word e noted_reason 0
+          | false -> 0
     )
 
 // The note as it stands, for a comparison of both directions.
