@@ -116,6 +116,7 @@ kernel_glue.lyr and glue.lyr, so a unit without `ua` rests on neither.
 | `enter_levels` | Does the copy keep all locals in order before the inserted levels? |
 | `verify_binding` | Does the cell extend the previous scope with the written name and the intended local? |
 | `verify_written` | Does the key carry the quantity on this binder, resolved before the binder enters scope? |
+| `fresh_key`, `assigned` | Does a renewed key keep its flags and take exactly the usage that the environment supplies? |
 | `visit_children`, `visit_argument`, `require_visit` | Did synthesis reach the required children of this expression? |
 | `verify_lookup` | Did a written name find the nearest spelling and an inserted variable its own key? |
 | `verify_context` | Is the active multiplier still the one requested on entry? |
@@ -277,6 +278,26 @@ An untyped input inherits its usage from the signature. For a declared
 function, `verify_value` compares the resulting type with that signature
 by conversion, which includes the input usages.
 
+## Symbolic substitution
+
+Suppose f has type `forall (p : usage) (v @ p : nat) -> nat`.
+Applying f to q gives v the usage q. A copy with `@ 0` would let
+`f q x` take an erased x. Even a count of the normal body can agree
+with this mistake if it opens the same function type.
+
+When `substitution.rebind` renews a key, `kernel_uses.fresh_key`
+checks the stored usage. A numeral or an absent usage must stay
+unchanged. For a name, `assigned` reads the environment independently
+of [the lookup used by substitution](faces.lyr). The first cell (25)
+with the same key supplies the replacement. Use that value directly.
+For example, in a simultaneous substitution of r for q and p for r,
+q becomes r. A call (32) binds only its lambda's key to its argument.
+Its last field belongs to the call evidence. An unbound name keeps
+its key. No name may become a null usage.
+
+This second lookup needs no new records. See the
+[controls and mutations](../../../tests/compiler/evidence/usages.md#symbolic-substitution).
+
 ## Inferred erasure
 
 In `| (v : nat) -> v * 0`, the body computes to zero. A call still
@@ -297,10 +318,9 @@ keys must agree. Check this at the call, even if selection consumes
 the overload, and again when replaying a declaration.
 
 Partial application can replace a checked key with a fresh one.
-Substitution and induction both use `arena.fresh_key`. Only a name can
-change under substitution. The copy must preserve a numeral or an
-absent usage, and cannot lose a name without a replacement. The flags
-for braces and inferred erasure must match the original byte too.
+Substitution and induction both use [`fresh_key`](#symbolic-substitution).
+Induction supplies an empty environment. In both cases the flags for
+braces and inferred erasure must match the original byte.
 See the [controls and mutations](../../../tests/compiler/evidence/usages.md#inferred-erasure).
 
 ## What the kernel cannot see
@@ -312,8 +332,9 @@ a unit that should fail.
   something else, and that is checked. The same holds for what the source leaves out:
   levels, implicit arguments and the arm of an overload.
 - **Usage.** The kernel checks [written quantities](#written-quantities)
-  at binding time. It still trusts the parser's grouping and the
-  choice of replacement for a symbolic usage during substitution.
+  at binding time and [symbolic substitution](#symbolic-substitution)
+  on renewal. It still trusts the parser's grouping and the construction
+  of the environment supplied to the lookup.
   It checks when a source key may carry an inferred zero.
   It does not require every eligible input to have one. Both name
   searches rely on positions, lengths and `same_bytes`.

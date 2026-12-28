@@ -7,10 +7,13 @@ let env.s0.mem.(bytes)
 let env.package.dependent.arena
 let env.package.dependent.arena.(first, mark_braces, node, second, third)
 let env.package.dependent.check.(infer)
-let env.package.dependent.kernel_uses.(enter_binding, enter_levels, switch_scope)
+let env.package.dependent.kernel_uses.(
+  enter_binding, enter_levels, fresh_key, switch_scope
+)
 let env.package.dependent.kernel_uses.(
   verify_scope, verify_written, visit_argument, visit_children
 )
+let env.package.dependent.substitution.(subst)
 let env.package.dependent.terms.(globals, inserted_locals, level, typed)
 let env.package.dependent.uses
 let env.package.dependent.tests.mutations.(copy_specimen, source_local)
@@ -198,7 +201,7 @@ let shared_argument : bytes -> u32 -> bool -> u32 :=
 // A fresh key can gain or lose an inferred zero, or lose its braces.
 let copied_flags : bytes -> u32 -> u32 -> u32 :=
   | b id old -> (
-    let key := arena.fresh_key b old 0;
+    let key := fresh_key b 0 old 0;
     let _   := match id with
       | 57 -> mark_braces b key 2
       | 59 -> mark_braces b key 1
@@ -230,9 +233,10 @@ let change_written : bytes -> u32 -> u32 -> u32 :=
       | 69 -> verify_written b 0 z (first b zero)
       | _  -> (
         let v := first b (second b (third b (third b one)));
-        match id < 80 with
-          | true  -> change_quantity b id value (second b (third b z)) v
-          | false -> copied_usage b id (first b zero) (first b one) plain v
+        match true with
+          | _ when id < 80 -> change_quantity b id value (second b (third b z)) v
+          | _ when id < 88 -> copied_usage b id (first b zero) (first b one) plain
+          | _ -> copied_name b id v (first b (third b value)) (second b (first b zero))
       )
   )
 
@@ -260,15 +264,52 @@ let change_quantity : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
 
 // Substitution can rename a quantity parameter. It cannot change a
 // numeral, introduce a usage on z or remove the usage from any key.
-let copied_usage : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | b id zero one plain named -> match id with
-    | 80 -> arena.fresh_key b one  (second b one)
-    | 81 -> arena.fresh_key b one  (second b zero)
-    | 82 -> arena.fresh_key b zero (second b zero)
-    | 83 -> arena.fresh_key b zero (second b one)
-    | 84 -> arena.fresh_key b plain 0
-    | 85 -> arena.fresh_key b plain (second b zero)
-    | 86 -> arena.fresh_key b zero  (second b zero)
-    | 87 -> arena.fresh_key b zero 0
-    | 88 -> arena.fresh_key b named (arena.fresh_key b (second b named) 0)
-    | _  -> arena.fresh_key b named 0
+let copied_usage : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b id zero one plain -> match id with
+    | 80 -> fresh_key b 0 one  (second b one)
+    | 81 -> fresh_key b 0 one  (second b zero)
+    | 82 -> fresh_key b 0 zero (second b zero)
+    | 83 -> fresh_key b 0 zero (second b one)
+    | 84 -> fresh_key b 0 plain 0
+    | 85 -> fresh_key b 0 plain (second b zero)
+    | 86 -> fresh_key b 0 zero  (second b zero)
+    | _  -> fresh_key b 0 zero 0
+
+// Open v @ q. Check the producer against a known result, then let
+// the kernel see the result or one wrong replacement for it.
+let copied_name : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b id v r zero -> (
+    // The synthetic calls have no declaration to replay. Discard
+    // their records before the driver rechecks the original unit.
+    let save  := arena.load32 b 20;
+    let q     := second b v;
+    let p     := fresh_key b 0 q 0;
+    let qr    := node b 25 0 q r 0;
+    let qp    := node b 25 0 q p 0;
+    let rp    := node b 25 0 r p 0;
+    let head  := node b 12 0 q (node b 35 0 0 0 0) v;
+    let call  := node b 32 0 head r 0;
+    let other := node b 12 0 r (second b head) v;
+    let (env, expected, wrong) := match id / 2 with
+      | 44 -> (qp, p, 0)
+      | 45 -> (0, q, zero)
+      | 46 -> (qr, r, q)
+      | 47 -> (qr, r, zero)
+      | 48 -> (rp, q, p)
+      | 49 -> (node b 25 0 q p qr, p, r)
+      | 50 -> (node b 25 0 q r rp, r, p)
+      | 51 -> (call, r, q)
+      | 52 -> (node b 32 0 other p qr,   q, r)
+      | 53 -> (node b 25 0 r     p call, r, p)
+      | _  -> (
+        let tail := node b 25 0 p r qr;
+        let rest := node b 25 0 r q tail;
+        (node b 25 0 p q rest, r, q)
+      );
+    let _ := match subst b env q = expected with
+      | false -> write 256
+      | true  -> match id % 2 with
+        | 0 -> fresh_key b env v expected
+        | _ -> fresh_key b env v wrong;
+    arena.store32 b 20 save
+  )

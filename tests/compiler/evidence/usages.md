@@ -285,7 +285,7 @@ the group `(x @ (0) y @ 1 z : nat)` shares a type. Only y occurs in
 The probe reads the original binders again and calls
 [`verify_written`](../../../lyren/compiler/dependent/trusted.md#written-quantities)
 with a key and the preceding scope. From byte 80 it copies the keys
-with `arena.fresh_key`. Each even byte gives K. The next byte changes
+with `kernel_uses.fresh_key`. Each even byte gives K. The next byte changes
 one part and must give E38@0.
 
 | Bytes | Change in the second run |
@@ -324,6 +324,37 @@ the incoming usage is a numeral. Check
 Applying the inner function to 3 renews the key of v. Expect E49@15
 in the healthy build and E38@0 in the faulty one. Remove `(n : nat)`
 and the argument 3 and both must give E49@15.
+
+## Symbolic substitution
+
+The [scopes probe](../../../lyren/compiler/dependent/tests/cases.scopes.lyr)
+opens the usage of v from the same example. The keys q and r are the
+two parameters of type `usage`. A fresh key p has the same spelling as q.
+Each run first checks `subst` against the expected key. The even byte
+then supplies that key to [`fresh_key`](../../../lyren/compiler/dependent/trusted.md#symbolic-substitution)
+and expects K. The odd byte supplies the last column and expects E38@0.
+The probe discards the synthetic calls before replaying the original unit.
+
+| Bytes | Environment in search order | Expected | Wrong |
+| --- | --- | --- | --- |
+| 88–89 | q maps to p | p | Absent |
+| 90–91 | Empty | q | Literal zero |
+| 92–93 | q maps to r | r | q |
+| 94–95 | q maps to r | r | Literal zero |
+| 96–97 | Only r maps to p | q | p |
+| 98–99 | q maps to p before another binding of q to r | p | r |
+| 100–101 | q maps to r and r to p | r | p |
+| 102–103 | Call binding q to r | r | q |
+| 104–105 | Call binding r to p, with a binding for q in the evidence slot | q | r |
+| 106–107 | r maps to p before a call binding q to r | r | p |
+| 108–109 | Three other bindings before q maps to r | r | q |
+
+In a test build of `substitution.rebind`, make `usage` a new
+`node b 2 0 0 0 0` when `tag_of b raw = 1`. Check
+`let main := | (q : usage) (f : forall (p : usage) (v @ p : nat) -> nat) (x @ 0 : nat) -> f q x`.
+The healthy checker gives E49@73 and accepts `x @ q` instead.
+The faulty build must give E38@0 in both cases. Keeping `x @ 0`
+and changing `v @ p` to `v @ 0` must pass in both builds.
 
 ## Normal form sharing
 
