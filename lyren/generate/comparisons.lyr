@@ -4,8 +4,8 @@
 //
 // The lexer's codes of the operators: && is 17 and || is 11, <= is 15 and
 // >= is 16, and <, >, = and the prefix ! are their bytes. == and != belong
-// to the first dialect, which the checker rejects. x = y is a proposition,
-// which a guard or decide_bool decides.
+// to the first dialect, which the checker rejects. x = y is a proposition. A
+// guard, decide_bool or a place that expects a bool decides it, so here it is a bool.
 let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
 let env.s0.mem.(bytes, get, put)
@@ -121,11 +121,11 @@ let lower_equality : bytes -> bytes -> u32 -> (u32, u32) :=
       | _ when texts -> (
         let same := equated g b (compared_text g b left left_type) first second at;
         let _    := end_reading g base at;
-        (type_statement, same)
+        (type_bool, same)
       )
       | _ when opposite known -> not_lowered g at
       | _ when right_type = left_type ->
-        (type_statement, equated g b left_type first second at)
+        (type_bool, equated g b left_type first second at)
       | _ -> failed_pair (mismatched g b right right_type left_type)
   )
 
@@ -170,30 +170,6 @@ let emit_same : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
       emit_operand g b second
     )
 
-// What a condition states: an equality, a connective of statements or of
-// bools, or a bool of any other form. A statement is a word like the bool
-// of its decision, of the type type_statement, which no other place reads.
-let lower_statement : bytes -> bytes -> u32 -> (u32, u32) :=
-  | g b node -> match generation_descend g (node_start b node) with
-      | false -> (0, 0)
-      | true  -> (
-        let (ty, operand) := lower_stated g b node;
-        let _ := generation_ascend g 0;
-        (ty, operand)
-      )
-
-let lower_stated : bytes -> bytes -> u32 -> (u32, u32) :=
-  | g b node -> (
-    let inner    := unwrapped b node;
-    let operator := node_detail b inner;
-    match true with
-      | _ when 0 < equality_node b inner                 -> lower_equality g b inner
-      | _ when node_kind b inner = tree_prefix           -> lower_prefix g b inner true
-      | _ when opposite (node_kind b inner = tree_infix) -> lower_number g b node
-      | _ when connects operator -> lower_logical g b inner true
-      | _                        -> lower g b node
-  )
-
 // The word of a condition that must be pure, and its type. One that may have an effect,
 // see note_effect, or that moves an owned local is unsupported.
 let lower_condition : bytes -> bytes -> u32 -> (u32, u32) :=
@@ -201,7 +177,7 @@ let lower_condition : bytes -> bytes -> u32 -> (u32, u32) :=
     let outer  := held_entries g;
     let before := get (g, 126);
     let _      := put (g, 126, 0);
-    let (ty, operand) := lower_statement g b node;
+    let (ty, operand) := lower_number g b node;
     let pure := get (g, 126) < 2;
     let kept := outer = held_entries g;
     let _    := match get (g, 126) < before with
@@ -214,15 +190,14 @@ let lower_condition : bytes -> bytes -> u32 -> (u32, u32) :=
       | _                          -> (ty, operand)
   )
 
-// decide_bool p is the bool of the decision of p, a statement, and so is decide p, whose
-// arms yes h and no k match it as true and false do. The checker takes no
-// bool and no order alone, so neither is read here.
+// decide_bool p is the bool of the decision of p, and so is decide p, whose arms yes h
+// and no k match it as true and false do. The checker takes a proposition only.
 let lower_decision : bytes -> bytes -> u32 -> (u32, u32) :=
   | g b argument -> (
     let (ty, operand) := lower_condition g b argument;
     match true with
       | _ when generation_failed g -> (0, 0)
-      | _ when ty = type_statement -> (type_bool, operand)
+      | _ when ty = type_bool      -> (ty, operand)
       | _                          -> not_lowered g (node_start b argument)
   )
 
@@ -232,16 +207,14 @@ let lower_decision : bytes -> bytes -> u32 -> (u32, u32) :=
 // the whole expression fails and undoes the rest. The other arm runs none
 // of it. b may not move an owned value from outside, which the other arm
 // would still hold, and neither may one arm of a match in b, see left_since.
-// In a condition both may be statements instead of bools, or one a statement
-// and the other an order, see agreed_type.
-let lower_logical : bytes -> bytes -> u32 -> bool -> (u32, u32) :=
-  | g b node stated -> (
+let lower_logical : bytes -> bytes -> u32 -> (u32, u32) :=
+  | g b node -> (
     let left := first_child b node;
     let at   := node_start b node;
-    let (ty, operand) := lower_side g b left stated;
+    let (ty, operand) := lower_number g b left;
     match true with
-      | _ when generation_failed g    -> (0, 0)
-      | _ when opposite (joinable ty) -> mistyped g b left
+      | _ when generation_failed g       -> (0, 0)
+      | _ when opposite (ty = type_bool) -> mistyped g b left
       | _ -> (
         let decided := match node_detail b node = operator_and with
           | true  -> 48
@@ -272,9 +245,9 @@ let lower_logical : bytes -> bytes -> u32 -> bool -> (u32, u32) :=
           | true  -> value + narrowed_wrapper
           | false -> value;
         let (reached, past) := enter_wrapper g false status noted;
-        let other := lower_open g b right stated;
+        let other := lower_open g b right;
         let _     := leave_wrapper g false false status value reached past;
-        let whole := agreed_type g b (left, ty) (right, other);
+        let whole := agreed_type g b right other;
         let _     := close_narrow g narrow;
         let _     := end_step g status at;
         (whole, value)
@@ -297,55 +270,19 @@ let one_holds_connective : bytes -> u32 -> bool :=
       | true  -> true
       | false -> one_holds_connective b (next_sibling b node)
 
-let lower_side : bytes -> bytes -> u32 -> bool -> (u32, u32) :=
-  | g b node stated -> match stated with
-    | true  -> lower_statement g b node
-    | false -> lower_number    g b node
-
-// A right operand of type never leaves only the short arm to give a value.
-// An order can be read either way, so orders alone may stand beside a statement.
-let agreed_type : bytes -> bytes -> (u32, u32) -> (u32, u32) -> u32 :=
-  | g b left right -> (
-    let (first, ty)     := left;
-    let (second, other) := right;
-    match true with
-      | _ when generation_failed g       -> 0
-      | _ when other = type_never        -> ty
-      | _ when ty = other                -> ty
-      | _ when opposite (joinable other) -> refuse g violated_type (node_start b second)
-      | _ when ty = type_statement       -> statement_beside g b second second
-      | _                                -> statement_beside g b first  second
-  )
-
-// The node that has to hold orders alone, and the one to name if it does not.
-let statement_beside : bytes -> bytes -> u32 -> u32 -> u32 :=
-  | g b node blamed -> match orders_alone b node with
-    | true  -> type_statement
-    | false -> refuse g violated_type (node_start b blamed)
-
-let orders_alone : bytes -> u32 -> bool :=
-  | b node -> (
-    let inner    := unwrapped b node;
-    let operator := node_detail b inner;
-    let first    := first_child b inner;
-    match true with
-      | _ when node_kind b inner = tree_prefix           -> orders_alone b first
-      | _ when opposite (node_kind b inner = tree_infix) -> false
-      | _ when connects operator -> match orders_alone b first with
-        | true  -> orders_alone b (sibling_of b first)
-        | false -> false
-      | _                        -> compares operator
-  )
-
-let joinable : u32 -> bool :=
-  | ty -> match ty = type_bool with
-    | true  -> true
-    | false -> ty = type_statement
+// The type of a connective whose right operand has the given one. An operand of type
+// never leaves only the short arm to give a value.
+let agreed_type : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | g b right ty -> match ty with
+    | _ when generation_failed g -> 0
+    | _ when ty = type_never     -> type_bool
+    | _ when ty = type_bool      -> ty
+    | _                          -> refuse g violated_type (node_start b right)
 
 // The arm that evaluates the right operand and gives its value. The result is the type
 // of that.
-let lower_open : bytes -> bytes -> u32 -> bool -> u32 :=
-  | g b node stated -> (
+let lower_open : bytes -> bytes -> u32 -> u32 :=
+  | g b node -> (
     let floor     := unwind_floor g;
     let inner     := unwind_count g;
     let groups    := load_word g 40;
@@ -359,7 +296,7 @@ let lower_open : bytes -> bytes -> u32 -> bool -> u32 :=
     let _         := store_word g 32 inner;
     let _         := store_word g 40 (groups + 1);
     let tasks     := part_tasks g;
-    let (ty, operand) := lower_side g b node stated;
+    let (ty, operand) := lower_number g b node;
     let _    := reach_tasks g tasks;
     let _    := finish_group g b ty operand (groups + 1);
     let _    := store_word g 40 groups;
@@ -382,16 +319,16 @@ let lower_open : bytes -> bytes -> u32 -> bool -> u32 :=
 
 // !a of a bool is the other bool, and so of a statement in a condition, and
 // ~a flips the bits of a word. A minus is not read yet.
-let lower_prefix : bytes -> bytes -> u32 -> bool -> (u32, u32) :=
-  | g b node stated -> match node_detail b node with
+let lower_prefix : bytes -> bytes -> u32 -> (u32, u32) :=
+  | g b node -> match node_detail b node with
       | _ when node_detail b node = cleanup_slot -> lower_array_slot g b node
       | 126 -> lower_complement g b node
       | 33  -> (
         let argument := first_child b node;
-        let (ty, operand) := lower_side g b argument stated;
+        let (ty, operand) := lower_number g b argument;
         match true with
-          | _ when generation_failed g    -> (0, 0)
-          | _ when opposite (joinable ty) -> mistyped g b argument
+          | _ when generation_failed g       -> (0, 0)
+          | _ when opposite (ty = type_bool) -> mistyped g b argument
           | _ -> (
             let result := fresh_variable g (node_start b node);
             let _      := emit_binding g result;

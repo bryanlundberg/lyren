@@ -1,0 +1,121 @@
+// The decision of a proposition as a bool, by chapter 10: decide_bool p, and an equality
+// where a bool is expected. decisions.lyr has decide p, whose arms get the proof.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes, get, put)
+
+// Whether a bool is expected of an equality, or of a connective or a negation that has
+// one. Then each equality stands for decide_bool of it, by chapter 10.
+let asks_decision : bytes -> u32 -> u32 -> bool :=
+  | b node kind -> match kind with
+    | 1 -> states_some b node
+    | _ -> false
+
+let states_some : bytes -> u32 -> bool :=
+  | b written -> (
+    let node := unwrapped b written;
+    let left := first_child b node;
+    match shape_of b node with
+      | states_equality  -> true
+      | joins_conditions -> match states_some b left with
+        | true  -> true
+        | false -> states_some b (next_sibling b left)
+      | denies_condition -> states_some b left
+      | orders_operands  -> false
+      | tests_truth -> false
+  )
+
+// The bool that such a node gives, or zero after a finding. Like any operator it makes a
+// new value of what it reads.
+let decided_truth : bytes -> bytes -> u32 -> u32 :=
+  | b e node -> match descend_by e 6 (node_start b node) with
+    | false -> 0
+    | true  -> (
+      let duty := get (e, carried_duty);
+      let left := first_child b node;
+      let ty   := match shape_of b node with
+        | states_equality  -> decide_purely b e node
+        | joins_conditions -> truth_side b e left |> second_side b e left
+        | denies_condition -> truth_side    b e left
+        | orders_operands  -> truth_operand b e node
+        | tests_truth      -> truth_operand b e node;
+      let _ := put (e, carried_duty, duty);
+      ascend_by e 6 ty
+    )
+
+// decide_bool p runs the decision of the proposition p and gives its tag.
+// The decision is a total pure computation, and a type consumes nothing
+// that it names, so an operand with an effect or one that moves a place is
+// unsupported. It is a computation of its own, like a clause value, so a
+// write to a cell of the code around it counts as an effect.
+let synth_decision : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b e argument at -> (
+    let single := match argument with
+      | 0 -> false
+      | _ -> next_sibling b argument = 0;
+    match single with
+      | false -> unsupported e missing_expression at
+      | true  -> match shape_of b (unwrapped b argument) with
+        | tests_truth      -> refuse_proposition b e argument
+        | orders_operands  -> refuse_proposition b e argument
+        | states_equality  -> decide_purely b e argument
+        | joins_conditions -> decide_purely b e argument
+        | denies_condition -> decide_purely b e argument
+  )
+
+let decide_purely : bytes -> bytes -> u32 -> u32 :=
+  | b e argument -> (
+    let at     := node_start b argument;
+    let from   := scope_floor e;
+    let states := open_snapshot b e at;
+    let saved  := own_effects e;
+    let floor  := enter_capture e;
+    let base   := loan_count e;
+    let found  := match states with
+      | 0 -> faulty
+      | _ -> check_condition b e argument;
+    let _  := store_word e 88 floor;
+    let _  := end_capture e base 0;
+    let _  := end_value e base held_by_value false;
+    let ty := match found with
+      | proposition -> prim type_bool
+      | comparison  -> unsupported e missing_expression at
+      | other_order -> unsupported e missing_expression at
+      | boolean     -> reject_rule e rule_type at
+      | faulty      -> 0;
+    let _ := match states with
+      | _ when elaborate_failed e -> 0
+      | _ when 0 < body_effects e ->
+        unsupported e missing_effect_set at
+      | _ when moved_since e states from from (binding_count e) ->
+        unsupported e missing_expression at
+      | _ -> close_snapshot e states;
+    let _ := end_effects e saved;
+    ty
+  )
+
+// Whether a binding of [i, end) has moved since its state was saved.
+let moved_since : bytes -> u32 -> u32 -> u32 -> u32 -> bool :=
+  | e row from i end -> match i = end with
+    | true  -> false
+    | false -> (
+      let before := get (e, row + (i - from));
+      match before with
+        | _ when mask_has before state_moved -> moved_since e row from (i + 1) end
+        | _ when mask_has (name_state e i) state_moved -> true
+        | _ -> moved_since e row from (i + 1) end
+    )
+
+// A truth value, a number, a text or unit is no proposition, a type error.
+// An order may form one, as i < n does in chapter 10, and so may anything
+// whose type is not surely that of a value.
+let refuse_proposition : bytes -> bytes -> u32 -> u32 :=
+  | b e argument -> (
+    let at    := node_start b argument;
+    let infix := node_kind b (unwrapped b argument) = tree_infix;
+    match argument with
+      | _ when infix -> unsupported e missing_expression at
+      | _ when plain_value e (resolve e (synth b e argument use_consume)) ->
+        reject_rule e rule_type at
+      | _ -> unsupported e missing_expression at
+  )

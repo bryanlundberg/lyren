@@ -18,8 +18,8 @@ let condition := (
 
 // The checked condition that a node inside a guard states. x = y is a proposition, for
 // two integers of one type or two truth values. ∧, ∨ and ¬ of propositions are one too,
-// by chapter 12, and their operands agree: a truth value is no proposition, so
-// (n = 0) ∧ ready is a type error at ready, and ready ∧ (n = 0) one at n = 0.
+// by chapter 12. Beside a truth value a proposition gives the bool of its decision, by
+// chapter 10, so (n = 0) ∧ ready and ready ∧ (n = 0) are truth values.
 let check_condition : bytes -> bytes -> u32 -> condition :=
   | b e node -> (
     let at := node_start b node;
@@ -85,77 +85,45 @@ let shape_of : bytes -> u32 -> condition_shape :=
     | _                               -> tests_truth
 
 // A connective whose left operand is found to be a condition and whose right one is a
-// node.
+// node. A right operand that states nothing checks as a truth value beside anything but
+// a proposition, which gives an open type its answer.
 let join_reading : bytes -> bytes -> condition -> u32 -> condition :=
   | b e left node -> match left with
-    | proposition -> match check_condition b e node with
-      | proposition -> proposition
-      | comparison  -> proposition
-      | other_order -> unread_order b e node
-      | boolean     -> misread b e node
+    | faulty      -> faulty
+    | proposition -> check_condition b e node |> joined left
+    | _ -> match shape_of b (unwrapped b node) with
+      | tests_truth -> truth_beside b e node |> joined left
+      | _           -> check_condition b e node |> joined left
+
+// What a connective of two conditions is. Beside a truth value a proposition stands for
+// the bool of its decision. An order of two integers is what the other one is.
+let joined : condition -> condition -> condition :=
+  | left right -> match left with
+    | faulty     -> faulty
+    | comparison -> right
+    | proposition -> match right with
       | faulty      -> faulty
-    | comparison  -> after_order b e node comparison
-    | other_order -> after_order b e node other_order
-    | boolean     -> checked_truth b e node
-    | faulty -> faulty
-
-// The right operand of a connective whose left one has orders alone. Any other form
-// checks as a truth value, which gives an open type its answer.
-let after_order : bytes -> bytes -> u32 -> condition -> condition :=
-  | b e node left -> match shape_of b (unwrapped b node) with
-      | states_equality  -> beside_order b e node left
-      | joins_conditions -> beside_order b e node left
-      | denies_condition -> beside_order b e node left
-      | orders_operands  -> beside_order b e node left
-      | tests_truth      -> checked_truth b e node
-
-let beside_order : bytes -> bytes -> u32 -> condition -> condition :=
-  | b e node left -> match check_condition b e node with
-      | proposition -> match left with
-        | comparison  -> proposition
-        | other_order -> unread_order b e node
-        | proposition -> proposition
-        | boolean     -> misread b e node
-        | faulty      -> faulty
-      | comparison  -> left
-      | other_order -> other_order
+      | comparison  -> proposition
+      | proposition -> proposition
+      | other_order -> boolean
       | boolean     -> boolean
+    | other_order -> match right with
+      | faulty      -> faulty
+      | comparison  -> other_order
+      | other_order -> other_order
+      | proposition -> boolean
+      | boolean     -> boolean
+    | boolean     -> match right with
       | faulty -> faulty
-
-// The right operand of a connective whose left one is a truth value.
-let checked_truth : bytes -> bytes -> u32 -> condition :=
-  | b e node -> match shape_of b (unwrapped b node) with
-    | states_equality  -> misread b e node
-    | joins_conditions -> check_boolean b e node
-    | denies_condition -> check_boolean b e node
-    | orders_operands  -> truth_beside b e node
-    | tests_truth      -> truth_beside b e node
+      | _      -> boolean
 
 let truth_beside : bytes -> bytes -> u32 -> condition :=
   | b e node -> match gives_truth b e node with
-      | true  -> boolean
-      | false -> (
-        let _ := reject_rule e rule_type (node_start b node);
-        faulty
-      )
-
-let check_boolean : bytes -> bytes -> u32 -> condition :=
-  | b e node -> match check_condition b e node with
-    | proposition -> misread b e node
-    | comparison  -> boolean
-    | other_order -> boolean
-    | boolean     -> boolean
-    | faulty      -> faulty
+    | true  -> boolean
+    | false -> misread b e node
 
 let misread : bytes -> bytes -> u32 -> condition :=
   | b e node -> (
     let _ := reject_rule e rule_type (node_start b node);
-    faulty
-  )
-
-// An order beside a proposition whose reading no chapter gives.
-let unread_order : bytes -> bytes -> u32 -> condition :=
-  | b e node -> (
-    let _ := unsupported e missing_expression (node_start b node);
     faulty
   )

@@ -126,7 +126,8 @@ start with `lyren/syntax/arena.lyr`, [tree.lyr](tree.lyr) and the first six of t
     against a type meets it before its arguments.
 21. [operators.lyr](operators.lyr) checks the infix operators on integers
     and truth values and `¬`, and [conditions.lyr](conditions.lyr) what a guard
-    or `decide_bool` [states](guards.md#guards). [decisions.lyr](decisions.lyr) checks
+    or `decide_bool` [states](guards.md#guards). [decided_truth.lyr](decided_truth.lyr)
+    checks a decision that gives a truth value. [decisions.lyr](decisions.lyr) checks
     [`decide`](propositions.md#decisions) and its patterns `yes` and `no`.
 22. [exact.lyr](exact.lyr) checks what `nat` and `int` take less than a type
     of a fixed width, gives numerals alone their default, as

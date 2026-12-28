@@ -19,7 +19,10 @@ let synth_infix : bytes -> bytes -> u32 -> u32 :=
       )
       | dividing   -> synth_quotient b e node
       | ordering   -> truth_after (related_operands b e left ordered)
-      | equality   -> unsupported e missing_expression at
+      | equality   -> (
+        let _ := note_reason e reason_stated node 0;
+        unsupported e missing_expression at
+      )
       | connective -> synth_logical b e left
       | bitwise    -> synth_joined  b e node
       | shifting   -> synth_shift   b e node
@@ -507,7 +510,11 @@ let synth_bits : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
 // same reason the effects of the right operand count whether or not it runs,
 // and a guard cannot hide one behind &&.
 let synth_logical : bytes -> bytes -> u32 -> u32 :=
-  | b e left -> match truth_operand b e left with
+  | b e left -> truth_operand b e left |> second_side b e left
+
+// The right operand of a connective whose left one has the given type, or zero.
+let second_side : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b e left given -> match given with
     | 0 -> 0
     | _ -> (
       let right    := next_sibling b left;
@@ -517,17 +524,20 @@ let synth_logical : bytes -> bytes -> u32 -> u32 :=
       match snapshot with
         | 0 -> 0
         | _ -> (
-          let truth := prim type_bool;
           let floor := close_below e end;
           let paths := end_path e snapshot end 0;
-          let fits  := gives_truth b e right;
+          let truth := truth_side b e right;
           let _     := store_word e elaborate_floor floor;
           let _     := join_paths e snapshot end flow (end_path e snapshot end paths);
-          match fits with
-            | true  -> truth
-            | false -> reject_rule e rule_type (inner_start b right)
+          truth
         )
     )
+
+// The type bool of an operand that has to be one, or a type error at it.
+let truth_side : bytes -> bytes -> u32 -> u32 :=
+  | b e node -> match gives_truth b e node with
+    | true  -> prim type_bool
+    | false -> reject_rule e rule_type (inner_start b node)
 
 // Whether an expression is a truth value, itself or behind a loan.
 let gives_truth : bytes -> bytes -> u32 -> bool :=
@@ -564,94 +574,3 @@ let plain_value : bytes -> u32 -> bool :=
     | _ -> match type_kind e ty with
       | 82   -> true
       | kind -> kind < type_nominal
-
-// Whether a bool is expected of an equality. Once its operands check that
-// is a type error at it.
-let path_for_bool : bytes -> bytes -> u32 -> u32 -> bool :=
-  | b e node kind -> match kind = type_bool with
-    | false -> false
-    | true  -> match equality_node b node with
-      | 0 -> false
-      | _ -> (
-        let whole := equality_node b node;
-        let _     := synth_operands b e (first_child b whole) equated;
-        let _     := reject_because e reason_stated whole rule_type (node_start b node);
-        true
-      )
-
-// decide_bool p runs the decision of the proposition p and gives its tag.
-// The decision is a total pure computation, and a type consumes nothing
-// that it names, so an operand with an effect or one that moves a place is
-// unsupported. It is a computation of its own, like a clause value, so a
-// write to a cell of the code around it counts as an effect.
-let synth_decision : bytes -> bytes -> u32 -> u32 -> u32 :=
-  | b e argument at -> (
-    let single := match argument with
-      | 0 -> false
-      | _ -> next_sibling b argument = 0;
-    match single with
-      | false -> unsupported e missing_expression at
-      | true  -> match shape_of b (unwrapped b argument) with
-        | tests_truth      -> refuse_proposition b e argument
-        | orders_operands  -> refuse_proposition b e argument
-        | states_equality  -> decide_purely b e argument
-        | joins_conditions -> decide_purely b e argument
-        | denies_condition -> decide_purely b e argument
-  )
-
-let decide_purely : bytes -> bytes -> u32 -> u32 :=
-  | b e argument -> (
-    let at     := node_start b argument;
-    let from   := scope_floor e;
-    let states := open_snapshot b e at;
-    let saved  := own_effects e;
-    let floor  := enter_capture e;
-    let base   := loan_count e;
-    let found  := match states with
-      | 0 -> faulty
-      | _ -> check_condition b e argument;
-    let _  := store_word e 88 floor;
-    let _  := end_capture e base 0;
-    let _  := end_value e base held_by_value false;
-    let ty := match found with
-      | proposition -> prim type_bool
-      | comparison  -> unsupported e missing_expression at
-      | other_order -> unsupported e missing_expression at
-      | boolean     -> unsupported e missing_expression at
-      | faulty      -> 0;
-    let _ := match true with
-      | _ when elaborate_failed e -> 0
-      | _ when 0 < body_effects e ->
-        unsupported e missing_effect_set at
-      | _ when moved_since e states from from (binding_count e) ->
-        unsupported e missing_expression at
-      | _ -> close_snapshot e states;
-    let _ := end_effects e saved;
-    ty
-  )
-
-// Whether a binding of [i, end) has moved since its state was saved.
-let moved_since : bytes -> u32 -> u32 -> u32 -> u32 -> bool :=
-  | e row from i end -> match i = end with
-    | true  -> false
-    | false -> (
-      let before := get (e, row + (i - from));
-      match true with
-        | _ when mask_has before state_moved -> moved_since e row from (i + 1) end
-        | _ when mask_has (name_state e i) state_moved -> true
-        | _ -> moved_since e row from (i + 1) end
-    )
-
-// A truth value, a number, a text or unit is no proposition, a type error.
-// An order may form one, as i < n does in chapter 10, and so may anything
-// whose type is not surely that of a value.
-let refuse_proposition : bytes -> bytes -> u32 -> u32 :=
-  | b e argument -> (
-    let at    := node_start b argument;
-    let infix := node_kind b (unwrapped b argument) = tree_infix;
-    match true with
-      | _ when infix -> unsupported e missing_expression at
-      | _ when plain_value e (resolve e (synth b e argument use_consume)) ->
-        reject_rule e rule_type at
-      | _ -> unsupported e missing_expression at
-  )
