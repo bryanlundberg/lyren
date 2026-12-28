@@ -16,6 +16,7 @@ evaluator say of them.
 | stored_arrows | Two arrows in one sum. | `value ((12, ""), (0, "a"))` |
 | stored_letters | The arrow in `holder (a -> b)` tells `a` and `b`. | `value (5, 9, 7)` |
 | stored_recursion | A function puts itself in a sum and calls it from there. | `value 10` |
+| stored_owned | Functions there give an option and a pair that own boxes. | Each of the three boxes once, `heap+N heap-N`, then `value (2, 6)` |
 | stored_owners | Functions there take a box, and one gives it back. | `heap+3 heap-3 heap+4 heap-4`, then `value (5, 5)` |
 | stored_effects | Making the value logs nothing, each call does. | `log made`, `log called` twice, then `value 3` |
 | stored_failure | The function there fails while main holds two boxes. | `heap-9 heap-7`, then `fail 8` |

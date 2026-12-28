@@ -125,12 +125,12 @@ overload sets. The [other rules](rules.md) hold inside them.
   A box, a vector or a function breaks the cycle. If the only path back goes through
   one, as in `cons (u32, box list)`, the sum stays inline. Only the box requests storage.
   Constructing a payload is `unsupported recursion` if the sum recurs through a record
-  with type parameters or a function [needs its layout](sum_layouts.lyr) too early.
+  with type parameters or a function [takes it](sum_inputs.lyr).
 
   A sum represented by a handle moves. An inline sum
   [copies](../.x/spec/21-resources.md#copying) if all its payloads copy.
   [TYP.INDIRECT.008–015](../.x/tests/types/layout/functions.lyr) cover both rules, and
-  [016–028](../.x/tests/types/layout/mutual.lyr) sums that lead to each other.
+  [016–032](../.x/tests/types/layout/mutual.lyr) sums that lead to each other.
   See [#3588](https://github.com/ubugeeei-prod/lyren/issues/3588).
   A match moves the payloads that its arm binds out of the subject and drops
   the rest.

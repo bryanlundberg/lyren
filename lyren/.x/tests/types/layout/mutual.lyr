@@ -1,8 +1,8 @@
 // TYP.INDIRECT - chapters 21 and 25, sums that lead to each other through functions.
-// A function has the same size whatever it gives, so an answer needs only the name of
-// its sum. The order of the declarations changes nothing. See functions.lyr.
+// A function has the same size whatever it gives, so no layout waits for an answer. The
+// order of the declarations changes nothing. See functions.lyr.
 
-// The option needs the layout of left, and left needs only the name of right.
+// The option holds left, whose own function gives right.
 let wrapped_left := (
   id := "TYP.INDIRECT.016",
   source := raw """
@@ -279,8 +279,7 @@ let inline_cycle := (
   ),
 )
 
-// Each option needs the layout of a sum that waits for the other option. The checker
-// leaves both sums open, see sum_answers in tests/compiler/judgments/adjacent.md.
+// Each option gets its layout once both sums have settled.
 let wrapped_cycle := (
   id := "TYP.INDIRECT.024",
   source := raw """
@@ -306,11 +305,11 @@ let wrapped_cycle := (
             | _               -> 0
         )
     """,
-  check := (status := pending, verdict := accept),
-  execute := (status := pending, value := "7", native := pending),
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (status := pass, value := "7", native := pass),
 )
 
-// The instance of right reads the option while left has no layout yet.
+// The instance of right waits until left has settled.
 let applied_wrapped := (
   id := "TYP.INDIRECT.025",
   source := raw """
@@ -340,8 +339,8 @@ let applied_wrapped := (
             | _               -> 0
         )
     """,
-  check := (status := pending, verdict := accept),
-  execute := (status := pending, value := "7", native := pending),
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (status := pass, value := "7", native := pass),
 )
 
 // A box is a handle whatever stands in it, so an answer in a box needs only the name.
@@ -401,8 +400,7 @@ let boxed_member := (
   execute := (status := pass, value := "7", native := pass),
 )
 
-// So is a vector. The generator does not put a function that gives a vector into a
-// place yet, recursive or not.
+// So is a vector.
 let listed_answer := (
   id := "TYP.INDIRECT.028",
   source := raw """
@@ -420,5 +418,136 @@ let listed_answer := (
         | more _ -> 0
     """,
   check := (status := pass, checker := next, verdict := accept),
-  execute := (status := pass, value := "7", native := pending),
+  execute := (status := pass, value := "7", native := pass),
+)
+
+// right holds left in line and copies, whatever the answer holds around it.
+let boxed_option := (
+  id := "TYP.INDIRECT.029",
+  source := raw """
+    let right := (
+      | resume left
+      | done   u32
+    )
+
+    let left := (
+      | finish u32
+      | next   (u32 -> box (option right) / (alloc, fail oom))
+    )
+
+    let step : u32 -> box (option right) / alloc, fail oom :=
+      | x -> box (some (resume (finish x)))
+
+    let read : right -> u32 :=
+      | done n            -> n
+      | resume (finish n) -> n
+      | resume (next   _) -> 0
+
+    let main : () -> u32 / alloc, fail oom :=
+      | () -> match next step with
+        | finish n -> n
+        | next f   -> (
+          match f 7 with
+            | box (some r) -> (
+              let n := read r;
+              n + read r
+            )
+            | box none     -> 0
+        )
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (status := pass, value := "14", native := pass),
+)
+
+let option_box := (
+  id := "TYP.INDIRECT.030",
+  source := raw """
+    let left := (
+      | finish u32
+      | next   (u32 -> option (box right) / (alloc, fail oom))
+    )
+
+    let right := (
+      | resume (u32 -> option left)
+      | done   u32
+    )
+
+    let step : u32 -> option (box right) / alloc, fail oom :=
+      | _ -> some (box (resume (| x -> some (finish x))))
+
+    let main : () -> u32 / alloc, fail oom :=
+      | () -> match next step with
+        | finish n -> n
+        | next f   -> (
+          match f 0 with
+            | some (box (resume g)) -> (
+              match g 7 with
+                | some (finish n) -> n
+                | _               -> 0
+            )
+            | _                     -> 1
+        )
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (status := pass, value := "7", native := pass),
+)
+
+// The instance holds left in line, so it settles after left.
+let applied_member := (
+  id := "TYP.INDIRECT.031",
+  source := raw """
+    let left := (
+      | finish u32
+      | next   (u32 -> right u32)
+    )
+
+    let right :=
+      | a -> (
+        | resume left
+        | done   a
+      )
+
+    let step : u32 -> right u32 :=
+      | x -> resume (finish x)
+
+    let read : right u32 -> u32 :=
+      | done n            -> n
+      | resume (finish n) -> n
+      | resume (next   _) -> 0
+
+    let main : () -> u32 :=
+      | () -> match next step with
+        | finish n -> n
+        | next f   -> (
+          let r := f 7;
+          let n := read r;
+          n + read r
+        )
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (status := pass, value := "14", native := pass),
+)
+
+let paired := (
+  id := "TYP.INDIRECT.032",
+  source := raw """
+    let step := (
+      | more (u32 -> (step, result step u32))
+      | done u32
+    )
+
+    let split : u32 -> (step, result step u32) :=
+      | x -> (done x, ok (done 3))
+
+    let main : () -> u32 :=
+      | () -> match more split with
+        | done n -> n
+        | more f -> (
+          match f 4 with
+            | (done n, ok (done m)) -> n + m
+            | _                     -> 0
+        )
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (status := pass, value := "7", native := pass),
 )

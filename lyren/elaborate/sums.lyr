@@ -168,8 +168,7 @@ let close_group : bytes -> u32 -> u32 -> u32 :=
 
 // Chapter 25 gives a handle to each payload position whose type leads back into its
 // group. So a sum is a handle when a chain of payloads that hold the next one in line
-// leads from it back to it. One whose layout a function needs too early stays open, see
-// sum_layouts.lyr.
+// leads from it back to it. One that a function takes stays open, see sum_inputs.lyr.
 let shape_group : bytes -> u32 -> u32 :=
   | e index -> match index < declaration_count e with
     | false -> 0
@@ -188,7 +187,7 @@ let shape_member : bytes -> u32 -> u32 :=
     let _     := clear_words e sums_walked (sums_walked + elaborate_declaration_limit);
     let first := first_constructor e index;
     let shape := newer (payloads_ask e index first index false)
-      (layout_payloads e index first index way_own);
+      (sum_taken_payloads e index first index 0 false);
     let _ := store_word e (declaration_type e index + 12) (first * 4 + 4 + shape);
     match shape with
       | 1 -> ask_storage e index first
@@ -237,17 +236,17 @@ let member_asks : bytes -> u32 -> u32 -> bool -> u32 :=
       | _ -> (
         let _ := put (e, sums_walked + sum, met + bit);
         match family_record e sum with
-          | true  -> fields_ask e (declared_first e sum) index
+          | true  -> fields_ask e (declared_first e sum) index true
           | false -> payloads_ask e sum (first_constructor e sum) index behind
       )
   )
 
-let fields_ask : bytes -> u32 -> u32 -> u32 :=
-  | e field index -> match field with
+let fields_ask : bytes -> u32 -> u32 -> bool -> u32 :=
+  | e field index behind -> match field with
     | 0 -> sum_inline
     | _ ->
-      newer (shape_asked e (field_type e field) index true)
-        (fields_ask e (next_field e field) index)
+      newer (shape_asked e (field_type e field) index behind)
+        (fields_ask e (next_field e field) index behind)
 
 // The declared sum index applied to argument, or bare for zero.
 let applied_sum : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
@@ -307,9 +306,10 @@ let declared_application : bytes -> bytes -> u32 -> u32 -> u32 :=
   )
 
 // The shape that a payload of this type asks of the sum index. One that holds the sum
-// in line asks for a handle: an option, a result, a product and another sum hold their
-// contents so. A box or a vector breaks the cycle, as chapter 25 says, whatever stands
-// in it. So does a function, which holds what it captures and neither input nor answer.
+// in line asks for a handle: an option, a result, a product, a record and another sum
+// hold their contents so. A box or a vector breaks the cycle, as chapter 25 says,
+// whatever stands in it. So does a function, which holds what it captures and neither
+// input nor answer.
 let shape_asked : bytes -> u32 -> u32 -> bool -> u32 :=
   | e ty index behind -> (
     let t    := resolve e ty;
@@ -331,8 +331,12 @@ let shape_asked : bytes -> u32 -> u32 -> bool -> u32 :=
       | _ when own -> match behind with
         | true  -> sum_open
         | false -> sum_handle
-      | _ when opposite (holds_part kind) -> sum_inline
-      | _ when opposite (descend e 0)     -> sum_inline
+      | _ when opposite (holds_types kind) -> sum_inline
+      | _ when opposite (descend e 0)      -> sum_inline
+      | _ when kind = type_nominal ->
+        ascend e (shape_asked e (type_second e t) index behind)
+      | _ when kind = type_record  ->
+        ascend e (fields_ask e (type_first e t) index behind)
       | _ -> (
         let first  := shape_asked e (type_first e t) index inner;
         let second := match holds_second kind with
@@ -363,7 +367,7 @@ let payload_of_tree : bytes -> bytes -> u32 -> u32 -> u32 :=
       | _ when has_duty e ty                -> unsupported e missing_generic   at
       | _ -> (
         let shape := newer (shape_asked e ty index false)
-          (layout_asked e ty index way_own true);
+          (sum_taken_in e ty index 0 false);
         match shape with
           | 2 -> raise_shape e index sum_open at
           | _ -> 0

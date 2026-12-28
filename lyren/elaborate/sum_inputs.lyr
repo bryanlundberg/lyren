@@ -1,0 +1,183 @@
+// Whether a function in a payload of a sum takes the sum.
+//
+// A place for a function has one size whatever the function takes and gives, and the
+// generator reads the types there once the layouts of all sums are known. So an answer
+// leaves nothing open. An input that leads back to the sum does: chapter 8 forbids it.
+// The group filter rejects that, see positivity.lyr, but the editor reads the checker
+// alone.
+//
+// The walk looks for a declared sum, or for one parameter of a sum while param is not
+// zero. taken tells whether the type itself stands in an input. An argument of a sum
+// stands in one too if that sum takes the parameter it is for, as neg takes a in
+// take (a -> u32).
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes, get, put)
+
+// sum_open if the type leads to an input that is looked for, or sum_inline.
+let sum_taken_in : bytes -> u32 -> u32 -> u32 -> bool -> u32 :=
+  | e ty index param taken -> (
+    let t      := resolve e ty;
+    let kind   := type_kind e t;
+    let around := match kind = type_arrow with
+      | true  -> true
+      | false -> taken;
+    match true with
+      | _ when t = 0     -> sum_inline
+      | _ when t = param -> match taken with
+        | true  -> sum_open
+        | false -> sum_inline
+      | _ when opposite (holds_types kind) -> sum_inline
+      | _ when opposite (descend e 0)      -> sum_inline
+      | _ when kind = type_nominal ->
+        ascend e (sum_taken_in e (type_second e t) index param taken)
+      | _ when kind = type_record  ->
+        ascend e (sum_taken_fields e (type_first e t) index param taken)
+      | _ when kind = type_sum     -> ascend e (sum_taken_named e t index param taken)
+      | _ -> (
+        let first  := sum_taken_in e (type_first e t) index param around;
+        let second := match holds_second kind with
+          | true  -> sum_taken_in e (type_second e t) index param taken
+          | false -> sum_inline;
+        ascend e (newer first second)
+      )
+  )
+
+// A record that a unit declares, and new t, hold what their representation does.
+let holds_types : u32 -> bool :=
+  | kind -> match true with
+    | _ when kind = type_nominal -> true
+    | _ when kind = type_record  -> true
+    | _                          -> holds_part kind
+
+let sum_taken_fields : bytes -> u32 -> u32 -> u32 -> bool -> u32 :=
+  | e field index param taken -> match field with
+    | 0 -> sum_inline
+    | _ ->
+      newer (sum_taken_in e (field_type e field) index param taken)
+        (sum_taken_fields e (next_field e field) index param taken)
+
+// The same for a declared sum with its arguments.
+let sum_taken_named : bytes -> u32 -> u32 -> u32 -> bool -> u32 :=
+  | e t index param taken -> (
+    let sum    := type_second e t;
+    let own    := type_first e (declaration_type e sum);
+    let itself := match true with
+      | _ when 0 < param   -> sum_inline
+      | _ when sum = index -> match taken with
+        | true  -> sum_open
+        | false -> sum_inline
+      | _                  -> sum_taken_member e sum index taken;
+    match type_first e t with
+      | 0     -> itself
+      | given -> newer itself (sum_taken_arguments e t given own 0 index param taken)
+  )
+
+// The payloads of another sum count only while a group is walked, as in member_asks,
+// whose marks take the first two bits. Each is read once in an input and once outside.
+let sum_taken_member : bytes -> u32 -> u32 -> bool -> u32 :=
+  | e sum index taken -> (
+    let bit := match taken with
+      | true  -> 8
+      | false -> 4;
+    match true with
+      | _ when load_word e sums_together < group_walked -> sum_inline
+      | _ when opposite (walked_first e sum bit)        -> sum_inline
+      | _ -> sum_taken_parts e sum index 0 taken
+  )
+
+// Mark that a walk has met the sum in this way, unless one has already.
+let walked_first : bytes -> u32 -> u32 -> bool :=
+  | e sum bit -> (
+    let met := get (e, sums_walked + sum);
+    match true with
+      | _ when mask_has met bit              -> false
+      | _ when opposite (elaborate_step e 0) -> false
+      | _ -> (
+        let _ := put (e, sums_walked + sum, met + bit);
+        true
+      )
+  )
+
+let sum_taken_parts : bytes -> u32 -> u32 -> u32 -> bool -> u32 :=
+  | e sum index param taken -> match family_record e sum with
+    | true  -> sum_taken_fields e (declared_first e sum) index param taken
+    | false -> sum_taken_payloads e sum (first_constructor e sum) index param taken
+
+let sum_taken_payloads : bytes -> u32 -> u32 -> u32 -> u32 -> bool -> u32 :=
+  | e sum constructor index param taken -> (
+    let ty    := declaration_type e constructor;
+    let asked := match type_kind e ty = type_arrow with
+      | true  -> sum_taken_in e (type_first e ty) index param taken
+      | false -> sum_inline;
+    let next := later_constructor e sum constructor;
+    match next with
+      | 0 -> asked
+      | _ -> newer asked (sum_taken_payloads e sum next index param taken)
+  )
+
+// The arguments of the sum t from the number on, with its own parameters.
+let sum_taken_arguments :
+  bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> bool -> u32 :=
+  | e t given own number index param taken -> match type_kind e own = type_product with
+    | false -> sum_taken_argument e t given own number index param taken
+    | true  -> (
+      let argument := type_first e given;
+      let letter   := type_first e own;
+      let asked    := sum_taken_argument e t argument letter number index param taken;
+      match asked = sum_open with
+        | true  -> asked
+        | false -> newer asked (sum_taken_arguments e t (type_second e given)
+          (type_second e own) (number + 1) index param taken)
+    )
+
+let sum_taken_argument :
+  bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> bool -> u32 :=
+  | e t argument letter number index param taken -> (
+    let plain := sum_taken_in e argument index param taken;
+    match true with
+      | _ when taken            -> plain
+      | _ when plain = sum_open -> plain
+      | _ -> newer plain (sum_taken_turned e t argument letter number index param)
+  )
+
+// The same for an argument whose parameter the sum may take. A walk for a sum asks that
+// first, since its marks last. One for a parameter has marks of its own, which hold only
+// once the argument is known to have that parameter.
+let sum_taken_turned : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | e t argument letter number index param -> (
+    let sum := type_second e t;
+    match param with
+      | 0 -> (
+        let _ := forget_letters e 0;
+        match letter_taken e sum letter number with
+          | 0 -> sum_inline
+          | _ -> sum_taken_in e argument index 0 true
+      )
+      | _ -> match sum_taken_in e argument index param true with
+        | 0 -> sum_inline
+        | _ -> letter_taken e sum letter number
+  )
+
+// Whether a payload of the sum takes its parameter letter. The marks have room for four
+// parameters, so any later one counts as taken.
+let letter_taken : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | e sum letter number -> (
+    let bit := match number with
+      | 0 -> 16
+      | 1 -> 32
+      | 2 -> 64
+      | _ -> 128;
+    match true with
+      | _ when 3 < number -> sum_open
+      | _ when opposite (walked_first e sum bit) -> sum_inline
+      | _                                        -> sum_taken_parts e sum 0 letter false
+  )
+
+let forget_letters : bytes -> u32 -> u32 :=
+  | e index -> match index < declaration_count e with
+    | false -> 0
+    | true  -> (
+      let _ := put (e, sums_walked + index, get (e, sums_walked + index) % 16);
+      forget_letters e (index + 1)
+    )
