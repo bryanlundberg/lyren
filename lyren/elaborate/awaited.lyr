@@ -46,17 +46,22 @@ let keep_awaited : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
 
 // Whether a part of a type is not known yet.
 let has_gap : bytes -> u32 -> bool :=
-  | e ty -> (
+  | e ty -> gap_besides e ty 0
+
+// The same for the parts other than an unknown, which may be zero.
+let gap_besides : bytes -> u32 -> u32 -> bool :=
+  | e ty unknown -> (
     let t    := resolve e ty;
     let kind := type_kind e t;
     match true with
       | _ when t = 0               -> false
+      | _ when t = unknown         -> false
       | _ when kind = type_meta    -> true
       | _ when kind = type_numeral -> true
       | _ when opposite (holds_part kind) -> false
       | _ when opposite (branch e 0)      -> false
-      | _ when ascended e (has_gap e (type_first e t)) -> true
-      | _ when holds_second kind -> has_gap e (type_second e t)
+      | _ when ascended e (gap_besides e (type_first e t) unknown) -> true
+      | _ when holds_second kind -> gap_besides e (type_second e t) unknown
       | _                        -> false
   )
 
@@ -183,65 +188,47 @@ let waits_in : bytes -> bytes -> u32 -> u32 -> u32 -> bool :=
     | _ when opposite (leaves_letter e (load_word e untold_type)) -> false
     | _ -> clause_around b e name (name + 20) = first_child b (unwrapped b value)
 
-// A declaration whose inputs stay free gets type parameters for them, or the verdict.
+// A declaration whose input stays free gets a type parameter for it, or the verdict.
 let generalized : bytes -> bytes -> u32 -> (u32, u32) -> (u32, u32) :=
   | b e index checked -> (
     let (_, found) := checked;
-    match give_letters b e (declaration_value e index) found with
+    match lone_letter b e (declaration_value e index) found with
       | false -> refused_free e checked
       | true  -> (function_kind e index, found)
   )
 
-// A signature-free function of one clause whose inputs nothing tells, as
-// let same := | x -> x or let first := | x y -> x, takes any types there, and chapter
-// 10 infers a -> a and a -> b -> a from the body. So each unknown of an input becomes a
-// type parameter, as a letter in | (x : a) : a -> x makes one, and each use gives it a
-// type of its own. What the body asked of an unknown goes to its parameter: | x -> (x,
-// x) asks that it copies, see copied.lyr. A first input that a call borrows still waits
-// for now, and so does one where another part of the type found is open. True where the
-// inputs have their parameters.
-let give_letters : bytes -> bytes -> u32 -> u32 -> bool :=
+// A signature-free function of one clause and one input that nothing tells, as
+// let same := | x -> x, takes any type there, and chapter 10 infers a -> a from its
+// body. So the unknown becomes a type parameter, as a letter in | (x : a) : a -> x
+// makes one, and each use gives it a type of its own. What the body asked of the
+// unknown goes to the parameter: | x -> (x, x) asks that it copies, see copied.lyr. An
+// input that a call borrows still waits for now, and so does one where another part of
+// the type found is open. True where the input has its parameter.
+let lone_letter : bytes -> bytes -> u32 -> u32 -> bool :=
   | b e value found -> (
     let name    := load_word e untold_name;
     let unknown := resolve e (load_word e untold_type);
     let general := match true with
-      | _ when opposite (first_input b value name)        -> false
+      | _ when opposite (lone_input b value name)         -> false
       | _ when 0 < load_word e untold_reads               -> false
       | _ when opposite (type_kind e unknown = type_meta) -> false
-      | _ -> letters_from b e name found;
+      | _ when gap_besides e found unknown                -> false
+      | _ -> unify e unknown (introduce e name sort_type (node_start b name));
     let _ := match general with
       | true  -> clear_words e untold_at (untold_checks + 4)
       | false -> 0;
     general
   )
 
-// Whether the value is one clause whose first input is the name.
-let first_input : bytes -> u32 -> u32 -> bool :=
+// Whether the value is one clause whose one input is the name.
+let lone_input : bytes -> u32 -> u32 -> bool :=
   | b value name -> (
     let clause   := first_child b (unwrapped b value);
     let patterns := first_child b clause;
     match true with
-      | _ when 0 < next_sibling b clause -> false
-      | _                                -> first_child b patterns = name
-  )
-
-// Give each input from this one on whose type is still an unknown a type parameter,
-// and say whether nothing else of the type stays open.
-let letters_from : bytes -> bytes -> u32 -> u32 -> bool :=
-  | b e input ty -> (
-    let t := resolve e ty;
-    match true with
-      | _ when input = 0 -> opposite (has_gap e t)
-      | _ when opposite (type_kind e t = type_arrow) -> false
-      | _ -> (
-        let domain := resolve e (type_first e t);
-        let given  := match type_kind e domain = type_meta with
-          | true  -> unify e domain (introduce e input sort_type (node_start b input))
-          | false -> true;
-        match given with
-          | false -> false
-          | true  -> letters_from b e (next_sibling b input) (type_second e t)
-      )
+      | _ when 0 < next_sibling b clause                -> false
+      | _ when opposite (first_child b patterns = name) -> false
+      | _                                               -> next_sibling b name = 0
   )
 
 let refused_free : bytes -> (u32, u32) -> (u32, u32) :=
