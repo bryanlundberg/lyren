@@ -7,28 +7,17 @@ Line up `tickets 12` with the pattern `tickets n`. Which name takes the place of
 :::
 
 ```lyren
-let env.core.bool.(bool, false, true)
-let env.core.num.(u32)
-let env.s0.io.(write)
+let env.core.(io.(print), num.(u32))
 
 let tickets := new u32
 
 let main :=
-  | () -> (
-    let a := point (unpack (tickets 0)  = 0);
-    let b := point (unpack (tickets 1)  = 1);
-    let c := point (unpack (tickets 12) = 12);
-    match a + b + c with
-      | 3 -> write 80
-      | _ -> write 70
-  )
+  | () -> match (unpack (tickets 0), unpack (tickets 1), unpack (tickets 12)) with
+    | (0, 1, 12) -> print "P"
+    | _          -> print "F"
 
 let unpack : tickets -> u32 :=
   | (tickets n) -> 0
-
-let point : bool -> u32 :=
-  | true  -> 1
-  | false -> 0
 
 ```
 
@@ -38,11 +27,11 @@ Open in Playground
 
 ## Run the round trip {#run}
 
-Run with empty standard input. Each check wraps a count, unwraps it and compares it with the original. You see `F` because only zero makes the round trip.
+Each check wraps a count, unwraps it and compares it with the original. You see `F` because only zero makes the round trip.
 
 ## Read the wrapper pattern {#pattern}
 
-`new u32` gives ticket counts their own type. In `unpack`, the pattern opens the wrapper. The result type after the parentheses tells you to return a plain number.
+`new u32` gives ticket counts their own type. In `unpack`, the pattern opens the wrapper. The signature `tickets -> u32` tells you to return a plain number.
 
 ## Return the stored count {#fix}
 
@@ -55,5 +44,5 @@ Use `n`. The pattern binds it to 0, 1 and 12 in turn. All three counts come back
 ## Sources {#sources}
 
 :::sources
-[S0 · Revision 7](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/.x/spec/s0/README.md)
+[Lyren · Output](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/.x/spec/30-execution.md#output)
 :::

@@ -7,26 +7,15 @@
 :::
 
 ```lyren
-let env.core.bool.(bool, false, true)
-let env.core.num.(u32)
-let env.s0.io.(write)
+let env.core.(io.(print), num.(u32))
 
 let main :=
-  | () -> (
-    let a := point (width (3, 8) = 3);
-    let b := point (width (8, 3) = 8);
-    let c := point (width (6, 6) = 6);
-    match a + b + c with
-      | 3 -> write 80
-      | _ -> write 70
-  )
+  | () -> match (width (3, 8), width (8, 3), width (6, 6)) with
+    | (3, 8, 6) -> print "P"
+    | _         -> print "F"
 
 let width : (u32, u32) -> u32 :=
   | (w, h) -> h
-
-let point : bool -> u32 :=
-  | true  -> 1
-  | false -> 0
 
 ```
 
@@ -36,7 +25,7 @@ Playground で開く
 
 ## 長方形のテストを実行する {#run}
 
-標準入力を空にして実行すると `F` が表示されます．正方形で 1 点取れますが，ほかの 2 件は両方とも失敗します．
+実行すると `F` が表示されます．正方形の幅は正しいのですが，最初の二つの結果が `(3, 8, 6)` の値と違います．
 
 ## ペアの位置を追う {#positions}
 
@@ -53,5 +42,5 @@ Playground で開く
 ## 参照資料 {#sources}
 
 :::sources
-[S0 · 第 7 版](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/.x/spec/s0/README.md)
+[Lyren · 出力](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/.x/spec/30-execution.md#output)
 :::

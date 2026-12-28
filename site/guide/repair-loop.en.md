@@ -7,28 +7,17 @@ Start at `sum 4 0`. When the countdown reaches 3, which number should already be
 :::
 
 ```lyren
-let env.core.bool.(bool, false, true)
-let env.core.num.(u32)
-let env.s0.io.(write)
+let env.core.(io.(print), num.(u32))
 
 let main :=
-  | () -> (
-    let a := point (sum 0 7 = 7);
-    let b := point (sum 1 0 = 1);
-    let c := point (sum 4 0 = 10);
-    match a + b + c with
-      | 3 -> write 80
-      | _ -> write 70
-  )
+  | () -> match (sum 0 7, sum 1 0, sum 4 0) with
+    | (7, 1, 10) -> print "P"
+    | _          -> print "F"
 
 let sum : u32 -> u32 -> u32 :=
   | n total -> match n with
     | 0 -> total
     | _ -> sum (n - 1) (total + 1)
-
-let point : bool -> u32 :=
-  | true  -> 1
-  | false -> 0
 
 ```
 
@@ -38,7 +27,7 @@ Open in Playground
 
 ## Run the countdown {#run}
 
-Run with empty standard input. You see `F`. The first test keeps the starting 7 and the second adds 1 correctly. The last call gives 4 instead of 10.
+You see `F`. The first test keeps the starting 7 and the second adds 1 correctly. The last call gives 4 instead of 10.
 
 ## Trace the running total {#trace}
 
@@ -55,5 +44,5 @@ Use `total + n` in `sum (n - 1) (total + n)`. Each step adds the current number.
 ## Sources {#sources}
 
 :::sources
-[S0 · Revision 7](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/.x/spec/s0/README.md)
+[Lyren · Output](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/.x/spec/30-execution.md#output)
 :::

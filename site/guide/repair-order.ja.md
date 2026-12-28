@@ -7,29 +7,18 @@
 :::
 
 ```lyren
-let env.core.bool.(bool, false, true)
-let env.core.num.(u32)
-let env.s0.io.(write)
+let env.core.(io.(print), num.(u32))
 
 let main :=
-  | () -> (
-    let a := point (boxes 0 = 0);
-    let b := point (boxes 4 = 1);
-    let c := point (boxes 5 = 2);
-    match a + b + c with
-      | 3 -> write 80
-      | _ -> write 70
-  )
+  | () -> match (boxes 0, boxes 4, boxes 5) with
+    | (0, 1, 2) -> print "P"
+    | _         -> print "F"
 
 let boxes : u32 -> u32 :=
   | n -> match n with
     | _ when n < 5 -> 1
     | 0            -> 0
     | _            -> 2
-
-let point : bool -> u32 :=
-  | true  -> 1
-  | false -> 0
 
 ```
 
@@ -39,7 +28,7 @@ Playground で開く
 
 ## 3 件の注文を試す {#run}
 
-標準入力を空にして実行すると `F` が表示されます．4 冊なら 1 箱，5 冊なら 2 箱です．残る注文を手で追いましょう．
+実行すると `F` が表示されます．4 冊なら 1 箱，5 冊なら 2 箱です．残る注文を手で追いましょう．
 
 ## 条件の重なりを見つける {#overlap}
 
@@ -56,5 +45,5 @@ Playground で開く
 ## 参照資料 {#sources}
 
 :::sources
-[S0 · 第 7 版](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/.x/spec/s0/README.md)
+[Lyren · 出力](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/.x/spec/30-execution.md#output)
 :::

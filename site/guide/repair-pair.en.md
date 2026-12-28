@@ -7,26 +7,15 @@ Imagine swapping the two dimensions of a square. Would the result change?
 :::
 
 ```lyren
-let env.core.bool.(bool, false, true)
-let env.core.num.(u32)
-let env.s0.io.(write)
+let env.core.(io.(print), num.(u32))
 
 let main :=
-  | () -> (
-    let a := point (width (3, 8) = 3);
-    let b := point (width (8, 3) = 8);
-    let c := point (width (6, 6) = 6);
-    match a + b + c with
-      | 3 -> write 80
-      | _ -> write 70
-  )
+  | () -> match (width (3, 8), width (8, 3), width (6, 6)) with
+    | (3, 8, 6) -> print "P"
+    | _         -> print "F"
 
 let width : (u32, u32) -> u32 :=
   | (w, h) -> h
-
-let point : bool -> u32 :=
-  | true  -> 1
-  | false -> 0
 
 ```
 
@@ -36,7 +25,7 @@ Open in Playground
 
 ## Run the rectangle checks {#run}
 
-Run with empty standard input. The output is `F`. The square earns a point, but the other two rectangles both fail.
+Run the program. The output is `F`. The square has the expected width, but the first two results disagree with `(3, 8, 6)`.
 
 ## Follow the positions {#positions}
 
@@ -53,5 +42,5 @@ Use `w`. The widths are 3, 8 and 6, so the program prints `P`. Both positions ha
 ## Sources {#sources}
 
 :::sources
-[S0 · Revision 7](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/.x/spec/s0/README.md)
+[Lyren · Output](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/.x/spec/30-execution.md#output)
 :::

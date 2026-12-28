@@ -93,6 +93,37 @@ test('lesson edits keep their dialect when opened in the Playground', async () =
   assert.equal(bad.diagnostics[0].code, 'N30')
 })
 
+test('each repair lesson fails before the suggested edit and passes after it', async () => {
+  const { lessonDialect } = await import('../public/playground/lessons.js')
+  const repairs = [
+    ['byte', '49 + n', '48 + n'],
+    ['call', 'convert extra + extra', 'convert hours + extra'],
+    ['guard', 'n < 8', 'n < 9'],
+    ['order', '| _ when n < 5 -> 1\n    | 0            -> 0',
+              '| 0            -> 0\n    | _ when n < 5 -> 1'],
+    ['wrap', '(tickets n) -> 0', '(tickets n) -> n'],
+    ['pair', '(w, h) -> h', '(w, h) -> w'],
+    ['loop', 'total + 1', 'total + n'],
+    ['list', 'x + count rest', '1 + count rest']
+  ]
+  for (const [part, mistake, fix] of repairs) {
+    const name = 'repair-' + part
+    const source = example(name)
+    const input = load('examples/' + name + '.in').toString()
+    const dialect = lessonDialect(name)
+    assert.equal(dialect, 'full', name)
+    assert.equal(input, '', name)
+    const repaired = source.replace(mistake, fix)
+    assert.notEqual(repaired, source, name)
+    for (const [code, expected] of [[source, 'F'], [repaired, 'P']]) {
+      const reply = await ask('run', code, input, dialect)
+      assert.ok(reply.ok, name + ': ' + reply.error)
+      assert.equal(reply.output, expected, name)
+      assert.equal(reply.written, 1, name)
+    }
+  }
+})
+
 test('fragments and compilation do not execute the program', async () => {
   const fragment = 'let next :=\n  | (x : u32) -> x + 1\n'
   for (const action of ['check', 'compile']) {

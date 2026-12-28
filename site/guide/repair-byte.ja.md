@@ -7,26 +7,15 @@
 :::
 
 ```lyren
-let env.core.bool.(bool, false, true)
-let env.core.num.(u32)
-let env.s0.io.(write)
+let env.core.(io.(print), num.(u32))
 
 let main :=
-  | () -> (
-    let a := point (digit 0 = 48);
-    let b := point (digit 5 = 53);
-    let c := point (digit 9 = 57);
-    match a + b + c with
-      | 3 -> write 80
-      | _ -> write 70
-  )
+  | () -> match (digit 0, digit 5, digit 9) with
+    | (48, 53, 57) -> print "P"
+    | _            -> print "F"
 
 let digit : u32 -> u32 :=
   | n -> 49 + n
-
-let point : bool -> u32 :=
-  | true  -> 1
-  | false -> 0
 
 ```
 
@@ -36,7 +25,7 @@ Playground で開く
 
 ## 3 件のテストを実行する {#run}
 
-標準入力は空のまま「実行」を押します．比較の結果が真になるたびに 1 点が入ります．3 点なら `P`（80），それ以外なら `F`（70）が表示されます．最初は `F` です．
+実行してみましょう．パターン `(48, 53, 57)` は 0，5，9 に対応するバイト値です．三つとも一致すると `P`，一つでも違えば `F` が表示されます．最初は `F` です．
 
 ## 数字の先頭の値を求める {#offset}
 
@@ -53,5 +42,5 @@ Playground で開く
 ## 参照資料 {#sources}
 
 :::sources
-[S0 · 第 7 版](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/.x/spec/s0/README.md)
+[Lyren · 出力](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/.x/spec/30-execution.md#output)
 :::

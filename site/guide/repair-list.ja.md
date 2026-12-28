@@ -3,31 +3,28 @@
 `count` がリストの要素数を返すように直しましょう．値が 0 の要素もひとつと数えます．
 
 :::hint 7 だけが入ったリストの長さは？
-`[7]` と `[0]` を比べます．中の値を変えると長さも変わるでしょうか．
+`link (7, empty)` と `link (0, empty)` を比べます．中の値を変えると長さも変わるでしょうか．
 :::
 
 ```lyren
-let env.core.bool.(bool, false, true)
-let env.core.num.(u32)
-let env.s0.io.(write)
+let env.core.(io.(print), num.(u32))
+
+let chain := (
+  | empty
+  | link (u32, chain)
+)
 
 let main :=
   | () -> (
-    let a := point (count [] = 0);
-    let b := point (count [7] = 1);
-    let c := point (count [0, 0, 3] = 3);
-    match a + b + c with
-      | 3 -> write 80
-      | _ -> write 70
+    let three := link (0, link (0, link (3, empty)));
+    match (count empty, count (link (7, empty)), count three) with
+      | (0, 1, 3) -> print "P"
+      | _         -> print "F"
   )
 
-let count : [u32] -> u32 :=
-  | []          -> 0
-  | [x, ..rest] -> x + count rest
-
-let point : bool -> u32 :=
-  | true  -> 1
-  | false -> 0
+let count : chain -> u32 :=
+  | empty          -> 0
+  | link (x, rest) -> x + count rest
 
 ```
 
@@ -37,11 +34,11 @@ Playground で開く
 
 ## 長さのテストを実行する {#run}
 
-標準入力を空にして実行すると `F` が表示されます．空リストのテストは通ります．`[0, 0, 3]` も値の合計と長さが偶然一致するので通ります．
+実行すると `F` が表示されます．空リストのテストは通ります．`three` も，0，0，3 の合計と長さが偶然一致するので通ります．
 
 ## 先頭の要素を取り出す {#head}
 
-パターン `[x, ..rest]` は先頭から要素をひとつ取り出します．`[7]` なら残りは空です．その長さに `x` を足すと 7 になってしまいます．
+パターン `link (x, rest)` は先頭から要素をひとつ取り出します．`link (7, empty)` なら残りは `empty` です．その長さに `x` を足すと 7 になってしまいます．
 
 ## 要素をひとつずつ数える {#fix}
 
@@ -54,5 +51,5 @@ Playground で開く
 ## 参照資料 {#sources}
 
 :::sources
-[S0 · 第 7 版](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/.x/spec/s0/README.md)
+[Lyren · 出力](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/.x/spec/30-execution.md#output)
 :::

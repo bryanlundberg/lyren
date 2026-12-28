@@ -7,29 +7,18 @@ Start at the top and stop at the first match. Does the search reach the literal 
 :::
 
 ```lyren
-let env.core.bool.(bool, false, true)
-let env.core.num.(u32)
-let env.s0.io.(write)
+let env.core.(io.(print), num.(u32))
 
 let main :=
-  | () -> (
-    let a := point (boxes 0 = 0);
-    let b := point (boxes 4 = 1);
-    let c := point (boxes 5 = 2);
-    match a + b + c with
-      | 3 -> write 80
-      | _ -> write 70
-  )
+  | () -> match (boxes 0, boxes 4, boxes 5) with
+    | (0, 1, 2) -> print "P"
+    | _         -> print "F"
 
 let boxes : u32 -> u32 :=
   | n -> match n with
     | _ when n < 5 -> 1
     | 0            -> 0
     | _            -> 2
-
-let point : bool -> u32 :=
-  | true  -> 1
-  | false -> 0
 
 ```
 
@@ -39,7 +28,7 @@ Open in Playground
 
 ## Run three orders {#run}
 
-Leave standard input empty and run. You see `F`. Four books need one box and five need two. Check the remaining order by hand.
+Run the program. You see `F`. Four books need one box and five need two. Check the remaining order by hand.
 
 ## Spot the overlap {#overlap}
 
@@ -56,5 +45,5 @@ Use `match n with | 0 -> 0 | _ when n < 5 -> 1 | _ -> 2`. Zero now gets its own 
 ## Sources {#sources}
 
 :::sources
-[S0 · Revision 7](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/.x/spec/s0/README.md)
+[Lyren · Output](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/.x/spec/30-execution.md#output)
 :::

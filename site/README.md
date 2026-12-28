@@ -92,7 +92,8 @@ The [Markdown dialect](../lyren/std/doc/README.md) includes runnable examples,
 expandable hints, answers and citations. Keep the example files in `guide/examples/` in sync.
 The site suite checks the printed program against its executable source.
 
-The first two lessons, `hello` and `functions`, run in the full dialect.
+The first two lessons, `hello` and `functions`, and the eight repair exercises
+run in the full dialect.
 Their URLs stay the same. [lessons.js](public/playground/lessons.js) chooses the
 dialect for both the reader and the Playground. Keep this choice when sharing
 an edit. The reader still runs the lessons that need standard input in S0.
@@ -100,7 +101,9 @@ For [#4409](https://github.com/ubugeeei-prod/lyren/issues/4409), compare each
 port with its original output before changing the selection. After the site
 build, run `node --test --test-name-pattern=lesson site/tests/worker.cjs`.
 The [worker tests](tests/worker.cjs) compare the output with the original
-`.out` files and check that edits open in the right dialect.
+`.out` files and check that edits open in the right dialect. For each repair,
+they run both the starter and the suggested fix. Expect just `F` and `P`
+respectively, without a newline.
 
 For a type note place `// ^?` on its own line with the caret under an
 identifier on the previous line. Use spaces and count UTF-8 bytes. See

@@ -3,31 +3,28 @@
 Make `count` return the number of elements in a list. Every element counts, including zero.
 
 :::hint How long is a list containing only 7?
-Compare `[7]` with `[0]`. Should changing the value change the length?
+Compare `link (7, empty)` with `link (0, empty)`. Should changing the value change the length?
 :::
 
 ```lyren
-let env.core.bool.(bool, false, true)
-let env.core.num.(u32)
-let env.s0.io.(write)
+let env.core.(io.(print), num.(u32))
+
+let chain := (
+  | empty
+  | link (u32, chain)
+)
 
 let main :=
   | () -> (
-    let a := point (count [] = 0);
-    let b := point (count [7] = 1);
-    let c := point (count [0, 0, 3] = 3);
-    match a + b + c with
-      | 3 -> write 80
-      | _ -> write 70
+    let three := link (0, link (0, link (3, empty)));
+    match (count empty, count (link (7, empty)), count three) with
+      | (0, 1, 3) -> print "P"
+      | _         -> print "F"
   )
 
-let count : [u32] -> u32 :=
-  | []          -> 0
-  | [x, ..rest] -> x + count rest
-
-let point : bool -> u32 :=
-  | true  -> 1
-  | false -> 0
+let count : chain -> u32 :=
+  | empty          -> 0
+  | link (x, rest) -> x + count rest
 
 ```
 
@@ -37,11 +34,11 @@ Open in Playground
 
 ## Run the length checks {#run}
 
-Run with empty standard input. You see `F`. The empty list passes. So does `[0, 0, 3]`, because its sum happens to equal its length.
+Run the program. You see `F`. The empty list passes. So does `three`, because the sum of 0, 0 and 3 happens to equal the length of the list.
 
 ## Separate the first item {#head}
 
-The pattern `[x, ..rest]` takes one element off the front. For `[7]`, the rest is empty. Adding `x` to the length of that empty list gives 7.
+The pattern `link (x, rest)` takes one element off the front. For `link (7, empty)`, the rest is `empty`. Adding `x` to the length of that empty list gives 7.
 
 ## Count each item once {#fix}
 
@@ -54,5 +51,5 @@ Use `1 + count rest`. Each nonempty list contributes one before the results are 
 ## Sources {#sources}
 
 :::sources
-[S0 · Revision 7](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/.x/spec/s0/README.md)
+[Lyren · Output](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/.x/spec/30-execution.md#output)
 :::

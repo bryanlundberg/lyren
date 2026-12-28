@@ -7,28 +7,17 @@
 :::
 
 ```lyren
-let env.core.bool.(bool, false, true)
-let env.core.num.(u32)
-let env.s0.io.(write)
+let env.core.(io.(print), num.(u32))
 
 let main :=
-  | () -> (
-    let a := point (sum 0 7 = 7);
-    let b := point (sum 1 0 = 1);
-    let c := point (sum 4 0 = 10);
-    match a + b + c with
-      | 3 -> write 80
-      | _ -> write 70
-  )
+  | () -> match (sum 0 7, sum 1 0, sum 4 0) with
+    | (7, 1, 10) -> print "P"
+    | _          -> print "F"
 
 let sum : u32 -> u32 -> u32 :=
   | n total -> match n with
     | 0 -> total
     | _ -> sum (n - 1) (total + 1)
-
-let point : bool -> u32 :=
-  | true  -> 1
-  | false -> 0
 
 ```
 
@@ -38,7 +27,7 @@ Playground で開く
 
 ## カウントダウンを実行する {#run}
 
-標準入力を空にして実行すると `F` が表示されます．最初のテストでは初期値の 7 が残り，次のテストでは正しく 1 が加わります．最後の結果は 10 のはずが 4 です．
+実行すると `F` が表示されます．最初のテストでは初期値の 7 が残り，次のテストでは正しく 1 が加わります．最後の結果は 10 のはずが 4 です．
 
 ## 途中の合計を追う {#trace}
 
@@ -55,5 +44,5 @@ Playground で開く
 ## 参照資料 {#sources}
 
 :::sources
-[S0 · 第 7 版](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/.x/spec/s0/README.md)
+[Lyren · 出力](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/.x/spec/30-execution.md#output)
 :::

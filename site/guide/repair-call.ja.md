@@ -7,29 +7,18 @@
 :::
 
 ```lyren
-let env.core.bool.(bool, false, true)
-let env.core.num.(u32)
-let env.s0.io.(write)
+let env.core.(io.(print), num.(u32))
 
 let main :=
-  | () -> (
-    let a := point (minutes 0 7  = 7);
-    let b := point (minutes 1 0  = 60);
-    let c := point (minutes 2 15 = 135);
-    match a + b + c with
-      | 3 -> write 80
-      | _ -> write 70
-  )
+  | () -> match (minutes 0 7, minutes 1 0, minutes 2 15) with
+    | (7, 60, 135) -> print "P"
+    | _            -> print "F"
 
 let minutes : u32 -> u32 -> u32 :=
   | hours extra -> convert extra + extra
 
 let convert : u32 -> u32 :=
   | hours -> hours * 60
-
-let point : bool -> u32 :=
-  | true  -> 1
-  | false -> 0
 
 ```
 
@@ -39,7 +28,7 @@ Playground で開く
 
 ## 合計時間のテストを実行する {#run}
 
-標準入力は空のまま実行します．合計が正しければ 1 件につき 1 点です．`main` の 3 件すべてが正解になるまで `F` が表示されます．
+実行すると，三つの合計が `(7, 60, 135)` に一致するまでは `F` が，一致すると `P` が表示されます．
 
 ## ちょうど 1 時間の場合を追う {#units}
 
@@ -56,5 +45,5 @@ Playground で開く
 ## 参照資料 {#sources}
 
 :::sources
-[S0 · 第 7 版](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/.x/spec/s0/README.md)
+[Lyren · 出力](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/.x/spec/30-execution.md#output)
 :::

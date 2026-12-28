@@ -7,26 +7,15 @@ Substitute 0 for `n`. Which part of the expression survives the addition?
 :::
 
 ```lyren
-let env.core.bool.(bool, false, true)
-let env.core.num.(u32)
-let env.s0.io.(write)
+let env.core.(io.(print), num.(u32))
 
 let main :=
-  | () -> (
-    let a := point (digit 0 = 48);
-    let b := point (digit 5 = 53);
-    let c := point (digit 9 = 57);
-    match a + b + c with
-      | 3 -> write 80
-      | _ -> write 70
-  )
+  | () -> match (digit 0, digit 5, digit 9) with
+    | (48, 53, 57) -> print "P"
+    | _            -> print "F"
 
 let digit : u32 -> u32 :=
   | n -> 49 + n
-
-let point : bool -> u32 :=
-  | true  -> 1
-  | false -> 0
 
 ```
 
@@ -36,7 +25,7 @@ Open in Playground
 
 ## Run the three checks {#run}
 
-Leave standard input empty and run the program. Each true comparison earns one point. Three points print `P` (80). Any lower score prints `F` (70), which you see now.
+Run the program. The pattern `(48, 53, 57)` lists the expected bytes for 0, 5 and 9. If all three match, the program prints `P`. Any other triple gives `F`, which you see now.
 
 ## Find the offset {#offset}
 
@@ -53,5 +42,5 @@ Use `48 + n`. The three results are 48, 53 and 57, so the program prints `P`. Th
 ## Sources {#sources}
 
 :::sources
-[S0 · Revision 7](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/.x/spec/s0/README.md)
+[Lyren · Output](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/.x/spec/30-execution.md#output)
 :::

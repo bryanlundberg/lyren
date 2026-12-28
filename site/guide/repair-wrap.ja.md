@@ -7,28 +7,17 @@
 :::
 
 ```lyren
-let env.core.bool.(bool, false, true)
-let env.core.num.(u32)
-let env.s0.io.(write)
+let env.core.(io.(print), num.(u32))
 
 let tickets := new u32
 
 let main :=
-  | () -> (
-    let a := point (unpack (tickets 0)  = 0);
-    let b := point (unpack (tickets 1)  = 1);
-    let c := point (unpack (tickets 12) = 12);
-    match a + b + c with
-      | 3 -> write 80
-      | _ -> write 70
-  )
+  | () -> match (unpack (tickets 0), unpack (tickets 1), unpack (tickets 12)) with
+    | (0, 1, 12) -> print "P"
+    | _          -> print "F"
 
 let unpack : tickets -> u32 :=
   | (tickets n) -> 0
-
-let point : bool -> u32 :=
-  | true  -> 1
-  | false -> 0
 
 ```
 
@@ -38,11 +27,11 @@ Playground で開く
 
 ## 包んで取り出すテストを実行する {#run}
 
-標準入力は空のまま実行します．各テストでは枚数を包んでから取り出し，元の数と比べます．一致するのは 0 枚のときだけなので，`F` が表示されます．
+実行してみましょう．各テストでは枚数を包んでから取り出し，元の数と比べます．一致するのは 0 枚のときだけなので，`F` が表示されます．
 
 ## 値を取り出すパターンを読む {#pattern}
 
-`new u32` でチケットの枚数専用の型を作ります．`unpack` のパターンで中身を取り出します．括弧の後にある戻り値の型を見ると，数値を返せばよいと分かります．
+`new u32` でチケットの枚数専用の型を作ります．`unpack` のパターンで中身を取り出します．型 `tickets -> u32` を見ると，数値を返せばよいと分かります．
 
 ## 元の枚数を返す {#fix}
 
@@ -55,5 +44,5 @@ Playground で開く
 ## 参照資料 {#sources}
 
 :::sources
-[S0 · 第 7 版](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/.x/spec/s0/README.md)
+[Lyren · 出力](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/.x/spec/30-execution.md#output)
 :::

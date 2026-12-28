@@ -1,7 +1,8 @@
 // A lesson keeps its URL when it moves to the full dialect. The reader and
 // the Playground must choose the same worker even after the source is edited.
 export function lessonDialect(slug) {
-  return slug === 'hello' || slug === 'functions' ? 'full' : 's0'
+  if (slug === 'hello' || slug === 'functions' || slug.startsWith('repair-')) return 'full'
+  return 's0'
 }
 
 // Links without a dialect predate the full Playground and still carry S0.

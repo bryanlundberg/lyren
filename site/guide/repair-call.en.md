@@ -7,29 +7,18 @@ In `minutes 2 15`, which number is already in minutes?
 :::
 
 ```lyren
-let env.core.bool.(bool, false, true)
-let env.core.num.(u32)
-let env.s0.io.(write)
+let env.core.(io.(print), num.(u32))
 
 let main :=
-  | () -> (
-    let a := point (minutes 0 7  = 7);
-    let b := point (minutes 1 0  = 60);
-    let c := point (minutes 2 15 = 135);
-    match a + b + c with
-      | 3 -> write 80
-      | _ -> write 70
-  )
+  | () -> match (minutes 0 7, minutes 1 0, minutes 2 15) with
+    | (7, 60, 135) -> print "P"
+    | _            -> print "F"
 
 let minutes : u32 -> u32 -> u32 :=
   | hours extra -> convert extra + extra
 
 let convert : u32 -> u32 :=
   | hours -> hours * 60
-
-let point : bool -> u32 :=
-  | true  -> 1
-  | false -> 0
 
 ```
 
@@ -39,7 +28,7 @@ Open in Playground
 
 ## Run the duration checks {#run}
 
-Run with empty standard input. Each correct total earns one point. You see `F` until all three totals agree with the tests in `main`.
+Run the program. It prints `F` until the three totals match `(7, 60, 135)`. Then it prints `P`.
 
 ## Trace one hour {#units}
 
@@ -56,5 +45,5 @@ Use `convert hours + extra`. Multiplying 2 by 60 gives 120, then adding 15 gives
 ## Sources {#sources}
 
 :::sources
-[S0 · Revision 7](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/.x/spec/s0/README.md)
+[Lyren · Output](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/.x/spec/30-execution.md#output)
 :::
