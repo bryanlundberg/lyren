@@ -53,28 +53,14 @@ let {pub} problem := (
   | bad_limit u32
 )
 
-// How a list of columns is written: with the types of a table, or as names alone.
-let layout := (
-  | in_schema
-  | in_select
-)
-
-// How a binding is written: as its name, as a mark for its value, or as both.
-let piece := (
-  | named
-  | marked
-  | assigned
-)
-
 let {pub} create_table :
   u32 -> ref relation -> mut {r} (vec u8) ->
     () / alloc, fail oom, fail problem, state r :=
   | version (relation (name, fields)) xs -> (
     migration version xs;
     sql "CREATE TABLE " xs;
-    identifier name xs;
-    sql " (" xs;
-    projection fields in_schema xs;
+    identifier name "\" (" 1 xs;
+    schema fields xs;
     sql ") STRICT" xs;
     byte 0 xs
   )
@@ -85,20 +71,14 @@ let {pub} create_index :
   | version (relation (name, _)) index fields xs -> (
     migration version xs;
     sql "CREATE INDEX " xs;
-    identifier index xs;
-    sql " ON " xs;
-    identifier name xs;
-    sql " (" xs;
-    projection fields in_select xs;
-    sql ")" xs;
+    identifier index "\" ON " 1 xs;
+    identifier name  "\" ("   1 xs;
+    projection fields "\")" xs;
     byte 0 xs
   )
 
 let migration : u32 -> mut {r} (vec u8) -> () / alloc, fail oom, state r :=
-  | version xs -> (
-    byte 77 xs;
-    word version xs
-  )
+  | version xs -> tagged 77 version xs
 
 // A SELECT lists every field in schema order, with deterministic key order.
 let {pub} find :
@@ -107,27 +87,25 @@ let {pub} find :
   | (relation (name, fields)) where order limit xs -> (
     byte 83 xs;
     sql "SELECT " xs;
-    projection fields in_select xs;
-    sql " FROM " xs;
-    identifier name xs;
-    predicate where xs;
+    projection fields "\" FROM " xs;
+    identifier name "\" WHERE " 1 xs;
+    assignments where "\" = ? AND " xs;
     sql " ORDER BY " xs;
-    identifier (key_name order) xs;
-    sql " LIMIT ?" xs;
-    byte 0 xs;
+    identifier (key_name order) "\" LIMIT ?\u{0}" 9 xs;
     values where xs;
-    byte 1 xs;
-    bounded limit;
-    word limit xs;
+    limited limit xs;
     byte 0 xs
   )
 
 let key_name : numeric -> str :=
   | (numeric s) -> s
 
-let bounded : u32 -> () / fail problem :=
-  | limit when 1 ≤ limit ∧ limit ≤ 256 -> ()
-  | limit -> fail (bad_limit limit)
+let limited : u32 -> mut {r} (vec u8) -> () / alloc, fail oom, fail problem, state r :=
+  | limit xs when 1 ≤ limit ∧ limit ≤ 256 -> tagged 1 limit xs
+  | limit xs -> (
+    byte 1 xs;
+    fail (bad_limit limit)
+  )
 
 let {pub} insert :
   ref relation -> ref bindings -> mut {r} (vec u8) ->
@@ -135,13 +113,9 @@ let {pub} insert :
   | (relation (name, _)) row xs -> (
     byte 68 xs;
     sql "INSERT INTO " xs;
-    identifier name xs;
-    sql " (" xs;
-    pieces row ", " named xs;
-    sql ") VALUES (" xs;
-    pieces row ", " marked xs;
-    sql ")" xs;
-    byte 0 xs;
+    identifier name "\" (" 1 xs;
+    names row xs;
+    marks row xs;
     values row xs;
     byte 0 xs
   )
@@ -152,10 +126,10 @@ let {pub} update :
   | (relation (name, _)) changes where xs -> (
     byte 68 xs;
     sql "UPDATE " xs;
-    identifier name xs;
-    sql " SET " xs;
-    pieces changes ", " assigned xs;
-    predicate where xs;
+    identifier name "\" SET " 1 xs;
+    assignments changes "\" = ?, " xs;
+    sql " WHERE " xs;
+    assignments where "\" = ? AND " xs;
     byte 0 xs;
     values changes xs;
     values where   xs;
@@ -168,51 +142,46 @@ let {pub} delete :
   | (relation (name, _)) where xs -> (
     byte 68 xs;
     sql "DELETE FROM " xs;
-    identifier name xs;
-    predicate where xs;
+    identifier name "\" WHERE " 1 xs;
+    assignments where "\" = ? AND " xs;
     byte 0 xs;
     values where xs;
     byte 0 xs
   )
 
-let predicate :
-  ref bindings -> mut {r} (vec u8) -> () / alloc, fail oom, fail problem, state r :=
-  | where xs -> (
-    sql " WHERE " xs;
-    pieces where " AND " assigned xs
+// The names of the columns, with the text that stands behind the last one.
+let projection :
+  ref columns -> str -> mut {r} (vec u8) ->
+    () / alloc, fail oom, fail problem, state r :=
+  | (last_column field) behind xs -> identifier (column_name field) behind 1 xs
+  | (then_column (field, tail)) behind xs -> (
+    identifier (column_name field) "\", " 1 xs;
+    projection tail behind xs
   )
 
-let projection :
-  ref columns -> layout -> mut {r} (vec u8) ->
-    () / alloc, fail oom, fail problem, state r :=
-  | (last_column field) use xs -> declare field use xs
-  | (then_column (field, tail)) use xs -> (
-    declare field use xs;
+let schema :
+  ref columns -> mut {r} (vec u8) -> () / alloc, fail oom, fail problem, state r :=
+  | (last_column field) xs -> declare field xs
+  | (then_column (field, tail)) xs -> (
+    declare field xs;
     sql ", " xs;
-    projection tail use xs
+    schema tail xs
   )
 
 let declare :
-  ref column -> layout -> mut {r} (vec u8) ->
-    () / alloc, fail oom, fail problem, state r :=
-  | field use xs -> (
-    let name := column_name field;
-    identifier name xs;
-    match use with
-      | in_select -> ()
-      | in_schema -> declared field name xs
+  ref column -> mut {r} (vec u8) -> () / alloc, fail oom, fail problem, state r :=
+  | (primary (numeric name)) xs  -> (
+    identifier name "\" INTEGER PRIMARY KEY CHECK (" 21 xs;
+    identifier name "\" BETWEEN 0 AND 4294967295)"   1  xs
   )
-
-let declared :
-  ref column -> str -> mut {r} (vec u8) ->
-    () / alloc, fail oom, fail problem, state r :=
-  | (primary  _) name xs -> integer name " INTEGER PRIMARY KEY" xs
-  | (quantity _) name xs -> integer name " INTEGER NOT NULL"    xs
-  | (label    _) _    xs -> sql " TEXT NOT NULL" xs
-  | (flag     _) name xs -> (
-    sql " INTEGER NOT NULL CHECK (" xs;
-    identifier name xs;
-    sql " IN (0, 1))" xs
+  | (quantity (numeric name)) xs -> (
+    identifier name "\" INTEGER NOT NULL CHECK ("  18 xs;
+    identifier name "\" BETWEEN 0 AND 4294967295)" 1  xs
+  )
+  | (label (textual name)) xs    -> identifier name "\" TEXT NOT NULL" 1 xs
+  | (flag  (logical name)) xs    -> (
+    identifier name "\" INTEGER NOT NULL CHECK (" 1 xs;
+    identifier name "\" IN (0, 1))" 1 xs
   )
 
 let column_name : ref column -> str :=
@@ -221,33 +190,29 @@ let column_name : ref column -> str :=
   | (label    (textual s)) -> s
   | (flag     (logical s)) -> s
 
-let integer :
-  str -> str -> mut {r} (vec u8) -> () / alloc, fail oom, fail problem, state r :=
-  | name kind xs -> (
-    sql kind xs;
-    sql " CHECK (" xs;
-    identifier name xs;
-    sql " BETWEEN 0 AND 4294967295)" xs
+let names :
+  ref bindings -> mut {r} (vec u8) -> () / alloc, fail oom, fail problem, state r :=
+  | (one item) xs -> identifier (binding_name item) "\") VALUES (" 1 xs
+  | (more (item, tail)) xs -> (
+    identifier (binding_name item) "\", " 1 xs;
+    names tail xs
   )
 
-let pieces :
-  ref bindings -> str -> piece -> mut {r} (vec u8) ->
-    () / alloc, fail oom, fail problem, state r :=
-  | (one item) _ how xs -> written item how xs
-  | (more (item, tail)) separator how xs -> (
-    written item how xs;
-    sql separator xs;
-    pieces tail separator how xs
+let marks : ref bindings -> mut {r} (vec u8) -> () / alloc, fail oom, state r :=
+  | (one _) xs -> parts "?)\u{0}" 1 2 xs
+  | (more (_, tail)) xs -> (
+    parts "?, " 1 1 xs;
+    marks tail xs
   )
 
-let written :
-  ref binding -> piece -> mut {r} (vec u8) ->
+// Each name with its mark. between has the text from the end of a name to the next one.
+let assignments :
+  ref bindings -> str -> mut {r} (vec u8) ->
     () / alloc, fail oom, fail problem, state r :=
-  | _ marked xs      -> byte 63 xs
-  | item named    xs -> identifier (binding_name item) xs
-  | item assigned xs -> (
-    identifier (binding_name item) xs;
-    sql " = ?" xs
+  | (one item) _ xs -> identifier (binding_name item) "\" = ?" 1 xs
+  | (more (item, tail)) between xs -> (
+    identifier (binding_name item) between 5 xs;
+    assignments tail between xs
   )
 
 let binding_name : ref binding -> str :=
@@ -263,47 +228,89 @@ let values : ref bindings -> mut {r} (vec u8) -> () / alloc, fail oom, state r :
   )
 
 let value : ref binding -> mut {r} (vec u8) -> () / alloc, fail oom, state r :=
-  | (number (_, n)) xs  -> (
-    byte 1 xs;
-    word n xs
-  )
-  | (text (_, s)) xs    -> (
-    byte 2 xs;
-    word (slice.len s) xs;
+  | (number (_, n)) xs     -> tagged 1 n xs
+  | (text   (_, s)) xs     -> (
+    tagged 2 (slice.len s) xs;
     keep s xs
   )
-  | (boolean (_, b)) xs -> (
+  | (boolean (_, true)) xs -> (
     byte 3 xs;
-    match b with
-      | true  -> byte 1 xs
-      | false -> byte 0 xs
+    byte 1 xs
+  )
+  | (boolean (_, false)) xs -> (
+    byte 3 xs;
+    byte 0 xs
   )
 
 // SQLite cannot bind identifiers. Admit a short ASCII subset and quote even keywords.
+// The text behind the name begins with the quote that ends it and has another part from
+// cut.
 let identifier :
-  str -> mut {r} (vec u8) -> () / alloc, fail oom, fail problem, state r :=
-  | s xs -> (
+  str -> str -> u32 -> mut {r} (vec u8) ->
+    () / alloc, fail oom, fail problem, state r :=
+  | s behind cut xs -> (
     let name := str.bytes s;
-    admitted name 0;
+    admitted name;
     byte 34 xs;
     keep name xs;
-    byte 34 xs
+    parts behind 1 cut xs
   )
 
-let admitted : bytes -> u32 -> () / fail problem :=
-  | name 0 when slice.len name < 1 ∨ 63 < slice.len name -> fail bad_name
+let admitted : bytes -> () / fail problem :=
+  | name when 0 < slice.len name ∧ slice.len name < 64 -> (
+    match name[0] with
+      | 95                 -> following name 1
+      | c when c - 97 < 26 -> following name 1
+      | _                  -> fail bad_name
+  )
+  | _                                                  -> fail bad_name
+
+let following : bytes -> u32 -> () / fail problem :=
   | name i when i < slice.len name -> (
-    name_byte name[i] i;
-    admitted name (i + 1)
+    match name[i] with
+      | c when c - 97 < 26 -> following name (i + 1)
+      | 95                 -> following name (i + 1)
+      | c when c - 48 < 10 -> following name (i + 1)
+      | _                  -> fail bad_name
   )
   | _ _ -> ()
 
-let name_byte : u8 -> u32 -> () / fail problem :=
-  | 95 _ -> ()
-  | c _ when 97 ≤ c ∧ c ≤ 122 -> ()
-  | _ 0 -> fail bad_name
-  | c _ when 48 ≤ c ∧ c ≤ 57 -> ()
-  | _ _ -> fail bad_name
+// Write a text at once if there is room for it, and else its parts up to a, up to b and
+// behind b one by one. A vec that is full asks for room by the size of what it takes.
+// So one text there would change when an arena has no more to give, and what it wrote
+// before.
+let parts : str -> u32 -> u32 -> mut {r} (vec u8) -> () / alloc, fail oom, state r :=
+  | sentence a b xs -> (
+    let whole := str.bytes sentence;
+    match vec.capacity xs - vec.len xs < slice.len whole with
+      | false -> keep whole xs
+      | true  -> split whole a b xs
+  )
+
+let split : bytes -> u32 -> u32 -> mut {r} (vec u8) -> () / alloc, fail oom, state r :=
+  | whole a b xs when a ≤ b ∧ b ≤ slice.len whole -> (
+    keep whole[0..a] xs;
+    keep whole[a..b] xs;
+    keep whole[b..slice.len whole] xs
+  )
+  | whole _ _ xs -> keep whole xs
+
+// The same for a byte and a number.
+let tagged : u8 -> u32 -> mut {r} (vec u8) -> () / alloc, fail oom, state r :=
+  | kind n xs when 4 < vec.capacity xs - vec.len xs -> (
+    let row := [
+      kind,
+      u8 (n & 255),
+      u8 (n >> 8  & 255),
+      u8 (n >> 16 & 255),
+      u8 (n >> 24)
+    ];
+    keep row[0..5] xs
+  )
+  | kind n xs -> (
+    byte kind xs;
+    word n xs
+  )
 
 let word : u32 -> mut {r} (vec u8) -> () / alloc, fail oom, state r :=
   | n xs -> (

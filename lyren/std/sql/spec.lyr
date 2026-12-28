@@ -1,12 +1,12 @@
 // What env.std.sql.query writes for the example model and what env.std.sql.plan finds
 // in it. A plan is compared with a text whose \u{..} stand for single bytes.
 let env.core.(
-  array.(slice, vec),
-  bool.(true),
+  array.(array, slice, vec),
+  bool.(bool, false, true),
   effect.(attempt, diverge, fail, state),
   failure.(oom),
   mem.(alloc, arena, mut),
-  num.(u8, u32),
+  num.(nat, u8, u32),
   option.(none, option, some),
   result.(err, ok, result),
   text.(bytes, str, string),
@@ -17,11 +17,12 @@ let env.std.(
     add, archive, list_active, lookup, migrate, project, project_id, remove, rename
   ),
   sql.query.(
-    bad_limit, bad_name, find, last_column, number, numeric, one, primary, problem,
-    relation
+    bad_limit, bad_name, create_index, find, last_column, number, numeric, one, primary,
+    problem, relation
   ),
   encoding.hex,
   encoding.hex.(lower),
+  sized.(len),
   testing.(expect, it, missed, suite),
   vec,
 )
@@ -73,8 +74,12 @@ let main :=
         "4d050000000e0000004d190000000e000000"
     with it "writes each byte of a number and of a place past 65,535"
       checked "5353454c454354203100017856341200" "530100000008000000017856341200000000"
-      expect (long 70000 2) "530100000008000000020f00000070110100028411010001000000"
+      let spans := "530100000008000000020f00000070110100028411010001000000"
+      expect (long 70000 2) "${spans} ${spans}${spans}"
       wrote by_far (written (looking 305419896))
+      checked
+        "5353454c4543542031000301017856341200"
+        "530100000008000000010100000000000000017856341200000000"
     with it "takes a plan of one byte for a plan that ends early"
       checked "53" "malformed 1"
     with it "refuses SQL that does not end, that has a byte past 127 or another verb"
@@ -107,6 +112,57 @@ let main :=
       wrote "bad name" (named "a{")
       wrote "bad name" (named "a:")
       wrote "bad name" (named "{")
+      wrote "bad name" (named "_A")
+    with it "takes the same characters at each place of a name"
+      expect (letters_at 0  1)  "_az"
+      expect (letters_at 0  9)  "_az"
+      expect (letters_at 8  9)  "09_az"
+      expect (letters_at 62 63) "09_az"
+      wrote "bad name" (named "a\u{80}")
+    with it "judges a byte at each place of the SQL, as a tag and as a flag"
+      expect "${sql_wrong 8 0 0} wrong"  "0 wrong"
+      expect "${sql_wrong 8 16 0} wrong" "0 wrong"
+      expect (
+        value_bytes "SSELECT 1\u{0}\u{0}\u{0}\u{0}\u{0}\u{0}\u{0}" 10 as_tag
+      ) "0 wrong"
+      expect (value_bytes "SSELECT 1\u{0}\u{3}\u{0}\u{0}" 11 as_flag) "0 wrong"
+    with it "tells for each length of a plan where it ends too early"
+      expect (cuts three_values) "0102030405060708090a0a0a0a0a0f0f0f0f0f141414141819"
+      expect (
+        cuts two_steps
+      ) "0101010105060708090a0b0c0d0e0f101112130015151515191a1b1c1d1e1f2021222324252627"
+    with it "refuses a verb with another letter in it"
+      expect (altered "S" "SELECT ")      "7 refused"
+      expect (altered "D" "INSERT INTO ") "12 refused"
+      expect (altered "D" "DELETE FROM ") "12 refused"
+      expect (altered "D" "UPDATE ")      "7 refused"
+      expect (altered "M\u{1}\u{0}\u{0}\u{0}" "CREATE TABLE ") "13 refused"
+      expect (altered "M\u{1}\u{0}\u{0}\u{0}" "CREATE INDEX ") "13 refused"
+    with it "writes and compares each byte of a version"
+      wrote "Mxe4\u{12}CREATE INDEX \"i\" ON \"t\" (\"id\")\u{0}" (versioned 305423736)
+      checked "4d01010000435245415445205441424c45207400" "malformed 1"
+      checked "4d01000100435245415445205441424c45207400" "malformed 1"
+      checked "4d01000001435245415445205441424c45207400" "malformed 1"
+    with it "stops at the same byte in an arena that is too small"
+      fits (writes migrating) [
+        0, 1, 2, 3, 6, 7, 14, 15, 32, 33, 68, 69, 140, 141, 255
+      ] "0, 1, 1, 2, 2, 4, 4, 5, 5, 18, 18, 34, 34, 66, 66, "
+      fits (writes adding) [
+        0, 1, 13, 14, 39, 40, 91, 92, 195, 196
+      ] "0, 1, 1, 13, 13, 26, 26, 47, 47, done 84, "
+      fits (writes renaming) [
+        0, 1, 8, 9, 24, 25, 56, 57, 120, 121
+      ] "0, 1, 1, 8, 8, 9, 9, 29, 29, done 61, "
+      fits (writes (looking 7)) [
+        0, 1, 8, 9, 24, 25, 56, 57, 120, 121, 248, 249
+      ] "0, 1, 1, 8, 8, 15, 15, 30, 30, 61, 61, done 95, "
+      fits (writes (listing 0)) [120, 121, 248, 249] "30, 61, 61, bad limit 0 91, "
+      fits (reads three_values) [
+        0, 1, 2, 3, 6, 7, 14, 15, 30, 31, 62, 63, 126, 127
+      ] "0, 1, 1, 2, 2, 4, 4, 8, 8, 16, 16, 32, 32, done 36, "
+      fits (
+        reads "SSELECT 1\u{0}\u{3}\u{1}\u{3}\u{2}\u{0}"
+      ) [30, 31, 62, 63] "8, 16, 16, malformed 13 18, "
 
 // An operation of the example model with fixed values.
 let operation := (
@@ -180,7 +236,8 @@ let checked : str -> str -> () / alloc, fail oom, missed :=
       | err _ -> expect "no hexadecimal digits" "${wanted}"
   )
 
-// A SELECT with a text of so many letters a and then so many texts "b" less one.
+// A SELECT with a text of so many letters a and then so many texts "b" less one. It is
+// inspected twice, since the vec has room for the text only in the second turn.
 let long : u32 -> u32 -> string / alloc, fail oom, state, diverge :=
   | width texts -> (
     let room := arena 400000;
@@ -191,7 +248,9 @@ let long : u32 -> u32 -> string / alloc, fail oom, state, diverge :=
     vec.fill letter width plan;
     more (texts - 1) plan;
     keep (str.bytes "\u{0}") plan;
-    seen (vec.view plan)
+    let xs   := mut (vec.empty_in room ());
+    let once := seen_in (vec.view plan) xs;
+    "${once} ${seen_in (vec.view plan) xs}"
   )
 
 let more : u32 -> mut {r} (vec u8) -> () / alloc, fail oom, state r :=
@@ -222,15 +281,17 @@ let keep : bytes -> mut {r} (vec u8) -> () / alloc, fail oom, state r :=
 // What inspect finds in a plan, as hexadecimal digits, or why it refuses the plan.
 let seen : bytes -> string / alloc, fail oom :=
   | plan -> (
-    let inspected := with attempt flaw
-      let xs := mut (vec.empty_in desk ())
-      inspect plan xs
-      xs;
-    match inspected with
-      | ok xs              -> hex.encode lower (vec.view xs)
-      | err oversized      -> "oversized"
-      | err (malformed at) -> "malformed ${at}"
+    let room := arena 1024;
+    let xs   := mut (vec.empty_in room ());
+    seen_in plan xs
   )
+
+// The same with all that the vec has then.
+let seen_in : bytes -> mut {r} (vec u8) -> string / alloc, fail oom, state r :=
+  | plan xs -> match with (attempt flaw) (inspect plan xs) with
+    | ok ()              -> hex.encode lower (vec.view xs)
+    | err oversized      -> "oversized"
+    | err (malformed at) -> "malformed ${at}"
 
 // The wanted text when the bytes are the same, or else where they part.
 let compared : bytes -> str -> string :=
@@ -246,6 +307,253 @@ let parted : bytes -> bytes -> u32 -> option u32 :=
   )
   | got wanted _ when slice.len got = slice.len wanted -> none
   | _ _ i -> some i
+
+// The characters around each end of a range that can stand at one place of a name with
+// so many letters.
+let letters_at : u32 -> u32 -> string / alloc, fail oom :=
+  | at width -> (
+    let room := arena 1024;
+    let name := mut (vec.empty_in room ());
+    let good := mut (vec.empty_in room ());
+    letters width name;
+    try_letters 0 (str.bytes "/09:@AZ[^_`az{") at name good;
+    match str.from_utf8 (vec.view good) with
+      | ok taken -> "${taken}"
+      | err _    -> "no text"
+  )
+
+let letters : u32 -> mut {r} (vec u8) -> () / alloc, fail oom, state r :=
+  | 0 _  -> ()
+  | n xs -> (
+    push 97 xs;
+    letters (n - 1) xs
+  )
+
+let try_letters :
+  u32 -> bytes -> u32 -> mut {s} (vec u8) -> mut {r} (vec u8) ->
+    () / alloc, fail oom, state s, state r :=
+  | i tried at name good when i < slice.len tried -> (
+    put_at at tried[i] name;
+    match takes (vec.view name) with
+      | true  -> push tried[i] good
+      | false -> ();
+    try_letters (i + 1) tried at name good
+  )
+  | _ _ _ _ _ -> ()
+
+let put_at : u32 -> u8 -> mut {r} (vec u8) -> () / state r :=
+  | at c xs when at < vec.len xs -> (
+    xs[at] := c;
+  )
+  | _ _ _ -> ()
+
+let takes : bytes -> bool / alloc, fail oom :=
+  | name -> match str.from_utf8 name with
+    | err _    -> false
+    | ok title -> match named title with
+      | ok _  -> true
+      | err _ -> false
+
+// How many bytes inspect judges wrongly in a SELECT with this many letters or fewer in
+// front of the byte and so many behind it. The last input counts them.
+let sql_wrong : u32 -> u32 -> u32 -> u32 / alloc, fail oom :=
+  | 0 _ wrong      -> wrong
+  | n behind wrong -> sql_wrong (n - 1) behind (wrong + sql_bytes n behind)
+
+let sql_bytes : u32 -> u32 -> u32 / alloc, fail oom :=
+  | n behind -> (
+    let room := arena 256;
+    let plan := mut (vec.empty_in room ());
+    keep (str.bytes "SSELECT ") plan;
+    letters (n + behind) plan;
+    keep (str.bytes "\u{0}\u{0}") plan;
+    misjudged 5 0 (7 + n) (in_sql (7 + n + behind)) plan
+  )
+
+// The same for the byte at an offset of one plan.
+let value_bytes : str -> u32 -> place -> string / alloc, fail oom :=
+  | start at role -> (
+    let room := arena 256;
+    let plan := mut (vec.empty_in room ());
+    keep (str.bytes start) plan;
+    "${misjudged 8 0 at role plan} wrong"
+  )
+
+// Where the byte of probe stands. in_sql has the length of the SQL.
+let place := (
+  | in_sql u32
+  | as_tag
+  | as_flag
+)
+
+let misjudged :
+  u32 -> u32 -> u32 -> place -> mut {r} (vec u8) -> u32 / alloc, fail oom, state r :=
+  | 0 wrong _ _ _ -> wrong
+  | n wrong at role plan -> (
+    let c := probe n;
+    put_at at (u8 (c & 255)) plan;
+    let more := differ (seen (vec.view plan)) (judgement role at c);
+    misjudged (n - 1) (wrong + more) at role plan
+  )
+
+// The bytes at which an answer changes. The SQL needs only the first five of them.
+let probe : u32 -> u32 :=
+  | 1 -> 0
+  | 2 -> 1
+  | 3 -> 127
+  | 4 -> 128
+  | 5 -> 255
+  | n -> n - 4
+
+let differ : string -> string -> u32 :=
+  | found wanted -> match string.view found with
+    | text when text = string.view wanted -> 0
+    | _                                   -> 1
+
+let judgement : place -> u32 -> u32 -> string :=
+  | (in_sql _) at 0                 -> "malformed ${at + 1}"
+  | (in_sql width) _ c when c < 128 -> "5301000000${octet width}000000"
+  | as_tag _  1 -> "530100000008000000010000000000000000"
+  | as_tag _  2 -> "530100000008000000020f00000000000000"
+  | as_tag at 3 -> "malformed ${at + 2}"
+  | as_flag _ 0 -> "530100000008000000010000000000000000"
+  | as_flag _ 1 -> "530100000008000000010100000000000000"
+  | _ at _      -> "malformed ${at}"
+
+let octet : u32 -> string :=
+  | n -> (
+    let row := [u8 (n & 255)];
+    hex.encode lower row[0..1]
+  )
+
+// Where inspect refuses the first byte of a plan, the first two and so on, as bytes.
+let cuts : str -> string / alloc, fail oom :=
+  | plan -> (
+    let room  := arena 256;
+    let flaws := mut (vec.empty_in room ());
+    cut_from 1 (str.bytes plan) flaws;
+    hex.encode lower (vec.view flaws)
+  )
+
+let cut_from : u32 -> bytes -> mut {r} (vec u8) -> () / alloc, fail oom, state r :=
+  | n plan flaws when n < slice.len plan -> (
+    push (refused_at plan[0..n]) flaws;
+    cut_from (n + 1) plan flaws
+  )
+  | _ _ _ -> ()
+
+let refused_at : bytes -> u8 / alloc, fail oom :=
+  | plan -> (
+    let room := arena 256;
+    let xs   := mut (vec.empty_in room ());
+    match with (attempt flaw) (inspect plan xs) with
+      | err (malformed at) -> u8 (at & 255)
+      | _                  -> 0
+  )
+
+// How many letters of a verb inspect misses when another one stands there.
+let altered : str -> str -> string / alloc, fail oom :=
+  | kind verb -> (
+    let room := arena 256;
+    let plan := mut (vec.empty_in room ());
+    keep (str.bytes kind) plan;
+    keep (str.bytes verb) plan;
+    keep (str.bytes "x\u{0}\u{0}") plan;
+    "${missed_letters (str.len verb) 0 (str.len kind) plan} refused"
+  )
+
+let missed_letters :
+  u32 -> u32 -> u32 -> mut {r} (vec u8) -> u32 / alloc, fail oom, state r :=
+  | 0 missed _ _ -> missed
+  | n missed start plan -> (
+    let at := start + n - 1;
+    flip at plan;
+    let one := match u32 (refused_at (vec.view plan)) with
+      | found when found = start -> 1
+      | _                        -> 0;
+    flip at plan;
+    missed_letters (n - 1) (missed + one) start plan
+  )
+
+let flip : u32 -> mut {r} (vec u8) -> () / state r :=
+  | at xs when at < vec.len xs -> (
+    xs[at] := xs[at] ^ 1;
+  )
+  | _ _ -> ()
+
+let versioned : u32 -> result (vec u8) problem / alloc, fail oom :=
+  | version -> with attempt problem
+    let xs    := mut (vec.empty_in desk ())
+    let key   := last_column (primary (numeric "id"))
+    let table := relation ("t", last_column (primary (numeric "id")))
+    create_index version table "i" key xs
+    xs
+
+let task := (
+  | writes operation
+  | reads  str
+)
+
+// How many bytes a task has written in arenas of these numbers of slots, up to 255, and
+// how it ends if they have room for it.
+let fits :
+  {n : nat} -> task -> array u32 n -> str -> () / alloc, fail oom, diverge, missed :=
+  | goal sizes wanted -> (
+    let space := arena 1024;
+    let tile  := mut (vec.empty_in space ());
+    let ends  := mut (vec.empty_in space ());
+    letters 256 tile;
+    endings 0 sizes (vec.view tile) goal ends;
+    expect (compared (vec.view ends) wanted) "${wanted}"
+  )
+
+let endings :
+  {n : nat} -> u32 -> array u32 n -> bytes -> task -> mut {r} (vec u8) ->
+    () / alloc, fail oom, diverge, state r :=
+  | i sizes tile goal ends when i < len sizes -> (
+    noted (ending (256 - sizes[i]) tile goal) ends;
+    endings (i + 1) sizes tile goal ends
+  )
+  | _ _ _ _ _ -> ()
+
+let noted : string -> mut {r} (vec u8) -> () / alloc, fail oom, state r :=
+  | found ends -> (
+    keep (str.bytes (string.view found)) ends;
+    keep (str.bytes ", ") ends
+  )
+
+// One append takes so many slots of the arena and leaves the others.
+let ending : u32 -> bytes -> task -> string / alloc, fail oom :=
+  | taken tile goal -> (
+    let room    := arena 256;
+    let ballast := mut (vec.empty_in room ());
+    keep (front taken tile) ballast;
+    let xs := mut (vec.empty_in room ());
+    match goal with
+      | writes op  -> (
+        let found := with attempt problem
+          with attempt oom
+            run op xs;
+        match found with
+          | ok (ok  _) -> "done ${vec.len xs}"
+          | ok (err _) -> "${vec.len xs}"
+          | err why    -> "${refusal why} ${vec.len xs}"
+      )
+      | reads plan -> (
+        let found := with attempt flaw
+          with attempt oom
+            inspect (str.bytes plan) xs;
+        match found with
+          | ok (ok  _)         -> "done ${vec.len xs}"
+          | ok (err _)         -> "${vec.len xs}"
+          | err oversized      -> "oversized ${vec.len xs}"
+          | err (malformed at) -> "malformed ${at} ${vec.len xs}"
+      )
+  )
+
+let front : u32 -> bytes -> bytes :=
+  | n xs when n ≤ slice.len xs -> xs[0..n]
+  | _ xs -> xs
 
 let migration := string.view migration_made
 
@@ -342,6 +650,12 @@ let added_parts_made := (
   let p2 := "\u{0}\u{0}\u{0}\u{0}\u{0}\u{0}\u{0}";
   "${p0}${p1}${p2}"
 )
+
+let three_values :=
+  "SSELECT 1\u{0}\u{1}xV4\u{12}\u{2}\u{3}\u{0}\u{0}\u{0}abc\u{3}\u{1}\u{0}"
+
+let two_steps :=
+  "M\u{1}\u{0}\u{0}\u{0}CREATE TABLE t\u{0}M\u{2}\u{0}\u{0}\u{0}CREATE INDEX i\u{0}"
 
 let longest  := "_abcdefghijklmnopqrstuvwxyz0123456789_abcdefghijklmnopqrstuvwxy"
 

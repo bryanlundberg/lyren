@@ -8,12 +8,11 @@ let env.core.(
   effect.(fail, state),
   failure.(oom),
   mem.(alloc, mut),
-  num.(u8, u32),
-  option.(none, option, some),
+  num.(u8, u32, u64),
   result.(err, ok),
   text.(bytes, str),
 )
-let env.std.encoding.binary.(little, u32_at)
+let env.std.num.u64
 
 // Why a plan is refused.
 let {pub} flaw := (
@@ -28,12 +27,6 @@ let verb := (
   | reading
   | writing
   | migrating
-)
-
-let descriptor := (
-  | command (verb, u32, u32)
-  | words   (u32, u32)
-  | number  u32
 )
 
 let {pub} inspect :
@@ -54,55 +47,92 @@ let statement :
     u32 / alloc, fail oom, fail flaw, state r :=
   | plan kind start xs -> (
     let end := terminator plan start;
-    allowed plan kind start end;
-    put (command (kind, start, end - start)) xs;
+    allowed plan kind start;
+    put (tag kind) start (end - start) xs;
     end + 1
   )
 
 let terminator : bytes -> u32 -> u32 / fail flaw :=
-  | plan i when i < slice.len plan -> (
-    match plan[i] with
-      | 0              -> i
-      | c when c < 128 -> terminator plan (i + 1)
-      | _              -> fail (malformed i)
+  | plan start -> scanned (slice.len plan - start) plan start
+
+// The bytes from i on are the first input, which brings the loop to its end.
+let scanned : u32 -> bytes -> u32 -> u32 / fail flaw :=
+  | left plan i when 7 < left -> (
+    match unplain (eight plan i) with
+      | 0     -> scanned (left - 8) plan (i + 8)
+      | marks -> ended plan (i + (u64.trailing_zeros marks >> 3))
   )
+  | left plan i when 0 < left ∧ i < slice.len plan -> (
+    match plan[i] with
+      | c when 0 < c ∧ c < 128 -> scanned (left - 1) plan (i + 1)
+      | _                      -> ended plan i
+  )
+  | _ _ i -> fail (malformed i)
+
+// The highest bit of each byte that is not from 1 to 127, up to the first one of them.
+// The bits behind that one mean nothing, since the difference may borrow from a zero.
+let unplain : u64 -> u64 :=
+  | word -> ((word - 0x101010101010101) | word) & 0x8080808080808080
+
+let ended : bytes -> u32 -> u32 / fail flaw :=
+  | plan i when i < slice.len plan ∧ (plan[i] = 0) -> i
   | _ i -> fail (malformed i)
 
-let allowed : bytes -> verb -> u32 -> u32 -> () / fail flaw :=
-  | plan kind start end -> match known plan kind start end with
+let allowed : bytes -> verb -> u32 -> () / fail flaw :=
+  | plan kind start -> match known plan kind start with
     | true  -> ()
     | false -> fail (malformed start)
 
-let known : bytes -> verb -> u32 -> u32 -> bool :=
-  | plan reading start end   -> starts plan start end "SELECT "
-  | plan writing start end   -> (
-    let insert := starts plan start end "INSERT INTO ";
-    let delete := starts plan start end "DELETE FROM ";
-    insert ∨ delete ∨ starts plan start end "UPDATE "
+let known : bytes -> verb -> u32 -> bool :=
+  | plan reading start   -> starts plan start "SELECT "
+  | plan writing start   -> (
+    let insert := starts plan start "INSERT INTO ";
+    let delete := starts plan start "DELETE FROM ";
+    insert ∨ delete ∨ starts plan start "UPDATE "
   )
-  | plan migrating start end -> (
-    let table := starts plan start end "CREATE TABLE ";
-    table ∨ starts plan start end "CREATE INDEX "
+  | plan migrating start -> (
+    let table := starts plan start "CREATE TABLE ";
+    table ∨ starts plan start "CREATE INDEX "
   )
 
-let starts : bytes -> u32 -> u32 -> str -> bool :=
-  | plan start end prefix -> same plan start end (str.bytes prefix) 0
+// Whether the plan has a prefix of 4 to 16 bytes at this offset. Its first and its last
+// bytes make two words, which overlap. The zero behind the SQL is in no prefix, so
+// neither word can match across it.
+let starts : bytes -> u32 -> str -> bool :=
+  | plan start prefix -> alike plan start (str.bytes prefix)
 
-// The bytes of the plan from at on, before the end, are those of the prefix from i on.
-let same : bytes -> u32 -> u32 -> bytes -> u32 -> bool :=
-  | plan at end prefix i when i < slice.len prefix ∧ at < end ∧ at < slice.len plan -> (
-    match plan[at] with
-      | c when c = prefix[i] -> same plan (at + 1) end prefix (i + 1)
-      | _                    -> false
+let alike : bytes -> u32 -> bytes -> bool :=
+  | plan at prefix when slice.len prefix < 8 -> (
+    let last  := slice.len prefix - 4;
+    let first := four plan at ^ four prefix 0;
+    match first | (four plan (at + last) ^ four prefix last) with
+      | 0 -> true
+      | _ -> false
   )
-  | _ _ _ prefix i when i < slice.len prefix -> false
-  | _ _ _ _ _ -> true
+  | plan at prefix -> (
+    let last  := slice.len prefix - 8;
+    let first := eight plan at ^ eight prefix 0;
+    match first | (eight plan (at + last) ^ eight prefix last) with
+      | 0 -> true
+      | _ -> false
+  )
 
-// Where a loop goes on after one migration or one argument.
-let step := (
-  | done
-  | next u32
-)
+// The bytes from an offset on as a little-endian word, or 0 where they end before.
+let eight : bytes -> u32 -> u64 :=
+  | plan i when 7 < slice.len plan ∧ i < slice.len plan - 7 -> (
+    let low  := joined plan[i] plan[i + 1] plan[i + 2] plan[i + 3];
+    let high := joined plan[i + 4] plan[i + 5] plan[i + 6] plan[i + 7];
+    u64 low | (u64 high << 32)
+  )
+  | _ _ -> 0
+
+let four : bytes -> u32 -> u32 :=
+  | plan i when 3 < slice.len plan ∧ i < slice.len plan - 3 ->
+    joined plan[i] plan[i + 1] plan[i + 2] plan[i + 3]
+  | _ _ -> 0
+
+let joined : u8 -> u8 -> u8 -> u8 -> u32 :=
+  | a b c d -> (u32 a | (u32 b << 8) | (u32 c << 16) | (u32 d << 24))
 
 // Each migration has the next version, from one on, and the last one ends the plan.
 // Each step takes a byte at least, so the length of the plan bounds them.
@@ -110,101 +140,81 @@ let migrations :
   u32 -> bytes -> u32 -> u32 -> mut {r} (vec u8) ->
     () / alloc, fail oom, fail flaw, state r :=
   | 0 _ i _ _ -> fail (malformed i)
-  | steps plan i version xs -> match migration plan i version xs with
-    | done   -> ()
-    | next j -> migrations (steps - 1) plan j (version + 1) xs
-
-let migration :
-  bytes -> u32 -> u32 -> mut {r} (vec u8) ->
-    step / alloc, fail oom, fail flaw, state r :=
-  | plan i version xs -> match u32_at little i plan with
-    | some found when found = version -> (
-      let after := statement plan migrating (i + 4) xs;
-      following plan after
-    )
-    | _                               -> fail (malformed i)
-
-let following : bytes -> u32 -> step / fail flaw :=
-  | plan i when i < slice.len plan -> (
-    match plan[i] with
-      | 77 -> next (i + 1)
-      | _  -> fail (malformed i)
+  | steps plan i version xs when i < slice.len plan ∧ 3 < slice.len plan - i -> (
+    match four plan i with
+      | found when found = version -> (
+        let after := statement plan migrating (i + 4) xs;
+        match after < slice.len plan with
+          | false -> ()
+          | true  -> match plan[after] with
+            | 77 -> migrations (steps - 1) plan (after + 1) (version + 1) xs
+            | _  -> fail (malformed after)
+      )
+      | _                          -> fail (malformed i)
   )
-  | _ _ -> done
+  | _ _ i _ _ -> fail (malformed i)
 
 // The tags 1, 2 and 3 stand for a number, a text and a flag, and a zero ends the plan.
+// A text leaves room for the zero at the end.
 let arguments :
   u32 -> bytes -> u32 -> mut {r} (vec u8) -> () / alloc, fail oom, fail flaw, state r :=
   | 0 _ i _ -> fail (malformed i)
-  | steps plan i xs -> match argument plan i xs with
-    | done   -> ()
-    | next j -> arguments (steps - 1) plan j xs
-
-let argument :
-  bytes -> u32 -> mut {r} (vec u8) -> step / alloc, fail oom, fail flaw, state r :=
-  | plan i xs when i < slice.len plan -> (
+  | steps plan i xs when i < slice.len plan -> (
     match plan[i] with
-      | 0 when i + 1 = slice.len plan -> done
-      | 1 -> integer i (u32_at little (i + 1) plan) xs
-      | 2 -> text_of plan i (u32_at little (i + 1) plan) xs
-      | 3 -> flag plan (i + 1) xs
-      | _ -> fail (malformed i)
+      | 1 when 4 < slice.len plan - i -> (
+        let n := four plan (i + 1);
+        put 1 n 0 xs;
+        arguments (steps - 1) plan (i + 5) xs
+      )
+      | 2 when 4 < slice.len plan - i -> (
+        let start := i + 5;
+        let width := four plan (i + 1);
+        match width < slice.len plan - start with
+          | false -> fail (malformed start)
+          | true  -> (
+            put 2 start width xs;
+            arguments (steps - 1) plan (start + width) xs
+          )
+      )
+      | 3 when 1 < slice.len plan - i ∧ plan[i + 1] < 2 -> (
+        put 1 (u32 plan[i + 1]) 0 xs;
+        arguments (steps - 1) plan (i + 2) xs
+      )
+      | 3 -> fail (malformed (i + 1))
+      | 0 when i + 1 = slice.len plan -> ()
+      | _                             -> fail (malformed i)
   )
-  | _ i _ -> fail (malformed i)
-
-let integer :
-  u32 -> option u32 -> mut {r} (vec u8) -> step / alloc, fail oom, fail flaw, state r :=
-  | i (some n) xs -> (
-    put (number n) xs;
-    next (i + 5)
-  )
-  | i none _ -> fail (malformed i)
-
-let text_of :
-  bytes -> u32 -> option u32 -> mut {r} (vec u8) ->
-    step / alloc, fail oom, fail flaw, state r :=
-  | plan i (some width) xs -> (
-    let start := i + 5;
-    fits plan start width;
-    put (words (start, width)) xs;
-    next (start + width)
-  )
-  | _ i none _ -> fail (malformed i)
-
-// A text leaves room for the zero at the end.
-let fits : bytes -> u32 -> u32 -> () / fail flaw :=
-  | plan start width when start < slice.len plan ∧ width < slice.len plan - start -> ()
-  | _ start _ -> fail (malformed start)
-
-let flag :
-  bytes -> u32 -> mut {r} (vec u8) -> step / alloc, fail oom, fail flaw, state r :=
-  | plan i xs when i < slice.len plan ∧ plan[i] < 2 -> (
-    put (number (u32 plan[i])) xs;
-    next (i + 1)
-  )
-  | _ i _ -> fail (malformed i)
-
-let put : descriptor -> mut {r} (vec u8) -> () / alloc, fail oom, state r :=
-  | (command (kind, start, width)) xs -> (
-    byte (tag kind) xs;
-    word start xs;
-    word width xs
-  )
-  | (words (start, width)) xs -> (
-    byte 2 xs;
-    word start xs;
-    word width xs
-  )
-  | (number n) xs -> (
-    byte 1 xs;
-    word n xs;
-    word 0 xs
-  )
+  | _ _ i _ -> fail (malformed i)
 
 let tag : verb -> u8 :=
   | reading   -> 83
   | writing   -> 68
   | migrating -> 77
+
+// Without room for all nine the bytes go one by one. A push asks for other sizes than
+// an append does, which would change when an arena has no more to give.
+let put : u8 -> u32 -> u32 -> mut {r} (vec u8) -> () / alloc, fail oom, state r :=
+  | kind a b xs when 8 < vec.capacity xs - vec.len xs -> (
+    let row := [
+      kind,
+      u8 (a & 255),
+      u8 (a >> 8  & 255),
+      u8 (a >> 16 & 255),
+      u8 (a >> 24),
+      u8 (b & 255),
+      u8 (b >> 8  & 255),
+      u8 (b >> 16 & 255),
+      u8 (b >> 24),
+    ];
+    match vec.append row[0..9] xs with
+      | ok _  -> ()
+      | err _ -> fail (oom ())
+  )
+  | kind a b xs -> (
+    byte kind xs;
+    word a xs;
+    word b xs
+  )
 
 let word : u32 -> mut {r} (vec u8) -> () / alloc, fail oom, state r :=
   | n xs -> (
