@@ -29,7 +29,7 @@ since those of the draft broke the current rules.
 | TYP.PROD | [labels](../../tests/types/products/labels.lyr), [defaults](../../tests/types/products/defaults.lyr), [spreads](../../tests/types/products/spreads.lyr), [assignment](../../tests/types/products/assignment.lyr) | R158–R188, P06a/b |
 | SYN.GRAMMAR | [scope](../../tests/syntax/grammars/scope.lyr), [expansion](../../tests/syntax/grammars/expansion.lyr), [parsing](../../tests/syntax/grammars/parsing.lyr), [runtime](../../tests/syntax/grammars/runtime.lyr) | R241–R269 |
 | SYN.OP | [names](../../tests/syntax/operators/names.lyr), [precedence](../../tests/syntax/operators/precedence.lyr), [resolution](../../tests/syntax/operators/resolution.lyr) | R226–R240, P18a/b |
-| SYN.LIT | [numerals](../../tests/syntax/literals/numerals.lyr), [values](../../tests/syntax/literals/values.lyr), [ranges](../../tests/syntax/literals/ranges.lyr), [bytes](../../tests/syntax/literals/bytes.lyr), [characters](../../tests/syntax/literals/characters.lyr), [text](../../tests/syntax/literals/text.lyr), [escapes](../../tests/syntax/literals/escapes.lyr), [interpolation](../../tests/syntax/literals/interpolation.lyr), [quotes](../../tests/syntax/literals/quotes.lyr), [scalars](../../tests/syntax/literals/scalars.lyr), [signed](../../tests/syntax/literals/signed.lyr), [unsigned](../../tests/syntax/literals/unsigned.lyr), byte escapes [00–1f](../../tests/syntax/literals/byte_escapes_00_1f.lyr), [20–3f](../../tests/syntax/literals/byte_escapes_20_3f.lyr), [40–5f](../../tests/syntax/literals/byte_escapes_40_5f.lyr), [60–7f](../../tests/syntax/literals/byte_escapes_60_7f.lyr), [80–9f](../../tests/syntax/literals/byte_escapes_80_9f.lyr), [a0–bf](../../tests/syntax/literals/byte_escapes_a0_bf.lyr), [c0–df](../../tests/syntax/literals/byte_escapes_c0_df.lyr), [e0–fe](../../tests/syntax/literals/byte_escapes_e0_fe.lyr), text octets [00–1f](../../tests/syntax/literals/text_octets_00_1f.lyr), [20–3f](../../tests/syntax/literals/text_octets_20_3f.lyr), [40–5f](../../tests/syntax/literals/text_octets_40_5f.lyr), [60–7f](../../tests/syntax/literals/text_octets_60_7f.lyr), [80–9f](../../tests/syntax/literals/text_octets_80_9f.lyr), [a0–bf](../../tests/syntax/literals/text_octets_a0_bf.lyr), [c0–df](../../tests/syntax/literals/text_octets_c0_df.lyr), [e0–ff](../../tests/syntax/literals/text_octets_e0_ff.lyr) | R124, R189–R203, R205–R225, P00, P09–P13, P15, P16, P19, X000–X255, T000–T255, C000000–C110000, N1253–N1312 |
+| SYN.LIT | [numerals](../../tests/syntax/literals/numerals.lyr), [values](../../tests/syntax/literals/values.lyr), [ranges](../../tests/syntax/literals/ranges.lyr), [bytes](../../tests/syntax/literals/bytes.lyr), [characters](../../tests/syntax/literals/characters.lyr), [text](../../tests/syntax/literals/text.lyr), [escapes](../../tests/syntax/literals/escapes.lyr), [interpolation](../../tests/syntax/literals/interpolation.lyr), [quotes](../../tests/syntax/literals/quotes.lyr), [scalars](../../tests/syntax/literals/scalars.lyr), [signed](../../tests/syntax/literals/signed.lyr), [unsigned](../../tests/syntax/literals/unsigned.lyr), byte escapes [00–1f](../../tests/syntax/literals/byte_escapes_00_1f.lyr), [20–3f](../../tests/syntax/literals/byte_escapes_20_3f.lyr), [40–5f](../../tests/syntax/literals/byte_escapes_40_5f.lyr), [60–7f](../../tests/syntax/literals/byte_escapes_60_7f.lyr), [80–9f](../../tests/syntax/literals/byte_escapes_80_9f.lyr), [a0–bf](../../tests/syntax/literals/byte_escapes_a0_bf.lyr), [c0–df](../../tests/syntax/literals/byte_escapes_c0_df.lyr), [e0–fe](../../tests/syntax/literals/byte_escapes_e0_fe.lyr), text octets [00–1f](../../tests/syntax/literals/text_octets_00_1f.lyr), [20–3f](../../tests/syntax/literals/text_octets_20_3f.lyr), [40–5f](../../tests/syntax/literals/text_octets_40_5f.lyr), [60–7f](../../tests/syntax/literals/text_octets_60_7f.lyr), [80–9f](../../tests/syntax/literals/text_octets_80_9f.lyr), [a0–bf](../../tests/syntax/literals/text_octets_a0_bf.lyr), [c0–df](../../tests/syntax/literals/text_octets_c0_df.lyr), [e0–ff](../../tests/syntax/literals/text_octets_e0_ff.lyr) | R124, R189–R225, P00, P09–P13, P15, P16, P19, X000–X255, T000–T255, C000000–C110000, N1253–N1312 |
 
 ## Reading a case
 
@@ -63,6 +63,9 @@ let byte_wraps := (
 - `form` is `expr`, `module` or `scenario`. Only a scenario has a
   `context`, its setup in prose.
 - `sha256` is the digest of the source bytes, which the runner checks.
+- `source` is a raw string, or a byte literal where the source holds a
+  byte that no raw string holds, as R204's
+  `source := bytes "let x = \"\xff\""`.
 - `expect` holds `status`, `accepted` or `rejected`, alone for a check.
   Any other observation is accepted and names its value, such as `value`,
   `hex` or `infer`, as the [process protocol](../../../../tests/README.md#process-protocol)
@@ -80,16 +83,19 @@ quotes, and closes on a line of spaces and the same run. So four quotes
 enclose `"""` and five enclose `""""`, as in R218's source. Every content
 line starts with that indentation or is blank, and the last line break
 belongs to the delimiter, as `syntax_contents` in
-[text.lyr](../../../syntax/text.lyr) reads it. [ids.lyr](ids.lyr) checks the
+[text.lyr](../../../syntax/text.lyr) reads it. A byte literal is `bytes`
+and a plain string of printable ASCII, well-formed UTF-8 and escapes
+that write one octet each: `\\`, `\"`, `\'`, `\$`, `\n`, `\r`, `\t`, `\0`
+and `\xHH`, two hex digits of either case, as `syntax_byte_contents`
+reads them. So it holds every octet, also of a source with tabs,
+carriage returns or malformed UTF-8, and R204's lone ff byte is
+`\xff`. `\u{H}`, which can write several octets, and a hole stop the
+reader. [ids.lyr](ids.lyr) checks the
 shape of every ID, keeps each case ID once and each case in its shard's
 family. A shard has at most 65,535 bytes. A refusal names the shard and
 line on standard error, or the line of shards.txt for an empty line or a
 shard that cannot be read whole, and stops the run before any audit or
 adapter.
-Sources with tabs, carriage returns or malformed UTF-8 stay in
-[tests/cases](../../../../tests/cases/) until the reader decodes them.
-R204's source is a lone ff byte on purpose, which no raw string can
-hold, so it stays a file.
 
 ## Replay
 

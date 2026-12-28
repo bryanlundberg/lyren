@@ -4,7 +4,7 @@
 
 [Specification](README.md) · [Canonical laws](rules.files) · [Observation protocol](../../../tests/README.md)
 
-Each ID opens the exact source fixture. The observation opens its expected record, including context and form. The page is in draft 0.15. R204 deliberately contains malformed bytes. Read its raw file when verifying the input. An expectation is independent of runner support.
+Each ID opens the exact source fixture. The observation opens its expected record, including context and form. The page is in draft 0.15. R204's source deliberately holds a byte outside UTF-8, so its case spells the source as a byte literal, which the legacy runner decodes. An expectation is independent of runner support.
 
 ## Usage and ownership
 
@@ -281,24 +281,24 @@ and [the target cases](../tests/defaults/products.jsonl).
 | [R195](../tests/syntax/literals/characters.lyr#L23) | [Surrogates](rules/15-literals-and-characters.json#L42) | 374 | [check](../tests/syntax/literals/characters.lyr#L32) |
 | [R196](../tests/syntax/literals/text.lyr#L10) | [Boundary](rules/15-literals-and-characters.json#L48) | 374 | [value](../tests/syntax/literals/text.lyr#L19) |
 | [R197](../tests/syntax/literals/text.lyr#L24) | [Lifetime](rules/15-literals-and-characters.json#L54) | 375 | [check](../tests/syntax/literals/text.lyr#L34) |
-| [R198](../tests/syntax/literals/text.lyr#L39) | [Graphemes](rules/15-literals-and-characters.json#L60) | 375 | [value](../tests/syntax/literals/text.lyr#L48) |
-| [R199](../tests/syntax/literals/text.lyr#L53) | [Indexing](rules/15-literals-and-characters.json#L66) | 375 | [check](../tests/syntax/literals/text.lyr#L62) |
-| [R200](../tests/syntax/literals/text.lyr#L68) | [Normalization](rules/15-literals-and-characters.json#L72) | 376 | [value](../tests/syntax/literals/text.lyr#L77) |
+| [R198](../tests/syntax/literals/text.lyr#L39) | [Graphemes](rules/15-literals-and-characters.json#L60) | 375 | [value](../tests/syntax/literals/text.lyr#L50) |
+| [R199](../tests/syntax/literals/text.lyr#L55) | [Indexing](rules/15-literals-and-characters.json#L66) | 375 | [check](../tests/syntax/literals/text.lyr#L64) |
+| [R200](../tests/syntax/literals/text.lyr#L70) | [Normalization](rules/15-literals-and-characters.json#L72) | 376 | [value](../tests/syntax/literals/text.lyr#L79) |
 | [R201](../tests/syntax/literals/characters.lyr#L36) | [Cardinality](rules/15-literals-and-characters.json#L78) | 376 | [check](../tests/syntax/literals/characters.lyr#L45) |
-| [R202](../tests/syntax/literals/text.lyr#L81) | [ASCII](rules/15-literals-and-characters.json#L84) | 376 | [check](../tests/syntax/literals/text.lyr#L90) |
+| [R202](../tests/syntax/literals/text.lyr#L83) | [ASCII](rules/15-literals-and-characters.json#L84) | 376 | [check](../tests/syntax/literals/text.lyr#L92) |
 | [R203](../tests/syntax/literals/bytes.lyr#L9) | [Bytes](rules/15-literals-and-characters.json#L90) | 376 | [hex](../tests/syntax/literals/bytes.lyr#L18) |
 
 ## Strings and interpolation
 
 | Source | Rule | Page | Observation |
 | --- | --- | --- | --- |
-| [R204](../../../tests/cases/R204.lyr) | [Encoding](rules/16-strings-and-interpolation.json#L6) | 377 | [check](../../../tests/cases.jsonl#L1) |
-| [R205](../tests/syntax/literals/text.lyr#L95) | [Borrowing](rules/16-strings-and-interpolation.json#L12) | 377 | [ir](../tests/syntax/literals/text.lyr#L104) |
-| [R206](../tests/syntax/literals/text.lyr#L109) | [Ownership](rules/16-strings-and-interpolation.json#L18) | 377 | [infer](../tests/syntax/literals/text.lyr#L119) |
+| [R204](../tests/syntax/literals/text.lyr#L98) | [Encoding](rules/16-strings-and-interpolation.json#L6) | 377 | [check](../tests/syntax/literals/text.lyr#L105) |
+| [R205](../tests/syntax/literals/text.lyr#L110) | [Borrowing](rules/16-strings-and-interpolation.json#L12) | 377 | [ir](../tests/syntax/literals/text.lyr#L119) |
+| [R206](../tests/syntax/literals/text.lyr#L124) | [Ownership](rules/16-strings-and-interpolation.json#L18) | 377 | [infer](../tests/syntax/literals/text.lyr#L134) |
 | [R207](../tests/syntax/literals/escapes.lyr#L9) | [Unicode escape](rules/16-strings-and-interpolation.json#L24) | 377 | [hex](../tests/syntax/literals/escapes.lyr#L18) |
 | [R208](../tests/syntax/literals/escapes.lyr#L22) | [Byte escape](rules/16-strings-and-interpolation.json#L30) | 378 | [hex](../tests/syntax/literals/escapes.lyr#L31) |
-| [R209](../tests/syntax/literals/text.lyr#L124) | [C strings](rules/16-strings-and-interpolation.json#L36) | 378 | [value](../tests/syntax/literals/text.lyr#L133) |
-| [R210](../tests/syntax/literals/text.lyr#L138) | [Length](rules/16-strings-and-interpolation.json#L42) | 378 | [value](../tests/syntax/literals/text.lyr#L148) |
+| [R209](../tests/syntax/literals/text.lyr#L139) | [C strings](rules/16-strings-and-interpolation.json#L36) | 378 | [value](../tests/syntax/literals/text.lyr#L148) |
+| [R210](../tests/syntax/literals/text.lyr#L153) | [Length](rules/16-strings-and-interpolation.json#L42) | 378 | [value](../tests/syntax/literals/text.lyr#L163) |
 | [R211](../tests/syntax/literals/interpolation.lyr#L10) | [Parameters](rules/16-strings-and-interpolation.json#L48) | 379 | [property](../tests/syntax/literals/interpolation.lyr#L20) |
 | [R212](../tests/syntax/literals/interpolation.lyr#L25) | [Pipelines](rules/16-strings-and-interpolation.json#L54) | 379 | [text](../tests/syntax/literals/interpolation.lyr#L34) |
 | [R213](../tests/syntax/literals/interpolation.lyr#L39) | [Streaming](rules/16-strings-and-interpolation.json#L60) | 379 | [resource](../tests/syntax/literals/interpolation.lyr#L49) |

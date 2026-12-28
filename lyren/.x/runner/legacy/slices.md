@@ -542,3 +542,19 @@ as the signed -128 and `X128` for `bytes "\x80"` written as the UTF-8 c2
   octet, so each case writes its octet alone, even the continuations and
   leads of UTF-8 and the octets that UTF-8 never uses, which the shard
   headers name.
+
+## Encoding
+
+R204's source is `let x = "`, the byte ff and a quote. Every source byte
+of Lyren belongs to valid UTF-8, so no raw string holds ff, and the
+reader takes a source as a byte literal too: the case says
+`source := bytes "let x = \"\xff\""`. It joined SYN.LIT in text.lyr as
+SYN.LIT.706, beside the other laws of text representations, and keeps
+its rejection, since chapter 3 scans UTF-8 and never repairs invalid
+input. The runner writes the eleven bytes of the deleted
+tests/cases/R204.lyr byte for byte, and the digest of its row checks
+them. A copy that spells the octet as `\xfe` fails that digest, one with
+`\u{ff}` or a hole stops the reader at its line, and
+`\x6Cet x = \x22\xFF\"` writes the same bytes. The literal adapter
+answers `unsupported`, as it did for the file. This leaves P08 and P17
+in tests/cases.
