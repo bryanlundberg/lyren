@@ -46,7 +46,7 @@ The sum has no room in 64 bits. With `a + ((b - a) >> 1)` the test passes.
 | `each count body` | Runs the body on so many samples, and shows the smallest one that missed something |
 | `seeded seed count body` | The same with other samples. `each` has the seed 0 |
 | `exhaustive limit body` | Tries every row in order, reporting the first miss or an unfinished search |
-| `draw most one` | The operation behind all of these: a number from 0 to `most`. With `one` above 0 it is 0 once in so many draws |
+| `draw most one` | A number from 0 to `most`. When both inputs are positive, it is 0 once in `one` draws |
 
 | A draw | Its values | The simplest one |
 | --- | --- | --- |
@@ -83,9 +83,13 @@ let word : u32 -> mut {r} builder -> () / draw, alloc, fail oom, state r, diverg
   first in the order of rows. After 5,000 runs the smallest row so far stands.
 - **Which numbers come.** One in eight draws gives 0, 1, `most` or the number before it.
   Three in eight have any count of digits, each as often, and the rest are spread evenly.
-  With `most` below 16, and with `one`, all are spread evenly.
+  With `most` below 16 the unweighted draws are spread evenly. With a positive
+  weight, a draw that misses zero chooses from 1 to `most`. A bound of zero
+  always gives zero.
 - **The same each time.** A program draws the same samples in each run and on each
-  machine, so a test that passed goes on to pass until the program changes. Give
+  machine, so a test that passed goes on to pass until the program changes.
+  Even a [draw that can only give zero](../../../tests/next/testing/weights.lyr)
+  takes one step in the sequence. Give
   `seeded` a number from [the system](random.md) for others.
 - **A body starts afresh.** What it keeps from one run to the next, in a place or in a
   [state](handlers.md) around `each`, may let a smaller row pass or miss by chance. If the
