@@ -5,14 +5,21 @@
 // The ends are ratios of env.std.num.rational, and nothing is rounded. A step fails
 // where an end has no ratio, and allocates nothing.
 let env.core.(
+  arith.(checked, div),
   bool.(bool, false, true),
   effect.(attempt, fail),
   mem.(ref),
-  num.(i64, u32),
+  num.(i64, u32, u64),
+  option.(none, option, some),
   result.(err, ok, result),
   text.(string),
 )
-let env.std.(cmp, num.rational, num.rational.(cause, ratio))
+let env.std.(
+  cmp, num.rational,
+  num.rational.(cause, ratio),
+  num.u128.(negative, positive, side, sign, size, turned),
+  num.u64,
+)
 
 let {pub} interval := (
   least    : ratio,
@@ -21,18 +28,55 @@ let {pub} interval := (
 
 // The interval between two ratios in either order.
 let {pub} between : ratio -> ratio -> interval :=
-  | x y -> interval (least := smaller x y, greatest := larger x y)
+  | x y -> match rational.order x y with
+    | cmp.greater -> interval (least := y, greatest := x)
+    | _           -> interval (least := x, greatest := y)
 
 // The interval of one number.
 let {pub} at : ratio -> interval :=
-  | x -> between x x
+  | x -> interval (least := x, greatest := x)
 
 // The numbers that are at most d away from x.
 let {pub} around : ratio -> ratio -> result interval cause :=
-  | d x -> with attempt
-    let a := (x |> rational.less d)?
-    let b := (x |> rational.plus d)?
-    between a b
+  | d x -> match x |> rational.less d with
+    | err c -> err c
+    | ok a  -> until a (x |> rational.plus d)
+
+let until : ratio -> result ratio cause -> result interval cause :=
+  | a (ok b)  -> ok (between a b)
+  | _ (err c) -> err c
+
+// x + y, as in x |> plus y, and likewise x - y and x * y.
+let {pub} plus : ref interval -> ref interval -> result interval cause :=
+  | y x -> match x.least |> rational.plus y.least with
+    | err c -> err c
+    | ok a  -> until a (x.greatest |> rational.plus y.greatest)
+
+let {pub} less : ref interval -> ref interval -> result interval cause :=
+  | y x -> match x.least |> rational.less y.greatest with
+    | err c -> err c
+    | ok a  -> until a (x.greatest |> rational.less y.least)
+
+// Each of the four products can be the least one, and each can be the greatest.
+let {pub} times : ref interval -> ref interval -> result interval cause :=
+  | y x -> match products y x.least with
+    | err c -> err c
+    | ok a  -> match products y x.greatest with
+      | err c -> err c
+      | ok b  -> ok (hull a b)
+
+let products : ref interval -> ref ratio -> result interval cause :=
+  | y x -> match x |> rational.times y.least with
+    | err c -> err c
+    | ok a  -> until a (x |> rational.times y.greatest)
+
+// The interval from the least end of two to the greatest one.
+let hull : interval -> interval -> interval :=
+  | x y ->
+    interval (
+      least    := smaller x.least y.least,
+      greatest := larger x.greatest y.greatest
+    )
 
 let smaller : ratio -> ratio -> ratio :=
   | x y -> match rational.order x y with
@@ -44,43 +88,13 @@ let larger : ratio -> ratio -> ratio :=
     | cmp.greater -> x
     | _           -> y
 
-// x + y, as in x |> plus y, and likewise x - y and x * y.
-let {pub} plus : ref interval -> ref interval -> result interval cause :=
-  | y x -> with attempt
-    let a := (x.least    |> rational.plus y.least)?
-    let b := (x.greatest |> rational.plus y.greatest)?
-    between a b
-
-let {pub} less : ref interval -> ref interval -> result interval cause :=
-  | y x -> with attempt
-    let a := (x.least    |> rational.less y.greatest)?
-    let b := (x.greatest |> rational.less y.least)?
-    between a b
-
-// Each of the four products can be the least one, and each can be the greatest.
-let {pub} times : ref interval -> ref interval -> result interval cause :=
-  | y x -> with attempt
-    let a := (x.least    |> rational.times y.least)?
-    let b := (x.least    |> rational.times y.greatest)?
-    let c := (x.greatest |> rational.times y.least)?
-    let d := (x.greatest |> rational.times y.greatest)?
-    hull (between a b) (between c d)
-
-// The interval from the least end of two to the greatest one.
-let hull : interval -> interval -> interval :=
-  | x y ->
-    interval (
-      least    := smaller x.least y.least,
-      greatest := larger x.greatest y.greatest
-    )
-
 // Whether x lies in the interval.
 let {pub} has : ref ratio -> ref interval -> bool :=
-  | x bounds ->
-    match (rational.order x bounds.least, rational.order bounds.greatest x) with
-      | (cmp.less, _) -> false
-      | (_, cmp.less) -> false
-      | _             -> true
+  | x bounds -> match rational.order x bounds.least with
+    | cmp.less -> false
+    | _ -> match rational.order bounds.greatest x with
+      | cmp.less -> false
+      | _        -> true
 
 // How far the ends are from each other.
 let {pub} width : ref interval -> result ratio cause :=
@@ -90,22 +104,83 @@ let {pub} width : ref interval -> result ratio cause :=
 // 1. The terms x^n / n! of its series shrink there and take turns in their signs, so
 // two sums that follow one another have the cosine between them.
 let {pub} cos : ratio -> ratio -> result interval cause :=
-  | d x -> with attempt
-    enclosed d x (rational.whole 1) 0
+  | d x -> match squared x with
+    | err c      -> err c
+    | ok (xx, _) -> series 20 d positive xx 0 1 1 1 1
 
-// The same for the sine.
+// The same for the sine. The loop over ratios takes an x whose parts still have a
+// common divisor, since that one can stay in the ends.
 let {pub} sin : ratio -> ratio -> result interval cause :=
-  | d x -> with attempt
-    enclosed d x x 1
+  | d x -> match squared x with
+    | err c      -> err c
+    | ok (xx, 1) -> series 20 d (side x.top) xx 1 1 (size x.top) (size x.top) x.low
+    | ok (xx, _) -> with attempt
+      narrowed 20 d xx x x 1
 
-// The series whose first term is x^n / n!.
-let enclosed : ratio -> ratio -> ratio -> i64 -> interval / fail cause :=
-  | d x first n -> (
-    let square := (x |> rational.times x)?;
-    match rational.order square (rational.whole 1) with
-      | cmp.greater -> fail rational.out_of_range
-      | _           -> narrowed 20 d square first first n
-  )
+// x^2 for an x from -1 to 1, and the common divisor of the parts of x.
+let squared : ref ratio -> result (ratio, u64) cause :=
+  | x -> match u64.gcd (size x.top) x.low with
+    | 0 -> err rational.by_zero
+    | g -> square (div (size x.top) g) (div x.low g) g
+
+let square : u64 -> u64 -> u64 -> result (ratio, u64) cause :=
+  | _ 0 _            -> err rational.by_zero
+  | a b _ when b < a -> err rational.out_of_range
+  | a b g -> match (a * a, checked.mul b b) with
+    | (m, some n) when m < 0x8000000000000000 -> ok (signed positive m n, g)
+    | _                                       -> err rational.out_of_range
+
+// The series after its term x^n / n!, which is term / low, where the sum is sum / low.
+// The sum has the sign s, and low is n! times a power of the low of x. No sum or term
+// is above 1, so while the next low fits in 63 bits, each number here does, and so
+// would each ratio in lowest terms. From there on only those can tell what is out of
+// range.
+let series :
+  u32 -> ratio -> sign -> ratio -> u64 -> u64 -> u64 -> u64 -> u64 ->
+    result interval cause :=
+  | 0 _ _ _ _ _ _ _ _ -> err rational.out_of_range
+  | k d s xx n factorial sum term low ->
+    match lengthened low ((n + 1) * (n + 2)) xx.low with
+      | some below when below < 0x8000000000000000 -> (
+        let both := (n + 1) * (n + 2);
+        let next := term * size xx.top;
+        let more := match n & 2 with
+          | 0 -> sum * (both * xx.low) - next
+          | _ -> sum * (both * xx.low) + next;
+        match rational.order (signed positive next below) d with
+          | cmp.greater ->
+            series (k - 1) d s xx (n + 2) (factorial * both) more next below
+          | _ ->
+            ok (
+              between (lowest s factorial sum low) (
+                lowest s (factorial * both) more below
+              )
+            )
+      )
+      | _ -> with attempt
+        let last := match n & 2 with
+          | 0 -> s
+          | _ -> turned s
+        let start := lowest s factorial sum low
+        narrowed k d xx start (lowest last factorial term low) (i64 (n & 63))
+
+let lengthened : u64 -> u64 -> u64 -> option u64 :=
+  | low m n -> match checked.mul low m with
+    | some a -> checked.mul a n
+    | none   -> none
+
+// A sum or term of the series in lowest terms. Up to its sign, m is a power of the top
+// of x and multiples of the low of x, which share nothing. So m and n can share only
+// what m shares with the factorial in n.
+let lowest : sign -> u64 -> u64 -> u64 -> ratio :=
+  | s factorial m n -> match u64.gcd m factorial with
+    | 0 -> rational.whole 0
+    | g -> signed s (div m g) (div n g)
+
+// The ratio of a size below 2^63 with its sign.
+let signed : sign -> u64 -> u64 -> ratio :=
+  | positive m n -> ratio (top := i64 (m & 0x7fffffffffffffff),     low := n)
+  | negative m n -> ratio (top := 0 - i64 (m & 0x7fffffffffffffff), low := n)
 
 // The term after x^n / n! is that times -x^2 / ((n + 1) (n + 2)). The denominator of
 // the 20th one does not fit.

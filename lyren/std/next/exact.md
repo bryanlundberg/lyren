@@ -118,6 +118,8 @@ value ok "[3973/1200, 4433/1200]"
 
 [bounds.lyr](../../../tests/next/rational/bounds.lyr) has each sign of a product, both
 sides of each end and the inputs without an answer.
+[turned.lyr](../../../tests/next/rational/turned.lyr) has intervals with the greater end
+first, products that fail between two that fit and long series.
 
 ## Decimals
 
