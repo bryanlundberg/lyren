@@ -77,6 +77,11 @@ unit gets wrong.
 - The rest is a name like any other. A pattern inside the clause that binds it hides it
   there, so a call of that name is no call of the rest, as in
   [inner_names.lyr](../../tests/next/handlers/inner_names.lyr).
+- A [guard](../.x/spec/06-guards.md) must leave the rest for the next clause
+  or arm if it fails. The checker rejects a use of the rest in the guard
+  even if a pure function outside the handler has the same name. A pattern
+  inside the guard can still bind that name. See
+  [EFF.HANDLE.201–203](../.x/tests/effects/handlers/promises.lyr).
 - A rest that shares its name with a constructor of the unit is unsupported where a
   pattern in the clause writes the name alone and the declaration around the clause has a
   `let` or a typed input of that name, since the pattern may bind it then.
