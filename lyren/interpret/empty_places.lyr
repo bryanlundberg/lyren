@@ -42,3 +42,121 @@ let first_contents : bytes -> bytes -> u32 -> u32 -> u32 :=
       | _ when opposite (value_kind v held = value_unfilled) -> given
       | _ -> written_as b v (value_first v held) given
   )
+
+// Only a field write needs the record before it has all its values. Wait
+// until the right side has succeeded. A moved owner has no such storage.
+let writable_root : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b v root place at -> (
+    let found := lookup_binding b v root (run_binding_count v);
+    let _     := match true with
+      | _ when found = 0 -> 0
+      | _ when run_binding_state v (found - 1) = held_moved -> (
+        let held := run_binding_value v (found - 1);
+        match true with
+          | _ when place = root -> lacking v lacking_expression at
+          | _ when value_kind v held = value_unfilled ->
+            start_record b v (found - 1) (value_first v held) at
+          | _                                         -> lacking v lacking_expression at
+      )
+      | _                                                   -> 0;
+    match run_halted v with
+      | true  -> 0
+      | false -> evaluate b v root take_loan
+  )
+
+let start_record : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b v index written at -> match record_named b v written alias_limit with
+    | 0     -> lacking v lacking_expression at
+    | found -> (
+      let fields := declared_fields b (run_declaration_value v (found - 1));
+      let chain  := empty_fields b v fields 6 at;
+      let record := new_value v value_record chain (count_chain v chain 0) 1 at;
+      let own    := new_value v value_nominal (found - 1) record no_resource at;
+      match run_halted v with
+        | true  -> 0
+        | false -> (
+          let _ := store_word v (run_binding_row index + 4) own;
+          set_held v index held_owner
+        )
+    )
+
+// A type alias can name the declaration that gives the fields their order.
+let record_named : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b v written left -> match type_named b written with
+    | 0    -> 0
+    | name -> match lookup_declaration b v name with
+      | 0     -> 0
+      | found -> (
+        let declared := run_declaration_value v (found - 1);
+        match true with
+          | _ when record_declaration b declared -> found
+          | _ when left = 0 -> 0
+          | _               -> record_named b v declared (left - 1)
+      )
+
+// Zero is the same missing field that release_field leaves after a move.
+// No default initializer runs and there is nothing to drop in that field.
+let empty_fields : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b v field left at -> match field with
+    | 0               -> 0
+    | _ when left = 0 -> lacking v lacking_expression at
+    | _ -> (
+      let rest := empty_fields b v (next_sibling b field) (left - 1) at;
+      new_value v value_field 0 rest (field_label b field) at
+    )
+
+// The last word of an unfinished record starts at 1. Each of the checker's
+// six field numbers takes three bits, newest first at the low end. A write
+// replaces any earlier acquisition of the same field. Once every field is
+// present the word stays zero, even if a field moves out later.
+let record_write : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | v record field made at -> (
+    let changed := with_word v record 4 made at;
+    let order   := value_third v record;
+    match true with
+      | _ when order = 0    -> changed
+      | _ when run_halted v -> 0
+      | _ -> (
+        let i    := field_number v (value_first v record) field 0;
+        let next := match missing_field v made with
+          | true  -> 8 * without_field order i + i
+          | false -> 0;
+        let _ := store_word v (changed + 12) next;
+        changed
+      )
+  )
+
+let field_number : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | v link field i -> match link = field with
+    | true  -> i
+    | false -> field_number v (value_second v link) field (i + 1)
+
+let missing_field : bytes -> u32 -> bool :=
+  | v link -> match link with
+    | 0 -> false
+    | _ when value_first v link = 0 -> true
+    | _                             -> missing_field v (value_second v link)
+
+let without_field : u32 -> u32 -> u32 :=
+  | order i -> match order with
+    | 1 -> 1
+    | _ when order % 8 = i -> order / 8
+    | _                    -> 8 * without_field (order / 8) i + order % 8
+
+// Before publication there is no whole owner. A moved field holds zero,
+// so it contributes no drop when walking the acquisitions backwards.
+let unfinished_record : bytes -> u32 -> bool :=
+  | v value -> match value_third v value = no_resource with
+    | false -> false
+    | true  -> match value_kind v (value_second v value) = value_record with
+      | false -> false
+      | true  -> 0 < value_third v (value_second v value)
+
+let drop_unfinished : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b v first order at -> match order with
+    | 1 -> 0
+    | _ -> (
+      let field := field_at v first (order % 8);
+      let _     := drop_value b v (value_first v field) at;
+      drop_unfinished b v first (order / 8) at
+    )

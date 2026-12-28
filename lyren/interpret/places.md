@@ -20,6 +20,14 @@ the other field. The result `mut {r} u32` of `| p -> p.y` or `| xs i ->
 xs[i].y` is such a loan as well. The checker tells where, and without its answers such a
 result is unsupported, since a copy would lose the writes.
 
+On the first successful field write to a [record that began empty](../elaborate/updates.md#places-without-a-first-value),
+the evaluator makes its chain of fields with zero for each absent value. The
+record tracks the order of acquisition until the last hole is filled. Leaving
+early drops just the live fields, newest first. After that last write the
+record owns its fields in declaration order, even across a later field move.
+[MEM.PLACE.211 and 212](../.x/tests/ownership/places/empty_fields.lyr)
+distinguish the two orders.
+
 ## Uses beside a loan
 
 The record that such a loan names stays in the root, so in `take a.x a` the second
