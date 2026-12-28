@@ -98,10 +98,10 @@ lyr check --dependent --allow-axioms root.one,root.another assumed.lyr
 The first command fails at the imported axiom (E69). An allowlist names only
 whole declarations, separated by commas, with no spaces. The last file uses
 `root.name`. An import uses the full header path, even after a local alias.
-A grant applies to this invocation, including uses in the transitive imports.
-There is no persistent package grant. Every declaration of an axiom needs
-permission, used or not. Even with a grant, a missing signature, a level
-value or a declaration registered as implicit evidence fails. Search can use
+These examples are outside every package. Each command authorizes only
+that invocation, including its transitive imports. Every axiom declaration
+needs permission, even when unused. The checker always rejects a missing
+signature, a level value or a registered axiom. Search can use
 a separately checked, registered lemma that depends on the axiom.
 
 Both allowed commands print one tab-separated line per declaration, in check
@@ -113,11 +113,49 @@ levels at the site of application, so a level bound there can remain symbolic
 when a later declaration inherits the dependency. A mutual group shares the
 dependencies of all its members. No entries are printed on rejection.
 
+### Package policies
+
+Inside a [package](../../std/build/README.md), list the permitted axioms in
+its `.config.lyr`. For example, if `app/use.lyr` imports a lemma depending
+on `admit` in `kit/law.lyr`, include the following field in **both** packages.
+
+```lyren
+let env.std.build.(package)
+
+let {pub} project := package (axioms := ["env.deps.kit.law.admit"],)
+```
+
+Use the [module name](../../build/packages.md#modules) even for the file
+under test. In a standalone package the member is `package`. Each child in
+`packages` has its own list. Omitting `axioms` permits nothing. The driver
+consults the package of the last file and that of each axiom declaration
+in the unit. A grant in the former alone cannot authorize an unowned file.
+
+```sh
+lyr check --dependent app/use.lyr
+lyr types --dependent --allow-axioms package app/use.lyr
+lyr check --dependent --allow-axioms root.admit kit/law.lyr
+```
+
+The first command still rejects the axiom. The second explicitly selects
+the package list. The third selects a subset by the names in the report.
+The driver resolves `root.admit` against the module of the last file, so
+`kit/twin.lyr` would need its own entry. An explicit list cannot extend a
+package's grants. Outside packages, `package` grants nothing and explicit
+names still work subject to any defining package's list.
+
+`lyr pkg list` shows the [rows](../build/README.md) that `lyr pkg lock`
+records. The [module tests](../../build/tests/modules.lyr) remove a grant
+after planning and check both the new rejection and the stale lock.
+
+### Audit request
+
 The driver sends `L`, the decimal byte count of the joined unit, LF, that
 unit, one space and the policy. This request has no accepted prefix and
 neither reads nor writes the ordinary proof cache. It checks every body,
 including opaque ones, in one arena (65,535 source bytes, E39 on overflow).
-This trades reuse for a new check on every change of inputs or policy.
+The driver looks up a given imported file's policy at most once per audit.
+Every invocation checks the unit again with the current permissions.
 The ledger is an invocation report, not a serialized proof or an executable
 interface. The tests repeat ordinary checks after a successful audit.
 

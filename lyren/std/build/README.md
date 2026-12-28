@@ -30,7 +30,7 @@ name is immaterial.
 
 | Value | Fields | Meaning |
 | --- | --- | --- |
-| `package` | `targets`, `packages`, `variants`, `dialect` | All targets in the order of the build plan, the nested packages, the [directories of variants](../../build/packages.md#modules) and the [dialect](../../build/next.md#dialects) of the sources, `full` or `s0` |
+| `package` | `targets`, `packages`, `variants`, `dialect`, `axioms` | All targets in the order of the build plan, the nested packages, the [directories of variants](../../build/packages.md#modules) and the [dialect](../../build/next.md#dialects) of the sources, `full` or `s0` |
 | `lib` | `name`, `source`, `deps` | Code that other targets join |
 | `binary` | `name`, `source`, `deps` | A program |
 | `suite` | `name`, `source`, `deps` | A test suite |
@@ -62,6 +62,10 @@ let facade        := lib (name := "facade", deps := [constant])
 
 let {pub} project := package (targets := [constant, facade])
 ```
+
+`axioms` lists the absolute names that a [dependent audit](../../compiler/dependent/modules.md#package-policies)
+may admit with `--allow-axioms`. It defaults to `[]` and never enables admissions
+in ordinary checks.
 
 ### Nested packages
 

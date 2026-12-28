@@ -102,6 +102,13 @@ A package that names its [dialect](../../build/next.md#dialects) has the row
 `dialect	full` or `dialect	s0` in front of these. A workspace has that row behind
 the one of its cache. No plan depends on it.
 
+Each name in `axioms` adds one `axiom` row with that name in the second
+field, after the optional dialect and before variants. Use an absolute name
+such as `env.deps.kit.law.admit` or `env.std.proof.law`. A relative name,
+wildcard or malformed component fails with C5 and a duplicate with C6.
+These rows enter the lock and the [assumption audit](../dependent/modules.md#package-policies).
+The planner skips them.
+
 No row names what a library offers. The
 [sources](../../build/packages.md#public-names-of-a-library) say it.
 

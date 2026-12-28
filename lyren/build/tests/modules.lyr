@@ -13,6 +13,7 @@ let main : u32 -> u32 :=
     let _      := variant_cases driver work;
     let _      := directory_cases driver work;
     let _      := package_cases driver work;
+    let _      := axiom_cases driver work;
     let _      := join_cases (copy_fixture work "modules" "module joins");
     let _      := order_cases driver work;
     let _      := refusal_cases driver (copy_fixture work "modules" "module names") 0;
@@ -303,4 +304,93 @@ let word_reported : u32 -> u32 -> bytes -> bytes -> bytes -> u32 :=
     let _     := edit dir "app/printer.lyr" old new;
     let place := append_text "app/printer.lyr:" report;
     refuses driver dir "\tcheck\tapp/printer.lyr" place
+  )
+
+// Check both ends of an import and edit a policy after the planner has
+// cached it. The opaque lemma still depends on the axiom.
+let axiom_cases : u32 -> u32 -> u32 :=
+  | driver work -> (
+    let dir   := copy_fixture work "modules" "module axioms";
+    let first := literal "let {pub} admit : 1 = 0 := axiom\n\n";
+    let law   := append first (literal "let {pub} closed : 1 = 0 := opaque admit\n");
+    let _     := save (under dir "kit/law.lyr")  law;
+    let _     := save (under dir "kit/twin.lyr") law;
+    let use   := literal "let env.deps.kit.law.(closed)\n\nlet used := closed\n";
+    let _     := save (under dir "app/use.lyr") use;
+    let audit := "\ttypes\t--dependent\t--allow-axioms\tpackage\tapp/use.lyr";
+    let names := "\tcheck\t--dependent\t--allow-axioms\tenv.deps.kit.law.admit";
+    let exact := append_text names "\tapp/use.lyr";
+    let deny  := "error[E69]";
+    let _     := refuses driver dir exact deny;
+    let allow := "axioms := [\"env.deps.kit.law.admit\"],";
+    let tail  := append_text allow "\n)";
+    let _     := edit dir "kit/.config.lyr" "\n)" tail;
+    let _     := refuses driver dir audit deny;
+    let _     := refuses driver dir exact deny;
+    let local := "\ttypes\t--dependent\t--allow-axioms\troot.admit\t";
+    let one   := "root.admit\t(1 = 0)\troot.admit\t-\n";
+    let two   := "root.closed\t(1 = 0)\troot.admit\t-\n";
+    let shown := append_text one two;
+    let _     := prints driver dir (append_text local "kit/law.lyr") shown;
+    let _     := refuses driver dir (append_text local "kit/twin.lyr") deny;
+    let all   := "\ttypes\t--dependent\t--allow-axioms\tpackage\t";
+    let _     := prints driver dir (append_text all "kit/law.lyr") shown;
+    let _     := refuses driver dir (append_text all "kit/twin.lyr") deny;
+    let last  := "\"system\", \"host\"],\n";
+    let _     := edit dir "app/.config.lyr" last (append_text last allow);
+    let _     := answered driver dir "\tplan" 0;
+    let (graph, _) := answered driver dir "\tpkg\tlist" 0;
+    let _ := reports graph "package\tkit\naxiom\tenv.deps.kit.law.admit\n";
+    let _ := answered driver dir "\tpkg\tlock" 0;
+    let _ := prints driver dir "\tpkg\tverify" "";
+    let _ := imported_axioms driver dir audit exact;
+    let _ := edit dir "kit/.config.lyr" allow "";
+    let _ := refuses driver dir "\tpkg\tverify" "Stale lyr.lock";
+    let _ := refuses driver dir audit deny;
+    let _ := refuses driver dir exact deny;
+    let _ := nested_axioms driver dir law shown;
+    policy_errors driver dir allow
+  )
+
+let imported_axioms : u32 -> u32 -> bytes -> bytes -> u32 :=
+  | driver dir audit exact -> (
+    let dep   := "\t(1 = 0)\tenv.deps.kit.law.admit\t-\n";
+    let first := append_text "env.deps.kit.law.admit"  dep;
+    let next  := append_text "env.deps.kit.law.closed" dep;
+    let last  := append_text "root.used" dep;
+    let shown := append_text first (append_text next last);
+    let _     := prints driver dir audit shown;
+    let _     := prints driver dir exact shown;
+    let _     := refuses driver dir "\tcheck\t--dependent\tapp/use.lyr" "error[E69]";
+    let _     := refuses driver dir "\ttypes\t--dependent\tapp/use.lyr" "error[E69]";
+    let wrong := "\tcheck\t--dependent\t--allow-axioms\troot.admit\tapp/use.lyr";
+    refuses driver dir wrong "error[E69]"
+  )
+
+// A child package makes its own decision even when the parent lists the axiom.
+let nested_axioms : u32 -> u32 -> u32 -> bytes -> u32 :=
+  | driver dir law shown -> (
+    let _     := save (under dir "app/host/law.lyr") law;
+    let audit := "\tcheck\t--dependent\t--allow-axioms\tpackage\tapp/host/law.lyr";
+    let name  := "env.deps.app.host.law.admit";
+    let _     := edit dir "app/.config.lyr" "env.deps.kit.law.admit" name;
+    let _     := refuses driver dir audit "error[E69]";
+    let allow := "], axioms := [\"env.deps.app.host.law.admit\"])";
+    let _     := edit dir "app/host/.config.lyr" "])" allow;
+    let _     := edit dir "app/.config.lyr" name "env.deps.kit.law.admit";
+    prints driver dir audit shown
+  )
+
+let policy_errors : u32 -> u32 -> bytes -> u32 :=
+  | driver dir allow -> (
+    let path := "app/.config.lyr";
+    let bad  := "axioms := [\"root.admit\"],";
+    let _    := edit dir path allow bad;
+    let _    := refuses driver dir "\tplan" "error[C5]";
+    let _    := edit dir path "root.admit" "env.deps.kit.law.*";
+    let _    := refuses driver dir "\tplan" "error[C5]";
+    let _    := edit dir path "env.deps.kit.law.*" "env.deps.kit";
+    let _    := refuses driver dir "\tplan" "error[C5]";
+    let _    := edit dir path "env.deps.kit" "env.deps.kit.a\", \"env.deps.kit.a";
+    refuses driver dir "\tplan" "error[C6]"
   )

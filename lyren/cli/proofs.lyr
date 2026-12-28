@@ -10,7 +10,7 @@
 // two that have seen it.
 let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
-let env.s0.mem.(alloc, bytes, get)
+let env.s0.mem.(alloc, bytes, get, size)
 
 // A dependent file as the last one of its unit: the table of the files and their text.
 let proof := new (bytes, u32)
@@ -266,7 +266,7 @@ let audit_options : u32 -> u32 :=
   | at -> match matches (option at) "--allow-axioms" with
     | false -> audit_file at (literal "")
     | true  -> match option (at + 1) with
-      | 0     -> wants "a comma-separated list of qualified axiom names"
+      | 0     -> wants "package or a comma-separated list of qualified axiom names"
       | names -> audit_file (at + 2) names
 
 let audit_file : u32 -> u32 -> u32 :=
@@ -280,7 +280,8 @@ let audit_file : u32 -> u32 -> u32 :=
       let one := proof_of path (source_file path);
       let proof (files, unit) := one;
       let count   := append (digits (length unit)) (lf 0);
-      let policy  := append (literal " ") names;
+      let grants  := audit_grants files path names;
+      let policy  := append (literal " ") grants;
       let request := cat (literal "L") count (append unit policy);
       match end_of (run_image (tool "specialize") request) with
         | stopped finding -> show_finding files finding
@@ -289,3 +290,162 @@ let audit_file : u32 -> u32 -> u32 :=
           out answer
         )
     )
+
+// One slot per imported file holds its policy for this audit. The last
+// file has its own absolute module name and policy. Zero denotes a file
+// outside every package, distinct from a package with no axiom rows.
+let audit_scope := new (bytes, bytes, u32, u32)
+
+let audit_grants : bytes -> u32 -> u32 -> u32 :=
+  | files path names -> match length names with
+    | 0 -> names
+    | _ -> (
+      let rows  := axiom_rows path;
+      let own   := append (literal "env.") (module_path path path);
+      let scope := audit_scope (files, alloc (4 * modules_of files), own, rows);
+      match matches names "package" with
+        | true  -> configured_grants scope (buffer rows) 0 0
+        | false -> requested_grants scope (buffer names) 0 (length names) 0
+    )
+
+// Only the command can use root. A persistent grant for the last module
+// becomes root.name just for this request to the kernel.
+let configured_grants : audit_scope -> bytes -> u32 -> u32 -> u32 :=
+  | scope b i found -> match get (b, i) with
+    | 0 -> found
+    | _ -> (
+      let end  := line_end b i;
+      let more := match column_is b i "axiom" with
+        | true  -> grant scope true (column b (stop b i + 1)) found
+        | false -> found;
+      configured_grants scope b (end + 1) more
+    )
+
+let requested_grants : audit_scope -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | scope b i n found -> match i < n with
+    | false -> found
+    | true  -> (
+      let end  := find_byte b i n 44;
+      let more := grant scope false (record_bytes b i end) found;
+      requested_grants scope b (end + 1) n more
+    )
+
+let grant : audit_scope -> bool -> u32 -> u32 -> u32 :=
+  | scope configured name found -> (
+    let audit_scope (_, _, own, rows) := scope;
+    let at := axiom_leaf (buffer name) (length name);
+    match at with
+      | 0 -> found
+      | _ -> (
+        let module := slice name 0 (at - 1);
+        let local  := match configured with
+          | true  -> same module own
+          | false -> matches module "root";
+        let suffix := slice name (at - 1) (length name);
+        let full   := match local with
+          | true  -> append own suffix
+          | false -> name;
+        let allowed := match configured with
+          | true  -> true
+          | false -> permits rows full;
+        match allowed with
+          | false -> found
+          | true  -> match local with
+            | true  -> add_grant found (append (literal "root") suffix)
+            | false -> imported_grant scope module full found
+      )
+  )
+
+let axiom_leaf : bytes -> u32 -> u32 :=
+  | b end -> match end with
+    | 0 -> 0
+    | _ when get (b, end - 1) = 46 -> end
+    | _                            -> axiom_leaf b (end - 1)
+
+// Match the header the driver supplied. No grant for an absent module
+// reaches the kernel. A package needs a second grant from the actual owner.
+let imported_grant : audit_scope -> u32 -> u32 -> u32 -> u32 :=
+  | scope module name found -> match starts module "env." with
+    | false -> found
+    | true  -> (
+      let audit_scope (files, slots, _, rows) := scope;
+      let header := header_of (slice module 4 (length module));
+      let end    := defining_file files (size slots / 4) header;
+      match end with
+        | 0 -> found
+        | _ -> match import_policy files slots (end - 1) with
+          | 0 when rows = 0 -> add_grant found name
+          | 0               -> found
+          | owner when permits owner name -> add_grant found name
+          | _                             -> found
+    )
+
+let defining_file : bytes -> u32 -> u32 -> u32 :=
+  | files end header -> match end with
+    | 0 -> 0
+    | _ when same (load_word files (12 * end - 4)) header -> end
+    | _ -> defining_file files (end - 1) header
+
+// Several axioms from one imported module need only one configuration
+// evaluation. Save one plus the handle, so even an unowned file is known.
+let import_policy : bytes -> bytes -> u32 -> u32 :=
+  | files slots i -> match load_word slots (4 * i) with
+    | 0     -> (
+      let rows := axiom_rows (load_word files (12 * i));
+      let _    := store_word slots (4 * i) (rows + 1);
+      rows
+    )
+    | known -> known - 1
+
+let add_grant : u32 -> u32 -> u32 :=
+  | found name -> match found with
+    | 0 -> name
+    | _ -> cat found (literal ",") name
+
+let permits : u32 -> u32 -> bool :=
+  | rows full -> match rows with
+    | 0 -> true
+    | _ -> policy_field (buffer rows) 0 "axiom" full
+
+let policy_field : bytes -> u32 -> bytes -> u32 -> bool :=
+  | b i tag name -> match get (b, i) with
+    | 0 -> false
+    | _ -> (
+      let found := match column_is b i tag with
+        | true  -> same (column b (stop b i + 1)) name
+        | false -> false;
+      match found with
+        | true  -> true
+        | false -> policy_field b (line_end b i + 1) tag name
+    )
+
+// Follow only declared children on the way to this file. A directory
+// with a stray configuration cannot replace the owning package's policy.
+let axiom_rows : u32 -> u32 :=
+  | path -> (
+    let (dir, owner, below, from) := member_site path;
+    match owner with
+      | 0 -> 0
+      | _ -> package_policy dir owner below from
+  )
+
+let package_policy : u32 -> u32 -> u32 -> u32 -> u32 :=
+  | dir owner below from -> (
+    let path := relative_path dir (slice below 0 from |> beside_config);
+    let rows := match path with
+      | 0 -> fail "Cannot read the package axiom policy."
+      | _ -> member_rows dir owner path (file path);
+    let b   := buffer below;
+    let end := component_end b from;
+    match get (b, end) with
+      | 47 -> (
+        let child := slice below from end;
+        match policy_field (buffer rows) 0 "child" child with
+          | false -> rows
+          | true  -> (
+            let inner := cat owner (literal "/") child;
+            package_policy dir inner below (end + 1)
+          )
+      )
+      | _  -> rows
+  )

@@ -95,23 +95,28 @@ let {pub} both : comparison -> comparison -> comparison :=
     | same      -> second
     | different -> different
 
-// Names become labels and row fields, so they use identifier bytes only.
+// Labels are identifiers. Package paths separate them with slashes, and
+// qualified declarations with dots. No input byte matches 256.
 let {pub} checked_name : bytes -> u32 :=
-  | text -> name_from text 0 starting
+  | text -> name_from text 0 starting 256
 
-let name_from : bytes -> u32 -> position -> u32 :=
-  | text i at -> match size text - i with
+let {pub} checked_package : bytes -> u32 :=
+  | text -> name_from text 0 starting 47
+
+let name_from : bytes -> u32 -> position -> u32 -> u32 :=
+  | text i at split -> match size text - i with
     | 0 -> checked_end text at
+    | _ when get (text, i) = split -> (
+      let _ := checked_end text at;
+      name_from text (i + 1) starting split
+    )
     | _ -> match character_of (get (text, i)) with
-      | letter    -> name_from text (i + 1) inside
-      | digit     -> (
+      | letter -> name_from text (i + 1) inside split
+      | digit  -> (
         let _ := checked_end text at;
-        name_from text (i + 1) inside
+        name_from text (i + 1) inside split
       )
-      | slash     -> refuse_field 5 text
-      | separator -> refuse_field 5 text
-      | printable -> refuse_field 5 text
-      | forbidden -> refuse_field 5 text
+      | _      -> refuse_field 5 text
 
 let checked_end : bytes -> position -> u32 :=
   | text at -> match at with
@@ -132,28 +137,6 @@ let character_of : u32 -> character :=
     | _ when x - 48 < 10 -> digit
     | _ when x - 32 < 95 -> printable
     | _                  -> forbidden
-
-// A nested package is named by the way to it, as std/num is for the
-// package num of std. Each part is a name.
-let {pub} checked_package : bytes -> u32 :=
-  | text -> package_from text 0 starting
-
-let package_from : bytes -> u32 -> position -> u32 :=
-  | text i at -> match size text - i with
-    | 0 -> checked_end text at
-    | _ -> match character_of (get (text, i)) with
-      | letter    -> package_from text (i + 1) inside
-      | digit     -> (
-        let _ := checked_end text at;
-        package_from text (i + 1) inside
-      )
-      | slash     -> (
-        let _ := checked_end text at;
-        package_from text (i + 1) starting
-      )
-      | separator -> refuse_field 5 text
-      | printable -> refuse_field 5 text
-      | forbidden -> refuse_field 5 text
 
 // A source path is a nonempty run of printable bytes other than space. The
 // planner checks the path structure itself.
@@ -348,16 +331,19 @@ let {pub} publish : request -> package -> u32 :=
       packages := children,
       variants := places,
       dialect  := spoken,
+      axioms   := names,
     ) := value;
     let _ := checked_targets items;
     let _ := resolved_targets items items;
-    let _ := checked_children children;
+    let _ := checked_names false children;
+    let _ := checked_names true  names;
     let _ := checked_variants places;
     let _ := row "package" [label];
     let _ := dialect_row spoken;
-    let _ := variant_rows places;
+    let _ := named_rows "axiom"    names;
+    let _ := named_rows "variants" places;
     let _ := target_rows label items;
-    child_rows children
+    named_rows "child" children
   )
 
 let checked_targets : [target] -> u32 :=
@@ -515,16 +501,38 @@ let kind_text : kind -> bytes :=
     | generated_row -> "generate"
     | external_row  -> "external"
 
-// A nested package lies in the directory of its name, so each one is
-// listed once (C6).
-let checked_children : [bytes] -> u32 :=
-  | items -> match items with
+// Both child names and the qualified names of axioms must be unique.
+let checked_names : bool -> [bytes] -> u32 :=
+  | qualified items -> match items with
     | [] -> 0
     | [name, ..rest] -> (
-      let _ := checked_name name;
+      let _ := match qualified with
+        | true  -> checked_axiom name
+        | false -> checked_name  name;
       let _ := name |> once_among rest 6;
-      checked_children rest
+      checked_names qualified rest
     )
+
+// The last file of an audit has the temporary name root. It must never
+// designate axioms in a persistent list shared by several source files.
+let checked_axiom : bytes -> u32 :=
+  | text -> match size text with
+    | n when n < 9 -> refuse_field 5 text
+    | _ -> match compare_bytes text "env.std." 8 with
+      | same -> name_from text 8 starting 46
+      | different -> match compare_bytes text "env.deps." 9 with
+        | different -> refuse_field 5 text
+        | same -> (
+          let _ := name_from text 9 starting 46;
+          require_member text 9
+        )
+
+// Even a declaration in the root module of a dependency needs its member.
+let require_member : bytes -> u32 -> u32 :=
+  | text i -> match size text - i with
+    | 0 -> refuse_field 5 text
+    | _ when get (text, i) = 46 -> 0
+    | _                         -> require_member text (i + 1)
 
 let once_among : [bytes] -> u32 -> bytes -> u32 :=
   | texts code text -> match texts with
@@ -570,12 +578,12 @@ let {pub} dialect_row : dialect -> u32 :=
     | full   -> row "dialect" ["full"]
     | s0     -> row "dialect" ["s0"]
 
-let variant_rows : [bytes] -> u32 :=
-  | places -> match places with
+let named_rows : bytes -> [bytes] -> u32 :=
+  | tag items -> match items with
     | [] -> 0
-    | [place, ..rest] -> (
-      let _ := row "variants" [place];
-      variant_rows rest
+    | [name, ..rest] -> (
+      let _ := row tag [name];
+      named_rows tag rest
     )
 
 let target_rows : bytes -> [target] -> u32 :=
@@ -620,15 +628,6 @@ let dependency_rows : bytes -> bytes -> [target] -> u32 :=
       let _ := host_text name;
       let _ := write 10;
       dependency_rows owner label rest
-    )
-
-// The driver takes the child rows out and reads those packages next.
-let child_rows : [bytes] -> u32 :=
-  | items -> match items with
-    | [] -> 0
-    | [name, ..rest] -> (
-      let _ := row "child" [name];
-      child_rows rest
     )
 
 let version_part : bytes -> u32 -> position -> u32 :=

@@ -63,8 +63,8 @@ and reports the claim that needs a unique witness. For a family application,
 belongs to the family or type owner. Other modules can pass a proof explicitly.
 E36 distinguishes missing, ambiguous and cyclic evidence. The [assumption
 audit](../lyren/compiler/dependent/modules.md#assumption-audits) checks the whole
-unit with an invocation allowlist. Persistent package policy and independent
-verification of exported ledgers remain open. [Boolean induction](../lyren/compiler/dependent/sums.md#booleans)
+unit. `--allow-axioms package` checks both [package policies](../lyren/compiler/dependent/modules.md#package-policies).
+Independent ledger verification remains open. [Boolean induction](../lyren/compiler/dependent/sums.md#booleans)
 supports decidable equality and the [first model](../lyren/compiler/dependent/judgments.md)
 checks dependent functions and booleans in Lyren.
 See [#4838](https://github.com/ubugeeei-prod/lyren/issues/4838) for the remaining work.
