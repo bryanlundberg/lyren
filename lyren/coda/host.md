@@ -5,6 +5,7 @@
 | In the source | In the module |
 | --- | --- |
 | `print`, `print_error`, `write_output` and `write_error` of [`env.std.host`](../std/next/host.md), and any [operation](../elaborate/host.md) `give_text` or `give_bytes` | A call of `rt_give`, which answers 0 or the number of the error |
+| `argument` | A call of `rt_argument`, which answers the place of a text or 0 |
 
 [host.lyr](host.lyr) has the imports and the calls and [host_rt.lyr](host_rt.lyr) the functions
 behind them. A function stands in the module only if something calls it.
@@ -50,8 +51,29 @@ closed pipe as it is. So an `M` behind the `P` of the request asks for a module 
 `write`, `__error` and `memcpy` of C instead, as the `M` of the
 [lifter](../../coda/lift/README.md#on-macos) does. Such a module has no `send` at all.
 
+## Arguments
+
+`rt_argument` asks the [services of the process](../../coda/graph/imports.md#services-of-the-process),
+checks that the argument is UTF-8 and copies it to a record like that of a literal. The
+records have 128 pages of their own behind the heap, which cost nothing until something is
+written there. Each argument is copied once, when the program first asks for it. So a loop
+that asks again takes no room, and no text of an argument ever goes back.
+
+| | |
+| --- | --- |
+| No argument has this index | `none`, also for 4294967295, whose next number is that of the program's name |
+| It is no UTF-8 | `An argument is not text`, status 1 |
+| The 128 pages are full | `Not completed: the text space is full`, status 3. Linux passes 6 MiB at most and macOS 1 MiB, so this does not happen there |
+
+The lowerers for the six Linux processors and for macOS have these services and `send`.
+`compile_wasi` has the services and no `send`, so it answers `unsupported instruction`. All
+others answer `unsupported imports` for arguments.
+
 ## For texts made at run time
 
 A text is one address, of its length and its bytes, and these functions ask for nothing else.
-So `print "${n}"` needs only the text. `rt_give` reads its bytes during the call, so a text may end right
-behind it.
+So `print "${n}"` needs only the text. Whoever gives texts an owner has to know two things:
+
+- A literal lies in front of the heap and the text of an argument behind it. Neither may go
+  back, so a drop has to compare the address with both ends of the heap first.
+- `rt_give` reads its bytes during the call, so a text may end right behind it.

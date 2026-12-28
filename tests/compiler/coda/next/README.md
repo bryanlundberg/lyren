@@ -322,8 +322,9 @@ Suite 75 tests [`next_coda`](../../../../lyren/coda/README.md) end-to-end.
    [host_programs.lyr](host_programs.lyr) runs it with the words behind its name. It also
    lowers each for macOS, where the module may have no `send`. `host_streams` has both
    streams in the order of the calls, `host_names` two functions with the names of symbols
-   of C.
-   [A transcript](../../../next/host/transcript.txt) runs `written` both ways: with
+   of C, `host_not_text` an argument that
+   is no UTF-8, and `host_beside_memory` arguments beside literals, frames and boxes.
+   [Transcripts](../../../next/host/transcript.txt) run `written` and `words` both ways: with
    `--memory` a program goes through the generator.
    [entry_refusals.lyr](entry_refusals.lyr) holds
    what Program mode refuses. Missing or non-unit `main` entries and non-printable

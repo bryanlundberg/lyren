@@ -43,7 +43,7 @@ internally, and emits only `"main"` (`() -> ()`) as the module's export:
   `invalid_shift`, `bounds`, `out_of_range`, `oom`, and printable user failures)
   writes `main failed with <value>\n` to stderr via `send` on stream 2
   (preserving order behind `write`) and ends with `stop 1`.
-- A `main` with `io` can write to both streams, see
+- A `main` with `io` can write to both streams and read its arguments, see
   [host.md](host.md).
 
 Any missing or non-unit entry, or non-printable result or failure payload,
