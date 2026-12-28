@@ -239,7 +239,8 @@ These operations put a value in a place and ask for no step, so they take no suc
 - `mem.swap`, `mem.replace` and the operations of `cell`.
 - A write of a whole record or product that holds one. Write the field.
 - A type parameter, as in `put : mut a -> a -> ()`. One that its function only hands on may
-  stand for such a type, see [forwarding.lyr](forwarding.lyr).
+  stand for such a type, see [forwarding.lyr](forwarding.lyr). Braces ask the same, as in
+  [`put {a := phase}`](../../tests/soundness/types/stepped_in_braces.lyr).
 - The payload of a declared sum, and the field of a record with type parameters that
   states such a type.
 
