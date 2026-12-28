@@ -7,12 +7,11 @@
 // Lines and columns count from 1, and a column counts characters. A line ends at a line
 // feed. No offset is wrong: one inside of a character stands for its start, and one
 // behind the end for the end. at and line copy nothing, and mark builds a text.
+let env.core.array.(slice)
+let env.core.bool.(false, true)
 let env.core.num.(u32)
-let env.core.option.(none, some)
 let env.core.result.(err, ok)
-let env.core.text.(str, string)
-let env.std.text
-let env.std.text.utf8
+let env.core.text.(bytes, str, string)
 
 let {pub} spot := (
   line   : u32,
@@ -22,50 +21,121 @@ let {pub} spot := (
 // The line and the column of an offset. The place of a line feed is behind the last
 // character of its line.
 let {pub} at : u32 -> str -> spot :=
-  | offset whole -> match utf8.within offset whole with
-    | (front, _) ->
-      spot (
-        line   := text.split "\n" more 0 front,
-        column := utf8.count (tail front) + 1,
-      )
+  | offset whole -> (
+    let data  := str.bytes whole;
+    let front := prefix (stop offset data) data;
+    lines_from (slice.len front) 0 1 front
+  )
 
 // The line around an offset, without its end, which is a line feed or a carriage return
 // and a line feed.
 let {pub} line : u32 -> str -> str :=
-  | offset whole -> match utf8.within offset whole with
-    | (front, rest) -> (
-      let from := str.len front - str.len (tail front);
-      let to   := str.len front + str.len (head rest);
-      let all  := between from to whole;
-      match text.drop_end "\r" all with
-        | none       -> all
-        | some short -> short
-    )
+  | offset whole -> (
+    let data := str.bytes whole;
+    let at   := clamp offset (slice.len data);
+    let from := line_start at data;
+    let to   := trim_return from (next_nl at data) data;
+    between from to whole
+  )
 
 // What points at an offset when it stands below the line: blanks and then ^. A tab
 // before the offset stays a tab, so the mark is right at every width of a tab.
 let {pub} mark : u32 -> str -> string :=
-  | offset whole -> match utf8.within offset whole with
-    | (front, _) -> "${utf8.fold blank "" (tail front)}^"
+  | offset whole -> (
+    let data  := str.bytes whole;
+    let limit := stop offset data;
+    let from  := line_start limit data;
+    mark_from from 0 (prefix limit data) ""
+  )
 
-let more : u32 -> str -> u32 :=
-  | n _ -> n + 1
+// The start of the character at offset, or the end when offset is not before it.
+let stop : u32 -> bytes -> u32 :=
+  | offset data when offset < slice.len data -> start 3 offset data
+  | _ data -> slice.len data
 
-let blank : string -> u32 -> string :=
-  | made 9 -> "${made}\t"
-  | made _ -> "${made} "
+// The offset at which the character of the byte at an offset starts. It is at most
+// three bytes before. Mirrors start in env.std.text.utf8.
+let start : u32 -> u32 -> bytes -> u32 :=
+  | 0 at _ -> at
+  | n at data when at < slice.len data -> (
+    match data[at] & 192 with
+      | 128 -> start (n - 1) (at - 1) data
+      | _   -> at
+  )
+  | _ at _ -> at
 
-// What stands behind the last line feed.
-let tail : str -> str :=
-  | front -> match text.cut_last "\n" front with
-    | none            -> front
-    | some (_, short) -> short
+let clamp : u32 -> u32 -> u32 :=
+  | offset len when offset < len -> offset
+  | _ len -> len
 
-// What stands before the first end of a line.
-let head : str -> str :=
-  | rest -> match text.cut "\n" rest with
-    | none            -> rest
-    | some (short, _) -> short
+let prefix : u32 -> bytes -> bytes :=
+  | limit data when limit ≤ slice.len data -> data[0..limit]
+  | _ data -> data
+
+// left counts bytes, which are at least as many as the line feeds.
+let lines_from : u32 -> u32 -> u32 -> bytes -> spot :=
+  | 0 at ln data -> spot (line := ln, column := heads at 0 data + 1)
+  | left at ln data when at < slice.len data -> (
+    let found := next_nl at data;
+    match found < slice.len data with
+      | true  -> lines_from (left - 1) (found + 1) (ln + 1) data
+      | false -> spot (line := ln, column := heads at 0 data + 1)
+  )
+  | _ at ln data -> spot (line := ln, column := heads at 0 data + 1)
+
+// A loop that looks for a line feed alone stays apart so a native program can read
+// eight bytes at a time.
+let next_nl : u32 -> bytes -> u32 :=
+  | at data when at < slice.len data -> (
+    match data[at] with
+      | 10 -> at
+      | _  -> next_nl (at + 1) data
+  )
+  | _ data -> slice.len data
+
+// Each character has one byte outside of 128 to 191, its first one. Mirrors heads in
+// env.std.text.utf8.
+let heads : u32 -> u32 -> bytes -> u32 :=
+  | at sum data when at < slice.len data -> (
+    match data[at] & 192 with
+      | 128 -> heads (at + 1) sum data
+      | _   -> heads (at + 1) (sum + 1) data
+  )
+  | _ sum _ -> sum
+
+// The offset behind the last line feed before at, or 0.
+let line_start : u32 -> bytes -> u32 :=
+  | 0 _ -> 0
+  | at data when at - 1 < slice.len data -> (
+    match data[at - 1] with
+      | 10 -> at
+      | _  -> line_start (at - 1) data
+  )
+  | at _ -> at
+
+let trim_return : u32 -> u32 -> bytes -> u32 :=
+  | from to data when from < to ∧ to - 1 < slice.len data -> (
+    match data[to - 1] with
+      | 13 -> to - 1
+      | _  -> to
+  )
+  | _ to _ -> to
+
+let mark_from : u32 -> u32 -> bytes -> string -> string :=
+  | at run data made when at < slice.len data -> (
+    match data[at] with
+      | 9 -> mark_from (at + 1) 0 data (finish run "\t" made)
+      | b when b & 192 = 128 -> mark_from (at + 1) run data made
+      | _                    -> mark_from (at + 1) (run + 1) data made
+  )
+  | _ run _ made -> finish run "^" made
+
+let finish : u32 -> str -> string -> string :=
+  | n tail made when 64 ≤ n -> finish (n - 64) tail "${made}${spaces}"
+  | 0 tail made             -> "${made}${tail}"
+  | n tail made             -> "${made}${between 0 n spaces}${tail}"
+
+let spaces : str := "                                                                "
 
 // The part between two offsets, at each of which a character starts or the text ends.
 // So the last arm never runs.

@@ -287,9 +287,10 @@ value ()
 - Each call reads the text from its start. A program that asks for many places of a long
   text is better off with a table of its lines, which is not here.
 
-The [programs](../../../tests/next/text/place/) ask for each offset of five texts.
-Python's `count` and `rfind` give the lines of their
-[transcript](../../../tests/next/text/place/transcript.txt).
+The [programs](../../../tests/next/text/place/) ask for each offset of ten texts,
+including [edge cases](../../../tests/next/text/place/edges.lyr) with `u32::MAX`
+offsets and marks of 31 to 1,602 blanks. Python's `count`, `rfind` and `decode` give
+the lines of their [transcript](../../../tests/next/text/place/transcript.txt).
 
 ## Units of UTF-16
 

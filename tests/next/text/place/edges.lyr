@@ -1,0 +1,110 @@
+// Boundary offsets across CRLF, multi-byte UTF-8, tabs, u32::MAX and long mark lines.
+// Python's count, rfind and decode gave the lines of the transcript, where | is a tab
+// and <CR> is a carriage return.
+let env.core.bool.(bool, decide_bool, false, true)
+let env.core.effect.(log)
+let env.core.num.(u32)
+let env.core.text.(str, string)
+let env.std.text
+let env.std.text.place
+
+let main :=
+  | () -> (
+    log "boundaries";
+    each "\r";
+    each "\r\r\n";
+    each "\t";
+    each "\u{20ac}";
+    each "e\u{301}\t\u{4e2d}\t\u{1d11e}\r\n\u{3042}";
+    log "extrema";
+    show 4294967294 "a\r\n\u{e9}\t\u{1f600}";
+    show 4294967295 "a\r\n\u{e9}\t\u{1f600}";
+    show 4294967295 "";
+    log "marks";
+    check_mark 31  "a" 31;
+    check_mark 32  "a" 32;
+    check_mark 33  "a" 33;
+    check_mark 63  "a" 63;
+    check_mark 64  "a" 64;
+    check_mark 65  "a" 65;
+    check_mark 127 "a" 127;
+    check_mark 128 "a" 128;
+    check_mark 129 "a" 129;
+    check_long ()
+  )
+
+let each : str -> () / log :=
+  | whole -> each_from 0 (str.len whole + 2) whole
+
+let each_from : u32 -> u32 -> str -> () / log :=
+  | n stop whole -> match n < stop with
+    | false -> ()
+    | true  -> (
+      show n whole;
+      each_from (n + 1) stop whole
+    )
+
+let show : u32 -> str -> () / log :=
+  | n whole -> (
+    let spot := place.at   n whole;
+    let mark := place.mark n whole;
+    let lnt  := text.replace "\t" "|" (place.line n whole);
+    let lnv  := text.replace "\r" "<CR>" (string.view lnt);
+    let mkt  := text.replace "\t" "|"    (string.view mark);
+    log "${n} is ${spot.line}:${spot.column} [${string.view lnv}] [${string.view mkt}]"
+  )
+
+let check_mark : u32 -> str -> u32 -> () / log :=
+  | n unit off -> (
+    let built := rep n unit "";
+    let mk    := place.mark off (string.view built);
+    let view  := string.view mk;
+    log "mark ${n}@${off} len=${str.len view} ok=${flag (all_spaces_caret view n)}"
+  )
+
+let check_long : () -> () / log :=
+  | () -> (
+    let p1  := rep 64 "a" "";
+    let p2  := rep 64 "\u{e9}" "";
+    let raw := "header\n${string.view p1}\t${string.view p2}\t\u{1f600}z\nfooter";
+    let v   := string.view raw;
+    let mk  := place.mark (str.len v - 7) v;
+    let mv  := string.view mk;
+    let sp  := place.at   (str.len v - 7) v;
+    let ln  := place.line (str.len v - 7) v;
+    let s64 := rep 64 " " "";
+    let exp := "${string.view s64}\t${string.view s64}\t  ^";
+    let lok := flag (decide_bool (mv = string.view exp));
+    let ll  := str.len ln;
+    let ml  := str.len mv;
+    log "long ${sp.line}:${sp.column} line_len=${ll} mark_len=${ml} ok=${lok}";
+    let big_a := rep 1000 "x"         "";
+    let big_b := rep 500  "\u{e9}"    "";
+    let big_c := rep 100  "\u{1f600}" "";
+    let big   := "${string.view big_a}\t${string.view big_b}\t${string.view big_c}";
+    let bv    := string.view big;
+    let bmk   := place.mark (str.len bv) bv;
+    let bmv   := string.view bmk;
+    let bsp   := place.at (str.len bv) bv;
+    let sa    := rep 1000 " " "";
+    let sb    := rep 500  " " "";
+    let sc    := rep 100  " " "";
+    let bex   := "${string.view sa}\t${string.view sb}\t${string.view sc}^";
+    let bok   := flag (decide_bool (bmv = string.view bex));
+    log "big ${bsp.line}:${bsp.column} mark_len=${str.len bmv} ok=${bok}"
+  )
+
+let all_spaces_caret : str -> u32 -> bool :=
+  | view n -> (
+    let spaces   := rep n " " "";
+    let expected := "${string.view spaces}^";
+    decide_bool (view = string.view expected)
+  )
+
+let rep : u32 -> str -> string -> string :=
+  | 0 _ acc -> acc
+  | n s acc -> rep (n - 1) s "${acc}${s}"
+
+let flag : bool -> str :=
+  | true  -> "true"
+  | false -> "false"
