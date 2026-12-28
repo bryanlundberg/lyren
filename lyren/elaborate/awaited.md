@@ -139,7 +139,7 @@ ordinary monomorphic inference. So at the end of a clause value,
 [told_inputs.lyr](told_inputs.lyr) asks whether its uses proved the type of each input.
 Then the input that waits has that type, as if the source wrote it, and the check goes
 on as for the written one. The value of a declaration ends after the comparison with
-its own calls. [TYP.TERM.036–044](../.x/tests/types/terms/inputs.lyr) show it:
+its own calls. [TYP.TERM.036–047](../.x/tests/types/terms/inputs.lyr) show it:
 
 | Clause | Its input |
 | --- | --- |
@@ -150,9 +150,11 @@ its own calls. [TYP.TERM.036–044](../.x/tests/types/terms/inputs.lyr) show it:
 
 A use proves a type where no other one fits there: an operand beside one of a known
 type, an argument of a function that takes a known type, and a pattern of
-constructors. A numeral proves that the type is one of numbers. A suggestion proves
-nothing, so `p.age`, `xs[i]`, `x / 2`, `!x` and a call that lends the input leave it
-waiting. So do a pattern in the place of a name, an overload set that waits for the
+constructors. A numeral proves that the type is one of numbers, as `2` in `n * 2` and the
+pattern `0` do. A suggestion proves nothing, so `p.age`, `xs[i]`, `x / 2`, `!x`, a call
+that lends the input and a name behind an operand of an open type, as `b` in `a + b` or
+`n` in `2 * n`, leave it waiting. The number that such a name gives has no digits to
+check. [TYP.TERM.046 and 047](../.x/tests/types/terms/inputs.lyr) wait for that. So do a pattern in the place of a name, an overload set that waits for the
 type, a hole of a text, a conversion and an open part, as in `| n -> n * 2`. An input
 that still waits outside the clause, as `m` in `| n -> (| m -> m + n) a`, keeps the
 first one waiting too, since nothing would refuse it once the first had a type. A type
