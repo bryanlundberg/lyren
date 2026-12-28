@@ -305,6 +305,17 @@ let nominal_named : bytes -> bytes -> u32 -> u32 :=
       )
   )
 
+// Whether a declaration is a labeled product and no binding of chapter 35, whose
+// metadata has the same form without a signature.
+let module_constant : bytes -> bytes -> u32 -> u32 -> bool :=
+  | b e index value -> match labeled_constant b value with
+    | false -> false
+    | true  -> match declaration_signature b (declaration_name e index) with
+      | 0 when reserve_reading e 22 (node_start b value) ->
+        binding_direction b value = 0
+      | 0 -> false
+      | _ -> true
+
 // An alias of a nominal type keeps its identity and its constructors, and
 // a transparent alias of a scalar type, as `let word := u32`, is that type.
 let elaborate_declaration : bytes -> bytes -> u32 -> u32 -> (u32, u32) :=
@@ -537,7 +548,7 @@ let recursive_use : bytes -> bytes -> u32 -> u32 -> u32 :=
       | _ -> (
         let _ := set_declaration e index 3 (declaration_kind e index) written;
         let _ := store_word e 76 (load_word e 76 + 1);
-        written
+        use_interface b e index
       )
   )
 
@@ -553,7 +564,7 @@ let check_declaration : bytes -> bytes -> u32 -> u32 :=
       | _ when declaration_kind e index = kind_constructor ->
         check_constructor b e index
       | 1 -> recursive_use b e index at
-      | 3 -> declaration_type e index
+      | 3 -> use_interface b e index
       | _ when nested = elaborate_nesting_limit -> exhausted e limit_nesting at
       | _ when opposite (has_room e at)         -> 0
       | _ -> (
@@ -621,21 +632,10 @@ let declaration_value_type : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
       | _ -> renewed e ty at
   )
 
-let check_all : bytes -> bytes -> u32 -> u32 :=
-  | b e index -> match index < declaration_count e with
-    | false -> 0
-    | true  -> match elaborate_failed e with
-      | true  -> 0
-      | false -> (
-        let _ := check_declaration b e index;
-        check_all b e (index + 1)
-      )
-
 // Check a parsed unit of declarations without running it. A recovered tree goes to
-// refuse_recovered. Return the verdict, zero when the unit is accepted. With
-// callees_first a declaration is checked after those that it names, see callees.lyr.
-let elaborate_unit : bytes -> bytes -> u32 -> bool -> u32 :=
-  | b e root callees_first -> (
+// refuse_recovered. A nonempty walk orders callees first, see callees.lyr.
+let elaborate_unit : bytes -> bytes -> u32 -> bytes -> u32 :=
+  | b e root walk -> (
     let _ := elaborate_begin e;
     let _ := store_word e no_duty 1;
     let _ := reset_erasure e;
@@ -650,10 +650,8 @@ let elaborate_unit : bytes -> bytes -> u32 -> bool -> u32 :=
         let _ := store_word e 40 checker_frames;
         let _ := store_word e first_cleanup (find_cleanup b e 0);
         let _ := refuse_library b e 0;
-        let _ := match callees_first with
-          | true  -> check_callees b e
-          | false -> 0;
-        let _ := check_all b e 0;
+        let _ := check_callees b e walk;
+        let _ := check_all     b e 0;
         let _ := match elaborate_failed e with
           | true  -> 0
           | false -> check_levels b e 0;

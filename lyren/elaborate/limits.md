@@ -51,6 +51,22 @@ accepted. A [recursive row](recursion.md#without-a-signature) that changes
 also requires a new reading. The checker reserves 4,096 words for changed rows,
 including a mask and an end word per row. Running out gives `limit types`.
 After 16 further readings a row that still changes gives `limit steps`.
+A provisional error type in an attempt requires a final reading without that
+assumption. A change of order starts row inference again.
+
+S0 keeps allocations until the filter exits. The 3 MiB include 65,536 bytes
+for frames, 1,423,564 for the tree and spellings, 1,064,796 for the checker
+and at most 149,496 for the callee walk. Each pass clears the walk's header
+and declaration rows. Stack entries and hidden names are written before use.
+
+All readings in both orders share one 409,600-byte allowance for multi-word
+sum payloads, dictionary marks and repeated byte literals. Running out gives
+`limit types`. This leaves 32,736 bytes for the image tags and spare room.
+Charge new allocations to `reserve_reading` before constructing them. A sum
+payload of two or more words takes four bytes per word. A selector step
+reserves 80 bytes for its own temporaries. Combining two periodic operands
+can convert both to scalar series and make both a series and a masked word
+(20 + 20 + 20 + 16 bytes). Child steps reserve their own space.
 
 The order comes from the names in the signature and the value of each declaration. A local
 hides the declaration of its name from where the checker binds it to the end of its scope,

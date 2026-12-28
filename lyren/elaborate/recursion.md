@@ -210,8 +210,13 @@ For a recursive call [interfaces.lyr](interfaces.lyr) starts with the written ro
 or the empty row. Once the numerals have their types it compares the inferred row
 with the one the recursive calls used. If they differ, [callees.lyr](callees.lyr)
 checks the unit again with the new row, including earlier callers in the group.
-This lets a guard see a failure even when the recursive call came before the
-`fail`. Only a stable reading can pass. See the
+A verdict from a reading that changed a row is provisional too. A later
+`attempt` may otherwise see `never` where the next reading finds a failure.
+Inside the cycle an attempt can use its expected error type to finish the
+clause while its recursive call still has an empty row. The checker verifies
+that assumption on a fresh reading. Without an expected error type that
+dependency is unsupported `recursion`. See the
+[handler cases](../.x/tests/evaluation/programs/functions.lyr), the
 [program cases](../.x/tests/evaluation/programs/claims.lyr) and
 [recursive effect dependencies](../.x/spec/28-computation.md).
 

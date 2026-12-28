@@ -112,6 +112,47 @@ let row_space      := saved_rows + elaborate_declaration_limit * 4
 
 let recursive_size := row_space + elaborate_declaration_limit * 16
 
+let open_uses      := recursive_size
+
+let deferred_row   := open_uses + 4
+
+let strict_row     := open_uses + 8
+
+let reading_size   := open_uses + 12
+
+let interface_uses : bytes -> u32 :=
+  | e -> load_word e open_uses
+
+// Count uses inside a handler, including repeated calls after the first one
+// opened the interface. A signature or a written row already fixes its effects.
+let use_interface : bytes -> bytes -> u32 -> u32 :=
+  | b e index -> (
+    let ty    := declaration_type  e index;
+    let value := declaration_value e index;
+    let _     := match true with
+      | _ when 0 < declaration_signature b (declaration_name e index) -> 0
+      | _ when opposite (writes_interface b value)       -> 0
+      | _ when effects_slot b (interface_result b value) -> 0
+      | _ -> store_word e open_uses (load_word e open_uses + 1);
+    ty
+  )
+
+// A handler can depend on the row of its own enclosing clause. Use its
+// expected error to finish the clause while inferring that row. Always
+// check again without this assumption before publishing a verdict.
+let attempt_result : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | e before ty error at -> match true with
+    | _ when before = interface_uses e  -> ty
+    | _ when load_word e 76 = 0         -> ty
+    | _ when 0 < load_word e strict_row -> ty
+    | _ when elaborate_failed e         -> ty
+    | _ when opposite (type_kind e (type_second e ty) = type_never) -> ty
+    | _ when error = 0 -> unsupported e missing_recursion at
+    | _ -> (
+      let _ := store_word e deferred_row 1;
+      new_type e type_result (type_first e ty) error 0 at
+    )
+
 // Only the recursive edges read a provisional row. The rest of the calls read
 // the finished type as usual. Save a changed row past the part of the arena
 // cleared between readings. A row is its mask followed by names and a zero.
@@ -160,10 +201,14 @@ let finish_interface : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
           unsupported e missing_recursion at
         | _ -> (
           let start := row_space + load_word e saved_names;
-          let _     := store_word e changed_row (at + 1);
-          let _     := store_word e (saved_rows + index * 4) start;
-          let _     := save_part e (effect_bits row) at;
-          save_names e (names_of row) at
+          let _     := save_part  e (effect_bits row) at;
+          let _     := save_names e (names_of    row) at;
+          match elaborate_failed e with
+            | true  -> 0
+            | false -> (
+              let _ := store_word e (saved_rows + index * 4) start;
+              store_word e changed_row (at + 1)
+            )
         )
     )
 

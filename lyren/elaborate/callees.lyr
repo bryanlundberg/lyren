@@ -7,42 +7,70 @@
 // nests another one, except within a group of declarations that refer to one another.
 let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
-let env.s0.mem.(alloc, bytes)
+let env.s0.mem.(alloc, bytes, size)
+
+// The counter survives both changes of order and changes of recursive rows.
+// S0 retains every multi-word sum payload until the filter exits.
+let reading_bytes := reading_size
+
+let checker_size  := reading_bytes + 4
+
+let reserve_reading : bytes -> u32 -> u32 -> bool :=
+  | e bytes_needed at -> (
+    let used := load_word e reading_bytes + bytes_needed;
+    match used < 400 * 1024 + 1 with
+      | true  -> (
+        let _ := store_word e reading_bytes used;
+        true
+      )
+      | false -> (
+        let _ := exhausted e limit_types at;
+        false
+      )
+  )
 
 // Check a unit, see elaborate_unit, and again if its checks nest too deep.
 let elaborate_nested : bytes -> bytes -> u32 -> u32 :=
   | b e root -> (
-    let found := check_rows b e root false 0;
+    let found := check_rows b e root (alloc 0) 0;
     match nests_too_deep e with
       | false -> found
       | true  -> (
         let _ := clear_words e traced_size recursive_size;
         let _ := clear_reading b e;
-        check_rows b e root true 0
+        check_rows b e root (new_walk 0) 0
       )
   )
 
 // A recursive call sees the row of the previous reading, see interfaces.lyr.
 // Reread all uses, including a completed member of a mutual group. Never publish
 // a provisional type if the rows fail to settle within the nesting limit.
-let check_rows : bytes -> bytes -> u32 -> bool -> u32 -> u32 :=
-  | b e root callees_first pass_count -> (
+let check_rows : bytes -> bytes -> u32 -> bytes -> u32 -> u32 :=
+  | b e root walk pass_count -> (
     let _     := store_word e changed_row 0;
-    let found := elaborate_unit b e root callees_first;
+    let found := elaborate_unit b e root walk;
     match load_word e changed_row with
-      | 0 -> found
-      | _ when elaborate_failed e -> found
-      | place when pass_count = elaborate_nesting_limit ->
-        exhausted e limit_steps (place - 1)
+      | 0 when load_word e deferred_row = 0 -> found
+      | 0 -> (
+        let _ := clear_reading b e;
+        let _ := store_word e strict_row 1;
+        check_rows b e root walk pass_count
+      )
+      | place when pass_count = elaborate_nesting_limit -> (
+        let _ := forget_verdict e;
+        let _ := exhausted e limit_steps (place - 1);
+        verdict e
+      )
       | _ -> (
         let _ := clear_reading b e;
-        check_rows b e root callees_first (pass_count + 1)
+        check_rows b e root walk (pass_count + 1)
       )
   )
 
 let clear_reading : bytes -> bytes -> u32 :=
   | b e -> (
     let _ := clear_words e 0 mark_base;
+    let _ := clear_words e open_uses reading_size;
     let _ := match traces e with
       | true  -> clear_words e trace_input traced_size
       | false -> 0;
@@ -74,6 +102,16 @@ let nests_too_deep : bytes -> bool :=
       | _ when verdict_detail e = limit_depth   -> true
       | _ when verdict_detail e = limit_nesting -> true
       | _                                       -> false
+
+let check_all : bytes -> bytes -> u32 -> u32 :=
+  | b e index -> match index < declaration_count e with
+    | false -> 0
+    | true  -> match elaborate_failed e with
+      | true  -> 0
+      | false -> (
+        let _ := check_declaration b e index;
+        check_all b e (index + 1)
+      )
 
 // The walk over the names keeps its words in memory of its own:
 //
@@ -121,12 +159,17 @@ let callee_closed := 65535
 let callee_row : u32 -> u32 :=
   | index -> callee_rows + index * 10
 
-let check_callees : bytes -> bytes -> u32 :=
-  | b e -> (
-    let w := alloc callee_size;
-    let _ := store_word w 16 syntax_node_limit;
-    reach_callees b e w 0
-  )
+let new_walk : u32 -> bytes :=
+  | _ -> alloc callee_size
+
+let check_callees : bytes -> bytes -> bytes -> u32 :=
+  | b e w -> match size w with
+    | 0 -> 0
+    | _ -> (
+      let _ := clear_words w 0 callee_stack;
+      let _ := store_word w 16 syntax_node_limit;
+      reach_callees b e w 0
+    )
 
 let reach_callees : bytes -> bytes -> bytes -> u32 -> u32 :=
   | b e w index -> match index < declaration_count e with
