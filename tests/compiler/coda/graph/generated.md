@@ -2,8 +2,9 @@
 
 [grow.lyr](grow.lyr) writes a random module and a request for it, with the numbers of
 [dice.lyr](dice.lyr), the floats of [drawn.lyr](drawn.lyr), the kinds of
-[kinds_drawn.lyr](kinds_drawn.lyr), the vectors of [lanes_drawn.lyr](lanes_drawn.lyr) and the
-pairs of [twos_drawn.lyr](twos_drawn.lyr). It takes a kind and a seed, and the same two always
+[kinds_drawn.lyr](kinds_drawn.lyr), the vectors of [lanes_drawn.lyr](lanes_drawn.lyr), the
+pairs of [twos_drawn.lyr](twos_drawn.lyr) and the literals of
+[values_drawn.lyr](values_drawn.lyr). It takes a kind and a seed, and the same two always
 give the same module. Every run of such a module ends, since each block that a loop can
 come back to takes one from a budget. The last function of a module is a small leaf, so that
 `inline` has calls to replace. The interpreter and the compiled code have to agree on 40 tame

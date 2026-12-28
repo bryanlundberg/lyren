@@ -50,18 +50,13 @@ front of `wrap`, which reads and writes the text of a module, and
 since `asm` refuses the text of a module with 60,000 tests.
 
 [limits.lyr](graph/limits.lyr) and others with [lines.lyr](graph/lines.lyr) write a large
-module as a text. Some programs still write a drawn module as JSON, the form of Wire v1. A suite
-gives it to `convert` once, where it is made (`must_be_wire` in
-[modules.lyr](graph/modules.lyr)), and works on the module of Wire v2. That has one literal for
-each use and none that nobody takes, see [the way
-back](../../../coda/graph/wire.md#the-way-back). So a program that needs many literals has to
-use them, and a line about a limit counts them as Wire v2 does.
+module as a text, and so do the programs that [draw modules](graph/generated.md). The
+assembler gives a module one literal for each use, see [the way
+back](../../../coda/graph/wire.md#the-way-back). So a line about a limit counts them as Wire
+v2 does.
 
-These get JSON until [Wire v1 goes](../../../coda/.x/spec/roadmap.md#the-order-of-phase-5):
-
-- A module that is wrong, or beyond a limit of the format, if no text can hold the mistake.
-  `convert` verifies first and writes nothing for it.
-- Suites 85 and 86, which test `convert` itself.
+Only suites 85 and 86 still have JSON, the form of Wire v1. They test `convert` until [Wire v1
+goes](../../../coda/.x/spec/roadmap.md#the-order-of-phase-5).
 
 A table whose lines edit a program, as [refused_programs.txt](machine/refused_programs.txt)
 does, edits its text. `\n` in the edit is a line break.

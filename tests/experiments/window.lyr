@@ -9,23 +9,23 @@ let env.std.io.print
 let edge := (
   | direct u32
   | branch (u32, u32, u32)
-  | result u32
+  | result
 )
 
 let main : u32 -> u32 :=
   | _ -> (
     let shape := read 0;
     match read 0 with
-      | 73 -> module_of shape "[\"lt_u\",7,1]"
-      | 80 -> module_of shape "[\"const\",\"i32\",1]"
+      | 73 -> module_of shape "    %7 := %6 <u %1\n    <- %7"
+      | 80 -> module_of shape "    <- 1:i32"
       | _  -> (
         let _ := print.text "without lower bound: ";
         let _ := print.decimal (exceptions 0 0 0 0);
         let _ := print.text ", with bound: ";
         let _ := print.decimal (exceptions 1 0 0 0);
-        match bypass shape 0 5 with
+        match bypass shape 0 4 with
           | true  -> print.line ", missing edge"
-          | false -> match bypass shape 0 6 with
+          | false -> match bypass shape 0 5 with
             | true  -> print.line ", missing window"
             | false -> print.line ", both dominate"
       )
@@ -34,7 +34,7 @@ let main : u32 -> u32 :=
 // Remove the true edge of the given test. Can entry still reach the use?
 let bypass : u32 -> u32 -> u32 -> bool :=
   | shape block test -> match ending shape block with
-    | result _    -> block = 3
+    | result      -> block = 3
     | direct next -> bypass shape next test
     | branch (condition, no, yes) -> match bypass shape no test with
       | true  -> true
@@ -42,7 +42,7 @@ let bypass : u32 -> u32 -> u32 -> bool :=
         | true  -> false
         | false -> bypass shape yes test
 
-// Values 5 and 6 test 3 < n and x < n - 3. Value 2 is an unrelated flag.
+// Values 4 and 5 test 3 < n and x < n - 3. Value 2 is an unrelated flag.
 let ending : u32 -> u32 -> edge :=
   | shape block -> match block with
     | 0 -> match shape with
@@ -50,10 +50,9 @@ let ending : u32 -> u32 -> edge :=
       | _  -> direct 1
     | 1 -> match shape with
       | 77 -> branch (2, 4, 2)
-      | _  -> branch (5, 4, 2)
-    | 2 -> branch (6, 4, 3)
-    | 3 -> result 8
-    | _ -> result 9
+      | _  -> branch (4, 4, 2)
+    | 2 -> branch (5, 4, 3)
+    | _ -> result
 
 // Exhaust a smaller word width independently of the graph and the pass.
 let exceptions : u32 -> u32 -> u32 -> u32 -> u32 :=
@@ -65,58 +64,48 @@ let exceptions : u32 -> u32 -> u32 -> u32 -> u32 :=
     | _ when x < (n + 253) % 256 -> exceptions guarded n (x + 1) (count + 1)
     | _                          -> exceptions guarded n (x + 1) count
 
-// Use the layout of write ranges so suite 52 can compare the entire module.
 let module_of : u32 -> bytes -> u32 :=
-  | shape comparison -> (
-    let _ := print.text "{\"version\":1,\"memory\":1,";
-    let _ := print.line "\"exports\":[\"f\"],\"functions\":[";
-    let _ := print.line "  {\"name\":\"f\",\"results\":[\"i32\"],\"blocks\":[";
-    blocks shape comparison 0
+  | shape last -> (
+    let _ := print.text "coda 2 {\n  memory 1\n  export @f\n";
+    let _ := print.line "  @f(%0: i32, %1: i32, %2: i32) -> (i32) {";
+    blocks shape last 0
   )
 
+// The last lines of block 3 are the comparison, or what it is with the bound.
 let blocks : u32 -> bytes -> u32 -> u32 :=
-  | shape comparison i -> (
-    let _ := print.text "    {\"args\":[";
+  | shape last i -> (
+    let _ := print.text    "  ^";
+    let _ := print.decimal i;
+    let _ := print.line    ":";
     let _ := match i with
-      | 0 -> print.text "\"i32\",\"i32\",\"i32\""
-      | _ -> 0;
-    let _ := print.text "],\"body\":[";
-    let _ := match i with
-      | 0 -> print.text "[\"const\",\"i32\",3],[\"sub\",1,3]"
-      | 1 -> print.text "[\"lt_u\",3,1]"
-      | 2 -> print.text "[\"lt_u\",0,4]"
+      | 0 -> print.line "    %3 := %1 - 3:i32"
+      | 1 -> print.line "    %4 := 3:i32 <u %1"
+      | 2 -> print.line "    %5 := %0 <u %3"
       | 3 -> (
-        let _ := print.text "[\"add\",0,3],";
-        print.text comparison
+        let _ := print.line "    %6 := %0 + 3:i32";
+        print.line last
       )
-      | _ -> print.text "[\"const\",\"i32\",2]";
-    let _ := print.text "],\"end\":[";
-    let _ := emit (ending shape i);
+      | _ -> print.line "    <- 2:i32\n  }\n}";
+    let _ := ending shape i |> leave;
     match i with
-      | 4 -> print.line "]}\n  ]}\n]}"
-      | _ -> (
-        let _ := print.line "]},";
-        blocks shape comparison (i + 1)
-      )
+      | 4 -> 0
+      | _ -> blocks shape last (i + 1)
   )
 
-let emit : edge -> u32 :=
+let leave : edge -> u32 :=
   | e -> match e with
-    | result n -> (
-      let _ := print.text "\"return\",";
-      print.decimal n
-    )
-    | direct n -> (
-      let _ := print.text    "\"jump\",[";
-      let _ := print.decimal n;
-      print.text "]"
+    | result -> 0
+    | direct next -> (
+      let _ := print.text    "    -> ^";
+      let _ := print.decimal next;
+      print.line ""
     )
     | branch (condition, no, yes) -> (
-      let _ := print.text    "\"switch\",";
+      let _ := print.text    "    ? %";
       let _ := print.decimal condition;
-      let _ := print.text    ",[[0,";
+      let _ := print.text    " { 0 |-> ^";
       let _ := print.decimal no;
-      let _ := print.text    "]],[";
+      let _ := print.text    ", _ |-> ^";
       let _ := print.decimal yes;
-      print.text "]"
+      print.line " }"
     )

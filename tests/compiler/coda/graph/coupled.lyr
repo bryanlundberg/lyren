@@ -12,18 +12,20 @@
 // Behind `many` one has almost as many values as a function can. Any other word is for
 // small functions alone.
 //
-// dice.lyr and output.lyr stand in front of this. The state has numbers of four bytes.
+// dice.lyr, output.lyr and lines.lyr stand in front of this. The state has numbers of four bytes.
 let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
 let env.s0.io.(read, write)
 let env.s0.mem.(alloc, bytes, get, put)
 
-// The next value, and whether the next instruction is the first one of its block.
-let fresh := 4
+// The next value, and how many values and literals the function has.
+let fresh   := 4
+
+let counted := 8
 
 let main : u32 -> u32 :=
   | _ -> (
-    let b     := alloc 16384;
+    let b     := alloc 32768;
     let kind  := read 0;
     let _     := skip_word kind;
     let _     := store b random (number (read 0) 0 * 7919 + 17);
@@ -32,22 +34,21 @@ let main : u32 -> u32 :=
       | 108 -> crowd_one b kind drawn
       | 109 -> crowd_one b kind drawn
       | _   -> drawn;
-    let _ := show "{\"version\":1,\"exports\":[\"main\"],\"functions\":[";
+    let _ := show "coda 2 {\n  export @main\n";
     let _ := functions b 0 drawn;
     let _ := match count - drawn with
       | 0 -> 0
       | _ -> short_reader b drawn;
-    let _   := show "\n{\"name\":\"main\",\"results\":[\"i64\"],\"blocks\":[";
-    let _   := show "{\"args\":[\"i64\",\"i64\"],\"body\":[";
+    let _   := show "  @main(%0: i64, %1: i64) -> (i64) {\n  ^0:\n";
     let _   := begin b 2;
     let _   := push b words 0;
     let _   := push b words 1;
     let _   := calls b count;
     let _   := fill b count (3 * load b words);
     let sum := mixed b (load b words) 0;
-    let _   := show "],\"end\":[\"return\",";
-    let _   := decimal sum;
-    show "]}]}\n]}\n"
+    let _   := show "    <- ";
+    let _   := operand b sum;
+    show "\n  }\n}\n"
   )
 
 let skip_word : u32 -> u32 :=
@@ -70,13 +71,11 @@ let functions : bytes -> u32 -> u32 -> u32 :=
         | 108 -> give_pair b
         | 109 -> give_pair b
         | _   -> 0;
-      let _ := show "\n{\"name\":\"g";
+      let _ := show "  @g";
       let _ := decimal k;
-      let _ := show "\",\"results\":";
+      let _ := given_values b (slots k);
       let _ := types b (slots k + 8);
-      let _ := show ",\"blocks\":[{\"args\":";
-      let _ := types b (slots k);
-      let _ := show ",\"body\":[";
+      let _ := show " {\n  ^0:\n";
       let _ := begin b (width_of b (slots k));
       let _ := received b (slots k) 0 0;
       let _ := steps b k (pick b 6);
@@ -84,7 +83,7 @@ let functions : bytes -> u32 -> u32 -> u32 :=
       let _ := match pick b 2 with
         | 0 -> finish b k
         | _ -> two_ways b k;
-      let _ := show "]},";
+      let _ := show "  }\n";
       functions b (k + 1) count
     )
 
@@ -111,11 +110,41 @@ let draw_kinds : bytes -> u32 -> u32 -> u32 :=
 let slots : u32 -> u32 :=
   | k -> 512 + 16 * k
 
+// The inputs of a function.
+let given_values : bytes -> u32 -> u32 :=
+  | b at -> (
+    let _ := write 40;
+    let _ := given_from b at 0 0;
+    show ") -> "
+  )
+
+let given_from : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b at i v -> match i with
+    | _ when i = get (b, at) -> 0
+    | _ -> match get (b, at + 1 + i) with
+      | 0 -> (
+        let _ := input_at v;
+        let _ := show "i32";
+        let _ := input_at (v + 1);
+        let _ := show "i32";
+        given_from b at (i + 1) (v + 2)
+      )
+      | 1 -> (
+        let _ := input_at v;
+        let _ := show "i64";
+        given_from b at (i + 1) (v + 1)
+      )
+      | _ -> (
+        let _ := input_at v;
+        let _ := show "i32";
+        given_from b at (i + 1) (v + 1)
+      )
+
 let types : bytes -> u32 -> u32 :=
   | b at -> (
-    let _ := write 91;
+    let _ := write 40;
     let _ := types_from b at 0;
-    write 93
+    write 41
   )
 
 let types_from : bytes -> u32 -> u32 -> u32 :=
@@ -126,22 +155,20 @@ let types_from : bytes -> u32 -> u32 -> u32 :=
         | 0 -> 0
         | _ -> write 44;
       let _ := match get (b, at + 1 + i) with
-        | 0 -> show "\"i32\",\"i32\""
-        | 1 -> show "\"i64\""
-        | _ -> show "\"i32\"";
+        | 0 -> show "i32,i32"
+        | 1 -> show "i64"
+        | _ -> show "i32";
       types_from b at (i + 1)
     )
 
-// A function or a block with so many values in front.
+// A function with so many values in front.
 let begin : bytes -> u32 -> u32 :=
   | b v -> (
-    let _ := store b fresh  v;
-    let _ := store b opened 1;
-    let _ := store b words  0;
+    let _ := store b fresh   v;
+    let _ := store b counted v;
+    let _ := store b words   0;
     store b pairs 0
   )
-
-let opened := 8
 
 // Lists begin with their length: the words at hand, the first halves of the pairs that came
 // side by side, and what the next call or ending gives.
@@ -166,7 +193,7 @@ let received : bytes -> u32 -> u32 -> u32 -> u32 :=
       | 0 -> (
         let _ := push b pairs v;
         let _ := match pick b 6 with
-          | 0 -> two b "xor" v (v + 1) |> one b "extend_u"
+          | 0 -> two b " xor " v (v + 1) |> one b "zext "
           | 1 -> join b (v + 1) v
           | _ -> join b v (v + 1);
         let _ := push b words (load b fresh - 1);
@@ -177,7 +204,7 @@ let received : bytes -> u32 -> u32 -> u32 -> u32 :=
         received b at (i + 1) (v + 1)
       )
       | _ -> (
-        let _ := one b "extend_u" v |> push b words;
+        let _ := one b "zext " v |> push b words;
         received b at (i + 1) (v + 1)
       )
 
@@ -189,66 +216,68 @@ let push : bytes -> u32 -> u32 -> u32 :=
   )
 
 let two : bytes -> bytes -> u32 -> u32 -> u32 :=
-  | b name x y -> (
-    let _ := open b name;
-    let _ := write 44;
-    let _ := decimal x;
-    let _ := write 44;
-    let _ := decimal y;
-    defined b
-  )
-
-// Begin an instruction. A call stays open for what it gives.
-let open : bytes -> bytes -> u32 :=
-  | b name -> (
-    let _ := match load b opened with
-      | 1 -> 0
-      | _ -> write 44;
-    let _ := store b opened 0;
-    let _ := match get (name, 0) with
-      | 99 -> match get (name, 1) with
-        | 97 -> store b opened 2
-        | _  -> 0
-      | _  -> 0;
-    let _ := show "[\"";
-    let _ := show name;
-    write 34
-  )
-
-let defined : bytes -> u32 :=
-  | b -> (
-    let _ := write 93;
-    let v := load b fresh;
-    let _ := store b fresh (v + 1);
+  | b sign x y -> (
+    let v := new_value b;
+    let _ := operand b x;
+    let _ := show sign;
+    let _ := operand b y;
+    let _ := write 10;
     v
   )
 
+// Begin the line of the next value, and return its number.
+let new_value : bytes -> u32 :=
+  | b -> (
+    let v := count_values b 1;
+    let _ := named v;
+    v
+  )
+
+let count_values : bytes -> u32 -> u32 :=
+  | b n -> (
+    let v := load b fresh;
+    let _ := store b fresh (v + n);
+    let _ := store b counted (load b counted + n);
+    v
+  )
+
+// A value, or the literal in a row of the table.
+let operand : bytes -> u32 -> u32 :=
+  | b x -> match x with
+    | _ when x < literals -> value x
+    | _ -> (
+      let _ := load b x |> signed;
+      match load b (x + 4) with
+        | 32 -> show ":i32"
+        | _  -> show ":i64"
+    )
+
 let one : bytes -> bytes -> u32 -> u32 :=
   | b name x -> (
-    let _ := open b name;
-    let _ := write 44;
-    let _ := decimal x;
-    defined b
+    let v := new_value b;
+    let _ := show name;
+    let _ := operand b x;
+    let _ := write 10;
+    v
   )
 
 let join : bytes -> u32 -> u32 -> u32 :=
   | b low high -> (
-    let x := one b "extend_u" low;
-    let y := one b "extend_u" high;
-    literal b "i64" 32 |> two b "shl" y |> two b "or" x
+    let x := one b "zext " low;
+    let y := one b "zext " high;
+    literal b 64 32 |> two b " << " y |> two b " | " x
   )
 
-let literal : bytes -> bytes -> u32 -> u32 :=
-  | b type n -> (
-    let _ := open b "const";
-    let _ := show ",\"";
-    let _ := show type;
-    let _ := show "\",";
-    let _ := signed n;
-    let _ := match get (type, 1) with
-      | 54 -> show ",0"
-      | _  -> 0;
-    defined b
+// Keep a literal of 32 or 64 bits for the instruction that takes it. It counts as a value,
+// since the graph has one for each use.
+let literal : bytes -> u32 -> u32 -> u32 :=
+  | b bits n -> (
+    let k  := load b counted;
+    let _  := store b counted (k + 1);
+    let at := literals + k % 256 * 8;
+    let _  := store b at n;
+    let _  := store b (at + 4) bits;
+    at
   )
 
 let steps : bytes -> u32 -> u32 -> u32 :=
@@ -256,8 +285,8 @@ let steps : bytes -> u32 -> u32 -> u32 :=
     | 0 -> 0
     | _ -> (
       let _ := match pick b 5 with
-        | 0 -> two b "add" (any b words) (any b words) |> push b words
-        | 1 -> two b "mul" (any b words) (any b words) |> push b words
+        | 0 -> two b " + " (any b words) (any b words) |> push b words
+        | 1 -> two b " * " (any b words) (any b words) |> push b words
         | 2 -> real_sum b (any b words) (any b words) |> push b words
         | _ -> match k with
           | 0 -> 0
@@ -299,9 +328,9 @@ let short_reader : bytes -> u32 -> u32 :=
     let _ := put (b, slots k + 1, 1);
     let _ := put (b, slots k + 8, 1);
     let _ := put (b, slots k + 9, 2);
-    let _ := show "\n{\"name\":\"g";
+    let _ := show "  @g";
     let _ := decimal k;
-    let _ := show "\",\"results\":[\"i32\"],\"blocks\":[{\"args\":[\"i64\"],\"body\":[";
+    let _ := show "(%0: i64) -> (i32) {\n  ^0:\n";
     let _ := begin b 1;
     let _ := push b words 0;
     let g := match pick b 3 with
@@ -313,13 +342,13 @@ let short_reader : bytes -> u32 -> u32 :=
     let v := plain_call b g;
     let x := match get (b, slots g + 9) with
       | 0 -> v + 1
-      | 1 -> one b "wrap" v
+      | 1 -> one b "wrap " v
       | _ -> v;
-    let _ := one b "wrap" 0;
-    let _ := one b "wrap" 0;
-    let _ := show "],\"end\":[\"return\",";
-    let _ := decimal x;
-    show "]}]},"
+    let _ := one b "wrap " 0;
+    let _ := one b "wrap " 0;
+    let _ := show "    <- ";
+    let _ := operand b x;
+    show "\n  }\n"
   )
 
 // Make function k large if it is the one. It defines at most `more` values behind
@@ -327,25 +356,16 @@ let short_reader : bytes -> u32 -> u32 :=
 let fill : bytes -> u32 -> u32 -> u32 :=
   | b k more -> match load b crowded with
     | _ when load b crowded = k -> match load b crowd with
-      | 108 -> pick b 200 + 21700 |> charges b
-      | 109 -> 16384 - more - pick b 12 - load b fresh |> sums b (load b (words + 4))
+      | 108 -> pick b 200 + 21700 |> charged
+      | 109 -> 16384 - more - pick b 12 - load b counted |> sums b (load b (words + 4))
       | _   -> 0
     | _                         -> 0
-
-let charges : bytes -> u32 -> u32 :=
-  | b left -> match left with
-    | 0 -> 0
-    | _ -> (
-      let _ := open b "spend";
-      let _ := show ",1]";
-      charges b (left - 1)
-    )
 
 let sums : bytes -> u32 -> u32 -> u32 :=
   | b w left -> match left with
     | 0 -> 0
     | _ -> (
-      let _ := two b "add" w w;
+      let _ := two b " + " w w;
       sums b w (left - 1)
     )
 
@@ -357,9 +377,9 @@ let item : bytes -> u32 -> u32 -> u32 :=
 
 let real_sum : bytes -> u32 -> u32 -> u32 :=
   | b v w -> (
-    let x := one b "from_bits" v;
-    let y := one b "from_bits" w;
-    two b "fadd" x y |> one b "bits"
+    let x := one b "fbits " v;
+    let y := one b "fbits " w;
+    two b " +. " x y |> one b "bits "
   )
 
 let call : bytes -> u32 -> u32 :=
@@ -368,14 +388,13 @@ let call : bytes -> u32 -> u32 :=
 // Return the first of the results.
 let plain_call : bytes -> u32 -> u32 :=
   | b g -> (
-    let _ := give b (slots g);
-    let _ := open b "call";
-    let _ := show ",\"g";
-    let _ := decimal g;
-    let _ := write 34;
-    let _ := given b 0;
-    let v := load b fresh;
-    let _ := store b fresh (v + width_of b (slots g + 8));
+    let _     := give b (slots g);
+    let count := width_of b (slots g + 8);
+    let v     := count_values b count;
+    let _     := values v (v + count - 1);
+    let _     := show " := @g";
+    let _     := decimal g;
+    let _     := gifts_of b;
     v
   )
 
@@ -388,6 +407,9 @@ let give : bytes -> u32 -> u32 :=
 
 let gifts := 9216
 
+// The last literals, with four bytes for the number and four for its bits.
+let literals := 24576
+
 let give_from : bytes -> u32 -> u32 -> u32 :=
   | b at i -> match i with
     | _ when i = get (b, at) -> 0
@@ -395,19 +417,19 @@ let give_from : bytes -> u32 -> u32 -> u32 :=
       let _ := match get (b, at + 1 + i) with
         | 0 -> give_halves b
         | 1 -> any b words |> push b gifts
-        | _ -> any b words |> one b "wrap" |> push b gifts;
+        | _ -> any b words |> one b "wrap " |> push b gifts;
       give_from b at (i + 1)
     )
 
 let give_halves : bytes -> u32 :=
   | b -> match pick b 9 with
     | 0 -> (
-      let _ := word b |> literal b "i32" |> push b gifts;
-      word b |> literal b "i32" |> push b gifts
+      let _ := word b |> literal b 32 |> push b gifts;
+      word b |> literal b 32 |> push b gifts
     )
     | 1 -> (
-      let _ := any b words |> one b "wrap" |> push b gifts;
-      literal b "i32" 0 |> push b gifts
+      let _ := any b words |> one b "wrap " |> push b gifts;
+      literal b 32 0 |> push b gifts
     )
     | 2 -> (
       let (low, high) := split b (any b words);
@@ -425,8 +447,8 @@ let give_halves : bytes -> u32 :=
 
 let split : bytes -> u32 -> (u32, u32) :=
   | b w -> (
-    let low := one b "wrap" w;
-    (low, literal b "i64" 32 |> two b "shr_u" w |> one b "wrap")
+    let low := one b "wrap " w;
+    (low, literal b 64 32 |> two b " >>u " w |> one b "wrap ")
   )
 
 let give_word : bytes -> u32 :=
@@ -436,23 +458,23 @@ let give_word : bytes -> u32 :=
     push b gifts high
   )
 
+let gifts_of : bytes -> u32 :=
+  | b -> (
+    let _ := write 40;
+    let _ := given b 0;
+    show ")\n"
+  )
+
 let given : bytes -> u32 -> u32 :=
   | b i -> match i with
-    | _ when i = load b gifts -> close b
+    | _ when i = load b gifts -> 0
     | _ -> (
-      let _ := write 44;
-      let _ := item b gifts i |> decimal;
+      let _ := match i with
+        | 0 -> 0
+        | _ -> write 44;
+      let _ := item b gifts i |> operand b;
       given b (i + 1)
     )
-
-// An ending closes its own bracket.
-let close : bytes -> u32 :=
-  | b -> match load b opened with
-    | 2 -> (
-      let _ := store b opened 0;
-      write 93
-    )
-    | _ -> 0
 
 // Leave the function: go on with an earlier one of equal results, or return.
 let finish : bytes -> u32 -> u32 :=
@@ -464,20 +486,18 @@ let finish : bytes -> u32 -> u32 :=
         | false -> return b k
         | true  -> (
           let _ := give b (slots g);
-          let _ := show "],\"end\":[\"tail\",\"g";
+          let _ := show "    => @g";
           let _ := decimal g;
-          let _ := write 34;
-          let _ := given b 0;
-          show "]}"
+          gifts_of b
         )
     )
 
 let return : bytes -> u32 -> u32 :=
   | b k -> (
     let _ := give b (slots k + 8);
-    let _ := show "],\"end\":[\"return\"";
+    let _ := show "    <- ";
     let _ := given b 0;
-    show "]}"
+    write 10
   )
 
 let are_alike : bytes -> u32 -> u32 -> u32 -> bool :=
@@ -488,18 +508,16 @@ let are_alike : bytes -> u32 -> u32 -> u32 -> bool :=
 
 let two_ways : bytes -> u32 -> u32 :=
   | b k -> (
-    let x     := any b words |> one b "wrap";
-    let _     := show "],\"end\":[\"switch\",";
-    let _     := decimal x;
-    let _     := show ",[[0,1]],[2]]},{\"args\":[],\"body\":[";
+    let x     := any b words |> one b "wrap ";
+    let _     := show "    ? ";
+    let _     := operand b x;
+    let _     := show " { 0 |-> ^1, _ |-> ^2 }\n  ^1:\n";
     let count := load b words;
     let some  := load b pairs;
-    let _     := store b opened 1;
     let _     := finish b k;
-    let _     := show ",{\"args\":[],\"body\":[";
-    let _     := store b words  count;
-    let _     := store b pairs  some;
-    let _     := store b opened 1;
+    let _     := show "  ^2:\n";
+    let _     := store b words count;
+    let _     := store b pairs some;
     finish b k
   )
 
@@ -518,5 +536,5 @@ let mixed : bytes -> u32 -> u32 -> u32 :=
     | 0 -> sum
     | _ -> (
       let next := item b words (left - 1);
-      literal b "i64" 31 |> two b "mul" sum |> two b "add" next |> mixed b (left - 1)
+      literal b 64 31 |> two b " * " sum |> two b " + " next |> mixed b (left - 1)
     )

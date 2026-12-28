@@ -511,26 +511,17 @@ let build_edited : bytes -> bytes -> bytes -> bytes -> u32 :=
 // not take more steps.
 let compare_line : bytes -> bytes -> u32 :=
   | dir line -> (
-    let input  := append_bytes dir "seed";
-    let _      := save input (append_bytes line "\n");
-    let whole  := append_bytes dir "whole";
-    let _      := run dir (append_bytes dir "grow") input whole 0;
+    let (request, module) := asked_module dir line;
+    let whole  := with_request dir request module;
     let answer := append_bytes dir "answer";
     let _      := run dir (append_bytes dir "run") whole answer 0;
     let wanted := load answer;
     let _      := match get (wanted, 0) with
       | 105 -> fail line
       | _   -> 0;
-    let text    := load whole;
-    let stop    := find text 10 0;
-    let request := slice text 0 stop;
-    let json    := append_bytes dir "module.json";
-    let _       := slice text (stop + 1) (size text) |> save json;
-    let _       := must_be_wire dir "module.cw" json;
-    let module  := append_bytes dir "module.cw";
-    let before  := same_as_wasm dir line request module wanted;
-    let _       := after_passes dir module request wanted;
-    let after   := same_as_wasm dir line request (append_bytes dir "new.cw") wanted;
+    let before := same_as_wasm dir line request module wanted;
+    let _      := after_passes dir module request wanted;
+    let after  := same_as_wasm dir line request (append_bytes dir "new.cw") wanted;
     match before with
       | 0 -> 0
       | _ -> (
@@ -584,46 +575,37 @@ let roam_request : bytes := "100000 main 1640531527 5"
 
 let roamed_module : bytes -> bytes -> bytes :=
   | dir line -> (
-    let input := append_bytes dir "seed";
-    let _     := append_bytes line "\n" |> save input;
-    let made  := append_bytes dir "module.json";
-    let _     := run dir (append_bytes dir "roam") input made 0;
-    let _     := must_be_wire dir "module.cw" made;
-    append_bytes dir "module.cw"
+    let made := append_bytes dir "module.coda" |> written dir "roam" line;
+    wire_of dir "module.cw" made
   )
 
-// Put a function in the place of the import and return the path of the new module. The
-// function is JSON, so the module goes there and back.
+// Put a function in the place of the import and return the path of the new module.
 let with_foreign_code : bytes -> bytes -> bytes -> bytes :=
   | dir line from -> (
-    let json  := append_bytes dir "foreign.json";
-    let _     := run dir (append_bytes dir "convert") from json 0;
-    let text  := load json;
-    let stop  := place_of text "\"imports\"" 0;
-    let list  := "\"functions\":[";
-    let start := place_of text list 0 + size list;
-    let front := append_bytes (slice text 0 stop) "\"exports\":[\"main\",\"back\"],";
-    let code  := append_bytes list (foreign_code line);
-    let whole := append_bytes code (slice text start (size text)) |> append_bytes front;
-    let path  := append_bytes dir "linked.json";
-    let _     := save path whole;
-    let _     := must_be_wire dir "linked.cw" path;
-    append_bytes dir "linked.cw"
+    let path  := append_bytes dir "foreign.coda";
+    let _     := run dir (append_bytes dir "dis") from path 0;
+    let text  := load path;
+    let at    := place_of text "  imp @roam" 0;
+    let stop  := find text 10 at + 1;
+    let start := place_of text "\n  @" stop + 1;
+    let front := append_bytes (slice text 0 at) (slice text stop start);
+    let rest  := append_bytes (foreign_code line) (slice text start (size text));
+    let whole := append_bytes dir "linked.coda";
+    let _     := append_bytes front rest |> save whole;
+    wire_of dir "linked.cw" whole
   )
 
 // Each reach allows more than the one before it: to change the range, then any place, and
 // then to call an export as well.
 let foreign_code : bytes -> bytes :=
   | line -> (
-    let name := "{\"name\":\"roam\",\"results\":[\"i32\"],\"blocks\":[";
-    let args := "{\"args\":[\"i32\",\"i32\",\"i32\"],\"body\":[";
-    let near := "[\"load32\",0],[\"add\",1,3],[\"store32\",0,4]";
-    let head := append_bytes args near |> append_bytes name;
-    let from := ",[\"const\",\"i32\",60],[\"and\",2,5],[\"load32\",6]";
-    let far  := append_bytes from ",[\"xor\",7,1],[\"store32\",6,8]"
-      |> append_bytes head;
+    let name := "  @roam(%0: i32, %1: i32, %2: i32) -> (i32) {\n  ^0:\n";
+    let near := "    %3 := ld32 [%0]\n    %4 := %1 + %3\n    st32 [%0], %4\n";
+    let head := append_bytes name near;
+    let from := "    %5 := %2 & 60:i32\n    %6 := ld32 [%5]\n    %7 := %6 xor %1\n";
+    let far  := append_bytes from "    st32 [%5], %7\n" |> append_bytes head;
     match get (line, 1) with
-      | 114 -> append_bytes head "],\"end\":[\"return\",3]}]},"
-      | 101 -> append_bytes far  "],\"end\":[\"return\",7]}]},"
-      | _   -> append_bytes far  ",[\"call\",\"back\",2]],\"end\":[\"return\",9]}]},"
+      | 114 -> append_bytes head "    <- %3\n  }\n"
+      | 101 -> append_bytes far  "    <- %6\n  }\n"
+      | _   -> append_bytes far  "    %8 := @back(%2)\n    <- %8\n  }\n"
   )

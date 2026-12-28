@@ -8,8 +8,8 @@ what `coda_dis` prints, so a new module needs no line there. Write it by hand, a
 it, and keep the text that `coda_dis` gives back.
 
 Some modules are too large for a file, so a program writes them. [limits.lyr](limits.lyr)
-and those that share [lines.lyr](lines.lyr) with it write texts. The ones that draw modules
-still print JSON.
+and those that share [lines.lyr](lines.lyr) with it write large ones, and those of
+[generated.md](generated.md) draw them. All of them print texts.
 
 ## Verifier cases
 
