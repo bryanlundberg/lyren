@@ -44,6 +44,7 @@ writes, [written_types.lyr](written_types.lyr), which reads written types,
 [kinds.lyr](kinds.lyr), which interns and applies type constructors for `{f : type ->
 type}`, [products.lyr](products.lyr), which keeps the types of tuples and records,
 [labels.lyr](labels.lyr), which tells tuples apart by their labels,
+[targets.lyr](targets.lyr), which lets a test start at a [value `target`](#values),
 [composed.lyr](composed.lyr), which reads the types of cells, arrays and `fin`s,
 [indices.lyr](indices.lyr), which computes the lengths in them, [usages.lyr](usages.lyr)
 and [proofs.lyr](../syntax/proofs.lyr), which take erased inputs out,
@@ -284,6 +285,10 @@ entries 0 body - drops - value 5
 $ collect < add_call.image > add_call.table
 $ printf V | cat - add_call.image add_call.table | generate > add_call.s0
 ```
+
+Where the unit has no `main`, a test runs a top-level value `target` instead, as the
+evaluator does: `let target : bool := e` is lowered as the function `| : bool -> e`. The
+program of a user, request `P`, needs a `main` and is `unsupported entry` without one.
 
 A unit input binds nothing and takes no parameter, so `lr_main` takes
 the machine alone. Request `V` ends the entry with a report:

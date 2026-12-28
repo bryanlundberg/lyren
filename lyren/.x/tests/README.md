@@ -460,8 +460,7 @@ breaks in its output would become spaces, so each run stays one line.
   backslash that RUN.UNIT.021 decodes. A text nested more than 16 deep
   prints `other`, so the run of RUN.UNIT.025 stays `pending` and only its
   native run passes.
-- No adapter observes events besides drops and logs or runs a `target`
-  natively, so those stay `pending`.
+- No adapter observes events besides drops and logs, so those stay `pending`.
 
 ## Compiled code
 
@@ -472,7 +471,9 @@ again only once the checker accepts the unit. C0 compiles it after the
 generator's runtime, the native lowerer links it, and it runs on
 the recorded run of the case, or on no input.
 Its lines, joined by spaces, are the fourth line, as in
-`native heap 0 success value 3, native pass` for RUN.UNIT.001. A unit
+`native heap 0 success value 3, native pass` for RUN.UNIT.001. As in the evaluator,
+[a value `target`](../../generate/README.md#values) runs in a unit without `main`, as
+in INF.APP.017. A unit
 that the collect filter or the generator refuses shows its verdict, as
 `native unsupported expression at 8:12` at the `fail` of EFF.FAIL.151. A
 program that C0 rejects shows `compile`, the code and the byte of the

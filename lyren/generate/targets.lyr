@@ -1,0 +1,144 @@
+// A unit that is about a type alone may name a value target and have no main. The
+// evaluator then runs that value, see target_body in lyren/interpret/run.lyr, and so
+// does the program of a test:
+//
+//   let target : bool := apply pick (u8 7)
+//
+// becomes the function let target := | : bool -> apply pick (u8 7), which the entry of
+// the program calls like a main. Both filters do this to a complete tree, so whatever
+// reads a function reads this one too. The program of a user needs a main, see
+// lacks_main.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes, put)
+
+let tree_clause := 13
+
+// The detail of the clauses that hold such a value, next to those of built.lyr.
+let runs_target := 6
+
+let enter_target : bytes -> bytes -> u32 -> u32 :=
+  | g b root -> (
+    let first := child_of b root;
+    let found := match has_main b first with
+      | true  -> 0
+      | false -> target_value b first;
+    match found with
+      | 0 -> 0
+      | _ -> make_entry g b found
+  )
+
+// Whether the program starts at a declaration with this name and this value.
+let starts_program : bytes -> u32 -> u32 -> bool :=
+  | b name value -> match names_main b name with
+    | true  -> true
+    | false -> holds_target b value
+
+// The declarations that the generator adds for log and for the functions in a place
+// have a value that is no node, one below the tree and one behind it.
+let holds_target : bytes -> u32 -> bool :=
+  | b value -> match value - syntax_node_base < load_word b 20 - syntax_node_base with
+    | true  -> node_with b value tree_clauses runs_target
+    | false -> false
+
+let has_main : bytes -> u32 -> bool :=
+  | b declaration -> match declaration with
+    | 0 -> false
+    | _ when names_main b (bound_name b declaration) -> true
+    | _ -> has_main b (next_sibling b declaration)
+
+// The declaration of a value target from this one on, or zero.
+let target_value : bytes -> u32 -> u32 :=
+  | b declaration -> match declaration with
+    | 0 -> 0
+    | _ when is_target b declaration -> declaration
+    | _                              -> target_value b (next_sibling b declaration)
+
+let is_target : bytes -> u32 -> bool :=
+  | b declaration -> (
+    let name  := bound_name b declaration;
+    let named := match name_module b name with
+      | 0 -> spelled b name 6 (packed 116 97 114 103) (packed 101 116 0 0)
+      | _ -> false;
+    let value := unwrapped b (declared_part b name);
+    match true with
+      | _ when opposite named           -> false
+      | _ when 0 < foreign_head b value -> false
+      | _                               -> computes_value b value
+  )
+
+// The value of a declaration, behind its name and its signature.
+let declared_part : bytes -> u32 -> u32 :=
+  | b name -> (
+    let after := next_sibling b name;
+    match node_kind b after = tree_signature with
+      | true  -> next_sibling b after
+      | false -> after
+  )
+
+// Whether a declaration gives a value and no function, sum, record or other type. The
+// words new and layout have the codes 11 and 42, see gives_type.
+let computes_value : bytes -> u32 -> bool :=
+  | b value -> match node_kind b value with
+    | _ when value = 0 -> false
+    | 6                -> opposite (node_detail b value = 10)
+    | 7  -> match prelude_code b (first_child b value) with
+      | 11 -> false
+      | 42 -> false
+      | _  -> opposite (refine_word b (first_child b value))
+    | 9  -> opposite (types_field b (first_child b value))
+    | 11 -> false
+    | 12 -> false
+    | 23 -> false
+    | 24 -> false
+    | _  -> true
+
+// Whether a part from this one on is a field x : t of a record.
+let types_field : bytes -> u32 -> bool :=
+  | b part -> match part with
+    | 0 -> false
+    | _ when node_kind b part = tree_ascription -> true
+    | _                                         -> types_field b (next_sibling b part)
+
+let make_entry : bytes -> bytes -> u32 -> u32 :=
+  | g b declaration -> (
+    let name  := bound_name b declaration;
+    let value := declared_part b name;
+    let after := next_sibling b name;
+    let start := node_start b value;
+    let end   := node_end   b value;
+    let body  := match after = value with
+      | true  -> value
+      | false -> (
+        let _ := put (b, after, tree_result);
+        after
+      );
+    let head   := make_node g b tree_patterns 0 start start 0    body;
+    let clause := make_node g b tree_clause   0 start end   head 0;
+    let whole  := make_node g b tree_clauses runs_target start end clause 0;
+    match whole with
+      | 0 -> 0
+      | _ -> store_word b (name + 16) whole
+  )
+
+// Give the tree one more node. A tree that has no room for it is too large.
+let make_node : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | g b kind detail start end first next -> (
+    let node := load_word b 20;
+    let last := syntax_node_base + syntax_node_limit * 20;
+    match true with
+      | _ when generation_failed g -> 0
+      | _ when last < node + 20    -> exceeded g exceeded_instances start
+      | _ -> (
+        let _ := store_word b 20 (node + 20);
+        let _ := put (b, node, kind);
+        let _ := put (b, node + 1, detail);
+        let _ := put (b, node + 2, 1);
+        let _ := put (b, node + 3, 0);
+        let _ := store_word b (node + 4)  start;
+        let _ := store_word b (node + 8)  end;
+        let _ := store_word b (node + 12) first;
+        let _ := store_word b (node + 16) next;
+        node
+      )
+  )

@@ -662,5 +662,5 @@ The programs of [functions that call each other](cycles.md), of
 [sums that copy](variants.md), of [sums with type parameters](applied.md), of
 [functions in places](stored.md), of [wide values](wide.md), of [long runs of
 bindings](runs.md), of [polymorphic inputs](polymorphic.md), of [guards](guards.md), of
-[options and results with owners](owned.md), of [lent owners](loans.md) and of
-[products with labels](labels.md) stand on pages of their own.
+[options and results with owners](owned.md), of [lent owners](loans.md), of [targets](targets.md)
+and of [products with labels](labels.md) stand on pages of their own.
