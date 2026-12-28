@@ -331,10 +331,55 @@ let sum : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
 
 let product : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | b type v k x -> match special_of b type k with
-    | zero     -> stand.set_literal b v 0 0
-    | one      -> use b v x
-    | ones     -> 0
-    | ordinary -> 0
+    | zero -> stand.set_literal b v 0 0
+    | one  -> use b v x
+    | ones -> 0
+    | ordinary -> match type with
+      | 0 when stand.low b k = 4 -> word_address b v k (stand.definition b x)
+      | _                        -> 0
+
+// The operation cell includes the width, as in undo_at.
+let unsigned_division := 4
+
+// Converting a field address to a word index and back clears the low two
+// bits. Use the address itself only if those bits were already zero.
+let word_address : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b v four at -> match at with
+    | 0 -> 0
+    | _ when cells.load b at = unsigned_division ->
+      match stand.same b (operand b (at + 4)) four with
+        | false -> 0
+        | true  -> (
+          let p := operand b (at + 2);
+          match aligned b p 3 with
+            | true  -> use b v p
+            | false -> 0
+        )
+    | _                                          -> 0
+
+let operand : bytes -> u32 -> u32 :=
+  | b place -> cells.load b place |> stand.resolve b
+
+// Two sums and a product cover base + index * stride + field.
+// Multiples of four stay so when a sum or product wraps at 2^32.
+let aligned : bytes -> u32 -> u32 -> bool :=
+  | b v left -> match stand.meaning_of v with
+    | stand.known -> stand.low b v % 4 = 0
+    | stand.other_value -> match left with
+      | 0 -> false
+      | _ -> aligned_at b (stand.definition b v) (left - 1)
+
+let aligned_at : bytes -> u32 -> u32 -> bool :=
+  | b at left -> match at with
+    | 0 -> false
+    | _ -> match cells.load b at with
+      | 1 -> match aligned b (operand b (at + 2)) left with
+        | false -> false
+        | true  -> aligned b (operand b (at + 4)) left
+      | 3 -> match aligned b (operand b (at + 4)) 0 with
+        | true  -> true
+        | false -> aligned b (operand b (at + 2)) 0
+      | _ -> false
 
 let common : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | b type v k x -> match special_of b type k with

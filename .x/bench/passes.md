@@ -4,6 +4,36 @@
 
 Each section has what one change to a pass or a lowerer brings to whole programs.
 
+## Addresses of adjacent fields · 2026-12-28
+
+In [NBody](awfy/nbody.lyr), two halves of a number have addresses `p` and
+`p + 4`. Going from bytes to words and back hid that distance. For an i32
+with two low bits known to be zero, [fold](../../coda/graph/fold.lyr) now
+cancels the unsigned division by four and multiplication by four. The
+[rule](../../coda/rules/fold.lyr) is about the address alone. A load still
+needs the [same memory state](../../coda/graph/checks.md#what-a-load-knows).
+The [tests](../../tests/compiler/coda/graph/modules/field_words.json) include
+a store one byte into a word, where rounding changes the address.
+
+On an M2 Max with macOS 26.6.2, take the input of `optimize` from
+`lyr build --dialect full .x/bench/awfy/nbody.lyr` at `236a9ceed`. Run
+the same `wide bare lanes` request with both optimizers, lower both results
+with the original `aarch64_macos` and link with `cc`. Run with
+[request.json](awfy/request.json) under `/usr/bin/time -l`. After one warm
+pair, 12 pairs in alternating order gave these medians including startup.
+The output agreed in every pair.
+
+| Program | Millions of instructions before and after | Time before and after | Median time change per pair |
+| --- | ---: | ---: | ---: |
+| NBody | 789 to 611 | 56.9 to 46.7 ms | −17.6% |
+| Bounce | 526 to 399 | 52.0 to 41.9 ms | −19.4% |
+
+NBody has 164 checks left from 190. Of 34 modules in the two benchmark
+suites, 25 came out byte for byte the same. On `spans` the first 12 pairs
+took 3.3% longer and another 24 took 0.6% less. On `finds` the second run
+still took 0.6% longer with 0.07% more instructions. The optimizer itself
+took 0.07% fewer instructions for NBody and 0.21% more for Bounce.
+
 ## Tests of tests · 2026-12-28
 
 On an Apple silicon Mac, built by `lyr build --dialect full` with the tools of one boot and two
