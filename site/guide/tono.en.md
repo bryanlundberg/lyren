@@ -1,6 +1,6 @@
 # Tono solver
 
-If you can read the next byte, can you also read the current one? Give Tono the bound on the next index and see what it takes to prove the bound on the current index.
+Tono is a solver that writes a proof for its answer. In this example it gets the fact that the index `i + 1` is in range and proves that `i` is in range too.
 
 ## Turn a read into a question {#index}
 

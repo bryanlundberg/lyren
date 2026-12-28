@@ -1,6 +1,6 @@
 # コンパイラの正しさ
 
-ゼロを掛ければ答えはゼロです．コンパイラはもう一方の式の評価を省けるでしょうか．カウンタの変化を手掛かりに，Lyren のソースからネイティブ実行までの比較と，Coda の最適化を調べる別のテストを読み解きます．
+ゼロとの掛け算は必ずゼロになりますが，もう一方の式に副作用があれば，コンパイラはその評価を省けません．これを確かめるテストをソースからネイティブ実行まで追い，続けて Coda の最適化を調べる別のテストを読みます．
 
 ## 翻訳しても保つもの {#observations}
 
@@ -31,7 +31,7 @@ let _ := bump xs 1000;
 
 依存型検査器の[信頼の基盤](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/compiler/dependent/trusted.md#what-else-has-to-hold) にも同様の依存関係があります．検査器の実行ファイルは固定したブートイメージに由来する C0 と後段の変換器に依存します．証明項を再検査しても，その機械語とソースの対応までは検査できません．
 
-## 境界の証明はいつまで有効か {#bounds}
+## 境界の証明が有効な範囲 {#bounds}
 
 [proved_index_then_cut](https://github.com/ubugeeei-prod/lyren/blob/main/tests/soundness/code/proved_index_then_cut.lyr) ではベクタの要素は 1 と 2，添字は 1 です．1 は長さの 2 より小さいので最初の枝に入ります．
 
@@ -60,7 +60,7 @@ let f : mut (vec u32) -> u32 -> u32 / state, fail bounds :=
 
 [他のテスト集との比較](https://github.com/ubugeeei-prod/lyren/blob/main/tests/compiler/soundness/corpora.lyr#L60-L123) では評価器の結果を基準にします．ログも比べますが，評価器の行に `other` が含まれるとログの比較を省きます．値の中の `other` は成分 1 個に対応し，その周囲は一致する必要があります．比較器自体のテストには成分の不足や過剰も含まれます．[例外の一覧](https://github.com/ubugeeei-prod/lyren/blob/main/tests/compiler/soundness/evaluated.txt) は未対応の式などを記録します．一覧への記載は一致の証拠にはなりません．
 
-## どの読み取りを省けるか {#loads}
+## 省ける読み取りと省けない読み取り {#loads}
 
 ここからは Coda の [loads パス](https://github.com/ubugeeei-prod/lyren/blob/main/coda/graph/loads.lyr) を個別に見ます．一つの基本ブロック内でアドレス，アクセス幅，値を記録します．同じアドレスに同じ幅でアクセスできたなら，固定長のメモリにその範囲が収まると分かります．関数呼び出しはメモリを書き換える可能性があるため，記録を消します．書き込みがあれば，アドレスを表す名前が違っていても以前の記録を捨てます．
 

@@ -1,8 +1,8 @@
 # Compiler correctness
 
-Multiplying by zero gives zero. Can the compiler skip the other operand? Watch what happens to a counter, then follow the evidence from a Lyren source file to native execution and through a separate test of Coda optimization.
+A product with zero is zero, but the compiler must not skip the other operand if that has an effect. This page follows a test of that rule from its source to native execution, and then a separate test of the optimizer of Coda.
 
-## What must survive translation? {#observations}
+## Behavior that translation must keep {#observations}
 
 In [product_with_zero_runs](https://github.com/ubugeeei-prod/lyren/blob/main/tests/soundness/code/product_with_zero_runs.lyr), `bump xs n` adds `n` to the first element and returns `n`. The element starts at zero. Work out the four components of the result separately.
 
@@ -60,7 +60,7 @@ For a case with an explicit expectation, [ended](https://github.com/ubugeeei-pro
 
 For [other corpora](https://github.com/ubugeeei-prod/lyren/blob/main/tests/compiler/soundness/corpora.lyr#L60-L123), the evaluator supplies the reference ending. The comparator also checks logs, with a qualification. If the evaluator line contains `other`, the log comparison is skipped. In a value, one `other` can match one entire piece while surrounding pieces must agree. The comparator's own tests include missing and extra pieces. The [exception list](https://github.com/ubugeeei-prod/lyren/blob/main/tests/compiler/soundness/evaluated.txt) records gaps such as unsupported expressions. A listed gap contributes no agreement.
 
-## Which load can disappear? {#loads}
+## Loads that can be removed {#loads}
 
 Look separately at Coda's [loads pass](https://github.com/ubugeeei-prod/lyren/blob/main/coda/graph/loads.lyr). Within one basic block it remembers an address, access width and value. A matching earlier access establishes that the same bytes fit in fixed memory. A call can change memory, so it clears the facts. A store discards earlier facts even when the address has a different name.
 

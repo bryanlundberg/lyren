@@ -93,7 +93,7 @@ Count the initial two boxes and six more from three turns. That makes eight. Spl
 
 Write a record representing `(4, 5, 6)` into the vacant place. Destroying the old boxes during this assignment would destroy them twice. After `eat` takes the new record, the program returns `(err 2, 456)`. The drop sequence lists `bad` three times and `eat` three times.
 
-## Who destroys the old record? {#replacement-owner}
+## The owner of the old record {#replacement-owner}
 
 Omit the entire failing step and overwrite the initial record directly. Which changes will you see in the answer from `eat`, the total number of boxes destroyed and the function responsible for the first group?
 

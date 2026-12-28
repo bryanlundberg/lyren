@@ -1,6 +1,6 @@
 # Reading Lyren
 
-The parser needs two bytes. Where should that sentence live? In a comment, it depends on a reader remembering it. In Lyren the compiler reads the condition you wrote to handle a short packet. If you weaken it later, the compiler points to the read that depended on it.
+Lyren is a functional language for systems programming. A function that reads the first two bytes of a packet, for example, starts with the condition that there are two. The compiler uses this condition to check that both reads are in range. If the condition is too weak, it reports an error at the read.
 
 To write your first program, start with [a byte in S0](/learn/hello/) or [the full tutorial](/learn/variants/). To look something up, open [Syntax and clauses](/learn/syntax/), the [Standard library map](/learn/library/) or the [Specification index](/learn/specification/).
 
@@ -8,25 +8,25 @@ Repair a small program in the [repair workshop](/learn/repair-byte/) or start wi
 
 Follow [std](/learn/std/) to use the library, [Coda](/learn/coda/) to see how code is optimized, or [Tono](/learn/tono/) to see how a solver finds a proof and checks it.
 
-Can a well-typed program run forever? Why expect the same result after optimization? The six chapters on [soundness](/learn/soundness/) trace these questions through the specification and the implementation.
+The six chapters on [soundness](/learn/soundness/) explain what holds for a program that passes the checker, and how we test that optimization keeps its result. They cover the specification and the implementation.
 
-Each chapter isolates one idea in the Playground. To boot the OS or inspect instructions emitted by the JIT, follow the build and test instructions in the [project directory](https://github.com/ubugeeei-prod/lyren/tree/main/lyren/examples).
+The next seven chapters run larger programs in the browser. To boot the OS or inspect instructions emitted by the JIT, follow the build and test instructions in the [project directory](https://github.com/ubugeeei-prod/lyren/tree/main/lyren/examples).
 
 [An OS kernel in miniature](/learn/ex-os/) · [Build a browser](/learn/ex-browser/) · [A JavaScript engine](/learn/ex-js/) · [A compiler with a proof](/learn/ex-compiler/) · [An HTTP server](/learn/ex-server/) · [Galois theory](/learn/ex-galois/) · [An interactive frontend](/learn/ex-frontend/).
 
-## One condition does two jobs {#why}
+## Bounds from a condition {#why}
 
-Suppose a function decodes the first two bytes as a number whenever the length is at least two. With one byte it returns no value. That is the decision the program has to make about incomplete input.
+Suppose a function decodes the first two bytes as a number whenever the length is at least two. With one byte it returns no value.
 
-Now read the very same condition as a compiler. On this branch both indices, zero and one, are smaller than the length. Neither load needs a bounds check in the generated code. The programmer has already supplied the proof by making a decision the parser needed anyway.
+In the branch where the condition holds, the compiler knows that the indices 0 and 1 are smaller than the length. So neither read needs a bounds check in the generated code, and the programmer writes no separate proof.
 
-That proof says the bytes exist. It says nothing about their order. Decode 1 followed by 44 with the high byte first and you get 300. Read them in reverse and you get 11265. Both programs pass the bounds check. In [Borrowed slices](/learn/native/), try drawing the line between what you proved and what you still need to test.
+That proof says the bytes exist. It says nothing about their order. Decode 1 followed by 44 with the high byte first and you get 300. Read them in reverse and you get 11265. Both programs pass the bounds check. [Borrowed slices](/learn/native/) shows what the check of the bounds covers and what is left to tests.
 
-## What can the caller count on? {#promises}
+## What the type of a function says {#promises}
 
-Now suppose the rest of the packet has yet to arrive. Should the parser leave the buffer with the caller and return, or ask for more input halfway through? Two functions that return the same number can fit very different situations. [Loans](/learn/ownership/) tell us who can keep using a value. [Effects](/learn/effects/) tell us what a computation may ask of its surroundings.
+Besides inputs and a result, the type of a function says two things. The first is whether it borrows an argument or takes it, which decides if the caller can use the value afterwards ([loans](/learn/ownership/)). The second is what it asks the caller for while it runs, such as more input or a tax rate ([effects](/learn/effects/)).
 
-Eventually we want the same parser to promise that the payload it returns has precisely the length it decoded. You can explore the mathematics of that promise today in [Dependent types](/learn/types/). For now a separate checker verifies equations about vec lengths.
+[Dependent types](/learn/types/) can also say that the payload has exactly the length that was read. For now a separate checker proves such equations.
 
 ## Start with a small program {#first-program}
 
@@ -50,7 +50,7 @@ The next `let` binds the name on the left to the definition on the right. The ty
 
 The first `true` is a pattern. If the input matches, the result is 43. Trace `signal false` in your head. The first pattern fails, the second succeeds, and the entire expression has the value 45.
 
-## When does a number become a character? {#evaluation}
+## Numbers and characters {#evaluation}
 
 ```lyren
 let env.core.bool.(false)
@@ -131,7 +131,7 @@ Suppose the [x86-64 listing](#lowering) shows a short run of instructions at `0x
 
 Predict the fourth slot before scrolling. Starting at slot zero, add three strides, or `0xc0`, to `0x400140`. The answer is `0x400200`. Count B0 instructions to make this prediction. Counting visible x86-64 lines gives a different measure because one B0 instruction can expand to several machine instructions.
 
-## Which programs can I run? {#dialects}
+## Programs that you can run today {#dialects}
 
 The browser runs S0, the small dialect used to bootstrap the compiler. In the [tutorial](/learn/hello/), you will build up to a program that handles incomplete input.
 

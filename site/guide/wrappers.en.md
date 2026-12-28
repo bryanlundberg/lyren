@@ -62,7 +62,7 @@ Keep `note` at 65 and change only `loud` to 63, 64 and 65 in turn. Expect `A-`, 
 
 Now hold the volume at 64 and try `pitch 66`. Only the first character changes to `B`. You can identify which value controls each character.
 
-## What does the type guarantee? {#limits}
+## What the type guarantees {#limits}
 
 The expression `pitch 256` keeps pitch and volume distinct. It still reaches `write 256` inside `play` and traps. A wrapper around `u32` separates roles while preserving the underlying range.
 

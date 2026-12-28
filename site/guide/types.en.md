@@ -48,7 +48,7 @@ For `doubled pair one`, one concatenation has length `2 + 1` and the reverse has
 
 Predict the type of `doubled pair pair` next. Reduce `2 * (2 + 2)` to get `vec u32 8`. A proof of length alone still leaves the order of the elements open.
 
-## Who chooses the number? {#witness}
+## The side that chooses the number {#witness}
 
 Compare [the pair](#section-1) with `below` in [logic.lyr](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/compiler/examples/dependent/logic.lyr). In `own_double` the author supplies a number and a proof about it. Finding one suitable number completes the pair. The failure at 1 tells you why that choice matters.
 

@@ -52,7 +52,7 @@ Open the example in Playground and run it unchanged. Find the `L` in the output,
 
 `write 76` sends one byte. To display the number `76`, send the characters `7` and `6` in order. Replace the first binding in `main` with `let _ := write 55;` and insert `let _ := write 54;` immediately after it. Keep the final newline and run again.
 
-## Where did the newline go? {#missing-newline}
+## The missing newline {#missing-newline}
 
 Go back to the [original run](#section-1). Replace only the last expression with `10`. Both versions return 10 from `main`. How could you tell them apart if the output panel shows an `L` in each?
 
@@ -88,7 +88,7 @@ In the original tab, make five lines in the form of the first program’s `let _
 
 Run the program and transfer the output, including its final newline, to standard input in the other tab. Expect `2 3 6`. What if every seat needs a two-letter name? Keep the spaces and you still have three words. The lines `AA BB` and `CC` give `2 3 9`.
 
-## Does a wider aisle add a seat? {#hello-aisle}
+## Exercise: a wider aisle and the number of seats {#hello-aisle}
 
 Duplicate only the line that writes a space. The inspector reports `2 3 7`. Find `place_of` in `count.lyr`. It classifies space, tab and newline as `gap`. The function `word_start` adds one only when a gap gives way to a word. However many spaces precede B, the counter adds just one seat when B arrives.
 

@@ -1,6 +1,6 @@
 # The trusted kernel
 
-When Lyren accepts a proof, which mistakes could still have changed the result? Follow one declaration from source to records, then use a path with two identical endpoints to see why the kernel has to check more than the ends.
+This page explains which parts have to work correctly before you can rely on a proof that Lyren accepts. It follows one declaration from the source to the records of the kernel. A path with two identical endpoints then shows what the kernel checks besides the ends.
 
 ## Read a judgment from the inside out {#judgment}
 

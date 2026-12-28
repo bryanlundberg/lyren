@@ -59,7 +59,7 @@ Start with the original `signal` and try `write (signal (43 < 45))` in place of 
 
 Suppose you shorten this to `write (43 < 45)`. The comparison still works. The problem is where its result goes. `write` takes a `u32`, and you have a `bool`. Putting `signal` back supplies the missing step from a decision to a printable byte.
 
-## Swap the clauses or swap the answers? {#clause-order}
+## The order of clauses and their results {#clause-order}
 
 Return to the two original calls. Move the entire `false` clause above the `true` clause. Before running, point to the line that handles the first call. It is now the second line. Only one of the two patterns can match `true`, so the output stays `+-`.
 

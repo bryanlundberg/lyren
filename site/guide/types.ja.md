@@ -48,7 +48,7 @@ lyr=$(cat .work/boot-path)
 
 次に `doubled pair pair` の結果型を予想してみましょう．`2 * (2 + 2)` を計算すると `vec u32 8` です．長さの証明だけでは要素の順番までは保証されないことも確認できます．
 
-## 数を選ぶのは誰か {#witness}
+## 数を選ぶ側 {#witness}
 
 [最初の組](#section-1)と，[logic.lyr](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/compiler/examples/dependent/logic.lyr) の `below` を比べましょう．`own_double` では組を作る人が数を選び，その数について証明を添えます．条件を満たす数が一つ見つかれば組は完成します．1 を選ぶと失敗するのは，この選択が証明の内容を決めるからです．
 

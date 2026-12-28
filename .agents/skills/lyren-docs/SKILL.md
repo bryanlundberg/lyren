@@ -19,6 +19,9 @@ A new contributor should be able to start without chat history.
   predates some decisions. Follow the [book tooling](../../../lyren/book/) for
   companion pages. Never hand-edit generated binaries or claim that a
   document was regenerated without running its producer.
+- Write plain prose. A heading names its subject, and a page opens with what it
+  explains. The [rules of the site](../../../site/DESIGN.md#reading-and-writing)
+  hold for every page.
 - Use relative links to the owning source and check paths, fragments,
   capitalization and any renamed commands. Find stale copies with
   `git grep -n -F` using the old spelling. Preserve intentional negative

@@ -4,9 +4,9 @@ Turn `Hé` into six hexadecimal digits and read it back. Then unpack compressed 
 
 ## Find the module behind the import {#dialect}
 
-Open [read.lyr](https://github.com/ubugeeei-prod/lyren/blob/main/tests/next/encoding/hex/read.lyr). It says `let env.std.encoding.hex`. Which definition of `hex.encode` should you look up?
+Open [read.lyr](https://github.com/ubugeeei-prod/lyren/blob/main/tests/next/encoding/hex/read.lyr). It says `let env.std.encoding.hex`. The definition of `hex.encode` depends on the dialect of the file that calls it.
 
-Start with the location of the caller. The [configuration for tests/next](https://github.com/ubugeeei-prod/lyren/blob/main/tests/next/.config.lyr) selects the full dialect. Its [hex module](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/std/next/encoding/hex.lyr) takes a choice of letter case followed by bytes. A program in S0 with the same import gets [another module](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/std/encoding/hex.lyr) until the library has moved.
+The directory of the file decides the dialect. The [configuration for tests/next](https://github.com/ubugeeei-prod/lyren/blob/main/tests/next/.config.lyr) selects the full dialect. Its [hex module](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/std/next/encoding/hex.lyr) takes a choice of letter case followed by bytes. A program in S0 with the same import gets [another module](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/std/encoding/hex.lyr) until the library has moved.
 
 A module that has moved has one version. `env.std.compress.deflate` is [one of them](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/std/compress/deflate.lyr), and its [configuration](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/std/compress/.config.lyr) says `dialect := full`.
 

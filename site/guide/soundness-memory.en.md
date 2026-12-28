@@ -1,8 +1,8 @@
 # Ownership and memory safety
 
-An array holds two boxes. You lend a slice to a reader and give the array to another function. Can the reader still use the slice? Follow the last read, the move and the cleanup to see what the checker has to establish.
+An array holds two boxes. You lend a slice to a reader and give the array to another function. The order of the last read, the move and the cleanup decides whether the checker accepts the program.
 
-## Who can still use the value? {#owner}
+## Names that can use the value {#owner}
 
 An owner can hand a value on. After a move the old name no longer gives access to that value. A loan gives temporary access while responsibility for cleanup stays with the owner. Start with the two versions of `work` in [moved_once](https://github.com/ubugeeei-prod/lyren/blob/main/tests/soundness/ownership/moved_once.lyr) and [moved_twice](https://github.com/ubugeeei-prod/lyren/blob/main/tests/soundness/ownership/moved_twice.lyr).
 

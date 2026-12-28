@@ -1,6 +1,6 @@
 # 健全性とは何か
 
-検査を通ったプログラムでも，実行すると失敗することがあります．なぜそれでよいのでしょうか．ゼロ除算を例に，関数の型からテストが期待する最後の一行までを追ってみましょう．
+検査を通ったプログラムでも，関数の型に書いてある失敗は実行時に起こります．ゼロ除算を例に，関数の型からテストが期待する最後の一行までを追います．
 
 ## 呼び出し側から約束を読む {#division}
 
@@ -59,7 +59,7 @@ let half : u32 -> u32 / fail zero_divisor :=
 
 [ほかのテスト群との比較](https://github.com/ubugeeei-prod/lyren/blob/main/tests/compiler/soundness/corpora.lyr) ではネイティブ実行ができない例を別に集計します．[evaluated.txt](https://github.com/ubugeeei-prod/lyren/blob/main/tests/compiler/soundness/evaluated.txt) に記録できるのは比較できない理由です．実行結果の不一致は許されません．
 
-## テストから定理へ {#obligations}
+## テストと定理の違い {#obligations}
 
 [カーネル仕様](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/.x/spec/12-kernel.md#soundness-obligations) は認証に必要な証明を定めています．純粋な項では代入，変換，型保存に加え，自然数や真偽値の閉じた項が標準形を持つことも対象です．実行時にはスケジューラーや外部コードへの仮定を明示し，記憶領域，権限，後始末の責任を一歩ごとに追う必要があります．
 

@@ -38,7 +38,7 @@ let after : u32 -> u8 :=
 
 この場所での `i` の最大値は 2 です．1 を足しても `u32` に収まるため，自然数の和が機械上の結果を正確に表します．最大でも 3 で，4 未満です．一般に固定幅の加算では桁あふれで値が折り返すため，[正確な数への翻訳](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/prove/README.md#machine-numbers-and-exact-ones)にはこの確認が必要です．ガードを `i < 4` に緩めると 3 が通り，添字が 4 になります．
 
-## 証明書を誰が再検査するか {#replay}
+## 証明書の再検査 {#replay}
 
 Tono はセッション内の事実から目標を導く手順を証明書として探索し，自ら再検査します．[二つ目の検査器](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/audit/README.md)は独自のコードで同じセッション，目標，証明書を読みます．結論から根拠へとさかのぼり，多項式の係数は選んだ点での値から復元します．
 

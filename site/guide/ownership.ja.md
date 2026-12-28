@@ -39,7 +39,7 @@ let main :=
 
 `title novel` が終わると借用も終わるため，もう一度 `title novel` を呼び出せます．2 回目の借用が終わったところで，`shred` に `novel` の所有権を移します．これをムーブと呼びます．`shred` は本のページ数である 212 を返します．
 
-## ムーブした値をもう一度使うとどうなるか {#section-3}
+## ムーブした値を使ったときのエラー {#section-3}
 
 ```sh
 lyr=$(cat .work/boot-path)

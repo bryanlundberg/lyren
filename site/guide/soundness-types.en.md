@@ -1,6 +1,6 @@
 # Type safety
 
-Imagine pausing a calculation halfway through. Does the remaining expression still have the type you started with? If it has yet to produce a value, what can it do next? These are the questions behind preservation and progress.
+Type safety has two parts. Preservation says that a step of a calculation keeps the type of the expression. Progress says that an expression with a type is a value or can take another step.
 
 ## Take one step {#step}
 

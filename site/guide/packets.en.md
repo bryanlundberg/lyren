@@ -103,7 +103,7 @@ The text `cut short` takes nine bytes including the space. Suppose the sender co
 
 Each time `frames` receives a `payload`, it writes the contents immediately. Replaying the whole batch to a destination that appends records would duplicate the first two. If the batch must pass validation as a unit, keep the input, check every record once and walk it again to produce output only after success. The extra pass prevents a late format error from leaving the recipient with a partial batch.
 
-## Can you guess where the next record starts? {#batch-delimiters}
+## The start of the next record {#batch-delimiters}
 
 Test the idea of skipping to the next comma after an error against a valid input, `3:a,b,1:X,`. The first payload is `a,b` at offsets 2 through 4. Splitting at the comma at 3 would make you read the next length starting at `b`. Following the length puts the delimiter at 5 and gives two output lines, `a,b` and `X`.
 

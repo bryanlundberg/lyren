@@ -43,7 +43,7 @@ Open in Playground
 
 Enter `A..B.` followed by a line break. Expect `A##B#` followed by a line break.
 
-## What survives a recursive call? {#section-2}
+## Values that outlive a recursive call {#section-2}
 
 Each call reads exactly once. A full stop, byte 46, becomes a hash, byte 35. Every other byte passes through. The input's own line break passes through too.
 

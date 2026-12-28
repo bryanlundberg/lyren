@@ -16,9 +16,9 @@
   <a href=".github/START_HERE.md">Contribute</a>
 </p>
 
-**Lyren is a functional systems language.** Borrow the bytes of a packet, prove
-that the next read is in bounds, and compile the parser to native code.
-The same language design reaches from bit shifts to proofs about programs.
+**Lyren is a functional language for systems programming.** Values have one owner and
+can be borrowed. The type of a function names its effects. The compiler proves bounds
+from the conditions of a program and compiles it to native code.
 
 > **Pre-alpha.** Small programs run today. The full language, the dependent
 > checker and the self-hosting bootstrap still have [different entry points](#what-works-today).
@@ -73,11 +73,11 @@ Weaken the guard by one and the compiler points to the second read.
 [Read the rejected version](lyren/compiler/examples/next/reject/frames.lyr) ·
 [See the compiler output](lyren/compiler/examples/next/transcript.txt)
 
-[Syntax](#one-shape-for-every-case) · [Effects](#effects-in-the-type) ·
-[Memory](#memory-without-a-collector) · [Types and proofs](#types-are-statements) ·
-[Self-hosting](#lyren-builds-lyren) · [Builds](#small-and-fast-builds)
+[Syntax](#clauses) · [Effects](#effects-in-the-type) ·
+[Memory](#memory-without-a-collector) · [Types and proofs](#dependent-types-and-proofs) ·
+[Self-hosting](#self-hosting) · [Builds](#build-time-and-disk-use)
 
-## One shape for every case
+## Clauses
 
 Two tasks square their arguments. Both are started before either result is
 awaited. The enclosing scope owns their lifetimes.
@@ -178,7 +178,7 @@ Still to come are updates in place for a value with one owner, and results that 
 where the caller wants them. The [plan](coda/optimizations/memory.md) compares 21 such
 optimizations with LLVM, MLIR, V8, JavaScriptCore, Cranelift and Zig.
 
-## Types are statements
+## Dependent types and proofs
 
 A vector counts its elements in its type. Concatenate two vectors in both
 orders. The implementation computes a length of `(m + n) + (n + m)`.
@@ -233,7 +233,7 @@ let square : ∀ (m n : nat) -> (m + n) * (m + n) = m * m + 2 * m * n + n * n :=
 These examples use the [dependent checker](#what-works-today). For propositions
 as types, start with [logic.lyr](lyren/compiler/examples/dependent/logic.lyr).
 
-## Lyren builds Lyren
+## Self-hosting
 
 The compiler, the build system, the test runner, the formatter, the language server and
 the optimizer are written in Lyren, and a boot needs no other compiler. It starts from
@@ -242,7 +242,7 @@ has 71 KB on Linux. From there it compiles the whole toolchain from the sources 
 checkout. The compiler compiles itself on the way, and that has to give [the same image
 again](lyren/bootstrap/c0/core/README.md#rebuild-the-compiler), byte for byte.
 
-## Small and fast builds
+## Build time and disk use
 
 | Step | Time |
 | --- | ---: |
@@ -255,10 +255,10 @@ Measured on 25 December 2026 on an Apple M5 Pro that had other work to do.
 
 - **Nothing is built twice.** A product is used again if its whole input is the same,
   byte for byte and not only by a hash. All others build side by side.
-- **Kind to your disk.** After those steps `.work` took 37 MB. What lyr keeps there has
+- **Bounded disk use.** After those steps `.work` took 37 MB. What lyr keeps there has
   a [budget](lyren/build/README.md#budget-of-the-cache), 512 MiB unless you set another
   one, and what was not used for the longest time goes first.
-- **Kind to your memory.** Building the compiler peaks at 2.2 MB. CI has a
+- **Little memory.** Building the compiler peaks at 2.2 MB. CI has a
   [ceiling](.x/resources.lyr) for that, for the size of each tool and for the storage.
 - **Small programs.** `frames` above is a native program of 85 KB.
 

@@ -1,6 +1,6 @@
 # Coda optimization
 
-Can a branch still test for zero after the comparison disappears? Follow two Coda passes and check the answer on both paths.
+This page follows two optimization passes of Coda. The first removes a comparison with zero and lets the branch test the value itself. We check that both paths give the same result before and after.
 
 ## Read the original branch {#branch}
 

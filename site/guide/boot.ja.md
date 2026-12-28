@@ -74,7 +74,7 @@ lyr=$(cat .work/boot-path)
 
 次に `"$lyr" check tests/next/stray.lyr tests/next/scale.lyr` とします．今度はモジュールが見つかりますが，読み込もうとした `triple` が公開されていません．診断は一行目の 21 列目を指す N30，終了ステータスは 1 です．ファイルを探し直す前に，公開された名前の一覧と見比べます．
 
-## 練習　どちらのファイルを直すか {#scale-argument}
+## 練習　直すファイルを見つける {#scale-argument}
 
 `"$lyr" check tests/next/scale.lyr tests/next/misuse.lyr` でも N30 が出ます．ライブラリに公開名を追加すれば直るでしょうか．
 
@@ -88,7 +88,7 @@ lyr=$(cat .work/boot-path)
 
 次にソースを変更せず，構築済みのドライバで `lyr build` を実行しました．前後で取得した時刻の差は約 21 ミリ秒です．再ビルド直前の `du -sk .work` は 65,256 KiB，約 63.73 MiB でした．ツールと検査の生成物も含む作業ディレクトリの使用量です．配布するプログラムやチェックアウト全体の大きさとは区別してください．
 
-## 最初のコンパイラを何から作るか {#seeds}
+## 最初のコンパイラの作り方 {#seeds}
 
 このリビジョンで Linux x86-64 に必要な種は，コンパイラのイメージ 183,714 バイトと変換器 70,696 バイトです．これにソースとホスト側の道具を合わせて出発します．依存する別言語のコンパイラが増えないことと，OS の助けが要らないことは別です．[ブートストラップの手順](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/bootstrap/c0/core/README.md) では，再構築したイメージが元のバイト列に戻るところまで追えます．
 

@@ -1,6 +1,6 @@
 # What soundness promises
 
-Can a program pass the checker and still fail when you run it? Yes. To see why, follow a division by zero from the function signature to the last line of a test.
+A program that passes the checker can still fail when it runs, in the ways that its types name. This page follows a division by zero from the signature of a function to the last line of a test.
 
 ## Read the promise at the call site {#division}
 

@@ -73,6 +73,13 @@ Show selection and keyboard focus with shapes or underlines as well as color.
 
 [Andrew J. Hanson, A Construction for Computer Visualization of Certain Complex Curves, 1994](https://legacy.cs.indiana.edu/~hansona/papers/CP2-94.pdf)
 
+A heading names the subject of its section: "Bounds from a condition", not "Can we read the
+next byte?". A page opens with what it explains. Write short, complete sentences that say
+who does what. Leave out rhetorical questions, fragments for effect, slogans such as "from
+tests to theorems" and pictures where a fact fits. A question is right where the reader has
+to answer it, as in an exercise or a hint. The same holds for the README and for both
+languages.
+
 ## Space instead of rules
 
 Part the sections of a page with space, type size and alignment. Do not draw a horizontal

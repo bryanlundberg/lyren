@@ -74,7 +74,7 @@ First leave out the library with `"$lyr" exec tests/next/uses.lyr`. The [entry a
 
 Next try `"$lyr" check tests/next/stray.lyr tests/next/scale.lyr`. This time the driver finds the module, but it exports no `triple`. Expect N30 at line 1, column 21 and status 1. Compare the requested name with the public declarations before looking for another file.
 
-## Which file needs the repair? {#scale-argument}
+## Exercise: find the file to repair {#scale-argument}
 
 The command `"$lyr" check tests/next/scale.lyr tests/next/misuse.lyr` also gives N30. Would adding a public name to the library help?
 
@@ -88,7 +88,7 @@ After checkout, `./x boot` took about 5.14 seconds. The job ran `./x check` and 
 
 With no source changes, the resulting driver ran `lyr build` again in about 21 ms by wall clock. Immediately before that invocation, `du -sk .work` reported 65,256 KiB, or 63.73 MiB. This includes tools and check outputs. It measures allocated space in the working directory, separate from the checkout and from any one executable.
 
-## What starts the compiler? {#seeds}
+## The first compiler {#seeds}
 
 On Linux x86-64 this revision starts with a 183,714-byte compiler image and a 70,696-byte translator, plus the source and the host tools described above. The bootstrap needs no other language compiler. Read the [rebuild procedure](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/bootstrap/c0/core/README.md) to see how the new compiler reproduces its original image byte for byte.
 

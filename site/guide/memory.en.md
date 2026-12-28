@@ -1,6 +1,6 @@
 # Memory and lifetimes
 
-When can a caller reuse a value, and when can its storage disappear? In the full dialect, follow the owner, the last use of each borrowed view and the arena that supplied the storage. Each can impose a different limit.
+This page explains when a caller can use a value again after a call, and when its storage is given back. In the full dialect three things decide: the owner of the value, the last use of each borrowed view and the arena that supplied the storage.
 
 ## Ownership, copies and moves {#ownership}
 

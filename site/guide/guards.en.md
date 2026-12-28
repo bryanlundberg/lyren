@@ -48,7 +48,7 @@ Try `/`, `0`, `9` and `:` separately. Now swap the two guarded lines and try `/`
 The original answers are `?`, `D`, `D` and `?`. The slash has value 47, so the swapped test `47 < 58` accepts it too early. Restore the lower bound first.
 :::
 
-## What does the zero in read mean? {#read}
+## The zero in `read 0` {#read}
 
 Enter `7A` as standard input. Each `read 0` takes the next byte and advances the input by one. S0 ignores the value of the argument. The zero specifies neither an index nor a byte count.
 
@@ -60,7 +60,7 @@ Remove the extra read and clear the input completely. When no byte remains, `rea
 
 Now enter just a newline. Its value is 10, so `10 < 48` succeeds and you get `?`. This experiment distinguishes two inputs that can look identical in the editor.
 
-## Why does only 9 fail? {#upper-bound}
+## An upper bound that leaves out 9 {#upper-bound}
 
 Suppose `7` still gives `D` but `9` gives `?`. In the [boundary experiment](#section-3), keep the lines in their original order and change `b < 58` to `b < 57`. Walk through the last two digits.
 
