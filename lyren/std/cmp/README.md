@@ -1,8 +1,12 @@
 # Order
 
-[cmp.lyr](cmp.lyr) is the module `env.std.cmp`, written in the full dialect
-(`dialect := full`). It compares two words or two texts, as `memcmp`, `strcmp`
-and Go's `cmp` do.
+[cmp.lyr](cmp.lyr) compares two words or two byte slices. In the full dialect,
+import `env.std.cmp.cmp` to use this module. The shorter `env.std.cmp` selects
+[generic orders](../next/cmp.lyr) there. S0 callers use `env.std.cmp` for this
+module.
+
+Run `lyr test //std/cmp:spec` to check the [full-dialect suite](spec/spec.lyr).
+It uses `bytes` so a zero byte or a byte above 127 is part of the comparison.
 
 | Function | Answer |
 | --- | --- |
