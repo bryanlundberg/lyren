@@ -25,8 +25,9 @@ root. The runner starts a suite with two arguments.
 
 The suites build all their tools and fixtures from the repository inputs. They
 need no prebuilt compiler, interpreter, external comparison utility, ELF reader
-or system linker, only `/bin/bash` for the script that joins a unit and
-`/bin/mkdir`. The process bindings provide no chdir. Children inherit the
+or system linker. They use `/bin/bash` to join units and run the first
+stage's `dense` filter, which uses `sed`, and `/bin/mkdir` to make directories.
+The process bindings provide no chdir. Children inherit the
 repository working directory and use redirected files inside DIR. The verified
 tools stay in `DIR/fast` for the caller. Nothing is installed or published.
 
@@ -112,6 +113,15 @@ a proved one: the compilers for the source of C0, `lyrenc` for its own source an
 `lower3` for its own image. The compilers must also reject a source with the same
 words. Otherwise suite 0 fails, says which tool it was, and no suite that needs a
 tool starts. `c1` and `lower1`, the first generation of the tree, stay as they are.
+
+The [direct compiler](fast.lyr) has to read its own source in suite 65.
+The full unit exceeds the 122,879 bytes it reads. Suite 0 joins the
+[original files](../core.lyr) as `direct-full.lyr` and runs
+[`dense`](../../../.x/first_stage.sh) once to make `direct.lyr`.
+Starting with `core_path` would halve indentation twice and could put a
+continuation at the column of the previous step. Before either lowerer
+runs on the image, plain C0 on the short source and wide C0 on the full
+source must give identical B0. Both self-builds still use `direct.lyr`.
 
 ## Coverage and failure diagnosis
 
