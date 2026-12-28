@@ -1,12 +1,12 @@
-# Literal contents and fragments
+# Literal contents, fragments and characters
 
-Two files of the [syntax library](README.md) read the text of a string
-literal from its token span. [text.lyr](text.lyr) reads the contents of a
-literal without holes, and [fragments.lyr](fragments.lyr), after text.lyr,
-the text between the holes of one. Neither needs more than
-[arena.lyr](arena.lyr), so a unit that holds a tree image but no parser can
-append them. [The literal tests](../../tests/compiler/syntax/literals.md)
-check both.
+Two files of the [syntax library](README.md) read the text of a literal from
+its token span. [text.lyr](text.lyr) reads the contents of a string literal
+without holes and the scalar of a [character literal](#characters), and
+[fragments.lyr](fragments.lyr), after text.lyr, the text between the holes of
+a string. Neither needs more than [arena.lyr](arena.lyr), so a unit that holds
+a tree image but no parser can append them.
+[The literal tests](../../tests/compiler/syntax/literals.md) check both.
 
 ## Contents
 
@@ -104,3 +104,35 @@ The [reference evaluator](../interpret/) and the [generator](../generate/)
 decode fragments. The [next-dialect checker](../elaborate/) types each hole and
 checks the escapes between the holes itself, so `"${1}\q"` is a literal
 error at its backslash there too.
+
+## Characters
+
+A character literal is one token from a single quote to the next one on its
+line that no backslash escapes, and a leaf of its own in the tree, spelled as
+written. It has no holes, so `'$'` is a dollar sign, and in a hole a single
+quote opens such a literal, so the brace of `'}'` closes no hole. The lexer
+does not count the scalars between the quotes: `'ab'` and `''` are complete
+tokens, which only the decoder refuses. A line break or the end of input before
+the closing quote leaves the literal open, one error token up to there, and a
+byte outside valid UTF-8 or a character that reorders text splits it into
+error tokens, as for an ordinary string. Both keep the declaration on the next
+line.
+
+`syntax_char b start end` in [text.lyr](text.lyr) reads the token from `start`
+to `end` and gives a `char_reading` with a number. A char holds one Unicode
+scalar, [chapter 14](../.x/spec/14-data.md#text-representations) says, written
+as it is or with an escape of an ordinary string:
+
+| Reading | Number | Example |
+| --- | --- | --- |
+| `char_scalar` | the scalar | `'😀'` and `'\u{1F600}'` give 128512, `'\''` 39 |
+| `char_escape` | the backslash | R195's `'\u{d800}'`, `'\x41'`, which only a byte literal holds, `'\q'` |
+| `char_several` | the second scalar | R201's `'ab'`, and `e` before a combining acute, one grapheme of two scalars |
+| `char_empty` | the closing quote | `''` |
+| `char_malformed` | the byte | a byte outside valid UTF-8, which only a span that no token has holds |
+| `char_unquoted` | `start` | a span that two quotes do not frame |
+
+The first scalar that fails decides, so in `'a\q'` the decoder stops at the
+second scalar before it reads the escape. No checker has the type `char` yet:
+`let c : char := '('` is `rejected scope` at the unknown name `char`, and a
+character literal anywhere else is `unsupported expression` at the literal.

@@ -28,6 +28,7 @@ builds them with the [wide compiler](../../../lyren/bootstrap/c0/core/README.md#
 | Tokens | [tokens_random.lyr](tokens_random.lyr), [tokens.lyr](tokens.lyr), without the layout or the observation | One byte per run, `c` or `s` |
 | Contents | [text.lyr](../../../lyren/syntax/text.lyr), [contents.lyr](contents.lyr), without the layout or the observation | None |
 | Fragments | [text.lyr](../../../lyren/syntax/text.lyr), [lyren/syntax/fragments.lyr](../../../lyren/syntax/fragments.lyr), [fragments.lyr](fragments.lyr), without the layout or the observation | None |
+| Characters | [trees.lyr](trees.lyr), [format.lyr](format.lyr), [settle.lyr](settle.lyr), [text.lyr](../../../lyren/syntax/text.lyr), [chars.lyr](chars.lyr) | None |
 | Bits | [rewrite.lyr](rewrite.lyr), [rows.lyr](rows.lyr), [integers.lyr](../../../lyren/syntax/integers.lyr), [numerals.lyr](../../../lyren/syntax/numerals.lyr), [bits.lyr](bits.lyr), after the arena, its tokens, the lexer and the output buffer alone | [bits.jsonl](../../../lyren/.x/tests/bits.jsonl) |
 | Agreement | [integers.lyr](../../../lyren/syntax/integers.lyr), [numerals.lyr](../../../lyren/syntax/numerals.lyr), [agree.lyr](agree.lyr), after the arena, its tokens, the lexer and the output buffer alone | None |
 | Decimals | [integers.lyr](../../../lyren/syntax/integers.lyr), [numerals.lyr](../../../lyren/syntax/numerals.lyr), [decimal.lyr](../../../lyren/syntax/decimal.lyr), [decimals.lyr](decimals.lyr), after the arena, its tokens, the lexer and the output buffer alone | None |

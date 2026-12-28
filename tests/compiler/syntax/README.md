@@ -201,7 +201,8 @@ literals, edits one source and draws 2,000 random ones.
 [tokens.md](tokens.md) describes the cases.
 
 [contents.lyr](contents.lyr) and [fragments.lyr](fragments.lyr) check the
-contents of literals and the text between their holes;
+contents of literals and the text between their holes, and
+[chars.lyr](chars.lyr) the trees and scalars of character literals;
 [literals.md](literals.md) describes them.
 
 [bits.lyr](bits.lyr), [agree.lyr](agree.lyr) and [decimals.lyr](decimals.lyr)

@@ -93,8 +93,9 @@ postfix     = (atom | "." name) suffix*
 suffix      = "." (name | number | group) | index
 index       = "[" [range | elements] "]"      -- no space or comment before [
 range       = element ".." expression [("," | ";") elements]
-atom        = name | number | string | group
+atom        = name | number | string | char | group
 string      = text ("${" hole "}" text)*      -- one token, read by rule 17
+char        = "'" text "'"                   -- one token, see literals.md
 hole        = expression junk*               -- a standalone expression
 quantity    = "0" | "1" | name | "(" quantity ")"
 group       = "(" [elements] ")" | "[" [elements] "]" | "{" [elements] "}"
@@ -506,7 +507,7 @@ spelling. Every other node is a parenthesized list.
 | Selection, index, prefix | `(. ieee equal)`, `(index xs (brackets i))`, `(- 0.0)` |
 | Postfix `?` | `(? (app request (group)))` |
 | Comparison chain | `(chain a (< b) (<= c))`, one link per comparison |
-| String with holes | `(string "${a}/${b}" (hole a) (hole b))`, a string without holes as spelled |
+| String with holes | `(string "${a}/${b}" (hole a) (hole b))`, a string without holes and a character literal as spelled |
 | Effect row | `(/ t (effects a b))`, one node for two or more effects |
 | Declaration, unit | `(let f value)`, `(unit ...)` |
 | Local binding | `(let (x) value)`, its patterns in a list, or `(with (x) value)` |
@@ -616,9 +617,9 @@ reaches the token limit near 104 KB.
 
 ## Literal contents
 
-[literals.md](literals.md) describes how [text.lyr](text.lyr) decodes the
-contents of a string literal and how [fragments.lyr](fragments.lyr) decodes
-the text around its holes, with the reason and offset of a failure.
+[literals.md](literals.md) describes how a character literal lexes, how [text.lyr](text.lyr)
+decodes the contents of a string literal and the scalar of a character literal, and how
+[fragments.lyr](fragments.lyr) decodes the text around holes, with the reason and offset of a failure.
 
 ## Numeral values
 
@@ -635,7 +636,8 @@ lines or the raw prefix as one leaf, and a string with holes as one
 token with a child per hole. The editor's hover reads the contents of a
 literal, and the evaluator and the generator read its fragments. The
 next-dialect checker types the expression in each hole and checks the
-escapes between the holes itself. The [recursion
+escapes between the holes itself. No checker has the type `char` yet, so a
+character literal stops there as `unsupported expression`. The [recursion
 groups](../elaborate/recursion.md) check the result that a constructor
 states, which the checker reports as `unsupported type`. The checker reads a
 [row of effects](../elaborate/rules.md) that names at most one variable or

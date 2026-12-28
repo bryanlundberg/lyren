@@ -165,3 +165,35 @@ the summary with [fragments.out](fragments.out):
 ```text
 fragments: 23 cases, 5 alone, 1 full, 1000 drawn, 752 rendered and 248 rejected, 755 without holes as text.lyr reads them, 2000 holes, 10000 scalars and 3000 lines
 ```
+
+## Characters
+
+[chars.lyr](chars.lyr) reads [character literals](../../../lyren/syntax/literals.md#characters)
+in a process of its own, built from the whole library, [text.lyr](../../../lyren/syntax/text.lyr)
+and the settling checks that [holes.lyr](holes.lyr) uses. Its 16 located trees were written
+from the rules before the parser ran: R194's `'😀'`, literals as arguments, a product with
+both quotes and the backslash escaped, patterns, holes, where `'}'` and `'{'` leave the
+braces alone, R201's `'ab'` and `''`, which are complete trees, and `raw 'a'`, an
+application, since raw makes only a string raw. Seven recover: a literal left open by LF,
+by CRLF and by the end of input, one whose backslash takes the closing quote, a malformed
+byte and U+202E, each split into error tokens, and an open literal in a hole of a multiline
+string, which keeps `(missing close@23)`. Each complete tree lays out at a fixed point, and
+three layouts keep the bytes of a literal, also in a hole, and space it in an arm.
+
+33 readings of `syntax_char` hold the scalars of the code points, not of a run: U+1F600 in
+four bytes and as `\u{1F600}` and `\u{01F600}`, two- and three-byte UTF-8, U+10FFFF both
+ways, NUL as `\0` and `\u{0}`, each quote, the backslash, the dollar sign and the control
+escapes, and U+D7FF and U+E000 around the surrogates. R195, `\x41`, `\q`, U+110000, seven
+digits and empty braces are escapes that a char refuses at the backslash, R201 and a base
+with a combining acute hold two scalars, and `''` none. Eight crafted spans, which no token
+of the lexer has, check malformed bytes, an escape that would take the closing quote and
+spans without quotes. Then an encoder of its own writes every 97th scalar outside the
+surrogates both as UTF-8 and as `\u{H}`, 11,465 scalars, and each must read back as itself.
+A lexer whose holes ignored single quotes fails `hole`, a decoder that took five bits from a
+continuation byte fails R194, one that took the first of two scalars fails R201, and a lexer
+that read a literal past its line feed fails `unclosed`. On Apple silicon it takes 0.02 s.
+The runner compares the summary with [chars.out](chars.out):
+
+```text
+chars: 16 trees, 3 layouts at a fixed point, 33 readings, 8 crafted spans, 11465 scalars both ways
+```
