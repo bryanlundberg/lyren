@@ -6,8 +6,8 @@
 // A level can do so only where all levels around it can. The node of the next one is
 // then open: run_open_node holds it just before it is evaluated, as run_last does with
 // the node in last position. The body of a future is open, and of an open node the
-// expression in its parentheses, the elements of a sequence or array, the initializers of
-// locals, the subject of its match, the body of the arm that the match selects, the
+// expression in its parentheses, the elements of a sequence, tuple or array, the
+// body of an attempt, local initializers, the subject and selected arm of a match, the
 // body of the clause that its call runs and the future that it awaits. Nothing else is.
 //
 // A step holds what its level is about, its bindings, see keep_rows, and the next step
@@ -61,6 +61,13 @@ let step_state := 10
 
 let step_loop  := 11
 
+// A tuple holds its node and the unfinished component. Its bindings own
+// the components to the left of that one.
+let step_product := 12
+
+// An explicit attempt keeps its selected type, source offset and result use.
+let step_attempt := 13
+
 // What run_open_node holds between the start of an open call and its clause.
 let in_open := 1
 
@@ -102,9 +109,9 @@ let open_write : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
     write_place b v place written at
   )
 
-let pause_element : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | v element last inner at -> (
-    let rest := new_value v value_rest element last 0 at;
+let pause_element : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | v element last sequence inner at -> (
+    let rest := new_value v value_rest element last sequence at;
     pause_step v step_sequence rest inner at
   )
 
@@ -112,14 +119,6 @@ let pause_subject : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | v node last inner at -> (
     let rest := new_value v value_rest node last 0 at;
     pause_step v step_subject rest inner at
-  )
-
-let keep_sequence : bytes -> u32 -> u32 -> u32 :=
-  | v sequence result -> (
-    let _ := match paused v result with
-      | true  -> store_word v (value_first v result + 12) sequence
-      | false -> 0;
-    result
   )
 
 let pause_frame : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
@@ -220,6 +219,8 @@ let resume_pause : bytes -> bytes -> u32 -> u32 -> u32 :=
           let given := resume_pause b v (value_third v pause) at;
           run_iterations b v (value_first v pause) in_open given
         )
+        | 12 -> resume_product b v pause at
+        | 13 -> resume_attempt b v pause at
         | _  -> go_on_turn b v (value_first v pause) at
     )
 
@@ -227,13 +228,12 @@ let resume_sequence : bytes -> bytes -> u32 -> u32 -> u32 :=
   | b v pause at -> (
     let rest     := value_first v pause;
     let sequence := value_third v rest;
-    let trailing := node_detail b sequence;
     let base     := run_binding_count v;
     let _        := restore_rows v (value_second v pause) at;
     let given    := resume_pause b v (value_third v pause) at;
-    let result   := evaluate_sequence b v (value_first v rest) trailing
+    let result   := evaluate_sequence b v (value_first v rest) sequence
       (value_second v rest) in_open given;
-    end_scope b v base (keep_sequence v sequence result) (node_start b sequence)
+    end_scope b v base result (node_start b sequence)
   )
 
 let resume_subject : bytes -> bytes -> u32 -> u32 -> u32 :=

@@ -114,6 +114,11 @@ Both the evaluator and native code now run suspension and cancellation
 in 250–252. Replay [282–289](../lyren/.x/tests/ownership/places/iteration_turns.lyr)
 for [resuming a loop](../lyren/generate/turns.md#loop-parts), cancelling
 a replacement state and serving a child from the loop.
+[MEM.PLACE.290–299](../lyren/.x/tests/ownership/places/iteration_parts.lyr)
+check [suspended tuple components and attempts](../lyren/interpret/ownership.md#turns-of-tasks)
+in both the evaluator and native code. In 297 cancellation closes the new
+handle before the old one and never enters the error arm. In 298 and 299
+the loop ends the sequence protected by `let _ := with (attempt u8);`.
 
 The [names of the checker](../lyren/elaborate/limits.md#local-names) are found by a row
 for each spelling, which also keeps the newest binding and the declaration. Suite 43

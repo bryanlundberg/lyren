@@ -48,13 +48,12 @@ let run_scoped : bytes -> bytes -> u32 -> u32 -> result_use -> u32 :=
           | _ when node_detail b scope = scope_keeps  -> result_rethrown
           | _ when node_detail b scope = scope_works  -> result_rethrown
           | _                                         -> use;
-        let _ := match node_detail b scope = scope_keeps with
-          | true  -> hand_open v (open_node v scope) body
-          | false -> 0;
+        let _ := match true with
+          | _ when node_fact b scope = cleanup_prefix -> 0
+          | _ when node_detail b scope = scope_works  -> 0
+          | _ -> hand_open v (open_node v scope) body;
         let value := evaluate b v body take_consume;
-        match paused v value with
-          | true  -> value
-          | false -> caught b v value (taken_type b scope) keep at
+        finish_attempt b v value (taken_type b scope) keep at
       )
       | 50 -> evaluate b v body how
       | 79 -> match counted b v (first_child b scope |> inside_parentheses b) with
@@ -112,26 +111,50 @@ let opens_attempt : bytes -> bytes -> u32 -> bool :=
       | _ -> false
   )
 
-let attempt_rest : bytes -> bytes -> u32 -> u32 -> u32 :=
-  | b v element trailing -> (
+let attempt_rest : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b v element sequence open -> (
     let at      := node_start b element;
     let handler := next_sibling b (first_child b element) |> inside_parentheses b;
     let value   := match run_enter v at with
       | false -> 0
-      | true  -> run_leave v (local_rest b v (next_sibling b element) trailing at);
-    caught b v value (attempted_type b handler) result_kept at
+      | true  -> run_leave v (local_rest b v (next_sibling b element) sequence open at);
+    finish_attempt b v value (attempted_type b handler) result_kept at
   )
 
 // The scope goes on after the last element, which so never takes over its frame.
-let local_rest : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
-  | b v first trailing at -> match first with
+let local_rest : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b v first sequence open at -> match first with
     | 0 -> shared_value shared_unit
     | _ -> (
       let base   := run_binding_count v;
-      let result := evaluate_sequence b v first trailing 0 0 not_given;
-      let _      := release b v base at;
-      result
+      let result := evaluate_sequence b v first sequence 0 open not_given;
+      end_scope b v base result at
     )
+
+// A pause is neither a success nor a failure. The generated binding of
+// defer already finishes its own attempt in step_local.
+let finish_attempt : bytes -> bytes -> u32 -> u32 -> result_use -> u32 -> u32 :=
+  | b v value taken use at -> match paused v value with
+    | false -> caught b v value taken use at
+    | true  -> match use with
+      | result_rethrown -> value
+      | _ -> (
+        let discard := match use with
+          | result_dropped -> 1
+          | _              -> 0;
+        let rest := new_value v value_rest taken at discard at;
+        pause_step v step_attempt rest value at
+      )
+
+let resume_attempt : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b v pause at -> (
+    let rest := value_first v pause;
+    let use  := match value_third v rest with
+      | 0 -> result_kept
+      | _ -> result_dropped;
+    let given := resume_pause b v (value_third v pause) at;
+    finish_attempt b v given (value_first v rest) use (value_second v rest)
+  )
 
 // What a protected body gave: its value, or the failure that it raised,
 // which the scope catches, so the run goes on after the scope. An outcome

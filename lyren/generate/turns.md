@@ -42,6 +42,12 @@ replacement so far and what remains of the current state. Inside a
 `scope` the part takes the queue as a capture and runs the waiting
 tasks itself. See the [turn cases](../.x/tests/ownership/places/iteration_turns.lyr).
 
+When a loop ends the sequence protected by `let _ := with attempt;`,
+the handler still has to form a result. [handlers.lyr](handlers.lyr)
+clears the last step of the function while lowering the group. A returning
+arm can then give the loop's own value and leave the handler to wrap it.
+See [MEM.PLACE.298 and 299](../.x/tests/ownership/places/iteration_parts.lyr).
+
 ## Tasks that pause
 
 Where a task or the body of a scope may pause, the order of the tasks is known only at

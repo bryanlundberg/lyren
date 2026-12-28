@@ -247,18 +247,28 @@ A native program has the same order, see [turns](../generate/turns.md). The
 evaluator walks the tree, so a pause has to leave the native frames of the walk and
 make them again. [pauses.lyr](pauses.lyr) does so for the levels that can keep what they
 hold: a body, a sequence, the initializer of a local, the right side of a write to
-a local or its field, an array element, the subject and an arm of a match, a call
-and the await of a future. A suspended write keeps the target node. It resolves
+a local or its field, a tuple component, an array element, a loop state, the
+subject and an arm of a match, an attempt, a call and the await of a future.
+A suspended write keeps the target node. It resolves
 the place only when the right side succeeds. On cancellation the right side ends
 before the old fields, as in
 [MEM.PLACE.223–230](../.x/tests/ownership/places/empty_cancel.lyr).
-A suspended array literal
-keeps its cursor and the hidden owners of the finished elements. Resumption continues
-at that cursor. Cancellation releases the owners in reverse order, as in
+A suspended tuple or array literal keeps its cursor and the hidden owners of
+the finished elements. Resumption continues at that cursor. Cancellation
+releases the owners in reverse order, as in
+[MEM.PLACE.290 and 297](../.x/tests/ownership/places/iteration_parts.lyr) and
 [RUN.UNIT.369 and 370](../.x/tests/evaluation/units/owned_collections.lyr).
+
+Both `with attempt (e)` and `let _ := with attempt;` keep the selected type
+and the use of the result until the protected computation ends. An unmatched
+failure still reaches the outer handler. Cancellation drops the suspended
+bindings without running a handler arm. See
+[MEM.PLACE.292–297](../.x/tests/ownership/places/iteration_parts.lyr).
+
 A turn is `unsupported` elsewhere:
 
-- in an operand, an argument, a guard, an indexed or traced write and under a handler,
+- in an operand, an argument, a guard, an indexed or traced write and under
+  a user-defined handler,
 - in a scope inside a task or a child, where others that no queue has would have to run
   too,
 - beside a task in a `race`, or in a `join` that has other children too,
