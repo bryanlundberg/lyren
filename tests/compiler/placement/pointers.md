@@ -40,12 +40,12 @@ say of them.
 | inner_exchanged | `mem.swap` of the arrays in two elements. | unsupported expression at `cs` |
 | inner_held | A clause reads an element of an array in an element and outlives both. | `heap 0` and `value 8` |
 | inner_printed | An array of such records as a result. | unsupported result at `main` |
+| pointer_held | A pointer in a tuple. | `value 6` |
 | pointer_wide | A write to a `u64`. | unsupported expression at `x` |
-| pointer_held | A pointer in a tuple. | unsupported expression at `ptr.from_ref x` |
 | pointer_unnamed | A pointer to a value without a name. | unsupported expression at `(u32 3)` |
 
 The checker accepts all of them. The evaluator gives the same values and logs, and
-`value 4294967298` and `value 6` for pointer_wide and pointer_held. The run of
+`value 4294967298` for pointer_wide. The run of
 pointer_unnamed ends there as invalid, since the place ended before the access.
 
 The checker accepts the six about places too. The evaluator gives the same values for
