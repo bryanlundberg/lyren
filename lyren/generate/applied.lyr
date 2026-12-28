@@ -6,10 +6,9 @@
 // Its next declaration is the template plus one, and the fourth field holds the row of
 // its arguments, see instances.lyr, or zero for a type that the unit declares.
 //
-// The first use of a sum outside a signature settles it: one whose payloads all copy
-// lies in line, see products.lyr. While that is found out the sum counts as one in a
-// slot, and so does what holds it. So a sum that holds itself, through whatever types,
-// stays in its slot.
+// The first use of a sum settles it: one whose payloads all copy lies in line, see
+// products.lyr. While that is found out the sum counts as one in a slot, and so does
+// what holds it. So a sum that holds itself, through whatever types, stays in its slot.
 let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
 let env.s0.mem.(bytes, put)
@@ -134,7 +133,7 @@ let applied_at : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
       | _ when generation_failed g                 -> 0
       | _ when found = declared_count g            -> make_applied g b template row at
       | _ when declared_kind g found = kind_record -> record_type g b found
-      | _                                          -> settle_instance g b found at
+      | _                                          -> used_instance g b found at
   )
 
 // Where the instances begin among the declarations, behind generate_writers. The table
@@ -202,7 +201,7 @@ let make_applied : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
         let _ := store_word g 16 count;
         match list with
           | 0 -> record_type g b index
-          | _ -> settle_instance g b index at
+          | _ -> used_instance g b index at
       )
   )
 
@@ -222,55 +221,6 @@ let name_constructors : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
       let _      := store_word g (record + 4) alternative;
       let _      := declare_meaning g index kind_constructor (tag + sum * 65536);
       name_constructors g b sum (tag + 1) (next_sibling b alternative)
-    )
-
-// An instance that a signature only names settles behind the first one that is not. One
-// whose payloads lack something waits for the next use, which reports that.
-let settle_instance : bytes -> bytes -> u32 -> u32 -> u32 :=
-  | g b sum at -> match true with
-    | _ when names_only g             -> sum_type g sum
-    | _ when 0 < declared_state g sum -> sum_type g sum
-    | _ when load_word g generate_naming = naming_outside -> settle_payloads g b sum at
-    | _ -> (
-      let _  := store_word g generate_naming naming_outside;
-      let ty := settle_payloads g b sum at;
-      let _  := settle_named g b (load_word g generate_applied_from) at;
-      let _  := store_word g generate_naming naming_none;
-      match generation_failed g with
-        | true  -> 0
-        | false -> ty
-    )
-
-let settle_named : bytes -> bytes -> u32 -> u32 -> u32 :=
-  | g b index at -> match true with
-    | _ when index = declared_count g -> 0
-    | _ when generation_failed g      -> 0
-    | _ -> (
-      let waits := match declared_kind g index = kind_sum with
-        | true  -> 0 < applied_row g index
-        | false -> false;
-      let _ := match waits with
-        | true  -> settle_instance g b index at
-        | false -> 0;
-      settle_named g b (index + 1) at
-    )
-
-let settle_payloads : bytes -> bytes -> u32 -> u32 -> u32 :=
-  | g b sum at -> match generation_descend g at with
-    | false -> 0
-    | true  -> (
-      let ty    := settled_type g b sum at;
-      let outer := enter_row g (applied_row g sum);
-      let (list, _) := sum_parts b (declared_value g sum);
-      let _ := fill_constructors g b (sum + 1) (first_child b list);
-      let _ := enter_row g outer;
-      let _ := generation_ascend g 0;
-      match generation_failed g with
-        | false -> ty
-        | true  -> (
-          let _ := declare_state g sum 0;
-          0
-        )
     )
 
 let fill_constructors : bytes -> bytes -> u32 -> u32 -> u32 :=
@@ -297,15 +247,15 @@ let set_payload : bytes -> bytes -> u32 -> u32 -> u32 :=
       )
   )
 
-// The type of a sum, which its first use finds.
+// The type of a sum, which its first use finds. The payloads are only measured, see
+// signatures.lyr.
 let settled_type : bytes -> bytes -> u32 -> u32 -> u32 :=
   | g b sum at -> match declared_state g sum with
-    | 0 when names_only g -> sum_type g sum
     | 0 -> (
-      let _ := declare_state g sum 1;
-      let (list, _) := sum_parts b (declared_value g sum);
-      let first := first_child b list;
-      let outer := enter_row g (applied_row g sum);
+      let _     := declare_state g sum 1;
+      let outer := measure_from g 1;
+      let row   := enter_row g (applied_row g sum);
+      let first := alternatives_of g b sum;
       let words := copied_words g b first 0;
       let ty    := match words < 15 with
         | false -> 0
@@ -313,18 +263,21 @@ let settled_type : bytes -> bytes -> u32 -> u32 -> u32 :=
           let count := keep_payloads g b first 0;
           variant_type g sum count words at
         );
-      let _ := enter_row g outer;
+      let _ := enter_row g row;
+      let _ := measure_from g outer;
       let _ := match ty with
         | 0 -> 0
-        | _ -> (
-          let _ := declare_fields g sum ty 0;
-          let _ := renew_signatures g (type_sum_base + sum) ty 0;
-          renew_rows g (type_sum_base + sum) ty (row_record 1)
-        );
-      let _ := declare_state g sum 2;
+        | _ -> declare_fields g sum ty 0;
+      let _ := declare_state g sum state_measured;
       sum_type g sum
     )
     | _ -> sum_type g sum
+
+let alternatives_of : bytes -> bytes -> u32 -> u32 :=
+  | g b sum -> (
+    let (list, _) := sum_parts b (declared_value g sum);
+    first_child b list
+  )
 
 // The words of the largest payload from this alternative on, or 99 when one of them
 // does not copy. All of them are read, so that no instance is made later on.
@@ -355,18 +308,6 @@ let keep_payloads : bytes -> bytes -> u32 -> u32 -> u32 :=
       let _ := keep_part g ty lacking_field (node_start b alternative);
       keep_payloads g b (next_sibling b alternative) (count + 1)
     )
-
-// A row may name a sum that was being settled when the row was filled.
-let renew_rows : bytes -> u32 -> u32 -> u32 -> u32 :=
-  | g old new place -> (
-    let stop := row_record (instance_count g + 1);
-    match place < stop with
-      | false -> 0
-      | true  -> (
-        let _ := renew_word g old new (place + 4);
-        renew_rows g old new (place + 8)
-      )
-  )
 
 // A sum is a group of constructors, or one clause from its type parameter
 // to such a group. Return the list and the clause's patterns, if any.

@@ -238,6 +238,8 @@ The programs beside the scenarios of the [replay](README.md).
 | [sum_input_record](cases/sum_input_record.lyr) | sum_input | Neither does a record that the unit declares: unsupported. |
 | [sum_input_argument](cases/sum_input_argument.lyr) | sum_input | The sum is the argument of another one that takes its parameter: unsupported. |
 | [sum_answer_argument](cases/sum_answer_argument.lyr) | sum_input_argument | The other sum only gives that parameter and takes a number: accepted. |
+| [sum_answer_pairs](cases/sum_answer_pairs.lyr) | sum_answer_argument | The other sum has two parameters, takes neither and holds itself: accepted. |
+| [sum_input_itself](cases/sum_input_itself.lyr) | sum_input_argument | The sum is an argument of itself, and a later payload takes the parameter: unsupported. |
 | [sum_record_cycle](cases/sum_record_cycle.lyr) | sum_input_record | A field of the record holds the sum in line, so the sum is a handle: a storage error at the constructor in a pure function. |
 | [sum_then_move](cases/sum_then_move.lyr) | judgments_sort | An ownership error ends the check before the next sum has its type. A match before it covers its own sum, whose constructors the tree tells. |
 | [sum_then_scope](cases/sum_then_scope.lyr) | judgments_sort | So does an unknown name, which is the scope error of the unit. The match before it was a coverage error. |

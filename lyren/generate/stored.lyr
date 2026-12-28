@@ -54,15 +54,15 @@ let kept_written : bytes -> bytes -> u32 -> u32 -> u32 :=
       | _ -> stored_arrow g b arrow feature
   )
 
+// While a sum is measured the type tells no signature, see signatures.lyr.
 let stored_arrow : bytes -> bytes -> u32 -> u32 -> u32 :=
   | g b arrow feature -> (
     let at := node_start b arrow;
-    match generation_descend g at with
-      | false -> 0
-      | true  -> (
-        let outer := name_only g;
+    match true with
+      | _ when measures g -> stored_type g 0 at
+      | _ when opposite (generation_descend g at) -> 0
+      | _ -> (
         let count := keep_sides g b arrow feature 0;
-        let _     := store_word g generate_naming outer;
         let ty    := stored_type g count at;
         generation_ascend g ty
       )
@@ -93,39 +93,13 @@ let keep_sides : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
       | _ -> keep_sides g b more feature (count + 1)
   )
 
-// Whether some sum is being settled: naming_none, naming_outside or, in the signature
-// of a stored function, naming_inside. A place has the same words whatever its function
-// takes and gives, so a sum there is only named. The sum around it may still wait for
-// its own layout, and settling another one now would read that too early.
-let generate_naming := 58348
-
-let naming_none     := 0
-
-let naming_outside  := 1
-
-let naming_inside   := 2
-
-let names_only : bytes -> bool :=
-  | g -> load_word g generate_naming = naming_inside
-
-let name_only : bytes -> u32 :=
-  | g -> (
-    let outer := load_word g generate_naming;
-    let _     := match outer with
-      | 0 -> 0
-      | _ -> store_word g generate_naming naming_inside;
-    outer
-  )
-
-// An input or a result may also own a slot, a block or a vector, or lend one. A type
-// with a sum that is only named is read again once all have settled.
+// An input or a result may also own a slot, a block or a vector, or lend one.
 let keep_side : bytes -> u32 -> u32 -> u32 -> u32 :=
   | g ty feature at -> match true with
     | _ when generation_failed g -> 0
     | _ when owns_texts g ty     -> wait_part g ty at
-    | _ when names_open g ty     -> wait_part g ty at
     | _ when in_slot ty          -> wait_part g ty at
-    | _ when in_line ty          -> wait_part g ty at
+    | _ when holds_owner ty      -> wait_part g ty at
     | _ when is_vector ty        -> wait_part g ty at
     | _ when is_array ty         -> wait_part g ty at
     | _ when is_slice ty         -> wait_part g ty at
@@ -142,130 +116,3 @@ let arrow_target : bytes -> u32 -> u32 :=
       | true  -> first_child b target
       | false -> target
   )
-
-// A signature may name the provisional handle of a sum that has settled now.
-let renew_signatures : bytes -> u32 -> u32 -> u32 -> u32 :=
-  | g old new place -> match true with
-    | _ when generation_failed g -> 0
-    | _ when place < load_word g generate_product_base -> (
-      let next := place + 2 + load_word g (product_word place);
-      let _    := match load_word g (product_word (place + 1)) = stored_owner with
-        | true  -> renew_sides g old new (place + 2) next
-        | false -> 0;
-      renew_signatures g old new next
-    )
-    | _                                                -> 0
-
-let renew_sides : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | g old new place stop -> match place = stop with
-    | true  -> 0
-    | false -> (
-      let _ := renew_word g old new (product_word place);
-      renew_sides g old new (place + 1) stop
-    )
-
-// A type that takes too much room once it is renewed keeps its old code. The unit fails
-// where the type is read again.
-let renew_word : bytes -> u32 -> u32 -> u32 -> u32 :=
-  | g old new word -> (
-    let ty := load_word g word;
-    match tells_sum g ty old with
-      | false -> 0
-      | true  -> (
-        let renewed := renewed_type g ty old new;
-        match generation_failed g with
-          | true  -> 0
-          | false -> store_word g word renewed
-      )
-  )
-
-// How many types the code of a type tells, and each of them. A function in a place has
-// an entry that is renewed by itself.
-let held_types : bytes -> u32 -> u32 :=
-  | g ty -> match true with
-    | _ when is_box ty        -> 1
-    | _ when is_vector ty     -> 1
-    | _ when is_array ty      -> 1
-    | _ when ty = type_option -> 0
-    | _ when is_stored ty     -> 0
-    | _ when in_line ty       -> part_count g ty
-    | _                       -> 0
-
-let held_type : bytes -> u32 -> u32 -> u32 :=
-  | g ty index -> match true with
-    | _ when is_box ty    -> box_held g ty
-    | _ when is_vector ty -> vector_element g ty
-    | _ when is_array ty  -> array_element g ty
-    | _                   -> part_type g ty index
-
-// Whether a type in a signature tells a sum that waits for its layout.
-let names_open : bytes -> u32 -> bool :=
-  | g ty -> match names_only g with
-    | true  -> tells_sum g ty 0
-    | false -> false
-
-// Whether a type tells the sum with the provisional handle old, or for zero any sum that
-// has not settled.
-let tells_sum : bytes -> u32 -> u32 -> bool :=
-  | g ty old -> match true with
-    | _ when sum_kind ty -> match old with
-      | 0 -> declared_state g (ty - type_sum_base) < 2
-      | _ -> ty = old
-    | _                  -> told_sum_from g ty old 0
-
-let told_sum_from : bytes -> u32 -> u32 -> u32 -> bool :=
-  | g ty old index -> match true with
-    | _ when index = held_types g ty                -> false
-    | _ when opposite (generation_step g 0)         -> false
-    | _ when tells_sum g (held_type g ty index) old -> true
-    | _ -> told_sum_from g ty old (index + 1)
-
-// The type with new for old. Its words and what it owns may change, so its code is made
-// anew from the types inside.
-let renewed_type : bytes -> u32 -> u32 -> u32 -> u32 :=
-  | g ty old new -> match true with
-    | _ when ty = old            -> new
-    | _ when held_types g ty = 0 -> ty
-    | _ when opposite (generation_step g 0)    -> 0
-    | _ when opposite (generation_descend g 0) -> 0
-    | _ -> (
-      let first := renewed_type g (held_type g ty 0) old new;
-      let made  := match true with
-        | _ when is_box ty     -> box_type g first 0
-        | _ when is_vector ty  -> vector_type g first 0
-        | _ when is_array ty   -> array_type g first (array_length g ty) 0
-        | _ when is_option ty  -> option_type g first lacking_field 0
-        | _ when is_outcome ty -> (
-          let second := renewed_type g (held_type g ty 1) old new;
-          tagged_type g (record_owner g ty) first second lacking_field 0
-        )
-        | _ -> (
-          let count := renewed_parts g ty old new 0;
-          close_product g (record_owner g ty) count lacking_field 0
-        );
-      generation_ascend g made
-    )
-
-let renewed_parts : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | g ty old new index -> match index = part_count g ty with
-    | true  -> index
-    | false -> (
-      let _ := wait_part g (renewed_type g (part_type g ty index) old new) 0;
-      renewed_parts g ty old new (index + 1)
-    )
-
-// The last entry of a record is the one whose sums have settled, see renewed_type.
-let find_record : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | g index place found at -> match true with
-    | _ when place < load_word g generate_product_base -> (
-      let next := place + 2 + load_word g (product_word place);
-      let last := match load_word g (product_word (place + 1)) = index + 1 with
-        | true  -> place + 1
-        | false -> found;
-      find_record g index next last at
-    )
-    | _ when found = 0 -> 0
-    | _ -> (
-      let stop := found + 1 + load_word g (product_word (found - 1));
-      entry_type g (found - 1) stop lacking_field at
-    )

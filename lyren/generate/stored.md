@@ -36,10 +36,10 @@ in places of one arrow are such a choice.
   arrow. Where none is written, as in `[inc, double]`, the function tells it.
 - The value is a row of words: the number of a function, the words that it holds, and
   zeros. `mul` above is the row `1 3 0 0`. Nothing is requested for one.
-- The place needs no layout of what the function takes and gives. While the sums of the
-  unit [settle](applied.lyr), a signature only names them, whatever stands around the name,
-  and each sum that has settled is renewed in it. So `left` may have a function that gives
-  `right`, and `right` one that gives `option left`, in either order.
+- The place needs no layout of what the function takes and gives. So the payloads of a sum
+  are first measured without the signatures of their functions, and those are
+  [read](signatures.lyr) once no sum is being measured. So `left` may have a function that
+  gives `right`, and `right` one that gives `option left`, in either order.
 - Every place of a unit has the same number of words, which is four unless a function
   needs more. [rooms.lyr](rooms.lyr) adds up the words of the locals that each function
   in a place names, and of the arguments of a call with too few of them, before any type
