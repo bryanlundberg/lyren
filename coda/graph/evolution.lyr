@@ -152,9 +152,8 @@ let counter : bytes -> u32 -> u32 -> u32 -> u32 -> bool -> u32 -> (u32, u32) :=
     | affine.unknown    -> (0, 0)
     | affine.fixed step -> (
       let (low, high, changing) := limit b h k;
-      let first := notes.least    b v;
-      let last  := notes.greatest b v;
-      let gap   := match first with
+      let (first, last) := notes.endpoints b v;
+      let gap := match first with
         | _ when first = last -> affine.unknown
         | _ when low = high   -> affine.unknown
         | _ when down         -> on_entry b h (v + 1, 1, 0) (affine.form b k)
@@ -191,9 +190,12 @@ let meeting : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
     | tracked (i, left) -> match motion b h first last next y with
       | untracked -> (0, 0)
       | tracked (j, right) -> (
-        let gap := match affine.difference right left with
+        // Cancel common terms before replacing either side by a number.
+        // A guard on just one expression can hide a shared base.
+        let gap := match separation b h right left with
           | affine.fixed d -> affine.fixed d
-          | affine.unknown -> on_entry b h right left;
+          | affine.unknown ->
+            separation b h (initial b h y right) (initial b h x left);
         match gap with
           | affine.unknown -> (0, 0)
           | affine.fixed d -> (
@@ -224,11 +226,36 @@ let motion : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> path :=
           | _                                           -> affine.unknown;
         match rate with
           | affine.unknown    -> untracked
-          | affine.fixed step -> (
-            let seed := match notes.least b x with
-              | k when k = notes.greatest b x -> (0, 0, p + m * k)
-              | _                             -> form;
-            tracked (m * step, seed)
+          | affine.fixed step -> tracked (m * step, form)
+      )
+  )
+
+let separation :
+  bytes -> u32 -> (u32, u32, u32) -> (u32, u32, u32) -> affine.distance :=
+  | b h left right -> match affine.difference left right with
+    | affine.fixed d -> affine.fixed d
+    | affine.unknown -> on_entry b h left right
+
+// The seed of a tracked input or a dominating base can have a single
+// value. A guard on the entire expression can also fix it without
+// fixing the base. Never read bounds of an unvisited header instruction.
+let initial : bytes -> u32 -> u32 -> (u32, u32, u32) -> (u32, u32, u32) :=
+  | b h v form -> (
+    let (base, m, p) := form;
+    match base with
+      | 0 -> form
+      | _ -> (
+        let x := base - 1;
+        let (low, high) := value_facts.interval b x;
+        match high - low with
+          | 0            -> (0, 0, p + m * low)
+          | _ when x = v -> form
+          | _ -> (
+            let (a, z, changing) := limit b h v;
+            match a with
+              | _ when changing -> form
+              | _ when a = z    -> (0, 0, a)
+              | _               -> form
           )
       )
   )
@@ -259,7 +286,12 @@ let limit : bytes -> u32 -> u32 -> (u32, u32, bool) :=
         | stand.known -> (stand.low b k, stand.low b k, false)
         | stand.other_value -> match homes.block b k with
           | block when block = h -> (0, 0, true)
-          | _                    -> (notes.least b k, notes.greatest b k, false)
+          | _ -> (
+            // A dominating guard may have ruled out a whole band of
+            // masked words. Use both ends before reflecting a countdown.
+            let (low, high) := value_facts.interval b k;
+            (low, high, false)
+          )
     )
 
 let inputs : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
@@ -327,8 +359,7 @@ let induction : bytes -> u32 -> u32 -> u32 -> u32 :=
 
 let save : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | b row at i v step -> (
-    let low  := notes.least    b v;
-    let high := notes.greatest b v;
+    let (low, high) := notes.endpoints b v;
     let n    := cells.load4 b (row + 16);
     let keep := match high - low with
       | 0 -> true

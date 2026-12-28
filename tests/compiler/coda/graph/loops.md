@@ -95,6 +95,15 @@ In `miss` and `apart` the gap starts at 6 and changes by 4 per turn.
 It cannot reach zero. The optimized loops have no exit edge, but the
 check still traps when the counter reaches 3.
 
+[Masked limits](modules/masked_trips.coda) put both endpoints to use.
+`ascending` reads at most three words at offsets 0, 4 and 8. On exit
+the offset can reach 12. Test both checks by shortening their bounds.
+`descending` can take zero to three turns too. In `until` the target
+is 4. In `shifted` the product must be zero, reached from -4 across
+wrap. In `shared` the counter starts four before that same product.
+Retain the common base when computing their difference. In `wider` the
+target can also be 6, so the fifth body visit must still trap.
+
 [Word distances](modules/word_distances.coda) checks the low bits of
 differences. In `stripes` the residue 2 modulo 4 excludes both zero and
 the greatest word. In `same` subtracting the scales leaves 16. Reducing

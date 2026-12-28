@@ -211,6 +211,12 @@ the limit from a literal or a value available before the header. A second input
 of the header could change on every visit. Report such a limit separately
 from the literal 0.
 
+The entry edges already rounded each seed to its allowed words. Round
+an outer limit on the path to the header as well, before choosing the
+direction. A limit of `x & 1027` below 1024 gives at most three turns
+from 0 with step 1. Above 3 it gives at most three turns from 1027
+with step -1. Both loops can still take zero turns.
+
 For unsigned order, if false enters the body, swap the operands and
 include the endpoint.
 For example, when `limit <u i` is false, `i` may equal the upper limit.
@@ -288,6 +294,13 @@ five times from one bit. Multiply by the reduced distance and take the
 least residue in the reduced period. This gives the first visit even if
 other solutions fit in a word. For instance, subtracting 2^30 from zero
 reaches 2^30 after three turns, then again every four turns.
+
+Try cancelling common terms before using a path constant for either side.
+If that fails, a guard can fix the base or the whole expression. For
+example, `4 * (x & 1024)` below 1024 must be zero. Only use facts on a
+whole expression available before the header. Inside the header, check
+the step before using an input's seed and give no unvisited instruction
+an initial value from its bounds.
 
 Use a positive count for both ends of the exit interval. A zero distance,
 a zero step or an unreachable target supplies no positive count. The

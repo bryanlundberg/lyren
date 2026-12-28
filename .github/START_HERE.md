@@ -444,7 +444,8 @@ next, add that to [crew.md](../coda/graph/crew.md). For full-dialect
 [kept.lyr](../tests/compiler/coda/graph/kept.lyr) checks size and relocation.
 
 `ranges` combines [known bits](../coda/graph/bounds.md#bits-at-a-join)
-with path bounds for switches, binary operations and block arguments.
+with path bounds for switches, binary operations, block arguments and
+[loop limits](../tests/compiler/coda/graph/loops.md).
 [Suite 52](../tests/compiler/coda/graph/README.md#passes) reads `bounds.txt`.
 `share` and `checks` [count readers](../coda/graph/use_counts.lyr) on each edge.
 [Loop copies](../coda/graph/vectors.md#loops-in-lanes) reuse the block value ranges.
