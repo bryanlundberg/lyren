@@ -1,5 +1,5 @@
 // Records. S0 has the same labels, but it reads no field of a value by its name.
-let env.core.bool.(false, true)
+let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
 let env.s0.mem.(bytes)
 
@@ -116,38 +116,61 @@ let record_initial : bytes -> bytes -> u32 -> u32 :=
     )
     | _ -> value
 
-// A write to a local in this block gives the rest of the block a fresh
-// record. A loan or a write across a branch would need a way to give that
-// record back to its caller or enclosing block.
+// A field update can escape its block only when the block returns that record.
+let updated_record : bytes -> bytes -> u32 -> u32 :=
+  | b e step -> match node_kind b step with
+    | 25 -> (
+      let place := unwrapped b (first_child b step);
+      match node_kind b place with
+        | 26 -> binder_of b e (first_child b place)
+        | _  -> 0
+    )
+    | _  -> 0
+
+let writable_here : bytes -> u32 -> u32 -> u32 -> u32 -> bool :=
+  | b binder start result at -> match binder with
+    | 0 -> false
+    | _ when binder = result             -> true
+    | _ when node_start b binder < start -> false
+    | _                                  -> node_start b binder < at
+
+// The match node already names the subject, so use the clauses for the result.
+// Change the name only after writing the whole right hand side.
+let say_change : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b e o step binder at -> (
+    let fresh := match node_kind b step with
+      | 17 -> next_sibling b (first_child b step)
+      | _  -> step;
+    let _ := say o "let ";
+    let _ := say_made o "it" fresh;
+    let _ := say o " := ";
+    let _ := match node_kind b step with
+      | 17 -> (
+        let _ := name_arms b o (first_child b fresh) binder;
+        say_expression b e o step
+      )
+      | _  -> say_update b e o step binder at;
+    let _ := put_byte o 59;
+    let _ := set_name o fresh made_name;
+    set_name o binder fresh
+  )
+
 let say_update : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
-  | b e o step start at -> (
+  | b e o step binder at -> (
     let place  := unwrapped b (first_child b step);
     let base   := first_child b place;
-    let binder := binder_of b e base;
-    match true with
-      | _ when binder = 0 -> unsupported e missing_expression at
-      | _ when node_start b binder < start -> unsupported e missing_expression at
-      | _ when at < node_start b binder    -> unsupported e missing_expression at
+    let t      := marked_type b e binder;
+    let fields := match type_kind e t with
+      | 6 -> fields_of e t
+      | _ -> 0;
+    let changed := field_spelled b e (next_sibling b base) fields;
+    match changed with
+      | 0 -> unsupported e missing_expression at
       | _ -> (
-        let t      := marked_type b e binder;
-        let fields := match type_kind e t with
-          | 6 -> fields_of e t
-          | _ -> 0;
-        let changed := field_spelled b e (next_sibling b base) fields;
-        match changed with
-          | 0 -> unsupported e missing_expression at
-          | _ -> (
-            let _ := say o "let ";
-            let _ := say_made o "it" step;
-            let _ := say o " := ";
-            let _ := say_named b e o (declaration_name e (type_first e t)) at;
-            let _ := say o " (";
-            let _ := say_updated b e o step base t fields changed;
-            let _ := say o ");";
-            // The right hand side still reads the old binding.
-            let _ := set_name o step made_name;
-            set_name o binder step
-          )
+        let _ := say_named b e o (declaration_name e (type_first e t)) at;
+        let _ := say o " (";
+        let _ := say_updated b e o step base t fields changed;
+        put_byte o 41
       )
   )
 

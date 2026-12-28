@@ -22,7 +22,7 @@ let say_node : bytes -> bytes -> bytes -> u32 -> u32 -> u32 :=
     | 7  -> say_call    b e o node at
     | 8  -> say_group   b e o node at
     | 9  -> say_product b e o node at
-    | 10 -> say_block b e o node
+    | 10 -> say_block   b e o node 0
     | 17 -> say_match b e o node 0 at
     | 25 -> say_store   b e o node at
     | 26 -> say_field   b e o node at
@@ -397,44 +397,54 @@ let say_components : bytes -> bytes -> bytes -> u32 -> u32 :=
       )
   )
 
-let say_block : bytes -> bytes -> bytes -> u32 -> u32 :=
-  | b e o node -> (
+// When a block returns a record to its caller, finish the last statement
+// before reading the binding. Otherwise a trailing field write gives unit.
+let say_block : bytes -> bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b e o node result -> (
     let count := binding_count e;
     let _     := put_byte o 40;
     let _     := indent o;
-    let _     := say_steps b e o (first_child b node) (node_start b node);
+    let _     := say_steps b e o (first_child b node) (node_start b node) result;
     let _     := outdent o;
     let _     := line o ")";
     pop_bindings b e count
   )
 
-let say_steps : bytes -> bytes -> bytes -> u32 -> u32 -> u32 :=
-  | b e o step start -> (
-    let next := next_sibling b step;
-    let at   := node_start b step;
-    let _    := line o "";
-    match node_kind b step with
+let say_steps : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b e o step start result -> (
+    let next    := next_sibling b step;
+    let at      := node_start b step;
+    let _       := line o "";
+    let changed := match node_kind b step with
+      | 17 when type_kind e (node_type b e step) = type_unit -> (
+        let clauses := next_sibling b (first_child b step);
+        arm_record b e (first_child b clauses) start at
+      )
+      | _                                                    -> updated_record b e step;
+    let _ := match node_kind b step with
       | _ when elaborate_failed e -> 0
-      | 22 when next = 0          -> unsupported e missing_expression at
-      | 22 -> (
-        let _ := say_binding b e o step at;
-        say_steps b e o next start
-      )
-      | 25 when node_kind b (unwrapped b (first_child b step)) = tree_select -> (
-        let _ := say_update b e o step start at;
-        match next with
-          | 0 -> say o " ()"
-          | _ -> say_steps b e o next start
-      )
-      | _ when next = 0 -> say_expression b e o step
+      | _ when 0 < changed -> match writable_here b changed start result at with
+        | true  -> say_change b e o step changed at
+        | false -> unsupported e missing_expression at
+      | 22 when next = 0   -> unsupported e missing_expression at
+      | 22 -> say_binding b e o step at
+      | _ when next + result = 0 -> say_expression b e o step
       | _ -> (
         let _ := match type_kind e (node_type b e step) with
           | 4 -> 0
           | _ -> say o "let _ := ";
         let _ := say_expression b e o step;
-        let _ := say o ";";
-        say_steps b e o next start
+        put_byte o 59
+      );
+    match next with
+      | _ when elaborate_failed e -> 0
+      | 0 when 0 < result  -> (
+        let _ := put_byte o 32;
+        say_named b e o result at
       )
+      | 0 when 0 < changed -> say o " ()"
+      | 0 -> 0
+      | _ -> say_steps b e o next start result
   )
 
 // let p := v. A name in the value denotes what the checker found, never the pattern.

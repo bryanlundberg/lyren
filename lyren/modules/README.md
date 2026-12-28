@@ -87,9 +87,14 @@ straight to `body`. The predicates leave no code in S0.
 
 [The writer](records.lyr) evaluates the new field once with the old binding
 in scope. It copies the other fields and uses the new record for subsequent
-reads of the same binder. A last write gives unit. A write through a loan or
-to a record bound outside the block is unsupported. A branch may choose the
+reads of the same binder. A last write gives unit. A branch may choose the
 value on the right of an assignment.
+
+A unit-valued [match statement](matches.lyr) can update one record from the
+surrounding block. Each arm starts with the same binding and returns its
+last version. An arm without a write returns the incoming value. See
+`write_in_arm` and `branch_versions` in the [match cases](../../tests/compiler/modules/cases/matches.txt).
+A second outer record or a write through a loan is unsupported.
 
 The [border](border.lyr) still sees the original type. It refuses a refined
 input even inside a record because S0 can supply any value of the carrier.

@@ -223,7 +223,7 @@ let say_opened : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
         let _ := say_subject b e o node value at;
         say o "; "
       );
-    let _ := say_expression b e o (clause_body b arm);
+    let _ := say_arm b e o arm 0;
     pop_bindings b e count
   )
 
@@ -289,7 +289,7 @@ let say_body : bytes -> bytes -> bytes -> u32 -> u32 :=
   | b e o arm -> (
     let _ := say o " -> ";
     let _ := indent o;
-    let _ := say_expression b e o (clause_body b arm);
+    let _ := say_arm b e o arm 0;
     outdent o
   )
 
@@ -410,7 +410,7 @@ let say_tested : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
     let _ := say o " -> (";
     let _ := indent o;
     let _ := say_opens b e o pattern node at;
-    let _ := say_return b e o (clause_body b arm) failing;
+    let _ := say_arm b e o arm failing;
     let _ := outdent o;
     let _ := put_byte o 41;
     let _ := pop_bindings b e count;
@@ -443,4 +443,68 @@ let say_guard : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
     let _     := say_expression b e o (first_child b guard);
     let _     := put_byte o 41;
     pop_bindings b e count
+  )
+
+// A unit match can return one outer record. Select the first such write.
+// writable_here refuses any other outer place when we write the arms.
+let arm_record : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b e arm start at -> match arm with
+    | 0 -> 0
+    | _ -> (
+      let body  := unwrapped b (clause_body b arm);
+      let found := match node_kind b body with
+        | 10 -> written_record b e (first_child b body) start at
+        | _  -> 0;
+      match found with
+        | 0 -> arm_record b e (next_sibling b arm) start at
+        | _ -> found
+    )
+
+let written_record : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b e step start at -> match step with
+    | 0 -> 0
+    | _ -> (
+      let binder := updated_record b e step;
+      match writable_here b binder start 0 at with
+        | true  -> binder
+        | false -> written_record b e (next_sibling b step) start at
+    )
+
+// Each arm points to the binder it must return. Restore its incoming name
+// after each arm so that the following arm starts from the same value.
+let name_arms : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b o arm binder -> match arm with
+    | 0 -> 0
+    | _ -> (
+      let _ := set_name o arm binder;
+      name_arms b o (next_sibling b arm) binder
+    )
+
+let say_arm : bytes -> bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b e o arm failing -> (
+    let body := clause_body b arm;
+    match load_word o (named_row arm) with
+      | 0 -> say_return b e o body failing
+      | binder -> (
+        let before := load_word o (named_row binder);
+        let _      := say_record_body b e o body binder;
+        set_name o binder before
+      )
+  )
+
+let say_record_body : bytes -> bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b e o body binder -> (
+    let node := unwrapped b body;
+    let at   := node_start b node;
+    match node_kind b node with
+      | 10 -> match descend_by e 7 at with
+        | false -> 0
+        | true  -> ascend_by e 7 (say_block b e o node binder)
+      | _  -> (
+        let _ := say o "(let _ := ";
+        let _ := say_expression b e o body;
+        let _ := say o "; ";
+        let _ := say_named b e o binder at;
+        put_byte o 41
+      )
   )
