@@ -211,7 +211,7 @@ Both generator filters use
 [checked index arithmetic](../lyren/generate/arrays.md#lengths-that-a-call-finds).
 [Suite 41](../tests/compiler/placement/lists/index.txt) exercises array lengths
 and `fin` bounds without a prior check.
-The [hexadecimal reader](../lyren/generate/digits/digits.lyr) returns `option u4`.
+The [hexadecimal reader](../lyren/std/num/words/hex.lyr) returns `option u4`.
 [literal_hex](../tests/compiler/placement/values/literal_hex.lyr) checks both
 letter cases in a word and in a wider numeral.
 

@@ -55,6 +55,16 @@ allocating and in-place spelling functions, like the unsigned integers of
 `strtoul` and Go's `strconv`. Each function exists for `binary`, `decimal`
 and `hexadecimal`.
 
+[words/hex.lyr](words/hex.lyr) shares `hex_digit : u32 -> option u4` with
+the [generator](../../generate/README.md). Only ASCII digits and letters
+A to F in either case give a value. The internal readers keep each digit
+in four bits until they add it to the word. The byte interface `hex_value`
+still returns `option u8`.
+
+The bootstrap checks `words` with the source of `hex` before it. Run
+`bash .x/join.sh lyren/std/num/digits.lyr` after a boot to see the two
+modules lowered in order before the S0 spelling functions.
+
 | Function | Answer |
 | --- | --- |
 | `decimal word` | A new text without zeros in front |

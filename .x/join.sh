@@ -167,11 +167,18 @@ lower_once() {
     local new
     [ ! -f "$1/$3" ] || return 0
     new=$(mktemp "$1/new.XXXXXXXX")
-    (lower_full_file "$2" "${3//+//}") > "$new" || { rm "$new"; return 1; }
+    (lower_full_file "$2" "${3//+//}" "${@:4}") > "$new" || { rm "$new"; return 1; }
     mv -f "$new" "$1/$3"
 }
 
+# The packer has only a cache key when it compares a previous build.
+# Resolve that source as a unit so its imports reach the writer too.
 if [ "${1:-}" = "--lower-once" ]; then
+    [ ! -f "$2/$4" ] || exit 0
+    exec bash .x/join.sh --lowered "$2" --tools "$3" "${4//+//}" > /dev/null
+fi
+
+if [ "${1:-}" = "--store-module" ]; then
     shift
     lower_once "$@"
     exit 0
@@ -324,7 +331,9 @@ function follow(path, row, rows, i, n, file, own, around) {
             row = rows[i]
             sub(/env[.]package/, "env." own, row)
             file = imported(row, around)
-            if (file == "" || locate(file) in known) continue
+            if (file == "") continue
+            imports[path, locate(file)] = 1
+            if (locate(file) in known) continue
             known[locate(file)] = 1
             follow(file)
             unit[++units] = file
@@ -574,12 +583,25 @@ END {
     first[files + 1] = NR + 1
     for (i = 1; i <= files; i++) {
         if (!raw_mode && is_full(name[i])) {
-            cmd = "bash .x/join.sh --lower-file " sq(tools_dir) " " sq(name[i])
+            # The writer checks imports against the original full-dialect
+            # sources. Pass their closure in the same order as the unit.
+            for (j = i - 1; j > 0; j--) {
+                if (!((name[i], module[j]) in imports) || !is_full(name[j])) continue
+                for (k = 1; k < j; k++)
+                    if ((name[j], module[k]) in imports) imports[name[i], module[k]] = 1
+            }
+            deps = ""
+            for (j = 1; j < i; j++)
+                if ((name[i], module[j]) in imports && is_full(name[j]))
+                    deps = deps " " sq(name[j]) " " sq(module[j])
             if (lowered != "") {
-                kept = lowered "/" file_name(name[i])
-                cmd = "bash .x/join.sh --lower-once " sq(lowered) " " sq(tools_dir)
-                if (!exists(kept) && system(cmd " " sq(file_name(name[i]))) != 0) exit 1
+                key = file_name(name[i])
+                kept = lowered "/" key
+                cmd = "bash .x/join.sh --store-module " sq(lowered) " " sq(tools_dir)
+                if (!exists(kept) && system(cmd " " sq(key) deps) != 0) exit 1
                 cmd = "cat " sq(kept)
+            } else {
+                cmd = "bash .x/join.sh --lower-file " sq(tools_dir) " " sq(name[i]) deps
             }
             while ((rc = (cmd | getline row)) > 0) {
                 if (row ~ /^[ \t]*\/\//) print ""
