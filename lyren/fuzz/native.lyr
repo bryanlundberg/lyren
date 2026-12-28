@@ -1,0 +1,223 @@
+// lyr fuzz native runs each drawn program twice, in the evaluator as lyr exec
+// does and as a native program through next_coda, and compares the status and
+// stdout of the two. next_coda takes the pages of the memory in one byte, which
+// lyr build has no option for, so this file asks the filters itself. A unit that
+// lyr build would hand to the generator is one that is not compiled here.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes)
+
+// The runs follow one another, so they share their files.
+let fuzz_native_source  := ".work/fuzz/native/run.lyr"
+
+let fuzz_native_program := ".work/fuzz/native/run"
+
+// Two pages, see program.lyr.
+let fuzz_native_pages   := "\x02"
+
+// Three steps of six statements, see program.lyr.
+let fuzz_native_drawn   := 18
+
+// What a program gave: the status of its process and its stdout.
+let fuzz_native_gave := new (u32, u32)
+
+// The object of a native program, or how the run ends without one.
+let fuzz_native_object := (
+  | linked_object u32
+  | no_object     fuzz_end
+)
+
+// The source that a seed draws without the statements that dropped names, with
+// turns turns of the loop, or as many as the generator takes for 0.
+let fuzz_native_draw : u32 -> u32 -> u32 -> u32 :=
+  | seed dropped laps -> (
+    let first := append (digits seed) (literal " ");
+    let rest  := append (digits dropped) (append (literal " ") (digits laps));
+    execute ("fuzz_program", cat first rest (literal ""))
+  )
+
+// A failing program is saved in its smallest form, and both answers go to stderr.
+let fuzz_native_once : u32 -> u32 -> u32 :=
+  | target seed -> (
+    let source := fuzz_native_draw seed 0 0;
+    match fuzz_native_judge source with
+      | passed      -> process_exit 2
+      | limited     -> process_exit 3
+      | unaccepted  -> process_exit 4
+      | untaken     -> process_exit 5
+      | failed      -> (
+        let dropped := fuzz_native_shrink seed 0 0 0;
+        let laps    := fuzz_native_fewer seed dropped;
+        let smaller := fuzz_native_draw seed dropped laps;
+        let _       := log smaller;
+        let _       := fuzz_native_judge smaller;
+        fuzz_stop target seed smaller
+      )
+  )
+
+// Leave out one statement after another, as long as the run still fails.
+let fuzz_native_shrink : u32 -> u32 -> u32 -> u32 -> u32 :=
+  | seed dropped i bit -> match fuzz_native_drawn - i with
+    | 0 -> dropped
+    | _ -> (
+      let next := match bit with
+        | 0 -> 1
+        | _ -> bit * 2;
+      let fewer := dropped + next;
+      let kept  := match fuzz_native_fails (fuzz_native_draw seed fewer 0) with
+        | true  -> fewer
+        | false -> dropped;
+      fuzz_native_shrink seed kept (i + 1) next
+    )
+
+// The turns of the smaller program: three if that fails too, or 0 for the usual.
+let fuzz_native_fewer : u32 -> u32 -> u32 :=
+  | seed dropped -> match fuzz_native_fails (fuzz_native_draw seed dropped 3) with
+    | true  -> 3
+    | false -> 0
+
+let fuzz_native_fails : u32 -> bool :=
+  | source -> match fuzz_native_judge source with
+    | passed      -> false
+    | limited     -> false
+    | unaccepted  -> false
+    | untaken     -> false
+    | failed      -> true
+
+// Run both sides of a source. A program that lyr check does not accept counts
+// apart, and so does one that a side does not take.
+let fuzz_native_judge : u32 -> fuzz_end :=
+  | source -> (
+    let _ := save (literal fuzz_native_source) source;
+    let fuzz_native_gave (status, printed) := fuzz_native_lyr "exec";
+    match status with
+      | 0 -> fuzz_native_compare source 0 printed
+      | _ -> fuzz_native_declined source status printed
+  )
+
+// An evaluation that did not give a value: lyr check says whether the program
+// is accepted.
+let fuzz_native_declined : u32 -> u32 -> u32 -> fuzz_end :=
+  | source status printed -> (
+    let fuzz_native_gave (code, text) := fuzz_native_lyr "check";
+    match code with
+      | 0   -> fuzz_native_stopped source status printed
+      | 256 -> unaccepted
+      | 512 -> untaken
+      | 768 -> limited
+      | _   -> fuzz_native_broken code text
+  )
+
+// An accepted program whose evaluation did not complete. A failure that reaches
+// the caller of main has status 1, and the native program has to give the same.
+let fuzz_native_stopped : u32 -> u32 -> u32 -> fuzz_end :=
+  | source status printed -> match status with
+    | 256 -> fuzz_native_compare source status printed
+    | 512 -> untaken
+    | 768 -> limited
+    | _   -> fuzz_native_broken status printed
+
+let fuzz_native_broken : u32 -> u32 -> fuzz_end :=
+  | status printed -> (
+    let _ := log (append (literal "lyr ended with status ") (digits status));
+    let _ := log (append (literal "\n") printed);
+    failed
+  )
+
+// Run this lyr with a command on the source.
+let fuzz_native_lyr : bytes -> fuzz_native_gave :=
+  | command -> (
+    let head := cat (driver_path 0) (literal "\x00") (literal command);
+    let unit := append (literal "\x00full\x00") (literal fuzz_native_source);
+    let tail := append (literal "\x00--dialect") unit;
+    fuzz_native_run (append head tail)
+  )
+
+// Run a program with no input. What it writes on stderr stays out of the report.
+let fuzz_native_run : u32 -> fuzz_native_gave :=
+  | row -> (
+    let src    := io_result (host_memfd "input\x00");
+    let errors := io_result (host_memfd "errors\x00");
+    let (tool_run (pid, dst)) := start_streams (buffer row) src errors;
+    let status := io_result (host_wait pid);
+    let _      := io_result (host_close src);
+    let _      := io_result (host_close errors);
+    fuzz_native_gave (status, read_fd dst)
+  )
+
+let fuzz_native_compare : u32 -> u32 -> u32 -> fuzz_end :=
+  | source status printed -> match fuzz_native_build source with
+    | no_object end        -> end
+    | linked_object linked -> (
+      let _ := publish_code (literal fuzz_native_program) linked;
+      let row := cat (literal fuzz_native_program) (literal "") (literal "");
+      let fuzz_native_gave (other, written) := fuzz_native_run row;
+      match fuzz_native_same status printed other written with
+        | true  -> passed
+        | false -> (
+          let _ := fuzz_native_told "evaluator" status printed;
+          let _ := fuzz_native_told "native" other written;
+          failed
+        )
+    )
+
+let fuzz_native_same : u32 -> u32 -> u32 -> u32 -> bool :=
+  | status printed other written -> match true with
+    | _ when status = other -> same printed written
+    | _                     -> false
+
+let fuzz_native_told : bytes -> u32 -> u32 -> u32 :=
+  | side status printed -> (
+    let head := cat (literal side) (literal ": status ") (digits status);
+    let _    := log (append head (literal ", stdout:\n"));
+    log printed
+  )
+
+// The host of a native program, the name of its lowerer.
+let fuzz_native_target : u32 -> bytes :=
+  | _ -> match record_byte (native_selector 0) 0 with
+    | 77 -> "aarch64_macos"
+    | _  -> "x64_linux"
+
+// The object of the source through the stages that lyr build takes for Coda.
+let fuzz_native_build : u32 -> fuzz_native_object :=
+  | source -> match ask "lsp_parse" "I" [source] with
+    | stopped verdict -> fuzz_native_without "lsp_parse" verdict
+    | finished image -> match ask "lsp_check" "M" [image] with
+      | stopped verdict -> fuzz_native_without "lsp_check" verdict
+      | finished marked -> fuzz_native_module [literal fuzz_native_pages, marked, image]
+
+// A module can be beyond a limit of Wire v2 alone, and then JSON may hold it.
+let fuzz_native_module : [u32] -> fuzz_native_object :=
+  | texts -> match ask "next_coda" "2P" texts with
+    | finished module -> fuzz_native_passes (passes_for (fuzz_native_target 0)) module
+    | stopped verdict -> match can_be_json verdict with
+      | false -> fuzz_native_without "next_coda" verdict
+      | true  -> match ask "next_coda" "P" texts with
+        | finished module -> fuzz_native_passes (passes_for (fuzz_native_target 0)) module
+        | stopped other   -> fuzz_native_without "next_coda" other
+
+let fuzz_native_passes : bytes -> u32 -> fuzz_native_object :=
+  | request module -> match ask "optimize" request [module] with
+    | stopped verdict -> fuzz_native_without "optimize" verdict
+    | finished answer -> match answer with
+      | _ when starts answer "{"    -> fuzz_native_code answer [answer]
+      | _ when starts answer "CODA" -> fuzz_native_code answer [answer]
+      | _                           -> fuzz_native_passes "" answer
+
+// The lowerer of the host. It answers with a list until it has all its code.
+let fuzz_native_code : u32 -> [u32] -> fuzz_native_object :=
+  | module texts -> match ask (fuzz_native_target 0) "" texts with
+    | stopped verdict -> fuzz_native_without (fuzz_native_target 0) verdict
+    | finished answer -> match answer with
+      | _ when starts answer "[" -> fuzz_native_code module [module, answer]
+      | _                        -> linked_object answer
+
+// A filter refuses a unit in words. Any other end of a filter is its fault.
+let fuzz_native_without : bytes -> u32 -> fuzz_native_object :=
+  | unit verdict -> match is_refusal verdict with
+    | true  -> no_object untaken
+    | false -> (
+      let _ := log (append (verdict_line unit verdict) (literal "\n"));
+      no_object failed
+    )

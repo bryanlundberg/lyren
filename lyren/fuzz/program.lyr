@@ -1,0 +1,299 @@
+// The program generator of lyr fuzz native. It reads "SEED", or "SEED DROPPED
+// TURNS", and writes one program of the next dialect that owns memory. The same
+// input always gives the same program.
+//
+// The program has three steps of six statements. A turn runs the steps. Behind
+// each statement the step makes two new boxes and mixes both into its result, so
+// a block that was given back twice shows as a wrong number.
+//
+// lyr fuzz native gives the program two pages of memory, and main holds five
+// arrays of 16 KiB in boxes while the turns run. What is left has room for less
+// than one lost box of each turn, so a lost box ends the run with oom. The
+// evaluator allows the steps for no more than about a thousand turns.
+//
+// Each statement draws from a seed of its own, and bit i of DROPPED leaves out
+// statement i. That is how a failing program becomes smaller: the other
+// statements draw as before, apart from the names that are no longer there.
+//
+// Statements are drawn from the types of what they can reach, so that the checker
+// accepts them. A box is used by its name only while it has its owner.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.io.(read, write)
+let env.s0.mem.(alloc, bytes, get, get4, put4, size)
+
+let steps      := 3
+
+let statements := 6
+
+// Words of the state: the draw, the boxes that have an owner, the numbers that
+// have a name, the statement, the step and the seed.
+let random     := 0
+
+let boxes      := 4
+
+let numbers    := 8
+
+let here       := 12
+
+let step       := 16
+
+let seed       := 20
+
+let main : u32 -> u32 :=
+  | _ -> (
+    let b       := alloc 32;
+    let first   := number 0;
+    let _       := put4 (b, seed, first);
+    let dropped := number 0;
+    let turns   := number 0;
+    let _       := preamble 0;
+    let _       := each_step b 0 dropped;
+    let _       := turn_function b;
+    main_function b (match turns with
+      | 0 -> 900
+      | _ -> turns)
+  )
+
+// The next decimal number of the input, up to a space or the end.
+let number : u32 -> u32 :=
+  | n -> (
+    let digit := read 0 - 48;
+    match digit with
+      | _ when digit < 10 -> number (n * 10 + digit)
+      | _                 -> n
+  )
+
+let show : bytes -> u32 :=
+  | text -> show_from text 0
+
+let show_from : bytes -> u32 -> u32 :=
+  | text i -> match size text - i with
+    | 0 -> 0
+    | _ -> (
+      let _ := write (get (text, i));
+      show_from text (i + 1)
+    )
+
+let decimal : u32 -> u32 :=
+  | n -> (
+    let _ := match n / 10 with
+      | 0    -> 0
+      | rest -> decimal rest;
+    write (48 + n % 10)
+  )
+
+// A letter and a number, the name of what statement i made.
+let name : bytes -> u32 -> u32 :=
+  | letter i -> (
+    let _ := show letter;
+    decimal i
+  )
+
+// A number below n from a linear congruential generator, whose upper half has
+// the longest periods.
+let draw : bytes -> u32 -> u32 :=
+  | b n -> (
+    let x := get4 (b, random) * 1664525 + 1013904223;
+    let _ := put4 (b, random, x);
+    x / 65536 % n
+  )
+
+// The effects of a step, of the loop and of main.
+let row : bytes := " / alloc, log, state, diverge, fail oom, fail bounds :=\n"
+
+let each_step : bytes -> u32 -> u32 -> u32 :=
+  | b i dropped -> match steps - i with
+    | 0 -> 0
+    | _ -> (
+      let _    := put4 (b, step, i);
+      let _    := put4 (b, boxes, 0);
+      let _    := put4 (b, numbers, 0);
+      let _    := name "\nlet step" i;
+      let _    := show " : u32 -> u32 -> u32";
+      let _    := show row;
+      let _    := show "  | n s -> (\n";
+      let left := each_statement b 0 dropped;
+      let _    := show "    s\n  )\n";
+      each_step b (i + 1) left
+    )
+
+// Returns the drop bits of the steps behind this one.
+let each_statement : bytes -> u32 -> u32 -> u32 :=
+  | b j dropped -> match statements - j with
+    | 0 -> dropped
+    | _ -> (
+      let _ := match dropped % 2 with
+        | 0 -> statement b j
+        | _ -> 0;
+      each_statement b (j + 1) (dropped / 2)
+    )
+
+// A statement gives the number v<j> and mixes it into s with two new boxes.
+let statement : bytes -> u32 -> u32 :=
+  | b j -> (
+    let own := get4 (b, step) * statements + j;
+    let mix := (get4 (b, seed) * 2654435761 + own) * 2246822519;
+    let _   := put4 (b, random, mix);
+    let _   := draw b 2;
+    let _   := put4 (b, here, j);
+    let _   := form b (draw b 30);
+    let _   := name ";\n    let s := s * 31 + v" j;
+    let _   := name " + two (s + v" j;
+    let _   := show ");\n";
+    put4 (b, numbers, get4 (b, numbers) + bit j)
+  )
+
+let bit : u32 -> u32 :=
+  | k -> match k with
+    | 0 -> 1
+    | _ -> 2 * bit (k - 1)
+
+let count : u32 -> u32 :=
+  | mask -> match mask with
+    | 0 -> 0
+    | _ -> mask % 2 + count (mask / 2)
+
+// The place of the set bit with n others below it.
+let nth : u32 -> u32 -> u32 -> u32 :=
+  | mask n k -> match mask % 2 with
+    | 0 -> nth (mask / 2) n (k + 1)
+    | _ -> match n with
+      | 0 -> k
+      | _ -> nth (mask / 2) (n - 1) (k + 1)
+
+let pick : bytes -> u32 -> u32 :=
+  | b mask -> nth mask (draw b (count mask)) 0
+
+// A u32 operand: the turn, a small number or an earlier result.
+let atom : bytes -> u32 :=
+  | b -> (
+    let known := get4 (b, numbers);
+    match draw b 4 with
+      | 0 -> show "n"
+      | 1 -> (
+        let _ := show "(u32 ";
+        let _ := decimal (draw b 10);
+        show ")"
+      )
+      | _ -> match known with
+        | 0 -> show "n"
+        | _ -> name "v" (pick b known)
+  )
+
+let after : bytes -> bytes -> u32 :=
+  | b text -> (
+    let _ := show text;
+    atom b
+  )
+
+// An owner for a callee that takes one: a box that has a name, which loses its
+// owner, or a new one.
+let owner : bytes -> u32 :=
+  | b -> (
+    let live := get4 (b, boxes);
+    let fresh := match live with
+      | 0 -> true
+      | _ -> draw b 3 = 0;
+    match fresh with
+      | true  -> (
+        let _ := show "(box ";
+        let _ := atom b;
+        show ")"
+      )
+      | false -> moved b (pick b live)
+  )
+
+let moved : bytes -> u32 -> u32 :=
+  | b k -> (
+    let _ := put4 (b, boxes, get4 (b, boxes) - bit k);
+    name "b" k
+  )
+
+// Make a box with the name of this statement, if none has an owner.
+let need_box : bytes -> u32 :=
+  | b -> match get4 (b, boxes) with
+    | 0 -> new_box b
+    | _ -> 0
+
+let new_box : bytes -> u32 :=
+  | b -> (
+    let j := get4 (b, here);
+    let _ := name "    let b" j;
+    let _ := after b " := box ";
+    let _ := show ";\n";
+    put4 (b, boxes, get4 (b, boxes) + bit j)
+  )
+
+let lent : bytes -> u32 :=
+  | b -> name "b" (pick b (get4 (b, boxes)))
+
+// "    let v<j> := "
+let value : bytes -> u32 :=
+  | b -> (
+    let _ := name "    let v" (get4 (b, here));
+    show " := "
+  )
+
+// "    let <letter><j>"
+let local : bytes -> bytes -> u32 :=
+  | b letter -> (
+    let _ := show "    let ";
+    name letter (get4 (b, here))
+  )
+
+let mine : bytes -> bytes -> u32 :=
+  | b letter -> name letter (get4 (b, here))
+
+// A log line in the last two turns only, or a long loop would print forever.
+let note : bytes -> bytes -> u32 :=
+  | b text -> (
+    let _ := show "match n < 3 with | true -> log \"";
+    let _ := name "s" (get4 (b, step));
+    let _ := name "." (get4 (b, here));
+    let _ := show text;
+    show "\" | false -> ()"
+  )
+
+let turn_function : bytes -> u32 :=
+  | _ -> (
+    let _ := show "\nlet turn : u32 -> u32 -> u32";
+    let _ := show row;
+    let _ := show "  | n acc -> match n with\n    | 0 -> acc\n    | _ -> (\n";
+    let _ := turn_steps 0;
+    show "      turn (n - 1) acc\n    )\n"
+  )
+
+let turn_steps : u32 -> u32 :=
+  | i -> match steps - i with
+    | 0 -> 0
+    | _ -> (
+      let _ := name "      let acc := step" i;
+      let _ := show " n acc;\n";
+      turn_steps (i + 1)
+    )
+
+let main_function : bytes -> u32 -> u32 :=
+  | _ turns -> (
+    let _ := show "\nlet main : () -> u32";
+    let _ := show row;
+    let _ := show "  | () -> (\n";
+    let _ := each_ballast 0 "    let a" " := ballast ();\n";
+    let _ := show "    let v := turn ";
+    let _ := decimal turns;
+    let _ := show " 0;\n";
+    let _ := each_ballast 0 "    let _ := drop a" ";\n";
+    show "    v\n  )\n"
+  )
+
+// The boxes that main holds, so that little of the two pages is left.
+let ballasts := 5
+
+let each_ballast : u32 -> bytes -> bytes -> u32 :=
+  | i before behind -> match ballasts - i with
+    | 0 -> 0
+    | _ -> (
+      let _ := name before i;
+      let _ := show behind;
+      each_ballast (i + 1) before behind
+    )

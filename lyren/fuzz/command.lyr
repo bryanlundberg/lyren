@@ -1,7 +1,8 @@
 // lyr fuzz TARGET [--seed N] [--runs M] draws sources with the fuzz_source
-// tool and runs TARGET on each. A run passes, stops at a documented limit
-// or fails. The first failure saves its source under .work/fuzz and exits
-// 1 with its seed. Each run reruns alone from that seed.
+// tool, or programs with fuzz_program for native, and runs TARGET on each. A run
+// passes, stops at a documented limit or fails, and native.lyr also counts the
+// programs that are not accepted. The first failure saves its source under
+// .work/fuzz and exits 1 with its seed. Each run reruns alone from that seed.
 let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
 let env.s0.mem.(bytes)
@@ -11,6 +12,7 @@ let fuzz_subject := (
   | parsing
   | checking
   | formatting
+  | compiling
 )
 
 let fuzz_command : u32 -> u32 :=
@@ -21,19 +23,36 @@ let fuzz_command : u32 -> u32 :=
     let _       := nothing_at 7;
     let seed    := fuzz_option "--seed" 0;
     let runs    := fuzz_option "--runs" 100;
-    let good    := fuzz_loop subject target seed runs 0;
+    let none    := (0, 0, 0);
+    let (good, refusals, gaps) := fuzz_loop subject target seed runs none;
+    let limits  := runs - good - refusals - gaps;
     let head    := cat (literal "fuzz ") target (literal ": ");
     let count   := append (digits runs) (literal " runs from seed ");
     let from    := append (digits seed) (literal ", ");
     let pass    := append (digits good) (literal " passed, ");
-    let rest    := append (digits (runs - good)) (literal " stopped at a limit\n");
-    out (cat head count (cat from pass rest))
+    let rest    := append (digits limits) (literal " stopped at a limit");
+    let apart   := match subject with
+      | compiling  -> fuzz_apart refusals gaps
+      | parsing    -> literal "\n"
+      | checking   -> literal "\n"
+      | formatting -> literal "\n";
+    out (cat head count (cat from pass (append rest apart)))
+  )
+
+// The programs that the checker refused and that a side did not take. Only
+// native counts these, so a target that skips every program shows it.
+let fuzz_apart : u32 -> u32 -> u32 :=
+  | refusals gaps -> (
+    let first := append (literal ", ") (digits refusals);
+    let next  := append (literal " refused, ") (digits gaps);
+    cat first next (literal " unsupported\n")
   )
 
 let fuzz_target : u32 -> fuzz_subject :=
   | target -> match target with
     | _ when matches target "lsp_parse" -> parsing
     | _ when matches target "lsp_check" -> checking
+    | _ when matches target "native" -> compiling
     | _ -> (
       let _ := match matches target "fmt_next" with
         | true  -> 0
@@ -79,38 +98,61 @@ let fuzz_decimal : u32 -> u32 -> u32 -> u32 :=
 // keeps nothing of it but its status. Any other status, a signal
 // included, means that the run stopped without a verdict. Every pending
 // run is a tail call, so a long run takes no stack.
-let fuzz_loop : fuzz_subject -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | subject target seed left good -> match left with
-    | 0 -> good
+let fuzz_loop : fuzz_subject -> u32 -> u32 -> u32 -> (u32, u32, u32) -> (u32, u32, u32) :=
+  | subject target seed left tally -> match left with
+    | 0 -> tally
     | _ -> (
       let pid := host_fork 0;
       let _   := match pid with
-        | 0 -> fuzz_once subject target seed
+        | 0 -> match subject with
+          | compiling  -> fuzz_native_once target seed
+          | parsing    -> fuzz_once subject target seed
+          | checking   -> fuzz_once subject target seed
+          | formatting -> fuzz_once subject target seed
         | _ -> 0;
-      match host_wait pid with
-        | 512   -> fuzz_loop subject target (seed + 1) (left - 1) (good + 1)
-        | 768   -> fuzz_loop subject target (seed + 1) (left - 1) good
+      let status := host_wait pid;
+      let _      := match status with
+        | 512   -> 0
+        | 768   -> 0
+        | 1024  -> 0
+        | 1280  -> 0
         | 65280 -> process_exit 1
-        | _     -> fail "A fuzz run stopped without a verdict."
+        | _     -> fail "A fuzz run stopped without a verdict.";
+      let (good, refusals, gaps) := tally;
+      let good_now := good + fuzz_counted status 512;
+      let ref_now  := refusals + fuzz_counted status 1024;
+      let gaps_now := gaps + fuzz_counted status 1280;
+      let next     := (good_now, ref_now, gaps_now);
+      fuzz_loop subject target (seed + 1) (left - 1) next
     )
+
+let fuzz_counted : u32 -> u32 -> u32 :=
+  | status wanted -> match status with
+    | _ when status = wanted -> 1
+    | _                      -> 0
 
 // How a run ends. A documented limit may stop a filter early.
 let fuzz_end := (
   | passed
   | limited
+  | unaccepted
+  | untaken
   | failed
 )
 
 // One run in a child, which exits with 2 when it passed and 3 when it
 // stopped at a limit. A failed run saves and names its source and exits
-// with 255.
+// with 255. A run of native also ends with 4 or 5 for a program that the
+// checker refuses or that a side does not take.
 let fuzz_once : fuzz_subject -> u32 -> u32 -> u32 :=
   | subject target seed -> (
     let source := fuzz_source seed;
     match fuzz_run subject source with
-      | passed  -> process_exit 2
-      | limited -> process_exit 3
-      | failed  -> fuzz_stop target seed source
+      | passed      -> process_exit 2
+      | limited     -> process_exit 3
+      | unaccepted  -> process_exit 4
+      | untaken     -> process_exit 5
+      | failed      -> fuzz_stop target seed source
   )
 
 // The drawn expression becomes the body of one declaration.
@@ -122,6 +164,7 @@ let fuzz_run : fuzz_subject -> u32 -> fuzz_end :=
     | parsing    -> fuzz_parsed  (ask "lsp_parse" "I" [source])
     | checking   -> fuzz_checked (ask "lsp_parse" "I" [source])
     | formatting -> fuzz_layout source
+    | compiling  -> fuzz_native_judge source
 
 // The parse filter writes a tree image or one L<reason>@<offset> line before
 // it traps.
