@@ -14,13 +14,15 @@ let env.package.arch.alike
 
 let most_literals := 32
 
-// Each number of a loop has one more than the literal that stands for it, whether it is
-// for a float, how deep its deepest use is, and how many instructions its uses take. A
-// number that moves has none left.
+// A row has a literal number plus one, a kind, the deepest use and the cost
+// of all uses. A number that moves has no cost left.
 let row : u32 -> u32 :=
   | k -> tables.lists + 5124 + 8 * k
 
 let row_count := tables.lists + 5380
+
+// Kind 0 is a word and 1 a float. Only floats with all uses short can yield a row.
+let short := 2
 
 let {pub} begin : bytes -> u32 :=
   | b -> cells.store b row_count 0
@@ -31,31 +33,66 @@ let side : bytes -> u32 -> u32 :=
     | 0 -> 0
     | _ -> 1
 
+let side_of : bytes -> u32 -> u32 :=
+  | b k -> match cells.load b (row k + 2) with
+    | 0 -> 0
+    | _ -> 1
+
 // The row of the number of a literal, which is the first free one if there is none.
 let row_of : bytes -> u32 -> u32 -> u32 :=
   | b v k -> match k with
     | _ when k = cells.load b row_count -> k
-    | _ -> match cells.load b (row k + 2) = side b v with
+    | _ -> match side_of b k = side b v with
       | false -> row_of b v (k + 1)
       | true  -> match alike.is_equal b (cells.load b (row k) - 1) v with
         | true  -> k
         | false -> row_of b v (k + 1)
 
 let {pub} offer : bytes -> u32 -> u32 -> u32 -> u32 :=
-  | b v more deep -> match row_of b v 0 with
-    | k when k = most_literals -> 0
-    | k -> (
-      let _ := start b k v;
-      note b k more deep
-    )
+  | b v more deep -> (
+    let kind := match side b v with
+      | 0               -> 0
+      | _ when more = 1 -> short
+      | _               -> 1;
+    match row_of b v 0 |> room b kind with
+      | k when k = most_literals -> 0
+      | k -> (
+        let _ := start b k v kind;
+        note b k more deep
+      )
+  )
 
-// Begin row k for the literal v, unless there is one.
-let start : bytes -> u32 -> u32 -> u32 :=
-  | b k v -> match k with
-    | _ when k < cells.load b row_count -> 0
+// Keep the order of equal gains when an older short float gives up its row.
+let room : bytes -> u32 -> u32 -> u32 :=
+  | b kind k -> match k with
+    | _ when k < most_literals -> k
+    | _ when kind = short      -> k
+    | _ -> match weakest b 0 most_literals with
+      | j when j = most_literals -> j
+      | j -> (
+        let _ := cells.copy b (row (j + 1)) (row k) (row j);
+        let _ := cells.store b row_count (k - 1);
+        k - 1
+      )
+
+let weakest : bytes -> u32 -> u32 -> u32 :=
+  | b k found -> match k with
+    | _ when k = most_literals -> found
+    | _ when cells.load b (row k + 2) = short -> match found with
+      | _ when found = most_literals -> weakest b (k + 1) k
+      | _ when is_before b k found   -> weakest b (k + 1) found
+      | _                            -> weakest b (k + 1) k
+    | _                                       -> weakest b (k + 1) found
+
+// A short f32 can have the same bits as an f64 that takes several instructions.
+let start : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b k v kind -> match k with
+    | _ when k < cells.load b row_count -> match kind with
+      | 1 -> cells.store b (row k + 2) 1
+      | _ -> 0
     | _ -> (
       let _ := cells.store b (row k) (v + 1);
-      let _ := side b v |> cells.store b (row k + 2);
+      let _ := cells.store  b (row k + 2) kind;
       let _ := cells.store4 b (row k + 4) 0;
       cells.store b row_count (k + 1)
     )
@@ -87,7 +124,7 @@ let best : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
       let next := match cells.load b (row k + 6) with
         | 0 -> found
         | gain when gain < minimum -> found
-        | _ -> match cells.load b (row k + 2) = for_floats with
+        | _ -> match side_of b k = for_floats with
           | true  -> first_of b k found
           | false -> found;
       best b for_floats minimum (k + 1) next

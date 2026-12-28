@@ -53,11 +53,11 @@ that way still shares. At most four literals of a function are shared.
 [early.lyr](early.lyr) takes loops without a call outermost first. It
 [moves](../../machine/upward.lyr) one copy of each chosen literal to the end
 of the block before the loop. Even a [short float](wides.lyr) saves an `fmov`
-per use. Up to four word and eight float registers go to the deepest uses
-first, then to those that save the most instructions. Loops with a call go
-innermost first and keep only words that save four instructions every turn
-to pay for making, saving and restoring them. Functions with more than
-1,024 blocks or 4,095 edges stay as they are.
+per use. Among [32 candidates](candidates.lyr) the weakest short float yields
+to a word or a longer float. Up to four words and eight floats go by depth,
+then by saving. Loops with calls go innermost first and keep only words
+that save four instructions per turn. Functions with more than 1,024 blocks
+or 4,095 edges stay as they are.
 
 `and`, `or` and `xor` hold a literal in themselves if it is a run of ones that repeats, as
 `0x00ff00ff`, `0x7f7f7f7f` or `0xfffffff0`. [patterns.lyr](patterns.lyr) finds the 12 bits
