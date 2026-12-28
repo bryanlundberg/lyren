@@ -1,7 +1,8 @@
 // RUN.EVAL - chapter 2, Declarations and scope, and chapter 21, Effects and
 // handlers: what a call of too few or too many inputs is, which effects a
 // call inside another one has, and what the top level may not call. The
-// accepted cases of R148 and R149 are RUN.UNIT.016 and INF.OP.028.
+// accepted cases of R148 and R149 are RUN.UNIT.016 and INF.OP.028. The last
+// ones here keep what a prefix of a generic function was given.
 
 // R148, Partial application: add 2 waits for its second input, so it is no
 // number yet.
@@ -226,4 +227,127 @@ let mutual_tail_calls := (
     verdict := accept,
   ),
   execute := (status := pending, value := "true", native := pass),
+)
+
+// R148, A prefix of a generic function fixes the letters that its arguments tell:
+// pair (u32 7) is a function from b, and map gives it bool.
+let generic_prefix := (
+  id := "RUN.EVAL.067",
+  law := "R148",
+  source := raw """
+    let list :=
+      | a -> (
+        | nil
+        | cons (a, list a)
+      )
+
+    let map : (a -> b) -> list a -> list b / alloc, fail :=
+      | f nil            -> nil
+      | f (cons (x, xs)) -> cons (f x, map f xs)
+
+    let pair : a -> b -> (a, b) :=
+      | x y -> (x, y)
+
+    let firsts : list (u32, bool) -> u32 :=
+      | nil               -> 0
+      | cons ((n, _), xs) -> n + firsts xs
+
+    let main : () -> u32 / alloc, fail :=
+      | () -> firsts (map (pair (u32 7)) (cons (true, cons (false, nil))))
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (status := pass, value := "14", native := pass),
+)
+
+// R148, A prefix keeps the owner that it was given, and the call that takes the prefix
+// moves the owner on, so end destroys it once.
+let owning_prefix := (
+  id := "RUN.EVAL.068",
+  law := "R148",
+  source := raw """
+    let first := new (box u32)
+
+    let end : first -> u32 :=
+      | _ -> 5
+
+    let pair : a -> b -> (a, b) :=
+      | x y -> (x, y)
+
+    let main : () -> u32 / alloc, fail oom :=
+      | () -> (
+        let held := pair (first (box 1));
+        let (one, flag) := held true;
+        end one
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (
+    status := pass,
+    value := "5",
+    drops := ("end", "end",),
+    destroys := ("first", "box",),
+    native := pending,
+  ),
+)
+
+// R148, The supplied argument keeps its restriction, so a second call of the prefix
+// would move the owner again.
+let owning_prefix_twice := (
+  id := "RUN.EVAL.069",
+  law := "R148",
+  source := raw """
+    let first := new (box u32)
+
+    let pair : a -> b -> (a, b) :=
+      | x y -> (x, y)
+
+    let main : () -> u32 / alloc, fail oom :=
+      | () -> (
+        let held := pair (first (box 1));
+        let (one, _) := held true;
+        let (two, _) := held false;
+        u32 1
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := use_after_move,
+    at := (line := 10, text := "held false"),
+    message := "The first call took held, and with it the box that it keeps.",
+  ),
+)
+
+// A call gives one value for all of its uses, so with_true is no generic function, and
+// its first use fixes b as u32.
+let call_prefix_one_type := (
+  id := "RUN.EVAL.070",
+  law := "R148",
+  source := raw """
+    let pair : a -> b -> (a, b) :=
+      | x y -> (x, y)
+
+    let main :=
+      | () -> (
+        let with_true := pair true;
+        (with_true (u32 3), with_true "x")
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := type_mismatch,
+    at := (line := 7, text := "\"x\""),
+    message := "with_true takes the u32 of its first use, and \"x\" is a str.",
+  ),
 )
