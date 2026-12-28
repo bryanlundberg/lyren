@@ -105,6 +105,13 @@ The [worker tests](tests/worker.cjs) compare the output with the original
 they run both the starter and the suggested fix. Expect just `F` and `P`
 respectively, without a newline.
 
+The [editor policy](core/editor.lyr) decides how the reader responds to
+edits, queued runs and worker replies in the full dialect.
+[reader_state.lyr](tools/reader_state.lyr) translates between these decisions
+and the browser protocol. Keep the phase byte and command text in sync with
+the [reader tests](tests/reader_spec.lyr). The site build runs these cases
+against the native image of the same unit used for WebAssembly.
+
 For a type note place `// ^?` on its own line with the caret under an
 identifier on the previous line. Use spaces and count UTF-8 bytes. See
 [functions](guide/functions.en.md). The [renderer](ui/examples.lyr) keeps type

@@ -1,0 +1,129 @@
+// The page holds the source, input and worker. Only its phase and the
+// results of comparing the two buffers with the originals cross this boundary.
+let env.core.bool.(bool, false, true)
+
+let {pub} phase := (
+  | reading
+  | opening
+  | queued
+  | editing
+  | running_example
+  | running_edit
+)
+
+let {pub} outcome := (
+  | stdout
+  | empty
+  | diagnostic
+  | message
+  | timeout
+  | stopped
+)
+
+let {pub} event := (
+  | edit     (bool, bool)
+  | discard
+  | changed
+  | play
+  | start
+  | loaded
+  | finished outcome
+  | cancel
+)
+
+// The adapter supplies the localized labels for these operations.
+let {pub} command := (
+  | keep
+  | fetch_editor
+  | confirm
+  | restore
+  | hide
+  | share
+  | example
+  | fetch_and_run
+  | queue_run
+  | run_edit
+  | open_editor
+  | open_and_run
+  | run
+  | unavailable
+  | report outcome
+  | unlock
+  | reset
+)
+
+let {pub} dirty : phase -> bool -> bool -> bool :=
+  | editing source input      -> source ∨ input
+  | running_edit source input -> source ∨ input
+  | _ _ _ -> false
+
+// A successful run can have no output. On failure a diagnostic takes
+// precedence over the message, even if the worker also produced output.
+let {pub} worker : bool -> bool -> bool -> event :=
+  | true output _ -> (
+    match output with
+      | true  -> finished stdout
+      | false -> finished empty
+  )
+  | false _ issue -> (
+    match issue with
+      | true  -> finished diagnostic
+      | false -> finished message
+  )
+
+let {pub} transition : phase -> event -> (phase, command) :=
+  | current (edit (source, input)) -> (
+    match current with
+      | reading -> (opening, fetch_editor)
+      | editing when dirty current source input -> (editing, confirm)
+      | editing -> (reading, restore)
+      | _       -> (current, keep)
+  )
+  | current discard -> (
+    match current with
+      | editing -> (reading, restore)
+      | _       -> (current, keep)
+  )
+  | current changed -> (
+    match current with
+      | editing -> (editing, hide)
+      | _       -> (current, keep)
+  )
+  | current play    -> (
+    match current with
+      | editing      -> (editing, share)
+      | running_edit -> (running_edit, share)
+      | _            -> (current, example)
+  )
+  // A run queued during the editor fetch shares that fetch and starts
+  // its deadline immediately. Loading the editor must not restart it.
+  | current start   -> (
+    match current with
+      | reading -> (running_example, fetch_and_run)
+      | editing -> (running_edit, run_edit)
+      | opening -> (queued, queue_run)
+      | _       -> (current, keep)
+  )
+  | current loaded  -> (
+    match current with
+      | opening         -> (editing, open_editor)
+      | queued          -> (running_edit, open_and_run)
+      | running_example -> (running_example, run)
+      | _               -> (current, keep)
+  )
+  | current (finished value) -> (
+    match current with
+      | opening         -> (reading, unavailable)
+      | queued          -> (reading, report value)
+      | running_example -> (reading, report value)
+      | running_edit    -> (editing, report value)
+      | _               -> (current, keep)
+  )
+  | current cancel -> (
+    match current with
+      | opening         -> (reading, unlock)
+      | queued          -> (reading, reset)
+      | running_example -> (reading, reset)
+      | running_edit    -> (editing, reset)
+      | _               -> (current, keep)
+  )
