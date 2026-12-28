@@ -40,6 +40,21 @@ literal in the functions behind it. They had 4,028 inputs in place of 2,148 and 
 checks in place of 2,976. A smaller `main` brought all of it back. Only the comparison of
 every filter showed this.
 
+## Imports in the lifter · 2026-12-28
+
+Before `lift` writes a program that calls the system, it asks for each jump and call whether
+its target is the body of an import. It compared the target with each of the 41 rows of the
+table: 693,587 steps for 15,872 targets in havlak, 22 % of its work. Only 7 of these targets
+are imports. [imports.lyr](../../coda/lift/imports.lyr) now keeps the least and the greatest
+record of the table and searches only between them, where those 7 lie.
+
+`c5d017ac5` alone and with this change, valgrind 3.19 in a container on an Apple M5 Max. The
+input is the one that `lyr build` of [havlak](awfy/havlak.lyr) gives `lift`.
+
+| Input, SHA-256 | Instructions, millions | Change |
+| --- | ---: | ---: |
+| `52529d2bda57` | 51.8 → 40.6 | −21.6 % |
+
 ## The solver · 2026-12-28
 
 The same host. Both inputs are sessions of the [second client](../../tests/solver/README.md)

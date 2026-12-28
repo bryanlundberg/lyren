@@ -273,6 +273,8 @@ record of each import. An import has a body that traps, and a linker puts its ow
 there. The lifter writes [blocks of its own](bodies.lyr) for each one that a module can do.
 Those that start another program are in [starts.lyr](starts.lyr), those that wait in
 [waits.lyr](waits.lyr) and those of sockets in [sockets.lyr](sockets.lyr).
+Each jump and call asks whether it goes to an import. The binder leaves these bodies
+beside each other, so the range of their records answers most of the questions.
 Three of them need no more than the module has or one call:
 
 | Import | In the module |
