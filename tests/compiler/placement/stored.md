@@ -38,7 +38,7 @@ evaluator say of them.
 | lacking_record, lacking_record_later | A generic record that another one holds has a function that takes the loan of a pair with an owner. The one that lacks something comes first, then last. | unsupported field at the input |
 | lacking_sum, lacking_sum_later | The same for a generic sum with a function that takes a cell. | unsupported field at the input |
 | lacking_end | Each instance of a generic sum in a payload needs a larger one. | limit 5 at the payload |
-| lacking_field | A generic record in a payload has a pointer. | unsupported field at the pointer |
+| lacking_field | A generic record in a payload has a slice. | unsupported field at its label |
 | stored_untold | Two locals of two words each come out of a call that writes no result. | unsupported expression at the function |
 | stored_inside | A function holds another place with a function. | unsupported expression at the function |
 | stored_short | Too few arguments for the function there. | unsupported input at the call |

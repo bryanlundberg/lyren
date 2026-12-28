@@ -41,6 +41,7 @@ say of them.
 | inner_held | A clause reads an element of an array in an element and outlives both. | `heap 0` and `value 8` |
 | inner_printed | An array of such records as a result. | unsupported result at `main` |
 | pointer_held | A pointer in a tuple. | `value 6` |
+| pointer_payload | A pointer in a generic record, which the payload of a sum holds. | `value 42` |
 | pointer_wide | A write to a `u64`. | unsupported expression at `x` |
 | pointer_unnamed | A pointer to a value without a name. | unsupported expression at `(u32 3)` |
 
