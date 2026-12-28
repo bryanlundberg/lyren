@@ -1,0 +1,144 @@
+// One record per staged body. Keep the requested action and digest,
+// the image label and the provider item (fd, printed width, digest).
+// Labels stand for whole byte strings, including damaged bodies.
+let receipt  := ((nat, nat), (nat, item))
+
+let receipts := seq receipt
+
+let requests :=
+  | (xs : receipts) : pairs ->
+    elim (| (ys : receipts) -> pairs) done (
+      | (p : (receipt, receipts)) (rest : pairs) -> row (p.0.0, rest)
+    ) xs
+
+let arguments :=
+  | (xs : receipts) : items ->
+    elim (| (ys : receipts) -> items) nil (
+      | (p : (receipt, receipts)) (rest : items) -> more (p.0.1.1, rest)
+    ) xs
+
+let reported :=
+  | (x : receipt) : nat -> x.1.1.1.1
+
+let comparisons :=
+  | (xs : receipts) : pairs ->
+    elim (| (ys : receipts) -> pairs) done (
+      | (p : (receipt, receipts)) (rest : pairs) -> row ((p.0.0.1, reported p.0), rest)
+    ) xs
+
+// The helper emits on return from recursion. Accumulate in reverse
+// order without sorting or merging equal frames. A mismatch adds none.
+let prepend_match :=
+  | (x : receipt) (h : nat) (fs : pairs) : pairs ->
+    elim (| (d : decision x.0.1 h) -> pairs) (
+      | (yes : x.0.1 = h) -> row ((x.0.1, x.1.0), fs)
+    ) (| (no : x.0.1 = h -> 1 ≤ 0) -> fs) (decide x.0.1 h)
+
+let transmit :=
+  | (read : receipt -> nat) (xs : receipts) : (pairs -> pairs) ->
+    elim (| (ys : receipts) -> pairs -> pairs) (| (fs : pairs) -> fs) (
+      | (p : (receipt, receipts)) (rest : pairs -> pairs) (fs : pairs) ->
+        rest (prepend_match p.0 (read p.0) fs)
+    ) xs
+
+// Assume the provider reports the digest of each staged image.
+// No assumption about the index claim or uniqueness of digests.
+let hashes :=
+  | (hash : nat -> nat) (xs : receipts) : type 0 ->
+    elim (| (ys : receipts) -> type 0) (0 = 0) (
+      | (p : (receipt, receipts)) (rest : type 0) -> (hash p.0.1.0 = reported p.0, rest)
+    ) xs
+
+let recompute :=
+  | (hash : nat -> nat) (x : receipt) : nat -> hash x.1.0
+
+let preserves :=
+  | (hash : nat -> nat) (xs : receipts) : type 0 ->
+    hashes hash xs -> ∀ (
+      fs : pairs
+    ) -> transmit (recompute hash) xs fs = transmit reported xs fs
+
+let keep_match := opaque
+  | (p : (receipt, receipts)) (fs : pairs) (a b : nat) (e : a = b)
+    : transmit reported p.1 (prepend_match p.0 a fs)
+      = transmit reported p.1 (prepend_match p.0 b fs) -> (
+        | r -> transmit reported p.1 (prepend_match p.0 (e r) fs)
+      )
+
+let preserve_step := opaque
+  | (hash : nat -> nat) (p : (receipt, receipts)) (ih : preserves hash p.1)
+    : preserves hash (more p) -> (
+      | law fs ->
+        chain (ih law.1 (prepend_match p.0 (hash p.0.1.0) fs)) (
+          keep_match p fs (hash p.0.1.0) (reported p.0) law.0
+        )
+    )
+
+let preserve_all := opaque
+  | (hash : nat -> nat) (xs : receipts) : preserves hash xs ->
+    elim (preserves hash) (| law fs -> refl) (preserve_step hash) xs
+
+let transfer :=
+  | (xs : receipts) (index_rows fs : pairs) : type 0 -> (
+    requests xs = index_rows,
+    transmit reported xs done = fs
+  )
+
+// Read index_rows and fs from the parent's reply, tests at checked_part
+// and log from the provider parser. All share one ordered input.
+let certify_transfer := opaque
+  | (xs : receipts) (log : trace) (n : nat) (tests index_rows fs : pairs)
+    (reads : assign (arguments xs) 0 0 = log) (end : final_cursor log = n)
+    (calls : comparisons xs = tests) (rows : requests xs = index_rows)
+    (sent : transmit reported xs done = fs)
+    : (
+      span (arguments xs) = n,
+      (comparisons xs = tests, transfer xs index_rows fs)
+    ) -> (observed (arguments xs) log n reads end, (calls, (rows, sent)))
+
+let reference :=
+  | (key fresh : nat) (rows fs : pairs) : installation ->
+    install fresh (outcome nat (attached nat (lookup fs) (project key rows)))
+
+let restoration :=
+  | (xs : receipts) (key fresh : nat) (actual : installation) : type 0 ->
+    ∀ (
+      hash : nat -> nat
+    ) -> hashes hash xs -> reference key fresh (requests xs) (
+      transmit (recompute hash) xs done
+    ) = actual
+
+// Apply to the actual status and disk label from certify_install.
+let from_provider := opaque
+  | (xs : receipts) (rows fs : pairs) (sent : transfer xs rows fs) (key fresh : nat)
+    (actual : installation) (placed : reference key fresh rows fs = actual)
+    : restoration xs key fresh actual -> (
+      | hash law ->
+        elim (
+          | (t : pairs) (p : fs = t) -> reference key fresh (requests xs) t = actual
+        ) (
+          elim (
+            | (s : pairs) (q : rows = s) -> reference key fresh s fs = actual
+          ) placed (reverse_path sent.0)
+        ) (reverse_path (chain (preserve_all hash xs law done) sent.1))
+    )
+
+// Take the hash function before the concrete rows so the checker can
+// reduce each comparison before it considers the next frame.
+let certify_restore := opaque
+  | (hash : nat -> nat) (xs : receipts) (key : nat) (rows fs : pairs)
+    (passed : transfer xs rows fs) (picked : claim) (sent received : frame nat)
+    (fresh : nat) (actual : installation) (row_ok : choose key rows = picked)
+    (frame_ok : deliver fs picked = sent) (channel : sent = received)
+    (written : install fresh received = actual) (correct : hashes hash xs)
+    : reference key fresh (requests xs) (transmit (recompute hash) xs done) = actual ->
+      from_provider xs rows fs passed key fresh actual (
+        certify_install
+          key rows fs picked sent received fresh actual row_ok frame_ok channel written
+      ).1 hash correct
+
+// The fixture numbers each independently computed digest by the label
+// of its input. Check this interpretation against the actual parser
+// stores, including damaged images. The theorem above allows any hash.
+let table_hash :=
+  | (image : nat) : nat -> image

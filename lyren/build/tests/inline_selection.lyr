@@ -36,19 +36,44 @@ let install_monitor : u32 -> u32 -> bool -> u32 :=
       )
   )
 
-// Keep the helper and tool identities of the control, including the
-// offline client in CI. Only the copy gets the three observation calls.
+// Keep the tool identities of the control. Both programs in this copy
+// have probes. The helper retains the control's choice of HTTP client.
 let build_monitor : u32 -> u32 -> bool -> u32 -> u32 -> u32 :=
   | tools work darwin copy exe -> (
     let base := match arg 4 with
       | 0 -> under work "tools"
       | _ -> tools;
     let _    := system_call "/bin/cp\t-R\t" (cat base (literal "\t") copy);
+    let unit := monitored_helper work darwin;
+    let _    := link_helper tools darwin unit (under copy "lyr-tools");
     let host := match darwin with
       | true  -> "native/darwin.lyr\t"
       | false -> "native/linux.lyr\t";
     let source := unit_text_with tools (driver_inputs muted host);
     link_replay tools darwin "lyr" (monitor_source work source) exe
+  )
+
+let monitored_helper : u32 -> bool -> u32 :=
+  | work darwin -> (
+    let host := match darwin with
+      | true  -> "darwin.lyr\t"
+      | false -> "query.lyr\t";
+    let unit := match arg 4 with
+      | 0 -> file (under work "helper.lyr")
+      | _ -> tool_source work host;
+    let leaf := "transfer.lyr";
+    let path := under work leaf;
+    let _    := save path unit;
+    let _    := edit work leaf "initialize_driver 0" "start_journal 0";
+    let _ := edit work leaf "captured (buffer args) 0" "monitor_hash args slots start";
+    let _ := edit work leaf "checked_part (slice" "monitor_part at k (slice";
+    let hooks := watch_provider work leaf;
+    let emit  := "provider_hooks.lyr";
+    let _     := save (under work emit) hooks;
+    let _     := edit work emit "arg_is (2, \"provider\")" "arg_is (1, \"60\")";
+    let _     := edit work emit "out key" "record_field key";
+    let more  := unit_text (literal "lyren/build/tests/transfer_trace.lyr");
+    cat (file path) (file (under work emit)) more
   )
 
 let monitor_source : u32 -> u32 -> u32 :=
@@ -64,6 +89,20 @@ let monitor_source : u32 -> u32 -> u32 :=
       "capture_reply pipe event fields";
     let spec := unit_text (literal "lyren/build/tests/delivery_trace.lyr");
     append (file path) spec
+  )
+
+let compare_builds : clients -> packet -> u32 -> u32 :=
+  | cases plan id -> (
+    let clients (driver := driver, monitor := monitor, ..) := cases;
+    let wire := encode cases plan 0 0 0 0;
+    let (dir, report) := read_packet cases id wire;
+    let trace := under dir "trace";
+    let seen  := run_packet cases monitor trace wire;
+    let _     := ensure (same report seen) "Different cache reports.\n";
+    let (rows, parts) := selection_input cases trace wire plan;
+    let model := selection_model cases trace wire rows parts;
+    let proof := judgments cases (complete (plan, dir)) trace seen 0 0;
+    check_selection driver dir (append model proof) id
   )
 
 let selection_input : clients -> u32 -> u32 -> packet -> (u32, u32) :=
@@ -100,15 +139,149 @@ let expected_frames : clients -> packet -> u32 -> u32 -> u32 :=
       expected_frames cases plan (i + 1) next
     )
 
-let selection_model : clients -> u32 -> u32 -> u32 :=
-  | cases rows parts -> (
+// Independently hash the damaged variants as well. A body and its
+// digest use the same label on this finite table, even on a miss.
+let digest_table : u32 -> bytes -> product -> product -> product -> u32 :=
+  | work hash a b c -> (
+    let product (digest := x, ..) := a;
+    let product (digest := y, ..) := b;
+    let product (digest := z, ..) := c;
+    let left  := hash_sample work hash (damaged_image a);
+    let mid   := hash_sample work hash (damaged_image b);
+    let right := hash_sample work hash (damaged_image c);
+    append (cat x y z) (cat left mid right)
+  )
+
+let damaged_image : product -> u32 :=
+  | body -> (
+    let product (image := original, ..) := body;
+    replace_at original 0 33
+  )
+
+let selection_model : clients -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | cases dir wire rows parts -> (
     let model  := file (literal "tests/dependent/cache_inline.lyr");
     let spec   := file (literal "tests/dependent/cache_selection.lyr");
+    let shared := append (stream_spec 0) (assignment_spec 0);
+    let bridge := file (literal "tests/dependent/cache_transfer.lyr");
     let index  := literal "\nlet claims : pairs := ";
     let frames := literal "\nlet verified : pairs := ";
     let a      := cat index  (label_rows   cases rows  0) (lf 0);
     let b      := cat frames (label_frames cases parts 0) (lf 0);
-    cat model spec (append a b)
+    let terms  := transfer_terms cases dir wire parts;
+    cat (cat model shared spec) bridge (cat a b terms)
+  )
+
+// Three argv descriptors, base, exit status and stdout. Then three
+// 92-byte parser events, a 12-byte end marker and three comparisons
+// of 152 bytes each. The last source row returns first.
+let transfer_terms : clients -> u32 -> u32 -> u32 -> u32 :=
+  | cases dir wire parts -> (
+    let clients (digests := table, ..) := cases;
+    let raw    := file (under dir "transfer.bin");
+    let _      := ensure (767 < length raw) "Short helper journal.\n";
+    let b      := buffer raw;
+    let _      := ensure (load_word b 16 = 0) "Failed hash command.\n";
+    let n      := load_word b 20;
+    let _      := ensure (n = length raw - 768) "Incomplete helper journal.\n";
+    let end    := 24 + n + 3 * 92;
+    let _      := ensure (load_word b end = 12) "Wrong digest slot count.\n";
+    let events := provider_events b table (24 + n) 3;
+    let inputs := staged_terms cases dir wire b 0 400;
+    let checks := checked_terms table b (end + 12) parts 3 0 (literal "done");
+    transfer_proof inputs events checks n
+  )
+
+let staged_terms : clients -> u32 -> u32 -> bytes -> u32 -> u32 -> u32 :=
+  | cases dir wire b i pos -> match i with
+    | 3 -> (
+      let _ := ensure (pos = length wire) "Unhashed input tail.\n";
+      literal "nil"
+    )
+    | _ -> (
+      let data  := file (append (under dir "input-") (digits i));
+      let n     := length_only (wire + 392 + 4 * i);
+      let end   := pos + n;
+      let _     := ensure (same data (slice wire pos end)) "Hash input changed.\n";
+      let at    := 24 + load_word b 20 + 288 + 152 * (2 - i);
+      let _     := ensure (load_word b at = i) "Wrong comparison order.\n";
+      let _     := ensure (load_word b (at + 4) = i * 128 + 64) "Wrong claim offset.\n";
+      let start := load_word b 12 + pos;
+      let _     := ensure (load_word b (at + 8)  = start) "Wrong comparison source.\n";
+      let _     := ensure (load_word b (at + 12) = n)     "Wrong comparison width.\n";
+      let term  := staged_receipt cases wire data i b;
+      cons_term term (staged_terms cases dir wire b (i + 1) end)
+    )
+
+let staged_receipt : clients -> u32 -> u32 -> u32 -> bytes -> u32 :=
+  | cases wire data i b -> (
+    let clients (digests := table, ..) := cases;
+    let pos    := 4 + i * 128;
+    let key    := label_field cases (slice wire pos (pos + 64)) true 0;
+    let d      := label_field cases (slice wire (pos + 64) (pos + 128)) false 0;
+    let claim  := origin_pair (digits key) (digits d);
+    let id     := digits (input_label cases data 0);
+    let fd     := digits (load_word b (4 * i));
+    let stored := 24 + load_word b 20 + 92 * i + 28;
+    let hash   := digits (origin_label table b stored 0);
+    let parsed := origin_pair fd (origin_pair (digits (length fd)) hash);
+    origin_pair claim (origin_pair id parsed)
+  )
+
+let input_label : clients -> u32 -> u32 -> u32 :=
+  | cases data i -> match i with
+    | 3 -> fail "Unknown hash input.\n"
+    | _ -> (
+      let body := item cases i;
+      let product (image := image, id := id, ..) := body;
+      match same data image with
+        | true  -> id
+        | false -> match same data (damaged_image body) with
+          | true  -> id + 3
+          | false -> input_label cases data (i + 1)
+    )
+
+// Each comparison either writes one entire parent frame or leaves the
+// cursor unchanged. Use the two observed digests even for omitted rows.
+let checked_terms : u32 -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | table b at parts left pos seen -> match left with
+    | 0 -> (
+      let _ := ensure (pos = length_only parts) "Extra parent frame.\n";
+      seen
+    )
+    | _ -> (
+      let d     := origin_label table b (at + 24) 0;
+      let h     := origin_label table b (at + 88) 0;
+      let start := load_word b (at + 16);
+      let end   := load_word b (at + 20);
+      let _     := ensure (start = pos + 388) "Noncontiguous helper output.\n";
+      let _     := ensure (agrees (end < start) false) "Invalid output position.\n";
+      let _     := check_emission parts pos (end - start) d h;
+      checked_terms table b (at + 152) parts (left - 1) (end - 388)
+        (pair_term d h seen)
+    )
+
+let check_emission : u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | parts pos width d h -> match width with
+    | 0 -> ensure (agrees (d = h) false) "Dropped matching frame.\n"
+    | _ -> (
+      let _ := ensure (d = h) "Emitted a mismatched frame.\n";
+      let _ := ensure (68 < width) "Short emission.\n";
+      let _ := ensure (width < length_only parts - pos + 1) "Overlong emission.\n";
+      ensure (length_only (parts + 4 + pos) = width - 4) "Split emission.\n"
+    )
+
+let transfer_proof : u32 -> u32 -> u32 -> u32 -> u32 :=
+  | inputs events checks n -> (
+    let a      := stage_binding "sources" 0 " : receipts := " inputs;
+    let b      := stage_binding "parsed"  0 " : trace := "    events;
+    let c      := stage_binding "tested"  0 " : pairs := "    checks;
+    let rhs    := literal " tested claims verified refl refl refl refl refl";
+    let args   := cat (literal "sources parsed ") (digits n) rhs;
+    let law    := stage_binding "sent" 0 " := certify_transfer " args;
+    let facts  := literal "(refl, (refl, (refl, refl)))";
+    let verify := stage_binding "measured" 0 " : hashes table_hash sources := " facts;
+    cat (cat a b c) law verify
   )
 
 // Read the two columns independently. In particular, a failed image
@@ -213,11 +386,12 @@ let delivery_term : u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
     let b     := stage_binding "value_"    k " : frame nat := "    sent;
     let c     := stage_binding "received_" k " : frame nat := "    got;
     let d     := stage_binding "placed_"   k " : installation := " actual;
-    let x     := cat k (literal " claims verified picked_") k;
+    let x     := cat k (literal " claims verified sent.1.1 picked_") k;
     let y     := cat (literal " value_") k (append (literal " received_") k);
     let z     := cat (literal " ") (digits fresh) (append (literal " placed_") k);
-    let args  := append (cat x y z) (literal " refl refl refl refl");
-    let proof := stage_binding "decision_" k " := certify_install " args;
+    let args  := append (cat x y z) (literal " refl refl refl refl measured");
+    let proof := stage_binding "decision_" k " := certify_restore table_hash sources "
+      args;
     cat (cat a b c) d proof
   )
 
@@ -259,6 +433,7 @@ let selection_controls : u32 -> u32 -> u32 -> u32 -> u32 :=
     let args := "\tcheck\t--dependent\tobserved.lyr";
     match id with
       | 0  -> (
+        let _   := reject_selection driver dir unit "stored (((0," "stored (((4,";
         let _   := edit dir "observed.lyr" " = checked 0 := refl" " = missing := refl";
         let _   := refuses driver dir args "error[E38]";
         let a   := "picked_0 : claim := points 0";
@@ -276,12 +451,17 @@ let selection_controls : u32 -> u32 -> u32 -> u32 -> u32 :=
       // Preserve the miss but change either the chosen digest or the
       // image produced by the fallback build.
       | 7  -> (
+        let _    := reject_selection driver dir unit "row ((0, 3)," "row ((0, 4),";
         let a    := "picked_0 : claim := points 0";
         let b    := "picked_0 : claim := points 1";
         let _    := reject_selection driver dir unit a b;
         let miss := "placed_0 : installation := (missing, 0)";
         reject_selection driver dir unit miss "placed_0 : installation := (missing, 1)"
       )
+      // In order 021 the first frame belongs to lane 1. Its contents
+      // must be checked even in lane 0's proof.
+      | 8  -> reject_selection driver dir unit
+        "verified : pairs := row ((1, 1)," "verified : pairs := row ((1, 2),"
       | 49 -> (
         let a := "picked_0 : claim := skip";
         let b := "picked_0 : claim := points 2";

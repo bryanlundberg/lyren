@@ -403,12 +403,13 @@ checker must accept three equalities and reject a changed hit with E38.
 The budget suite also requires E37 when a hit's proof demands a conflicting row.
 
 [inline_selection.lyr](inline_selection.lyr) repeats each well-framed build with
-[probes](delivery_trace.lyr) in a private driver. It compares the operation 60
-reply with the index and frames passed to the [selectors](../cache_selection.lyr),
-then the parent offer with the worker's reply. The reports and all three B0
-files must match the control. The [proof](../../../tests/dependent/cache_selection.lyr)
-checks the digest, both messages, status and file from the same run. Changing
-even a miss's digest or fallback image must fail with E37.
+probes in a private [helper](transfer_trace.lyr) and [driver](delivery_trace.lyr).
+It checks the staged files, provider output, parser stores and each comparison's
+output range against the packet and the reply received by the parent.
+The [transfer proof](../../../tests/dependent/cache_transfer.lyr) uses that same
+run for the [selection proof](../../../tests/dependent/cache_selection.lyr),
+both messages, status and file. The reports and all three B0 files must match
+the control. A changed digest or fallback image must fail with E37 even on a miss.
 The [comparison proof](../../../tests/dependent/cache_comparison.lyr) covers
 the word arithmetic. The replay changes each of the 64 action bytes and each
 of the 64 digest bytes separately and checks that the next exact match wins.

@@ -1,0 +1,74 @@
+// Only the monitored helper links this file. The extra scratch word
+// holds a journal handle. Leave stdout exclusively to the real helper.
+let env.core.num.(u32)
+let env.s0.mem.(alloc, bytes, size)
+
+let start_journal : u32 -> u32 :=
+  | _ -> (
+    let _ := initialize_driver 4;
+    let b := scratch 0;
+    store_word b (scratch_end b - 4) 0
+  )
+
+// Observe each destination immediately before capture, when the slots
+// still contain descriptors. Restore its cursor before the real command.
+let monitor_hash : u32 -> bytes -> u32 -> (u32, u32, u32) :=
+  | args slots start -> (
+    let _       := origin_word start;
+    let rebuilt := hash_files slots 0 (hash_args 0);
+    let _       := io_ensure (same args rebuilt) "Unexpected hash arguments.\n";
+    let (status, rows, detail) := captured (buffer args) 0;
+    let _ := io_ensure (length detail = 0) "Unexpected hash diagnostics.\n";
+    let _ := origin_word status;
+    let _ := origin_word (length rows);
+    let _ := record_field rows;
+    (status, rows, detail)
+  )
+
+let origin_word : u32 -> u32 :=
+  | n -> (
+    let b := alloc 4;
+    let _ := store_word b 0 n;
+    record_field (literal b)
+  )
+
+let record_field : u32 -> u32 :=
+  | h -> (
+    let b  := scratch 0;
+    let at := scratch_end b - 4;
+    store_word b at (append (load_word b at) h)
+  )
+
+let hash_files : bytes -> u32 -> u32 -> u32 :=
+  | slots at args -> match size slots - at with
+    | 0 -> args
+    | _ -> (
+      let fd   := load_word slots at;
+      let _    := io_ensure (host_seek (fd, 0, 1) = 0) "Moved hash input.\n";
+      let data := copy_fd fd;
+      let _    := position_fd fd 0;
+      let path := append (literal "input-") (digits (at / 4));
+      let _    := write_file path data;
+      hash_files slots (at + 4) (hash_arg args fd)
+    )
+
+// Record the actual arguments of each comparison and the byte range
+// written to the parent's output file, including zero-length ranges.
+let monitor_part : u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | at k key start n h -> (
+    let _ := origin_word at;
+    let _ := origin_word k;
+    let _ := origin_word start;
+    let _ := origin_word n;
+    let _ := origin_word (io_result (host_seek (1, 0, 1)));
+    let _ := checked_part key start n h;
+    let _ := origin_word (io_result (host_seek (1, 0, 1)));
+    let _ := record_field key;
+    let _ := record_field h;
+    match at with
+      | 0 -> (
+        let b := scratch 0;
+        write_file (literal "transfer.bin") (load_word b (scratch_end b - 4))
+      )
+      | _ -> 0
+  )

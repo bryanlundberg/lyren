@@ -337,6 +337,23 @@ report and file, `certify_install` relates them to the same lookup. A hit
 must install the selected image. A miss must install the clean build's
 image. The status distinguishes them even when the files are identical.
 
+The [transfer proof](../../../../tests/dependent/cache_transfer.lyr) gives
+each row an action, a claim, a staged image and a provider item. The
+[assignment proof](../../../../tests/dependent/cache_assignments.lyr)
+checks the parser stores and final cursor. `certify_transfer` checks
+the two operands of every comparison, even on a miss, and relates the
+ordered rows to the parent's exact list of frames. Recursion returns
+the last row first. A mismatch omits only its frame.
+
+For any hash function agreeing with the provider on the staged images,
+`certify_restore` derives the installed result using the recomputed
+digests. The [native replay](../../tests/inline_selection.lyr) hashes
+clean and damaged files separately and gives a digest its input's label
+on that finite table. It checks this convention against the parsed
+output. The [helper probe](../../tests/transfer_trace.lyr) reads the
+descriptors just before capture and records the output cursors around
+each call to `checked_part`. The provider process itself remains trusted.
+
 The [comparison proof](../../../../tests/dependent/cache_comparison.lyr)
 models the four steps of `equal_words` on one 64-byte field. A zero
 wrapping difference at each word implies equality of all the bytes.

@@ -427,11 +427,12 @@ uppercase A claimed as a lowercase letter.
 
 The 67 control builds and 61 [traced](delivery_trace.lyr) builds each
 make one GET. With 390 helper requests the total is 518. Under `trace/`,
+compare `input-0` through `input-2` and the [journal](transfer_trace.lyr)
+`transfer.bin` with `sources`, `parsed` and `tested` in `observed.lyr`.
 `reply-60` must match the parent's `frames.bin`. Compare `offer-0` and
-`receive-0` with `picked_0`, `value_0`, `received_0` and `placed_0` in
-`observed.lyr`. Case 7 has a unique digest but no image. Case 49 has
-two claims. Both miss. A changed digest must fail even on a miss, as
-must a different received frame, hit status or fallback image.
+`receive-0` with `picked_0`, `value_0`, `received_0` and `placed_0`.
+Cases 7 and 49 both miss. Changing a digest still fails. In case 8,
+changing another lane's frame must fail even for the first lane.
 
 `frames/comparison.lyr` checks the [word comparisons](../../../tests/dependent/cache_comparison.lyr).
 Replacing the second operand with the first must fail. For each action
@@ -468,11 +469,11 @@ grep -h '^let seen_[0-4] ' "$trial"/origins{,_widths}.lyr
 grep '^let calls ' "$trial/provider.lyr"
 grep '^let case_' "$trial"/frames/{frames,masks}.lyr
 tail -6 "$trial/frames/sizes.lyr"
-tail -48 "$trial/49/observed.lyr"
+sed -n '/^let claims :/,$p' "$trial/49/observed.lyr"
 ```
 
 On a private Mac with port 18764 free, use the same shell to repeat the
-cases with the unmodified helper and system curl. Only the loopback
+cases with system curl and the unmodified control. Only the loopback
 fixture sees the action keys. Check the log for unexpected endpoints.
 
 ```bash

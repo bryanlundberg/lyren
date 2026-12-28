@@ -10,6 +10,7 @@ let clients := new (
   work    : u32,
   driver  : u32,
   monitor : u32,
+  digests : u32,
   direct  : product,
   through : product,
   other   : product,
@@ -120,8 +121,8 @@ let references : u32 -> u32 -> u32 -> u32 -> bool -> bool -> clients :=
     let _     := check_labels a c;
     let _     := check_labels b c;
     clients (
-      work   := work, driver := reader, monitor := monitor,
-      direct := a, through := b, other := c,
+      work    := work, driver := reader, monitor := monitor,
+      digests := digest_table work hash a b c, direct := a, through := b, other := c,
     )
   )
 
@@ -463,19 +464,15 @@ let masks : clients -> bytes -> u32 -> u32 -> u32 :=
       masks cases order base (mask + 1)
     )
 
+// Each child retains the packet and its proof until it exits. Wait before
+// using the shared record file and request log for the next packet.
 let compare : clients -> packet -> u32 -> u32 :=
-  | cases plan id -> (
-    let clients (driver := driver, monitor := monitor, ..) := cases;
-    let wire := encode cases plan 0 0 0 0;
-    let (dir, report) := read_packet cases id wire;
-    let trace := under dir "trace";
-    let seen  := run_packet cases monitor trace wire;
-    let _     := ensure (same report seen) "Different cache reports.\n";
-    let (rows, parts) := selection_input cases trace wire plan;
-    let model := selection_model cases rows parts;
-    let proof := judgments cases (complete (plan, dir)) trace seen 0 0;
-    check_selection driver dir (append model proof) id
-  )
+  | cases plan id -> match io_result (host_fork 0) with
+    | 0   -> (
+      let _ := compare_builds cases plan id;
+      process_exit 0
+    )
+    | pid -> ensure (io_result (host_wait pid) = 0) "Cold build comparison failed.\n"
 
 let malformed : clients -> u32 :=
   | cases -> (
