@@ -8,14 +8,14 @@ let env.core.(
   arith.(checked, div, mod),
   array.(array, slice),
   bool.(false, true),
-  num.(u8, u16, u32),
+  num.(u8, u16, u32, u64),
   option.(none, option, some),
   result.(err, ok, result),
   text.(bytes, str),
 )
 let env.std.num.(overflow, too_large, outside, problem, stray, unfinished)
 
-let env.std.num.u32
+let env.std.(num.u8, num.u32)
 
 // The ends of the type. least highest and greatest lowest change no number.
 let {pub} lowest : u16 := 0
@@ -75,26 +75,44 @@ let power_from : u16 -> u32 -> u16 -> result u16 overflow :=
 
 // The greatest number whose square is at most x.
 let {pub} root : u16 -> u16 :=
-  | x -> root_from 128 0 x
+  | 0 -> 0
+  | x -> (
+    let k    := ((width x + 1) >> 1) & 31;
+    let word := u32 x;
+    let g1   := ((u32 1 << k) + (word >> k)) >> 1;
+    refine word g1
+  )
 
-// Each bit of the root, from the highest one down. The number low has those that are
-// known. No square here wraps, since low + bit has half the bits of the type.
-let root_from : u16 -> u16 -> u16 -> u16 :=
-  | 0 low _   -> low
-  | bit low x -> match (low + bit) * (low + bit) ≤ x with
-    | true  -> root_from (bit >> 1) (low + bit) x
-    | false -> root_from (bit >> 1) low x
+// From 2^k the relative excess is at most 1. Heron's steps reduce it to
+// 1/4, 1/40 and 1/3280, hence less than one unit for a root below 256.
+// Rounding down cannot pass the floor. If a step reaches it early, the
+// next may rise by one. Bit 31 of the difference detects either overshoot.
+let refine : u32 -> u32 -> u16 :=
+  | _ 0     -> 0
+  | word g1 -> (
+    let g2 := (g1 + div word g1) >> 1;
+    match g2 with
+      | 0 -> 0
+      | _ -> (
+        let g3     := (g2 + div word g2) >> 1;
+        let excess := (word - g3 * g3) >> 31;
+        u16 ((g3 - excess) & 255)
+      )
+  )
 
 // How many decimal digits the number has. Zero has one.
 let {pub} digits : u16 -> u32 :=
-  | x -> digits_from 1 x
-
-let digits_from : u32 -> u16 -> u32 :=
-  | n x when x < 10 -> n
-  | n x             -> digits_from (n + 1) (div x 10)
-
-// The bits. Bit 0 is the lowest and bit 15 the highest. These functions answer for
-// every number, and those of a u32 do the work.
+  | x when x < 100   -> (
+    match x < 10 with
+      | true  -> 1
+      | false -> 2
+  )
+  | x when x < 10000 -> (
+    match x < 1000 with
+      | true  -> 3
+      | false -> 4
+  )
+  | _                -> 5
 
 // How many bits are 1.
 let {pub} count_ones : u16 -> u32 :=
@@ -102,16 +120,25 @@ let {pub} count_ones : u16 -> u32 :=
 
 // How many bits the number needs. Zero needs none.
 let {pub} width : u16 -> u32 :=
-  | x -> u32.width (u32 x)
+  | x -> match x >> 8 with
+    | 0    -> u8.width (u8 (x & 255))
+    | high -> 8 + u8.width (u8 (high & 255))
 
 // How many zeros stand above the highest 1, which are all 16 of zero.
 let {pub} leading_zeros : u16 -> u32 :=
   | x -> 16 - width x
 
 // How many zeros stand below the lowest 1, which are all 16 of zero.
+// Multiplying the isolated bit by the De Bruijn sequence gives a unique
+// index in bits 12 to 15. Scale by four to read its position as a nibble.
 let {pub} trailing_zeros : u16 -> u32 :=
   | 0 -> 16
-  | x -> u32.trailing_zeros (u32 x)
+  | x -> (
+    let word  := u32 x;
+    let low   := word & (0 - word);
+    let shift := ((low * 0x9af) >> 10) & 60;
+    u32 ((u64 0xcd7ea84fb6935210 >> shift) & 15)
+  )
 
 // The lower byte becomes the higher one. This changes the order of the bytes between
 // little endian and big endian.
@@ -119,8 +146,15 @@ let {pub} reverse_bytes : u16 -> u16 :=
   | x -> rotate_left 8 x
 
 // Bit 0 becomes bit 15, bit 1 becomes bit 14 and so on.
+// As in u32, swap adjacent groups of 1, 2 and 4 bits within each byte.
 let {pub} reverse_bits : u16 -> u16 :=
-  | x -> u16 (u32.reverse_bits (u32 x) >> 16)
+  | x -> (
+    let word  := u32 x;
+    let ones  := (word << 1) - 3 * ((word >> 1) & 0x5555);
+    let pairs := (ones << 2) - 15 * ((ones >> 2) & 0x3333);
+    let fours := (pairs << 4) - 255 * ((pairs >> 4) & 0x0f0f);
+    u16 (((fours << 8) | (fours >> 8)) & 65535)
+  )
 
 // Move the bits in a circle, by any count. A whole turn takes a count of 16, so only
 // the four low bits of the count matter.
@@ -138,20 +172,29 @@ let {pub} rotate_right : u32 -> u16 -> u16 :=
 // The number that a text says, or what is wrong with the text. All of it has to be
 // decimal digits, without a sign, a blank or an underscore.
 let {pub} parse : str -> result u16 problem :=
-  | text when str.len text = 0 -> err unfinished
-  | text -> read 0 0 (str.bytes text)
+  | text -> (
+    let data := str.bytes text;
+    match 0 < slice.len data with
+      | false -> err unfinished
+      | true  -> (
+        let d := data[0] - 48;
+        match d < 10 with
+          | false -> err (stray 0)
+          | true  -> read 1 (u32 d) data
+      )
+  )
 
-// The number of the digits from an offset on, as long as the type has room for it.
-let read : u32 -> u16 -> bytes -> result u16 problem :=
+// Each prefix fits in u16, so even the first excess digit fits in u32.
+let read : u32 -> u32 -> bytes -> result u16 problem :=
   | at made data when at < slice.len data -> (
     let d := data[at] - 48;
+    let n := made * 10 + u32 d;
     match d < 10 with
-      | false                 -> err (stray at)
-      | true when made < 6553 -> read (at + 1) (made * 10 + u16 d) data
-      | true when (made = 6553) ∧ d ≤ 5 -> read (at + 1) (made * 10 + u16 d) data
-      | true -> beyond (at + 1) data
+      | false               -> err (stray at)
+      | true when n ≤ 65535 -> read (at + 1) n data
+      | true                -> beyond (at + 1) data
   )
-  | _ made _ -> ok made
+  | _ made _ -> ok (u16 (made & 65535))
 
 // The type has no room for the number, but a byte further on that is no digit still
 // counts before that.

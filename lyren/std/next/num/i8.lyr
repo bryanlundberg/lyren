@@ -77,40 +77,58 @@ let fitting : overflow -> option i8 -> result i8 overflow :=
 // The number that a text says, or what is wrong with the text. All of it has to be
 // decimal digits, with - or + in front or without a sign.
 let {pub} parse : str -> result i8 problem :=
-  | text -> match str.get 0 text with
-    | some 45 -> digits_from too_small 1 text
-    | some 43 -> digits_from too_large 1 text
-    | _       -> digits_from too_large 0 text
-
-let digits_from : overflow -> u32 -> str -> result i8 problem :=
-  | _ at text when str.len text ≤ at -> err unfinished
-  | too_small at text                -> downward at 0 (str.bytes text)
-  | too_large at text                -> upward at 0 (str.bytes text)
-
-// The number of the digits from an offset on, as long as the type has room for it.
-let upward : u32 -> i8 -> bytes -> result i8 problem :=
-  | at made data when at < slice.len data -> (
-    let d := data[at] - 48;
-    match d < 10 with
-      | false               -> err (stray at)
-      | true when made < 12 -> upward (at + 1) (made * 10 + i8 d) data
-      | true when (made = 12) ∧ d ≤ 7 -> upward (at + 1) (made * 10 + i8 d) data
-      | true -> beyond too_large (at + 1) data
+  | text -> (
+    let data := str.bytes text;
+    match 0 < slice.len data with
+      | false -> err unfinished
+      | true  -> match data[0] with
+        | 45 -> first_down data
+        | 43 -> first_up 1 data
+        | _  -> first_up 0 data
   )
-  | _ made _ -> ok made
 
-// The digits of a number below zero are taken away, since the lowest number has no
-// counterpart above zero.
-let downward : u32 -> i8 -> bytes -> result i8 problem :=
-  | at made data when at < slice.len data -> (
+let first_down : bytes -> result i8 problem :=
+  | data when 1 < slice.len data -> (
+    let d := data[1] - 48;
+    match d < 10 with
+      | false -> err (stray 1)
+      | true  -> downward 2 (u32 d) data
+  )
+  | _                            -> err unfinished
+
+let first_up : u32 -> bytes -> result i8 problem :=
+  | at data when at < slice.len data -> (
     let d := data[at] - 48;
     match d < 10 with
       | false -> err (stray at)
-      | true when (-12) < made         -> downward (at + 1) (made * 10 - i8 d) data
-      | true when (made = -12) ∧ d ≤ 8 -> downward (at + 1) (made * 10 - i8 d) data
-      | true -> beyond too_small (at + 1) data
+      | true  -> upward (at + 1) (u32 d) data
   )
-  | _ made _ -> ok made
+  | _ _ -> err unfinished
+
+// Each accepted magnitude fits in u8, so one more digit always fits in u32.
+let upward : u32 -> u32 -> bytes -> result i8 problem :=
+  | at made data when at < slice.len data -> (
+    let d := data[at] - 48;
+    let n := made * 10 + u32 d;
+    match d < 10 with
+      | false             -> err (stray at)
+      | true when n ≤ 127 -> upward (at + 1) n data
+      | true              -> beyond too_large (at + 1) data
+  )
+  | _ made _ -> ok (i8 (made & 127))
+
+// The magnitude of the minimum is one larger than the positive limit.
+let downward : u32 -> u32 -> bytes -> result i8 problem :=
+  | at made data when at < slice.len data -> (
+    let d := data[at] - 48;
+    let n := made * 10 + u32 d;
+    match d < 10 with
+      | false             -> err (stray at)
+      | true when n ≤ 128 -> downward (at + 1) n data
+      | true              -> beyond too_small (at + 1) data
+  )
+  | _ 128 _  -> ok lowest
+  | _ made _ -> ok (0 - i8 (made & 127))
 
 // The type has no room for the number, but a byte further on that is no digit still
 // counts before that.
