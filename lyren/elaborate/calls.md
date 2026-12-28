@@ -180,7 +180,9 @@ too, since a call does not tell the parse filter which clause it means.
 
 A program may give `force` a meaning of its own. A module that declares it has no other
 one, and a declaration that binds it as a local keeps every use in it, as
-[this attack](../../tests/soundness/types/force_of_a_local.lyr) shows. [Programs](../../tests/next/rules/evaluation/not_demanded.lyr) and
+[this attack](../../tests/soundness/types/force_of_a_local.lyr) shows. The same holds for
+[a local with the name `lazy`](../../tests/soundness/types/lazy_of_a_local.lyr), which is
+no type. [Programs](../../tests/next/rules/evaluation/not_demanded.lyr) and
 [RUN.PROG.316–317](../.x/tests/evaluation/programs/endings.lyr) show both sides.
 
 ## What is missing
