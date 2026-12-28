@@ -43,6 +43,10 @@ with type parameters is a protocol, and a value of it a dictionary.
 - **Loans.** A place uses the local as its name would, so its loans and captures count. The
   arguments behind the place tell its type and are checked first, so a local of another
   type is not used.
+- **Order.** The checker, evaluator and generators visit named dictionaries in
+  [source order](../.x/spec/28-computation.md) using [the same walk](argument_order.lyr).
+  Each keeps its own input type and loan number. The checker sends the inferred type
+  arguments to the generator so a literal can precede the argument that fixes its type.
 - **Values.** `read` without a call chooses where it is named, so `map read xs` works.
 - **Cycles.** Each chosen canonical declaration is checked once. A value leads to
   the declaration its name resolves to. A field label or a local of the same name

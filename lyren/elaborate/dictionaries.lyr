@@ -59,6 +59,118 @@ let protocol_in : bytes -> u32 -> u32 :=
     | 43 when family_record e (type_second e t) -> type_second e t + 1
     | _                                         -> 0
 
+// A later argument may fix a parameter in a dictionary input. Mark only
+// fresh unknowns that occur in those inputs. An untyped method must take
+// its input by value, as for a polymorphic callback (stays_owned).
+let dictionary_meta := 16
+
+let dictionary_parameter : bytes -> bytes -> u32 -> u32 -> u32 -> bool :=
+  | b e pattern ty unknown -> match true with
+    | _ when opposite (dictionary_input b pattern)  -> false
+    | _ when opposite (type_kind e ty = type_arrow) -> false
+    | _ when holds e (type_first e ty) unknown -> (
+      let _ := mark_dictionary_meta e unknown;
+      true
+    )
+    | _ -> dictionary_parameter b e (next_sibling b pattern) (type_second e ty) unknown
+
+// When a constructor such as score (run := ..., ) meets its expected
+// record, its own type parameter gets that context too. Meeting shapes
+// does not equate unknowns. The call still has to unify them afterwards.
+let meet_dictionary_types : bytes -> u32 -> u32 -> bool :=
+  | e left right -> (
+    let _ := match true with
+      | _ when get (e, left + 1) = dictionary_meta  ->
+        mark_dictionary_meta e right
+      | _ when get (e, right + 1) = dictionary_meta ->
+        mark_dictionary_meta e left
+      | _                                           -> 0;
+    true
+  )
+
+let mark_dictionary_meta : bytes -> u32 -> u32 :=
+  | e t -> match true with
+    | _ when opposite (type_kind e t = type_meta) -> 0
+    | _ when 0 < type_first e t + get (e, t + 1)  -> 0
+    | _                                           -> put (e, t + 1, dictionary_meta)
+
+let dictionary_owned := dictionary_meta + owned_only / 256
+
+let dictionary_method : bytes -> u32 -> bool :=
+  | e t -> match type_kind e t with
+    | 11 when get (e, t + 1) = dictionary_owned -> true
+    | 11 when get (e, t + 1) = dictionary_meta  -> (
+      let _ := put (e, t + 1, dictionary_owned);
+      true
+    )
+    | _                                         -> false
+
+let unresolved_method : bytes -> u32 -> bool :=
+  | e t -> match type_kind e t with
+    | 11 when get (e, t + 1) = dictionary_owned -> opposite (takes_whole e t)
+    | _                                         -> false
+
+// The first pattern of a declared function with dictionary inputs.
+let dictionary_patterns : bytes -> bytes -> u32 -> u32 :=
+  | b e index -> (
+    let clauses := declaration_value e index;
+    match node_kind b clauses = tree_clauses with
+      | false -> 0
+      | true  -> (
+        let pattern := first_child b (first_child b (first_child b clauses));
+        match dictionary_input b pattern with
+          | false -> 0
+          | true  -> pattern
+      )
+  )
+
+// The checker has to see moves and loans in the order in which the arguments
+// run. Keep their input numbers for the loans that the call gives back.
+let apply_supplied :
+  bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | b e head callee argument stop lent -> (
+    let pattern := match true with
+      | _ when argument = stop -> 0
+      | _ when opposite (node_kind b head = tree_name) -> 0
+      | _ when next_sibling b argument = stop          -> 0
+      | _ when 0 < find_local b e head                 -> 0
+      | _ -> match find_declaration b e head with
+        | 0 -> 0
+        | n -> dictionary_patterns b e (n - 1);
+    let changed := match pattern with
+      | 0 -> 0
+      | _ -> reordered_inputs b pattern argument 0 0 false;
+    match changed with
+      | 0 -> apply_arguments b e head callee argument stop lent 1
+      | _ -> apply_named b e head callee pattern argument stop lent 0
+  )
+
+// Only the dictionary prefix changes order. As in apply_behind, an omitted
+// argument waits until the written ones have supplied its type.
+let apply_named :
+  bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | b e head callee pattern argument stop lent previous -> (
+    let (p, a, i) := next_given b pattern argument previous 0 0 0 0;
+    let arrow := after_inputs e callee i;
+    match true with
+      | _ when elaborate_failed e -> (0, lent)
+      | _ when opposite (dictionary_input b p) ->
+        apply_arguments b e head arrow a stop lent (i + 1)
+      | _ when a = 0 -> (arrow, lent)
+      | _ when node_kind b a = tree_dictionary -> (
+        let around := load_word e calls_kept;
+        let (result, more) :=
+          apply_named b e head callee pattern argument stop lent a;
+        finish_dictionary b e head arrow a stop more (i + 1) around result
+      )
+      | _ -> (
+        let base := loan_count e;
+        let _    := apply_argument b e head arrow a stop;
+        let more := end_argument b e arrow a lent (i + 1) base;
+        apply_named b e head callee pattern argument stop more a
+      )
+  )
+
 // A dictionary with arguments behind it, which tell its type. So they are checked first,
 // as the input of a pipeline is, see apply_input. Its loans still go to the call.
 let waits_behind : bytes -> bytes -> u32 -> u32 -> u32 -> bool :=
@@ -74,6 +186,13 @@ let apply_behind :
     let after  := type_second e (resolve e callee);
     let next   := next_sibling b argument;
     let (result, more) := apply_arguments b e head after next stop lent (number + 1);
+    finish_dictionary b e head callee argument stop more number around result
+  )
+
+let finish_dictionary :
+  bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 ->
+  (u32, u32) :=
+  | b e head callee argument stop more number around result -> (
     let kept := load_word e calls_kept;
     let _    := store_word e calls_kept around;
     let base := loan_count e;
