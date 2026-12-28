@@ -101,17 +101,23 @@ known part instead, and the end of the declaration compares the two.
 neither the range of a numeral nor the result chooses. The checker needs a proof that
 nothing else could tell the type of the numeral. Without one the choice is unsupported.
 
-- [callbacks.lyr](callbacks.lyr) proves it for a set that is an argument. The numeral
-  stands in an argument of the same call, the function takes one input, and neither the
-  result nor an argument that was not checked yet has the type of the numeral. So
-  `first_of pick (u8 3) 7` is unsupported so far, since its last argument is checked
-  first, while `first_of pick 7 (u8 3)` is accepted.
-- In `apply (| n -> pick n) 7` the input `n` waits with the type of the numeral. The check
-  goes on as if `pick n` gave anything. If the unit ends without another verdict and `n`
-  is still no more than a numeral, the choice is ambiguous. A use such as `n + u8 1`
-  tells the type, and then the input is `unsupported binder` as before.
+[callbacks.lyr](callbacks.lyr) looks for an independent type before choosing a
+clause or binding its input. In `first_of pick (u8 3) 7` the checker reads the last
+argument first. The other argument of that same type gives `u8`, so both orders
+select the same clause. The usual checks still visit each argument. Replacing
+`7` with `300` gives a range error even if the function ignores that argument.
 
-[INF.APP.018, 023 and 034–044](../.x/tests/inference/application/numerals.lyr) show both.
+In a clause with one bare input, either operand of a sum, difference or product
+can tell the type of the other. In `apply (| n -> (pick n, n + u8 1)) 7` the sum
+therefore tells the input of `pick`. The search reads numeric locals and explicit
+numeric literals through tuples, calls and operators without entering a new scope.
+It neither moves a value nor takes a loan.
+
+With only bare numerals, a set passed as an argument is ambiguous once neither
+the remaining arguments nor the result can tell its input. In
+`apply (| n -> pick n) 7` the checker continues as if `pick n` gave anything. If
+the unit ends without another verdict and `n` is still no more than a numeral,
+the choice is ambiguous. See [INF.APP.034–061](../.x/tests/inference/application/numerals.lyr).
 
 ## What the reason tells
 

@@ -150,11 +150,12 @@ let blocks_choice : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> bool :=
       | false -> 0;
     match true with
       | _ when open = 0 -> false
-      | _ when opposite (is_open e open)               -> false
+      | _ when opposite (is_open e open)     -> false
+      | _ when open_asks e open asks_sharing -> false
+      | _ when opposite (written_before b e open head argument stop) -> false
+      | _ when meet_number b e f argument stop open    -> false
       | _ when opposite (node_kind b name = tree_name) -> false
       | _ when is_arrow e (type_second e wanted)       -> false
-      | _ when open_asks e open asks_sharing           -> false
-      | _ when opposite (written_before b e open head argument stop) -> false
       | _ when told_later b e (type_second e f) (next_sibling b argument) stop open ->
         false
       | _ -> (
@@ -164,6 +165,105 @@ let blocks_choice : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> bool :=
           | false -> false
       )
   )
+
+// Before choosing an overload or binding a clause input, collect an independent
+// number type for the same open domain. The ordinary argument checks still see
+// every use and every literal, including those that disagree with this type.
+let meet_number : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> bool :=
+  | b e f argument stop open -> match true with
+    | _ when argument = stop         -> false
+    | _ when argument = 0            -> false
+    | _ when opposite (is_arrow e f) -> false
+    | _ when opposite (elaborate_step e (node_start b argument)) -> false
+    | _ -> (
+      let domain := resolve e (type_first e f);
+      let given  := unwrapped b argument;
+      let told   := match true with
+        | _ when domain = open                -> number_given b e 0 given
+        | _ when opposite (is_arrow e domain) -> 0
+        | _ when opposite (resolve e (type_first e domain) = open) -> 0
+        | _ when node_kind b given = tree_clauses -> number_in_clause b e given
+        | _                                       -> 0;
+      match told with
+        | 0 -> meet_number b e (resolve e (type_second e f))
+          (next_sibling b argument) stop open
+        | _ -> meet_quietly e open told
+    )
+
+// Only a bare input is in scope in addition to the surrounding bindings.
+let number_in_clause : bytes -> bytes -> u32 -> u32 :=
+  | b e clauses -> (
+    let clause := first_child b clauses;
+    let name   := first_child b (first_child b clause);
+    match true with
+      | _ when 0 < next_sibling b clause               -> 0
+      | _ when 0 < next_sibling b name                 -> 0
+      | _ when opposite (node_kind b name = tree_name) -> 0
+      | _ when 0 < input_type b name -> 0
+      | _ when wildcard b name       -> 0
+      | _                            -> operand_demand b e name (clause_body b clause)
+  )
+
+// An arithmetic operation equates the types of its two operands. Look on
+// either side, through expressions that introduce no bindings.
+let operand_demand : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b e name expression -> (
+    let node  := unwrapped b expression;
+    let first := first_child b node;
+    let told  := match arithmetic_node b node with
+      | false -> 0
+      | true  -> (
+        let left  := unwrapped b first;
+        let right := unwrapped b (next_sibling b first);
+        match true with
+          | _ when names_input b name left  -> number_given b e name right
+          | _ when names_input b name right -> number_given b e name left
+          | _                               -> 0
+      );
+    match true with
+      | _ when 0 < told -> told
+      | _ when node_kind b node = tree_infix -> demand_among b e name first
+      | _ when node_kind b node = tree_tuple -> demand_among b e name first
+      | _ when node_kind b node = tree_apply ->
+        demand_among b e name (next_sibling b first)
+      | _                                    -> 0
+  )
+
+let demand_among : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b e name node -> match true with
+    | _ when node = 0 -> 0
+    | _ when opposite (branch e (node_start b node)) -> 0
+    | _ -> match ascend e (operand_demand b e name node) with
+      | 0  -> demand_among b e name (next_sibling b node)
+      | ty -> ty
+
+// A local or an explicit scalar constructor gives a type without using the
+// value. A bare numeral never does, whatever its range.
+let number_given : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b e name node -> (
+    let head := first_child b node;
+    let ty   := match node_kind b node with
+      | 1 when opposite (hidden_input b name node) -> local_type b e node
+      | 7 when head = 0                 -> 0
+      | 7 when hidden_input b name head -> 0
+      | 7 when opposite (node_kind b head = tree_name) -> 0
+      | 7 -> match next_sibling b head with
+        | 0 -> 0
+        | arg when 0 < next_sibling b arg           -> 0
+        | arg when numeral_node b (unwrapped b arg) -> named_type b e head
+        | _                                         -> 0
+      | _ -> 0;
+    match true with
+      | _ when ty = 0            -> 0
+      | _ when integer_type e ty -> ty
+      | _ when float_type e ty   -> ty
+      | _                        -> 0
+  )
+
+let hidden_input : bytes -> u32 -> u32 -> bool :=
+  | b name node -> match name with
+    | 0 -> false
+    | _ -> names_input b name node
 
 // Whether the numeral of an open type stands in an argument of this call that has been
 // checked, so that nothing outside of the call shares the type.

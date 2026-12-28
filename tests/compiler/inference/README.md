@@ -182,8 +182,8 @@ a rejection.
 | [parameter_apply](cases/parameter_apply.lyr) | inference_result | Runs INF.APP.017. The last argument of `apply pick (u32 7)` fixes the input of `pick` to `u32`. The second clause returns `7`. |
 | [passed_numeral](cases/passed_numeral.lyr) | parameter_apply | `apply pick 256` says no more of the input of `pick` than `pick 256` does: ambiguous. |
 | [clause_numeral](cases/clause_numeral.lyr) | parameter_apply | Neither does a clause around `pick`: ambiguous. |
-| [told_numeral](cases/told_numeral.lyr) | parameter_apply | `u8 3` tells the type of the 7 behind it, which the checker reads first: unsupported, never a rejection. |
-| [told_clause](cases/told_clause.lyr) | parameter_apply | `n + u8 1` tells the type of `n` beside `pick n`: unsupported, never a rejection. |
+| [told_numeral](cases/told_numeral.lyr) | parameter_apply | `u8 3` tells the type of the 7 behind it, so the u8 clause of `pick` returns a bool. |
+| [told_clause](cases/told_clause.lyr) | parameter_apply | `n + u8 1` tells the type of `n` and selects the u8 clause of `pick`. |
 | [last_letter](cases/last_letter.lyr) | inference_result | `z`, the last letter, is a parameter too. |
 | [long_type_name](cases/long_type_name.lyr) | inference_result | `item` is no shorthand: a scope error. |
 | [upper_letter](cases/upper_letter.lyr) | inference_result | Nor is `T`, outside `a` to `z`: a scope error. |
