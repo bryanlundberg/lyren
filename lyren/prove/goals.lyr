@@ -11,8 +11,9 @@ let env.core.num.(u32)
 let env.s0.mem.(bytes, get, put, slack)
 let env.package.claims.(answer_claim)
 let env.package.facts
-let env.package.facts.(affirmed, exact, in_doubt, no_scope, not_asked, refused, side)
-let env.package.facts.(scope_opened)
+let env.package.facts.(
+  affirmed, exact, in_doubt, no_scope, not_asked, refused, rounded, scope_opened, side,
+)
 let env.package.search
 let env.package.search.(
   above_power, above_value, absurd, below_number, below_power, below_value,
@@ -25,8 +26,8 @@ let env.package.steps.(
   answer, asks, atmost, below, both, claimed, closes, computed, crossed, denied,
   difference, either, equal, fails, fit, free, halved, holds, index, joined, less,
   masked, no_operand, nonzero, number, one_operand, open, opens, pair, product, proved,
-  quiet, quotient, refuted, related, remainder, shifted, sum, truth, two_operands,
-  unread, unstated, valid,
+  quiet, quotient, refuted, related, remainder, residue, shifted, sum, truncated,
+  truth, two_operands, unread, unstated, valid,
 )
 let env.package.terms
 let env.package.terms.(every)
@@ -124,6 +125,8 @@ let operands_fit : prover -> u32 -> bool :=
         | masked     -> operand_fits tools (steps.second p step) form
         | joined     -> operand_fits tools (steps.second p step) form
         | crossed    -> operand_fits tools (steps.second p step) form
+        | truncated  -> operand_fits tools (steps.second p step) form
+        | residue    -> operand_fits tools (steps.second p step) form
     )
 
 let operand_fits : prover -> u32 -> u32 -> bool :=
@@ -141,12 +144,13 @@ let operand_fits : prover -> u32 -> u32 -> bool :=
 let decide : prover -> u32 -> u32 :=
   | tools step -> (
     let prover (p, _, _, _, _) := tools;
-    let is_exact := match operands_fit tools step with
-      | false -> false
-      | true  -> result_fits tools step;
-    match is_exact with
-      | true  -> facts.trust p step
+    match operands_fit tools step with
       | false -> facts.doubt p step
+      | true  -> match result_fits tools step with
+        | true  -> facts.trust p step
+        | false -> match rounds tools step with
+          | true  -> facts.round p step
+          | false -> facts.doubt p step
   )
 
 // A quotient and a remainder are the exact ones for a divisor above zero and a dividend
@@ -178,6 +182,8 @@ let result_fits : prover -> u32 -> bool :=
           | true  -> right_count tools step
       | quotient   -> divides tools step
       | remainder  -> divides tools step
+      | truncated  -> divides tools step
+      | residue    -> divides tools step
       | masked     -> steps.natural_form form
       | joined     -> steps.natural_form form
       | crossed    -> steps.natural_form form
@@ -214,6 +220,16 @@ let divides : prover -> u32 -> bool :=
     match counts_up tools (value_at dividend) dividend with
       | false -> false
       | true  -> proves tools (value_at divisor) positive
+  )
+
+// Whether a division in a type with a sign has a divisor above zero. Then no quotient
+// is further from zero than the dividend, so none wraps.
+let rounds : prover -> u32 -> bool :=
+  | tools step -> (
+    let prover (p, _, _, _, _) := tools;
+    match steps.may_round p step with
+      | false -> false
+      | true  -> proves tools (value_at (steps.second p step)) positive
   )
 
 // Mark the steps that the facts and the question speak of, one byte for each step,
@@ -269,6 +285,7 @@ let decide_value : prover -> u32 -> u32 :=
       | computed -> match facts.standing_of p step with
         | not_asked -> decide tools step
         | exact     -> 0
+        | rounded   -> 0
         | in_doubt  -> 0
       | unread   -> 0
       | number   -> 0

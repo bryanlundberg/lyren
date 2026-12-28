@@ -69,6 +69,11 @@ end of the type, so it is not one more than `i` until a proof says that the sum 
 - A quotient and a remainder are the exact ones if the divisor is proved to be above zero
   and the dividend not to be below zero. Then all four functions of [chapter
   16](../.x/spec/16-division.md#arithmetic) agree.
+- If only the divisor `k` is proved to be above zero, `x` has a sign that nobody knows.
+  Then `div x k` is still exact, as `k * div x k` is at most `x` and more than `x - k`.
+  `mod x k` is at least 0 and less than `k`, `rem x k` lies between `-k` and `k`, and
+  `k * quot x k` is less than `k` away from `x`. More facts may show later that `x` is
+  not below zero.
 - For unsigned `x`, `x >> n` is at most `x` once the facts at the question show
   that `0 ≤ n` and `n` is below the width. A numeral gives the exact quotient by
   `2^n`, rounded down, so for a signed `x` as well. For a variable count the bound alone

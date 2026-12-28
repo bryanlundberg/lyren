@@ -10,13 +10,13 @@ let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
 let env.s0.mem.(bytes, get4, put4, slack)
 let env.package.facts
-let env.package.facts.(affirmed, exact, in_doubt, not_asked, refused, side)
+let env.package.facts.(affirmed, exact, in_doubt, not_asked, refused, rounded, side)
 let env.package.steps
 let env.package.steps.(
   atmost, below, both, computed, crossed, denied, difference, either, equal, free,
   halved, joined, less, masked, no_operand, number, one_operand, pair, product,
-  quotient, related, remainder, shifted, sum, truth, two_operands, unread,
-  unstated,
+  quotient, related, remainder, residue, shifted, sum, truncated, truth,
+  two_operands, unread, unstated,
 )
 
 // The registers of this file, then its tables: for each step the two terms of its
@@ -263,6 +263,7 @@ let new_value : bytes -> bytes -> u32 -> (u32, u32) :=
       )
       | computed -> match facts.standing_of p step with
         | exact     -> exact_value p c step
+        | rounded   -> rounded_value p c step
         | in_doubt  -> vague_result p c step
         | not_asked -> vague_result p c step
   )
@@ -308,6 +309,8 @@ let bound_bits :
       | remainder  -> 0
       | shifted    -> 0
       | halved     -> 0
+      | truncated  -> 0
+      | residue    -> 0
 
 let bounded : bytes -> bytes -> u32 -> (u32, u32) :=
   | p c end -> (
@@ -332,21 +335,64 @@ let {package} exact_value : bytes -> bytes -> u32 -> (u32, u32) :=
       )
       | product    -> multiplied p c left (value_of p c right)
       | shifted    -> multiplied p c left (power p c (steps.first p right), 0)
-      | remainder  -> (
-        let divisor := value_of p c right;
-        let made    := any_number p c (steps.form_of p step);
-        let _       := assume_order p c is_less made divisor;
-        let _       := assume_order p c is_most made left;
-        made
-      )
-      | quotient   -> (
-        let divisor := value_of p c right;
-        divided p c left divisor (any_number p c (steps.form_of p step))
-      )
+      | remainder  -> remains p c step left
+      | residue    -> remains p c step left
+      | quotient   -> divided p c left (value_of p c right) (result_of p c step)
+      | truncated  -> divided p c left (value_of p c right) (result_of p c step)
       | halved     -> right_shift p c step left right
       | masked     -> bits_of p c step left
       | joined     -> bits_of p c step left
       | crossed    -> bits_of p c step left
+  )
+
+let result_of : bytes -> bytes -> u32 -> (u32, u32) :=
+  | p c step -> any_number p c (steps.form_of p step)
+
+// The remainder of a natural dividend by a divisor above zero. A type with a sign does
+// not say itself that it is a natural.
+let remains : bytes -> bytes -> u32 -> (u32, u32) -> (u32, u32) :=
+  | p c step left -> (
+    let divisor := value_of p c (steps.second p step);
+    let made    := result_of p c step;
+    let _       := assume_order p c is_less made divisor;
+    let _       := assume_order p c is_most made left;
+    let _       := match steps.natural_form (steps.form_of p step) with
+      | true  -> 0
+      | false -> assume_order p c is_most (constant p c 0, 0) made;
+    made
+  )
+
+// What a division by k above zero gives for a dividend x of any sign. The quotient of
+// div is exact, since it rounds down. Of the others these are bounds: mod leaves at
+// least 0 and less than k, rem leaves more than -k and less than k, and k times the
+// quotient of quot is less than k away from x.
+let rounded_value : bytes -> bytes -> u32 -> (u32, u32) :=
+  | p c step -> (
+    let left  := value_of p c (steps.first  p step);
+    let scale := value_of p c (steps.second p step);
+    match steps.operation_of p step with
+      | quotient  -> divided p c left scale (result_of p c step)
+      | remainder -> (
+        let made := vague_result p c step;
+        let _    := assume_order p c is_most (constant p c 0, 0) made;
+        let _    := assume_order p c is_less made scale;
+        made
+      )
+      | residue   -> between p c (constant p c 0, 0) scale (vague_result p c step)
+      | truncated -> (
+        let made := vague_result p c step;
+        let _    := between p c left scale (multiplied p c scale made);
+        made
+      )
+      | _         -> vague_result p c step
+  )
+
+// Assume that a value is less than k away from a middle.
+let between : bytes -> bytes -> (u32, u32) -> (u32, u32) -> (u32, u32) -> (u32, u32) :=
+  | p c middle scale made -> (
+    let _ := assume_order p c is_less made   (summed p c middle scale);
+    let _ := assume_order p c is_less middle (summed p c made   scale);
+    made
   )
 
 // For every valid n, floor(x / 2^n) is at most x. Without a numeral the
