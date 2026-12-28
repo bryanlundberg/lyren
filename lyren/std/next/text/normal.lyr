@@ -79,8 +79,10 @@ let first_change : u32 -> u32 -> u32 -> u32 -> bytes -> u32 :=
   | left start last at data when at < slice.len data -> (
     match data[at] with
       | first when first < 128 -> (
-        let end := plain_blocks left (at + 1) data;
-        first_change (left - 1) (end - 1) 0 end data
+        match plain_blocks left (at + 1) data with
+          | end when end < slice.len data ->
+            first_change (left - 1) (end - 1) 0 end data
+          | end -> end
       )
       | first -> (
         let next := at + utf8.width first;
@@ -94,14 +96,18 @@ let first_change : u32 -> u32 -> u32 -> u32 -> bytes -> u32 :=
   | _ _ _ _ data -> slice.len data
 
 // The first offset from at on that has no ASCII character, or the end.
+// A slice lets the eight reads share the bounds of the block.
 let plain_blocks : u32 -> u32 -> bytes -> u32 :=
   | 0 at data -> plain_end at data
   | left at data when at < 0xfffffff8 ∧ at + 7 < slice.len data -> (
-    let low  := data[at] | data[at + 1] | data[at + 2] | data[at + 3];
-    let high := data[at + 4] | data[at + 5] | data[at + 6] | data[at + 7];
-    match (low | high) < 128 with
-      | true  -> plain_blocks (left - 1) (at + 8) data
-      | false -> plain_end at data
+    let part := data[at..at + 8];
+    let low  := part[0] | part[1] | part[2] | part[3];
+    let high := part[4] | part[5] | part[6] | part[7];
+    match low | high with
+      | all when all < 128   -> plain_blocks (left - 1) (at + 8) data
+      | _ when low < 128     -> plain_end (at + 4) data
+      | _ when 127 < part[0] -> at
+      | _                    -> plain_end (at + 1) data
   )
   | _ at data -> plain_end at data
 
