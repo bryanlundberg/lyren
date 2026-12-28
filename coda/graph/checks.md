@@ -128,6 +128,10 @@ and make longer blocks, and behind the last `loads` and `share`, after which mor
 are one value. The `ranges` in front of it decides the tests on words that `loads` has found.
 `gather` comes right behind, when one check stands for the bytes side by side.
 
+Both also run once in front of the later `embed`s. A function that reads a word byte by
+byte has eight loads and their checks before that, too many for `embed`, and one load
+after it.
+
 ## What it brings
 
 The [measurements](../../.x/bench/optimizer.md#checks-that-ask-twice--2026-12-26) count 1.02
