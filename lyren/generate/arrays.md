@@ -297,6 +297,10 @@ let main :=
   own and the same words as the shared loans. Such an input takes an array that a local
   owns, a new one, another exclusive loan or a range of these, with `mut` before the
   range or without. An exclusive loan passes for a shared one and never the other way.
+  An option or a result may hold an exclusive loan of an array, as `put (some a)` with
+  `put : option (mut (array u32 2)) -> ()` lends `a` for the call, see
+  [RUN.UNIT.305 and 376](../.x/tests/evaluation/units/passed_places.lyr). A shared loan
+  of an array there is still unsupported `input`.
 - **One element.** A `mut` input gets the places of the words of `xs[i]`, or of those of
   its field `xs[i].y`, in the block itself, and reads and writes them there, see
   [lent_elements.lyr](lent_elements.lyr). Nothing goes back after the call, so it can be the
