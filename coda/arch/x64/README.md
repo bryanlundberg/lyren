@@ -135,7 +135,9 @@ an operand in a register first.
   returns a float in `xmm0`.
 - The processor hands on the bits of a NaN that goes in, and one that it makes has a sign.
   So a comparison of the result with itself follows where something can
-  [see the bits](../../graph/vectors.md#one-nan), and a NaN becomes the one of the format.
+  [see the bits](../../graph/vectors.md#one-nan), and a NaN becomes the one of the format. For a
+  float that happens [behind the function](behind.lyr), so a number passes a branch that does
+  not go.
 - `ucomisd` calls two floats equal if one is a NaN. The predicates of `cmpsd` do not.
 - `cvttsd2si` has one answer, the smallest number, for all that does not fit. So the
   conversions to words compare again before they trap.
@@ -436,7 +438,7 @@ the files of the unit.
 | [rooms.lyr](rooms.lyr) | Room that the code has not subtracted yet |
 | [frame.lyr](frame.lyr) | The part of the stack that a function uses |
 | [values.lyr](values.lyr) | Where an instruction finds its operands |
-| [behind.lyr](behind.lyr) | [Numbers](#literals-of-floats) behind the code of a function |
+| [behind.lyr](behind.lyr) | [Numbers](#literals-of-floats) and repairs of NaNs behind the code of a function |
 | [zeros.lyr](zeros.lyr) | Operations that read a word where a longer one is asked for |
 | [distances.lyr](distances.lyr), [scales.lyr](scales.lyr) | Accesses that add a literal to their [address](#distances), and sums with a [factor](#scaled-sums) |
 | [cpu.lyr](cpu.lyr) | Which [features](#avx2) the processor has |

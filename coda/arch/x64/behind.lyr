@@ -1,7 +1,11 @@
-// Numbers of 64 bits that stand behind the code of a function. An instruction on floats has
-// no room for a literal, but it can read one at a distance from its own place. So such a
-// literal takes no register for words and one instruction less.
+// What stands behind the code of a function: repairs of floats that are no number, and
+// numbers of 64 bits.
 //
+// A result that is a NaN is rare. The branch to its repair does not go otherwise, so the
+// usual way has nothing to jump over.
+//
+// An instruction on floats has no room for a literal, but it can read one at a distance from
+// its own place. So such a literal takes no register for words and one instruction less.
 // Each number stands there once, however many instructions read it. Until its place is
 // known, the last four bytes of each such instruction hold where the one before it waits.
 let env.core.bool.(bool, false, true)
@@ -11,7 +15,11 @@ let env.package.graph.cells
 
 let env.package.machine.tables
 
+let env.package.arch.bank
+
 let env.package.arch.encoder
+
+let env.package.arch.branches
 
 // How many numbers there are, and sixteen bytes for each: both halves, and the last
 // instruction that waits for the place. tables.lyr says why the room is free.
@@ -22,8 +30,51 @@ let row : u32 -> u32 :=
 
 let most := 64
 
+// How many repairs there are, and eight bytes for each: the place behind the branch to it,
+// and the register with the type of the float above it.
+let repair_count := number_count + 4
+
+let repair : u32 -> u32 :=
+  | k -> row most + 8 * k
+
+let most_repairs := 1024
+
 let {pub} begin : bytes -> u32 :=
-  | b -> cells.store4 b number_count 0
+  | b -> (
+    let _ := cells.store4 b number_count 0;
+    cells.store4 b repair_count 0
+  )
+
+// The flags say whether the float in d is a number. If not, it becomes the NaN of the
+// format, behind the function or, without room for another repair, right here.
+let {pub} put_right : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b type d to -> (
+    let count := cells.load4 b repair_count;
+    match count < most_repairs with
+      | true  -> (
+        let next := branches.wait b (branches.jump_if encoder.unordered) 0 to;
+        let _    := cells.store4 b (repair count) next;
+        let _    := cells.store4 b (repair count + 4) (16 * type + d);
+        let _    := cells.store4 b repair_count (count + 1);
+        next
+      )
+      | false -> (
+        let fine := encoder.skip_if b (encoder.opposite encoder.unordered) to;
+        take_nan b type d fine |> encoder.land b fine
+      )
+  )
+
+let take_nan : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b type d to -> (
+    let (low, high) := match type with
+      | 0 -> (2143289344, 0)
+      | _ -> (0, 2146959360);
+    match number b low high with
+      | there it -> encoder.load_float b type d it to
+      | nowhere  ->
+        encoder.literal b bank.spare low high to
+          |> encoder.load_float b type d (encoder.register bank.spare)
+  )
 
 // Where an instruction finds this number, or nothing if there is no room for another one.
 let {pub} found := (
@@ -52,8 +103,23 @@ let is_row : bytes -> u32 -> u32 -> u32 -> bool :=
     | true  -> cells.load4 b (row k + 4) = high
     | false -> false
 
-// Write the numbers behind the function, at multiples of eight.
+// Write the repairs behind the function, and then the numbers, at multiples of eight.
 let {pub} close : bytes -> u32 -> u32 :=
+  | b to -> repairs b (cells.load4 b repair_count) 0 to |> numbers b
+
+let repairs : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b count k to -> match k with
+    | _ when k = count -> to
+    | _ -> (
+      let from := cells.load4 b (repair k);
+      let what := cells.load4 b (repair k + 4);
+      let _    := branches.aim b (from - 4) to;
+      take_nan b (what / 16) (what % 16) to
+        |> branches.back b branches.jump from
+        |> repairs b count (k + 1)
+    )
+
+let numbers : bytes -> u32 -> u32 :=
   | b to -> match cells.load4 b number_count with
     | 0     -> to
     | count -> apart b to |> each b count 0
