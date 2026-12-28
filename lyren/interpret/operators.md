@@ -128,11 +128,20 @@ number too large for the run ends it with a limit, never with wrong bits:
 | Work | Cost | Largest that a run holds |
 | --- | --- | --- |
 | Keeping a number | one record per four words | about 1,270 numbers of 65,535 bits, then `limit 5` |
-| `+`, `-`, `&`, `\|`, `^`, `~`, a shift, an order | two steps per five words | about 2,400 at 65,535 bits, then `limit 6` |
+| `+`, `-`, `&`, `\|`, `^`, `~`, a shift | two steps per five words | about 2,400 at 65,535 bits, then `limit 6` |
+| Ordering two numbers of the same sign and word count | one step per four words | 512 steps for 2,048 words, even when the first pair decides |
 | `*` | one step per six products of two words | one of two numbers of 110,000 bits, then `limit 6` |
 | A division | two steps per three products of a word of the divisor and one of the quotient | two of a number of 65,535 bits by one of half as many, then `limit 6` |
 | Reading a numeral | one step per six digits, and for a decimal one per six products of a word | a decimal numeral of 20,000 digits, then `limit 6` |
 | Printing in decimal | 6n² + 20n of the observer's 4,750,000 units for n words, see [digits.lyr](digits.lyr) | 28,000 bits, then `value other` |
+
+[The evaluator](operators.lyr) reads each number's first word address, stride
+and count from its [record](numbers.lyr). Different signs or word counts
+decide the order without a walk. Otherwise both numbers have a word at
+every index it visits, so it can compare them from the highest down without
+extending either sign. The [comparison probe](../../tests/next/number_order.lyr)
+reaches the lowest word 3,000 times. With 4,000 comparisons it reaches
+`limit 6` instead. See the [measurements](../../.x/bench/number_order.md).
 
 The checker counts a decimal numeral of at most 380 digits past 256 bits,
 and a hex one below 2^65533. Numbers of `nat` and `int` have no width, so an
