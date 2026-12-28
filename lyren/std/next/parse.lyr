@@ -8,16 +8,17 @@
 //
 // Nothing here copies the text or has an effect. Blanks, underscores and prefixes as 0x
 // are no digits. text.trim, text.replace and text.drop_start take them off.
-let env.core.arith.(checked)
+let env.core.array.(slice)
 let env.core.bool.(false, true)
 let env.core.num.(i64, u8, u32, u64)
 let env.core.option.(none, option, some)
 let env.core.result.(err, ok, result)
-let env.core.text.(str, string)
-let env.std.num.(base, decimal, overflow, radix, too_large, too_small)
+let env.core.text.(bytes, str, string)
+let env.std.num.(base, binary, decimal, hexadecimal, octal)
+let env.std.num.(too_large, too_small)
 
-// What is wrong with a text that is no number between the bounds. The type is the one of
-// env.std.num, which the modules of the types have too.
+// What is wrong with a text that is no number between the bounds. The type is the one
+// of env.std.num, which the modules of the types have too.
 let {pub} env.std.num.(outside, problem, stray, unfinished)
 
 // A number from 0 to highest, without a sign.
@@ -46,25 +47,50 @@ let {pub} message : problem -> string :=
   | (outside too_large) -> "is too large"
   | (outside too_small) -> "is too small"
 
-// The number of the digits from an offset on, or none if u64 has no room for it.
+// The number of the digits from an offset on, or none if u64 has no room for it. Every
+// base but decimal passes its radix and the greatest u64 divided by it.
 let digits : u32 -> base -> str -> result (option u64) problem :=
   | at _ text when str.len text ≤ at -> err unfinished
-  | at base text -> read at (str.len text) (radix base) (some 0) text
+  | at binary      text              -> read at (str.bytes text) 2 9223372036854775807 0
+  | at octal       text              -> read at (str.bytes text) 8 2305843009213693951 0
+  | at decimal     text              -> tens at 0 (str.bytes text)
+  | at hexadecimal text -> read at (str.bytes text) 16 1152921504606846975 0
 
-let read : u32 -> u32 -> u64 -> option u64 -> str -> result (option u64) problem :=
-  | at stop radix made text -> match (at < stop, digit radix (str.get at text)) with
-    | (false, _)     -> ok made
-    | (true, none)   -> err (stray at)
-    | (true, some d) -> read (at + 1) stop radix (longer radix d made) text
+// Decimal digits have their own loop: they need no table of letters, and the last
+// number that has room for one more digit is known.
+let tens : u32 -> u64 -> bytes -> result (option u64) problem :=
+  | at made data when at < slice.len data -> (
+    let d := data[at] - 48;
+    match d < 10 with
+      | false -> err (stray at)
+      | true when made < 1844674407370955161 -> tens (at + 1) (made * 10 + u64 d) data
+      | true when (made = 1844674407370955161) ∧ d ≤ 5 ->
+        tens (at + 1) (made * 10 + u64 d) data
+      | true -> beyond (at + 1) 10 data
+  )
+  | _ made _ -> ok (some made)
 
-let digit : u64 -> option u8 -> option u64 :=
-  | radix found -> match found with
-    | none   -> none
-    | some c -> below radix (worth c)
+// The other bases. Each radix is a power of two, so every digit fits behind a number
+// up to most.
+let read : u32 -> bytes -> u64 -> u64 -> u64 -> result (option u64) problem :=
+  | at data radix most made when at < slice.len data -> (
+    let d := worth data[at];
+    match d < radix with
+      | false                 -> err (stray at)
+      | true when made ≤ most -> read (at + 1) data radix most (made * radix + d)
+      | true -> beyond (at + 1) radix data
+  )
+  | _ _ _ _ made -> ok (some made)
 
-let below : u64 -> u64 -> option u64 :=
-  | radix d when d < radix -> some d
-  | _ _ -> none
+// The number has no room in u64, but a byte further on that is no digit still counts
+// before that.
+let beyond : u32 -> u64 -> bytes -> result (option u64) problem :=
+  | at radix data when at < slice.len data -> (
+    match worth data[at] < radix with
+      | false -> err (stray at)
+      | true  -> beyond (at + 1) radix data
+  )
+  | _ _ _ -> ok none
 
 // What a byte is worth as a digit. No base has a digit that is worth 99.
 let worth : u8 -> u64 :=
@@ -72,13 +98,6 @@ let worth : u8 -> u64 :=
   | c when c - 65 < 26 -> u64 (c - 55)
   | c when c - 97 < 26 -> u64 (c - 87)
   | _                  -> 99
-
-let longer : u64 -> u64 -> option u64 -> option u64 :=
-  | radix d made -> match made with
-    | none   -> none
-    | some n -> match checked.mul n radix with
-      | none      -> none
-      | some more -> checked.add more d
 
 let sign := (
   | positive
