@@ -9,8 +9,9 @@ large a node is and which of its places have a child. A *tree* `H` is the root o
 shape H, or empty. Whoever has the root owns all nodes below it. A *nullable pointer* is a
 pointer or nothing, and owns nothing.
 
-`verify` reads both from a `.cw` module and decides whether it is valid. Every other tool
-answers `unsupported profile`, which is no verdict. Wire v1 has no words for these forms.
+`verify` reads both from a `.cw` module and decides whether it is valid, and
+[`evaluate`](#in-the-interpreter) runs it. Every other tool answers `unsupported profile`,
+which is no verdict. Wire v1 has no words for these forms.
 
 | Operation | Takes | Gives |
 | --- | --- | --- |
@@ -98,12 +99,37 @@ join brings the same value. An input of a function is a pointer to something unk
 The records forbid the first two for good. A thread waits for a rule that lets it take a
 state.
 
+## In the interpreter
+
+`evaluate` refuses a module as `verify` does. Then it looks at each step again, as for
+[owned memory](owned.md#in-the-interpreter). A program without a fault never sees that:
+
+| What happens | Answer |
+| --- | --- |
+| `pack` with a pointer or an owner that is not that of a whole object of `alloc`, or with another size or a weaker alignment than those of the shape | `trap` |
+| `pack` of a node in which a byte beside the places of the children has no value | `trap` |
+| A tree is used that is a child already, or whose node has been taken out | `trap` |
+| An access to a node through a pointer from before its `pack` | `trap` |
+| `some` of a pointer whose object has ended, or that is outside of it | `trap` |
+
+An object has a number that its pointers, its owner and its root carry. It gets a new one
+at `pack` and at `unpack`, and a tree gets one as it becomes a child. So whatever is older
+names nothing any more. A tree that nobody uses stays, and no answer tells of it.
+
+Each operation is one step. `pack` takes one more of the work that the tool can do for every
+8 bytes and for each child, and `unpack` for each child. The shapes of a module have 48 KiB
+in a run, which is `inconclusive room` for more.
+
+[unchecked.txt](../../tests/compiler/coda/wire/unchecked.txt) has what the interpreter says
+without the rules of ownership about modules that break one.
+
 ## Files
 
 | File | Contents |
 | --- | --- |
 | [roots.lyr](roots.lyr) | The cells of shapes, types and operations, and the layout of a shape |
 | [root_rules.lyr](root_rules.lyr) | The rules of ownership for each operation |
+| [root_run.lyr](root_run.lyr) | What each operation does in a run |
 | [owned_debts.lyr](owned_debts.lyr) | What has to be used from a place on: owners, states and trees |
 | [wire_roots.lyr](wire_roots.lyr) | The table of shapes in Wire v2 |
 

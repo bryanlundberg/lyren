@@ -11,9 +11,9 @@ Require byte equality again. Offsets below are decimal from byte zero.
 A case belongs to the [phase](../spec/roadmap.md#4-phased-migration-plan) that adds
 all profiles of its module. CW14 and CW20 need phase 4, and CW22 to CW25 phase 6. CW02, and
 CW04 and CW13, which change it, need both. Until then a tool answers `unsupported`. All
-other cases belong to phase 1. Of phase 4 only the reader and `verify` have
-[trees](../../graph/roots.md) so far, so CW02 and CW14 have their verdicts there, but no tool
-runs CW02 or goes through its notation.
+other cases belong to phase 1. Of phase 4 only the reader, `verify` and `evaluate` have
+[trees](../../graph/roots.md) so far. So CW02 and CW14 have their verdicts and CW02 its
+result, but no tool goes through the notation of CW02.
 
 ## CW01. Return a constant
 

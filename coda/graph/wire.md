@@ -13,7 +13,7 @@ their input, and `convert` [translates](#the-way-back) from one to the other.
 
 Reader and writer take F0, F1, P2, M2, the flat atomic forms, `spawn` with
 `join`, [`wait` and `wake`](threads.md#sleep), F5 and [F2](#owned-memory). The reader also
-takes [F4](roots.md), with which only `verify` goes on.
+takes [F4](roots.md), with which only `verify` and `evaluate` go on.
 
 | File | Contents |
 | --- | --- |
@@ -209,7 +209,7 @@ These lines are no verdict about a module:
 
 | Answer | Reason |
 | --- | --- |
-| `unsupported profile` | The module has a [volatile access](owned.md#shared-grants). Also a module with [F4](roots.md) for each tool but `verify`, and one with F2 in which the reader has found no fault, for each tool but [`verify`](owned.md), `evaluate`, `convert` and `coda_dis` |
+| `unsupported profile` | The module has a [volatile access](owned.md#shared-grants). Also a module with [F4](roots.md) for each tool but `verify` and `evaluate`, and one with F2 in which the reader has found no fault, for each tool but [`verify`](owned.md), `evaluate`, `convert` and `coda_dis` |
 | `unsupported feature` | A feature with a right name that the graph does not have |
 | `unsupported export` | An export for C. The graph has no such form |
 | `unsupported import` | A service for the environment, or a name for WebAssembly with other characters than those of Wire v1 |

@@ -50,16 +50,19 @@ let {pub} results_room := 8128
 //   20  what ends it
 //   24  the row of the `slot` before it in the same frame, or of the `alloc` that ended
 //       before it
-//   28  the frame of a `slot`
-let rows            := state.objects + 8192
+//   28  the frame of a `slot`, or the shape of a node in a tree
+let rows       := state.objects + 8192
 
-let row_room        := 4096
+let row_room   := 4096
 
-let contents        := rows + 32 * row_room
+let contents   := rows + 32 * row_room
 
-let byte_room       := 524288
+let byte_room  := 524288
 
-let has_values      := contents + byte_room
+let has_values := contents + byte_room
+
+// The first byte behind all of these.
+let {pub} limit     := has_values + byte_room
 
 let {pub} by_free   := 1
 
@@ -207,7 +210,7 @@ let {pub} with_values : bytes -> u32 -> u32 -> u32 -> u32 :=
   )
 
 // The row of the object that a pointer or an owner names, or 0 if it has ended.
-let live : bytes -> u32 -> u32 :=
+let {pub} live : bytes -> u32 -> u32 :=
   | b pointer -> (
     let n := cells.load4 b (pointer + state.above);
     match n with
@@ -273,6 +276,9 @@ let all_written : bytes -> u32 -> u32 -> bool :=
 let {pub} set_written : bytes -> u32 -> u32 -> u32 :=
   | b at extent -> mark b (at + byte_room) (at + byte_room + extent) 1
 
+let {pub} forget_values : bytes -> u32 -> u32 -> u32 :=
+  | b at extent -> mark b (at + byte_room) (at + byte_room + extent) 0
+
 let mark : bytes -> u32 -> u32 -> u32 -> u32 :=
   | b at stop x -> match at with
     | _ when at = stop -> 0
@@ -320,6 +326,57 @@ let end_slots : bytes -> u32 -> u32 :=
       let _ := cells.store4 b (row n) 0;
       cells.load4 b (row n + 24) |> end_slots b
     )
+
+// Whether a pointer is in an object that is there, or right behind it. No such place has the
+// address 0.
+let {pub} is_inside : bytes -> u32 -> bool :=
+  | b pointer -> match live b pointer with
+    | 0 -> false
+    | n -> match cells.load4 b (pointer + 4) with
+      | 0 -> cells.load4 b pointer < cells.load4 b (row n + 8) + 1
+      | _ -> false
+
+// The row of an object of `alloc` with this size and at least this alignment, if the pointer
+// and the owner are its own and the pointer is that to its first byte, or 0.
+let {pub} whole : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b pointer owner extent align -> (
+    let n := live b owner;
+    match n with
+      | 0 -> 0
+      | _ when cells.load4 b (row n + 12) < align -> 0
+      | _ when cells.load4 b (row n + 8) = extent -> named_whole b n pointer
+      | _                                         -> 0
+  )
+
+let named_whole : bytes -> u32 -> u32 -> u32 :=
+  | b n pointer -> match live b pointer with
+    | _ when live b pointer = n -> match cells.load4 b (row n + 20) with
+      | 1 when starts b pointer -> n
+      | _                       -> 0
+    | _                         -> 0
+
+let starts : bytes -> u32 -> bool :=
+  | b pointer -> match cells.load4 b pointer with
+    | 0 -> cells.load4 b (pointer + 4) = 0
+    | _ -> false
+
+// Give an object a new number, so that no value with the old one names it. Return it.
+let {pub} renumber : bytes -> u32 -> u32 :=
+  | b n -> (
+    let object := cells.load4 b last_object + 1;
+    let _      := cells.store4 b last_object object;
+    let _      := cells.store4 b (row n + 4) object;
+    object
+  )
+
+let {pub} first_byte : bytes -> u32 -> u32 :=
+  | b n -> contents + cells.load4 b (row n + 16)
+
+let {pub} set_shape : bytes -> u32 -> u32 -> u32 :=
+  | b n k -> cells.store4 b (row n + 28) k
+
+let {pub} shape_of : bytes -> u32 -> u32 :=
+  | b n -> cells.load4 b (row n + 28)
 
 // What `address` gives: 2^30, which has each alignment, and the place of the byte.
 let {pub} address : bytes -> u32 -> (u32, u32) :=

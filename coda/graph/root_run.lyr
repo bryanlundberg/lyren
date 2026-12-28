@@ -1,0 +1,215 @@
+// What trees and nullable pointers do in a run, see roots.lyr. The root of a tree is like the
+// owner of its node: it has zeros in the lower eight bytes, and in the upper ones the row and
+// the number of an object. An empty tree and a pointer to nothing have a 0 as the row. In the
+// memory of a node the place of a child has the upper half of its root.
+//
+// An object gets a new number each time that it goes into a tree or comes out of one. So
+// every older pointer, owner or root that names it is of no use from then on.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes)
+let env.package.graph.cells
+
+let env.package.graph.code
+
+let env.package.graph.owned_heap
+
+let env.package.graph.places
+
+let env.package.graph.roots
+
+let env.package.graph.stack.(follow, outcome, returned, trapped, value)
+
+let env.package.graph.state
+
+// The place of each shape in a copy of the table, and that copy. The table itself stands
+// where the memory of the program comes. All of it ends with the objects of the run.
+let index := owned_heap.limit
+
+let copy  := index + 4 * roots.most
+
+let room  := 49152
+
+// Keep the shapes of the module, before the run takes the room of its types. They stand one
+// below the other there, the last one first.
+let {pub} keep : bytes -> places.space :=
+  | b -> match roots.count b with
+    | 0     -> places.fits
+    | count -> (
+      let from := roots.shape b (count - 1);
+      let stop := roots.shape b 0 |> roots.stop b;
+      match room < stop - from with
+        | true  -> places.overflows
+        | false -> (
+          let _ := cells.copy b from stop copy;
+          let _ := note b 0 count from;
+          places.fits
+        )
+    )
+
+let note : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b k count from -> match k with
+    | _ when k = count -> 0
+    | _ -> (
+      let _ := copy + roots.shape b k - from |> cells.store4 b (index + 4 * k);
+      note b (k + 1) count from
+    )
+
+let shape : bytes -> u32 -> u32 :=
+  | b k -> cells.load4 b (index + 4 * k)
+
+// Do an instruction, as owned_run.lyr says it.
+let {pub} instruction : bytes -> u32 -> u32 -> u32 -> (outcome, u32) :=
+  | b frame at to -> match code.operation b at with
+    | 177 -> pack b frame at to
+    | 180 -> (
+      let pointer := named b frame (at + 2);
+      match owned_heap.is_inside b pointer with
+        | false -> (trapped, 0)
+        | true  -> (
+          let _ := hand_on b (halves b pointer) to;
+          (returned, 0)
+        )
+    )
+    | _   -> (
+      let _ := hand_on b (0, 0, 0, 0) to;
+      (returned, 0)
+    )
+
+let named : bytes -> u32 -> u32 -> u32 :=
+  | b frame at -> cells.load b at |> value frame
+
+// The four words of a value, since the inputs of a block can take its place.
+let halves : bytes -> u32 -> (u32, u32, u32, u32) :=
+  | b from -> (
+    let low    := cells.load4 b from;
+    let high   := cells.load4 b (from + 4);
+    let row    := cells.load4 b (from + state.above);
+    let object := cells.load4 b (from + state.above + 4);
+    (low, high, row, object)
+  )
+
+let hand_on : bytes -> (u32, u32, u32, u32) -> u32 -> u32 :=
+  | b (low, high, row, object) to -> (
+    let _ := cells.store4 b to low;
+    let _ := cells.store4 b (to + 4) high;
+    root b row object to
+  )
+
+let root : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b row object to -> (
+    let _ := cells.store4 b (to + state.above) row;
+    cells.store4 b (to + state.above + 4) object
+  )
+
+// The node needs a value in each byte beside the places of the children. A value that stands
+// in such a place is gone afterwards.
+let pack : bytes -> u32 -> u32 -> u32 -> (outcome, u32) :=
+  | b frame at to -> (
+    let k       := cells.load b (at + 2);
+    let layout  := shape b k;
+    let extent  := roots.extent b layout;
+    let pointer := named b frame (at + 4);
+    let owner   := named b frame (at + 6);
+    let align   := roots.alignment b layout;
+    match owned_heap.whole b pointer owner extent align with
+      | 0 -> (trapped, 0)
+      | n -> (
+        let first := owned_heap.first_byte b n;
+        match has_values b layout first 0 0 with
+          | false -> (trapped, 0)
+          | true  -> match install b frame layout first (at + 12) 0 with
+            | false -> (trapped, 0)
+            | true  -> (
+              let _ := owned_heap.set_shape b n k;
+              let _ := owned_heap.renumber b n;
+              let _ := owned_heap.point b n to;
+              (returned, (extent + 7) / 8 + roots.count_below b layout)
+            )
+        )
+  )
+
+// Whether the bytes from a place behind the last child on have values, up to the next child
+// or the end of the node.
+let has_values : bytes -> u32 -> u32 -> u32 -> u32 -> bool :=
+  | b layout first k behind -> match k < roots.count_below b layout with
+    | false ->
+      owned_heap.are_written b (first + behind) (roots.extent b layout - behind)
+    | true  -> (
+      let from := roots.child_offset b layout k;
+      match owned_heap.are_written b (first + behind) (from - behind) with
+        | false -> false
+        | true  -> has_values b layout first (k + 1) (from + 8)
+    )
+
+// Write the children from k on, whose list goes on at a place. A child gets a new number too,
+// so its root has only one use.
+let install : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> bool :=
+  | b frame layout first list k -> match k < roots.count_below b layout with
+    | false -> true
+    | true  -> (
+      let from := named b frame list;
+      let to   := first + roots.child_offset b layout k;
+      let _    := owned_heap.forget_values b to 8;
+      match cells.load4 b (from + state.above) with
+        | 0 -> (
+          let _ := cells.store4 b to 0;
+          let _ := cells.store4 b (to + 4) 0;
+          install b frame layout first (list + 2) (k + 1)
+        )
+        | _ -> match owned_heap.live b from with
+          | 0 -> false
+          | n -> (
+            let _ := cells.store4 b to n;
+            let _ := owned_heap.renumber b n |> cells.store4 b (to + 4);
+            install b frame layout first (list + 2) (k + 1)
+          )
+    )
+
+// Do an ending. Its first edge is that for something, and the second one brings only its own
+// values. The operand is read before the edge writes the inputs of the block.
+let {pub} ending : bytes -> u32 -> u32 -> u32 -> (outcome, u32, u32, u32, u32) :=
+  | b frame op at -> (
+    let from := named b frame (at + 2);
+    let edge := at + 4;
+    match cells.load4 b (from + state.above) with
+      | 0 -> (
+        let (start, next, count) := code.after_edge b edge |> follow b frame;
+        (returned, frame, start, next, count)
+      )
+      | _ -> match op with
+        | 178 -> match owned_heap.live b from with
+          | 0 -> (trapped, 0, 0, 0, 0)
+          | n -> unpack b frame edge n
+        | _   -> (
+          let found := halves b from;
+          let (start, next, count) := follow b frame edge;
+          let _ := value frame next |> hand_on b found;
+          (returned, frame, start, next + 1, count)
+        )
+    )
+
+// The block gets the pointer, the owner and a state of the node, and then its children.
+let unpack : bytes -> u32 -> u32 -> u32 -> (outcome, u32, u32, u32, u32) :=
+  | b frame edge n -> (
+    let (start, next, count) := follow b frame edge;
+    let _      := owned_heap.renumber b n;
+    let _      := value frame next |> owned_heap.point b n;
+    let _      := value frame (next + 1) |> owned_heap.point b n;
+    let layout := owned_heap.shape_of b n |> shape b;
+    let below  := roots.count_below b layout;
+    let first  := owned_heap.first_byte b n;
+    let _      := value frame (next + 3) |> children b layout first 0;
+    (returned, frame, start, next + 3 + below, count + below)
+  )
+
+let children : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b layout first k to -> match k < roots.count_below b layout with
+    | false -> 0
+    | true  -> (
+      let from := first + roots.child_offset b layout k;
+      let _    := cells.store4 b to 0;
+      let _    := cells.store4 b (to + 4) 0;
+      let _    := root b (cells.load4 b from) (cells.load4 b (from + 4)) to;
+      children b layout first (k + 1) (to + 8)
+    )
