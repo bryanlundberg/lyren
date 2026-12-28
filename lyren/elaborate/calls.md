@@ -100,11 +100,14 @@ whatever its type is. The attacks named `mut_prefix_` and `writer_called_` in
 [tests/soundness/ownership](../../tests/soundness/ownership) have a program for each row
 beside a twin that is accepted.
 
-A clause value may ask an operation if it goes straight to an input of a declared
-function, as in `vec.each (| x -> …) xs`. That call must have all its arguments, and
-neither another input nor the result may have room for a function. So only `vec.each`
-can call the clause value, and it stands still while an operation waits. Its type must not
-name the operation either, since it might answer that itself. In
+A clause value that writes a captured place may still ask an operation if it goes
+straight to an input of a declared function. In the
+[heap test](../../tests/next/testing/samples.lyr#L61-L66) the clause passed to
+`vec.each` pops an item from `h` and calls `expect`, which may ask `missed`.
+The declared function must get all its arguments, and neither another input nor the
+result may have room for a function. So only `vec.each` can call the clause value here,
+and it stands still while an operation waits. Its type must not name the operation
+either, since it might answer that itself. In
 [writer_waits_in_prefix](../../tests/soundness/ownership/writer_waits_in_prefix.lyr) and
 [writer_waits_in_result](../../tests/soundness/ownership/writer_waits_in_result.lyr) the
 clause value gets out of such a call.
@@ -187,9 +190,6 @@ the function as a value. So is `lazy` in the type of a field or of a result.
 - A local function that was given an exclusive loan and still takes two arguments runs
   once, as `g x` for `let g := add3;`. The clause value `| a b -> add3 x a b` may run
   again.
-- A clause value that writes a captured place and asks an operation of the program runs
-  once, also where the function that calls it is polymorphic in its effects and so could
-  not answer the operation.
 - A function that a call gives counts as holding all that the call was given, also
   an owner that the body dropped. So it may be rejected where it could run again.
 - A function that calls itself and gives a function that runs once is unsupported
