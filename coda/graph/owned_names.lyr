@@ -1,0 +1,245 @@
+// Under which names a call gives something back, see memory.md, section 6. Whoever gets a
+// list takes two pointers in it for two objects. The caller can know that they are one. Then
+// what it gave under one name does not come back under the other one, since foreign code
+// could still have it under the first.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes)
+let env.package.graph.cells
+
+let env.package.graph.owned_space
+
+let env.package.graph.owned_facts
+
+let env.package.graph.owned_types
+
+let env.package.graph.owned_types.(reads)
+
+let env.package.graph.owned_sets
+
+let env.package.graph.owned_lists
+
+let env.package.graph.owned_lists.(nth)
+
+let env.package.graph.sight.(refuse)
+
+let type_at : bytes -> u32 -> u32 -> u32 :=
+  | b list k -> cells.load b (list + 2 + 2 * k)
+
+let both : bool -> bool -> bool :=
+  | first second -> match first with
+    | true  -> second
+    | false -> false
+
+// Go over the results from k on.
+let {pub} hold : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b inputs args results made k -> match k < cells.load b results with
+    | false -> 0
+    | true  -> (
+      let type := type_at b results k;
+      let at   := owned_types.record b type;
+      let _    := match at with
+        | 0 -> 0
+        | _ when owned_lists.is_owner b type ->
+          owner b inputs args results made k (at + 2)
+        | _ when owned_lists.is_state b type -> (
+          let (sums, sets) := owned_space.begin b;
+          let list := owned_lists.asked b type made args reads;
+          let _    := grants b inputs args (at + 4) list 0;
+          owned_space.forget b sums sets
+        )
+        | _                                  -> 0;
+      hold b inputs args results made (k + 1)
+    )
+
+// An object has one owner. So one that comes back is not with the caller, went along under
+// the same name, if at all, and has the place and the size that the caller knows.
+let owner : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b inputs args results made k at -> (
+    let this := nth b made k;
+    let id   := owned_sets.owner_object b this;
+    let _    := no_other_owner b results made k id 0;
+    match cells.load b at with
+      | 0 -> 0
+      | _ -> (
+        let place := cells.load b (at + 2);
+        let span  := owned_sets.owner_size b this;
+        let holds := owned_sets.object_size b id
+          |> owned_facts.prove_eq b span
+          |> both (owned_sets.begins b (nth b args place) id);
+        let _ := match holds with
+          | true  -> 0
+          | false -> refuse b 15;
+        let _ := under_one_name b inputs args place id 0;
+        let _ := cells.load4 b owned_space.unused
+          |> not_with b id (owned_space.unused + 4);
+        cells.load b (owned_space.callee + 2) |> not_with b id owned_space.taken
+      )
+  )
+
+let no_other_owner : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b results made k id other -> match other < cells.load b results with
+    | false -> 0
+    | true  -> (
+      let _ := match other = k with
+        | true  -> 0
+        | false -> match type_at b results other |> owned_lists.is_owner b with
+          | false -> 0
+          | true  -> nth b made other |> is_no_owner b id;
+      no_other_owner b results made k id (other + 1)
+    )
+
+let under_one_name : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b inputs args place id k -> match k < cells.load b inputs with
+    | false -> 0
+    | true  -> (
+      let type := type_at b inputs k;
+      let _    := match owned_lists.is_owner b type with
+        | false -> 0
+        | true  -> match owned_types.record b type + 4 |> cells.load b with
+          | _ when owned_types.record b type = 0 -> 0
+          | lent when lent = place               -> 0
+          | _                                    -> nth b args k |> is_no_owner b id;
+      under_one_name b inputs args place id (k + 1)
+    )
+
+let not_with : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b id values left -> match left with
+    | 0 -> 0
+    | _ -> (
+      let _ := owned_space.spend b 1;
+      let v := cells.load b values;
+      let _ := match owned_sets.kind b v = owned_types.is_owner with
+        | false -> 0
+        | true  -> is_no_owner b id v;
+      not_with b id (values + 2) (left - 1)
+    )
+
+let is_no_owner : bytes -> u32 -> u32 -> u32 :=
+  | b id v -> match owned_sets.owner_object b v = id with
+    | true  -> refuse b 15
+    | false -> 0
+
+// Go over the ranges from i on of a state among the results, and their places in its type.
+// The object of a pointer among the results is new.
+let grants : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b inputs args at list i -> match i < owned_sets.count b list with
+    | false -> 0
+    | true  -> (
+      let _ := match cells.load b (grant at i) with
+        | 0 -> 0
+        | _ -> lent_as b inputs args (grant at i) (owned_sets.item list i) 0;
+      let _ := once b inputs args at list i (i + 1);
+      grants b inputs args at list (i + 1)
+    )
+
+let grant : u32 -> u32 -> u32 :=
+  | at k -> at + 24 * k
+
+let name : bytes -> u32 -> u32 :=
+  | b at -> cells.load b (at + 2)
+
+// Two ranges with a byte in common are two names that both read, and both went along. A
+// shared range has no byte in common with another one.
+let once : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b inputs args at list i other -> match other < owned_sets.count b list with
+    | false -> 0
+    | true  -> (
+      let this  := owned_sets.item list i;
+      let next  := owned_sets.item list other;
+      let _     := owned_space.spend b 1;
+      let holds := match owned_lists.is_apart b this next with
+        | true  -> true
+        | false -> match name b (grant at i) = name b (grant at other) with
+          | true  -> false
+          | false -> is_lent b inputs args (grant at i) this 0
+            |> both (is_lent b inputs args (grant at other) next 0)
+            |> both (owned_lists.both_have b this next reads);
+      let _ := match holds with
+        | true  -> 0
+        | false -> refuse b 6;
+      once b inputs args at list i (other + 1)
+    )
+
+// Hold a range that comes back to those that went along in the states from k on.
+let lent_as : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b inputs args at this k -> match k < cells.load b inputs with
+    | false -> 0
+    | true  -> (
+      let type := type_at b inputs k;
+      let _    := match owned_lists.is_state b type with
+        | false -> 0
+        | true  -> match owned_types.record b type with
+          | 0    -> 0
+          | from -> (
+            let (sums, sets) := owned_space.begin b;
+            let list := owned_lists.asked b type args args reads;
+            let _    := under_its_name b inputs args at this (from + 4) list 0;
+            owned_space.forget b sums sets
+          );
+      lent_as b inputs args at this (k + 1)
+    )
+
+let under_its_name :
+  bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b inputs args at this from list i -> match i < owned_sets.count b list with
+      | false -> 0
+      | true  -> (
+        let _     := owned_space.spend b 1;
+        let holds := match name b at = name b (grant from i) with
+          | true  -> true
+          | false -> match owned_sets.item list i |> owned_lists.is_apart b this with
+            | true  -> true
+            | false -> is_lent b inputs args at this 0;
+        let _ := match holds with
+          | true  -> 0
+          | false -> refuse b 6;
+        under_its_name b inputs args at this from list (i + 1)
+      )
+
+// Whether a range went along under the name at a place, in one of the states from k on.
+let {pub} is_lent : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> bool :=
+  | b inputs args at this k -> match k < cells.load b inputs with
+    | false -> false
+    | true  -> (
+      let type := type_at b inputs k;
+      let here := match owned_lists.is_state b type with
+        | false -> false
+        | true  -> match owned_types.record b type with
+          | 0    -> false
+          | from -> (
+            let (sums, sets) := owned_space.begin b;
+            let list  := owned_lists.asked b type args args reads;
+            let found := is_inside b at this (from + 4) list 0;
+            let _     := owned_space.forget b sums sets;
+            found
+          );
+      match here with
+        | true  -> true
+        | false -> is_lent b inputs args at this (k + 1)
+    )
+
+let is_inside : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> bool :=
+  | b at this from list i -> match i < owned_sets.count b list with
+    | false -> false
+    | true  -> (
+      let _    := owned_space.spend       b    1;
+      let id   := owned_sets.grant_object b    this;
+      let lent := owned_sets.item         list i;
+      let here := match name b at = name b (grant from i) with
+        | false -> false
+        | true  -> match owned_sets.grant_object b lent = id with
+          | false -> false
+          | true  -> covers b lent this;
+      match here with
+        | true  -> true
+        | false -> is_inside b at this from list (i + 1)
+    )
+
+let covers : bytes -> u32 -> u32 -> bool :=
+  | b wide this -> (
+    let from := owned_sets.grant_from b this;
+    let to   := owned_sets.grant_to   b this;
+    let ends := owned_sets.grant_to b wide |> owned_facts.prove_le b to;
+    owned_facts.prove_le b (owned_sets.grant_from b wide) from |> both ends
+  )

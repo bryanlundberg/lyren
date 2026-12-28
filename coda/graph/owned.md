@@ -97,18 +97,25 @@ is a thread that takes a state, so a valid module has one thread for each shared
 
 ## Imports
 
-An [import](imports.md#owned-memory) has no body that its types could be held to. So a call
-believes what the results say only as far as nothing in the caller speaks against it:
+An [import](imports.md#owned-memory) has no body that its types could be held to, and a
+function can pass on what one says. So every call believes its results only as far as
+[nothing that the caller knows](../.x/spec/memory.md#what-the-caller-knows) speaks against
+them. The last two rules are for imports alone:
 
 | Rule | Code |
 | --- | --- |
-| An import can end each object whose owner it gets. So one of its states has the whole object to write, as for `free` | F15 |
-| Its results have no grant for an object that it can have ended, under any name. It ends none whose owner it gives back | F15 |
-| Its results have no grant for bytes that the caller still has, in this state or in another one, also in one that an edge hands on, and they name none twice | F6 |
-| Bytes that it gets to read come back to read | F6 |
-| If the caller knows how large an object is, no range of the results goes on behind it | F11 |
+| An import can end each object whose owner it gets, and a function each one that it does not give back. So one of the states has the whole object to write, as for `free`. For a function that can be `shared.rw` | F15 |
+| The results have no grant for an object that the call can have ended, under any name. It ends none whose owner it gives back | F15 |
+| They have no grant for bytes that the caller still has, in this state or in another one, also in one that an edge hands on. They name none twice, unless two names went along to read them | F6 |
+| Bytes that went along as `r` or `shared.r` come back as one of these | F6 |
+| A grant or an owner comes back under the name by which it went along | F6 or F15 |
+| An owner that comes back begins at the object, has its size, and is the only one for it: not one more that the caller has, or that the results name | F15 |
+| If the caller knows how large an object is, no range of the results goes on behind it, unless the same range went along under this name | F11 |
 | A size or a range that the inputs alone say is in order and at most 2^63 - 1. With two outcomes the import can fail for an input that is too large, so then only a literal has to be right | F6 |
 | An alignment is a power of two, else the answer is `F8@imports.NAME` | F8 |
+
+A range without a byte only has to lie inside of its object, since nobody can read or write
+with it. The order of the grants in a type never decides whether a module is valid.
 
 The [specification](../.x/spec/host.md#6-checks) refuses an import that ends objects if its
 types do not take all of one. A call shows that here, and an import that nothing calls is
@@ -164,7 +171,7 @@ same tool without the rules of ownership shows what they would have let through:
 | [owned_rules.lyr](owned_rules.lyr) | The rules of ownership for each instruction and ending of a function |
 | [owned_paths.lyr](owned_paths.lyr), [owned_phis.lyr](owned_phis.lyr) | What holds where a block begins, and which inputs are always the same value |
 | [owned_debts.lyr](owned_debts.lyr) | What has to be used from a place on |
-| [owned_loans.lyr](owned_loans.lyr), [owned_foreign.lyr](owned_foreign.lyr) | What a call takes and gives back, and what that of an import has to show too |
+| [owned_loans.lyr](owned_loans.lyr), [owned_foreign.lyr](owned_foreign.lyr), [owned_names.lyr](owned_names.lyr) | What a call takes and gives back, what the caller holds that to, and under which names it comes |
 | [owned_lists.lyr](owned_lists.lyr) | What the list in a type says, and whether its alignments are powers of two |
 | [owned_grants.lyr](owned_grants.lyr), [owned_sets.lyr](owned_sets.lyr) | Accesses, `split`, `merge` and `free` in a set of grants, and the sets, objects, pointers and owners |
 | [owned_facts.lyr](owned_facts.lyr), [owned_sums.lyr](owned_sums.lyr), [owned_num.lyr](owned_num.lyr) | The [bounds](../.x/spec/memory.md#how-a-bound-is-shown): what is known about words, their sums, and signed numbers of 64 bits |

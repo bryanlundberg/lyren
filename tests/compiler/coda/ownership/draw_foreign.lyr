@@ -7,7 +7,8 @@
 // `peek` reads behind the end of an object if somebody lends it that much, and cannot know.
 //
 // `main` opens two objects of 8 bytes and calls `f` with two pointers, which can be the same
-// one. The types of `f` are drawn for this call. `main` then reads all that it believes to
+// one. Half of the modules do it through a function `g` with the types of `f`, which does
+// nothing else. These types are drawn for the call. `main` then reads all that it believes to
 // have, closes what it can, and reads the rest once more.
 let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
@@ -33,6 +34,9 @@ let gives_own  := 88
 
 // Whether a range that comes back goes on behind the end of its object.
 let beyond := 92
+
+// Whether a function stands between `main` and `f`.
+let is_around := 96
 
 // The modes that `f` asks for and gives: for each state the two halves of the first pointer
 // and then those of the second one.
@@ -84,6 +88,9 @@ let main : u32 -> u32 :=
         show "],\"exports\":[\"main\"],\"functions\":[\n"
       );
     let _ := write_main b;
+    let _ := match load b is_around with
+      | 0 -> 0
+      | _ -> write_around b;
     let _ := match load b is_import with
       | 0 -> write_models b
       | _ -> 0;
@@ -114,6 +121,7 @@ let draw_call : bytes -> u32 :=
       | 2 -> store b with_owner (1 - load b left)
       | _ -> load b left |> store b with_owner;
     let _ := pick b 3 / 2 |> store b gives_own;
+    let _ := pick b 2 |> store b is_around;
     match pick b 16 with
       | 0 -> store b beyond 1
       | _ -> 0
@@ -339,7 +347,9 @@ let believe : bytes -> u32 -> u32 :=
 
 let write_call : bytes -> u32 :=
   | b -> (
-    let _ := show ",[\"call\",\"f\"";
+    let _ := match load b is_around with
+      | 0 -> show ",[\"call\",\"f\""
+      | _ -> show ",[\"call\",\"g\"";
     let _ := then b (2 + 3 * load b left);
     let _ := then b (2 + 3 * load b right);
     let k := load b with_owner;
@@ -458,6 +468,34 @@ let close_in : bytes -> u32 -> u32 -> u32 :=
     let _  := load b at / 4 * 3 |> store b at;
     load b (at + 4) / 4 * 3 |> store b (at + 4)
   )
+
+// The function `g` passes its inputs on to `f` and returns what that gives.
+let write_around : bytes -> u32 :=
+  | b -> (
+    let taken := match load b with_owner with
+      | 2 -> 2 + lent_count b
+      | _ -> 3 + lent_count b;
+    let made := match load b with_owner with
+      | 2 -> lent_count b
+      | _ -> load b gives_own + lent_count b;
+    let _ := begin_function "g";
+    let _ := write_results b;
+    let _ := show "],\"blocks\":[\n{\"args\":[";
+    let _ := write_args b;
+    let _ := show "],\"body\":[[\"call\",\"f\"";
+    let _ := count_on b 0 taken;
+    let _ := show "]],\"end\":[\"return\"";
+    let _ := count_on b taken made;
+    show "]}\n]}"
+  )
+
+let count_on : bytes -> u32 -> u32 -> u32 :=
+  | b v count -> match count with
+    | 0 -> 0
+    | _ -> (
+      let _ := then b v;
+      count_on b (v + 1) (count - 1)
+    )
 
 // What foreign code does in the run.
 let write_models : bytes -> u32 :=

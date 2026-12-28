@@ -184,7 +184,8 @@ they give C the bytes of an owned object.
 - An object that C made has the name of an import as its `by`. A call of that import
   takes the `own` and all grants, and ends the object. `free` refuses it.
 - That C keeps to all this is an assumption, like the rest of the declaration. In an
-  export it is an assumption about the caller.
+  export it is an assumption about the caller. A call still holds the results to
+  [what the caller knows](memory.md#what-the-caller-knows).
 - An export for C has no [outcomes](instructions.md#outcomes).
 
 An import can have two outcomes. The field `choose` says which value of the C result

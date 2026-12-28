@@ -54,13 +54,19 @@ NAME | RESULTS | ARGS | BODY | END | MORE | ANSWER
   never written, each with a control beside it.
 - `literal_bound` and `literal_bound_past` have an amount that names a literal, which
   `convert` writes as a number.
+- `empty_behind_all` and `empty_in_front` lend the same ranges in two orders. In
+  `open_end_comes_back` nobody can show that the range lies inside of its object, and it
+  comes back as it went.
 - In `factor_large_none` a test shows that the index is 0. In `factor_large_one` it can be
   1, and only a wrong quotient by a factor above 2^31 would say otherwise.
 - The rows from `shared_store` on are about
   [shared grants](../../../../coda/graph/owned.md#shared-grants).
 
 Each line of [foreign.txt](foreign.txt) has the same columns and then the list of the
-[imports](../../../../coda/graph/owned.md#imports) that `f` can call.
+[imports](../../../../coda/graph/owned.md#imports) that `f` can call. In the rows from
+`read_back_by_another_name` on, two names stand for one object, or an owner comes from
+nowhere. Those from `function_gives_what_the_caller_has` on do the same through a function
+around the import, and those from `shared_read_back_to_write` on with shared grants.
 
 Each line of [runs.txt](runs.txt) has four columns:
 
@@ -104,7 +110,8 @@ drawn modules.
 [draw_foreign.lyr](draw_foreign.lyr) does the same for calls of imports. Its `main` opens two
 objects, passes two pointers to an import whose types are drawn, and then reads what these say
 that it has. The graph judges the module with the imports. An accepted one runs with functions
-in their place that end each object whose owner they keep. Without any one of the rules for
+in their place that end each object whose owner they keep. Half of the modules make the call
+through one more function. Without any one of the rules for
 [imports](../../../../coda/graph/owned.md#imports) that name an object, some of the 1100
 modules trap.
 

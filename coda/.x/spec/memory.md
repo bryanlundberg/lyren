@@ -297,6 +297,26 @@ bytes is only safe where nobody can rely on that.
   object has ended under another name.
 - An object of 0 bytes goes with its `own`, and nothing of it stays with the caller.
 
+### What the caller knows
+
+The results of a function are held to its body. An import has no body, and a function can
+call one and pass its results on. So the results of every call count only as far as nothing
+that the caller knows speaks against them.
+
+| What comes back | Has to |
+| --- | --- |
+| A range | Share no byte with what the caller still has in any `state`. It lies inside of its object, if the caller knows how large that is, or is the range that went along. What went along as `r` or `shared.r` comes back as one of these |
+| A range or an `own` | Come under the name by which it went along. If only p did, nothing comes back for q, also if both are the same address |
+| An `own` | Begin where the object does, have the size that the caller knows, and be the only one for the object |
+| No `own` for one that went along | Then one `state` took the whole object along to write, as for `free`. For a function that can be `shared.rw` |
+
+- `look(p,q)` that takes a grant for p and gives one for q can still have p. If the caller
+  passes the same address twice and believed q, it could write or end what foreign code
+  reads.
+- A range without a byte is only held to its object, since nobody can read or write with it.
+- An object whose `own` is with foreign code can come back in a later call, since the caller
+  cannot know what became of it. One that the program itself has ended cannot.
+
 ### A loan as a result
 
 A function that returns a part of its input returns two numbers, not a new pointer. Its
