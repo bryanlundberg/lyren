@@ -137,7 +137,9 @@ g;x=1/../y     http://a/b/c/y
   root. A link with a scheme and a path without a `/` in front, such as
   `mailto:a/../b`, stays as it is.
 - An empty link leads to the page without its fragment, and a link `?y` keeps the path
-  of the page.
+  of the page. A path of the page that starts with `/` loses its segments of dots
+  here too, so `#s` on `http://a/b/../c` gives `http://a/c#s`. The answer thus leads
+  to itself.
 - `%2e` is no dot here, as in the RFC, so `%2e%2e/g` stays in the path. Some servers
   read it as `..`. A program that lets a place through because it lies below a folder
   refuses a segment of `%2e` too.
