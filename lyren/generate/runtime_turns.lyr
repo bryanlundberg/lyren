@@ -42,19 +42,38 @@ let vector_pour : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
         | _ -> 1
   )
 
-// The first left bytes from an address on and the right ones behind them. If one part is
-// so short that the space for a number holds it, it waits there until the other one has
-// moved. Else as much of the longer part as the shorter one has goes to its place at once.
+// Both program.lyr and runtime_events.lyr leave this many bytes for printing
+// a number. No call can print while a turn uses them.
+let turn_room := 200
+
+// Bring the right part to the front. An insertion often moves just one or
+// two words there. Keep them in locals across the overlapping shift.
+// Otherwise save a part that fits in turn_room, or exchange disjoint parts
+// of equal length and continue with the rest.
 let turn_bytes : bytes -> u32 -> u32 -> u32 -> u32 :=
   | m at left right -> match true with
-    | _ when left < 201   -> (
+    | _ when right = 8 -> (
+      let low  := get4 (m, at + left);
+      let high := get4 (m, at + left + 4);
+      let _    := shift_right m at left 8;
+      let _    := put4 (m, at, low);
+      let _    := put4 (m, at + 4, high);
+      0
+    )
+    | _ when right = 4 -> (
+      let word := get4 (m, at + left);
+      let _    := shift_right m at left 4;
+      let _    := put4 (m, at, word);
+      0
+    )
+    | _ when left < turn_room + 1  -> (
       let _ := copy_octets m at machine_number_base left;
       let _ := copy_octets m (at + left) at right;
       copy_octets m machine_number_base (at + right) left
     )
-    | _ when right < 201  -> (
+    | _ when right < turn_room + 1 -> (
       let _ := copy_octets m (at + left) machine_number_base right;
-      let _ := copy_back m at (at + right) left;
+      let _ := shift_right m at left right;
       copy_octets m machine_number_base at right
     )
     | _ when left < right -> (
@@ -66,6 +85,13 @@ let turn_bytes : bytes -> u32 -> u32 -> u32 -> u32 :=
       turn_bytes m (at + right) (left - right) right
     )
     | _                   -> trade_bytes m at (at + left) left
+
+// Copy from the end so no write reaches a byte still to be read. The word
+// count depends on the length alone. get4 and put4 allow unaligned offsets.
+let shift_right : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | m at left right -> match left % 4 with
+    | 0 -> copy_words_back m (at + left) (at + left + right) (left / 4)
+    | _ -> copy_back m at (at + right) left
 
 // The same as copy_octets for a place behind the first byte: the last bytes go first. A
 // text that takes in others at its front moves so too.
@@ -96,23 +122,19 @@ let copy_words_back : bytes -> u32 -> u32 -> u32 -> u32 :=
       copy_words_back m (from - 4) (to - 4) (count - 1)
     )
 
-// Two parts of a size that share no byte.
+// The two ranges share no byte. Use the same scratch space for each full
+// block, then copy only the remaining bytes, even for a partial word.
 let trade_bytes : bytes -> u32 -> u32 -> u32 -> u32 :=
   | m one other count -> match count with
-    | _ when count < 4 -> trade_rest m one other count
-    | _ -> (
-      let word := get4 (m, one);
-      let _    := put4 (m, one, get4 (m, other));
-      let _    := put4 (m, other, word);
-      trade_bytes m (one + 4) (other + 4) (count - 4)
-    )
-
-let trade_rest : bytes -> u32 -> u32 -> u32 -> u32 :=
-  | m one other count -> match count with
     | 0 -> 0
+    | _ when count < turn_room -> (
+      let _ := copy_octets m one machine_number_base count;
+      let _ := copy_octets m other one count;
+      copy_octets m machine_number_base other count
+    )
     | _ -> (
-      let octet := get (m, one);
-      let _     := put (m, one, get (m, other));
-      let _     := put (m, other, octet);
-      trade_rest m (one + 1) (other + 1) (count - 1)
+      let _ := copy_words m one machine_number_base (turn_room / 4);
+      let _ := copy_words m other one (turn_room / 4);
+      let _ := copy_words m machine_number_base other (turn_room / 4);
+      trade_bytes m (one + turn_room) (other + turn_room) (count - turn_room)
     )

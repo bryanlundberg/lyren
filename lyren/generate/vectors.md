@@ -102,9 +102,13 @@ value (2, 2, 7, 11)
   is a cut to 0.
 - **Moving.** `vector.turn` and `vector.pour`, in [vector_turns.lyr](vector_turns.lyr), run
   their numbers in order and then lend the vectors. No type of an element matters to
-  [the runtime](runtime_turns.lyr), which moves bytes. A `turn` puts the shorter part aside
-  if it has at most 200 bytes, moves the longer one and puts the shorter one back. Else as
-  much of the longer part as the shorter one has goes to its place, and the rest follows.
+  [the runtime](runtime_turns.lyr), which moves bytes. When the right part of a
+  `turn` is one or two words, the runtime saves it in locals and shifts the left
+  part backwards from the end. Otherwise it sets aside a part of at most 200 bytes
+  in the space for printing a number. When neither part fits, it exchanges
+  disjoint ranges in blocks of 200 bytes using that same space and turns the
+  remainder. [Packed bytes](../../tests/next/vectors/turns.lyr) check unaligned
+  starts, partial blocks and the bytes on either side of the turn.
   A `pour` asks for all slots at once, as an append does, and copies one block.
 - **Writing.** `xs[i] := e;` checks i before it runs e, so a failure of either leaves
   the old element. It is dropped once the new one stands in its place. `xs` may be a
