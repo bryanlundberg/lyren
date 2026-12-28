@@ -312,6 +312,13 @@ unsupported `region`, also in some correct programs:
   `m := e;`, nor does what a `let`, `cell.replace m e` or a result takes from it. The order
   of the text is not always that of the run. So what a clause value or a future takes from
   such a place is in doubt, and what `cell.replace m e` gives if `e` uses `m`, too.
+- A write brings a box of an arena that the type of the place did not show yet, while
+  something else took the type of that place before the write. This is one rule for a
+  second name and for a value in flight. A second name is a loan in a local, or a clause
+  value, a future or a partial application that captured the place. In flight is what an
+  earlier part of the same expression gave or lent. Neither would tell of the new arena
+  later, see the [attacks](../../tests/soundness/ownership/renewed_behind_loan.lyr). An
+  operation that writes to a place notes the arena with `mark_place`, which asks for both.
 - A call that may write, in a scope of a local arena or with a value that
   keeps one, may store a box in an older cell that it is lent or, unless it
   is a declared function, in one that it captured. So may an `await`. A

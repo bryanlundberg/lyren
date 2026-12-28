@@ -499,18 +499,36 @@ let name_arenas : bytes -> bytes -> u32 -> u32 -> u32 :=
       name_arenas b e (index + 1) at
     )
 
-// The place that an expression names may keep the arena of a word from here on.
+// The place that an expression names may keep the arena of a word from here on. Whoever
+// has a loan of it took its type before, and would not learn of an arena that is new.
 let mark_place : bytes -> bytes -> u32 -> u32 -> u32 :=
   | b e node word -> (
     let found := find_local b e (projected_place b e (unwrapped b node));
     let slot  := binding_row (found - 1) + 4;
+    let at    := node_start b node;
     match found with
       | 0 -> 0
       | _ -> (
-        let ty := load_word e slot;
-        store_word e slot (marked b e ty (loosened word) (node_start b node))
+        let ty   := load_word e slot;
+        let made := marked b e ty (loosened word) at;
+        match true with
+          | _ when made = ty                -> 0
+          | _ when lent_elsewhere e found 0 -> unclear_region e reason_write_arena at
+          | _ when lent_in_flight e found 0 -> unclear_region e reason_write_arena at
+          | _                               -> store_word e slot made
       )
   )
+
+// Whether an earlier part of the expression around a write has a loan of the place: a
+// value that it gave, or an argument that a call lends, which only the local notes.
+let lent_in_flight : bytes -> u32 -> u32 -> bool :=
+  | e found i -> match true with
+    | _ when 0 < get (e, binding_row (found - 1) + 9) -> true
+    | _ when opposite (i < loan_count e)              -> false
+    | _ when opposite (loan_holder e i = held_by_value) ->
+      lent_in_flight e found (i + 1)
+    | _ when lent_name (loan_place e i) = found -> true
+    | _                                         -> lent_in_flight e found (i + 1)
 
 // The type of the value that a use of a local gives. One that owns an arena
 // takes it along when it moves. After an earlier use other values may hold
