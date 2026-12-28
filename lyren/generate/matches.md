@@ -70,4 +70,6 @@ the subject. [Guards](guards.md) have a page of their own.
   of its own scope. Where that is not the end of the arm, and one arm moves the value
   while another keeps it, the kept one goes on behind the match with a word that
   says which arm ran, and its drop asks that word, see [perhaps.lyr](perhaps.lyr).
-  A move out of an attempt is unsupported.
+  Moves of outer owners inside an attempt or `defer` are tracked across the protected
+  group with a cell so outer drops stay in their original scope order, see
+  [failure handlers](lowering.md).

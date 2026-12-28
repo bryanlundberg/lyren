@@ -89,6 +89,7 @@ let hold_rows : bytes -> u32 -> u32 -> u32 -> u32 :=
       let found := entry_row g entry (given_word g 0);
       let _     := match found with
         | 0 -> 0
+        | _ when row_watched g (found - 1) -> 0
         | _ -> hold_row g (found - 1) (unwind_operand g entry) at;
       hold_rows g (entry + 1) last at
     )
@@ -116,12 +117,16 @@ let sort_rows : bytes -> u32 -> u32 -> u32 :=
   | g row arms -> match row < given_word g 0 with
     | false -> 0
     | true  -> (
-      let moved := row_word g row 12;
-      let kind  := match true with
-        | _ when moved = 0    -> kept_by_all
-        | _ when moved = arms -> moved_by_every
-        | _                   -> moved_by_some;
-      let _ := set_row g row 12 kind;
+      let _ := match row_watched g row with
+        | true  -> 0
+        | false -> (
+          let moved := row_word g row 12;
+          let kind  := match true with
+            | _ when moved = 0    -> kept_by_all
+            | _ when moved = arms -> moved_by_every
+            | _                   -> moved_by_some;
+          set_row g row 12 kind
+        );
       sort_rows g (row + 1) arms
     )
 
@@ -144,7 +149,7 @@ let drop_arm : bytes -> u32 -> u32 -> u32 :=
     match handing g with
       | false -> drop_down g (unwind_count g) floor at
       | true  -> (
-        let count := given_word g 0 - given_word g 4;
+        let count := unwatched_rows g (given_word g 4);
         let _     := drop_down g (unwind_count g) (floor + count) at;
         match ty = type_never with
           | true  -> 0
@@ -164,6 +169,8 @@ let hand_back : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
       let found := entry_row g entry (given_word g 0);
       match found with
         | 0 -> hand_back g ty (entry + 1) last held at
+        | _ when row_watched g (found - 1) ->
+          hand_back g ty (entry + 1) last held at
         | _ -> (
           let row := found - 1;
           let _   := match row_word g row 12 = moved_by_some with
@@ -203,20 +210,25 @@ let take_back : bytes -> u32 -> u32 -> u32 :=
       let local := row_word g row 0;
       let last  := row_word g row 4;
       let place := unwind_record (last % local_changes);
-      let _     := match row_word g row 12 with
-        | 0 -> (
-          let _ := store_word g place (row_word g row 8);
-          set_owner g row last
+      let _     := match row_watched g row with
+        | true  -> (
+          let _ := forget_entry g (last % local_changes);
+          set_owner g row 0
         )
-        | 1 -> 0
-        | _ -> (
-          let action := row_word g row 8;
-          let first  := read_kept g row (local_operand g local) action at;
-          let _      := store_word g place (action + unwind_perhaps);
-          let oldest := 65536 - last % local_changes;
-          let _      := set_given g 24 (larger (given_word g 24) oldest);
-          store_word g (place + 4) first
-        );
+        | false -> match row_word g row 12 with
+          | 0 -> (
+            let _ := store_word g place (row_word g row 8);
+            set_owner g row last
+          )
+          | 1 -> 0
+          | _ -> (
+            let action := row_word g row 8;
+            let first  := read_kept g row (local_operand g local) action at;
+            let _      := store_word g place (action + unwind_perhaps);
+            let oldest := 65536 - last % local_changes;
+            let _      := set_given g 24 (larger (given_word g 24) oldest);
+            store_word g (place + 4) first
+          );
       take_back g (row + 1) at
     )
 
@@ -265,16 +277,20 @@ let left_since : bytes -> u32 -> u32 -> bool :=
 // that already made an outer owner conditional needs a separate flag.
 let restore_attempt : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> bool -> bool :=
   | g inner_floor noted left status at past -> (
-    let seen := noted / 65536;
-    let from := given_word g 4;
-    let stop := given_word g 0;
+    let seen      := noted / 65536;
+    let from      := given_word g 4;
+    let stop      := given_word g 0;
+    let unwatched := unwatched_rows g from;
     match true with
       | _ when generation_failed g -> false
       | _ when past                -> true
       | _ when seen < left + 1     -> false
-      | _ when 0 < pause_register g 24   -> true
-      | _ when stop + left < from + seen -> true
-      | _ -> keep_moved g (stop + left - seen) stop inner_floor seen status at
+      | _ when 0 < pause_register g 24 -> true
+      | _ when unwatched + left < seen -> true
+      | _ -> (
+        let start := nth_unwatched g from (unwatched + left - seen);
+        keep_moved g start stop inner_floor seen status at
+      )
   )
 
 // Before this move there were remaining outer entries. A failure with
@@ -289,6 +305,8 @@ let keep_moved : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> bool :=
         let entry  := row_word g row 4 % local_changes;
         let action := row_word g row 8;
         match true with
+          | _ when 0 < watched_cell g entry ->
+            keep_moved g (row + 1) stop floor remaining status at
           | _ when local = no_local          -> true
           | _ when floor < entry             -> true
           | _ when 0 < unwind_action g entry -> true
@@ -318,4 +336,313 @@ let bind_moved : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
     let _     := name_words g operand count;
     let _     := emit_text g ");";
     first
+  )
+
+// Outer entries moved inside a match within an attempt or defer are tracked by a
+// non-owning cell initialized to 1 before the protected group and cleared to 0 on move.
+// watched_need marks entries discovered in pass 1 that need a cell in pass 2.
+let watched_need := 65535
+
+let watched_slot : u32 -> u32 :=
+  | entry -> generate_watched_base + (entry - 1) * 4
+
+let watched_cell : bytes -> u32 -> u32 :=
+  | g entry -> match entry with
+    | 0 -> 0
+    | _ -> load_word g (watched_slot entry)
+
+let set_watched : bytes -> u32 -> u32 -> u32 :=
+  | g entry cell -> match entry with
+    | 0 -> 0
+    | _ -> store_word g (watched_slot entry) cell
+
+let row_watched : bytes -> u32 -> bool :=
+  | g row -> 0 < watched_cell g (row_word g row 4 % local_changes)
+
+// Move a local, clearing its tracking cell if an enclosing attempt watches it.
+let mark_moved : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | g index last action at -> (
+    let entry := last % local_changes;
+    let cell  := watched_cell g entry;
+    let _     := match true with
+      | _ when cell = 0            -> 0
+      | _ when cell = watched_need -> 0
+      | _ -> (
+        let _ := reserve_wildcard g at;
+        let _ := emit_on_line g 0 "let _ := cell_set m ";
+        let _ := emit_variable g cell;
+        emit_text g " 0;"
+      );
+    let _ := note_moved g index last action at;
+    let _ := forget_entry g entry;
+    store_word g (local_record index + 12) 0
+  )
+
+let mark_outer_watched : bytes -> u32 -> u32 :=
+  | g row -> match row < given_word g 0 with
+    | false -> 0
+    | true  -> (
+      let floor  := load_word g generate_attempt % 65536;
+      let local  := row_word g row 0;
+      let entry  := row_word g row 4 % local_changes;
+      let action := row_word g row 8;
+      let _      := match true with
+        | _ when floor < entry            -> 0
+        | _ when 0 < watched_cell g entry -> 0
+        | _ when local = no_local         -> 0
+        | _ when may_be_gone action       -> 0
+        | _                               -> set_watched g entry watched_need;
+      mark_outer_watched g (row + 1)
+    )
+
+let unwatched_rows : bytes -> u32 -> u32 :=
+  | g row -> match row < given_word g 0 with
+    | false -> 0
+    | true  -> match row_watched g row with
+      | true  -> unwatched_rows g (row + 1)
+      | false -> 1 + unwatched_rows g (row + 1)
+
+let nth_unwatched : bytes -> u32 -> u32 -> u32 :=
+  | g row skip -> match row < given_word g 0 with
+    | false -> row
+    | true  -> match row_watched g row with
+      | true  -> nth_unwatched g (row + 1) skip
+      | false -> match skip with
+        | 0 -> row
+        | _ -> nth_unwatched g (row + 1) (skip - 1)
+
+let clear_watched_rows : bytes -> u32 -> u32 :=
+  | g row -> match row < given_word g 0 with
+    | false -> 0
+    | true  -> (
+      let _ := match row_watched g row with
+        | false -> 0
+        | true  -> (
+          let _ := forget_entry g (row_word g row 4 % local_changes);
+          set_owner g row 0
+        );
+      clear_watched_rows g (row + 1)
+    )
+
+let count_unwatched : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | g floor entry count -> match floor < entry with
+    | false -> count
+    | true  -> match true with
+      | _ when unwind_action g entry = 0 ->
+        count_unwatched g floor (entry - 1) count
+      | _ when 0 < watched_cell g entry  ->
+        count_unwatched g floor (entry - 1) count
+      | _ -> count_unwatched g floor (entry - 1) (count + 1)
+
+let has_needed_watch : bytes -> u32 -> u32 -> u32 -> bool :=
+  | g row high low -> match row < given_word g 0 with
+    | false -> false
+    | true  -> (
+      let entry := row_word g row 4 % local_changes;
+      match true with
+        | _ when entry < low + 1 -> has_needed_watch g (row + 1) high low
+        | _ when high < entry    -> has_needed_watch g (row + 1) high low
+        | _ when watched_cell g entry = watched_need -> true
+        | _ -> has_needed_watch g (row + 1) high low
+    )
+
+let clear_needed_watch : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | g row low high -> match row < given_word g 0 with
+    | false -> 0
+    | true  -> (
+      let entry := row_word g row 4 % local_changes;
+      let _     := match true with
+        | _ when entry < low + 1 -> 0
+        | _ when high < entry    -> 0
+        | _ when watched_cell g entry = watched_need -> set_watched g entry 0
+        | _                                          -> 0;
+      clear_needed_watch g (row + 1) low high
+    )
+
+let can_watch_rows : bytes -> u32 -> u32 -> u32 -> bool :=
+  | g row low high -> match row < given_word g 0 with
+    | false -> true
+    | true  -> (
+      let local  := row_word g row 0;
+      let entry  := row_word g row 4 % local_changes;
+      let action := row_word g row 8;
+      match true with
+        | _ when entry < low + 1    -> can_watch_rows g (row + 1) low high
+        | _ when high < entry       -> can_watch_rows g (row + 1) low high
+        | _ when local = no_local   -> false
+        | _ when may_be_gone action -> false
+        | _                         -> can_watch_rows g (row + 1) low high
+    )
+
+let restore_enclose_rows : bytes -> u32 -> u32 :=
+  | g row -> match row < given_word g 0 with
+    | false -> 0
+    | true  -> (
+      let local := row_word g row 0;
+      let last  := row_word g row 4;
+      let entry := last % local_changes;
+      let place := unwind_record entry;
+      let _     := match local = no_local with
+        | true  -> 0
+        | false -> (
+          let _ := store_word g (local_record local + 12) last;
+          let _ := store_word g place (row_word g row 8);
+          store_word g (place + 4) (local_operand g local)
+        );
+      restore_enclose_rows g (row + 1)
+    )
+
+let alloc_watched_rows : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | g row low high at -> match row < given_word g 0 with
+    | false -> 0
+    | true  -> (
+      let entry := row_word g row 4 % local_changes;
+      let cell  := watched_cell g entry;
+      let _     := match true with
+        | _ when generation_failed g -> 0
+        | _ when entry < low + 1     -> 0
+        | _ when high < entry        -> 0
+        | _ when cell = 0 -> (
+          let _   := note_cell_use g uses_read;
+          let var := fresh_variable g at;
+          let _   := emit_binding g var;
+          let _   := emit_text    g "cell_new m 0 1;";
+          set_watched g entry var
+        )
+        | _ when cell = watched_need -> (
+          let _   := note_cell_use g uses_read;
+          let var := fresh_variable g at;
+          let _   := emit_binding g var;
+          let _   := emit_text    g "cell_new m 0 1;";
+          set_watched g entry var
+        )
+        | _                          -> 0;
+      alloc_watched_rows g (row + 1) low high at
+    )
+
+let bind_watched_rows : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | g row low high at -> match row < given_word g 0 with
+    | false -> 0
+    | true  -> (
+      let entry := row_word g row 4 % local_changes;
+      let cell  := watched_cell g entry;
+      let _     := match true with
+        | _ when entry < low + 1     -> 0
+        | _ when high < entry        -> 0
+        | _ when cell = 0            -> 0
+        | _ when cell = watched_need -> 0
+        | _ -> (
+          let _ := set_watched g entry 0;
+          match generation_failed g with
+            | true  -> 0
+            | false -> (
+              let action := row_word g row 8;
+              let old    := unwind_operand g entry;
+              match names_literal g action old with
+                | true  -> (
+                  let _ := reserve_wildcard g at;
+                  let _ := emit_on_line g 0 "let _ := cell_drop m ";
+                  let _ := emit_variable g cell;
+                  emit_byte g 59
+                )
+                | false -> (
+                  let first := bind_watched g cell old action at;
+                  let place := unwind_record entry;
+                  let _     := store_word g place (action + unwind_perhaps);
+                  let _     := store_word g (place + 4) first;
+                  set_given g 24 (larger (given_word g 24) (65536 - entry))
+                )
+            )
+        );
+      bind_watched_rows g (row + 1) low high at
+    )
+
+let bind_watched : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | g cell operand action at -> (
+    let count := dropped_words action;
+    let first := begin_words g (count + 1) at;
+    let _     := emit_text     g "(cell_read m ";
+    let _     := emit_variable g cell;
+    let _     := name_words g operand count;
+    let _     := emit_text g ");";
+    let _     := reserve_wildcard g at;
+    let _     := emit_on_line g 0 "let _ := cell_drop m ";
+    let _     := emit_variable g cell;
+    let _     := emit_byte     g 59;
+    first
+  )
+
+let clear_bound_above : bytes -> u32 -> u32 :=
+  | g number -> match number < 64 with
+    | false -> 0
+    | true  -> (
+      let _ := put (g, bound_mark number, 0);
+      clear_bound_above g (number + 1)
+    )
+
+let enclose_mark_base  := 46812
+
+let enclose_mark_limit := 32
+
+let push_enclose_mark : bytes -> bool :=
+  | g -> (
+    let depth := load_word g enclose_mark_base;
+    match depth < enclose_mark_limit with
+      | false -> false
+      | true  -> (
+        let base := enclose_mark_base + 4 + depth * 72;
+        let _    := store_word g base (output_size g);
+        let _    := store_word g (base + 4)  (load_word      g 36);
+        let _    := store_word g (base + 8)  (load_word      g 40);
+        let _    := store_word g (base + 12) (load_word      g generate_flat_words);
+        let _    := store_word g (base + 16) (load_word      g generate_call_rooms);
+        let _    := store_word g (base + 20) (part_word      g 12);
+        let _    := store_word g (base + 24) (pause_register g 4);
+        let _    := store_word g (base + 28) (pause_register g 8);
+        let _    := store_word g (base + 32) (pause_register g 24);
+        let _    := store_word g (base + 36) (local_count  g);
+        let _    := store_word g (base + 40) (unwind_count g);
+        let _    := store_word g (base + 44) (unwind_floor g);
+        let _    := store_word g (base + 48) (task_register g 0);
+        let _    := store_word g (base + 52) (load_word     g task_awaited_count);
+        let _    := store_word g (base + 56) (load_word     g generate_never_seen);
+        let _    := store_word g (base + 60) (load_word     g 68);
+        let _    := store_word g (base + 64) (load_word     g 84);
+        let _    := store_word g (base + 68) (load_word     g 88);
+        let _    := store_word g enclose_mark_base (depth + 1);
+        true
+      )
+  )
+
+let pop_enclose_mark : bytes -> bool -> u32 :=
+  | g pushed -> match pushed with
+    | false -> 0
+    | true  -> store_word g enclose_mark_base (load_word g enclose_mark_base - 1)
+
+let restore_enclose_mark : bytes -> u32 :=
+  | g -> (
+    let depth := load_word g enclose_mark_base - 1;
+    let base  := enclose_mark_base + 4 + depth * 72;
+    let start := load_word g base;
+    let vars  := load_word g (base + 4);
+    let _     := restart_arms g start (load_word g (base + 24))
+      (load_word g (base + 28));
+    let _ := set_pause_register g 24 (load_word g (base + 32));
+    let _ := set_part g 12 (load_word g (base + 20));
+    let _ := store_word g 36 vars;
+    let _ := clear_bound_above g (vars + 1);
+    let _ := store_word g 40 (load_word g (base + 8));
+    let _ := store_word g generate_flat_words (load_word g (base + 12));
+    let _ := store_word g generate_call_rooms (load_word g (base + 16));
+    let _ := store_word g 20 (load_word g (base + 36));
+    let _ := store_word g 28 (load_word g (base + 40));
+    let _ := store_word g 32 (load_word g (base + 44));
+    let _ := set_task_register g 0 (load_word g (base + 48));
+    let _ := store_word g task_awaited_count  (load_word g (base + 52));
+    let _ := store_word g generate_never_seen (load_word g (base + 56));
+    let _ := store_word g 68 (load_word g (base + 60));
+    let _ := store_word g 84 (load_word g (base + 64));
+    let _ := store_word g 88 (load_word g (base + 68));
+    let _ := store_word g generate_failure_base 0;
+    store_word g (generate_failure_base + 4) 0
   )

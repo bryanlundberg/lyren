@@ -414,3 +414,188 @@ let possibly_moved := (
     message := "An earlier failure can leave x live for cleanup only.",
   ),
 )
+
+// A function with defer can return its owned input from one arm of a match and keep
+// it in another. See #4760.
+let defer_match_owned_input := (
+  id := "MEM.SHARE.262",
+  source := raw """
+    let f : string -> u32 -> string / log :=
+      | s n -> (
+        let _ := with defer (log "left");
+        match n with
+          | 0 -> s
+          | _ -> "${s}b"
+      )
+
+    let main :=
+      | () -> (f "a" 0, f "a" 1)
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (
+    status := pass,
+    trace := ("left", "left"),
+    value := "(\"a\", \"ab\")",
+    native := pass,
+  ),
+)
+
+// Visible drops stay in reverse binding order after defer across kept arms and
+// failures before or after a move inside a match arm.
+let defer_match_drop_order := (
+  id := "MEM.SHARE.263",
+  source := raw """
+    let token := new u32
+
+    let drop : token -> () / log :=
+      | (token n) -> log "closed ${n}"
+
+    let fail_if : bool -> () / fail u32 :=
+      | true  -> fail 7
+      | false -> ()
+
+    let pick : arc token -> u32 -> arc token / log, alloc, fail oom, fail u32 :=
+      | s n -> (
+        let _ := with defer (log "left");
+        match n with
+          | 0 -> (
+            fail_if true;
+            s
+          )
+          | 1 -> (
+            let t := s;
+            fail_if true;
+            t
+          )
+          | 2 -> s
+          | _ -> arc.new (token 9)
+      )
+
+    let main :=
+      | () -> (
+        let _ := with (attempt u32) (pick (arc.new (token 1)) 0);
+        let _ := with (attempt u32) (pick (arc.new (token 2)) 1);
+        let _ := with (attempt u32) (pick (arc.new (token 3)) 2);
+        let _ := with (attempt u32) (pick (arc.new (token 4)) 3);
+        u32 0
+      )
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (
+    status := pass,
+    trace := (
+      "left",
+      "closed 1",
+      "closed 2",
+      "left",
+      "left",
+      "closed 3",
+      "left",
+      "closed 4",
+      "closed 9",
+    ),
+    value := "0",
+    native := pass,
+  ),
+)
+
+// Nested defers preserve drop order for owners bound outside both defers and between
+// them when a match arm moves one of them.
+let nested_defer_match_moves := (
+  id := "MEM.SHARE.264",
+  source := raw """
+    let token := new u32
+
+    let drop : token -> () / log :=
+      | (token n) -> log "closed ${n}"
+
+    let f : arc token -> u32 -> arc token / log, alloc, fail oom :=
+      | s n -> (
+        let _ := with defer (log "outer");
+        let x := arc.new (token 50);
+        let _ := with defer (log "inner");
+        match n with
+          | 0 -> s
+          | 1 -> x
+          | _ -> arc.new (token 99)
+      )
+
+    let main :=
+      | () -> (
+        let _ := f (arc.new (token 1)) 0;
+        let _ := f (arc.new (token 2)) 1;
+        let _ := f (arc.new (token 3)) 2;
+        u32 0
+      )
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (
+    status := pass,
+    trace := (
+      "inner",
+      "closed 50",
+      "outer",
+      "closed 1",
+      "inner",
+      "outer",
+      "closed 2",
+      "closed 50",
+      "inner",
+      "closed 50",
+      "outer",
+      "closed 3",
+      "closed 99",
+    ),
+    value := "0",
+    native := pass,
+  ),
+)
+
+// A direct attempt whose match conditionally moves an outer owner drops only what
+// stayed unmoved, after the caller's code behind the attempt.
+let attempt_match_outer_move := (
+  id := "MEM.SHARE.265",
+  source := raw """
+    let token := new u32
+
+    let drop : token -> () / log :=
+      | (token n) -> log "closed ${n}"
+
+    let f : arc token -> arc token -> u32 -> result (arc token) u32 / log :=
+      | s alt n -> (
+        let r := with attempt (
+          match n with
+            | 0 -> s
+            | 1 -> fail 7
+            | _ -> alt
+        );
+        log "after";
+        r
+      )
+
+    let main :=
+      | () -> (
+        let _ := f (arc.new (token 1)) (arc.new (token 91)) 0;
+        let _ := f (arc.new (token 2)) (arc.new (token 92)) 1;
+        let _ := f (arc.new (token 3)) (arc.new (token 93)) 2;
+        u32 0
+      )
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (
+    status := pass,
+    trace := (
+      "after",
+      "closed 91",
+      "closed 1",
+      "after",
+      "closed 92",
+      "closed 2",
+      "after",
+      "closed 3",
+      "closed 93",
+    ),
+    value := "0",
+    native := pass,
+  ),
+)

@@ -361,11 +361,10 @@ let attempt_within :
     let (noted, further, outer, node) := enter_failures g asked;
     let before := task_register g 0;
     let mark   := load_word g task_awaited_count;
-    let (status, _) := begin_step g at;
-    let kept := match node_kind b scope = tree_scope with
+    let kept   := match node_kind b scope = tree_scope with
       | true  -> node_detail b scope = scope_keeps
       | false -> false;
-    let (ty, lost) := enclose g b protected rest trailing kept status;
+    let (ty, lost, status) := enclose g b protected rest trailing kept at;
     let raised := raised_types g;
     let flags  := load_word g (generate_failure_base + 4);
     let _      := leave_failures g noted further outer node;
@@ -399,22 +398,95 @@ let attempt_within :
       | _                          -> (type_result_base + ty, status)
   )
 
-// Lower what a handler protects in its group. The caller has bound status and the two
-// variables behind it, and the group gives all three. Return the type of the value and
-// whether an owner from outside moved in it. The variable status reaches what the value
-// does.
-let enclose : bytes -> bytes -> u32 -> bool -> bool -> bool -> u32 -> (u32, bool) :=
-  | g b protected rest trailing kept status -> (
-    let floor       := unwind_floor g;
+// Lower what a handler protects in its group. Return the type of the value,
+// whether an untracked outer move occurred, and the status variable. When a
+// match inside the group moves an outer entry owned by this attempt, replay once
+// with tracking cells allocated before the group.
+let enclose :
+  bytes -> bytes -> u32 -> bool -> bool -> bool -> u32 -> (u32, bool, u32) :=
+  | g b protected rest trailing kept at -> (
+    let pushed      := push_enclose_mark g;
     let inner_floor := unwind_count g;
+    let floor       := unwind_floor g;
     let groups      := load_word g 40;
     let flat        := load_word g generate_flat_words;
-    let outer_given := open_given g 0;
-    let _           := set_given g 8 (local_count g);
     let prev_left   := given_word g 24;
+    let outer_given := open_given g 0;
+    let from        := given_word g 4;
+    let _           := set_given g 8 (local_count g);
     let _           := set_given g 24 0;
     let around      := enter_attempt g inner_floor;
-    let _           := emit_byte g 40;
+    let outer_floor := around % 65536;
+    let (status1, ty1, more1, left1, noted1, gone1, wr1, wp1) :=
+      enclose_once g b protected rest trailing inner_floor floor groups flat prev_left
+        at;
+    let _          := enter_attempt g around;
+    let need_outer := has_needed_watch g from outer_floor 0;
+    let need_here  := has_needed_watch g from inner_floor outer_floor;
+    let replay     := match true with
+      | _ when generation_failed g -> false
+      | _ when opposite pushed     -> false
+      | _ when need_outer          -> false
+      | _ when opposite need_here  -> false
+      | _                          -> can_watch_rows g from outer_floor inner_floor;
+    let (ty, lost, status) := match true with
+      | _ when generation_failed g -> (
+        let _ := clear_needed_watch g from 0 inner_floor;
+        (ty1, false, status1)
+      )
+      | _ when need_outer -> (
+        let _ := clear_needed_watch g from outer_floor inner_floor;
+        (ty1, false, status1)
+      )
+      | _ when replay     ->
+        enclose_replay g b protected rest trailing kept from outer_floor inner_floor
+          floor groups prev_left around at
+      | _ -> (
+        let _    := clear_needed_watch g from outer_floor inner_floor;
+        let _    := leave_wrapper g false (opposite kept) status1 (status1 + 1) wr1 wp1;
+        let _    := check_attempt g status1 (node_start b protected);
+        let _    := set_region g status1 more1;
+        let lost := restore_attempt g inner_floor noted1 left1 status1
+          (node_start b protected) gone1;
+        (ty1, lost, status1)
+      );
+    let _ := pop_enclose_mark g pushed;
+    let _ := close_given g outer_given;
+    (ty, lost, status)
+  )
+
+let enclose_replay :
+  bytes -> bytes -> u32 -> bool -> bool -> bool -> u32 -> u32 -> u32 -> u32 -> u32 ->
+    u32 -> u32 -> u32 -> (u32, bool, u32) :=
+  | g b protected rest trailing kept from outer_floor inner_floor floor groups prev_left
+    around at -> (
+    let _ := restore_enclose_mark g;
+    let _ := restore_enclose_rows g from;
+    let _ := set_given g 24 0;
+    let _ := alloc_watched_rows g from outer_floor inner_floor at;
+    let _ := enter_attempt g inner_floor;
+    let (status2, ty2, more2, left2, noted2, gone2, wr2, wp2) :=
+      enclose_once g b protected rest trailing inner_floor floor groups
+        (load_word g generate_flat_words) prev_left at;
+    let _    := enter_attempt g around;
+    let _    := bind_watched_rows g from outer_floor inner_floor at;
+    let _    := leave_wrapper g false (opposite kept) status2 (status2 + 1) wr2 wp2;
+    let _    := check_attempt g status2 (node_start b protected);
+    let _    := set_region g status2 more2;
+    let lost := match 0 < pause_register g 24 with
+      | true  -> true
+      | false ->
+        restore_attempt g inner_floor noted2 left2 status2 (node_start b protected)
+          gone2;
+    (ty2, lost, status2)
+  )
+
+let enclose_once :
+  bytes -> bytes -> u32 -> bool -> bool -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 ->
+    (u32, u32, u32, u32, u32, bool, u32, u32) :=
+  | g b protected rest trailing inner_floor floor groups flat prev_left at -> (
+    let (status, _) := begin_step g at;
+    let _ := emit_byte g 40;
     let (reached, past) := enter_wrapper g false status (status + 1);
     let _     := store_word g 32 inner_floor;
     let _     := store_word g 40 (groups + 1);
@@ -424,23 +496,15 @@ let enclose : bytes -> bytes -> u32 -> bool -> bool -> bool -> u32 -> (u32, bool
     let _     := set_task_register g 8 tasks;
     let more  := value_region g ty operand;
     let _     := finish_group g b ty operand (groups + 1);
-    let left  := count_entries g (load_word g generate_entry_floor) inner_floor 0;
-    let noted := enter_attempt g around;
+    let left  := count_unwatched g (load_word g generate_entry_floor) inner_floor 0;
+    let noted := load_word g generate_attempt;
     let gone  := left_since g inner_floor prev_left;
     let _     := store_word g 40 groups;
     let _     := store_word g 32 floor;
     let _     := store_word g 36 (status + 2);
     let _     := store_word g generate_flat_words flat;
     let _     := emit_on_line g 0 ");";
-    // An ordinary attempt propagates cancellation immediately. The
-    // protected rest of defer propagates it after its work in lower_steps.
-    let _    := leave_wrapper g false (opposite kept) status (status + 1) reached past;
-    let _    := check_attempt g status (node_start b protected);
-    let _    := set_region g status more;
-    let lost := restore_attempt g inner_floor noted left status
-      (node_start b protected) gone;
-    let _ := close_given g outer_given;
-    (ty, lost)
+    (status, ty, more, left, noted, gone, reached, past)
   )
 
 // The type of a text literal that is the whole body and lends its text.

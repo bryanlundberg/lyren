@@ -629,8 +629,7 @@ function, a parameter of a sum or a record that only a later argument or a later
 tells, a type parameter that stands for a loan that the list of type parameters above
 leaves out, as `ref (array t n)`, `cell a` by value before an argument gives `a` its
 type, `decide`, an equality of anything but integers and bools or as a
-value, an [attempt](lowering.md) with a match that makes an outer drop
-conditional, `==` and `!=`, since [chapter
+value, `==` and `!=`, since [chapter
 10](../.x/spec/10-elaboration.md#binding-update-and-equality) gives this dialect no
 default `==`, a chain such as `a < b < c`, an order on anything but numbers and the
 other operators, `/` of integers, `float 16` and `float 128`, a floating number in a

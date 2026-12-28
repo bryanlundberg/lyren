@@ -87,9 +87,10 @@ let hand_on : bytes -> u32 -> u32 -> bool -> u32 :=
     | true  -> (
       let local := row_word g row 0;
       let last  := row_word g row 4;
-      let kept  := match back with
-        | true  -> row_word g row 12 = kept_by_all
-        | false -> false;
+      let kept  := match true with
+        | _ when row_watched g row -> false
+        | _ when back              -> row_word g row 12 = kept_by_all
+        | _                        -> false;
       let _ := match kept with
         | true  -> 0
         | false -> note_moved g local last (row_word g row 8) (row_word g row 16);
@@ -152,6 +153,7 @@ let hold_given : bytes -> u32 -> u32 -> u32 -> u32 :=
       let found := find_given g local (given_word g 0);
       let _     := match found with
         | 0 -> 0
+        | _ when row_watched g (found - 1) -> 0
         | _ -> (
           let mutable := row_word g (found - 1) 4 / local_changes * local_changes;
           let action  := row_word g (found - 1) 8;
@@ -177,9 +179,10 @@ let restore_rows : bytes -> u32 -> u32 -> u32 :=
   | g row ended -> match row < given_word g 0 with
     | false -> 0
     | true  -> (
-      let _ := match given_word g 12 with
-        | 0 -> restore_row g row ended
-        | _ -> set_owner g row 0;
+      let _ := match true with
+        | _ when given_word g 12 = 0 -> restore_row g row ended
+        | _ when row_watched g row   -> restore_row g row ended
+        | _                          -> set_owner g row 0;
       restore_rows g (row + 1) ended
     )
 
@@ -213,33 +216,42 @@ let give_rows : bytes -> bool :=
       | _ when generation_failed g -> false
       | _ when from = count        -> false
       | _ -> (
-        let at     := row_word g from 16;
-        let oldest := oldest_given g from (unwind_count g);
-        let ready  := match true with
-          | _ when oldest < load_word g generate_attempt % 65536 + 1 -> false
-          | _ when moved_by_all g from -> held_apart g (unwind_count g) oldest = 0
-          | _                          -> false;
-        let whole := match true with
-          | _ when ready               -> true
-          | _ when given_word g 16 = 0 -> hand_rows g from at
-          | _ when oldest < load_word g generate_attempt % 65536 + 1 -> false
-          | _ -> (
-            let _ := give_locals g 0 0 at;
-            match held_apart g (unwind_count g) 0 with
-              | 0 -> true
-              | _ -> hand_rows g from at
-          );
-        match whole with
-          | false -> (
-            let _ := lacking g lacking_expression at;
+        let _ := mark_outer_watched g from;
+        match unwatched_rows g from with
+          | 0 -> (
+            let _ := clear_watched_rows g from;
             false
           )
-          | true  -> (
-            let _ := give_up g from;
-            let _ := match handing g with
-              | true  -> 0
-              | false -> set_given g 12 1;
-            opposite (generation_failed g)
+          | _ -> (
+            let at     := row_word g from 16;
+            let oldest := oldest_given g from (unwind_count g);
+            let ready  := match true with
+              | _ when oldest < load_word g generate_attempt % 65536 + 1 -> false
+              | _ when moved_by_all g from ->
+                held_apart g (unwind_count g) oldest = 0
+              | _                          -> false;
+            let whole := match true with
+              | _ when ready               -> true
+              | _ when given_word g 16 = 0 -> hand_rows g from at
+              | _ when oldest < load_word g generate_attempt % 65536 + 1 -> false
+              | _ -> (
+                let _ := give_locals g 0 0 at;
+                match held_apart g (unwind_count g) 0 with
+                  | 0 -> true
+                  | _ -> hand_rows g from at
+              );
+            match whole with
+              | false -> (
+                let _ := lacking g lacking_expression at;
+                false
+              )
+              | true  -> (
+                let _ := give_up g from;
+                let _ := match handing g with
+                  | true  -> 0
+                  | false -> set_given g 12 1;
+                opposite (generation_failed g)
+              )
           )
       )
   )
@@ -265,23 +277,27 @@ let give_places : bytes -> u32 -> bool :=
       )
   )
 
-// The oldest unwind entry of the rows from row on, or least.
+// The oldest unwatched unwind entry of the rows from row on, or least.
 let oldest_given : bytes -> u32 -> u32 -> u32 :=
   | g row least -> match row < given_word g 0 with
     | false -> least
-    | true  -> (
-      let entry := row_word g row 4 % local_changes;
-      match entry < least with
-        | true  -> oldest_given g (row + 1) entry
-        | false -> oldest_given g (row + 1) least
-    )
+    | true  -> match row_watched g row with
+      | true  -> oldest_given g (row + 1) least
+      | false -> (
+        let entry := row_word g row 4 % local_changes;
+        match entry < least with
+          | true  -> oldest_given g (row + 1) entry
+          | false -> oldest_given g (row + 1) least
+      )
 
 let moved_by_all : bytes -> u32 -> bool :=
   | g row -> match row < given_word g 0 with
     | false -> true
-    | true  -> match row_word g row 12 = given_word g 20 with
-      | false -> false
+    | true  -> match row_watched g row with
       | true  -> moved_by_all g (row + 1)
+      | false -> match row_word g row 12 = given_word g 20 with
+        | false -> false
+        | true  -> moved_by_all g (row + 1)
 
 // How many live entries of the code around the match, from entry down to the one after
 // oldest, belong to no row.
@@ -322,7 +338,11 @@ let give_up : bytes -> u32 -> u32 :=
   | g row -> match row < given_word g 0 with
     | false -> 0
     | true  -> (
-      let _ := forget_entry g (row_word g row 4 % local_changes);
-      let _ := set_owner g row 0;
+      let _ := match row_watched g row with
+        | true  -> 0
+        | false -> (
+          let _ := forget_entry g (row_word g row 4 % local_changes);
+          set_owner g row 0
+        );
       give_up g (row + 1)
     )
