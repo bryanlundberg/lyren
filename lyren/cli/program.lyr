@@ -203,49 +203,6 @@ let native_program : u32 -> memory_choice -> bytes -> (u32, u32, product_state) 
       | _ -> (path, old, reused)
   )
 
-// Where the program of an input is, and its bytes or 0. The key beside a program has
-// the digest of these bytes, so a damaged one is made again, and then all of the
-// input. Two inputs can have one digest, and anybody can write such a pair. The
-// second one goes on to a place of its own, so nothing replaces a program that is
-// about to start.
-let kept_program : u32 -> [u32] -> (u32, u32) :=
-  | path input -> (
-    let key := optional (append path (literal ".key"));
-    match key with
-      | 0 -> (path, 0)
-      | _ when has_fields key 16 input -> (
-        let program := optional path;
-        match program with
-          | _ when same (slice key 0 16) (cache_key program 0 0) -> (path, program)
-          | _                                                    -> (path, 0)
-      )
-      | _                              -> kept_program (append path (literal "+")) input
-  )
-
-// Another command may make the same program now, from files with the same names.
-// So only one at a time writes here, and one that waited finds the program. The
-// lock ends with the process at the latest. The key comes last, so a program that
-// something has stopped has none.
-let make_program : u32 -> u32 -> [u32] -> (u32, u32) :=
-  | first object input -> (
-    let dir  := parent_dir first;
-    let _    := ensure_directory dir;
-    let lock := io_result (host_open (0, 0, buffer dir));
-    let _    := host_lock (lock, 2);
-    let (path, old) := kept_program first input;
-    let program := match length old with
-      | 0 -> (
-        let _       := publish_code path object;
-        let program := file path;
-        let key     := with_fields (cache_key program 0 0) input;
-        let _       := save (append path (literal ".key")) key;
-        program
-      )
-      | _ -> old;
-    let _ := host_close lock;
-    (path, program)
-  )
-
 // All that the program depends on: its source, its memory, the texts of the runtime and
 // the tools, each by the SHA-256 of its file. The first one is lyr itself, which decides
 // what checks a source. A Mac also has an SDK and a linker, which operation 47 of the
@@ -274,11 +231,6 @@ let named_tools : [bytes] -> [u32] -> [u32] :=
   | names input -> match names with
     | []             -> input
     | [unit, ..rest] -> named_tools rest [tool unit, ..input]
-
-let digest_of : [u32] -> u32 -> u32 :=
-  | input key -> match input with
-    | []              -> key
-    | [field, ..rest] -> digest_of rest (cache_key field key 0)
 
 let program_runtime : u32 -> u32 :=
   | _ -> file (sibling_path (literal "next_runtime"))
