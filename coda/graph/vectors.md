@@ -92,7 +92,7 @@ operation apart into the scalar ones of [number.lyr](number.lyr) and
 
 | Transition | Steps |
 | --- | --- |
-| `ld128`, `st128` | 1 |
+| A `v128` literal, `ld128`, `st128` | 1 |
 | `splat`, `lane`, `set_lane` | 2 |
 | `shuffle` | 5 |
 | `vand`, `vor`, `vxor` | 9 |

@@ -164,7 +164,7 @@ P=.work/release/coda+graph
 "$P/convert" < .work/sum.json | cmp - .work/sum.cw
 ```
 
-The second command writes Wire v1, and the last one is silent.
+The first `convert` writes Wire v1, and the last line is silent.
 
 `convert` verifies the module, so a refusal is the same line as that of `verify`. A module
 has one form in Wire v2. What comes from there comes back from Wire v1 with the same bytes,

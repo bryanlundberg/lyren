@@ -301,7 +301,8 @@ but each of them reads the whole module.
 
 ## Wire v1
 
-The tools still read [Wire v1](wire-v1.md), a JSON form of the same modules.
+The tools still read [Wire v1](wire-v1.md), a JSON form of most of what a module can say.
+It has no words for `wait`, `wake` and [trees](roots.md).
 
 ## Run a module
 

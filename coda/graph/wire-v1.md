@@ -2,16 +2,32 @@
 
 [Coda graphs](README.md) · [Wire v2](wire.md)
 
-The tools still read Wire v1, a JSON form of the modules that [Coda graphs](README.md)
-describes. The compilers write none of it, and it goes with the last step of
-[phase 5](../.x/spec/roadmap.md#the-order-of-phase-5). `coda_dis` prints such a
-module as text, and `convert` [translates it](wire.md#the-way-back). The
+The tools still read Wire v1, a JSON form of most of what [Coda graphs](README.md)
+describes. It has no words for `wait`, `wake` and [trees](roots.md). The compilers write
+none of it, and it goes with the last step of
+[phase 5](../.x/spec/roadmap.md#the-order-of-phase-5). `coda_dis` prints such a module as
+text, and `convert` [translates it](wire.md#the-way-back). The
 [crosswalk](../.x/spec/wire-v2-text.md#9-wire-v1-to-wire-v2-mnemonic-crosswalk-and-open-points)
 pairs the names that differ. Extensions to Wire v1 keep the version number and the meaning
 of existing modules. An older reader refuses `send`, `stop`, the
-[wide accesses](README.md#actions), [floats](floats.md), [references](references.md), [atomic
-forms](atomics.md) and [threads](threads.md) with `P8`, a memory of more than 255 pages
-with `P9`, and [start data](data.md) and [imports](imports.md) with `P4`.
+[wide accesses](README.md#actions), [floats](floats.md), [references](references.md),
+[atomic forms](atomics.md) and [threads](threads.md) with `P8`, a memory of more than 255
+pages with `P9`, and [start data](data.md) and [imports](imports.md) with `P4`.
+
+## Form
+
+Wire v1 uses JSON with one closed schema. Fields have a fixed order, the one in which
+`convert` writes them, so a reader needs only one byte of lookahead. All of them have to
+be there. Only `memory` and `room` can be left out, by a module without
+[actions](README.md#actions) that need them, and [`data`](data.md) and
+[`imports`](imports.md). Numbers are integers without fraction or exponent. Strings hold
+no escapes, since no name needs one.
+
+A literal is an instruction of its own here and defines a value, as in
+`["const","i32",n]`, or `["const","i64",low,high]` with the two halves. To see how an
+instruction is spelled, write it as text and translate it with `coda_asm` and `convert`.
+
+## Refusals
 
 For Wire v1 the reader checks the JSON first and stops at the first fault.
 The number after `@` counts the bytes before the one at which it stands.

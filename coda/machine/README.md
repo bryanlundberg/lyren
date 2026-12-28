@@ -215,8 +215,8 @@ P=.work/release/coda+targets
 sum 0:x0 2:x0 3:x14 4:x14 6:x0
 ```
 
-These are the spots for aarch64. Value 0 lives in x0. A slot is written as `s0`, `s1` and so on. Values 1 and 5
-have no spot, since they are literals that no instruction needs in a register.
+These are the spots for aarch64. Value 0 lives in x0, and `s0` would be a slot. Literals are
+values here: 1 and 5 have no spot, and `%1` of [the text](../examples/sum.coda) is value 2.
 
 | Answer | Exit | Meaning |
 | --- | --- | --- |

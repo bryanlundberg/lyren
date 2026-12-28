@@ -76,7 +76,7 @@ transition, and so more [steps](README.md#run-a-module):
 | `+.`, `-.`, `×.` | 2 |
 | `÷.`, `√` | 8 |
 | `=.`, `<.`, `≤.`, `u2f`, `s2f`, `widen`, `narrow`, `f2u`, `f2s` | 1 |
-| `bits`, `fbits` | 1 |
+| `bits`, `fbits`, a literal | 1 |
 
 ## In the passes
 

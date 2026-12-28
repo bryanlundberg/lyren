@@ -4,7 +4,7 @@
 [Reading the text](asm.md) · [Text notation](../.x/spec/wire-v2-text.md)
 
 `coda_dis` reads a module from its input and prints it as `.coda`. It takes a `.cw` module
-of [Wire v2](wire.md) or a module of [Wire v1](README.md), and it checks the module as
+of [Wire v2](wire.md) or a module of [Wire v1](wire-v1.md), and it checks the module as
 `verify` does before it prints anything.
 
 ```sh

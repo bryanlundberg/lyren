@@ -228,9 +228,8 @@ in front of the first one. A program keeps all of them.
 and a symbol for each export behind it. A linker for macOS 13 or later takes
 it, and a C program can call the exports.
 
-[exports_main.lyr](../../targets/exports_main.lyr) is the program that reads a module and writes
-the file. Its target is `//coda/targets:exports`. On a Mac with Apple silicon, build it
-with the tools of `./x boot`:
+[exports_main.lyr](../../targets/exports_main.lyr), the target `//coda/targets:exports`, reads
+a module and writes the file. On a Mac with Apple silicon, build it with the tools of `./x boot`:
 
 ```sh
 lyr build //coda/targets:exports --profile dev
@@ -243,6 +242,7 @@ cc "$P/exports.o" -o "$P/exports"
 Then lower a module and call it. [Try it](../../README.md#try-it) builds `coda_asm`.
 
 ```sh
+P=.work/dev/coda+targets
 .work/dev/coda+graph/coda_asm < coda/examples/sum.coda | "$P/exports" > "$P/sum.o"
 cat > "$P/main.c" <<'END'
 #include <stdint.h>
