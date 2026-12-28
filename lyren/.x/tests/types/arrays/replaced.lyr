@@ -145,3 +145,348 @@ let replaced_field := (
     native := pass,
   ),
 )
+
+// A new row drops every box of the old one, also where the right side has read it or the
+// same row changes twice. The other rows keep theirs.
+let replaced_rows := (
+  id := "TYP.ARRAY.397",
+  source := raw """
+    let peek : ref (box u32) -> u32 :=
+      | (box n) -> n
+
+    let main :=
+      | () -> (
+        let g := mut [[box (u32 1), box 2], [box 3, box 4], [box 5, box 6]];
+        g[2] := [box (peek g[2][1]), box (peek g[0][0])];
+        g[0] := [box 7, box 8];
+        g[0] := [box 9, box 10];
+        (
+          peek g[0][0],
+          peek g[0][1],
+          peek g[1][0],
+          peek g[1][1],
+          peek g[2][0],
+          peek g[2][1]
+        )
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (
+    status := pass,
+    value := "(9, 10, 3, 4, 6, 1)",
+    drops := (
+      "main", "main", "main", "main", "main", "main", "main", "main", "main", "main",
+      "main", "main",
+    ),
+    destroys := (
+      "box", "box", "box", "box", "box", "box", "box", "box", "box", "box", "box",
+      "box",
+    ),
+    native := pass,
+  ),
+)
+
+// The index of a row runs first. One past the end fails before the right side makes a
+// box, and the failure drops what the call holds.
+let found_rows := (
+  id := "TYP.ARRAY.398",
+  source := raw """
+    let peek : ref (box u32) -> u32 :=
+      | (box n) -> n
+
+    let put :
+      mut (array (array (box u32) 2) 2) -> u32 -> u32 ->
+        () / state, alloc, fail oom, fail bounds :=
+      | g i n -> (
+        let held := [box n];
+        g[i] := [box (n + 1), box (n + 2)];
+        peek held[0];
+      )
+
+    let main :=
+      | () -> (
+        let g := mut [[box (u32 1), box 2], [box 3, box 4]];
+        let a := with attempt
+          put g 1 5;
+        let b := with attempt
+          put g 2 8;
+        (a, b, peek g[0][0], peek g[0][1], peek g[1][0], peek g[1][1])
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (
+    status := pass,
+    value := "(ok (), err (inl bounds), 1, 2, 6, 7)",
+    drops := ("put", "put", "put", "put", "main", "main", "main", "main"),
+    destroys := ("box", "box", "box", "box", "box", "box", "box", "box"),
+    native := pass,
+  ),
+)
+
+// A box inside a row, whose indices are known or found. Either one may be past the end.
+let replaced_in_rows := (
+  id := "TYP.ARRAY.399",
+  source := raw """
+    let peek : ref (box u32) -> u32 :=
+      | (box n) -> n
+
+    let put :
+      mut (array (array (box u32) 2) 2) -> u32 -> u32 -> u32 ->
+        () / state, alloc, fail oom, fail bounds :=
+      | g i j n -> (
+        let held := box n;
+        g[i][j] := box (n + 1);
+        peek held;
+      )
+
+    let main :=
+      | () -> (
+        let g := mut [[box (u32 1), box 2], [box 3, box 4]];
+        g[0][1] := box 5;
+        let a := with attempt
+          put g 1 0 6;
+        let b := with attempt
+          put g 2 0 8;
+        let c := with attempt
+          put g 0 2 9;
+        (a, b, c, peek g[0][0], peek g[0][1], peek g[1][0], peek g[1][1])
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (
+    status := pass,
+    value := "(ok (), err (inl bounds), err (inl bounds), 1, 5, 7, 4)",
+    drops := ("main", "put", "put", "put", "put", "main", "main", "main", "main"),
+    destroys := ("box", "box", "box", "box", "box", "box", "box", "box", "box"),
+    native := pass,
+  ),
+)
+
+// If the right side fails, its boxes drop and the old row stays, also in a literal.
+let failed_rows := (
+  id := "TYP.ARRAY.400",
+  source := raw """
+    let peek : ref (box u32) -> u32 :=
+      | (box n) -> n
+
+    let mk : u32 -> box u32 / alloc, fail oom, fail u32 :=
+      | 6 -> fail (u32 60)
+      | n -> box n
+
+    let put :
+      mut (array (array (box u32) 2) 2) -> u32 ->
+        () / state, alloc, fail oom, fail u32 :=
+      | g n -> (
+        g[1] := [mk n, mk (n + 1)];
+      )
+
+    let grid : u32 -> u32 / alloc, fail oom, fail u32 :=
+      | n -> (
+        let g := [[mk 1, mk 2], [mk 3, mk n]];
+        peek g[1][1]
+      )
+
+    let main :=
+      | () -> (
+        let g := mut [[box (u32 1), box 2], [box 3, box 4]];
+        let a := with attempt
+          put g 5;
+        let b := with attempt
+          grid 6;
+        let c := with attempt
+          put g 7;
+        (a, b, c, peek g[1][0], peek g[1][1])
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (
+    status := pass,
+    value := "(err (inr 60), err (inr 60), ok (), 7, 8)",
+    drops := (
+      "put", "grid", "grid", "grid", "put", "put", "main", "main", "main", "main",
+    ),
+    destroys := ("box", "box", "box", "box", "box", "box", "box", "box", "box", "box"),
+    native := pass,
+  ),
+)
+
+// A loan of a row writes its boxes and the whole row where they lie.
+let lent_rows := (
+  id := "TYP.ARRAY.401",
+  source := raw """
+    let peek : ref (box u32) -> u32 :=
+      | (box n) -> n
+
+    let part : mut (array (box u32) 2) -> u32 -> () / state, alloc, fail oom :=
+      | r n -> (
+        r[1] := box n;
+      )
+
+    let whole : mut (array (box u32) 2) -> u32 -> () / state, alloc, fail oom :=
+      | r n -> (
+        r := [box n, box (n + 1)];
+      )
+
+    let main :=
+      | () -> (
+        let g := mut [[box (u32 1), box 2], [box 3, box 4], [box 5, box 6]];
+        part g[2] 7;
+        whole g[1] 8;
+        (peek g[0][1], peek g[1][0], peek g[1][1], peek g[2][0], peek g[2][1])
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (
+    status := pass,
+    value := "(2, 8, 9, 5, 7)",
+    drops := ("part", "whole", "whole", "main", "main", "main", "main", "main", "main"),
+    destroys := ("box", "box", "box", "box", "box", "box", "box", "box", "box"),
+    native := pass,
+  ),
+)
+
+// Rows in rows, whose slots may be empty or stand behind a word. An empty one drops
+// nothing.
+let deep_rows := (
+  id := "TYP.ARRAY.402",
+  source := raw """
+    let node := (
+      n : u32,
+      b : box u32
+    )
+
+    let mk : u32 -> node / alloc, fail oom :=
+      | n -> node (n := n, b := box (n + 10))
+
+    let size : ref (option (box u32)) -> u32 :=
+      | (some (box n)) -> n
+      | none           -> 0
+
+    let main :=
+      | () -> (
+        let g : array (array (array (option (box u32)) 2) 1) 2 := mut [
+          [[none, some (box 1)]],
+          [[some (box 2), none]]
+        ];
+        g[0] := [[some (box 3), none]];
+        g[1][0] := [none, some (box 4)];
+        g[1][0][0] := some (box 5);
+        let h := mut [[mk 1, mk 2], [mk 3, mk 4]];
+        h[1] := [mk 5, mk 6];
+        h[0][1] := mk 7;
+        match h[0][1].b with
+          | (box n) -> (size g[0][0][0], size g[1][0][0], size g[1][0][1], n, h[1][0].n)
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (
+    status := pass,
+    value := "(3, 5, 4, 17, 5)",
+    drops := (
+      "main", "main", "main", "main", "main", "main", "main", "main", "main", "main",
+      "main", "main", "main", "main", "main", "main", "main", "main", "main",
+    ),
+    destroys := (
+      "box", "box", "node", "box", "node", "box", "node", "box", "node", "box", "node",
+      "box", "node", "box", "node", "box", "box", "box", "box",
+    ),
+    native := pass,
+  ),
+)
+
+// The rows may lie in a field, where each write finds the block again.
+let field_rows := (
+  id := "TYP.ARRAY.403",
+  source := raw """
+    let peek : ref (box u32) -> u32 :=
+      | (box n) -> n
+
+    let pack := (
+      k : u32,
+      g : array (array (box u32) 2) 2
+    )
+
+    let main :=
+      | () -> (
+        let p := mut (pack (k := 1, g := [[box 1, box 2], [box 3, box 4]]));
+        p.g[0] := [box 5, box 6];
+        p.g[1][0] := box 7;
+        p.g[1][1] := (
+          p.g := [[box 8, box 9], [box 10, box 11]];
+          box 12
+        );
+        (peek p.g[0][0], peek p.g[0][1], peek p.g[1][0], peek p.g[1][1])
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (
+    status := pass,
+    value := "(8, 9, 10, 12)",
+    drops := (
+      "main", "main", "main", "main", "main", "main", "main", "main", "main", "main",
+      "main", "main", "main",
+    ),
+    destroys := (
+      "box", "box", "box", "box", "box", "box", "box", "box", "pack", "box", "box",
+      "box", "box",
+    ),
+    native := pass,
+  ),
+)
+
+// The array would outlive the arena of the new box. The write of a whole row is an
+// attack in tests/soundness/ownership/arena_written_to_row.lyr.
+let short_lived := (
+  id := "TYP.ARRAY.404",
+  source := raw """
+    let peek : ref (box u32) -> u32 :=
+      | (box n) -> n
+
+    let main :=
+      | () -> (
+        let g := mut [[box (u32 1), box 2], [box 3, box 4]];
+        let _ := (
+          let a := arena 1;
+          g[1][0] := with alloc a
+            box 5;
+        );
+        peek g[1][0]
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := region,
+    at := (line := 9, text := "with alloc a"),
+    message := "The array still holds the box after the arena ends.",
+  ),
+)
