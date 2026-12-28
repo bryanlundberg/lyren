@@ -78,31 +78,49 @@ let element_named : bytes -> bytes -> u32 -> u32 :=
       )
   )
 
-// Whether a path names an array in an element of a vec. The element lies in a block of
-// its own and has the block of that array there, as the records of a local have it.
+// Whether a path names an element of a vec that is an array, or an array in an element.
+// The element lies in a block of its own and has the block of that array there, as the
+// records of a local have it.
 let names_held_array : bytes -> bytes -> u32 -> bool :=
-  | g b node -> match node_kind b node = tree_select with
-    | false -> false
-    | true  -> (
-      let element := rooted b node;
-      match selects_element b element with
+  | g b node -> (
+    let element := rooted b node;
+    match selects_element b element with
+      | false -> false
+      | true  -> match vec_changes g b (first_child b element) with
+        | true  -> is_array (element_named g b node)
         | false -> false
-        | true  -> match vec_changes g b (first_child b element) with
-          | true  -> is_array (element_named g b node)
-          | false -> false
-    )
+  )
 
-// Whether an argument names a box, a sum in a slot or a vec that an element of a
-// vec or exclusive slice holds, as v[i] or v[i].s, where the program may change it
-// around the loan. The slot stays where it is and so does the block of a vec, so its
-// word alone is an exclusive loan. An input that a write may fill anew has a place.
+// An array that is an element of a vec stays there while an index or a call reads it, so
+// the element gives a loan and no copy, see element_value.
+let lower_kept : bytes -> bytes -> u32 -> (u32, u32) :=
+  | g b argument -> (
+    let place := unwrapped b argument;
+    let held  := match selects_element b place with
+      | true  -> named_element g b (first_child b place)
+      | false -> 0;
+    match is_array held with
+      | true  -> (
+        let _ := expect_lent g b place (loan_type 0);
+        read_index g b place
+      )
+      | false -> lower g b argument
+  )
+
+// Whether an argument names an array of a vec, or a box, a sum in a slot or a vec that an
+// element of a vec or exclusive slice holds, as v[i] or v[i].s, where the program may
+// change it around the loan. The slot stays where it is and so does the block of an array
+// or a vec, so its word alone is an exclusive loan. An input that a write may fill anew
+// has a place.
 let names_slot_inside : bytes -> bytes -> u32 -> bool :=
   | g b argument -> (
     let element := rooted b argument;
     match selects_element b element with
       | false -> false
       | true  -> match place_stays_in_slice g b (first_child b element) with
-        | true  -> stays_one_word (element_named g b argument)
+        | true  -> match names_held_array g b argument with
+          | true  -> true
+          | false -> stays_one_word (element_named g b argument)
         | false -> false
   )
 
@@ -194,10 +212,10 @@ let holder_access : bytes -> bytes -> u32 -> place_access :=
       | 0 -> 0
       | _ -> local_type g (local - 1);
     match node_kind b place with
-      | _ when inside_array g b place -> holder_access g b (first_child b place)
-      | 1 -> access_of g b operand
-      | 26 when names_held_array g b place ->
+      | _ when inside_array g b place     -> holder_access g b (first_child b place)
+      | _ when names_held_array g b place ->
         holder_access g b (first_child b (rooted b place))
+      | 1  -> access_of g b operand
       | 26 -> match true with
         | _ when local = 0 -> unstated_place
         | _ when local_borrowed g (local - 1) -> writable_place
