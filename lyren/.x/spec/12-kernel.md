@@ -263,9 +263,12 @@ comp (path {| j -> a j} l r) [f -> u] p
   i. A proof of an order is x.
 - **Sums.** Over a sum without an index and without [paths](#sums-with-paths), equal
   constructors in x and in all sides are composed input by input, like a pair of the
-  inputs.
+  inputs. For a nonempty enumeration E, `comp E [] x = x` also holds for a variable.
+  E has no parameters or indices and every constructor has type E itself. Substitution
+  leaves the sides empty. If x becomes a constructor, the rule above gives the same
+  result since the constructor has no inputs.
 - **Types.** In a universe the result is a [glued type](47-glued-types.md#boxes-of-types).
-- **What stays.** Any other composition is neutral. So is one without a side that holds.
+- **What stays.** Any composition outside these rules is neutral.
   In particular `comp a [] x` does not convert to x over a type that is assumed.
 - **Conversion.** Two compositions that stay convert if their types, their bases and
   their sides do, in the same order and on the same faces. The sides are compared at

@@ -275,6 +275,13 @@ let join : ∀ {a : type 0} {x y : a} -> x = y -> ∀ {z : a} -> y = z -> x = z 
 - **By the type.** Chapter 12 has [the rules](../../.x/spec/12-kernel.md#composition).
   Functions, pairs, constructors and paths are composed part by part, and numbers do not
   change.
+- **Enumerations.** For `light` with just `on` and `off`, a box without sides gives its
+  base even at a variable `x : light`. Substituting either constructor gives the same
+  answer as composing its zero inputs. The
+  [joined paths](../../.x/tests/evidence/paths/joined.lyr) exercise both
+  substitutions. An alternative `pack (type 0)` would break this argument.
+  At `pack a`, composing the input in the universe gives `glue {} a`, which need not
+  convert to `a`. At a variable the rule requires the side list to be empty.
 - **What stays.** Over an assumed type and in a
   [sum with paths](sums.md#sums-with-paths) the box prints as
   `(compose {| i -> f -> u, g -> v} x)`, with x as the base and the sides u and v on the
