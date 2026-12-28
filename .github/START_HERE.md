@@ -443,10 +443,10 @@ next, add that to [crew.md](../coda/graph/crew.md). For full-dialect
 [key](../coda/graph/memo.lyr) and [remembered.txt](../tests/compiler/coda/graph/remembered.txt).
 [kept.lyr](../tests/compiler/coda/graph/kept.lyr) checks size and relocation.
 
-`ranges` counts [turns to equality](../coda/graph/bounds.md#stopping-at-equality)
-for two moving indices. In [suite 52](../tests/compiler/coda/graph/loops.md)
-`twice -4` takes 68 Wasm steps after the passes, down from 98. Next, use
-the distance between indices to check which loads can run in lanes.
+`abreast` uses [low bits of distances](../coda/graph/vectors.md#loops-in-lanes)
+to skip alias tests. In [suite 52](../tests/compiler/coda/graph/README.md#passes)
+`eleven` now runs in lanes since all 55 pairs are safe. Next, look for
+the same low bits in index comparisons where the bases differ.
 
 The [lifter](../coda/lift/README.md) indexes function heads and marks
 loops in the two frame records. The [reader](../coda/lift/image.lyr)

@@ -156,8 +156,22 @@ most `4294967295 - i` rounds. Equality with the minimum still admits the loop.
   forms in that case. A gap of 1 through 15 bytes in the direction at risk
   keeps the loop scalar.
   Check both directions, including zero, if both orders are possible.
-  A gap of 16 needs no test. Different forms keep the run-time test.
-  There are at most 40 tests and 16 addresses.
+  A gap of 16 needs no test.
+
+  Even a variable gap can miss the whole interval. Shift the distances
+  at risk to start at zero with the same bias as the generated test.
+  For one order subtract 1 and compare with 14. For both orders add 15
+  and compare with 30. Take the [residue](bit_facts.lyr) of this shifted
+  gap modulo the greatest power of two dividing both scales. For a
+  common base subtract the scales first. With no variable term the
+  shifted gap itself gives both bounds.
+
+  For example, addresses `4*x` and `20*x` give a gap of `16*x`. After
+  subtracting 1, the least possible word is 15, so one order needs
+  no test. With both orders the gap can be zero and the test stays.
+  A gap of `16 + 32*(x-y)` misses even the interval from -15 to 15.
+  Keeping only undecided pairs leaves room for more streams within
+  the limits of 40 tests and 16 addresses.
 - A store waits until the next load or the end of the block, so that
   [one test](#one-nan) finds a NaN in all of them. Each lane gets the bits that the round
   would have written.

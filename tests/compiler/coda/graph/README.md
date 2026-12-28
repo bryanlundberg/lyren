@@ -461,6 +461,19 @@ base. Check the emitted blocks for a distance of 16 bytes (no alias test)
 and 4 bytes (scalar). In `fork` one switch can supply either distance,
 so the vector loop still needs the test.
 
+[Lane residues](modules/lane_residues.coda) checks variable distances.
+In `aligned` both pointers are multiples of 16. In `common` only their
+difference has that guarantee. In `near` a four-byte gap can carry the
+first word through the entire copy, so keep the test. In `both` the
+second store puts both orders at risk. Shifting the gap from 16 modulo
+32 to 15, 17 or 0 brings the test back.
+
+The eleven stores in `eleven` give 55 ordered pairs to check. A common
+factor of 16 rules out all 55 hazards, even for coincident addresses.
+Reducing the factor to 4 leaves 45 tests, over the limit of 40. Check
+the [emitted loops](modules/lane_residues_less.coda), the last word
+written and the scalar tail.
+
 In [apart](apart.lyr) `x23`
 gives each of 23 functions 15,000 uses of one quotient. Asking about its
 alignment at every product used to exhaust the budget of `report fold`.

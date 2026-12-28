@@ -428,8 +428,8 @@ let {pub} test : u32 -> u32 :=
 
 // In lanes, an access in one round comes before all earlier ones of the next three. That
 // counts if one of the two writes and they overlap: if the address of the later one in the
-// loop is above that of the earlier one by less than sixteen bytes. Two streams with a
-// literal between them answer that here, and the others in the second block.
+// loop is above that of the earlier one by less than sixteen bytes. Check the possible
+// distances here and leave undecided pairs to the second block.
 let each_pair : bytes -> u32 -> u32 -> bool :=
   | b i k -> match cells.load b stream_count with
     | count when k < count     -> (
@@ -456,12 +456,21 @@ let is_before : bytes -> u32 -> u32 -> bool :=
     | first when first < cells.load b (y + 4) -> true
     | _ -> cells.load b (x + 2) < cells.load b (y + 8)
 
+// Shift the unsafe distances to [0, most] for both the proof and the
+// generated test. One order excludes 1..15, both orders exclude -15..15.
+let {pub} window : u32 -> (u32, u32) :=
+  | 0 -> (4294967295, 14)
+  | _ -> (15, 30)
+
 let asks : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> bool :=
-  | b x y i k ways -> match affine.difference (saved b y) (saved b x) with
-    | affine.unknown   -> note_test b i k ways
-    | affine.fixed far -> match ways with
-      | 0 -> misses (far - 1 < 15)
-      | _ -> misses (far + 15 < 31)
+  | b x y i k ways -> (
+    let (bias, most) := window ways;
+    let (low, high) := affine.residues (saved b y) (saved b x) bias;
+    match true with
+      | _ when most < low      -> true
+      | _ when high < most + 1 -> false
+      | _                      -> note_test b i k ways
+  )
 
 let saved : bytes -> u32 -> (u32, u32, u32) :=
   | b row -> (
