@@ -1,7 +1,8 @@
 // Numbers that a type names. Each named integer input, each immutable nat local and
 // each pair that is opened gets a parameter of its own. It stands for one number in one
 // run of the function around it, so no use of a declaration solves it, and no type may
-// carry it out of that function. See indices.md.
+// carry it out of that function. A type that binds a number never shares it with a run:
+// each clause opens its goal with new ones, see opened_goal. See indices.md.
 let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
 let env.s0.mem.(bytes)
@@ -51,20 +52,22 @@ let new_rigid_index : bytes -> u32 -> u32 -> u32 :=
 // names that number, or that of a function which the arrow takes.
 let dependent_input : bytes -> u32 -> u32 :=
   | e ty -> match integer_parameter e (type_first e ty) with
-    | 0 -> binds_function e ty
-    | param when holds e (type_second e ty) param -> param
-    | param when 0 < type_effects e ty            -> named_by_row e ty param
-    | _                                           -> 0
+    | 0     -> binds_function e ty
+    | param -> named_behind e ty param
 
-// A failure may name the number as well.
-let named_by_row : bytes -> u32 -> u32 -> u32 :=
-  | e ty param -> match fails_with e ty param (number_walk e) with
-    | true  -> param
-    | false -> 0
+// The parameter, if what stands behind the input or component names it. A failure may
+// name the number as well.
+let named_behind : bytes -> u32 -> u32 -> u32 :=
+  | e ty param -> match true with
+    | _ when holds e (type_second e ty) param      -> param
+    | _ when type_effects e ty = 0                 -> 0
+    | _ when fails_with e ty param (number_walk e) -> param
+    | _                                            -> 0
 
 // Two arrows agree in their inputs. Where only one of them names its number behind the
-// input, the other one would have to know that number. An annotated clause has an input
-// of its own, but what it gives may already name that of the signature.
+// input, the other one would have to know that number. A clause has that of its goal,
+// see closed_goal. What it gives may name a number of the function around it, which
+// says nothing about the input.
 let arrow_inputs_agree : bytes -> u32 -> u32 -> bool :=
   | e left right -> (
     let wanted := dependent_input e left;
@@ -73,8 +76,7 @@ let arrow_inputs_agree : bytes -> u32 -> u32 -> bool :=
       | _ when wanted = found -> inputs_agree e left right
       | _ when wanted = 0     -> false
       | _ when 0 < found      -> 0 < unsupported e missing_binder_type nowhere
-      | _ when holds e (type_second e right) wanted -> inputs_agree e left right
-      | _                                           -> false
+      | _                     -> false
   )
 
 // Two products agree when they have as many components and each agrees with
@@ -112,14 +114,124 @@ let opened_pair : bytes -> u32 -> u32 -> u32 :=
     | false -> ty
     | true  -> match dependent_input e ty with
       | 0     -> ty
-      | param -> (
-        let number := new_rigid_index e (type_first e param) at;
-        let made   := subst_index_type e ty param (record_index number) at;
-        let _      := match elaborate_failed e with
-          | true  -> 0
-          | false -> store_word e (made + 4) (new_named_nat e number at);
+      | param -> rebound e ty param (new_rigid_index e (type_first e param) at) at
+
+// The number that an arrow or a product binds, whether or not the rest names it.
+let bound_number : bytes -> u32 -> u32 :=
+  | e t -> integer_parameter e (type_first e t) + arrow_number e t
+
+// A copy of an arrow or a product that binds number in the place of param.
+let rebound : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | e t param number at -> (
+    let first := type_first e t;
+    let bare  := new_type e (noted_word e t) (unnamed_number e first) (type_second e t)
+      (type_effects e t) at;
+    let _    := copy_arrow_usage e t bare;
+    let made := match named_behind e t param with
+      | 0 -> bare
+      | _ -> subst_index_type e bare param (record_index number) at;
+    match true with
+      | _ when elaborate_failed e -> t
+      | _ when is_function_number e number -> (
+        let _ := set_arrow_number e made number;
         made
       )
+      | _ -> (
+        let domain := resolve e first;
+        let kind   := type_kind  e domain;
+        let form   := type_first e domain;
+        let _      := store_word e (made + 4) (new_named_integer e kind form number at);
+        made
+      )
+  )
+
+// Whether a walk that puts something in the place of a number meets a type that binds
+// this very number. What stands behind that input speaks of another one.
+let hides_number : bytes -> u32 -> bool :=
+  | e t -> match binds_number (type_kind e t) with
+    | false -> false
+    | true  -> match bound_number e t with
+      | 0     -> false
+      | param -> index_behind < type_effects e param
+
+// What a goal asks of one clause. The numbers that the goal binds are not those of the
+// run: the clause may use its own function, or another value of the same type, with
+// other numbers, while the types in scope still name its own. So the clause gets a goal
+// with new ones, as an argument for a polymorphic input gets new parameters.
+let opened_goal : bytes -> clause_goal -> u32 -> clause_goal :=
+  | e goal at -> match goal with
+    | goal_open        -> goal_open
+    | goal_result made -> goal_result made
+    | goal_function ty -> goal_function (opened_numbers e ty at)
+    | goal_choice   ty -> goal_choice   (opened_numbers e ty at)
+
+let opened_numbers : bytes -> u32 -> u32 -> u32 :=
+  | e ty at -> (
+    let t := resolve e ty;
+    match true with
+      | _ when opposite (type_kind e t = type_arrow) -> ty
+      | _ when opposite (elaborate_step e at)        -> ty
+      | _ -> (
+        let param := bound_number e t;
+        let made  := match param with
+          | 0 -> t
+          | _ -> rebound e t param (renewed_number e param at) at;
+        with_rest e t made (opened_numbers e (type_second e made) at) at
+      )
+  )
+
+let renewed_number : bytes -> u32 -> u32 -> u32 :=
+  | e param at -> match is_function_number e param with
+    | true  -> new_function_number e (type_first e param) at
+    | false -> new_rigid_index     e (type_first e param) at
+
+// The type of a clause with the numbers of its goal again, which the caller compares it
+// with. No type in scope names those, so the clause cannot have used one of them.
+let closed_goal : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | e ty goal at -> (
+    let t := resolve e ty;
+    let g := resolve e goal;
+    match true with
+      | _ when elaborate_failed e -> ty
+      | _ when opposite (type_kind e t = type_arrow) -> ty
+      | _ when opposite (type_kind e g = type_arrow) -> ty
+      | _ when opposite (elaborate_step e at)        -> ty
+      | _ -> (
+        let own    := bound_number e t;
+        let wanted := bound_number e g;
+        let made   := match true with
+          | _ when own = 0      -> t
+          | _ when wanted = 0   -> t
+          | _ when own = wanted -> t
+          | _                   -> rebound e t own wanted at;
+        let rest := closed_goal e (type_second e made) (type_second e g) at;
+        with_rest e t made rest at
+      )
+  )
+
+// made with this rest. It is the arrow t itself or a copy that nobody else has.
+let with_rest : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | e t made rest at -> match true with
+    | _ when elaborate_failed e        -> t
+    | _ when rest = type_second e made -> made
+    | _ when made = t -> (
+      let row  := type_effects e t;
+      let copy := new_type e (noted_word e t) (type_first e t) rest row at;
+      let _    := copy_arrow_erasure e t copy;
+      copy
+    )
+    | _ -> (
+      let _ := store_word e (made + 8) rest;
+      made
+    )
+
+// Check one clause. See check_one_clause for what the clause has to be.
+let check_clause : bytes -> bytes -> u32 -> clause_goal -> (u32, u32) :=
+  | b e clause goal -> (
+    let at := node_start b clause;
+    let (ty, guard) := check_one_clause b e clause (opened_goal e goal at);
+    (closed_goal e ty (goal_body goal) at, guard)
+  )
 
 // The function whose check began at the address since has this type now. Its next run has
 // other numbers, so neither the type nor one from before may name any of this run, except

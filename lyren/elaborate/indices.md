@@ -166,11 +166,22 @@ own, see [open_numbers.lyr](open_numbers.lyr). It is one number that nobody know
   of one. Where only one of two function types names its number, they do not agree.
 
 The [binder cases](../.x/tests/inference/pipelines/binders.lyr) check these rules
-for calls and pipelines with `nat` and `u8` inputs. An annotated clause may rename
-an input when its result still refers to the number bound by the signature.
+for calls and pipelines with `nat` and `u8` inputs.
 
-Under `(n : nat)` in a signature, the input of the clause in that place is the number
-of the signature, whatever its name and also as `(k : nat)`. So `| n xs -> first n xs`
+A clause under a type with `(n : nat)` or `(f : nat -> nat)` gets a copy of that type
+with numbers of its own. When it ends, its type gets those of the other one back, and
+then the two are compared. So the number of a run is never the one that a type binds:
+
+- In the body of `bad : (n : nat) -> array u32 n -> t`, the lambda in
+  `[bad, | m ys -> e]` has another number for `m` than the clause has for `n`.
+- A call of `bad` in its own body puts its argument in the place of the `n` of the
+  signature. A type of the caller, as the `a` of a generic function, keeps its own `n`.
+- An argument does not reach behind an input of a function in the type that binds the
+  same number again.
+
+Under `(n : nat)` in a signature, the input of the clause in that place has the number
+that the later inputs name, whatever its own name is and also as `(k : nat)` or `_`. So
+`| n xs -> first n xs`
 under `(n : nat) -> array u64 n -> u64` gives `first` the length of `xs`, and another
 `nat` or a numeral does not. A name that no input binds this way gets a number of
 its own, which a message spells with that name.
