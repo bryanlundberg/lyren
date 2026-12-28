@@ -18,6 +18,8 @@
 #
 # With --lowered DIR it keeps the S0 of each such module in DIR under that name, and takes
 # it from there if it finds it. Without a directory of this name it does nothing else.
+# The directory lowered in that of --tools counts too, so that a suite need not name it:
+# its unit has little room left.
 #
 # Every file is a module, so a header that names the module closes each file.
 # The files behind -- form the last module together, which stays open. Run this
@@ -205,6 +207,9 @@ while [ $# -gt 0 ]; do
         *)       break ;;
     esac
 done
+if [ -z "$lowered" ] && [ -n "$tools_dir" ] && [ -d "$tools_dir/lowered" ]; then
+    lowered=$tools_dir/lowered
+fi
 
 awk -v listing="$listing" -v raw_mode="$raw" -v tools_dir="$tools_dir" \
     -v list_to="$list_to" -v lowered="$lowered" '
