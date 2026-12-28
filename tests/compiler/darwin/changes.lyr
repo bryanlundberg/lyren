@@ -1,0 +1,154 @@
+// The cases of changed.lyr, which run as those of looks.lyr do, see lifted.lyr. Each
+// one has a new directory with a file `seven`, and the shell tells what has become of
+// it. Both programs have to give these answers.
+let env.core.num.(u32)
+let env.s0.mem.(bytes)
+
+let changes : place -> u32 -> u32 :=
+  | at _ -> (
+    let changed := under (arg 2) "changed";
+    let again   := again_by_coda at changed "changed";
+    let _       := every_change at changed 0;
+    let _       := every_change at again   0;
+    let _       := changes_again at changed "changed-linked";
+    changes_again at again "changed-again"
+  )
+
+let every_change : place -> u32 -> u32 -> u32 :=
+  | at program i -> match i with
+    | 80 -> 0
+    | _  -> (
+      let (script, expected) := change_at i;
+      let _ := says_there at program (literal script) (literal expected);
+      every_change at program (i + 1)
+    )
+
+// What the library gets if a signal comes first. Only the open starts again.
+let changes_again : place -> u32 -> bytes -> u32 :=
+  | at program name -> (
+    let place (own := own, ..) := at;
+    let source := literal ".o\ttests/compiler/darwin/changed.c";
+    let asked  := compiled (append program source) (under own name);
+    let folds  := literal "0\n\n-4 mkdir 2 d 700 0 -4 chmod 2 m 400 0 ";
+    let drops  := literal "-4 unlink 2 u 0 -4 rmdir 2 r 0 ";
+    let pairs  := literal "-4 rename 2 a b 0 -4 link 2 a b 0 -4 symlink 2 a b 0 ";
+    let asks   := literal "openat 2 -2 o 1100100 7 openat 3 5 o 1100100 7 ";
+    let below  := literal "-4 unlinkat 2 -2 x 0 0 -4 unlinkat 2 5 y 80 0 ";
+    let wanted := cat folds drops (cat pairs asks below);
+    says_there at asked (literal "exec \"$0\" t") wanted
+  )
+
+let change_at : u32 -> (bytes, bytes) :=
+  | i -> match i with
+    | 0 -> ("\"$0\" d 448 a; stat -f '%Lp %HT' a", "0\n700 Directory\n\n0 ")
+    | 1 -> ("\"$0\" d 488 a; stat -f %Lp a", "0\n750\n\n0 ")
+    | 2 -> ("exec \"$0\" d 448 seven", "0\n\n-17 ")
+    | 3 -> ("exec \"$0\" d 448 none/a", "0\n\n-2 ")
+    | 4 -> ("exec \"$0\" d 448 seven/a", "0\n\n-20 ")
+    | 5 -> ("\"$0\" m 384 seven; stat -f %Lp seven", "0\n600\n\n0 ")
+    | 6 -> ("exec \"$0\" m 384 none", "0\n\n-2 ")
+    | 7 -> ("ln -s seven a; \"$0\" m 256 a; stat -f %Lp seven", "0\n400\n\n0 ")
+    | 8 -> ("\"$0\" u seven; ls", "0\n\n0 ")
+    | 9 -> ("exec \"$0\" u none", "0\n\n-2 ")
+    | _ -> remove_at i
+
+let remove_at : u32 -> (bytes, bytes) :=
+  | i -> match i with
+    | 10 -> ("mkdir a; \"$0\" u a; ls", "0\na\nseven\n\n-1 ")
+    | 11 -> ("ln -s seven a; \"$0\" u a; ls", "0\nseven\n\n0 ")
+    | 12 -> ("mkdir a; \"$0\" r a; ls", "0\nseven\n\n0 ")
+    | 13 -> ("exec \"$0\" r seven", "0\n\n-20 ")
+    | 14 -> ("mkdir a; >a/b; exec \"$0\" r a", "0\n\n-66 ")
+    | 15 -> ("exec \"$0\" r none", "0\n\n-2 ")
+    | 16 -> ("\"$0\" n seven b; ls; cat b", "0\nb\nseven\n0 ")
+    | 17 -> ("\"$0\" n none b; ls", "0\nseven\n\n-2 ")
+    | 18 -> ("mkdir a; exec \"$0\" n seven a", "0\n\n-21 ")
+    | 19 -> ("\"$0\" l seven b; stat -f %l b; cat b", "0\n2\nseven\n0 ")
+    | _  -> link_at i
+
+let link_at : u32 -> (bytes, bytes) :=
+  | i -> match i with
+    | 20 -> ("exec \"$0\" l seven seven", "0\n\n-17 ")
+    | 21 -> ("exec \"$0\" l none b", "0\n\n-2 ")
+    | 22 -> ("\"$0\" s seven b; readlink b", "0\nseven\n\n0 ")
+    | 23 -> ("\"$0\" s anything seven; cat seven", "0\nseven\n-17 ")
+    | 24 -> ("\"$0\" s none b; readlink b", "0\nnone\n\n0 ")
+    | _  -> open_below_at i
+
+// The folder of `#4294967294` is -2, which is where the program runs on macOS.
+let open_below_at : u32 -> (bytes, bytes) :=
+  | i -> match i with
+    | 25 -> ("mkdir a; exec \"$0\" o @ a", "0\n\n0 ")
+    | 26 -> ("mkdir a; >a/b; \"$0\" o . a b; ls a", "0\n\n0 0 ")
+    | 27 -> ("exec \"$0\" o @ seven", "0\n\n-20 ")
+    | 28 -> ("mkdir a; ln -s a b; exec \"$0\" o @ b", "0\n\n-20 ")
+    | 29 -> ("exec \"$0\" o @ none", "0\n\n-2 ")
+    | 30 -> ("exec \"$0\" o '#99' a", "0\n\n-9 ")
+    | 31 -> ("mkdir a; exec \"$0\" o '#4294967294' a", "0\n\n0 ")
+    | 32 -> ("exec \"$0\" o seven a", "0\n\n-20 ")
+    | 33 -> ("mkdir a a/b; exec \"$0\" o a b", "0\n\n0 ")
+    | _  -> remove_below_at i
+
+let remove_below_at : u32 -> (bytes, bytes) :=
+  | i -> match i with
+    | 34 -> ("\"$0\" x @ seven; ls", "0\n\n0 ")
+    | 35 -> ("mkdir a; >a/b; \"$0\" x a b; ls a", "0\n\n0 ")
+    | 36 -> ("mkdir a; \"$0\" x @ a; ls", "0\na\nseven\n\n-1 ")
+    | 37 -> ("ln -s seven a; \"$0\" x @ a; ls", "0\nseven\n\n0 ")
+    | 38 -> ("exec \"$0\" x @ none", "0\n\n-2 ")
+    | 39 -> ("exec \"$0\" x '#99' seven", "0\n\n-9 ")
+    | 40 -> ("exec \"$0\" x seven a", "0\n\n-20 ")
+    | _  -> folder_below_at i
+
+let folder_below_at : u32 -> (bytes, bytes) :=
+  | i -> match i with
+    | 41 -> ("mkdir a; \"$0\" y @ a; ls", "0\nseven\n\n0 ")
+    | 42 -> ("mkdir a a/b; \"$0\" y a b; ls a", "0\n\n0 ")
+    | 43 -> ("\"$0\" y @ seven; ls", "0\nseven\n\n-20 ")
+    | 44 -> ("mkdir a; >a/b; exec \"$0\" y @ a", "0\n\n-66 ")
+    | 45 -> ("exec \"$0\" y @ none", "0\n\n-2 ")
+    | 46 -> ("exec \"$0\" y '#99' a", "0\n\n-9 ")
+    | 47 -> ("mkdir a; ln -s a b; \"$0\" y @ b; ls", "0\na\nb\nseven\n\n-20 ")
+    | 48 -> ("mkdir a; \"$0\" y '#4294967294' a; ls", "0\nseven\n\n0 ")
+    | 49 -> ("exec \"$0\" z", "2\n\n")
+    | _  -> edge_at i
+
+// Paths that break a rule of the calls end the program with status 1. On macOS only
+// the second one of two paths has at most 32,768 octets.
+let edge_at : u32 -> (bytes, bytes) :=
+  | i -> match i with
+    | 50 -> ("exec \"$0\" e 0", "1\n\n")
+    | 51 -> ("exec \"$0\" e 1", "1\n\n")
+    | 52 -> ("exec \"$0\" e 2", "0\n\n-63 ")
+    | 53 -> ("exec \"$0\" e 3",  "1\n\n")
+    | 54 -> ("exec \"$0\" e 4",  "1\n\n")
+    | 55 -> ("exec \"$0\" e 5",  "1\n\n")
+    | 56 -> ("exec \"$0\" e 6",  "1\n\n")
+    | 57 -> ("exec \"$0\" e 7",  "1\n\n")
+    | 58 -> ("exec \"$0\" e 8",  "1\n\n")
+    | 59 -> ("exec \"$0\" e 9",  "1\n\n")
+    | 60 -> ("exec \"$0\" e 10", "1\n\n")
+    | 61 -> ("exec \"$0\" e 11", "1\n\n")
+    | 62 -> ("exec \"$0\" e 12", "0\n\n-2 ")
+    | 63 -> ("exec \"$0\" e 13", "1\n\n")
+    | 64 -> ("exec \"$0\" e 14", "0\n\n-2 ")
+    | 65 -> ("exec \"$0\" e 15", "1\n\n")
+    | 66 -> ("exec \"$0\" e 16", "0\n\n-63 ")
+    | 67 -> ("exec \"$0\" e 17", "0\n\n-63 ")
+    | _  -> edge_below_at i
+
+let edge_below_at : u32 -> (bytes, bytes) :=
+  | i -> match i with
+    | 68 -> ("exec \"$0\" e 18", "1\n\n")
+    | 69 -> ("exec \"$0\" e 19", "1\n\n")
+    | 70 -> ("exec \"$0\" e 20", "1\n\n")
+    | 71 -> ("exec \"$0\" e 21", "1\n\n")
+    | 72 -> ("exec \"$0\" e 22", "1\n\n")
+    | 73 -> ("exec \"$0\" e 23", "1\n\n")
+    | 74 -> ("exec \"$0\" e 24", "1\n\n")
+    | 75 -> ("exec \"$0\" e 25", "0\n\n-9 ")
+    | 76 -> ("exec \"$0\" e 26", "0\n\n-9 ")
+    | 77 -> ("\"$0\" d 448 '\xc3\xbc 1'; stat -f %HT '\xc3\xbc 1'",
+      "0\nDirectory\n\n0 ")
+    | 78 -> ("\"$0\" s seven/.. a; readlink a", "0\nseven/..\n\n0 ")
+    | _  -> ("chmod 500 .; \"$0\" u seven; chmod 700 .; ls", "0\nseven\n\n-13 ")

@@ -3,10 +3,10 @@
 // code: it traps if a range leaves its bytes or a path does not end with a NUL, asks
 // again if a signal came first, and gives the low word of the answer. One that calls
 // the library of macOS does what darwin_host.lyr and darwin_files.lyr there do. So only
-// an open, a read and a write start again there if a signal came first. The imports that
-// start other programs are in starts.lyr, those that wait in waits.lyr and those of
-// sockets in sockets.lyr. workers.lyr has those of workers, and the test in front of each
-// import that a worker may not call.
+// an open, also below a folder, a read and a write start again there if a signal came
+// first. The imports that start other programs are in starts.lyr, those that wait in
+// waits.lyr and those of sockets in sockets.lyr. workers.lyr has those of workers, and
+// the test in front of each import that a worker may not call.
 //
 // The inputs are the values from 0 on, bytes as their place and their length.
 let env.core.bool.(false, true)
@@ -59,9 +59,9 @@ let {pub} write_blocks : bytes -> u32 -> imports.import -> u32 :=
       | imports.readlink       -> read_link   b
       | imports.read_folder    -> read_folder b
       | imports.this_folder    -> name_folder b
-      | imports.open_below     -> below b names.openat   720896
-      | imports.unlink_below   -> below b names.unlinkat 0
-      | imports.rmdir_below    -> below b names.rmdirat  512
+      | imports.open_below     -> below b names.openat   720896 17826048
+      | imports.unlink_below   -> below b names.unlinkat 0      0
+      | imports.rmdir_below    -> below b names.rmdirat  512    128
       | imports.memory_file    -> with_name b
       | imports.seek_file      -> seek b
       | imports.second_number  -> ordered b names.dup2
@@ -225,15 +225,21 @@ let or_flags : bytes -> u32 -> u32 -> u32 -> u32 :=
 // for others and open or empty the file in another way.
 let open_on_mac : bytes -> u32 -> u32 :=
   | b flags -> (
-    let next   := calls.coming b;
-    let _      := calls.choose b next (next + 1) flags;
-    let _      := calls.block b;
-    let _      := out.literal b 4294967274 |> calls.gives b;
-    let _      := calls.block  b;
+    let next := calls.coming b;
+    let _    := calls.choose b next (next + 1) flags;
+    let _    := calls.block b;
+    let _    := out.literal b 4294967274 |> calls.gives b;
+    let _    := calls.block b;
+    until_quiet b names.open 4 (2, flags, 1, 3)
+  )
+
+// Call a function of the library that gives an int until no signal comes first.
+let until_quiet : bytes -> u32 -> u32 -> (u32, u32, u32, u32) -> u32 :=
+  | b name count given -> (
     let again  := calls.coming b;
     let _      := calls.jump b again;
     let _      := calls.block b;
-    let answer := calls.call b names.open 4 (2, flags, 1, 3);
+    let answer := calls.call b name count given;
     let failed := out.literal b 4294967295;
     calls.two b codes.eq answer failed |> reason_of b answer |> retry b again
   )
@@ -329,23 +335,38 @@ let keep_slice : bytes -> u32 :=
 let with_mode : bytes -> u32 -> u32 :=
   | b name -> (
     let _ := calls.ends b 1 2;
-    calls.ask b name 3 (1, 0, 2, 0) |> calls.narrow b
+    once b name 3 (1, 0, 2, 0)
   )
+
+// Ask the system, or call the function of the library once.
+let once : bytes -> u32 -> u32 -> (u32, u32, u32, u32) -> u32 :=
+  | b name count given -> match imports.on_mac b with
+    | false -> calls.ask b name count given |> calls.narrow b
+    | true  -> calls.call b name count given |> settle b
 
 let with_path : bytes -> u32 -> u32 :=
   | b name -> (
     let _ := calls.ends b 0 1;
-    calls.ask b name 2 (0, 1, 0, 0) |> calls.narrow b
+    once b name 2 (0, 1, 0, 0)
   )
 
-// Two paths in one place. The first number says where the second one starts.
+// Two paths in one place. The first number says where the second one starts. The
+// process linker of Linux limits both together to 32,768 octets, and that of a Mac
+// only the second one.
 let with_paths : bytes -> u32 -> u32 :=
-  | b name -> (
-    let last   := calls.ends b 1 2;
-    let second := parted b last;
-    let rest   := calls.two b codes.sub 2 0;
-    calls.ask b name 4 (1, second, 0, rest) |> calls.narrow b
-  )
+  | b name -> match imports.on_mac b with
+    | false -> (
+      let last   := calls.ends b 1 2;
+      let second := parted b last;
+      let rest   := calls.two b codes.sub 2 0;
+      once b name 4 (1, second, 0, rest)
+    )
+    | true  -> (
+      let second := parted b 2;
+      let rest   := calls.two b codes.sub 2 0;
+      let _      := calls.ends b second rest;
+      once b name 4 (1, second, 0, rest)
+    )
 
 // The byte in front of the second part is a NUL whose index is below most.
 let parted : bytes -> u32 -> u32 :=
@@ -453,9 +474,10 @@ let name_folder : bytes -> u32 :=
       reason_of b zero failed |> fail b
     )
 
-// A name in a folder that is open. No name has as many bytes as a sign needs.
-let below : bytes -> u32 -> u32 -> u32 :=
-  | b name kind -> (
+// A name in a folder that is open. No name has as many bytes as a sign needs. The flags
+// of the two systems differ.
+let below : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b name linux mac -> (
     let from := inside b;
     let last := out.literal b 1 |> calls.two b codes.sub 2;
     let most := out.literal b 2147483648;
@@ -463,8 +485,27 @@ let below : bytes -> u32 -> u32 -> u32 :=
     let _    := calls.two b codes.add from last
       |> calls.one b codes.load8
       |> calls.is_zero b;
-    let flags := out.literal b kind;
-    calls.ask b name 4 (0, from, flags, 2) |> calls.narrow b
+    match imports.on_mac b with
+      | false -> (
+        let flags := out.literal b linux;
+        once b name 4 (0, from, flags, 2)
+      )
+      | true  -> (
+        let folder := folder_on_mac b;
+        let flags  := out.literal b mac;
+        match name = names.openat with
+          | true  -> until_quiet b name 4 (folder, from, flags, 2)
+          | false -> once b name 4 (folder, from, flags, 2)
+      )
+  )
+
+// The folder in which the program runs is -100 on Linux and -2 on macOS.
+let folder_on_mac : bytes -> u32 :=
+  | b -> (
+    let linux := out.literal b 4294967196;
+    let here  := calls.two b codes.eq 0 linux;
+    let step  := out.literal b 98;
+    calls.two b codes.mul here step |> calls.two b codes.add 0
   )
 
 // A file without a place. The 1 closes it when another program takes the place of this

@@ -207,10 +207,10 @@ report of the build does not tell the two apart, since `through Coda` stands for
 that needs neither S0 nor B0. The size does.
 
 On a Mac the lifter gets `2FM` and `FM` instead, and `aarch64_macos` writes the object. A
-program that reads its input, its arguments or the clock, opens files by name, lists a
-folder or asks for facts about a file has a
-[module there](../../coda/lift/README.md#on-macos). One that makes, removes or renames
-files, starts another program or a worker, or waits goes to `link`. The
+program that reads its input, its arguments or the clock, opens, makes, removes or
+renames files, lists a folder or asks for facts about a file has a
+[module there](../../coda/lift/README.md#on-macos). One that starts another program or a
+worker, or waits, goes to `link`. The
 [lifter](../../coda/lift/README.md#on-macos) says so with `unsupported import N`.
 
 ## Speed

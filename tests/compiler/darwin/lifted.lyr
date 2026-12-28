@@ -1,7 +1,9 @@
 // The calls that the lifter of Coda has for macOS, see coda/lift/bodies.lyr.
-// streams.lyr, opened.lyr and looks.lyr become programs twice, by the process linker
-// and through Coda, and both have to answer as the cases state. The arguments are the
-// directory of a boot, the one with the programs and a fresh one, all absolute.
+// streams.lyr, opened.lyr, looks.lyr and changed.lyr become programs twice, by the
+// process linker and through Coda, and both have to answer as the cases state. The
+// arguments are the directory of a boot, the one with the programs and a fresh one, all
+// absolute.
+let env.core.bool.(false, true)
 let env.core.num.(u32)
 let env.s0.mem.(alloc, bytes, get, put)
 
@@ -40,6 +42,7 @@ let main : u32 -> u32 :=
     let again  := again_by_coda at looks "looks";
     let _      := every_look at again 0;
     let _      := looks_again at again "looks-again";
+    let _      := changes at 0;
     let _      := alone at 0;
     let _      := aliases at;
     let _      := fcntl_calls at;
@@ -389,17 +392,18 @@ let looks_again : place -> u32 -> bytes -> u32 :=
 // reason. Then the bytes go on at zero, end behind the memory of 1 MiB, or end with it.
 let alone : place -> u32 -> u32 :=
   | at i -> match i with
-    | 5 -> 0
-    | _ -> (
+    | 15 -> 0
+    | _  -> (
       let (name, sized, expected) := alone_at i;
       let program := under (arg 2) name;
       let _       := says at program "exec \"$0\"" expected;
       let _       := says at (again_by_coda at program name) "exec \"$0\"" expected;
       let table   := file (append program (literal ".lrp"));
       let last    := 1048576 - load_word sized 0;
-      let _       := moved at table i (0 - 6) sized "1\n\n";
-      let _       := moved at table i (last + 1) sized "1\n\n";
-      let _       := moved at table i last sized expected;
+      let import  := import_at i;
+      let _       := moved at table import (0 - 6) sized "1\n\n";
+      let _       := moved at table import (last + 1) sized "1\n\n";
+      let _       := moved at table import last sized expected;
       alone at (i + 1)
     )
 
@@ -410,15 +414,39 @@ let alone_at : u32 -> (bytes, bytes, bytes) :=
     | 1 -> ("lstat",    "\xa0\x00\x00\x00", "2\n\n")
     | 2 -> ("readlink", "\x10\x00\x00\x00", "2\n\n")
     | 3 -> ("entries",  "\x10\x00\x00\x00", "9\n\n")
-    | _ -> ("folder", "\x08\x00\x00\x00", "34\n\n")
+    | 4 -> ("folder", "\x08\x00\x00\x00", "34\n\n")
+    | _ -> (change_alone i, "\x10\x00\x00\x00", "2\n\n")
 
-// The five are the last imports of the 33 of LRP7, from number 28 on.
+let change_alone : u32 -> bytes :=
+  | i -> match i with
+    | 5  -> "mkdir"
+    | 6  -> "chmod"
+    | 7  -> "unlink"
+    | 8  -> "rmdir"
+    | 9  -> "rename"
+    | 10 -> "link"
+    | 11 -> "symlink"
+    | 12 -> "openat"
+    | 13 -> "unlinkat"
+    | _  -> "rmdirat"
+
+// The number of the import of each of these programs. Those of files and folders are
+// among the 33 of LRP7, and the three below a folder among the 41 of LRPD.
+let import_at : u32 -> u32 :=
+  | i -> match i with
+    | _ when i < 5  -> 28 + i
+    | _ when i < 12 -> 16 + i
+    | _             -> 26 + i
+
 let moved : place -> u32 -> u32 -> u32 -> bytes -> bytes -> u32 :=
-  | at table i start sized expected -> (
+  | at table import start sized expected -> (
     let swaps   := literal "\x04\x00\x00\x00\x00\x04\x00\x00\x00\x00";
     let second  := append (literal "\x01") (literal sized);
     let records := cat (literal "\x01") (word_text start) (append second swaps);
-    on_both at (with_slice table records 33 (28 + i)) "moved" expected
+    let count   := match 32 < import with
+      | true  -> 41
+      | false -> 33;
+    on_both at (with_slice table records count import) "moved" expected
   )
 
 let word_text : u32 -> u32 :=

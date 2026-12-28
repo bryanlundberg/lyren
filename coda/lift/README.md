@@ -328,10 +328,20 @@ macOS promises nothing about the numbers of its calls. Behind an `M` the module 
 | 8, `host_write` | `write`, again if a signal comes first |
 | 9, `host_close` | `close`, once |
 | 15, `host_monotonic` | `clock_gettime` with the number 6, and a `check` of the 0 |
+| 21 to 27, folders, modes, removing, `rename` and links | `mkdir`, `chmod`, `unlink`, `rmdir`, `rename`, `link` and `symlink`, once |
 | 28 and 29, `host_stat` and `host_lstat` | `stat` and `lstat`, once. The first byte of the record becomes 4, the place of the mode |
 | 30, `host_readlink` | `readlink`, once |
 | 31, `host_entries` | `__getdirentries64`, once. The first byte of the records becomes 21, the place of a name |
 | 32, `host_folder` | `getcwd`, once. The answer is 0 and not a length |
+| 38, `host_open_below` | `openat` with the flags `0x1100100`, which are `O_DIRECTORY`, `O_NOFOLLOW` and `O_CLOEXEC` there, again if a signal comes first |
+| 39 and 40, `host_remove_below` and `host_remove_folder_below` | `unlinkat` with 0 and with the `AT_REMOVEDIR` of macOS, `0x80`, once. There is no `rmdirat` |
+
+The folder 4294967196 of a program, the `AT_FDCWD` of Linux, becomes -2 for the three
+calls below a folder. Any other number stays, so -2 also stands for the folder where the
+program runs, as with the process linker. A path ends with a zero octet, and the two of
+`rename`, `link` or `symlink` stand in one value. Here only the second one has at most
+32,768 octets with its zero octet, as in the process linker of a Mac, and not both
+together.
 
 A program asks for a file with the flags of Linux, and the bits of macOS are others. The
 module takes the eight words that the process linker takes, as wholes, and adds the
@@ -370,10 +380,10 @@ Each import states a `stack` of 32 KiB. That is as much as the
 [lowerer](../system/stack.lyr) leaves for the functions that it calls itself, and a
 program [makes sure of it](../system/README.md#the-stack-of-c) when it starts.
 
-Any other import is `unsupported import N`. The lifter looks through all calls first, so a
-program that only has one in its table is fine, as each generated program has all of them
-there. One that starts another program or a worker, or that makes, renames or removes
-files, goes to the [process linker](../../lyren/generate/program.md#through-coda). So does one that reads
+Any other import is `unsupported import N`. The lifter looks through all calls first,
+so a program that only has one in its table is fine, as each generated program has all
+of them there. One that starts another program or a worker goes to the
+[process linker](../../lyren/generate/program.md#through-coda). So does one that reads
 single bytes with `read` and also calls import 7 or 9, since the module has no `take`
 there. No program of the full dialect reads single bytes.
 

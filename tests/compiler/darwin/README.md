@@ -181,10 +181,19 @@ what `stat` tells of the file. Points around the room for an answer show that no
 writes more than it got. A folder comes in several parts, and the byte at the start of
 the room stays at the end. A file is no folder, for which macOS gives -22. With
 [looks.c](looks.c) the first call of each function fails with `EINTR`, which is the
-answer here, since the process linker does not ask again. Each program of [alone](alone)
-calls one of the functions and nothing else that can fail. It also runs with bytes that
-go on at address zero, that end one octet behind the memory, and that end with it. Only
-the last ones reach the system.
+answer here, since the process linker does not ask again. Five programs of
+[alone](alone) call one of the functions each and nothing else that can fail. Each also
+runs with bytes that go on at address zero, that end one octet behind the memory, and
+that end with it. Only the last ones reach the system.
+
+[changed.lyr](changed.lyr) makes, renames, links and removes files and folders, by path
+and below an open folder, also as two programs with the cases of
+[changes.lyr](changes.lyr). The shell tells what has become of each file. With
+[changed.c](changed.c) the first call of each function fails with `EINTR`. Only `openat`
+starts again, and the others give -4. The same file tells the inputs, so the flags, the
+mode, the order of two paths and the -2 for the folder where the program runs arrive as
+stated. The other ten programs of [alone](alone) call one of these functions each and
+get an empty path, with the same three places for the bytes.
 
 The lifter has to refuse [mixed.lyr](mixed.lyr), which reads one byte of its input and
 then a slice. The program of the process linker gets the bytes right behind the first.
