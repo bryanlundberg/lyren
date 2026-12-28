@@ -486,7 +486,7 @@ InvalidParams. A parse limit or a configuration gives `null`.
 [write its type](#types-that-a-pattern-leaves-out).
 For each missing node inside the requested range whose token has one
 spelling, a fix inserts it at the node's position: `->` after a header,
-the `)`, `]` or `}` of a group, `:=` after a name, the comma of a one-field
+the `)`, `]` or `}` of a group, the `}` of a hole, `:=` after a name, the comma of a one-field
 product and the semicolon after a step. A missing header, body,
 operand or value needs its author, and so does `with`, since the match
 subject before it may have taken a bar. A `=` that stands for `:=` is replaced.
@@ -496,7 +496,7 @@ backslash`, which keeps it in the text, and so does `\x` without two hex digits.
 Four hex digits after `\u`, as other languages write a scalar in `"caf\u00e9"`,
 get `Put the hex digits in braces`, which writes `\u{00e9}`. `\u` before a brace or the
 digits of a surrogate and `\x` before two hex digits get no fix: the author may have
-meant an escape. A char holds one scalar, so `'\q'` gets `Remove the backslash`.
+meant an escape. A char holds one scalar, so `'\q'` gets `Remove the backslash`. An ordinary string whose first string in a hole runs on to the end of its line, as in `"value=${n"`, gets `Insert }` in front of that quote.
 
 An invalid token that is a character the eye may not see also gets a
 fix over its UTF-16 range. A space replaces one that spaces text: the

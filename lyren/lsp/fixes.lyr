@@ -4,7 +4,7 @@
 // for := or a character that the lexer rejects: an invisible one, a fullwidth form
 // or a curly double quote. In the text of a string it doubles a backslash that starts
 // no escape and puts braces around a scalar written as in other languages. In a char
-// it removes such a backslash.
+// it removes such a backslash. In front of a quote that a hole took it writes a brace.
 let env.core.num.(u32)
 let env.s0.io.(write)
 let env.s0.mem.(alloc, bytes, get, put, size)
@@ -48,8 +48,9 @@ let count_visit : bytes -> u32 :=
 let fix_limit := 64
 
 // Offer a fix for a node that starts inside the range, at most 64 of them. A string may
-// start before the range and still hold a backslash in it. A char has the kind of a
-// number once lyren/elaborate/leaves.lyr has read it, so its quote tells it apart.
+// start before the range and still hold a backslash or an open hole in it. A char has
+// the kind of a number once lyren/elaborate/leaves.lyr has read it, so its quote tells
+// it apart.
 let offer : bytes -> bytes -> bytes -> bytes -> u32 -> u32 -> u32 :=
   | b uri state cursor node parent -> (
     let at := node_start b node;
@@ -57,6 +58,7 @@ let offer : bytes -> bytes -> bytes -> bytes -> u32 -> u32 -> u32 :=
       | 3  -> backslash_fixes b uri state cursor node
       | 37 -> char_fix b uri state cursor at
       | 2 when source_byte b at = 39          -> char_fix b uri state cursor at
+      | 4 when source_byte b at = 34          -> hole_fix b uri state cursor at node
       | _ when at < load_word state 0         -> 0
       | _ when load_word state 4 < at         -> 0
       | _ when fix_limit = load_word state 12 -> 0
@@ -219,6 +221,30 @@ let char_repair : bytes -> u32 -> repair :=
       | _ when known_escape c -> no_repair
       | _                     -> removed
   )
+
+// An ordinary string that is one error token since the first string in its hole runs on
+// to the end of the line, as in "value=${n", most likely lacks the brace in front of
+// the quote of that string, which was meant to end the text. The item of the hole spans
+// from its ${ to that end, see report_string in error_tokens.lyr.
+let hole_fix : bytes -> bytes -> bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b uri state cursor at node -> (
+    let end := node_end b node;
+    match open_hole b at end with
+      | cut_at (hole, quote) -> match true with
+        | _ when end < load_word state 0          -> 0
+        | _ when load_word state 4 < hole         -> 0
+        | _ when fix_limit = load_word state 12   -> 0
+        | _ when quote_between b (hole + 2) quote -> 0
+        | _ -> say_fix b uri state cursor quote "}"
+      | _                    -> 0
+  )
+
+// Whether a quote stands from i up to stop.
+let quote_between : bytes -> u32 -> u32 -> bool :=
+  | b i stop -> match i with
+    | _ when i = stop             -> false
+    | _ when source_byte b i = 34 -> true
+    | _                           -> quote_between b (i + 1) stop
 
 let missing_fix : bytes -> bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
   | b uri state cursor node parent at -> (

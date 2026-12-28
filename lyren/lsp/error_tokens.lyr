@@ -44,9 +44,16 @@ let indent_end : bytes -> u32 -> u32 -> u32 :=
 // An ordinary string that a hole leaves open at the end of its line says so from the ${
 // of that hole on. Any other string that never ends has the words of string_message.
 let report_string : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
-  | out b start end quote -> match open_hole b start end with
-    | open_at hole -> item out b 15 hole end "Expected } to close the hole on its line"
-    | _            -> item out b 15 start end (string_message b quote end)
+  | out b start end quote -> match hole_of (open_hole b start end) with
+    | 0    -> item out b 15 start end (string_message b quote end)
+    | hole -> item out b 15 hole end "Expected } to close the hole on its line"
+
+// The ${ of the hole that a reading leaves open, or 0, where no hole starts.
+let hole_of : reading -> u32 :=
+  | found -> match found with
+    | open_at hole     -> hole
+    | cut_at (hole, _) -> hole
+    | _                -> 0
 
 // The lexer keeps a string it cannot finish as one error token, from its
 // raw prefix or its first quote. One quote opens a string that a line
@@ -95,14 +102,16 @@ let line_start : bytes -> u32 -> u32 :=
       | _  -> line_start b (i - 1)
 
 // How far a reading of an ordinary string that is one error token gets: behind the end
-// of a literal or a hole, to the end of the token with the hole from an offset open, to
-// that end in the text of a literal, or to what it does not follow. The readings below
-// follow lex_text, lex_hole, lex_quote, lex_word and lex_char of the lexer, see
+// of a literal or a hole, to the end of the token with the hole from an offset open,
+// the same with the quote of a string in the hole that runs on to that end, to that end
+// in the text of a literal, or to what it does not follow. The readings below follow
+// lex_text, lex_hole, lex_quote, lex_word and lex_char of the lexer, see
 // lyren/syntax/lexer.lyr, so the end of the token is the first line break that they
 // meet, or the end of input.
 let reading := (
   | read_to u32
   | open_at u32
+  | cut_at  (u32, u32)
   | ran_out
   | unread
 )
@@ -149,10 +158,17 @@ let hole_reading : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> reading :=
           let found := part_reading b c i end depth;
           match found with
             | read_to after -> hole_reading b open after end nested depth
-            | ran_out       -> open_at open
+            | ran_out       -> left_open open c i
             | _             -> found
         )
     )
+
+// A literal from i that runs on to the end of the token leaves the hole open. If it is
+// a string, its quote may well be the one that was meant to end the text around it.
+let left_open : u32 -> u32 -> u32 -> reading :=
+  | open c i -> match c with
+    | 34 -> cut_at (open, i)
+    | _  -> open_at open
 
 // The part of a hole from i, whose first byte is c: a literal, a name or that byte. A
 // name reads whole, so raw before a quote makes a raw string.
