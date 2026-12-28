@@ -254,11 +254,21 @@ let bind_value : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
     let unused := match wildcard_name b pattern with
       | true  -> marks = 0
       | false -> false;
-    let (ty, operand) := match unused with
+    let (found, first) := match unused with
       | true  -> lower_unused g b value
       | false -> lower_initial g b value marks;
+    let (ty, operand) := placed_function g b value found first marks;
     bind_lowered g b pattern ty operand marks rest
   )
+
+// A mutable local that a function initializes is a place of its arrow, since a write
+// may give it another function. Where no type is written, the function tells the
+// arrow, see place_for in dispatch.lyr.
+let placed_function : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | g b value ty operand marks -> match true with
+    | _ when marks / local_changes % 2 = 0 -> (ty, operand)
+    | _ when opposite (is_function ty)     -> (ty, operand)
+    | _                                    -> kept_value g b value ty operand
 
 let bind_typed : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
   | g b pattern signature rest -> (
@@ -300,7 +310,7 @@ let is_general : bytes -> bytes -> u32 -> u32 -> bool :=
 
 let lower_against : bytes -> bytes -> u32 -> u32 -> u32 -> (u32, u32, u32) :=
   | g b signature value marks -> (
-    let written := written_type g b (first_child b signature) lacking_expression;
+    let written := binding_type g b (first_child b signature) marks;
     let at      := node_start b value;
     let _       := match arena_value b value with
       | true  -> lacking g lacking_expression at
@@ -317,6 +327,13 @@ let lower_against : bytes -> bytes -> u32 -> u32 -> u32 -> (u32, u32, u32) :=
         (bound, operand, marks)
       )
   )
+
+// A mutable local of an arrow type is a place of that arrow, as a field is, since a
+// write may give it another function. See stored.lyr.
+let binding_type : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | g b node marks -> match marks / local_changes % 2 with
+    | 0 -> written_type g b node lacking_expression
+    | _ -> kept_written g b node lacking_expression
 
 let bind_lowered : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | g b pattern ty operand marks rest -> match true with

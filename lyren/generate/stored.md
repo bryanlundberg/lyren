@@ -51,6 +51,11 @@ in places of one arrow are such a choice.
 - It copies, so it goes to another name, into a second place and through a loan of its
   sum. A captured owner stays with its scope and is dropped there once, since the
   function only holds a loan of it.
+- A local that `mut` makes of a function is such a place too, of the written arrow or
+  of the one that its first function tells, and so is a field, an option or a part of a
+  product with an arrow. Its words are cells, see [pointers.lyr](pointers.lyr), so
+  `f := ten;` writes another function there, and a copy taken before keeps the older
+  one, as in [SYN.BIND.110 to 117 and 129](../.x/tests/syntax/bindings/functions.lyr).
 - A letter may stand for a place, and the arrow in a type argument tells and takes
   letters: `fold : list (a -> a) -> a -> a` finds `a` from the list.
 
