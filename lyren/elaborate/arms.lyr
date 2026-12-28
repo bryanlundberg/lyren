@@ -14,8 +14,8 @@
 // what a clause writes there is the pattern of its arm. A set whose inputs are
 // all names stays as it is unless a guard chooses among its clauses. Then the
 // inputs whose names differ are the subject, or else the first one with a name. A
-// set whose type nothing gives stays as it is too, unless a call passes it: then the
-// callee gives the type, see join_arguments.
+// set without a signature takes its types from its own clauses, see join_untyped, or
+// from the callee if a call passes it, see join_arguments.
 //
 // The clauses that the source writes become the arms and keep their guards
 // and bodies. A node made here has the span of the set, so a finding about the
@@ -28,8 +28,8 @@ let env.core.num.(u32)
 let env.s0.mem.(bytes, put)
 
 // Make a set of clauses without a signature one clause when patterns choose
-// among them and every tested column writes one shared type. Guarded sets
-// without patterns stay clause groups for the group checker.
+// among them and every tested column writes one shared type. Sets of names
+// stay clause groups for the group checker, with the types of share_types.
 // The words stand after answer_rows of handlers.lyr (1235488 + 64 * 12).
 let type_words := 1236256
 
@@ -56,15 +56,11 @@ let join_untyped : bytes -> u32 -> u32 :=
 // the type that the other clauses write there. Clauses that write two types at one
 // position are an overload set, which says nothing about a name in any of them.
 let share_types : bytes -> u32 -> u32 -> u32 :=
-  | b first count -> (
-    let nodes := 2 * count * node_count b first 0;
-    match true with
-      | _ when opposite (one_typed b first 0 count) -> 0
-      | _ when tight b nodes (node_start b first)   -> 0
-      | _                                           -> type_headers b first count
-  )
+  | b first count -> match one_typed b first 0 count with
+    | false -> 0
+    | true  -> type_headers b first count
 
-// Whether the clauses write one type at each position from k on, which goes to its word.
+// Whether the clauses write one type at each position from k on. type_words keeps it.
 let one_typed : bytes -> u32 -> u32 -> u32 -> bool :=
   | b first k count -> match count - k with
     | 0 -> true
@@ -103,21 +99,24 @@ let type_names : bytes -> u32 -> u32 -> u32 -> u32 :=
       let atom  := load_word b slot;
       let place := input_place b atom;
       let input := match node_kind b place with
-        | 1 when first_child b place = 0 -> typed_name b place k (next_sibling b atom)
+        | 1 when first_child b place = 0 -> typed_name b atom place k
         | _                              -> atom;
       let _ := store_word b slot input;
       type_names b (input + 16) (k + 1) count
     )
 
 let typed_name : bytes -> u32 -> u32 -> u32 -> u32 :=
-  | b name k next -> (
-    let node  := annotate b name (load_word b (type_words + k * 4)) 0;
-    let group := new_node b tree_group 40 (node_start b name) (node_end b name);
-    let _     := put (b, group + 2, node_height b node + 1);
-    let _     := store_word b (group + 12) node;
-    let _     := store_word b (group + 16) next;
-    group
-  )
+  | b atom name k -> match tight b 2 (node_start b name) with
+    | true  -> atom
+    | false -> (
+      let next  := next_sibling b atom;
+      let node  := annotate b name (load_word b (type_words + k * 4)) 0;
+      let group := new_node b tree_group 40 (node_start b name) (node_end b name);
+      let _     := put (b, group + 2, node_height b node + 1);
+      let _     := store_word b (group + 12) node;
+      let _     := store_word b (group + 16) next;
+      group
+    )
 
 // Join multi-clause declarations without a signature when they form one typed matrix.
 let join_declarations : bytes -> u32 -> u32 :=
