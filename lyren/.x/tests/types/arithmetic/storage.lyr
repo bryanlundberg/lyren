@@ -1,0 +1,209 @@
+// TYP.ARITH - 15, Exact numbers at run time: which rows admit the storage that a sum, a
+// difference or a product of nat or int may request, and what needs none. #3108.
+
+// A row that names one half of a request leaves the other half out.
+let only_storage := (
+  id := "TYP.ARITH.068",
+  source := raw """
+    let twice : nat -> nat / alloc :=
+      | n -> n + n
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := effect_mismatch,
+    at := (line := 2, text := "n + n"),
+    message := "The request can also fail with oom.",
+  ),
+)
+
+let only_failure := (
+  id := "TYP.ARITH.069",
+  source := raw """
+    let twice : nat -> nat / fail oom :=
+      | n -> n + n
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := effect_mismatch,
+    at := (line := 2, text := "n + n"),
+    message := "The failure comes from a request for storage.",
+  ),
+)
+
+let wider_row := (
+  id := "TYP.ARITH.070",
+  source := raw """
+    let twice : nat -> nat / log, alloc, fail oom :=
+      | n -> n * 2
+
+    let main :=
+      | () -> twice 18446744073709551616
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (status := pass, value := "36893488147419103232"),
+)
+
+let pure_difference := (
+  id := "TYP.ARITH.071",
+  source := raw """
+    let before : int -> int :=
+      | n -> n - 1
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := effect_mismatch,
+    at := (line := 2, text := "n - 1"),
+    message := "The written row excludes this effect.",
+  ),
+)
+
+// The sum of two known numbers needs no storage, and the one with an input does.
+let second_operation := (
+  id := "TYP.ARITH.072",
+  source := raw """
+    let next : nat -> nat :=
+      | n -> (
+        let one : nat := 1;
+        let two := one + one;
+        n + two
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := effect_mismatch,
+    at := (line := 5, text := "n + two"),
+    message := "The written row excludes this effect.",
+  ),
+)
+
+// An octet bounds the sum, so a row without effects holds.
+let widened := (
+  id := "TYP.ARITH.073",
+  source := raw """
+    let next : u8 -> nat :=
+      | x -> nat x + 1
+
+    let main :=
+      | () -> (next 255, next 0)
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (status := pass, value := "(256, 1)"),
+)
+
+// The value of a let tells the range of its name.
+let named_range := (
+  id := "TYP.ARITH.074",
+  source := raw """
+    let grown : u8 -> nat :=
+      | x -> (
+        let y := nat x;
+        y * y + 3
+      )
+
+    let main :=
+      | () -> grown 255
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (status := pass, value := "65028"),
+)
+
+// An order builds no number.
+let compared := (
+  id := "TYP.ARITH.075",
+  source := raw """
+    let below : nat -> int -> bool :=
+      | n i -> n < 18446744073709551616 ∧ i < 0
+
+    let main :=
+      | () -> (below 18446744073709551615 (-1), below 18446744073709551616 (-1))
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (status := pass, value := "(true, false)"),
+)
+
+// The row of a sum that nothing bounds is inferred, and a caller has to admit it.
+let called := (
+  id := "TYP.ARITH.076",
+  source := raw """
+    let twice :=
+      | (n : nat) -> n + n
+
+    let four : () -> nat / alloc, fail oom :=
+      | () -> twice 2
+
+    let main :=
+      | () -> four ()
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (status := pass, value := "4"),
+)
+
+let called_pure := (
+  id := "TYP.ARITH.077",
+  source := raw """
+    let twice :=
+      | (n : nat) -> n + n
+
+    let four : () -> nat :=
+      | () -> twice 2
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := effect_mismatch,
+    at := (line := 4, text := ": () -> nat"),
+    message := "A small argument does not narrow the contract of twice.",
+  ),
+)
+
+// An operator that waits for an operand requests on the later arrow.
+let waiting := (
+  id := "TYP.ARITH.078",
+  source := raw """
+    let plus : int -> int -> int / alloc, fail oom :=
+      | x -> (_ + _) x
+
+    let main :=
+      | () -> plus 4 (-5)
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (status := pass, value := "-1"),
+)
+
+let waiting_pure := (
+  id := "TYP.ARITH.079",
+  source := raw """
+    let plus : int -> int -> int :=
+      | x -> (_ + _) x
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := effect_mismatch,
+    at := (line := 2, text := "(_ + _) x"),
+    message := "The written row excludes this effect.",
+  ),
+)
+
+let handled := (
+  id := "TYP.ARITH.080",
+  source := raw """
+    let twice : nat -> nat / alloc, fail oom :=
+      | n -> n + n
+
+    let main : () -> result nat oom / alloc :=
+      | () -> with attempt (twice 4)
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (status := pass, value := "ok 8"),
+)

@@ -13,8 +13,11 @@ let synth_infix : bytes -> bytes -> u32 -> u32 :=
     let left := first_child b node;
     let at   := node_start b node;
     match operation_of (node_detail b node) with
-      | arithmetic -> synth_operands b e left (computed (node_detail    b node))
-      | dividing   -> synth_operands b e left (divided  (operator_start b node))
+      | arithmetic -> (
+        let ty := synth_operands b e left (computed (node_detail b node));
+        request_digits e ty (range_of b e node 0) at
+      )
+      | dividing   -> synth_operands b e left (divided (operator_start b node))
       | ordering   -> truth_after (related_operands b e left ordered)
       | equality   -> unsupported e missing_expression at
       | connective -> synth_logical b e left
@@ -285,8 +288,17 @@ let synth_named : bytes -> bytes -> u32 -> u32 -> u32 :=
         reject_rule e rule_type (node_start b head)
       | _ when opposite known -> unsupported e missing_expression (node_start b head)
       | _ when right = 0      -> open_operand b e left use
-      | _ when piped_input b call = right ->
-        operator_result use (typed_operands b e right left use)
+      | _ when piped_input b call = right -> (
+        let given := typed_operands b e right left use;
+        let ty    := match use with
+          | computed _ -> (
+            let first := range_of b e right 0;
+            let range := joined_range first (range_of b e left 0);
+            request_digits e given range (node_start b head)
+          )
+          | _          -> given;
+        operator_result use ty
+      )
       | _ -> unsupported e missing_expression (node_start b head)
   )
 
@@ -299,7 +311,23 @@ let open_operand : bytes -> bytes -> u32 -> operand_use -> u32 :=
       | false -> operand_type e use given at;
     match ty with
       | 0 -> 0
-      | _ -> new_type e type_arrow ty (operator_result use ty) 0 at
+      | _ -> new_type e type_arrow ty (operator_result use ty) (partial_row e use ty) at
+  )
+
+// What a function that waits for the second operand requests. It takes any number.
+let partial_row : bytes -> operand_use -> u32 -> u32 :=
+  | e use ty -> (
+    let sums := match use with
+      | computed _ -> true
+      | _          -> false;
+    match true with
+      | _ when opposite sums   -> 0
+      | _ when is_open e ty    -> (
+        let _ := ask_width e ty fixed_width;
+        0
+      )
+      | _ when exact_type e ty -> storage_row e
+      | _                      -> 0
   )
 
 let operator_result : operand_use -> u32 -> u32 :=

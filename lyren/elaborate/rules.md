@@ -340,8 +340,7 @@ have the rules for [guards and patterns](guards.md) and for
     form too, and `int` as a value,
   - `succ`, which [chapter 4](../.x/spec/04-typed-clauses.md) uses.
 
-  The type `int -> int` of a square does not show that its result may need
-  storage, which R125 asks of an interface.
+  [Storage for exact numbers](exact.md) says which sums request `alloc, fail oom`.
 - **Futures.** `future e` retains `e` without running it, so making a
   future has no effect and the effects of `e` stay latent in its type.
   Its moves happen when it is made, since a future owns its captures. A

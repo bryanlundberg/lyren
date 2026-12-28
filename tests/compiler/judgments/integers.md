@@ -23,6 +23,9 @@ numerals without a width never wraps. The
 | [exact_alias](cases/exact_alias.lyr) | exact_half | `count n` for `let count := nat` is that conversion too. An `int` may be below zero, so the row of `counted` has `fail out_of_range`, and -5 fails. |
 | [exact_applied](cases/exact_applied.lyr) | applied_parameter | An integer is no function, so `n 1` is a type error at the argument. Before: the checker ended without a verdict. |
 | [exact_callee](cases/exact_callee.lyr) | parameter_piped | `a \|> b` for two `nat` is unsupported, as every stage whose type is no function. Before: no verdict either. |
+| [exact_unread](cases/exact_unread.lyr) | exact_widened | Nothing bounds `same n`, and a proof could, so `same n + 1` under a pure row is unsupported and no rejection. |
+| [exact_served](cases/exact_served.lyr) | exact_unread | `with (alloc r) (twice 3)` would give a `nat` whose digits end with `r`, which its type cannot say. |
+| [exact_built](cases/exact_built.lyr) | exact_unread | `comptime twice 4` has the row of `twice`, and no chapter says which effects a build admits. |
 | [default_sum](cases/default_sum.lyr) | plus_numerals | `greatest () + 1` for a function that gives the numeral 4294967295 is an exact sum, which this fragment lacks. Before: it ran and wrapped to 0. |
 | [default_word](cases/default_word.lyr) | default_sum | `greatest () + u32 1` wraps at the width of its right operand. |
 | [default_constant](cases/default_constant.lyr) | default_sum | The declaration `let greatest := 4294967295` has no width either. Before: `greatest + 1 < 5` was true. |
