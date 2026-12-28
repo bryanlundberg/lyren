@@ -110,15 +110,13 @@ also run [276–281](../lyren/.x/tests/ownership/places/iteration_states.lyr)
 for evaluation order, a leading transition, a captured input and failure
 while constructing a new state. The last two cases check destructor order
 at each transition and on two exits with different moves.
-Both the evaluator and native code now run suspension and cancellation
-in 250–252. Replay [282–289](../lyren/.x/tests/ownership/places/iteration_turns.lyr)
-for [resuming a loop](../lyren/generate/turns.md#loop-parts), cancelling
-a replacement state and serving a child from the loop.
+250–252 cover cancellation and suspension on both engines.
+Replay [282–289](../lyren/.x/tests/ownership/places/iteration_turns.lyr)
+for [loop turns](../lyren/generate/turns.md#loop-parts), cancellation and child tasks.
 [MEM.PLACE.290–299](../lyren/.x/tests/ownership/places/iteration_parts.lyr)
 check [suspended tuple components and attempts](../lyren/interpret/ownership.md#turns-of-tasks)
-in both the evaluator and native code. In 297 cancellation closes the new
-handle before the old one and never enters the error arm. In 298 and 299
-the loop ends the sequence protected by `let _ := with (attempt u8);`.
+on both engines. In 297 cancellation closes the new handle first and skips the
+error arm. In 298–299 a loop ends the sequence under `let _ := with (attempt u8);`.
 [Nested joins and races](../lyren/generate/turns.md#nested-groups) run
 one round per parent turn in [RUN.UNIT.220](../lyren/.x/tests/evaluation/units/child_turns.lyr).
 Replay [431–442](../lyren/.x/tests/evaluation/units/nested_turns.lyr) for
