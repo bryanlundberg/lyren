@@ -61,11 +61,13 @@ let build_draw : place -> u32 :=
   )
 
 // `convert` gives Wire v2 of a module that a program writes in JSON, since the boot reads
-// nothing else. The others make a module of a text, see assembled and with_main.
+// nothing else. The others make a module of a text, see assembled and with_main. `roomy` is
+// for a text that is too long for `coda_asm`.
 let build_filters : place -> u32 :=
   | at -> (
     let _ := build_filter at "convert" "coda/graph/convert_main.lyr";
     let _ := build_filter at "asm"     "coda/graph/asm_main.lyr";
+    let _ := build_filter at "roomy"   "tests/compiler/coda/graph/roomy.lyr";
     build_filter at "wrap" "tests/compiler/coda/machine/wrap.lyr"
   )
 
@@ -285,7 +287,7 @@ let check_left_out : place -> u32 :=
     let paths  := append output (literal "tests/compiler/coda/graph/limits.lyr");
     let writer := compile_filter tools "limits" paths;
     let path   := direct_program at (literal "limits") writer;
-    let module := run_filter path (literal "r70") |> in_wire at;
+    let module := run_filter path (literal "r70") |> filtered at "roomy";
     let dead   := append (literal "write dead\n") module;
     let less   := run_filter (under coda "optimize") dead;
     let _      := gives coda "some inputs\n"        module less;
@@ -298,29 +300,25 @@ let check_left_out : place -> u32 :=
     stops coda "some frames\n" (append module module) "D"
   )
 
-let in_wire : place -> u32 -> u32 :=
-  | at module -> filtered at "convert" module
-
 let filtered : place -> bytes -> u32 -> u32 :=
   | at name input -> run_filter (under (direct_dir at) name) input
 
-// R6000 adds one unreachable function to r73. Its repeated literals put the first pass
-// over budget, and that pass goes on in the next request until `all` reaches uncalled. So
-// it does for the calls of r74. To read and to check r160 is already too much, so it must
-// still stop. It is too much for `convert` as well, so it stays in JSON.
+// R6000 adds one unreachable function to r73. Its charges put the first pass over budget,
+// and that pass goes on in the next request until `all` reaches uncalled. So it does for
+// the calls of r74. The case `heavy` in suite 85 has a module that is already too much to
+// read and to check.
 let check_first_pass : place -> u32 -> u32 :=
   | at path -> (
     let place (coda := coda, ..) := at;
-    let plain    := run_filter path (literal "r73")   |> in_wire at;
-    let repeated := run_filter path (literal "R6000") |> in_wire at;
+    let plain    := run_filter path (literal "r73")   |> filtered at "roomy";
+    let repeated := run_filter path (literal "R6000") |> filtered at "roomy";
     let _        := match through_all coda "limits" plain with
       | refused _   -> fail "Coda refused the smaller module.\n"
       | given small -> gives coda "all\n" repeated small;
-    let calls := run_filter path (literal "r74") |> in_wire at;
-    let _     := match through_all coda "limits" calls with
+    let calls := run_filter path (literal "r74") |> filtered at "roomy";
+    match through_all coda "limits" calls with
       | refused _ -> fail "Coda refused a module for one pass.\n"
-      | given _   -> 0;
-    stops coda "all\n" (run_filter path (literal "r160")) "unsupported size"
+      | given _   -> 0
   )
 
 let gives : u32 -> bytes -> u32 -> u32 -> u32 :=
@@ -363,6 +361,9 @@ let check_rows : place -> u32 -> bytes -> u32 :=
       | given better           -> rows_agree at better
       | refused (program, why) -> refuses_rows program why
   )
+
+let in_wire : place -> u32 -> u32 :=
+  | at module -> filtered at "convert" module
 
 let refuses_rows : bytes -> u32 -> u32 :=
   | program why -> (

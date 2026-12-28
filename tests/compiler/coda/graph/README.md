@@ -7,7 +7,8 @@ suite. Three of them stand among the [examples](../../../../coda/examples/README
 what `coda_dis` prints, so a new module needs no line there. Write it by hand, assemble
 it, and keep the text that `coda_dis` gives back.
 
-Some modules are too large for a file. The programs that write them still print JSON.
+Some modules are too large for a file, so a program writes them. [limits.lyr](limits.lyr)
+writes a text, and the others still print JSON.
 
 ## Verifier cases
 
@@ -39,16 +40,15 @@ or the whole refusal, and it says who refuses:
   that counts back to in front of the first value, as `7d` does, names no value.
 - **`T` and `unsupported`** come from that assembler, which writes no module then. A text can
   only name a value above it, so a value that is not there yet is
-  [`T8`](../../../../coda/graph/asm.md#answers) and not `G1`.
-
-For the module `limit` the verifier gives every answer.
+  [`T8`](../../../../coda/graph/asm.md#answers) and not `G1`. A module that only is too much
+  work gets as far as the tool, which then has to say `unsupported size`.
 
 An unknown word can want the same slot in the
 [table of words](../../../../coda/graph/asm_words.lyr) as a known one, as `wuae` does with
 `wrap`. The search then goes on and finds nothing.
 
 For the module `limit`, EDIT is a request to [limits.lyr](limits.lyr), which writes a
-module of that size. Each limit has a line for the largest module that fits and one for
+module of that size as a text. Each limit has a line for the largest module that fits and one for
 the next larger one. A tool also refuses a module that could spend its budget, so rows
 of a few thousand blocks have such lines too. For the module `apart`, EDIT is the number of
 functions that [apart.lyr](apart.lyr) writes. Their loads take turns at many addresses,

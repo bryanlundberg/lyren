@@ -90,7 +90,7 @@ let floats_agree : bytes -> u32 :=
 let verify_line : bytes -> bytes -> u32 :=
   | dir line -> match verdict_of (part line 3) with
     | valid -> verified_as dir line 0 (alloc 0)
-    | fault words -> match is_of_text (part line 1) words with
+    | fault words -> match is_of_text words with
       | true  -> not_assembled dir line words
       | false -> append_bytes words "\n" |> verified_as dir line 1
 
@@ -128,18 +128,38 @@ let has_no_more : bytes -> bytes -> u32 -> bool :=
     | _ when stands_at bytes wanted i 0   -> false
     | _                                   -> has_no_more bytes wanted (i + 1)
 
-// Whether the assembler says this about the text of a module, which it then does not write.
-let is_of_text : bytes -> bytes -> bool :=
-  | module words -> match true with
-    | _ when same module "limit"             -> false
-    | _ when starts_with words "unsupported" -> true
-    | _                                      -> starts_with words "T"
+// The assembler can say this about the text of a module, which it then does not write.
+let is_of_text : bytes -> bool :=
+  | words -> match starts_with words "unsupported" with
+    | true  -> true
+    | false -> starts_with words "T"
 
+// A module that is only too much work comes from the assembler without its budget. Then the
+// verifier has to say so.
 let not_assembled : bytes -> bytes -> bytes -> u32 :=
   | dir line words -> (
-    let text := part line 2 |> with_edited_text dir (text_path (part line 1));
-    observe_file dir (append_bytes dir "loose") text 1 (append_bytes words "\n")
+    let answer := append_bytes words "\n";
+    let text   := text_of_line dir line;
+    let module := append_bytes dir "module.cw";
+    let error  := append_bytes dir "stderr";
+    let tool   := arg (append_bytes dir "loose", no_args);
+    let pid    := spawn tool text module error false;
+    let check  := append_bytes dir "check";
+    match wait_process pid with
+      | failed _   -> fail text
+      | signaled _ -> fail text
+      | exited n   -> match n with
+        | 0 -> observe_file dir check module 1 answer
+        | _ -> load module |> same answer |> require_words words
   )
+
+let require_words : bytes -> bool -> u32 :=
+  | words holds -> require holds words
+
+let text_of_line : bytes -> bytes -> bytes :=
+  | dir line -> match part line 1 |> same "limit" with
+    | true  -> part line 2 |> text_at_limit dir
+    | false -> part line 2 |> with_edited_text dir (part line 1 |> text_path)
 
 // What a program has to say about a module: `valid`, or what is wrong.
 let verdict := (

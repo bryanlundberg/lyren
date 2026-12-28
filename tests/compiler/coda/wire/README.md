@@ -67,6 +67,9 @@ Last, two modules of [limits.lyr](../graph/limits.lyr) are at the
 whole, and the other gets `unsupported size` alone. So does a module of Wire v1 behind
 16 MiB of spaces.
 
+The verifier only reads start data, and most other tools keep it. A module with 1,599,985
+bytes is one more than they have room for, and each of them has to say so.
+
 ## The way back
 
 Suite 86 runs [written.lyr](written.lyr). It finds each text of the
@@ -79,7 +82,7 @@ Wire v1 and start there, and a line says what comes back.
 | --- | --- | --- |
 | [written.txt](written.txt) | `NAME \| RESULT` | What comes back for a file in Wire v1: its bytes, or `moved` |
 | [kept.txt](kept.txt) | `NAME \| MODULE \| EDITS \| WITHOUT` | A module of builder.lyr that comes back from Wire v1 with the same bytes. WITHOUT is `-` or more edits, which take out what the graph does not keep |
-| [most.txt](most.txt) | `NAME \| WRITER \| REQUEST \| RESULT` | A module at a limit: `back`, `twice` for one that `optimize` does not take yet, or the refusal of `convert`. WRITER is [limits.lyr](../graph/limits.lyr) or [literals.lyr](literals.lyr) |
+| [most.txt](most.txt) | `NAME \| WRITER \| REQUEST \| RESULT` | A module at a limit: `back`, `twice` for one that `optimize` does not take yet, or the refusal of the tool that reads it, which is `coda_asm` for a text. WRITER is [limits.lyr](../graph/limits.lyr) or [literals.lyr](literals.lyr) |
 
 [sink.lyr](sink.lyr) starts each write of [sink.txt](sink.txt) just before
 the end of the [store](../../../../coda/graph/wire_sink.lyr). A line gives

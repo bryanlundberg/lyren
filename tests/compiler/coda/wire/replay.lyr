@@ -59,6 +59,8 @@ let with_tools : bytes -> u32 :=
     let _      := show "no tool that cannot let a thread sleep takes one that does\n";
     let _      := in_child dir "trees" no_trees;
     let _      := show "no tool takes trees that would lose their nodes\n";
+    let _      := in_child dir "start data" data_beyond;
+    let _      := show "no tool takes more start data than it can keep\n";
     let waits  := every_line dir (own_file "waits_runs.txt") waited;
     let _ := report waits " runs with sleeping threads are the same after the passes\n";
     let texts := every_line dir (own_file "text.txt") disassembled;
@@ -83,6 +85,7 @@ let task := (
   | printed
   | left_out
   | no_trees
+  | data_beyond
   | waited
   | disassembled
   | longest
@@ -105,6 +108,7 @@ let answer_line : bytes -> bytes -> task -> u32 :=
     | printed      -> print_line dir line
     | left_out     -> refuses_waits dir
     | no_trees     -> refuses_trees dir
+    | data_beyond  -> refuses_data  dir
     | waited       -> wait_line dir line
     | disassembled -> text_line dir line
     | longest      -> long_texts dir
@@ -120,6 +124,7 @@ let build_tools : bytes -> u32 :=
     let _ := build_graph dir "halves";
     let _ := build_graph dir "optimize";
     let _ := build_graph dir "convert";
+    let _ := build_graph dir "asm";
     let _ := build_graph dir "dis";
     let _ := build_wide dir "coda/component/component_main.lyr" "component";
     build_wide dir "coda/targets/x64_linux.files" "program"
@@ -330,9 +335,7 @@ let text_before : bytes -> bytes :=
 let refuses_waits : bytes -> u32 :=
   | dir -> (
     let edits := "n3 n0 n0 n0 => n1 n0; 01 n3 n4 n2 n0 => 01 n1 n4";
-    bare_module dir "parked" edits "-"
-      |> load
-      |> refuse_all dir "unsupported instruction\n"
+    bare_module dir "parked" edits "-" |> refuse_all dir "unsupported instruction\n"
   )
 
 // Only the verifier and the interpreter have trees and nullable pointers, so each other tool
@@ -340,10 +343,35 @@ let refuses_waits : bytes -> u32 :=
 let refuses_trees : bytes -> u32 :=
   | dir -> (
     let answer := "unsupported profile\n";
-    let module := bare_module dir "tree" "-" "-" |> load;
+    let module := bare_module dir "tree" "-" "-";
     let _      := refuse_all dir answer module;
     let _      := refuses dir answer module "optimize";
     refuses dir answer module "convert"
+  )
+
+// Every tool but the verifier and the interpreter keeps the start data, which has room for
+// 1,599,984 bytes. The verifier only reads it.
+let refuses_data : bytes -> u32 :=
+  | dir -> (
+    let kept   := data_module dir "1599984";
+    let check  := append_bytes dir "check";
+    let _      := observe_file dir check kept 0 (alloc 0);
+    let _      := optimized dir "optimize" "some fold" kept "kept.cw";
+    let beyond := data_module dir "1599985";
+    let _      := observe_file dir check beyond 0 (alloc 0);
+    let answer := "unsupported size\n";
+    let _      := refuse_all dir answer beyond;
+    let _      := refuses dir answer beyond "optimize";
+    let _      := refuses dir answer beyond "dis";
+    refuses dir answer beyond "convert"
+  )
+
+let data_module : bytes -> bytes -> bytes :=
+  | dir count -> (
+    let words := append_bytes (append_bytes count " r") (append_bytes count ":2a");
+    let start := "n1 n64 => n25 n64; w1 w0 w1 2a => w1 w0 w";
+    let edits := append_bytes start words;
+    bare_module dir "two" edits "-"
   )
 
 let refuse_all : bytes -> bytes -> bytes -> u32 :=
@@ -358,7 +386,11 @@ let refuse_all : bytes -> bytes -> bytes -> u32 :=
 let refuses : bytes -> bytes -> bytes -> bytes -> u32 :=
   | dir answer module name -> (
     let request := append_bytes dir "request";
-    let _       := append_bytes (text_before name) module |> save request;
+    let text    := text_before name;
+    let fd      := checked (open_file request 577 384) request;
+    let _       := write_part fd text 0 (size text);
+    let _       := source_part fd (alloc 4096) module;
+    let _       := checked (host_close fd) request;
     observe_file dir (append_bytes dir name) request 1 answer
   )
 
@@ -436,9 +468,9 @@ let spaced : bytes -> bytes :=
 // since it is too long for the memory of the suite.
 let second_at_limit : bytes -> bytes -> bytes :=
   | dir request -> (
-    let place := append_bytes dir "module.json";
+    let place := append_bytes dir "module.coda";
     let file  := written dir "limits" request place;
     let path  := append_bytes dir "second";
-    let _     := run dir (append_bytes dir "convert") file path 0;
+    let _     := run dir (append_bytes dir "asm") file path 0;
     path
   )
