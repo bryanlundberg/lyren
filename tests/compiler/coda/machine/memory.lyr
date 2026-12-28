@@ -16,31 +16,80 @@ let direction := (
   | storing
 )
 
+// Whether an access hits something or goes to the part of the mapping without access.
+let landing := (
+  | hit
+  | missed
+)
+
 // Bits 24 to 29 say how the address is written.
 let {pub} step : bytes -> u32 -> u32 -> u32 :=
   | m w at -> (
-    let base := load_base m w;
-    let _    := match state.field w 24 6 with
-      | 8  -> alone m w base
-      | 40 -> after_two m w base
-      | 41 -> two m w base
-      | 56 -> match state.field w 21 1 with
-        | 0 -> after_one m w base
-        | _ -> at_register m w base
-      | 60 -> float_at_register m w base
-      | 57 -> (
-        let far := state.field w 10 12 * number.power (state.field w 30 2);
-        let _   := aligned w (base + far);
-        one m w (base + far)
-      )
-      | 61 -> (
-        let far := base + float_length w * state.field w 10 12;
-        let _   := aligned w far;
-        of_float m w far
-      )
-      | _  -> state.unknown w;
-    at + 4
+    let _ := match state.field w 24 6 with
+      | 8 -> alone_or_missed m w
+      | _ -> load_base m w |> based m w;
+    match cells.load4 m state.faulted with
+      | 0 -> at + 4
+      | _ -> state.behind_fault
   )
+
+let alone_or_missed : bytes -> u32 -> u32 :=
+  | m w -> match lands m (state.first w |> state.load_any m 1)
+    (state.field w 30 2 |> number.power) with
+    | hit    -> load_base m w |> alone m w
+    | missed -> 0
+
+// An address that the code has put together has 64 bits. Behind the used pages it misses if
+// the mapping still has all of the access. Any other one has to belong to the code.
+let lands : bytes -> (u32, u32) -> u32 -> landing :=
+  | m address length -> (
+    let (low, high) := address;
+    let base  := cells.load4 m state.reserve_base;
+    let above := cells.load4 m state.reserve_above;
+    let used  := cells.load4 m state.heap_base_at;
+    match cells.load4 m state.reserve with
+      | 0 -> hit
+      | _ -> match high with
+        | 0 when low < base -> hit
+        | 0 when fits (low - used) length (cells.load4 m state.heap_size) -> hit
+        | 0                 -> miss m low high
+        | 1 when low < base -> miss m low high
+        | 1 when fits (low - base) length above -> miss m low high
+        | _                                     -> hit
+  )
+
+let fits : u32 -> u32 -> u32 -> bool :=
+  | at length room -> match at < room with
+    | true  -> at + length < room + 1
+    | false -> false
+
+let miss : bytes -> u32 -> u32 -> landing :=
+  | m low high -> (
+    let _ := cells.store4 m state.faulted 1;
+    let _ := cells.store4 m state.fault_address low;
+    let _ := cells.store4 m (state.fault_address + 4) high;
+    missed
+  )
+
+let based : bytes -> u32 -> u32 -> u32 :=
+  | m w base -> match state.field w 24 6 with
+    | 40 -> after_two m w base
+    | 41 -> two m w base
+    | 56 -> match state.field w 21 1 with
+      | 0 -> after_one m w base
+      | _ -> at_register m w base
+    | 60 -> float_at_register m w base
+    | 57 -> (
+      let far := state.field w 10 12 * number.power (state.field w 30 2);
+      let _   := aligned w (base + far);
+      one m w (base + far)
+    )
+    | 61 -> (
+      let far := base + float_length w * state.field w 10 12;
+      let _   := aligned w far;
+      of_float m w far
+    )
+    | _  -> state.unknown w
 
 // `ldr d, [x, #n]` and `str`, and those of `s`, the only ones for a register that has a
 // float.
@@ -57,11 +106,12 @@ let float_length : u32 -> u32 :=
 let float_at_register : bytes -> u32 -> u32 -> u32 :=
   | m w base -> (
     let _ := state.need (state.field w 21 1) 1;
-    let _ := state.need (state.field w 10 6) 26;
-    let (low, high) := state.second w |> state.value m 1;
-    match high with
-      | 0 when base < base + low + 1 -> of_float m w (base + low)
-      | _                            -> out_of_reach low
+    let (far, high) := beside_register m w base;
+    match lands m (far, high) (float_length w) with
+      | missed -> 0
+      | hit    -> match high with
+        | 0 -> of_float m w far
+        | _ -> out_of_reach far
   )
 
 let of_float : bytes -> u32 -> u32 -> u32 :=
@@ -236,7 +286,7 @@ let check_guard : bytes -> u32 -> u32 :=
   )
 
 // Where a virtual address stands in m.
-let backing : bytes -> u32 -> u32 :=
+let {pub} backing : bytes -> u32 -> u32 :=
   | m address -> (
     let length := cells.load4 m state.heap_size;
     let base   := cells.load4 m state.heap_base_at;
@@ -354,12 +404,26 @@ let one : bytes -> u32 -> u32 -> u32 :=
       )
   )
 
-// The other register has a number of bytes without a sign.
+// The other register has a number of bytes without a sign. Either all of its bits count or
+// only the lower half, as the code asks for an address of the module.
 let at_register : bytes -> u32 -> u32 -> u32 :=
   | m w base -> (
-    let _ := state.need (state.field w 10 6) 26;
-    let (low, high) := state.second w |> state.value m 1;
-    match high with
-      | 0 when base < base + low + 1 -> one m w (base + low)
-      | _                            -> out_of_reach low
+    let (far, high) := beside_register m w base;
+    match lands m (far, high) (state.field w 30 2 |> number.power) with
+      | missed -> 0
+      | hit    -> match high with
+        | 0 -> one m w far
+        | _ -> out_of_reach far
+  )
+
+let beside_register : bytes -> u32 -> u32 -> (u32, u32) :=
+  | m w base -> (
+    let (low, upper) := state.second w |> state.value m 1;
+    let high := match state.field w 10 6 with
+      | 18 -> 0
+      | 26 -> upper
+      | _  -> state.unknown w;
+    match base + low < base with
+      | true  -> (base + low, high + 1)
+      | false -> (base + low, high)
   )

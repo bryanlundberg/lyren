@@ -299,12 +299,19 @@ check. A second loop needs the result of a switch on the way back. A single
 case fits, while 1,024 cases keep the check.
 
 [system.lyr](system.lyr) starts a [program](../../../../coda/arch/aarch64/README.md#programs)
-from its object file. It does what macOS does for the seven functions that a
-program calls: memory, guard page, input, output, the signal and the line for the
+from its object file. It does what macOS does for the functions that a
+program calls: memory, guard page, input, output, the signals and the line for the
 user. Each call changes all registers that the system may change, and has to find
 room on the stack above the guard page. An access to the guard page stops the run.
 The input arrives in pieces of 7 bytes and the output leaves in pieces of 5, so a
 program that takes a part for the whole is noticed.
+
+An access behind the memory, where the program has reserved addresses, is a fault.
+[signals.lyr](signals.lyr) then does what the system does: it puts the registers on the
+stack, changes the others and starts the handler that the program has named. After the
+handler the program goes on with the registers that stand on the stack then. An access that
+is neither in the memory nor in what is reserved stops the run, and so does a fault without
+a handler.
 
 The first line for the model names its way and the size of the file.
 
@@ -316,7 +323,7 @@ The first line for the model names its way and the size of the file.
 | `asking` | The model writes `<` when the program waits for input |
 | `telling` | The model writes what the line for a spent budget says |
 | `shallow` | The stack for functions of C ends 512 KiB below its start, and 8 MiB in any other way |
-| `full`, `unguarded`, `deaf`, `torn`, `closed` | The call for memory, the guard page, the signal, the input or the output fails |
+| `full`, `unguarded`, `deaf`, `unwatched`, `torn`, `closed` | The call for memory, access, the signal, the handler, the input or the output fails |
 
 The answer has the output and the end, in the words of the interpreter:
 `return`, `trap`, `exhausted` or `inconclusive room`. A status without the right
@@ -336,6 +343,10 @@ line for the user is no answer.
   `room` whose stack has no bound.
 - The [programs of the lifter](../lift/README.md) go from C0 over the lifter and
   the passes to the model.
+
+`counting NAME` in the tables of programs is the module `NAME` with one more function, which
+counts a unit. So the lowerer
+[compares each address](../../../../coda/arch/aarch64/outside.md).
 
 In [debts](../graph/modules/debts.json), `last` leaves 69 units for `many`.
 The 69th check can trap, but the 70th must report exhaustion. Both lie

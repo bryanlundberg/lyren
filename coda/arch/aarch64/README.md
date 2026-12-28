@@ -188,7 +188,7 @@ again: ldaxr w0, [x15]
 - No instruction in the loop goes to the memory but the two themselves. A literal is written
   there, into the register that `stlxr` answers in.
 - The comparison with a word of one or two bytes takes only these of the expected one.
-- `tst` looks at the lowest bits of the address behind the test for the end of the memory.
+- `tst` looks at the lowest bits of the address, behind a comparison with the end if any.
 
 ## Calls and frames
 
@@ -309,19 +309,18 @@ fixed addresses of the parts below. The functions have the same code as for macO
 ### Memory and streams
 
 A program has one region of zeros: a stack, then 64 KiB with the buffers, then the pages
-of the module. x28 holds the place where these pages begin. On macOS
-[start.lyr](../../system/macos/start.lyr) maps the region with `mmap` and leaves a 16 KiB
-guard page below the stack without access via `mprotect`. For Linux it is a part of the
-file, and it has 64 KiB more for the frame that x29 stands on. On both systems the size of
-the stack can [come from the charges](../../system/README.md#linux).
+of the module. x28 holds the place where these pages begin. On macOS [start.lyr](../../system/macos/start.lyr) maps the
+region with `mmap` and opens it with `mprotect`, all but a guard page of 16 KiB below
+the stack and what is [behind the memory](outside.md). For Linux it is a part of the file, and it has
+64 KiB more for the frame that x29 stands on. On both systems the size of the stack can
+[come from the charges](../../system/README.md#linux).
 
-[access.lyr](access.lyr) compares an address with the size of the memory
-before it loads or stores, unless something before it
-[says that it is inside](../../machine/README.md#accesses-that-are-inside). A word adds 3 to the address first, in 64 bits, so
-the sum cannot start again at zero. The instruction holds the size of up to 255
-pages. For a larger memory the size is in x17, less 3 for a word. An address that
-is a literal is compared when the code is written. A `check` right behind its comparison only needs the
-flags.
+If the module counts units, [access.lyr](access.lyr) compares an address with the size of the memory
+before it loads or stores, unless something before it [says that it is inside](../../machine/README.md#accesses-that-are-inside). A word
+adds 3 to the address first, in 64 bits, so the sum cannot start again at zero. The
+instruction holds the size of up to 255 pages. For a larger memory the size is in x17,
+less 3 for a word. An address that is a literal is compared when the code is written. A
+`check` right behind its comparison only needs the flags.
 
 [streams.lyr](streams.lyr) has a routine that takes one byte of the input and
 one that gives a byte to the output, as well as the routines for `send` and
@@ -336,8 +335,8 @@ in the 16 KiB between the buffers and the memory. Each has x26 and x29 for itsel
 
 ### Wide accesses and ranges
 
-[access.lyr](access.lyr) has the accesses of two and eight bytes as well. They add 1 and 7 to
-the address before the comparison, and need no aligned address.
+[access.lyr](access.lyr) has the accesses of two and eight bytes as well. In a comparison they
+add 1 and 7 to the address first. They need no aligned address.
 
 `copy` and `fill` each have one [routine](ranges.lyr). They take their operands in
 x15 to x17 and save x0 and x1 together on the stack. Both compare the ends of all
@@ -644,7 +643,7 @@ The programs for this processor are in [targets](../../targets/README.md#program
 | [vectors.lyr](vectors.lyr), [shuffles.lyr](shuffles.lyr) | Those on vectors |
 | [atomics.lyr](atomics.lyr) | [Atomic forms](#atomic-forms) |
 | [references.lyr](references.lyr) | The address of a function, and a call and a jump to one |
-| [access.lyr](access.lyr) | Loads and stores, and the test of an address |
+| [access.lyr](access.lyr), [outside.lyr](outside.lyr), [faults.lyr](faults.lyr) | Loads and stores, and who finds an address [outside of the memory](outside.md) |
 | [charges.lyr](charges.lyr) | Units and room |
 | [debts.lyr](debts.lyr) | Deferred payments and the trap exit |
 | [alike.lyr](alike.lyr) | Literals that are made once for several uses |

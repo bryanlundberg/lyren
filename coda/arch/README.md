@@ -129,7 +129,7 @@ differ from it, the lowerer writes a test or another instruction.
 | Division by zero | A trap | A test in front, since the result would be zero | A test in front, since the result would be some number | A test in front, since the result could be any number | A test in front, since the processor would fault | A test in front | A test in front, since the result would be zero |
 | The smallest number divided by -1 | The smallest number again, and the remainder 0 | The instruction does that | The instruction does that | Not divided, since the result could be any number. An i32 has 64 bits for the division, so that fits | Not divided, since the processor would fault. An i32 has 64 bits for the division, so that fits | Not divided, since the processor would fault | The instruction does that |
 | A shift by the width or more | The count modulo the width | The instruction does that | The instruction does that | The count first loses the bits above it | The instruction does that for 64 bits. For 32 the count loses a bit first | The instruction does that | The count first loses the bits above it |
-| An access outside of the memory | A trap | A comparison in front | A comparison in front | A comparison in front | A comparison in front | No page is there, and a handler makes the fault a trap | A comparison in front |
+| An access outside of the memory | A trap | No page is there, and a handler makes the fault a trap. In a module that counts units a comparison in front | A comparison in front | A comparison in front | A comparison in front | No page is there, and a handler makes the fault a trap | A comparison in front |
 | A word in the memory | Its lowest byte first | As the processor has it | As the processor has it | As the processor has it | The access turns the bytes around | As the processor has it | As the processor has it |
 
 ## What the system may change
@@ -171,7 +171,8 @@ someone has to read the source.
 3. Add the modules of the second table, and those for the
    [shared lowerer](#with-the-shared-lowerer) if it fits. For Linux the module `linux` has the numbers
    and steps that [start.lyr](../system/linux/start.lyr) puts together. If the code
-   compares each address and each frame, `faults` has nothing to do.
+   compares each address and each frame, `faults` has nothing to do. If it leaves the
+   addresses to the system, `access.unread` has to load.
 4. [Add the target](../targets/README.md#add-a-target). Its list has one file of the
    processor and one of the system in front of
    [program_main.lyr](../targets/program_main.lyr).

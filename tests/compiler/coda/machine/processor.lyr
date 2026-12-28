@@ -19,7 +19,7 @@ let env.package.compiler.coda.machine.memory
 
 let env.package.compiler.coda.machine.scalars
 
-// The number of a `brk`, its place and the steps that are left.
+// The number of a `brk` or one of the next three, its place and the steps that are left.
 let {pub} pause := new (u32, u32, u32)
 
 let {pub} end   := (
@@ -29,9 +29,16 @@ let {pub} end   := (
 )
 
 // `brk #0` and `svc #0`. The number of `brk` has its lowest bit in bit 5.
-let break := 3558866944
+let break        := 3558866944
 
-let svc   := 3556769793
+let svc          := 3556769793
+
+let {pub} of_svc := 2048
+
+// An access went to a part of the mapping without access, and the handler for it returned.
+let {pub} of_fault  := 2049
+
+let {pub} of_return := 2050
 
 // Run from this place in the code until the caller has its answer in w0, or
 // until the code asks for something that it does not have itself.
@@ -41,16 +48,19 @@ let {pub} run : bytes -> bytes -> u32 -> u32 -> u32 -> end :=
       let _ := state.restored m 18;
       answered (cells.load4 m 0)
     )
+    | 4294967280 -> pause (of_return, 0, left) |> asked
     | _ -> match left with
       | 0 -> exhausted
       | _ -> (
         let w := fetch b at stop;
         match w with
-          | _ when w = svc          -> pause (2048, at, left) |> asked
+          | _ when w = svc          -> pause (of_svc, at, left) |> asked
           | _ when w - break < 2048 -> pause (w - break, at, left) |> asked
           | _ when w / 16777216 = 88 ->
             run b m (from_code b m at w stop) stop (left - 1)
-          | _                        -> run b m (step m at w) stop (left - 1)
+          | _ -> match step m at w with
+            | 4294967288 -> pause (of_fault, at, left) |> asked
+            | next       -> run b m next stop (left - 1)
       )
 
 let fetch : bytes -> u32 -> u32 -> u32 :=

@@ -1,0 +1,158 @@
+// What a system does at an access to a part of the mapping without access. It puts what the
+// processor had onto the stack of the program, calls the handler with the signal and two
+// places in x0 to x2, and goes on with what stands there once the handler returns. A handler
+// may change that. Apple keeps the registers behind an address in the context, and Linux in
+// the context itself.
+let env.core.num.(u32)
+let env.s0.mem.(bytes)
+let env.deps.coda.graph.places
+
+let env.deps.coda.graph.cells
+
+let env.deps.coda.graph.text
+
+let env.package.compiler.coda.machine.memory
+
+let env.package.compiler.coda.machine.state
+
+let {pub} kind := (
+  | apple
+  | linux
+)
+
+// What stands below the stack pointer stays, and all of this comes below that.
+let red_zone := 128
+
+let extent   := 1024
+
+let context  := 128
+
+// The program tells of each signal with the handler for it.
+let {pub} tell : bytes -> u32 -> (u32, u32) -> u32 :=
+  | m signal handler -> (
+    let (low, high) := handler;
+    let known := cells.load4 m state.handler;
+    let _     := match high with
+      | 0 when known = 0   -> 0
+      | 0 when known = low -> 0
+      | _                  -> text.stop "another handler";
+    let _    := cells.store4 m state.handler low;
+    let told := cells.load4 m state.told;
+    let _    := match signal with
+      | 10 when told % 2 = 0 -> cells.store4 m state.told (told + 1)
+      | 11 when told < 2     -> cells.store4 m state.told (told + 2)
+      | _                    -> text.stop "another signal";
+    0
+  )
+
+// The signal gets its usual action back, which ends the program if it comes once more.
+let {pub} forget : bytes -> u32 -> u32 :=
+  | m signal -> (
+    let told := cells.load4 m state.told;
+    let _    := match signal with
+      | 10 when told % 2 = 1 -> cells.store4 m state.told (told - 1)
+      | 11 when 1 < told     -> cells.store4 m state.told (told - 2)
+      | _                    -> text.stop "another signal";
+    0
+  )
+
+// Return the place of the first instruction of the handler. The instruction at this place
+// has faulted.
+let {pub} enter : bytes -> kind -> u32 -> u32 :=
+  | m it at -> (
+    let _    := must_know m it;
+    let _    := cells.store4 m state.faulted 0;
+    let info := cells.load4 m (state.register state.stack) - red_zone - extent;
+    let here := memory.backing m info;
+    let _    := spoil m here (extent / 4);
+    let to   := here + registers_of it;
+    let _    := keep m to 0;
+    let _    := put_two m (to + 256) (at - places.other_code + state.code, 0);
+    let _    := two_at m state.fault_address |> put_two m (here + address_of it);
+    let _    := match it with
+      | apple -> put_two m (here + context + 48) (info + 256, 0)
+      | linux -> 0;
+    let _ := state.spoil m 3 30;
+    let _ := state.set m 0 (signal_of it) 0;
+    let _ := state.set m 1 info 0;
+    let _ := state.set m 2 (info + context) 0;
+    let _ := state.set m 30 state.behind_handler 0;
+    let _ := state.set m state.stack info 0;
+    let _ := cells.store4 m state.signal_stack info;
+    cells.load4 m state.handler - state.code + places.other_code
+  )
+
+let must_know : bytes -> kind -> u32 :=
+  | m it -> (
+    let wanted := match it with
+      | apple -> 3
+      | linux -> 2;
+    match cells.load4 m state.told with
+      | now when now = wanted -> 0
+      | _                     -> text.stop "nobody handles the signal"
+  )
+
+let registers_of : kind -> u32 :=
+  | it -> match it with
+    | apple -> 256 + 16
+    | linux -> context + 184
+
+let spoil : bytes -> u32 -> u32 -> u32 :=
+  | m at left -> match left with
+    | 0 -> 0
+    | _ -> (
+      let _ := cells.store4 m at (2779096485 + left);
+      spoil m (at + 4) (left - 1)
+    )
+
+let keep : bytes -> u32 -> u32 -> u32 :=
+  | m to k -> match k with
+    | 32 -> 0
+    | _  -> (
+      let _ := state.load_any m 1 k |> put_two m (to + 8 * k);
+      keep m to (k + 1)
+    )
+
+let put_two : bytes -> u32 -> (u32, u32) -> u32 :=
+  | m at n -> (
+    let (low, high) := n;
+    let _ := cells.store4 m at low;
+    cells.store4 m (at + 4) high
+  )
+
+let address_of : kind -> u32 :=
+  | it -> match it with
+    | apple -> 24
+    | linux -> 16
+
+let signal_of : kind -> u32 :=
+  | it -> match it with
+    | apple -> 10
+    | linux -> 11
+
+// The handler has returned. Return the place where the program goes on.
+let {pub} leave : bytes -> kind -> u32 :=
+  | m it -> (
+    let info := cells.load4 m state.signal_stack;
+    let _    := match cells.load4 m (state.register state.stack) with
+      | now when now = info -> 0
+      | _                   -> text.stop "the handler left its stack";
+    let from := memory.backing m info + registers_of it;
+    let _    := restore m from 0;
+    let (low, high) := two_at m (from + 256);
+    match high with
+      | 0 -> low - state.code + places.other_code
+      | _ -> text.stop "a branch leaves the code"
+  )
+
+let restore : bytes -> u32 -> u32 -> u32 :=
+  | m from k -> match k with
+    | 32 -> 0
+    | _  -> (
+      let (low, high) := two_at m (from + 8 * k);
+      let _ := state.set m k low high;
+      restore m from (k + 1)
+    )
+
+let two_at : bytes -> u32 -> (u32, u32) :=
+  | m at -> (cells.load4 m at, cells.load4 m (at + 4))

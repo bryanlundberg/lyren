@@ -1,0 +1,30 @@
+# Accesses outside of the memory
+
+[aarch64](README.md#memory-and-streams) · [outside.lyr](outside.lyr) · [faults.lyr](faults.lyr)
+
+In a program that counts no units the code compares no address of a load, a store or an
+atomic access. An address has 32 bits, and the instructions take only these from its
+register: `ldr w0, [x28, w1, uxtw]`. So an access starts less than 4 GiB behind the start of
+the memory. The program reserves all of these addresses and the page behind them, and only
+the memory has access. Such a reserve takes no memory of the machine.
+
+So the processor faults, and the system sends a signal. The [handler](faults.lyr) stands
+between the routines and the start of the program. It puts the place of the trap where the
+program was, and returns. The program goes on there with its own registers and stack, writes
+the output that waits, and ends with status 1.
+
+Another fault keeps its meaning, for example one in a function of C. The handler asks two
+questions: whether the instruction stands in front of the handler, where only the functions
+and the routines are, and whether the address is less than 4 GiB and 16 bytes behind the start
+of the memory. After one no, it gives the signal its usual action and returns. The instruction
+faults once more, and the system ends the program as it would without a handler.
+
+- A load whose result nobody reads still has to happen, since only the fault makes its trap.
+  It loads into register 31, which keeps nothing.
+- A module that counts units still compares. The code can [owe some](debts.lyr) at an access
+  and has to pay before the trap, which the handler does not know.
+- `copy`, `fill`, `send` and the calls of the system compare their ranges in every module. They
+  trap before the first byte changes.
+- [outside.lyr](outside.lyr) decides this once for a module, and
+  [contexts.lyr](../../system/macos/contexts.lyr) knows for each system where it keeps the
+  registers of a program that a signal has stopped.

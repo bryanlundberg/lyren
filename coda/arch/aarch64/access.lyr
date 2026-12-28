@@ -21,6 +21,8 @@ let env.package.arch.branches
 
 let env.package.arch.debts
 
+let env.package.arch.outside
+
 let env.package.machine.bring
 
 let env.package.machine.within
@@ -53,6 +55,16 @@ let {pub} load : bytes -> u32 -> width -> place -> u32 -> u32 :=
       | sixteen -> match from with
         | number n   -> packed.load b d bank.memory (n / 16) to
         | register x -> packed.load_at b d bank.memory x to
+
+// If the system finds the accesses outside of the memory, a load has to happen for that,
+// even if nobody reads its result. Register 31 keeps nothing, and the one for a float is
+// free between two instructions of the module. A fixed place is known already.
+let {pub} unread : bytes -> width -> place -> u32 -> u32 :=
+  | b many from to -> match from with
+    | number _   -> to
+    | register _ -> match outside.found_by b with
+      | outside.the_code   -> to
+      | outside.the_system -> load b 31 many from to
 
 let {pub} store : bytes -> u32 -> width -> place -> u32 -> u32 :=
   | b x many target to -> match many with
@@ -140,9 +152,14 @@ let fixed : bytes -> u32 -> width -> u32 -> (place, u32) :=
 let anywhere : bytes -> u32 -> u32 -> (place, u32) :=
   | b n to -> (register bank.spare, encoder.literal b bank.spare n 0 to)
 
+let inside : bytes -> u32 -> width -> u32 -> u32 :=
+  | b x many to -> match outside.found_by b with
+    | outside.the_system -> to
+    | outside.the_code   -> compared b x many to
+
 // A comparison holds up to 4,095 pages of 4096 bytes, which 255 pages of a module are.
 // The end of a larger memory is in a register.
-let inside : bytes -> u32 -> width -> u32 -> u32 :=
+let compared : bytes -> u32 -> width -> u32 -> u32 :=
   | b x many to -> (
     let pages := 16 * cells.load4 b places.memory;
     let next  := match pages < 4096 with

@@ -6,6 +6,7 @@
 //   the stack, which grows down, see capacity.lyr
 //   64 KiB    the buffers of streams.lyr
 //   x28       the pages of the module
+//   the rest of 4 GiB and one page more without access, see faults.lyr of the processor
 //
 // The run ends with a status. That is 0 after a return, 1 after a trap or if
 // the input or the output fails, 1 with a line if no units are left, and 2
@@ -33,6 +34,8 @@ let env.package.arch.branches
 let env.package.machine.jumps
 
 let env.package.arch.frame
+
+let env.package.arch.faults
 
 let env.package.system.calls
 
@@ -126,28 +129,26 @@ let {pub} prepare : bytes -> allowance.progress -> u32 -> allowance.answer :=
 // symbols of the object file.
 let {pub} main : bytes -> u32 -> u32 -> (u32, u32) :=
   | b f to -> (
-    let (from, entry) := data.table b order.lowest to;
-    let _      := jumps.steps entry |> names.set_values b f;
-    let below  := capacity.below_memory b;
-    let chunks := below / capacity.page + 4 * cells.load4 b places.memory;
+    let (from, behind) := data.table b order.lowest to;
+    let entry := faults.handler b behind;
+    let _     := jumps.steps entry |> names.set_values b f;
     let (low, high) := budget.pages_of b |> budget.units_of;
     let stop := frame.open b frame.all entry
       |> bridges.keep_start b
-      |> encoder.literal b 0 0 0
-      |> encoder.literal b 1 (capacity.page * chunks) (chunks / 262144)
-      |> capacity.map b
+      |> capacity.reserve b
       |> encoder.add_number b 1 16 0 1
       |> jumps.to_known b (branches.jump_if_zero 1 16) tables.broken
       |> encoder.move b 19 0
-      |> capacity.protect b
+      |> capacity.open b
       |> jumps.to_known b (branches.jump_if_zero 0 0 |> branches.unless) tables.broken
-      |> encoder.literal b 16 below 0
+      |> encoder.literal b 16 (capacity.below_memory b) 0
       |> encoder.add b 1 bank.memory 19 16
       |> encoder.add_pages b 16 19 capacity.limit_pages
       |> encoder.store b 16 29 frame.limit
-      |> bring b from entry
+      |> bring b from behind
       |> streams.begin b
       |> threads.begin b
+      |> faults.watch b
       |> careful b
       |> depth.ask b
       |> encoder.literal b bank.budget low high

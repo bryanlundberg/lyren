@@ -1,7 +1,11 @@
-// What stands below the memory of a program for macOS: a page without access as a guard,
-// the stack, whose size stack.lyr says, and the buffers of the streams.
+// What stands around the memory of a program for macOS. Below it there are a page without
+// access as a guard, the stack, whose size stack.lyr says, and the buffers of the streams. If
+// the system finds the accesses outside of the memory, nothing behind it has access either, up
+// to the last address and the 16 bytes that an access there would take.
 let env.core.num.(u32)
 let env.s0.mem.(bytes)
+let env.package.graph.places
+
 let env.package.graph.cells
 
 let env.package.machine.tables
@@ -9,6 +13,8 @@ let env.package.machine.tables
 let env.package.machine.allowance
 
 let env.package.arch.encoder
+
+let env.package.arch.outside
 
 let env.package.system.calls
 
@@ -37,10 +43,25 @@ let {pub} choose : bytes -> allowance.progress -> u32 -> allowance.answer :=
 let {pub} below_memory : bytes -> u32 :=
   | b -> guard + cells.load4 b tables.stack + 65536
 
+// Lengths are counted in the pages of the system here, since 4 GiB are more than a number holds.
+let used : bytes -> u32 :=
+  | b -> below_memory b / page + 4 * cells.load4 b places.memory
+
+let reserved : bytes -> u32 :=
+  | b -> match outside.found_by b with
+    | outside.the_code   -> used b
+    | outside.the_system -> below_memory b / page + 262144 + 1
+
+let length : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b d pages to -> encoder.literal b d (page * pages) (pages / 262144) to
+
 // Ask for a new mapping. x0 is 0 already, and x1 has its size.
 let {pub} map : bytes -> u32 -> u32 :=
-  | b to ->
-    encoder.literal b 2 read_and_write 0 to
+  | b to -> map_with b read_and_write to
+
+let map_with : bytes -> u32 -> u32 -> u32 :=
+  | b access to ->
+    encoder.literal b 2 access 0 to
       |> encoder.literal b 3 private_anon 0
       |> encoder.literal b 4 4294967295 4294967295
       |> encoder.literal b 5 0 0
@@ -52,3 +73,19 @@ let {pub} protect : bytes -> u32 -> u32 :=
     encoder.literal b 1 guard 0 to
       |> encoder.literal b 2 no_access 0
       |> calls.enter b calls.mprotect
+
+// Ask for all of the mapping of a program, without access.
+let {pub} reserve : bytes -> u32 -> u32 :=
+  | b to ->
+    encoder.literal b 0 0 0 to |> length b 1 (reserved b) |> map_with b no_access
+
+// Give access to what the program uses, from the end of the guard page to the end of the
+// memory. The mapping starts at the address in x0.
+let {pub} open : bytes -> u32 -> u32 :=
+  | b to -> (
+    let closed := guard / page;
+    encoder.add_pages b 0 0 (4 * closed) to
+      |> length b 1 (used b - closed)
+      |> encoder.literal b 2 read_and_write 0
+      |> calls.enter b calls.mprotect
+  )

@@ -7,7 +7,8 @@
 // and has the status for it. The way is `usual`, or `asking` to write a `<`
 // each time that the program waits for input, or `telling` to say what the line
 // for a spent budget says. Any other one lets one of the calls fail: `full` that
-// for memory, `unguarded` that for the guard page, `deaf` that for the signal,
+// for memory, `unguarded` that for its access, `deaf` that for the signal,
+// `unwatched` that for an access to a place without memory,
 // `shallow` those for more than 512 KiB of the stack,
 // `torn` those for input and `closed` those for output. The functions of C that
 // symbols.json imports are in callee.lyr.
@@ -30,11 +31,15 @@ let env.package.compiler.coda.machine.state
 
 let env.package.compiler.coda.machine.processor
 
+let env.package.compiler.coda.machine.signals
+
 let env.package.compiler.coda.machine.file
 
 let env.package.compiler.coda.machine.callee
 
 let env.package.compiler.coda.machine.depth
+
+let env.package.compiler.coda.machine.memory
 
 let name       := 0
 
@@ -160,10 +165,11 @@ let connect : bytes -> u32 -> u32 -> u32 :=
       connect b (k + 1) count
     )
 
-let service_names : bytes := "mmap mprotect signal read write getprogname dprintf getrlimit "
+let service_names : bytes :=
+  "mmap mprotect signal read write getprogname dprintf getrlimit sigaction "
 
 // The functions of C have the numbers behind those of the system.
-let first_of_c := 8
+let first_of_c := 9
 
 let lookup : bytes -> u32 -> u32 -> u32 -> u32 :=
   | b needed i k -> match i with
@@ -212,18 +218,33 @@ let serve : bytes -> bytes -> u32 -> processor.end -> u32 :=
     )
     | processor.asked now  -> (
       let processor.pause (which, at, left) := now;
-      let _ := state.rounds_as_caller m;
-      let _ := match which / 32 < first_of_c with
-        | true  -> (
-          let answer := service_of (which / 32) |> perform b m;
-          let _      := state.spoil m 1 18;
-          let _      := state.spoil_floats m 0;
-          answer_in m answer
-        )
-        | false -> foreign_call m (which / 32 - first_of_c);
-      let _ := state.set m 30 (at + 4) 0;
-      processor.run b m (at + 4) stop (left - 1) |> serve b m stop
+      let next := match which with
+        | _ when which = processor.of_fault  -> interrupted m at
+        | _ when which = processor.of_return -> signals.leave m signals.apple
+        | _                                  -> called b m which at;
+      processor.run b m next stop (left - 1) |> serve b m stop
     )
+
+let called : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b m which at -> (
+    let _ := state.rounds_as_caller m;
+    let _ := match which / 32 < first_of_c with
+      | true  -> (
+        let answer := service_of (which / 32) |> perform b m;
+        let _      := state.spoil m 1 18;
+        let _      := state.spoil_floats m 0;
+        answer_in m answer
+      )
+      | false -> foreign_call m (which / 32 - first_of_c);
+    let _ := state.set m 30 (at + 4) 0;
+    at + 4
+  )
+
+let interrupted : bytes -> u32 -> u32 :=
+  | m at -> (
+    let _ := cells.load4 m (state.register state.stack) |> room_for_library m;
+    signals.enter m signals.apple at
+  )
 
 // Print the first 12 bytes and the last byte of a 1-page module's memory after exit.
 let dump_preserved : bytes -> u32 :=
@@ -299,6 +320,7 @@ let service := (
   | getprogname
   | dprintf
   | getrlimit
+  | sigaction
 )
 
 let service_of : u32 -> service :=
@@ -310,7 +332,8 @@ let service_of : u32 -> service :=
     | 4 -> write_some
     | 5 -> getprogname
     | 6 -> dprintf
-    | _ -> getrlimit
+    | 7 -> getrlimit
+    | _ -> sigaction
 
 // The name of the program, which the line for the user has in the place of
 // `%s`. It comes over the stack.
@@ -320,14 +343,15 @@ let perform : bytes -> bytes -> service -> u32 :=
   | b m it -> (
     let _ := cells.load4 m (state.register state.stack) |> room_for_library m;
     match it with
-      | mmap        -> give_heap b m
-      | mprotect    -> protect_guard b m
+      | mmap        -> give_heap   b m
+      | mprotect    -> give_access b m
       | signal      -> ignore_signal b m
       | read_some   -> bring b m
       | write_some  -> send b m
       | getprogname -> its_name
       | dprintf     -> print_line b m
       | getrlimit   -> try_stack b m
+      | sigaction   -> handle_signal b m
   )
 
 // A function of the system finds 16 KiB on the stack, wherever that is.
@@ -347,10 +371,10 @@ let room_for_library : bytes -> u32 -> u32 :=
 
 let give_heap : bytes -> bytes -> u32 :=
   | b m -> (
-    let _      := must_be m 0 0 "an address for mmap";
-    let length := argument m 1;
-    let _      := must_be m 2 3    "wrong protection for mmap";
-    let _      := must_be m 3 4098 "wrong flags for mmap";
+    let _ := must_be m 0 0 "an address for mmap";
+    let (length, more) := state.value m 1 1;
+    let _ := must_be m 2 0    "wrong protection for mmap";
+    let _ := must_be m 3 4098 "wrong flags for mmap";
     let (fd, _) := state.value m 0 4;
     let _ := match fd with
       | 4294967295 -> 0
@@ -361,44 +385,72 @@ let give_heap : bytes -> bytes -> u32 :=
       | _ when 0 < length % 16384 -> text.stop "an unaligned mapping"
       | _ when length < 268435457 -> 0
       | _                         -> text.stop "too much memory for the model";
+    let _ := match more < 2 with
+      | true  -> cells.store4 m state.reserve more
+      | false -> text.stop "too much memory for the model";
     match goes b "full" with
       | true  -> 4294967295
       | false -> (
-        let shift := match state.heap_room < length with
-          | true  -> length - state.heap_room
-          | false -> 0;
-        let _ := cells.store4 m state.heap_size  length;
-        let _ := cells.store4 m state.heap_shift shift;
-        let _ := cells.store4 m state.guard_end  0;
+        let _ := cells.store4 m state.reserve_base state.heap_base;
+        let _ := cells.store4 m state.reserve_above length;
+        let _ := cells.store4 m state.guard_end     0;
         let _ := cells.load4 m (state.register state.stack)
           |> cells.store4 m state.caller_end;
         state.heap_base
       )
   )
 
-let protect_guard : bytes -> bytes -> u32 :=
+// The program gets access to all of the mapping but the guard page and what it reserves.
+let give_access : bytes -> bytes -> u32 :=
   | b m -> (
     let addr   := argument m 0;
     let length := argument m 1;
     let prot   := argument m 2;
-    let total  := cells.load4 m state.heap_size;
-    let _      := match addr with
-      | _ when addr = state.heap_base -> 0
-      | _                             -> text.stop "a guard page elsewhere";
-    let _ := match length with
-      | 0 -> text.stop "a guard page without size"
-      | _ when 0 < length % 16384 -> text.stop "an unaligned guard page"
-      | _ when length < total     -> 0
-      | _                         -> text.stop "a guard page over the whole mapping";
-    let _ := match prot with
+    let guard  := addr - state.heap_base;
+    let total  := guard + length;
+    let mapped := cells.load4 m state.reserve_above;
+    let _      := match guard % 16384 with
+      | 0 when 0 < guard -> 0
+      | 0                -> text.stop "the guard page was not set"
+      | _                -> text.stop "a guard page elsewhere";
+    let _ := match length % 16384 with
       | 0 -> 0
-      | _ -> text.stop "the guard page is writable";
+      | _ -> text.stop "an unaligned length for mprotect";
+    let _ := match cells.load4 m state.reserve with
+      | 1 -> 0
+      | _ when total = mapped -> 0
+      | _                     -> text.stop "a part of the mapping has no access";
+    let _ := match prot with
+      | 3 -> 0
+      | _ -> text.stop "wrong protection for mprotect";
+    let shift := match state.heap_room < total with
+      | true  -> total - state.heap_room
+      | false -> 0;
     match goes b "unguarded" with
       | true  -> 4294967295
       | false -> (
-        let _ := cells.store4 m state.guard_end (addr + length);
+        let _ := cells.store4 m state.heap_size  total;
+        let _ := cells.store4 m state.heap_shift shift;
+        let _ := cells.store4 m state.guard_end  addr;
         0
       )
+  )
+
+// The handler, no signal that waits, and the flag for its inputs.
+let handle_signal : bytes -> bytes -> u32 :=
+  | b m -> (
+    let _  := must_be m 2 0 "an old handler";
+    let at := memory.backing m (argument m 1);
+    let _  := match cells.load4 m (at + 8) with
+      | 0 -> 0
+      | _ -> text.stop "signals wait for the handler";
+    let _ := match cells.load4 m (at + 12) with
+      | 64 -> 0
+      | _  -> text.stop "wrong flags for sigaction";
+    match goes b "unwatched" with
+      | true  -> 4294967295
+      | false ->
+        signals.tell m (argument m 0) (cells.load4 m at, cells.load4 m (at + 4))
   )
 
 let must_be : bytes -> u32 -> u32 -> bytes -> u32 :=
@@ -435,13 +487,17 @@ let try_stack : bytes -> bytes -> u32 :=
   )
 
 let ignore_signal : bytes -> bytes -> u32 :=
-  | b m -> (
-    let _ := must_be m 0 13 "another signal";
-    let _ := must_be m 1 1  "the signal is not ignored";
-    match goes b "deaf" with
-      | true  -> 4294967295
-      | false -> 0
-  )
+  | b m -> match argument m 0 with
+    | 13    -> (
+      let _ := must_be m 1 1 "the signal is not ignored";
+      match goes b "deaf" with
+        | true  -> 4294967295
+        | false -> 0
+    )
+    | which -> (
+      let _ := must_be m 1 0 "another signal";
+      signals.forget m which
+    )
 
 let bring : bytes -> bytes -> u32 :=
   | b m -> (

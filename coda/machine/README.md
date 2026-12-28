@@ -513,9 +513,14 @@ stays.
 
 A program that the [lifter](../lift/README.md) makes compares each address with its own
 memory first and then adds the place of that memory. So most of its accesses need only that
-one comparison. Only aarch64 asks so far. The other processors with this lowerer get the
-place of the access in `reach` and do not look at it, x86-64 has its
-[distances](../arch/x64/README.md#distances), and an atomic access is always compared.
+one comparison. Only aarch64 asks so far, and only for a module that counts units. In any
+other one it [compares no address](../arch/aarch64/outside.md),
+as x86-64 never does. The other processors with this lowerer get the place of the access in
+`reach` and do not look at it.
+
+A load whose result nobody reads makes a trap too if its address is outside. So a processor
+says in `access.unread` what it still has to do: aarch64 loads into the register that keeps
+nothing, and the others compared the address before.
 
 ## Ranges of the memory
 

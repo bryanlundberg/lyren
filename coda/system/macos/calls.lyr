@@ -38,6 +38,7 @@ let {pub} call := (
   | pthread_create
   | pthread_join
   | munmap
+  | sigaction
 )
 
 let number : call -> u32 :=
@@ -58,10 +59,11 @@ let number : call -> u32 :=
     | pthread_attr_setstacksize -> 13
     | pthread_create            -> 14
     | pthread_join              -> 15
-    | munmap -> 16
+    | munmap    -> 16
+    | sigaction -> 17
 
 // The symbols of the imports have the numbers from here on.
-let first_import := 17
+let first_import := 18
 
 let name : u32 -> bytes :=
   | n -> match n with
@@ -81,7 +83,8 @@ let name : u32 -> bytes :=
     | 13 -> "pthread_attr_setstacksize"
     | 14 -> "pthread_create"
     | 15 -> "pthread_join"
-    | _  -> "munmap"
+    | 16 -> "munmap"
+    | _  -> "sigaction"
 
 // How many letters the symbol for call k has, and the symbol itself.
 let {pub} letters : bytes -> u32 -> u32 :=
@@ -154,14 +157,20 @@ let {pub} enter_import : bytes -> u32 -> u32 -> u32 :=
 
 // Foreign code rounds as whoever has started the program.
 let to_number : bytes -> u32 -> u32 -> u32 :=
-  | b n to -> (
+  | b n to -> frame.round_as_caller b to |> to_symbol b n |> frame.round b
+
+// The same where x29 can stand on a frame of someone else, for a function without floats.
+let {pub} enter_bare : bytes -> call -> u32 -> u32 :=
+  | b it to -> to_symbol b (number it) to
+
+let to_symbol : bytes -> u32 -> u32 -> u32 :=
+  | b n at -> (
     let k := count b;
     let _ := match row (k + 1) with
       | _ when tables.linkage_end < row (k + 1) -> text.stop "unsupported size"
       | _                                       -> 0;
-    let at := frame.round_as_caller b to;
-    let _  := cells.store4 b (row k) (at - places.other_code);
-    let _  := cells.store b (row k + 4) n;
-    let _  := cells.store b tables.call_count (k + 1);
-    encoder.word b branches.call at |> frame.round b
+    let _ := cells.store4 b (row k) (at - places.other_code);
+    let _ := cells.store b (row k + 4) n;
+    let _ := cells.store b tables.call_count (k + 1);
+    encoder.word b branches.call at
   )

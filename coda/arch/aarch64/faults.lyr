@@ -1,10 +1,84 @@
+// What a program does when the system finds an access outside of its memory, see outside.lyr.
+// The handler puts the place of the trap where the program was and returns, so the program
+// goes on there with the registers and the stack that it had.
+//
+// Another fault keeps its meaning. A function of C can have one, and the code of the module
+// has none but these. So the handler asks whether the instruction stands in front of it, where
+// the functions and the routines are, and whether the address is one that an access of the
+// module can have. If not, the signal gets its usual action back. The instruction faults once
+// more then, and the system ends the program as if there were no handler.
 let env.core.num.(u32)
 let env.s0.mem.(bytes)
+let env.package.graph.places
 
-// The code for aarch64 compares each address and looks for room before it takes a
-// frame. So no access faults, and the system has nothing to watch.
+let env.package.graph.cells
+
+let env.package.graph.words
+
+let env.package.arch.bank
+
+let env.package.arch.branches
+
+let env.package.arch.encoder
+
+let env.package.arch.outside
+
+let env.package.machine.tables
+
+let env.package.system.contexts
+
+// The registers of the handler. It gets the signal, what is known about it and the context
+// in x0 to x2, and may change x0 to x17 as any function of C.
+let saved := 9
+
+let first := 10
+
+let count := 11
+
+let place := 12
+
+let other := 13
+
+// Where the context has x28 and the place of the instruction, counted in eight bytes from x0
+// on. Both systems have x0 to x30, the stack pointer and that place in one row.
+let its_memory := bank.memory
+
+let its_place  := 32
+
 let {pub} handler : bytes -> u32 -> u32 :=
-  | _ to -> to
+  | b to -> match outside.found_by b with
+    | outside.the_code   -> to
+    | outside.the_system -> (
+      let length := to - places.other_code;
+      let trap   := cells.load4 b tables.trap - places.other_code;
+      let start  := contexts.give_back b to;
+      let _      := cells.store4 b tables.fault start;
+      contexts.registers b saved start
+        |> branches.back b (encoder.address first) to
+        |> encoder.literal b count length 0
+        |> encoder.operation b words.sub 1 first first count
+        |> encoder.load b place saved its_place
+        |> encoder.operation b words.sub 1 place place first
+        |> encoder.compare b 1 place count
+        |> branches.back b (branches.jump_if encoder.not_below) to
+        |> contexts.address b place
+        |> encoder.load b other saved its_memory
+        |> encoder.operation b words.sub 1 place place other
+        |> encoder.literal b other widest 1
+        |> encoder.compare b 1 place other
+        |> branches.back b (branches.jump_if encoder.not_below) to
+        |> encoder.literal b other trap 0
+        |> encoder.add b 1 first first other
+        |> encoder.store b first saved its_place
+        |> encoder.return b
+    )
 
+// The last address begins an access of up to 16 bytes, and the system can name any of them.
+let widest := 16
+
+// Tell the system about it when the program starts. The handler stands near, right in front
+// of the start.
 let {pub} watch : bytes -> u32 -> u32 :=
-  | _ to -> to
+  | b to -> match outside.found_by b with
+    | outside.the_code   -> to
+    | outside.the_system -> contexts.watch b (cells.load4 b tables.fault) to

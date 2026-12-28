@@ -235,9 +235,11 @@ lowest byte first or the highest one.
 [start.lyr](linux/start.lyr) holds for every processor. It puts steps of the module
 `linux` together, such as `begin`, `load` and `wait_if_zero`. The module `faults` of the
 processor writes what handles an access outside of the memory, and tells the system
-about it through [signals.lyr](linux/signals.lyr). On x86-64 such an access faults, so
-there is a handler with a stack of its own. The code for the others compares each address
-and each frame before it uses them, so it needs no handler. These processors share
+about it. On x86-64 such an access faults, and so does a frame without room. So there is a
+handler with a stack of its own, see [signals.lyr](linux/signals.lyr). On aarch64 only the
+access faults, so the handler runs on the stack of the program, see
+[contexts.lyr](linux/contexts.lyr). The code for the others compares each address and each
+frame before it uses them, so it needs no handler. These processors share
 [one layout](linux/regions.lyr).
 
 ### Names for a profile
@@ -260,7 +262,10 @@ and a relocation for each that it calls, as for each [function of C](#functions-
 imports, and a linker makes the program.
 
 The program maps its memory with `mmap` and leaves a 16 KiB page below the stack without
-access via `mprotect`, so no address is known before the start.
+access, so no address is known before the start. If the module counts no units, the mapping
+goes on for 4 GiB and one page behind the start of the memory. It has no access there either,
+so [no address is compared](../arch/aarch64/outside.md). Such
+pages take no memory, but a limit for the addresses of a process counts them.
 [stack.lyr](stack.lyr) chooses the size of the stack as for Linux, in multiples of 16 KiB: a
 module with a `room` gets [as much as its calls can take](../machine/README.md#the-bound-of-the-stack)
 and 32 KiB for the library and the ways out, up to 248 MiB, and gets no program if nothing
