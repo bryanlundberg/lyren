@@ -50,14 +50,14 @@ need a register that the function has to save. A call right in front of a `trap`
 count, because nothing is read after it, and so a lifted program that reports a failure
 that way still shares. At most four literals of a function are shared.
 
-A literal that a loop uses would still be made in every turn. So [early.lyr](early.lyr) first
-takes the outermost loops without a call. It moves a literal of each number to the end of the
-block that leads to the loop, see [upward.lyr](../../machine/upward.lyr), and all uses in the loop read it. A
-loop gets up to four registers for words and eight for literals of floats, first for the numbers
-of its deepest loops and then for those whose uses take the most instructions. A loop with a
-call, the innermost ones first, can keep words in registers that the function has to save. So a
-number gets one only if the uses that every turn runs save four instructions, which pays for
-saving, restoring and making it. A function of more than 1,024 blocks or 4,095 edges stays as it is.
+[early.lyr](early.lyr) takes loops without a call outermost first. It
+[moves](../../machine/upward.lyr) one copy of each chosen literal to the end
+of the block before the loop. Even a [short float](wides.lyr) saves an `fmov`
+per use. Up to four word and eight float registers go to the deepest uses
+first, then to those that save the most instructions. Loops with a call go
+innermost first and keep only words that save four instructions every turn
+to pay for making, saving and restoring them. Functions with more than
+1,024 blocks or 4,095 edges stay as they are.
 
 `and`, `or` and `xor` hold a literal in themselves if it is a run of ones that repeats, as
 `0x00ff00ff`, `0x7f7f7f7f` or `0xfffffff0`. [patterns.lyr](patterns.lyr) finds the 12 bits

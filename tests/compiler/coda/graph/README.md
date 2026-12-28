@@ -142,6 +142,7 @@ the steps of `compile`.
 | [float_branches](modules/float_branches.coda) | A switch or check alone reads a float comparison, or a second use needs its result as a word. Signed zeros, infinities and NaNs test both ways of the branch |
 | [numerals](modules/numerals.coda) | Literals of floats and large words on either side of an operation and a comparison, around a loop and as an answer, numbers that agree in one half, and more of them than [x86-64](../../../../coda/arch/x64/README.md#large-literals) keeps for a function |
 | [twice](modules/twice.coda), [twice_less](modules/twice_less.coda) | Doubling a float with 2 on either side, with its bits in a word and with the next larger number or a negative factor that must stay |
+| [short_floats](modules/short_floats.coda) | In a loop with a call, 32 short floats must leave room for a word that can move. In one without a call, the `f64` limit and step have the same low half |
 | [scalars](modules/scalars.coda) | Floats at the boundary of an export for C, beside words, without an action |
 | [weighed](modules/weighed.coda) | More words than there are registers. A loop reads two of them in each turn, and four blocks behind it read each of the others once |
 | [weights_reset](modules/weights_reset.coda) | Two functions keep eight words across a call. A different word is returned twice in each function. |
