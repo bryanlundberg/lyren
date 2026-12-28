@@ -256,16 +256,15 @@ one before it (G5) and then as an edge.
 The graph stores numbers in cells of two bytes. [code.lyr](code.lyr) lists
 the cells of every form. The function in the example takes 45.
 
-A native tool has a [budget of
-instructions](../../lyren/compiler/backends/native/README.md) of five billion units for
-each MiB that it asks for, and ends with status 1 and no answer when it has spent them.
-So each tool first counts the work for a module, which is its cells, sixteen more for
-each block and each import, and one for each result of a call.
-[Signatures](references.md#limits) count too. The verifier asks for 13 MiB. For more
-than 1,900,000, where 25 bytes of [start data](data.md) count as one, it prints
-`unsupported size` and ends with status 1. Checking takes at most 28,000 units for each
-one of these. Only a text with much white space, or with very long names in most calls,
-can still spend the budget. None of this is a verdict about a module.
+A native tool has a [budget of instructions](../../lyren/compiler/backends/native/README.md)
+of five billion units for each MiB that it asks for, and ends with status 1 and no answer
+when it has spent them. So each tool first counts the work for a module, which is its cells,
+sixteen more for each block and each import, and one for each result of a call.
+[Signatures](references.md#limits) count too. The verifier asks for 13 MiB. For more than
+1,900,000, where 25 bytes of [start data](data.md) count as one, it prints `unsupported
+size` and ends with status 1. Checking takes at most 28,000 units for each one of these.
+Only a text with much white space, or with very long names in most calls, can still spend
+the budget. None of this is a verdict about a module.
 
 The largest tool of this repository is the [generator](../../lyren/generate/README.md).
 In December 2026 its image had 249,693 records. The module took 532,000 cells and
@@ -441,8 +440,9 @@ did. With `some` it runs as many of them as [fit](#size-of-a-request).
 | `checks` | Drops a check that is there already, and lets [one check stand for several](checks.md#one-check-for-two) of neighbouring addresses. Takes a [load that nobody reads](checks.md#a-load-that-nobody-reads) if a check in front of it shows that it cannot trap | K1 |
 | `gather` | Reads [a word that a program takes byte by byte](checks.md#bytes-that-make-a-word) with one load, and [writes one](checks.md#words-that-a-program-writes-byte-by-byte) with one store | |
 | `bare` | Answers each [`feature`](features.md#who-answers) with 0. As the only word of the line it stands for this pass and those of `all` | |
-| `hoist` | Moves loop-invariant pure, non-trapping computations (and loop-local constants that feed them) out of single-entry natural loops into a ready preheader block, and [the base of a scaled sum](reduction.md#a-base-that-a-loop-scales) with them, and lets [a value that few ways read](reduction.md#a-value-that-few-ways-read) go down to them. Also recognizes [two integer reductions](reduction.md) | [L2, L3, L5, L13](../optimizations/loops.md) |
+| `hoist` | Moves loop-invariant pure, non-trapping computations (and loop-local constants that feed them) out of single-entry natural loops into a ready preheader block, and [the base of a scaled sum](reduction.md#a-base-that-a-loop-scales) with them, and lets [a value that few ways read](reduction.md#a-value-that-few-ways-read) go down to them. Also moves a literal there that a block behind the loop shares with it, and recognizes [two integer reductions](reduction.md) | [L2, L3, L5, L13](../optimizations/loops.md) |
 | `seek` | Lets a loop that looks for a byte ask for [eight of them at a time](reduction.md#a-byte-that-a-loop-looks-for). The loop has to read one byte of the memory a turn and do nothing else | [L13](../optimizations/loops.md) |
+| `assured` | Asks [in front of a loop](assured.md) whether all its addresses are inside, and takes a copy of the loop without those checks if they are | [K1, L7](../optimizations/loops.md) |
 
 Every pass also leaves out the blocks that no path reaches any more (C2).
 
@@ -498,7 +498,7 @@ A program of C0 needs fewer of them. The line `all` stands for `some` with these
 ranges halt inputs inline share thread line embed uncalled fold share thread line embed inline uncalled loads given fold
 share ranges dead line embed uncalled thread line loads checks gather dead line embed move uncalled inline move uncalled
 jumps move uncalled jumps inputs share ranges dead thread frames fold given once loads fold share dead embed uncalled
-thread line loads inputs fold share ranges checks gather line dead inputs fold dead hoist seek charges dead uncalled
+thread line loads inputs fold share ranges checks gather line dead inputs fold dead hoist seek assured charges dead uncalled
 ```
 
 `./x boot` and [`lyr build`](../arch/x64/README.md#programs-of-lyr-build) use it.
@@ -561,11 +561,10 @@ These passes change how functions call each other.
 | `halt` | Ends a block with a `trap` behind a check of the literal 0 and behind a call to a function that never comes back | [C2](../optimizations/values.md), [I6](../optimizations/program.md) |
 | `uncalled` | Leaves out the functions that no export reaches through calls and [references](references.md#in-the-passes) | [I7](../optimizations/program.md) |
 
-`inline` takes the bodies as they were before the pass, so another round is
-needed for a function that became a leaf by it. A leaf calls nothing, so
-the calls never form a cycle and no run needs more frames than before. The
-instructions keep their order, and a division still traps where the call
-was.
+`inline` takes the bodies as they were before the pass, so another round is needed for a
+function that became a leaf by it. A leaf calls nothing, so the calls never form a cycle and
+no run needs more frames than before. The instructions keep their order, and a division
+still traps where the call was.
 
 `embed` ends the block of the call in front of what the function's first block decides.
 What stands behind the call gets a new block, whose inputs are the results. The pass also

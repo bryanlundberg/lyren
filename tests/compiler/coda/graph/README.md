@@ -61,13 +61,11 @@ gets itself back on one edge and its predecessor on the other. At
 blocks. Moving the uses of inputs that already have replacements or
 following the chain again on every edge spends the budget. Only the
 first block after the entry should gain a literal.
-With an `s` the number counts functions of 63 blocks, the most that
-take the [quick dominator search](../../../../coda/graph/flow.lyr).
-The first 62 blocks form a path to a switch. Its 1,024 cases alternate
-between blocks 2 and 3 and the default also goes to 3. The two targets
-need just two climbs of the path per search. In `s240` the verifier
-keeps the blocks for `report fold`. Nothing folds, so all 4,354 cells
-of each function stay.
+With an `s` the number counts functions of 63 blocks, the most that take the [quick
+dominator search](../../../../coda/graph/flow.lyr). The first 62 blocks form a path to a
+switch. Its 1,024 cases alternate between blocks 2 and 3 and the default also goes to 3. The
+two targets need just two climbs of the path per search. In `s240` the verifier keeps the
+blocks for `report fold`. Nothing folds, so all 4,354 cells of each function stay.
 With an `n` that many functions hand on 128 inputs, each to the next one in three
 calls. All of them are 7 in the end, which [given](../../../../coda/graph/given.lyr) finds
 as long as its table has room for each input of a call: with `n171` and not with `n172`.
@@ -86,6 +84,9 @@ less of the request is left, and it writes 10. Behind ten other passes it stops 
 With an `h` the number counts calls of `f1`, each with 128 of 3,000 literals. All literals
 have one hash in the [table of constants](../../../../coda/graph/locals.lyr). In `h100` a
 search without a bound spends the steps of `compile`.
+For the module `crowded`, EDIT is the number of values that [crowded.lyr](crowded.lyr) writes
+in front of a loop that `assured` copies. With 6,000 a pass whose tables reach into the room of
+those for all functions would let `dead` take away a call that stores a byte.
 
 | Module | Shows |
 | --- | --- |
@@ -158,6 +159,7 @@ search without a bound spends the steps of `compile`.
 | [loop_literals](modules/loop_literals.json) | Literals that a processor may make in front of the loops that use them: one and several in a loop, more than it shares in two loops, one inside of the other, equal ones in front of and behind a loop, a switch on a comparison in block 0, a word of 64 bits beside one of 32 and a function with a call |
 | [loop_literals_checked](modules/loop_literals_checked.json) | The same in a loop with accesses that need no check, which stand behind where the literals were |
 | [inside](modules/inside.json) | Accesses right at the end of the memory behind a comparison, behind an access of another width, below one, and in a block that both answers of a comparison lead to, for a target that [leaves out checks](../../../../coda/machine/README.md#accesses-that-are-inside) |
+| [fitting_placed](modules/fitting_placed.json) | What `assured` makes of [fitting](#passes), with each block behind those that dominate it. That is their order in Wire v2, so a lowerer writes the same program from both formats |
 | [reckoned](modules/reckoned.json) | Loads whose address is only known by its parts: a base below what is left of the memory, the same with a multiple, sums and products that wrap, a value that is not greater than another one, and inputs of loops. Each has a neighbour for which the parts say too little |
 | [compared](modules/compared.json), [compared_floats](modules/compared_floats.json), [compared_vectors](modules/compared_vectors.json) | Switches on a comparison with literals behind it, for a lowerer that [moves the comparison](../../../../coda/machine/README.md#where-values-live) up to the switch: literals of both widths, the comparison read on an edge and behind the switch, literals read in a later block, two such blocks and a loop, a comparison of floats, which stays, and literals of vectors |
 | [bounded](modules/bounded.json) | Accesses at sums of a literal and a value that no comparison limits, but its own operation: a byte, half a word, a remainder, a mask, a shift or a product. Beside them are the same operations with too large a result or with a second operand that nobody knows, where the sum begins again at 0 |
@@ -425,6 +427,7 @@ For the module `window`, [windows.lyr](windows.lyr) gives the edit to a generato
 | [sought](modules/sought.json), [sought_words](modules/sought_words.json) | Loops that look for a byte: with one test and two limits, with three tests, with a byte that nobody knows and two ways into the loop, and with a switch over the byte. Beside them stand a loop with steps of two, one that goes on as long as it finds the byte, and one that asks for a byte from outside of the loop. The lines `sought_*` each break one condition, up to both sides of a number. The runs in data.txt have the byte at each end of a word, bytes behind it that a borrow makes look the same, limits less than a word away and the last word of the memory |
 | [sought_arms](modules/sought_arms.json) | Loops over bytes whose turns go one of two ways, by `lt_u` in both orders, by `eq` and by a switch, with writes, calls and a trap on the ways. Only the last one leads from the test to the next block itself, so `seek` may change no other |
 | [sought_beside](modules/sought_beside.json) | A loop that looks for a byte while another [thread](../../../../coda/graph/threads.md) writes the second one behind it. Nothing races, and `seek` would read both in one word |
+| [fitting](modules/fitting.json), [fitting_assured](modules/fitting_assured.json) | Loops that [ask in front](../../../../coda/graph/assured.md) whether their addresses are inside: with an item each turn, every second one, a literal number of turns, a first turn that comes from outside, a value that is read behind the loop, writes between the checks, an access behind a condition, and a number that bounds the index beside a value. Beside them stand a base that changes, a long loop with one check, a way out from the middle whose value is read behind the loop, a loop that compares nothing with its index and a comparison with a sign. The runs have a base that wraps to a valid address and one that ends right at the memory |
 | [rules](modules/rules.json), [rules_folded](modules/rules_folded.json) | Each rule of `fold`, and beside them operations that have to stay |
 | [offsets](modules/offsets.json), [offsets_less](modules/offsets_less.json) | A sum still in use, offsets that cancel, two that differ only in the high half and two distinct reads. A division between writes can still trap after its result goes unused |
 | [turned](modules/turned.json), [turned_less](modules/turned_less.json) | A switch on `x = 0` looks at x, a literal stands in front of a comparison, and the last byte of a word needs no 64 bits. Beside them stand tests that look the same and have to stay |

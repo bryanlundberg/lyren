@@ -1,0 +1,170 @@
+// New blocks behind those of a function, whose own blocks stay as they are but for the ways
+// into some loops. eight.lyr and twice.lyr write them.
+let env.core.bool.(false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes)
+let env.package.graph.places
+
+let env.package.graph.cells
+
+let env.package.graph.code
+
+let env.package.graph.flow
+
+let env.package.graph.stand
+
+let env.package.graph.pen
+
+// Who writes the function, for stand.set_annex.
+let {pub} for_seek    := 3
+
+let {pub} for_assured := 4
+
+// Two bytes for each block: the first new block for a loop that starts there, or 0. No
+// function is written in place of a call at the same time, so there is room.
+let {pub} ways := stand.grafted
+
+// The number of the next value, and in four bytes where the next instruction goes.
+let {pub} next_value := stand.rest + 40
+
+let place            := stand.rest + 44
+
+// Write the function at a place with so many more blocks to come.
+let {pub} begin : bytes -> u32 -> u32 -> u32 -> places.space :=
+  | b at to more -> (
+    let list  := code.blocks b at;
+    let count := cells.load b list;
+    let stop  := flow.ending b (count - 1) |> code.after_ending b;
+    let _     := pen.start b;
+    let end   := pen.copy b at stop to;
+    match pen.space_of b with
+      | places.overflows -> places.overflows
+      | places.fits -> (
+        let _ := cells.store b (list - at + to) (count + more);
+        let _ := lead b (flow.order b 0) (to - at);
+        let _ := cells.store4 b place end;
+        let _ := cells.load b places.value_count |> cells.store b next_value;
+        places.fits
+      )
+  )
+
+// The place after all that was written.
+let {pub} finish : bytes -> u32 :=
+  | b -> cells.load4 b place
+
+// Each edge into a loop from outside leads to the new blocks now.
+let lead : bytes -> u32 -> u32 -> u32 :=
+  | b left distance -> match left with
+    | 0 -> 0
+    | _ -> (
+      let n := cells.load b (places.sequence + 2 * (left - 1));
+      let (entry, count) := flow.ending b n |> code.first_edge b;
+      let _ := lead_edges b n entry count distance;
+      lead b (left - 1) distance
+    )
+
+let lead_edges : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b n way left distance -> match left with
+    | 0 -> 0
+    | _ -> (
+      let h  := cells.load b way;
+      let to := cells.load b (ways + 2 * h);
+      let _  := match to with
+        | 0 -> 0
+        | _ -> match flow.dominates b h n with
+          | true  -> 0
+          | false -> cells.store b (way + distance) to;
+      let (following, rest) := code.next_edge b way left;
+      lead_edges b n following rest distance
+    )
+
+// A block with one input. Return its number.
+let {pub} open_with : bytes -> u32 :=
+  | b -> (
+    let _ := put_cell b 1;
+    let _ := put_cell b 0;
+    new_value b
+  )
+
+let {pub} put_cell : bytes -> u32 -> u32 :=
+  | b x -> cells.load4 b place |> pen.cell b x |> cells.store4 b place
+
+// The cells from one place to another as they are.
+let {pub} copy : bytes -> u32 -> u32 -> u32 :=
+  | b from stop -> cells.load4 b place |> pen.copy b from stop |> cells.store4 b place
+
+let {pub} new_value : bytes -> u32 :=
+  | b -> (
+    let v := cells.load b next_value;
+    let _ := cells.store b next_value (v + 1);
+    v
+  )
+
+// An instruction with two inputs or one, a number, and a word of 64 bits from its
+// halves.
+let {pub} pair : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b op x y -> (
+    let _ := cells.load4 b place |> pen.three b op x y |> cells.store4 b place;
+    new_value b
+  )
+
+let {pub} single : bytes -> u32 -> u32 -> u32 :=
+  | b op x -> (
+    let _ := put_cell b op;
+    let _ := put_cell b x;
+    new_value b
+  )
+
+let {pub} number : bytes -> u32 -> u32 :=
+  | b n -> pair b 0 (n % 65536) (n / 65536)
+
+let {pub} word : bytes -> u32 -> u32 -> u32 :=
+  | b low high -> (
+    let _ := cells.load4 b place
+      |> pen.cell b 256
+      |> pen.word b low
+      |> pen.word b high
+      |> cells.store4 b place;
+    new_value b
+  )
+
+// The endings: a jump, and a switch with one case, for zero. The last edge is still to
+// come.
+let {pub} jump : bytes -> u32 -> u32 -> u32 :=
+  | b n v -> (
+    let _ := put_cell b 23;
+    edge b n v
+  )
+
+let {pub} choose : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b v n x -> (
+    let _ := open_switch b v;
+    edge b n x
+  )
+
+let {pub} choose_alone : bytes -> u32 -> u32 -> u32 :=
+  | b v n -> (
+    let _ := open_switch b v;
+    edge_alone b n
+  )
+
+let {pub} open_switch : bytes -> u32 -> u32 :=
+  | b v ->
+    cells.load4 b place
+      |> pen.cell b 24
+      |> pen.cell b v
+      |> pen.cell b 1
+      |> pen.word b 0
+      |> cells.store4 b place
+
+// To block n with one value or none.
+let {pub} edge : bytes -> u32 -> u32 -> u32 :=
+  | b n v ->
+    cells.load4 b place
+      |> pen.cell b n
+      |> pen.cell b 1
+      |> pen.cell b v
+      |> cells.store4 b place
+
+let {pub} edge_alone : bytes -> u32 -> u32 :=
+  | b n -> cells.load4 b place |> pen.cell b n |> pen.cell b 0 |> cells.store4 b place
