@@ -20,116 +20,77 @@ let contents_raw     := 1
 
 let contents_bytes   := 2
 
-let contents_put : bytes -> u32 -> u32 :=
-  | out c -> (
-    let at := load_word out 0;
-    match at with
-      | _ when at < size out -> (
-        let _ := put (out, at, c);
-        store_word out 0 (at + 1)
+// Write the contents of the string token from start to end into out.
+// Return false for a literal whose contents are not read here.
+let syntax_contents : bytes -> bytes -> u32 -> u32 -> bool :=
+  | b out start end -> match source_byte b start with
+    | 114 -> contents_of b out (contents_after_prefix b (start + 3)) end contents_raw
+    | _   -> contents_of b out start end contents_textual
+
+// The contents of a byte literal: the string token from start to end that
+// follows the name bytes, with \xHH as one octet.
+let syntax_byte_contents : bytes -> bytes -> u32 -> u32 -> bool :=
+  | b out start end -> contents_of b out start end contents_bytes
+
+let contents_after_prefix : bytes -> u32 -> u32 :=
+  | b i -> match source_byte b i with
+    | 9  -> contents_after_prefix b (i + 1)
+    | 32 -> contents_after_prefix b (i + 1)
+    | _  -> i
+
+// Write the contents of the literal from its quote to end into out. A
+// literal without contents leaves out empty, never a partial text.
+let contents_of : bytes -> bytes -> u32 -> u32 -> u32 -> bool :=
+  | b out quote end mode -> (
+    let _ := store_word out 0 8;
+    let _ := store_word out 4 0;
+    match contents_placed b out quote end mode with
+      | true  -> true
+      | false -> (
+        let _ := store_word out 0 8;
+        false
       )
-      | _                    -> store_word out 4 1
   )
 
-// A scalar as UTF-8.
-let contents_scalar : bytes -> u32 -> u32 :=
-  | out x -> match true with
-    | _ when x < 128   -> contents_put out x
-    | _ when x < 2048  -> (
-      let _ := contents_put out (192 + x / 64);
-      contents_put out (128 + x % 64)
-    )
-    | _ when x < 65536 -> (
-      let _ := contents_put out (224 + x / 4096);
-      let _ := contents_put out (128 + x / 64 % 64);
-      contents_put out (128 + x % 64)
-    )
+// Write the contents where the first word of out says, which moves past them.
+let contents_placed : bytes -> bytes -> u32 -> u32 -> u32 -> bool :=
+  | b out quote end mode -> (
+    let width := contents_run b quote - quote;
+    match width < 3 with
+      | true  -> contents_text b out (quote + 1) (end - 1) mode
+      | false -> contents_block b out quote end width mode
+  )
+
+let contents_run : bytes -> u32 -> u32 :=
+  | b i -> match source_byte b i with
+    | 34 -> contents_run b (i + 1)
+    | _  -> i
+
+let contents_text : bytes -> bytes -> u32 -> u32 -> u32 -> bool :=
+  | b out i stop mode -> contents_scan b out i i stop mode = stop
+
+// Bytes from start up to i are valid UTF-8 that copies unchanged.
+// Flush them at an escape, a failure or the end of the line. Return the
+// first failed offset or stop. Only this loop recurs across escapes.
+let contents_scan : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b out start i stop mode -> match true with
+    | _ when i < stop -> match source_byte b i with
+      | c when 127 < c -> match contents_sequence_end b i with
+        | end when end = i -> contents_span b out start i
+        | end              -> contents_scan b out start end stop mode
+      | _ when mode = contents_raw -> contents_scan b out start (i + 1) stop mode
+      | 36 when source_byte b (i + 1) = 123 -> contents_span b out start i
+      | 92 -> (
+        let _ := contents_span b out start i;
+        match contents_escape b out i mode with
+          | 0    -> i
+          | next -> contents_scan b out next next stop mode
+      )
+      | _  -> contents_scan b out start (i + 1) stop mode
     | _ -> (
-      let _ := contents_put out (240 + x / 262144);
-      let _ := contents_put out (128 + x / 4096 % 64);
-      let _ := contents_put out (128 + x / 64   % 64);
-      contents_put out (128 + x % 64)
+      let _ := contents_span b out start i;
+      stop
     )
-
-let contents_digit : u32 -> u32 :=
-  | c -> match true with
-    | _ when c - 48 < 10 -> c - 48
-    | _ when c - 97 < 6  -> c - 87
-    | _ when c - 65 < 6  -> c - 55
-    | _                  -> 16
-
-// The digits of \u{H} from i: one to six, naming a scalar outside the
-// surrogates. Return the offset after the brace and the scalar, or zeros.
-let contents_hex : bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
-  | b i count value -> (
-    let digit := contents_digit (source_byte b i);
-    match true with
-      | _ when digit < 16 -> match count with
-        | 6 -> (0, 0)
-        | _ -> contents_hex b (i + 1) (count + 1) (value * 16 + digit)
-      | _ when count = 0  -> (0, 0)
-      | _ when 1114111 < value       -> (0, 0)
-      | _ when value - 55296 < 2048  -> (0, 0)
-      | _ when source_byte b i = 125 -> (i + 1, value)
-      | _                            -> (0, 0)
-  )
-
-// Write the scalar that \u{H} from i names as UTF-8. Return the offset after
-// the brace, or zero.
-let contents_unicode : bytes -> bytes -> u32 -> u32 :=
-  | b out i -> (
-    let (next, scalar) := contents_hex b i 0 0;
-    match next with
-      | 0 -> 0
-      | _ -> (
-        let _ := contents_scalar out scalar;
-        next
-      )
-  )
-
-// The byte an escape after a backslash names, or 256 for \u and for an
-// escape the text rules reject, \xHH among them.
-let contents_simple : u32 -> u32 :=
-  | e -> match e with
-    | 92  -> 92
-    | 34  -> 34
-    | 39  -> 39
-    | 36  -> 36
-    | 110 -> 10
-    | 114 -> 13
-    | 116 -> 9
-    | 48  -> 0
-    | _   -> 256
-
-// \xHH names one octet with exactly two digits.
-let contents_octet : bytes -> bytes -> u32 -> u32 :=
-  | b out i -> (
-    let high := contents_digit (source_byte b i);
-    let low  := contents_digit (source_byte b (i + 1));
-    match true with
-      | _ when 15 < high -> 0
-      | _ when 15 < low  -> 0
-      | _ -> (
-        let _ := contents_put out (high * 16 + low);
-        i + 2
-      )
-  )
-
-// Decode the escape whose backslash is at i. Return the offset after it,
-// or zero. Only a byte literal admits \xHH.
-let contents_escape : bytes -> bytes -> u32 -> u32 -> u32 :=
-  | b out i mode -> (
-    let e      := source_byte b (i + 1);
-    let simple := contents_simple e;
-    match e with
-      | _ when simple < 256 -> (
-        let _ := contents_put out simple;
-        i + 2
-      )
-      | 117 when source_byte b (i + 2) = 123 -> contents_unicode b out (i + 3)
-      | 120 when mode = contents_bytes       -> contents_octet   b out (i + 2)
-      | _                                    -> 0
-  )
 
 // The end of the valid UTF-8 sequence at i, or i itself for a malformed
 // one, by the rules of lex_sequence_end in lyren/syntax/names.lyr, which a
@@ -159,20 +120,6 @@ let contents_tail : bytes -> u32 -> u32 -> u32 :=
     | _ when 63 < source_byte b (i + 3) - 128 -> i
     | _                                       -> i + 4
 
-// Copy the part that fits. A word may cross a scalar boundary. The
-// buffer holds bytes, and the flag marks any truncated output.
-let contents_copy : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
-  | b out i at left -> match true with
-    | _ when 3 < left -> (
-      let _ := store_word out at (load_word b (syntax_source_base + i));
-      contents_copy b out (i + 4) (at + 4) (left - 4)
-    )
-    | _ when 0 < left -> (
-      let _ := put (out, at, source_byte b i);
-      contents_copy b out (i + 1) (at + 1) (left - 1)
-    )
-    | _               -> store_word out 0 at
-
 // Consecutive escapes often leave zero or one byte between them.
 // Advance to end even on overflow so a later source error still wins.
 let contents_span : bytes -> bytes -> u32 -> u32 -> u32 :=
@@ -197,36 +144,190 @@ let contents_span : bytes -> bytes -> u32 -> u32 -> u32 :=
       end
     )
 
-// Bytes from start up to i are valid UTF-8 that copies unchanged.
-// Flush them at an escape, a failure or the end of the line. Return the
-// first failed offset or stop. Only this loop recurs across escapes.
-let contents_scan : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | b out start i stop mode -> match true with
-    | _ when i < stop -> match source_byte b i with
-      | c when 127 < c -> match contents_sequence_end b i with
-        | end when end = i -> contents_span b out start i
-        | end              -> contents_scan b out start end stop mode
-      | _ when mode = contents_raw -> contents_scan b out start (i + 1) stop mode
-      | 36 when source_byte b (i + 1) = 123 -> contents_span b out start i
-      | 92 -> (
-        let _ := contents_span b out start i;
-        match contents_escape b out i mode with
-          | 0    -> i
-          | next -> contents_scan b out next next stop mode
+let contents_put : bytes -> u32 -> u32 :=
+  | out c -> (
+    let at := load_word out 0;
+    match at with
+      | _ when at < size out -> (
+        let _ := put (out, at, c);
+        store_word out 0 (at + 1)
       )
-      | _  -> contents_scan b out start (i + 1) stop mode
+      | _                    -> store_word out 4 1
+  )
+
+// Copy the part that fits. A word may cross a scalar boundary. The
+// buffer holds bytes, and the flag marks any truncated output.
+let contents_copy : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b out i at left -> match true with
+    | _ when 3 < left -> (
+      let _ := store_word out at (load_word b (syntax_source_base + i));
+      contents_copy b out (i + 4) (at + 4) (left - 4)
+    )
+    | _ when 0 < left -> (
+      let _ := put (out, at, source_byte b i);
+      contents_copy b out (i + 1) (at + 1) (left - 1)
+    )
+    | _               -> store_word out 0 at
+
+// Decode the escape whose backslash is at i. Return the offset after it,
+// or zero. Only a byte literal admits \xHH.
+let contents_escape : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b out i mode -> (
+    let e      := source_byte b (i + 1);
+    let simple := contents_simple e;
+    match e with
+      | _ when simple < 256 -> (
+        let _ := contents_put out simple;
+        i + 2
+      )
+      | 117 when source_byte b (i + 2) = 123 -> contents_unicode b out (i + 3)
+      | 120 when mode = contents_bytes       -> contents_octet   b out (i + 2)
+      | _                                    -> 0
+  )
+
+// The byte an escape after a backslash names, or 256 for \u and for an
+// escape the text rules reject, \xHH among them.
+let contents_simple : u32 -> u32 :=
+  | e -> match e with
+    | 92  -> 92
+    | 34  -> 34
+    | 39  -> 39
+    | 36  -> 36
+    | 110 -> 10
+    | 114 -> 13
+    | 116 -> 9
+    | 48  -> 0
+    | _   -> 256
+
+// Write the scalar that \u{H} from i names as UTF-8. Return the offset after
+// the brace, or zero.
+let contents_unicode : bytes -> bytes -> u32 -> u32 :=
+  | b out i -> (
+    let (next, scalar) := contents_hex b i 0 0;
+    match next with
+      | 0 -> 0
+      | _ -> (
+        let _ := contents_scalar out scalar;
+        next
+      )
+  )
+
+// The digits of \u{H} from i: one to six, naming a scalar outside the
+// surrogates. Return the offset after the brace and the scalar, or zeros.
+let contents_hex : bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | b i count value -> (
+    let digit := contents_digit (source_byte b i);
+    match true with
+      | _ when digit < 16 -> match count with
+        | 6 -> (0, 0)
+        | _ -> contents_hex b (i + 1) (count + 1) (value * 16 + digit)
+      | _ when count = 0  -> (0, 0)
+      | _ when 1114111 < value       -> (0, 0)
+      | _ when value - 55296 < 2048  -> (0, 0)
+      | _ when source_byte b i = 125 -> (i + 1, value)
+      | _                            -> (0, 0)
+  )
+
+let contents_digit : u32 -> u32 :=
+  | c -> match true with
+    | _ when c - 48 < 10 -> c - 48
+    | _ when c - 97 < 6  -> c - 87
+    | _ when c - 65 < 6  -> c - 55
+    | _                  -> 16
+
+// A scalar as UTF-8.
+let contents_scalar : bytes -> u32 -> u32 :=
+  | out x -> match true with
+    | _ when x < 128   -> contents_put out x
+    | _ when x < 2048  -> (
+      let _ := contents_put out (192 + x / 64);
+      contents_put out (128 + x % 64)
+    )
+    | _ when x < 65536 -> (
+      let _ := contents_put out (224 + x / 4096);
+      let _ := contents_put out (128 + x / 64 % 64);
+      contents_put out (128 + x % 64)
+    )
     | _ -> (
-      let _ := contents_span b out start i;
-      stop
+      let _ := contents_put out (240 + x / 262144);
+      let _ := contents_put out (128 + x / 4096 % 64);
+      let _ := contents_put out (128 + x / 64   % 64);
+      contents_put out (128 + x % 64)
     )
 
-let contents_text : bytes -> bytes -> u32 -> u32 -> u32 -> bool :=
-  | b out i stop mode -> contents_scan b out i i stop mode = stop
+// \xHH names one octet with exactly two digits.
+let contents_octet : bytes -> bytes -> u32 -> u32 :=
+  | b out i -> (
+    let high := contents_digit (source_byte b i);
+    let low  := contents_digit (source_byte b (i + 1));
+    match true with
+      | _ when 15 < high -> 0
+      | _ when 15 < low  -> 0
+      | _ -> (
+        let _ := contents_put out (high * 16 + low);
+        i + 2
+      )
+  )
 
-let contents_run : bytes -> u32 -> u32 :=
-  | b i -> match source_byte b i with
-    | 34 -> contents_run b (i + 1)
+// A multiline string from its opening run at quote to end. The first
+// content line follows the opening line break, and the closing line
+// holds its indentation and the run.
+let contents_block : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> bool :=
+  | b out quote end width mode -> (
+    let opening := quote + width;
+    let first   := match source_byte b opening with
+      | 13 -> opening + 2
+      | _  -> opening + 1;
+    let run   := end - width;
+    let close := contents_close b run;
+    contents_lines b out first close close (run - close) mode
+  )
+
+// The start of the line that holds the closing run at run, after its
+// spaces and tabs.
+let contents_close : bytes -> u32 -> u32 :=
+  | b i -> match source_byte b (i - 1) with
+    | 9  -> contents_close b (i - 1)
+    | 32 -> contents_close b (i - 1)
     | _  -> i
+
+// The content lines from at up to the closing line at close. Each keeps
+// its own line ending except the last, whose line break is framing.
+let contents_lines : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> bool :=
+  | b out at close prefix width mode -> match at with
+      | _ when at < close -> (
+        let lf   := contents_line_end b at;
+        let stop := contents_stop b at lf;
+        let kept := contents_line b out at stop prefix width mode;
+        let _    := contents_break b out stop lf close;
+        match lf with
+          | _ when kept -> contents_lines b out (lf + 1) close prefix width mode
+          | _           -> false
+      )
+      | _                 -> true
+
+let contents_line_end : bytes -> u32 -> u32 :=
+  | b i -> match source_byte b i with
+    | 10 -> i
+    | _  -> contents_line_end b (i + 1)
+
+// Where the text of the line from at stops: at its line break, which ends
+// at the line feed at lf and is CRLF after a carriage return.
+let contents_stop : bytes -> u32 -> u32 -> u32 :=
+  | b at lf -> match lf with
+    | _ when lf = at -> lf
+    | _ -> match source_byte b (lf - 1) with
+      | 13 -> lf - 1
+      | _  -> lf
+
+// One content line from at to its line break at stop: empty when blank,
+// else without the closing indentation, which it must start with.
+let contents_line : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> bool :=
+  | b out at stop prefix width mode -> match at with
+      | _ when contents_blank b at stop -> true
+      | _ when contents_prefixed b at prefix width ->
+        contents_text b out (at + width) stop mode
+      | _                                          -> false
 
 // A line of spaces, tabs and carriage returns alone is blank, as lex_blank
 // in lyren/syntax/lexer.lyr reads it when it checks the indentation.
@@ -246,113 +347,12 @@ let contents_prefixed : bytes -> u32 -> u32 -> u32 -> bool :=
       contents_prefixed b (at + 1) (prefix + 1) (width - 1)
     | _                                              -> false
 
-let contents_line_end : bytes -> u32 -> u32 :=
-  | b i -> match source_byte b i with
-    | 10 -> i
-    | _  -> contents_line_end b (i + 1)
-
-// Where the text of the line from at stops: at its line break, which ends
-// at the line feed at lf and is CRLF after a carriage return.
-let contents_stop : bytes -> u32 -> u32 -> u32 :=
-  | b at lf -> match lf with
-    | _ when lf = at -> lf
-    | _ -> match source_byte b (lf - 1) with
-      | 13 -> lf - 1
-      | _  -> lf
-
 // The line break from stop to lf stays in the text, unless it ends the
 // last content line before the closing line at close.
 let contents_break : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
   | b out stop lf close -> match lf with
     | _ when lf + 1 < close -> contents_span b out stop (lf + 1)
     | _                     -> lf
-
-// One content line from at to its line break at stop: empty when blank,
-// else without the closing indentation, which it must start with.
-let contents_line : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> bool :=
-  | b out at stop prefix width mode -> match at with
-      | _ when contents_blank b at stop -> true
-      | _ when contents_prefixed b at prefix width ->
-        contents_text b out (at + width) stop mode
-      | _                                          -> false
-
-// The content lines from at up to the closing line at close. Each keeps
-// its own line ending except the last, whose line break is framing.
-let contents_lines : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> bool :=
-  | b out at close prefix width mode -> match at with
-      | _ when at < close -> (
-        let lf   := contents_line_end b at;
-        let stop := contents_stop b at lf;
-        let kept := contents_line b out at stop prefix width mode;
-        let _    := contents_break b out stop lf close;
-        match lf with
-          | _ when kept -> contents_lines b out (lf + 1) close prefix width mode
-          | _           -> false
-      )
-      | _                 -> true
-
-// The start of the line that holds the closing run at run, after its
-// spaces and tabs.
-let contents_close : bytes -> u32 -> u32 :=
-  | b i -> match source_byte b (i - 1) with
-    | 9  -> contents_close b (i - 1)
-    | 32 -> contents_close b (i - 1)
-    | _  -> i
-
-// A multiline string from its opening run at quote to end. The first
-// content line follows the opening line break, and the closing line
-// holds its indentation and the run.
-let contents_block : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> bool :=
-  | b out quote end width mode -> (
-    let opening := quote + width;
-    let first   := match source_byte b opening with
-      | 13 -> opening + 2
-      | _  -> opening + 1;
-    let run   := end - width;
-    let close := contents_close b run;
-    contents_lines b out first close close (run - close) mode
-  )
-
-// Write the contents of the literal from its quote to end into out. A
-// literal without contents leaves out empty, never a partial text.
-let contents_of : bytes -> bytes -> u32 -> u32 -> u32 -> bool :=
-  | b out quote end mode -> (
-    let _ := store_word out 0 8;
-    let _ := store_word out 4 0;
-    match contents_placed b out quote end mode with
-      | true  -> true
-      | false -> (
-        let _ := store_word out 0 8;
-        false
-      )
-  )
-
-// Write the contents where the first word of out says, which moves past them.
-let contents_placed : bytes -> bytes -> u32 -> u32 -> u32 -> bool :=
-  | b out quote end mode -> (
-    let width := contents_run b quote - quote;
-    match width < 3 with
-      | true  -> contents_text b out (quote + 1) (end - 1) mode
-      | false -> contents_block b out quote end width mode
-  )
-
-// Write the contents of the string token from start to end into out.
-// Return false for a literal whose contents are not read here.
-let syntax_contents : bytes -> bytes -> u32 -> u32 -> bool :=
-  | b out start end -> match source_byte b start with
-    | 114 -> contents_of b out (contents_after_prefix b (start + 3)) end contents_raw
-    | _   -> contents_of b out start end contents_textual
-
-// The contents of a byte literal: the string token from start to end that
-// follows the name bytes, with \xHH as one octet.
-let syntax_byte_contents : bytes -> bytes -> u32 -> u32 -> bool :=
-  | b out start end -> contents_of b out start end contents_bytes
-
-let contents_after_prefix : bytes -> u32 -> u32 :=
-  | b i -> match source_byte b i with
-    | 9  -> contents_after_prefix b (i + 1)
-    | 32 -> contents_after_prefix b (i + 1)
-    | _  -> i
 
 // What a character literal holds, chapter 14: one scalar, or the reason that
 // it has none. Its escapes are those of an ordinary string, so \xHH, which
