@@ -1,18 +1,19 @@
 // env.std.sql: statements whose values stand beside their text, see sql.md.
 //
-// A value goes into a statement by bind, which writes a ? and nothing of the value
-// into the text. So no value can become a part of the syntax, whatever it holds. A
-// driver sends both parts to the database.
+// A statement is written as one text with holes. Its type is a template, so each hole
+// stays a value: a ? stands for it in the text, and nothing that it holds can become a
+// part of the syntax. A driver sends both parts to the database.
 let env.core.(
   array.(vec),
-  bool.(bool),
+  bool.(bool, false, true),
   effect.(fail),
   failure.(oom),
   mem.(alloc, arena, mut, ref),
-  num.(f64, i64),
+  num.(f64, i64, nat, u32),
   result.(err, ok),
-  text.(str, string),
+  text.(str, string, template),
 )
+let env.std.sized.(len)
 
 let {pub} value := (
   | null
@@ -21,6 +22,14 @@ let {pub} value := (
   | real    f64
   | words   string
 )
+
+// What a hole of a statement can hold.
+let {pub} hole :=
+  | (x : value) : value                 -> x
+  | (b : bool)  : value                 -> flag b
+  | (n : i64)   : value                 -> integer n
+  | (x : f64)   : value                 -> real x
+  | (t : str) : value / alloc, fail oom -> words "${t}"
 
 // The text has one ? for each value, in the same order.
 let {pub} statement := (
@@ -31,23 +40,42 @@ let {pub} statement := (
 // Room for the values of all statements of a program at one time.
 let desk := arena 4294967295
 
-// A statement that starts with this text and has no values. The text is a part of the
-// program and never one of its inputs.
-let {pub} of : str -> statement / alloc, fail oom :=
-  | text -> statement (text := "${text}", values := vec.empty_in desk ())
+let {pub} of : {n : nat} -> template value n -> statement / alloc, fail oom :=
+  | t -> then t (statement (text := "", values := vec.empty_in desk ()))
 
-// Put more of the syntax behind it.
-let {pub} then : str -> statement -> statement / alloc, fail oom :=
-  | more s -> statement (text := "${s.text}${more}", values := s.values)
+// Put more of the syntax behind it, with its values.
+let {pub} then :
+  {n : nat} -> template value n -> statement -> statement / alloc, fail oom :=
+  | t s ->
+    let (text := text, values := values) := pieces (len t.pieces) t s
+    statement (text := "${text}${t.last}", values := values)
 
-// Put a value behind it.
-let {pub} bind : value -> statement -> statement / alloc, fail oom :=
-  | x s -> (
-    let text   := "${s.text}?";
-    let values := mut s.values;
+// The last left pieces, each with its value.
+let pieces :
+  {n : nat} -> u32 -> ref (template value n) -> statement ->
+    statement / alloc, fail oom :=
+  | 0 _ s    -> s
+  | left t s ->
+    let i := len t.pieces - left
+    match i < len t.pieces with
+      | false -> s
+      | true  ->
+        let more := bind t.pieces[i].text (copy t.pieces[i].hole) s
+        pieces (left - 1) t more
+
+let bind : str -> value -> statement -> statement / alloc, fail oom :=
+  | text x s ->
+    let whole  := "${s.text}${text}?"
+    let values := mut s.values
     match vec.push x values with
-      | ok _  -> statement (text := text, values := values)
+      | ok _  -> statement (text := whole, values := values)
       | err _ -> fail (oom ())
-  )
+
+let copy : ref value -> value / alloc, fail oom :=
+  | null      -> null
+  | flag b    -> flag b
+  | integer n -> integer n
+  | real x    -> real x
+  | words t   -> words "${t}"
 
 let env.module := env.std.sql
