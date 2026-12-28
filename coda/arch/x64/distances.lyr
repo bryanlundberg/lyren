@@ -40,7 +40,7 @@ let env.package.machine.uppers
 let env.package.machine.spans
 
 let env.package.machine.uppers.(
-  branch, fact, is_literal, kind, known, learn, most_looks
+  branch, fact, is_literal, kind, known, learn, most_looks, note
 )
 
 let env.package.machine.uppers.(offset, offset_of, root, root_of)
@@ -310,9 +310,47 @@ let fold_body : bytes -> u32 -> u32 -> u32 -> u32 :=
       let _ := match code.operation b at with
         | 31 -> learn b n (cells.load b (at + 2)) true
         | _  -> match is_access b at with
-          | true  -> shorten b n at
+          | true  -> (
+            let _ := shorten b n at;
+            reached_by b n at
+          )
           | false -> 0;
       fold_body b n (code.after b at) stop
+    )
+
+// An access that did not trap says that its operand is an address in the memory, in what
+// comes after it. The newest facts say that already if it is there again. The size is 0
+// for a memory of 2^32 bytes, where an address says nothing.
+let reached_by : bytes -> u32 -> u32 -> u32 :=
+  | b n at -> (
+    let s    := cells.load b (at + 2);
+    let size := cells.load4 b places.memory * 65536;
+    match constants.is_known b s with
+      | true  -> 0
+      | false -> (
+        let newest := root_of b s |> known |> cells.load b;
+        match is_said b n s most_looks newest with
+          | true  -> 0
+          | false -> match size with
+            | 0 -> 0
+            | _ -> note b n s size
+      )
+  )
+
+let is_said : bytes -> u32 -> u32 -> u32 -> u32 -> bool :=
+  | b n s left i -> match i with
+    | 0               -> false
+    | _ when left = 0 -> false
+    | _ when says b n s i -> true
+    | _                   -> cells.load b (fact i + 4) |> is_said b n s (left - 1)
+
+let says : bytes -> u32 -> u32 -> u32 -> bool :=
+  | b n s i -> match cells.load b (fact i + 2) = s with
+    | false -> false
+    | true  -> (
+      // A mistake here only costs speed, unlike the same question in `is_near`.
+      let from := cells.load b (fact i);
+      flow.dominates b from n
     )
 
 // Let the access here take an earlier value, if nothing else needs its sum.

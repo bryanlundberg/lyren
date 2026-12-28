@@ -304,6 +304,10 @@ is the one for `p < L`, if `L + 4` is at most 2^32. The access takes `p` then an
 [distance](distances.lyr). It may take any earlier value with such a limit, for example
 `p + 8` in place of `p + 12`. If nothing else reads the sum, it is not computed.
 
+An access at `p` shows it as well. Behind it `p` is less than the size of the memory, since it
+would have trapped. So the first field of a record is enough for all fields behind it, and
+only the first one may have to compute its sum.
+
 A value can have a limit without a comparison. A byte is at most 255 and half a word
 at most 65,535. An unsigned quotient or remainder, a mask or a shift to the right
 can also give a bound. The bounds on two operands can limit a sum or a product.
