@@ -132,8 +132,8 @@ A function on a type of numbers belongs into the module of that type, as
 | `num.big` | Go `math/big` | Next dialect: [whole numbers of any length](next/big.md), and [ratios and intervals](next/exact.md) with parts of 64 bits. No fraction and no float of any length | `exact`, `storage` | alloc | large |
 | `num.complex` | `complex.h`, Go `math/cmplx` | Next dialect: [steps, roots, logarithms and polar form](next/math.md#complex-numbers), no angles of complex numbers | `floats`, `dictionaries` | none | medium |
 | `math` | `math.h`, `tgmath.h`, Go `math` | Next dialect: [roots, powers, logarithms, hyperbolic functions and angles](next/math.md) of an `f64`, [matrices](next/math.md#matrices), [slopes](next/math.md#slopes) and [digits of pi](next/math.md#digits-of-pi) | `floats` | none | large |
-| `random` | `rand` and `drand48` of `stdlib.h`, Go `math/rand`, `math/rand/v2` | Library: [one test generator](random/README.md#deterministic-generators). Next dialect: [three generators, draws and a choice from a list](next/random.md) | `integers`, `storage`, `dictionaries` | none for a seeded state | medium |
-| `random.entropy` | `getentropy` of `unistd.h`, Go `crypto/rand` | Library: [the protocol, no live source](random/README.md#secure-entropy) | `services`, `storage` | random | small |
+| `random` | `rand` and `drand48` of `stdlib.h`, Go `math/rand`, `math/rand/v2` | Next dialect: [three generators, draws and a choice from a list](random/README.md) | `integers`, `storage`, `dictionaries` | none for a seeded state | medium |
+| `random.entropy` | `getentropy` of `unistd.h`, Go `crypto/rand` | Next dialect: [`random_bytes_into`](next/host.md) of the host | `services`, `storage` | random | small |
 | `uuid` | Go `uuid` | None | `services`, `storage` | random, clock | small |
 
 ### Collections, iteration and sorting

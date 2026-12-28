@@ -1,68 +1,101 @@
 # Random numbers
 
-Generators with a seed, and the protocol of secure entropy. This package is
-`//std/random`. It has the libraries `random` and `entropy`. Run
-`lyr test //std/random:spec` to check them.
+[random.lyr](random.lyr) · [items.lyr](items.lyr) · [Suite](spec.lyr) · [Standard library](../README.md)
 
-## Secure entropy
+`env.std.random` has three published generators. A program names one and gives it
+a seed, and the same seed gives the same numbers on every machine.
 
-[entropy.lyr](entropy.lyr) implements random.entropy of
-[library profile 1](../../.x/spec/19-services.md#cryptographic-services) on
-top of the exact transfers of [io](../io/README.md), so a target that finishes
-a request names `//std/io` too. A target declares `live_entropy`, an OS,
-hardware or platform service that the caller holds and reads, or `no_entropy`.
-`entropy service region` is the read_exact transfer of the whole region that
-the caller finishes with its service, or `entropy_unavailable` without a
-service. A seeded generator, a clock or a constant cannot stand in: the states
-and streams of random.lyr have other types, and C0 rejects
-`entropy (source_of s) region` with E11. `entropy_bytes request region` then
-hands out `secure_bytes region` only when every byte came from the service; a
-short, failed or overreported read is `entropy_incomplete` with the transfer's
-progress error and hands out no bytes, so nothing the service did not write is
-used and nothing is padded. A request that is still pending counts as
-incomplete too. S0 has no host entropy import, so the service in the
-[entropy program](../../.x/tests/services/README.md) is scripted.
+```text
+$ cat dice.lyr
+let env.std.random
 
-## Deterministic generators
+let two_dice : random.source -> string / diverge :=
+  | s -> match random.between 1 6 s with
+    | (a, rest) -> match random.between 1 6 rest with
+      | (b, _) -> "${a} and ${b}"
 
-[random.lyr](random.lyr) implements random.seed, random.step,
-random.rng.fill_bytes and random.distribution.sample of
-[library profile 1](../../.x/spec/19-services.md#required-operation-contracts)
-for one pinned generator. There is no default algorithm, implicit seed, host
-entropy or clock: a caller names the generator and gives every seed byte.
+let main :=
+  | () -> two_dice (random.xoshiro 2026)
+$ lyr exec dice.lyr
+value "6 and 1"
+```
 
-| Operation | Contract | Result |
-| --- | --- | --- |
-| `seed g material` | random.seed: exactly `seed_bytes g` bytes, least significant first | `seeded` with a `deterministic` state, or `seed_failed (seed_length (needed, given))` |
-| `generator_step s` | random.step, pure | `stepped (word, successor)` |
-| `source_of s` | a byte stream of s with nothing held back | `byte_source` |
-| `fill_bytes region b` | random.rng.fill_bytes into the whole region | the successor `byte_source` |
-| `sample d budget s` | random.distribution.sample of `uniform (low, high)` with at most `budget` draws | `sampled (item, successor)`, or `sample_failed` with `empty_range (low, high)` or `draws_exhausted` and the state after the draws |
+A `source` is the state of a generator and has one owner. A draw takes it and
+gives the next one beside the number. A second draw from the same source is an
+ownership error, so no program uses one number twice by mistake.
 
-The one generator, `counter32`, is the test-only fixture of the profile,
-version 1: its four-byte little-endian seed is the first word, and each
-step emits the word and adds one modulo 2^32. It is not a production
-generator. A stream serializes words least significant byte first and
-keeps the bytes of a word that a region had no room for, so reads of 3
-and then 5 bytes from seed `ff ff ff ff` give `ff ff ff` and then
-`ff 00 00 00 00`. An empty region steps nothing. States and streams are
-values: reading one stream twice gives the same bytes. A deterministic
-stream cannot fail, so fill_bytes returns its successor rather than a
-result. `generator_step` is random.step under another name, because
-stages.lyr already declares `step`. The
-[counter program](../../.x/tests/services/README.md) checks
-services_counter.
+| Function | Answer |
+| --- | --- |
+| `split_mix seed` | A source of SplitMix64: quick, with a state of one word |
+| `pcg seed stream` | A source of PCG32: small, with 2^63 streams for one seed |
+| `xoshiro seed` | A source of xoshiro256\*\*: for long runs |
+| `next s` | 64 bits |
+| `up_to most s` | A number from 0 to `most`, both included |
+| `between a b s` | A number from `a` to `b`, both included and in either order |
+| `unit s` | An `f64` from 0 up to 1, without the 1 |
+| `chance p s` | Whether an event of the probability `p` happens |
+| `task n s` | A source for the task with the number `n`, while `s` stays as it is |
 
-`uniform (low, high)` gives every word of [low, high) the same
-probability. Taking a word modulo the width would favor the 2^32 mod
-width smallest remainders, so `sample` rejects that many of the smallest
-words and draws again, and maps the rest by remainder. A rejected draw
-still steps the state, and a failed sample returns the state after its
-draws, so the next sample resumes there. Rejection is unbounded for a
-source that keeps emitting small words: counter32 from 0 rejects
-2147483647 words before the first item of a width of 2147483649. Each
-call therefore takes a budget, and spending it fails as `draws_exhausted`
-rather than returning a biased item. A width of 2^32 cannot be written
-as a half-open range of words, and there is no other distribution yet.
-The [sample program](../../.x/tests/services/README.md) checks the
-rejection, the budgets and the edges of both.
+- Each number of `up_to` and `between` is as likely as any other. They draw again
+  where a number would favor some, less than twice on average. No number of draws
+  is certain to be enough, so their type says `diverge`.
+- For a number below `n` write `up_to (n - 1)`, or `between 0 (n - 1)`. There is
+  no function for it, since nothing lies below 0.
+- `chance` never happens at 0 or less and always at 1 or more. A NaN is no
+  probability, and nothing happens at one.
+- Tasks that run at the same time take `task 0 s`, `task 1 s` and so on. Their
+  numbers look unrelated to each other and to those of `s`. The same number and
+  the same state give the same source again.
+- PCG32 gives 32 bits at a time. `next` takes two of them, the low half first.
+- **No secrets.** Whoever sees a few numbers can work out the others. A key or a
+  token needs the random numbers of the system, which `random_bytes_into` of
+  [`env.std.host`](../next/host.md) gives.
+
+## Items of a list
+
+`env.std.random.items` has one function for a [list](../next/list.md):
+
+```text
+$ cat drawn.lyr
+let env.std.list.(build)
+
+let env.std.random
+
+let env.std.random.items
+
+// The winner among so many tickets, which are numbered from 100 on.
+let winner : u32 -> random.source -> string / diverge, alloc, fail :=
+  | tickets s -> match items.choice (build tickets numbered) s with
+    | (some ticket, _) -> "ticket ${ticket}"
+    | (none, _)        -> "no ticket was sold"
+
+let numbered : u32 -> u32 :=
+  | n -> n + 100
+
+let main :=
+  | () -> (winner 40 (random.split_mix 7), winner 0 (random.split_mix 7))
+$ lyr exec --native drawn.lyr
+value ("ticket 132", "no ticket was sold")
+```
+
+`choice xs s` gives one item, each with the same chance, or `none` for an empty list,
+and the source behind its draws. It uses the list up, drops the other items and draws
+once for each item after the first one, since only the end of a list tells how many there
+are. A native program has lists of `u32` alone so far.
+
+## Evidence
+
+The [suite](spec.lyr) has the first numbers that the authors of SplitMix64 and PCG32
+publish. The words of xoshiro256\*\* come from a program in Python that gives the
+published numbers for the state 1, 2, 3, 4. A task of `split_mix` gives what Java's
+`SplittableRandom` gives after its `split`. The suite asks for both ends of each range and
+counts 1,000 rolls of a die. Python made the same choices from lists of 0 to 33 items, and
+the same 5,000 choices from five items.
+
+The [transcript](../../../tests/next/random/transcript.txt) runs it as a native program. It
+also shows the errors for a source and for a list that are used twice.
+
+## Limits
+
+- **Shuffling.** It gives a list and a source, and a native program cannot give a pair with
+  a list in it yet. So there is no `shuffle`.

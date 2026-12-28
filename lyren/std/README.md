@@ -86,7 +86,7 @@ joins before its own code.
 | [probe](probe/journeys.md) | Browser journeys, request fixtures and [pixel comparison](probe/pixels.md) |
 | [proof](proof/README.md) | Laws checked by the dependent checker |
 | [ptr](ptr/README.md) | Addresses, origins, loans and device mappings |
-| [random](random/README.md) | Seeded generators and the entropy protocol |
+| [random](random/README.md) | Three seeded generators, ranges, tasks and choices |
 | [reactive](reactive/README.md) | Signal dependencies and request lifetimes |
 | [regex](regex/README.md) | Regular expressions in linear time |
 | [s0](s0/) | The words that only [S0](../.x/spec/s0/modules.md#the-words-of-the-language) has, as `read` and `alloc` |

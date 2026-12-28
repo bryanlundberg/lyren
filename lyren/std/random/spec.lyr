@@ -1,132 +1,158 @@
-let env.core.num.(u32)
-let env.s0.mem.(alloc, bytes, get, put, size)
+// The numbers of the three generators, the ends of every range, and fair choices. The
+// first numbers of split_mix 1234567 and pcg 42 54 are those that the authors publish. A
+// task of split_mix gives what Java's SplittableRandom gives after its split. Python gave
+// the others.
+let env.core.arith.(bits)
+let env.core.array.(array, slice)
+let env.core.bool.(bool)
+let env.core.effect.(diverge, fail, state)
+let env.core.failure.(oom)
+let env.core.mem.(alloc, mut, ref, stack)
+let env.core.num.(f64, i64, u8, u32, u64)
+let env.core.option.(none, some)
+let env.core.text.(string)
+let env.std.list.(build)
+let env.std.random
+let env.std.random.items
+let env.std.testing.(expect, it, suite)
 
-// The number of a refusal, which no result of these cases equals.
-let none := 999
+let main :=
+  | () -> with suite
+    with it "gives the numbers of each generator"
+      expect (
+        drawn 3 (random.split_mix 1234567)
+      ) " 6457827717110365317 3203168211198807973 9817491932198370423"
+      expect (
+        drawn 3 (random.pcg 42 54)
+      ) " 8883337112210637495 9498921280374387504 14694507187957692491"
+      expect (
+        drawn 3 (random.xoshiro 1234567)
+      ) " 3504822795582309479 1819558768956484042 1250851346055027673"
+    with it "gives a task a source of its own"
+      expect (drawn 1 (random.split_mix 7 |> random.task 1))  " 12862009909571010255"
+      expect (drawn 1 (random.split_mix 7 |> random.task 37)) " 10534584038412924277"
+      expect (drawn 1 (random.pcg 42 54 |> random.task 1)) " 14216522908062170649"
+      expect (drawn 1 (random.xoshiro 7 |> random.task 1)) " 18312035387938148409"
+    with it "takes a number from 0 to the most"
+      expect "${up_to 0 1} ${up_to 1 1} ${up_to 9 1} ${up_to 9 2}" "0 1 1 2"
+      expect "${up_to 4294967296 3}" "3674312685"
+      expect "${up_to 18446744073709551615 3}" "2092789425003139053"
+    with it "takes a number between two others in either order"
+      expect "${between (-3) 3} ${between 3 (-3)}" "-3 -3"
+      expect "${between least most}"  "-9175715986142551968"
+      expect "${between most least}"  "-9175715986142551968"
+      expect "${between least least}" "${least}"
+      expect "${between most most}"   "${most}"
+    with it "takes a fraction below 1"
+      expect "${unit_bits 1234567}" "4599978092297896510"
+      expect "${unit_bits 5}" "4600639013628994160"
+    with it "lets an event happen as often as its probability says"
+      expect "${likely 0.0 1} ${likely 1.0 1} ${likely nan 1}" "false true false"
+      expect "${likely 0.5 1} ${likely 0.5 2} ${likely 0.5 3}" "false false true"
+      expect "${likely 0.6 1}" "true"
+    with it "rolls each number of a die about 167 times in 1,000"
+      expect (rolls (random.split_mix 1)) " 157 170 150 175 175 173"
+      expect (rolls (random.pcg 1 1)) " 151 188 156 181 152 172"
+      expect (rolls (random.xoshiro 1)) " 138 153 192 154 167 196"
+    with it "chooses an item of a list of any length"
+      expect (choices (random.split_mix 7)) "none 0 0 1 22 9197939099258079246"
+      expect (choices (random.pcg 42 54)) "none 0 0 6 4 1745032840448337170"
+      expect (choices (random.xoshiro 1234)) "none 0 0 8 20 749374792355171764"
+    with it "chooses each of five items about 1,000 times in 5,000"
+      expect (chosen (random.split_mix 99)) " 1001 972 1008 997 1022"
 
-// The state after four seed bytes, given as two halves of a word.
-let state_of : u32 -> u32 -> deterministic :=
-  | high low -> (
-    let material := alloc 4;
-    let _        := put (material, 0, low % 256);
-    let _        := put (material, 1, low / 256);
-    let _        := put (material, 2, high % 256);
-    let _        := put (material, 3, high / 256);
-    match seed counter32 material with
-      | seeded state  -> state
-      | seed_failed _ -> state_of 0 0
+// The next numbers of a source, each behind a blank.
+let drawn : u32 -> random.source -> string :=
+  | 0 _     -> ""
+  | count s -> (
+    let (n, rest) := random.next s;
+    " ${n}${drawn (count - 1) rest}"
   )
 
-let word_of : deterministic -> u32 :=
-  | state -> (
-    let stepped (word, _) := generator_step state;
-    word
+let up_to : u64 -> u64 -> u64 / diverge :=
+  | most seed -> random.up_to most (random.split_mix seed) |> number
+
+let between : i64 -> i64 -> i64 / diverge :=
+  | one other -> random.between one other (random.xoshiro 9) |> number
+
+let number : (a, random.source) -> a :=
+  | (n, _) -> n
+
+let least : i64 := -9223372036854775808
+
+let most : i64 := 9223372036854775807
+
+let unit_bits : u64 -> u64 :=
+  | seed ->
+    random.unit (random.split_mix seed)
+      |> number
+      |> bits.u64
+
+let likely : f64 -> u64 -> bool :=
+  | p seed -> random.chance p (random.split_mix seed) |> number
+
+let nan : f64 := bits.f64 0x7ff8000000000000
+
+let rolls : random.source -> string / diverge :=
+  | s -> (
+    let counts := mut (stack.array u32 6);
+    roll 1000 counts s;
+    shown 0 (counts[0..6])
   )
 
-// How many bytes a seed needs and how many it was given, as two digits.
-let seed_lengths : u32 -> u32 :=
-  | count -> match seed counter32 (alloc count) with
-    | seeded _ -> none
-    | seed_failed reason -> match reason with
-      | seed_length (needed, given) -> needed * 10 + given
-
-let stepped_from : deterministic -> deterministic :=
-  | state -> (
-    let stepped (_, successor) := generator_step state;
-    successor
+let roll : u32 -> mut {r} (array u32 6) -> random.source -> () / diverge, state r :=
+  | 0 _ _ -> ()
+  | left counts s -> (
+    let (eyes, rest) := random.up_to 5 s;
+    seen eyes counts;
+    roll (left - 1) counts rest
   )
 
-// Fill six bytes and then three from one stream. The answer is the byte at
-// an index of all nine.
-let filled_byte : u32 -> u32 :=
-  | index -> (
-    let first  := alloc 6;
-    let second := alloc 3;
-    let source := state_of 1027 513 |> source_of |> fill_bytes first;
-    let _      := fill_bytes second source;
-    match index with
-      | _ when index < 6 -> get (first, index)
-      | _                -> get (second, index - 6)
+let seen : u64 -> mut {r} (array u32 6) -> () / state r :=
+  | i counts when i < 6 -> (
+    counts[i] := counts[i] + 1;
+  )
+  | _ _ -> ()
+
+let shown : u32 -> slice u32 -> string :=
+  | i counts when i < slice.len counts -> " ${counts[i]}${shown (i + 1) counts}"
+  | _ _ -> ""
+
+// Choices from lists of 0, 1, 2, 10 and 33 items, one after another, and the number that
+// the source gives next.
+let choices : random.source -> string / diverge, alloc, fail oom :=
+  | s -> (
+    let (a, s) := one_of 0 s;
+    let (b, s) := one_of 1 s;
+    let (c, s) := one_of 2 s;
+    let (d, s) := one_of 10 s;
+    let (e, s) := one_of 33 s;
+    "${a} ${b} ${c} ${d} ${e} ${number (random.next s)}"
   )
 
-let item_from : u32 -> u32 -> u32 -> u32 -> u32 :=
-  | low high budget word ->
-    state_of 0 word |> sample (uniform (low, high)) budget |> item_of
+let one_of :
+  u32 -> random.source -> (string, random.source) / diverge, alloc, fail oom :=
+  | n s -> match items.choice (build n same) s with
+    | (some x, rest) -> ("${x}", rest)
+    | (none, rest)   -> ("none", rest)
 
-// The item of a range, or none plus 1 for an empty range and plus 2 when
-// the draws run out.
-let item_of : sample_result -> u32 :=
-  | result -> match result with
-    | sampled (item, _) -> item
-    | sample_failed (reason, _) -> match reason with
-      | empty_range _   -> none + 1
-      | draws_exhausted -> none + 2
+let same : u32 -> u32 :=
+  | n -> n
 
-// A service that reports these counts for its first two reads.
-let after_reads : u32 -> u32 -> u32 :=
-  | first second -> (
-    let region := alloc 8;
-    match entropy live_entropy region with
-      | entropy_unavailable   -> none
-      | entropy_reading state -> (
-        let request := entropy_reading (reported first state |> reported second);
-        handed_out request region
-      )
+let chosen : random.source -> string / diverge, alloc, fail oom :=
+  | s -> (
+    let counts := mut (stack.array u32 6);
+    choose 5000 counts s;
+    shown 0 (counts[0..5])
   )
 
-let reported : u32 -> transfer_state -> transfer_state :=
-  | count state -> match state with
-    | transfer_complete         -> transfer_complete
-    | transfer_stopped failure  -> transfer_stopped failure
-    | transfer_pending transfer -> progressed count transfer
-
-// What a finished request hands out: the size of its region, none for a
-// refusal, or none plus the bytes that came before the service failed.
-let handed_out : entropy_request -> bytes -> u32 :=
-  | request region -> match entropy_bytes request region with
-      | secure_bytes made -> size made
-      | entropy_refused   -> none
-      | entropy_incomplete failure -> match failure with
-        | premature_end offset        -> none + offset
-        | write_stalled offset        -> none + offset
-        | count_rejected (offset, _)  -> none + offset
-        | provider_failed (offset, _) -> none + offset
-
-env.test (
-  let env.test.(expect, to_be);
-
-  | it "seeds a generator with exactly four bytes, the lowest first"
-    | expect (state_of 1027 513 |> word_of) to_be 67305985
-    | expect (seed_lengths 3) to_be 43
-    | expect (seed_lengths 5) to_be 45
-
-  | it "steps to the next word, and from the last one to zero"
-    | expect (state_of 0 7 |> stepped_from |> word_of) to_be 8
-    | expect (state_of 65535 65535 |> word_of) to_be 4294967295
-    | expect (state_of 65535 65535 |> stepped_from |> word_of) to_be 0
-
-  | it "keeps the bytes of a word that a region has no room for"
-    | expect (filled_byte 0) to_be 1
-    | expect (filled_byte 3) to_be 4
-    | expect (filled_byte 4) to_be 2
-    | expect (filled_byte 5) to_be 2
-    | expect (filled_byte 6) to_be 3
-    | expect (filled_byte 7) to_be 4
-    | expect (filled_byte 8) to_be 3
-
-  | it "draws an item of a range and rejects the words that favor some"
-    | expect (item_from 10 16 1 4) to_be 14
-    | expect (item_from 10 16 1 9) to_be 13
-    | expect (item_from 0  6  1 3) to_be 1001
-    | expect (item_from 0  6  2 3) to_be 4
-    | expect (item_from 5  5  1 0) to_be 1000
-    | expect (item_from 0 4294967295 1 0) to_be 1001
-
-  | it "hands out entropy only when the service wrote every byte"
-    | expect (after_reads 8 0) to_be 8
-    | expect (after_reads 3 5) to_be 8
-    | expect (after_reads 3 0) to_be 1002
-    | expect (after_reads 3 4) to_be 1006
-    | expect (after_reads 3 6) to_be 1002
-    | expect (handed_out (entropy no_entropy (alloc 8)) (alloc 8)) to_be 999
-)
+let choose :
+  u32 -> mut {r} (array u32 6) -> random.source ->
+    () / diverge, alloc, fail oom, state r :=
+  | 0 _ _ -> ()
+  | left counts s -> match items.choice (build 5 same) s with
+    | (some x, rest) -> (
+      seen (u64 x) counts;
+      choose (left - 1) counts rest
+    )
+    | (none, _) -> ()

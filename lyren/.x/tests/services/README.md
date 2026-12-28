@@ -102,7 +102,7 @@ to standard output inside the line. Controls: restarting a stopped flush
 at byte 0, or offering every flush from byte 0, changes the stalled and
 failing lines.
 
-[entropy.lyr](entropy.lyr) joins [entropy.lyr](../../../std/random/entropy.lyr)
+[entropy.lyr](entropy.lyr) joins [requests.lyr](requests.lyr)
 after the transfer library and drives each request with a scripted
 service that holds the bytes a1 b2 c3 d4 e5 f6 07 18 29. For
 crypto_short, a service that gives 5 of 8 bytes and then 0 ends the
@@ -117,7 +117,7 @@ region of a stopped read gives `secure bytes a1b2c3d4e5000000` for
 crypto_short, the predictable padding the row forbids.
 
 [counter.lyr](counter.lyr) joins the
-[deterministic generators](../../../std/random/random.lyr) after io.lyr and
+[deterministic generators](generators.md#deterministic-generators) after io.lyr and
 prints each read in hex. Besides the row it reads across several words
 of a zero seed, reads a word with distinct bytes and its successor, takes
 single bytes across a word boundary, makes an empty read that steps
@@ -129,7 +129,7 @@ row unchanged but changes five adjacent cases, starting with
 `04030201 04030202`. A build configuration draws from the same generator while
 it is evaluated, in the [seeded case](../build/README.md#observations).
 
-[sample.lyr](sample.lyr) joins random.lyr in the same way. No row covers
+[sample.lyr](sample.lyr) joins generators.lyr in the same way. No row covers
 sampling, so it follows the uniform item of
 [library profile 1](../../spec/19-services.md#required-operation-contracts):
 2^32 mod 6 is 4, so a die from seed 0 rejects the words 0 to 3 and
@@ -197,9 +197,9 @@ done
 ```
 
 For read, write, bad_count, stdio, read_once and flush, add `lyren/std/io/io.lyr`,
-`lyren/std/random/random.lyr` (the CLI suite joins it there too, to keep both joinable) and
+`lyren/.x/tests/services/generators.lyr` (the CLI suite joins it there too, to keep both joinable) and
 `lyren/.x/tests/services/transfer_io.lyr` to the end of `lib`, and for
-counter and sample add `lyren/std/random/random.lyr`. Run stdio with
+counter and sample add `lyren/.x/tests/services/generators.lyr`. Run stdio with
 `< lyren/.x/tests/services/stdio.in` instead of `/dev/null`, and
 read_once with its own `read_once.in`.
 A C0 rejection appears as `E<code>@<offset>` at the start of the `.b0`
@@ -210,7 +210,7 @@ about 0.42 s of user time on an M-series Mac, within the native fuel.
 
 The rows services_alloc, services_clock and services_io have no program,
 nor does crypto_comptime; crypto_entropy's static part is the E11 that the
-[std README](../../../std/random/README.md#secure-entropy) describes, not a
+[page of the requests](generators.md#secure-entropy) describes, not a
 program, and S0 has no live host entropy service, so entropy.lyr scripts
 one.
 services_alloc and the no_alloc and no_heap parts of services_bounded

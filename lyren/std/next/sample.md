@@ -104,7 +104,7 @@ let word : u32 -> mut {r} builder -> () / draw, alloc, fail oom, state r, diverg
   machine, so a test that passed goes on to pass until the program changes.
   Even a [draw that can only give zero](../../../tests/next/testing/weights.lyr)
   takes one step in the sequence. Give
-  `seeded` a number from [the system](random.md) for others.
+  `seeded` a number from [the system](../random/README.md) for others.
 - **A body starts afresh.** What it keeps from one run to the next, in a place or in a
   [state](handlers.md) around `each`, may let a smaller row pass or miss by chance. If the
   smallest row misses nothing in the last run, the report says so.

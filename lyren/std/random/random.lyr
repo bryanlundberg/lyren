@@ -1,138 +1,191 @@
-// Deterministic generators, following random.seed, random.step,
-// random.rng.fill_bytes and random.distribution.sample of
-// lyren/.x/spec/19-services.md. A generator is a
-// pinned, pure transition: no default algorithm, implicit seed, entropy or
-// clock. The one generator is the test-only counter32 fixture, version 1:
-// a four-byte little-endian seed is its first word, each step emits the
-// word and adds one modulo 2^32. It is not a production random generator.
-let env.core.num.(u32)
-let env.s0.mem.(bytes, get, put, size)
+// env.std.random: numbers that look as if chance had drawn them. A program names one of
+// three published generators and gives it a seed: SplitMix64, PCG32 or xoshiro256**. The
+// same seed gives the same numbers on every machine, so a test or a game can run again.
+//
+// A source is the whole state of a generator and has one owner. A draw takes it and
+// gives the next one back, so no program draws the same number twice by mistake.
+// Nothing here allocates. No source reads the time or the system, and anybody who sees
+// a few numbers can work out the rest, so none of them may guard a secret.
+let env.core.arith.(bits)
+let env.core.bool.(bool)
+let env.core.effect.(diverge)
+let env.core.mem.(ref)
+let env.core.num.(f64, i64, u32, u64)
+let env.std.hash
+let env.std.num.u32.(rotate_right)
+let env.std.num.u64.(count_ones)
 
-let {pub} generator := (
-  | counter32
-)
+// The number of a generator and its four words. The type is a new one, since a tuple of
+// numbers would copy. Only the functions below make one, as each generator reads the
+// words in its own way.
+let {pub} source := new (u32, u64, u64, u64, u64)
 
-// random.step's state: the generator and the word it emits next.
-let {pub} deterministic := new (generator, u32)
+// The step of SplitMix64, 2^64 divided by the golden ratio.
+let golden : u64 := 0x9e3779b97f4a7c15
 
-let {pub} seed_error    := (
-  | seed_length (u32, u32)
-)
+// SplitMix64 by Steele, Lea and Flood, with one word of state and 2^64 numbers before
+// they come again. It is the quickest one and the best one to split.
+let {pub} split_mix : u64 -> source :=
+  | seed -> stepping seed golden
 
-// The seed, or the length the generator needs and the length given.
-let {pub} seed_result := (
-  | seeded      deterministic
-  | seed_failed seed_error
-)
+// SplitMix64 whose counter goes up by an odd step.
+let stepping : u64 -> u64 -> source :=
+  | state step -> source (0, state, step, 0, 0)
 
-// One emitted word and the successor state.
-let {pub} stepped := new (u32, deterministic)
-
-// random.rng.fill_bytes reads a stream of the emitted words, least
-// significant byte first. It keeps the bytes of the last word that no
-// call has taken yet: the generator, that word shifted down past the
-// bytes already taken, and how many bytes remain.
-let {pub} byte_source := new (deterministic, u32, u32)
-
-// random.distribution.sample draws from a distribution, which is data,
-// since S0 passes no functions. `uniform (low, high)` gives each word of
-// [low, high) the same probability: of the 2^32 words a step can emit, it
-// rejects the 2^32 mod (high - low) smallest and maps the rest, a whole
-// number of copies of the range, onto it by remainder.
-let {pub} distribution := (
-  | uniform (u32, u32)
-)
-
-// A rejected word is replaced by the next draw, and a source can keep
-// emitting rejected words: counter32 from 0 rejects 2147483647 words
-// before the first item of a range of 2147483649 words. So a sample makes
-// at most the draws it is given, and running out of them is an error,
-// never a biased item.
-let {pub} sample_error := (
-  | empty_range (u32, u32)
-  | draws_exhausted
-)
-
-// The item and the successor, or the error and the state after the draws
-// that were made. An empty range draws nothing.
-let {pub} sample_result := (
-  | sampled       (u32, deterministic)
-  | sample_failed (sample_error, deterministic)
-)
-
-let {pub} seed_bytes : generator -> u32 :=
-  | pinned -> match pinned with
-    | counter32 -> 4
-
-// random.seed: the state of exactly the generator's seed bytes, read
-// least significant first.
-let {pub} seed : generator -> bytes -> seed_result :=
-  | pinned material -> (
-    let needed := seed_bytes pinned;
-    match size material with
-      | _ when size material = needed -> (
-        let low  := get (material, 0) + get (material, 1) * 256;
-        let high := get (material, 2) + get (material, 3) * 256;
-        seeded (deterministic (pinned, low + high * 65536))
-      )
-      | _ -> seed_failed (seed_length (needed, size material))
+// PCG32 by O'Neill, the variant XSH RR, as its library seeds it with a state and a
+// stream. Sources with one seed and other streams give other numbers. The highest bit
+// of the stream does not count.
+let {pub} pcg : u64 -> u64 -> source :=
+  | seed stream -> (
+    let odd := stream * 2 + 1;
+    streaming (pcg_step odd (odd + seed)) odd
   )
 
-// random.step: emit the next word and return the successor. Addition
-// wraps, so the word after 4294967295 is 0.
-let {pub} generator_step : deterministic -> stepped :=
-  | (deterministic (pinned, word)) -> match pinned with
-    | counter32 -> stepped (word, deterministic (pinned, word + 1))
+let streaming : u64 -> u64 -> source :=
+  | state odd -> source (1, state, odd, 0, 0)
 
-// A byte stream of state with nothing held back.
-let {pub} source_of : deterministic -> byte_source :=
-  | state -> byte_source (state, 0, 0)
+let pcg_step : u64 -> u64 -> u64 :=
+  | odd state -> state * 6364136223846793005 + odd
 
-// random.rng.fill_bytes: fill the whole region and return the successor
-// stream. The bytes of a word that the region had no room for stay in
-// it for the next call. An empty region steps nothing. A deterministic
-// stream cannot fail, so this returns no error.
-let {pub} fill_bytes : bytes -> byte_source -> byte_source :=
-  | region source -> (
-    fill_bytes_from region 0 source
+// xoshiro256** by Blackman and Vigna, whose four words SplitMix64 fills from the seed,
+// as they advise. It suits long runs, since 2^256 - 1 numbers pass before they come
+// again.
+let {pub} xoshiro : u64 -> source :=
+  | seed -> (
+    let first  := hash.mix (seed + golden);
+    let second := hash.mix (seed + golden * 2);
+    let third  := hash.mix (seed + golden * 3);
+    let fourth := hash.mix (seed + golden * 4);
+    source (2, first, second, third, fourth)
   )
 
-let fill_bytes_from : bytes -> u32 -> byte_source -> byte_source :=
-  | region index source -> (
-    let byte_source (state, held, count) := source;
-    match index with
-      | _ when index = size region -> source
-      | _ -> match count with
-        | 0 -> (
-          let stepped (word, after) := generator_step state;
-          fill_bytes_from region index (byte_source (after, word, 4))
-        )
-        | _ -> (
-          let _    := put (region, index, held % 256);
-          let rest := byte_source (state, held / 256, count - 1);
-          fill_bytes_from region (index + 1) rest
-        )
+// The next 64 bits. PCG32 draws twice for them, the low half first.
+let {pub} next : source -> (u64, source) :=
+  | (source (0, state, step, _, _)) -> next_mixed    state step
+  | (source (1, state, odd,  _, _)) -> next_permuted state odd
+  | (source (_, a,     b,    c, d)) -> next_scrambled a b c d
+
+let next_mixed : u64 -> u64 -> (u64, source) :=
+  | state step -> (hash.mix (state + step), stepping (state + step) step)
+
+let next_permuted : u64 -> u64 -> (u64, source) :=
+  | low odd -> (
+    let high := pcg_step odd low;
+    (permuted high * 4294967296 + permuted low, streaming (pcg_step odd high) odd)
   )
 
-// random.distribution.sample: one item of shape from state, drawing at
-// most budget words. `0 - width` wraps to 2^32 - width, so its remainder
-// is the count of rejected words, 0 when width divides 2^32.
-let {pub} sample : distribution -> u32 -> deterministic -> sample_result :=
-  | shape budget state -> match shape with
-      | uniform (low, high) -> match low with
-        | _ when low < high -> (
-          let width := high - low;
-          draw_uniform low width ((0 - width) % width) budget state
-        )
-        | _                 -> sample_failed (empty_range (low, high), state)
+// The 32 bits that PCG32 makes of its state: the highest five turn the ones below them.
+let permuted : u64 -> u64 :=
+  | state -> (
+    let word := u32 ((state ^ (state >> 18)) >> 27 & 0xffffffff);
+    u64 (rotate_right (u32 (state >> 59)) word)
+  )
 
-// Draw until a word is not below floor, with left draws to go.
-let draw_uniform : u32 -> u32 -> u32 -> u32 -> deterministic -> sample_result :=
-  | low width floor left state -> match left with
-      | 0 -> sample_failed (draws_exhausted, state)
-      | _ -> (
-        let stepped (word, after) := generator_step state;
-        match word with
-          | _ when word < floor -> draw_uniform low width floor (left - 1) after
-          | _                   -> sampled (low + word % width, after)
-      )
+let next_scrambled : u64 -> u64 -> u64 -> u64 -> (u64, source) :=
+  | a b c d -> (
+    let third  := c ^ a;
+    let fourth := d ^ b;
+    let state  := source (
+      2,
+      a ^ fourth,
+      b ^ third,
+      third ^ (b << 17),
+      fourth << 45 | fourth >> 19
+    );
+    let turned := b * 5 << 7 | b * 5 >> 57;
+    (turned * 9, state)
+  )
+
+// The source for the task with this number, for work that runs at the same time. It
+// has the same generator, and its numbers look unrelated to those of any other task and
+// of the source itself, which goes on as if nothing had happened. The same number and
+// the same state give the same source again.
+let {pub} task : u64 -> ref source -> source :=
+  | index s -> match s with
+    | source (0, state, _,   _, _) -> parted (hash.join index state)
+    | source (1, state, odd, _, _) -> pcg (hash.join index state) (hash.join index odd)
+    | _                            -> xoshiro (hash.join index (folded s))
+
+// What the split of the authors of SplitMix64 gives to the new half.
+let parted : u64 -> source :=
+  | state -> stepping (hash.mix (state + golden)) (odd_step (state + golden * 2))
+
+let folded : ref source -> u64 :=
+  | (source (_, a, b, c, d)) ->
+    a
+      |> hash.join b
+      |> hash.join c
+      |> hash.join d
+
+// An odd step with enough changes between its bits.
+let odd_step : u64 -> u64 :=
+  | n -> (
+    let first  := (n     ^ (n     >> 33)) * 0xff51afd7ed558ccd;
+    let second := (first ^ (first >> 33)) * 0xc4ceb9fe1a85ec53;
+    let odd    := second ^ (second >> 33) | 1;
+    match count_ones (odd ^ (odd >> 1)) with
+      | n when n < 24 -> odd ^ 0xaaaaaaaaaaaaaaaa
+      | _             -> odd
+  )
+
+// A number from 0 to most, both included, and each one as likely as any other. It
+// draws again where a number would favour some, less than twice on average, and no
+// number of draws is certain to be enough, which the effect says.
+let {pub} up_to : u64 -> source -> (u64, source) / diverge :=
+  | most s -> accepted most (ones_below most) (next s)
+
+let accepted : u64 -> u64 -> (u64, source) -> (u64, source) / diverge :=
+  | most mask (word, s) -> match word & mask with
+    | n when n ≤ most -> (n, s)
+    | _               -> accepted most mask (next s)
+
+// Ones from the highest bit of a number down.
+let ones_below : u64 -> u64 :=
+  | n -> (
+    let two     := n | n >> 1;
+    let four    := two | two >> 2;
+    let eight   := four | four >> 4;
+    let sixteen := eight | eight >> 8;
+    let half    := sixteen | sixteen >> 16;
+    half | half >> 32
+  )
+
+// A number from one end to the other, both included, in whatever order they come.
+let {pub} between : i64 -> i64 -> source -> (i64, source) / diverge :=
+  | one other s when one ≤ other -> above one   (up_to (word other - word one)   s)
+  | one other s -> above other (up_to (word one   - word other) s)
+
+let above : i64 -> (u64, source) -> (i64, source) :=
+  | least (n, s) -> (number (word least + n), s)
+
+// The bits of a signed number as a word, and back.
+let word : i64 -> u64 :=
+  | n when n < 0 -> u64 (n & 0x7fffffffffffffff) + 0x8000000000000000
+  | n            -> u64 (n & 0x7fffffffffffffff)
+
+let number : u64 -> i64 :=
+  | n -> match n >> 63 with
+    | 0 -> i64 (n & 0x7fffffffffffffff)
+    | _ -> i64 (n & 0x7fffffffffffffff) + (-9223372036854775808)
+
+// A number from 0 up to 1, without the 1: one of the 2^53 multiples of 2^-53.
+let {pub} unit : source -> (f64, source) :=
+  | s -> (
+    let (n, rest) := next s;
+    (fraction n, rest)
+  )
+
+let fraction : u64 -> f64 :=
+  | n -> (
+    let above_one := bits.f64 (0x3ff0000000000000 + (n >> 12));
+    let last      := bits.f64 (0x3ca0000000000000 * (n >> 11 & 1));
+    above_one - 1.0 + last
+  )
+
+// Whether something happens that has this probability: never at 0 or below, always at 1
+// or above, and never for a NaN.
+let {pub} chance : f64 -> source -> (bool, source) :=
+  | probability s -> (
+    let (x, rest) := unit s;
+    (x < probability, rest)
+  )
