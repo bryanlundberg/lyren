@@ -160,6 +160,7 @@ value ("41.83", "3 pay 10.46, others 10.45")
 
 | Function | Answer |
 | --- | --- |
+| `read text` | The decimal in a text such as `"-12.90"`, with the places that it writes |
 | `of p n` | The decimal of `n` units with `p` places |
 | `plus y x`, `less y x` | `x + y` and `x - y`, exactly, with the places of the longer one |
 | `times y x` | `x * y`, exactly, with the places of both together |
@@ -184,13 +185,16 @@ value ("41.83", "3 pay 10.46, others 10.45")
 - A program can write a decimal by its parts, as
   `decimal.decimal (units := 3, places := 0)`. One with more than 18 places is out of
   range in every step. `order` still compares it, and `shown` writes `"7e-19"`.
-- A decimal knows no currency and does not come in from a text.
+- `read` gives a [problem](parse.md) for a text that is no decimal. A digit stands on both
+  sides of the point, no comma is one, and more than 18 places are too large.
+- A decimal knows no currency.
 
 [many.lyr](../../../tests/next/decimal/many.lyr) compares 4,900 answers with those of
 Python's `decimal`, and [edges.lyr](../../../tests/next/decimal/edges.lyr) each rounding
 of a tie and the ends of the range.
 [places.lyr](../../../tests/next/decimal/places.lyr) has decimals of equal places and
-roundings to fewer and to more places. The
+roundings to fewer and to more places, and
+[read.lyr](../../../tests/next/decimal/read.lyr) reads what `shown` writes. The
 [transcript](../../../tests/next/decimal/transcript.txt) runs them as native programs
 and shows the error for a quotient without a rounding.
 

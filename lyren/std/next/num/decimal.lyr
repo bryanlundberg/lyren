@@ -8,17 +8,22 @@
 // value, as 1.5 and 1.50, and order calls them equal. The names of currencies are
 // not here.
 let env.core.arith.(checked, div)
-let env.core.bool.(false, true)
+let env.core.bool.(bool, false, true)
 let env.core.mem.(ref)
 let env.core.num.(i64, u32, u64, u128)
-let env.core.option.(some)
+let env.core.option.(none, option, some)
 let env.core.result.(err, ok, result)
 let env.core.text.(str, string)
 let env.std.cmp
+let env.std.num.(too_large)
 let env.std.num.u128.(
   added, divided, joined, low, negative, positive, side, sign, signed, size, turned
 )
 let env.std.num.u64
+let env.std.parse
+let env.std.parse.(outside, problem, stray, unfinished)
+let env.std.result
+let env.std.text
 
 let {pub} decimal := (
   units  : i64,
@@ -310,6 +315,45 @@ let signs : (sign, u128) -> cmp.ordering :=
     | positive     -> cmp.greater
 
 // The decimal as text with all its places, as "-0.05".
+// The decimal in a text such as "-12.90", with the places that the text writes. A digit
+// stands on both sides of the point. More places than 18 are too large.
+let {pub} read : str -> result decimal problem :=
+  | line -> match text.cut "." line with
+    | none               -> with_places 0 (parse.whole least most line)
+    | some (front, back) -> with_point front back
+
+let with_point : str -> str -> result decimal problem :=
+  | front "" -> err unfinished
+  | front back when str.len back < 19 -> (
+    let digits := "${front}${back}";
+    match without_digits front with
+      | true  -> err (stray (str.len front))
+      | false ->
+        parse.whole least most (string.view digits)
+          |> result.map_err (behind (str.len front))
+          |> with_places (str.len back)
+  )
+  | _ _ -> err (outside too_large)
+
+let without_digits : str -> bool :=
+  | ""  -> true
+  | "-" -> true
+  | "+" -> true
+  | _   -> false
+
+// The digits were read without the point, which counts for each place behind it.
+let behind : u32 -> problem -> problem :=
+  | point (stray at) when point ≤ at -> stray (at + 1)
+  | _ what -> what
+
+let with_places : u32 -> result i64 problem -> result decimal problem :=
+  | p (ok n)     -> ok (decimal (units := n, places := p))
+  | _ (err what) -> err what
+
+let least : i64 := -9223372036854775808
+
+let most : i64 := 9223372036854775807
+
 let {pub} shown : ref decimal -> string :=
   | x -> match side x.units with
     | negative -> "-${digits x.places (size x.units)}"
