@@ -137,10 +137,15 @@ If i is itself a product, as in `(base + i * 2) * 4`, both factors come together
 shift. Before, the sum was scaled in an instruction of its own.
 
 Words wrap, so both forms are the same word, and nothing has to be proved. The factors are
-literals below 4,096, also as shifts. The pass asks that nothing else reads `s`, so no turn
-gets more instructions than it had. Several sums of one base with one factor share the product. A
-function has up to 32 such sums, each of which needs room for four more values, and a loop with
-a call has none, as for all that this pass moves.
+literals below 4,096, also as shifts. The pass asks that nothing else reads `s`, so
+`dead` can drop it. The new product uses the same literal as the scaled base. If the
+factors combine, the new literal also stands in front of the loop. After `dead` the
+sum and product thus cost two instructions even if the old literal was outside the
+loop. See [scaled_return](../../tests/compiler/coda/graph/modules/scaled_return.json).
+
+Several sums of one base with one factor share the product. A function has up to 32
+such sums, each of which needs room for at most four more values. A loop with a call
+has none, as for all that this pass moves.
 
 The new sum can be part of another product, or x a sum itself. Only the next `hoist` sees that.
 Such steps end, since each one goes from a product to a smaller part of its sum.

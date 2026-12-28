@@ -6,8 +6,8 @@
 //   p = s * 4          p  = x * 4 + y4               in the place of p
 //
 // If x is itself a product `u * 2`, the new one is `u * 8`. hoist.lyr finds such a p and
-// knows its loop. It asks that nothing else reads s, so s goes and no turn of the loop has
-// more instructions than before. rewrite.lyr writes what stands here.
+// knows its loop. It asks that nothing else reads s, so dead.lyr can drop it.
+// Both factors stand in front of the loop. rewrite.lyr writes what stands here.
 let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
 let env.s0.mem.(bytes, put)
@@ -24,8 +24,6 @@ let env.package.graph.stand
 let env.package.graph.regroup
 
 let env.package.graph.pen
-
-let env.package.graph.pen.(cell)
 
 let env.package.graph.graft.(number_of, set_number)
 
@@ -50,8 +48,8 @@ let {pub} begin : bytes -> u32 :=
 let {pub} is_marked : bytes -> u32 -> bool :=
   | b at -> stand.mark_of b at = regroup.with_parts
 
-// A row adds four values: two literals and the products of x and y. A function with more
-// than `value_room` would be refused, and lose all that the pass found in it.
+// A row adds at most four values: two literals and the products of x and y. More
+// than `value_room` would lose all that the pass found in the function.
 let {pub} has_room : bytes -> bool :=
   | b -> (
     let count := cells.load4 b row_count;
@@ -93,32 +91,53 @@ let {pub} in_front : bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
 let rows : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
   | b n count k to value -> match k with
     | _ when k = count -> (to, value)
-    | _ -> match is_made b n k with
-      | false -> rows b n count (k + 1) to value
-      | true  -> (
-        let type := type_of b k;
-        let y    := cells.load b (row k + 4);
-        let next := product b type y (cells.load4 b (row k + 12)) to value;
-        let _    := cells.store b (row k + 18) (value + 1);
-        rows b n count (k + 1) next (value + 2)
-      )
-
-let is_made : bytes -> u32 -> u32 -> bool :=
-  | b n k -> match cells.load b (row k + 6) = n with
-    | true  -> cells.load b (row k + 16) = k
-    | false -> false
+    | _ when cells.load b (row k + 6) = n -> (
+      let type := type_of b k;
+      let made := cells.load b (row k + 16);
+      let (end, more) := base b k made type to value;
+      let (next, free) := factor b k made type end more;
+      rows b n count (k + 1) next free
+    )
+    | _                                   -> rows b n count (k + 1) to value
 
 let type_of : bytes -> u32 -> u32 :=
   | b k -> cells.load b (row k) |> stand.definition b |> code.type b
 
-// A literal with the number `value` and the product of it and x behind that.
-let product : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | b type x factor to value -> (
-    let half    := pen.number b (256 * type) factor to;
-    let literal := match words.is_wide type with
+// The first row for a base writes the literal c just before the product y * c.
+let base : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | b k made type to value -> match made = k with
+    | false -> (to, value)
+    | true  -> (
+      let y    := cells.load b (row k + 4);
+      let at   := literal b type (cells.load4 b (row k + 12)) to;
+      let next := pen.three b (3 + 256 * type) (number_of b y) value at;
+      let _    := cells.store b (row k + 18) (value + 1);
+      (next, value + 2)
+    )
+
+// Replace f in this row by its new value number. The maker comes first, so its
+// literal is ready even when several products share the same scaled base.
+let factor : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | b k made type to value -> (
+    let f := cells.load4 b (row k + 8);
+    match f = cells.load4 b (row k + 12) with
+      | true  -> (
+        let y := cells.load b (row made + 18);
+        let _ := cells.store b (row k + 8) (y - 1);
+        (to, value)
+      )
+      | false -> (
+        let _ := cells.store b (row k + 8) value;
+        (literal b type f to, value + 1)
+      )
+  )
+
+let literal : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b type f to -> (
+    let half := pen.number b (256 * type) f to;
+    match words.is_wide type with
       | true  -> pen.word b 0 half
-      | false -> half;
-    pen.three b (3 + 256 * type) (number_of b x) value literal
+      | false -> half
   )
 
 // Write `x * f + y4` in the place of p.
@@ -127,11 +146,12 @@ let {pub} instruction : bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
     let k    := row_of b p 0;
     let type := type_of b k;
     let x    := cells.load b (row k + 2);
-    let next := product b type x (cells.load4 b (row k + 8)) to value;
+    let f    := cells.load b (row k + 8);
+    let next := pen.three b (3 + 256 * type) (number_of b x) f to;
     let made := cells.load b (row k    + 16);
     let y    := cells.load b (row made + 18);
-    let _    := set_number b p (value + 2);
-    (cell b (1 + 256 * type) next |> cell b (value + 1) |> cell b y, value + 3)
+    let _    := set_number b p (value + 1);
+    (pen.three b (1 + 256 * type) value y next, value + 2)
   )
 
 // What the new p reads: x where it stands, and y at the end of a block.
