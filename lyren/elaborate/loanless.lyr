@@ -239,7 +239,7 @@ let ask_functions : bytes -> u32 -> u32 -> callback -> u32 -> u32 :=
     match true with
       | _ when elaborate_failed e             -> 0
       | _ when opposite (elaborate_step e at) -> 0
-      | _ when kind = type_arrow              -> ask_callback e t u false how at
+      | _ when kind = type_arrow   -> ask_callback e t u (false, false) how at
       | _ when kind = type_applied ->
         ask_functions e (type_first e t) (last_part e u) how at
       | _ when holds_second kind   -> (
@@ -283,33 +283,52 @@ let ask_fields : bytes -> u32 -> u32 -> callback -> u32 -> u32 :=
       ask_fields e (next_field e declared) next how at
     )
 
-// declared is a function, and lends tells whether an earlier input of it is a loan
-// without a region.
-let ask_callback : bytes -> u32 -> u32 -> bool -> callback -> u32 -> u32 :=
-  | e declared used lends how at -> (
+// declared is a function, and before tells what its earlier inputs bring: whether one is
+// a loan without a region, and whether one is a function or a future. Such a value may
+// hold a loan that its type does not show, so what the callback gives may not be one.
+let ask_callback : bytes -> u32 -> u32 -> (bool, bool) -> callback -> u32 -> u32 :=
+  | e declared used before how at -> (
+    let (lent, handed) := before;
     let gives := type_second e declared |> resolve e;
     let given := match used with
       | 0 -> 0
       | _ -> type_second e used |> resolve e;
-    let into := marks_of e (type_first e declared) mark_loan;
-    let here := match lends with
+    let input := type_first e declared;
+    let lends := match lent with
       | true  -> true
-      | false -> mask_has into mark_loan;
+      | false -> mask_has (marks_of e input mark_loan) mark_loan;
+    let hands := match handed with
+      | true  -> true
+      | false -> keeps_functions e input;
+    let nothing_lent := match lends with
+      | true  -> false
+      | false -> opposite hands;
     match type_kind e gives = type_arrow with
-      | true  -> ask_callback e gives (part_like e given type_arrow) here how at
+      | true  ->
+        ask_callback e gives (part_like e given type_arrow) (lends, hands) how at
       | false -> (
         let _ := ask_functions e gives given how at;
         match true with
-          | _ when opposite here           -> 0
+          | _ when nothing_lent            -> 0
           | _ when elaborate_failed e      -> 0
           | _ when asks_around e given how -> 0
           | _ when marks_of e gives mark_loan % mark_region = 0 -> 0
-          | _ when given = 0          -> unclear_region e reason_free_type at
-          | _ when asks_free e given  -> 0
-          | _ when elaborate_failed e -> 0
-          | _                         -> unclear_region e reason_free_type at
+          | _ when given = 0 -> unclear_region e reason_free_type at
+          | _ when keeps_neither e given lends how -> 0
+          | _ when elaborate_failed e              -> 0
+          | _ -> unclear_region e reason_free_type at
       )
   )
+
+// Whether what a callback gives holds no loan, or no function and no future where the
+// callback only got one of these. A value has no answer for its unknowns yet, and its
+// note is for both.
+let keeps_neither : bytes -> u32 -> bool -> callback -> bool :=
+  | e given lends how -> match lends with
+    | true  -> asks_free e given
+    | false -> match how with
+      | as_value -> asks_free e given
+      | at_call  -> opposite (keeps_functions e given)
 
 // Whether whoever uses the function around is asked.
 let asks_around : bytes -> u32 -> callback -> bool :=

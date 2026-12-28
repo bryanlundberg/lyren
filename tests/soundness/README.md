@@ -192,6 +192,7 @@ attack now, and without them the checker accepts it:
 | `lent_literal_type` in [places.lyr](../../lyren/elaborate/places.lyr) | `view_of_literal` |
 | `keeps_kept` in [function_regions.lyr](../../lyren/elaborate/function_regions.lyr) | `partial_arms`, `partial_two`, `partial_field` |
 | `hand_notes` in [loanless.lyr](../../lyren/elaborate/loanless.lyr), for a type that is copied, kept or sent | `copied_box`, `state_any_loan`, `own_entry_owner` and the others with these names |
+| `keeps_neither` in [loanless.lyr](../../lyren/elaborate/loanless.lyr) | `callback_kept_function`, `callback_kept_function_value` |
 | `letter_sent` in [sent.lyr](../../lyren/elaborate/sent.lyr), for a parameter whose note nobody sees | `own_entry_local`, `own_entry_polymorphic` |
 
 A new refusal needs a program that meets it. Take the refusal out once. If no test

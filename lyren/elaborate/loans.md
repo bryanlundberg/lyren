@@ -379,6 +379,11 @@ local and still use the `a`. In return each use of `lend` shows that `a` holds n
   one. Where the use does not tell a part, as behind an unknown constructor, a callback
   in it that could keep a loan is `unsupported region`.
 
+- **A callback that gets a function** or a future, as in `((() -> u32) -> a) -> a`, may
+  give that one back, and it may hold a loan of a local of `lend` that no type shows. So
+  `a` is no function and no future in a call. It may be a loan, since the callback got
+  none. A value asks for a type without either, as above.
+
 A callback that names its region, as in `(a -> ref {r} t -> a) -> a -> ref {r} t -> a`,
 lends only what came in with `r`, so `a` may hold it. A text has no such name, so
 `text.split` gives its parts to callbacks that keep no part. They copy it, or the
