@@ -1,70 +1,44 @@
-// What lyr does if a filter of Coda refuses a unit in Wire v2, for .x/cli_tests.lyr.
+// What lyr does if a filter of Coda refuses a unit, for .x/cli_tests.lyr.
 let env.core.bool.(false, true)
 let env.core.num.(u32)
 let env.s0.mem.(bytes, size)
 
-// A module can be too large for a filter as Wire v2 and not as JSON. The driver goes back
-// to who wrote it for the JSON then, so Coda still makes the program.
-let refused_in_binary : u32 -> u32 -> bytes -> u32 :=
+// A filter of Coda that refuses each module leaves the program to link, and nobody asks
+// for the module once more.
+let refused_by_filter : u32 -> u32 -> bytes -> u32 :=
   | dir driver filter -> (
-    let _   := refuse_binary dir driver filter;
-    let way := built_refused dir filter "eight.lyr\t--out\teight" "eight";
-    let _   := way_is through_coda way;
-    let _   := command dir (join dir (literal "eight")) |> must_say "value 8\n";
-    let _   := refused_after_lift dir filter;
+    let _    := refuse_modules dir driver filter;
+    let args := "eight.lyr\t--out\teight";
+    let mute := join dir (literal "mute/lyr");
+    let _    := program_report dir mute args "   Built  " "eight" |> way_is through_b0;
+    // One module is of next_coda, and the other one is that of lift.
+    let _ := was_asked dir filter "1\n1\n";
+    let _ := command dir (join dir (literal "eight")) |> must_say "value 8\n";
     refused_in_workspace dir filter
   )
 
-// Put a script in the place of a filter that refuses Wire v2 and hands any other input to
-// the right filter. It leaves a file for each of the two.
-let refuse_binary : u32 -> u32 -> bytes -> u32 :=
+// Put a script in the place of a filter that refuses what it gets, and leaves a line for
+// each time.
+let refuse_modules : u32 -> u32 -> bytes -> u32 :=
   | dir driver filter -> (
-    let keep := literal "cat > \"$0.in\"\\n";
-    let test := literal "if grep -q CODA \"$0.in\"; then\\necho 1 > \"$0.refused\"\\n";
-    let refuse := literal "echo unsupported size\\nexit 1\\nfi\\n";
-    let pass   := literal "echo 1 > \"$0.taken\"\\nexec \"$0s\" < \"$0.in\"\\n";
-    let script := append (cat keep test refuse) pass;
-    command dir (other_filter filter script driver)
+    let note   := literal "echo 1 >> \"$0.asked\"\\ncat > /dev/null\\n";
+    let refuse := literal "echo unsupported size\\nexit 1\\n";
+    command dir (other_filter filter (append note refuse) driver)
   )
 
-let built_refused : u32 -> bytes -> bytes -> bytes -> program_way :=
-  | dir filter args place -> (
-    let mute := join dir (literal "mute/lyr");
-    let way  := program_report dir mute args "   Built  " place;
-    let _    := must_have_refused dir filter;
-    way
-  )
-
-// Take the files away, so that the next build has to leave its own.
-let must_have_refused : u32 -> bytes -> u32 :=
-  | dir filter -> (
-    let _ := must_have dir filter ".refused" "No filter got a module of Wire v2.\n";
-    must_have dir filter ".taken" "No filter got a module in JSON.\n"
-  )
-
-let must_have : u32 -> bytes -> bytes -> bytes -> u32 :=
-  | dir filter end reason -> (
-    let place := cat (literal "mute/") (literal filter) (literal end) |> join dir;
-    let _     := ensure (0 < length (optional place)) reason;
+// How often the filter was asked. Take the lines away, so that the next build has to
+// leave its own.
+let was_asked : u32 -> bytes -> bytes -> u32 :=
+  | dir filter want -> (
+    let place := cat (literal "mute/") (literal filter) (literal ".asked") |> join dir;
+    let _     := ensure (is (optional place) want) "A filter was asked another time.\n";
     command dir (append (literal "rm\t") place)
   )
 
 let must_say : bytes -> u32 -> u32 :=
-  | want shown -> ensure (is shown want) "Wrong value through JSON.\n"
+  | want shown -> ensure (is shown want) "Wrong value without Coda.\n"
 
-// next_coda refuses this unit, so the module comes from lift. What link makes has several
-// times the size.
-let refused_after_lift : u32 -> bytes -> u32 :=
-  | dir filter -> (
-    let _    := save (join dir (literal "again.lyr")) (said_length "7");
-    let way  := built_refused dir filter "again.lyr\t--out\tagain" "again";
-    let _    := way_is through_b0 way;
-    let path := join dir (literal "again");
-    let _    := ensure (length (file path) < 16384) "Coda did not get the JSON.\n";
-    command dir path |> must_say "value 42\n"
-  )
-
-// The same for a profile with optimize, whose report would say `Plain`.
+// The same for a profile with optimize, whose report says `Plain`.
 let refused_in_workspace : u32 -> bytes -> u32 :=
   | dir filter -> (
     let home  := join dir (literal "refusals");
@@ -72,12 +46,12 @@ let refused_in_workspace : u32 -> bytes -> u32 :=
     let _     := command dir (literal "rm\t-rf\trefusals");
     let _     := command dir new;
     let _     := save (join home (literal ".config.lyr")) (two_profiles 0);
-    let _     := profile_through_json dir home "fast" filter;
+    let _     := plain_profile dir home "fast" filter;
     let shown := command home (join home (literal ".work/fast/app/main"));
     let _     := must_say "Hello, refusals!\n" shown;
     match is (literal filter) "optimize" with
       | false -> 0
-      | true  -> profile_through_json dir home "wasm" filter
+      | true  -> plain_profile dir home "wasm" filter
   )
 
 let two_profiles : u32 -> u32 :=
@@ -95,21 +69,19 @@ let two_profiles : u32 -> u32 :=
     cat (cat words names more) (cat fast ends wasm) (append ends last)
   )
 
-let profile_through_json : u32 -> u32 -> bytes -> bytes -> u32 :=
+let plain_profile : u32 -> u32 -> bytes -> bytes -> u32 :=
   | dir home profile filter -> (
     let build  := join dir (literal "mute/lyr\tbuild\t//app:main\t--profile\t");
     let status := capture_in (append build (literal profile)) 0 home;
     let said   := stream 2;
-    let _      := ensure (status = 0) "A profile gives no program through JSON.\n";
-    match contains (buffer said) 0 "Plain" with
-      | true  -> fail "A profile takes no JSON.\n"
-      | false -> must_have_refused dir filter
+    let _      := ensure (status = 0) "A profile gives no program without Coda.\n";
+    let _ := ensure (contains (buffer said) 0 "Plain") "A profile hides a refusal.\n";
+    was_asked dir filter "1\n"
   )
 
-// next_coda and lift refuse a unit in both formats alike, so lyr asks each of them once.
-// Only a limit can be one of Wire v2 alone. Each build has a source of its own, since lyr
-// keeps a program.
-let asks_in_formats : u32 -> u32 -> u32 :=
+// lyr asks next_coda and lift once for a unit, whatever they refuse. Each build has a
+// source of its own, since lyr keeps a program.
+let asks_once : u32 -> u32 -> u32 :=
   | dir driver -> (
     let nine  := literal "let main :=\n  | () -> 9\n";
     let _     := save (join dir (literal "nine.lyr")) nine;
@@ -118,29 +90,29 @@ let asks_in_formats : u32 -> u32 -> u32 :=
     let once  := asked_for dir driver coda type "--dialect\tfull\teight.lyr" 0;
     let _     := ensure (is once "2P\n") "A refusal was asked for twice.\n";
     let limit := "limit steps@0";
-    let both  := asked_for dir driver coda limit "--dialect\tfull\tnine.lyr" 0;
-    let _     := ensure (is both "2P\nPL\n") "A limit was not tried in JSON.\n";
+    let other := asked_for dir driver coda limit "--dialect\tfull\tnine.lyr" 0;
+    let _     := ensure (is other "2P\n") "A limit was tried twice.\n";
     let text  := literal "package a:b;\nworld w {\n  export main: func() -> u32;\n}\n";
     let _     := save (join dir (literal "eight.wit")) text;
     let world := "--dialect\tfull\t--world\teight.wit\teight.lyr";
     let apart := asked_for dir driver coda type world 2;
     let _     := ensure (is apart "2W\n") "A world was asked for twice.\n";
     let again := asked_for dir driver coda limit world 3;
-    let _     := ensure (is again "2W\nWL\n") "A world was not tried in JSON.\n";
+    let _     := ensure (is again "2W\n") "A limit of a world was tried twice.\n";
     asks_lift dir driver
   )
 
 // The same for the programs that next_coda refuses. The M for a Mac stands behind the F.
 let asks_lift : u32 -> u32 -> u32 :=
   | dir driver -> (
-    let _    := save (join dir (literal "said.lyr"))   (said_length "8");
-    let _    := save (join dir (literal "longer.lyr")) (said_length "9");
-    let last := "unsupported import 3";
-    let once := asked_for dir driver "lift" last "--dialect\tfull\tsaid.lyr" 0;
-    let _    := ensure (is once "2F\n") "lift was asked twice.\n";
-    let full := "unsupported size";
-    let both := asked_for dir driver "lift" full "--dialect\tfull\tlonger.lyr" 0;
-    ensure (is (slice both 0 4) "2F\nF") "lift was not asked for JSON.\n"
+    let _     := save (join dir (literal "said.lyr"))   (said_length "8");
+    let _     := save (join dir (literal "longer.lyr")) (said_length "9");
+    let last  := "unsupported import 3";
+    let once  := asked_for dir driver "lift" last "--dialect\tfull\tsaid.lyr" 0;
+    let _     := ensure (is once "2F\n") "lift was asked twice.\n";
+    let full  := "unsupported size";
+    let other := asked_for dir driver "lift" full "--dialect\tfull\tlonger.lyr" 0;
+    ensure (is other "2F\n") "A size was tried twice.\n"
   )
 
 // next_coda refuses this unit. Its value is 42 for a number of one digit.

@@ -200,12 +200,9 @@ printf 2F | cat - "$work/bound" | "$t/lift" > "$work/module"
 { echo all; cat "$work/module"; } | "$t/optimize" | "$t/x64_linux" > "$work/program"
 ```
 
-The `2` asks the lifter for [Wire v2](../../coda/lift/README.md#wire-v2). A module can
-be beyond a limit in this format alone. So if the lifter says `unsupported size`, or one of
-the tools behind it refuses the module, the driver goes the same way once more in JSON,
-without the `2`. Any other refusal of the lifter holds for both formats. The `F` asks for a module that [counts no
-units](../../coda/lift/README.md#programs-of-c0-as-modules). The program does the same, has
-about a third of the bytes and is
+The `2` asks the lifter for [Wire v2](../../coda/lift/README.md#wire-v2). The `F` asks for
+a module that [counts no units](../../coda/lift/README.md#programs-of-c0-as-modules). The
+program does the same, has about a third of the bytes and is
 [2.2 to 5.8 times as fast](../../.x/bench/performance.md#generated-programs-through-coda--2026-12-25).
 A program that reads files, starts others, talks over a network or has
 [other workers](turns.md#tasks-on-other-workers) goes this way, too. A large unit can be too

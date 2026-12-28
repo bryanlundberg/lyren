@@ -295,7 +295,7 @@ let make_object : place -> bytes -> u32 -> u32 :=
     let place (tools := tools, work := work, coda := coda, kind := kind, ..) := at;
     let image := compile_unit (literal name) (under tools "c0_wide") unit;
     let _     := save (kept work name ".b0") image;
-    match module_as wire_v2 coda name image with
+    match module_of coda name image with
       | refused why  -> refuse work name why
       | given module -> (
         let _ := ensure (is (slice module 0 4) "CODA") "No module of Wire v2.\n";
@@ -319,7 +319,6 @@ let make_program : place -> bytes -> u32 -> u32 -> u32 :=
   | at name image module -> (
     let place (work := work, coda := coda, ..) := at;
     let _ := check_other_targets  work coda name module;
-    let _ := check_second_format  work coda name image;
     let _ := check_without_passes work coda name image;
     match program_of coda module with
       | refused why -> refuse work name why
@@ -339,32 +338,16 @@ let check_other_targets : u32 -> u32 -> bytes -> u32 -> u32 :=
     check_target work name (riscv64_program_of coda module) "\x02\x00\xf3\x00"
   )
 
-// The boot goes back to JSON if anything refuses the module of Wire v2, so each lowerer
-// for Linux also takes that, behind the same passes. Nothing here goes back by itself, so
-// a refusal of either format shows.
-let check_second_format : u32 -> u32 -> bytes -> u32 -> u32 :=
-  | work coda name image -> match module_as wire_v1 coda name image with
-      | refused why  -> refuse work name why
-      | given module -> (
-        let _ := ensure (is (slice module 0 1) "{") "No module of Wire v1.\n";
-        let _ := save (kept work name ".json") module;
-        let _ := check_other_targets work coda name module;
-        check_target work name (program_of coda module) "\x02\x00\x3e\x00"
-      )
-
-// The same for the module of Wire v2 in front of the passes. Its few bytes make a larger
-// graph than behind them, and a lowerer that pays too little for them ends with
-// `Out of fuel` for the largest tools, see prices.lyr of coda/machine.
+// The same for the module in front of the passes. Its few bytes make a larger graph than
+// behind them, and a lowerer that pays too little for them ends with `Out of fuel` for the
+// largest tools, see prices.lyr of coda/machine.
 let check_without_passes : u32 -> u32 -> bytes -> u32 -> u32 :=
-  | work coda name image -> (
-    let request := append (format_request wire_v2 |> literal) image;
-    match coda_step coda "lift" request with
-      | refused why  -> refuse work name why
-      | given module -> (
-        let _ := check_other_targets work coda name module;
-        check_target work name (program_of coda module) "\x02\x00\x3e\x00"
-      )
-  )
+  | work coda name image -> match lifted coda image with
+    | refused why  -> refuse work name why
+    | given module -> (
+      let _ := check_other_targets work coda name module;
+      check_target work name (program_of coda module) "\x02\x00\x3e\x00"
+    )
 
 let check_target : u32 -> bytes -> step -> bytes -> u32 :=
   | work name made arch -> match made with
@@ -461,31 +444,11 @@ let compare_run : place -> u32 -> u32 :=
 let interpret : place -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | at tool input wanted row -> (
     let place (work := work, coda := coda, ..) := at;
-    let code   := join work tool |> interpret_as ".cw" coda input;
-    let first  := stream 1;
-    let answer := match is first "unsupported size\n" with
-      | false -> interpreted row code first
-      | true  -> (
-        let _     := log (cat (literal "The interpreter takes JSON for ") row (lf 0));
-        let again := join work tool |> interpret_as ".json" coda input;
-        stream 1 |> interpreted row again
-      );
-    must_be row (starts answer wanted) "Coda gives something else.\n"
-  )
-
-// A literal for each operand can be more than the interpreter takes, see
-// coda/graph/wire.md, and the JSON has fewer.
-let interpret_as : bytes -> u32 -> u32 -> u32 -> u32 :=
-  | end coda input path -> (
-    let module := append path (literal end) |> file;
-    cat (literal "4294967295 main\n") module input
-      |> filter_status (under coda "evaluate")
-  )
-
-let interpreted : u32 -> u32 -> u32 -> u32 :=
-  | row code answer -> (
+    let module := append (join work tool) (literal ".cw") |> file;
+    let code   := cat (literal "4294967295 main\n") module input
+      |> filter_status (under coda "evaluate");
     let _ := must_be row (code = 0) "The interpreter refused the module.\n";
-    answer
+    must_be row (starts (stream 1) wanted) "Coda gives something else.\n"
   )
 
 // The place behind the next space.

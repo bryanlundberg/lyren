@@ -8,7 +8,7 @@
 // is one that is not compiled here.
 let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
-let env.s0.mem.(bytes)
+let env.s0.mem.(bytes, size)
 
 // Two pages, see program.lyr.
 let fuzz_native_pages := "\x02"
@@ -20,7 +20,7 @@ let fuzz_native_drawn := 18
 // of the two pages that the ballast of program.lyr leaves. A change of next_coda
 // that moves it, such as one of its frames or its texts, has to be met by a change
 // of the ballast, or a lost box and oom would mean nothing.
-let fuzz_native_heap := "[\"const\",\"i32\",38848]"
+let fuzz_native_heap := 38848
 
 // What a program gave: the status of its process, its stdout and its stderr.
 let fuzz_native_gave := new (u32, u32, u32)
@@ -165,14 +165,22 @@ let fuzz_native_front : bytes -> u32 -> fuzz_native_object :=
       | finished marked ->
         fuzz_native_room target [literal fuzz_native_pages, marked, image]
 
-// Only the JSON of a module can be searched, so next_coda writes it once for this.
+// A module that next_coda writes, whose heap has to be where it is expected.
 let fuzz_native_room : bytes -> [u32] -> fuzz_native_object :=
-  | target texts -> match ask "next_coda" "P" texts with
+  | target texts -> match ask "next_coda" "2P" texts with
     | stopped verdict -> fuzz_native_without "next_coda" verdict
-    | finished module ->
-      match mentions (buffer module) fuzz_native_heap with
-        | true  -> fuzz_native_module target texts
-        | false -> no_object (fuzz_broke (3, fuzz_native_moved 0))
+    | finished module -> match has_constant (buffer module) fuzz_native_heap 0 with
+      | true  -> fuzz_native_passes target (passes_for target) module
+      | false -> no_object (fuzz_broke (3, fuzz_native_moved 0))
+
+// Whether four bytes of a module are this number, the lowest first. Its constants stand
+// in one place like that, see CONSTPOOL in coda/.x/spec/wire-v2-binary.md. Other bytes
+// that look the same would only hide that the heap has moved.
+let has_constant : bytes -> u32 -> u32 -> bool :=
+  | module n i -> match size module with
+    | _ when size module < i + 4    -> false
+    | _ when load_word module i = n -> true
+    | _                             -> has_constant module n (i + 1)
 
 let fuzz_native_moved : u32 -> u32 :=
   | _ -> (
@@ -182,25 +190,10 @@ let fuzz_native_moved : u32 -> u32 :=
     cat what why see
   )
 
-// As in lyr build, a module that Wire v2 cannot hold, or of which it gives no
-// object, goes once more in JSON.
-let fuzz_native_module : bytes -> [u32] -> fuzz_native_object :=
-  | target texts -> match ask "next_coda" "2P" texts with
-    | finished module -> (
-      let first := fuzz_native_passes target (passes_for target) module;
-      match fuzz_native_refused first with
-        | true  -> fuzz_native_json target texts
-        | false -> first
-    )
-    | stopped verdict -> match can_be_json verdict with
-      | true  -> fuzz_native_json target texts
-      | false -> fuzz_native_without "next_coda" verdict
-
 let fuzz_native_passes : bytes -> bytes -> u32 -> fuzz_native_object :=
   | target request module -> match ask "optimize" request [module] with
     | stopped verdict -> fuzz_native_without "optimize" verdict
     | finished answer -> match answer with
-      | _ when starts answer "{"    -> fuzz_native_code target answer [answer]
       | _ when starts answer "CODA" -> fuzz_native_code target answer [answer]
       | _                           -> fuzz_native_passes target "" answer
 
@@ -220,23 +213,6 @@ let fuzz_native_without : bytes -> u32 -> fuzz_native_object :=
       let line := append (verdict_line unit verdict) (literal "\n");
       no_object (fuzz_broke (2, line))
     )
-
-let fuzz_native_refused : fuzz_native_object -> bool :=
-  | built -> match built with
-    | linked_object _ -> false
-    | no_object end   -> match end with
-      | fuzz_broke _    -> false
-      | fuzz_ended gone -> match gone with
-        | untaken    -> true
-        | passed     -> false
-        | limited    -> false
-        | unaccepted -> false
-        | failed     -> false
-
-let fuzz_native_json : bytes -> [u32] -> fuzz_native_object :=
-  | target texts -> match ask "next_coda" "P" texts with
-    | finished module -> fuzz_native_passes target (passes_for target) module
-    | stopped verdict -> fuzz_native_without "next_coda" verdict
 
 // A wrong program may loop for ever. The shell gives it 5 seconds of processor
 // time, which a busy machine does not shorten. Then the system ends it with a

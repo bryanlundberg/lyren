@@ -80,15 +80,12 @@ printf 2 | cat - marked tree | next_coda > module.cw
 printf 2P | cat - marked tree | next_coda > program.cw
 ```
 
-The driver asks for Wire v2 with `2P`. A unit goes the same way once more in JSON only if
-`next_coda` answers `limit steps`, since the module can be beyond a limit below, or if
-`optimize` or the lowerer refuses the module. Every other refusal of `next_coda` is one for
-both formats, so it ends the way through Coda after one run.
+The driver asks for Wire v2 with `2P` and never for JSON, so a refusal ends the way through
+Coda after one run.
 
 In December 2026, a cold `lyr build` on x86-64 Linux took up to 0.3 ms longer like this
 than with JSON alone for programs that took 5 to 11 ms, and no longer from a hundred
-functions on. That much is accepted for one format between the driver and the lowerers. A
-second run of `next_coda` for a unit that it refuses is not.
+functions on. That much is accepted for one format between the driver and the lowerers.
 
 The bytes are those that `//coda/graph:convert` makes of the JSON, without the optional
 names. [Suite 75](../../tests/compiler/coda/next/README.md) compares the two for each
@@ -177,9 +174,7 @@ to the graph tools gets slower until that is gone.
   This is sound because a constant makes its value again at each use, so no address
   outlives a call.
 
-[`lyr build --world`](../cli/world.lyr) asks for Wire v2 with `2W`, and for JSON in the same
-cases as [above](#wire-v2). What is wrong with the source or the world is so in both
-formats, so lyr says it after one run. A component takes
+[`lyr build --world`](../cli/world.lyr) asks for Wire v2 with `2W`. A component takes
 [as many bytes](../../coda/graph/wire.md#constants-in-webassembly) from either format.
 
 [Suite 84](../../tests/compiler/coda/api/README.md) holds this mode to modules of sources

@@ -67,54 +67,28 @@ let program_through : u32 -> bytes -> u32 -> step :=
 // The code of an image without a pass. The first programs of Coda in a boot run on slow
 // ones, so only the steps that every program needs are worth their time there.
 let plain_through : u32 -> bytes -> u32 -> step :=
-  | coda writer image -> (
-    let request := append (format_request wire_v2 |> literal) image;
-    match coda_step coda "lift" request with
-      | refused why  -> refused why
-      | given module -> code_of coda writer module
-  )
-
-// The module goes from one program to the next in the same format. It can be beyond a
-// limit in Wire v2 alone, so an image that gets no code goes the same way once more in
-// JSON.
-let code_through : u32 -> bytes -> bytes -> u32 -> step :=
-  | coda writer name image -> match code_as wire_v2 coda writer name image with
-    | given code -> given code
-    | refused (program, why) -> (
-      let _ := in_json_line name program why;
-      code_as wire_v1 coda writer name image
-    )
-
-let code_as : format -> u32 -> bytes -> bytes -> u32 -> step :=
-  | how coda writer name image -> match module_as how coda name image with
+  | coda writer image -> match lifted coda image with
     | refused why  -> refused why
     | given module -> code_of coda writer module
 
-// The formats that lift writes, see coda/lift/README.md. JSON is only for an image that a
-// program refuses in Wire v2.
-let format := (
-  | wire_v1
-  | wire_v2
-)
+let code_through : u32 -> bytes -> bytes -> u32 -> step :=
+  | coda writer name image -> match module_of coda name image with
+    | refused why  -> refused why
+    | given module -> code_of coda writer module
 
 // The module of an image, after the passes. A line of the log may need the name of the
 // tool.
-let module_as : format -> u32 -> bytes -> u32 -> step :=
-  | how coda name image -> (
-    let request := append (format_request how |> literal) image;
-    match coda_step coda "lift" request with
-      | refused why  -> refused why
-      | given module -> append (literal "all\n") module |> improved coda name
-  )
+let module_of : u32 -> bytes -> u32 -> step :=
+  | coda name image -> match lifted coda image with
+    | refused why  -> refused why
+    | given module -> append (literal "all\n") module |> improved coda name
 
-let format_request : format -> bytes :=
-  | how -> match how with
-    | wire_v1 -> ""
-    | wire_v2 -> "2"
+// The module as lift writes it, see coda/lift/README.md.
+let lifted : u32 -> u32 -> step :=
+  | coda image -> append (literal "2") image |> coda_step coda "lift"
 
 // All passes in one run are too much work for a large module. Then the answer is
-// the request for the rest of them. A module starts with a brace in Wire v1 and with
-// CODA in Wire v2, and a request with neither.
+// the request for the rest of them. A module starts with CODA, and no request does.
 //
 // The first pass of such a request can still be too much. No pass needs another one, so
 // it is left out then.
@@ -152,9 +126,7 @@ let all_once : u32 -> bytes -> u32 -> step :=
         | false -> improved coda name answer
 
 let is_module : u32 -> bool :=
-  | answer -> match is (slice answer 0 1) "{" with
-    | true  -> true
-    | false -> is (slice answer 0 1) "C"
+  | answer -> is (slice answer 0 1) "C"
 
 // Go on without the first pass of a request, or give its module if no other is left.
 // The line of a request has at most 400 bytes. The module is too long for the arena.
@@ -234,13 +206,6 @@ let reason_end : bytes -> u32 -> u32 :=
 let refusal_line : bytes -> bytes -> u32 -> u32 :=
   | name program why -> (
     let who := cat (literal "Coda refuses ") (literal name) (literal ": ");
-    append (cat who (literal program) (literal " ")) (append why (lf 0)) |> log
-  )
-
-// Say which program of Coda refused a tool in Wire v2 and why, before it gets JSON.
-let in_json_line : bytes -> bytes -> u32 -> u32 :=
-  | name program why -> (
-    let who := cat (literal "Coda takes JSON for ") (literal name) (literal ": ");
     append (cat who (literal program) (literal " ")) (append why (lf 0)) |> log
   )
 

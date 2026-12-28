@@ -38,15 +38,7 @@ If Coda refuses a filter, the boot takes `filter` for it and says so. Programs t
 the system, such as `lyr` itself, have their own linker.
 
 The modules of the filters go from [lift](../../lift/README.md#wire-v2) to this lowerer in
-[Wire v2](../../graph/wire.md). If one of the three tools refuses that, the boot says so and
-takes JSON for the filter:
-
-```text
-Coda takes JSON for next_generate: optimize unsupported size
-```
-
-A boot on a Mac does the same. In December 2026 no filter needs JSON, and neither do the
-three tools themselves.
+[Wire v2](../../graph/wire.md), also on a Mac.
 
 The first two of these come from a lowerer without passes. They are several times
 slower, so the [places of their tables](../../graph/wire.md#places-in-a-boot) have to be
