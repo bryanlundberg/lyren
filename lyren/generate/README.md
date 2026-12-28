@@ -356,7 +356,7 @@ x` reads `x` from `v2`, as [Lowering](lowering.md) describes for options.
 | `let positive := refine u32 (\| x -> x > 0)` | A [refinement](../elaborate/refinements.md), another name for its carrier, a number, a sum or a tuple. The predicate leaves no code, and neither does a [second one](../elaborate/transitions.md). |
 | `let limit : u32 := next 5` | A value without effects, which a use computes where it stands. |
 | `let port := new u16` | A type of its own around what a part of a tuple may be. |
-| `let wire := layout packed header` | A type that a layout query may name. No value of it is lowered yet. |
+| `let wire := layout packed header` | An explicit layout over a record, whose values lower as its record's do and whose written form answers layout queries. |
 | `let main := \| () -> body` | The entry, a function of no input or of the unit input. |
 
 Any of these may have a [module](../elaborate/modules.md) of its
@@ -615,8 +615,8 @@ the bounds and what the generated operations cost.
 
 What the [handlers](../elaborate/handlers.md) of a program do not take, naming a
 handler's input as in `let x := with h;`, a written type of a
-local provider, as in `let p : provider := arena 3;`, inputs of handler type, a value
-of `layout t`, constructor clauses that take values of several types, as in
+local provider, as in `let p : provider := arena 3;`, inputs of handler type,
+constructor clauses that take values of several types, as in
 `new u32 with | (n : u8) -> 1 | (n : u32) -> n`,
 several clauses without a pattern but for those of one input `(p : t)` or one tuple
 `(p : t, q : u)` whose types agree, see [clause_groups.lyr](clause_groups.lyr), what
