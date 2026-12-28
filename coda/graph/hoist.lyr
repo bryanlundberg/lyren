@@ -30,11 +30,13 @@ let env.package.graph.regroup
 
 let env.package.graph.spread
 
-// Scratch tables behind those of spread.lyr. They end 242,316 bytes behind places.notes, and
-// so in front of stand.charge_stop, which lies inside ranges.extent.
+let env.package.graph.sink
+
+// Scratch tables behind those of sink.lyr that stay. They end 250,508 bytes behind
+// places.notes, and so in front of stand.charge_stop, which lies inside ranges.extent.
 let {pub} edge_room := 32768
 
-let pred_head       := spread.stop
+let pred_head       := sink.readers
 
 let pred_from       := pred_head + 2 * places.block_room
 
@@ -55,7 +57,10 @@ let {pub} stop := edge_used + 4
 let {pub} function : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | b at reached count values -> match reduction.found b at count values with
       | true  -> stand.mark_reduction b
-      | false -> invariants b reached count values
+      | false -> (
+        let moved := invariants b reached count values;
+        moved + sink.function b reached count values moved
+      )
 
 let invariants : bytes -> u32 -> u32 -> u32 -> u32 :=
   | b reached count values -> match has_loops b reached count with
@@ -322,20 +327,13 @@ let instructions : bytes -> u32 -> round -> u32 -> u32 -> u32 -> u32 -> u32 :=
 // fdiv by zero gives an infinity or a NaN. Conversion back to a word can trap.
 // The verifier recorded both types in the opcode cell that plain copies intact.
 let try_hoist : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | b p at v room -> (
-    let op := code.operation b at;
-    match arity op with
-      | 0 -> 0
-      | _ when 0 < cells.load b (stand.hoist_dest + 2 * v) -> 0
-      | _ when fused_test b op at v -> 0
-      | count -> (
-        let left  := cells.load b (at + 2);
-        let right := match count with
-          | 1 -> left
-          | _ -> cells.load b (at + 4);
-        hoist_op b p v left right room
-      )
-  )
+  | b p at v room -> match sink.movement_at b at with
+    | sink.stays -> 0
+    | sink.moves (left, right) -> match cells.load b (stand.hoist_dest + 2 * v) with
+      | 0 -> match fused_test b (code.operation b at) at v with
+        | true  -> 0
+        | false -> hoist_op b p v left right room
+      | _ -> 0
 
 // Let the part of `(x + y) * c` that does not change go in front of the loop.
 let try_spread : bytes -> u32 -> u32 -> u32 -> u32 :=
@@ -441,16 +439,6 @@ let small : bytes -> u32 -> u32 :=
         | 0 when cells.load4 b (at + 2) < most_factor -> cells.load4 b (at + 2)
         | _                                           -> 0
     )
-
-// Zero keeps the instruction in place. Literals move only with their users.
-let arity : u32 -> u32 :=
-  | op -> match op with
-    | _ when op - 4 < 4         -> 0
-    | _ when words.is_pair op   -> 2
-    | _ when words.is_single op -> 1
-    | _ when words.can_miss op  -> 0
-    | _ when op - 46 < 16       -> words.taken op
-    | _                         -> 0
 
 // Leave comparisons beside checks and switches for flag fusion.
 let fused_test : bytes -> u32 -> u32 -> u32 -> bool :=
