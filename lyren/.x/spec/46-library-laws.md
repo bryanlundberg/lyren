@@ -429,6 +429,7 @@ fold f z t x visits first t x, then after h t x for each h before, until that is
 split f z t x visits the parts between those, but for empty ones at the start and the end of t
 replace "$0" t x = t, and replace u t x = the same parts with u between them, if u has no $
 group 0 (groups_of h t x) = h
+captured t x = the text of each group from 1 to count x for first t x, "" for one that is none
 ```
 
 An offset at which no character starts counts as the next one that does. Where two ways
@@ -436,7 +437,9 @@ lead to a match at the same place the first one wins, which `here` of `a|b` says
 [finds the same](../../std/next/regex.md#how-it-is-tested).
 
 A [program](../../../tests/next/regex/laws.lyr) runs these laws for each two of thirteen
-expressions and four texts. None of them has a proof yet.
+expressions and four texts, but for the last one.
+[Another](../../../tests/next/regex/captured_laws.lyr) runs that one for an expression with
+four groups and six texts. None of them has a proof yet.
 
 ## Texts in place
 

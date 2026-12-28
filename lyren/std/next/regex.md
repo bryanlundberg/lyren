@@ -57,6 +57,7 @@ A `hit` has the offset `from` at which a match starts and the offset `to` behind
 | `fold step start text x` | `start` with each hit taken in by `step`, from the first one on |
 | `split step start text x` | The same with the parts of the text between the matches |
 | `part hit text` | What a match or a group has found |
+| `captured text x` | What the groups of the first match have found, as a list of texts, or `none` without a match. A group that took no part gives `""` |
 | `groups_of hit text x` | The groups of a match, for `group` |
 | `group n groups` | `some` hit for the group with this number, or `none` if it took no part. Group 0 is the match |
 | `count x`, `number_of name x` | How many groups there are, and which one has a name |
@@ -132,6 +133,7 @@ for each. What it finds there, with all groups, parts and replacements, is what 
 [chapter 46](../../.x/spec/46-library-laws.md#searches-with-an-expression) says.
 [cases.lyr](../../../tests/next/regex/cases.lyr) has one example for each form,
 [refused.lyr](../../../tests/next/regex/refused.lyr) each problem,
+[captured.lyr](../../../tests/next/regex/captured.lyr) the texts of groups,
 [strays.lyr](../../../tests/next/regex/strays.lyr) offsets and hits that fit nothing, and
 [tables.lyr](../../../tests/next/regex/tables.lyr) texts that fill a table. The
 [transcript](../../../tests/next/regex/transcript.txt) runs them as native programs.
