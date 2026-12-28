@@ -45,6 +45,9 @@ No setting turns this off.
 | [replay.lyr](replay.lyr) | The rules 1, 2, 9, 11, 12 and 13 |
 
 It knows naturals, integers, comparisons and `∨`, which is all that the prover sends.
+The certificate and session must agree on version 9 or 10. For the optional
+weight q of [rule 13](../../tono/bounds.md#rule-13) in version 10, replay
+evaluates F + q(E + 1) at each point using the two natural comparisons E and F.
 
 ## What it costs
 

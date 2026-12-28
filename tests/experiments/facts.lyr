@@ -1,17 +1,20 @@
 // A, W and C select rules 1, 2 and 13. R tries the remaining comparison
 // after a split. B pairs each C frame with its R frame.
+// Q supplies a weight for rule 13. S asks version 10 to search the full batch.
 // D selects the DAG and a two-digit count the reconstruction experiment.
-let env.core.bool.(false, true)
+let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
 let env.s0.io.(read, write)
 
 let main : u32 -> u32 :=
   | _ -> match read 0 with
     | 65    -> assumption (read 0 - 48) (read 0 - 48)
-    | 66    -> batch 0
+    | 66    -> batch false 0
     | 67    -> coverage (read 0 - 48) (read 0 - 48) (read 0 - 48)
     | 68    -> chain ((read 0 - 48) * 10 + (read 0 - 48)) (read 0)
+    | 81    -> scaled_case (read 0 - 48) (read 0 - 48) (read 0 - 48) (read 0 - 48)
     | 82    -> remaining (read 0 - 48) (read 0 - 48) (read 0 - 48) (read 0 - 48)
+    | 83    -> batch true 0
     | 87    -> weighted (read 0 - 48) (read 0 - 48) (read 0 - 48)
     | digit -> many ((digit - 48) * 10 + (read 0 - 48))
 
@@ -36,25 +39,50 @@ let weighted : u32 -> u32 -> u32 -> u32 :=
     words [4, 1, 2, 1, n, 1, 1, 1, 2, 1, k]
   )
 
-// B sends all the triples (w, k, m) in 0..7, with m changing fastest.
-let batch : u32 -> u32 :=
-  | i -> match i with
+// B replays the two steps. S asks search for the original disjunction.
+let batch : bool -> u32 -> u32 :=
+  | search i -> match i with
     | 512 -> 0
     | _   -> (
       let w := i / 64;
       let k := i / 8 % 8;
       let m := i % 8;
-      let _ := coverage w k m;
-      let _ := remaining w k m w;
-      batch (i + 1)
+      let _ := match search with
+        | true  -> (
+          let _ := question 33 10 w k m;
+          words [11, 7, 8192, 2, 0]
+        )
+        | false -> (
+          let _ := coverage w k m;
+          remaining w k m w
+        );
+      batch search (i + 1)
     )
 
 // Rule 13 with no premises. Terms 5 and 6 are the arms of x < m or k <= w*x.
 let coverage : u32 -> u32 -> u32 -> u32 :=
   | w k m -> (
-    let _ := terms 59 w k m;
-    let _ := words [6, 0, 1, 7, 2, 4, 13, 12, 5, 6, 12, 7, 28];
-    let _ := words [1, 1, 9, 1, 13, 0, 0, 20, 12, 6, 1, 1, 0, 2, 1, m];
+    let _ := question 59 9 w k m;
+    let _ := words [12, 7, 28, 1, 1, 9, 1, 13, 0, 0];
+    conclusion w k m
+  )
+
+let scaled_case : u32 -> u32 -> u32 -> u32 -> u32 :=
+  | w k m weight -> (
+    let _ := question 60 10 w k m;
+    let _ := words [12, 7, 29, 1, 1, 10, 1, 13, 0, 1, weight];
+    conclusion w k m
+  )
+
+let question : u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | length version w k m -> (
+    let _ := terms length version w k m;
+    words [6, 0, 1, 7, 2, 4, 13, 12, 5, 6]
+  )
+
+let conclusion : u32 -> u32 -> u32 -> u32 :=
+  | w k m -> (
+    let _ := words [20, 12, 6, 1, 1, 0, 2, 1, m];
     words [7, 2, 1, k, 4, 1, 2, 1, w, 1, 1, 0]
   )
 
@@ -62,16 +90,16 @@ let coverage : u32 -> u32 -> u32 -> u32 :=
 // Rule 1 cites it and rule 2 scales it to prove k <= w*x (term 6).
 let remaining : u32 -> u32 -> u32 -> u32 -> u32 :=
   | w k m weight -> (
-    let _ := terms 64 w k m;
+    let _ := terms 64 9 w k m;
     let _ := words [7, 1, 0, 8, 1, 5, 7, 2, 4, 12, 6, 34];
     let _ := words [1, 1, 9, 2, 1, 0, 1, 1, 7, 7, 2, 1, m, 1, 1, 0];
     words [2, 1, 0, 1, weight, 12, 7, 2, 1, k, 4, 1, 2, 1, w, 1, 1, 0]
   )
 
 // Both sessions start with terms 0..4 for x, m, k, w and w*x.
-let terms : u32 -> u32 -> u32 -> u32 -> u32 :=
-  | length w k m ->
-    words [length, 1, 1, 9, 2, 1, 3, 1, m, 3, 1, k, 3, 1, w, 5, 1, 3, 0]
+let terms : u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | length version w k m ->
+    words [length, 1, 1, version, 2, 1, 3, 1, m, 3, 1, k, 3, 1, w, 5, 1, 3, 0]
 
 // D uses distinct variables, S reuses one rule 1 node. The last byte
 // selects a tight conclusion (T) or a bound one smaller (F).

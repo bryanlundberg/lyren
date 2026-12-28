@@ -63,10 +63,11 @@ fails with verdict 5.
 ## Rule 13
 
 From signature version 9 on rule 13 concludes that one of two comparisons holds, such
-as `i < n or n <= i`. It takes no premise and no parameter. Let E and F be the rows of
-the two comparisons. Replay accepts the node if E + F + 1 is never negative, which it
-sees from the entries as [above](#rule-11). If both comparisons failed, each row would
-be at most -1, and so would be this sum.
+as `i < n or n <= i`. It takes no premise. Let E and F be the two comparison rows.
+With no parameter replay checks that E + F + 1 is never negative, as
+[above](#rule-11). From version 10 on, if both comparisons are about naturals,
+the node may give one unsigned word q. Replay then checks F + q(E + 1). If
+E is negative, E + 1 is at most zero, so F has to be nonnegative.
 
 A proof by [cases](README.md#certificates) can start from such a node. No sum of
 bounds proves `a <= a * a`, because it does not hold for 1/2. These six nodes prove it
@@ -81,7 +82,14 @@ for naturals and for integers:
 | 4 | 11 | 3 | `a <= a * a`, by the negation, premise 3 and premise 3 times itself |
 | 5 | 12 | 0, 2, 4 | `a <= a * a` |
 
-Search does not write such a node yet.
+Version 10 searches for a single such node when the goal itself is a disjunction
+of two natural comparisons and the mask permits rule 13. The first step tries
+the original rule without a parameter. If that fails, a second step looks for
+the least weight below 2^28 on linear rows in the range of
+[linear.lyr](problem/linear.lyr). It tries zero if F alone suffices. Otherwise
+it treats -E - 1 as a single premise to bound F. For example, `x < 2 or 4 <= 2*x`
+needs exactly two as the weight. Search does not invent a split for a goal
+like `a <= a * a`.
 
 ## Numbers
 

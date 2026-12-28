@@ -72,7 +72,8 @@ and `right`:
   the function around it that has the same form.
 - [Rule 13](bounds.md#rule-13) is `one_of x y b (| n -> n)`, which starts from the same
   split as `other`. The second comparison b follows from the negation of the first one by
-  counting.
+  counting. For an explicit weight q on naturals the adapter supplies
+  `(| n -> q * n)` to the same lemma and checks the original disjunction.
 
 So the six nodes for [`a <= a * a`](bounds.md#rule-13) become this proof:
 

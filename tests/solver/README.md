@@ -292,6 +292,11 @@ ends a search without a proof. Two sessions had a wrong answer once: a product
 that wraps in a word looked like a countermodel, and the constant 2^32 - 2 ended
 the process.
 
+The version 10 sessions in [wire_search.lyr](wire_search.lyr) fix the proof of
+`x < 2 or 4 <= 2*x`, its cost on a cache hit and the answers with a smaller
+budget, a gap, a missing rule or version 9. [wire_either.lyr](wire_either.lyr)
+checks which signatures and sorts may take one weight.
+
 [wire_integers.lyr](wire_integers.lyr) is about sort 7. Most of its sessions come in
 pairs, a valid proof and one that differs only in what a check is about. An integer
 variable is no factor, and neither it nor a product of two different ones may be left

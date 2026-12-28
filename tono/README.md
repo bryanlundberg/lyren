@@ -280,7 +280,12 @@ Version 9 adds sort 7, exact [integers](bounds.md#naturals-and-integers). With i
 search finds [bounds](#bounds) of rule 11, if the mask permits rules 1 and 11, mask
 2,050, reads every constant and gives the values of a countermodel two words. The
 version also adds [rule 13](bounds.md#rule-13) with bit 8,192, so mask 16,382 permits
-every rule. A new host should send this version. It can still change until one does.
+every rule. The Lyren prover sends version 9.
+
+Version 10 also searches for a proof by [rule 13](bounds.md#rule-13) when the
+goal is a disjunction of two natural comparisons. With bit 8,192 set, allow
+one step for the original rule and a second for a linear combination with
+one weight. Version 9 keeps its original search order and costs.
 
 ## Sorts and functions
 
@@ -584,7 +589,7 @@ A rule adds its own:
 | 10 | One for each constructor that the session has for the carrier, and at least one | The slot of the variable, one slot for each input of each constructor and no more | The inputs of a case are variables of the certificate that the claim does not use, each a different one. An open hypothesis states the claim about an input, or it mentions no input and stays open. The variable of the induction stays free, because its carrier may be empty |
 | 11 | Compare naturals, or integers from version 9 on | Four words for each term | Version 7. The conclusion compares terms of the same sort. A factor is a slot or one of the listed premises, and for integers no slot. A slot that no form uses stands for any natural |
 | 12 | Three: a disjunction and two that state the goal of the node | None | Version 8. The hypothesis of a side closes only in the proof of its own case |
-| 13 | None | None | Version 9. The conclusion is a disjunction whose two sides compare naturals or both integers |
+| 13 | None | None, or one weight from version 10 on for naturals | Version 9. Both sides of the disjunction compare naturals or both compare integers |
 
 At the end the last node states the goal, word by word. It leaves no hypothesis
 open, and it leaves only [variables of the problem](#laws-and-constructors) free.

@@ -235,11 +235,18 @@ each one in its own proof and nowhere else.
 A disjunction of two comparisons can also be a node without premises, such as
 `i < n or n <= i`. It is valid if the second comparison holds wherever the first one
 fails. Let E and F be their [rows](#rows-and-their-combination). The checker accepts
-the node only if E + F + 1 is never negative, which it sees from the coefficients as
-it does for R. If both comparisons failed, both rows would be at most minus one, and
-so would this sum. That needs no classical step either. With such a node a proof can
+the node only if F + q(E + 1) is never negative, which it sees from the coefficients
+as it does for R. The weight q defaults to one. From signature version 10 on, a
+node comparing naturals on both sides may give one unsigned word for q. If the
+first comparison fails, E + 1 is at most zero, so F must be nonnegative.
+That needs no classical step either. With such a node a proof can
 treat two ranges of a number by themselves: `a <= a * a` follows from `a <= 0` and
 also from `1 <= a`, but from no sum of rows, because 1/2 refutes it.
+
+From version 10 on, when rule 13 is enabled and the goal is a disjunction of
+two natural comparisons, search tries the default weight for one step. If it
+fails, search spends one more step on linear rows, choosing the least feasible
+weight below 2^28. Neither attempt uses a fact. Failure leaves the goal open.
 
 Search splits only a disjunction that is a fact, never an arbitrary
 comparison. When the searches above fail, it takes the first such fact in
@@ -436,6 +443,7 @@ its costs gets a new version of the signature.
 | 4, in Tono as version 8 | Cases | Lets a hypothesis state a comparison, and closes the hypotheses of a case node |
 | 5, in Tono as version 9 | Integers and wide bounds | Reads constants below zero and of more than one word, requires zero for integer variables and computes in a wider range |
 | 6, in Tono as version 9 | Products | Multiplies two rows |
+| 7, in Tono as version 10 | Disjunctions of natural comparisons | Weighs the negation of the first comparison |
 
 One check of Tono serves the steps 2, 3, 5 and 6, the
 [node of bounds](#rows-and-their-combination). Replay has it since version 7 of the

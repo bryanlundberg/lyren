@@ -294,7 +294,7 @@ and the kernel. All 31 powers from 2 to 2³¹ check, and all 31 lowered
 bounds fail. For depths 1 to 13 the runner compares the session through
 the goal byte for byte before checking the alternative certificates.
 
-Across 146 existing [solver scenarios](../solver/README.md), all 88
+Across 153 [solver scenarios](../solver/README.md), all 93
 phase B adapter results had identical sizes and verdicts in both builds.
 Prefer a direct weight when generating this family. The corpus gives no
 reason yet to add grouping to the production printer.
@@ -435,5 +435,15 @@ in the refutation of C252 gives E38.
 
 The default runner sends individual examples to the adapter and checks
 the generated declarations against the original disjunctions. The split
-is local to this family of natural comparisons. Solver search and both
-replays are unchanged.
+is local to this family of natural comparisons and remains the version 9 control.
+
+### Searching the original goal
+
+Mode S sends the same 512 disjunctions to Tono under signature version 10 with
+only [rule 13](../../tono/bounds.md#rule-13) enabled and two steps. The runner
+checks both replays against `k <= w*m` for each triple. Search proves 252 goals
+without a parameter and 114 more with a weight. The remaining 146 are open.
+For those, the separate check at `x = m` supplies the counterexamples.
+Mode Q sends explicit weights through both replays and the kernel adapter,
+including zero, a weight too small, a weight too large and a gap at the boundary.
+The [Lyren prover](../../lyren/prove/README.md) still requests version 9.
