@@ -342,7 +342,7 @@ value ()
 - The `nfc_in` of [chapter 14](../../.x/spec/14-data.md#text-operations), which takes its
   memory from a provider of the caller, is not here yet.
 
-The [numbers](../../../tests/next/text/normal/nfc.lyr) of twenty short texts and the
+The [code points of short texts](../../../tests/next/text/normal/nfc.lyr) and the
 [NFC of every scalar](../../../tests/next/text/normal/made.lyr), alone and between two
 characters, come from UAX 15 and the data files of Unicode 17.0.0, not from this module.
 [rows.lyr](../../../tests/next/text/normal/rows.lyr) tries the laws above on each pair of
