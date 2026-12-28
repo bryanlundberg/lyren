@@ -11,21 +11,22 @@ let main : u32 -> u32 :=
     let _        := initialize_driver 0;
     let driver   := under (arg 1) "lyr";
     let work     := arg 2;
-    let example  := literal "coda/examples/sum.json";
+    let example  := assembled driver work "sum";
     let verified := must_run (coda_tool driver "graph" "verify") example 0;
     let _        := ensure (length verified = 0) "The verifier refused an example.\n";
     let wasm     := must_run (coda_tool driver "graph" "compile") example 0;
     let header   := slice wasm 0 8;
     let _        := ensure (is header "\x00asm\x01\x00\x00\x00") "No Wasm module.\n";
-    let sum      := answer_to (coda_tool driver "graph" "evaluate") work "100 sum 5\n";
+    let sum      := answer_to driver work example "evaluate" "100 sum 5\n";
     let _        := ensure (is sum "return 15\n") "Wrong answer of the interpreter.\n";
-    let text     := answer_to (coda_tool driver "graph" "optimize") work "write fold\n";
+    let text     := answer_to driver work example "optimize" "write fold\n";
     let _        := ensure (same text (file example)) "The passes changed a module.\n";
-    let refused  := capture_in (coda_tool driver "lift" "lift") example 0;
+    let lifter   := coda_tool driver "lift" "lift";
+    let refused  := capture_in lifter (literal "coda/examples/sum.coda") 0;
     let _        := ensure (refused = 1) "The lifter took text.\n";
     let _        := ensure (is (stream 1) "malformed image\n") "Not its reason.\n";
     let program  := coda_tool driver "targets" "aarch64_macos";
-    let object   := must_run program (literal "coda/examples/reverse.json") 0;
+    let object   := must_run program (assembled driver work "reverse") 0;
     let macho    := slice object 0 4;
     let _        := ensure (is macho "\xcf\xfa\xed\xfe") "No object file.\n";
     let other    := capture_in program example 0;
@@ -52,11 +53,20 @@ let coda_tool : u32 -> bytes -> bytes -> u32 :=
     under (append (literal ".work/release/coda+") (literal package)) target
   )
 
+// The path of the module that the assembler makes of an example.
+let assembled : u32 -> u32 -> bytes -> u32 :=
+  | driver work name -> (
+    let leaf   := append (literal "coda/examples/") (literal name);
+    let text   := append leaf (literal ".coda");
+    let module := append (under work name) (literal ".cw");
+    let _      := must_run (coda_tool driver "graph" "coda_asm") text 0 |> save module;
+    module
+  )
+
 // The request stands in front of the module.
-let answer_to : u32 -> u32 -> bytes -> u32 :=
-  | tool work request -> (
-    let module := file (literal "coda/examples/sum.json");
-    let input  := under work "coda-request";
-    let _      := append (literal request) module |> save input;
-    must_run tool input 0
+let answer_to : u32 -> u32 -> u32 -> bytes -> bytes -> u32 :=
+  | driver work module tool request -> (
+    let input := under work "coda-request";
+    let _     := append (literal request) (file module) |> save input;
+    must_run (coda_tool driver "graph" tool) input 0
   )

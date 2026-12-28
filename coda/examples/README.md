@@ -33,26 +33,15 @@ The first run prints `return 1` and the second prints `trap`.
 
 ## Check the example files
 
-[Suite 86](../../tests/compiler/coda/wire/README.md#the-way-back) reads all
-six files here as Wire v1. Its [table](../../tests/compiler/coda/wire/written.txt)
-requires five of them to come back byte for byte. In `crew` a literal can
-have several uses. [Writing it back](../graph/wire.md#the-way-back) puts a
-literal at each use. The canonical Wire v2 bytes must still agree.
-
-To inspect any of these modules as `.coda`, print it in a private directory.
-Here we also check that assembling the text gives the same bytes as converting
-the original, and that printing those bytes gives the same text.
+[Suite 86](../../tests/compiler/coda/wire/README.md#the-way-back) assembles all
+six files here and requires `coda_dis` to print each one byte for byte. Do the
+same in a private directory, which also makes the modules for the next sections.
 
 ```bash
 E=$(mktemp -d "$D/examples.XXXXXXXX")
 for name in area sum poly reverse save crew; do
-  file=coda/examples/$name.json
-  "$P/coda_dis" < "$file" > "$E/$name.coda"
-  "$P/coda_asm" < "$E/$name.coda" > "$E/$name.cw"
-  "$P/convert" < "$file" > "$E/direct.cw"
-  cmp "$E/direct.cw" "$E/$name.cw"
-  "$P/coda_dis" < "$E/$name.cw" > "$E/printed.coda"
-  cmp "$E/printed.coda" "$E/$name.coda"
+  "$P/coda_asm" < "coda/examples/$name.coda" > "$E/$name.cw"
+  "$P/coda_dis" < "$E/$name.cw" | cmp - "coda/examples/$name.coda"
 done
 cmp "$D/area.cw" "$E/area.cw"
 cmp "$D/sum.cw" "$E/sum.cw"
@@ -65,7 +54,7 @@ first two pages against the files that the suites read.
 | --- | --- |
 | `area` | A call to `twice` with a constant argument |
 | `sum` | A jump that updates both inputs of a loop |
-| `poly` | The [WASI tests](../../.x/wasi/README.md) run [the Wire v2 module](poly.coda) to check x squared plus two for every integer from -32768 through 32767 |
+| `poly` | The [WASI tests](../../.x/wasi/README.md) run it to check x squared plus two for every integer from -32768 through 32767 |
 | `reverse` | Two loops over the same page, one reading and one writing |
 | `save` | [Eight results](../arch/aarch64/README.md#one-function) from a function of C0 |
 | `crew` | [Threads](../graph/threads.md) that share the work of adding 16,000,000 words |

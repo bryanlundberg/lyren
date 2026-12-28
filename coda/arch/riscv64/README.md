@@ -117,7 +117,7 @@ tools=$(dirname "$(cat .work/boot-path)")/workspace-tools
 P=.work/dev/coda+targets
 "$tools/darwin_arm64" < "$P/riscv64_linux.b0" > "$P/riscv64_linux.o"
 cc "$P/riscv64_linux.o" -o "$P/riscv64_linux"
-"$P/riscv64_linux" < coda/examples/reverse.json > "$P/reverse"
+"$P/coda_asm" < coda/examples/reverse.coda | "$P/riscv64_linux" > "$P/reverse"
 chmod +x "$P/reverse"
 printf 'hello, world' | qemu-riscv64-static "$P/reverse"
 ```

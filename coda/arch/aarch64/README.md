@@ -270,11 +270,11 @@ written last, so a refused module leaves no part of one.
 
 [program_main.lyr](../../targets/program_main.lyr) makes a program of a module that has one
 export, `main` without inputs and results. Its target is `//coda/targets:aarch64_macos`. Build
-it like the tool above, then turn an [example](../../examples/reverse.json) into a
-program that writes its input backwards.
+it like the tool above and assemble an [example](../../examples/reverse.coda) with the tool of
+the [first page](../../README.md#try-it). The program writes its input backwards.
 
 ```sh
-"$P/aarch64_macos" < coda/examples/reverse.json > "$P/reverse.o"
+"$P/coda_asm" < coda/examples/reverse.coda | "$P/aarch64_macos" > "$P/reverse.o"
 cc "$P/reverse.o" -o "$P/reverse"
 printf 'hello, world' | "$P/reverse"
 ```
@@ -300,7 +300,7 @@ or an ELF64 relocatable object file for a linker if the module imports a
 
 ```sh
 lyr build //coda/targets:aarch64_linux --profile dev
-"$P/aarch64_linux" < coda/examples/reverse.json > "$P/reverse"
+"$P/coda_asm" < coda/examples/reverse.coda | "$P/aarch64_linux" > "$P/reverse"
 chmod +x "$P/reverse"
 ```
 
@@ -358,14 +358,14 @@ word and the first and last stores may overlap even for a pair.
 [Suite 64](../../../tests/compiler/coda/machine/programs.txt) checks individual
 ranges and the bytes left after a trap. To sweep counts 0 to 260, 4096 and 65536
 at every alignment modulo 32, build the [program](#programs) of
-[pairs.json](../../../tests/compiler/coda/machine/pairs.json) with only `main`
+[pairs.coda](../../../tests/compiler/coda/machine/pairs.coda) with only `main`
 exported. Each copy starts with a sequence of bytes and checks the destination
 against the sequence. A mismatch traps. Run it on Apple silicon with the tool
 above.
 
 ```sh
-jq -c '.exports=["main"]' tests/compiler/coda/machine/pairs.json |
-  "$P/aarch64_macos" > "$P/pairs.o"
+sed -E '/^  export @(move|stamp|copy|fill)$/d' tests/compiler/coda/machine/pairs.coda |
+  "$P/coda_asm" | "$P/aarch64_macos" > "$P/pairs.o"
 sdk=$(xcrun --sdk macosx --show-sdk-path)
 cc -isysroot "$sdk" "$P/pairs.o" -o "$P/pairs" && "$P/pairs"
 ```
@@ -591,7 +591,7 @@ the first and the third did so as well.
 
 ### Threads
 
-[crew.json](../../examples/crew.json) writes 16,000,000 numbers into its memory and adds them
+[crew.coda](../../examples/crew.coda) writes 16,000,000 numbers into its memory and adds them
 up. The first byte of its input says how many threads share the work, and `main` is one of them.
 On 28 December 2026 an Apple M3 Pro with 11 cores ran it 105 times with each number of threads,
 after all passes. The runs took turns. Other work kept the load between 330 and 340, so the
@@ -611,7 +611,7 @@ rounds a little earlier the fastest runs took 29 and 12 ms, 2.4 times.
 Build the [program](#programs) of the module and give it a number:
 
 ```sh
-"$P/aarch64_macos" < coda/examples/crew.json > "$P/crew.o"
+"$P/coda_asm" < coda/examples/crew.coda | "$P/aarch64_macos" > "$P/crew.o"
 cc "$P/crew.o" -o "$P/crew"
 printf 4 | /usr/bin/time -l "$P/crew"
 ```

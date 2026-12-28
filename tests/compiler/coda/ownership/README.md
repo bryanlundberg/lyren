@@ -87,7 +87,7 @@ NAME | MODULE | REQUEST | ANSWER
 ```
 
 - Runs every accepted single-module F2 case (`f2_01_accept`–`f2_14_accept`,
-  `box_use_accept`), `coda/examples/sum.json`, and dedicated F2 execution and
+  `box_use_accept`), `coda/examples/sum.coda`, and dedicated F2 execution and
   lowering modules (`slot` loops, loop-carried promoted `slot`s, escaping `slot`
   frame reclamation, `alloc`/`free` generation reuse, free-list loop reuse and
   OOM edges, overlapping `copy_at`/`fill_at`/`address`, `copy_in`/`copy_out`

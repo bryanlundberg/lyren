@@ -64,7 +64,7 @@ cases about one rule differ from a valid module only in what breaks it.
 
 Last, two modules of [limits.lyr](../graph/limits.lyr) are at the
 [limit of coda_dis](../../../../coda/graph/dis.md#the-limit): the text of one has to be
-whole, and the other gets `unsupported size` alone. So does an example behind
+whole, and the other gets `unsupported size` alone. So does a module of Wire v1 behind
 16 MiB of spaces.
 
 ## The way back
@@ -72,12 +72,12 @@ whole, and the other gets `unsupported size` alone. So does an example behind
 Suite 86 runs [written.lyr](written.lyr). It finds each text of the
 [graph suites](../graph/README.md) and of the [examples](../../../../coda/examples/README.md)
 by itself. `coda_dis` has to print the same bytes for what `coda_asm` makes of the text.
-This module goes to Wire v1 and back with `convert`. The files that are still in Wire v1
-start there, and a line says what comes back.
+This module goes to Wire v1 and back with `convert`. Five files of [text](text/) are in
+Wire v1 and start there, and a line says what comes back.
 
 | Table | A line | What it states |
 | --- | --- | --- |
-| [written.txt](written.txt) | `NAME \| RESULT` | What comes back for an example in Wire v1: its bytes, or `moved` |
+| [written.txt](written.txt) | `NAME \| RESULT` | What comes back for a file in Wire v1: its bytes, or `moved` |
 | [kept.txt](kept.txt) | `NAME \| MODULE \| EDITS \| WITHOUT` | A module of builder.lyr that comes back from Wire v1 with the same bytes. WITHOUT is `-` or more edits, which take out what the graph does not keep |
 | [most.txt](most.txt) | `NAME \| WRITER \| REQUEST \| RESULT` | A module at a limit: `back`, `twice` for one that `optimize` does not take yet, or the refusal of `convert`. WRITER is [limits.lyr](../graph/limits.lyr) or [literals.lyr](literals.lyr) |
 
@@ -88,8 +88,8 @@ numbers, then a bar and the expected hex bytes or `unsupported size`.
 Each width has a case that fits and one short by a byte. A byte in front
 of the write has to keep its value.
 
-A new example in Wire v1 without a line in written.txt fails the suite, and so does a line
-with a weaker result than the one that holds. In `crew` a literal has several uses.
+A line of written.txt with a weaker result than the one that holds fails the suite. In
+`floats` and `ops` some literals stand apart from their uses, or have several.
 [moved.lyr](moved.lyr) puts the literals in front of their uses in the text alone, without
 the graph, and the result has to be the same bytes.
 

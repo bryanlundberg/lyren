@@ -271,5 +271,5 @@ The other checks are scripts, since the order of the threads or the time matters
 - In [foreign_threads.coda](foreign_threads.coda) two threads are in a function of C that takes 20
   MiB of its stack, and a third one looks at the arguments of the process.
 - A module with [`wait` and `wake`](../../../coda/graph/threads.md#sleep) gets no program.
-- The [example](../../../coda/examples/crew.json) adds 16,000,000 numbers with one thread, two, four and
+- The [example](../../../coda/examples/crew.coda) adds 16,000,000 numbers with one thread, two, four and
   eight.

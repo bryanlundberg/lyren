@@ -100,7 +100,8 @@ same numbers go through [a program of a user](../../program/operations.lyr), whi
 natively.
 
 A line of [tools.txt](tools.txt) names a tool of this repository and the file
-that it reads. The tool runs in the interpreter of Coda for that.
+that it reads. It gets the module of a text, and any other file as it is. The tool runs
+in the interpreter of Coda for that.
 
 A line of [refused.txt](refused.txt) changes the image of a program. The last
 part is what the lifter has to say about it:
