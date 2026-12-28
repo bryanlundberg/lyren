@@ -73,7 +73,13 @@ the parameter ends in `usage` and the argument ends in `nat`.
 [The diagnostic](display_rows.lyr) counts from one along the right side
 of the pair. It compares the saved labels, the primitive types (`nat`,
 `usage`, `u32` and `bool`) and the forms of the other types without running
-conversion again. After sixteen matching fields, a parameter ending in
+conversion again. It also skips a field whose label agrees and whose type
+on both sides is the same bound variable. This takes one preview node
+per variable, just like a primitive type. The checker compares the two
+references to the binder, so different variables stop this scan even
+when their names look alike.
+
+After sixteen matching fields, a parameter ending in
 `m : nat, usage` and an argument ending in `n : nat, nat` give
 `At component 17, expected m : nat, found n : nat.` If both labels are `n`,
 the first difference is the type at component 18. The same rule applies to
