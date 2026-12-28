@@ -39,7 +39,27 @@ intersections (`conflict`). Failure on the first call has no such conflict.
 A `violation` means the observed status or length falls outside the required
 outcomes. The evaluator and native code agreed on all eight inputs with
 zero violations. The model covers only status and length for these inputs.
-Item contents, drops and other allocation policies remain unchecked.
+The next experiment checks item contents and drops for one allocation policy.
+
+## [3992](https://github.com/ubugeeei-prod/lyren/issues/3992) · Owners across grow
+
+Run `-- 3988 3992`. [releases.lyr](releases.lyr) starts with item 9 and
+asks for items 1 through 3 or 4. Only the vec uses the seven-slot arena.
+Each item holds the only strong handle to a ticket. Its destructor prints
+the ticket number. The six trials cover success, a refused push and a
+callback failure at each new index.
+
+Compare the two failures at index 4 in the [trace](reports/3992.txt).
+When the push fails, the vec releases 3, 2 and 1, then the failed push
+releases 4. The caller sees only 9. When `make` fails, it prints
+`fail make 4` and the caller sees 9, 1, 2 and 3. These contents follow
+the [growth contract](../../lyren/std/next/vec.md).
+
+On [scope exit](../../lyren/.x/spec/26-destruction.md#exit-paths) the
+remaining tickets drop in reverse order. The evaluator and native program
+must match the recorded order and release each ticket exactly once.
+The trace covers payload destruction. Arena reclamation and cancellation
+are outside these trials.
 
 ## [4071](https://github.com/ubugeeei-prod/lyren/issues/4071) · Search contracts
 
