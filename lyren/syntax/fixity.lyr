@@ -105,15 +105,23 @@ let fx_collect : bytes -> u32 -> u32 -> u32 :=
     )
     | _ -> fx_collect b (i + 1) (fx_depth (token_kind b i) depth)
 
+// The token that a let binds, behind the scope of the binding, as in let {pub} mid or
+// let {env.package.text} mid.
 let fx_head : bytes -> u32 -> u32 :=
-  | b i -> match fx_public b i with
-    | true  -> i + 4
-    | false -> i + 1
-
-let fx_public : bytes -> u32 -> bool :=
   | b i -> match token_kind b (i + 1) with
-    | 123 when fx_word b (i + 2) "pub" -> token_kind b (i + 3) = 125
-    | _                                -> false
+    | 123 -> match fx_scope b (i + 2) with
+      | 0    -> i + 1
+      | head -> head
+    | _   -> i + 1
+
+// The token behind a scope that goes on at i, or zero for other braces.
+let fx_scope : bytes -> u32 -> u32 :=
+  | b i -> match token_kind b i with
+    | _ when token_count b < i + 1 -> 0
+    | 1   -> fx_scope b (i + 1)
+    | 46  -> fx_scope b (i + 1)
+    | 125 -> i + 1
+    | _   -> 0
 
 // Whether the pattern at head would make a token of the grammar an operator, as in
 // let (_ := _) := operator mid f. With a comma, a colon or a bar it may be an ordinary
@@ -313,10 +321,19 @@ let fx_validate : bytes -> u32 -> u32 -> u32 :=
         | _ when 0 < depth                -> fx_validate b (i + 1) depth
         | _ when token_kind b (head + 1) = 46 ->
           fx_behind b head (fx_import b head)
+        | _ when opposite (fx_binds b head)   -> fx_bad b head
         | _ when fx_shadowed b head -> fx_bad b head
         | _                         -> fx_validate b (i + 1) 0
     )
     | _ -> fx_validate b (i + 1) (fx_depth (token_kind b i) depth)
+
+// Whether a let binds one name or an operator. Any other pattern may bind the name of a
+// group or of a descriptor where this pass does not see it.
+let fx_binds : bytes -> u32 -> bool :=
+  | b head -> match token_kind b head with
+    | 1  -> true
+    | 40 -> fx_word b (head + 1) "_"
+    | _  -> false
 
 let fx_behind : bytes -> u32 -> u32 -> u32 :=
   | b head next -> match next with
