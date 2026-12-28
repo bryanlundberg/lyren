@@ -1,19 +1,22 @@
 # Dependent checking in Lyren
 
-From the repository root, use a driver packed from this revision.
+From the repository root, use a driver packed from this revision. The
+[test package](../../../tests/dependent/.config.lyr) selects the full dialect,
+so pass `--dependent` to check these files with the dependent grammar.
 
 ```
-lyr check tests/dependent/identity.lyr
+lyr check --dependent tests/dependent/identity.lyr
 lyr --ai check --dependent tests/dependent/substitution.lyr
-lyr check tests/dependent/overloads.lyr
+lyr check --dependent tests/dependent/overloads.lyr
 lyr test //editor:overloads
 lyr build //compiler:dependent
 ```
 
-The first three commands check files without executing them. The fourth
-runs the Lyren tests for selection and routing. The last builds the
-standalone checker, which reads source bytes on stdin. The CLI and LSP
-share its parser and checker. Start with the [examples](../examples/README.md).
+The first three commands check the files without running them. On success
+they print nothing and exit with status 0. The fourth tests overload selection
+and the choice of grammar. The last builds the standalone checker, which reads
+source bytes on stdin. The CLI and LSP share its parser and checker. Start with
+the [examples](../examples/README.md).
 
 ## Checker source order
 
@@ -113,8 +116,13 @@ source location on stderr. Add `--ai` before `check` for one JSON object per dia
 
 ## Selecting a grammar
 
-Ordinary `lyr check`, `lyr types` and editor snapshots use the same [token
-scan](dialect.lyr). The scan skips line comments, escaped quoted bytes and whitespace.
+`lyr check` and the language server first
+[select a dialect](../../build/next.md#dialects). If they select S0, they use
+the same [token scan](dialect.lyr) as `lyr types` to choose between S0 and
+dependent checking. `lyr check --dependent FILE` goes directly to the
+dependent checker.
+
+The scan skips line comments, escaped quoted bytes and whitespace.
 It recognizes a ranked `type`, a `: level` annotation, `∀ (` or `forall (`. S0 has no
 `@` or braces, so either one selects dependent checking at once. So does `:= opaque` in
 front of a clause. S0 has no `nat` or `usage` type either, so `: nat` and `: usage`
