@@ -7,7 +7,7 @@
 several need one value that changes, one worker owns it, and the others ask that one:
 
 ```text
-let keeper : line -> ref (cell u32) -> () / async, net, alloc, state, diverge :=
+let keeper : ref line -> ref (cell u32) -> () / async, net, alloc, state, diverge :=
   | end words -> match channel.receive end with
     | ok (some text) -> (
       cell.set words (cell.get words + u32 (str.len (string.view text)));
@@ -24,7 +24,7 @@ that owns the value and two that ask.
 | Function | What it does |
 | --- | --- |
 | `open body` | Lends both ends to `body` and closes them on return, failure or cancellation |
-| `pair ()` | Makes a line and returns both ends, for tasks that outlive the function. The program has to close them |
+| `pair ()` | Makes a line and gives both ends away, for tasks that outlive the function. The program has to close them |
 | `close end` | Closes an end. No task may use it any more |
 | `send end text` | Sends a text. The task waits while the line is full |
 | `receive end` | Waits for the next text. The answer is `none` once after the other end has finished, and always if it is closed |
@@ -42,7 +42,15 @@ Both ends can send. The texts come out whole and in the order in which they went
   that receives again then waits until the other end closes.
 - **`open` owns both ends.** It closes the first and then the second before the
   caller sees the outcome, as the [recorded run](../../../tests/next/channel/cleanup.run)
-  shows. Use `pair` when the caller needs to keep an end or close it explicitly.
+  shows. `body` has them on loan and may
+  [give none of them away](../../../tests/next/channel/returned.lyr). Use `pair` when the
+  caller needs to [keep an end](../../../tests/next/channel/kept.lyr) or close it explicitly.
+  The checker does not see whether a program uses an end of `pair` after its `close`.
+  A function without a name writes the types of its inputs, as in
+  `| (near : ref line) (far : ref line) -> ...`. What `body` gives has to be an owned
+  value, such as a `string`. The checker cannot tell an unrelated `str`, function or
+  future from one that holds an end, so it stops the use of either. The constructor
+  `held` is public, so a program can still make an end of a bare number.
 - **A task leaves its worker only without `fail` in its effects**, as
   [turns.md](../../generate/turns.md#tasks-on-other-workers) says. So `receive` answers
   with an error if it has no memory. If the task allocates itself, put
