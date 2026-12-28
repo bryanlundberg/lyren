@@ -334,14 +334,20 @@ checks the result and the space needed to open the type.
 
 The names p and q in `forall (p : usage) (v @ p : nat) -> nat` and
 `forall (q : usage) (w @ q : nat) -> nat` stand for the same input.
-Replacing both by zero would also make either type agree with one
-that always erases its second input.
+Replacing both by an outer r would make either type agree with one
+that uses r regardless of its first input.
 
-When [`same_binder`](substitution.lyr) opens two bodies together, the
-domains have already compared equal. [`bind_both`](kernel_calls.lyr)
-checks the common parameter against the fresh key and the first domain.
-It checks each binding against its own original key, that parameter
-and its own outer environment before either body opens. See the
+[`same_binder`](substitution.lyr) checks the domains, usages and braces
+first. If both bodies are their own input, opening them would give
+the same variable. If both are among `nat` and `usage`, their tags
+decide equality. Neither case needs a key or bindings.
+
+When opening both bodies, the checker saves the arena cursor before
+requesting a key. As in [function eta](#function-eta), the first new
+record must be a variable. [`bind_both`](kernel_calls.lyr) checks the
+common parameter against that address and the first domain. It checks
+each binding against its own original key, that parameter and its own
+outer environment before either body opens. See the
 [comparison probes](../../../tests/compiler/evidence/usages.md#comparing-two-binders).
 
 ## Function eta
@@ -417,8 +423,8 @@ a unit that should fail.
   at binding time and [symbolic substitution](#symbolic-substitution)
   on renewal. It checks [argument bindings](#argument-bindings) against
   their callers and [renaming](#renaming-under-a-binder) in
-  `substitution.rebind`. It checks [both renamings](#comparing-two-binders)
-  in `substitution.same_binder` and the fresh input for [function eta](#function-eta).
+  `substitution.rebind`. It checks the fresh input for both
+  [binder comparison](#comparing-two-binders) and [function eta](#function-eta).
   It still trusts the parser's grouping, the choice of binder, domain
   and argument, the supply of fresh keys elsewhere and the arena cursor.
   It checks when a source key may carry an inferred zero.

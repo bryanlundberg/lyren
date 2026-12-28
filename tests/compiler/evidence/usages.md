@@ -442,10 +442,43 @@ Request D gives E37@120. Changing `w @ 0` to `w @ q` makes the types
 agree. Starting from that version, change `v @ p` to `v @ 0` to get
 E37@120 again. In a test build of `substitution.same_binder`, set
 `arg` to `node b 2 0 0 0 0` when the domain has tag 35. Keep the
-fresh key. Without the [comparison check](../../../lyren/compiler/dependent/trusted.md#comparing-two-binders)
+saved cursor. Without the [comparison check](../../../lyren/compiler/dependent/trusted.md#comparing-two-binders)
 all three pass. With it all three give E38@0. In separate builds
 replace just the left or right cell's argument in `kernel_calls.bind_both`
 by that zero. Each fault must still give E38@0.
+
+### A variable from outside
+
+In the same probe, bytes 174–179 change the key itself. Even bytes
+give K. Reusing q or r (175 and 177) or putting a numeral at the
+saved cursor (179) must give E38@0.
+
+`let main := | (r : usage) (f : forall (p : usage) (v @ p : nat) -> nat) (g : (forall (q : usage) (w @ r : nat) -> nat) -> nat) -> g f`
+
+Expect E37@132 at f. Changing `w @ r` to `w @ q` makes the types agree,
+as does changing just `v @ p` to `v @ r`. See TYP.USAGE.037 in
+[annotations](../../../lyren/.x/tests/types/usage/annotations.lyr)
+and TYP.USAGE.038–039 in
+[rejections](../../../lyren/.x/tests/types/usage/rejections.lyr).
+
+In a test build of `substitution.same_binder`, when the domain has
+tag 35, replace `fresh b` with `second b (first b (third b y))`.
+This uses r as the common key. Both bindings agree on it, but it
+predates the saved cursor. Expect E38@0. Repeat with x in place of y
+and the usages `v @ r` and `w @ q` for the other direction.
+
+### Comparing with a full arena
+
+Bytes 180–187 leave no room for a key. The probe checks the answer
+to each comparison and gives K, except where allocation must fail.
+
+| Bytes | Bodies or inputs | Expected comparison |
+| --- | --- | --- |
+| 180 | Each clause returns its own input | Equal |
+| 181–182 | Separate records for the same `nat` or `usage` result | Equal |
+| 183 | x bound on the left and free on the right | E39@94 |
+| 184–185 | `nat` and `usage` in either order | Unequal |
+| 186–187 | Same result with different input usages or domains | Unequal |
 
 ## Function eta
 
