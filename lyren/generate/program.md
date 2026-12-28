@@ -196,11 +196,11 @@ instead of `link`. On Linux that is, in place of the last line but one:
 
 ```bash
 awk 1 "${runtime[@]}" "$work/text" | "$t/bind" > "$work/bound"
-printf 2F | cat - "$work/bound" | "$t/lift" > "$work/module"
+printf F | cat - "$work/bound" | "$t/lift" > "$work/module"
 { echo all; cat "$work/module"; } | "$t/optimize" | "$t/x64_linux" > "$work/program"
 ```
 
-The `2` asks the lifter for [Wire v2](../../coda/lift/README.md#wire-v2). The `F` asks for
+The lifter writes [Wire v2](../../coda/lift/README.md#wire-v2). The `F` asks for
 a module that [counts no units](../../coda/lift/README.md#programs-of-c0-as-modules). The
 program does the same, has about a third of the bytes and is
 [2.2 to 5.8 times as fast](../../.x/bench/performance.md#generated-programs-through-coda--2026-12-25).
@@ -211,7 +211,7 @@ makes the program too, and the build [says so](../build/next.md#native-programs)
 report of the build does not tell the two apart, since `through Coda` stands for a unit
 that needs neither S0 nor B0. The size does.
 
-On a Mac the lifter gets `2FM` and `FM` instead, and `aarch64_macos` writes the object. A
+On a Mac the lifter gets `FM` instead, and `aarch64_macos` writes the object. A
 program that reads its input, its arguments or the clock, opens, makes, removes or
 renames files, lists a folder, asks for facts about a file or starts other programs has a
 [module there](../../coda/lift/README.md#on-macos). One that starts a worker, waits for a
