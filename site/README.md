@@ -187,13 +187,17 @@ also keeps its link. After a build, run
 `node --test --test-name-pattern="primary navigation" site/tests/ui.mjs`
 to check the links and current page in both languages.
 
-[people.lyr](ui/people.lyr) holds the people of `/contributors/` and `/ja/contributors/`:
-the name on GitHub, the role, one or two sentences in both languages and three commits.
-[contributors.lyr](ui/contributors.lyr) writes the page from it. Take what a person works on
-from the commits, and check that each of the three names the person as author or co-author.
-The order and the roles are those of the table in
-[CONTRIBUTING.md](../.github/CONTRIBUTING.md#roles-and-review).
-[A test of the build](tests/people.lyr) compares the two and looks for the picture and link of each.
+[people.lyr](ui/people.lyr) lists the people shown on `/contributors/` and
+`/ja/contributors/` in display order. Each entry gives a GitHub name, a display
+label, a short biography in both languages and three commits. Check that the
+commits support the biography and credit the person as author or co-author.
+[contributors.lyr](ui/contributors.lyr) renders each entry in both languages.
+
+Keep the roster in sync with the [role table](../.github/CONTRIBUTING.md#roles-and-review).
+The page has its own order and labels. They do not determine repository permissions.
+Update the [build test](tests/people.lyr) with the intended display order and
+labels. It checks both pages against the roster and verifies each person's
+GitHub link, avatar and localized label.
 
 The picture is the avatar on GitHub. The page loads it from there, so it changes with the
 profile and no copy stands in the repository. [_headers](public/_headers) allows images of

@@ -1,6 +1,4 @@
-// The page of the contributors shows the people of the table of roles in
-// .github/CONTRIBUTING.md, in the same order and with the same roles. Each of them has the
-// link to GitHub and the picture in both languages, and nobody else is on the page.
+// The role table determines who appears. The page has its own order and labels.
 let env.memory := 4
 
 let env.core.bool.(bool, false, true)
@@ -12,42 +10,90 @@ let env.site.tools.ssg_io.(load, stop_build)
 let main :=
   | () -> (
     let table := file ".github/CONTRIBUTING.md";
-    let _     := shown table (file "site/public/contributors/index.html")    true;
-    let _     := shown table (file "site/public/ja/contributors/index.html") false;
+    let _     := shown table (file "site/public/contributors/index.html")
+      "Project Lead / Owner" "Maintainer" "Contributor";
+    // The native test reads ASCII source. Spell the Japanese labels in UTF-8 bytes.
+    let lead_ja := append_bytes
+      "\xe3\x83\x97\xe3\x83\xad\xe3\x82\xb8\xe3\x82\xa7\xe3\x82\xaf\xe3\x83\x88"
+      (append_bytes
+        "\xe3\x83\xaa\xe3\x83\xbc\xe3\x83\x89"
+        "\xef\xbc\x8f\xe3\x82\xaa\xe3\x83\xbc\xe3\x83\x8a\xe3\x83\xbc");
+    let maintainer_ja  := "\xe3\x83\xa1\xe3\x83\xb3\xe3\x83\x86\xe3\x83\x8a";
+    let contributor_ja := append_bytes
+      "\xe3\x82\xb3\xe3\x83\xb3\xe3\x83\x88\xe3\x83\xaa"
+      "\xe3\x83\x93\xe3\x83\xa5\xe3\x83\xbc\xe3\x82\xbf\xe3\x83\xbc";
+    let _ := shown table (file "site/public/ja/contributors/index.html")
+      lead_ja maintainer_ja contributor_ja;
     transfer false 1 "The pages of the contributors passed.\n" 0
   )
 
-// A page in Japanese names the roles in other words.
-let shown : bytes -> bytes -> bool -> u32 :=
-  | table html english -> (
-    let at := row table "| Owner | " html (role english "Owner") 0;
-    let at := row table "| Maintainers | " html (role english "Maintainer") at;
-    let at := row table "| Write contributors | " html (role english "Contributor") at;
-    match find html at "<h2>" = size html with
-      | true  -> 0
-      | false -> stop_build "a contributor is missing in the table of roles" ""
+// Mark the heading for each name in the table, regardless of its row or position.
+let shown : bytes -> bytes -> bytes -> bytes -> bytes -> u32 :=
+  | table html lead maintainer contributor -> (
+    let marks  := alloc (size html);
+    let header := after table 0 "| Project role | People | Responsibility |";
+    let start  := after table (after table header "\n") "\n";
+    let _      := rows table start html marks;
+    let at     := person html marks 0  "ubugeeei"     lead;
+    let at     := person html marks at "mizchi"       maintainer;
+    let at     := person html marks at "wogikaze"     maintainer;
+    let at     := person html marks at "t3tra-dev"    maintainer;
+    let at     := person html marks at "ryoppippi"    contributor;
+    let at     := person html marks at "kazupon"      contributor;
+    let at     := person html marks at "wattanx"      contributor;
+    let at     := person html marks at "naokihaba"    contributor;
+    let at     := person html marks at "takymt"       contributor;
+    let at     := person html marks at "tanahiro2010" contributor;
+    let _      := require (find html at "<h2>" = size html) "extra contributor";
+    require (find html at "<small>" = size html) "extra label"
   )
 
-let role : bool -> bytes -> bytes :=
-  | english word -> match english with
-    | true  -> quoted "<small>" word "</small>"
-    | false -> "<small>"
+let rows : bytes -> u32 -> bytes -> bytes -> u32 :=
+  | table at html marks -> match get (table, at) with
+    | 124 -> (
+      let start := after table (at + 1) "| ";
+      let _     := people table start html marks;
+      rows table (after table start "\n") html marks
+    )
+    | _   -> 0
 
-// The people of one row, each behind the one before. The answer is the end of the last.
-let row : bytes -> bytes -> bytes -> bytes -> u32 -> u32 :=
-  | table label html place at -> people table (after table 0 label) html place at
-
-let people : bytes -> u32 -> bytes -> bytes -> u32 -> u32 :=
-  | table start html place at -> (
-    let end     := name_end table start;
-    let name    := copied table start (alloc (end - start)) 0;
-    let link    := quoted "<h2><a href=\"https://github.com/" name "\">";
-    let picture := quoted "https://avatars.githubusercontent.com/" name "?s=";
-    let at      := after html (after html (after html at link) picture) place;
+let people : bytes -> u32 -> bytes -> bytes -> u32 :=
+  | table start html marks -> (
+    let end  := name_end table start;
+    let name := copied table start (alloc (end - start)) 0;
+    let at   := find html 0 (link name);
+    let _    := require (at < size html) name;
+    let _    := require (get (marks, at) = 0) name;
+    let _    := put (marks, at, 1);
     match get (table, end) with
-      | 44 -> people table (end + 2) html place at
-      | _  -> at
+      | 44 -> people table (end + 2) html marks
+      | _  -> 0
   )
+
+let link : bytes -> bytes :=
+  | name -> quoted "<h2><a href=\"https://github.com/" name "\">"
+
+// Check the very next heading and label so a later entry cannot hide a duplicate.
+let person : bytes -> bytes -> u32 -> bytes -> bytes -> u32 :=
+  | html marks at name label -> (
+    let heading := find html at "<h2>";
+    let _       := require (heading < size html) name;
+    let _       := require (get (marks, heading) = 1) name;
+    let _       := require (find html at (link name) = heading) name;
+    let picture := quoted "https://avatars.githubusercontent.com/" name "?s=";
+    let end     := after html heading picture;
+    let end     := after html end (quoted ">" name "</a></h2>");
+    let role    := quoted "<small>" label "</small>";
+    let next    := after html end role;
+    let _       := require (find html at "<small>" + size role = next) name;
+    let _       := require (next < find html (heading + 1) "<h2>") name;
+    next
+  )
+
+let require : bool -> bytes -> u32 :=
+  | ok name -> match ok with
+    | true  -> 0
+    | false -> stop_build "unexpected contributor or label" name
 
 // A comma or a space stands behind each name of the table.
 let name_end : bytes -> u32 -> u32 :=
@@ -83,7 +129,7 @@ let after : bytes -> u32 -> bytes -> u32 :=
   )
 
 let find : bytes -> u32 -> bytes -> u32 :=
-  | text i word -> match true with
+  | text i word -> match i with
     | _ when size text - i < size word -> size text
     | _ when matches text i word 0     -> i
     | _                                -> find text (i + 1) word
