@@ -278,28 +278,48 @@ let after_names : bytes -> u32 -> u32 :=
 // The words of a value that goes into cells need no names if those are the last thing
 // that was written. Where the cells would not fit beside them, take them back. Return
 // the operand of the same words.
+//
+// The reads come back in the order of the names, so the words have to stand in that
+// order too: (b, v.k, v.n) of a result v is no row of names. The first word of a result
+// is no name of these and may be any variable from before.
 let without_names : bytes -> u32 -> u32 -> u32 -> u32 :=
   | g operand count at -> (
-    let names := load_word g 36 - late_word g 24;
-    let last  := operand + count - 1;
+    let before := late_word g 24;
+    let names  := load_word g 36 - before;
+    let first  := named_word g operand;
     match true with
       | _ when opposite (comes_late g count count)       -> operand
       | _ when opposite (late_word g 32 = output_size g) -> operand
-      | _ when is_late (named_word g last)               -> operand
-      | _ when opposite (named_word g last = load_word g 36) -> operand
-      | _ when late_word g 36 = 0 -> match names + 1 = count with
-        | false -> operand
-        | true  -> (
-          let value := named_word g operand;
-          let _     := undo_names g;
-          late_result g value names at
+      | _ when late_word g 36 = 0 -> match true with
+        | _ when opposite (names + 1 = count)  -> operand
+        | _ when opposite (first - 1 < before) -> operand
+        | _ when opposite (names_row g (operand + 1) (before + 1) names) -> operand
+        | _ when 0 < joined_regions g (operand + 1) names                -> operand
+        | _ -> (
+          let _ := undo_names g;
+          late_result g first names at
         )
-      | _ when names = count -> (
+      | _ when opposite (names = count) -> operand
+      | _ when opposite (names_row g operand (before + 1) count) -> operand
+      | _ -> (
         let _ := undo_names g;
         late_reads g (late_word g 36) count at
       )
-      | _                    -> operand
   )
+
+// Whether the count words from operand on are the names from first on.
+let names_row : bytes -> u32 -> u32 -> u32 -> bool :=
+  | g operand first count -> match count with
+    | 0 -> true
+    | _ -> match named_word g operand = first with
+      | false -> false
+      | true  -> names_row g (operand + 1) (first + 1) (count - 1)
+
+// The value of a let begins, so no name from before goes. A local or a step around the
+// let may still use it. The names that the value itself makes are of no use to others,
+// since the locals in it are gone when the let has its value.
+let keep_names : bytes -> u32 :=
+  | g -> set_late g 32 0
 
 let undo_names : bytes -> u32 :=
   | g -> (
