@@ -105,6 +105,10 @@ without a type stays unsupported.
   type, what is around the scope fails with the same value, which never left the
   machine. The test is one comparison with the type that the machine noted, and it
   is left out where the body can fail with nothing else.
+- `attempt e` is a value too, a handler whose type keeps `e`, see
+  [handlers.lyr](handlers.lyr). It holds nothing, so a local, an arm, a copy and the
+  result of a function carry it, also of `| (x : a) -> attempt a`, and `with h (body)`
+  takes the failures of type `e` as above. `e` is a number, a bool or a text there.
 - `oom`, `zero_divisor` and the other three failures of the language are types without
   a word. The machine notes which one a step raised, and `err` keeps none. `box`
   and the constructors of a sum that holds itself ask for storage in the type of the
@@ -132,4 +136,6 @@ A `fail` or `x?` that raises an owner, a kept attempt whose body gives a loan,
 a bare `fail` in a row, an initializer of a field that raises, and a kept attempt
 around a call of the function that it is in where no row tells the type. A kept attempt
 right around a division counts its divisor as one that may be zero, also where the
-checker proved it, and so does a call of a function without a signature.
+checker proved it, and so does a call of a function without a signature. A handler
+`attempt e` of another `e`, as `attempt oom` or `attempt (option u32)`, and such a
+handler in a product or in what a clause value captures.
