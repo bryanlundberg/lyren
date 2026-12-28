@@ -50,8 +50,11 @@ The generator [cuts a long function](../../lyren/generate/parts.md) into such a 
 the loop of an n-body program has four of them. `all` makes them one in two rounds, and only
 then does `jumps` find the loop. A third round takes the functions whose only other call was
 the one that `jumps` made a jump, and joins chains of up to eight. So it has a `jumps` too.
-All of this comes behind the last `embed`, for a function that has taken others with it is
-too heavy for that pass.
+Where only that makes a chain call itself, the loop has a single call from then on, and a
+fourth round takes it to that place. The pairs of the n-body program were such a loop. A
+step called it four times with 27 inputs, each `f64` as two words, and takes 33 % fewer
+instructions on AArch64 without that. All of this comes behind the last `embed`, for a
+function that has taken others with it is too heavy for that pass.
 
 [Tools and programs](../../.x/bench/calls.md#functions-with-a-single-call--2026-12-28)
 get 2.8 and 3.7 percent smaller by what goes to its only call, and most of them faster.

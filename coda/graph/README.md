@@ -497,8 +497,9 @@ A program of C0 needs fewer of them. The line `all` stands for `some` with these
 ```text
 ranges halt inputs inline share thread line embed uncalled fold share thread line embed inline uncalled loads given fold
 share ranges dead line embed uncalled thread line loads checks gather dead line embed move uncalled inline move uncalled
-jumps move uncalled jumps inputs share ranges dead thread frames fold given once loads fold share dead embed uncalled
-thread line loads inputs fold share ranges checks gather line dead inputs fold dead hoist seek charges dead uncalled
+jumps move uncalled jumps move uncalled inputs share ranges dead thread frames fold given once loads fold share dead
+embed uncalled thread line loads inputs fold share ranges checks gather line dead inputs fold dead hoist seek charges
+dead uncalled
 ```
 
 `./x boot` and [`lyr build`](../arch/x64/README.md#programs-of-lyr-build) use it.
@@ -561,11 +562,10 @@ These passes change how functions call each other.
 | `halt` | Ends a block with a `trap` behind a check of the literal 0 and behind a call to a function that never comes back | [C2](../optimizations/values.md), [I6](../optimizations/program.md) |
 | `uncalled` | Leaves out the functions that no export reaches through calls and [references](references.md#in-the-passes) | [I7](../optimizations/program.md) |
 
-`inline` takes the bodies as they were before the pass, so another round is
-needed for a function that became a leaf by it. A leaf calls nothing, so
-the calls never form a cycle and no run needs more frames than before. The
-instructions keep their order, and a division still traps where the call
-was.
+`inline` takes the bodies as they were before the pass, so another round is needed for a
+function that became a leaf by it. A leaf calls nothing, so the calls never form a cycle
+and no run needs more frames than before. The instructions keep their order, and a
+division still traps where the call was.
 
 `embed` ends the block of the call in front of what the function's first block decides.
 What stands behind the call gets a new block, whose inputs are the results. The pass also
