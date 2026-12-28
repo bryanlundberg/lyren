@@ -297,12 +297,16 @@ let bytes_power : u32 -> u32 :=
 // The same where the program knows the power, as for a record or a list of elements.
 let bytes_sized : bytes -> u32 -> u32 -> u32 :=
   | m _ power -> (
-    let head   := power * 4 + machine_block_base;
-    let block  := free_block m head power;
-    let record := block * 4 - 4;
-    let _      := put4 (m, head, get4 (m, record));
-    let _      := put4 (m, record, power);
-    block
+    let head  := power * 4 + machine_block_base;
+    let block := get4 (m, head);
+    match block with
+      | 0 -> fresh_block m power
+      | _ -> (
+        let record := block * 4 - 4;
+        let _      := put4 (m, head, get4 (m, record));
+        let _      := put4 (m, record, power);
+        block
+      )
   )
 
 // How many bytes the built texts may take, now that the blocks have their part. The texts
@@ -310,18 +314,23 @@ let bytes_sized : bytes -> u32 -> u32 -> u32 :=
 let built_capacity : bytes -> u32 :=
   | m -> (machine_block_words - word_at m 56) * 4 - 128
 
-// The place of a new block of room words and its size, below all others.
+// A new block of a power, below all others. Its record may still have the bytes of a
+// text that ended, so nothing may read it before this.
 let fresh_block : bytes -> u32 -> u32 :=
-  | m room -> (
-    let left := (built_capacity m - word_at m 28) / 4;
-    match room < left with
+  | m power -> block_added m power power 1
+
+let block_added : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | m power left room -> match left with
+    | 0 -> match room < (built_capacity m - word_at m 28) / 4 with
       | false -> machine_full m "array space"
       | true  -> (
-        let used := word_at m 56 + room + 1;
-        let _    := set_word m 56 used;
-        machine_block_top - used
+        let used  := word_at m 56 + room + 1;
+        let block := machine_block_top - used;
+        let _     := set_word m 56 used;
+        let _     := set_word m (block * 4 - 4) power;
+        block
       )
-  )
+    | _ -> block_added m power (left - 1) (room * 2)
 
 // Where word index, octet index and half word index of a block lie. The program loads
 // and stores its elements there in place, see emit_loaded. C0 copies a small function

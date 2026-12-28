@@ -563,6 +563,9 @@ A block holds the elements of an array behind a header, and its room without the
 is a power of two words. A dropped block serves the next array of its size. The user's
 machine has [158 MB](program.md) for them and the built texts together, and the machine of a test
 64 KiB for them alone. A machine without room for a block ends with `array space full`.
+The place of a new block may have had a [text](runtime.md#room-of-texts) that ended, so
+nothing reads its header before the block has one. [ended.lyr](../../tests/next/text/ended.lyr)
+checks that.
 
 In a test the header also counts how often the block changed hands, and the
 handle that names the block carries this count. So the use or the drop of an
