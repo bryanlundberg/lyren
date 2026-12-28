@@ -16,6 +16,12 @@ workers gets [15 MiB](../../../lyren/generate/room.lyr). To reproduce
 shows. To add one, write both files. A program without its `.out` and an `.out` without
 its program stop the replay, and it prints how many runs passed.
 
+Keep each program self-contained. The replay passes one image straight to the
+checker, without resolving package imports. For example, [brimful](brimful.lyr)
+and [overfull](overfull.lyr) grow a string by 16 bytes at a time. Doubling it
+instead leaves free rooms that the later texts can reuse, moving the boundary
+that the two programs measure.
+
 On Linux on x86-64 each program is built a second time
 [through Coda](../../../lyren/generate/program.md#through-coda) and has to do the same.
 The suite fails if fewer than 110 runs go through Coda. Raise the number in replay.lyr
