@@ -1,0 +1,84 @@
+// Numbers of 64 bits that stand behind the code of a function. An instruction on floats has
+// no room for a literal, but it can read one at a distance from its own place. So such a
+// literal takes no register for words and one instruction less.
+//
+// Each number stands there once, however many instructions read it. Until its place is
+// known, the last four bytes of each such instruction hold where the one before it waits.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes)
+let env.package.graph.cells
+
+let env.package.machine.tables
+
+let env.package.arch.encoder
+
+// How many numbers there are, and sixteen bytes for each: both halves, and the last
+// instruction that waits for the place. tables.lyr says why the room is free.
+let number_count := tables.behind
+
+let row : u32 -> u32 :=
+  | k -> number_count + 16 * (k + 1)
+
+let most := 64
+
+let {pub} begin : bytes -> u32 :=
+  | b -> cells.store4 b number_count 0
+
+// Where an instruction finds this number, or nothing if there is no room for another one.
+let {pub} found := (
+  | nowhere
+  | there encoder.place
+)
+
+let {pub} number : bytes -> u32 -> u32 -> found :=
+  | b low high -> find b low high (cells.load4 b number_count) 0
+
+let find : bytes -> u32 -> u32 -> u32 -> u32 -> found :=
+  | b low high count k -> match k with
+    | _ when k = most  -> nowhere
+    | _ when k = count -> (
+      let _ := cells.store4 b (row k) low;
+      let _ := cells.store4 b (row k + 4) high;
+      let _ := cells.store4 b (row k + 8) 0;
+      let _ := cells.store4 b number_count (count + 1);
+      there (encoder.near (row k + 8))
+    )
+    | _ when is_row b k low high -> there (encoder.near (row k + 8))
+    | _                          -> find b low high count (k + 1)
+
+let is_row : bytes -> u32 -> u32 -> u32 -> bool :=
+  | b k low high -> match cells.load4 b (row k) = low with
+    | true  -> cells.load4 b (row k + 4) = high
+    | false -> false
+
+// Write the numbers behind the function, at multiples of eight.
+let {pub} close : bytes -> u32 -> u32 :=
+  | b to -> match cells.load4 b number_count with
+    | 0     -> to
+    | count -> apart b to |> each b count 0
+
+let apart : bytes -> u32 -> u32 :=
+  | b to -> match to % 8 with
+    | 0 -> to
+    | _ -> encoder.byte b 204 to |> apart b
+
+let each : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b count k to -> match k with
+    | _ when k = count -> to
+    | _ -> (
+      let _ := cells.load4 b (row k + 8) |> aim b to;
+      encoder.word b (cells.load4 b (row k)) to
+        |> encoder.word b (cells.load4 b (row k + 4))
+        |> each b count (k + 1)
+    )
+
+// The distance counts from the end of the instruction.
+let aim : bytes -> u32 -> u32 -> u32 :=
+  | b target at -> match at with
+    | 0 -> 0
+    | _ -> (
+      let earlier := cells.load4 b at;
+      let _       := cells.store4 b at (target - at - 4);
+      aim b target earlier
+    )
