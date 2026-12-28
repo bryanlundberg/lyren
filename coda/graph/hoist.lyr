@@ -26,10 +26,15 @@ let env.package.graph.stand
 
 let env.package.graph.reduction
 
-// Scratch tables behind stand.hoist_end, fitting inside ranges.extent.
+let env.package.graph.regroup
+
+let env.package.graph.spread
+
+// Scratch tables behind those of spread.lyr. They end 242,316 bytes behind places.notes, and
+// so in front of stand.charge_stop, which lies inside ranges.extent.
 let {pub} edge_room := 32768
 
-let pred_head       := stand.hoist_end
+let pred_head       := spread.stop
 
 let pred_from       := pred_head + 2 * places.block_room
 
@@ -58,6 +63,8 @@ let invariants : bytes -> u32 -> u32 -> u32 -> u32 :=
     | true  -> (
       let _ := cells.clear b stand.hoist_head (stand.hoist_head + 2 * count);
       let _ := cells.clear b stand.hoist_dest (stand.hoist_dest + 2 * values);
+      let _ := spread.begin b;
+      let _ := regroup.forget b;
       each_header b reached 0 0
     )
 
@@ -294,7 +301,9 @@ let instructions : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
     | _ when max_per_loop < found + 1 -> found
     | _ -> (
       let def  := code.defined b at;
-      let more := try_hoist b p at v (max_per_loop - found);
+      let more := match try_hoist b p at v (max_per_loop - found) with
+        | 0 -> try_spread b p at v
+        | n -> n;
       instructions b p (code.after b at) last (v + def) (found + more)
     )
 
@@ -313,9 +322,118 @@ let try_hoist : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
         let right := match count with
           | 1 -> left
           | _ -> cells.load b (at + 4);
-        hoist_op b p v left right room
+        hoist_op b p v left right room |> whole_again b p at v
       )
   )
+
+// Let the part of `(x + y) * c` that does not change go in front of the loop. A value that has
+// gone itself is no product here any more.
+let try_spread : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b p at v -> match factor b at with
+    | 0 -> 0
+    | c -> (
+      let s := multiplied b at;
+      match can_spread b at v s with
+        | false -> 0
+        | true  -> stand.definition b s |> spread_sum b p at v c
+    )
+
+let spread_sum : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b p at v c sum -> (
+    let x := cells.load b (sum + 2);
+    let y := cells.load b (sum + 4);
+    match is_steady b p y with
+      | true  -> spread_parts b p at v c x y
+      | false -> match is_steady b p x with
+        | true  -> spread_parts b p at v c y x
+        | false -> 0
+  )
+
+// A product with a row of spread.lyr can still leave a loop as a whole, once it is known that
+// the other part does not change either. In front of the same loop it needs no row then.
+let whole_again : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b p at v moved -> (
+    let _ := match moved with
+      | 0 -> 0
+      | _ -> match spread.is_marked b at with
+        | false -> 0
+        | true  -> spread.drop_at b v at p;
+    moved
+  )
+
+let can_spread : bytes -> u32 -> u32 -> u32 -> bool :=
+  | b at v s -> match stand.definition b s with
+    | 0 -> false
+    | _ when 0 < stand.mark_of b at -> false
+    | _ when stand.is_hoisted b v   -> false
+    | sum -> match code.operation b sum with
+      | 1 -> match spread.has_room b with
+        | true  -> regroup.read_once b s
+        | false -> false
+      | _ -> false
+
+// Whether a value is there in front of the loop and is no literal.
+let is_steady : bytes -> u32 -> u32 -> bool :=
+  | b p v -> match is_literal b v with
+    | true  -> false
+    | false -> flow.dominates b (current_block b v) p
+
+let is_literal : bytes -> u32 -> bool :=
+  | b v -> match stand.definition b v with
+    | 0  -> false
+    | at -> code.operation b at = 0
+
+// Only y stays the same. If x is a product as well, both factors come together.
+let spread_parts : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b p at v c x y -> match is_literal b x with
+    | true  -> 0
+    | false -> (
+      let k := match stand.definition b x with
+        | 0    -> 0
+        | from -> factor b from;
+      let (u, f) := match k with
+        | 0 -> (x, c)
+        | _ -> (stand.definition b x |> multiplied b, k * c);
+      let _ := stand.mark_hoists b;
+      let _ := flow.ending b p |> spread.add b (v, at) (u, f) (y, c) p;
+      1
+    )
+
+// The small literal of a product or a shift, or 0, and the value that it multiplies.
+let most_factor := 4096
+
+let factor : bytes -> u32 -> u32 :=
+  | b at -> match code.operation b at with
+    | 3  -> match cells.load b (at + 4) |> small b with
+      | 0 -> cells.load b (at + 2) |> small b
+      | c -> c
+    | 11 -> match cells.load b (at + 4) |> small b with
+      | n when n - 1 < 11 -> power n
+      | _                 -> 0
+    | _  -> 0
+
+let multiplied : bytes -> u32 -> u32 :=
+  | b at -> match cells.load b (at + 4) |> is_literal b with
+    | true  -> cells.load b (at + 2)
+    | false -> cells.load b (at + 4)
+
+let power : u32 -> u32 :=
+  | n -> match n with
+    | 0 -> 1
+    | _ -> 2 * power (n - 1)
+
+let small : bytes -> u32 -> u32 :=
+  | b v -> match is_literal b v with
+    | false -> 0
+    | true  -> (
+      let at   := stand.definition b v;
+      let high := match code.type b at with
+        | 0 -> 0
+        | _ -> cells.load4 b (at + 6);
+      match high with
+        | 0 when cells.load4 b (at + 2) < most_factor -> cells.load4 b (at + 2)
+        | _                                           -> 0
+    )
 
 // Zero keeps the instruction in place. Literals move only with their users.
 let arity : u32 -> u32 :=

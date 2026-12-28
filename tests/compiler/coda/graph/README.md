@@ -39,7 +39,8 @@ has an answer. For the module `stretched`, [stretched.lyr](stretched.lyr) writes
 and bytes far behind the start of a function, at both sides of the most that a pass
 takes. It also writes a function with so many values that a pass with tables behind its
 room would change what `dead` knows about other functions, and `~ TEXT` asks for a
-module that still has TEXT. With an `e`, `fold` makes a function of that many cells
+module that still has TEXT. With a `p` a loop scales a sum near the limit of values.
+With an `e`, `fold` makes a function of that many cells
 longer by two. The new code of `e65533` takes all the space that a function has. Up to
 `e65529` the [copy](../../../../coda/graph/plain.lyr) asks for space once for the whole
 row. With a `q` before the number, each function has 4,095
@@ -478,6 +479,7 @@ For the module `window`, [windows.lyr](windows.lyr) gives the edit to a generato
 | [unread_loads](modules/unread_loads.json), [unread_loads_less](modules/unread_loads_less.json) | A load that nobody reads goes if the check in front of it, or its literal address, keeps all of its bytes inside of the memory, also if somebody else reads the comparison. It stays if its last byte can be behind the end, if its address can wrap, if the check is for another value or if a call stands between |
 | [flat_loads](modules/flat_loads.json), [flat_loads_less](modules/flat_loads_less.json) | A `load16` or `load64` keeps what `loads` knows and goes itself never, also if nobody reads it. A `store16`, `store64`, `copy` or `fill` between two equal loads keeps both. A `load16` is below 65536 |
 | [hoisted](modules/hoisted.json), [hoisted_after](modules/hoisted_after.json), [hoist_actions](modules/hoist_actions.json), [hoist_actions_after](modules/hoist_actions_after.json) | Loop-invariant arithmetic chains, conversions, nested loops, sibling loops and diamond bodies hoist into ready preheaders; divisions, remainders, calls, actions, charges, two-entry loops and switch predecessors stay |
+| [scaled_bases](modules/scaled_bases.json), [scaled_bases_after](modules/scaled_bases_after.json) | A product of a sum in a loop [gives the part that does not change](../../../../coda/graph/reduction.md#a-base-that-a-loop-scales) to the front, on either side, as a shift, of an inner product, in 64 bits and in the inner of two loops, which such a product can also leave as a whole. One base with one factor is scaled once, and with two factors twice. A sum that something else reads, one with a literal, one where both parts change, and a factor that is no small literal stay |
 | [series_loop](modules/series_loop.json), [series_dropped](modules/series_dropped.json) | A loop made from a tail call loses the three inputs that no turn changes |
 | [unused](modules/unused.json), [unused_gone](modules/unused_gone.json) | An input that only feeds itself goes. A division that may trap stays, and so does an unused call to endless recursion, the scenario `semantics_dead` |
 | [pure_calls](modules/pure_calls.json), [pure_calls_dead](modules/pure_calls_dead.json), [pure_calls_shared](modules/pure_calls_shared.json) | Unused calls to proven pure and total functions (0, 1 and 2 results, transitive purity, nonzero literal division, diamond CFG) go in `dead`, and dominated repeated calls are shared in `pure`. Unknown-divisor or zero division, `trap`, loops and mutual recursion stay |
@@ -574,7 +576,7 @@ many. In Wire v2 each store names two constants, and 8,192 stores have as many a
 [function can have values](../../../../coda/graph/wire.md#the-way-back). So with 4,096 in
 each function `move` makes one of both, and with 4,097 it does so only for Wire v1.
 
-The suite also builds the optimizer with fifteen mistakes. One makes `x - 0` give 0, and
+The suite also builds the optimizer with sixteen mistakes. One makes `x - 0` give 0, and
 the sweep has to notice it. The second counts new values wrongly. The verifier has to
 refuse that code, and the old code has to stay. The third takes inputs from functions but
 not from their calls, and then no function may change. Two are in `thread`. One takes the
@@ -584,11 +586,12 @@ an `enter` in front of a question takes and one what the callers have taken, and
 notice both. One changes no function above 60 bytes, and then no other one may change. The
 passes behind it have to do then what they do without it. One is in `once`, which moves a
 question although its first block has a value that is needed behind the loop, and the
-verifier refuses that. Runs notice the last six. In `loads` a loop starts with the memory
+verifier refuses that. Runs notice the last seven. In `loads` a loop starts with the memory
 in front of it, or a call leaves what was known about the memory as it was. In `checks`
 one check stands for two and asks only for its own. In `ahead` a limit forgets what is
 added to its number, in `abreast` a store may be too near behind a load, and in `across`
-the last lane has no test of its own.
+the last lane has no test of its own. In `hoist` two products of one base with different
+factors take the same one.
 
 Two more have no mistake, but less work for a request. With one a small module shows that
 the [price](../../../../coda/graph/README.md#size-of-a-request) of new code counts the words
