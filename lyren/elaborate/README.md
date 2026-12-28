@@ -33,9 +33,9 @@ A written function type gives a leading field path its receiver. For example,
 `let side : mut (left : u32, right : u32) -> mut u32 := .right` checks as
 `| p -> p.right`. A chain such as `.user.name` keeps the loan through both
 fields. See the [projection cases](../.x/tests/ownership/projections/places.lyr).
-In a pipeline such as `person |> apply .age`, the stage takes the same
-clause as `person |> apply (| p -> p.age)`. The [piped input](../.x/tests/inference/pipelines/inputs.lyr)
-can give the clause its receiver type through the signature of `apply`.
+In [pipelines](../.x/tests/inference/pipelines/inputs.lyr), `p |> apply .age`
+uses the signature of `apply` to give `| x -> x.age` its receiver type.
+For `p |> .age`, [chains.lyr](chains.lyr) binds `p` once and reads its field.
 
 The list [check.files](check.files) names the files of the first and
 [settle.files](settle.files) those of the second, see [Add a file](#add-a-file). Both

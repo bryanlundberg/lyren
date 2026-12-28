@@ -84,11 +84,7 @@ let join_link : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
         let elements := match fixed with
           | true  -> binding
           | false -> bind_operand b from end left binding;
-        let sequence := new_node b tree_sequence 0 (node_start b node) end;
-        let _        := hold b sequence elements;
-        let _        := put (b, node, tree_group);
-        let _        := put (b, node + 1, 40);
-        hold b node sequence
+        group_operands b node elements
       )
   )
 
@@ -134,4 +130,47 @@ let bind_operand : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
     let _        := store_word b (value    + 16) 0;
     let _        := store_word b (binding  + 16) after;
     hold b binding patterns
+  )
+
+let group_operands : bytes -> u32 -> u32 -> u32 :=
+  | b node elements -> (
+    let sequence := new_node b tree_sequence 0 (node_start b node) (node_end b node);
+    let _        := hold b sequence elements;
+    let _        := put (b, node, tree_group);
+    let _        := put (b, node + 1, 40);
+    hold b node sequence
+  )
+
+// A projection stage is the immediate call of its fresh clause. Bind the input
+// once, so even the fields the clause leaves behind belong to its receiver.
+let pipe_stage : bytes -> u32 -> u32 :=
+  | b node -> (
+    let input  := first_child b node;
+    let path   := next_sibling b input;
+    let prefix := projection_prefix b path;
+    let start  := node_start b path;
+    match true with
+      | _ when prefix = 0      -> call_stage b node input path
+      | _ when tight b 5 start -> 0
+      | _ -> (
+        let receiver := new_node b tree_name 1 start (start + 1);
+        let binding  := bind_operand b start (start + 1) input path;
+        let _        := store_word b (receiver + 16) (first_child b prefix);
+        let _        := put (b, prefix, tree_select);
+        let _        := hold b prefix receiver;
+        group_operands b node binding
+      )
+  )
+
+let call_stage : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b node input stage -> (
+    let head := match node_kind b stage = tree_apply with
+      | true  -> first_child b stage
+      | false -> stage;
+    let _ := stage_projections b (next_sibling b head);
+    let _ := store_word b (last_sibling b head + 16) input;
+    let _ := store_word b (input + 16) 0;
+    let _ := store_word b (node  + 12) head;
+    let _ := put (b, node, tree_apply);
+    put (b, node + 1, call_piped)
   )
