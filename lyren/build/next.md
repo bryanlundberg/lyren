@@ -330,8 +330,8 @@ stage.lyr:5:12  error[N34] comptime failed with "zero"
   |            ^
 ```
 
-`lyr build` puts the values into the program. A function value or a
-record has no literal there yet, so it is N38 at its `comptime`.
+`lyr build` puts the values into the program. A value that has [no
+literal](../interpret/stages.md) there yet is N38 at its `comptime`.
 
 | Exit status | Meaning | Codes |
 | --- | --- | --- |

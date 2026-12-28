@@ -169,19 +169,37 @@ let main : () -> u32 :=
   | () -> three 4
 ```
 
-is 7 in the evaluator and unsupported at build time here. The clauses need a
-binding for `a` with the value 3. Without `comptime` the program works.
+is 7. The clauses need a binding for `a` with the value 3, and nothing at the use has
+one. So [request `K`](../interpret/stages.md) writes the bindings of the locals that the
+clauses name in front of a reference to them, as if the source were
 
-A function can return clauses without captures, as in
-[EFF.STAGE.059 and 083](../.x/tests/effects/staging/composed.lyr).
-[Request `K`](../interpret/stages.md) writes a reference to the original clauses
-so the checker's resolutions still refer to the same nodes. The reference is
-a leaf with its own sibling link. [Reachability](reach.lyr) and each
-[ranking walk](recursion.lyr) follow the shared body once. [Clause values](closures.lyr)
-use the original code without locals or type bindings from the use site.
-All uses share that syntax, so a change specific to one use must stay outside it.
-A clause with a captured input still needs its environment
-(EFF.STAGE.084). The literal carries no instantiation of type parameters.
+```text
+let a : u32 := 3;
+| b -> a + b
+```
+
+- The reference is a leaf with its own sibling link, so the checker's resolutions still
+  refer to the same nodes. [Reachability](reach.lyr) and each
+  [ranking walk](recursion.lyr) follow the shared body once. All uses share that syntax,
+  so a change specific to one use must stay outside it.
+- The bindings are constants. A function value of such clauses holds no word, its type
+  names the literal, and the function that runs the body [binds them](captured_values.lyr)
+  before it. So an array among them is made for each call and ends with it, and no value
+  outlives what it holds. Two literals are two functions, also with equal constants.
+- That function starts without locals. A name in the clauses is one of their own, one of
+  these bindings or a declaration of the unit, and never a local around `comptime`. An
+  input hides a binding of its name. The cases are
+  [EFF.STAGE.059, 083 and 084](../.x/tests/effects/staging/composed.lyr) and
+  [610 to 622](../.x/tests/effects/staging/captures.lyr).
+- Each binding has the type that the source writes for the local, so `none` and `7` need
+  no more. For a local without one, as in `let t := n * 2;` or an arm `some n`, the value
+  has to tell all of its type. A text, a `none` or an empty array there is unsupported
+  `value at build time`, and so are a slice and a type that names another local.
+- A letter in such a type stands for what the use of the value asks. The literal carries
+  no other instantiation of type parameters.
+
+[`next_coda`](../coda/README.md) refuses the literal, so this generator writes every
+program that has one.
 
 A unit has at most 512 functions in places, or limit 14 ends it. A place takes four
 or more of the 57 words of names that limit 6 gives a function, and putting a function

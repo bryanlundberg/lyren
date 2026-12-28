@@ -1,0 +1,456 @@
+// EFF.STAGE - clauses at build time that name locals of their maker. The value of
+// comptime holds what those locals did, and no local at its use takes their place, see
+// lyren/generate/stored.md.
+
+// Three locals have the name k: the unit's 3, the maker's 5 and the caller's 100.
+let three_names := (
+  id := "EFF.STAGE.610",
+  source := raw """
+    let k := u32 3
+
+    let make : u32 -> u32 -> u32 :=
+      | k -> (| x -> x * k + other x)
+
+    let other : u32 -> u32 :=
+      | x -> x * k
+
+    let main : () -> (u32, u32) :=
+      | () -> (
+        let k := u32 100;
+        let built : u32 -> u32 := comptime (make 5);
+        (built 4, built k)
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (status := pass, value := "(32, 800)", native := pass),
+)
+
+// An input, a let and an arm of the clause hide what its maker calls k.
+let hidden_names := (
+  id := "EFF.STAGE.611",
+  source := raw """
+    let ignore : u32 -> u32 -> u32 :=
+      | k -> (| k -> k + 1)
+
+    let again : u32 -> u32 -> u32 :=
+      | k -> (
+        | x -> (
+          let k := (k + x) * 2;
+          (
+            match k with
+              | 14 -> k + 1
+              | k  -> k + 100
+          )
+        )
+      )
+
+    let newest : u32 -> u32 -> u32 :=
+      | k -> (
+        let k := k * 10;
+        (| x -> x + k)
+      )
+
+    let main : () -> (u32, u32, u32, u32) :=
+      | () -> (
+        let a : u32 -> u32 := comptime (ignore 5);
+        let b : u32 -> u32 := comptime (again  5);
+        let c : u32 -> u32 := comptime (newest 5);
+        (a 7, b 2, b 3, c 7)
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (status := pass, value := "(8, 15, 116, 57)", native := pass),
+)
+
+// A label k is no use of the local k, and a type may have one too.
+let field_names := (
+  id := "EFF.STAGE.612",
+  source := raw """
+    let point := (
+      k : u32,
+      m : u32
+    )
+
+    let make : u32 -> (k : u32, m : u32) -> u32 -> point :=
+      | k p -> (| x -> point (k := x + p.k, m := k + p.m))
+
+    let main : () -> (u32, u32) :=
+      | () -> (
+        let f : u32 -> point := comptime (make 5 (k := 10, m := 200));
+        let p := f 1;
+        (p.k, p.m)
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (status := pass, value := "(11, 205)", native := pass),
+)
+
+// One, two or three inputs are known. The digits of the result name the input.
+let depths := (
+  id := "EFF.STAGE.613",
+  source := raw """
+    let c := u32 9
+
+    let make : u32 -> u32 -> u32 -> u32 -> u32 :=
+      | a -> (| b -> (| c -> (| d -> a * 1000 + b * 100 + c * 10 + d)))
+
+    let main : () -> (u32, u32, u32) :=
+      | () -> (
+        let a := u32 2;
+        let one   : u32 -> u32 -> u32 -> u32 := comptime (make 1);
+        let two   : u32 -> u32 -> u32        := comptime (make 1 2);
+        let three : u32 -> u32               := comptime (make 1 2 3);
+        (one a 3 4, two 3 4, three 4)
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (status := pass, value := "(1234, 1234, 1234)", native := pass),
+)
+
+// 250 + 5000000000 + 7 * 2, then -5 - 7000000000 * 2, 2^128 - 1 + 1 and 30 + 3 mod 32.
+let widths := (
+  id := "EFF.STAGE.614",
+  source := raw """
+    let sum : u8 -> u64 -> u32 -> u32 -> u64 :=
+      | a b c -> (| x -> u64 a + b + u64 (c * x))
+
+    let line : i8 -> i64 -> i64 -> i64 :=
+      | a b -> (| x -> i64 a + b * x)
+
+    let wide : u128 -> u128 -> u128 :=
+      | a -> (| x -> x + a)
+
+    let small : uint 5 -> uint 5 -> uint 5 :=
+      | a -> (| x -> x + a)
+
+    let main : () -> (u64, i64, u128, uint 5) :=
+      | () -> (
+        let f : u32 -> u64   := comptime (sum 250 5000000000 7);
+        let g : i64 -> i64   := comptime (line (-5) (-7000000000));
+        let h : u128 -> u128 := comptime (wide 340282366920938463463374607431768211455);
+        let i : uint 5 -> uint 5 := comptime (small 30);
+        (f 2, g 2, h 1, i 3)
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (
+    status := pass,
+    value  := "(5000000264, -14000000005, 0, 1)",
+    native := pass,
+  ),
+)
+
+// A pair, a product with labels, a record and a sum of the unit.
+let products := (
+  id := "EFF.STAGE.615",
+  source := raw """
+    let point := (
+      x : u32,
+      y : u8
+    )
+
+    let shape := (
+      | circle u32
+      | corner point
+      | empty
+    )
+
+    let area : point -> shape -> u32 -> u32 :=
+      | p s -> (
+        | x -> (
+          match s with
+            | circle r -> r * x + p.x
+            | corner q -> q.x + u32 q.y + x + u32 p.y
+            | empty    -> p.x
+        )
+      )
+
+    let far : (u32, u64) -> (n : u32, s : str) -> u32 -> u64 :=
+      | (a, b) q -> (| x -> u64 (a + x + q.n + str.len q.s) + b)
+
+    let main : () -> (u32, u32, u32, u64) :=
+      | () -> (
+        let f : u32 -> u32 := comptime (area (point (x := 1, y := 200)) (circle 3));
+        let g : u32 -> u32 := comptime (
+          area (point (x := 1, y := 200)) (corner (point (x := 5, y := 6)))
+        );
+        let h : u32 -> u32 := comptime (area (point (x := 1, y := 200)) empty);
+        let i : u32 -> u64 := comptime (far (2, 5000000000) (n := 10, s := "abc"));
+        (f 4, g 4, h 4, i 1)
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (status := pass, value := "(13, 215, 1, 5000000016)", native := pass),
+)
+
+// A none, an ok and an err tell a part of their type. The inputs write the rest.
+let sides := (
+  id := "EFF.STAGE.616",
+  source := raw """
+    let make : option u64 -> result u8 u64 -> u64 -> u64 :=
+      | o r -> (
+        | x -> (
+          let a := match o with
+            | some v -> v
+            | none   -> 1;
+          let b := match r with
+            | ok v  -> u64 v
+            | err e -> e;
+          a + b + x
+        )
+      )
+
+    let main : () -> (u64, u64) :=
+      | () -> (
+        let f : u64 -> u64 := comptime (make none (ok 250));
+        let g : u64 -> u64 := comptime (make (some 5000000000) (err 6000000000));
+        (f 4, g 4)
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (status := pass, value := "(255, 11000000004)", native := pass),
+)
+
+// A text, octets and an array of records, which each call takes.
+let texts := (
+  id := "EFF.STAGE.617",
+  source := raw """
+    let item := (
+      n   : u64,
+      tag : option u8
+    )
+
+    let pick : array item 2 -> fin 2 -> u64 :=
+      | xs i -> xs[i].n
+
+    let of_items : array item 2 -> fin 2 -> u64 :=
+      | xs -> (| i -> pick xs i)
+
+    let of_text : str -> u32 -> str :=
+      | s -> (
+        | x -> (
+          match x with
+            | 0 -> s
+            | _ -> "other"
+        )
+      )
+
+    let of_octets : bytes -> u32 -> u8 :=
+      | b -> (
+        | i -> (
+          match i with
+            | _ when i < slice.len b -> b[i]
+            | _                      -> 7
+        )
+      )
+
+    let main : () -> (u64, u64, str, str, u8, u8) :=
+      | () -> (
+        let f : fin 2 -> u64 := comptime (
+          of_items [item (n := 5000000000, tag := none), item (n := 2, tag := some 3)]
+        );
+        let g : u32 -> str := comptime (of_text "a\"b");
+        let h : u32 -> u8  := comptime (of_octets (bytes "a\xff"));
+        (f 0, f 1, g 0, g 1, h 1, h 5)
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (
+    status := pass,
+    value  := "(5000000000, 2, \"a\\\"b\", \"other\", 255, 7)",
+    native := pass,
+  ),
+)
+
+// A clause holds a function, a part of a call or a clause like itself.
+let functions := (
+  id := "EFF.STAGE.618",
+  source := raw """
+    let twice : (u32 -> u32) -> u32 -> u32 :=
+      | f -> (| x -> f (f x))
+
+    let add : u32 -> u32 -> u32 :=
+      | a b -> a + b
+
+    let scale : u32 -> u32 -> u32 :=
+      | k -> (| x -> x * k)
+
+    let inc : u32 -> u32 :=
+      | x -> x + 1
+
+    let main : () -> (u32, u32, u32, u32) :=
+      | () -> (
+        let f : u32 -> u32 := comptime (twice inc);
+        let g : u32 -> u32 := comptime (twice (add   40));
+        let h : u32 -> u32 := comptime (twice (scale 3));
+        let i : u32 -> u32 := comptime (twice (twice (twice inc)));
+        (f 1, g 1, h 2, i 1)
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (status := pass, value := "(3, 81, 18, 9)", native := pass),
+)
+
+// What a let and an arm bind has no type in the source. The number tells its own.
+let locals_of_makers := (
+  id := "EFF.STAGE.619",
+  source := raw """
+    let sum : u64 -> u64 -> u64 :=
+      | n -> (
+        let t := n * 2;
+        let u : u64 := n + 1;
+        (| x -> x + t + u)
+      )
+
+    let inside : option u64 -> u64 -> u64 :=
+      | o -> (
+        match o with
+          | some n -> (| x -> x + n)
+          | none   -> (| x -> x)
+      )
+
+    let main : () -> (u64, u64, u64) :=
+      | () -> (
+        let f : u64 -> u64 := comptime (sum 5000000000);
+        let g : u64 -> u64 := comptime (inside (some 5000000000));
+        let h : u64 -> u64 := comptime (inside none);
+        (f 1, g 1, h 1)
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (status := pass, value := "(15000000002, 5000000001, 1)", native := pass),
+)
+
+// The type at the use tells what a stands for: 250 + 10 mod 256, then 7 * 5000000000.
+let letters := (
+  id := "EFF.STAGE.620",
+  source := raw """
+    let keep : a -> u32 -> a :=
+      | v -> (| _ -> v)
+
+    let main : () -> (u8, u64, u32) :=
+      | () -> (
+        let f : u32 -> u8  := comptime (keep 250);
+        let g : u32 -> u64 := comptime (keep 7);
+        let h : u32 -> str := comptime (keep "abc");
+        (f 1 + 10, g 1 * 5000000000, str.len (h 1))
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (status := pass, value := "(4, 35000000000, 3)", native := pass),
+)
+
+// Clauses with other constants share a table, come from arms and go to a function.
+let kept := (
+  id := "EFF.STAGE.621",
+  source := raw """
+    let scale : u32 -> u32 -> u32 :=
+      | k -> (| x -> x * k)
+
+    let table : array (u32 -> u32) 3 := comptime [scale 2, scale 3, scale 5]
+
+    let pick : bool -> u32 -> u32 :=
+      | b -> (
+        match b with
+          | true  -> comptime (scale 7)
+          | false -> comptime (scale 11)
+      )
+
+    let apply : (u32 -> u32) -> u32 -> u32 :=
+      | f x -> f x
+
+    let main : () -> (u32, u32, u32, u32, u32, u32) :=
+      | () -> (
+        table[0] 1,
+        table[1] 1,
+        table[2] 1,
+        pick true  1,
+        pick false 1,
+        apply (comptime (scale 13)) 1
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (status := pass, value := "(2, 3, 5, 7, 11, 13)", native := pass),
+)
+
+// The clause has stages of its own, and k there is the unit's: 2 * 5 + 4 * 3 + 2 * 7.
+let stage_inside := (
+  id := "EFF.STAGE.622",
+  source := raw """
+    let k := u32 3
+
+    let make : u32 -> u32 -> u32 :=
+      | k -> (
+        | x -> (
+          let g : u32 -> u32 := comptime (scale 7);
+          x * k + comptime (by_unit 4) + g x
+        )
+      )
+
+    let by_unit : u32 -> u32 :=
+      | y -> y * k
+
+    let scale : u32 -> u32 -> u32 :=
+      | k -> (| x -> x * k)
+
+    let main : () -> u32 :=
+      | () -> (
+        let f : u32 -> u32 := comptime (make 5);
+        f 2
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (status := pass, value := "36", native := pass),
+)

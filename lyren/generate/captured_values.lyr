@@ -1,0 +1,72 @@
+// Clauses that a build made while locals of their maker were in scope, as the value of
+// comptime (make 5) for
+//
+//   let make : u32 -> u32 -> u32 := | k -> (| x -> x * k)
+//
+// Request K writes the bindings of those locals before a reference to the clause, see
+// lyren/interpret/captured_literals.lyr. Each of them is a constant, so the function
+// value holds no word: its shape names the literal in a part of type (), and the body
+// binds them itself. No value of a call goes there, so what they own ends with the call,
+// and a local at the use has no way in, since a function starts with none.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes)
+
+let captured_value : bytes -> bytes -> u32 -> (u32, u32) :=
+  | g b node -> (
+    let at     := node_start b node;
+    let origin := clause_origin b (last_sibling b (first_child b node));
+    match origin with
+      | 0 -> failed_pair (lacking g lacking_tree at)
+      | _ -> (
+        let draft := new_shape g origin environment_open;
+        let _     := store_word g (draft + 12) 1;
+        let _     := store_word g (draft + 16) 1;
+        let _     := store_word g (draft + 20) node;
+        let _     := store_word g (draft + 24) type_unit;
+        (close_shape g draft at, 0)
+      )
+  )
+
+// The literal whose bindings the body of an instance needs, or zero.
+let captured_literal : bytes -> bytes -> u32 -> u32 :=
+  | g b index -> captured_in g b (clause_type g b index)
+
+let captured_in : bytes -> bytes -> u32 -> u32 :=
+  | g b ty -> match is_function ty with
+    | false -> 0
+    | true  -> match load_word g (shape_of ty + 12) with
+      | 0 -> 0
+      | _ -> (
+        let name := load_word g (shape_of ty + 20);
+        match node_kind b name = tree_captured with
+          | true  -> name
+          | false -> 0
+      )
+
+// The part of the shape is a local too, which nothing spells, since what a clause holds
+// is told by its place among the locals, see root_from_outside. It takes no parameter.
+let name_captured : bytes -> bytes -> u32 -> u32 :=
+  | g b index -> (
+    let literal := captured_literal g b index;
+    let _       := push_local g b literal type_unit 0 0 (node_start b literal);
+    0
+  )
+
+// An input hides a local of the same name around its clause.
+let bind_captured : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | g b literal inputs body -> match literal with
+    | 0 -> 0
+    | _ -> bind_constants g b (first_child b literal) inputs body
+
+let bind_constants : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | g b binding inputs body -> match true with
+    | _ when generation_failed g -> 0
+    | _ when opposite (node_kind b binding = tree_binding) -> 0
+    | _ -> (
+      let name := first_child b (first_child b binding);
+      let _    := match binds_name g b inputs name with
+        | true  -> false
+        | false -> bind_element g b binding body;
+      bind_constants g b (next_sibling b binding) inputs body
+    )
