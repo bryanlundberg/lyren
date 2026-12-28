@@ -57,6 +57,7 @@ The [value programs](README.md#value-programs), output, checks and evaluation.
 | text_hole_str | A literal with holes for a str input. | unsupported expression |
 | text_built | 256 turns that build the 256 texts the runtime holds. | 256 logs, then `value 0` |
 | text_growth | 250 texts that each go on in the room of the one before. | `value 251` |
+| text_reuse | Each of 201 strings grows past 64 bytes before the previous one ends. | `<1>` followed by the digits 8 down to 1, each with `abcdefgh` |
 | text_shared | Two texts that start with the same one, and one that starts with a part. | `value ("ab10", "ab10c", "ab10d", "b1!", "b1!-7-922337203685477580818446744073709551615")` |
 | signed_texts | Functions whose signatures type their clauses, as RUN.UNIT.024. | `value "(((((((((((((((x)))))))))))))))"` |
 | signed_word | Signatures of a word and of the unit input. | `value 4` |
@@ -529,10 +530,9 @@ wide_joined and wide_payload as the generator does and leaves wide_twice and
 wide_word unsupported. The `.out` files of the
 wide programs hold numbers worked out with integers of any size.
 It does not read the recursion of text_built.
-It accepts signed_texts and signed_word, whose runs
-give the same values, signed_effects, signed_fail and signed_row_fail, whose
-runs give the same value and logs, signed_row, whose run gives the same value and logs, and
-signed_diverge, whose run reaches limit 7. It rejects
+It accepts text_reuse, signed_texts, signed_word, signed_effects, signed_fail,
+signed_row_fail and signed_row, whose runs give the same values and logs.
+It accepts signed_diverge, whose run reaches limit 7. It rejects
 signed_input and signed_result for type, the first at its input, which the
 generator leaves unsupported at the signature, and the second at the same
 offset. It accepts bool_order, bool_less, bool_chain,

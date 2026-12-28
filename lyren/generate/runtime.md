@@ -118,9 +118,10 @@ and one left reserved at the end is a fault too.
 - **Records.** A free record has 4,294,967,295 as its length. The table takes no more
   records than the most texts that lived at once.
 - **Growth.** `"${made}…"` at the last use of `made` keeps the room and the record of `made`
-  if the new text still fits the room, or if no other text lies behind it. Otherwise it
-  moves to a room of the next size, so a loop that adds to the end of a text seldom copies
-  all of it. The new part is written behind all rooms first and needs free space there.
+  if the new text still fits. The last room can grow in place, but a free room of the
+  new size comes first. [text_reuse](../../tests/compiler/placement/values/text_reuse.lyr)
+  keeps one text while building the next. The two take turns in the same two rooms.
+  The new part is written behind all rooms first and needs free space there.
 - **Tests.** The runtime of a test writes `#` over the bytes of a text that ends, and
   a read by its old key is `a text is read behind its end`, until a new text takes the
   record.
