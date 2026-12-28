@@ -333,8 +333,9 @@ value. Status 1 means it failed and already dropped what it held.
 - **Comparing texts.** An order calls `text_order`, which gives 0, 1 or 2, and an
   equality calls `text_same`, which first compares the words and the lengths. Two `str`
   take `part_order` and `part_same`, which read four bytes at a time. Only the first
-  word that differs, or fewer than four bytes, take a step for each byte. A literal
-  beside a `str` lends its text on either side.
+  word that differs, or fewer than four bytes, take a step for each byte. `part_same`
+  only compares the lengths and leaves the rest to `octets_same`, so Coda copies it to its
+  calls. A literal beside a `str` lends its text on either side.
 - **Holes.** A literal with holes makes a new `string` each time it runs,
   each hole's value rendered between its fragments, as chapter 14 asks.
   The values come first, left to right. Then
