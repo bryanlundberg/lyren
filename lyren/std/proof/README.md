@@ -1,13 +1,32 @@
 # Proofs
 
-Proofs that a program can pass on as values.
+Proofs that a program can pass on as values. The files about paths, propositions, sets
+and subsets are modules for the [dependent checker](../../compiler/dependent/modules.md).
+A proof imports them by name:
+
+```lyren
+let env.core.num.(nat)
+let env.core.proof.(refl)
+let env.core.universe.(type)
+let env.std.proof.set.(nat_set)
+let env.std.proof.subset.(member, same, subset)
+
+let roots : nat -> subset nat :=
+  | m x -> (x * x = m, nat_set (x * x) m)
+
+let three : member (roots 9) := (3, refl)
+
+let only_once : ∀ (x : member (roots 9)) -> x.0 = 3 -> x = three :=
+  | x p -> same (roots 9) x three p
+```
+
+The files about numbers and words are no modules yet. Put them in front of a program,
+as [below](#laws-of-machine-words).
 
 ## Proofs about paths
 
-[path.lyr](path.lyr) holds the first proofs for the
-[dependent checker](../../compiler/dependent/paths.md). The package build
-skips it. Each one is an ordinary function over `elim`, so the kernel has
-no rule for it.
+[path.lyr](path.lyr) holds the first proofs about [paths](../../compiler/dependent/paths.md).
+Each one is an ordinary function over `elim`, so the kernel has no rule for it.
 
 | Name | Input | Result |
 | --- | --- | --- |
@@ -21,18 +40,63 @@ no rule for it.
 `transport (cong f h) w` takes a value `w` of `f x` to `f y`, so a proof
 about two numbers changes the type of a value that they index. The
 [example](../../../tests/dependent/path/carry.lyr) reads a reply to one
-version of a protocol as a reply to another. The fragment has no imports,
-so put the library before the program:
-
-```sh
-cat lyren/std/proof/path.lyr tests/dependent/path/carry.lyr > unit.lyr
-lyr check --dependent unit.lyr
-```
+version of a protocol as a reply to another.
 
 Along `refl` each function reduces to its input. A path is used once and
 stays at run time unless it reduces, so an `@ 0` path cannot be an input
 of `transport` (E49). A bare `refl` gives no path type to an argument.
 Name it first, as in `let same : bool = bool := refl`.
+
+## Propositions
+
+[prop.lyr](prop.lyr) has the first levels of homotopy, for the types of every universe.
+Nothing here is a new rule. The definitions are those of
+[chapter 48](../../.x/spec/48-mathematical-foundations.md).
+
+| Name | Meaning |
+| --- | --- |
+| `is_contr a` | One element, and a path from it to each other one |
+| `is_prop a` | A path between any two elements |
+| `is_set a` | Any two paths between the same elements are equal |
+| `hprop u` | A type of the level `u` with a proof that it is a proposition, as `(carrier, unique)` |
+
+| Law | What it gives |
+| --- | --- |
+| `of_contr c`, `set_of_prop h` | `is_prop a` from `is_contr a`, and `is_set a` from `is_prop a` |
+| `unique a` | `is_prop a` is itself a proposition |
+| `functions b h`, `pairs b h k` | Functions into propositions, and pairs of them, are propositions |
+| `over b h p s t` | A path over `p` from `s` to `t` in a family `b` of propositions |
+| `equal_types h k f g`, `equal p q f g` | Two propositions are equal if each one follows from the other one |
+| `by_constant x k same` | All paths from `x` are equal if a function `k` on them is constant |
+
+`equal_types` is a path made by [`ua`](../../compiler/dependent/paths.md#equal-types), so a
+transport along it applies the map. The laws that give a path between two paths are
+opaque. No program computes with one, and a statement that uses it stays small.
+
+## Sets
+
+[set.lyr](set.lyr) proves that a type is a set if its equality can be decided. `decision a`
+is `yes` with a proof of `a` or `no` with a proof that there is none. `decides a` decides
+`x = y` for all elements, and `of_decision` turns that into `is_set a`. `nat_decided` and
+`nat_set` are both for the natural numbers.
+
+## Subsets
+
+[subset.lyr](subset.lyr) describes a subset by a proposition for each element.
+
+| Name | Meaning |
+| --- | --- |
+| `subset a` | `a -> hprop u`, for a type `a` of the level `u` |
+| `member s` | An element with the proof that it is in `s` |
+| `within s t` | Every element of `s` is in `t` |
+| `same s x y p` | Two members are equal if their elements are, whatever their proofs are |
+| `equal s t f g` | Two subsets are equal if each one lies in the other one |
+
+`same` gives a path. `refl` does not prove the equation, since the proofs of a proposition
+do not convert. [The programs](../../../tests/dependent/library/transcript.txt) have both.
+One of them proves that excluded middle for a level makes its propositions
+[small](../../../tests/dependent/library/resized.lyr). The hypothesis is an input there, and
+the library assumes neither.
 
 ## Laws of numbers
 

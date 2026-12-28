@@ -4,7 +4,7 @@ A dependent file imports others at its top, as a file of the full dialect does:
 
 ```lyren
 let env.core.universe.(type)
-let env.std.proof.(path, path.(symm))
+let env.std.(proof.path, proof.path.(symm))
 
 let back : ∀ {a : type 0} {x y : a} -> x = y -> y = x :=
   | h -> symm h

@@ -1,0 +1,123 @@
+// Propositions and sets: types whose elements, or the paths between them, are all equal.
+// Each law is an ordinary function, so the kernel has no rule for it. Those that give a
+// path between two paths are opaque: no program computes with one, and a claim that uses
+// one stays small.
+let env.core.path.(path, ua)
+let env.core.proof.(elim, refl)
+let env.core.universe.(level, max, type)
+let env.std.proof.path.(symm, trans)
+
+// One element, and a path from it to each other one.
+let {pub} is_contr : ∀ {u : level} -> type u -> type u :=
+  | a -> (x : a, ∀ (y : a) -> x = y)
+
+// Any two elements are equal. So one of them only says that the type has an element.
+let {pub} is_prop : ∀ {u : level} -> type u -> type u :=
+  | a -> ∀ (x y : a) -> x = y
+
+// Any two proofs of one equation are equal.
+let {pub} is_set : ∀ {u : level} -> type u -> type u :=
+  | a -> ∀ (x y : a) -> is_prop (x = y)
+
+// A type of the level u with the proof that it is a proposition.
+let {pub} hprop : ∀ (u : level) -> type (u + 1) :=
+  | u -> (carrier : type u, unique : is_prop carrier)
+
+let {pub} of_contr : ∀ {u : level} {a : type u} -> is_contr a -> is_prop a :=
+  | c x y -> trans (symm (c.1 x)) (c.1 y)
+
+// Two elements over the ends of a path have a path over it, if the family b has only
+// propositions.
+let {pub} over :
+  ∀ {u v : level} {a : type u} (b : a -> type v) -> (∀ (x : a) -> is_prop (b x)) ->
+    ∀ {x y : a} (p : x = y) (s : b x) (t : b y) -> path {| i -> b (p i)} s t :=
+  | b h p s ->
+    elim (
+      | (z : a) (q : x = z) -> ∀ (t : b z) -> path {| i -> b (q i)} s t
+    ) (| (t : b x) -> h x s t) p
+
+let undone :
+  ∀ {u : level} {a : type u} {x y : a} (p : x = y) -> trans (symm p) p = refl := opaque
+  | p ->
+    elim (
+      | (z : a) (q : x = z) -> trans (symm q) q = refl
+    ) refl p
+
+// The way back along k x refl. Every path p from x is this one and then k y p, whatever k
+// does.
+let first :
+  ∀ {u : level} {a : type u} (x : a) (k : ∀ (z : a) -> x = z -> x = z) -> x = x :=
+  | x k -> symm (k x refl)
+
+let detour :
+  ∀ {u : level} {a : type u} (x : a) (k : ∀ (z : a) -> x = z -> x = z) {y : a}
+      (p : x = y) ->
+    trans (first x k) (k y p) = p := opaque
+  | x k p ->
+    elim (
+      | (z : a) (q : x = z) -> trans (first x k) (k z q) = q
+    ) (undone (k x refl)) p
+
+let behind :
+  ∀ {u : level} {a : type u} {x : a} (b : x = x) {y : a} {p q : x = y} -> p = q ->
+    trans b p = trans b q := opaque
+  | b e i -> trans b (e i)
+
+// So all paths from x are equal if some k gives the same one for all.
+let {pub} by_constant :
+  ∀ {u : level} {a : type u} (x : a) (k : ∀ (z : a) -> x = z -> x = z) ->
+    (∀ (z : a) (p q : x = z) -> k z p = k z q) -> ∀ (y : a) -> is_prop (x = y) := opaque
+  | x k same y p q ->
+    trans (symm (detour x k p)) (
+      trans (behind (first x k) (same y p q)) (detour x k q)
+    )
+
+let {pub} set_of_prop : ∀ {u : level} {a : type u} -> is_prop a -> is_set a := opaque
+  | h x ->
+    by_constant x (| (z : a) (p : x = z) -> h x z) (| (z : a) (p q : x = z) -> refl)
+
+// Any two proofs that a type is a proposition are equal.
+let {pub} unique : ∀ {u : level} (a : type u) -> is_prop (is_prop a) := opaque
+  | a f g i x y -> set_of_prop f x y (f x y) (g x y) i
+
+let {pub} functions :
+  ∀ {u v : level} {a : type u} (b : a -> type v) -> (∀ (x : a) -> is_prop (b x)) ->
+    is_prop (∀ (x : a) -> b x) :=
+  | b h f g i x -> h x (f x) (g x) i
+
+let {pub} pairs :
+  ∀ {u v : level} {a : type u} (b : a -> type v) -> is_prop a ->
+    (∀ (x : a) -> is_prop (b x)) -> is_prop (x : a, b x) :=
+  | b h k s t i -> (h s.0 t.0 i, over b k (h s.0 t.0) s.1 t.1 i)
+
+// The two proofs that ua wants of the maps, see lyren/compiler/dependent/paths.md. Both
+// hold since any two elements of a and of b are equal.
+let fits :
+  ∀ {u : level} {b : type u} (k : is_prop b) {a : type u} (f : a -> b) (g : b -> a)
+      (y : b) (x : a) (q : y = f x) (r : g y = x) ->
+    path {| i -> y = f (r i)} (k y (f (g y))) q := opaque
+  | k f g y x q r ->
+    over (| (z : a) -> y = f z) (
+      | (z : a) -> set_of_prop k y (f z)
+    ) r (k y (f (g y))) q
+
+// Two propositions are equal types if each one follows from the other one.
+let {pub} equal_types :
+  ∀ {u : level} {a : type u} -> is_prop a -> ∀ {b : type u} -> is_prop b ->
+    (a -> b) -> (b -> a) -> a = b :=
+  | h k f g ->
+    ua f g (| (y : b) -> k y (f (g y))) (| (y : b) (x : a) (q : y = f x) -> h (g y) x) (
+      | (y : b) (x : a) (q : y = f x) -> fits k f g y x q (h (g y) x)
+    )
+
+let over_types :
+  ∀ {u : level} (p q : hprop u) (e : p.0 = q.0) ->
+    path {| i -> is_prop (e i)} p.1 q.1 := opaque
+  | p q e -> over (| (a : type u) -> is_prop a) unique e p.1 q.1
+
+let {pub} equal :
+  ∀ {u : level} (p q : hprop u) -> (p.0 -> q.0) -> (q.0 -> p.0) -> p = q :=
+  | p q f g i -> (
+    equal_types p.1 q.1 f g i,
+    over_types p q (equal_types p.1 q.1 f g) i
+  )

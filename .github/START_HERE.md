@@ -55,6 +55,12 @@ The document gives target observations and priorities. The first steps are
 homotopy-level library evidence, subtype extensionality and schema-aware
 assumptions and trust metadata, alongside kernel mechanization. No new
 executable behavior or new kernel equation is claimed by this decision.
+[Issue 4838](https://github.com/ubugeeei-prod/lyren/issues/4838) compares the
+direction with the checker and has the steps in order. The homotopy levels,
+paths over propositions and subset extensionality are a
+[library](../lyren/std/proof/README.md#propositions) now, without a new rule.
+Next: a proof of `is_prop` found by the structure of the type, and levels that
+wait for the argument that determines them.
 
 Observed on 25 December 2026 at `0a8ec7748`. Main moves every few minutes, so
 repeat an observation before you build on it. Each guide lists its gaps,
