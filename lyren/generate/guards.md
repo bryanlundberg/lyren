@@ -36,9 +36,11 @@ lacks one. A text in a pattern, as in `name "lyr"`, is a guard here too.
   variables of the group end with it, so a long row of guards nests nothing.
 - **A `mut` input.** In clauses such as `| p i when i < p.n -> …` with `p : mut held`
   the name `p` is the place, and the match takes nothing out of it. So each guard reads
-  what lies there, and the clause that wins may write it. A numeral for such
-  an input beside a clause that names it, as in `| 0 i -> …` and `| n i -> …`, is
-  unsupported `expression`.
+  what lies there, and the clause that wins may write it. A numeral for such an input
+  of an integer of one word, as in `| 0 i -> …` beside `| n i -> …`, is what the place
+  holds when the clause is tried: `number_arms` reads it with `cell_read`, see
+  `number_place` in [matches.lyr](matches.lyr). A numeral for the place of anything
+  else is unsupported `expression`.
 - **Values that copy.** A guard may use an array, or a value whose owners are all
   arrays, by value: `| q when head q = 0 -> …` gives `head` a copy, and the arm still has
   the value. Where a loan gives the subject, `q` is a loan as well. A match on an array
