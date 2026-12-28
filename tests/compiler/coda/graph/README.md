@@ -39,7 +39,10 @@ has an answer. For the module `stretched`, [stretched.lyr](stretched.lyr) writes
 and bytes far behind the start of a function, at both sides of the most that a pass
 takes. It also writes a function with so many values that a pass with tables behind its
 room would change what `dead` knows about other functions, and `~ TEXT` asks for a
-module that still has TEXT. With a `q` before the number, each function has 4,095
+module that still has TEXT. With an `e`, `fold` makes a function of that many cells
+longer by two. The new code of `e65533` takes all the space that a function has. Up to
+`e65529` the [copy](../../../../coda/graph/plain.lyr) asks for space once for the whole
+row. With a `q` before the number, each function has 4,095
 divisions on one branch and 4,096 remainders on the other. All divisions, including one
 in the entry block, have the same hash. The first lookup must discard the whole sibling
 branch once and keep the entry quotient for the last lookup. With an `i` the number

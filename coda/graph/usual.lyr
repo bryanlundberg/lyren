@@ -15,10 +15,20 @@ let env.package.graph.flow
 let env.package.graph.homes
 
 // Go on up to another instruction, an ending or one that breaks a rule or could, and
-// return its place and index and the next value. The loop calls nothing, so all that it
-// needs stays in registers.
+// return its place and index and the next value.
 let {pub} ones : bytes -> u32 -> u32 -> u32 -> u32 -> (u32, u32, u32) :=
-  | b n at index values -> (
+  | b n at index values -> ones_with b n (states_both b) at index values
+
+// Whether the module states a memory and room for frames, as one of a program does.
+let states_both : bytes -> bool :=
+  | b -> match cells.load4 b places.memory with
+    | 0 -> false
+    | _ -> 0 < cells.load4 b places.room
+
+// The loop calls nothing but `dominates`, so most that it needs stays in registers. A charge
+// comes first, since it takes no word and many blocks have several.
+let ones_with : bytes -> u32 -> bool -> u32 -> u32 -> u32 -> (u32, u32, u32) :=
+  | b n stated at index values -> (
     let cells4 := cells.load4 b at;
     let op     := cells4 % 256;
     let length := get (b, places.lengths + cells4 % 512);
@@ -27,52 +37,50 @@ let {pub} ones : bytes -> u32 -> u32 -> u32 -> u32 -> (u32, u32, u32) :=
       | _ when values = places.value_room -> (at, index, values)
       | 0 -> (
         let _ := homes.set b values n (cells4 % 65536 / 256);
-        ones b n (at + length) (index + 1) (values + 1)
+        ones_with b n stated (at + length) (index + 1) (values + 1)
       )
-      | _ when is_usual b op -> (
+      | _ when op - 35 < 3 -> match stated with
+        | true  -> ones_with b n stated (at + 6) (index + 1) values
+        | false -> (at, index, values)
+      | _ when is_usual stated op -> (
         let left  := type_here b n values (cells4 / 65536);
         let right := match length with
           | 6 -> cells.load b (at + 4) |> type_here b n values
           | _ -> left;
-        let type := match op with
-          | _ when op < 18 -> left % 2
-          | 18             -> 1
-          | _              -> 0;
-        let gift := get (b, places.gifts + op + 256 * type);
-        match left + 256 * right with
-          | _ when left + 256 * right = 257 * type -> (
-            let _ := match op with
-              | _ when op < 21 -> put (b, at + 1, type)
+        match op with
+          | _ when op < 21 -> (
+            let type := match op with
+              | _ when op < 18 -> left % 2
+              | 18             -> 1
               | _              -> 0;
-            match gift with
-              | _ when gift = words.no_value ->
-                ones b n (at + length) (index + 1) values
-              | _ -> (
-                let _ := homes.set b values n gift;
-                ones b n (at + length) (index + 1) (values + 1)
+            match left + 256 * right with
+              | _ when left + 256 * right = 257 * type -> (
+                let gift := get (b, places.gifts + op + 256 * type);
+                let _    := put (b, at + 1, type);
+                let _    := homes.set b values n gift;
+                ones_with b n stated (at + length) (index + 1) (values + 1)
               )
+              | _                                      -> (at, index, values)
           )
-          | _                                      -> (at, index, values)
+          | _ when 0 < left + right -> (at, index, values)
+          | _ when op - 27 < 2 -> (
+            let _ := homes.set b values n 0;
+            ones_with b n stated (at + length) (index + 1) (values + 1)
+          )
+          | _                  -> ones_with b n stated (at + length) (index + 1) values
       )
-      | _ when op - 35 < 3   -> match is_usual b 27 with
-        | true  -> ones b n (at + 6) (index + 1) values
-        | false -> (at, index, values)
-      | _                    -> (at, index, values)
+      | _                         -> (at, index, values)
   )
 
-// Whether an operation takes one or two words and needs nothing that the module does not
-// state.
-let is_usual : bytes -> u32 -> bool :=
-  | b op -> match op with
-    | _ when op < 21 -> true
-    | 31             -> true
-    | _ when cells.load4 b places.memory = 0 -> false
-    | _ when cells.load4 b places.room = 0   -> false
-    | 27 -> true
-    | 28 -> true
-    | 33 -> true
-    | 34 -> true
-    | _  -> false
+// Whether an operation takes one or two words. Those on the memory need a module that
+// states both.
+let is_usual : bool -> u32 -> bool :=
+  | stated op -> match op with
+    | _ when op < 21     -> true
+    | _ when op - 33 < 2 -> stated
+    | _ when op - 27 < 2 -> stated
+    | 31                 -> stated
+    | _                  -> false
 
 // The type of an input if a look shows that block n can see it, or else no type.
 let type_here : bytes -> u32 -> u32 -> u32 -> u32 :=

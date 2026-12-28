@@ -79,18 +79,31 @@ let effects : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | b at last v waiting -> match at with
     | _ when at = last -> waiting
     | _ -> (
-      let op   := code.operation b at;
-      let more := match op with
-        | _ when op - 4 < 4 -> match has_to_stay b at v with
-          | true  -> (
-            let _ := stand.mark_live b v;
-            need_all b (at + 2) (at + 6) waiting
-          )
-          | false -> waiting
-        | _ when words.is_plain op -> waiting
-        | _                        -> effect b at v waiting;
-      let (next, behind) := code.step b at v;
-      effects b next last behind more
+      let cell := cells.load b at;
+      let op   := cell % 256;
+      match op with
+        | _ when op - 4 < 4 -> (
+          let more := match has_to_stay b at v with
+            | true  -> (
+              let _ := stand.mark_live b v;
+              need_all b (at + 2) (at + 6) waiting
+            )
+            | false -> waiting;
+          effects b (at + 6) last (v + 1) more
+        )
+        | _ when words.is_common op ->
+          effects b (at + code.length_of b cell) last (v + 1) waiting
+        | _ when words.is_charge op -> effects b (at + 6) last v waiting
+        | _ when op - 27 < 19 -> (
+          let next := at + code.length_of b cell;
+          let more := act b at next v waiting;
+          effects b next last (v + code.gives b at) more
+        )
+        | _ -> (
+          let more := effect b at v waiting;
+          let (next, behind) := code.step b at v;
+          effects b next last behind more
+        )
     )
 
 // Whether the instruction that defines v stays because it may trap. It does not if an earlier
@@ -120,13 +133,7 @@ let effect : bytes -> u32 -> u32 -> u32 -> u32 :=
     | words.calling  -> match cells.load b (at + 2) |> summary.is_pure_total b with
       | true  -> waiting
       | false -> need_list b (at + 4) waiting
-    | words.acting   -> match code.operation b at with
-      | 30 -> waiting
-      | _ when stand.is_settled b at -> waiting
-      | _ -> (
-        let _ := keep b v (code.defined b at);
-        need_all b (at + 2) (code.after b at) waiting
-      )
+    | words.acting   -> act b at (code.after b at) v waiting
     | words.charging -> waiting
     | words.on_vectors  -> waiting
     | words.on_floats   -> match at with
@@ -148,6 +155,17 @@ let effect : bytes -> u32 -> u32 -> u32 -> u32 :=
     )
     | words.joining  -> need b (at + 2) waiting
     | words.formless -> waiting
+
+// An action stays with its inputs, unless an earlier pass settled it. To read what room is
+// left does nothing.
+let act : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b at next v waiting -> match code.operation b at with
+    | 30 -> waiting
+    | _ when stand.is_settled b at -> waiting
+    | _ -> (
+      let _ := keep b v (code.gives b at);
+      need_all b (at + 2) next waiting
+    )
 
 // The results of an instruction that stays in any case.
 let keep : bytes -> u32 -> u32 -> u32 :=

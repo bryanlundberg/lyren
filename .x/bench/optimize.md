@@ -141,3 +141,25 @@ What went wrong on the way:
   took 30 percent more instructions. Now such a sum has [few steps](../../coda/graph/graft.lyr).
 - **Two results.** `cas` gives two values, and the new walk of `share` counted one. The
   comparison of the bytes found it.
+
+## One look at an instruction · 2026-12-28
+
+The compiler before is the one of `60dfddf86`. The answers are the same, byte for byte. The table
+has the instructions that callgrind counts for `optimize` as code for x86-64 Linux, in
+millions. The first three rows are what `lyr build` sent for [havlak](awfy/havlak.lyr) and
+for the [physics engine](../../lyren/examples/realworld/physics/README.md), and the others
+are requests for tools of the compiler, counted from 0.
+
+| Request | Before | After | |
+| --- | ---: | ---: | ---: |
+| havlak, 58,797 bytes, all passes | 322.5 | 308.2 | -4.4 % |
+| havlak, 44,371 bytes, from `frames` on | 143.6 | 139.2 | -3.1 % |
+| physics, 51,233 bytes, all passes | 284.4 | 276.5 | -2.8 % |
+| `lsp_check`, request 20 | 366.6 | 359.0 | -2.1 % |
+| `next_generate`, request 8 | 544.1 | 530.9 | -2.4 % |
+| `next_generate`, request 30 | 374.9 | 367.0 | -2.1 % |
+
+The verifier, the copy with new numbers, `fold`, `dead`, `ranges` and `thread` read the cell
+of an instruction once and go past the usual kinds first. The copy asks for space once for a
+row of instructions. `cells.copy` does four loads and then four stores, which need two checks
+of bounds in place of eight. Each part that stayed saves at least 0.2 % of the first row.

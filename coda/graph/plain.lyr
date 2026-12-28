@@ -179,12 +179,18 @@ let new_number : bytes -> u32 -> u32 :=
     )
 
 // Write the instructions from one place on, as far as they only compute a value or stay as
-// they are. Return the first other place there and the value that it can define, then the
-// end of the new code and the value that comes next there. Nothing stands around any
-// instruction, see stand.is_in_place.
-let {pub} all : bytes -> u32 -> u32 -> u32 -> u32 -> (u32, u32, u32, u32) :=
-  | b from first out next -> (
-    let (at, v, to, value) := usual_ones b from first out next;
+// they are, in front of the ending at `stop`. Return the first other place there and the
+// value that it can define, then the end of the new code and the value that comes next
+// there. Nothing stands around any instruction, see stand.is_in_place.
+let {pub} all :
+  bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> (u32, u32, u32, u32) :=
+  | b stop from first out next -> (
+    // None of these instructions becomes longer, so the row ends at this place at the
+    // latest. A store in usual_ones writes up to 6 bytes behind its own instruction, half
+    // of the 12 that `is_near` asks for.
+    let (at, v, to, value) := match pen.is_near b (out + stop - from) with
+      | true  -> (from, first, out, next)
+      | false -> usual_ones b from first out next;
     let name := cells.load b at;
     let last := at + get (b, places.lengths + name % 512);
     match name % 256 with
@@ -193,29 +199,28 @@ let {pub} all : bytes -> u32 -> u32 -> u32 -> u32 -> (u32, u32, u32, u32) :=
           let behind := code.after b last;
           let (middle, new) := instruction b last behind (v + 1) to value;
           let (end, more)   := instruction b at last v middle new;
-          all b behind (v + 2) end more
+          all b stop behind (v + 2) end more
         )
         | _ -> (
           let (end, more) := instruction b at last v to value;
-          all b last (v + 1) end more
+          all b stop last (v + 1) end more
         )
       | _ when words.is_plain (name % 256) -> (
         let (end, more) := instruction b at last v to value;
-        all b last (v + 1) end more
+        all b stop last (v + 1) end more
       )
       | _                                  -> (at, v, to, value)
   )
 
 // Go over instructions that stay but for the numbers of their operands, or go, up to one
 // that needs a closer look, a call or an ending. The loop calls nothing, so all that it
-// needs stays in registers.
+// needs stays in registers. The next cells come over what a store
+// writes behind its instruction, see `all`.
 let usual_ones : bytes -> u32 -> u32 -> u32 -> u32 -> (u32, u32, u32, u32) :=
   | b at v to value -> (
     let name   := cells.load b at;
     let op     := name % 256;
     let length := get (b, places.lengths + name % 512);
-    let count  := get (b, places.counts + op);
-    let own    := stand.direct b v;
     let fate   := match op with
       | _ when op < 21     -> match stand.is_live b v with
         | true  -> 0
@@ -225,23 +230,23 @@ let usual_ones : bytes -> u32 -> u32 -> u32 -> u32 -> (u32, u32, u32, u32) :=
       | _ when op - 33 < 5 -> stand.mark_of b at
       | _                  -> 9;
     match fate with
-      | _ when pen.is_near b to -> (at, v, to, value)
-      | 1 -> usual_ones b (at + length) (v + count) to value
+      | 1 -> usual_ones b (at + length) (v + get (b, places.counts + op)) to value
       | 0 -> match op with
-        | 0 -> match stand.meaning_of own with
+        | 0 -> match stand.direct b v |> stand.meaning_of with
           | stand.other_value -> (at, v, to, value)
           | stand.known -> (
-            let low := stand.low  b own;
-            let top := stand.high b own;
+            let own := stand.direct b v;
+            let low := stand.low    b own;
+            let top := stand.high   b own;
             let _   := set_number b v value;
             let _   := cells.store4 b to (name + 65536 * low);
             let _   := cells.store4 b (to + 4) (low / 65536 + 65536 * top);
-            let _   := cells.store b (to + 8) (top / 65536);
+            let _   := cells.store4 b (to + 8) (top / 65536);
             usual_ones b (at + length) (v + 1) (to + length) (value + 1)
           )
         | _ when op - 35 < 3 -> (
           let _ := cells.store4 b to (cells.load4 b at);
-          let _ := cells.store b (to + 4) (cells.load b (at + 4));
+          let _ := cells.store4 b (to + 4) (cells.load4 b (at + 4));
           usual_ones b (at + 6) v (to + 6) value
         )
         | _ -> (
@@ -252,17 +257,17 @@ let usual_ones : bytes -> u32 -> u32 -> u32 -> u32 -> (u32, u32, u32, u32) :=
             | 4 -> 0
             | _ -> easy_number b y;
           let _ := cells.store4 b to (name + 65536 * left);
-          let _ := cells.store b (to + 4) right;
-          match count with
+          let _ := cells.store4 b (to + 4) right;
+          match get (b, places.counts + op) with
             | _ when left = no_number  -> (at, v, to, value)
             | _ when right = no_number -> (at, v, to, value)
             | 0 -> usual_ones b (at + length) v (to + length) value
-            | _ when 0 < own - v -> (at, v, to, value)
-            | _ when is_final b name at x y -> (
+            | _ when 0 < stand.direct b v - v -> (at, v, to, value)
+            | _ when is_final b name at x y   -> (
               let _ := set_number b v value;
               usual_ones b (at + length) (v + 1) (to + length) (value + 1)
             )
-            | _                             -> (at, v, to, value)
+            | _                               -> (at, v, to, value)
         )
       | _ -> (at, v, to, value)
   )

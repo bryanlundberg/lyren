@@ -69,22 +69,27 @@ let has_one : u32 -> u32 -> bool :=
 let instructions : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | b at last v found -> match at with
     | _ when at = last -> found
-    | _ -> match code.known_length b at with
-      | 0 -> (
-        let (next, more) := code.step b at v;
-        instructions b next last more found
-      )
-      | _ -> (
-        let next   := at + code.known_length b at;
-        let more   := v + code.gives b at;
-        let change := match code.operation b at with
-          | _ when words.is_pair (code.operation b at)   -> instruction b at v
-          | _ when words.is_single (code.operation b at) -> instruction b at v
-          | _ when code.operation b at = words.feature   -> ask b at v
-          | _ when is_view (code.operation b at)         -> instruction b at v
-          | _                                            -> 0;
-        instructions b next last more (found + change)
-      )
+    | _ -> (
+      let cell   := cells.load b at;
+      let op     := cell % 256;
+      let length := get (b, places.lengths + cell % 512);
+      match op with
+        | 0 -> instructions b (at + length) last (v + 1) found
+        | _ when words.is_common op ->
+          found + instruction b at v |> instructions b (at + length) last (v + 1)
+        | _ when length = 0 -> (
+          let (next, more) := code.step b at v;
+          instructions b next last more found
+        )
+        | _ -> (
+          let change := match op with
+            | _ when op = words.feature       -> ask b at v
+            | _ when op = words.mul_high_word -> instruction b at v
+            | _ when is_view op               -> instruction b at v
+            | _                               -> 0;
+          instructions b (at + length) last (v + code.gives b at) (found + change)
+        )
+    )
 
 // Find out what stands for value v, which the instruction at a place defines.
 let {pub} instruction : bytes -> u32 -> u32 -> u32 :=
