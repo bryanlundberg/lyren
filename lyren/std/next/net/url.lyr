@@ -1,0 +1,278 @@
+// env.std.net.url: a URL or a link such as ../logo.png as its parts, by RFC 3986.
+//
+// parse reads a text once and lends the parts from it, so no part is a new text. A
+// part that is not there differs from an empty one: http://a? has an empty query and
+// http://a has none. Each part stands as it was written, with its percent signs,
+// since %2F in a path is no /. env.std.encoding.percent gives the meaning of one
+// segment.
+//
+// A space and a character above 127 can stand in the path and behind it, as people
+// type them. The server takes neither. Nothing here looks up a host or opens a
+// connection.
+let env.core.array.(slice)
+let env.core.bool.(bool, false, true)
+let env.core.effect.(attempt, fail)
+let env.core.num.(u32)
+let env.core.option.(none, option, some)
+let env.core.result.(err, ok)
+let env.core.text.(bytes, str, string)
+let env.std.net.address
+let env.std.net.address.(v4, v6)
+
+// Who answers for the URL. The host of [::1] is ::1. A port can be empty, as in
+// http://a:/, and is then a port that is given.
+let {pub} server := (
+  user : option str,
+  host : str,
+  port : option str,
+)
+
+let {pub} url := (
+  scheme   : option str,
+  server   : option server,
+  path     : str,
+  query    : option str,
+  fragment : option str,
+)
+
+// What is wrong with a text.
+let {pub} flaw := (
+  | control_character
+  | wrong_escape
+  | wrong_scheme
+  | wrong_user
+  | wrong_host
+  | wrong_port
+)
+
+// A flaw with the offset where it stands.
+let {pub} problem := (
+  at   : u32,
+  what : flaw,
+)
+
+// Take a URL or a link apart. The parts live as long as the text.
+let {pub} parse : str -> url / fail problem :=
+  | source -> (
+    let data := str.bytes source;
+    let size := str.len   source;
+    checked data 0;
+    let after    := start_of data;
+    let hash     := until 35 size data 0;
+    let question := until 63 hash data 0;
+    let stop     := path_start after question data;
+    let host     := match stop with
+      | _ when after < stop -> some (server_of source data (after + 2) stop)
+      | _                   -> none;
+    (
+      scheme   := scheme_of after source,
+      server   := host,
+      path     := part stop question source,
+      query    := behind question hash source,
+      fragment := behind hash     size source,
+    )
+  )
+
+// What a problem is in words, to stand behind the text.
+let {pub} message : problem -> string :=
+  | (at := at, what := control_character) ->
+    "has a line break or another control character at offset ${at}"
+  | (at := at, what := wrong_escape) ->
+    "has a % without two hexadecimal digits behind it at offset ${at}"
+  | (at := at, what := wrong_scheme) ->
+    "has a : behind something that is no scheme at offset ${at}"
+  | (at := at, what := wrong_user)   ->
+    "has a character that no name of a user has at offset ${at}"
+  | (at := at, what := wrong_host) -> "has no name or address of a host at offset ${at}"
+  | (at := at, what := wrong_port) -> "has no port from 0 to 65535 at offset ${at}"
+
+// What no part can hold: a % without two digits, and a control character.
+// The digits behind a % are characters that every part holds, so one step goes on.
+let checked : bytes -> u32 -> () / fail problem :=
+  | data at when at < slice.len data -> (
+    match (code_at data at, escaped data at) with
+      | (37, false)              -> wrong wrong_escape      at
+      | (127, _)                 -> wrong control_character at
+      | (code, _) when code < 32 -> wrong control_character at
+      | _                        -> checked data (at + 1)
+  )
+  | _ _ -> ()
+
+// Whether two hexadecimal digits stand behind an offset.
+let escaped : bytes -> u32 -> bool :=
+  | data at ->
+    match (is_hex (code_at data (at + 1)), is_hex (code_at data (at + 2))) with
+      | (true, true) -> true
+      | _            -> false
+
+// The offset behind the : of a scheme, or 0 for a text without one. A : in front of
+// any / ? or # ends the scheme.
+let start_of : bytes -> u32 / fail problem :=
+  | data -> (
+    let colon := first_sign data 0;
+    match (code_at data colon, is_letter (code_at data 0)) with
+      | (58, true) when past_scheme data 1 = colon -> colon + 1
+      | (58, _) -> wrong wrong_scheme 0
+      | _       -> 0
+  )
+
+let first_sign : bytes -> u32 -> u32 :=
+  | data at when at < slice.len data -> (
+    match code_at data at with
+      | 58 -> at
+      | 47 -> at
+      | 63 -> at
+      | 35 -> at
+      | _  -> first_sign data (at + 1)
+  )
+  | _ at -> at
+
+let past_scheme : bytes -> u32 -> u32 :=
+  | data at when at < slice.len data -> (
+    match code_at data at with
+      | 43 -> past_scheme data (at + 1)
+      | 45 -> past_scheme data (at + 1)
+      | 46 -> past_scheme data (at + 1)
+      | code when is_letter code -> past_scheme data (at + 1)
+      | code when is_digit  code -> past_scheme data (at + 1)
+      | _                        -> at
+  )
+  | _ at -> at
+
+// The offset of a byte from an offset on, or stop if it does not come before stop.
+let until : u32 -> u32 -> bytes -> u32 -> u32 :=
+  | code stop data at when at < stop -> (
+    match code_at data at with
+      | it when it = code -> at
+      | _                 -> until code stop data (at + 1)
+  )
+  | _ stop _ _ -> stop
+
+// Where the path starts. Behind // stands a server up to the next / or the query.
+let path_start : u32 -> u32 -> bytes -> u32 :=
+  | after question data -> match (code_at data after, code_at data (after + 1)) with
+    | (47, 47) -> until 47 question data (after + 2)
+    | _        -> after
+
+let server_of : str -> bytes -> u32 -> u32 -> server / fail problem :=
+  | source data at stop -> match until 64 stop data at with
+    | sign when sign < stop -> (
+      match past in_user data at with
+        | end when end = sign ->
+          host_of (some (part at sign source)) source data (sign + 1) stop
+        | end -> wrong wrong_user end
+    )
+    | _                     -> host_of none source data at stop
+
+let host_of : option str -> str -> bytes -> u32 -> u32 -> server / fail problem :=
+  | user source data at stop -> match code_at data at with
+    | 91 -> (
+      let end  := until 93 stop data at;
+      let host := part (at + 1) end source;
+      match is_six host with
+        | true  -> ported user host source data (end + 1) stop
+        | false -> wrong wrong_host at
+    )
+    | _  -> (
+      let end := past in_host data at;
+      ported user (part at end source) source data end stop
+    )
+
+let is_six : str -> bool :=
+  | host -> match with (attempt address.problem) (address.parse host) with
+    | ok (v6 _) -> true
+    | ok (v4 _) -> false
+    | err _     -> false
+
+let ported : option str -> str -> str -> bytes -> u32 -> u32 -> server / fail problem :=
+  | _ _ _ _ at stop when stop < at       -> wrong wrong_host stop
+  | user host _ _ at stop when at = stop -> (user := user, host := host, port := none)
+  | user host source data at stop -> match code_at data at with
+    | 58 -> with_port user host (part (at + 1) stop source) data (at + 1) stop
+    | _  -> wrong wrong_host at
+
+let with_port :
+  option str -> str -> str -> bytes -> u32 -> u32 -> server / fail problem :=
+  | user host port data at stop -> match is_port data at stop 0 with
+    | true  -> (user := user, host := host, port := some port)
+    | false -> wrong wrong_port at
+
+// Digits alone, and no number above 65535. The number never passes it, so it cannot
+// wrap.
+let is_port : bytes -> u32 -> u32 -> u32 -> bool :=
+  | data at stop made when at < stop -> (
+    let digit := code_at data at - 48;
+    match (is_digit (code_at data at), made * 10 + digit ≤ 65535) with
+      | (true, true) -> is_port data (at + 1) stop (made * 10 + digit)
+      | _            -> false
+  )
+  | _ _ _ _ -> true
+
+// The parts differ in what can stand in them without a percent sign. All have
+// letters, digits and ! $ & ' ( ) * + , - . ; = _ ~ and the escapes.
+let place := (
+  | in_user
+  | in_host
+)
+
+let past : place -> bytes -> u32 -> u32 :=
+  | room data at when at < slice.len data -> (
+    match stands_in room (code_at data at) with
+      | true  -> past room data (at + 1)
+      | false -> at
+  )
+  | _ _ at -> at
+
+let stands_in : place -> u32 -> bool :=
+  | _ code when is_letter code    -> true
+  | _ code when is_digit code     -> true
+  | _ code when within 36 46 code -> true
+  | _ 33       -> true
+  | _ 59       -> true
+  | _ 61       -> true
+  | _ 95       -> true
+  | _ 126      -> true
+  | in_user 58 -> true
+  | _ _        -> false
+
+let scheme_of : u32 -> str -> option str :=
+  | 0 _          -> none
+  | after source -> some (part 0 (after - 1) source)
+
+let part : u32 -> u32 -> str -> str :=
+  | from stop source -> match str.slice from stop source with
+    | ok found -> found
+    | err _    -> ""
+
+// The part behind the sign at an offset, up to stop. There is none if the sign is
+// missing, and then the offset is stop.
+let behind : u32 -> u32 -> str -> option str :=
+  | at stop source when at < stop -> some (part (at + 1) stop source)
+  | _ _ _ -> none
+
+let wrong : flaw -> u32 -> a / fail problem :=
+  | what at -> fail (problem (at := at, what := what))
+
+// A byte of the text, or 256 behind its end.
+let code_at : bytes -> u32 -> u32 :=
+  | data at when at < slice.len data -> u32 data[at]
+  | _ _ -> 256
+
+let within : u32 -> u32 -> u32 -> bool :=
+  | low _ code when code < low   -> false
+  | _ high code when high < code -> false
+  | _ _ _ -> true
+
+let is_digit : u32 -> bool :=
+  | code -> within 48 57 code
+
+let is_letter : u32 -> bool :=
+  | code when within 65 90 code -> true
+  | code -> within 97 122 code
+
+let is_hex : u32 -> bool :=
+  | code when is_digit code     -> true
+  | code when within 65 70 code -> true
+  | code -> within 97 102 code
+
+let env.module := env.std.net.url

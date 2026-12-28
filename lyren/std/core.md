@@ -47,12 +47,12 @@ that, and `lazy`, which [functional.md](functional.md) decides.
 
 ## Where to pick up
 
-Steps 1 to 13 are on main, and none of the others has begun. The
+Steps 1 to 13 are on main. Step 14 has begun, and none behind it. The
 [library in S0](README.md) has a part of each, whose cases show what the answers are:
 
 | Step | In S0 | To decide or to write |
 | --- | --- | --- |
-| 14, `net.url` | [`url` and `query`](net/README.md#urls): `parse`, `join`, `resolve`, the target and the host of a request, and the pairs of a query | S0 gives new texts for the parts. A record with an `option str` for each part can lend them from the text, evaluated and native |
+| 14, `net.url` | [`url` and `query`](net/README.md#urls): `parse`, `join`, `resolve`, the target and the host of a request, and the pairs of a query | [`parse`](next/url.md) lends the parts from the text in a record with an `option str` for each, evaluated and native. `join`, `resolve`, the target and the host of a request, and the pairs of a query are to write |
 | 15, `compress.deflate` | [Unpacking](compress/README.md) a stream of RFC 1951 with a limit for its size | Packing, and the frames of gzip and zlib with their [checksums](checksum/README.md) |
 | 16, `text.diff` | [`changes` and `unified`](text/diff.lyr), by the search of Myers | The same on slices of lines, and whether `expect` of [testing](next/testing.md) shows it |
 

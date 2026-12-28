@@ -1,0 +1,89 @@
+// What env.std.net.url reads. The parts of the right texts are those that the regular
+// expression of appendix B of RFC 3986 gives, run by Python. A part that is missing is
+// a -, and the path stands in brackets. The texts that are wrong with their offsets are
+// those of the cases of the S0 library.
+let env.std.net.url
+
+let env.std.testing.(expect, it, missed, suite)
+
+let main :=
+  | () -> with suite (
+    with (it "takes the examples of the standard apart") (
+      reads
+        "ldap://[2001:db8::7]/c=GB?objectClass?one"
+        "ldap -@2001:db8::7:- [/c=GB] objectClass?one -";
+      reads "urn:example:animal:ferret:nose" "urn - [example:animal:ferret:nose] - -";
+      reads
+        "foo://example.com:8042/over/there?name=ferret#nose"
+        "foo -@example.com:8042 [/over/there] name=ferret nose";
+      reads "mailto:a@b.example"    "mailto - [a@b.example] - -";
+      reads "tel:+1-816-555-1212"   "tel - [+1-816-555-1212] - -";
+      reads "http://192.0.2.16:80/" "http -@192.0.2.16:80 [/] - -";
+      reads "file:///etc/hosts"     "file -@:- [/etc/hosts] - -"
+    );
+    with (it "tells a part that is empty from one that is missing") (
+      reads ""     "- - [] - -";
+      reads "?#"   "- - []  ";
+      reads "x:"   "x - [] - -";
+      reads "//a"  "- -@a:- [] - -";
+      reads "a//b" "- - [a//b] - -";
+      reads "#a?b" "- - [] - a?b";
+      reads "http://u:p@a:/"    "http u:p@a: [/] - -";
+      reads "http://a.example#" "http -@a.example:- [] - ";
+      reads "//u@h" "- u@h:- [] - -"
+    );
+    with (it "ends each part at its own sign") (
+      reads "a?b:c"        "- - [a] b:c -";
+      reads "a+b-c.d:e"    "a+b-c.d - [e] - -";
+      reads "http://a?b/c" "http -@a:- [] b/c -";
+      reads "http://[::1]:80/" "http -@::1:80 [/] - -";
+      reads "HTTP://A.example:08080" "HTTP -@A.example:08080 [] - -";
+      reads
+        "https://shop.example/books/list?page=2#top"
+        "https -@shop.example:- [/books/list] page=2 top"
+    );
+    with (it "keeps the characters as they stand") (
+      reads "http://a/%7Euser/a%2Fb" "http -@a:- [/%7Euser/a%2Fb] - -";
+      reads "/a bé?\"|" "- - [/a bé] \"| -"
+    );
+    with (it "says where a text is wrong") (
+      reads "a b:c" "0 scheme";
+      reads ":a"    "0 scheme";
+      reads "http://a/%2g" "9 escape";
+      reads "http://a/\r\nHost: b" "9 control";
+      reads "http://a b/" "8 host";
+      reads "http://good.example\\@evil.example" "19 user";
+      reads "http://a@b@c"     "10 host";
+      reads "http://[::1"      "11 host";
+      reads "http://[1.2.3.4]" "7 host";
+      reads "http://a:65536"   "9 port";
+      reads "http://a:8a"      "9 port"
+    )
+  )
+
+let reads : str -> str -> () / missed :=
+  | source wanted -> match with (attempt url.problem) (url.parse source) with
+    | ok it   -> expect (apart it) "${wanted}"
+    | err why -> expect "${why.at} ${flaw_name why.what}" "${wanted}"
+
+let apart : url.url -> string :=
+  | it -> (
+    let front := "${word it.scheme} ${place it.server} [${it.path}]";
+    "${front} ${word it.query} ${word it.fragment}"
+  )
+
+let word : option str -> str :=
+  | some it -> it
+  | none    -> "-"
+
+let place : option url.server -> string :=
+  | some it -> "${word it.user}@${it.host}:${word it.port}"
+  | none    -> "-"
+
+let flaw_name : url.flaw -> str :=
+  | url.control_character -> "control"
+  | url.wrong_escape      -> "escape"
+  | url.wrong_scheme      -> "scheme"
+  | url.wrong_user        -> "user"
+  | url.wrong_host        -> "host"
+  | url.wrong_port        -> "port"
