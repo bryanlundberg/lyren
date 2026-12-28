@@ -309,7 +309,9 @@ unsupported `region`, also in some correct programs:
 - A `mut` local, or a cell in a local, has a new value since its `let`. From the first use
   that may write there, its type only tells which arena the value may need. That is an
   exclusive use, or any loan of what has a cell inside. So `m` proves nothing after
-  `m := e;`, nor does what a `let`, `cell.replace m e` or a result takes from it.
+  `m := e;`, nor does what a `let`, `cell.replace m e` or a result takes from it. The order
+  of the text is not always that of the run. So what a clause value or a future takes from
+  such a place is in doubt, and what `cell.replace m e` gives if `e` uses `m`, too.
 - A call that may write, in a scope of a local arena or with a value that
   keeps one, may store a box in an older cell that it is lent or, unless it
   is a declared function, in one that it captured. So may an `await`. A

@@ -84,6 +84,8 @@ rejected, and each is close to one that is.
 - A callback whose row names `alloc` keeps nothing (region_lettered).
 - The local had a box of the short arena once, and its type still shows that: a `mut`
   local (region_renewed_local), a cell (region_renewed_cell) and one that a sequence
-  gives (region_renewed_result).
+  gives (region_renewed_result). The new box may also come after the name of the cell: in
+  the other argument of the call that takes the old one (region_renewed_in_flight), or
+  after the clause value that will take it (region_renewed_captured).
 - A local spelled as a word of the prelude (region_own_some) or as a constructor
   (region_own_constructor) drops the box.
