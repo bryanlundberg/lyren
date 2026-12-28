@@ -4,7 +4,9 @@ on:
     paths:
       - coda/**
       - lyren/bootstrap/c0/core/**
+      - lyren/cli/aims.lyr
       - tests/compiler/coda/**
+      - tests/compiler/program/**
       - .github/workflows/windows_programs.yml
   # The image of the runner changes without a commit here.
   schedule: [{cron: '10 4 * * 1'}]
@@ -34,6 +36,31 @@ jobs:
             tar -czf "programs-$suite.tgz" -C "$dir/suite-$suite" -T "$dir/files"
           done
           ls -l programs-*.tgz
+      - run: ./x boot
+      # A unit whose program needs more of Windows than there is stands in refused.txt.
+      - name: Build units of the full dialect
+        shell: bash
+        run: |
+          mkdir units && lyr=$(cat .work/boot-path) && sources=$(mktemp -d)
+          # Their replay gives them to the filters without any import.
+          cp tests/compiler/program/*.lyr "$sources" && rm "$sources/replay.lyr"
+          "$lyr" fix --write "$sources"/*.lyr
+          for want in tests/compiler/program/*.out; do
+            name=$(basename "$want" .out)
+            [ -f "$sources/$name.lyr" ] || continue
+            if said=$("$lyr" build --target x64_windows --memory 16 \
+              "$sources/$name.lyr" --out "units/$name.exe" 2>&1); then
+              # A program of Coda has no fuel, so it does what the one with more fuel does.
+              if grep -q 'program: Out of fuel' "$want"; then want=${want%.out}.256.out; fi
+              cp "$want" "units/$name.out"
+            else
+              echo "$name | ${said#*. }" | tee -a refused.txt
+            fi
+          done
+          "$lyr" build --target x64_windows tests/next/host/lines.lyr --out units/lines-input.exe
+          (cd units && ls ./*.exe | wc -l)
+          diff tests/compiler/coda/windows/units.txt refused.txt
+          tar -czf programs-units.tgz -C units .
       - uses: actions/upload-artifact@v4
         with: {name: programs, path: programs-*.tgz, compression-level: 0, retention-days: 3}
   run:
@@ -93,6 +120,31 @@ jobs:
             Pop-Location
           }
           if ($wrong) { throw "$wrong programs did something else" }
+      - name: Start the units of the full dialect
+        run: |
+          mkdir units > $null; tar -xzf programs-units.tgz -C units; cd units
+          function Text($path) {
+            [Text.Encoding]::Latin1.GetString([IO.File]::ReadAllBytes("$PWD/$path"))
+          }
+          $wrong = 0
+          $wants = Get-ChildItem *.out
+          foreach ($want in $wants) {
+            $name = $want.BaseName
+            cmd.exe /c "$name.exe <nul >wrote 2>said"
+            $status, $wrote = $LASTEXITCODE, (Text wrote)
+            if ($wrote.Length -ge 4096) { $wrote = "$($wrote.Length) bytes`n" }
+            $did = "$wrote$(Text said)[$status]`n"
+            if ($did -cne (Text $want.Name)) { $wrong++; "${name}:"; $did }
+          }
+          if ($wrong) { throw "$wrong units did something else" }
+          "$($wants.Count) units of the full dialect did the same as on Linux"
+          foreach ($text in '', "one`ntwo`n", ("$('x' * 99)`n" * 5000)) {
+            [IO.File]::WriteAllText("$PWD/input", $text)
+            cmd.exe /c "lines-input.exe <input >wrote 2>said"
+            if ($LASTEXITCODE -or (Text said) -or (Text wrote) -cne "$($text.Length) bytes`n$text") {
+              throw "lines did something else with $($text.Length) bytes: status $LASTEXITCODE"
+            }
+          }
       - name: Give programs pipes, and one that nobody reads
         run: |
           function Start-Piped($path) {

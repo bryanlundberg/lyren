@@ -18,7 +18,8 @@ let env.s0.mem.(alloc, bytes, get, put)
 let build_full : native_room -> u32 -> u32 :=
   | room at -> (
     let files := unit_files at;
-    let place := output_path at at;
+    let native_room (_, _, aim) := room;
+    let place := aimed_place aim at;
     let _     := check_place place files;
     let (_, program, state) := native_program 0 room files;
     // A new file replaces an old one, which must not happen to a device.
@@ -108,7 +109,9 @@ let spare_sources : u32 -> bytes -> u32 -> u32 :=
 // environment, which it may pass on to the programs that it starts.
 let exec_native : u32 -> u32 :=
   | first -> (
-    let (room, at)   := room_options first;
+    let (room, at) := room_options first;
+    let native_room (_, _, aim) := room;
+    let _ := only_here aim;
     let (path, _, _) := unit_files at |> native_program 0 room;
     let row := append path (program_arguments (behind_files at + 1));
     let _   := host_command (buffer row);
@@ -121,6 +124,16 @@ let program_arguments : u32 -> u32 :=
   | i -> match option i with
     | 0 -> literal ""
     | _ -> cat (literal "\x00") (option i) (program_arguments (i + 1))
+
+// The place of a program, whose own name the system may have to know as one.
+let aimed_place : program_aim -> u32 -> u32 :=
+  | aim at -> (
+    let last := at + last_file at 0;
+    let path := output_path last (last + 1);
+    match option (last + 1) with
+      | 0 -> append path (literal (aimed_ending aim))
+      | _ -> path
+  )
 
 // What follows --out behind the files, or else .work/next/NAME for a last file
 // NAME.lyr. last is the position of the file before i.
@@ -154,6 +167,7 @@ let names_source : u32 -> bool :=
 // a workspace stand below its directory, and any other below the current one, 0.
 let native_program : u32 -> native_room -> bytes -> (u32, u32, product_state) :=
   | dir room files -> (
+    let native_room (_, _, aim) := room;
     let source := joined_source files;
     let input  := program_input source room;
     let place  := append (literal ".work/next/.cache/") (digest_of input 0);
@@ -165,7 +179,7 @@ let native_program : u32 -> native_room -> bytes -> (u32, u32, product_state) :=
       | 0 -> (
         let log := append (parent_dir first) (literal "/optimize.log");
         let (object, state)    := native_unit files source room log;
-        let (made_at, program) := make_program path object input;
+        let (made_at, program) := make_program aim path object input;
         (made_at, program, state)
       )
       | _ -> (path, old, reused)
@@ -176,24 +190,19 @@ let native_program : u32 -> native_room -> bytes -> (u32, u32, product_state) :=
 // what checks a source. A Mac also has an SDK and a linker, which operation 47 of the
 // tool helper names.
 let program_input : u32 -> native_room -> [u32] :=
-  | source (native_room (memory, stack)) -> (
-    let host   := record_byte (native_selector 0) 0;
-    let linker := match host with
+  | source (native_room (memory, stack, aim)) -> (
+    let linker := match record_byte (native_selector 0) 0 with
       | 77 -> call_tools 47 0 0 0
       | _  -> 0;
     let checks := ["lsp_parse", "next_groups", "lsp_check", "lsp_settle", "next_run"];
     let makers := ["next_collect", "next_generate", "bind", "link"];
-    let direct := match host with
-      | 69 -> ["next_coda", "lift", "optimize", "x64_linux"]
-      | 77 -> ["next_coda", "lift", "optimize", "aarch64_macos"]
-      | _  -> [];
-    let sized := match memory with
+    let sized  := match memory with
       | usual_memory   -> literal ""
       | asked_memory _ -> memory_text memory;
-    let asked   := append sized (run_request 0 stack);
+    let asked   := cat sized (run_request 0 stack) (aim_text aim);
     let runtime := [program_runtime 0, floats_runtime 0, workers_runtime 0];
     let texts   := own_tools [source, asked, linker, ..runtime];
-    named_tools direct (named_tools makers (named_tools checks texts))
+    named_tools (aimed_tools aim) (named_tools makers (named_tools checks texts))
   )
 
 let named_tools : [bytes] -> [u32] -> [u32] :=
@@ -234,61 +243,74 @@ let asks_workers : u32 -> bool :=
 // next_coda gives each program the same memory, so one that asks for a size goes past it.
 // The last argument of this one and of those below is where the log of improved.lyr is.
 let native_unit : bytes -> u32 -> native_room -> u32 -> (u32, product_state) :=
-  | files source (native_room (memory, stack)) log -> (
-    let unit   := accepted_unit files source (native_aim 0);
+  | files source (native_room (memory, stack, aim)) log -> (
+    let unit   := accepted_unit files source (marks_for aim);
     let plain  := valued_image files unit;
-    let object := match memory with
-      | asked_memory _ -> 0
-      | usual_memory   -> match stack with
-        | 0 -> coda_program unit plain log
-        | _ -> 0;
+    let object := match aim with
+      | for_target _ -> 0
+      | for_host     -> match memory with
+        | asked_memory _ -> 0
+        | usual_memory   -> match stack with
+          | 0 -> coda_program unit plain log
+          | _ -> 0;
     match object with
       | 0 -> (
         let table   := generated files "next_collect" "" [plain];
         let input   := [memory_text memory, plain, table, solution unit];
         let text    := generated files "next_generate" "P" input;
         let bound   := assembled "bind" (append (joined_runtime text) text);
-        let program := lifted_program bound stack log;
-        match program with
-          | 0 when stack = 0 -> (assembled "link" bound, made)
-          | 0                -> (over_stack files source stack, made)
-          | _                -> (program, made)
+        let machine := aimed_machine aim;
+        let program := match lifted_program machine bound stack log with
+          | coded code -> code
+          | stopped_at (stage, line) -> match aim with
+            | for_target _ -> no_program machine stage line
+            | for_host     -> (
+              let _ := passed_over stage line;
+              without_coda files source stack bound
+            );
+        (program, made)
       )
       | _ -> (object, made_through_coda)
   )
 
-// Try the direct Coda pipeline (lsp_check M -> next_coda P -> optimize ->
-// host target) on supported hosts. Return 0 for a unit that one of the filters
-// refuses, and on other hosts, so that native_unit goes on with next_generate.
+// The process linker makes the program of this host then. It finds no bound of a stack.
+let without_coda : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | files source stack bound -> match stack with
+    | 0 -> assembled "link" bound
+    | _ -> over_stack files source stack
+
+// Only Coda writes for another target, so a build ends with what stopped it.
+let no_program : target_machine -> bytes -> u32 -> u32 :=
+  | machine unit verdict -> (
+    let start := literal "No program for ";
+    let name  := literal (target_name machine);
+    let line  := append (literal ". ") (verdict_line unit verdict);
+    fatal 0 0 (cat start name line)
+  )
+
+// Try the direct Coda pipeline (lsp_check M -> next_coda P -> optimize -> host target).
+// Return 0 for a unit that one of the filters refuses, so that native_unit goes on with
+// next_generate.
 // K retains each checked comptime node and appends its value. Only the
 // original node has a type mark. Both paths read the very same valued tree.
 let coda_program : accepted -> u32 -> u32 -> u32 :=
-  | unit plain log -> match record_byte (native_selector 0) 0 with
-      | 69 -> coda_target "x64_linux"     "P"  unit plain log
-      | 77 -> coda_target "aarch64_macos" "PM" unit plain log
-      | _  -> 0
+  | unit plain log -> match host_machine 0 with
+      | aarch64_macos -> coda_target "aarch64_macos" "PM" unit plain log
+      | _             -> coda_target "x64_linux"     "P"  unit plain log
 
 // The program of a bound image through the passes of Coda, which make it several times
-// as fast as link does. It is 0 for one that asks more of the system than lift can
-// write for the host, and on hosts without a Coda lowerer here.
-let lifted_program : u32 -> u32 -> u32 -> u32 :=
-  | bound stack log -> match record_byte (native_selector 0) 0 with
-    | 69 -> lifted_target "x64_linux"     "F"  bound stack log
-    | 77 -> lifted_target "aarch64_macos" "FM" bound stack log
-    | _  -> 0
-
-// A request says what the module may ask of the system, see ../../coda/lift/README.md.
-let lifted_target : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
-  | target request bound stack log -> match ask "lift" request [bound] with
-    | finished module -> lowered_coda target module stack log
-    | stopped verdict -> passed_over "lift" verdict
+// as fast as link does. The lifter refuses one that asks more of the system than it can
+// write for the target.
+let lifted_program : target_machine -> u32 -> u32 -> u32 -> coda_step :=
+  | machine bound stack log -> match ask "lift" (lifted_for machine) [bound] with
+    | finished module -> lowered_coda (target_name machine) module stack log
+    | stopped verdict -> stopped_at ("lift", verdict)
 
 // Only the direct pipeline reads the marks.
-let native_aim : u32 -> unit_aim :=
-  | _ -> match record_byte (native_selector 0) 0 with
-    | 69 -> for_program
-    | 77 -> for_program
-    | _  -> for_value
+let marks_for : program_aim -> unit_aim :=
+  | aim -> match aim with
+    | for_host     -> for_program
+    | for_target _ -> for_value
 
 let coda_target : bytes -> bytes -> accepted -> u32 -> u32 -> u32 :=
   | target request unit image log -> (
@@ -306,41 +328,41 @@ let checked_target : bytes -> bytes -> [u32] -> u32 -> u32 :=
     let module := coda_ask "next_coda" request texts;
     match module with
       | 0 -> 0
-      | _ -> lowered_coda target module 0 log
+      | _ -> match lowered_coda target module 0 log with
+        | coded code              -> code
+        | stopped_at (unit, line) -> passed_over unit line
   )
 
 // The program may take this many KiB of stack, or as many as it needs for 0.
-let lowered_coda : bytes -> u32 -> u32 -> u32 -> u32 :=
-  | target module stack log -> (
-    let ready := passes_for target |> improved_coda log module;
-    match ready with
-      | 0 -> 0
-      | _ -> first_code target ready stack |> all_code target ready
-  )
+let lowered_coda : bytes -> u32 -> u32 -> u32 -> coda_step :=
+  | target module stack log ->
+    match passes_for target |> improved_coda log module with
+      | coded ready   -> first_code target ready stack |> all_code target ready
+      | stopped_at at -> stopped_at at
 
 // With this turn a lowerer can have 16 times the work, as `optimize` behind `wide`.
 // If it has not the budget for that, it ends without a word.
-let first_code : bytes -> u32 -> u32 -> u32 :=
+let first_code : bytes -> u32 -> u32 -> coda_step :=
   | target module stack ->
     match ask target "" [module, run_request widest_turn stack] with
-      | finished output -> output
+      | finished output -> coded output
       | stopped verdict -> match length verdict with
         | 0 -> pass_ask target [module, run_request 0 stack]
-        | _ -> passed_over target verdict
+        | _ -> stopped_at (target, verdict)
 
 // A module can be too much for one run of the lowerer. Then the answer is a list of
 // numbers and what the next run needs, which gets it behind the module.
-let all_code : bytes -> u32 -> u32 -> u32 :=
-  | target module answer -> match answer with
-    | 0 -> 0
-    | _ when starts answer "[" ->
-      pass_ask target [module, answer] |> all_code target module
-    | _                        -> answer
+let all_code : bytes -> u32 -> coda_step -> coda_step :=
+  | target module step -> match step with
+    | stopped_at _ -> step
+    | coded answer -> match starts answer "[" with
+      | true  -> pass_ask target [module, answer] |> all_code target module
+      | false -> step
 
-let pass_ask : bytes -> [u32] -> u32 :=
+let pass_ask : bytes -> [u32] -> coda_step :=
   | target texts -> match ask target "" texts with
-    | finished output -> output
-    | stopped verdict -> passed_over target verdict
+    | finished output -> coded output
+    | stopped verdict -> stopped_at (target, verdict)
 
 let coda_ask : bytes -> bytes -> [u32] -> u32 :=
   | unit request texts -> ask unit request texts |> coda_answer unit
@@ -388,10 +410,11 @@ let verdict_line : bytes -> u32 -> u32 :=
     cat (literal unit) (literal ": ") line
   )
 
-// The passes for a target. Only x64_linux asks the processor for a feature. Elsewhere the
-// answer is no, and what stands behind it goes. All targets for this dialect have vectors.
+// The passes for a target. Only a program for x86-64 asks the processor for a feature.
+// Elsewhere the answer is no, and what stands behind it goes. All targets that a package
+// writes for have vectors.
 let passes_for : bytes -> bytes :=
-  | target -> match matches (literal target) "x64_linux" with
+  | target -> match starts (literal target) "x64_" with
     | true  -> "all lanes\n"
     | false -> no_feature
 

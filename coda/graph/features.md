@@ -46,7 +46,7 @@ that has no use for a feature can drop the field.
 | Tool | Answer |
 | --- | --- |
 | The interpreter | 0. With `+x86_64.avx2` behind the fuel of its [request](README.md#run-a-module) it is 1 |
-| `x64_linux` and the lowerer for a linker | They ask the processor [when the program starts](../arch/x64/README.md#avx2) |
+| `x64_linux`, `x64_windows` and the lowerer for a linker | They ask the processor [when the program starts](../arch/x64/README.md#avx2) |
 | All other lowerers, and the tools for WebAssembly | 0. [features.lyr](features.lyr) turns each `feature` into a literal behind the verifier and forgets the needs |
 | The pass `bare` | 0, before the other passes. What only the edge for 1 reached is gone then |
 

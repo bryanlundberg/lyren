@@ -20,6 +20,11 @@ and once a week.
 | [refused.txt](refused.txt) | Imports that get no program |
 | [x64_windows.wrong.txt](x64_windows.wrong.txt), [x64_windows.features.wrong.txt](x64_windows.features.wrong.txt) | [Mistakes](../linux/README.md#mistakes) in what only Windows has. Suite 69 has those in all other code |
 
+The same workflow builds the [programs of a user](../../program/README.md) with `lyr build
+--target x64_windows` and starts them on Windows. They have to do what their `NAME.out` says.
+[units.txt](units.txt) lists those that get no program, with the reason. A row goes as soon as
+the lifter has that import. [lines.lyr](../../../next/host/lines.lyr) reads its input as well.
+
 The strange system of these suites fills all registers with garbage that the convention of
 Windows lets a function change, also `xmm0` to `xmm5` and the upper halves of the others.
 

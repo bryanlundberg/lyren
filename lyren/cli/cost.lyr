@@ -20,15 +20,16 @@ let memory_choice := (
   | asked_memory u32
 )
 
-// What a program may take: its memory, and the KiB of its stack or 0 if nobody asked.
-let native_room := new (memory_choice, u32)
+// What a command asks for: the memory of the program, the KiB of its stack or 0 if nobody
+// asked, and its target.
+let native_room := new (memory_choice, u32, program_aim)
 
-let free_room : native_room := native_room (usual_memory, 0)
+let free_room : native_room := native_room (usual_memory, 0, for_host)
 
 // next_coda lacks parts that the generator has, so two units may take different ways, and
 // then their programs say nothing of the sources. A unit that asks for its memory always
 // takes the generator, and here it asks for the usual size.
-let one_way : native_room := native_room (asked_memory 28, 0)
+let one_way : native_room := native_room (asked_memory 28, 0, for_host)
 
 let cost_command : u32 -> u32 :=
   | path -> (
@@ -75,26 +76,38 @@ let program_of : u32 -> u32 :=
     code
   )
 
-// The options of a program, each once and in any order, and where the files start.
+// The options of a program in any order, and where the files start.
 let room_options : u32 -> (native_room, u32) :=
-  | at -> (
-    let (early, next)   := stack_option at;
-    let (memory, after) := memory_option next;
-    match early with
-      | 0 -> (
-        let (late, files) := stack_option after;
-        (native_room (memory, late), files)
-      )
-      | _ -> (native_room (memory, early), after)
-  )
+  | at -> more_options at free_room
 
-let memory_option : u32 -> (memory_choice, u32) :=
-  | at -> match matches (option at) "--memory" with
-    | false -> (usual_memory, at)
-    | true  -> (
-      let power := option (at + 1) |> memory_power;
-      (asked_memory power, at + 2)
-    )
+let more_options : u32 -> native_room -> (native_room, u32) :=
+  | at room -> (
+    let native_room (memory, stack, aim) := room;
+    let word := option at;
+    let next := option (at + 1);
+    match word with
+      | 0 -> (room, at)
+      | _ when matches word "--memory" -> (
+        let _ := match memory with
+          | usual_memory   -> 0
+          | asked_memory _ -> unexpected word;
+        let power := memory_power next;
+        native_room (asked_memory power, stack, aim) |> more_options (at + 2)
+      )
+      | _ when matches word "--stack"  -> (
+        let _ := match stack with
+          | 0 -> 0
+          | _ -> unexpected word;
+        native_room (memory, stack_limit next, aim) |> more_options (at + 2)
+      )
+      | _ when matches word "--target" -> (
+        let _ := match aim with
+          | for_host     -> 0
+          | for_target _ -> unexpected word;
+        native_room (memory, stack, aim_named next) |> more_options (at + 2)
+      )
+      | _                              -> (room, at)
+  )
 
 let memory_power : u32 -> u32 :=
   | mib -> match mib with
@@ -116,11 +129,6 @@ let memory_text : memory_choice -> u32 :=
     let _    := put (byte, 0, power);
     literal byte
   )
-
-let stack_option : u32 -> (u32, u32) :=
-  | at -> match matches (option at) "--stack" with
-    | false -> (0, at)
-    | true  -> (option (at + 1) |> stack_limit, at + 2)
 
 // No stack of a program has more than 248 MiB.
 let stack_limit : u32 -> u32 :=

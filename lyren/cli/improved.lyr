@@ -5,11 +5,17 @@
 let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
 
+// What a tool of Coda gives: a module or code, or its name and why it stopped.
+let coda_step := (
+  | coded      u32
+  | stopped_at (bytes, u32)
+)
+
 // The log is at a path, or there is none for 0. Behind `wide` a request can have 16 times
 // the work. The boot gives `optimize` the budget for that. In a boot without Coda it has
 // less, and if that is not enough it ends without a verdict. Then the usual requests do the
 // same in more steps.
-let improved_coda : u32 -> u32 -> bytes -> u32 :=
+let improved_coda : u32 -> u32 -> bytes -> coda_step :=
   | path module request -> match path with
     | 0 -> improved_alone module request
     | _ -> (
@@ -20,7 +26,7 @@ let improved_coda : u32 -> u32 -> bytes -> u32 :=
       match status with
         | 0 -> improved_further path old answer
         | _ -> match has_verdict answer with
-          | true  -> read_fd answer |> passed_over "optimize"
+          | true  -> stopped_at ("optimize", read_fd answer)
           | false -> (
             let _ := io_result (host_close answer);
             let _ := remove_file path;
@@ -43,7 +49,7 @@ let has_verdict : u32 -> bool :=
 // The answer begins with a line such as `more 46120` and so many bytes for the log, which
 // can be some megabytes. They go from file to file. What is behind them is the module or
 // the request for the rest of the passes.
-let improved_further : u32 -> u32 -> u32 -> u32 :=
+let improved_further : u32 -> u32 -> u32 -> coda_step :=
   | path old answer -> (
     let all   := extent answer;
     let head  := piece_of answer 0 (chunk (all, 16));
@@ -59,7 +65,7 @@ let improved_further : u32 -> u32 -> u32 -> u32 :=
     let rest := piece_of answer past (all - past);
     let _    := io_result (host_close answer);
     match starts rest "CODA" with
-      | true  -> rest
+      | true  -> coded rest
       | false -> improved_coda path rest ""
   )
 
@@ -71,20 +77,20 @@ let piece_of : u32 -> u32 -> u32 -> u32 :=
     part
   )
 
-let improved_alone : u32 -> bytes -> u32 :=
+let improved_alone : u32 -> bytes -> coda_step :=
   | module request -> match ask "optimize" "wide " [literal request, module] with
     | finished answer -> match starts answer "CODA" with
-      | true  -> answer
+      | true  -> coded answer
       | false -> improved_alone answer ""
     | stopped verdict -> match length verdict with
       | 0 -> all_coda request module
-      | _ -> passed_over "optimize" verdict
+      | _ -> stopped_at ("optimize", verdict)
 
-let all_coda : bytes -> u32 -> u32 :=
+let all_coda : bytes -> u32 -> coda_step :=
   | request module -> match ask "optimize" request [module] with
-    | stopped verdict -> passed_over "optimize" verdict
+    | stopped verdict -> stopped_at ("optimize", verdict)
     | finished answer -> match answer with
-      | _ when starts answer "CODA" -> answer
+      | _ when starts answer "CODA" -> coded answer
       | _                           -> all_coda "" answer
 
 // Only the `optimize` that has written a log can read it, so its digest is the first line.

@@ -344,8 +344,8 @@ N41 about the [stack](#what-a-program-costs) of a program and N42 about a
 
 ## Native programs
 
-`lyr build [--memory MIB] [--stack KIB] FILE... [--out PROGRAM]` checks the unit and
-compiles it.
+`lyr build [--memory MIB] [--stack KIB] [--target NAME] FILE... [--out PROGRAM]` checks the
+unit and compiles it.
 Units inside the [direct Coda fragment](../coda/README.md) compile straight
 from checked terms through `next_coda`, `optimize`, and the host target
 (`x64_linux` to a compact static ELF on Linux, `aarch64_macos` to an arm64
@@ -410,6 +410,34 @@ that asks for more than the computer has. A unit with this option always takes t
 generator, since a program of `next_coda` has a size of its own. A
 program with [other workers](../generate/turns.md#tasks-on-other-workers) has 15 MiB
 without `--memory`, since each worker starts with a look at all of it.
+
+### Programs for another system
+
+`--target NAME` makes a program for another system than the one that `lyr` runs on. NAME is one
+of the [targets of Coda](../../coda/targets/README.md), and an unknown one gets a list of
+those that this `lyr` can write for: `x64_linux`, `x64_windows` and, on a Mac, `aarch64_macos`.
+
+```text
+$ lyr build --target x64_windows total.lyr --out total.exe
+   Built  total.exe  17920 bytes
+```
+
+Coda writes the whole file, so this takes no linker, no SDK and no other library. Without
+`--out` the name of a program for Windows ends in `.exe`, since Windows starts it only so.
+
+The unit always goes through the generator and [the passes of
+Coda](../generate/program.md#through-coda). There is no second way for another target. If the
+[lifter](../../coda/lift/README.md) has no blocks for what the program asks of that system, there
+is no program, and the message has the number of the import:
+
+```text
+$ lyr build --target x64_windows tasks.lyr
+lyr: No program for x64_windows. lift: unsupported import 9
+```
+
+On [Windows](../../coda/lift/README.md#on-windows) a program can use its three streams and end with
+a status so far. `lyr exec --native` takes no target, since that program runs elsewhere. The key of a
+build has the name of the target and of its tools.
 
 ### What a program costs
 
