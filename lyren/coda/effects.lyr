@@ -462,9 +462,13 @@ let eff_deliver_error : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32
     let _      := match target with
       | 0 -> 0
       | _ -> store_word f (row + 12) (eff_set_reached flags);
+    // What leaves the function is copied before anything is dropped, as a result is.
+    let held := match target with
+      | 0 -> fr_leaving_words e f err_ty evs evc at
+      | _ -> evs;
     let _ := dr_emit_drops_keep e f (dr_get_eff_mark f idx) at;
     match true with
-      | _ when target = 0    -> eff_return_fail e f err_ty evs evc at
+      | _ when target = 0    -> eff_return_fail e f err_ty held at
       | _ when flags % 2 = 1 -> ir_end_jump f target 0 0
       | _ -> (
         let (ivs, ivc) := match flags / 4 % 2 = 1 with
@@ -475,21 +479,15 @@ let eff_deliver_error : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32
       )
   )
 
-// Return a failure to the caller. Its frame is left like that of a result, so whatever
-// the payload holds in this one goes into the room of the caller first.
-let eff_return_fail : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | e f err_ty evs evc at -> (
+let eff_return_fail : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | e f err_ty evs at -> (
     let tag_n := eff_find_fn_tag e f err_ty 0 (load_word f eff_fn_meta_base);
     let cs    := load_word f (eff_fn_meta_base + 8);
     let cn    := load_word f (eff_fn_meta_base + 12);
-    let (held, _) := match fr_has_out_vid f with
-      | false -> (evs, 0)
-      | true  ->
-        fr_materialize_into e f err_ty evs evc (fr_fn_out_vid f) 0 false false at;
     let tag   := emit_const32 e f tag_n at;
     let out_s := ir_vlist_start f;
     let _     := ir_vlist_push e f tag at;
-    let pc    := eff_pack_cols e f err_ty held cs cn at;
+    let pc    := eff_pack_cols e f err_ty evs cs cn at;
     ir_end_return f out_s (1 + pc)
   )
 

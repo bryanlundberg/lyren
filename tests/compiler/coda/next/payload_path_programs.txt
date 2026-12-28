@@ -1,0 +1,242 @@
+=== payload_out_of_box
+// The payload is read out of a box, which the failure drops on the way out. It is
+// copied to the caller before that, as a result is.
+let held := (
+  pair : array u32 2,
+  size : u32,
+)
+
+let burn : u32 -> u32 :=
+  | n -> (
+    let xs := [n, n, n, n, n, n, n, n, n, n, n, n, n, n, n, n];
+    xs[3]
+  )
+
+let low : u32 -> u32 / alloc, fail oom, fail held :=
+  | n -> (
+    let b := box (held (pair := [n, n + 1], size := n + 2));
+    match b with
+      | box h -> fail h
+  )
+
+let main : () -> u32 / alloc :=
+  | () -> match with (attempt oom) (
+      match with (attempt held) (low 7) with
+        | ok k    -> k
+        | err got -> (
+          let z := burn 0;
+          got.pair[0] * 1000 + got.pair[1] * 10 + got.size + z
+        )
+    ) with
+    | ok k  -> k
+    | err _ -> 1
+
+=== payload_through_try
+// A failure that x? passes on.
+let held := (
+  pair : array u32 2,
+  size : u32,
+)
+
+let burn : u32 -> u32 :=
+  | n -> (
+    let xs := [n, n, n, n, n, n, n, n, n, n, n, n, n, n, n, n];
+    xs[3]
+  )
+
+let low : u32 -> u32 / fail held :=
+  | n -> fail (held (pair := [n, n + 1], size := n + 2))
+
+let keep : u32 -> result u32 held :=
+  | n -> with (attempt held) (low n)
+
+let via : u32 -> u32 / fail held :=
+  | n -> (
+    let r := keep n;
+    let k := r?;
+    k + burn 1
+  )
+
+let main :=
+  | () -> match with (attempt held) (via 7) with
+    | ok k    -> k
+    | err got -> (
+      let z := burn 0;
+      got.pair[0] * 1000 + got.pair[1] * 10 + got.size + z
+    )
+
+=== payload_two_sizes
+// Two payloads of one row lie in the frame, of other sizes and alignments.
+let held := (
+  pair : array u32 2,
+  size : u32,
+)
+
+let burn : u32 -> u32 :=
+  | n -> (
+    let xs := [n, n, n, n, n, n, n, n, n, n, n, n, n, n, n, n];
+    xs[3]
+  )
+
+let big := (
+  quad : array u64 4,
+)
+
+let two : u32 -> u32 / fail held, fail big :=
+  | 0 -> fail (big (quad := [1, 2, 3, 4],))
+  | n -> fail (held (pair := [n, n + 1], size := n + 2))
+
+let mid : u32 -> u32 / fail held, fail big :=
+  | n -> two n + burn 1
+
+let read : u32 -> u64 :=
+  | n -> match with (attempt big) (match with (attempt held) (mid n) with
+      | ok k    -> u64 k
+      | err got -> (
+        let z := burn 0;
+        u64 (got.pair[0] * 1000 + got.pair[1] * 10 + got.size + z)
+      )) with
+    | ok k  -> k
+    | err c -> (
+      let z := burn 0;
+      c.quad[0] * 1000 + c.quad[3] + u64 z
+    )
+
+let main :=
+  | () -> (read 0, read 7)
+
+=== payload_after_turns
+// The payload is an input that 1,000 tail calls of one frame have rebuilt.
+let burn : u32 -> u32 :=
+  | n -> (
+    let xs := [n, n, n, n, n, n, n, n, n, n, n, n, n, n, n, n];
+    xs[3]
+  )
+
+let turn : u32 -> array u32 4 -> u32 / fail (array u32 4), diverge :=
+  | 0 acc -> fail acc
+  | n acc -> turn (n - 1) [acc[1], acc[2], acc[3], acc[0] + n]
+
+let outer : u32 -> u32 / fail (array u32 4), diverge :=
+  | n -> turn n [1, 2, 3, 4]
+
+let main : () -> u32 / diverge :=
+  | () -> match with attempt (outer 1000) with
+    | ok k    -> k
+    | err got -> (
+      let z := burn 0;
+      got[0] + got[1] * 7 + got[2] * 11 + got[3] * 13 + z
+    )
+
+=== payload_box_init
+// box.init gives its block back and passes the failure on.
+let held := (
+  pair : array u32 2,
+  size : u32,
+)
+
+let burn : u32 -> u32 :=
+  | n -> (
+    let xs := [n, n, n, n, n, n, n, n, n, n, n, n, n, n, n, n];
+    xs[3]
+  )
+
+let low : u32 -> u32 / alloc, fail oom, fail held :=
+  | n -> (
+    let b := box.init (match n with
+      | 0 -> u32 1
+      | _ -> fail (held (pair := [n, n + 1], size := n + 2)));
+    match b with
+      | box k -> k
+  )
+
+let main : () -> u32 / alloc :=
+  | () -> match with (attempt oom) (
+      match with (attempt held) (low 7) with
+        | ok k    -> k
+        | err got -> (
+          let z := burn 0;
+          got.pair[0] * 1000 + got.pair[1] * 10 + got.size + z
+        )
+    ) with
+    | ok k  -> k
+    | err _ -> 1
+
+=== payload_row_reordered
+// A tail call to a function that names the same row in another order.
+let held := (
+  pair : array u32 2,
+  size : u32,
+)
+
+let burn : u32 -> u32 :=
+  | n -> (
+    let xs := [n, n, n, n, n, n, n, n, n, n, n, n, n, n, n, n];
+    xs[3]
+  )
+
+let low : u32 -> u32 / fail held, fail u32 :=
+  | 0 -> fail 5
+  | n -> fail (held (pair := [n, n + 1], size := n + 2))
+
+let mid : u32 -> u32 / fail u32, fail held :=
+  | n -> low (n + 1)
+
+let main :=
+  | () -> match with (attempt u32) (match with (attempt held) (mid 6) with
+      | ok k    -> k
+      | err got -> (
+        let z := burn 0;
+        got.pair[0] * 1000 + got.pair[1] * 10 + got.size + z
+      )) with
+    | ok k  -> k
+    | err c -> c
+
+=== payload_cell_of_array
+// A cell that holds an array.
+let boxed := (
+  seen : cell (array u32 2),
+)
+
+let burn : u32 -> u32 :=
+  | n -> (
+    let xs := [n, n, n, n, n, n, n, n, n, n, n, n, n, n, n, n];
+    xs[3]
+  )
+
+let low : u32 -> u32 / fail boxed :=
+  | n -> fail (boxed (seen := cell [n, n + 1],))
+
+let main :=
+  | () -> match with (attempt boxed) (low 7) with
+    | ok k    -> k
+    | err got -> (
+      let z := burn 0;
+      (
+        let xs := cell.get got.seen;
+        xs[0] * 1000 + xs[1]
+      ) + z
+    )
+
+=== payload_array_of_cells
+// An array of cells.
+let boxed := (
+  cells : array (cell u32) 2,
+)
+
+let burn : u32 -> u32 :=
+  | n -> (
+    let xs := [n, n, n, n, n, n, n, n, n, n, n, n, n, n, n, n];
+    xs[3]
+  )
+
+let low : u32 -> u32 / fail boxed :=
+  | n -> fail (boxed (cells := [cell n, cell (n + 1)],))
+
+let main :=
+  | () -> match with (attempt boxed) (low 7) with
+    | ok k    -> k
+    | err got -> (
+      let z := burn 0;
+      cell.get got.cells[0] * 1000 + cell.get got.cells[1] + z
+    )
