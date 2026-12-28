@@ -328,9 +328,22 @@ uses the process linker on Darwin.
 In `frames/frames.lyr` the test joins the standard number and word proofs,
 the [framing model](../../../tests/dependent/cache_frames.lyr) and a
 judgment for each reply. The checker must accept 20 exact partitions and
-26 refusals. It must reject changing a byte in the first partition and
-changing the final oversized width to 3. The remaining 67 requests go
-through the driver.
+26 refusals. Each of the 125 widths comes from the transmitted table.
+The test gives the checker the four bytes and the value the native
+`load_word` reads there. Changing a body byte, changing a loaded value
+without its bytes or claiming a truncated body has trailing bytes must
+fail. Separately, vary each byte of a word through all 256 values with
+the other three held fixed. Compare loads with arithmetic and stores
+with the original bytes.
+
+The next 51 requests check the size guard in `frames/sizes.lyr`. For
+each of two, three and four rows, try every prefix longer than an
+ordinary index through the complete header without a body (48 packets).
+Three two-row packets carry matching bodies totaling one byte below
+8 MiB, exactly 8 MiB and one byte over. All fit the transport limit.
+Only the first two may return frames. The checker must reject raising
+the accepted boundary by one byte. The remaining 67 requests go through
+the driver.
 
 ```bash
 set -eo pipefail
@@ -338,7 +351,8 @@ work=$(dirname "$(cat .work/boot-path)")
 trial=$(mktemp -d "$PWD/.work/inline.XXXXXXXX")
 unit() {
   bash .x/join.sh tests/compiler/memory.lyr lyren/build/native/records.lyr \
-    .x/{native_host,build_steps,workspace,coda_tools}.lyr lyren/build/tests/{copies,inline}.lyr |
+    .x/{native_host,build_steps,workspace,coda_tools}.lyr \
+    lyren/build/tests/{copies,inline,inline_words}.lyr |
     "$work/bind" | "$work/link"
 }
 if [ "$(uname)" = Darwin ]; then
@@ -354,6 +368,7 @@ else
 fi
 "$trial/test" "$work/workspace-tools" "$trial" "$platform"
 grep '^let case_' "$trial/frames/frames.lyr"
+tail -6 "$trial/frames/sizes.lyr"
 tail -12 "$trial/49/observed.lyr"
 ```
 
@@ -389,7 +404,7 @@ CGI
   test "$(cat "$server/httpd.pid")" = "$pid"
   "$trial/test" "$work/workspace-tools" "$server/work" darwin "$server/cgi"
   awk '$1 != "GET" || $2 != "/lyren-b0-v1/batch" || $3 != 200 {exit 1}
-       END {if (NR != 113) exit 1}' "$server/requests.log"
+       END {if (NR != 164) exit 1}' "$server/requests.log"
 )
 ```
 

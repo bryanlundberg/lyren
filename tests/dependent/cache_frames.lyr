@@ -1,6 +1,7 @@
 // After lyren/std/proof/numbers.lyr and words.lyr.
-// The B0I1 index has been checked and the length words loaded. Naturals
-// label bytes. Preserve the exact order, including embedded zeroes.
+// First relate the widths to nonempty bodies in wire order. Then check
+// each little-endian width against its four bytes and prove the header
+// bounds. The request count and the validated index are inputs.
 let seq :=
   | (a : type 0) : type 0 -> (
     | nil
@@ -196,3 +197,226 @@ let from_exact := opaque
 let decoded := opaque
   | (ns xs : stream) (p : exact ns xs) : unpack ns xs = p.0 ->
     trans (from_exact ns xs p) (round_trip p.0)
+
+// Four consecutive octets of the size table in wire order. get4 and
+// put4 use the low byte first (lyren/.x/spec/s0/README.md).
+let octets := (nat, (nat, (nat, nat)))
+
+let valid_bytes :=
+  | (b : octets) : type 0 -> (b.0 < 256, (b.1.0 < 256, (b.1.1.0 < 256, b.1.1.1 < 256)))
+
+let little :=
+  | (b : octets) : nat -> b.0 + 256 * (b.1.0 + 256 * (b.1.1.0 + 256 * b.1.1.1))
+
+let word_bound := opaque
+  | (b : octets) (ok : valid_bytes b) : little b < two 32 ->
+    ok.0 + 256 * (ok.1.0 + 256 * (ok.1.1.0 + 256 * ok.1.1.1))
+
+let rest :=
+  | (n : nat) : nat -> quotient n 256
+
+let high_half :=
+  | (n : nat) : nat -> rest (rest n)
+
+let last_pair :=
+  | (n : nat) : (nat, nat) -> (remainder n 256, rest n)
+
+let upper_bytes :=
+  | (n : nat) : (nat, (nat, nat)) -> (remainder n 256, last_pair (rest n))
+
+let bytes_of :=
+  | (n : nat) : octets -> (remainder n 256, upper_bytes (rest n))
+
+let low_part := opaque
+  | (n x y : nat) (ok : x < 256) (h : x + 256 * y = n) : remainder n 256 = x ->
+    only_remainder n 256 y x h ok
+
+let upper_part := opaque
+  | (n x y : nat) (ok : x < 256) (h : x + 256 * y = n) : y = rest n ->
+    back (only_quotient n 256 y x h ok)
+
+let recover_last := opaque
+  | (n x y : nat) (ok : x < 256) (h : x + 256 * y = n) : last_pair n = (x, y) -> (
+    | i -> (low_part n x y ok h i, upper_part n x y ok h (¬i))
+  )
+
+let last_law := opaque
+  | (n x y z : nat) (hx : x < 256) (hy : y < 256) (h : x + 256 * (y + 256 * z) = n)
+    : last_pair (rest n) = (y, z) ->
+      recover_last (rest n) y z hy (upper_part n x (y + 256 * z) hx h)
+
+let recover_upper := opaque
+  | (n x y z : nat) (hx : x < 256) (hy : y < 256) (h : x + 256 * (y + 256 * z) = n)
+    : upper_bytes n = (x, (y, z)) -> (
+      | i -> (low_part n x (y + 256 * z) hx h i, last_law n x y z hx hy h i)
+    )
+
+let high_value :=
+  | (b : octets) : nat -> b.1.0 + 256 * (b.1.1.0 + 256 * b.1.1.1)
+
+let recover_tail := opaque
+  | (b : octets) (ok : valid_bytes b) (n : nat) (h : little b = n)
+    : upper_bytes (rest n) = b.1 ->
+      recover_upper (rest n) b.1.0 b.1.1.0 b.1.1.1 ok.1.0 ok.1.1.0 (
+        upper_part n b.0 (high_value b) ok.0 h
+      )
+
+// Each observed load determines all four original bytes. This uses
+// division and remainder independently of the little-endian sum.
+let recover := opaque
+  | (b : octets) (ok : valid_bytes b) (n : nat) (h : little b = n) : bytes_of n = b -> (
+    | i -> (low_part n b.0 (high_value b) ok.0 h i, recover_tail b ok n h i)
+  )
+
+let checked_word :=
+  | (b : octets) (ok : valid_bytes b) (n : nat) (h : little b = n)
+    : (v : nat, (v < two 32, bytes_of v = b)) -> (
+      n,
+      (at_least h + word_bound b ok, recover b ok n h)
+    )
+
+// Conversely, the three divisions of a u32 leave a single high byte.
+let last_byte := opaque
+  | (n : nat) (bound : n < two 32) : rest (high_half n) < 256 ->
+    otherwise (rest (high_half n) + 1) 256 (
+      | (large : 256 < rest (high_half n) + 1) ->
+        16777216 * large
+          + 65536 * quotient_most (high_half n) 256 refl
+          + 256 * quotient_most (rest n) 256 refl
+          + quotient_most n 256 refl
+          + bound
+    )
+
+let high_bytes_fit := opaque
+  | (n : nat) (bound : n < two 32)
+    : (remainder (high_half n) 256 < 256, rest (high_half n) < 256) -> (
+      remainder_below (high_half n) 256 refl,
+      last_byte n bound
+    )
+
+let emitted := opaque
+  | (n : nat) (bound : n < two 32) : valid_bytes (bytes_of n) -> (
+    remainder_below n 256 refl,
+    (remainder_below (rest n) 256 refl, high_bytes_fit n bound)
+  )
+
+let merge_byte := opaque
+  | (n : nat) {q : nat} (h : q = rest n) : remainder n 256 + 256 * q = n ->
+    same_number (remainder n 256 + 256 * q) n (
+      256 * at_most h + at_most (parts n 256 refl)
+    ) (256 * at_least h + at_least (parts n 256 refl))
+
+let load_stored := opaque
+  | (n : nat) : little (bytes_of n) = n ->
+    merge_byte n (merge_byte (rest n) (parts (high_half n) 256 refl))
+
+// The batch has k rows, each with a 64-byte action, a 64-byte digest
+// and one four-byte width. The tag adds four more bytes.
+let table_size := opaque
+  | (k : nat) : quotient (64 * k) 16 = 4 * k ->
+    only_quotient (64 * k) 16 (4 * k) 0 refl refl
+
+let header :=
+  | (k : nat) : nat -> add 32 (add 32 4 (mul 32 2 (64 * k))) (quotient (64 * k) 16)
+
+let index_size := opaque
+  | (k : nat) (group : k ≤ 4) : means (add 32 4 (mul 32 2 (64 * k))) (4 + 128 * k) 0 ->
+    exact_add 32 (itself 4) (
+      exact_mul 32 (itself 2) (itself (64 * k)) (128 * group)
+    ) (128 * group)
+
+let header_size := opaque
+  | (k : nat) (group : k ≤ 4) : header k = 4 + 132 * k ->
+    meaning (
+      exact_add 32 (index_size k group) (
+        passed (4 * k) 0 (table_size k) refl
+      ) (132 * group)
+    )
+
+let header_bound := opaque
+  | (k : nat) (group : k ≤ 4) : header k ≤ 532 ->
+    at_most (header_size k group) + 132 * group
+
+let table_last := opaque
+  | (k i : nat) (group : k ≤ 4) (row : i < k) : add 32 (mul 32 i 4) 3 = 4 * i + 3 ->
+    meaning (
+      exact_add 32 (
+        exact_mul 32 (itself i) (itself 4) (4 * row + 4 * group)
+      ) (itself 3) (4 * row + 4 * group)
+    )
+
+let table_access := opaque
+  | (k i : nat) (group : k ≤ 4) (row : i < k)
+    : add 32 (mul 32 i 4) 3 < quotient (64 * k) 16 ->
+      at_most (table_last k i group row) + 4 * row + at_least (table_size k)
+
+// inline_images subtracts the start of the payload and then one. A
+// wrapped subtraction cannot fall in the accepted range [0, 8388607].
+let borrowed := opaque
+  | (n k : nat) (lt : n < k) (small : k < two 32) : means (sub 32 n k) (n + two 32) k ->
+    exact_wrap 32 (difference (itself (n + two 32)) (itself k) small) lt
+
+let no_borrow := opaque
+  | (n k : nat) (small : k < two 32) (ok : sub 32 n k + k < two 32) : k ≤ n ->
+    otherwise k n (| (lt : n < k) -> at_least (meaning (borrowed n k lt small)) + ok)
+
+let body_guard :=
+  | (n pos : nat) : type 0 -> sub 32 (sub 32 n pos) 1 ≤ 8388607
+
+let nonzero := opaque
+  | (n pos : nat) (ok : body_guard n pos) : 1 ≤ sub 32 n pos ->
+    no_borrow (sub 32 n pos) 1 refl ok
+
+let predecessor := opaque
+  | (n pos : nat) (h : 1 ≤ sub 32 n pos) : sub 32 (sub 32 n pos) 1 + 1 = sub 32 n pos ->
+    remaining 1 (sub 32 n pos) h (gap_word 32 n pos)
+
+let payload_cap := opaque
+  | (n pos : nat) (ok : body_guard n pos) : sub 32 n pos ≤ 8388608 ->
+    at_least (predecessor n pos (nonzero n pos ok)) + ok
+
+let past_header := opaque
+  | (n pos : nat) (small : pos ≤ 532) (ok : body_guard n pos) : pos ≤ n ->
+    no_borrow n pos small (payload_cap n pos ok + small)
+
+let accepted := opaque
+  | (n pos : nat) (small : pos ≤ 532) (bound : n < two 32) (ok : body_guard n pos)
+    : (pos < n, n ≤ pos + 8388608) -> (
+      nonzero n pos ok + at_most (remaining pos n (past_header n pos small ok) bound),
+      payload_cap n pos ok
+        + at_least (remaining pos n (past_header n pos small ok) bound)
+    )
+
+let admissible := opaque
+  | (n pos : nat) (bound : n < two 32) (positive_size : pos < n)
+    (within : n ≤ pos + 8388608) : body_guard n pos ->
+      at_most (
+        predecessor n pos (
+          positive_size + at_least (remaining pos n positive_size bound)
+        )
+      )
+        + at_most (remaining pos n positive_size bound)
+        + within
+
+// The replay records the actual packet length, including all headers.
+// These three cases predict the size guard before parsing a body.
+let within_guard := opaque
+  | (k n : nat) (group : k ≤ 4) (bound : n < two 32) (enough : 4 + 132 * k < n)
+    (limit : n ≤ 4 + 132 * k + 8388608) : body_guard n (header k) ->
+      admissible n (header k) bound (at_most (header_size k group) + enough) (
+        at_least (header_size k group) + limit
+      )
+
+let short_header := opaque
+  | (k n : nat) (group : k ≤ 4) (bound : n < two 32) (short : n ≤ 4 + 132 * k)
+    (ok : body_guard n (header k)) : 1 ≤ 0 ->
+      (accepted n (header k) (header_bound k group) bound ok).0
+        + at_least (header_size k group)
+        + short
+
+let too_large := opaque
+  | (k n : nat) (group : k ≤ 4) (bound : n < two 32) (over : 4 + 132 * k + 8388608 < n)
+    (ok : body_guard n (header k)) : 1 ≤ 0 ->
+      (accepted n (header k) (header_bound k group) bound ok).1
+        + at_most (header_size k group)
+        + over

@@ -205,7 +205,11 @@ let verify_frames : probe -> u32 -> u32 -> u32 :=
     let _     := save path unit;
     let _     := edit dir "frames.lyr" "4294967295" "3";
     let _     := refuses driver dir check "error[E37]";
-    save path unit
+    let _     := save path unit;
+    let _     := edit dir "frames.lyr" "truncated ns_45" "trailing ns_45";
+    let _     := refuses driver dir check "error[E37]";
+    let _     := save path unit;
+    verify_sizes p driver dir model
   )
 
 let sequence : bytes -> u32 -> u32 -> u32 :=
@@ -245,8 +249,7 @@ let probe_packet : probe -> u32 -> bytes -> u32 -> u32 :=
   | p id widths mask -> (
     let trial := make_sample p widths 0 0 mask;
     let got   := run_probe p trial (size widths);
-    let ns    := sequence widths 0 (size widths);
-    frame_proof trial id ns got (refusal_reason widths 0 0)
+    frame_proof trial id got (refusal_reason widths 0 0)
   )
 
 // A valid first body must never escape when the next word is too large.
@@ -254,27 +257,31 @@ let probe_packet : probe -> u32 -> bytes -> u32 -> u32 :=
 let high_bytes : probe -> u32 :=
   | p -> (
     let sample (rows := rows, ..) := make_sample p "\x01\x03" 0 0 0;
-    let a := oversized p rows 42 "\x03\x01\x00\x00" "259";
-    let b := oversized p rows 43 "\x03\x00\x01\x00" "65539";
-    let c := oversized p rows 44 "\x03\x00\x00\x01" "16777219";
-    let d := oversized p rows 45 "\xff\xff\xff\xff" "4294967295";
+    let a := oversized p rows 42 "\x03\x01\x00\x00";
+    let b := oversized p rows 43 "\x03\x00\x01\x00";
+    let c := oversized p rows 44 "\x03\x00\x00\x01";
+    let d := oversized p rows 45 "\xff\xff\xff\xff";
     cat a b (append c d)
   )
 
-let oversized : probe -> u32 -> u32 -> bytes -> bytes -> u32 :=
-  | p rows id b n -> (
+let oversized : probe -> u32 -> u32 -> bytes -> u32 :=
+  | p rows id b -> (
     let sizes := append (literal "\x01\x00\x00\x00") (literal b);
     let trial := sample (rows := rows, sizes := sizes, checked := 0, bodies := 0);
     let got   := run_probe p trial 2;
-    let ns    := cons_term (digits 1) (cons_term (literal n) (literal "nil"));
-    frame_proof trial id ns got (literal "truncated")
+    frame_proof trial id got (literal "truncated")
   )
 
 let run_probe : probe -> sample -> u32 -> u32 :=
   | p trial count -> (
-    let probe (dir := dir, server := server, cmd := cmd, keys := keys, ..) := p;
     let sample (rows := rows, sizes := sizes, ..) := trial;
-    let wire    := cat (append (literal "B0I1") rows) sizes (literal (test_data 0));
+    let wire := cat (append (literal "B0I1") rows) sizes (literal (test_data 0));
+    send_probe p count wire
+  )
+
+let send_probe : probe -> u32 -> u32 -> u32 :=
+  | p count wire -> (
+    let probe (dir := dir, server := server, cmd := cmd, keys := keys, ..) := p;
     let path    := under dir "keys";
     let actions := slice keys 0 (64 * count);
     let _       := save path actions;
@@ -287,8 +294,10 @@ let run_probe : probe -> sample -> u32 -> u32 :=
     got
   )
 
-let frame_proof : sample -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | trial id ns got why -> (
+let frame_proof : sample -> u32 -> u32 -> u32 -> u32 :=
+  | trial id got why -> (
+    let sample (sizes := sizes, ..) := trial;
+    let ns   := table_terms (buffer sizes) 0 (length_only sizes);
     let name := append (literal "ns_") (digits id);
     let def  := cat (literal "\nlet ") name (literal " : stream := ");
     let head := cat def ns (lf 0);
@@ -340,11 +349,8 @@ let make_sample : probe -> bytes -> u32 -> u32 -> u32 -> sample :=
 
 let sample_part : probe -> u32 -> u32 -> u32 -> u32 -> (u32, u32, u32) :=
   | p key pos n mask -> (
-    let probe (dir := dir, hash := hash, ..) := p;
     let part := slice (literal (test_data 0)) pos (pos + n);
-    let path := under dir "part";
-    let _    := save path part;
-    let sha  := slice (must_run (literal hash) path 0) 0 64;
+    let sha  := part_hash p part;
     let x    := cat (literal "(") (digits (get (test_data 0, pos))) (literal ", ");
     let term := cat x (sequence (buffer part) 1 n) (literal ")");
     match mask % 2 with

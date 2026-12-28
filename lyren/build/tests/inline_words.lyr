@@ -1,0 +1,154 @@
+// Part of the native inline replay. The proof reads the actual table
+// bytes with four independent byte loads, then checks the word read at
+// the same offset. The final NUL of buffer is outside the table.
+let env.core.bool.(false, true)
+let env.core.num.(u32)
+let env.s0.mem.(alloc, bytes, get, put, size)
+
+let table_terms : bytes -> u32 -> u32 -> u32 :=
+  | b at end -> match end - at with
+    | 0 -> literal "nil"
+    | _ -> (
+      let xs    := byte_tuple b at 3;
+      let valid := literal " (refl, (refl, (refl, refl))) ";
+      let start := cat (literal "(checked_word ") xs valid;
+      let n     := digits (load_word b at);
+      let term  := cat start n (literal " refl).0");
+      cons_term term (table_terms b (at + 4) end)
+    )
+
+let byte_tuple : bytes -> u32 -> u32 -> u32 :=
+  | b at left -> (
+    let x := digits (get (b, at));
+    match left with
+      | 0 -> x
+      | _ -> (
+        let first := cat (literal "(") x (literal ", ");
+        cat first (byte_tuple b (at + 1) (left - 1)) (literal ")")
+      )
+  )
+
+// Keep the two sets of judgments in separate units so each fits the
+// dependent checker's arena, even for the high-byte cases.
+let verify_sizes : probe -> u32 -> u32 -> u32 -> u32 :=
+  | p driver dir model -> (
+    let unit  := append model (size_boundaries p);
+    let path  := under dir "sizes.lyr";
+    let check := "\tcheck\t--dependent\tsizes.lyr";
+    let _     := save path unit;
+    let _     := prints driver dir check "";
+    let _     := edit dir "sizes.lyr" "within_guard 2 8388876" "within_guard 2 8388877";
+    let _     := refuses driver dir check "error[E37]";
+    save path unit
+  )
+
+let size_boundaries : probe -> u32 :=
+  | p -> (
+    let _     := byte_trials 0;
+    let a     := header_cases p "\x01\x03";
+    let b     := header_cases p "\x01\x02\x01";
+    let c     := header_cases p "\x01\x01\x01\x01";
+    let data  := double_to_limit (literal (test_data 0));
+    let left  := limit_case p (slice data 0 8388606);
+    let full  := limit_case p (slice data 0 8388607);
+    let right := limit_case p data;
+    append (cat a b c) (cat left full right)
+  )
+
+// Vary one byte at a time. Check the load against arithmetic and the
+// store against the original bytes, so two reversed operations cannot
+// cancel each other.
+let byte_trials : u32 -> u32 :=
+  | v -> match v with
+    | 256 -> 0
+    | _   -> (
+      let raw := alloc 16;
+      let dst := alloc 16;
+      let _   := check_word raw dst 0  v  52 86 120;
+      let _   := check_word raw dst 4  18 v  86 120;
+      let _   := check_word raw dst 8  18 52 v  120;
+      let _   := check_word raw dst 12 18 52 86 v;
+      let _   := ensure (same (literal raw) (literal dst)) "Wrong stored bytes.\n";
+      byte_trials (v + 1)
+    )
+
+let check_word : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | raw dst at a b c d -> (
+    let _ := put (raw, at, a);
+    let _ := put (raw, at + 1, b);
+    let _ := put (raw, at + 2, c);
+    let _ := put (raw, at + 3, d);
+    let n := a + 256 * b + 65536 * c + 16777216 * d;
+    let _ := ensure (load_word raw at = n) "Wrong little-endian load.\n";
+    store_word dst at n
+  )
+
+// index_reply selects inline_images for lengths above 128 * count.
+// Try each prefix from there through the complete header with no body.
+let header_cases : probe -> bytes -> u32 :=
+  | p widths -> (
+    let sample (rows := rows, sizes := sizes, ..) := make_sample p widths 0 0 0;
+    let head := cat (literal "B0I1") rows sizes;
+    prefix_cases p (size widths) head (length_only rows + 1)
+  )
+
+let prefix_cases : probe -> u32 -> u32 -> u32 -> u32 :=
+  | p count head n -> match n with
+    | _ when length_only head < n -> 0
+    | _ -> (
+      let got   := send_probe p count (slice head 0 n);
+      let proof := size_judgment count n got "short_header";
+      append proof (prefix_cases p count head (n + 1))
+    )
+
+// Keep large values in the record store. Two rows leave room for the
+// extra byte under curl's four-row response limit. In all three packets
+// both bodies match their digests and the length table is exact.
+let double_to_limit : u32 -> u32 :=
+  | data -> match length_only data with
+    | 8388608 -> data
+    | _       -> double_to_limit (append data data)
+
+let limit_case : probe -> u32 -> u32 :=
+  | p data -> (
+    let probe (keys := keys, ..) := p;
+    let one   := literal "\xff";
+    let a     := part_hash p one;
+    let b     := part_hash p data;
+    let rows  := cat (slice keys 0 64) a (append (slice keys 64 128) b);
+    let n     := length_only data;
+    let sizes := append (frame_word 1) (frame_word n);
+    let head  := cat (literal "B0I1") rows sizes;
+    let wire  := cat head one data;
+    let got   := send_probe p 2 wire;
+    let _     := match length_only got with
+      | 0 -> 0
+      | _ -> (
+        let index := append (frame_word 256) rows;
+        let last  := cat (frame_word (64 + n)) b data;
+        let first := cat (frame_word 65) a one;
+        ensure (same got (cat index last first)) "Wrong frames at the body limit.\n"
+      );
+    size_judgment 2 (length_only wire) got "too_large"
+  )
+
+let part_hash : probe -> u32 -> u32 :=
+  | p data -> (
+    let probe (dir := dir, hash := hash, ..) := p;
+    let path := under dir "part";
+    let _    := save path data;
+    slice (must_run (literal hash) path 0) 0 64
+  )
+
+// The helper's output selects the proof obligation. A false refusal of
+// an in-range packet cannot prove the upper bound was exceeded.
+let size_judgment : u32 -> u32 -> u32 -> bytes -> u32 :=
+  | count n got reason -> (
+    let name := cat (literal "\nlet size_") (digits n) (literal " := ");
+    let args := cat (digits count) (literal " ") (digits n);
+    let (law, evidence) := match length_only got with
+      | 0 -> (reason, " refl refl refl\n")
+      | _ -> ("within_guard", " refl refl refl refl\n");
+    let start := cat name (literal law) (literal " ");
+    cat start args (literal evidence)
+  )

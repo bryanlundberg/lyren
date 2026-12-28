@@ -326,9 +326,16 @@ The [native replay](../../tests/cache_batch.md#compare-native-reads-with-the-pro
 checks concrete worker outcomes against that model, including repeated
 claims and damaged bodies.
 
-The [framing model](../../../../tests/dependent/cache_frames.lyr) starts
-with the loaded widths and the bytes after the table. Each nonempty body
-has a first byte. For any finite sequence of bodies, `round_trip` recovers
+The [framing model](../../../../tests/dependent/cache_frames.lyr) takes
+the request count and a validated index. For up to four rows, `header_size`
+computes the payload offset and `table_access` bounds the last byte of
+each word. The two wrapping subtractions in `inline_images` pass exactly
+when the payload has 1 through 8,388,608 bytes (`accepted` and `admissible`).
+The word model follows the [S0 byte order](../../../.x/spec/s0/README.md).
+`load_stored` recovers the number from its bytes and `recover` recovers the
+four bytes from their number.
+
+Each nonempty body has a first byte. For any finite sequence, `round_trip` recovers
 them from their widths and concatenated bytes. Thus `decoded` determines
 the only possible partition. A zero width, truncation or trailing data
 rules out all such partitions. Provided the cursor starts in range and

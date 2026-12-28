@@ -305,13 +305,13 @@ writers and every installed B0 against the corresponding clean compilation.
 It exercises the binary parser, host hash provider, parent and worker pipes
 and installation. The optional loopback run uses the original helper too.
 
-Before the builds the test calls operation 60 directly and compares its
-entire output with an independently assembled index and checked frames.
-For each of these 46 packets the
-[framing proof](../../../tests/dependent/cache_frames.lyr) checks a
-partition or rules out every partition. The proof starts after the index
-and u32 lengths have been read. The test covers their binary encoding and
-the host digest filter with concrete inputs.
+Before the builds the test calls operation 60 directly. For 46 small
+packets it compares the entire output with an independently assembled
+index and checked frames. The [framing proof](../../../tests/dependent/cache_frames.lyr)
+checks a partition or rules out every partition. [inline_words.lyr](inline_words.lyr)
+reads each width as four bytes and again with the native word load.
+The proof must account for both readings. Another 51 packets exercise
+the size guard, including every short inline header and the 8 MiB limit.
 
 For each well-framed build the test projects claims from the fixture and reads the
 actual outcome from the driver's ordered JSON records and files. It appends
