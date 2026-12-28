@@ -1,0 +1,141 @@
+// What zlib.write and gzip.write give. Each frame is read again by zlib.into or
+// gzip.into, and Python's zlib and gzip unpacked the same frames to the same data.
+let env.core.(
+  arith.(mod),
+  array.(slice, vec),
+  bool.(bool, false, true),
+  effect.(attempt, fail, state),
+  failure.(oom),
+  mem.(alloc, arena, mut),
+  num.(u8, u32),
+  result.(err, ok),
+  text.(bytes, str, string),
+)
+let env.std.(
+  checksum.crc32,
+  compress.deflate.(cut, damaged, flaw, too_large),
+  compress.gzip, compress.zlib, encoding.hex,
+  encoding.hex.(lower),
+  testing.(expect, it, missed, suite),
+)
+
+let main :=
+  | () -> with suite
+    with it "writes the frame of zlib around the stream"
+      expect (framed false "" "")   "7801030000000001"
+      expect (framed false "" "a")  "78014b040000620062"
+      expect (framed false "" rose) "78014b5428ca2f4e55c82c564067010076a208e7"
+    with it "writes one member of gzip around the stream"
+      expect (framed true "" "")  "1f8b08000000000004ff03000000000000000000"
+      expect (framed true "" "a") "1f8b08000000000004ff4b040043beb7e801000000"
+      expect (
+        framed true "" rose
+      ) "1f8b08000000000004ff4b5428ca2f4e55c82c5640670100a36d57861a000000"
+    with it "puts a frame behind what the vec has"
+      expect (framed false "0102" "a") "010278014b040000620062"
+      expect (framed true  "0102" "")  "01021f8b08000000000004ff03000000000000000000"
+    with it "gives a text back through zlib.into and gzip.into"
+      whole (bytes "")
+      whole (bytes "a")
+      whole (bytes "a rose is a rose is a rose")
+      whole (bytes "日本語と日本語と日本語")
+    with it "gives 6,000 bytes of a rule back, with the sums of long data"
+      ruled 6000 3   "3926 211614227 3938 2533680708"
+      ruled 6000 255 "6335 1094974478 6347 2936704625"
+    with it "writes members that gzip.into reads one after another"
+      expect (twice "a rose" " is a rose") "a rose is a rose"
+
+let rose := "a rose is a rose is a rose"
+
+// The bytes of a vec that had some bytes and got the frame of a text, of gzip or else
+// of zlib.
+let framed : bool -> str -> str -> string / alloc, fail oom :=
+  | member before text -> (
+    let room := arena 1000;
+    let xs   := mut (vec.empty_in room ());
+    match with (attempt hex.problem) (hex.into xs before) with
+      | ok () -> ()
+      | err _ -> fail (oom ());
+    match member with
+      | true  -> gzip.write xs (str.bytes text)
+      | false -> zlib.write xs (str.bytes text);
+    hex.encode lower (vec.view xs)
+  )
+
+// Both readers give the size and the sum of the bytes for their frame.
+let whole : bytes -> () / alloc, fail oom, missed :=
+  | data -> (
+    let wanted := "${slice.len data} ${crc32.of data}";
+    expect (back false data) "${wanted}";
+    expect (back true  data) "${wanted}"
+  )
+
+let back : bool -> bytes -> string / alloc, fail oom :=
+  | member data -> (
+    let room   := arena 100000;
+    let packed := mut (vec.empty_in room ());
+    let xs     := mut (vec.empty_in room ());
+    match member with
+      | true  -> gzip.write packed data
+      | false -> zlib.write packed data;
+    let done := match member with
+      | true  -> with attempt flaw
+        gzip.into 100000 xs (vec.view packed)
+      | false -> with attempt flaw
+        zlib.into 100000 xs (vec.view packed);
+    match done with
+      | ok ()   -> "${vec.len xs} ${crc32.of (vec.view xs)}"
+      | err why -> told why
+  )
+
+let told : flaw -> string :=
+  | cut        -> "cut"
+  | damaged at -> "damaged ${at}"
+  | too_large  -> "too large"
+
+// So many bytes of the rule x -> 75 x + 74 modulo 65,537 from 1 on, of which the bits
+// of a mask stay. Wanted are the size and the sum of the frame of zlib and those of the
+// member of gzip.
+let ruled : u32 -> u32 -> str -> () / alloc, fail oom, missed :=
+  | count mask wanted -> (
+    let room := arena 100000;
+    let data := mut (vec.empty_in room ());
+    rule count mask 1 data;
+    let same := "${count} ${crc32.of (vec.view data)}";
+    expect (back false (vec.view data)) "${same}";
+    expect (back true  (vec.view data)) "${same}";
+    let xs := mut (vec.empty_in room ());
+    let ys := mut (vec.empty_in room ());
+    zlib.write xs (vec.view data);
+    gzip.write ys (vec.view data);
+    let first  := "${vec.len xs} ${crc32.of (vec.view xs)}";
+    let second := "${vec.len ys} ${crc32.of (vec.view ys)}";
+    expect "${first} ${second}" "${wanted}"
+  )
+
+let rule : u32 -> u32 -> u32 -> mut {r} (vec u8) -> () / alloc, fail oom, state r :=
+  | 0 _ _ _ -> ()
+  | left mask x xs -> (
+    match vec.push (u8 (x & mask & 255)) xs with
+      | ok _  -> ()
+      | err _ -> fail (oom ());
+    rule (left - 1) mask (mod (x * 75 + 74) 65537) xs
+  )
+
+// What gzip.into reads in two members that were written after each other.
+let twice : str -> str -> string / alloc, fail oom :=
+  | first second -> (
+    let room   := arena 2000;
+    let packed := mut (vec.empty_in room ());
+    let xs     := mut (vec.empty_in room ());
+    gzip.write packed (str.bytes first);
+    gzip.write packed (str.bytes second);
+    match with (attempt flaw) (gzip.into 1000 xs (vec.view packed)) with
+      | ok ()   -> text_of (vec.view xs)
+      | err why -> told why
+  )
+
+let text_of : bytes -> string :=
+  | data -> match str.from_utf8 data with
+    | ok text -> "${text}"
+    | err _   -> "no text"
