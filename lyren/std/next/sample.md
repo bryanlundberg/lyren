@@ -109,7 +109,9 @@ A program that also uses [env.std.text](text.md) imports `testing.sample` and wr
   machine, so a test that passed goes on to pass until the program changes.
   Even a [draw that can only give zero](../../../tests/next/testing/weights.lyr)
   takes one step in the sequence. Give
-  `seeded` a number from [the system](../random/README.md) for others.
+  `seeded` a number from [the system](../random/README.md) for others. The report of a
+  miss names that seed, as in `sample 12 of 1000 with seed 7`, and `seeded 7` in the test
+  brings the sample back.
 - **A body starts afresh.** What it keeps from one run to the next, in a place or in a
   [state](handlers.md) around `each`, may let a smaller row pass or miss by chance. If the
   smallest row misses nothing in the last run, the report says so.
