@@ -1,0 +1,199 @@
+// MEM.ALLOC - 43 and 26, views of texts that move between vecs and functions. A vec
+// that takes elements of another one by vec.pour takes on the loans that the other one
+// keeps, see vec_texts.lyr for push and writes, and a function that a vec is lent to or
+// that gives one back keeps the loans of its elements by its type.
+
+// vec.pour 0 xs ys moves every element of xs into ys, which takes on the loan.
+let view_poured := (
+  id := "MEM.ALLOC.767",
+  source := raw """
+    let r := arena 8
+
+    let main : () -> u32 / alloc, fail bounds :=
+      | () -> (
+        let text : string  := "kept";
+        let xs   : vec str := mut (vec.empty_in r ());
+        let ys   : vec str := mut (vec.empty_in r ());
+        vec.push (string.view text) xs;
+        let _ := vec.pour 0 xs ys;
+        str.len ys[0] + vec.len xs
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (status := pass, value := "4", native := pass),
+)
+
+let literals_poured := (
+  id := "MEM.ALLOC.768",
+  source := raw """
+    let r := arena 8
+
+    let main : () -> u32 / alloc, fail bounds :=
+      | () -> (
+        let xs : vec str := mut (vec.empty_in r ());
+        let ys : vec str := mut (vec.empty_in r ());
+        vec.push "ada" xs;
+        vec.push "lin" xs;
+        let _ := vec.pour 0 xs ys;
+        str.len ys[1] + vec.len ys
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (status := pass, value := "5", native := pass),
+)
+
+let poured_into_older := (
+  id := "MEM.ALLOC.769",
+  source := raw """
+    let r := arena 8
+
+    let main : () -> u32 / alloc :=
+      | () -> (
+        let ys : vec str := mut (vec.empty_in r ());
+        let n := (
+          let text : string  := "kept";
+          let xs   : vec str := mut (vec.empty_in r ());
+          vec.push (string.view text) xs;
+          vec.pour 0 xs ys;
+          0
+        );
+        match vec.pop ys with
+          | some s -> str.len s + n
+          | none   -> n
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := escaping_loan,
+    at := (line := 10, text := "vec.pour 0 xs ys;"),
+    message := "ys ends after text, so the pour would leave the view of text in it.",
+  ),
+)
+
+let poured_escapes := (
+  id := "MEM.ALLOC.770",
+  source := raw """
+    let r := arena 8
+
+    let escape : () -> str / alloc, fail bounds :=
+      | () -> (
+        let text : string  := "kept";
+        let xs   : vec str := mut (vec.empty_in r ());
+        let ys   : vec str := mut (vec.empty_in r ());
+        vec.push (string.view text) xs;
+        let _ := vec.pour 0 xs ys;
+        ys[0]
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := escaping_loan,
+    at := (line := 10, text := "ys[0]"),
+    message := "ys[0] is the view of text, which ends with the function.",
+  ),
+)
+
+// A function reads the views that a vec keeps through a loan of the vec.
+let views_read_by_index := (
+  id := "MEM.ALLOC.771",
+  source := raw """
+    let r := arena 8
+
+    let lengths : ref (vec str) -> u32 -> u32 -> u32 / fail bounds :=
+      | xs i sum -> match i < vec.len xs with
+        | true  -> lengths xs (i + 1) (sum + str.len xs[i])
+        | false -> sum
+
+    let main : () -> u32 / alloc, fail bounds :=
+      | () -> (
+        let first  : string  := "ada";
+        let second : string  := "lovelace";
+        let names  : vec str := mut (vec.empty_in r ());
+        vec.push (string.view first)  names;
+        vec.push (string.view second) names;
+        lengths names 0 0
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (status := pass, value := "11", native := pass),
+)
+
+// A function gives back a vec of the texts that it was lent, so the vec keeps their
+// loans in the caller, by its type.
+let views_given_back := (
+  id := "MEM.ALLOC.772",
+  source := raw """
+    let r := arena 8
+
+    let both : str -> str -> vec str / alloc :=
+      | a b -> (
+        let xs : vec str := mut (vec.empty_in r ());
+        vec.push a xs;
+        vec.push b xs;
+        xs
+      )
+
+    let main : () -> u32 / alloc, fail bounds :=
+      | () -> (
+        let first  : string := "ada";
+        let second : string := "lovelace";
+        let names := both (string.view first) (string.view second);
+        str.len names[0] + str.len names[1]
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (status := pass, value := "11", native := pass),
+)
+
+// The control of MEM.ALLOC.772: the vec would keep the view after the string ends.
+let given_back_outlives := (
+  id := "MEM.ALLOC.773",
+  source := raw """
+    let r := arena 8
+
+    let both : str -> str -> vec str / alloc :=
+      | a b -> (
+        let xs : vec str := mut (vec.empty_in r ());
+        vec.push a xs;
+        vec.push b xs;
+        xs
+      )
+
+    let main : () -> u32 / alloc :=
+      | () -> (
+        let names := (
+          let first : string := "ada";
+          both (string.view first) (string.view first)
+        );
+        vec.len names
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := escaping_loan,
+    at := (line := 15, text := "both (string.view first) (string.view first)"),
+    message := "names would keep the views of first after first ends.",
+  ),
+)

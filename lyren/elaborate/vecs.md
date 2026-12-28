@@ -132,10 +132,13 @@ let main :=
   [vec_loans.lyr](vec_loans.lyr): a vec bound before `text` would keep the view after
   `text` ends, a move of `text` while the vec is used later is an ownership error, and
   what `vec.pop`, an index or a view of the vec gives back keeps the loans, so none of
-  them leaves the place that `text` ends with. A vec behind an input or in a capture
-  and a view of a temporary stay unsupported, and so do `mem.swap` and `vec.pour` of
-  such a vec. See the [texts](../.x/tests/ownership/allocation/vec_texts.lyr),
-  MEM.ALLOC.730–733 and 750–766.
+  them leaves the place that `text` ends with. `vec.pour n ys xs` gives `xs` what `ys`
+  took on, where a local names each of them, so a vec of literals pours too. A vec
+  behind an input or in a capture and a view of a temporary stay unsupported, and so
+  does `mem.swap` of such a vec. See the
+  [texts](../.x/tests/ownership/allocation/vec_texts.lyr), MEM.ALLOC.730–733 and
+  750–766, and the [views that move](../.x/tests/ownership/allocation/vec_moved_views.lyr),
+  767–773.
 - **Vecs of vecs.** A `vec (vec t)` owns the vecs in it, and so does one
   whose elements are records, options or sums with vecs. Each vec has the arena of
   its own provider, which must last as long as the vec that it goes into. `vec.push
