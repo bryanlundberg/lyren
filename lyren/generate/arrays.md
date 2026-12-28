@@ -257,6 +257,11 @@ The elements of an array may be arrays. They lie flat in the block of the outer 
   the outer array's live block, and a write or exchange (`r[j] := e;`, `r := e;`,
   `mem.replace`, `mem.swap`) reaches the row in place. Other rows may be lent to the
   same call. See [nested.lyr](nested.lyr).
+- **Results.** A function of type `mut {r} (array t n)` may give an array that its input
+  leads to, as `g[i]` or `p.cells`, with `mut` in front or without. An array has no place
+  but its block, so `lend_place` in [pointers.lyr](pointers.lyr) gives that block and the
+  first element there. See TYP.ARRAY.216 and 416 of
+  [fields.lyr](../.x/tests/types/arrays/fields.lyr).
 
 ## Records with arrays as elements
 

@@ -110,6 +110,7 @@ let refer_pointer : bytes -> bytes -> u32 -> bool -> (u32, u32) :=
 
 // A mut t borrows the place that its argument names; a ref t place in an
 // address-observing unit may also materialize a temporary value into a scoped cell.
+// An array has no place but its block, see names_block.
 let lend_place : bytes -> bytes -> u32 -> (u32, u32) :=
   | g b argument -> (
     let (ty, operand, _) := lend_place_for g b argument 0 false;
@@ -120,14 +121,19 @@ let lend_place_for : bytes -> bytes -> u32 -> u32 -> bool -> (u32, u32, bool) :=
   | g b argument expected allow_temp -> (
     let at    := node_start b argument;
     let given := gives_place b (unwrapped b argument);
+    let held  := match given with
+      | true  -> 0
+      | false -> unlent (path_type g b argument);
     let (ty, operand) := match true with
-      | _ when given -> lower g b argument
+      | _ when given         -> lower g b argument
+      | _ when is_array held -> lower_argument g b argument (exclusive_type held)
       | _ when node_kind b (rooted b argument) = tree_index ->
         name_element g b argument
       | _                                                   -> named_place g b argument;
     match true with
-      | _ when generation_failed g -> (0, 0, false)
+      | _ when generation_failed g -> (0,  0,       false)
       | _ when is_storage ty       -> (ty, operand, false)
+      | _ when is_array held       -> (ty, operand, false)
       | _ when opposite allow_temp -> (not_lowered_only g at, 0, false)
       | _ -> lend_temp_place g b argument expected given ty operand at
   )
@@ -136,27 +142,6 @@ let not_lowered_only : bytes -> u32 -> u32 :=
   | g at -> (
     let (ty, _) := not_lowered g at;
     ty
-  )
-
-let lend_temp_place :
-  bytes -> bytes -> u32 -> u32 -> bool -> u32 -> u32 -> u32 -> (u32, u32, bool) :=
-  | g b argument expected given ty operand at -> (
-    let held := owned_in expected;
-    let (val_ty, val_op) := match given with
-      | true  -> (ty, operand)
-      | false -> (
-        let _ := expect g b argument held;
-        lower g b argument
-      );
-    match true with
-      | _ when generation_failed g -> (0, 0, false)
-      | _ when checked_type g b argument val_ty held = 0 -> (0, 0, false)
-      | _ -> (
-        let _      := note_cells g;
-        let _      := note_cell_use g uses_read;
-        let record := new_records g b val_op (words_of held) at;
-        (expected, record, true)
-      )
   )
 
 // An input mut a gives the letters in a the types that they have in the place which the
