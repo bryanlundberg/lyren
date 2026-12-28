@@ -127,7 +127,8 @@ The renderer implements a small Markdown dialect for documentation.
 - Link destinations may start with `https://`, a single slash, or `#`.
   Whitespace, quotes, backslashes and angle brackets in destinations are
   rejected. Use URL encoding for parentheses in a destination.
-- Fence code with three backticks, optionally followed by a language.
+- Fence code with three backticks, optionally followed by a language. Words behind
+  the language, as in `lyren full`, are for other tools and leave no trace.
   The LF immediately before the closing fence separates the delimiter.
   Leave a blank line before the fence to preserve an executable file's
   final LF. The site tests compare the decoded listing with the runnable file.
