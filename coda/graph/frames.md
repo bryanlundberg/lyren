@@ -157,6 +157,13 @@ a literal that was checked, and a `room` that is read keeps the charges in front
 `frames` makes the numbers of the questions the same in each round, so `once` can move
 them. `line` joins what has become one way.
 
+Run this group after the last `absorb` and the `thread` and `line` that follow it.
+Otherwise a call can disappear after `frames` has already placed a `leave` before
+it. The [dictionary](../../tests/next/rules/evaluation/dictionary.lyr) and its
+[handwritten twin](../../tests/next/rules/evaluation/dictionary_by_hand.lyr)
+then release the same room at different instructions on Apple silicon. Their
+[cost test](../../tests/next/rules/evaluation/transcript.txt) compares every byte.
+
 ## What it brings
 
 The [measurements](../../.x/bench/optimizer.md#charges-for-frames-in-loops--2026-12-26)

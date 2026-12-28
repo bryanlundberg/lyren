@@ -540,7 +540,7 @@ A program of C0 needs fewer of them. The line `all` stands for `some` with these
 ranges halt answers unread inputs inline share thread line absorb uncalled fold share thread line embed inline
 uncalled loads given unread wholes fold share ranges dead line absorb uncalled thread line loads checks gather dead
 line absorb move uncalled inline move uncalled jumps move uncalled jumps move uncalled inputs share ranges dead thread
-frames fold given wholes once loads fold share dead absorb uncalled thread line loads inputs fold share ranges line
+loads fold share dead absorb uncalled thread line frames fold given wholes once loads inputs fold share ranges line
 checks gather checks dead inputs fold dead hoist ahead seek assured dead share hoist line charges dead uncalled
 ```
 
