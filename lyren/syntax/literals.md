@@ -153,6 +153,11 @@ bytes 2 and 3.
   take an arena record for each answer, which an S0 program keeps until it
   ends, so the piece is a wrapper of four words and the reason a number.
 
+The [editor's hover](../lsp/README.md#sources-in-the-full-dialect) asks
+`syntax_piece` for the piece under the cursor and shows an escape with the
+scalar that it writes and, in a literal without holes, the bytes of the
+contents that it takes, over the range of the escape alone.
+
 ## Characters
 
 A character literal is one token from a single quote to the next one on its

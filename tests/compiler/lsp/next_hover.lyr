@@ -10,9 +10,11 @@ let env.s0.mem.(bytes)
 // string with its backslash and ${ kept, and a multiline string without
 // its framing line breaks and closing indentation. The range is the
 // token's, so its closing quote still shows it and the byte after it
-// does not. A literal that is one hole shows no text around it, also from
-// inside the hole, see hole_hovers. A name, the end of the text and a
-// position past it show nothing, and a malformed position fails.
+// does not, while an escape adds the scalar and the byte that it writes
+// over its own range, see escape_hovers. A literal that is one hole shows
+// no text around it, also from inside the hole, see hole_hovers. A name,
+// the end of the text and a position past it show nothing, and a
+// malformed position fails.
 let literal_hovers :=
   | (path : bytes) -> (
     let c        := next_client path;
@@ -25,8 +27,10 @@ let literal_hovers :=
     let _        := open_document c "x" "1" text;
     let _        := receive c;
     let spelled  := "Contents: 8 bytes, 5 scalars\\n\\\"a\\\\tb\\\\u{202E}\xc3\xa9\\\"";
+    let tab      := append (literal spelled) (literal "\\nEscape: U+0009 at byte 1");
+    let escape   := span (point (0, 11), point (0, 13));
+    let _        := shows_text c "1" (point (0, 11)) tab escape;
     let token    := span (point (0, 9), point (0, 24));
-    let _        := shows c "1" (point (0, 11)) spelled token;
     let _        := shows c "2" (point (0, 23)) spelled token;
     let _        := shows_nothing c "3" (point (0, 24));
     let _        := shows_nothing c "4" (point (0, 4));
@@ -369,7 +373,9 @@ let scalar_hovers :=
     let _    := open_document c "x" "1" (append text (literal "let n := \\\"\\\""));
     let _    := receive c;
     let two  := "Contents: 3 bytes, 2 scalars\\n\\\"e\xcc\x81\\\"";
-    let _    := shows c "1" (point (0, 12)) two (span (point (0, 9), point (0, 19)));
+    let mark := append (literal two) (literal "\\nEscape: U+0301 at bytes 1 to 2");
+    let esc  := span (point (0, 11), point (0, 18));
+    let _    := shows_text c "1" (point (0, 12)) mark esc;
     let one  := "Contents: 2 bytes, 1 scalar\\n\\\"\xc3\xa9\\\"";
     let _    := shows c "2" (point (2, 10)) one (span (point (2, 9), point (2, 12)));
     let _    := shows c "3" (point (4, 11)) two (span (point (4, 9), point (4, 13)));
@@ -432,5 +438,38 @@ let hole_hovers :=
     let _ := shows_nothing c "3" (point (7, 9));
     let one := hover_at c "4" (point (0, 20));
     let _   := contains one "\"value\":\"1 rounded to nearest, ties to even";
+    finish c 0
+  )
+
+// syntax_piece: on an escape the hover adds the scalar that it writes, and in a text
+// without holes the bytes that it takes there, over the range of the escape, as
+// origins.lyr leads them back. The four bytes of U+1F600 in a multiline string, an
+// escape between two holes, whose bytes have no offset before the program runs, and
+// the escape of a string in a hole, which answers for itself. A raw string keeps its
+// backslash as text and shows the range of the token.
+let escape_hovers :=
+  | (path : bytes) -> (
+    let c     := next_client path;
+    let opens := literal "let m := \\\"\\\"\\\"\\n  x\\\\u{1F600}\\n";
+    let block := append opens (literal "  \\\"\\\"\\\"\\n\\n");
+    let holes := literal "let h := \\\"${s}\\\\n${s}\\\"\\n\\n";
+    let inner := literal "let n := \\\"x${\\\"\\\\$\\\"}\\\"\\n\\n";
+    let bare  := literal "let r := raw \\\"a\\\\nb\\\"";
+    let _     := open_document c "x" "1" (cat block (append holes inner) bare);
+    let _     := receive c;
+    let face  := literal "Contents: 5 bytes, 2 scalars\\n\\\"x\xf0\x9f\x98\x80\\\"";
+    let wide  := append face (literal "\\nEscape: U+1F600 at bytes 1 to 4");
+    let smile := span (point (1, 3), point (1, 12));
+    let _     := shows_text c "1" (point (1, 4)) wide smile;
+    let mark  := literal "${\xe2\x80\xa6}";
+    let held  := literal "Contents: 1 byte, 1 scalar and 2 holes\\n\\\"";
+    let line  := cat held mark (cat (literal "\\\\n") mark (literal "\\\""));
+    let feed  := append line (literal "\\nEscape: U+000A");
+    let alone := span (point (4, 14), point (4, 16));
+    let _     := shows_text c "2" (point (4, 15)) feed alone;
+    let sign  := "Contents: 1 byte, 1 scalar\\n\\\"$\\\"\\nEscape: U+0024 at byte 0";
+    let _     := shows c "3" (point (6, 15)) sign (span (point (6, 14), point (6, 16)));
+    let kept  := "Contents: 4 bytes, 4 scalars\\n\\\"a\\\\\\\\nb\\\"";
+    let _     := shows c "4" (point (8, 15)) kept (span (point (8, 9), point (8, 19)));
     finish c 0
   )
