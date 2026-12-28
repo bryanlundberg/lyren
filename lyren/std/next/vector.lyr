@@ -346,10 +346,8 @@ let {pub} split_off :
 let {pub} extend : mut (vector a) -> mut (vector a) -> () / alloc, fail oom, state :=
   | ys xs -> split_off 0 ys xs
 
-// The items from the first in the order to the last. Two that it finds equal may trade
-// places. Items in order stay, and those in the opposite one turn round. Any other
-// range is parted around an item from its middle, a short one takes in its items one
-// after another, and one that was parted badly too often becomes a heap.
+// Equal items may trade places. Reverse a falling range and leave a sorted one
+// alone. Otherwise partition until the range is short or the depth limit is met.
 let {pub} sort_unstable :
   (ref a -> ref a -> ordering / e) -> mut (vector a) -> () / state, diverge, e :=
   | order xs -> match falling order xs 1 with
@@ -363,7 +361,6 @@ let {pub} sort_unstable :
         )
     )
 
-// Whether each item from i on comes before its neighbor on the left.
 let falling :
   (ref a -> ref a -> ordering / e) -> ref (vector a) -> u32 -> bool / diverge, e :=
   | order xs i when 0 < i ∧ i < vector.len xs -> (
@@ -385,7 +382,7 @@ let ranged :
   | order xs from to 0     -> heaped order xs from (to - from) (to - from >> 1)
   | order xs from to parts -> (
     swap from (pivot order xs from (to - from)) xs;
-    let cut := parted order xs from (from + 1) (to - 1) false;
+    let cut := parted order xs from (from + 1) (to - 1);
     swap from cut xs;
     match cut - from < to - cut with
       | true  -> (
@@ -421,15 +418,13 @@ let sunk :
   )
   | _ _ _ _ -> ()
 
-// Whether one item comes before another.
 let below : (ref a -> ref a -> ordering / e) -> ref a -> ref a -> bool / e :=
   | order x y -> match order x y with
     | less -> true
     | _    -> false
 
-// The place of an item that is likely to come in the middle of size items behind the
-// first from ones: the middle one of three, or for many items that of three such. The
-// first one may be the least or the greatest of an earlier part, so it is not asked.
+// Take the median of three items or of three medians. Skip the first item,
+// which may be an extreme of an earlier partition.
 let pivot :
   (ref a -> ref a -> ordering / e) -> ref (vector a) -> u32 -> u32 -> u32 / e :=
   | order xs from size when size < 50 ->
@@ -455,37 +450,43 @@ let between :
   (ref a -> ref a -> ordering / e) -> ref (vector a) -> u32 -> u32 -> u32 -> u32 / e :=
   | order xs low x high -> match before order xs x low with
     | true  -> low
-    | false -> (
-      match before order xs x high with
-        | true  -> x
-        | false -> high
-    )
+    | false -> match before order xs x high with
+      | true  -> x
+      | false -> high
 
-// Items from i up to j with the one at j are not looked at yet. Those before i do not
-// come after the item at the front, and those behind j do not come before it. The last
-// of the first ones is the place for the front. First i goes up to an item that does
-// not come before it, then j down to one that does not come after it, and they trade.
+// Only [i, j] remains. Once i stops, from_right borrows the pivot to scan
+// (i, j] backwards. If it reaches i, the pivot belongs at i - 1.
 let parted :
-  (ref a -> ref a -> ordering / e) -> mut (vector a) -> u32 -> u32 -> u32 -> bool ->
+  (ref a -> ref a -> ordering / e) -> mut (vector a) -> u32 -> u32 -> u32 ->
     u32 / state, diverge, e :=
-  | order xs front i j false when front < i ∧ i ≤ j ∧ j < vector.len xs -> (
+  | order xs front i j when front < i ∧ i ≤ j ∧ j < vector.len xs -> (
     match order xs[i] xs[front] with
-      | less -> parted order xs front (i + 1) j false
-      | _    -> parted order xs front i j true
-  )
-  | order xs front i j true when front < i ∧ i < j ∧ j < vector.len xs  -> (
-    match below order xs[front] xs[j] with
-      | false -> (
-        mem.swap xs[i] xs[j];
-        parted order xs front (i + 1) (j - 1) false
+      | less -> parted order xs front (i + 1) j
+      | _ when front < vector.len xs -> (
+        match from_right order xs[front] xs i j with
+          | k when i < k ∧ k < vector.len xs -> (
+            mem.swap xs[i] xs[k];
+            let next := i + 1;
+            let last := k - 1;
+            parted order xs front next last
+          )
+          | _                                -> i - 1
       )
-      | true  -> parted order xs front i (j - 1) true
+      | _                            -> i - 1
   )
-  | _ _ _ i _ _ -> i - 1
+  | _ _ _ i _ -> i - 1
 
-// Build a heap of size items behind the first from ones, whose root comes last in the
-// order, and then take the root out until no item is left. The first i ones are not in
-// the heap yet.
+let from_right :
+  (ref a -> ref a -> ordering / e) -> ref a -> ref (vector a) -> u32 -> u32 ->
+    u32 / diverge, e :=
+  | order x xs i j when i < j ∧ j < vector.len xs -> (
+    match order x xs[j] with
+      | less -> from_right order x xs i (j - 1)
+      | _    -> j
+  )
+  | _ _ _ _ j -> j
+
+// Heapify from the last parent back to the root, then remove each maximum.
 let heaped :
   (ref a -> ref a -> ordering / e) -> mut (vector a) -> u32 -> u32 -> u32 ->
     () / state, diverge, e :=
@@ -505,7 +506,6 @@ let emptied :
   )
   | _ _ _ _ -> ()
 
-// Let the item at i go down in the heap to where no child comes after it.
 let settled :
   (ref a -> ref a -> ordering / e) -> mut (vector a) -> u32 -> u32 -> u32 ->
     () / state, diverge, e :=

@@ -125,7 +125,11 @@ compared. No sort can always do with less than 19,053 comparisons.
 - `sort_unstable` parts the items around one from the middle of three, or of nine from
   50 items on, and puts fewer than 13 items in order one after another. When a part was
   cut badly too often it goes on as a heap, so no order of the items makes it
-  quadratic.
+  quadratic. Once the left scan stops at `i`, the right scan borrows the pivot
+  and works back from `j`, stopping before `i`. The loan ends before the swap.
+  [An interrupted partition](../../../tests/next/vectors/interrupted.lyr) checks
+  the order of comparisons on boxes. With 60 as pivot, 90 trades with 0.
+  The next scan passes 120 and fails at 10, so 70 and 10 stay in place.
 - `sort` puts runs of 256 items in order: a search by halves finds the place of each
   item among those before it, and one turn brings it there. Then it merges the runs in
   place, as SymMerge of Kim and Kutzner does, down to two runs of fewer than 80 items
