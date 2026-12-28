@@ -1,0 +1,233 @@
+// What a call of a declared function surely takes from the scope around it, chapter 25:
+// the storage that the function gives, and what it puts into a place that it is lent.
+// The type of the function tells neither. So this reads its clauses, which are checked
+// by then. A function with a scope of its own may take the storage from there, so it
+// tells nothing, and neither does a step that only some calls reach.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes, get, put)
+
+// Whether a call of this head gives storage that it requests, whichever clause runs.
+// The answer stays in the byte that region_kept has for the declaration, which a
+// function needs for nothing else: one for no and two for yes. While it is sought the
+// byte is four, and a call that comes back to such a function tells nothing.
+let gives_served : bytes -> bytes -> u32 -> bool :=
+  | b e head -> match checked_callee b e (unwrapped b head) with
+    | 0     -> false
+    | found -> (
+      let place := region_kept + found - 1;
+      match get (e, place) with
+        | 0     -> (
+          let _      := put (e, place, 4);
+          let served := match served_clauses b e head with
+            | 0       -> false
+            | clauses -> each_served b e (first_child b clauses);
+          let _ := match served with
+            | true  -> put (e, place, 2)
+            | false -> put (e, place, 1);
+          served
+        )
+        | known -> known = 2
+    )
+
+// The clauses of a declared function without a scope in them, or zero.
+let served_clauses : bytes -> bytes -> u32 -> u32 :=
+  | b e head -> match checked_callee b e (unwrapped b head) with
+    | 0     -> 0
+    | found -> (
+      let value := declaration_value e (found - 1);
+      match node_kind b value = tree_clauses with
+        | false -> 0
+        | true  -> match opens_scope b e (value - 20) (node_start b value) with
+          | true  -> 0
+          | false -> value
+    )
+
+// Whether one of the nodes from this one back that start here or later is a scope.
+let opens_scope : bytes -> bytes -> u32 -> u32 -> bool :=
+  | b e node start -> match true with
+    | _ when opposite (has_spare e)        -> true
+    | _ when opposite (elaborate_step e 0) -> true
+    | _ when node_start b node < start     -> false
+    | _ when node_kind b node = 28         -> true
+    | _                                    -> opens_scope b e (node - 20) start
+
+let each_served : bytes -> bytes -> u32 -> bool :=
+  | b e clause -> match true with
+    | _ when clause = 0 -> true
+    | _ when opposite (served_value b e (clause_body b clause)) -> false
+    | _ -> each_served b e (next_sibling b clause)
+
+// Whether a value has a part that lies in storage requested where the value is made.
+let served_value : bytes -> bytes -> u32 -> bool :=
+  | b e node -> match true with
+    | _ when opposite (has_spare e) -> false
+    | _ when opposite (branch e 0)  -> false
+    | _                             -> ascended e (served_part b e (unwrapped b node))
+
+let served_part : bytes -> bytes -> u32 -> bool :=
+  | b e node -> match node_kind b node with
+    | _ when keeps_nothing e (noted_type e node) -> false
+    | 7 -> (
+      let head := first_child b node;
+      match true with
+        | _ when 0 < next_sibling b head -> served_call b e node head
+        | _                              -> false
+    )
+    | 9 -> some_served b e (first_child b node)
+    | 10 when node_detail b node = 0 -> served_last b e (first_child b node)
+    | _                              -> false
+
+let keeps_nothing : bytes -> u32 -> bool :=
+  | e ty -> match ty with
+    | 0 -> false
+    | _ -> opposite (can_keep e ty)
+
+let served_call : bytes -> bytes -> u32 -> u32 -> bool :=
+  | b e node head -> match true with
+    | _ when prelude_head b e head word_box -> true
+    | _ when puts_together b e head -> match takes_slot e (noted_type e node) with
+      | true  -> true
+      | false -> some_served b e (first_argument b head)
+    | _ when applies_part b e head (noted_type e node) -> false
+    | _                                                -> gives_served b e head
+
+// Whether a constructor of this sum lies in a slot of its own.
+let takes_slot : bytes -> u32 -> bool :=
+  | e ty -> match true with
+    | _ when ty = 0 -> false
+    | _ when opposite (type_kind e ty = type_sum) -> false
+    | _ when family_record e (type_second e ty)   -> false
+    | _ -> sum_shape e (type_second e ty) = sum_handle
+
+let some_served : bytes -> bytes -> u32 -> bool :=
+  | b e item -> match true with
+    | _ when item = 0 -> false
+    | _ when served_value b e (component_value b item) -> true
+    | _ -> some_served b e (next_sibling b item)
+
+// The value of a sequence is its last element, or in let t := value; t the value.
+let served_last : bytes -> bytes -> u32 -> bool :=
+  | b e item -> (
+    let next := next_sibling b item;
+    match next with
+      | 0 -> served_value b e item
+      | _ when opposite (elaborate_step e 0) -> false
+      | _ when next_sibling b next = 0 -> match bound_match b e item with
+        | 0     -> served_value b e next
+        | value -> served_value b e value
+      | _                              -> served_last b e next
+  )
+
+// How many calls may stand between a function and the write that fills its input.
+let filling_calls := 2
+
+// The argument whose place a call surely leaves with storage that the callee requested,
+// or zero. The callee has one clause, and one of its steps is the last use of the
+// input. That step may be such a call again.
+let filled_argument : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b e head calls -> match served_clauses b e head with
+    | 0                -> 0
+    | _ when calls = 0 -> 0
+    | clauses -> match only_clause b clauses with
+      | 0 -> 0
+      | clause -> (
+        let patterns := first_child b clause;
+        let input    := explicit_from b (first_child b patterns);
+        filled_from b e (clause_body b clause) input (first_argument b head) (calls - 1)
+      )
+
+let filled_from : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b e body input argument calls -> match true with
+    | _ when input = 0    -> 0
+    | _ when argument = 0 -> 0
+    | _ when fills b e body (input_name b input) calls -> argument
+    | _ ->
+      filled_from b e body (explicit_from b (next_sibling b input))
+        (next_sibling b argument) calls
+
+let fills : bytes -> bytes -> u32 -> u32 -> u32 -> bool :=
+  | b e body name calls -> (
+    let steps := unwrapped b body;
+    match true with
+      | _ when opposite (node_kind b name = tree_name) -> false
+      | _ when opposite (has_spare e) -> false
+      | _ when opposite (branch e 0)  -> false
+      | _ when opposite (node_kind b steps = tree_sequence) ->
+        ascended e (step_fills b e steps name calls)
+      | _ -> ascended e (some_fills b e (first_child b steps) name calls)
+  )
+
+let some_fills : bytes -> bytes -> u32 -> u32 -> u32 -> bool :=
+  | b e item name calls -> match true with
+    | _ when item = 0 -> false
+    | _ when opposite (elaborate_step e 0)  -> false
+    | _ when step_fills b e item name calls -> true
+    | _ -> some_fills b e (next_sibling b item) name calls
+
+let step_fills : bytes -> bytes -> u32 -> u32 -> u32 -> bool :=
+  | b e item name calls -> (
+    let step := unwrapped b item;
+    let puts := match node_kind b step with
+      | 7 -> call_fills b e (first_child b step) name calls
+      | 25 when node_detail b step = role_update ->
+        match holds_name b e (first_child b step) name with
+          | false -> false
+          | true  -> served_value b e (next_sibling b (first_child b step))
+      | _                                        -> false;
+    match true with
+      | _ when opposite puts -> false
+      | _ when named_after b e (item + 20) name (node_start b name + 1) -> false
+      | _ -> opposite (captured_before b e item name nowhere)
+  )
+
+let call_fills : bytes -> bytes -> u32 -> u32 -> u32 -> bool :=
+  | b e head name calls -> (
+    let first := next_sibling b head;
+    let next  := match first with
+      | 0 -> 0
+      | _ -> next_sibling b first;
+    match true with
+      | _ when next = 0 -> match filled_argument b e head calls with
+        | 0     -> false
+        | taker -> holds_name b e taker name
+      | _ when sets_cell b e head   -> match holds_name b e first name with
+        | true  -> served_value b e next
+        | false -> false
+      | _ when vector_head b e head -> match pushes_element b head with
+        | false -> false
+        | true  -> match holds_name b e next name with
+          | true  -> served_value b e first
+          | false -> false
+      | _ -> match filled_argument b e head calls with
+        | 0     -> false
+        | taker -> holds_name b e taker name
+  )
+
+// Whether a place is the local of this binder.
+let holds_name : bytes -> bytes -> u32 -> u32 -> bool :=
+  | b e place name -> (
+    let node := unwrapped b place;
+    match node_kind b node = tree_name with
+      | true  -> selector_binds b e name node
+      | false -> false
+  )
+
+// Whether the arena of a word is surely that of the scope around and ends in this
+// declaration.
+let served_here : bytes -> u32 -> bool :=
+  | e word -> match ending_now e word with
+    | 0   -> false
+    | end -> match 0 < served_word e with
+      | true  -> ends_surely e (current_region e) end
+      | false -> false
+
+// Whether the callee leaves storage of a local arena in an argument that outlasts it.
+let fills_older : bytes -> bytes -> u32 -> u32 -> bool :=
+  | b e head word -> match served_here e word with
+    | false -> false
+    | true  -> match filled_argument b e head filling_calls with
+      | 0 -> false
+      | argument -> match lasting b e argument (ending_now e word) = lasts_longer with
+        | true  -> opposite (used_again b e argument (current_region e))
+        | false -> false
