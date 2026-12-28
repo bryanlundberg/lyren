@@ -137,6 +137,12 @@ such a call or operation, and nothing behind it is refuted. What it proves stays
 `with attempt (...)` takes every failure in it, so the program always goes on behind one
 that can only fail. See [leaving.lyr](../elaborate/leaving.lyr).
 
+The effect in a signature alone does not keep a claim open. In
+[the call to check](../../tests/soundness/numbers/stopped_by_check.lyr), every
+number that would break the bound makes the call fail first. The prover leaves
+the claim open. [Remove the call](../../tests/soundness/numbers/stopped_no_call.lyr)
+and keep the same signature, and the prover can refute the bound with 4.
+
 A statement is refuted otherwise: some values satisfy every fact and not the statement.
 None of them may stand for a result, as that of a call, which the program may know better
 than its steps do. A goal of Tono is one comparison. So both sides of `∧` and of `=` are
