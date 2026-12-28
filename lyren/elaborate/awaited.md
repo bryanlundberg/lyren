@@ -47,12 +47,13 @@ input whose body tells nothing of its type, as `let same := | x -> x`, takes any
 there, and [chapter 10](../.x/spec/10-elaboration.md#which-names-can-be-omitted) infers
 `a -> a` from the body. So the unknown becomes a type parameter, as the letter of
 `| (x : a) : a -> x` does, and each use instantiates it: `(same true, same (u32 3))` is
-`(true, 3)`. What the body asked of the unknown goes to the parameter: `| x -> (x, x)`
-copies, so by [copied.lyr](copied.lyr) no use may put an owner there. A local function
-takes a parameter of its own the same way, see [local_types.lyr](local_types.lyr), but
-not yet where it copies the input, since no use of a local sees that note. An input that
-a call borrows still needs a written type for now, and so does a second input, see
-[INF.NAME.053–069](../.x/tests/inference/names/inferred.lyr).
+`(true, 3)`. Each further input whose type stays an unknown gets a parameter of its own,
+so `let swap := | x y -> (y, x)` is `a -> b -> (b, a)`. What the body asked of an
+unknown goes to its parameter: `| x -> (x, x)` copies, so by [copied.lyr](copied.lyr) no
+use may put an owner there. A local function takes parameters of its own the same way,
+see [local_types.lyr](local_types.lyr), but not yet where it copies an input, since no
+use of a local sees that note. A first input that a call borrows still needs a written
+type for now, see [INF.NAME.053–072](../.x/tests/inference/names/inferred.lyr).
 
 | Use of the input | Suggested type |
 | --- | --- |
