@@ -158,10 +158,15 @@ Two numerals without a sign that divide give a numeral.
 | Blocks inside each other | 128 |
 | Steps of one search | 512 |
 | Steps of all searches of a unit, 16 more for each session | 12,288 |
+| Of those, before a question with a check is left open | 6,144 |
 | Variables, terms and facts of a session | [Those of Tono](../../tono/README.md#limits) |
 
 A question past a limit is open. The count of all searches keeps the filter from running
 out of the instructions that its [memory](../bootstrap/b0/README.md#memory) pays for.
+A place whose row lets it [fail](../elaborate/effects.md#checks) gets a check where its
+question stays open. Such a question starts a search only while less than 6,144 steps
+are gone, so the other half stays for the places that have to be proved, in whatever
+order the declarations of a unit come.
 A question that comes again before any fact changed takes the earlier answer and no
 steps.
 

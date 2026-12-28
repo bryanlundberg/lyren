@@ -4,6 +4,70 @@ let env.core.bool.(false, true)
 let env.core.num.(u32)
 let env.s0.mem.(bytes)
 
+// A place whose row lets it fail gets a check where no proof is found, so its question
+// waits behind those that have to be answered.
+let note_optional := 65532
+
+let defer_optional : bytes -> bytes -> u32 -> u32 :=
+  | e p step -> match step with
+    | 0 -> 0
+    | _ -> (
+      let place := steps.place_asked p step;
+      let _     := match place with
+        | 0 -> 0
+        | _ -> match note_of e place with
+          | 65532 -> steps.defer p step
+          | _     -> 0;
+      defer_optional e p (step - 1)
+    )
+
+// 65535 where a place waits for a proof, of either sort.
+let asked_of : bytes -> u32 -> u32 :=
+  | e node -> match note_of e node with
+    | 65532 -> 65535
+    | noted -> noted
+
+// Mark the places that the checker left a check at.
+let want_proofs : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b e i count -> match i with
+    | _ when i = count -> 0
+    | _ -> (
+      let row  := unsettled_row i;
+      let sort := match standing_at b i with
+        | permitted -> note_optional
+        | gated     -> note_optional
+        | forbidden -> note_wanted
+        | unruled   -> note_wanted;
+      let _ := match row_code b row with
+        | 9  -> want_element b e (load_word b (row + 4)) sort
+        | 12 -> want e (load_word b (row + 4)) sort
+        | 15 -> want e (proof_slot b (load_word b (row + 4))) sort
+        | 16 -> want_range b e (load_word b (row + 4)) sort
+        | 17 -> note e (load_word b (row + 4)) (note_refined + i)
+        | 19 -> want_claims e (load_word b (row + 4)) (load_word b (row + 8))
+        | _  -> 0;
+      want_proofs b e (i + 1) count
+    )
+
+// A place that one row has to have proved stays so whatever another row says.
+let want : bytes -> u32 -> u32 -> u32 :=
+  | e node sort -> match note_of e node with
+    | 65535 -> 0
+    | _     -> note e node sort
+
+// A row of arrays.lyr names an element or an array literal, which needs no proof.
+let want_element : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b e node sort -> match node_kind b node = tree_index with
+    | true  -> want e (proof_slot b node) sort
+    | false -> 0
+
+let want_range : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b e node sort -> (
+    let (from, to) := range_bounds b node;
+    let _ := want e from sort;
+    want e to sort
+  )
+
 // Read each declaration from i on and note what the prover says of its places.
 let prove_unit : bytes -> bytes -> search.prover -> u32 -> u32 :=
   | b e tools i -> match declaration_count e - i with
@@ -18,7 +82,10 @@ let prove_unit : bytes -> bytes -> search.prover -> u32 -> u32 :=
         | _ -> read_value b e p (declaration_value e i);
       let _ := match steps.asked p with
         | false -> 0
-        | true  -> goals.answer_all tools;
+        | true  -> (
+          let _ := defer_optional e p (steps.count p);
+          goals.answer_all tools
+        );
       let _ := note_answers e p (steps.count p);
       prove_unit b e tools (i + 1)
     )
@@ -47,7 +114,7 @@ let note_answer : bytes -> u32 -> steps.answer -> u32 :=
         | _     -> note e place note_open
       | steps.proved  -> match earlier with
         | 65533 -> 0
-        | 65532 -> 0
+        | 65531 -> 0
         | _     -> note e place note_proved
   )
 
