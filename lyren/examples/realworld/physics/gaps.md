@@ -247,8 +247,8 @@ No way to build has threads that share an array.
 ## Limits on the size of a program
 
 - The parser takes 32,768 tokens for all files of a program together. The engine in
-  space and its tests leave fewer than 30 of them. There is no room for joints, a third
-  shape or another test.
+  space and all its tests are longer. So the tests are three programs, and there is no
+  room for joints or a third shape.
 - The checker had 2 MiB of memory, and the engine in space filled them when the checker
   got tables for its names. The answer was `N33`, without a word about memory.
   [memory.lyr](../../../elaborate/memory.lyr) now has 3 MiB.

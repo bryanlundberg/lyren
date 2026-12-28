@@ -151,9 +151,10 @@ of it. The words that
 have their meaning in that declaration alone.
 
 The [modules of a unit](../../elaborate/modules.md#declared-words) say what the full
-dialect has of this. The words are still in scope without an import until all files name
-them. `print`, `println` and `debug` never were: without the import the names belong to
-the unit.
+dialect has of this. `lyr` refuses a file that uses a word without its import. The filters
+behind it know the words without one, so the short cases of this specification leave the
+imports out. `print`, `println` and `debug` never were in scope: without the import the
+names belong to the unit.
 
 ## Encapsulation
 

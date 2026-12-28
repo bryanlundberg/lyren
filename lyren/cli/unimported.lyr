@@ -1,0 +1,74 @@
+// A file says where each of its names comes from. The checker knows the words of env.core
+// without an import, so next_groups lists those that a module of the unit uses and does not
+// import, and here each of its lines becomes an error at the first use of such a word:
+//
+//     env.core.num.(i32, u32)@120@80
+//
+// Behind the path stand that use and the place where the import would go, which only lyr
+// fix needs. import_lines.lyr writes it there.
+let env.core.bool.(false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes, get)
+
+let import_all : bytes -> u32 -> u32 :=
+  | files lacks -> match length lacks with
+    | 0 -> 0
+    | n -> import_findings lacks (buffer lacks) n 0 |> explain files
+
+// The lines of the words that stand in front of the verdict.
+let lines_before : filter_end -> u32 :=
+  | end -> match end with
+    | stopped _     -> literal ""
+    | finished text -> slice text 0 (last_begin text)
+
+let last_line : filter_end -> filter_end :=
+  | end -> match end with
+    | stopped line  -> stopped line
+    | finished text -> finished (slice text (last_begin text) (length text))
+
+let last_begin : u32 -> u32 :=
+  | text -> match length text with
+    | 0 -> 0
+    | n -> line_begin (buffer text) (n - 1)
+
+// The findings in the order of their places, from past on. b has the n bytes of lacks: a
+// large program has a hundred lines, and each call of buffer would copy them all.
+let import_findings : u32 -> bytes -> u32 -> u32 -> u32 :=
+  | lacks b n past -> (
+    let (place, from) := next_use b n past 0 (behind_all, 0);
+    match place = behind_all with
+      | true  -> literal ""
+      | false ->
+        append (import_finding lacks b from) (import_findings lacks b n (place + 1))
+  )
+
+// More than any place in a unit.
+let behind_all := 4294967295
+
+// The first use from past on that a line names and where that line begins, or best. A use
+// in front of past counts as one far behind all others, since the difference wraps.
+let next_use : bytes -> u32 -> u32 -> u32 -> (u32, u32) -> (u32, u32) :=
+  | b n past from (best, line) -> match n - from with
+    | 0 -> (best, line)
+    | _ -> (
+      let place := digits_at b (byte_after b from 64) 0;
+      let found := match place - past < best - past with
+        | true  -> (place, from)
+        | false -> (best, line);
+      next_use b n past (line_end b from + 1) found
+    )
+
+let digits_at : bytes -> u32 -> u32 -> u32 :=
+  | b i n -> match get (b, i) - 48 with
+    | digit when digit < 10 -> digits_at b (i + 1) (n * 10 + digit)
+    | _                     -> n
+
+let import_finding : u32 -> bytes -> u32 -> u32 :=
+  | lacks b from -> (
+    let used  := byte_after b from 64;
+    let begun := byte_after b used 64;
+    let path  := slice lacks from (used  - 1);
+    let place := slice lacks used (begun - 1);
+    let what  := cat place (literal " Missing import let ") path;
+    cat (literal "N42@") what (literal "\tlyr fix --write FILE adds it.\n")
+  )

@@ -505,11 +505,11 @@ the row names. Nothing waits for an answer.
 | Decision | Where to read on |
 | --- | --- |
 | S0 goes away step by step. A workspace that names no dialect gets the full one, and the Playground runs it. Next are the forms and the guide, then programs that read, units, directories and the seed | [#4409](https://github.com/ubugeeei-prod/lyren/issues/4409) |
-| The generator takes no more work on speed, since C0 has room for 7 % more of it | [Its limits](../lyren/generate/limits.md#room-for-the-generator-itself) |
-| `println`, `print` and `debug` are imported from `env.std.io`. The code base moves to them by directory, then a `log` without its import becomes an error | [Output](../lyren/.x/spec/30-execution.md#output) |
+| The generator takes no more work on speed. Its unit is the longest one, and an image of B0 cannot get longer than 557,056 instructions without a faster process linker | [Its limits](../lyren/generate/limits.md#room-for-the-generator-itself) |
+| `println`, `print` and `debug` are imported from `env.std.io`. The effect in a row stays `log` | [Output](../lyren/.x/spec/30-execution.md#output) |
+| Every word of `env.core` needs an import. A file without one is refused with `N42`, and `lyr fix --write` adds it. The filters below `lyr` still know the words, so cases of the corpus and attacks stay short. The editor names a missing import only in a file that imports others | [Missing imports](../lyren/build/next.md#missing-imports) |
 | A function has one form, `let f : a -> b -> c := \| x y -> …`, and no types where the checker finds them | [Contributing](CONTRIBUTING.md) |
 | One import takes names from several modules, as `let env.core.(num.(u32), option.(none, some))`, and `lyr fmt` gathers the imports of a group in that form. Only the modules `env.core`, `env.std` and `env.deps` let a plain name in a list mean a whole module | [Lists of imports](../lyren/.x/spec/17-library.md#lists-of-imports) |
-| Files of the dependent checker keep one import for each module until `lyr check --dependent` leaves the linker of S0 | [Lists of imports](../lyren/.x/spec/17-library.md#lists-of-imports) |
 | `with HANDLER` at the end of a line handles what the block below it does. A handler has no parentheses around the program | [Handlers](../lyren/.x/spec/03-syntax.md#layout-of-sequences) |
 | S0 gets no new features. C0 only gets repairs | [#4409](https://github.com/ubugeeei-prod/lyren/issues/4409) |
 | There is one text type, `str`, whose loan is `ref str`. The array that grows is `vec`, and `vector` stays a word of mathematics | [#4502](https://github.com/ubugeeei-prod/lyren/issues/4502) |

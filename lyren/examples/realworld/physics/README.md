@@ -26,34 +26,38 @@ cd lyren/examples/realworld/physics
 lyr build --world flat.wit flat_main.lyr --out flat.wasm
 lyr build --world solid.wit solid_main.lyr --out solid.wasm
 lyr build --world flat_spec.wit flat_spec.lyr --out flat_spec.wasm
-lyr build --world solid_spec.wit solid_spec.lyr --out solid_spec.wasm
+for spec in solid solid_contact solid_crowd; do
+  lyr build --world ${spec}_spec.wit ${spec}_spec.lyr --out ${spec}_spec.wasm
+done
 ```
 
 `lyr test` cannot run the tests, since the generator behind it
 [has no vectors](gaps.md#vectors). So they are components, and any host for components
-can call them. With Wasmtime 52, each test from 0 to 14 in the plane and from 0 to 12 in
-space has to answer `true`:
+can call them. The tests in space are three components, since a program with all of them is
+longer than the [parser reads](gaps.md#limits-on-the-size-of-a-program). With Wasmtime 52
+each test has to answer `true`:
 
 ```bash
 for test in $(seq 0 14); do
   wasmtime run --invoke "passes($test)" flat_spec.wasm
 done
-for test in $(seq 0 12); do
+for test in $(seq 0 4); do
   wasmtime run --invoke "passes($test)" solid_spec.wasm
+  wasmtime run --invoke "passes($test)" solid_contact_spec.wasm
+done
+for test in $(seq 0 2); do
+  wasmtime run --invoke "passes($test)" solid_crowd_spec.wasm
 done
 ```
 
-On Linux with x86-64 the same tests also run as a [native program](#speed-as-a-native-program).
-It answers `value 0` if all of them pass, and otherwise has bit `k` set for each test `k`
-that does not:
+On Linux with x86-64 and on a Mac with Apple silicon the same tests also run as
+[native programs](#speed-as-a-native-program). Each answers `value 0` if all of its tests
+pass, and otherwise has bit `k` set for each test `k` that does not:
 
-```console
-$ lyr build flat_native.lyr --out flat_native && ./flat_native
-   Built  flat_native  53393 bytes through Coda
-value 0
-$ lyr build solid_native.lyr --out solid_native && ./solid_native
-   Built  solid_native  83897 bytes through Coda
-value 0
+```bash
+for tests in flat solid solid_contact solid_crowd; do
+  lyr build ${tests}_native.lyr --out ${tests}_native && ./${tests}_native
+done
 ```
 
 `flat.wasm` and `solid.wasm` export one function. It builds a scene, runs it

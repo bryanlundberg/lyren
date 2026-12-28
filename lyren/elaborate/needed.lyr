@@ -5,8 +5,10 @@
 // Behind the tables of the group filter stands where the table of core_words.lyr has the
 // word with each code: its row plus one and its place there. Then come a byte for each
 // word of each row, whether the module being read lacks it, and for each row the first use
-// of such a word plus one. Last come the rows themselves, each with a zero at its end,
-// since every call of core_row takes memory, and the kind of file that was asked for.
+// of such a word plus one. Then come the rows themselves, each with a zero at its end,
+// since every call of core_row takes memory. Last stand the kind of file that was asked
+// for and whether the module declares a word itself. Only one of env.core can do that, and
+// such a module gives words and imports none.
 let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
 let env.s0.io.(write)
@@ -22,7 +24,9 @@ let needed_rows  := needed_first + core_rows * 4
 
 let needed_asks  := needed_rows  + core_rows * 96
 
-let needed_size  := 256 + core_rows * 132 + 4
+let needed_gives := needed_asks + 4
+
+let needed_size  := 256 + core_rows * 132 + 8
 
 // Some words belong to the dependent checker alone. In a program such a name, as max or
 // path, is one that the file forgot to import from elsewhere.
@@ -174,7 +178,8 @@ let part_end : bytes -> u32 -> u32 :=
 // Requests I and P write a line for each module of env.core with words that a module of the
 // unit uses and does not import, as env.core.num.(i32, u32)@120@80. Behind them stand the
 // first use of one and where the last declaration in front of the module ends, behind which
-// its imports stand. P is for a proof.
+// its imports stand. P is for a proof. Request N writes those of I and behind them the line
+// of W, since the checks of the groups change what the tree says of some names.
 let needed_lines : bytes -> bytes -> bytes -> needed_kind -> u32 -> u32 :=
   | b e g kind root -> match root with
     | 0 -> 0
@@ -208,6 +213,9 @@ let note_words : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
             let _ := print_module b e g root first;
             index
           );
+        let _ := match node_fact b (declaration_name e index) = name_declares with
+          | true  -> store_word g needed_gives 1
+          | false -> 0;
         let _ := read_references b e g index;
         let _ := forget_verdict e;
         note_words b e g root (index + 1) begun
@@ -218,7 +226,9 @@ let print_module : bytes -> bytes -> bytes -> u32 -> u32 -> u32 :=
     | 0 -> 0
     | _ -> (
       let start := node_start b (declaration_name e first);
-      print_needed g (end_before b (first_child b root) start 0) 0
+      let begin := end_before b (first_child b root) start 0;
+      let _     := print_needed g begin 0;
+      store_word g needed_gives 0
     )
 
 // Where the last declaration in front of a place ends, or zero. The imports of the module
@@ -264,6 +274,7 @@ let print_needed : bytes -> u32 -> u32 -> u32 :=
       let first := needed_first + row * 4;
       let _     := match load_word g first with
         | 0 -> 0
+        | _ when load_word g needed_gives = 1 -> 0
         | _ -> print_row g row begin (load_word g first - 1);
       let _ := store_word g first 0;
       let _ := forget_words g (needed_words + row * 32) 0;

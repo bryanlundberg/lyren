@@ -1,0 +1,103 @@
+// What a world in space has to keep of its bodies and contacts: which of them rest, and
+// where there is room for one more. See solid_spec.lyr.
+let env.bundle
+let env.core.(
+  array.(array),
+  bool.(bool, decide_bool, false, true),
+  effect.(diverge, state),
+  mem.(mut, ref, stack),
+  num.(u32),
+)
+let env.patch
+let env.patch.(pairs, patch_words)
+let env.real
+let env.solid
+let env.solid.(solid_words, world)
+let env.solid_floor.(at, count, ground, leaning, near)
+let env.solid_step
+let env.solid_world
+let env.space.(none, vec)
+
+// Whether a test passes. Those behind the last one do.
+let {pub} passes : u32 -> bool / (state, diverge) :=
+  | test -> (
+    let w := mut (stack.array u32 solid_words);
+    let c := mut (stack.array u32 patch_words);
+    match test with
+      | 0 -> wakes w c
+      | 1 -> overflows w c
+      | 2 -> parts w c
+      | _ -> true
+  )
+
+let wakes : mut world -> mut pairs -> bool / (state, diverge) :=
+  | w c -> (
+    let _    := ground w 0.0;
+    let half := vec 0.5 0.5 0.5;
+    let box  := solid_world.add_box w (vec 0.0 0.5 0.0) solid_world.straight half 1.0;
+    solid_step.steps w c 120;
+    let a    := count w solid.resting 1;
+    let ball := solid_world.add_ball w (vec (-4.0) 0.6 0.0) 0.5 4.0;
+    solid_world.set_velocity w ball (vec 10.0 0.0 0.0) none;
+    solid_step.steps w c 60;
+    let b := near (at w box).x 10.0 9.0;
+    a ∧ b
+  )
+
+// Body 0 is no body, so 511 have a place.
+let overflows : mut world -> mut pairs -> bool / (state, diverge) :=
+  | w c -> (
+    solid_world.start w none 0.016666668 true;
+    heap w 513;
+    count w solid.bodies 511 ∧ count w solid.lost 2
+  )
+
+// Boxes that fall onto each other.
+let heap : mut world -> u32 -> () / (state, diverge) :=
+  | w n when 0 < n -> (
+    let place := vec (real.of (n & 3)) (real.of (n >> 4) + 0.6) (real.of (n >> 2 & 3));
+    let half  := vec 0.5 0.35 0.25;
+    let _     := solid_world.add_box w place (leaning (real.of n)) half 1.0;
+    heap w (n - 1)
+  )
+  | _ _ -> ()
+
+// No body that moves has two contacts of one color, since a solver that takes four of
+// them at once would lose what one of them does.
+let parts : mut world -> mut pairs -> bool / (state, diverge) :=
+  | w c -> (
+    let seen := mut (stack.array u32 512);
+    let _    := ground w 0.0;
+    heap w 95;
+    solid_step.steps w c 60;
+    let some := solid.word w solid.contacts 0 > 60;
+    some ∧ apart w c seen 0
+  )
+
+let apart :
+  ref world -> ref pairs -> mut (array u32 512) -> u32 -> bool / (state, diverge) :=
+  | w c seen k -> (
+    match () with
+      | _ when k ≥ bundle.lanes c -> true
+      | _ -> (
+        let r   := patch.at k;
+        let q   := bundle.color c (k >> 2);
+        let one := mark seen (solid.mover w (patch.word c r patch.a)) q;
+        let two := mark seen (solid.mover w (patch.word c r patch.b)) q;
+        match one ∧ two with
+          | true  -> apart w c seen (k + 1)
+          | false -> false
+      )
+  )
+
+// Note a color for a body, and tell whether it is new there. Some colors say nothing.
+let mark : mut (array u32 512) -> u32 -> u32 -> bool / state :=
+  | seen i q -> (
+    match () with
+      | _ when (i = 0) ∨ (q = 24) ∨ (q ≥ 31) -> true
+      | _ -> (
+        let had := seen[i & 511];
+        seen[i & 511] := had | u32 1 << (q & 31);
+        decide_bool ((had >> (q & 31)) & 1 = 0)
+      )
+  )

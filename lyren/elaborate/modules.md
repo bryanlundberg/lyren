@@ -156,9 +156,13 @@ let read : option u32 -> u32 :=
   [needed.lyr](needed.lyr) reads them on the walk that looks for recursive groups, so a
   local or a declaration of that name goes before the word, as in every check, and so does
   an imported module in front of a dot, as in `vec.push`. `lyr fix` [writes the
-  imports](../build/next.md#missing-imports). Request `P` counts the words of
-  proofs too, such as `elim` and `path`, which only the dependent checker reads so far. This
-  dialect takes an import of one and refuses a use for `scope`.
+  imports](../build/next.md#missing-imports). A module that declares a word itself is one
+  of `env.core` and has no line.
+- Request `N` writes those lines and behind them the verdict of `W`. `lyr check` and each
+  other command [turns a line into an error](../cli/unimported.lyr).
+- Request `P` counts the words of proofs too, such as `elim` and `path`, which only the
+  dependent checker reads so far. This dialect takes an import of one and refuses a use
+  for `scope`.
 
 [core_words.lyr](../.x/tests/library/modules/core_words.lyr) and
 [core_imports.lyr](../.x/tests/library/modules/core_imports.lyr) have a case for each

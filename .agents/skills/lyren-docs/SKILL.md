@@ -19,6 +19,9 @@ A new contributor should be able to start without chat history.
   predates some decisions. Follow the [book tooling](../../../lyren/book/) for
   companion pages. Never hand-edit generated binaries or claim that a
   document was regenerated without running its producer.
+- A program in a page imports each name that it uses, those of `env.core` too, so that a
+  reader sees where it comes from. `lyr fix` writes such an import, and `lyr check`
+  refuses a program without it.
 - Write plain prose. A heading names its subject, and a page opens with what it
   explains. The [rules of the site](../../../site/DESIGN.md#reading-and-writing)
   hold for every page.

@@ -101,7 +101,7 @@ nothing to the unit and takes no time. A module that `env.core` does not have is
 is one of `env.s0`, whose words exist
 [in S0 alone](../.x/spec/s0/modules.md#the-words-of-the-language).
 
-`lyr fix` [writes such imports](#missing-imports) for the words that a file uses.
+Each word needs its import, and `lyr fix` [writes those that are missing](#missing-imports).
 
 An import that leads to no file is N31, and so is one whose file is in S0, since the two
 dialects make no unit yet. A file may say its module in a header at its end, such as
@@ -216,8 +216,29 @@ let main :=
   file forgot to import from elsewhere, so nothing is written for it.
 - A file with an error of its syntax stays as it is, and `lyr check` says what is wrong.
 
-A word without an import is still accepted. That will be an error once all files have
-their imports. [tests/next/repairs](../../tests/next/repairs/transcript.txt) shows each
+`lyr check`, `exec`, `build` and `test` refuse a file that lacks one, after every other
+check, and so does the editor for a file that imports others. Their files count too:
+
+```text
+$ lyr check described.lyr
+described.lyr:6:12  error[N42] Missing import let env.core.num.(u32)
+  | let half : u32 -> option u32 :=
+  |            ^
+  = help: lyr fix --write FILE adds it.
+described.lyr:6:19  error[N42] Missing import let env.core.option.(none, option, some)
+  | let half : u32 -> option u32 :=
+  |                   ^
+  = help: lyr fix --write FILE adds it.
+described.lyr:7:12  error[N42] Missing import let env.core.arith.(div, mod)
+  |   | n when mod n 2 = 0 -> some (div n 2)
+  |            ^
+  = help: lyr fix --write FILE adds it.
+```
+
+It names each module once, at the first use of one of its words.
+
+A module of `env.core` declares the words and needs no import.
+[tests/next/repairs](../../tests/next/repairs/transcript.txt) shows each
 rule. The group filter [finds the words](../elaborate/modules.md#declared-words), and
 [cli/import_lines.lyr](../cli/import_lines.lyr) has the places.
 
@@ -309,14 +330,15 @@ record has no literal there yet, so it is N38 at its `comptime`.
 | Exit status | Meaning | Codes |
 | --- | --- | --- |
 | 0 | accepted, and the run or the build completed | |
-| 1 | rejected, or a failure reached the caller of `main` or left a `comptime` expression | N1 to N20, N30, N33, N34, N37, N40, N41 |
+| 1 | rejected, or a failure reached the caller of `main` or left a `comptime` expression | N1 to N20, N30, N33, N34, N37, N40 to N42 |
 | 2 | not supported yet by the checker, the evaluator or the generator | N31, N35, N38 |
 | 3 | a limit of the parser, the checker, the evaluator or the generator | N21 to N28, N32, N36, N39 |
 
 N1 to N33 are the [codes of the editor](../lsp/README.md#sources-in-the-full-dialect),
 the evaluator gives [N34 to N37](../interpret/README.md#reports-for-lyr) and
-the generator N38 and N39. N40 is about the world of a [component](#components)
-and N41 about the [stack](#what-a-program-costs) of a program.
+the generator N38 and N39. N40 is about the world of a [component](#components),
+N41 about the [stack](#what-a-program-costs) of a program and N42 about a
+[missing import](#missing-imports).
 [transcript.txt](../../tests/next/transcript.txt) records each kind.
 [cli/next.lyr](../cli/next.lyr) joins the filters.
 
