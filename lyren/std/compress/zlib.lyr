@@ -1,0 +1,83 @@
+// env.std.compress.zlib: the frame of RFC 1950 around a DEFLATE stream, as in PNG and
+// in the answers of servers. Two bytes say the method, then comes the stream, then the
+// Adler-32 sum of the unpacked bytes, high byte first. See README.md.
+let env.core.(
+  arith.(mod),
+  array.(slice, vec),
+  effect.(attempt, fail, state),
+  failure.(oom),
+  mem.(alloc, mut),
+  num.(u8, u32),
+  option.(none, some),
+  result.(err, ok, result),
+  text.(bytes),
+)
+let env.std.(
+  checksum.adler32, compress.deflate,
+  compress.deflate.(cut, damaged, flaw),
+  encoding.binary,
+  encoding.binary.(big),
+)
+
+// Put what a whole frame stands for behind the bytes of a vec. The limit says how many
+// bytes the program is ready to take. Bytes behind the end of the frame are damage.
+let {pub} into :
+  u32 -> mut {r} (vec u8) -> bytes -> () / alloc, fail oom, fail flaw, state r :=
+  | limit xs packed -> (
+    let first := vec.len xs;
+    match frame limit xs 0 packed with
+      | stop when stop < slice.len packed -> (
+        vec.truncate first xs;
+        fail (damaged stop)
+      )
+      | _                                 -> ()
+  )
+
+// The same for a frame that starts at an index of the data. The answer is the index
+// behind its sum. After a failure the vec has what it had before.
+let {pub} frame :
+  u32 -> mut {r} (vec u8) -> u32 -> bytes ->
+    u32 / alloc, fail oom, fail flaw, state r :=
+  | limit xs start data -> (
+    let first := vec.len xs;
+    let body  := head start data;
+    let stop  := deflate.stream limit xs body data;
+    match summed first stop xs data with
+      | ok behind -> behind
+      | err why   -> (
+        vec.truncate first xs;
+        fail why
+      )
+  )
+
+// The index behind the two bytes of the head. The method is 8 with a window of 32,768
+// bytes at most, and both bytes as one number are a multiple of 31. A frame that needs
+// a dictionary which the reader does not have cannot be read.
+let head : u32 -> bytes -> u32 / fail flaw :=
+  | start data when 2 ≤ slice.len data ∧ start ≤ slice.len data - 2 -> (
+    let method := u32 data[start];
+    let flags  := u32 data[start + 1];
+    match (method & 15, method >> 4) with
+      | (8, window) when window ≤ 7 ->
+        flagged start (mod ((method << 8) | flags) 31) (flags & 32)
+      | _                           -> fail (damaged start)
+  )
+  | _ _ -> fail cut
+
+// The rest of the two bytes by 31, and the bit that asks for a dictionary.
+let flagged : u32 -> u32 -> u32 -> u32 / fail flaw :=
+  | start 0 0 -> start + 2
+  | start _ _ -> fail (damaged (start + 1))
+
+// Whether the four bytes at stop are the sum of the bytes of the vec from first on.
+let summed : u32 -> u32 -> mut {r} (vec u8) -> bytes -> result u32 flaw / state r :=
+  | first stop xs data -> match binary.u32_at big stop data with
+    | none -> err cut
+    | some wanted -> match sum_from first (vec.view xs) with
+      | sum when sum = wanted -> ok (stop + 4)
+      | _                     -> err (damaged stop)
+
+// The sum of the bytes from an index on.
+let sum_from : u32 -> bytes -> u32 :=
+  | first all when first ≤ slice.len all -> adler32.of all[first..slice.len all]
+  | _ _ -> adler32.start

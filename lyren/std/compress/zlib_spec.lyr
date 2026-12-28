@@ -1,0 +1,199 @@
+// What env.std.compress.zlib reads. The frames come from zlib 1.2.12 by way of Python,
+// and so do the answers for each changed bit.
+let env.core.(
+  array.(slice, vec),
+  bool.(false, true),
+  effect.(attempt, fail, state),
+  failure.(oom),
+  mem.(alloc, arena, mut),
+  num.(u8, u32),
+  result.(err, ok),
+  text.(bytes, str, string),
+)
+let env.std.(
+  checksum.crc32,
+  compress.deflate.(cut, damaged, flaw, too_large),
+  compress.zlib, encoding.hex,
+  encoding.hex.(lower),
+  testing.(expect, it, missed, suite),
+)
+
+let main :=
+  | () -> with suite
+    with it "unpacks a frame of each level and window"
+      gives empty  "+"
+      gives rose   "+a rose is a rose is a rose"
+      gives stored "+stored"
+      gives "18d34b4c4a4e042300113d0373" "+abcabcabc"
+      gives "48c74b4c4a4e042300113d0373" "+abcabcabc"
+      expect (read size 270 "789c4b4c4a4e1c45300400b8b6675d") "270"
+    with it "stops at the limit"
+      within 25 rose   "too large"
+      within 5  stored "too large"
+      within 26 rose   "+a rose is a rose is a rose"
+    with it "says cut for each shorter part of a frame"
+      cut_short empty
+      cut_short rose
+      cut_short stored
+    with it "refuses a head that is not of RFC 1950"
+      // The method 9, a window of 65,536 bytes, and two bytes that 31 does not divide.
+      gives "799c030000000001" "damaged 0"
+      gives "889c030000000001" "damaged 0"
+      gives "789d030000000001" "damaged 1"
+      // A frame that needs the dictionary "a rose is".
+      gives "78bb0fa203374b843114202c002e490591" "damaged 1"
+    with it "says where the stream is damaged"
+      gives "789c07" "damaged 2"
+      gives "789c4a4c021c" "damaged 5"
+    with it "refuses a sum that is not the one of the bytes"
+      gives "789c4b5428ca2f4e55c82c56484463010076a208e6" "damaged 17"
+      gives "789c4b5428ca2f4e55c82c564844630100f6a208e7" "damaged 17"
+      gives "789c030000000000" "damaged 4"
+    with it "takes bytes behind the frame as damage"
+      gives "789c03000000000100" "damaged 8"
+    with it "answers as zlib does when one bit is different"
+      expect (changed rose)   "4143942138"
+      expect (changed stored) "3111140858"
+      expect (changed "18d34b4c4a4e042300113d0373") "3885246556"
+    with it "reads a frame from an index behind what a vec has"
+      expect (behind 9 10 two) "20 abccd"
+      expect (behind 9 0  two) "10 abcab"
+      expect (behind 1 10 two) "too large abc"
+      expect (behind 9 11 two) "damaged 11 abc"
+      expect (behind 9 19 two) "cut abc"
+      expect (behind 9 20 two) "cut abc"
+    with it "leaves the vec as it was when the sum is wrong or cut"
+      expect (behind 9 0 "789c4b4c0200012600c5") "damaged 6 abc"
+      expect (behind 9 0 "789c4b4c02000126")     "cut abc"
+
+let empty  := "789c030000000001"
+
+let rose   := "789c4b5428ca2f4e55c82c56484463010076a208e7"
+
+let stored := "7801010600f9ff73746f726564093c0292"
+
+// The frames of "ab" and of "cd" after each other.
+let two := "789c4b4c0200012600c4789c4b4e0100012c00c8"
+
+let gives : str -> str -> () / alloc, fail oom, missed :=
+  | source wanted -> within 99 source wanted
+
+let within : u32 -> str -> str -> () / alloc, fail oom, missed :=
+  | limit source wanted -> expect (read shown limit source) "${wanted}"
+
+// What a frame means in one text, with the place of the damage. Bytes that are no text
+// stand as hexadecimal digits behind a sign.
+let shown : bytes -> string :=
+  | data -> match str.from_utf8 data with
+    | ok text -> "+${text}"
+    | err _   -> "+#${hex.encode lower data}"
+
+let size : bytes -> string :=
+  | data -> "${slice.len data}"
+
+let read : (bytes -> string) -> u32 -> str -> string / alloc, fail oom :=
+  | show limit source -> (
+    let room   := arena 1000;
+    let packed := mut (vec.empty_in room ());
+    from_hex source packed;
+    answer show limit (vec.view packed)
+  )
+
+let from_hex : str -> mut {r} (vec u8) -> () / alloc, fail oom, state r :=
+  | source xs -> match with (attempt hex.problem) (hex.into xs source) with
+    | ok () -> ()
+    | err _ -> fail (oom ())
+
+let answer : (bytes -> string) -> u32 -> bytes -> string / alloc, fail oom :=
+  | show limit packed -> (
+    let room := arena 200000;
+    let xs   := mut (vec.empty_in room ());
+    match with (attempt flaw) (zlib.into limit xs packed) with
+      | ok ()   -> show (vec.view xs)
+      | err why -> told why
+  )
+
+let told : flaw -> string :=
+  | cut        -> "cut"
+  | damaged at -> "damaged ${at}"
+  | too_large  -> "too large"
+
+let cut_short : str -> () / alloc, fail oom, missed :=
+  | source -> (
+    let room   := arena 1000;
+    let packed := mut (vec.empty_in room ());
+    from_hex source packed;
+    shorter 0 (vec.view packed)
+  )
+
+let shorter : u32 -> bytes -> () / alloc, fail oom, missed :=
+  | n packed when n < slice.len packed -> (
+    expect (answer shown 100000 packed[0..n]) "cut";
+    shorter (n + 1) packed
+  )
+  | _ _ -> ()
+
+// Change each bit of a frame in turn. The answers go into one checksum: the data and
+// an m, a c for cut or a d for damaged.
+let changed : str -> string / alloc, fail oom :=
+  | source -> (
+    let room   := arena 1000;
+    let packed := mut (vec.empty_in room ());
+    from_hex source packed;
+    "${turned 0 (vec.len packed) packed 0}"
+  )
+
+let turned : u32 -> u32 -> mut {r} (vec u8) -> u32 -> u32 / alloc, fail oom, state r :=
+  | at size packed so_far when at < size ∧ at < vec.len packed -> (
+    let one := bits_from 0 at packed so_far;
+    turned (at + 1) size packed one
+  )
+  | _ _ _ so_far -> so_far
+
+let bits_from :
+  u32 -> u32 -> mut {r} (vec u8) -> u32 -> u32 / alloc, fail oom, state r :=
+  | bit at packed so_far when bit < 8 ∧ at < vec.len packed -> (
+    let byte := packed[at];
+    packed[at] := byte ^ (u8 1 << (bit & 7));
+    let next := added (vec.view packed) so_far;
+    match at < vec.len packed with
+      | true  -> (
+        packed[at] := byte;
+      )
+      | false -> ();
+    bits_from (bit + 1) at packed next
+  )
+  | _ _ _ so_far -> so_far
+
+let added : bytes -> u32 -> u32 / alloc, fail oom :=
+  | packed so_far -> (
+    let room := arena 200000;
+    let xs   := mut (vec.empty_in room ());
+    match with (attempt flaw) (zlib.into 100000 xs packed) with
+      | ok ()   -> crc32.add (vec.view xs) so_far |> crc32.add (bytes "m")
+      | err why -> crc32.add (letter why) so_far
+  )
+
+let letter : flaw -> bytes :=
+  | cut       -> bytes "c"
+  | damaged _ -> bytes "d"
+  | too_large -> bytes "l"
+
+// Unpack the frame at an index into a vec that has "abc", and say where the frame ends
+// and what the vec has.
+let behind : u32 -> u32 -> str -> string / alloc, fail oom :=
+  | limit start source -> (
+    let room   := arena 1000;
+    let packed := mut (vec.empty_in room ());
+    let xs     := mut (vec.empty_in room ());
+    from_hex source   packed;
+    from_hex "616263" xs;
+    let stop := match with (
+      attempt flaw
+    ) (zlib.frame limit xs start (vec.view packed)) with
+      | ok at   -> "${at}"
+      | err why -> told why;
+    match str.from_utf8 (vec.view xs) with
+      | ok text -> "${stop} ${text}"
+      | err _   -> stop
+  )
