@@ -72,23 +72,56 @@ let power_from : u32 -> u32 -> u32 -> result u32 overflow :=
 
 // The greatest number whose square is at most x.
 let {pub} root : u32 -> u32 :=
-  | x -> root_from 32768 0 x
+  | 0 -> 0
+  | x -> (
+    let k  := ((width x + 1) >> 1) & 31;
+    let g0 := u32 1 << k;
+    let g1 := (g0 + (x >> k)) >> 1;
+    newton 6 g1 x
+  )
 
-// Each bit of the root, from the highest one down. The number low has those that are
-// known. No square here wraps, since low + bit has half the bits of the type.
-let root_from : u32 -> u32 -> u32 -> u32 :=
-  | 0 low _   -> low
-  | bit low x -> match (low + bit) * (low + bit) ≤ x with
-    | true  -> root_from (bit >> 1) (low + bit) x
-    | false -> root_from (bit >> 1) low x
+// Heron's method from g1 = (g0 + (x >> k)) >> 1 with g0 = 2^k, k = ceil(width x / 2).
+// By AM-GM g1 >= floor(sqrt x) >= 1 and g0 + (x >> k) < 2^17, so no sum wraps. With
+// relative excess e0 <= 1, each step leaves at most e^2 / (2 * (1 + e)) (1/4, 1/40,
+// 3.1e-4, ...), which falls below 1 unit in 3 steps for a root < 2^16, so 1 more step
+// lands on floor(sqrt x) (at most 4 descents; countdown 6 leaves a margin of 2).
+let newton : u32 -> u32 -> u32 -> u32 :=
+  | 0 g _    -> g
+  | _ 0 _    -> 0
+  | left g x -> (
+    let next := (g + div x g) >> 1;
+    match next < g with
+      | true  -> newton (left - 1) next x
+      | false -> g
+  )
 
 // How many decimal digits the number has. Zero has one.
 let {pub} digits : u32 -> u32 :=
-  | x -> digits_from 1 x
+  | x when x < 100000 -> digits_small x
+  | x                 -> digits_large x
 
-let digits_from : u32 -> u32 -> u32 :=
-  | n x when x < 10 -> n
-  | n x             -> digits_from (n + 1) (div x 10)
+let digits_small : u32 -> u32 :=
+  | x when x < 100   -> digits_2 x
+  | x when x < 10000 -> digits_4 x
+  | _                -> 5
+
+let digits_2 : u32 -> u32 :=
+  | x when x < 10 -> 1
+  | _             -> 2
+
+let digits_4 : u32 -> u32 :=
+  | x when x < 1000 -> 3
+  | _               -> 4
+
+let digits_large : u32 -> u32 :=
+  | x when x < 100000000  -> digits_8 x
+  | x when x < 1000000000 -> 9
+  | _                     -> 10
+
+let digits_8 : u32 -> u32 :=
+  | x when x < 1000000  -> 6
+  | x when x < 10000000 -> 7
+  | _                   -> 8
 
 // The bits. Bit 0 is the lowest and bit 31 the highest. These functions answer for every
 // word with a fixed number of steps.
@@ -181,8 +214,21 @@ let swap_fours : u32 -> u32 :=
 // The number that a text says, or what is wrong with the text. All of it has to be
 // decimal digits, without a sign, a blank or an underscore.
 let {pub} parse : str -> result u32 problem :=
-  | text when str.len text = 0 -> err unfinished
-  | text -> read 0 0 (str.bytes text)
+  | text -> (
+    let data := str.bytes text;
+    match slice.len data with
+      | 0 -> err unfinished
+      | _ -> first_digit data
+  )
+
+let first_digit : bytes -> result u32 problem :=
+  | data when 0 < slice.len data -> (
+    let d := data[0] - 48;
+    match d < 10 with
+      | false -> err (stray 0)
+      | true  -> read 1 (u32 d) data
+  )
+  | _                            -> err unfinished
 
 // The number of the digits from an offset on, as long as the type has room for it.
 let read : u32 -> u32 -> bytes -> result u32 problem :=
