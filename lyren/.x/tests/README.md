@@ -540,7 +540,11 @@ of each name, inferred quantities included, or one rejection such as
 the exit status, the reply and an empty line, as in
 `TYP.USAGE.015 dependent E32 at 1:22, check pass`.
 
-- A recovered source must be a syntax error there, E31. The line says
+- The dependent checker validates the entire source before parsing. For
+  `reordering_character` and `malformed_text` require E30 at the first
+  byte of the finding, even inside a literal (SYN.LIT.707 and 716).
+- Other recovered sources must give a syntax error, E31, or E65 for a
+  line outside the indentation steps. The line says
   whether it lies at the finding, in its text or past it after spaces
   and tabs, or elsewhere. The filter checks modules, so a fragment such
   as INF.APP.003 fails at its first byte. The filter knows no texts, so it

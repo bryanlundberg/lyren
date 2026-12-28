@@ -475,10 +475,9 @@ let blank_until : bytes -> u32 -> u32 -> bool :=
 // A syntax error lies at its finding when its offset is in the finding's
 // text or past it after spaces and tabs, where a missing node would be.
 // The filter checks modules, so a fragment fails at its first byte.
-let syntax_error_note : bytes -> finding -> bytes -> u32 -> bytes :=
-  | source missing b n -> (
+let syntax_error_note : bytes -> finding -> u32 -> bytes :=
+  | source missing offset -> (
     let finding (_, at) := missing;
-    let offset := decimal_from b 4 (reply_head b 0 n) 0;
     match offset with
       | _ when inside_finding source at offset -> ", syntax error at its finding"
       | _ when blank_until source (located_end source at) offset ->
@@ -565,27 +564,30 @@ let check_required :
           ", check pass"
         )
 
-// This checker knows no texts, so it stops with E30 at the quote of one.
-let stops_at_quote : bytes -> bytes -> u32 -> bool :=
-  | source b n -> (
-    let at := decimal_from b 4 (reply_head b 0 n) 0;
-    both (occurs_at b "E30@" 0 0) (byte_is source at 34 34)
-  )
-
-// A recovered source is a syntax error, E31, or E65 at a line in the column of no step,
-// unless the checker stops at a text.
+// Source validation reports E30 at the first offending byte. Only after
+// validation can a quote stop this checker, which knows no texts.
 let syntax_error_required :
   bytes -> bytes -> finding -> bytes -> u32 -> dependent_reply -> bytes :=
   | id source missing b n kind -> (
     let why := "no syntax error from the dependent checker";
     match kind with
-      | reports_error  -> match true with
-        | _ when stops_at_quote source b n -> ", not read there"
-        | _ -> (
-          let misplaced := occurs_at b "E65@" 0 0;
-          let _ := case_require id (either (occurs_at b "E31@" 0 0) misplaced) why;
-          syntax_error_note source missing b n
-        )
+      | reports_error  -> (
+        let offset := decimal_from b 4 (reply_head b 0 n) 0;
+        let e30    := occurs_at b "E30@" 0 0;
+        match true with
+          | _ when invalid_source missing -> (
+            let finding (_, at) := missing;
+            let exact := offset = located_start source at;
+            let _     := case_require id (both e30 exact) "expected E30 at the finding";
+            ", syntax error at its finding"
+          )
+          | _ when both e30 (byte_is source offset 34 34) -> ", not read there"
+          | _ -> (
+            let misplaced := occurs_at b "E65@" 0 0;
+            let _ := case_require id (either (occurs_at b "E31@" 0 0) misplaced) why;
+            syntax_error_note source missing offset
+          )
+      )
       | lists_types    -> (let _ := case_fail id why; "")
       | ends_otherwise -> (let _ := case_fail id why; "")
   )
