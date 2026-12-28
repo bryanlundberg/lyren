@@ -80,19 +80,27 @@ let layout_word : bytes -> u32 -> u32 :=
 // 5 bool, 6 u32, 18 u8, 28 u64, 33 to 37 i8, i16, u16, i32 and i64, 58 f32
 // and 59 f64.
 let word_layout_of : u32 -> (layout, u32) :=
-  | word -> match word with
-    | 5  -> (boolean_layout 0,  layout_inhabited)
-    | 6  -> (scalar_layout  32, layout_inhabited)
-    | 18 -> (scalar_layout  8,  layout_inhabited)
-    | 28 -> (scalar_layout  64, layout_inhabited)
-    | 33 -> (scalar_layout  8,  layout_inhabited)
-    | 34 -> (scalar_layout  16, layout_inhabited)
-    | 35 -> (scalar_layout  16, layout_inhabited)
-    | 36 -> (scalar_layout  32, layout_inhabited)
-    | 37 -> (scalar_layout  64, layout_inhabited)
-    | 58 -> (scalar_layout  32, layout_inhabited)
-    | 59 -> (scalar_layout  64, layout_inhabited)
-    | _  -> unmeasured 0
+  | word -> width_layout (match word with
+    | 5  -> 1
+    | 6  -> 32
+    | 18 -> 8
+    | 28 -> 64
+    | 33 -> 8
+    | 34 -> 16
+    | 35 -> 16
+    | 36 -> 32
+    | 37 -> 64
+    | 58 -> 32
+    | 59 -> 64
+    | _  -> 0
+  )
+
+// The layout of a scalar of so many bits, one for a bool, and none for zero.
+let width_layout : u32 -> (layout, u32) :=
+  | width -> match width with
+    | 0 -> unmeasured 0
+    | 1 -> (boolean_layout 0,     layout_inhabited)
+    | _ -> (scalar_layout  width, layout_inhabited)
 
 // The layout of a written type. A name of the unit has that of its value: a
 // transparent alias that of the type it names, and new t that of t, which
@@ -156,12 +164,17 @@ let joined_alternatives : u32 -> u32 -> layout -> (layout, u32) :=
     let layout (_, _, _, _, _, spare) := area;
     let count := names + payloads;
     match payloads with
-      | _ when count = 0                -> (fin_layout 0, layout_empty)
       | 1 when names < spare + 1        -> (coded_layout names area, layout_inhabited)
       | _ when layout_tag_limit < count -> unmeasured 0
-      | 0 -> (fin_layout names, layout_inhabited)
+      | 0 -> codes_layout names
       | _ -> measured (tagged_layout count area) layout_inhabited
   )
+
+// The layout of fin n, and what is known of it: fin 0 has no value.
+let codes_layout : u32 -> (layout, u32) :=
+  | n -> match n with
+    | 0 -> (fin_layout 0, layout_empty)
+    | _ -> (fin_layout n, layout_inhabited)
 
 // The layout of a prelude word applied to what starts at argument: 8 option,
 // 9 ref, 10 mut, 42 layout, 49 ptr, 55 ptr_mut, 56 fin and 57 float.
@@ -183,17 +196,17 @@ let applied_layout : bytes -> bytes -> u32 -> u32 -> u32 -> (layout, u32) :=
     | 55 -> pointer_to b t argument
     | 56 -> (
       let (known, bound) := layout_number b argument;
-      match bound with
-        | _ when opposite known -> unmeasured 0
-        | 0 -> (fin_layout 0,     layout_empty)
-        | _ -> (fin_layout bound, layout_inhabited)
+      match known with
+        | true  -> codes_layout bound
+        | false -> unmeasured 0
     )
     | 57 -> (
       let (_, width) := layout_number b argument;
-      match width with
-        | 32 -> (scalar_layout 32, layout_inhabited)
-        | 64 -> (scalar_layout 64, layout_inhabited)
-        | _  -> unmeasured 0
+      width_layout (match width with
+        | 32 -> 32
+        | 64 -> 64
+        | _  -> 0
+      )
     )
     | _  -> unmeasured 0
 
@@ -273,10 +286,43 @@ let placed_layout : bytes -> bytes -> u32 -> u32 -> (layout, u32) :=
       | _ when layout_c < form ->
         aligned_layout b t inner (aligned_bytes form 1) (depth - 1)
       | _ when first = 0 -> unmeasured 0
-      | _ when form = layout_packed ->
-        packed_layout b t first 0 depth (bare_layout 0 1) layout_inhabited
-      | _ -> fields_layout b t first depth (bare_layout 0 1) layout_inhabited
+      | _ -> (
+        let tight := form = layout_packed;
+        fields_layout b t first tight 0 depth (bare_layout 0 1) layout_inhabited
+      )
   )
+
+// The fields from element on after those placed so far, without padding in a packed
+// record. There bits counts those of the bit fields behind the last whole byte, and any
+// other field starts at the next one. Only a type without a layout of its own is looked
+// at as a bit field, so a walk takes no step twice. A product is empty when a field is.
+let fields_layout :
+  bytes -> bytes -> u32 -> bool -> u32 -> u32 -> layout -> u32 -> (layout, u32) :=
+  | b t element tight bits depth placed known -> match element with
+    | 0 -> measured (closed (whole_bytes placed bits)) known
+    | _ -> (
+      let written := field_written b element;
+      let next    := next_sibling b element;
+      let (field, found) := type_layout b t written (depth - 1);
+      match found with
+        | 0 -> match tight_bits b t written tight with
+          | 0 -> unmeasured 0
+          | n -> fields_layout b t next tight (bits + n) depth placed known
+        | _ -> (
+          let more := add_field (whole_bytes placed bits) field tight;
+          let (whole, fits) := measured more (joined_knowledge known found);
+          match fits with
+            | 0 -> unmeasured 0
+            | _ -> fields_layout b t next tight 0 depth whole fits
+        )
+    )
+
+// The bits of a field without a layout of its own that shares its bytes, or zero. Only a
+// packed record has such fields.
+let tight_bits : bytes -> bytes -> u32 -> bool -> u32 :=
+  | b t written tight -> match tight with
+    | true  -> packed_bits b t written
+    | false -> 0
 
 // The bits of a field that is an integer of no whole number of bytes, or zero for any
 // other. In a packed record such fields share their bytes, see chapter 24.
@@ -317,29 +363,10 @@ let whole_bytes : layout -> u32 -> layout :=
     | 0 -> placed
     | _ -> add_field placed (bare_layout ((bits + 7) / 8) 1) true
 
-// The fields of a packed record from element on. bits counts those of the bit fields
-// behind the last whole byte. Any other field starts at the next one. Only a type
-// without a layout of its own is looked at as a bit field, so a walk takes no step twice.
-let packed_layout :
-  bytes -> bytes -> u32 -> u32 -> u32 -> layout -> u32 -> (layout, u32) :=
-  | b t element bits depth placed known -> match element with
-    | 0 -> measured (closed (whole_bytes placed bits)) known
-    | _ -> (
-      let written := field_written b element;
-      let next    := next_sibling b element;
-      let (field, found) := type_layout b t written (depth - 1);
-      match found with
-        | 0 -> match packed_bits b t written with
-          | 0 -> unmeasured 0
-          | n -> packed_layout b t next (bits + n) depth placed known
-        | _ -> (
-          let more := add_field (whole_bytes placed bits) field true;
-          let (whole, fits) := measured more (joined_knowledge known found);
-          match fits with
-            | 0 -> unmeasured 0
-            | _ -> packed_layout b t next 0 depth whole fits
-        )
-    )
+let joined_knowledge : u32 -> u32 -> u32 :=
+  | known found -> match known < found with
+    | true  -> found
+    | false -> known
 
 // A type that has a layout, at a multiple of n bytes and filled up to one.
 let aligned_layout : bytes -> bytes -> u32 -> u32 -> u32 -> (layout, u32) :=
@@ -414,25 +441,6 @@ let suffices_fields :
         | suffices    -> suffices_fields b t (next_sibling b element) n depth seen
         | unanswered  -> suffices_fields b t (next_sibling b element) n depth unanswered
 
-// The fields from element on after those placed so far. A product is empty
-// when a field is.
-let fields_layout : bytes -> bytes -> u32 -> u32 -> layout -> u32 -> (layout, u32) :=
-  | b t element depth placed known -> match element with
-    | 0 -> measured (closed placed) known
-    | _ -> (
-      let (field, found) := type_layout b t (field_written b element) (depth - 1);
-      let both := joined_knowledge known found;
-      let (more, fits)   := measured (add_field placed field false) both;
-      match found * fits with
-        | 0 -> unmeasured 0
-        | _ -> fields_layout b t (next_sibling b element) depth more fits
-    )
-
-let joined_knowledge : u32 -> u32 -> u32 :=
-  | known found -> match known < found with
-    | true  -> found
-    | false -> known
-
 // The name and the type that a field writes, as in name : type := value.
 let field_place : bytes -> u32 -> u32 :=
   | b element -> match node_kind b element with
@@ -497,8 +505,8 @@ let labeled_start :
         let sought  := same_name b label name;
         let (field, found) := type_layout b t written (layout_depth - 1);
         let shared := match found with
-          | 0 when tight -> packed_bits b t written
-          | _            -> 0;
+          | 0 -> tight_bits b t written tight
+          | _ -> 0;
         let before := whole_bytes placed bits;
         match shared + found with
           | 0 -> 4294967295
