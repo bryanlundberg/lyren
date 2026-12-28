@@ -264,6 +264,8 @@ The programs beside the scenarios of the [replay](README.md).
 | [layout_owner](cases/layout_owner.lyr) | layout_payload | A sum that holds a box, whose size no chapter gives: unsupported. |
 | [layout_cycle](cases/layout_cycle.lyr) | layout_payload | A sum that holds itself in line: unsupported, and the walk ends. |
 | [layout_applied](cases/layout_applied.lyr) | layout_payload | A sum with a type parameter at `u32`: unsupported, and never the size of its declaration. |
+| [layout_room](cases/layout_room.lyr) | layout_extent | A `u8` beside a payload with the alignment 2^31 makes a sum of 2^32 bytes: unsupported, and never a size that wrapped to 0. |
+| [layout_half](cases/layout_half.lyr) | layout_extent | The same at 2^30 makes 2^31 bytes, twice the largest size that the walk gives: unsupported. |
 | [arms_deep](cases/arms_deep.lyr) | judgments_sort | Eight arms split a tree of three levels, and an arm meets a case 7,371 times: accepted, with the program of [pattern_steps](../placement/values/pattern_steps.lyr). |
 | [arms_budget](cases/arms_budget.lyr) | arms_deep | Six arms split a deeper tree, and an arm would meet a case 15,047 times: `limit steps`, where the checker used to run out of native fuel and print nothing. |
 | [many_types](cases/many_types.lyr) | arms_deep | 120 calls of a generic function make more than 4,096 types: accepted, where they used to end with `limit types`. |
