@@ -170,10 +170,16 @@ constructors. A numeral proves that the type is one of numbers, as `2` in `n * 2
 pattern `0` do, and so does a name beside an operand of an open type, as `b` in `a + b`
 or `n` in `2 * n`, whose number has no digits that the end of the declaration would
 check. So `| a b -> a + b + bonus` and `| n -> 2 * n + a` have their inputs, see
-[TYP.TERM.046–047 and 068–072](../.x/tests/types/terms/inputs.lyr). A suggestion proves
+[TYP.TERM.046–047 and 068–071](../.x/tests/types/terms/inputs.lyr). A suggestion proves
 nothing, so `p.age`, `xs[i]`, `x / 2`, `!x` and a call that lends the input leave it
 waiting. So do a pattern in the place of a name, an overload set that waits for the
-type, a hole of a text, a conversion and an open part, as in `| n -> n * 2`. An input
+type, a hole of a text and a conversion. A number that stays open, as in `| n -> n * 2`,
+waits in the value of a declaration, whose calls come after it has closed its numerals,
+see [INF.NAME.195](../.x/tests/inference/names/inferred.lyr). The value of a local keeps
+it as the type of its input, since every number is copied and lends nothing, and a
+later use fixes it as it fixes a numeral of the local: in `let twice := | n -> 2 * n`
+the call `twice (u32 4)` makes `n` a `u32`, and the numerals are checked where the
+declaration ends, see [TYP.TERM.072–076](../.x/tests/types/terms/inputs.lyr). An input
 that still waits outside the clause, as `m` in `| n -> (| m -> m + n)`, keeps the
 first one waiting too, since nothing would refuse it once the first had a type. A type
 that holds a function or a loan other than a text needs a written one: the stages after

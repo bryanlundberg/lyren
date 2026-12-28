@@ -29,7 +29,29 @@ let told_clause_value : bytes -> bytes -> u32 -> u32 -> u32 :=
 // The type ty of a value. Where the value is the clause around the input that waits and
 // it proves the type of each input, the input takes that type.
 let told_inputs : bytes -> bytes -> u32 -> u32 -> u32 :=
-  | b e value ty -> match proved_by b e value ty with
+  | b e value ty -> take_told b e value ty whole_types
+
+// The value of a local once the local has been bound, see bind_unwritten. Its input may
+// still have an open number, as n in
+//
+//   let twice := | n -> 2 * n;
+//   twice (u32 4)
+//
+// since every number is copied, lends nothing and runs no function, so no check of the
+// clause asks which one it is. The call fixes it, as a later use fixes a numeral of a
+// local, and the declaration checks the numerals where it ends. Only a local has such
+// uses in time: the calls of a declaration come after it has closed its numerals.
+let told_local_inputs : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b e value ty -> take_told b e value ty open_widths
+
+// What an input of the clause may take: a whole type, or one whose number is open too.
+let told_widths := (
+  | whole_types
+  | open_widths
+)
+
+let take_told : bytes -> bytes -> u32 -> u32 -> told_widths -> u32 :=
+  | b e value ty widths -> match proved_by b e value ty widths with
     | false -> ty
     | true  -> (
       let _ := clear_words e untold_at (untold_checks + 4);
@@ -39,8 +61,8 @@ let told_inputs : bytes -> bytes -> u32 -> u32 -> u32 :=
 
 // Whether the value is the one clause around the input that waits, and its uses proved
 // the type of each of its inputs.
-let proved_by : bytes -> bytes -> u32 -> u32 -> bool :=
-  | b e value ty -> (
+let proved_by : bytes -> bytes -> u32 -> u32 -> told_widths -> bool :=
+  | b e value ty widths -> (
     let clause := first_child b value;
     let name   := load_word e untold_name;
     match true with
@@ -50,7 +72,7 @@ let proved_by : bytes -> bytes -> u32 -> u32 -> bool :=
       | _ when opposite (node_kind b value = tree_clauses) -> false
       | _ when 0 < next_sibling b clause -> false
       | _ when opposite (clause_around b e name (name + 20) = clause) -> false
-      | _ -> each_told b e (first_child b (first_child b clause)) ty
+      | _ -> each_told b e (first_child b (first_child b clause)) ty widths
   )
 
 // One where the uses since the first input that waits may not prove its type: a use
@@ -75,17 +97,24 @@ let uses_prove : bytes -> bool :=
     | _                                    -> load_word e untold_unsure = 0
 
 // Whether each input from this pattern on has a type that the clause tells in full.
-let each_told : bytes -> bytes -> u32 -> u32 -> bool :=
-  | b e pattern ty -> (
+let each_told : bytes -> bytes -> u32 -> u32 -> told_widths -> bool :=
+  | b e pattern ty widths -> (
     let t := resolve e ty;
     match true with
       | _ when pattern = 0      -> true
       | _ when braced b pattern -> false
       | _ when opposite (elaborate_step e (node_start b pattern)) -> false
       | _ when opposite (type_kind e t = type_arrow)              -> false
-      | _ when opposite (told_whole e (type_first e t))           -> false
-      | _ -> each_told b e (next_sibling b pattern) (type_second e t)
+      | _ when opposite (told_as e (type_first e t) widths)       -> false
+      | _ -> each_told b e (next_sibling b pattern) (type_second e t) widths
   )
+
+let told_as : bytes -> u32 -> told_widths -> bool :=
+  | e ty widths -> match widths with
+    | whole_types -> told_whole e ty
+    | open_widths -> match is_open e (resolve e ty) with
+      | true  -> true
+      | false -> told_whole e ty
 
 // Whether a type has no open part and the input takes it whole, with no function and no
 // loan in it. A text may stand in it, as in a record with a field of type str, since no
