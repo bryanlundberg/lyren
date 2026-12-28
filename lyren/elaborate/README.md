@@ -542,7 +542,9 @@ message advises to give two loans one region, since a caller may have two. `pack
 is for a field of a packed record that is lent and needs an alignment.
 
 Where a value of a type that a function leaves open would get out of it, `escaping`
-says so, see [why.lyr](why.lyr).
+says so, see [why.lyr](why.lyr). `coinciding` gives two failures that may be one type, or
+nothing where there are more, `outsider` speaks of the row of a foreign function and
+`unraised` gives a failure that a row leaves out.
 
 A type without a spelling, or with one of more than 64 bytes, leaves its place empty.
 For an index `xs[i]` that nothing proves these are the types of `xs` and `i`, and behind
