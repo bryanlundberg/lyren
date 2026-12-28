@@ -48,6 +48,9 @@ A partial application consumes the owners that it holds, so it runs at most
 once. It holds a new value also if the input only borrows it, since no place
 does. A result, sum, product or array that a function gives away counts by its
 parts, and a value of a type parameter by what an application puts there.
+A partial application that owns something and runs more than once is a possible
+extension. Each call would lend what it holds to an input that takes a loan. Until a
+rule says when that is meant, write the function out and lend the owner in its body.
 
 The permission is no part of a written type. `t -> u` tells the shape alone, as
 [usage belongs to the binder](04-typed-clauses.md#usage-annotations).
