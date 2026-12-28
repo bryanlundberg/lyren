@@ -496,7 +496,7 @@ the width, `a < b`, `a > b`, `a <= b` and `a >= b` of two numbers of one type,
 cell](../elaborate/atomics.md#operations), the [operations on a
 mutex](../elaborate/mutexes.md#operations), `mem.replace x e` and `mem.swap x y` of
 words, also where a call gives the place, of arrays, of options and results with owners
-and of elements of a vec with owners, `cell.get c` of a word, a record of numbers or
+and of elements of a vec with owners, `cell.get c` of a word, a `str`, a record of numbers or
 an [array](arrays.md#values) whose elements own no storage, `box e`, `box.init e`, the
 handler `alloc p` for any provider expression `p`, the handler `attempt`, a scope `with
 h (e)` for any handler expression `h`, `alloc.in p e`, a parenthesized expression or a
