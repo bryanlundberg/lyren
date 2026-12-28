@@ -82,6 +82,18 @@ A later edge must never hide an earlier unknown input. After the join, the
 row describes the definition. A branch can narrow the interval on the
 [undo stack](notes.lyr) and inform a new definition, never overwrite this row.
 
+Use the same facts when a switch tests the word. First ask whether the
+interval or an exclusion along the path rules out the case. Then compare
+the masks with the literal pair `(k, k)`. For example, `x & 5` is between
+0 and 5 but cannot be 2 or 3. A required bit can exclude a case too.
+
+For an interval of up to 32 numbers, enumerate the possible keys to
+find a single live edge. For a longer interval try to prove that only
+the default remains by inspecting the named cases. Even when several
+edges remain, exclude each impossible case from the join. A reachable
+case can share its target with an impossible one and pass different
+arguments.
+
 ## Scalar evolution
 
 [affine.lyr](affine.lyr) writes an i32 as `scale * base + offset` modulo 2^32.

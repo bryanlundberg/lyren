@@ -465,6 +465,13 @@ literal and a comparison inside a loop. In `distance` the difference can
 be 4 or 8. Its low three bits still vary. In `possible` the operands can
 be equal. In `ordered` they can differ by one or occur in either order.
 
+[Masked switches](modules/masked_switches.coda) try a forbidden bit in
+a short interval and a required bit in a long one. In `incoming` the
+numbers 1 and 5 at a join rule out 3. In `loop` a step of 4 also rules
+out 3. In `filtered` an even key can be 8 or take the default. Only 9
+would pass 2 to the join, so its low bits are always `01`. Change 9
+to 10 to restore the check. Keep the traps in `possible` and `free`.
+
 [Loop bounds](loops.md) covers the seed intervals, coupled steps,
 relative indices and guards used to remove checks from counted loops.
 It includes the first visit to an equality target across wrap.

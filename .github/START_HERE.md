@@ -443,10 +443,10 @@ next, add that to [crew.md](../coda/graph/crew.md). For full-dialect
 [key](../coda/graph/memo.lyr) and [remembered.txt](../tests/compiler/coda/graph/remembered.txt).
 [kept.lyr](../tests/compiler/coda/graph/kept.lyr) checks size and relocation.
 
-`ranges` uses [bit masks](../coda/graph/bounds.md#scalar-evolution) to rule
-out equality even when the intervals overlap. In [suite 52](../tests/compiler/coda/graph/)
-`walk` loses the check inside the loop. Next, use the same test to rule
-out impossible switch cases before joining their values.
+`ranges` uses [known bits](../coda/graph/bounds.md#bits-at-a-join) to rule
+out switch cases before a join. [Suite 52](../tests/compiler/coda/graph/README.md#passes)
+reads the bit and loop cases from `bounds.txt`. Next, check if a switch
+names every possible value and the default can be left out of a join.
 
 The [lifter](../coda/lift/README.md) indexes function heads and marks
 loops in the two frame records. The [reader](../coda/lift/image.lyr)
