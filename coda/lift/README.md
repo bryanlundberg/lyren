@@ -318,7 +318,7 @@ LRP6 table has the names of files behind the clock, so its 16 is 21:
 | 21 to 27, folders, modes, removing, `rename` and links | 83, 90, 87, 84, 82, 86 and 88 |
 | 28 to 32, facts, links, names and the folder | 4, 6, 89, 217 and 79 |
 | 33, `host_signal` | 14, `rt_sigprocmask`, and 128, `rt_sigtimedwait` |
-| 34, `host_poll` | 7, `poll` |
+| 34, `host_poll` | 7, `poll`, omitting trailing spare records `(-1, 0, 0)` |
 | 35, `host_queue` | 291, 233 and 232 of `epoll` |
 | 36, `host_ring` | 425 and 426 of `io_uring`, and 25, `mremap`, for the address of a place |
 | 37, `host_socket` | The [twelve calls](../../lyren/compiler/backends/native/socket_process.lyr) that it lists, from 41 to 54 and 72. Any other number gets `ENOSYS` |
