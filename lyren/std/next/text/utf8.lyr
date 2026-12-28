@@ -8,6 +8,7 @@
 // not read bytes that may be no UTF-8.
 let env.core.(
   array.(slice),
+  bool.(false, true),
   num.(u8, u32),
   option.(none, option, some),
   result.(err, ok),
@@ -121,5 +122,40 @@ let between : u32 -> u32 -> str -> str :=
   | from to text -> match str.slice from to text with
     | ok part -> part
     | err _   -> ""
+
+// The test reporter also reads lines. Importing all of text there would bring
+// the normalisation tables into every suite and crowd out coverage of unused code.
+let {package} lines : (b -> str -> b / e) -> b -> str -> b / e :=
+  | step made text -> lines_on (str.len text) 0 step made text
+
+// The lines from an offset on. Each one takes a byte at least, so left, which counts the
+// bytes down, is not 0 before the last line.
+let lines_on : u32 -> u32 -> (b -> str -> b / e) -> b -> str -> b / e :=
+  | 0 _ _ made _ -> made
+  | left from step made text -> match from < str.len text with
+    | false -> made
+    | true  -> (
+      let stop := first_feed from (str.bytes text);
+      let line := between from (before_return from stop (str.bytes text)) text;
+      lines_on (left - 1) (stop + 1) step (step made line) text
+    )
+
+// The first offset from at on that has a line feed, or the end.
+let first_feed : u32 -> bytes -> u32 :=
+  | at data when at < slice.len data -> (
+    match data[at] with
+      | 10 -> at
+      | _  -> first_feed (at + 1) data
+  )
+  | at _ -> at
+
+// Where a line from an offset to another one ends without its carriage return.
+let before_return : u32 -> u32 -> bytes -> u32 :=
+  | from stop data when from < stop ∧ stop - 1 < slice.len data -> (
+    match data[stop - 1] with
+      | 13 -> stop - 1
+      | _  -> stop
+  )
+  | _ stop _ -> stop
 
 let env.module := env.std.text.utf8
