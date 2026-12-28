@@ -93,6 +93,42 @@ test('lesson edits keep their dialect when opened in the Playground', async () =
   assert.equal(bad.diagnostics[0].code, 'N30')
 })
 
+test('the two wrappers keep equal numbers distinct', async () => {
+  const source = example('wrappers')
+  for (const [volume, output] of [[63, 'A-\n'], [64, 'A+\n'], [256, 'A+\n']]) {
+    const reply = await full('run', source.replace('volume_of 65', 'volume_of ' + volume))
+    assert.ok(reply.ok, reply.error)
+    assert.equal(reply.output, output)
+  }
+  for (const argument of ['loud', '65']) {
+    const bad = await full('check', source.replace('play note', 'play ' + argument))
+    assert.equal(bad.ok, false)
+    assert.equal(bad.diagnostics[0].code, 'N30')
+  }
+  const invalid = await full('run', source.replace('note_of 65', 'note_of 255'))
+  assert.ok(invalid.ok, invalid.error)
+  assert.equal(invalid.output, '\ufffd+\n')
+  const high = await full('run', source.replace('note_of 65', 'note_of 256'))
+  assert.equal(high.ok, false)
+  assert.match(high.diagnostics[0].message, /out_of_range/)
+})
+
+test('the tree lesson visits every branch in the chosen order', async () => {
+  const { lessonDialect } = await import('../public/playground/lessons.js')
+  const dialect = lessonDialect('ex-tree')
+  assert.equal(dialect, 'full')
+  const source = example('ex-tree')
+  const input = load('examples/ex-tree.in').toString()
+  assert.equal(input, '')
+  const reversed = source.replace(/walk a;(\s+)walk b/, 'walk b;$1walk a')
+  for (const [code, expected] of [[source, 'ABC\n'], [reversed, 'CBA\n']]) {
+    const reply = await ask('run', code, input, dialect)
+    assert.ok(reply.ok, reply.error)
+    assert.equal(reply.output, expected)
+    assert.equal(reply.written, 4)
+  }
+})
+
 test('each repair lesson fails before the suggested edit and passes after it', async () => {
   const { lessonDialect } = await import('../public/playground/lessons.js')
   const repairs = [

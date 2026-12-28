@@ -7,30 +7,44 @@
 :::
 
 ```lyren
-let env.core.num.(u32)
-let env.s0.io.(write)
+let env.core.(
+  effect.(fail, log),
+  failure.(out_of_range),
+  io.(print, println),
+  num.(u8, u32),
+  result.(err, ok),
+  text.(str, string),
+)
 
-let pitch  := new u32
+let pitch := (
+  | note_of u32
+)
 
-let volume := new u32
+let volume := (
+  | volume_of u32
+)
 
 let main :=
   | () -> (
-    let note := pitch 65;
-     // ^?
-    let loud := volume 65;
-    let _    := play note;
-    let _    := level loud;
-    write 10
+    let note := note_of 65;
+    let loud := volume_of 65;
+    play note;
+ // ^?
+    println (level loud)
   )
 
-let play : pitch -> u32 :=
-  | (pitch n) -> write n
+let play : pitch -> () / log, fail out_of_range :=
+  | (note_of n) -> (
+    let data := [u8 n];
+    match str.from_utf8 data[0..1] with
+      | ok s  -> print "${s}"
+      | err _ -> print "�"
+  )
 
-let level : volume -> u32 :=
-  | (volume n) -> match n with
-    | _ when n < 64 -> write 45
-    | _             -> write 43
+let level : volume -> string :=
+  | (volume_of n) -> match n with
+    | _ when n < 64 -> "-"
+    | _             -> "+"
 
 ```
 
@@ -40,57 +54,55 @@ Playground で開く
 
 ## 実行する {#section-1}
 
-標準入力は空のまま「実行」を押してください．`A+` が表示され，続いて改行されます．
+full 方言で実行すると，`A+` が表示され，改行されます．
 
 ## 値を包んで取り出す {#section-2}
 
-`let pitch := new u32` は，`u32` を包む新しい型 `pitch` を定義します．`pitch 65` で値を包み，パターン `pitch n` で中の数値を `n` として取り出します．
+型 `pitch` には `note_of` という構築子が一つあります．`note_of 65` で数値を包み，`play` のパターン `note_of n` で中の値を取り出して `n` と名付けます．
 
-`play` は取り出した 65 を 1 バイト出力します．ASCII では `A` です．`level` は音量が 64 未満なら `-`，それ以外なら `+` を出力します．`play` が受け取るのは `pitch`，`level` が受け取るのは `volume` です．
+もう一つの 65 は `volume_of` で包みます．この値を使うのは `level` です．中の数と 64 を比べて記号を選びます．二つの値が同じでも，コンパイラは型から用途を区別できます．
 
 ## 書き換えて試す {#section-3}
 
-`play` に `loud` を渡して，型エラーを確かめましょう．変更を元に戻してから，音量だけを 63 に下げてみてください．
+`play` に `loud` を渡して検査します．そのあと呼び出しを元に戻し，音量だけを 63 に下げます．
 
-:::answer 答えを確認する
-`play loud` は引数の型が合わず，エラー E11 になります．`play note` に戻して音量を 63 にすると，出力は `A-` です．なお，`pitch` の中身は `u32` なので，1 バイトに収まるかどうかは別途確かめる必要があります．
+:::answer 答え合わせ
+`play` が求める型は `pitch` で，渡した値の型は `volume` なので，N30 が出ます．元の呼び出しで音量を 63 にすると，出力は `A-` です．
 :::
 
-## 境界値を耳でなく出力で確かめる {#boundary}
+## 境界値を出力で確かめる {#boundary}
 
-`note` は 65 に固定し，`loud` の値だけを 63，64，65 の順で変えてみます．出力は `A-`，`A+`，`A+` です．`n < 64` に 64 自身は含まれないため，記号が変わるのは 63 と 64 の間です．
+音の高さは 65 のまま，音量を順に 63，64，65 と変えます．出力は `A-`，`A+`，`A+` です．条件 `n < 64` に 64 自身は含まれないので，63 と 64 の間で記号が変わります．
 
-次は音量を 64 に固定して `pitch 66` を試します．先頭だけが `B` に変われば，どちらの値がどの文字を決めたかを説明できます．
+今度は音量を 64 に固定して `note_of 66` を試します．最初の文字だけが `B` に変わり，どの値がどの文字を決めているかが分かります．
 
 ## 型だけで守れること {#limits}
 
-`pitch 256` は音量との取り違えを起こしていません．それでも `play` の中で `write 256` に達すると実行が停止します．`new u32` によって用途は区別できても，数値の範囲は元のままです．
+`note_of 256` を試しましょう．構築子が受け取る `u32` に 256 は収まります．一方，1 バイトで表せる最大の値は 255 なので，`play` の中で `u8 n` に変換すると失敗します．この可能性を `play` の型に `fail out_of_range` と書いています．
 
-値が外から届くなら，`pitch` で包む前に `n < 256` を確かめ，範囲外のときの結果を決めておきます．[短い入力を扱う](/ja/learn/packets/)では失敗を別の値で返す方法を学びます．
+1 バイトだけで UTF-8 の文字を表せるのは ASCII の範囲です．`str.from_utf8` でその 1 バイトを調べると，65 なら文字列 A が得られます．255 ならエラーの節で置換文字 `�` を出力します．この例は文字列を出力するので，UTF-8 として不正なバイトはそのまま送れません．
 
-## 3 回の出力を順に追う {#writes}
+## 出力を順に追う {#writes}
 
-[最初の実行結果](#section-1)を呼び出しごとに追います．`play` で 65 を取り出すと，`write 65` は `A` を出力し，戻り値として 65 を返します．`let _ := play note` で捨てるのはこの戻り値です．その時点で `A` はすでに出力されています．
+[元の例](#section-1)をたどります．`play` のパターンで 65 を取り出し，`ok` の節で A を出力します．もう一つの 65 は `n < 64` を満たさないので，`level` は `"+"` を返します．その記号を出力して改行するのは，外側の `println` です．
 
-`level` が取り出すもう一方の 65 は `n < 64` を満たしません．選ばれた分岐で 43 を出力し，43 を返します．最後に `write 10` が改行を加えます．もし `A+` のはずが `+A` になったら，呼び出しの順序を調べましょう．二つの呼び出しの行を入れ替えても引数の型は合ったままで，先頭の 2 バイトが逆になります．
-
-次に音の高さを元のままにして `volume 256` を試します．[音の高さを 256 にした実験](#limits)と違い，今度は `A+` と改行が出力されて正常に終わります．256 は 64 と比較するために使われ，この分岐で `write` に届く値は 43 です．異常終了するかを予想するときは，実際に出力する値まで追いましょう．
+元の音の高さで `volume_of 256` を試すと，`A+` と改行が出ます．音量はそのまま比較に使い，1 バイトに変換するのは音の高さだけです．
 
 ## 音の高さに別名を付ける {#alias}
 
-型の宣言の隣に `let key := pitch` と書き，`key 65` で音の高さを指定してみましょう．[S0 の別名の規則](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/.x/spec/s0/README.md#uniform-definitions-in-revision-7)により，`key` と `pitch` は同じ型を指します．引き続き `play` を呼べて，`A` が出力されます．
+`note` を束縛した直後に `let key := note;` を挿入し，`play key` と書きます．名前を変えても型は `pitch` のままで，出力も変わりません．
 
-宣言だけを `let key := new u32` に変えると，今度は `play note` で E11 が出ます．数値を直接渡す `play 65` も同じエラーです．`play` が求める型から，渡した値をどこで何の型に包んだかまでさかのぼりましょう．同じ用途にもう一つ名前を付けるなら別名を使い，用途の取り違えを検出したいなら `new` を使います．
+束縛を `let key := 65;` に変えると，検査に失敗します．`play 65` と書いても同じです．`play` が求める型から，どの構築子で値を包んだかまでさかのぼってみましょう．
 
 ## 包む前の取り違えを見つける {#raw-values}
 
-音の高さ 66，音量 63 の順に数値が届きます．誤って先頭を音量，次を音の高さとして包み，その後はそれぞれ正しい関数に渡したら，何が表示されるでしょうか．
+入力が音の高さ 66，音量 63 の順に届くとします．最初の数を音量，次の数を音の高さとして包むとどうなるでしょうか．
 
-型検査は通ります．音の高さは 63 になっているので，最初の文字は `?` です．音量は 66 なので，[しきい値の判定](#boundary)で `+` が選ばれます．期待した `B-` に対して，実際の出力は `?+` です．どちらも 1 バイトに収まるため，範囲の検査でも見つかりません．入力の順序を試すには，64 を挟んで異なる二つの値を選びましょう．元の例のように両方が 65 だと，逆に包んでも出力が変わりません．
+型の検査は通ります．音の高さ 63 は `?`，音量 66 は `+` なので，期待した `B-` が `?+` になります．入力順の検査には 64 を挟む異なる二つの値を使いましょう．同じ値だとこの誤りに気付けません．
 
 ## 実習　投稿履歴に署名を付ける {#wrappers-byline}
 
-掲示板の履歴を 1 件ずつ印刷します．投稿番号に続いて投稿者の番号を載せ，後からその人の投稿をたどれるようにします．[identifiers.lyr](/ja/playground/?example=identifiers) を Playground で開き，入力を空にして実行します．[テストの期待値](https://github.com/ubugeeei-prod/lyren/blob/main/tests/compiler/playground/programs.lyr)は `post 42 by user 7` と改行です．
+掲示板の履歴を 1 件ずつ印刷します．投稿番号に続いて投稿者の番号を載せ，後からその人の投稿をたどれるようにします．S0 の例 [identifiers.lyr](/ja/playground/?example=identifiers) を Playground で開き，入力を空にして実行します．[テストの期待値](https://github.com/ubugeeei-prod/lyren/blob/main/tests/compiler/playground/programs.lyr)は `post 42 by user 7` と改行です．
 
 `main` を読むと，先に用意するのは投稿者の `author` で，先に表示するのは投稿の `reply` です．表示順を変えても番号の意味が分かるように，それぞれの接頭辞をどの関数が引き受けているか探してください．
 
@@ -117,6 +129,6 @@ Playground で開く
 ## 参照資料 {#section-4}
 
 :::sources
-[S0 · Types](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/.x/spec/s0/README.md) ·
+[Lyren · Declarations](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/elaborate/declarations.md) ·
 [Typed identifiers](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/playground/examples/identifiers.lyr)
 :::

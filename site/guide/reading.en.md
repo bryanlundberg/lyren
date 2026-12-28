@@ -131,7 +131,7 @@ Predict the fourth slot before scrolling. Starting at slot zero, add three strid
 
 ## Programs that you can run today {#dialects}
 
-The [tutorial](/learn/hello/) starts with the full dialect in the browser. The lessons from [guards](/learn/guards/) onward use S0, the small dialect used to bootstrap the compiler, to read input one byte at a time.
+The [tutorial](/learn/hello/) starts with the full dialect in the browser. Lessons that read from standard input, such as [guards](/learn/guards/), use S0, the small dialect used to bootstrap the compiler, to read input one byte at a time.
 
 The following chapters use a [locally built driver](/learn/boot/). Explore slice bounds, effects and ownership in the full dialect. Then use the separate dependent checker to express the length of a vec in its type.
 
