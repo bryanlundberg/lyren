@@ -2,8 +2,15 @@
 // digits, behind a sign and zeros, and with a byte that is no digit. The other side of
 // a number is its text in hexadecimal digits, which the decimal reader and writer take
 // no part in. Python gave both texts.
+let env.core.(
+  effect.(fail),
+  failure.(oom),
+  mem.(alloc, ref),
+  result.(err, ok),
+  text.(str, string),
+)
 let env.std.(
-  num.(hexadecimal, stray, unfinished),
+  num.(base, binary, decimal, hexadecimal, octal, stray, unfinished),
   num.big,
   testing.(expect, it, missed, suite),
   text,
@@ -48,13 +55,91 @@ let main :=
       let long  := "-${text.repeat 700 "9"}x"
       let found := read (string.view long)
       expect found "stray at 701"
+    with it "checks boundaries, partial limbs, leading zeros and offsets in all bases"
+      pair "9999999999999999999"  "8ac7230489e7ffff"
+      pair "10000000000000000000" "8ac7230489e80000"
+      pair "10000000000000000001" "8ac7230489e80001"
+      pair "19999999999999999999" "1158e460913cfffff"
+      pair "99999999999999999999999999999999999999"  "4b3b4ca85a86c47a098a223fffffffff"
+      pair "100000000000000000000000000000000000000" "4b3b4ca85a86c47a098a224000000000"
+      let zero := big.of 0
+      expect (big.shown_in binary      zero) "0"
+      expect (big.shown_in octal       zero) "0"
+      expect (big.shown_in decimal     zero) "0"
+      expect (big.shown_in hexadecimal zero) "0"
+      expect (round hexadecimal "0")     "0"
+      expect (round hexadecimal "00000") "0"
+      expect (round hexadecimal "+00000000000000000000aF") "af"
+      expect (round hexadecimal "-0000") "0"
+      expect (round hexadecimal "f")     "f"
+      expect (round hexadecimal "123456789AbCdEf")   "123456789abcdef"
+      expect (round hexadecimal "123456789aBcDeF0")  "123456789abcdef0"
+      expect (round hexadecimal "1a2b3c4d5e6f70819") "1a2b3c4d5e6f70819"
+      expect (
+        round hexadecimal "FfEeDdCcBbAa9988776655443322110"
+      ) "ffeeddccbbaa9988776655443322110"
+      expect (
+        round hexadecimal "f0123456789abcdefFEDCBA0987654321"
+      ) "f0123456789abcdeffedcba0987654321"
+      expect (round hexadecimal "")         "unfinished"
+      expect (round hexadecimal "+")        "unfinished"
+      expect (round hexadecimal "-")        "unfinished"
+      expect (round hexadecimal "0/")       "stray at 1"
+      expect (round hexadecimal "9:")       "stray at 1"
+      expect (round hexadecimal "@")        "stray at 0"
+      expect (round hexadecimal "+G")       "stray at 1"
+      expect (round hexadecimal "`")        "stray at 0"
+      expect (round hexadecimal "-0000g")   "stray at 5"
+      expect (round hexadecimal "1\u{661}") "stray at 1"
+      expect (round binary      "0")        "0"
+      expect (round binary      "00000")    "0"
+      expect (round binary      "+0000101") "101"
+      expect (round binary      "-0000")    "0"
+      expect (round binary      "1101")     "1101"
+      expect (round binary      "10101")    "10101"
+      let bin64 := "1${text.repeat 63 "0"}"
+      let bin65 := "1${text.repeat 64 "0"}"
+      let bin68 := "1011${text.repeat 64 "0"}"
+      expect (round_hex_s binary bin64)   "8000000000000000"
+      expect (round_hex_s binary bin65)   "10000000000000000"
+      expect (round_hex_s binary bin68)   "b0000000000000000"
+      expect (round       binary "")      "unfinished"
+      expect (round       binary "+")     "unfinished"
+      expect (round       binary "012")   "stray at 2"
+      expect (round       binary "+01/0") "stray at 3"
+      expect (round binary "-0000\u{e9}") "stray at 5"
+      expect (round octal "0")        "0"
+      expect (round octal "00000")    "0"
+      expect (round octal "+0000777") "777"
+      expect (round octal "-0000")    "0"
+      let oct21  := text.repeat 21 "7"
+      let oct22a := "${text.repeat 21 "7"}1"
+      let oct22b := "3${text.repeat 21 "7"}"
+      let oct42  := text.repeat 42 "7"
+      let oct43  := "1${text.repeat 42 "7"}"
+      let oct64  := text.repeat 64 "7"
+      expect (round_hex_s octal oct21) "7fffffffffffffff"
+      expect (round_hex octal "1234567023456702345670") "a72ee1397709cbb8"
+      expect (round_hex_s octal oct22a) "3fffffffffffffff9"
+      expect (round_hex_s octal oct22b) "1ffffffffffffffff"
+      expect (round_hex_s octal oct42)  "3fffffffffffffffffffffffffffffff"
+      expect (round_hex_s octal oct43)  "7fffffffffffffffffffffffffffffff"
+      expect (
+        round_hex_s octal oct64
+      ) "ffffffffffffffffffffffffffffffffffffffffffffffff"
+      expect (round_s octal oct64)    "${oct64}"
+      expect (round   octal "")       "unfinished"
+      expect (round   octal "-")      "unfinished"
+      expect (round   octal "01238")  "stray at 4"
+      expect (round   octal "+0000/") "stray at 5"
+      expect (round octal "-07:\u{661}") "stray at 3"
 
 // A number as a decimal and a hexadecimal text. Each is read and then written as the
 // other one, so no reader meets what the writer of its own base made.
 let pair : str -> str -> () / missed, alloc, fail oom :=
-  | decimal hex -> (
-    expect (read    decimal) "${hex}";
-    expect (written hex)     "${decimal}"
+  | dec hex -> (
+    expect (read    dec) "${hex}";
+    expect (written hex) "${dec}"
   )
 
 // The number of a decimal text in hexadecimal digits, or what is wrong with the text.
@@ -69,3 +154,21 @@ let written : str -> string / alloc, fail oom :=
   | hex -> match big.parse_in hexadecimal hex with
     | ok x  -> big.shown x
     | err _ -> "no number"
+
+let round : base -> str -> string / alloc, fail oom :=
+  | b text -> match big.parse_in b text with
+    | ok x           -> big.shown_in b x
+    | err unfinished -> "unfinished"
+    | err (stray at) -> "stray at ${at}"
+    | err _          -> "outside"
+
+let round_s : base -> ref string -> string / alloc, fail oom :=
+  | b text -> round b (string.view text)
+
+let round_hex : base -> str -> string / alloc, fail oom :=
+  | b text -> match big.parse_in b text with
+    | ok x  -> big.shown_in hexadecimal x
+    | err _ -> "no number"
+
+let round_hex_s : base -> ref string -> string / alloc, fail oom :=
+  | b text -> round_hex b (string.view text)

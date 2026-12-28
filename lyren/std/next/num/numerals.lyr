@@ -1,7 +1,7 @@
 // env.std.num.numerals: the texts of num.big, see big.md. The rows are those of
 // limbs.lyr.
 let env.core.(
-  arith.(div, mod),
+  arith.(div),
   array.(slice, vec),
   bool.(false, true),
   effect.(fail, state),
@@ -10,7 +10,7 @@ let env.core.(
   num.(u8, u32, u64, u128),
   option.(none, option, some),
   result.(err, ok, result),
-  text.(str, string),
+  text.(bytes, str, string),
 )
 let env.std.(
   cmp,
@@ -161,21 +161,73 @@ let write_parts : u32 -> u32 -> slice u64 -> mut {r} (slice u8) -> () / state r 
   | _ _ _ _ -> ()
 
 // The digits of a number below 10^19 before the place end. Those of nine digits fit
-// u32.
+// u32. For 0 <= n < 10^19, floor(n * 0x89705f4136b4a598 / 2^93) = floor(n / 10^9)
+// because 0x89705f4136b4a598 * 10^9 - 2^93 = 807006208 and 807006208 * (10^19 - 1)
+// < 2^93 (exact through 12271925811855764806).
 let write_part : u32 -> u64 -> mut {r} (slice u8) -> () / state r :=
   | end n row -> (
-    let high := div n 1000000000;
-    write 9 end (u32 (mod n 1000000000)) row;
-    write 9 (end - 9)  (u32 (mod high 1000000000)) row;
-    write 1 (end - 18) (u32 (div high 1000000000)) row
+    let high := low ((u128 n * 0x89705f4136b4a598) >> 93);
+    let lo9  := u32 ((n - high * 1000000000) & 0xffffffff);
+    let top  := low ((u128 high * 0x89705f4136b4a598) >> 93);
+    let hi9  := u32 ((high - top * 1000000000) & 0xffffffff);
+    match 19 ≤ end ∧ end ≤ slice.len row with
+      | true  -> (
+        write_9_full end lo9 row;
+        write_9_full (end - 9) hi9 row;
+        match end - 19 with
+          | i when i < slice.len row -> (
+            row[i] := 48 + u8 (top & 15);
+          )
+          | _                        -> ()
+      )
+      | false -> (
+        write 9 end lo9 row;
+        write 9 (end - 9) hi9 row;
+        write 1 (end - 18) (u32 (top & 15)) row
+      )
   )
 
+// Write all 9 decimal digits of x (< 10^9) ending at index end.
+// 0x51eb851f * 100 - 2^37 = 28 (exact for u32); 205 * 10 - 2048 = 2 (exact <= 1023).
+let write_9_full : u32 -> u32 -> mut {r} (slice u8) -> () / state r :=
+  | end x row when 9 ≤ end ∧ end ≤ slice.len row -> (
+    let w  := mut row[end - 9..end];
+    let q1 := u32 (((u64 x  * 0x51eb851f) >> 37) & 0xffffffff);
+    let q2 := u32 (((u64 q1 * 0x51eb851f) >> 37) & 0xffffffff);
+    let q3 := u32 (((u64 q2 * 0x51eb851f) >> 37) & 0xffffffff);
+    let q4 := u32 (((u64 q3 * 0x51eb851f) >> 37) & 0xffffffff);
+    let r1 := x - q1 * 100;
+    let r2 := q1 - q2 * 100;
+    let r3 := q2 - q3 * 100;
+    let r4 := q3 - q4 * 100;
+    let t1 := (r1 * 205) >> 11;
+    let t2 := (r2 * 205) >> 11;
+    let t3 := (r3 * 205) >> 11;
+    let t4 := (r4 * 205) >> 11;
+    match 8 < slice.len w with
+      | true  -> (
+        w[0] := 48 + u8 (q4 & 15);
+        w[1] := 48 + u8 (t4 & 15);
+        w[2] := 48 + u8 ((r4 - t4 * 10) & 15);
+        w[3] := 48 + u8 (t3 & 15);
+        w[4] := 48 + u8 ((r3 - t3 * 10) & 15);
+        w[5] := 48 + u8 (t2 & 15);
+        w[6] := 48 + u8 ((r2 - t2 * 10) & 15);
+        w[7] := 48 + u8 (t1 & 15);
+        w[8] := 48 + u8 ((r1 - t1 * 10) & 15);
+      )
+      | false -> ()
+  )
+  | _ _ _ -> ()
+
+// 0xcccccccd * 10 - 2^35 = 2 (exact for all u32).
 let write : u32 -> u32 -> u32 -> mut {r} (slice u8) -> () / state r :=
   | 0 _ _ _     -> ()
   | n end x row -> match end - 1 with
     | i when i < slice.len row -> (
-      row[i] := 48 + u8 (mod x 10);
-      write (n - 1) i (div x 10) row
+      let q := u32 (((u64 x * 0xcccccccd) >> 35) & 0xffffffff);
+      row[i] := 48 + u8 ((x - q * 10) & 15);
+      write (n - 1) i q row
     )
     | _                        -> ()
 
@@ -185,30 +237,119 @@ let by_bits : u32 -> slice u64 -> string / alloc, fail oom :=
     let n     := slice.len xs;
     let width := n * 64 - u64.leading_zeros (digit (n - 1) xs);
     let row   := mut (blank (div (width + k - 1) k));
-    write_bits 0 k xs (mut row[0..vec.len row]);
+    let len   := vec.len row;
+    let out   := mut row[0..len];
+    match k with
+      | 4 -> write_hex 0   0 0 xs len out
+      | 1 -> write_bin 0   0 0 xs len out
+      | _ -> write_oct len 0 0 0  xs  out;
     text row
   )
 
-// The digit at i, counted from the last one, has the k bits from i * k on.
-let write_bits : u32 -> u32 -> slice u64 -> mut {r} (slice u8) -> () / state r :=
-  | i k xs row when i < slice.len row -> (
-    let at := i * k;
-    let d  := u8 (limbs.bits at xs & (u64 1 << (k & 7)) - 1 & 15);
-    row[slice.len row - 1 - i] := match d < 10 with
-      | true  -> 48 + d
-      | false -> 87 + d;
-    write_bits (i + 1) k xs row
+// Write hexadecimal digits from limbs xs ending at index end, 4 digits per step.
+let write_hex :
+  u32 -> u32 -> u64 -> slice u64 -> u32 -> mut {r} (slice u8) -> () / state r :=
+  | _ _ _ _ 0 _ -> ()
+  | 0 li _ xs end row when li < slice.len xs -> (
+    write_hex 16 (li + 1) xs[li] xs end row
   )
-  | _ _ _ _ -> ()
+  | rem li w xs end row when 4 ≤ rem ∧ 4 ≤ end ∧ end ≤ slice.len row -> (
+    let out := mut row[end - 4..end];
+    match 3 < slice.len out with
+      | true  -> (
+        let d0 := u8 ((w >> 12) & 15);
+        let d1 := u8 ((w >> 8)  & 15);
+        let d2 := u8 ((w >> 4)  & 15);
+        let d3 := u8 (w & 15);
+        // For d in 0..15, (d + 6) >> 4 is 1 iff d >= 10, shifting '0'+d to 'a'+d-10.
+        out[0] := 48 + d0 + ((d0 + 6) >> 4) * 39;
+        out[1] := 48 + d1 + ((d1 + 6) >> 4) * 39;
+        out[2] := 48 + d2 + ((d2 + 6) >> 4) * 39;
+        out[3] := 48 + d3 + ((d3 + 6) >> 4) * 39;
+      )
+      | false -> ();
+    write_hex (rem - 4) li (w >> 16) xs (end - 4) row
+  )
+  | rem li w xs end row when 0 < rem -> (
+    match end - 1 with
+      | i when i < slice.len row -> (
+        let d := u8 (w & 15);
+        row[i] := 48 + d + ((d + 6) >> 4) * 39;
+        write_hex (rem - 1) li (w >> 4) xs i row
+      )
+      | _                        -> ()
+  )
+  | _ _ _ _ _ _ -> ()
+
+// Write binary digits from limbs xs ending at index end, 8 bits per step.
+let write_bin :
+  u32 -> u32 -> u64 -> slice u64 -> u32 -> mut {r} (slice u8) -> () / state r :=
+  | _ _ _ _ 0 _ -> ()
+  | 0 li _ xs end row when li < slice.len xs -> (
+    write_bin 64 (li + 1) xs[li] xs end row
+  )
+  | rem li w xs end row when 8 ≤ rem ∧ 8 ≤ end ∧ end ≤ slice.len row -> (
+    let out := mut row[end - 8..end];
+    match 7 < slice.len out with
+      | true  -> (
+        out[0] := 48 + u8 ((w >> 7) & 1);
+        out[1] := 48 + u8 ((w >> 6) & 1);
+        out[2] := 48 + u8 ((w >> 5) & 1);
+        out[3] := 48 + u8 ((w >> 4) & 1);
+        out[4] := 48 + u8 ((w >> 3) & 1);
+        out[5] := 48 + u8 ((w >> 2) & 1);
+        out[6] := 48 + u8 ((w >> 1) & 1);
+        out[7] := 48 + u8 (w & 1);
+      )
+      | false -> ();
+    write_bin (rem - 8) li (w >> 8) xs (end - 8) row
+  )
+  | rem li w xs end row when 0 < rem -> (
+    match end - 1 with
+      | i when i < slice.len row -> (
+        row[i] := 48 + u8 (w & 1);
+        write_bin (rem - 1) li (w >> 1) xs i row
+      )
+      | _                        -> ()
+  )
+  | _ _ _ _ _ _ -> ()
+
+// Write octal digits from limbs xs ending at index end, carrying 0-2 bits between
+// limbs without u128 shifts.
+let write_oct :
+  u32 -> u32 -> u32 -> u64 -> slice u64 -> mut {r} (slice u8) -> () / state r :=
+  | 0 _ _ _ _ _ -> ()
+  | end held li buf xs row when held < 3 ∧ li < slice.len xs -> (
+    let w := xs[li];
+    match end - 1 with
+      | i when i < slice.len row -> (
+        let joined := buf | (w << (held & 63));
+        let shift  := (3 - held) & 63;
+        row[i] := 48 + u8 (joined & 7);
+        write_oct i (61 + held) (li + 1) (w >> shift) xs row
+      )
+      | _                        -> ()
+  )
+  | end held li buf xs row -> (
+    match end - 1 with
+      | i when i < slice.len row -> (
+        row[i] := 48 + u8 (buf & 7);
+        let next := match held < 3 with
+          | true  -> 0
+          | false -> held - 3;
+        write_oct i next li (buf >> 3) xs row
+      )
+      | _                        -> ()
+  )
 
 let blank : u32 -> vec u8 / alloc, fail oom :=
   | n -> (
     let row   := mut (vec.empty_in page ());
-    let zeros := mut (stack.array u8 64);
-    match n < 64 with
-      | true  -> fill n  48 (mut zeros[0..64])
-      | false -> fill 64 48 (mut zeros[0..64]);
-    add_zeros n zeros[0..64] row;
+    let zeros := mut (stack.array u8 256);
+    match n < 256 with
+      | true  -> fill n   48 (mut zeros[0..256])
+      | false -> fill 256 48 (mut zeros[0..256]);
+    add_zeros n zeros[0..256] row;
     row
   )
 
@@ -223,9 +364,9 @@ let fill : u32 -> u8 -> mut {r} (slice u8) -> () / state r :=
     | _                        -> ()
 
 let add_zeros : u32 -> slice u8 -> mut {r} (vec u8) -> () / alloc, fail oom, state r :=
-  | n zeros row when 64 < n -> (
+  | n zeros row when 256 < n -> (
     append zeros row;
-    add_zeros (n - 64) zeros row
+    add_zeros (n - 256) zeros row
   )
   | n zeros row when n ≤ slice.len zeros -> append zeros[0..n] row
   | _ _ _ -> ()
@@ -242,59 +383,71 @@ let text : vec u8 -> string / alloc :=
 
 // The number of the digits of a text from the offset at on.
 let {pub} read : base -> u32 -> str -> result (vec u64) problem / alloc, fail oom :=
-  | base at text -> match first_stray at (u32 (radix base & 31)) text with
-    | some stop -> err (stray stop)
-    | none when str.len text ≤ at -> err unfinished
-    | none -> match bits base with
-      | 0 -> ok (read_parts (behind_zeros at text) text)
-      | k -> ok (read_bits at k text)
+  | base at text -> (
+    let data  := str.bytes text;
+    let start := behind_zeros at data;
+    let r     := u8 (radix base & 31);
+    let bad   := match r with
+      | 16 -> first_stray_hex start data
+      | _  -> first_stray_small start r data;
+    match bad with
+      | some stop -> err (stray stop)
+      | none when slice.len data ≤ at -> err unfinished
+      | none -> match bits base with
+        | 0 -> ok (read_parts start data)
+        | k -> ok (read_bits start k data)
+  )
 
-// Where the first byte stands that is no digit.
-let first_stray : u32 -> u32 -> str -> option u32 :=
-  | at _ text when str.len text ≤ at -> none
-  | at radix text -> match worth (str.get at text) < radix with
-    | true  -> first_stray (at + 1) radix text
+// First byte at or after `at` that is not a digit in base `radix` (2, 8, or 10).
+let first_stray_small : u32 -> u8 -> bytes -> option u32 :=
+  | at _ data when slice.len data ≤ at -> none
+  | at radix data -> match data[at] - 48 < radix with
+    | true  -> first_stray_small (at + 1) radix data
     | false -> some at
 
-// What a byte is worth as a digit. No base has a digit that is worth 99.
-let worth : option u8 -> u32 :=
-  | (some c) when c - 48 < 10 -> u32 (c - 48)
-  | (some c) when c - 65 < 26 -> u32 (c - 55)
-  | (some c) when c - 97 < 26 -> u32 (c - 87)
-  | _                         -> 99
+// First byte at or after `at` that is not a hexadecimal digit.
+// Subtracting 48 maps '0'-'9', 'A'-'F', 'a'-'f' to bits 0-9, 17-22, 49-54 of the mask.
+let first_stray_hex : u32 -> bytes -> option u32 :=
+  | at data when slice.len data ≤ at -> none
+  | at data
+    when data[at] - 48 < 55
+      ∧ 0 < (u64 0x7e0000007e03ff >> (u32 (data[at] - 48) & 63) & 1) ->
+        first_stray_hex (at + 1) data
+  | at _ -> some at
 
 // Zeros in front would count as parts, and the powers of ten grow with these.
-let behind_zeros : u32 -> str -> u32 :=
-  | at text when at < str.len text -> (
-    match str.get at text with
-      | some 48 -> behind_zeros (at + 1) text
-      | _       -> at
+let behind_zeros : u32 -> bytes -> u32 :=
+  | at data when at < slice.len data -> (
+    match data[at] with
+      | 48 -> behind_zeros (at + 1) data
+      | _  -> at
   )
   | at _ -> at
 
-let read_parts : u32 -> str -> vec u64 / alloc, fail oom :=
-  | at text -> match halvings 0 (div (str.len text - at + 18) 19) with
-    | (0, _)    -> one_by_one at (str.len text) text
+let read_parts : u32 -> bytes -> vec u64 / alloc, fail oom :=
+  | at data -> match halvings 0 (div (slice.len data - at + 18) 19) with
+    | (0, _)    -> one_by_one at (slice.len data) data
     | (k, size) -> (
       let powers := tens k size;
-      halved k size powers at (str.len text) text
+      halved k size powers at (slice.len data) data
     )
 
 // The number between the offsets at and end, which has at most size * 2^k parts of 19
 // digits.
 let halved :
-  u32 -> u32 -> ref (vec (vec u64)) -> u32 -> u32 -> str -> vec u64 / alloc, fail oom :=
-  | k size powers at end text when 0 < k ∧ k - 1 < vec.len powers -> (
+  u32 -> u32 -> ref (vec (vec u64)) -> u32 -> u32 -> bytes ->
+    vec u64 / alloc, fail oom :=
+  | k size powers at end data when 0 < k ∧ k - 1 < vec.len powers -> (
     match 19 * (size << (k - 1 & 31)) with
       | n when n < end - at -> (
-        let low  := halved (k - 1) size powers (end - n) end text;
-        let high := halved (k - 1) size powers at (end - n) text;
+        let low  := halved (k - 1) size powers (end - n) end data;
+        let high := halved (k - 1) size powers at (end - n) data;
         let up   := scaled (n >> 6) (vec.view powers[k - 1]) (vec.view high);
         limbs.plus (vec.view low) (vec.view up)
       )
-      | _                   -> halved (k - 1) size powers at end text
+      | _                   -> halved (k - 1) size powers at end data
   )
-  | _ _ _ at end text -> one_by_one at end text
+  | _ _ _ at end data -> one_by_one at end data
 
 // Multiply by the nonzero end of the power and put back its low zero limbs.
 let scaled : u32 -> slice u64 -> slice u64 -> vec u64 / alloc, fail oom :=
@@ -304,51 +457,135 @@ let scaled : u32 -> slice u64 -> slice u64 -> vec u64 / alloc, fail oom :=
       |> shifted skip
   | _ power xs -> xs |> limbs.times power
 
-let one_by_one : u32 -> u32 -> str -> vec u64 / alloc, fail oom :=
-  | at end text -> (
+let one_by_one : u32 -> u32 -> bytes -> vec u64 / alloc, fail oom :=
+  | at end data -> (
     let zs := mut (limbs.zeros 0);
-    add_parts at end 1 0 text zs;
+    add_parts (end - at) at 1 0 data zs;
     zs
   )
 
 // So far part has the digits since the last ones that went to zs, and scale is ten to
-// their number.
+// their number. Full 19-digit chunks bypass scale tracking.
 let add_parts :
-  u32 -> u32 -> u64 -> u64 -> str -> mut {r} (vec u64) ->
+  u32 -> u32 -> u64 -> u64 -> bytes -> mut {r} (vec u64) ->
     () / alloc, fail oom, state r :=
-  | at end scale part text zs when at < end -> (
-    let n := part * 10 + u64 (worth (str.get at text));
-    match scale with
-      | 1000000000000000000 -> (
-        limbs.extend ten_to_19 n zs;
-        add_parts (at + 1) end 1 0 text zs
-      )
-      | _                   -> add_parts (at + 1) end (scale * 10) n text zs
+  | rem at 1 _ data zs when 19 ≤ rem -> (
+    limbs.extend ten_to_19 (read_19 at 19 0 data) zs;
+    add_parts (rem - 19) (at + 19) 1 0 data zs
   )
+  | rem at scale part data zs when 0 < rem ∧ at < slice.len data -> (
+    let n := part * 10 + u64 (data[at] - 48);
+    add_parts (rem - 1) (at + 1) (scale * 10) n data zs
+  )
+  | _ _ 1 _ _ _         -> ()
   | _ _ scale part _ zs -> limbs.extend scale part zs
 
-let read_bits : u32 -> u32 -> str -> vec u64 / alloc, fail oom :=
-  | at k text -> (
-    let zs := mut (limbs.zeros ((str.len text - at) * k + 63 >> 6));
-    set_bits 0 (str.len text - at) k text (mut zs[0..vec.len zs]);
-    limbs.trim zs;
-    zs
+let read_19 : u32 -> u32 -> u64 -> bytes -> u64 :=
+  | _ 0 part _ -> part
+  | at rem part data when at < slice.len data -> (
+    read_19 (at + 1) (rem - 1) (part * 10 + u64 (data[at] - 48)) data
   )
+  | _ _ part _ -> part
 
-let set_bits : u32 -> u32 -> u32 -> str -> mut {r} (slice u64) -> () / state r :=
-  | i n k text zs when i < n -> (
-    let at := i * k;
-    let d  := u128 (worth (str.get (str.len text - 1 - i) text)) << (at & 63);
-    put_bits (at >> 6) (low d) zs;
-    put_bits ((at >> 6) + 1) (low (d >> 64)) zs;
-    set_bits (i + 1) n k text zs
-  )
-  | _ _ _ _ _ -> ()
+let read_bits : u32 -> u32 -> bytes -> vec u64 / alloc, fail oom :=
+  | at k data -> match slice.len data - at with
+    | 0 -> limbs.zeros 0
+    | n -> (
+      let zs  := mut (limbs.zeros ((n * k + 63) >> 6));
+      let len := vec.len zs;
+      let out := mut zs[0..len];
+      match k with
+        | 4 -> read_hex n  (slice.len data) 0 0 0 data out
+        | 1 -> read_bin n  (slice.len data) 0 0 0 data out
+        | _ -> read_oct at (slice.len data) 0 0 0 data out;
+      limbs.trim zs;
+      zs
+    )
 
-let put_bits : u32 -> u64 -> mut {r} (slice u64) -> () / state r :=
-  | i d zs when i < slice.len zs -> (
-    zs[i] := zs[i] + d;
+// Pack hexadecimal digits right-to-left into u64 limbs (16 digits per limb).
+// Callers validate digits with first_stray_hex, so (c & 15) + (c >> 6) * 9 is exact.
+let read_hex :
+  u32 -> u32 -> u32 -> u32 -> u64 -> bytes -> mut {r} (slice u64) -> () / state r :=
+  | rem end shift li acc data zs
+    when shift ≤ 48 ∧ 4 ≤ rem ∧ 4 ≤ end ∧ end ≤ slice.len data -> (
+      let s    := data[end - 4..end];
+      let next := match 3 < slice.len s with
+        | true  -> (
+          let c0    := s[0];
+          let c1    := s[1];
+          let c2    := s[2];
+          let c3    := s[3];
+          let group := (
+            u64 ((c0 & 15) + (c0 >> 6) * 9) << 12
+          ) | (
+            u64 ((c1 & 15) + (c1 >> 6) * 9) << 8
+          ) | (u64 ((c2 & 15) + (c2 >> 6) * 9) << 4) | u64 ((c3 & 15) + (c3 >> 6) * 9);
+          acc | (group << (shift & 63))
+        )
+        | false -> acc;
+      match shift with
+        | 48 when li < slice.len zs -> (
+          zs[li] := next;
+          read_hex (rem - 4) (end - 4) 0 (li + 1) 0 data zs
+        )
+        | _ -> read_hex (rem - 4) (end - 4) (shift + 16) li next data zs
+    )
+  | rem end shift li acc data zs when 0 < rem ∧ 0 < end ∧ end - 1 < slice.len data -> (
+    let c    := data[end - 1];
+    let d    := u64 ((c & 15) + (c >> 6) * 9);
+    let next := acc | (d << (shift & 63));
+    match shift with
+      | 60 when li < slice.len zs -> (
+        zs[li] := next;
+        read_hex (rem - 1) (end - 1) 0 (li + 1) 0 data zs
+      )
+      | _ -> read_hex (rem - 1) (end - 1) (shift + 4) li next data zs
   )
-  | _ _ _ -> ()
+  | _ _ shift li acc _ zs when 0 < shift ∧ li < slice.len zs -> (
+    zs[li] := acc;
+  )
+  | _ _ _ _ _ _ _ -> ()
+
+// Pack binary digits right-to-left into u64 limbs (64 digits per limb).
+let read_bin :
+  u32 -> u32 -> u32 -> u32 -> u64 -> bytes -> mut {r} (slice u64) -> () / state r :=
+  | rem end shift li acc data zs when 0 < rem ∧ 0 < end ∧ end - 1 < slice.len data -> (
+    let d    := u64 (data[end - 1] - 48);
+    let next := acc | (d << (shift & 63));
+    match shift with
+      | 63 when li < slice.len zs -> (
+        zs[li] := next;
+        read_bin (rem - 1) (end - 1) 0 (li + 1) 0 data zs
+      )
+      | _ -> read_bin (rem - 1) (end - 1) (shift + 1) li next data zs
+  )
+  | _ _ shift li acc _ zs when 0 < shift ∧ li < slice.len zs -> (
+    zs[li] := acc;
+  )
+  | _ _ _ _ _ _ _ -> ()
+
+// Pack octal digits right-to-left into u64 limbs, carrying 1-2 bits across boundaries.
+let read_oct :
+  u32 -> u32 -> u32 -> u32 -> u64 -> bytes -> mut {r} (slice u64) -> () / state r :=
+  | at end held li acc data zs when at < end ∧ end - 1 < slice.len data -> (
+    let d    := u64 (data[end - 1] - 48);
+    let next := acc | (d << (held & 63));
+    match held + 3 < 64 with
+      | true -> read_oct at (end - 1) (held + 3) li next data zs
+      | false when li < slice.len zs -> (
+        zs[li] := next;
+        match held with
+          | 61 -> read_oct at (end - 1) 0 (li + 1) 0 data zs
+          | _  -> (
+            let shift := (64 - held) & 63;
+            read_oct at (end - 1) (held - 61) (li + 1) (d >> shift) data zs
+          )
+      )
+      | false -> ()
+  )
+  | _ _ held li acc _ zs when 0 < held ∧ li < slice.len zs -> (
+    zs[li] := acc;
+  )
+  | _ _ _ _ _ _ _ -> ()
 
 let env.module := env.std.num.numerals
