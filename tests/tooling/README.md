@@ -12,7 +12,7 @@ bash .x/join.sh lyren/fmt/{table,align,fmt}.lyr > .work/width/fmt.lyr
 bash .x/join.sh lyren/build/memory.lyr lyren/lsp/common.lyr \
   lyren/std/text/utf8.lyr lyren/build/{messages,excerpt,diagnostics}.lyr \
   > .work/width/diag.lyr
-{ cat lyren/lsp/common.lyr; echo; cat tests/tooling/packet.lyr; } \
+bash .x/join.sh lyren/lsp/common.lyr tests/tooling/packet.lyr \
   > .work/width/packet.lyr
 cd .work/width
 sdk=$(/usr/bin/xcrun --sdk macosx --show-sdk-path)

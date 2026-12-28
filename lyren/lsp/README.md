@@ -529,12 +529,12 @@ the process if no line is longer than 500 bytes. A hundred edits in no order,
 or all in one long line, may exceed it. That also leaves the snapshot
 unchanged.
 
-The two S0 filters are modules, and [join.sh](../../.x/join.sh) makes a unit of
-the files of each. They share the UTF-16 coordinates, hover ranges and snapshot
-framing of `common.lyr` and `response.lyr`.
+[join.sh](../../.x/join.sh) builds both S0 filters with the UTF-16 coordinates,
+hover ranges and framing of `common.lyr` and `response.lyr`. The full-dialect
+[magnitude reader](numerals/numerals.lyr) accepts up to 2³¹ for signed packets.
+Run `lyr test //editor:magnitude_spec` to check the bounds and failure code.
 
-* The router is [server.lyr](server.lyr) with the modules that it imports,
-  among them `encoding.json` of `std` and
+* The router [server.lyr](server.lyr) imports `encoding.json` of `std` and
   [dialect.lyr](../compiler/dependent/dialect.lyr) of the checker.
   It handles JSON-RPC, lifecycle, document versions and incremental edits.
   It also renders formatter replies and every hover from tool rows.
