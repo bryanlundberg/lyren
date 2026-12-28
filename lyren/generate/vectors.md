@@ -49,9 +49,11 @@ value (2, 2, 7, 11)
 - **Through a type parameter.** `id xs` with `id : a -> a` lends the vector of a local
   for `a := mut (vector t)`, and a push through what it gives grows that vector, see
   RUN.UNIT.379 of [passed_places.lyr](../.x/tests/evaluation/units/passed_places.lyr).
-  A push there tells the owner no elements, so in MEM.PLACE.031 of
+  Since `id` gives the type of its input back, the push tells `xs` its elements too,
+  as in MEM.PLACE.031 of
   [temporaries.lyr](../.x/tests/ownership/places/temporaries.lyr), whose only push goes
-  through `id xs`, the read `xs[0]` is unsupported.
+  through `id xs`: a function of one clause whose result is a letter that one input
+  writes, see `meet_through` in [open_vectors.lyr](open_vectors.lyr).
 - **Growing.** A push takes the element, then lends the vector. A full vector of the
   capacity c asks its provider for 2c slots at once, and an empty one for 1. The new
   buffer is there before the old one goes, so a refused push changes nothing. An arena

@@ -9,6 +9,73 @@ let env.s0.mem.(bytes)
 // those elements copy: the owner outside keeps its type, and its drop has no element to
 // drop. Elements with owners there are not lowered yet.
 let meet_vector : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | g b node ty -> match node_kind b (unwrapped b node) = tree_apply with
+    | true  -> meet_through g b (unwrapped b node) ty
+    | false -> meet_local g b node ty
+
+// A call whose function gives back the type of one of its inputs, as id : a -> a does,
+// gives a vector of the type of that argument. So the vector meets the argument too, as
+// vector.push (u8 5) (id xs) meets xs in MEM.PLACE.031.
+let meet_through : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | g b call ty -> (
+    let head     := first_child b call;
+    let declared := match node_kind b head = tree_name with
+      | true  -> find_declared g b head
+      | false -> 0;
+    let clause := match declared with
+      | 0 -> 0
+      | _ -> sole_clause g b (declared - 1);
+    match clause with
+      | 0 -> 0
+      | _ -> match letter_argument g b clause (next_sibling b head) with
+        | 0        -> 0
+        | argument -> meet_vector g b argument ty
+  )
+
+// The one clause of a declared function, generic or not, or zero.
+let sole_clause : bytes -> bytes -> u32 -> u32 :=
+  | g b index -> (
+    let value := declared_value g index;
+    let kind  := declared_kind  g index;
+    let first := match value - syntax_node_base < syntax_node_limit * 20 with
+      | true  -> first_child b value
+      | false -> 0;
+    match true with
+      | _ when first = 0 -> 0
+      | _ when opposite (node_kind b value = tree_clauses) -> 0
+      | _ when 0 < next_sibling b first -> 0
+      | _ when kind = kind_function     -> first
+      | _ when kind = kind_template     -> first
+      | _                               -> 0
+  )
+
+// The argument whose input the clause types with the letter of its result, or zero.
+let letter_argument : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | g b clause argument -> (
+    let patterns := first_child b clause;
+    let slot     := next_sibling b patterns;
+    let result   := match node_kind b slot = tree_result with
+      | true  -> unwrapped b (first_child b slot)
+      | false -> 0;
+    match true with
+      | _ when result = 0 -> 0
+      | _ when opposite (free_letter g b result) -> 0
+      | _ -> argument_of b result (first_child b patterns) argument
+  )
+
+let argument_of : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b letter input argument -> match true with
+    | _ when input = 0    -> 0
+    | _ when argument = 0 -> 0
+    | _ when same_letter b letter (input_type b input) -> argument
+    | _ -> argument_of b letter (next_sibling b input) (next_sibling b argument)
+
+let same_letter : bytes -> u32 -> u32 -> bool :=
+  | b letter written -> match written with
+    | 0 -> false
+    | _ -> same_spelling b letter (unwrapped b written)
+
+let meet_local : bytes -> bytes -> u32 -> u32 -> u32 :=
   | g b node ty -> (
     let place := unwrapped b node;
     let local := match node_kind b place = tree_name with
