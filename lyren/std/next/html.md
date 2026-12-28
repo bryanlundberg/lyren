@@ -85,7 +85,7 @@ type `() / html a` and fits into every page.
 | `input name` | A field with a block. It answers with what stands in it |
 | `progress done all` | A bar |
 | `class`, `id`, `label`, `lang`, `placeholder`, `pressed`, `size` | Attributes |
-| `rule selector looks`, `set property value` | The look of something |
+| `css sheet` | A style sheet, which the page has once however often it is said |
 | `trusted markup` | Markup of another program, as it is |
 
 `input` answers, so a message is whole when its button is written:
@@ -113,7 +113,7 @@ let view : ref string -> () / html message :=
 | Function | Result |
 | --- | --- |
 | `with render (view ())` | The markup |
-| `with (html.page title) (view ())` | A whole document, with the rules of all components in its head, each once |
+| `with (html.page title) (view ())` | A whole document, with the style sheets of all components in its head, each once |
 | `html.play view change start script` | What a person reads, after each `click NAME` and `type FIELD WORDS` |
 | `html.seen markup` | What a person reads in markup of this library |
 | `live.serve port title view change start` | [A page in a browser](#a-page-that-people-use) |
@@ -197,9 +197,9 @@ server with more pages. It answers to every name, see
   entities, attributes also both quotes. Only `trusted` writes a text as it is.
 - **An address runs no program.** `link` and `image` keep `http`, `https`, `mailto`,
   `tel` and addresses without a scheme. Any other becomes `about:invalid`.
-- **A look stays in its rule.** `rule` and `set` write nothing if a selector, a property
-  or a value has a quote, a brace, a bracket, a semicolon, `<`, `@`, a backslash, a
-  comment, `url(` or a parenthesis without its other one.
+- **A style sheet stays in its element.** `css` writes each `<` as `\3c `, which is how
+  CSS escapes it, so no text ends the element. What stands in `${…}` is still CSS. It can
+  add rules and load pictures from anywhere, so a text from outside never belongs there.
 
 [attacks.lyr](../../../tests/next/html/attacks.lyr) puts hostile texts into each of
 these places and compares the shape of the page with that of a harmless one.
@@ -226,7 +226,9 @@ a row of several effects, which could hide the storage.
 - A page that changes in the browser without loading again. That takes another reader of
   the same view, which changes the document.
 - Other events than a click, and fields other than one line of text.
-- Media queries. And `seen` knows the five entities that are written here, no others.
+- `<` as a comparison in a style sheet. Write `@media (max-width: 40em)` and not
+  `@media (width < 40em)`.
+- `seen` knows the five entities that are written here, no others.
 
 ## What it makes needless
 
