@@ -40,7 +40,8 @@ value ()
 - `little` keeps the lowest byte first, as x86-64, Arm64 and WebAssembly do. `big` keeps
   the highest one first, as network protocols do.
 - A reader never reads past the bytes. An offset near the largest number gives `none`
-  as well, since no sum of the offset and a width is formed.
+  as well, since the guard takes the width from the length and adds to the offset only
+  after that.
 - A writer puts one byte at a time. What it put before the room ended stays in the
   vector, so truncate the vector to drop a number that is there in part.
 
@@ -54,9 +55,11 @@ numbers in both orders: the readers give what the writers put, the bytes of `big
 those of `little` turned around, `little` puts the lowest byte first, and a reader
 gives `none` exactly where too few bytes are left.
 
-The [cases](../../../tests/next/encoding/binary/cases.lyr) have numbers and bytes that
-Python's `int.from_bytes` and `to_bytes` give. The
-[transcript](../../../tests/next/encoding/binary/transcript.txt) runs them with the
+The [cases](../../../tests/next/encoding/binary/cases.lyr) and the
+[edges](../../../tests/next/encoding/binary/edges.lyr) have numbers and bytes that
+Python's `int.from_bytes` and `to_bytes` give. The edges read next to the end of the
+bytes and next to the largest offset, and refuse each byte of a writer in turn. The
+[transcript](../../../tests/next/encoding/binary/transcript.txt) runs both with the
 evaluator and as a native program, and ends with the error for a text in the place of
 the bytes.
 

@@ -7,7 +7,6 @@
 // A reader gives none where the bytes end before the number does. A writer puts the
 // bytes behind those of a vector, and what it put before a problem stays there.
 let env.core.array.(slice, vector)
-let env.core.bool.(bool)
 let env.core.effect.(fail, state)
 let env.core.mem.(alloc, mut)
 let env.core.num.(u8, u16, u32, u64)
@@ -26,73 +25,87 @@ let {pub} problem := (
   | no_room
 )
 
-// The number in the two bytes from an offset on.
+// The number in the two bytes from an offset on. Each reader writes its guard out,
+// since the checker learns nothing about an index from a test in another function. The
+// difference and the sums come after the comparisons that keep them from wrapping.
 let {pub} u16_at : order -> u32 -> bytes -> option u16 :=
-  | way at data when fits 2 at data -> some (u16 (number way 2 at data & 65535))
+  | little at data when 2 ≤ slice.len data ∧ at ≤ slice.len data - 2 ->
+    some (u16 data[at] | (u16 data[at + 1] << 8))
+  | big at data when 2 ≤ slice.len data ∧ at ≤ slice.len data - 2    ->
+    some ((u16 data[at] << 8) | u16 data[at + 1])
   | _ _ _ -> none
 
 // The number in the four bytes from an offset on.
 let {pub} u32_at : order -> u32 -> bytes -> option u32 :=
-  | way at data when fits 4 at data -> some (u32 (number way 4 at data & 4294967295))
+  | little at data when 4 ≤ slice.len data ∧ at ≤ slice.len data - 4 -> (
+    let low  := u32 data[at] | (u32 data[at + 1] << 8);
+    let high := (u32 data[at + 2] << 16) | (u32 data[at + 3] << 24);
+    some (low | high)
+  )
+  | big at data when 4 ≤ slice.len data ∧ at ≤ slice.len data - 4    -> (
+    let low  := (u32 data[at] << 24) | (u32 data[at + 1] << 16);
+    let high := (u32 data[at + 2] << 8) | u32 data[at + 3];
+    some (low | high)
+  )
   | _ _ _ -> none
 
 // The number in the eight bytes from an offset on.
 let {pub} u64_at : order -> u32 -> bytes -> option u64 :=
-  | way at data when fits 8 at data -> some (number way 8 at data)
+  | little at data when 8 ≤ slice.len data ∧ at ≤ slice.len data - 8 -> (
+    let a := u64 data[at] | (u64 data[at + 1] << 8);
+    let b := (u64 data[at + 2] << 16) | (u64 data[at + 3] << 24);
+    let c := (u64 data[at + 4] << 32) | (u64 data[at + 5] << 40);
+    let d := (u64 data[at + 6] << 48) | (u64 data[at + 7] << 56);
+    some (a | b | c | d)
+  )
+  | big at data when 8 ≤ slice.len data ∧ at ≤ slice.len data - 8    -> (
+    let a := (u64 data[at] << 56) | (u64 data[at + 1] << 48);
+    let b := (u64 data[at + 2] << 40) | (u64 data[at + 3] << 32);
+    let c := (u64 data[at + 4] << 24) | (u64 data[at + 5] << 16);
+    let d := (u64 data[at + 6] << 8) | u64 data[at + 7];
+    some (a | b | c | d)
+  )
   | _ _ _ -> none
 
 // Put the two bytes of a number behind those that a vector has.
 let {pub} put_u16 :
   order -> u16 -> mut {r} (vector u8) -> () / alloc, state r, fail problem :=
-  | way n xs -> put way 2 (u64 n) xs
+  | little n xs -> two (u8 (n & 255)) (u8 (n >> 8)) xs
+  | big n xs    -> two (u8 (n >> 8)) (u8 (n & 255)) xs
 
 // Put the four bytes of a number behind those that a vector has.
 let {pub} put_u32 :
   order -> u32 -> mut {r} (vector u8) -> () / alloc, state r, fail problem :=
-  | way n xs -> put way 4 (u64 n) xs
+  | little n xs ->
+    four (u8 (n & 255)) (u8 (n >> 8 & 255)) (u8 (n >> 16 & 255)) (u8 (n >> 24)) xs
+  | big n xs    ->
+    four (u8 (n >> 24)) (u8 (n >> 16 & 255)) (u8 (n >> 8 & 255)) (u8 (n & 255)) xs
 
 // Put the eight bytes of a number behind those that a vector has.
 let {pub} put_u64 :
   order -> u64 -> mut {r} (vector u8) -> () / alloc, state r, fail problem :=
-  | way n xs -> put way 8 n xs
-
-// Whether so many bytes stand from an offset on. The difference comes after the
-// comparison that keeps it above zero.
-let fits : u32 -> u32 -> bytes -> bool :=
-  | count at data -> count ≤ slice.len data ∧ at ≤ slice.len data - count
-
-// The number of count bytes from an offset on.
-let number : order -> u32 -> u32 -> bytes -> u64 :=
-  | little count at data -> upward count at data 0
-  | big count at data    -> onward count at data 0
-
-// Take the bytes from the first one on, each below those before it.
-let onward : u32 -> u32 -> bytes -> u64 -> u64 :=
-  | 0 _ _ made     -> made
-  | n at data made -> onward (n - 1) (at + 1) data ((made << 8) | octet at data)
-
-// Take the bytes from the last one down, so the first one comes out lowest.
-let upward : u32 -> u32 -> bytes -> u64 -> u64 :=
-  | 0 _ _ made     -> made
-  | n at data made -> upward (n - 1) at data ((made << 8) | octet (at + (n - 1)) data)
-
-// The second arm never runs, since fits has seen the bytes.
-let octet : u32 -> bytes -> u64 :=
-  | at data when at < slice.len data -> u64 data[at]
-  | _ _ -> 0
-
-// The lowest byte goes in first for little. For big the higher bytes go in before it,
-// so no step shifts by a count that the checker cannot see.
-let put :
-  order -> u32 -> u64 -> mut {r} (vector u8) -> () / alloc, state r, fail problem :=
-  | _ 0 _ _ -> ()
-  | little left n xs -> (
-    kept (u8 (n & 255)) xs;
-    put little (left - 1) (n >> 8) xs
+  | little n xs -> (
+    put_u32 little (u32 (n & 4294967295)) xs;
+    put_u32 little (u32 (n >> 32)) xs
   )
-  | big left n xs    -> (
-    put big (left - 1) (n >> 8) xs;
-    kept (u8 (n & 255)) xs
+  | big n xs    -> (
+    put_u32 big (u32 (n >> 32)) xs;
+    put_u32 big (u32 (n & 4294967295)) xs
+  )
+
+let two : u8 -> u8 -> mut {r} (vector u8) -> () / alloc, state r, fail problem :=
+  | a b xs -> (
+    kept a xs;
+    kept b xs
+  )
+
+let four :
+  u8 -> u8 -> u8 -> u8 -> mut {r} (vector u8) -> () / alloc, state r, fail problem :=
+  | a b c d xs -> (
+    kept a xs;
+    kept b xs;
+    kept c xs;
+    kept d xs
   )
 
 let kept : u8 -> mut {r} (vector u8) -> () / alloc, state r, fail problem :=
