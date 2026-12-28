@@ -7,8 +7,14 @@ one after another, so `xs[i]` reaches one without passing the others. `xs`
 is selected before `i` runs, and an index that is not below the length raises
 `bounds`. The evaluator checks each index, also one that the checker proved. The elements
 share one type, so a numeral beside `f32 1.5` rounds to that format. A report
-spells an array as its literal, `value [7, 5, 12]`. An element that is a loan or holds
-a future is unsupported. For one that owns something see
+spells an array as its literal, `value [7, 5, 12]`.
+
+An element can keep a shared loan of an owner. The row holds the loan itself,
+so `cell.set cells[i] 7` writes to the original cell, even if another element
+lends it too. Dropping the array leaves that cell with its owner. See
+[TYP.ARRAY.050–051 and 354–357](../.x/tests/types/arrays/elements.lyr).
+Loans with a [pointer node](pointers.lyr) and elements that hold futures
+remain unsupported. For an element that owns something see
 [below](#elements-that-own-something). A pattern of a `match` or a `let` sees such an
 element as it sees what a loan shows, so the element stays. Its names were read by value:
 in a unit that writes, `copy_names` copies what they stand for once the arm is chosen.
