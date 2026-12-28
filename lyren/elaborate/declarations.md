@@ -526,9 +526,9 @@ let main : () -> (u32, bool) :=
 ```
 
 - **Own letters.** A letter that nothing around the local has bound is a type or an
-  effect parameter of the local. Each use gives it an unknown of its own, as a use of a
-  declaration does. A letter of the function around is the parameter of that function,
-  so it is one type for all uses.
+  effect parameter of the local. Each use gives it an unknown of its own that keeps to
+  what the value asks of it, so `| x -> (x, x)` takes no box. A letter of the function
+  around is the parameter of that function, so it is one type for all uses.
 - **Exclusive results.** Where the written result is a parameter of the local itself,
   its use can choose an exclusive loan for that parameter. The third word of the
   polymorphic type records that parameter. An inferred local or a polymorphic input
@@ -541,7 +541,7 @@ let main : () -> (u32, bool) :=
 - **Inputs alone.** Without a signature the inputs of the clause introduce the letters, as
   in `let run := | (f : u32 -> u32 / e) (n : u32) -> f n;`. Each use of `run` has the
   effects of its own argument. The generator takes such a local with letters for
-  effects, and none with a letter for a type.
+  effects and for types, as INF.NAME.048 shows.
 - **The surroundings.** They hold one type each, so nothing of them may depend on a
   letter of the local. `| x -> cell.set c x` with a cell from outside is a type error,
   or unsupported `generic` where the type of the cell is still open. An effect of a

@@ -96,8 +96,11 @@ type found, as a written one has, see state_inputs in [sorts.lyr](sorts.lyr), an
 [limits.lyr](limits.lyr) rejects the call. An input that is a
 function has no effects, as in `(a -> b) -> a -> b`, so `apply` takes no function that
 logs. Write `(a -> b / e) -> a -> b / e` for one that does. A local function takes
-parameters of its own the same way, see [local_types.lyr](local_types.lyr), but not yet
-where it copies an input, since no use of a local sees that note. A number whose type a
+parameters of its own the same way, see [local_types.lyr](local_types.lyr), and each use
+takes over what its value asks of them, as for a declaration, so a local
+`twice := | x -> (x, x)` takes no owner, see INF.NAME.069 in
+[inferred.lyr](../.x/tests/inference/names/inferred.lyr) and 183–187 in
+[locals.lyr](../.x/tests/inference/names/locals.lyr). A number whose type a
 use may tell and a first input that a call borrows still need a written type for now, see
 [INF.NAME.053–072](../.x/tests/inference/names/inferred.lyr) and
 [INF.NAME.073–086](../.x/tests/inference/names/functions.lyr).
