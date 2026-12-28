@@ -31,13 +31,19 @@ let desk := arena 4294967295
 
 // The table whose item in row i and column j is item i j. Both count from 0.
 let {pub} made : u32 -> u32 -> (u32 -> u32 -> f64 / e) -> matrix / alloc, fail oom, e :=
-  | rows columns item -> match checked.mul rows columns with
+  | rows columns item -> (
+    let n     := size rows columns;
+    let items := mut (vec.empty_in desk ());
+    match n with
+      | 0 -> ()
+      | _ -> fill_rows rows rows columns item items;
+    matrix (rows := rows, columns := columns, items := items)
+  )
+
+let size : u32 -> u32 -> u32 / fail oom :=
+  | rows columns -> match checked.mul rows columns with
     | none   -> fail (oom ())
-    | some _ -> (
-      let items := mut (vec.empty_in desk ());
-      fill_rows rows rows columns item items;
-      matrix (rows := rows, columns := columns, items := items)
-    )
+    | some n -> n
 
 // left rows are still to come.
 let fill_rows :
@@ -49,16 +55,37 @@ let fill_rows :
     fill_rows (left - 1) rows columns item items
   )
 
+// Only batch callbacks when no push between them could fail.
 let fill_row :
   u32 -> u32 -> u32 -> (u32 -> u32 -> f64 / e) -> mut {r} (vec f64) ->
     () / alloc, fail oom, state r, e :=
   | 0 _ _ _ _ -> ()
+  | left columns i item items
+    when 7 < left ∧ 7 < vec.capacity items - vec.len items -> (
+      let j    := columns - left;
+      let tile := [
+        item i j,
+        item i (j + 1),
+        item i (j + 2),
+        item i (j + 3),
+        item i (j + 4),
+        item i (j + 5),
+        item i (j + 6),
+        item i (j + 7),
+      ];
+      match vec.append tile[0..8] items with
+        | ok _  -> fill_row (left - 8) columns i item items
+        | err _ -> fail (oom ())
+    )
   | left columns i item items -> (
-    let x := item i (columns - left);
-    match vec.push x items with
-      | ok _  -> fill_row (left - 1) columns i item items
-      | err _ -> fail (oom ())
+    push (item i (columns - left)) items;
+    fill_row (left - 1) columns i item items
   )
+
+let push : f64 -> mut {r} (vec f64) -> () / alloc, fail oom, state r :=
+  | x items -> match vec.push x items with
+    | ok _  -> ()
+    | err _ -> fail (oom ())
 
 // How many rows and columns there are.
 let {pub} shape : ref matrix -> (u32, u32) :=
@@ -77,36 +104,150 @@ let item_at : u32 -> ref matrix -> option f64 :=
 let {pub} plus : ref matrix -> ref matrix -> result matrix mismatch / alloc, fail oom :=
   | b a ->
     match (decide_bool (a.rows = b.rows), decide_bool (a.columns = b.columns)) with
-      | (true, true) ->
-        ok (made a.rows a.columns (| (i : u32) (j : u32) -> there i j a + there i j b))
+      | (true, true) -> (
+        let n     := size a.rows a.columns;
+        let items := mut (vec.empty_in desk ());
+        add n 0 a b items;
+        ok (matrix (rows := a.rows, columns := a.columns, items := items))
+      )
       | _            -> apart b a
-
-// An item that is there, and 0 for one that is not.
-let there : u32 -> u32 -> ref matrix -> f64 :=
-  | i j a -> match at i j a with
-    | some x -> x
-    | none   -> 0
-
-// a * b, as in a |> times b, for an a with as many columns as b has rows.
-let {pub} times :
-  ref matrix -> ref matrix -> result matrix mismatch / alloc, fail oom :=
-  | b a when a.columns = b.rows ->
-    ok (made a.rows b.columns (| (i : u32) (j : u32) -> crossed a.columns i j a b 0))
-  | b a -> apart b a
 
 let apart : ref matrix -> ref matrix -> result matrix mismatch :=
   | b a -> err (mismatch (left := shape a, right := shape b))
 
-// The products of row i and column j up to the n-th one, added from the first.
-let crossed : u32 -> u32 -> u32 -> ref matrix -> ref matrix -> f64 -> f64 :=
-  | 0 _ _ _ _ sum -> sum
-  | n i j a b sum -> (
-    let k := a.columns - n;
-    crossed (n - 1) i j a b (sum + there i k a * there k j b)
+let add :
+  u32 -> u32 -> ref matrix -> ref matrix -> mut {r} (vec f64) ->
+    () / alloc, fail oom, state r :=
+  | 0 _ _ _ _ -> ()
+  | n i a b items when 7 < n ∧ 7 < vec.capacity items - vec.len items -> (
+    let tile := [
+      sum i a b,
+      sum (i + 1) a b,
+      sum (i + 2) a b,
+      sum (i + 3) a b,
+      sum (i + 4) a b,
+      sum (i + 5) a b,
+      sum (i + 6) a b,
+      sum (i + 7) a b,
+    ];
+    match vec.append tile[0..8] items with
+      | ok _  -> add (n - 8) (i + 8) a b items
+      | err _ -> fail (oom ())
   )
+  | n i a b items -> (
+    push (sum i a b) items;
+    add (n - 1) (i + 1) a b items
+  )
+
+let sum : u32 -> ref matrix -> ref matrix -> f64 :=
+  | i a b -> padded i a + padded i b
+
+// A caller can supply fewer items than the shape says.
+let padded : u32 -> ref matrix -> f64 :=
+  | n a when n < vec.len a.items -> a.items[n]
+  | _ _ -> 0
+
+// a * b, as in a |> times b, for an a with as many columns as b has rows.
+let {pub} times :
+  ref matrix -> ref matrix -> result matrix mismatch / alloc, fail oom :=
+  | b a when a.columns = b.rows -> (
+    let n     := size a.rows b.columns;
+    let items := mut (vec.empty_in desk ());
+    zeros n items;
+    match n with
+      | 0 -> ()
+      | _ -> multiply a.rows a b items;
+    ok (matrix (rows := a.rows, columns := b.columns, items := items))
+  )
+  | b a -> apart b a
+
+let zeros : u32 -> mut {r} (vec f64) -> () / alloc, fail oom, state r :=
+  | 0 _     -> ()
+  | n items -> (
+    push 0 items;
+    zeros (n - 1) items
+  )
+
+let multiply : u32 -> ref matrix -> ref matrix -> mut {r} (vec f64) -> () / state r :=
+  | 0 _ _ _ -> ()
+  | left a b items -> (
+    let i := a.rows - left;
+    product_row a.columns i a b items;
+    multiply (left - 1) a b items
+  )
+
+// Visit the rows of b in order so that each sum rounds after the same terms.
+let product_row :
+  u32 -> u32 -> ref matrix -> ref matrix -> mut {r} (vec f64) -> () / state r :=
+  | 0 _ _ _ _ -> ()
+  | left i a b items -> (
+    let k := a.columns - left;
+    let x := padded (i * a.columns + k) a;
+    accumulate b.columns x (k * b.columns) b (i * b.columns) items;
+    product_row (left - 1) i a b items
+  )
+
+let accumulate :
+  u32 -> f64 -> u32 -> ref matrix -> u32 -> mut {r} (vec f64) -> () / state r :=
+  | 0 _ _ _ _ _ -> ()
+  | n x j b p items
+    when 3 < n
+      ∧ p < vec.len items
+      ∧ 3 < vec.len items - p
+      ∧ j < vec.len b.items
+      ∧ 3 < vec.len b.items - j -> (
+        items[p] := items[p] + x * b.items[j];
+        items[p + 1] := items[p + 1] + x * b.items[j + 1];
+        items[p + 2] := items[p + 2] + x * b.items[j + 2];
+        items[p + 3] := items[p + 3] + x * b.items[j + 3];
+        accumulate (n - 4) x (j + 4) b (p + 4) items
+      )
+  | n x j b p items when p < vec.len items -> (
+    items[p] := items[p] + x * padded j b;
+    accumulate (n - 1) x (j + 1) b (p + 1) items
+  )
+  | _ _ _ _ _ _ -> ()
 
 // The table with its rows as columns.
 let {pub} turned : ref matrix -> matrix / alloc, fail oom :=
-  | a -> made a.columns a.rows (| (i : u32) (j : u32) -> there j i a)
+  | a -> (
+    let n     := size a.rows a.columns;
+    let items := mut (vec.empty_in desk ());
+    match n with
+      | 0 -> ()
+      | _ -> columns_of a.columns a items;
+    matrix (rows := a.columns, columns := a.rows, items := items)
+  )
+
+let columns_of :
+  u32 -> ref matrix -> mut {r} (vec f64) -> () / alloc, fail oom, state r :=
+  | 0 _ _ -> ()
+  | left a items -> (
+    column a.rows (a.columns - left) a items;
+    columns_of (left - 1) a items
+  )
+
+let column :
+  u32 -> u32 -> ref matrix -> mut {r} (vec f64) -> () / alloc, fail oom, state r :=
+  | 0 _ _ _ -> ()
+  | n i a items when 7 < n ∧ 7 < vec.capacity items - vec.len items -> (
+    let tile := [
+      padded i a,
+      padded (i + a.columns) a,
+      padded (i + 2 * a.columns) a,
+      padded (i + 3 * a.columns) a,
+      padded (i + 4 * a.columns) a,
+      padded (i + 5 * a.columns) a,
+      padded (i + 6 * a.columns) a,
+      padded (i + 7 * a.columns) a,
+    ];
+    match vec.append tile[0..8] items with
+      | ok _  -> column (n - 8) (i + 8 * a.columns) a items
+      | err _ -> fail (oom ())
+  )
+  | n i a items -> (
+    push (padded i a) items;
+    column (n - 1) (i + a.columns) a items
+  )
 
 let env.module := env.std.num.matrix
