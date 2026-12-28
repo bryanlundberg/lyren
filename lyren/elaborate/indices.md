@@ -178,6 +178,9 @@ then the two are compared. So the number of a run is never the one that a type b
   signature. A type of the caller, as the `a` of a generic function, keeps its own `n`.
 - An argument does not reach behind an input of a function in the type that binds the
   same number again.
+- A clause of several that takes another first input than the type accepts, as
+  `| (g : nat -> nat) -> 1` under `(n : nat) -> u32`, keeps its own numbers. Two function
+  types differ where one binds a function and the other an integer.
 
 Under `(n : nat)` in a signature, the input of the clause in that place has the number
 that the later inputs name, whatever its own name is and also as `(k : nat)` or `_`. So

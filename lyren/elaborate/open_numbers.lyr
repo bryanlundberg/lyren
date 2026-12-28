@@ -75,8 +75,10 @@ let arrow_inputs_agree : bytes -> u32 -> u32 -> bool :=
     match true with
       | _ when wanted = found -> inputs_agree e left right
       | _ when wanted = 0     -> false
-      | _ when 0 < found      -> 0 < unsupported e missing_binder_type nowhere
-      | _                     -> false
+      | _ when found = 0      -> false
+      | _ when may_bind e right found wanted ->
+        0 < unsupported e missing_binder_type nowhere
+      | _                                    -> false
   )
 
 // Two products agree when they have as many components and each agrees with
@@ -186,7 +188,8 @@ let renewed_number : bytes -> u32 -> u32 -> u32 :=
     | false -> new_rigid_index     e (type_first e param) at
 
 // The type of a clause with the numbers of its goal again, which the caller compares it
-// with. No type in scope names those, so the clause cannot have used one of them.
+// with. No type in scope names those, so the clause cannot have used one of them. Where
+// one binds a function and the other an integer, the two types differ from there on.
 let closed_goal : bytes -> u32 -> u32 -> u32 -> u32 :=
   | e ty goal at -> (
     let t := resolve e ty;
@@ -199,15 +202,26 @@ let closed_goal : bytes -> u32 -> u32 -> u32 -> u32 :=
       | _ -> (
         let own    := bound_number e t;
         let wanted := bound_number e g;
-        let made   := match true with
-          | _ when own = 0      -> t
-          | _ when wanted = 0   -> t
-          | _ when own = wanted -> t
-          | _                   -> rebound e t own wanted at;
-        let rest := closed_goal e (type_second e made) (type_second e g) at;
-        with_rest e t made rest at
+        match true with
+          | _ when own = 0      -> closed_rest e t t g at
+          | _ when wanted = 0   -> closed_rest e t t g at
+          | _ when own = wanted -> closed_rest e t t g at
+          | _ when may_bind e t own wanted ->
+            closed_rest e t (rebound e t own wanted at) g at
+          | _                              -> t
       )
   )
+
+let closed_rest : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | e t made g at ->
+    with_rest e t made (closed_goal e (type_second e made) (type_second e g) at) at
+
+// Whether the arrow t, which binds own, can bind number as well. Only the type of an
+// integer input holds the number of an integer, see rebound.
+let may_bind : bytes -> u32 -> u32 -> u32 -> bool :=
+  | e t own number -> match is_function_number e number with
+    | true  -> is_function_number e own
+    | false -> integer_type e (resolve e (type_first e t))
 
 // made with this rest. It is the arrow t itself or a copy that nobody else has.
 let with_rest : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
@@ -230,8 +244,22 @@ let check_clause : bytes -> bytes -> u32 -> clause_goal -> (u32, u32) :=
   | b e clause goal -> (
     let at := node_start b clause;
     let (ty, guard) := check_one_clause b e clause (opened_goal e goal at);
-    (closed_goal e ty (goal_body goal) at, guard)
+    match asks_of e goal ty with
+      | true  -> (closed_goal e ty (goal_body goal) at, guard)
+      | false -> (ty, guard)
   )
+
+// Whether a goal says anything about the inputs of a clause of this type, see goal_after.
+let asks_of : bytes -> clause_goal -> u32 -> bool :=
+  | e goal ty -> match goal with
+    | goal_open       -> false
+    | goal_result _   -> false
+    | goal_function _ -> true
+    | goal_choice _ -> (
+      let (accepted, _) := goal_parts  e goal;
+      let (domain, _)   := arrow_parts e (resolve e ty);
+      same_head e domain accepted
+    )
 
 // The function whose check began at the address since has this type now. Its next run has
 // other numbers, so neither the type nor one from before may name any of this run, except
