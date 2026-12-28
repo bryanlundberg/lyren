@@ -23,8 +23,13 @@ checked, so `n` is a `u32` in `map (| n -> n + bonus) lengths` for `lengths : li
 No move and no loan goes back with it, as
 [INF.APP.029–033](../.x/tests/inference/application/locals.lyr) show.
 
-Before suggesting a type, the checker looks for a contradiction in a tuple
-of direct calls to the sole bare input. Boolean literals and fixed-width
+Before suggesting a type, the checker looks for a contradiction in the clause. A call
+that passes the input to itself, as `x x`, is a type error at that call: all uses share
+one type there, and the type of `x` would contain itself. A signature or a whole-function
+use that states a polymorphic type for `x` lets the same call check, as
+[TYP.TERM.015 and 016](../.x/tests/types/terms/steps.lyr) show.
+
+The other contradiction is in a tuple of direct calls to the sole bare input. Boolean literals and fixed-width
 integer constructors applied to decimal words give definite argument types.
 If they differ, [chapter 10](../.x/spec/10-elaboration.md#higher-rank-parameters)
 requires a domain. Neither a later caller nor the order of calls can choose
