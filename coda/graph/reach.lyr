@@ -35,6 +35,8 @@ let env.package.graph.spans
 
 let env.package.graph.engine_checks
 
+let env.package.graph.near
+
 let env.package.graph.room_inputs
 
 // Four bytes for each number, behind what trees.lyr has.
@@ -176,7 +178,7 @@ let instructions : bytes -> u32 -> u32 -> u32 :=
         | 0     -> match code.operation b at with
           | 31 -> test b at last
           | _  -> 0
-        | width -> access b at width;
+        | width -> access b at last width;
       code.after b at |> instructions b last
     )
 
@@ -228,22 +230,53 @@ let holds : bytes -> u32 -> u32 :=
     | _ -> match cells.load b at with
       | 16 -> match cells.load b (at + 4) |> spans.greatest b with
         | 0    -> 0
-        | most -> known.learn b (cells.load b (at + 2)) (most - 1)
+        | most -> (
+          let v := cells.load b (at + 2);
+          let _ := known.learn b v (most - 1);
+          near.note b v
+        )
       | _  -> 0
 
-let access : bytes -> u32 -> u32 -> u32 :=
-  | b at width -> (
+let access : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b at last width -> (
     let had := far b at;
-    let (base, more) := base_of b (cells.load b (at + 2)) had most_steps;
+    let (base, more) := start b at last (cells.load b (at + 2)) had;
     let _ := match more - had with
       | 0 -> 0
       | _ -> match cells.load4 b count_of |> row_of b more with
         | 0      -> 0
         | number -> move_to b at base number;
-    let last := engine_checks.memory_last b - (width - 1);
-    match last < far b at with
+    let most := engine_checks.memory_last b - (width - 1);
+    match most < far b at with
       | true  -> 0
-      | false -> known.learn b (cells.load b (at + 2)) (last - far b at)
+      | false -> known.learn b (cells.load b (at + 2)) (most - far b at)
+  )
+
+// The value and the number that an access of the address v gets, which adds HAD so far.
+let start : bytes -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | b at last v had -> (
+    let (x, n)       := known.parts b v;
+    let near_by := near.from_start b x n had;
+    let (base, more) := base_of b v had most_steps;
+    match known.is_taken b v with
+      | false -> (
+        let _ := near.note b v;
+        (base, more)
+      )
+      | true  -> match n with
+        | 0 -> (v, had)
+        | _ when near.is_shorter near_by (had + n) -> (known.start_of b x, near_by - 1)
+        | _ when near.is_start b at last x n had   -> (
+          let _ := known.set_start b x v;
+          (v, had)
+        )
+        | _ when more - had = 0 -> match near_by with
+          | 0 -> (
+            let _ := near.note b v;
+            (v, had)
+          )
+          | _ -> (known.start_of b x, near_by - 1)
+        | _                     -> (base, more)
   )
 
 // A value and a number whose sum is the address v, and FAR more.

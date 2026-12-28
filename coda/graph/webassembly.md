@@ -132,6 +132,7 @@ become an `if`, for example. The same goes for an `if` with an `else`.
 | A `store32` or `store64` of `bits` | `f32.store`, `f64.store` |
 | `extend_u` or `extend_s` of a load, a store of `wrap` | The load or the store of an `i64` with fewer bytes |
 | `store8 p (and x 255)`, `store16 p (and x 65535)` | The store without the mask |
+| `write x`, where spans.lyr shows that x is below 256 | The call without a mask |
 | `x = 0` | `i32.eqz`, `i64.eqz` |
 | `x = 1` for a value that can only be 0 or 1 | Nothing, or `i32.eqz` for `x = 0` |
 | A `switch` or a `check` on a word that is not 0 | The word itself |
@@ -190,6 +191,23 @@ A program has its first array there if the [lifter](../lift/README.md) got an `E
 All other checks of a function that fail leave [one block](escape.lyr) with an `unreachable`
 behind it. That is a `br_if` of two bytes for each of them, in place of an `if` with an
 `unreachable` of its own.
+
+## Addresses that lie close together
+
+The parts of a record or of a frame have the same word and numbers that differ little. A frame
+at 465,544 needs three bytes for the number of each access. If the first sum stays in a local,
+the ones behind it start from there with one byte:
+
+```text
+v2 = add v0 v1(465544); store32 v2 v5     local.get 0  i32.const 465544  i32.add  local.tee 2
+v3 = add v0 v1(465548); store32 v3 v6     local.get 2  local.get 6  i32.store offset=4
+```
+
+[near.lyr](near.lyr) keeps the sum if that makes the module shorter. For that it reads the next
+200 instructions of the block. The access of the sum also shows that it lies in the memory, so
+the offset cannot go past 2^32. That holds in all blocks behind it, too, where nobody may know
+as much about the word alone. A `check` that bounds a sum shows the same, and an access can
+start from such a sum if it cannot start from the word.
 
 ## Branches
 

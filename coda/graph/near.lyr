@@ -1,0 +1,113 @@
+// The addresses that lie close behind one that an access has used. The parts of a record or
+// of a frame have the same word and numbers that differ little, but each number is as long
+// as the place of the memory where they lie:
+//
+//   q = add x 465544 ; store32 q y       local.get x ; i32.const 465544 ; i32.add
+//   r = add x 465548 ; store32 r z       local.tee q ; local.get y ; i32.store
+//                                        local.get q ; local.get z ; i32.store offset=4
+//
+// So q stays if that makes the module shorter, and the ones behind it start from there. The
+// first access also tells how great q can be, so the offset cannot go past 2^32. For x alone
+// nobody may know that.
+//
+// A `check` of `add x 8` tells the same about that sum. An access behind it starts from the
+// sum if it cannot start from x.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes)
+let env.package.graph.cells
+
+let env.package.graph.binary
+
+let env.package.graph.code
+
+let env.package.graph.bounds
+
+let env.package.graph.known
+
+let env.package.graph.spans
+
+let env.package.graph.engine_checks
+
+// How many instructions behind an access are read for others that would start from it.
+let most_steps := 200
+
+// The number that an access adds to the start of X if its address is X + N and it adds HAD
+// already, plus one. 0 if it cannot start there.
+let {pub} from_start : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b x n had -> match known.start_of b x with
+    | 0   -> 0
+    | sum -> (
+      let (_, first) := known.parts b sum;
+      let more := had + n - first;
+      match true with
+        // Nobody needed the sum any more.
+        | _ when first = 0 -> 0
+        | _ when n < first -> 0
+        | _ when engine_checks.memory_last b < more    -> 0
+        | _ when bounds.most - known.most b sum < more -> 0
+        | _                                            -> more + 1
+    )
+
+// Whether that is a number of fewer bytes than N.
+let {pub} is_shorter : u32 -> u32 -> bool :=
+  | found n -> match found with
+    | 0 -> false
+    | _ -> binary.width (found - 1) < binary.width n
+
+// A value is known not to be great from here on, so accesses can start from it.
+let {pub} note : bytes -> u32 -> u32 :=
+  | b v -> (
+    let (x, n) := known.parts b v;
+    match n with
+      | 0 -> 0
+      | _ -> match from_start b x n 0 with
+        | 0 -> known.set_start b x v
+        | _ -> 0
+  )
+
+// Whether the sum of X and N, the address of the access at a place, should stay for the
+// accesses behind it. LAST is the end of the block. The sum needs its literal, its addition
+// and a local.
+let {pub} is_start : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> bool :=
+  | b at last x n had -> (
+    let goes := from_x b x n had;
+    let cost := match goes with
+      | true  -> binary.width (2 * n) + 4 + binary.width had - binary.width (n + had)
+      | false -> 2;
+    cost < (code.after b at |> saved b last x n goes most_steps 0)
+  )
+
+// Whether X and both numbers are still a word, or the start of X and what is left.
+let from_x : bytes -> u32 -> u32 -> u32 -> bool :=
+  | b x n had -> match bounds.most - spans.greatest b x with
+    | above when above < n       -> 0 < from_start b x n had
+    | above when above - n < had -> 0 < from_start b x n had
+    | _                          -> true
+
+// How many bytes the accesses from a place on save if they start from X + N. GOES says that
+// they could start from X as well.
+let saved : bytes -> u32 -> u32 -> u32 -> bool -> u32 -> u32 -> u32 -> u32 :=
+  | b last x n goes left sum at -> match left with
+    | _ when at = last -> sum
+    | 0                -> sum
+    | _ -> (
+      let more := match engine_checks.width b at with
+        | 0 -> 0
+        | _ -> by_access b at x n goes;
+      code.after b at |> saved b last x n goes (left - 1) (sum + more)
+    )
+
+let by_access : bytes -> u32 -> u32 -> u32 -> bool -> u32 :=
+  | b at x n goes -> (
+    let v := cells.load b (at + 2);
+    let (base, to) := known.parts b v;
+    match known.is_taken b v with
+      | false -> 0
+      | true  -> match to with
+        | _ when to < n   -> 0
+        | _ when base = x -> match goes with
+          | true  -> binary.width to - binary.width (to - n)
+          | false -> 3
+        | _               -> 0
+  )
