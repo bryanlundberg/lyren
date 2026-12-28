@@ -316,6 +316,22 @@ each run. Each client keeps its packet in `response` and its checked
 judgments in `observed.lyr` for inspection. For example, case 49 has a
 second claim whose body is damaged.
 
+Before any request, a separate helper calls `valid_fields` directly on
+the 512 bytes in `fields`. The [probes](read_trace.lyr) record nine u32
+values per field in `scan.bin`. They give the cursor, remaining length,
+record handle, slice bounds, source offset and byte count of `move_store`,
+buffer size and trailing NUL. Each subsequent pair gives the offset and
+value of a digit load. Each field has 40 numeric digits and 24 letters,
+so the two branches of `digest_digits` make 88 loads per field. The last
+three words give the final cursor, remainder and decision.
+
+The [read proof](../../../tests/dependent/cache_reads.lyr) checks the
+eight observations and the eight byte sequences in `reads.lyr`. Changing
+the last slice end or the first observed byte must fail. A 127-byte
+prefix must stop before a second slice. A NUL at position 64 must stop
+the scan at that byte. Neither probe uses curl or the transport replay's
+helper. Both the offline and loopback runs build this probe separately.
+
 The first 46 requests call operation 60 directly. They use the four bytes
 0, 1, 2, 3. Test every pair of widths from 0 through 4, one three-row
 split and all 16 subsets of mismatching digests for four rows. Four more
@@ -374,7 +390,7 @@ trial=$(mktemp -d "$PWD/.work/inline.XXXXXXXX")
 unit() {
   bash .x/join.sh tests/compiler/memory.lyr lyren/build/native/records.lyr \
     .x/{native_host,build_steps,workspace,coda_tools}.lyr \
-    lyren/build/tests/{copies,inline,inline_words,inline_index}.lyr |
+    lyren/build/tests/{copies,inline,inline_words,inline_index,inline_reads}.lyr |
     "$work/bind" | "$work/link"
 }
 if [ "$(uname)" = Darwin ]; then

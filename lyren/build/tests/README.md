@@ -305,6 +305,13 @@ writers and every installed B0 against the corresponding clean compilation.
 It exercises the binary parser, host hash provider, parent and worker pipes
 and installation. The optional loopback run uses the original helper too.
 
+[inline_reads.lyr](inline_reads.lyr) builds a separate helper with
+[test probes](read_trace.lyr) for the native field scan. Its trace
+records each cursor, slice, source range, buffer size and digit load.
+The [read proof](../../../tests/dependent/cache_reads.lyr) checks the
+eight field ranges and relates the observed bytes to the original record.
+The transport replay uses a helper without these probes.
+
 Before the builds the test calls operation 60 directly. For 46 small
 packets it compares the entire output with an independently assembled
 index and checked frames. The [framing proof](../../../tests/dependent/cache_frames.lyr)

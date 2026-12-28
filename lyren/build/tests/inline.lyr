@@ -34,8 +34,10 @@ let main : u32 -> u32 :=
     let tools  := arg 1;
     let work   := arg 2;
     let darwin := is (arg 3) "darwin";
+    let source := replay_source tools work darwin;
+    let _      := verify_reads tools work darwin source;
     let reader := match arg 4 with
-      | 0 -> replay_driver tools work darwin
+      | 0 -> replay_driver tools work darwin source
       | _ -> under tools "lyr";
     let cases  := references tools work reader darwin false;
     let _      := check_frames cases darwin;
@@ -50,21 +52,31 @@ let main : u32 -> u32 :=
 
 // Use the boot's source list, checker pin, binder and linker. Keep the
 // original helper for linking the Mach-O object and writing the reference.
-let replay_driver : u32 -> u32 -> bool -> u32 :=
+let replay_source : u32 -> u32 -> bool -> u32 :=
   | tools work darwin -> (
-    let copy := under work "tools";
-    let _    := system_call "/bin/cp\t-R\t" (cat tools (literal "\t") copy);
     let pair := cat (under tools "check") (literal "\t") (under tools "check.id");
     let _    := system_call "/bin/cp\t" (cat pair (literal "\t") work);
     let host := match darwin with
       | true  -> "darwin.lyr\t"
       | false -> "query.lyr\t";
-    let _    := save (under work "helper.lyr") (tool_source work host);
+    tool_source work host
+  )
+
+let replay_driver : u32 -> u32 -> bool -> u32 -> u32 :=
+  | tools work darwin source -> (
+    let copy := under work "tools";
+    let _    := system_call "/bin/cp\t-R\t" (cat tools (literal "\t") copy);
+    let _    := save (under work "helper.lyr") source;
     let _    := edit work "helper.lyr" "/usr/bin/curl" "./reply";
     let unit := file (under work "helper.lyr");
+    let _    := link_helper tools darwin unit (under copy "lyr-tools");
+    under copy "lyr"
+  )
+
+let link_helper : u32 -> bool -> u32 -> u32 -> u32 :=
+  | tools darwin unit path -> (
     let code := bind_unit tools "lyr-tools" unit;
-    let path := under copy "lyr-tools";
-    let _    := match darwin with
+    match darwin with
       | false -> match program_through tools "lyr-tools" code with
         | given elf -> save_mode path elf 448
         | refused (program, why) -> (
@@ -76,8 +88,7 @@ let replay_driver : u32 -> u32 -> bool -> u32 :=
         let _   := save (append path (literal ".o")) exe;
         let cmd := append (under tools "lyr-tools\t45\t") path;
         system_call "/bin/sh\t-c\texec \"$@\" 3>&2\tsh\t" cmd
-      );
-    under copy "lyr"
+      )
   )
 
 let references : u32 -> u32 -> u32 -> bool -> bool -> clients :=

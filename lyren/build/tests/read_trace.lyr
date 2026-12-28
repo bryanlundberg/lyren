@@ -1,0 +1,61 @@
+// Joined only to the private scan probe. Emit words in call order.
+// The byte trace follows the buffer length and the trailing NUL.
+let env.core.bool.(false, true)
+let env.core.num.(u32)
+let env.s0.mem.(alloc, bytes, get, put, size)
+
+let watch_scan : u32 -> u32 :=
+  | fields -> match valid_fields fields 0 with
+    | true  -> watch_word 1
+    | false -> watch_word 0
+
+let watch_remaining : u32 -> u32 -> u32 :=
+  | at left -> (
+    let _ := watch_word at;
+    let _ := watch_word left;
+    left
+  )
+
+let watch_slice : u32 -> u32 -> u32 -> u32 :=
+  | h at end -> (
+    let _ := watch_word h;
+    let _ := watch_word at;
+    let _ := watch_word end;
+    slice h at end
+  )
+
+let watch_move : u32 -> u32 -> u32 -> u32 :=
+  | from to n -> (
+    let _ := watch_word from;
+    let _ := watch_word n;
+    move_store from to n
+  )
+
+let watch_buffer : u32 -> bytes :=
+  | h -> (
+    let b := buffer h;
+    let _ := watch_word (size b);
+    let _ := watch_word (get (b, size b - 1));
+    b
+  )
+
+// Keep the two reads of a letter distinct. Report the value returned
+// by get itself and never fetch a digit at the terminator.
+let watch_get : (bytes, u32) -> u32 :=
+  | (b, i) -> match i < 64 with
+    | false -> io_fail "Read past the field.\n"
+    | true  -> (
+      let x    := get (b, i);
+      let pair := alloc 2;
+      let _    := put (pair, 0, i);
+      let _    := put (pair, 1, x);
+      let _    := write_all 1 pair 0 2;
+      x
+    )
+
+let watch_word : u32 -> u32 :=
+  | n -> (
+    let b := alloc 4;
+    let _ := store_word b 0 n;
+    write_all 1 b 0 4
+  )

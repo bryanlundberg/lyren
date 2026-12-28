@@ -339,8 +339,18 @@ For an index of 128 bytes per row, `index_fields` gives two checked fields
 per row and the alphabet of every byte. Conversely, `index_complete` splits
 any such ASCII stream into checked fields that concatenate to the original
 bytes. `no_partial_scan` rules out any length strictly between two
-successive field boundaries. The replay tests how the native slices
-implement this split.
+successive field boundaries.
+
+The [read model](../../../../tests/dependent/cache_reads.lyr) represents
+a record by the bytes before, in and after one field. Given an in-range
+cursor, `cursor_step` shows that a full field advances by exactly 64
+without passing the end. `field_copy` recovers that field and
+`buffer_read` identifies every byte before the added NUL with the byte
+at its original position. If the record including its four-byte length
+fits a u32, `stored_read` makes the corresponding store offset exact.
+These are logical offsets. The [trace](../../tests/inline_reads.lyr)
+checks concrete calls to the native record operations. The model assumes
+that copying a valid range preserves the bytes of that range.
 
 The [framing model](../../../../tests/dependent/cache_frames.lyr) uses
 the request count and index length. For up to four rows, `header_size`

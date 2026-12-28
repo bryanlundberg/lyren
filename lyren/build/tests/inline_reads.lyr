@@ -1,0 +1,165 @@
+// Compile a separate helper with probes on the operations used by
+// valid_fields. The ordinary replay and the real HTTP run use no probes.
+let env.core.bool.(false, true)
+let env.core.num.(u32)
+let env.s0.mem.(alloc, bytes, get, put, size)
+
+let verify_reads : u32 -> u32 -> bool -> u32 -> u32 :=
+  | tools work darwin source -> (
+    let scan    := under work "scan";
+    let _       := link_helper tools darwin (watched_source work source) scan;
+    let command := append scan (literal "\t60\ttrace");
+    let data    := alloc 512;
+    let _       := fill_index data 0;
+    let path    := under work "fields";
+    let _       := save path (literal data);
+    let reply   := must_run command path work;
+    let _       := save (under work "scan.bin") reply;
+    let terms   := read_fields data (buffer reply) 0 0;
+    let _       := prove_reads (under tools "lyr") work terms;
+    check_stops command work (under work "bad_fields") data
+  )
+
+// Wrap the primitive calls. Preserve the original position expressions,
+// the field loop, the two digit branches and their recursive calls.
+let watched_source : u32 -> u32 -> u32 :=
+  | work source -> (
+    let leaf := "scan.lyr";
+    let path := under work leaf;
+    let _    := save path source;
+    let _    := edit work leaf "batch_index (arg 2) true" "watch_scan (copy_fd 0)";
+    let old  := "match length fields - at with";
+    let new  := "match watch_remaining at (length fields - at) with";
+    let _    := edit work leaf old new;
+    let _ := edit work leaf "buffer (slice fields" "watch_buffer (watch_slice fields";
+    let _ := edit work leaf "move_store (h + 4"    "watch_move (h + 4";
+    let first := "| 64 -> true\n    | _ when get";
+    let _     := edit work leaf first "| 64 -> true\n    | _ when watch_get";
+    let next  := "digest_digits b (i + 1)\n    | _ when get";
+    let again := "digest_digits b (i + 1)\n    | _ when watch_get";
+    let _     := edit work leaf next again;
+    let hooks := unit_text (literal "lyren/build/tests/read_trace.lyr");
+    append (file path) hooks
+  )
+
+// Every field starts on a different digit and contains all sixteen.
+let fill_index : bytes -> u32 -> u32 :=
+  | b i -> match i with
+    | 512 -> 0
+    | _   -> (
+      let _ := put (b, i, get ("0123456789abcdef", (i + i / 64) % 16));
+      fill_index b (i + 1)
+    )
+
+// A full field starts with nine words. The first two are the cursor
+// and remaining length, followed by the handle and both slice bounds,
+// move_store's source and width, the allocation size and its last byte.
+let read_fields : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | data trace k at -> match k with
+    | 8 -> (
+      let _ := check_end trace at 512 0 1;
+      0
+    )
+    | _ -> (
+      let _        := ensure (at + 36 < size trace) "Missing field trace.\n";
+      let call     := literal " := observed_field 512 ";
+      let head     := cat (literal "\nlet read_") (digits k) call;
+      let words    := append (digits k) (trace_words trace at 9);
+      let laws     := literal " refl refl refl refl refl refl refl refl refl refl\n";
+      let header   := cat head words laws;
+      let loaded   := alloc 64;
+      let next     := check_gets data (k * 64) trace (at + 36) loaded 0;
+      let bytes_ok := observed_bytes k data loaded;
+      cat header bytes_ok (read_fields data trace (k + 1) next)
+    )
+
+let trace_words : bytes -> u32 -> u32 -> u32 :=
+  | b at count -> match count with
+    | 0 -> 0
+    | _ -> (
+      let x := digits (load_word b at);
+      cat (literal " ") x (trace_words b (at + 4) (count - 1))
+    )
+
+let observed_bytes : u32 -> bytes -> bytes -> u32 :=
+  | k data loaded -> (
+    let first    := k * 64;
+    let original := sequence data first (first + 64);
+    let seen     := sequence loaded 0 64;
+    let name     := append (literal "source_") (digits k);
+    let head     := cat (literal "\nlet ") name (literal " : stream := ");
+    let call     := literal " := observed_read ";
+    let next     := cat (literal "\n\nlet bytes_") (digits k) call;
+    let content  := cat head original next;
+    cat content (cat name (literal " (") seen) (literal ") refl refl\n")
+  )
+
+// Numeric digits take one load, letters take a second one at the same
+// index. Check both offsets separately before using the observed value.
+let check_gets : bytes -> u32 -> bytes -> u32 -> bytes -> u32 -> u32 :=
+  | data base trace at loaded i -> match i with
+    | 64 -> at
+    | _  -> (
+      let x    := get (data, base + i);
+      let next := check_get trace at i x;
+      let _    := put (loaded, i, get (trace, at + 1));
+      match x < 58 with
+        | true  -> check_gets data base trace next loaded (i + 1)
+        | false -> (
+          let second := check_get trace next i x;
+          check_gets data base trace second loaded (i + 1)
+        )
+    )
+
+let check_get : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | trace at i x -> (
+    let _ := ensure (at + 2 < size trace) "Missing digit read.\n";
+    let _ := ensure (get (trace, at) = i) "Wrong digit offset.\n";
+    let _ := ensure (get (trace, at + 1) = x) "Wrong digit byte.\n";
+    at + 2
+  )
+
+let check_end : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | trace at pos left ok -> (
+    let _ := ensure (at + 13 = size trace) "Extra or missing scan output.\n";
+    let _ := ensure (load_word trace at = pos) "Wrong final cursor.\n";
+    let _ := ensure (load_word trace (at + 4) = left) "Wrong final remainder.\n";
+    ensure (load_word trace (at + 8) = ok) "Wrong scan decision.\n"
+  )
+
+// A partial tail must never enter slice. An invalid byte must stop
+// digest_digits before any later byte or field is examined.
+let check_stops : u32 -> u32 -> u32 -> bytes -> u32 :=
+  | cmd dir path data -> (
+    let _     := save path (record_bytes data 0 127);
+    let short := buffer (must_run cmd path dir);
+    let end   := check_gets data 0 short 36 (alloc 64) 0;
+    let _     := check_end short end 64 63 0;
+    let _     := put (data, 64, 0);
+    let _     := save path (literal data);
+    let bad   := buffer (must_run cmd path dir);
+    let start := check_gets data 0 bad 36 (alloc 64) 0;
+    let one   := check_get bad (start + 36) 0 0;
+    let two   := check_get bad one 0 0;
+    let _     := ensure (two + 5 = size bad) "Continued after a bad digit.\n";
+    ensure (load_word bad two = 0) "Accepted an invalid digit.\n"
+  )
+
+let prove_reads : u32 -> u32 -> u32 -> u32 :=
+  | driver work terms -> (
+    let nums   := file (literal "lyren/std/proof/numbers.lyr");
+    let words  := file (literal "lyren/std/proof/words.lyr");
+    let frames := file (literal "tests/dependent/cache_frames.lyr");
+    let spec   := file (literal "tests/dependent/cache_reads.lyr");
+    let unit   := cat (cat nums words frames) spec terms;
+    let path   := under work "reads.lyr";
+    let _      := save path unit;
+    let check  := "\tcheck\t--dependent\treads.lyr";
+    let _      := prints driver work check "";
+    let _      := edit work "reads.lyr" " 448 512 " " 448 511 ";
+    let _      := refuses driver work check "error[E37]";
+    let _      := save path unit;
+    let _      := edit work "reads.lyr" "source_0 (more (48," "source_0 (more (49,";
+    let _      := refuses driver work check "error[E37]";
+    save path unit
+  )

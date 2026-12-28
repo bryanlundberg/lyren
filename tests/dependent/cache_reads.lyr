@@ -1,0 +1,186 @@
+// After cache_frames.lyr. Model slice by dropping the prefix and
+// copying the indicated number of bytes. buffer adds a single NUL.
+// Never rely on divide_at's default byte beyond the end of a stream.
+let octet_at :=
+  | (xs : stream) (i : nat) : nat -> (pop (divide_at i xs).1).0
+
+let bytes_between :=
+  | (xs : stream) (pos end : nat) : stream ->
+    (divide_at (sub 32 end pos) (divide_at pos xs).1).0
+
+let with_nul :=
+  | (xs : stream) : stream -> join xs (more (0, nil))
+
+let inside_at :=
+  | (xs ys : stream) (i : nat) : type 0 ->
+    i < length xs -> octet_at (join xs ys) i = octet_at xs i
+
+let before_tail :=
+  | (xs ys : stream) : type 0 -> ∀ (i : nat) -> inside_at xs ys i
+
+let inside_more := opaque
+  | (p : body) (ys : stream) (prev : before_tail p.1 ys) (i : nat)
+    : inside_at (more p) ys i ->
+      elim (inside_at (more p) ys) (| (h : 0 < length (more p)) -> refl) (
+        | (j : nat) (ih : inside_at (more p) ys j) (h : j + 1 < length (more p)) ->
+          prev j h
+      ) i
+
+let inside_join := opaque
+  | (xs ys : stream) : before_tail xs ys ->
+    elim (| (zs : stream) -> before_tail zs ys) (
+      | (i : nat) (h : i < 0) ->
+        elim (| (bad : i < 0) -> octet_at ys i = octet_at nil i) h
+    ) (| (p : body) (prev : before_tail p.1 ys) -> inside_more p ys prev) xs
+
+let after_prefix := opaque
+  | (xs ys : stream) (i : nat)
+    : octet_at (join xs ys) (length xs + i) = octet_at ys i ->
+      elim (
+        | (zs : stream) -> octet_at (join zs ys) (length zs + i) = octet_at ys i
+      ) refl (
+        | (p : body) (ih : octet_at (join p.1 ys) (length p.1 + i) = octet_at ys i) ->
+          ih
+      ) xs
+
+let width_between := opaque
+  | (pos n : nat) (ok : pos + n < two 32) : sub 32 (pos + n) pos = n ->
+    same_number (sub 32 (pos + n) pos) n (at_most (remaining pos (pos + n) refl ok)) (
+      at_least (remaining pos (pos + n) refl ok)
+    )
+
+let stream_chain := opaque
+  | (x y z : stream) (e : x = y) (f : y = z) : x = z ->
+    elim (| (t : stream) (h : y = t) -> x = t) e f
+
+let copy_prefix := opaque
+  | (ys zs : stream) (n : nat) (data : stream) (width : n = length ys)
+    (suffix : data = join ys zs) : (divide_at n data).0 = ys ->
+      stream_chain (divide_at n data).0 (divide_at (length ys) (join ys zs)).0 ys (
+        | i -> (divide_at (width i) (suffix i)).0
+      ) (| i -> (split_join ys zs i).0)
+
+let exact_window := opaque
+  | (xs ys zs : stream) (ok : length xs + length ys < two 32)
+    : bytes_between (join xs (join ys zs)) (length xs) (length xs + length ys) = ys ->
+      copy_prefix ys zs (
+        sub 32 (length xs + length ys) (length xs)
+      ) (divide_at (length xs) (join xs (join ys zs))).1 (
+        width_between (length xs) (length ys) ok
+      ) (| i -> (split_join xs (join ys zs) i).1)
+
+// The outer cursor advances once per full field. Each inner cursor
+// points strictly before the copied buffer's final NUL.
+let record_part :=
+  | (xs ys zs : stream) : stream -> join xs (join ys zs)
+
+let field_end := opaque
+  | (xs ys zs : stream) (width : length ys = 64)
+    (cap : length (record_part xs ys zs) < two 32) : length xs + 64 < two 32 ->
+      at_least width
+        + at_least (joined_length ys zs)
+        + at_least (joined_length xs (join ys zs))
+        + cap
+
+let cursor_step := opaque
+  | (pos limit : nat) (start : pos ≤ limit) (cap : limit < two 32)
+    (full : 64 ≤ sub 32 limit pos)
+    : (add 32 pos 64 = pos + 64, add 32 pos 64 ≤ limit) -> (
+      advance pos limit 64 start cap full,
+      in_bounds pos limit 64 start cap full
+    )
+
+let read_field :=
+  | (xs ys zs : stream) : stream ->
+    bytes_between (record_part xs ys zs) (length xs) (add 32 (length xs) 64)
+
+let exact_end := opaque
+  | (pos : nat) (ok : pos + 64 < two 32) : pos + 64 = add 32 pos 64 ->
+    back (wrap_same 32 (pos + 64) ok)
+
+let field_copy := opaque
+  | (xs ys zs : stream) (width : length ys = 64)
+    (cap : length (record_part xs ys zs) < two 32) : read_field xs ys zs = ys ->
+      elim (
+        | (n : nat) (h : length xs + length ys = n) ->
+          bytes_between (record_part xs ys zs) (length xs) n = ys
+      ) (exact_window xs ys zs (at_most width + field_end xs ys zs width cap)) (
+        chained (extended width (length xs)) (
+          exact_end (length xs) (field_end xs ys zs width cap)
+        )
+      )
+
+let original_byte := opaque
+  | (xs ys zs : stream) (i : nat) (inside : i < length ys)
+    : octet_at ys i = octet_at (record_part xs ys zs) (length xs + i) ->
+      back (chained (after_prefix xs (join ys zs) i) (inside_join ys zs i inside))
+
+let original_buffer := opaque
+  | (xs ys zs : stream) (i : nat) (inside : i < length ys)
+    : octet_at (with_nul ys) i = octet_at (record_part xs ys zs) (length xs + i) ->
+      chained (
+        inside_join ys (more (0, nil)) i inside
+      ) (original_byte xs ys zs i inside)
+
+let buffer_read := opaque
+  | (xs ys zs : stream) (width : length ys = 64)
+    (cap : length (record_part xs ys zs) < two 32) (i : nat) (inside : i < 64)
+    : octet_at (with_nul (read_field xs ys zs)) i
+      = octet_at (record_part xs ys zs) (length xs + i) ->
+        chained (
+          measure (
+            | (bs : stream) -> octet_at (with_nul bs) i
+          ) (read_field xs ys zs) ys (field_copy xs ys zs width cap)
+        ) (original_buffer xs ys zs i (inside + at_least width))
+
+// The first four bytes of the record hold the size. This is a stored
+// offset, not a process address. Assume the complete record fits.
+let store_offset :=
+  | (h pos : nat) : nat -> add 32 (add 32 h 4) pos
+
+let offset_exact := opaque
+  | (h pos : nat) (ok : h + 4 + pos < two 32) : store_offset h pos = h + 4 + pos ->
+    meaning (exact_add 32 (exact_add 32 (itself h) (itself 4) ok) (itself pos) ok)
+
+let offset_word := opaque
+  | (h pos : nat) (ok : h + 4 + pos < two 32)
+    : means (store_offset h pos) (h + 4 + pos) 0 ->
+      passed (h + 4 + pos) 0 (offset_exact h pos ok) refl
+
+let stored_read := opaque
+  | (h pos n : nat) (cap : h + 4 + n < two 32) (full : pos + 64 ≤ n) (i : nat)
+    (inside : i < 64) : add 32 (store_offset h pos) i = h + 4 + pos + i ->
+      meaning (
+        exact_add 32 (offset_word h pos (full + cap)) (itself i) (inside + full + cap)
+      )
+
+let observed_source := opaque
+  | (h start src : nat) (fits : h + 4 + start < two 32) (address : src = h + 4 + start)
+    : src = store_offset h start -> chained address (back (offset_exact h start fits))
+
+// The numeric arguments come from one call of valid_fields, its
+// slice and the call to move_store inside that slice. Compare them
+// with the independently numbered field in a record of n bytes.
+let observed_field := opaque
+  | (n k pos left h start end src width room nul : nat) (row : pos = 64 * k)
+    (tail : pos + left = n) (full : 64 ≤ left) (cap : h + 4 + n < two 32)
+    (first_byte : start = pos) (last_byte : end = pos + 64)
+    (address : src = h + 4 + start) (count : width = 64) (size : room = width + 1)
+    (zero : nul = 0) : (end = add 32 pos 64, (src = store_offset h start, end ≤ n)) -> (
+      chained last_byte (exact_end pos (full + at_most tail + cap)),
+      (
+        observed_source h start src (at_most first_byte + at_most tail + cap) address,
+        at_most last_byte + full + at_most tail
+      )
+    )
+
+// A checked trace carries the actual bytes read by digest_digits.
+// Any prefix and suffix satisfying the record bound give this same
+// field when sliced at the corresponding cursor.
+let observed_read := opaque
+  | (expected seen : stream) (width : length expected = 64) (e : expected = seen)
+    (xs zs : stream) (cap : length (record_part xs expected zs) < two 32)
+    : read_field xs expected zs = seen ->
+      stream_chain (read_field xs expected zs) expected seen (
+        field_copy xs expected zs width cap
+      ) e
