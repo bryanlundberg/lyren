@@ -418,12 +418,13 @@ value. Status 1 means it failed and already dropped what it held.
   nothing calls the function. A provider and a handler are unsupported `input`. So
   is `head (cons (3, nil))`, whose loan would outlive the list. See
   [counted owners](counts.md) for captures in tasks and local groups.
-- **Held elements.** A clause that only reads `xs[1]` or `s.r[1]`, with numerals alone,
+- **Held elements.** A clause that only reads `xs[1]`, `s.r[1]` or `xs[1..3][0]` of an
+  array or a [slice](arrays.md#slices), with numerals alone,
   may outlive the owner, so it holds a copy of that element and no loan, see
   [copied_parts.lyr](copied_parts.lyr). Each path that it spells is one of its 8 values.
   An element that is no number, bool, text, option or tuple without an owner is
   unsupported `expression`. A clause that writes an element holds the loan and reads the
-  others through it. So does one that reads an element of a vector.
+  others through it. So does one that reads an element of a vector or a box in an element.
 - **Arrows.** A function meets an arrow where one is written: at an input, a
   result or a binding. It is typed there, whether anything calls it or not, and
   the two tell each other what their type parameters stand for. In

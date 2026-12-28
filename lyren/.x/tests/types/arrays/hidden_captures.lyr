@@ -1,0 +1,523 @@
+// TYP.ARRAY - 28, Functions: what a clause holds of a slice whose type hides the length.
+// The read may fail, and it does so when the clause runs. A clause that may leave the
+// array has a copy, and the array made behind it would take the place of the old one.
+
+// A clause that only its own function calls reads behind the loan.
+let input_in_place := (
+  id := "TYP.ARRAY.331",
+  source := raw """
+    let lent : ref (slice u32) -> u32 / fail bounds :=
+      | s -> (
+        let g : unit -> u32 / fail bounds :=
+          | () -> s[0];
+        g ()
+      )
+
+    let given : slice u32 -> u32 / fail bounds :=
+      | s -> (
+        let g : unit -> u32 / fail bounds :=
+          | () -> s[1];
+        g ()
+      )
+
+    let main :=
+      | () -> with attempt (
+        let xs := [u32 4, 5];
+        lent xs[0..2] * 10 + given xs[0..2]
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (
+    status := pass,
+    value := "ok 45",
+    native := pass,
+  ),
+)
+
+// So does one with a range.
+let range_in_place := (
+  id := "TYP.ARRAY.332",
+  source := raw """
+    let main :=
+      | () -> with attempt (
+        let xs := [u32 4, 5];
+        let s : slice u32                 := xs[0..2];
+        let g : unit -> u32 / fail bounds :=
+          | () -> s[0..2][1];
+        g ()
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (
+    status := pass,
+    value := "ok 5",
+    native := pass,
+  ),
+)
+
+// Its reads need no room, so there may be more than a clause can hold.
+let many_in_place := (
+  id := "TYP.ARRAY.333",
+  source := raw """
+    let main :=
+      | () -> with attempt (
+        let xs := [u32 1, 2, 3, 4, 5, 6, 7, 8, 9, 10];
+        let s : slice u32                 := xs[0..10];
+        let g : unit -> u32 / fail bounds :=
+          | () -> s[0] + s[1] + s[2] + s[3] + s[4] + s[5] + s[6] + s[7] + s[8] + s[9];
+        match s[0] with
+          | 1 -> g ()
+          | _ -> 0
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (
+    status := pass,
+    value := "ok 55",
+    native := pass,
+  ),
+)
+
+// A copy leaves the array.
+let number_leaves := (
+  id := "TYP.ARRAY.334",
+  source := raw """
+    let main :=
+      | () -> with attempt (
+        let f := (
+          let xs := [u32 3, 7];
+          let s : slice u32 := xs[0..2];
+          (| () -> s[1])
+        );
+        let zs := [u32 90, 91];
+        f () + zs[0]
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (
+    status := pass,
+    value := "ok 97",
+    native := pass,
+  ),
+)
+
+// One behind a range and another name does, too.
+let range_leaves := (
+  id := "TYP.ARRAY.335",
+  source := raw """
+    let main :=
+      | () -> with attempt (
+        let f := (
+          let xs := [u32 3, 7, 9];
+          let s : slice u32 := xs[0..3];
+          let t := s;
+          (| () -> t[1..3][0])
+        );
+        let zs := [u32 90, 91, 92];
+        f () + zs[0]
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (
+    status := pass,
+    value := "ok 97",
+    native := pass,
+  ),
+)
+
+// A function gives the clause.
+let function_gives := (
+  id := "TYP.ARRAY.336",
+  source := raw """
+    let make : u32 -> (unit -> u32 / fail bounds) / fail bounds :=
+      | n -> (
+        let xs := [n, n + 1, n + 2];
+        let s : slice u32 := xs[0..3];
+        (| () -> s[1])
+      )
+
+    let main :=
+      | () -> with attempt (
+        let f  := make 5;
+        let zs := [u32 1000, 1001, 1002];
+        f () + zs[0]
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (
+    status := pass,
+    value := "ok 1006",
+    native := pass,
+  ),
+)
+
+// The outer clause has the copies of the inner one.
+let clause_inside := (
+  id := "TYP.ARRAY.337",
+  source := raw """
+    let main :=
+      | () -> with attempt (
+        let f := (
+          let xs := [u32 1, 2];
+          let s : slice u32 := xs[0..2];
+          (
+            | () -> (
+              let g : unit -> u32 / fail bounds :=
+                | () -> s[1] * 10 + s[0];
+              g ()
+            )
+          )
+        );
+        let zs := [u32 91, 92];
+        f () + zs[0]
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (
+    status := pass,
+    value := "ok 112",
+    native := pass,
+  ),
+)
+
+// A clause leaves with the one that calls it.
+let called_later := (
+  id := "TYP.ARRAY.338",
+  source := raw """
+    let main :=
+      | () -> with attempt (
+        let f := (
+          let xs := [u32 3, 7];
+          let s : slice u32                 := xs[0..2];
+          let g : unit -> u32 / fail bounds :=
+            | () -> s[1];
+          (| () -> g ())
+        );
+        let zs := [u32 90, 91];
+        f () + zs[0]
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (
+    status := pass,
+    value := "ok 97",
+    native := pass,
+  ),
+)
+
+// A task has a copy.
+let task_reads := (
+  id := "TYP.ARRAY.339",
+  source := raw """
+    let main :=
+      | () -> with attempt (
+        with scope (
+          let t := (
+            let xs := [u32 1, 2];
+            let s : slice u32 := xs[0..2];
+            fork (future (s[1]))
+          );
+          let zs := [u32 91, 92];
+          t.await + zs[0]
+        )
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (
+    status := pass,
+    value := "ok 93",
+    native := pass,
+  ),
+)
+
+// A slice u8 is bytes.
+let octets_leave := (
+  id := "TYP.ARRAY.340",
+  source := raw """
+    let main :=
+      | () -> with attempt (
+        let f := (
+          let xs := [u8 1, 2, 3];
+          let s : slice u8 := xs[0..3];
+          (| () -> s[1])
+        );
+        let zs := [u8 91, 92, 93];
+        (f (), zs[0])
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (
+    status := pass,
+    value := "ok (2, 91)",
+    native := pass,
+  ),
+)
+
+// A number of four words.
+let wide_leaves := (
+  id := "TYP.ARRAY.341",
+  source := raw """
+    let main :=
+      | () -> with attempt (
+        let f := (
+          let xs := [u128 1, 2];
+          let s : slice u128 := xs[0..2];
+          (| () -> s[1])
+        );
+        let zs := [u128 91, 92];
+        f () + zs[0]
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (
+    status := pass,
+    value := "ok 93",
+    native := pass,
+  ),
+)
+
+// A number in an array in a record.
+let parts_leave := (
+  id := "TYP.ARRAY.342",
+  source := raw """
+    let row := (
+      k  : u32,
+      xs : array u32 2
+    )
+
+    let main :=
+      | () -> with attempt (
+        let f := (
+          let rs := [row (k := 1, xs := [2, 3]), row (k := 4, xs := [5, 6])];
+          let s : slice row := rs[0..2];
+          (| () -> s[1].xs[1] * 10 + s[1].k)
+        );
+        let zs := [row (k := 91, xs := [92, 93]), row (k := 94, xs := [95, 96])];
+        f () + zs[0].k
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (
+    status := pass,
+    value := "ok 155",
+    native := pass,
+  ),
+)
+
+// The element is not there, and the call fails.
+let missing_read := (
+  id := "TYP.ARRAY.343",
+  source := raw """
+    let make : slice u32 -> u32 / fail bounds :=
+      | s -> (
+        let g : u32 -> u32 / fail bounds :=
+          | n -> n + s[2];
+        let h := g;
+        h 1
+      )
+
+    let main :=
+      | () -> with attempt (
+        let xs := [u32 4, 5];
+        make xs[0..2]
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (
+    status := pass,
+    value := "err bounds",
+    native := pass,
+  ),
+)
+
+// Nothing fails while nobody calls.
+let missing_unread := (
+  id := "TYP.ARRAY.344",
+  source := raw """
+    let make : slice u32 -> u32 / fail bounds :=
+      | s -> (
+        let g : u32 -> u32 / fail bounds :=
+          | n -> n + s[1..3][0];
+        let h := g;
+        match s[0] with
+          | 4 -> 6
+          | _ -> h 1
+      )
+
+    let main :=
+      | () -> with attempt (
+        let xs := [u32 4, 5];
+        make xs[0..2]
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (
+    status := pass,
+    value := "ok 6",
+    native := pass,
+  ),
+)
+
+// A clause holds no row in words, so compiled code does not take this one.
+let row_leaves := (
+  id := "TYP.ARRAY.345",
+  source := raw """
+    let main :=
+      | () -> with attempt (
+        let f := (
+          let xs := [[u32 1, 2], [3, 4]];
+          let s : slice (array u32 2) := xs[0..2];
+          (
+            | () -> (
+              let r := s[1];
+              r[0] + r[1]
+            )
+          )
+        );
+        let zs := [[u32 91, 92], [93, 94]];
+        f () + zs[0][0]
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (
+    status := pass,
+    value := "ok 98",
+    native := pending,
+  ),
+)
+
+// Another name for a slice of owners changes nothing in front of the clause.
+let alias_outside := (
+  id := "TYP.ARRAY.346",
+  source := raw """
+    let node := (
+      n : u32,
+      b : box u32
+    )
+
+    let mk : u32 -> node / alloc, fail oom :=
+      | n -> node (n := n, b := box n)
+
+    let main :=
+      | () -> (
+        let f := (
+          let xs := [mk 3, mk 7];
+          let s  := xs[0..2];
+          let t  := s;
+          (| () -> t[0..2][1].n)
+        );
+        let zs := [mk 90, mk 91];
+        f () + zs[0].n
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (
+    status := pass,
+    value := "97",
+    drops := ("main", "main", "main", "main", "main", "main", "main", "main"),
+    destroys := ("node", "box", "node", "box", "node", "box", "node", "box"),
+    native := pass,
+  ),
+)
+
+// Inside the clause it takes a loan of the whole slice.
+let alias_inside := (
+  id := "TYP.ARRAY.347",
+  source := raw """
+    let node := (
+      n : u32,
+      b : box u32
+    )
+
+    let mk : u32 -> node / alloc, fail oom :=
+      | n -> node (n := n, b := box n)
+
+    let main :=
+      | () -> (
+        let f := (
+          let xs := [mk 3, mk 7];
+          let s  := xs[0..2];
+          (
+            | () -> (
+              let t := s;
+              t[0..2][1].n
+            )
+          )
+        );
+        let zs := [mk 90, mk 91];
+        f () + zs[0].n
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := escaping_loan,
+    at := (line := 14, text := "("),
+    message := "The clause would keep a loan of the local array.",
+  ),
+)

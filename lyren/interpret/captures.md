@@ -84,10 +84,18 @@ from uses of the place, so such a clause value is unsupported 5.
 - An owner that every use lends stays with its place, and the capture
   keeps a view of it.
 - When the uses only copy parts of an owner out, the capture keeps a copy of the
-  record without what owns something, so the clause may outlive the owner. An element of
+  record or the array without what owns something, so the clause may outlive the owner. A
+  name for a loan of an element counts like the owner, since both end together. An element of
   an array counts if every index is a numeral. With any other index, and for an element of
   a vector, the capture keeps the view, as the checker has it. That copy is the
   copy that chapter 28 asks for where a borrowed capture would escape.
+  A slice and a loan of a whole array keep their view in any case. Neither owns what it
+  shows, and the records of the elements stay after the array has gone, so a run gives
+  the number of `s[0].n` without showing that the clause holds a copy. Only the native
+  runs of [TYP.ARRAY.318 and 328](../.x/tests/types/arrays/captured.lyr) and of
+  [hidden_captures.lyr](../.x/tests/types/arrays/hidden_captures.lyr) tell.
+- A range of an owner, as `xs[0..2][1].n` where the clause names the array `xs` itself, is
+  an unsupported capture. A name for the slice in front of the clause runs.
 - An owner that a use consumes moves into an owned capture where the
   value is made: the clause value or the future then owns the handle,
   moves like a resource, and drops it when it is dropped, even if it

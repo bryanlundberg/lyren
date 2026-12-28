@@ -278,6 +278,25 @@ let reads_input : bytes -> bytes -> u32 -> u32 -> u32 -> bool :=
       | 0 -> false
       | _ -> input_word b (named_input b v head k node) = 9
 
+// Whether the uses of a view only copy parts of an owner out. The owner may end before
+// the clause reads them, so the capture has a copy, see mark_copied.
+let copied_view : bytes -> bytes -> u32 -> u32 -> u32 -> bool :=
+  | b v node name index -> (
+    let value   := run_binding_value v index;
+    let product := match value_kind v value with
+      | 5  -> true
+      | 14 -> true
+      | 23 -> true
+      | _  -> false;
+    match true with
+      | _ when opposite product -> false
+      | _ when opposite (bears_resource v value)     -> false
+      | _ when hidden_by_newer b v name index        -> false
+      | _ when inputs_hide b node name               -> false
+      | _ when use_inside b v node name = use_copied -> 0 < mark_copied v index
+      | _                                            -> false
+  )
+
 // A clause that only copies parts of an owner out holds these parts and no loan, as the
 // checker has it, so it may run after the owner has gone. Byte 11 of the owner's row
 // says so until the capture is made.
@@ -314,7 +333,31 @@ let unowned_copy : bytes -> u32 -> u32 -> u32 :=
         )
     )
     | 23 -> unowned_links v value at
+    | 27 -> unowned_array v value at
     | _  -> shared_value shared_unit
+
+let unowned_array : bytes -> u32 -> u32 -> u32 :=
+  | v array at -> (
+    let count := value_second v array;
+    let rows  := load_word v 12;
+    let _     := take_steps v count;
+    let _     := copied_elements v (value_first v array) count at;
+    let copy  := new_value v value_array rows count (value_third v array) at;
+    let _     := unowned_rows v copy rows count at;
+    copy
+  )
+
+let unowned_rows : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | v array row count at -> match count with
+    | 0 -> 0
+    | _ when run_halted v -> 0
+    | _ -> (
+      let part := unowned_copy v (value_first v row) at;
+      let _    := match run_halted v with
+        | true  -> 0
+        | false -> store_element v array row part;
+      unowned_rows v array (row + 16) (count - 1) at
+    )
 
 let unowned_links : bytes -> u32 -> u32 -> u32 :=
   | v link at -> match true with

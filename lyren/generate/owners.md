@@ -84,10 +84,10 @@ before the caller drops what it lent. Where the callee binds the owner to `_` an
 drop is that of one slot, the caller keeps it and passes `immediate_base`, as in
 `lr_read m immediate_base v6`. So [RUN.UNIT.368](../.x/tests/evaluation/units/lent_parts.lyr)
 prints `heap+3 heap+1 heap+2 heap-2 heap-1 heap-3 heap+4 heap-4`. Unsupported are an owner
-there that the callee names, a vector, a record with owners or an array of boxes in its
-place, also as a part of a tuple, and any such owner in front of a whole value made for
-the loan or an element of a new array. An array of words may stand there, since nobody
-sees its drop.
+there that the callee names, a vector, a record with owners or an array of boxes or of
+records with a box in its place, also as a part of a tuple, and any such owner in front of
+a whole value made for the loan or an element of a new array. An array of words may stand
+there, since nobody sees its drop.
 
 A `mut` loan of a tuple or a record is the same copy where the unit writes no local.
 Elsewhere it is a place. A pattern reads what lies there. A name `(x : mut t)` in it

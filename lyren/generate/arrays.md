@@ -25,7 +25,8 @@ let main :=
   `2 * size`. A copying element has a type that reaches
   no provider: a number, a `fin`, `bool`, `()`, `str`, `string`, a
   [function](stored.md) or an option, a tuple or a record of these. An owning element
-  can be a `box t` or `option (box t)`. A type letter in `array a n` binds the
+  can be a `box t`, an `option (box t)` or a record or tuple of one word that copies and
+  then a box, as `(n : u32, b : box u32)`. A type letter in `array a n` binds the
   element type and the instance still checks the length.
 - An array and a `fin` may be the type of an input, of a result and of a
   binding, and `ref (array t n)` that of an input. A constructor, a [box](holders.md), a
@@ -56,8 +57,8 @@ unwind stack until the entire literal succeeds. Failure or cancellation drops
 only those elements, last first. The evaluator restores the same prefix when a
 [task resumes](../interpret/ownership.md#turns-of-tasks).
 The block header records the stride, one word for a box or two with an option
-tag. `block_drop` walks back by that stride and skips empty slots. See
-[runtime_elements.lyr](runtime_elements.lyr) and the
+tag or the word in front of the box. `block_drop` walks back by that stride and
+skips empty slots. See [runtime_elements.lyr](runtime_elements.lyr) and the
 [event order tests](../../tests/compiler/placement/lists/array.txt).
 
 - **Literals.** `[x, y, z]` runs its elements from left to right. They wait
@@ -121,7 +122,9 @@ tag. `block_drop` walks back by that stride and skips empty slots. See
   boxes stay on loan, including through `slice.get` and `slice.at`. A call borrowing
   a box from a temporary array keeps the block until the call ends, even on failure.
   For an element that copies, the array that a call gives, as in `(make ())[0]`,
-  drops just after the read. An array in a record, as in
+  drops just after the read. A local array of records with boxes keeps each box while
+  `xs[i].n` copies the word beside it, see
+  [owners.lyr](../.x/tests/types/arrays/owners.lyr). An array in a record, as in
   `p.xs[i]`, stays there while its element is read. The array keeps the texts of an
   element, so `xs[i]` and `xs[i].name` with a `string` are loans, see `lent_texts`.
 
@@ -176,7 +179,15 @@ let main :=
   [element](#elements-of-less-than-a-word), without a copy. [octets.lyr](octets.lyr)
   lowers them.
   `mut (slice u8)` stays a slice of a block, since a write goes through its header.
-- **Captures.** A clause value and a future may hold a shared slice.
+- **Captures.** A clause value and a future may hold a shared slice. One that only reads
+  `s[1]`, `s[1].n` or `s[1..3][0]`, with numerals alone, may outlive the array, so it holds
+  a copy as it does [of an array](lowering.md), and never one of a box. Where the type
+  hides the length, a tag in front of the copy tells whether the element was there, and
+  the read fails with `bounds` if it was not, see [checked_parts.lyr](checked_parts.lyr).
+  A clause with a name that is only called, and not from another clause or a future, ends
+  before the array and reads behind the loan. In any other one a whole row of such a slice
+  is unsupported. See [captured.lyr](../.x/tests/types/arrays/captured.lyr) and
+  [hidden_captures.lyr](../.x/tests/types/arrays/hidden_captures.lyr).
 
 ## Inner arrays
 
@@ -539,8 +550,10 @@ limit 14.
   array is as deep as it has turns.
 - An index in hex.
 - An array in an option, a result or a sum that `main` gives.
-- Nested arrays of boxes, returning an array of boxes from `main`, and other
-  owning element layouts beyond the generated scalar cleanup above.
+- Nested arrays of boxes, returning an array of boxes from `main`, a field of an
+  element of a temporary array of owners, as `[mk 1, mk 2][0].n`, and other owning
+  element layouts beyond the generated scalar cleanup above, as `(box u32, u32)`,
+  `(box u32, box u32)` or a word of 64 bits in front of the box.
 - `mem.swap` and `mem.replace` of an array in an element, as `cs[i].xs`, and an array of
   such records that `main` gives.
 - A call that borrows an inner array and gives back what may lead into it, as a slice or

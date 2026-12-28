@@ -39,12 +39,13 @@ evaluator say of them.
 | slice_guessed | A slice of `[4, 5]`, which a binding names, for a `slice u8 2`. | unsupported expression at `xs` |
 | slice_generic | A slice for a type parameter. | unsupported instance at `xs` |
 | slice_option | A slice in an option. | unsupported instance at `xs` |
+| array_captured | Clauses read elements through slices of arrays that have gone, and a later array has taken a block. | `value (32, some 5, 8)` |
 | array_text_parts | A function reads `xs[i].who.name` of a slice twice, once before and once after another text is made. The array keeps the text. | `log 1 leo7` twice, then `value (88, "leo7 ada7", "made after 44")` |
 
 The checker accepts slice_ranges, kinds, passed, order and failure, whose runs give
 the same values and logs or fail as the programs do, and slice_loop, whose run
-reaches limit 7, so its value comes from the rules. It accepts slice_unit and
-the tables, whose runs agree, but that of table_many reaches a limit. It also accepts
+reaches limit 7, so its value comes from the rules. It accepts slice_unit, array_captured
+and the tables, whose runs agree, but that of table_many reaches a limit. It also accepts
 slice_guessed, generic and option, whose verdicts are the generator's own. The first two
 run and give 5, and the last one is unsupported there. It rejects
 slice_hidden, which states no failure, and gives the same verdicts as the generator, at

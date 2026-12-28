@@ -1,0 +1,468 @@
+// TYP.ARRAY - 28, Functions: what a clause or a task holds of an array of owners.
+// It copies a number, which may outlive the array, and only lends a box.
+
+// Only numbers leave the block, by an index, a slice of a slice and a loan. The second
+// xs hides the array in the clause.
+let fields_leave := (
+  id := "TYP.ARRAY.318",
+  source := raw """
+    let node := (
+      n : u32,
+      b : box u32
+    )
+
+    let mk : u32 -> node / alloc, fail oom :=
+      | n -> node (n := n, b := box n)
+
+    let main :=
+      | () -> (
+        let f := (
+          let xs := [mk 3, mk 7];
+          let s  := xs[1..2];
+          let x : ref node := xs[0];
+          let xs := (xs := x.n, k := s[0..1][0].n);
+          (| () -> xs.xs + xs.k + s[0].n)
+        );
+        f ()
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (
+    status := pass,
+    value := "17",
+    drops := ("main", "main", "main", "main"),
+    destroys := ("node", "box", "node", "box"),
+    native := pass,
+  ),
+)
+
+// The task runs after the slice and the owner of its elements are gone.
+let task_copies := (
+  id := "TYP.ARRAY.319",
+  source := raw """
+    let node := (
+      n : u32,
+      b : box u32
+    )
+
+    let mk : u32 -> node / alloc, fail oom :=
+      | n -> node (n := n, b := box n)
+
+    let main :=
+      | () -> with scope (
+        let t := (
+          let xs := [mk 3, mk 7];
+          let s  := xs[0..2];
+          let x  := slice.at 0 s;
+          fork (future (x.n * 10 + s[1].n))
+        );
+        t.await
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (
+    status := pass,
+    value := "37",
+    drops := ("main", "main", "main", "main"),
+    destroys := ("node", "box", "node", "box"),
+    native := pass,
+  ),
+)
+
+// A box cannot leave by the same route as a number.
+let box_leaves := (
+  id := "TYP.ARRAY.320",
+  source := raw """
+    let node := (
+      n : u32,
+      b : box u32
+    )
+
+    let mk : u32 -> node / alloc, fail oom :=
+      | n -> node (n := n, b := box n)
+
+    let peek : ref (box u32) -> u32 :=
+      | (box n) -> n
+
+    let main :=
+      | () -> (
+        let f := (
+          let xs := [mk 3, mk 7];
+          let s  := xs[0..2];
+          (| () -> peek s[0].b)
+        );
+        f ()
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := escaping_loan,
+    at := (line := 17, text := "(| () -> peek"),
+    message := "The clause would keep a loan of the local array.",
+  ),
+)
+
+// A later record cannot give a leading numeral its type.
+let numeral_first := (
+  id := "TYP.ARRAY.321",
+  source := raw """
+    let node := (
+      n : u32,
+      b : box u32
+    )
+
+    let mk : u32 -> node / alloc, fail oom :=
+      | n -> node (n := n, b := box n)
+
+    let main :=
+      | () -> (
+        let xs := [1, mk 2];
+        xs[1].n
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := type_mismatch,
+    at := (line := 11, text := "mk 2"),
+    message := "The elements must have one type.",
+  ),
+)
+
+// Another name for the slice, or for a part of it, changes nothing.
+let box_by_alias := (
+  id := "TYP.ARRAY.322",
+  source := raw """
+    let node := (
+      n : u32,
+      b : box u32
+    )
+
+    let mk : u32 -> node / alloc, fail oom :=
+      | n -> node (n := n, b := box n)
+
+    let peek : ref (box u32) -> u32 :=
+      | (box n) -> n
+
+    let main :=
+      | () -> (
+        let f := (
+          let xs := [mk 3, mk 7];
+          let s  := xs[0..2];
+          let t  := s;
+          let u  := t[1..2];
+          (| () -> peek u[0].b)
+        );
+        f ()
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := escaping_loan,
+    at := (line := 19, text := "(| () -> peek"),
+    message := "The clause would keep a loan of the local array.",
+  ),
+)
+
+// Nor does a name for the loan of the element.
+let box_by_loan := (
+  id := "TYP.ARRAY.323",
+  source := raw """
+    let node := (
+      n : u32,
+      b : box u32
+    )
+
+    let mk : u32 -> node / alloc, fail oom :=
+      | n -> node (n := n, b := box n)
+
+    let peek : ref (box u32) -> u32 :=
+      | (box n) -> n
+
+    let main :=
+      | () -> (
+        let f := (
+          let xs := [mk 3, mk 7];
+          let x  := slice.at 0 xs[0..2];
+          let y  := x;
+          (| () -> peek y.b)
+        );
+        f ()
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := escaping_loan,
+    at := (line := 18, text := "(| () -> peek"),
+    message := "The clause would keep a loan of the local array.",
+  ),
+)
+
+// One box is enough to keep the loan of the whole slice.
+let number_beside_box := (
+  id := "TYP.ARRAY.324",
+  source := raw """
+    let node := (
+      n : u32,
+      b : box u32
+    )
+
+    let mk : u32 -> node / alloc, fail oom :=
+      | n -> node (n := n, b := box n)
+
+    let peek : ref (box u32) -> u32 :=
+      | (box n) -> n
+
+    let main :=
+      | () -> (
+        let f := (
+          let xs := [mk 3, mk 7];
+          let s  := xs[0..2];
+          (| () -> s[0].n + peek s[1].b)
+        );
+        f ()
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := escaping_loan,
+    at := (line := 17, text := "(| () -> s[0].n"),
+    message := "The clause would keep a loan of the local array.",
+  ),
+)
+
+// A task may not take the loan along either.
+let task_keeps_box := (
+  id := "TYP.ARRAY.325",
+  source := raw """
+    let node := (
+      n : u32,
+      b : box u32
+    )
+
+    let mk : u32 -> node / alloc, fail oom :=
+      | n -> node (n := n, b := box n)
+
+    let peek : ref (box u32) -> u32 :=
+      | (box n) -> n
+
+    let main :=
+      | () -> with scope (
+        let t := (
+          let xs := [mk 3, mk 7];
+          let s  := xs[0..2];
+          fork (future (peek s[0].b))
+        );
+        t.await
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := escaping_loan,
+    at := (line := 17, text := "fork (future"),
+    message := "The task would keep a loan of the local array.",
+  ),
+)
+
+// A clause that ends before the array may lend its boxes, more than once.
+let box_stays := (
+  id := "TYP.ARRAY.326",
+  source := raw """
+    let node := (
+      n : u32,
+      b : box u32
+    )
+
+    let mk : u32 -> node / alloc, fail oom :=
+      | n -> node (n := n, b := box n)
+
+    let peek : ref (box u32) -> u32 :=
+      | (box n) -> n
+
+    let main :=
+      | () -> (
+        let xs := [mk 3, mk 7];
+        let f  := (| () -> peek xs[0].b + xs[1].n);
+        f () + f ()
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (
+    status := pass,
+    value := "20",
+    drops := ("main", "main", "main", "main"),
+    destroys := ("node", "box", "node", "box"),
+    native := pass,
+  ),
+)
+
+// So it may through each of these names.
+let aliases_stay := (
+  id := "TYP.ARRAY.327",
+  source := raw """
+    let node := (
+      n : u32,
+      b : box u32
+    )
+
+    let mk : u32 -> node / alloc, fail oom :=
+      | n -> node (n := n, b := box n)
+
+    let peek : ref (box u32) -> u32 :=
+      | (box n) -> n
+
+    let main :=
+      | () -> (
+        let xs := [mk 3, mk 7];
+        let s  := xs[0..2];
+        let t  := s;
+        let x  := slice.at 1 t;
+        let f  := (| () -> peek t[0].b * 10 + peek x.b);
+        f () + peek s[1].b
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (
+    status := pass,
+    value := "44",
+    drops := ("main", "main", "main", "main"),
+    destroys := ("node", "box", "node", "box"),
+    native := pass,
+  ),
+)
+
+// An element that owns nothing leaves its slice in the same way.
+let numbers_leave := (
+  id := "TYP.ARRAY.328",
+  source := raw """
+    let main :=
+      | () -> (
+        let f := (
+          let xs := [u32 3, 7];
+          let s  := xs[0..2];
+          (| () -> s[0] * 10 + s[1..2][0])
+        );
+        f ()
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (
+    status := pass,
+    value := "37",
+    native := pass,
+  ),
+)
+
+// The read may fail, so the clause keeps whether the element was there. More such
+// clauses are in hidden_captures.lyr.
+let hidden_length := (
+  id := "TYP.ARRAY.329",
+  source := raw """
+    let node := (
+      n : u32,
+      b : box u32
+    )
+
+    let mk : u32 -> node / alloc, fail oom :=
+      | n -> node (n := n, b := box n)
+
+    let read : () -> u32 / alloc, fail oom, fail bounds :=
+      | () -> (
+        let f := (
+          let xs := [mk 3, mk 7];
+          let s : slice node := xs[0..2];
+          (| () -> s[1].n)
+        );
+        f ()
+      )
+
+    let main :=
+      | () -> with attempt (read ())
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (
+    status := pass,
+    value := "ok 7",
+    drops := ("read", "read", "read", "read"),
+    destroys := ("node", "box", "node", "box"),
+    native := pass,
+  ),
+)
+
+// Each call drops the box that the one before it left in the element.
+let lent_twice := (
+  id := "TYP.ARRAY.330",
+  source := raw """
+    let node := (
+      n : u32,
+      b : box u32
+    )
+
+    let mk : u32 -> node / alloc, fail oom :=
+      | n -> node (n := n, b := box n)
+
+    let peek : ref (box u32) -> u32 :=
+      | (box n) -> n
+
+    let set : mut node -> u32 -> () / state, alloc, fail oom :=
+      | x k -> (
+        x.n := k;
+        x.b := box k;
+      )
+
+    let main :=
+      | () -> (
+        let xs := mut [mk 3, mk 7];
+        set xs[1] 4;
+        set xs[1] 5;
+        xs[1].n * 10 + peek xs[1].b
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (
+    status := pass,
+    value := "55",
+    drops := ("set", "set", "main", "main", "main", "main"),
+    destroys := ("box", "box", "node", "box", "node", "box"),
+    native := pass,
+  ),
+)
