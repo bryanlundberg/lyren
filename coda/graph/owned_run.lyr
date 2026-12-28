@@ -1,0 +1,349 @@
+// What the instructions and endings for owned memory do in a run. The objects are in
+// owned_heap.lyr. A `state` is nothing here, so `split`, `merge`, `share` and `unshare` only
+// define one, and an atomic access is a plain one: no state can go to another thread.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes)
+let env.package.graph.places
+
+let env.package.graph.cells
+
+let env.package.graph.names
+
+let env.package.graph.code
+
+let env.package.graph.orders
+
+let env.package.graph.number
+
+let env.package.graph.atomics
+
+let env.package.graph.state
+
+let env.package.graph.stack.(
+  enter,
+  follow,
+  move,
+  operands,
+  out_of_room,
+  outcome,
+  returned,
+  trapped,
+  value,
+)
+
+let env.package.graph.owned_code
+
+let env.package.graph.owned_heap
+
+let env.package.graph.owned_heap.(outside, reached)
+
+// The place of the value that a cell names.
+let named : bytes -> u32 -> u32 -> u32 :=
+  | b frame at -> cells.load b at |> value frame
+
+let word : bytes -> u32 -> u32 -> u32 :=
+  | b frame at -> named b frame at |> cells.load4 b
+
+let upper : bytes -> u32 -> u32 -> u32 :=
+  | b frame at -> named b frame at + 4 |> cells.load4 b
+
+// Do an instruction, whose first value is `next`. It is done if the outcome is `returned`.
+// The number says for how many more transitions it counts.
+let {pub} instruction : bytes -> u32 -> u32 -> u32 -> (outcome, u32) :=
+  | b frame at next -> (
+    let op := code.operation b at;
+    let to := value frame next;
+    match op with
+      | 144 -> slot b frame at to
+      | 145 -> named b frame (at + 4)
+        |> owned_heap.free b frame (named b frame (at + 2))
+        |> held 0
+      | 146 -> offset b frame at to
+      | 147 -> (
+        let (low, high) := named b frame (at + 2) |> owned_heap.address b;
+        set b to low high
+      )
+      | 148 -> load b frame at to
+      | 149 -> store b frame at
+      | 150 -> copy b frame at
+      | 151 -> fill b frame at
+      | 152 -> copy_in  b frame at
+      | 153 -> copy_out b frame at
+      | 154 -> match owned_heap.bytes_at b (named b frame (at + 4))
+        (word b frame (at + 6)) (upper b frame (at + 6)) with
+        | outside   -> (trapped,  0)
+        | reached _ -> (returned, 0)
+      | _ when owned_code.is_atomic op -> atomic b frame op at to
+      | _                              -> (returned, 0)
+  )
+
+let held : u32 -> bool -> (outcome, u32) :=
+  | more is_fine -> match is_fine with
+    | false -> (trapped, 0)
+    | true  -> (returned, more)
+
+// Define a number.
+let set : bytes -> u32 -> u32 -> u32 -> (outcome, u32) :=
+  | b to low high -> (
+    let _ := cells.store4 b to low;
+    let _ := cells.store4 b (to + 4) high;
+    (returned, 0)
+  )
+
+// So many transitions for a walk over bytes.
+let walked : u32 -> u32 :=
+  | extent -> (extent + 7) / 8
+
+let slot : bytes -> u32 -> u32 -> u32 -> (outcome, u32) :=
+  | b frame at to -> (
+    let extent := cells.load4 b (at + 2);
+    let n      := cells.load4 b (at + 6) |> owned_heap.slot b frame extent;
+    match n with
+      | 0 -> (out_of_room, 0)
+      | _ -> (
+        let _ := owned_heap.point b n to;
+        let _ := owned_heap.point b n (to + 8);
+        (returned, extent / 64)
+      )
+  )
+
+let offset : bytes -> u32 -> u32 -> u32 -> (outcome, u32) :=
+  | b frame at to -> (
+    let from := named b frame (at + 2);
+    let (low, high) := number.plus (cells.load4 b from) (cells.load4 b (from + 4))
+      (word b frame (at + 4)) (upper b frame (at + 4));
+    let high_from := from + state.above;
+    let _         := cells.copy b high_from (high_from + 8) (to + state.above);
+    set b to low high
+  )
+
+// The bytes of an access: i8, i16, i32, i64, f32, f64 and v128.
+let bytes_of : u32 -> u32 :=
+  | width -> match width with
+    | 0 -> 1
+    | 1 -> 2
+    | 2 -> 4
+    | 4 -> 4
+    | 6 -> 16
+    | _ -> 8
+
+let load : bytes -> u32 -> u32 -> u32 -> (outcome, u32) :=
+  | b frame at to -> (
+    let extent := owned_code.width b at |> bytes_of;
+    let place  := cells.load4 b (at + 2)
+      |> owned_heap.number_at b (named b frame (at + 6)) extent;
+    match place with
+      | outside -> (trapped, 0)
+      | reached from -> match owned_heap.are_written b from extent with
+        | false -> (trapped, 0)
+        | true  -> (
+          let _ := cells.store4 b to 0;
+          let _ := cells.store4 b (to + 4) 0;
+          let _ := match extent with
+            | 16 -> cells.copy b (from + 8) (from + 16) (to + state.above)
+            | _  -> 0;
+          let _ := state.move b to from (at_most_eight extent);
+          (returned, 0)
+        )
+    )
+
+let at_most_eight : u32 -> u32 :=
+  | extent -> match extent with
+    | 16 -> 8
+    | _  -> extent
+
+let store : bytes -> u32 -> u32 -> (outcome, u32) :=
+  | b frame at -> (
+    let extent := owned_code.width b at |> bytes_of;
+    let place  := cells.load4 b (at + 2)
+      |> owned_heap.number_at b (named b frame (at + 6)) extent;
+    match place with
+      | outside    -> (trapped, 0)
+      | reached to -> (
+        let from := named b frame (at + 8);
+        let _    := match extent with
+          | 16 -> cells.copy b (from + state.above) (from + state.above + 8) (to + 8)
+          | _  -> 0;
+        let _ := state.move b to from (at_most_eight extent);
+        let _ := owned_heap.set_written b to extent;
+        (returned, 0)
+      )
+  )
+
+// The bytes that the pointer and the amount of an instruction name.
+let part : bytes -> u32 -> u32 -> u32 -> owned_heap.reach :=
+  | b frame pointer amount -> owned_heap.bytes_at b (named b frame pointer)
+    (word b frame amount) (upper b frame amount)
+
+let copy : bytes -> u32 -> u32 -> (outcome, u32) :=
+  | b frame at -> match part b frame (at + 2) (at + 6) with
+    | outside    -> (trapped, 0)
+    | reached to -> match part b frame (at + 4) (at + 6) with
+      | outside -> (trapped, 0)
+      | reached from -> (
+        let extent := word b frame (at + 6);
+        match owned_heap.are_written b from extent with
+          | false -> (trapped, 0)
+          | true  -> written b to from extent
+      )
+
+// Move bytes that have a value into an object.
+let written : bytes -> u32 -> u32 -> u32 -> (outcome, u32) :=
+  | b to from extent -> (
+    let _ := state.move b to from extent;
+    let _ := owned_heap.set_written b to extent;
+    (returned, walked extent)
+  )
+
+let fill : bytes -> u32 -> u32 -> (outcome, u32) :=
+  | b frame at -> match part b frame (at + 2) (at + 6) with
+    | outside    -> (trapped, 0)
+    | reached to -> (
+      let extent := word b frame (at + 6);
+      let _      := word b frame (at + 4) % 256 * 16843009
+        |> state.fill b to (to + extent);
+      let _ := owned_heap.set_written b to extent;
+      (returned, walked extent)
+    )
+
+let copy_in : bytes -> u32 -> u32 -> (outcome, u32) :=
+  | b frame at -> match part b frame (at + 4) (at + 6) with
+    | outside -> (trapped, 0)
+    | reached from -> (
+      let extent := word b frame (at + 6);
+      let to     := word b frame (at + 2);
+      match state.holds b to extent with
+        | false -> (trapped, 0)
+        | true  -> match owned_heap.are_written b from extent with
+          | false -> (trapped, 0)
+          | true  -> (
+            let _ := state.move b (state.memory + to) from extent;
+            (returned, walked extent)
+          )
+    )
+
+let copy_out : bytes -> u32 -> u32 -> (outcome, u32) :=
+  | b frame at -> match part b frame (at + 2) (at + 6) with
+    | outside    -> (trapped, 0)
+    | reached to -> (
+      let extent := word b frame (at + 6);
+      let from   := word b frame (at + 4);
+      match state.holds b from extent with
+        | false -> (trapped, 0)
+        | true  -> written b to (state.memory + from) extent
+    )
+
+let atomic : bytes -> u32 -> u32 -> u32 -> u32 -> (outcome, u32) :=
+  | b frame op at to -> (
+    let terms  := cells.load b (at + 2);
+    let extent := orders.extent terms;
+    match owned_heap.number_at b (named b frame (at + 4)) extent extent with
+      | outside -> (trapped, 0)
+      | reached place -> match owned_heap.are_written b place extent with
+        | false -> (trapped, 0)
+        | true  -> (
+          let y     := value_or_0 b frame op 0 at;
+          let z     := value_or_0 b frame op 1 at;
+          let plain := op - orders.above_flat;
+          let (_, low, high, wrote) := atomics.access b plain terms place
+            (cells.load4 b y) (cells.load4 b (y + 4))
+            (cells.load4 b z) (cells.load4 b (z + 4));
+          atomic_given b op to low high wrote
+        )
+    )
+
+// The place of word k of an atomic form, or of its pointer if it has fewer.
+let value_or_0 : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b frame op k at -> match op - owned_code.atomic_load with
+    | taken when k < taken -> match taken with
+      | 3            -> named b frame (at + 6 + 2 * k)
+      | _ when k = 0 -> named b frame (at + 6)
+      | _            -> named b frame (at + 4)
+    | _                    -> named b frame (at + 4)
+
+let atomic_given : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> (outcome, u32) :=
+  | b op to low high wrote -> match op with
+    | 161 -> (returned, 0)
+    | 163 -> (
+      let _ := set b (to + 8) wrote 0;
+      set b to low high
+    )
+    | _   -> set b to low high
+
+// Do an ending as `ending` in run.lyr says it.
+let {pub} ending : bytes -> u32 -> u32 -> u32 -> (outcome, u32, u32, u32, u32) :=
+  | b frame op at -> match op with
+    | 156 -> allocated b frame at
+    | 157 -> return_as b frame (cells.load b (at + 2)) (at + 4)
+    | _   -> invoke b frame at
+
+// The edge for an object brings its pointer, its owner and a state behind its own values,
+// and the other one only a state.
+let allocated : bytes -> u32 -> u32 -> (outcome, u32, u32, u32, u32) :=
+  | b frame at -> (
+    let n := cells.load4 b (at + 4)
+      |> owned_heap.allocate b (word b frame (at + 2)) (upper b frame (at + 2));
+    let good := at + 10;
+    match n with
+      | 0 -> (
+        let (start, next, count) := code.after_edge b good |> follow b frame;
+        (returned, frame, start, next + 1, count)
+      )
+      | _ -> (
+        let (start, next, count) := follow b frame good;
+        let _ := value frame next |> owned_heap.point b n;
+        let _ := value frame (next + 1) |> owned_heap.point b n;
+        (returned, frame, start, next + 3, count + word b frame (at + 2) / 64)
+      )
+  )
+
+// The frame of an `invoke` keeps the place of that, so the outcome finds its edge there. The
+// edge brings the values of the caller first and the results behind them.
+let return_as : bytes -> u32 -> u32 -> u32 -> (outcome, u32, u32, u32, u32) :=
+  | b frame k list -> (
+    let _      := owned_heap.leave b frame;
+    let caller := cells.load4 b frame;
+    let count  := cells.load  b list;
+    match caller with
+      | 0 -> (
+        let _ := operands b frame list state.spare;
+        let _ := cells.store4 b owned_heap.outcome k;
+        (returned, 0, 0, 0, 0)
+      )
+      | _ -> (
+        let (one, left) := cells.load4 b (frame + 4) |> code.first_edge b;
+        let edge  := nth_edge b one left k;
+        let row   := state.rows + 6 * (cells.load b (caller + 10) + cells.load b edge);
+        let first := cells.load b (row  + 4);
+        let given := cells.load b (edge + 2);
+        let _     := operands b caller (edge + 2) state.spare;
+        let _     := operands b frame list (state.spare + 8 * given);
+        let _     := value caller first |> move b state.spare (given + count);
+        (returned, caller, cells.load4 b row, first + given + count, given + count)
+      )
+  )
+
+let nth_edge : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b edge left k -> match k with
+    | 0 -> edge
+    | _ -> (
+      let (next, behind) := code.next_edge b edge left;
+      nth_edge b next behind (k - 1)
+    )
+
+let invoke : bytes -> u32 -> u32 -> (outcome, u32, u32, u32, u32) :=
+  | b frame at -> (
+    let new := cells.load4 b (frame + 12);
+    let n   := cells.load  b (at    + 2);
+    match enter b n new frame with
+      | places.overflows -> (out_of_room, 0, 0, 0, 0)
+      | places.fits -> (
+        let count := cells.load b (at + 4);
+        let _     := value new 0 |> operands b frame (at + 4);
+        let _     := cells.store4 b new frame;
+        let _     := cells.store4 b (new + 4) at;
+        let row   := state.rows + 6 * names.mark b n;
+        (returned, new, cells.load4 b row, count, count)
+      )
+  )

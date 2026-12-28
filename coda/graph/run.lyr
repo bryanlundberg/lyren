@@ -39,33 +39,35 @@ let env.package.graph.threads
 
 let env.package.graph.races
 
-// A race has the address of its first byte.
-let {pub} outcome := (
-  | returned
-  | trapped
-  | stopped u32
-  | exhausted
-  | out_of_fuel
-  | out_of_room
-  | out_of_streams
-  | raced   u32
+let env.package.graph.stack.(choose, enter, follow, move, operands, value)
+
+let env.package.graph.stack.(
+  exhausted,
+  out_of_fuel,
+  out_of_room,
+  out_of_streams,
+  outcome,
+  raced,
+  returned,
+  stopped,
+  trapped,
 )
 
-// A frame starts with sixteen bytes and has eight for each value.
-//
-//   0  the frame of the caller, or 0
-//   4  the place where the caller goes on
-//   8  the value of the caller that takes the first result
-//   10 the row of the function's first block
-//   12 the end of the frame
-let value : u32 -> u32 -> u32 :=
-  | frame n -> frame + 16 + 8 * n
+let env.package.graph.owned_check
+
+let env.package.graph.owned_code
+
+let env.package.graph.owned_heap
+
+let env.package.graph.owned_run
 
 // Check every function and give each of its blocks a row, if there is room
-// for them and for the memory of the module.
-let {pub} link : bytes -> places.space :=
-  | b -> match cells.load4 b places.memory with
+// for them and for the memory of the module. The rules of ownership can look at so many
+// grants.
+let {pub} link : bytes -> u32 -> places.space :=
+  | b grants -> match cells.load4 b places.memory with
     | _ when state.page_room b < cells.load4 b places.memory -> places.overflows
+    | _ when state.has_objects b -> link_from b (owned_check.front b grants) 0
     | _ -> (
       let _ := check.data    b;
       let _ := check.foreign b;
@@ -77,7 +79,9 @@ let link_from : bytes -> u32 -> u32 -> places.space :=
   | b at first -> match at with
     | _ when at = cells.load4 b places.code_end -> places.fits
     | _ -> (
-      let next  := check.loaded b at;
+      let next := match state.has_objects b with
+        | true  -> owned_check.function b at
+        | false -> check.loaded b at;
       let count := code.blocks b at |> cells.load b;
       let name  := cells.load b at;
       match state.row_room with
@@ -99,22 +103,6 @@ let note : bytes -> u32 -> u32 -> u32 -> u32 :=
       let _   := flow.first_value b n |> cells.store b (row + 4);
       note b (n + 1) count first
     )
-
-// Give function n its frame at a place. The caller's parts are set apart. The first frame
-// may start right at the end of the room that `near`, a frame of the same thread, has.
-let enter : bytes -> u32 -> u32 -> u32 -> places.space :=
-  | b n frame near -> (
-    let end := names.values b n |> value frame;
-    match end with
-      | _ when state.room_end b near < end -> places.overflows
-      | _ -> (
-        let _ := names.mark b n |> cells.store b (frame + 10);
-        let _ := cells.store4 b (frame + 12) end;
-        places.fits
-      )
-  )
-
-let {pub} first_input := value state.stack 0
 
 // A tool can do only so much work, and a transition that takes long counts for
 // several there. The fuel of a request counts each one once. These are the
@@ -335,13 +323,30 @@ let step : bytes -> u32 -> u32 -> u32 -> u32 -> outcome :=
             | false -> trapped
             | true  -> step b (fuel - 1) frame (at + 4) next
         )
-        | words.formless   -> (
-          let (end, to, start, first, more) := ending b frame op at;
-          match to with
-            | 0 -> end
-            | _ -> step b (pay b fuel more) to start first
-        )
+        | words.formless   -> match owned_code.is_instruction op with
+          | true  -> on_objects b fuel frame next at
+          | false -> at_end b fuel frame op at
     )
+
+let at_end : bytes -> u32 -> u32 -> u32 -> u32 -> outcome :=
+  | b fuel frame op at -> (
+    let (end, to, start, first, more) := ending b frame op at;
+    match to with
+      | 0 -> end
+      | _ -> step b (pay b fuel more) to start first
+  )
+
+// An instruction for owned memory.
+let on_objects : bytes -> u32 -> u32 -> u32 -> u32 -> outcome :=
+  | b fuel frame next at -> (
+    let (end, more) := owned_run.instruction b frame at next;
+    match end with
+      | returned -> (
+        let (behind, first) := code.step b at next;
+        step b (pay b fuel more) frame behind first
+      )
+      | _        -> end
+  )
 
 // The place of input k of an operation on vectors, or 0 if it takes fewer.
 let nth_value : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
@@ -562,8 +567,11 @@ let half : u32 -> u32 :=
 // transitions the ending counts for. A frame of 0 means that the run is over,
 // and only then the outcome counts.
 let ending : bytes -> u32 -> u32 -> u32 -> (outcome, u32, u32, u32, u32) :=
-  | b frame op at -> match words.ending_of op with
+  | b frame op at -> match op - owned_code.allocate with
+    | _ when op - owned_code.allocate < 4 -> owned_run.ending b frame op at
+    | _ -> match words.ending_of op with
       | words.return   -> (
+        let _      := owned_heap.leave b frame;
         let caller := cells.load4 b frame;
         match caller with
           | 0 -> (
@@ -597,6 +605,7 @@ let ending : bytes -> u32 -> u32 -> u32 -> (outcome, u32, u32, u32, u32) :=
 // Function n goes on in the frame, with the inputs of a list.
 let replace : bytes -> u32 -> u32 -> u32 -> (outcome, u32, u32, u32, u32) :=
   | b frame n list -> (
+    let _ := owned_heap.leave b frame;
     let _ := operands b frame list state.spare;
     match enter b n frame frame with
       | places.fits -> (
@@ -607,51 +616,3 @@ let replace : bytes -> u32 -> u32 -> u32 -> (outcome, u32, u32, u32, u32) :=
       )
       | places.overflows -> (out_of_room, 0, 0, 0, 0)
   )
-
-// Copy the values that a list names to a place outside of the frame.
-let operands : bytes -> u32 -> u32 -> u32 -> u32 :=
-  | b frame list to -> (
-    let stop := code.after_list b list;
-    let _    := match state.has_vectors b with
-      | true  ->
-        operands_from b (frame + state.above) (list + 2) stop (to + state.above)
-      | false -> 0;
-    operands_from b frame (list + 2) stop to
-  )
-
-let operands_from : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | b frame at stop to -> match at with
-    | _ when at = stop -> 0
-    | _ -> (
-      let from := cells.load b at |> value frame;
-      let _    := cells.store4 b to (cells.load4 b from);
-      let _    := cells.store4 b (to + 4) (cells.load4 b (from + 4));
-      operands_from b frame (at + 2) stop (to + 8)
-    )
-
-// Copy so many values from outside of a frame.
-let move : bytes -> u32 -> u32 -> u32 -> u32 :=
-  | b from count to -> (
-    let _ := vectors.lift b from count to;
-    cells.copy b from (from + 8 * count) to
-  )
-
-// Take an edge. All its operands are read before an input of the target is
-// written, since the target may be the block itself. Return its first
-// instruction, the value that this one defines and the number of operands.
-let follow : bytes -> u32 -> u32 -> (u32, u32, u32) :=
-  | b frame edge -> (
-    let row   := state.rows + 6 * (cells.load b (frame + 10) + cells.load b edge);
-    let first := cells.load b (row  + 4);
-    let count := cells.load b (edge + 2);
-    let _     := operands b frame (edge + 2) state.spare;
-    let _     := value frame first |> move b state.spare count;
-    (cells.load4 b row, first + count, count)
-  )
-
-// Return the edge for a key and the number of cases that nobody looked at.
-let choose : bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
-  | b key at left -> match left with
-    | 0 -> (at, 0)
-    | _ when cells.load4 b at = key -> (at + 4, left)
-    | _ -> choose b key (code.after_edge b (at + 4)) (left - 1)

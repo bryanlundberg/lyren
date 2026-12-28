@@ -89,9 +89,10 @@ x86-64 Linux and aarch64 macOS. The others run programs so far.
 
 The [F2 tools](ownership/README.md) check who owns each byte, before a program runs. They
 refuse a use after `free`, a read of bytes that nobody wrote and a leak. What
-they accept they can run, or lower to Wire v1. The profile is
+they accept they can lower to Wire v1. The profile is
 [proposed](.x/spec/ownership.md). `verify` of the graph has [the same
-rules](graph/owned.md) for both formats, and the other tools refuse its forms.
+rules](graph/owned.md) for both formats, and `evaluate` runs such a module. The tools that
+change or compile a graph refuse its forms.
 
 ## How Lyren uses it
 
@@ -171,7 +172,7 @@ add a case.
 | [Processors](arch/README.md) | The instructions of each processor, and measurements |
 | [Systems](system/README.md) | How programs start, end and ask for something |
 | [Components](component/README.md) | A module as a component of the Component Model, with what its world reaches and no more |
-| [Owned memory](ownership/README.md) | The verifier, the interpreter and the lowerer of F2 |
+| [Owned memory](ownership/README.md) | An older verifier and the lowerer of F2 |
 | [Proofs of rules](rules/README.md) | Which rewrites have a proof, and how to check it |
 | [Optimizations](optimizations.md) | What exists, what is missing and in which order it comes |
 | [Specification](.x/spec/README.md#status) | Which [profiles](.x/spec/extensions.md) are settled and what is still proposed |
@@ -188,7 +189,7 @@ the changed file, and reads only the configuration that changed.
 | `coda/lift` | `graph` | `lift` |
 | `coda/component` | `graph` | `compile_component` |
 | `coda/machine`, `coda/machine/flagless` | `graph` | |
-| `coda/ownership` | Nothing | `verify`, `evaluate`, `lower` |
+| `coda/ownership` | Nothing | `verify`, `lower` |
 | `coda/system`, with one package for each system | `graph`, `machine` | |
 | `coda/arch`, with one package for each processor | `graph`, `machine`, `system` | |
 | `coda/targets` | `graph`, `machine`, `system`, `arch` | One for each [target](targets/README.md), `exports` and `spots` |

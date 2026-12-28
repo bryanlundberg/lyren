@@ -1,12 +1,12 @@
 # F2 owned-memory verification, evaluation and lowering suite
 
 [Suite 82](replay.lyr) checks the standalone F2 owned-memory verifier
-([`//coda/ownership:verify`](../../../../coda/ownership/README.md)), reference
-interpreter (`//coda/ownership:evaluate`) and Wire v1 lowerer
-(`//coda/ownership:lower`) against all fifteen scenarios `F2.01` through
-`F2.15` of [coda/.x/tests/ownership.md](../../../../coda/.x/tests/ownership.md),
-plus execution, OOM, charge, bridge, slot-promotion, heap-reuse and trap
-controls.
+([`//coda/ownership:verify`](../../../../coda/ownership/README.md)), its Wire v1
+lowerer (`//coda/ownership:lower`), and the verifier and
+[interpreter](../../../../coda/graph/owned.md#in-the-interpreter) of the graph
+against all fifteen scenarios `F2.01` through `F2.15` of
+[coda/.x/tests/ownership.md](../../../../coda/.x/tests/ownership.md), plus
+execution, OOM, charge, bridge, slot-promotion, heap-reuse and trap controls.
 
 Each line of [cases.txt](cases.txt) has four columns:
 
@@ -19,8 +19,8 @@ NAME | MODULE | EXPECT_OWN | EXPECT_GRAPH
   (`valid` for exit status 0 with silent stdout, or an exact refusal line with
   exit status 1).
 - `EXPECT_GRAPH` is the exact answer of `coda/graph:verify`, which has the
-  [rules](../../../../coda/graph/owned.md) too, about the module in either format. It only differs for the pairs
-  of `F2.15`, which are no module.
+  [rules](../../../../coda/graph/owned.md) too, about the module in either
+  format. It only differs for the pairs of `F2.15`, which are no module.
 - Every `valid` single-module case is also lowered by `//coda/ownership:lower`
   to Wire v1 JSON, verified by `//coda/graph:verify`, optimized by
   `//coda/graph:optimize` and re-verified. Invalid F2 modules are confirmed to
@@ -68,7 +68,7 @@ NAME | MODULE | REQUEST | ANSWER
   OOM edges, overlapping `copy_at`/`fill_at`/`address`, `copy_in`/`copy_out`
   flat-memory bridge, `invoke`/`return_as`/`tail`, `spend`/`enter`/`leave`/`room`,
   stream I/O, fuel exhaustion and explicit traps) through
-  `//coda/ownership:evaluate`.
+  `//coda/graph:evaluate`, in both formats.
 - Every deterministic scalar-export run without `@ALLOCS` is differentially
   checked against `//coda/ownership:lower` -> `//coda/graph:evaluate` both
   before and after `//coda/graph:optimize`.
@@ -83,7 +83,7 @@ NAME | MODULE | REQUEST | ANSWER
 calls a function whose inputs, body and results are drawn. A simple model steers the draw,
 which believes that two names are two objects. So each verifier accepts about a fifth of
 the modules, and many of the others are nearly right. An accepted one runs in
-`eval_unchecked`, the evaluator without its verifier. No drawn module can reach a `trap`
+`eval_unchecked`, the interpreter without the rules of ownership. No drawn module can reach a `trap`
 of its own, so one that traps shows a hole in a verifier. The number in the message is the
 input of `draw.lyr` for that module.
 
@@ -91,7 +91,7 @@ An `s` in front of the number adds `share`, `unshare`, atomic access and shared 
 types. An `e` writes that same module without them: a shared grant is exclusive there and an
 atomic access is a plain one. Rules that let a program reach memory which is gone or never
 written would do so in both. So of 700 such pairs each second one has to be valid if the
-first one is, and has to run without a trap. [drawn.lyr](drawn.lyr) has the loops for all
+first one is, and both have to run without a trap. [drawn.lyr](drawn.lyr) has the loops for all
 drawn modules.
 
 [draw_foreign.lyr](draw_foreign.lyr) does the same for calls of imports. Its `main` opens two
@@ -101,7 +101,7 @@ in their place that end each object whose owner they keep. Without any one of th
 [imports](../../../../coda/graph/owned.md#imports) that name an object, some of the 1100
 modules trap. The standalone verifier is not held to these, since it accepts such ones.
 
-The suite also confirms that `//coda/ownership:evaluate` refuses invalid F2
+The suite also confirms that `//coda/graph:evaluate` refuses invalid F2
 modules before executing them, runs a bypassed-verifier mutant (`eval_unchecked`)
 to prove the runtime object table traps directly on generation mismatch,
 uninitialized reads, frame-exit `slot` escape, out-of-bounds offsets and

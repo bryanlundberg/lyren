@@ -1,0 +1,332 @@
+// The objects of a run with owned memory. The verifier has shown that no access goes wrong,
+// and here each one is looked at again: whether the object is there, whether it is the one
+// that the pointer was made for, its size and alignment, and which bytes have a value.
+//
+// A pointer has its offset in the lower eight bytes. In the upper ones it has the number of
+// the object's row, or 0, and that of the object. No two objects of a run have the same
+// number, but one can take the row of another that has ended. An owner is a pointer to the
+// first byte, and a state has zeros.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes, get, put)
+let env.package.graph.places
+
+let env.package.graph.cells
+
+let env.package.graph.state
+
+let env.package.graph.number
+
+// How many rows have been in use, how many objects `alloc` has made and can make, the
+// number of the last object, the end of the bytes in use, the row of `alloc` that ended
+// last, and the number of the outcome that the run has ended with.
+let rows_used     := state.objects
+
+let made          := state.objects + 4
+
+let most_made     := state.objects + 8
+
+let last_object   := state.objects + 12
+
+let bytes_used    := state.objects + 16
+
+let first_ended   := state.objects + 20
+
+let {pub} outcome := state.objects + 24
+
+// The results of a function with several outcomes, see owned_entry.lyr.
+let {pub} results      := state.objects + 64
+
+let {pub} results_room := 8128
+
+// A row for each object, the bytes of all, and a byte for each of these that says whether
+// it has a value.
+//
+//   0   whether the object is there
+//   4   its number
+//   8   its size
+//   12  its alignment
+//   16  where its bytes begin
+//   20  what ends it
+//   24  the row of the `slot` before it in the same frame, or of the `alloc` that ended
+//       before it
+//   28  the frame of a `slot`
+let rows            := state.objects + 8192
+
+let row_room        := 4096
+
+let contents        := rows + 32 * row_room
+
+let byte_room       := 524288
+
+let has_values      := contents + byte_room
+
+let {pub} by_free   := 1
+
+let {pub} by_frame  := 2
+
+let {pub} by_caller := 3
+
+// The run may make so many objects with `alloc`.
+let {pub} begin : bytes -> u32 -> u32 :=
+  | b most -> cells.store4 b most_made most
+
+let row : u32 -> u32 :=
+  | n -> rows + 32 * (n - 1)
+
+// Make an object. Return its row, or 0 if there is no room.
+let {pub} make : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b extent align end -> (
+    let n := cells.load4 b rows_used + 1;
+    match row_room < n with
+      | true  -> 0
+      | false -> match room_for b extent align with
+        | false -> 0
+        | true  -> (
+          let _ := cells.store4 b rows_used n;
+          let _ := take_bytes b n extent align;
+          fill_row b n extent align end
+        )
+    )
+
+// An object with a greater alignment than there are bytes can only be the first one.
+let start : bytes -> u32 -> u32 :=
+  | b align -> (
+    let used := cells.load4 b bytes_used;
+    match used % align with
+      | 0 -> used
+      | _ -> used + align - used % align
+  )
+
+let room_for : bytes -> u32 -> u32 -> bool :=
+  | b extent align -> match byte_room < start b align with
+    | true  -> false
+    | false -> extent < byte_room - start b align + 1
+
+let take_bytes : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b n extent align -> (
+    let at := start b align;
+    let _  := cells.store4 b (row n + 16) at;
+    cells.store4 b bytes_used (at + extent)
+  )
+
+let fill_row : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b n extent align end -> (
+    let at     := row n;
+    let object := cells.load4 b last_object + 1;
+    let first  := has_values + cells.load4 b (at + 16);
+    let _      := cells.store4 b last_object object;
+    let _      := cells.store4 b at 1;
+    let _      := cells.store4 b (at + 4)  object;
+    let _      := cells.store4 b (at + 8)  extent;
+    let _      := cells.store4 b (at + 12) align;
+    let _      := cells.store4 b (at + 20) end;
+    let _      := cells.clear b first (first + extent / 4 * 4);
+    let _      := mark b (first + extent / 4 * 4) (first + extent) 0;
+    n
+  )
+
+// Make an object for `alloc`, or give 0 if the run may have no more. It takes the place of
+// the one that ended last if it fits, so a pointer that is too old meets a new object.
+let {pub} allocate : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b low high align -> match high with
+    | 0 -> match cells.load4 b made < cells.load4 b most_made with
+      | false -> 0
+      | true  -> (
+        let n := again b low align;
+        let _ := match n with
+          | 0 -> 0
+          | _ -> cells.store4 b made (cells.load4 b made + 1);
+        n
+      )
+    | _ -> 0
+
+let again : bytes -> u32 -> u32 -> u32 :=
+  | b extent align -> (
+    let n := cells.load4 b first_ended;
+    match n with
+      | 0 -> make b extent align by_free
+      | _ -> match fits b n extent align with
+        | true  -> renewed b n extent align
+        | false -> match room_for b extent align with
+          | false -> 0
+          | true  -> (
+            let _ := take_bytes b n extent align;
+            renewed b n extent align
+          )
+    )
+
+let fits : bytes -> u32 -> u32 -> u32 -> bool :=
+  | b n extent align -> match cells.load4 b (row n + 8) < extent with
+    | true  -> false
+    | false -> cells.load4 b (row n + 16) % align = 0
+
+let renewed : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b n extent align -> (
+    let _ := cells.load4 b (row n + 24) |> cells.store4 b first_ended;
+    fill_row b n extent align by_free
+  )
+
+// Make an object that ends with a frame. Its row is the first one of the frame then.
+let {pub} slot : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b frame extent align -> (
+    let n := make b extent align by_frame;
+    match n with
+      | 0 -> 0
+      | _ -> (
+        let first := frame + state.above;
+        let _     := cells.load4 b first |> cells.store4 b (row n + 24);
+        let _     := cells.store4 b (row n + 28) frame;
+        let _     := cells.store4 b first n;
+        n
+      )
+  )
+
+// Write a pointer to the first byte of an object, or its owner.
+let {pub} point : bytes -> u32 -> u32 -> u32 :=
+  | b n to -> (
+    let _ := cells.store4 b to 0;
+    let _ := cells.store4 b (to + 4) 0;
+    let _ := cells.store4 b (to + state.above) n;
+    cells.load4 b (row n + 4) |> cells.store4 b (to + state.above + 4)
+  )
+
+// The same for the owner of the object that a pointer names, with what ends it.
+let {pub} own : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b end to pointer -> (
+    let n := cells.load4 b (pointer + state.above);
+    let _ := cells.store4 b (row n + 20) end;
+    point b n to
+  )
+
+// These bytes of a new object have a value, which is 0.
+let {pub} with_values : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b from extent pointer -> (
+    let n := cells.load4 b (pointer + state.above);
+    set_written b (contents + cells.load4 b (row n + 16) + from) extent
+  )
+
+// The row of the object that a pointer or an owner names, or 0 if it has ended.
+let live : bytes -> u32 -> u32 :=
+  | b pointer -> (
+    let n := cells.load4 b (pointer + state.above);
+    match n with
+      | 0 -> 0
+      | _ -> match cells.load4 b (row n) with
+        | 0 -> 0
+        | _ -> match cells.load4 b (pointer + state.above + 4) with
+          | object when object = cells.load4 b (row n + 4) -> n
+          | _                                              -> 0
+    )
+
+// What an access finds: its bytes, or a reason to trap. An access to no bytes touches
+// nothing, so it has no reason.
+let {pub} reach := (
+  | reached u32
+  | outside
+)
+
+let {pub} bytes_at : bytes -> u32 -> u32 -> u32 -> reach :=
+  | b pointer extent high -> match extent + high with
+    | 0 when extent = 0 -> reached contents
+    | _ when 0 < high   -> outside
+    | _ -> (
+      let n := live b pointer;
+      match n with
+        | 0 -> outside
+        | _ -> match cells.load4 b (pointer + 4) with
+          | 0 -> within b n (cells.load4 b pointer) extent
+          | _ -> outside
+      )
+
+let within : bytes -> u32 -> u32 -> u32 -> reach :=
+  | b n offset extent -> match cells.load4 b (row n + 8) with
+    | has when has < offset -> outside
+    | has when extent < has - offset + 1 ->
+      reached (contents + cells.load4 b (row n + 16) + offset)
+    | _                                  -> outside
+
+// The same for an access to a number of this many bytes that wants an alignment.
+let {pub} number_at : bytes -> u32 -> u32 -> u32 -> reach :=
+  | b pointer extent align -> match bytes_at b pointer extent 0 with
+    | outside    -> outside
+    | reached at -> (
+      let n := cells.load4 b (pointer + state.above);
+      match cells.load4 b (row n + 12) < align with
+        | true  -> outside
+        | false -> match cells.load4 b pointer % align with
+          | 0 -> reached at
+          | _ -> outside
+      )
+
+// Whether all of these bytes have a value.
+let {pub} are_written : bytes -> u32 -> u32 -> bool :=
+  | b at extent -> all_written b (at + byte_room) (at + byte_room + extent)
+
+let all_written : bytes -> u32 -> u32 -> bool :=
+  | b at stop -> match at with
+    | _ when at = stop -> true
+    | _ -> match get (b, at) with
+      | 0 -> false
+      | _ -> all_written b (at + 1) stop
+
+let {pub} set_written : bytes -> u32 -> u32 -> u32 :=
+  | b at extent -> mark b (at + byte_room) (at + byte_room + extent) 1
+
+let mark : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b at stop x -> match at with
+    | _ when at = stop -> 0
+    | _ -> (
+      let _ := put (b, at, x);
+      mark b (at + 1) stop x
+    )
+
+// End an object if the pointer and the owner are its own and nothing else ends it.
+let {pub} free : bytes -> u32 -> u32 -> u32 -> bool :=
+  | b frame pointer owner -> (
+    let n := live b owner;
+    match n with
+      | 0 -> false
+      | _ when live b pointer = n -> match cells.load4 b pointer with
+        | 0 when cells.load4 b (pointer + 4) = 0 -> ended b frame n
+        | _                                      -> false
+      | _                         -> false
+    )
+
+let ended : bytes -> u32 -> u32 -> bool :=
+  | b frame n -> match cells.load4 b (row n + 20) with
+    | 1 -> (
+      let _ := cells.store4 b (row n) 0;
+      let _ := cells.load4 b first_ended |> cells.store4 b (row n + 24);
+      let _ := cells.store4 b first_ended n;
+      true
+    )
+    | 2 when cells.load4 b (row n + 28) = frame -> (
+      let _ := cells.store4 b (row n) 0;
+      true
+    )
+    | _                                         -> false
+
+// A frame ends, and so do its slots.
+let {pub} leave : bytes -> u32 -> u32 :=
+  | b frame -> match state.has_objects b with
+    | false -> 0
+    | true  -> cells.load4 b (frame + state.above) |> end_slots b
+
+let end_slots : bytes -> u32 -> u32 :=
+  | b n -> match n with
+    | 0 -> 0
+    | _ -> (
+      let _ := cells.store4 b (row n) 0;
+      cells.load4 b (row n + 24) |> end_slots b
+    )
+
+// What `address` gives: 2^30, which has each alignment, and the place of the byte.
+let {pub} address : bytes -> u32 -> (u32, u32) :=
+  | b pointer -> (
+    let n    := cells.load4 b (pointer + state.above);
+    let base := match n with
+      | 0 -> 0
+      | _ -> 1073741824 + cells.load4 b (row n + 16);
+    number.plus base 0 (cells.load4 b pointer) (cells.load4 b (pointer + 4))
+  )

@@ -1,0 +1,190 @@
+// The objects behind the inputs of the export that a run starts with. Nobody hands them in,
+// so each pointer gets an object of its own, just as large as the lists of the function say.
+// Where a list grants bytes that have a value, they are zeros.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes)
+let env.package.graph.places
+
+let env.package.graph.cells
+
+let env.package.graph.code
+
+let env.package.graph.state
+
+let env.package.graph.stack
+
+let env.package.graph.owned_types
+
+let env.package.graph.owned_heap
+
+let env.package.graph.owned_heap.(outside, reached)
+
+// Make the objects for a function whose numbers stand in the first frame, and keep the lists
+// of its results if it has several outcomes. The records of types are gone once the run
+// begins. No lists are larger than the room for them, see wire.md.
+let {pub} bind : bytes -> u32 -> u32 -> places.space :=
+  | b at frame -> (
+    let list := code.inputs b at;
+    let last := cells.load b list;
+    let _    := code.results b at |> owned_types.outcomes_of b |> keep b;
+    match pointers b frame list last 0 with
+      | places.overflows -> places.overflows
+      | places.fits -> (
+        let _ := owners b frame list last 0;
+        places.fits
+      )
+  )
+
+let keep : bytes -> u32 -> u32 :=
+  | b several -> match several with
+    | 0 -> 0
+    | _ -> (
+      let stop := cells.load b several |> after_lists b (several + 2);
+      let _    := match owned_heap.results_room < stop - several with
+        | true  -> owned_heap.results + owned_heap.results_room
+        | false -> stop;
+      cells.copy b several stop owned_heap.results
+    )
+
+let after_lists : bytes -> u32 -> u32 -> u32 :=
+  | b at left -> match left with
+    | 0 -> at
+    | _ -> after_lists b (code.after_list b at) (left - 1)
+
+// The list of results that the run has ended with.
+let {pub} results : bytes -> u32 -> u32 :=
+  | b list -> match has_outcomes b with
+    | false -> list
+    | true  -> cells.load4 b owned_heap.outcome
+      |> after_lists b (owned_heap.results + 2)
+
+let {pub} has_outcomes : bytes -> bool :=
+  | b -> match state.has_objects b with
+    | true  -> 0 < cells.load b owned_heap.results
+    | false -> false
+
+let type_of : bytes -> u32 -> u32 -> u32 :=
+  | b list k -> cells.load b (list + 2 + 2 * k)
+
+// The record of input k if it is of this kind, or 0.
+let record_of : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b list k kind -> (
+    let at := type_of b list k |> owned_types.record b;
+    match at with
+      | 0 -> 0
+      | _ when cells.load b at = kind -> at
+      | _                             -> 0
+  )
+
+let pointers : bytes -> u32 -> u32 -> u32 -> u32 -> places.space :=
+  | b frame list last k -> match k with
+    | _ when k = last -> places.fits
+    | _ -> match type_of b list k |> owned_types.family b with
+      | 4096 -> (
+        let align := match record_of b list k owned_types.is_pointer with
+          | 0  -> 1
+          | at -> cells.load4 b (at + 2);
+        let extent := needed b frame list last k 0 0;
+        let n      := owned_heap.make b extent align owned_heap.by_caller;
+        match n with
+          | 0 -> places.overflows
+          | _ -> (
+            let _ := stack.value frame k |> owned_heap.point b n;
+            pointers b frame list last (k + 1)
+          )
+      )
+      | _    -> pointers b frame list last (k + 1)
+
+// How many bytes the owner of pointer p has and the grants for it need.
+let needed : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b frame list last p k most -> match k with
+    | _ when k = last -> most
+    | _ -> (
+      let own    := record_of b list k owned_types.is_owner;
+      let grants := record_of b list k owned_types.is_state;
+      let more   := match own with
+        | 0 -> most
+        | _ -> reaching b frame p (own + 2) (own + 6) most;
+      let all := match grants with
+        | 0 -> more
+        | _ -> granted b frame p (grants + 4) (cells.load b (grants + 2)) more;
+      needed b frame list last p (k + 1) all
+    )
+
+let granted : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b frame p at left most -> match left with
+    | 0 -> most
+    | _ ->
+      reaching b frame p at (at + 12) most |> granted b frame p (at + 24) (left - 1)
+
+// The greater of `most` and the bound if the place is that of pointer p.
+let reaching : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b frame p place bound most -> match cells.load b (place + 2) with
+    | _ when cells.load b (place + 2) = p -> (
+      let n := amount b frame bound;
+      match most < n with
+        | true  -> n
+        | false -> most
+    )
+    | _                                   -> most
+
+// The number of bytes of a bound. More than any object can have stands for all that are too
+// many.
+let amount : bytes -> u32 -> u32 -> u32 :=
+  | b frame bound -> (
+    let times := cells.load4 b (bound + 4);
+    match cells.load b bound with
+      | 0 -> times
+      | _ -> (
+        let word := cells.load b (bound + 2) |> stack.value frame;
+        let low  := cells.load4 b word;
+        match cells.load4 b (word + 4) with
+          | 0 -> match times with
+            | 0 -> 0
+            | _ when too_many / times < low -> too_many
+            | _                             -> low * times
+          | _ -> too_many
+      )
+  )
+
+let too_many := 1073741824
+
+// An object that the program can end belongs to `alloc`. Then the bytes with a value.
+let owners : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b frame list last k -> match k with
+    | _ when k = last -> 0
+    | _ -> (
+      let own    := record_of b list k owned_types.is_owner;
+      let grants := record_of b list k owned_types.is_state;
+      let _      := match own with
+        | 0 -> 0
+        | _ -> cells.load b (own + 4)
+          |> stack.value frame
+          |> given b (cells.load b (own + 14)) (stack.value frame k);
+      let _ := match grants with
+        | 0 -> 0
+        | _ -> cells.load b (grants + 2) |> zeros b frame (grants + 4);
+      owners b frame list last (k + 1)
+    )
+
+let given : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b end to pointer -> match end = owned_types.by_free with
+    | true  -> owned_heap.own b owned_heap.by_free   to pointer
+    | false -> owned_heap.own b owned_heap.by_caller to pointer
+
+let zeros : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b frame at left -> match left with
+    | 0 -> 0
+    | _ -> (
+      let first := amount b frame (at + 4);
+      let stop  := amount b frame (at + 12);
+      let _     := match cells.load b (at + 20) = owned_types.writes with
+        | true  -> 0
+        | false -> match first < stop with
+          | false -> 0
+          | true  -> cells.load b (at + 2)
+            |> stack.value frame
+            |> owned_heap.with_values b first (stop - first);
+      zeros b frame (at + 24) (left - 1)
+    )

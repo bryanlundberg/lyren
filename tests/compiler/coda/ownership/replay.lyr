@@ -1,5 +1,5 @@
-// Suite 82 tests the standalone F2 owned-memory verifier (coda/ownership:verify),
-// reference interpreter (coda/ownership:evaluate) and Wire v1 lowerer
+// Suite 82 tests the standalone F2 owned-memory verifier (coda/ownership:verify), the
+// verifier and the interpreter of coda/graph and the Wire v1 lowerer
 // (coda/ownership:lower) against F2.01-F2.15, canonical examples, execution and
 // slot-promotion controls, differential Wire v1 evaluation/optimization, Wasm
 // compilation, native x86-64 execution, verifier mutants and runtime traps.
@@ -88,7 +88,6 @@ let own_file : bytes -> bytes :=
 let build_tools : bytes -> u32 :=
   | dir -> (
     let _     := build_wide dir "coda/ownership/verify_main.lyr" "own_verify";
-    let _     := build_wide dir "coda/ownership/eval_main.lyr"   "own_eval";
     let _     := build_wide dir "coda/ownership/lower_main.lyr"  "own_lower";
     let _     := build_graph dir "check";
     let _     := build_graph dir "run";
@@ -251,7 +250,7 @@ let expect_verdict : bytes -> bytes -> bytes -> bytes -> u32 :=
     | false -> observe_file dir tool path 1 (append_bytes expected "\n")
 
 // Each line is `NAME | MODULE | REQUEST | ANSWER`.
-// Runs own_eval, and for every deterministic scalar-export run without `@ALLOCS`
+// Runs coda/graph:evaluate in both formats, and for every deterministic scalar-export run without `@ALLOCS`
 // also checks lowered Wire v1 (both unoptimized and after `through_passes`) via
 // coda/graph:evaluate for exact differential agreement.
 let check_run : bytes -> bytes -> u32 :=
@@ -264,7 +263,7 @@ let check_run : bytes -> bytes -> u32 :=
     let ans      := part line 3;
     let expected := output_of req ans;
     let input    := with_request dir req path;
-    let _        := observe_file dir (append_bytes dir "own_eval") input 0 expected;
+    let _        := observe_file dir (append_bytes dir "run") input 0 expected;
     check_run_lowered dir mod_name path req ans expected
   )
 
@@ -282,11 +281,17 @@ let check_run_lowered : bytes -> bytes -> bytes -> bytes -> bytes -> bytes -> u3
           (with_request dir greq opt) 0 expected
       )
 
+// The lowerer gives a pointer of the export no object, and knows neither shared grants nor
+// vectors.
 let should_diff_lower : bytes -> bytes -> bytes -> bool :=
   | mod_name req ans -> match true with
-    | _ when same mod_name "f2_04_accept" -> false
-    | _ when same mod_name "f2_07_accept" -> false
-    | _ when find req 64 0 < size req     -> false
+    | _ when same mod_name "eval_outcomes" -> false
+    | _ when same mod_name "eval_shared"   -> false
+    | _ when same mod_name "eval_vector"   -> false
+    | _ when same mod_name "eval_given"    -> false
+    | _ when same mod_name "f2_04_accept"  -> false
+    | _ when same mod_name "f2_07_accept"  -> false
+    | _ when find req 64 0 < size req      -> false
     | _ when 0 < size ans -> match get (ans, 0) with
       | 105 -> false
       | _   -> true
@@ -457,10 +462,10 @@ let make_executable : bytes -> u32 :=
     expect_exit (spawn args "/dev/null" "/dev/null" "/dev/null" false) 0 path
   )
 
-// Confirm `own_eval` refuses invalid F2 modules before running them.
+// The interpreter refuses invalid modules before it runs them.
 let check_eval_refuses : bytes -> u32 :=
   | dir -> (
-    let t := append_bytes dir "own_eval";
+    let t := append_bytes dir "run";
     let _ := eval_refuse dir t "f2_11_refuse"       "100 f2_11"  "F13@f2_11.3.1";
     let _ := eval_refuse dir t "eval_uninit_refuse" "100 uninit" "F10@uninit.0.1";
     let _ := eval_refuse dir t "eval_escape_refuse" "100 escape" "F16@leak.0.3";
@@ -474,13 +479,13 @@ let eval_refuse : bytes -> bytes -> bytes -> bytes -> bytes -> u32 :=
     observe_file dir tool input 1 (append_bytes code "\n")
   )
 
-// Bypassed-verifier mutant: removing `rules.module b 0` proves the runtime object
-// table still traps on generation reuse, uninit reads, escaping slots, OOB and align.
+// Bypassed-verifier mutant: without the rules of ownership the table of objects
+// still has to trap on generation reuse, uninit reads, escaping slots, OOB and align.
 let check_runtime_traps : bytes -> u32 :=
   | dir -> (
-    let old  := "let _ := rules.module b 0;";
+    let old  := "let _ := owned_rules.function b at;";
     let neu  := "let _ := 0;";
-    let unit := write_edited dir "own_eval.lyr" old neu "eval_unchecked";
+    let unit := write_edited dir "run.lyr" old neu "eval_unchecked";
     let exe  := compile_wide dir unit "eval_unchecked";
     let _    := expect_trap dir exe "f2_11_refuse"       "100 f2_11";
     let _    := expect_trap dir exe "eval_uninit_refuse" "100 uninit";

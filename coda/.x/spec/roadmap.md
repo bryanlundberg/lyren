@@ -130,7 +130,7 @@ it." The first user is the full-dialect lowering path **`lyren` → `next_coda`*
 | --- | --- | --- |
 | Shared reader & printer | `coda/graph/{reader,parts,text,types,imports,boundary,print}.lyr` | Single parser/printer shared by **17 binaries**: 6 in `coda/graph` (`verify`, `evaluate`, `compile`, `compile_wasi`, `optimize`, `narrow`), 1 in `coda/component` (`compile_component`), and 10 in `coda/targets` (8 targets + `exports` + `spots`) |
 | Producers (2) | `lyren/coda/{output,func_print}.lyr` (`next_coda`), `coda/lift/*.lyr` (`lift`) | Emit Wire v1 JSON directly |
-| Standalone prototype (1) | `coda/ownership/reader.lyr` (`verify`, `evaluate`, `lower`) | Separate F2 owned-memory JSON reader |
+| Standalone prototype (1) | `coda/ownership/reader.lyr` (`verify`, `lower`) | Separate F2 owned-memory JSON reader |
 | Build/CLI glue | `lyren/build/optimize.lyr` (`all_improved`, `all_written`), `lyren/cli/{program,world}.lyr` | Detects JSON via leading `"{"` |
 
 ### 3.2 Tracked files containing `"version":1` (277 files)

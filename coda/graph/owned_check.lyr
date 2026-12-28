@@ -52,15 +52,19 @@ let wide := 1
 let {pub} module : bytes -> u32 -> u32 :=
   | b grants_left -> match get (b, places.has_owned) with
     | 0 -> check.module b
-    | _ -> (
-      let _ := match owned_space.is_in_place 0 with
-        | true  -> 0
-        | false -> owned_space.too_large b;
-      let _     := cells.store4 b places.grants_left grants_left;
-      let first := check.front b;
-      let _     := foreign b imports.first;
-      functions b first
-    )
+    | _ -> front b grants_left |> functions b
+
+// All that stands in front of the functions. Return the place of the first one.
+let {pub} front : bytes -> u32 -> u32 :=
+  | b grants_left -> (
+    let _ := match owned_space.is_in_place 0 with
+      | true  -> 0
+      | false -> owned_space.too_large b;
+    let _     := cells.store4 b places.grants_left grants_left;
+    let first := check.front b;
+    let _     := foreign b imports.first;
+    first
+  )
 
 // The types of an import have places too, and it has no block that would show them. The
 // refusal names the import.
@@ -109,22 +113,27 @@ let stop_at_import : bytes -> u32 -> u32 -> u32 :=
 let functions : bytes -> u32 -> u32 :=
   | b at -> match at with
     | _ when at = cells.load4 b places.code_end -> 0
-    | _ -> (
-      let next := function b at;
-      let _    := match sight.refused b with
-        | 0 -> (
-          let _ := check.in_order b at;
-          let _ := owned_rules.function b at;
-          match sight.refused b with
-            | 0 -> 0
-            | _ -> check.stop_as b 70
-        )
-        | _ -> check.stop_at b;
-      functions b next
-    )
+    | _                                         -> function b at |> functions b
+
+// Check a function and return the place behind it. The tables of flow.lyr are about this
+// one then.
+let {pub} function : bytes -> u32 -> u32 :=
+  | b at -> (
+    let next := in_graph b at;
+    let _    := match sight.refused b with
+      | 0 -> (
+        let _ := check.in_order b at;
+        let _ := owned_rules.function b at;
+        match sight.refused b with
+          | 0 -> 0
+          | _ -> check.stop_as b 70
+      )
+      | _ -> check.stop_at b;
+    next
+  )
 
 // Go through a function in the order of check.lyr.
-let function : bytes -> u32 -> u32 :=
+let in_graph : bytes -> u32 -> u32 :=
   | b at -> (
     let count := code.blocks b at |> cells.load b;
     let next  := check.begin b at count;

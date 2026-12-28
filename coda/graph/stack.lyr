@@ -1,0 +1,108 @@
+// The frames of a run: where the values of a function stand, and how a call, an edge and a
+// return carry them over. run.lyr and owned_run.lyr go through the code with these.
+let env.core.bool.(false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes, get)
+let env.package.graph.places
+
+let env.package.graph.cells
+
+let env.package.graph.names
+
+let env.package.graph.code
+
+let env.package.graph.state
+
+let env.package.graph.vectors
+
+// A race has the address of its first byte.
+let {pub} outcome := (
+  | returned
+  | trapped
+  | stopped u32
+  | exhausted
+  | out_of_fuel
+  | out_of_room
+  | out_of_streams
+  | raced   u32
+)
+
+// A frame starts with sixteen bytes and has eight for each value.
+//
+//   0  the frame of the caller, or 0
+//   4  the place where the caller goes on
+//   8  the value of the caller that takes the first result
+//   10 the row of the function's first block
+//   12 the end of the frame
+//
+// The upper half of the first eight bytes has the last `slot` of the frame that has not
+// ended, see owned_heap.lyr.
+let {pub} value : u32 -> u32 -> u32 :=
+  | frame n -> frame + 16 + 8 * n
+
+let {pub} first_input := value state.stack 0
+
+// Give function n its frame at a place. The caller's parts are set apart. The first frame
+// may start right at the end of the room that `near`, a frame of the same thread, has.
+let {pub} enter : bytes -> u32 -> u32 -> u32 -> places.space :=
+  | b n frame near -> (
+    let end := names.values b n |> value frame;
+    match end with
+      | _ when state.room_end b near < end -> places.overflows
+      | _ -> (
+        let _ := names.mark b n |> cells.store b (frame + 10);
+        let _ := cells.store4 b (frame + 12) end;
+        let _ := match state.has_objects b with
+          | true  -> cells.store4 b (frame + state.above) 0
+          | false -> 0;
+        places.fits
+      )
+  )
+
+// Copy the values that a list names to a place outside of the frame.
+let {pub} operands : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b frame list to -> (
+    let stop := code.after_list b list;
+    let _    := match state.has_upper b with
+      | true  ->
+        operands_from b (frame + state.above) (list + 2) stop (to + state.above)
+      | false -> 0;
+    operands_from b frame (list + 2) stop to
+  )
+
+let operands_from : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b frame at stop to -> match at with
+    | _ when at = stop -> 0
+    | _ -> (
+      let from := cells.load b at |> value frame;
+      let _    := cells.store4 b to (cells.load4 b from);
+      let _    := cells.store4 b (to + 4) (cells.load4 b (from + 4));
+      operands_from b frame (at + 2) stop (to + 8)
+    )
+
+// Copy so many values from outside of a frame.
+let {pub} move : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b from count to -> (
+    let _ := vectors.lift b from count to;
+    cells.copy b from (from + 8 * count) to
+  )
+
+// Take an edge. All its operands are read before an input of the target is
+// written, since the target may be the block itself. Return its first
+// instruction, the value that this one defines and the number of operands.
+let {pub} follow : bytes -> u32 -> u32 -> (u32, u32, u32) :=
+  | b frame edge -> (
+    let row   := state.rows + 6 * (cells.load b (frame + 10) + cells.load b edge);
+    let first := cells.load b (row  + 4);
+    let count := cells.load b (edge + 2);
+    let _     := operands b frame (edge + 2) state.spare;
+    let _     := value frame first |> move b state.spare count;
+    (cells.load4 b row, first + count, count)
+  )
+
+// Return the edge for a key and the number of cases that nobody looked at.
+let {pub} choose : bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | b key at left -> match left with
+    | 0 -> (at, 0)
+    | _ when cells.load4 b at = key -> (at + 4, left)
+    | _ -> choose b key (code.after_edge b (at + 4)) (left - 1)

@@ -1,5 +1,5 @@
 // The line `FUEL NAME ARG...` or `FUEL/UNITS NAME ARG...` in front of a module that the
-// interpreter runs. A processor with a feature has its name behind the numbers, as in
+// interpreter runs. An at sign and a number behind that say how often `alloc` can succeed. A processor with a feature has its name behind the numbers, as in
 // `FUEL+x86_64.avx2 NAME ARG...`. The line is read before the module, so its parts wait in
 // the tool's own room until the name can be found. The check of the module leaves that part
 // of the room alone.
@@ -19,6 +19,8 @@ let env.package.graph.code
 
 let env.package.graph.names
 
+let env.package.graph.owned_types
+
 let name       := places.asked
 
 let word_count := name + 98
@@ -28,14 +30,18 @@ let numbers    := name + 100
 let malformed : u32 -> u32 :=
   | _ -> text.stop "malformed request"
 
-// Return the fuel, and the units that the program may spend. They follow the
-// fuel behind a slash if there is a limit.
-let {pub} take : bytes -> (u32, u32) :=
+// Return the fuel, the units that the program may spend, and how many objects `alloc` may
+// make. The units follow the fuel behind a slash if there is a limit, and the objects
+// behind an at sign.
+let {pub} take : bytes -> (u32, u32, u32) :=
   | b -> (
     let (fuel, stop) := digits (read 0) 0 0;
-    let (units, behind) := match stop with
+    let (units, after) := match stop with
       | 47 -> digits (read 0) 0 0
       | _  -> (4294967295, stop);
+    let (objects, behind) := match after with
+      | 64 -> digits (read 0) 0 0
+      | _  -> (4294967295, after);
     let end := match behind with
       | 43 -> (
         let _ := put (b, places.features, 1);
@@ -45,7 +51,7 @@ let {pub} take : bytes -> (u32, u32) :=
     let _ := match end with
       | 32 -> letters b (read 0) 0
       | _  -> malformed 0;
-    (fuel, units)
+    (fuel, units, objects)
   )
 
 // The name of the only feature there is, the first one of words.lyr. Return what is behind it.
@@ -58,7 +64,7 @@ let feature : u32 -> u32 -> u32 :=
       | _ when x = get (offered, i) -> feature (read 0) (i + 1)
       | _                           -> malformed 0
 
-// Digits from x up to a slash, a plus, a space or the end of the line, which is returned with
+// Digits from x up to a slash, an at sign, a plus, a space or the end of the line, which is returned with
 // their number.
 let digits : u32 -> u32 -> u32 -> (u32, u32) :=
   | x n width -> match x with
@@ -67,6 +73,7 @@ let digits : u32 -> u32 -> u32 -> (u32, u32) :=
     | 32 when 0 < width  -> (n, x)
     | 43 when 0 < width  -> (n, x)
     | 47 when 0 < width  -> (n, x)
+    | 64 when 0 < width  -> (n, x)
     | _                  -> (malformed 0, 0)
 
 // Ten times n plus a digit, at most 4294967295.
@@ -132,9 +139,15 @@ let find : bytes -> u32 -> u32 -> u32 :=
 let halves : bytes -> u32 -> u32 -> u32 -> u32 :=
   | b at stop count -> match at with
     | _ when at = stop -> count
-    | _ -> match cells.load b at |> words.is_wide with
-      | true  -> halves b (at + 2) stop (count + 2)
-      | false -> halves b (at + 2) stop (count + 1)
+    | _                -> halves b (at + 2) stop (count + words_of (cells.load b at))
+
+// The words that an input takes in the line. A pointer, an owner and a state have none.
+let {pub} words_of : u32 -> u32 :=
+  | type -> match words.is_wide type with
+    | true  -> 2
+    | false -> match owned_types.is_one type with
+      | true  -> 0
+      | false -> 1
 
 // Write the inputs as values of eight bytes.
 let {pub} inputs : bytes -> u32 -> u32 -> u32 :=
@@ -147,14 +160,13 @@ let copy : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | b at stop from to -> match at with
     | _ when at = stop -> 0
     | _ -> (
-      let _ := cells.store4 b to (cells.load4 b from);
-      match cells.load b at |> words.is_wide with
-        | false -> (
-          let _ := cells.store4 b (to + 4) 0;
-          copy b (at + 2) stop (from + 4) (to + 8)
-        )
-        | true  -> (
-          let _ := cells.store4 b (to + 4) (cells.load4 b (from + 4));
-          copy b (at + 2) stop (from + 8) (to + 8)
-        )
+      let count := cells.load b at |> words_of;
+      let _     := cells.store4 b to (nth_number b from count 0);
+      let _     := cells.store4 b (to + 4) (nth_number b from count 1);
+      copy b (at + 2) stop (from + 4 * count) (to + 8)
     )
+
+let nth_number : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b from count k -> match k < count with
+    | true  -> cells.load4 b (from + 4 * k)
+    | false -> 0

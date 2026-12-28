@@ -10,8 +10,8 @@ It holds them to the rules of the [graph](README.md#refusals), to those below an
 [rules of ownership](../.x/spec/memory.md). A fault gets its `P`, `G` or `F` code.
 [`convert`](wire.md#the-way-back) does the same and then writes the module in the other
 format, and [`coda_dis`](dis.md#owned-memory) and [`coda_asm`](asm.md#owned-memory) print
-and read its text. Every other tool still answers `unsupported profile` at the end of a
-module with F2. That is no verdict.
+and read its text. [`evaluate`](#in-the-interpreter) runs one. Every other tool still answers
+`unsupported profile` at the end of a module with F2. That is no verdict.
 
 ## Rules of the graph
 
@@ -116,13 +116,40 @@ An export can take and give the types of F2. The tables of
 [suite 82](../../tests/compiler/coda/ownership/README.md) compare both verifiers, and each
 of its drawn modules that one of them accepts has to run without a trap.
 
+## In the interpreter
+
+`evaluate` refuses a module as `verify` does. Then it runs it and looks at each access once
+more, in a table of all objects. A program without a fault never sees that. In suite 82 the
+same tool without the rules of ownership shows what they would have let through:
+
+| What happens | Answer |
+| --- | --- |
+| An access through a pointer whose object has ended, also if a new one has its place | `trap` |
+| An access outside of its object, or with an address that the object or the offset does not align | `trap` |
+| A read of bytes without a value | `trap` |
+| `free` with another owner, another offset than 0, or of a `slot` of another frame | `trap` |
+
+- An access to 0 bytes touches nothing, so it is none of these.
+- `100@3 main` lets `alloc` succeed three times. Without that it fails when there is no room.
+- A pointer, an owner or a state takes no number in the request and none in the answer. The
+  export gets an object of its own for each pointer, as large as its lists say. Bytes that
+  these grant with a value are zeros.
+- An outcome of a function with several ones is `return_as K A...`.
+- `share` and `unshare` do nothing, and an atomic access is a plain one, since no other thread
+  can have the state.
+- All objects of a run have 4,096 rows and 512 KiB. An object of `alloc` that has ended
+  leaves its row to the next one, and its bytes too if that fits. A `slot` leaves neither. Without room `alloc` fails,
+  and a `slot` or an input gives `inconclusive room`.
+- Each instruction is one step, and those that copy or fill take one more for every 8 bytes.
+  A new object takes one more for every 64.
+
 ## Files
 
 | File | Contents |
 | --- | --- |
 | [owned_types.lyr](owned_types.lyr), [owned_code.lyr](owned_code.lyr) | The cells of the types, and of the instructions and endings |
 | [owned_text.lyr](owned_text.lyr), [owned_forms.lyr](owned_forms.lyr) | How they are read from Wire v1. Every tool has these |
-| [owned_check.lyr](owned_check.lyr) | The rules of the graph for them. This file and those below are in `verify` and `convert` alone |
+| [owned_check.lyr](owned_check.lyr) | The rules of the graph for them. This file and those below are only in the tools that check these rules |
 | [owned_rules.lyr](owned_rules.lyr) | The rules of ownership for each instruction and ending of a function |
 | [owned_paths.lyr](owned_paths.lyr), [owned_phis.lyr](owned_phis.lyr) | What holds where a block begins, what has to be used from there on, and which inputs are always the same value |
 | [owned_loans.lyr](owned_loans.lyr), [owned_foreign.lyr](owned_foreign.lyr) | What a call takes and gives back, and what that of an import has to show too |
@@ -131,5 +158,6 @@ of its drawn modules that one of them accepts has to run without a trap.
 | [owned_facts.lyr](owned_facts.lyr), [owned_sums.lyr](owned_sums.lyr), [owned_num.lyr](owned_num.lyr) | The [bounds](../.x/spec/memory.md#how-a-bound-is-shown): what is known about words, their sums, and signed numbers of 64 bits |
 | [owned_space.lyr](owned_space.lyr) | Where all tables stand |
 | [named_terms.lyr](named_terms.lyr), [wire_terms.lyr](wire_terms.lyr), [asm_terms.lyr](asm_terms.lyr) | The width, orders and operation of an atomic form, as they are read from Wire v1, Wire v2 and the text. [print_terms.lyr](print_terms.lyr), [sink_terms.lyr](sink_terms.lyr) and [dis_terms.lyr](dis_terms.lyr) write them. The [flat forms](atomics.md) use these too |
+| [owned_run.lyr](owned_run.lyr), [owned_heap.lyr](owned_heap.lyr), [owned_entry.lyr](owned_entry.lyr) | What an instruction or ending does in a run, the objects of a run, and those of the export's inputs |
 | [print_types.lyr](print_types.lyr), [print_owned.lyr](print_owned.lyr) | The types, and the instructions and endings, as text |
 | [wire_grants.lyr](wire_grants.lyr), [wire_deeds.lyr](wire_deeds.lyr) | The same in Wire v2 |

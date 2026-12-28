@@ -1,7 +1,8 @@
-// Run an export of a module of Wire v1. Read one line `FUEL NAME ARG...`,
+// Run an export of a module of either format. Read one line `FUEL NAME ARG...`,
 // then the module and behind it what the program reads.
 //
 //   return A B...       the results
+//   return_as K A B...  those of outcome K, if the function has several
 //   trap                the run reached a trap
 //   stop N              the program ended with this status
 //   exhausted           the program had too few units left to spend
@@ -32,8 +33,6 @@ let env.package.graph.imports
 
 let env.package.graph.reader
 
-let env.package.graph.words
-
 let env.package.graph.code
 
 let env.package.graph.work
@@ -42,7 +41,13 @@ let env.package.graph.request
 
 let env.package.graph.state
 
+let env.package.graph.stack
+
 let env.package.graph.run
+
+let env.package.graph.owned_heap
+
+let env.package.graph.owned_entry
 
 // A native tool has a budget of instructions and would end without an
 // answer when it is spent. This tool has 75,000,000,000. A cheap transition and
@@ -56,27 +61,50 @@ let most_work  := 450000
 let main : u32 -> u32 :=
   | _ -> (
     let b := alloc state.extent;
-    let (fuel, units) := request.take b;
+    let (fuel, units, objects) := request.take b;
     let _    := state.begin b units;
     let _    := state.keep_data b;
-    let _    := reader.program b;
-    let most := most_steps - 2 * work.within b most_work;
-    match run.link b with
+    let _    := reader.any_program b;
+    let left := most_work - work.within b most_work;
+    let end  := run.link b left;
+    let most := most_steps - 2 * most_work + 2 * unspent b left;
+    match end with
       | places.fits -> match imports.count b with
         | 0 -> match state.has_data b with
-          | true  -> (
-            let n := request.function b;
-            let _ := request.inputs b n run.first_input;
-            let _ := state.clean b;
-            let _ := state.apply_data b;
-            run.function b n most fuel |> report b n
-          )
+          | true  -> request.function b |> start b most fuel objects
           | false -> text.show "inconclusive room\n"
         | _ -> text.show "inconclusive import\n"
       | places.overflows -> text.show "inconclusive room\n"
   )
 
-let report : bytes -> u32 -> run.outcome -> u32 :=
+let start : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b most fuel objects n -> (
+    let _ := request.inputs b n stack.first_input;
+    match with_objects b n objects with
+      | places.overflows -> text.show "inconclusive room\n"
+      | places.fits -> (
+        let _ := state.clean b;
+        let _ := state.apply_data b;
+        run.function b n most fuel |> report b n
+      )
+  )
+
+// The work that is left for a module behind the check of its grants.
+let unspent : bytes -> u32 -> u32 :=
+  | b left -> match state.has_objects b with
+    | true  -> cells.load4 b places.grants_left
+    | false -> left
+
+// Give the inputs of a function with owned memory their objects.
+let with_objects : bytes -> u32 -> u32 -> places.space :=
+  | b n objects -> match state.has_objects b with
+    | false -> places.fits
+    | true  -> (
+      let _ := owned_heap.begin b objects;
+      owned_entry.bind b (names.code b n) state.stack
+    )
+
+let report : bytes -> u32 -> stack.outcome -> u32 :=
   | b n end -> (
     let _ := state.end_output b;
     let _ := answer b n end;
@@ -89,39 +117,56 @@ let report : bytes -> u32 -> run.outcome -> u32 :=
       )
   )
 
-let answer : bytes -> u32 -> run.outcome -> u32 :=
+let answer : bytes -> u32 -> stack.outcome -> u32 :=
   | b n end -> match end with
-    | run.returned -> (
-      let _    := text.show "return";
-      let list := names.code b n |> code.results b;
+    | stack.returned -> (
+      let _ := text.show "return";
+      let _ := match state.has_objects b with
+        | true  -> named_outcome b
+        | false -> 0;
+      let list := names.code b n |> code.results b |> owned_entry.results b;
       let _    := results b (list + 2) (code.after_list b list) state.spare;
       write 10
     )
-    | run.trapped  -> text.show "trap\n"
-    | run.stopped status -> (
+    | stack.trapped  -> text.show "trap\n"
+    | stack.stopped status -> (
       let _ := text.show    "stop ";
       let _ := text.decimal status;
       write 10
     )
-    | run.exhausted      -> text.show "exhausted\n"
-    | run.out_of_fuel    -> text.show "inconclusive fuel\n"
-    | run.out_of_room    -> text.show "inconclusive room\n"
-    | run.out_of_streams -> text.show "inconclusive stream\n"
-    | run.raced address -> (
+    | stack.exhausted      -> text.show "exhausted\n"
+    | stack.out_of_fuel    -> text.show "inconclusive fuel\n"
+    | stack.out_of_room    -> text.show "inconclusive room\n"
+    | stack.out_of_streams -> text.show "inconclusive stream\n"
+    | stack.raced address -> (
       let _ := text.show    "race ";
       let _ := text.decimal address;
       write 10
     )
 
+let named_outcome : bytes -> u32 :=
+  | b -> match owned_entry.has_outcomes b with
+    | false -> 0
+    | true  -> (
+      let _ := text.show "_as ";
+      cells.load4 b owned_heap.outcome |> text.decimal
+    )
+
+// The results that are numbers. Nobody outside can hold a pointer, an owner or a state.
 let results : bytes -> u32 -> u32 -> u32 -> u32 :=
   | b at stop from -> match at with
     | _ when at = stop -> 0
     | _ -> (
-      let _ := half b from;
-      let _ := match cells.load b at |> words.is_wide with
-        | true  -> half b (from + 4)
-        | false -> 0;
+      let _ := cells.load b at |> request.words_of |> halves b from;
       results b (at + 2) stop (from + 8)
+    )
+
+let halves : bytes -> u32 -> u32 -> u32 :=
+  | b from left -> match left with
+    | 0 -> 0
+    | _ -> (
+      let _ := half b from;
+      halves b (from + 4) (left - 1)
     )
 
 // A half is printed as a signed number after a space.

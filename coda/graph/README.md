@@ -302,13 +302,13 @@ line such as `spent 40` if the module has spent any units.
 
 | Answer | Exit | Meaning |
 | --- | --- | --- |
-| `return A...` | 0 | The results as signed numbers, an `i64` as two halves |
+| `return A...` | 0 | The results as signed numbers, an `i64` as two halves. `return_as K A...` for [several outcomes](owned.md#in-the-interpreter) |
 | `trap` | 0 | The run ended in a trap |
 | `stop N` | 0 | The module ended the run with this status |
 | `race N` | 0 | Two [threads](threads.md#in-the-interpreter) met at the byte N without an order |
 | `exhausted` | 0 | The budget had fewer units left than the module wanted to spend |
 | `inconclusive fuel` | 0 | No unit of fuel was left, or the run took more [steps](#run-a-module) than this tool can do |
-| `inconclusive room` | 0 | The frames filled the 342,304 bytes for them, or the module has more than 40,000 blocks, more than 216 pages of memory (210 with [vectors](vectors.md#in-the-interpreter)) or more [start data](data.md) than fits. A module with [threads](threads.md#in-the-interpreter) has less room for each |
+| `inconclusive room` | 0 | The frames filled the 342,304 bytes for them, or the module has more than 40,000 blocks, more than 216 pages of memory (210 with [vectors](vectors.md#in-the-interpreter), 191 with [owned memory](owned.md#in-the-interpreter)) or more [start data](data.md) than fits. A module with [threads](threads.md#in-the-interpreter) has less room for each |
 | `inconclusive import` | 0 | The module has [imports](imports.md), and this tool knows no foreign code |
 | `inconclusive stream` | 0 | The module sends to another stream than 1, which is the output. This one takes every byte |
 | `P...`, `G...`, `unsupported size` | 1 | The [refusal](#refusals) of the module. Offsets count from its start |
@@ -642,7 +642,7 @@ of `coda/graph` and its seven programs.
 | [request.lyr](request.lyr) | The line in front of a module that is run |
 | [state.lyr](state.lyr) | The memory, the budget and the room of a run, and what each action does to them |
 | [orders.lyr](orders.lyr), [atomics.lyr](atomics.lyr) | Which orders an [atomic form](atomics.md) permits, and what it does in a run |
-| [run.lyr](run.lyr), [threads.lyr](threads.lyr), [clocks.lyr](clocks.lyr), [races.lyr](races.lyr) | The interpreter, the turns and handles of [threads](threads.md), what each knows of the others, and which accesses race |
+| [run.lyr](run.lyr), [stack.lyr](stack.lyr), [threads.lyr](threads.lyr), [clocks.lyr](clocks.lyr), [races.lyr](races.lyr) | The interpreter, its frames, the turns and handles of [threads](threads.md), what each knows of the others, and which accesses race |
 | [shape.lyr](shape.lyr) | The nesting of blocks for WebAssembly |
 | [binary.lyr](binary.lyr) | Numbers in the binary format |
 | [wasm.lyr](wasm.lyr), [trees.lyr](trees.lyr), [slots.lyr](slots.lyr), [operands.lyr](operands.lyr), [instructions.lyr](instructions.lyr), [locals.lyr](locals.lyr), [constants.lyr](constants.lyr), [spans.lyr](spans.lyr), [word_ops.lyr](word_ops.lyr), [real_ops.lyr](real_ops.lyr), [vector_ops.lyr](vector_ops.lyr), [atomic_ops.lyr](atomic_ops.lyr), [table.lyr](table.lyr), [nans.lyr](nans.lyr), [marks.lyr](marks.lyr) | One function as WebAssembly, [where its values wait](webassembly.md), its instructions with what they take from the stack, the literals that share a local, how great an address can be, its operations on words, on floats and on [vectors](vectors.md#in-webassembly), its [atomic forms](atomics.md#in-webassembly), its [references](references.md#in-webassembly) with their table, and which [NaN](vectors.md#one-nan) has to be the one of Coda |

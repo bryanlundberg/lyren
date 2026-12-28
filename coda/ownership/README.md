@@ -1,24 +1,20 @@
-# Coda F2 owned-memory verifier, interpreter and lowerer
+# Coda F2 owned-memory verifier and lowerer
 
-Standalone verifier (`verify`), reference interpreter (`evaluate`) and Wire v1
-lowerer (`lower`) for the proposed F2 owned-memory profile defined in
+Standalone verifier (`verify`) and Wire v1 lowerer (`lower`) for the proposed F2 owned-memory profile defined in
 [ownership.md](../.x/spec/ownership.md), [memory.md](../.x/spec/memory.md),
 [instructions.md](../.x/spec/instructions.md#6-owned-memory) and
 [types.md](../.x/spec/types.md#31-grants-in-a-type).
 
 `verify` in [`coda/graph`](../graph/owned.md) has these rules too, for both
-formats and stricter where this one accepts what is wrong. The other tools
-there refuse every module with F2.
+formats and stricter where this one accepts what is wrong. `evaluate`
+[there](../graph/owned.md#in-the-interpreter) runs these modules.
 
 ## Build and run
 
 ```sh
 lyr build //coda/ownership:verify --profile release
-lyr build //coda/ownership:evaluate --profile release
 lyr build //coda/ownership:lower --profile release
 .work/release/coda+ownership/verify < tests/compiler/coda/ownership/modules/f2_01_accept.json
-{ echo '100 f2_01 42'; cat tests/compiler/coda/ownership/modules/f2_01_accept.json; } | \
-  .work/release/coda+ownership/evaluate
 .work/release/coda+ownership/lower < tests/compiler/coda/ownership/modules/f2_01_accept.json | \
   .work/release/coda+graph/verify
 ```
@@ -46,7 +42,7 @@ module prints one diagnostic line on stdout and exits with status `1`:
 | `F17` | Externally visible event order (`write`, `read`, calls, `alloc`, `free`, `check`/`trap`) not preserved across a `before`/`after` transformation pair |
 
 Some correct modules are beyond these rules. They get `unsupported profile` and exit status
-`1`, also from `evaluate` and `lower`, since nobody has shown that they are safe:
+`1`, also from `lower`, since nobody has shown that they are safe:
 
 - an input of a block that gets another object or another offset from another edge,
 - a second edge into a block from an `alloc` or an `invoke` that brings a pointer,
@@ -66,31 +62,6 @@ independent state edges while rechecking the transformed graph, pass:
 Both `before` and `after` are verified in full as F2 modules, exports are
 matched, and per-function observable event sequences are compared in program
 order.
-
-## Reference interpreter (`//coda/ownership:evaluate`)
-
-`evaluate` reads a single request line followed by a single F2 module JSON and
-optional program stdin bytes:
-
-```text
-FUEL[/UNITS][@ALLOCS] EXPORT [ARG...]
-```
-
-- Always runs the F2 verifier first and refuses invalid modules with `P`/`G`/`F`
-  diagnostics before executing.
-- Tracks runtime object identity, monotonic generation counters (reusing freed
-  `alloc` slots with strictly higher generations), frame-scoped `slot`
-  invalidation on frame exit, byte-level initialization bitmaps, exact bounds,
-  natural alignment, and little-endian byte storage.
-- Optional `/UNITS` limits `spend` units (`exhausted`), and optional `@ALLOCS`
-  limits successful `alloc` calls to exercise OOM failure edges deterministically.
-- Linear/pointer entry parameters (`state`, `own`, `ptr`) take 0 scalar words on
-  the request line; entry `ptr` objects and initial `r`/`rw` bytes are
-  synthesized from the export's declared `state`/`own` signature.
-- An access to 0 bytes touches nothing. So it is no violation behind the end of its object.
-- Reports `return <words...>`, `return_as <k> <words...>`, `trap`, `exhausted`,
-  `inconclusive fuel`, `inconclusive room`, or `inconclusive import`, plus
-  `spent <n>` when `spend` units were consumed.
 
 ## Wire v1 lowerer (`//coda/ownership:lower`)
 
@@ -131,12 +102,9 @@ stdout:
 | [objects.lyr](objects.lyr), [grants.lyr](grants.lyr), [loans.lyr](loans.lyr) | Objects, generations, grant sets, `split`/`merge`, access checks and call loans |
 | [paths.lyr](paths.lyr), [endings.lyr](endings.lyr), [rules.lyr](rules.lyr) | Linear token availability, CFG joins/loops, branch facts, endings and instruction rules |
 | [events.lyr](events.lyr) | Observable event extraction and comparison for transformation pairs (`F2.15`) |
-| [rt_state.lyr](rt_state.lyr), [rt_num.lyr](rt_num.lyr) | Runtime arena layout, flat memory/stream/charge actions and Wire v1 integer arithmetic |
-| [rt_objs.lyr](rt_objs.lyr) | Runtime object table, monotonic generations, slot reuse, init bitmap and owned ops |
-| [rt_req.lyr](rt_req.lyr), [rt_run.lyr](rt_run.lyr) | Request parser, entry object synthesis, function linker and F2 stepping interpreter |
 | [lower_plan.lyr](lower_plan.lyr), [lower_rt.lyr](lower_rt.lyr) | Slot promotion analysis, frame layout, outcome pooling and Wire v1 runtime helpers |
 | [lower_inst.lyr](lower_inst.lyr), [lower_end.lyr](lower_end.lyr), [lower_emit.lyr](lower_emit.lyr) | F2 instruction, ending and top-level Wire v1 JSON lowering |
-| [verify_main.lyr](verify_main.lyr), [eval_main.lyr](eval_main.lyr), [lower_main.lyr](lower_main.lyr) | `//coda/ownership:verify`, `evaluate` and `lower` entry points |
+| [verify_main.lyr](verify_main.lyr), [lower_main.lyr](lower_main.lyr) | `//coda/ownership:verify` and `lower` entry points |
 
 See [Suite 82](../../tests/compiler/coda/ownership/README.md) for all 15
 `F2.01`–`F2.15` scenarios, runtime evaluation, lowering and mutant controls.
