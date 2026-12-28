@@ -10,6 +10,7 @@
 let env.core.arith.(bits)
 let env.core.num.(f64, i32, u32, u64)
 let env.core.option.(none, some)
+let env.core.simd.(simd)
 let env.std.num.f64
 
 // x + y, exactly.
@@ -89,10 +90,22 @@ let refined : (f64, f64) -> (f64, f64) -> f64 -> (f64, f64) :=
     packed (q, near rest / near y)
   )
 
-// The square root of a pair that is not below zero: four steps of Newton from a line
-// that is at most a 17th off, then what their square misses.
+// The square root of a pair that is not below zero. The rounded root needs one
+// correction from its exact square. At or above 2^-900, that square needs no bit
+// below 2^-1004, still above the subnormal range.
 let {pub} root : (f64, f64) -> (f64, f64) :=
-  | x -> match f64.split (near x) with
+  | x -> match near x with
+    | y when (0x1p-900 ≤ y) ∧ (y ≤ 0x1p900) -> root_from x (square_root y)
+    | y -> scaled_root x y
+
+let square_root : f64 -> f64 :=
+  | y -> simd.lane 0 (simd.sqrt (simd.splat 1 y))
+
+// Scaling a subnormal all the way to one would require an infinite factor.
+let scaled_root : (f64, f64) -> f64 -> (f64, f64) :=
+  | x y -> match f64.split y with
+    | some (_, n) when (0 < y) ∧ (n < -1022) ->
+      root_from (by 0x1p1022 x) (square_root (y * 0x1p1022)) |> by 0x1p-511
     | some (_, n) -> root_at (n + (n & 1)) x
     | none        -> x
 
