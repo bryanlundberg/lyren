@@ -337,8 +337,18 @@ report and file, `certify_install` relates them to the same lookup. A hit
 must install the selected image. A miss must install the clean build's
 image. The status distinguishes them even when the files are identical.
 
-The [transfer proof](../../../../tests/dependent/cache_transfer.lyr) gives
-each row an action, a claim, a staged image and a provider item. The
+The [handoff](../../../../tests/dependent/cache_handoff.lyr) gives each row
+an action, a claim, a staged image and a provider item. It binds the
+ordered descriptors and images observed after exec to those rows. It
+also requires zero wait status, empty stderr and a complete parse.
+The [launch proof](../../../../tests/dependent/cache_launch.lyr) derives
+the same input views for any initial file table given fresh sources,
+separate private descriptors and the recorded operations. It accounts
+for releasing the sources and preserving the borrowed descriptor.
+
+The [transfer proof](../../../../tests/dependent/cache_transfer.lyr) uses
+the same closed handoff term as the launch proof. The native replay
+checks the two units separately to fit the specializer's budget. The
 [assignment proof](../../../../tests/dependent/cache_assignments.lyr)
 checks the parser stores and final cursor. `certify_transfer` checks
 the two operands of every comparison, even on a miss, and relates the
@@ -350,9 +360,12 @@ For any hash function agreeing with the provider on the staged images,
 digests. The [native replay](../../tests/inline_selection.lyr) hashes
 clean and damaged files separately and gives a digest its input's label
 on that finite table. It checks this convention against the parsed
-output. The [helper probe](../../tests/transfer_trace.lyr) reads the
-descriptors just before capture and records the output cursors around
-each call to `checked_part`. The provider process itself remains trusted.
+output. The [helper probe](../../tests/transfer_trace.lyr) compares the
+files before capture with the [child's views](../../tests/descriptor_trace.lyr)
+after exec. The child rewinds the files and execs the real provider.
+The parent records the output cursors around each call to `checked_part`.
+The extra exec and faithful observation are test assumptions. The
+provider process itself remains trusted.
 
 The [comparison proof](../../../../tests/dependent/cache_comparison.lyr)
 models the four steps of `equal_words` on one 64-byte field. A zero

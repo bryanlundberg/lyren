@@ -425,14 +425,14 @@ pass. On success require the entire changed index and all checked frames
 byte for byte. The checker must reject a false tag inequality and an
 uppercase A claimed as a lowercase letter.
 
-The 67 control builds and 61 [traced](delivery_trace.lyr) builds each
-make one GET. With 390 helper requests the total is 518. Under `trace/`,
-compare `input-0` through `input-2` and the [journal](transfer_trace.lyr)
-`transfer.bin` with `sources`, `parsed` and `tested` in `observed.lyr`.
-`reply-60` must match the parent's `frames.bin`. Compare `offer-0` and
-`receive-0` with `picked_0`, `value_0`, `received_0` and `placed_0`.
-Cases 7 and 49 both miss. Changing a digest still fails. In case 8,
-changing another lane's frame must fail even for the first lane.
+The 67 control and 61 [traced](delivery_trace.lyr) builds make one GET each.
+With 390 helper requests the total is 518. In `trace/`, compare `launch.bin`
+and [`inherited.bin`](descriptor_trace.lyr) with `launch.lyr` and `input-0`
+through `input-2`. Both `launch.lyr` and `observed.lyr` check `agreed_run`
+using [`transfer.bin`](transfer_trace.lyr). Compare `reply-60` with `frames.bin`
+and `offer-0` and `receive-0` with the first lane's proof. Cases 7 and 49
+both miss. Changing a digest still fails. In case 8, changing another
+lane's frame must fail even for the first lane.
 
 `frames/comparison.lyr` checks the [word comparisons](../../../tests/dependent/cache_comparison.lyr).
 Replacing the second operand with the first must fail. For each action

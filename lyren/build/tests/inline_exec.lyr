@@ -91,11 +91,16 @@ let check_inherited : u32 -> bytes -> u32 -> u32 -> u32 :=
     let _    := ensure (same child base) "Child views differ.\n";
     let c    := buffer child;
     let _    := ensure (equal_chunk c 32 b 116 38) "Hash inputs changed across exec.\n";
-    let _    := check_hidden c 3;
-    let _    := check_hidden c (load_word b 154);
-    let _    := check_hidden c (load_word b 158);
-    let _    := check_hidden c (load_word b 162);
-    check_hidden c (load_word (buffer tail) 0)
+    check_private c b 154 (load_word (buffer tail) 0)
+  )
+
+let check_private : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | c b at last -> (
+    let _ := check_hidden c 3;
+    let _ := check_hidden c (load_word b at);
+    let _ := check_hidden c (load_word b (at + 4));
+    let _ := check_hidden c (load_word b (at + 8));
+    check_hidden c last
   )
 
 let check_hidden : bytes -> u32 -> u32 :=
@@ -109,41 +114,49 @@ let check_hidden : bytes -> u32 -> u32 :=
 // child reports numbers decoded independently from the actual argv.
 let child_inputs : bytes -> bytes -> u32 :=
   | b c -> (
-    let dst     := load_word b 0;
-    let first   := origin_pair (stage_item b 4) (stage_parts b 32 116);
-    let sub     := stage_binding "staged_files" 0 " : (opened, stages) := " first;
-    let ds      := cons_term (digits 3) (private_files b 154);
-    let private := stage_binding "private_names" 0 " : stream := " ds;
-    let views   := stage_binding "inputs" 0 " : views := " (file_views c 32 70);
-    let key     := cat (literal "(more staged_files) ") (digits dst) (literal " ");
-    let fresh   := cat (literal "\nlet unique : fresh ") key (literal ":= ");
-    let ok      := cat fresh (stage_fresh b dst 4 116) (lf 0);
-    let head    := literal "\nlet distinct_args : separate_inputs ";
-    let args    := cat head key (literal "private_names := ");
-    let sep     := cat args (private_inputs b dst 4) (lf 0);
-    cat (cat sub private views) ok sep
+    let first := origin_pair (stage_item b 4) (stage_parts b 32 116);
+    let views := stage_binding "inputs" 0 " : views := " (file_views c 32 70);
+    append (stage_evidence b 116 154 first) views
   )
 
-let private_files : bytes -> u32 -> u32 :=
-  | b at -> match at with
-    | 166 -> literal "nil"
-    | _   -> cons_term (digits (load_word b at)) (private_files b (at + 4))
+// stop is just past the seven-word calls. priv points to the record
+// descriptor followed by the two original capture descriptors.
+let stage_evidence : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b stop priv first -> (
+    let dst     := load_word b 0;
+    let sub     := stage_binding "staged_files" 0 " : (opened, stages) := " first;
+    let ds      := cons_term (digits 3) (private_files b priv (priv + 12));
+    let private := stage_binding "private_names" 0 " : stream := " ds;
+    let key     := cat (literal "(more staged_files) ") (digits dst) (literal " ");
+    let fresh   := cat (literal "\nlet unique : fresh ") key (literal ":= ");
+    let ok      := cat fresh (stage_fresh b dst 4 stop) (lf 0);
+    let head    := literal "\nlet distinct_args : separate_inputs ";
+    let args    := cat head key (literal "private_names := ");
+    let sep     := cat args (private_inputs b dst 4 stop priv) (lf 0);
+    cat (append sub private) ok sep
+  )
 
-let private_inputs : bytes -> u32 -> u32 -> u32 :=
-  | b dst at -> match at with
-    | 116 -> literal "refl"
-    | _   -> (
-      let here := origin_pair (order_witness dst 3) (private_apart b dst 154);
+let private_files : bytes -> u32 -> u32 -> u32 :=
+  | b at end -> match end - at with
+    | 0 -> literal "nil"
+    | _ -> cons_term (digits (load_word b at)) (private_files b (at + 4) end)
+
+let private_inputs : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b dst at stop priv -> match stop - at with
+    | 0 -> literal "refl"
+    | _ -> (
+      let rest := private_apart b dst priv (priv + 12);
+      let here := origin_pair (order_witness dst 3) rest;
       let next := load_word b (at + 8);
-      origin_pair here (private_inputs b next (at + 28))
+      origin_pair here (private_inputs b next (at + 28) stop priv)
     )
 
-let private_apart : bytes -> u32 -> u32 -> u32 :=
-  | b dst at -> match at with
-    | 166 -> literal "refl"
-    | _   -> (
+let private_apart : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b dst at end -> match end - at with
+    | 0 -> literal "refl"
+    | _ -> (
       let term := order_witness dst (load_word b at);
-      origin_pair term (private_apart b dst (at + 4))
+      origin_pair term (private_apart b dst (at + 4) end)
     )
 
 let prove_exec : u32 -> u32 -> u32 -> u32 :=
@@ -268,4 +281,125 @@ let prove_pipeline : u32 -> u32 -> bytes -> u32 -> u32 :=
     let _     := reject_exec ctx "255, nil)) = 2)"       "255, nil)) = 1)";
     let _     := reject_exec ctx "read_all base events refl" "read_all base nil refl";
     reject_exec ctx "sent (65, (2, more (255," "sent (65, (2, more (254,"
+  )
+
+// Three worker inputs. The parent logs one borrowed fd, three staging
+// calls, three private fds, status, stderr length and three releases.
+// The child logs the 32-byte descriptor table and its actual argv views.
+let handoff_spec : u32 -> u32 :=
+  | _ -> append (assignment_spec 0) (file (literal "tests/dependent/cache_handoff.lyr"))
+
+let check_launch : clients -> u32 -> bytes -> u32 -> u32 :=
+  | cases dir journal records -> (
+    let clients (driver := driver, ..) := cases;
+    let raw   := file (under dir "launch.bin");
+    let _     := ensure (length raw = 120) "Incomplete staging calls.\n";
+    let b     := buffer raw;
+    let views := child_terms cases dir b journal;
+    let seen  := origin_pair views (word_pair b 100);
+    let n     := digits (load_word journal 20);
+    let share := append records (handoff_terms seen n);
+    let steps := parent_terms cases dir b journal 0 (load_word b 0);
+    let plan  := launch_terms b steps n;
+    let _     := prove_launch driver dir share plan;
+    share
+  )
+
+let child_terms : clients -> u32 -> bytes -> bytes -> u32 :=
+  | cases dir b journal -> (
+    let child := file (under dir "inherited.bin");
+    let _     := ensure (31 < length child) "Short descriptor table.\n";
+    let c     := buffer child;
+    let _     := check_private c b 88 (load_word b 68);
+    let _     := ensure (load_word b 100 = load_word journal 16) "Changed status.\n";
+    inherited_terms cases dir c 32 0
+  )
+
+let inherited_terms : clients -> u32 -> bytes -> u32 -> u32 -> u32 :=
+  | cases dir c at i -> match i with
+    | 3 -> (
+      let _ := ensure (at + 1 = size c) "Trailing child view.\n";
+      literal "nil"
+    )
+    | _ -> (
+      let _    := ensure (at + 8 < size c) "Short child view.\n";
+      let fd   := load_word c at;
+      let n    := load_word c (at + 4);
+      let _    := ensure (n < size c - at - 8) "Short inherited image.\n";
+      let _    := ensure (fd < 32) "Unknown child descriptor.\n";
+      let _    := ensure (get (c, fd) = 1) "Child file missing or moved.\n";
+      let body := record_bytes c (at + 8) (at + 8 + n);
+      let data := file (append (under dir "input-") (digits i));
+      let _    := ensure (same body data) "Changed child image.\n";
+      let id   := digits (input_label cases body 0);
+      let view := origin_pair (digits fd) (cons_term id (literal "nil"));
+      cons_term view (inherited_terms cases dir c (at + 8 + n) (i + 1))
+    )
+
+// The labels abstract whole files. Check actual byte positions and
+// lengths against the independently observed checked_part ranges first.
+let parent_terms : clients -> u32 -> bytes -> bytes -> u32 -> u32 -> u32 :=
+  | cases dir b journal i dst -> match i with
+    | 3 -> literal "nil"
+    | _ -> (
+      let at   := 4 + 28 * i;
+      let pos  := 24 + load_word journal 20 + 288 + 152 * (2 - i);
+      let _    := ensure (equal_chunk b at journal (pos + 8) 8) "Changed file range.\n";
+      let fd   := load_word b (at + 8);
+      let _    := ensure (load_word b (at + 12) = 0)   "Moved source.\n";
+      let _    := ensure (load_word b (at + 16) = fd)  "Wrong copy source.\n";
+      let _    := ensure (load_word b (at + 20) = dst) "Wrong copy destination.\n";
+      let _    := ensure (load_word b (at + 24) = dst) "Wrong file argument.\n";
+      let data := file (append (under dir "input-") (digits i));
+      let id   := digits (input_label cases data 0);
+      let item := origin_pair (digits fd) (origin_pair id (literal "nil"));
+      let tail := parent_terms cases dir b journal (i + 1) fd;
+      match i with
+        | 0 -> origin_pair item tail
+        | _ -> cons_term item tail
+    )
+
+let handoff_terms : u32 -> u32 -> u32 :=
+  | seen n -> (
+    let child := stage_binding "child" 0 " : capture := " seen;
+    let head  := literal "\nlet agreed_run : handoff sources child parsed ";
+    let proof := literal " := (refl, ((refl, refl), (refl, refl)))\n";
+    append child (cat head n proof)
+  )
+
+let launch_terms : bytes -> u32 -> u32 -> u32 :=
+  | b steps n -> (
+    let start := stage_evidence b 88 88 steps;
+    let fds   := stage_binding "releases" 0 " : stream := " (stage_fds b 108);
+    let head  := literal "\nlet launched := certify_launch staged_files ";
+    let names := literal " private_names releases sources child parsed ";
+    let call  := cat head (digits (load_word b 0)) names;
+    let proof := literal " unique distinct_args refl refl agreed_run\n";
+    cat start fds (cat call n proof)
+  )
+
+// The two proof developments exceed the specializer's budget together.
+// Both check exactly the same closed handoff term, including all slots.
+let prove_launch : u32 -> u32 -> u32 -> u32 -> u32 :=
+  | driver dir share plan -> (
+    let law   := file (literal "tests/dependent/cache_launch.lyr");
+    let model := cat (exec_spec 0) (handoff_spec 0) law;
+    let unit  := cat model share plan;
+    let _     := save (under dir "launch.lyr") unit;
+    prints driver dir "\tcheck\t--dependent\tlaunch.lyr" ""
+  )
+
+let reject_launch : u32 -> u32 -> u32 :=
+  | driver dir -> (
+    let leaf  := "launch.lyr";
+    let unit  := file (under dir leaf);
+    let check := "\tcheck\t--dependent\tlaunch.lyr";
+    let ctx   := exec_check (driver, dir, unit, leaf, check);
+    let _     := reject_exec ctx "private_names releases sources"
+      "private_names nil sources";
+    let _ := reject_exec ctx "private_names : stream := more (3,"
+      "private_names : stream := more (staged_files.0.0,";
+    let _ := reject_exec ctx "handoff sources child parsed"
+      "handoff sources (child.0, (0, 1)) parsed";
+    reject_exec ctx "handoff sources child parsed" "handoff sources (nil, child.1) parsed"
   )

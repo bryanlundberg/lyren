@@ -59,16 +59,19 @@ let monitored_helper : u32 -> u32 :=
     let leaf := "transfer.lyr";
     let path := under work leaf;
     let _    := save path unit;
-    let _    := edit work leaf "initialize_driver 0" "start_journal 0";
+    let _    := edit work leaf "let main : u32" "let transfer_main : u32";
+    let _    := edit work leaf "inline_images rows n fd" "monitor_images rows n fd";
+    let _    := edit work leaf "initialize_driver 0"     "start_journal 0";
     let _ := edit work leaf "captured (buffer args) 0" "monitor_hash args slots start";
     let _ := edit work leaf "checked_part (slice" "monitor_part at k (slice";
-    let hooks := watch_provider work leaf;
+    let hooks := watch_provider    work leaf;
+    let _     := watch_descriptors work leaf;
     let emit  := "provider_hooks.lyr";
     let _     := save (under work emit) hooks;
     let _     := edit work emit "arg_is (2, \"provider\")" "arg_is (1, \"60\")";
     let _     := edit work emit "out key" "record_field key";
     let more  := unit_text (literal "lyren/build/tests/transfer_trace.lyr");
-    cat (file path) (file (under work emit)) more
+    cat (file path) (file (under work emit)) (append more (descriptor_source 0))
   )
 
 let monitor_source : u32 -> u32 -> u32 :=
@@ -157,7 +160,7 @@ let selection_model : clients -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | cases dir wire rows parts -> (
     let model  := file (literal "tests/dependent/cache_inline.lyr");
     let spec   := file (literal "tests/dependent/cache_selection.lyr");
-    let shared := append (stream_spec 0) (assignment_spec 0);
+    let shared := append (stream_spec 0) (handoff_spec 0);
     let bridge := file (literal "tests/dependent/cache_transfer.lyr");
     let index  := literal "\nlet claims : pairs := ";
     let frames := literal "\nlet verified : pairs := ";
@@ -184,7 +187,10 @@ let transfer_terms : clients -> u32 -> u32 -> u32 -> u32 :=
     let events := provider_events b table (24 + n) 3;
     let inputs := staged_terms cases dir wire b 0 400;
     let checks := checked_terms table b (end + 12) parts 3 0 (literal "done");
-    transfer_proof inputs events checks n
+    let a      := stage_binding "sources" 0 " : receipts := " inputs;
+    let p      := stage_binding "parsed"  0 " : trace := "    events;
+    let share  := check_launch cases dir b (append a p);
+    transfer_proof share checks n
   )
 
 let staged_terms : clients -> u32 -> u32 -> bytes -> u32 -> u32 -> u32 :=
@@ -266,17 +272,15 @@ let check_emission : u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
       ensure (length_only (parts + 4 + pos) = width - 4) "Split emission.\n"
     )
 
-let transfer_proof : u32 -> u32 -> u32 -> u32 -> u32 :=
-  | inputs events checks n -> (
-    let a      := stage_binding "sources" 0 " : receipts := " inputs;
-    let b      := stage_binding "parsed"  0 " : trace := "    events;
-    let c      := stage_binding "tested"  0 " : pairs := "    checks;
-    let rhs    := literal " tested claims verified refl refl refl refl refl";
-    let args   := cat (literal "sources parsed ") (digits n) rhs;
+let transfer_proof : u32 -> u32 -> u32 -> u32 :=
+  | share checks n -> (
+    let c      := stage_binding "tested" 0 " : pairs := " checks;
+    let rhs    := literal " tested claims verified agreed_run refl refl refl";
+    let args   := cat (literal "sources child parsed ") (digits n) rhs;
     let law    := stage_binding "sent" 0 " := certify_transfer " args;
     let facts  := literal "(refl, (refl, (refl, refl)))";
     let verify := stage_binding "measured" 0 " : hashes table_hash sources := " facts;
-    cat (cat a b c) law verify
+    cat (append share c) law verify
   )
 
 // Read the two columns independently. In particular, a failed image
@@ -428,6 +432,9 @@ let selection_controls : u32 -> u32 -> u32 -> u32 -> u32 :=
     let args := "\tcheck\t--dependent\tobserved.lyr";
     match id with
       | 0  -> (
+        let _ := reject_launch driver (under dir "trace");
+        let _ := reject_selection driver dir unit "handoff sources child parsed"
+          "handoff sources (nil, child.1) parsed";
         let _   := reject_selection driver dir unit "stored (((0," "stored (((4,";
         let _   := edit dir "observed.lyr" " = checked 0 := refl" " = missing := refl";
         let _   := refuses driver dir args "error[E38]";

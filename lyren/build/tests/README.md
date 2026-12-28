@@ -341,7 +341,7 @@ row giving the source address, width, new file number, cursor, both
 `dup2` operands and the argument to `hash_arg`. At provider entry the
 probe checks each slot's cursor before seeking and records the descriptor,
 length and exact file bytes. It restores the cursor before the command.
-After each successful close the probe requires a failed seek and records
+After each successful close the probe requires EBADF on seek and records
 the closed number. The fixture checks that the borrowed destination still
 supports seeking and closes it separately.
 
@@ -352,7 +352,7 @@ or changing the final byte of a file view must give E37.
 
 ### Hash inputs after exec
 
-[inline_exec.lyr](inline_exec.lyr) starts the [child probe](exec_trace.lyr)
+[inline_exec.lyr](inline_exec.lyr) starts the [child probe](descriptor_trace.lyr)
 through `start_capture`. Before opening files it seeks on descriptors 3
 through 31. Zero means EBADF, one means position zero and two means any
 other result. The fixture checks only the four inputs and five private
@@ -404,8 +404,8 @@ The budget suite also requires E37 when a hit's proof demands a conflicting row.
 
 [inline_selection.lyr](inline_selection.lyr) repeats each well-framed build with
 probes in a private [helper](transfer_trace.lyr) and [driver](delivery_trace.lyr).
-It checks the staged files, provider output, parser stores and each comparison's
-output range against the packet and the reply received by the parent.
+It compares the three [inherited files](descriptor_trace.lyr) with the staged
+bytes and checks the [handoff](../../../tests/dependent/cache_handoff.lyr) twice.
 The [transfer proof](../../../tests/dependent/cache_transfer.lyr) uses that same
 run for the [selection proof](../../../tests/dependent/cache_selection.lyr),
 both messages, status and file. The reports and all three B0 files must match

@@ -1,0 +1,105 @@
+// Linked only into private helpers. Both fixtures observe the real
+// staging calls, then inspect argv and descriptor state in the child
+// before its record store can reuse a number closed by exec.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(alloc, bytes, get, put, size)
+
+let stage_file : u32 -> u32 -> u32 :=
+  | start n -> (
+    let fd := part_file start n;
+    let _  := stage_word start;
+    let _  := stage_word n;
+    let _  := stage_word fd;
+    let _  := stage_word (io_result (host_seek (fd, 0, 1)));
+    fd
+  )
+
+let stage_dup : (u32, u32) -> u32 :=
+  | (src, dst) -> (
+    let result := host_dup (src, dst);
+    let _      := stage_word src;
+    let _      := stage_word dst;
+    result
+  )
+
+let stage_arg : u32 -> u32 -> u32 :=
+  | args dst -> (
+    let _ := stage_word dst;
+    provider_arg args dst
+  )
+
+let stage_close : u32 -> u32 :=
+  | fd -> (
+    let _ := io_result (host_close fd);
+    let _ := io_ensure (host_seek (fd, 0, 1) = 0 - 9) "Expected closed source.\n";
+    stage_word fd
+  )
+
+let observe_child : u32 -> u32 :=
+  | count -> (
+    let state := alloc 32;
+    let _     := inherited_state state 3;
+    let _     := initialize_driver 0;
+    let _     := io_ensure (probing 0) "Unknown child fixture.\n";
+    let _     := io_ensure (4 + count < argc 0) "Short provider command.\n";
+    let first := argc 0 - count;
+    let args  := original_args first (hash_args 0);
+    let sent  := original_args 4 (arg 3);
+    let _     := io_ensure (same args sent) "Changed provider command.\n";
+    let views := inherited_files state first;
+    let path  := append (arg 2) (literal ".bin");
+    let _     := write_file path (append (literal state) views);
+    args
+  )
+
+let real_provider : u32 -> u32 :=
+  | args -> (
+    let _ := host_exec (buffer args);
+    process_exit 127
+  )
+
+// Darwin and Linux both report EBADF as -9 here. Distinguish every
+// other error and every nonzero cursor from a file at position zero.
+let inherited_state : bytes -> u32 -> u32 :=
+  | state fd -> match size state - fd with
+    | 0 -> 0
+    | _ -> (
+      let code := match host_seek (fd, 0, 1) with
+        | 4294967287 -> 0
+        | 0          -> 1
+        | _          -> 2;
+      let _ := put (state, fd, code);
+      inherited_state state (fd + 1)
+    )
+
+// Take the numbers from the actual argv. A missing file cannot
+// become a success when the probe opens its own record store.
+let inherited_files : bytes -> u32 -> u32 :=
+  | state i -> match argc 0 - i with
+    | 0 -> 0
+    | _ -> (
+      let path := arg i;
+      let n    := length path;
+      let _    := io_ensure (8 < n) "Short descriptor name.\n";
+      let fd   := decimal_value (buffer path) 8 n 0;
+      let _    := io_ensure (fd < size state) "Fixture descriptor out of range.\n";
+      let _    := io_ensure (get (state, fd) = 1) "Missing or moved hash input.\n";
+      let _    := io_ensure (same path (hash_path fd)) "Invalid descriptor name.\n";
+      let raw  := copy_fd fd;
+      let _    := position_fd fd 0;
+      let head := alloc 8;
+      let _    := store_word head 0 fd;
+      let _    := store_word head 4 (length raw);
+      cat (literal head) raw (inherited_files state (i + 1))
+    )
+
+let capture_closed : pending_capture -> u32 :=
+  | (pending_capture (pid, dst, err)) -> (
+    let _ := io_ensure (host_wait pid = 0 - 10) "Expected ECHILD.\n";
+    let _ := io_ensure (host_seek (dst, 0, 1) = 0 - 9) "Live stdout file.\n";
+    let _ := io_ensure (host_seek (err, 0, 1) = 0 - 9) "Live stderr file.\n";
+    let _ := stage_word (data_fd 0);
+    let _ := stage_word dst;
+    stage_word err
+  )

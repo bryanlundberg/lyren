@@ -1,13 +1,41 @@
-// Only the monitored helper links this file. The extra scratch word
-// holds a journal handle. Leave stdout exclusively to the real helper.
+// Only the monitored helper links this file. Keep the descriptor log
+// and the provider journal off the helper's stdout and diagnostic fd.
+let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
 let env.s0.mem.(alloc, bytes, size)
 
+let main : u32 -> u32 :=
+  | x -> match arg_is (1, "child") with
+    | true  -> real_provider (observe_child 3)
+    | false -> transfer_main x
+
+let probing : u32 -> bool :=
+  | _ -> arg_is (2, "inherited")
+
 let start_journal : u32 -> u32 :=
   | _ -> (
-    let _ := initialize_driver 4;
+    let _ := initialize_driver 8;
     let b := scratch 0;
+    let _ := store_word b (scratch_end b - 8) 0;
     store_word b (scratch_end b - 4) 0
+  )
+
+let stage_word : u32 -> u32 :=
+  | n -> (
+    let b  := scratch 0;
+    let at := scratch_end b - 8;
+    let v  := alloc 4;
+    let _  := store_word v 0 n;
+    store_word b at (append (load_word b at) (literal v))
+  )
+
+let monitor_images : u32 -> u32 -> u32 -> u32 :=
+  | rows n fd -> (
+    let _ := stage_word fd;
+    let _ := inline_images rows n fd;
+    let _ := io_result (host_seek (fd, 0, 1));
+    let b := scratch 0;
+    write_file (literal "launch.bin") (load_word b (scratch_end b - 8))
   )
 
 // Observe each destination immediately before capture, when the slots
@@ -17,7 +45,12 @@ let monitor_hash : u32 -> bytes -> u32 -> (u32, u32, u32) :=
     let _       := origin_word start;
     let rebuilt := hash_files slots 0 (hash_args 0);
     let _       := io_ensure (same args rebuilt) "Unexpected hash arguments.\n";
-    let (status, rows, detail) := captured (buffer args) 0;
+    let prefix  := separate (arg 0) (literal "child\x00inherited");
+    let job     := start_capture (buffer (separate prefix args)) 0;
+    let (status, rows, detail) := finish_capture job;
+    let _ := capture_closed job;
+    let _ := stage_word status;
+    let _ := stage_word (length detail);
     let _ := io_ensure (length detail = 0) "Unexpected hash diagnostics.\n";
     let _ := origin_word status;
     let _ := origin_word (length rows);
