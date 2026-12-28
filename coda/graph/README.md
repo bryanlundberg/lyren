@@ -438,7 +438,7 @@ did. With `some` it runs as many of them as [fit](#size-of-a-request).
 | `frames` | Lets charges for room [wait](frames.md) until somebody can tell, and drops those that cancel out or surely find enough | K5 |
 | `once` | Asks a question [in front of a loop](frames.md#a-question-asked-once) if its answer is the same in every round | [L7](../optimizations/loops.md) |
 | `loads` | Drops a store that the next one covers, makes an input of a load whose word every way in knows, and takes the word of an earlier `store32`, `load32` or `load8`, or of a `store8` that is surely a byte, [instead of a load](checks.md#what-a-load-knows) at the same address, if no store and no call can come between. `load16` and `load64` stay | [M6](../optimizations/memory.md) |
-| `checks` | Drops a check that is there already, and lets [one check stand for several](checks.md#one-check-for-two) of neighbouring addresses | K1 |
+| `checks` | Drops a check that is there already, and lets [one check stand for several](checks.md#one-check-for-two) of neighbouring addresses. Takes a [load that nobody reads](checks.md#a-load-that-nobody-reads) if a check in front of it shows that it cannot trap | K1 |
 | `gather` | Reads [a word that a program takes byte by byte](checks.md#bytes-that-make-a-word) with one load, and [writes one](checks.md#words-that-a-program-writes-byte-by-byte) with one store | |
 | `bare` | Answers each [`feature`](features.md#who-answers) with 0. As the only word of the line it stands for this pass and those of `all` | |
 | `hoist` | Moves loop-invariant pure, non-trapping computations (and loop-local constants that feed them) out of single-entry natural loops into a ready preheader block. Also recognizes [two integer reductions](reduction.md) | [L2, L5, L13](../optimizations/loops.md) |
@@ -466,9 +466,9 @@ runs](../../tests/compiler/coda/graph/README.md#passes) finds that.
   operands can be shared by `pure`, including across actions and for calls
   with several results.
 - An [action](#actions) stays, and so does the order of the actions. Only a check goes that
-  never fails or for which [another one stands](checks.md), and a load that an
-  earlier access at the same address dominates. Any other load may trap
-  even when nobody reads it, and any store or call clears known memory facts.
+  never fails or has [another one](checks.md), a load that an equal access dominates, or
+  one [that nobody reads](checks.md#a-load-that-nobody-reads) and a check keeps in the
+  memory. Any other may trap, and a store or a call clears known memory facts.
 - A loop that decides nothing stays. It may run forever.
 - [Inputs](inputs.lyr) starts with the inputs of reachable blocks after the entry. When
   a value stands for an input, only the inputs that received it need another look.

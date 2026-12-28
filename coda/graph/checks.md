@@ -137,6 +137,30 @@ be divided or shifted down, and cut with `rem_u` 256 or a mask of 255.
 The highest byte first, words of 64 bits and bytes in several blocks are not joined yet.
 So an index that the program compares with a length between two bytes keeps them apart.
 
+## A load that nobody reads
+
+A program that reads one field of a record often reads all words of it. A load whose
+result nobody reads does nothing if it cannot trap. `checks` knows that for an address
+that the last check of the block covers, as above for a load between two checks, and for
+a literal address. It drops the load, and the `dead` behind it drops the sum that was the
+address:
+
+```text
+a = lt_u p 65521; check a
+q = add p 4;  x = load32 q      nobody reads x
+r = add p 12; y = load32 r
+```
+
+becomes
+
+```text
+a = lt_u p 65521; check a
+r = add p 12; y = load32 r
+```
+
+The lowerers leave such a load out by themselves, but they had computed its address by
+then. A load behind a call stays, since the pass does not look back over one.
+
 ## Order
 
 `checks` comes behind `frames`, `once` and the last `line`, which take charges out of the way
@@ -160,10 +184,10 @@ foresees each of these checks, so the time gets hardly shorter.
 | File | Contents |
 | --- | --- |
 | [loads.lyr](loads.lyr) | The states of the memory, and the facts of each block above those of its dominators |
-| [checks.lyr](checks.lyr) | Checks that are there already, and one for several |
+| [checks.lyr](checks.lyr) | Checks that are there already, one for several, and loads that nobody reads |
 | [gather.lyr](gather.lyr) | Bytes that make a word, and one load for them |
 | [scatter.lyr](scatter.lyr) | The same for stores |
 | [stand.lyr](stand.lyr) | Actions that go, and other numbers in comparisons |
 
-The modules `loads`, `reread` and `rechecked` of the
+The modules `loads`, `reread`, `rechecked` and `unread_loads` of the
 [suite](../../tests/compiler/coda/graph/README.md#passes) have a function for each rule.

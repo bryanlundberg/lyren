@@ -10,6 +10,9 @@
 // that no run tells: no call, no `spend`, no byte that is read or sent, and nothing that can
 // trap by itself. A load and a store there have to be inside of the memory for each word
 // that the first check lets pass.
+//
+// Such a load cannot trap. So it goes if nobody reads its result, as for a field that a
+// program does not need, and `dead` then takes the sum that was its address.
 let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
 let env.s0.mem.(bytes, get, put)
@@ -39,7 +42,7 @@ let half := 2147483648
 // How many additions of a literal lead from an address to its base.
 let {pub} most_steps := 4
 
-// Return how many checks go.
+// Return how many checks and loads go.
 let {pub} function : bytes -> u32 -> u32 -> u32 -> u32 :=
   | b reached count values -> match find_check b reached 0 with
       | false -> 0
@@ -156,45 +159,79 @@ let blocks : bytes -> u32 -> u32 -> u32 -> u32 :=
     | _ when k = reached -> found
     | _ -> (
       let n    := flow.nth b reached k;
-      let from := flow.start b n |> code.after_list b;
-      let more := closed b from (flow.ending b n) found;
+      let list := flow.start b n;
+      let v    := flow.first_value b n + cells.load b list;
+      let more := closed b (code.after_list b list) (flow.ending b n) v found;
       blocks b reached (k + 1) more
     )
 
-// Go on without a check that a later one can join.
-let closed : bytes -> u32 -> u32 -> u32 -> u32 :=
-  | b at last found -> instructions b at last 0 0 0 0 0 found
+// Go on without a check that a later one can join. The next value is v.
+let closed : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b at last v found -> instructions b at last v 0 0 0 0 0 found
 
 // `asks` is the comparison of the open check, or 0. It says that `base + far` is below
 // `limit`.
 let instructions :
-  bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | b at last asks base times far limit found -> match at with
+  bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b at last v asks base times far limit found -> match at with
     | _ when at = last -> found
     | _ -> (
-      let next := code.after b at;
-      let kept := match code.form b at with
-        | words.literal     -> true
-        | words.single      -> true
-        | words.referring   -> true
-        | words.testing     -> true
-        | words.pair        -> keeps_going b at
-        | words.on_vectors  -> true
-        | words.on_floats   -> keeps_going b at
-        | words.charging    -> gives_back b at
-        | words.calling     -> false
-        | words.calling_ref -> false
-        | words.atomic      -> false
-        | words.spawning    -> false
-        | words.joining     -> false
-        | words.formless    -> false
-        | words.acting      -> acts b at asks base times far limit;
+      let (next, w) := code.step b at v;
+      let gone := unread b at v base times far limit;
+      let kept := match gone with
+        | 0 -> goes_on b at asks base times far limit
+        | _ -> true;
       match kept with
-        | true  -> instructions b next last asks base times far limit found
+        | true  ->
+          instructions b next last w asks base times far limit (found + gone)
         | false -> match is_open b at with
-          | true  -> join b at last asks base times far limit found
-          | false -> closed b next last found
+          | true  -> join b at last v asks base times far limit found
+          | false -> closed b next last w found
     )
+
+// Whether a later check can still join the open one behind this instruction.
+let goes_on : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> bool :=
+  | b at asks base times far limit -> match code.form b at with
+    | words.literal     -> true
+    | words.single      -> true
+    | words.referring   -> true
+    | words.testing     -> true
+    | words.pair        -> keeps_going b at
+    | words.on_vectors  -> true
+    | words.on_floats   -> keeps_going b at
+    | words.charging    -> gives_back b at
+    | words.calling     -> false
+    | words.calling_ref -> false
+    | words.atomic      -> false
+    | words.spawning    -> false
+    | words.joining     -> false
+    | words.formless    -> false
+    | words.acting      -> acts b at asks base times far limit
+
+// Let a load go that nobody reads and that is inside of the memory. The last check
+// holds here also if its comparison has to stay as it is. Return how many loads go.
+let unread : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b at v base times far limit -> match width_of_load b at with
+    | 0 -> 0
+    | _ when stand.is_settled b at -> 0
+    | _ when 0 < readers_of b v    -> 0
+    | width -> match is_inside b at width 1 base times far limit with
+      | false -> 0
+      | true  -> (
+        let _ := stand.settle b at;
+        1
+      )
+
+let width_of_load : bytes -> u32 -> u32 :=
+  | b at -> match code.form b at with
+    | words.acting -> match code.operation b at |> words.action_of with
+      | words.load8   -> 1
+      | words.load16  -> 2
+      | words.load32  -> 4
+      | words.load64  -> 8
+      | words.load128 -> 16
+      | _             -> 0
+    | _            -> 0
 
 // Whether this is a check. One that is gone already does not come here.
 let is_open : bytes -> u32 -> bool :=
@@ -306,14 +343,15 @@ let low : bytes -> u32 -> u32 :=
   | b v -> stand.resolve b v |> stand.low b
 
 // Let the open check ask for this one too, or open this one.
-let join : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | b at last asks base times far limit found -> (
+let join :
+  bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b at last v asks base times far limit found -> (
     let next := code.after b at;
     let this := operand b (at + 2) |> stand.definition b;
     match this with
-      | 0 -> closed b next last found
+      | 0 -> closed b next last v found
       | _ -> match is_below b this with
-        | false -> closed b next last found
+        | false -> closed b next last v found
         | true  -> (
           let most := cells.load b (this + 4) |> low b;
           let (from, scale, there) := base_of b (operand b (this + 2)) 1 0 most_steps;
@@ -323,11 +361,11 @@ let join : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 
               let new := lesser limit (most - more);
               let _   := tighten b asks limit new;
               let _   := stand.settle b at;
-              instructions b next last asks base times far new (found + 1)
+              instructions b next last v asks base times far new (found + 1)
             )
             | false -> (
               let open := opened b at this;
-              instructions b next last open from scale there most found
+              instructions b next last v open from scale there most found
             )
         )
   )
