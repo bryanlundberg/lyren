@@ -1,0 +1,172 @@
+// A value of exactly three words, one of numbers and one of an option of a u64,
+// through a tail call, an attempt, a handler with work after the rest, a fork on a
+// worker and a race whose loser is cancelled. Every word is another one.
+let env.std.writer.(collect, tell)
+
+let ask : () -> u32 / ask
+
+let give_turn : () -> () / async
+
+let three := (
+  a : u32,
+  b : u32,
+  c : u32
+)
+
+let counted : u32 -> three :=
+  | n -> (a := n + 1, b := n + 2, c := n + 3)
+
+let long : u32 -> option u64 :=
+  | 0 -> none
+  | n -> some (u64 n * 4294967299 + 1311768467463790320)
+
+let down : u32 -> u32 -> three :=
+  | 0 n -> counted n
+  | k n -> down (k - 1) (n + 10)
+
+let down_long : u32 -> u32 -> option u64 :=
+  | 0 n -> long n
+  | k n -> down_long (k - 1) (n + 1)
+
+let refused : u32 -> three / fail u32 :=
+  | 0 -> fail (u32 7)
+  | n -> counted n
+
+let refused_long : u32 -> option u64 / fail u32 :=
+  | 9 -> fail (u32 8)
+  | n -> long n
+
+// The answer of the handler changes after the computation that asked has ended.
+let later : (() -> three / ask) -> three :=
+  | (ask () k) -> (
+    let r := k 100;
+    (a := r.a + 1000, b := r.b + 2000, c := r.c + 3000)
+  )
+  | x -> x
+
+let later_long : (() -> option u64 / ask) -> option u64 :=
+  | (ask () k) -> (
+    match k 5 with
+      | none   -> none
+      | some n -> some (n + 81985529216486895)
+  )
+  | x -> x
+
+let asked : () -> three / ask :=
+  | () -> counted (ask ())
+
+let asked_long : () -> option u64 / ask :=
+  | () -> long (ask ())
+
+let said : u32 -> three / tell u32 :=
+  | n -> (
+    tell n;
+    counted n
+  )
+
+let said_long : u32 -> option u64 / tell u32 :=
+  | n -> (
+    tell n;
+    long n
+  )
+
+let shown : ref three -> () / log :=
+  | t -> log "${t.a} ${t.b} ${t.c}"
+
+let shown_long : option u64 -> () / log :=
+  | none   -> log "none"
+  | some n -> log "some ${n}"
+
+let slow : u32 -> three / async :=
+  | n -> (
+    give_turn ();
+    give_turn ();
+    counted n
+  )
+
+let quick : u32 -> three / async :=
+  | n -> (
+    give_turn ();
+    counted n
+  )
+
+let slow_long : u32 -> option u64 / async :=
+  | n -> (
+    give_turn ();
+    give_turn ();
+    long n
+  )
+
+let quick_long : u32 -> option u64 / async :=
+  | n -> (
+    give_turn ();
+    long n
+  )
+
+let forked : u32 -> u32 -> (three, option u64) / async :=
+  | workers n -> with (scope workers) (
+    let first  := fork (future (counted n));
+    let second := fork (future (long    n));
+    (first.await, second.await)
+  )
+
+let first_wins : u32 -> u32 -> three / async :=
+  | workers n -> with (scope workers) (
+    let left   := future (quick n);
+    let right  := future (slow (n + 500));
+    let either := race (left, right);
+    either.await
+  )
+
+let second_wins : u32 -> u32 -> option u64 / async :=
+  | workers n -> with (scope workers) (
+    let left   := future (slow_long (n + 500));
+    let right  := future (quick_long n);
+    let either := race (left, right);
+    either.await
+  )
+
+let plain : u32 -> () / log :=
+  | n -> (
+    let t := down 3 n;
+    shown t;
+    shown_long (down_long 3 n);
+    let a := with attempt (refused n);
+    match a with
+      | ok t  -> shown t
+      | err e -> log "err ${e}";
+    let b := with attempt (refused_long n);
+    match b with
+      | ok o  -> shown_long o
+      | err e -> log "err ${e}";
+    let c := with later (asked ());
+    shown c;
+    shown_long (with later_long (asked_long ()))
+  )
+
+let collected : u32 -> () / log, alloc, fail oom :=
+  | n -> (
+    let (t, _) := with collect (said n);
+    shown t;
+    let (o, _) := with collect (said_long n);
+    shown_long o
+  )
+
+let turns : u32 -> u32 -> () / log, async :=
+  | workers n -> (
+    let (t, o) := forked workers n;
+    shown t;
+    shown_long o;
+    let w := first_wins workers n;
+    shown w;
+    shown_long (second_wins workers n)
+  )
+
+let main :=
+  | () -> (
+    plain 0;
+    plain 9;
+    collected 3;
+    turns 1 20;
+    turns 3 40
+  )
