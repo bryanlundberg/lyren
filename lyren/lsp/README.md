@@ -208,7 +208,8 @@ The message of N30 comes from one of three places, and the first that has words 
    rejected at the backslash of an escape, [escapes.lyr](escapes.lyr) says what the
    escape gets wrong, as in `U+D800 is a surrogate and no scalar`, `No scalar has the
    number 110000`, `After the digit f, g is no second one` or `No text has an octet by
-   itself`.
+   itself`, and the error covers the escape as written, `\u{d800}` from its backslash
+   to its brace.
 
 Before all three [uneven.lyr](uneven.lyr) looks for a clause around the verdict that has
 another number of inputs than the written type or the clause beside it, since what the
