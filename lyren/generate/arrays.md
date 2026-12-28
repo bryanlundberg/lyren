@@ -300,7 +300,10 @@ let main :=
   An option or a result may hold an exclusive loan of an array, as `put (some a)` with
   `put : option (mut (array u32 2)) -> ()` lends `a` for the call, see
   [RUN.UNIT.305 and 376](../.x/tests/evaluation/units/passed_places.lyr). A shared loan
-  of an array there is still unsupported `input`.
+  of an array there is still unsupported `input`. A type parameter may stand for an
+  exclusive loan of an array, as in `id xs` with `id : a -> a`, and the loan that it
+  returns still writes the owner, see RUN.UNIT.304 and 377 there. One for a shared
+  loan is still unsupported `instance`.
 - **One element.** A `mut` input gets the places of the words of `xs[i]`, or of those of
   its field `xs[i].y`, in the block itself, and reads and writes them there, see
   [lent_elements.lyr](lent_elements.lyr). Nothing goes back after the call, so it can be the
