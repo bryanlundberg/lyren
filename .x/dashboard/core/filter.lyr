@@ -1,0 +1,101 @@
+let env.core.(
+  array.(slice),
+  bool.(bool, decide_bool, false, true),
+  effect.(diverge),
+  mem.(ref),
+  num.(u8, u32),
+)
+
+// A row has its page and jump, its tags, its label and its detail.
+// On Related (6), include the linked files but never the issue itself.
+let {pub} matches :
+  u32 -> ref (slice u8) -> u32 -> u32 -> ref (slice u8) -> u32 -> u32 ->
+    bool / diverge :=
+  | page table row end query start n
+    when row < slice.len table ∧ visible page table[row] -> (
+      match n with
+        | 0 -> true
+        | _ when start < slice.len query -> (
+          let tags := tab table row + 1;
+          match query[start] with
+            | 35 -> has_tag table tags query start n (decide_bool (page = 2))
+            | 64 -> has_tag table tags query start n false
+            | c  -> (
+              let label := tab table tags + 1;
+              contains table label end query start n (lower c)
+            )
+        )
+        | _                              -> false
+    )
+  | _ _ _ _ _ _ _ -> false
+
+let visible : u32 -> u8 -> bool :=
+  | 6 53       -> false
+  | 6 _        -> true
+  | page digit -> decide_bool (page + 48 = u32 digit)
+
+let {pub} tab : ref (slice u8) -> u32 -> u32 :=
+  | table i when i < slice.len table -> (
+    match table[i] with
+      | 9 -> i
+      | _ -> tab table (i + 1)
+  )
+  | _ i -> i
+
+// # names an issue and @ a claim or evidence category. Only Cases also
+// accepts a file link (%) for a search by issue number.
+let has_tag :
+  ref (slice u8) -> u32 -> ref (slice u8) -> u32 -> u32 -> bool -> bool / diverge :=
+  | table i query start n files -> (
+    let stop := tag_end table i;
+    match stop - i with
+      | len when decide_bool (len = n) ∧ same_tag table i query start n files -> true
+      | _ when stop < slice.len table ∧ decide_bool (table[stop] = 32) ->
+        has_tag table (stop + 1) query start n files
+      | _                                                              -> false
+  )
+
+let {pub} tag_end : ref (slice u8) -> u32 -> u32 :=
+  | table i when i < slice.len table -> (
+    match table[i] with
+      | 9  -> i
+      | 32 -> i
+      | _  -> tag_end table (i + 1)
+  )
+  | _ i -> i
+
+let same_tag : ref (slice u8) -> u32 -> ref (slice u8) -> u32 -> u32 -> bool -> bool :=
+  | _ _ _ _ 0 _ -> true
+  | table i query j left files when i < slice.len table ∧ j < slice.len query -> (
+    match table[i] with
+      | 37 when files       -> same_tag table (i + 1) query (j + 1) (left - 1) false
+      | x when x = query[j] -> same_tag table (i + 1) query (j + 1) (left - 1) false
+      | _                   -> false
+  )
+  | _ _ _ _ _ _ -> false
+
+// Text search spans the label and detail, folding only ASCII letters.
+// Fold the first query byte once per row. Compare the rest only at a hit.
+let contains :
+  ref (slice u8) -> u32 -> u32 -> ref (slice u8) -> u32 -> u32 -> u8 -> bool :=
+  | table i end query start n first when i < slice.len table ∧ i + n ≤ end -> (
+    match lower table[i] with
+      | c
+        when decide_bool (c = first)
+          ∧ same_text table (i + 1) query (start + 1) (n - 1) -> true
+      | _ -> contains table (i + 1) end query start n first
+  )
+  | _ _ _ _ _ _ _ -> false
+
+let same_text : ref (slice u8) -> u32 -> ref (slice u8) -> u32 -> u32 -> bool :=
+  | _ _ _ _ 0 -> true
+  | table i query j left when i < slice.len table ∧ j < slice.len query -> (
+    match decide_bool (lower table[i] = lower query[j]) with
+      | true  -> same_text table (i + 1) query (j + 1) (left - 1)
+      | false -> false
+  )
+  | _ _ _ _ _ -> false
+
+let lower : u8 -> u8 :=
+  | c when c - 65 < 26 -> c + 32
+  | c -> c

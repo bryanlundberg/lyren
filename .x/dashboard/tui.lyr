@@ -7,6 +7,16 @@ let env.memory := 12
 let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
 let env.s0.mem.(alloc, bytes, get, get4, put, put4, size)
+let env.deps.compiler.backends.native.process.(process_exit)
+let env.deps.compiler.backends.native.host_process.(host_read)
+let env.deps.driver.native.records.(io_result, line_end, read_all, write_all)
+let env.x.dashboard.core.filter.(matches, tab, tag_end)
+let env.x.dashboard.core.keys.(
+  above, action, append_query, apply_query, change_page, close_detail, erase,
+  first_issue, follow_row, least, move_selection, position_after, press, quit,
+  read_detail, redraw, refilter, reload, scroll_detail, search,
+)
+let env.x.dashboard.core.layout.(count_lines, fit, wrap)
 
 let page        := 0
 
@@ -55,21 +65,47 @@ let listen : bytes -> bytes -> bytes -> u32 :=
     match n with
     | 0 -> 0
     | _ -> (
-      let _   := read_all 0 m (event + io_result n) (12 - n);
-      let key := get4 (m, event);
-      let _   := match key with
-        | 0 -> 0
-        | 3 -> process_exit 0
-        | _ when get4 (m, editing) = 1 -> edit m key
-        | 113 -> process_exit 0
-        | 114 -> process_exit 42
-        | _   -> navigate m b rows key;
-      let _ := match key with
-        | 0 -> 0
-        | _ -> refresh m b rows;
+      let _       := read_all 0 m (event + io_result n) (12 - n);
+      let key     := get4 (m, event);
+      let here    := get4 (m, page);
+      let len     := get4 (m, query_size);
+      let count   := get4 (m, match_count);
+      let typing  := get4 (m, editing) = 1;
+      let reading := get4 (m, detail)  = 1;
+      let command := press key here typing reading len count;
+      let _       := perform m b rows key command;
+      let _       := match refilter command count (get (m, query)) with
+        | true  -> refresh m b rows
+        | false -> 0;
       let _ := draw m b rows;
       listen m b rows
     )
+  )
+
+let perform : bytes -> bytes -> bytes -> u32 -> action -> u32 :=
+  | m b rows key command -> (
+    let n := get4 (m, query_size);
+    match command with
+      | quit        -> process_exit 0
+      | reload      -> process_exit 42
+      | apply_query -> put4 (m, editing, 0)
+      | erase       -> put4 (m, query_size, n - 1)
+      | append_query code -> (
+        let _ := put (m, query + n, code);
+        put4 (m, query_size, n + 1)
+      )
+      | change_page to    -> visit m to b 0 0
+      | search -> (
+        let _ := visit m (get4 (m, page)) b 0 0;
+        put4 (m, editing, 1)
+      )
+      | close_detail   -> put4 (m, detail, 0)
+      | read_detail    -> open_detail m
+      | follow_row     -> follow m b (selected m rows)
+      | first_issue    -> show_issue m b (selected m rows)
+      | scroll_detail  -> move m scrolled key (size b)
+      | move_selection -> move m cursor key (get4 (m, match_count) - 1)
+      | redraw         -> 0
   )
 
 let visit : bytes -> u32 -> bytes -> u32 -> u32 -> u32 :=
@@ -83,7 +119,7 @@ let visit : bytes -> u32 -> bytes -> u32 -> u32 -> u32 :=
   )
 
 let copy_query : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
-  | m b i end n -> match true with
+  | m b i end n -> match i with
     | _ when i = end -> put4 (m, query_size, n)
     | _ when n = 200 -> put4 (m, query_size, n)
     | _ -> (
@@ -91,78 +127,11 @@ let copy_query : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
       copy_query m b (i + 1) end (n + 1)
     )
 
-let edit : bytes -> u32 -> u32 :=
-  | m key -> (
-    let n := get4 (m, query_size);
-    let _ := put4 (m, cursor, 0);
-    match key with
-      | 13             -> put4 (m, editing, 0)
-      | 27             -> visit m (get4 (m, page)) m 0 0
-      | 8 when 0 < n   -> put4 (m, query_size, n - 1)
-      | _ when n = 200 -> 0
-      | _ when key - 32 < 95 -> (
-        let _ := put (m, query + n, key);
-        put4 (m, query_size, n + 1)
-      )
-      | _                    -> 0
-  )
-
-let navigate : bytes -> bytes -> bytes -> u32 -> u32 :=
-  | m b rows key -> (
-    let here := get4 (m, page);
-    let next := here % 5 + 1;
-    let prev := (here + 3) % 5 + 1;
-    let n    := get4 (m, match_count);
-    match key with
-      | _ when key - 49 < 5 -> visit m (key - 48) b 0 0
-      | 9 -> visit m next b 0 0
-      | 5 -> visit m next b 0 0
-      | 4 -> visit m prev b 0 0
-      | 27 when get4 (m, detail) = 1     -> put4 (m, detail, 0)
-      | 27 when here = 6                 -> visit m 5    b 0 0
-      | 27 when 0 < get4 (m, query_size) -> visit m here b 0 0
-      | 27 -> visit m 1    b 0 0
-      | 47 when here < 6 -> (
-        let _ := visit m here b 0 0;
-        put4 (m, editing, 1)
-      )
-      | _ when n = 0     -> 0
-      | 13 when get4 (m, detail) = 1 -> put4 (m, detail, 0)
-      | 100 -> open_detail m
-      | 13  -> follow m b (selected m rows)
-      | 105 -> show_issue m b (selected m rows)
-      | _ when get4 (m, detail) = 1 -> move m scrolled key (size b)
-      | _                           -> move m cursor key (n - 1)
-  )
-
 let move : bytes -> u32 -> u32 -> u32 -> u32 :=
   | m field key last -> (
-    let now  := get4 (m, field);
-    let step := page_size m;
-    let to   := match key with
-      | 1   -> above now 1
-      | 107 -> above now 1
-      | 2   -> now + 1
-      | 106 -> now + 1
-      | 6   -> above now step
-      | 7   -> now + step
-      | 11  -> 0
-      | 103 -> 0
-      | 12  -> last
-      | 71  -> last
-      | _   -> now;
-    put4 (m, field, least to last)
+    let now := get4 (m, field);
+    put4 (m, field, position_after key now (page_size m) last)
   )
-
-let above : u32 -> u32 -> u32 :=
-  | a b -> match a < b with
-    | true  -> 0
-    | false -> a - b
-
-let least : u32 -> u32 -> u32 :=
-  | a b -> match a < b with
-    | true  -> a
-    | false -> b
 
 let page_size : bytes -> u32 :=
   | m -> 1 + above (get4 (m, height)) (9 + spare m)
@@ -199,19 +168,6 @@ let show_issue : bytes -> bytes -> u32 -> u32 :=
       | _  -> 0
   )
 
-let tab : bytes -> u32 -> u32 :=
-  | b i -> match get (b, i) with
-    | 9 -> i
-    | _ -> tab b (i + 1)
-
-let tag_end : bytes -> u32 -> u32 :=
-  | b i -> match get (b, i) with
-    | 9  -> i
-    | 32 -> i
-    | _  -> tag_end b (i + 1)
-
-// The related-items page includes direct case links, rules, work areas and
-// one row per linked file. An issue is never one of its own related items.
 let refresh : bytes -> bytes -> bytes -> u32 :=
   | m b rows -> (
     let n := gather m b rows (line_end b 0 + 1) 0;
@@ -222,13 +178,9 @@ let gather : bytes -> bytes -> bytes -> u32 -> u32 -> u32 :=
   | m b rows i n -> match get (b, i) with
     | 0 -> n
     | _ -> (
-      let c   := get (b, i);
-      let end := line_end b i;
-      let hit := match get4 (m, page) with
-        | 6 when c = 53 -> false
-        | 6             -> matches m b i end
-        | _ when get4 (m, page) + 48 = c -> matches m b i end
-        | _                              -> false;
+      let end  := line_end b i;
+      let here := get4 (m, page);
+      let hit  := matches here b i end m query (get4 (m, query_size));
       let next := match hit with
         | false -> n
         | true  -> (
@@ -237,52 +189,3 @@ let gather : bytes -> bytes -> bytes -> u32 -> u32 -> u32 :=
         );
       gather m b rows (end + 1) next
     )
-
-let matches : bytes -> bytes -> u32 -> u32 -> bool :=
-  | m b i end -> match get4 (m, query_size) with
-    | 0 -> true
-    | _ when get (m, query) = 35 -> has_tag m b (tab b i + 1) (get4 (m, query_size))
-    | _ when get (m, query) = 64 -> has_tag m b (tab b i + 1) (get4 (m, query_size))
-    | _ -> contains m b (tab b (tab b i + 1) + 1) end (get4 (m, query_size))
-
-// # is a direct link. % is a file link on a case. @ is a claim or evidence
-// category, so a path containing "syntax" cannot match a syntax phase filter.
-let has_tag : bytes -> bytes -> u32 -> u32 -> bool :=
-  | m b i n -> match get (b, i) with
-    | 9 -> false
-    | _ -> (
-      let end   := tag_end b i;
-      let equal := match end - i = n with
-        | true  -> same_tag m b i n
-        | false -> false;
-      match true with
-        | _ when equal             -> true
-        | _ when get (b, end) = 32 -> has_tag m b (end + 1) n
-        | _                        -> false
-    )
-
-let same_tag : bytes -> bytes -> u32 -> u32 -> bool :=
-  | m b i n -> match true with
-    | _ when get (b, i) = get (m, query) -> equal_chunk m query b i n
-    | _ when get (b, i) = 37 -> match get4 (m, page) with
-      | 2 when get (m, query) = 35 -> equal_chunk m (query + 1) b (i + 1) (n - 1)
-      | _                          -> false
-    | _                      -> false
-
-let contains : bytes -> bytes -> u32 -> u32 -> u32 -> bool :=
-  | m b i end n -> match true with
-    | _ when end < i + n         -> false
-    | _ when same_text m b i 0 n -> true
-    | _                          -> contains m b (i + 1) end n
-
-let same_text : bytes -> bytes -> u32 -> u32 -> u32 -> bool :=
-  | m b i k n -> match true with
-    | _ when k = n -> true
-    | _ when lower (get (b, i + k)) = lower (get (m, query + k)) ->
-      same_text m b i (k + 1) n
-    | _                                                          -> false
-
-let lower : u32 -> u32 :=
-  | c -> match c - 65 < 26 with
-    | true  -> c + 32
-    | false -> c

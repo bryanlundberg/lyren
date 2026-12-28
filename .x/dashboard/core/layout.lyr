@@ -1,0 +1,57 @@
+let env.core.(
+  arith.(div),
+  array.(slice),
+  bool.(bool, decide_bool, false),
+  effect.(diverge),
+  mem.(ref),
+  num.(u8, u32),
+)
+
+// The host supplies control-free UTF-8. Budget two columns for non-ASCII
+// characters, except the one-column box drawing pieces of a string.
+// Return a byte boundary, even where the next character is too wide.
+let {pub} fit : ref (slice u8) -> u32 -> u32 -> u32 -> u32 :=
+  | _ i _ 0 -> i
+  | table i end width when i < end ∧ i < slice.len table -> (
+    match table[i] with
+      | c when c < 128                -> fit table (i + 1) end (width - 1)
+      | 226 when string_piece table i -> fit table (i + 3) end (width - 1)
+      | _ when width < 2              -> i
+      | c when c < 224                -> fit table (i + 2) end (width - 2)
+      | c when c < 240                -> fit table (i + 3) end (width - 2)
+      | _                             -> fit table (i + 4) end (width - 2)
+  )
+  | _ i _ _ -> i
+
+let string_piece : ref (slice u8) -> u32 -> bool :=
+  | table i when i + 1 < slice.len table -> decide_bool (table[i + 1] = 148)
+  | _ _ -> false
+
+// Measure with the same break as the renderer. Detail rows have at least
+// 44 columns, so each nonempty row consumes at least one character.
+let {pub} count_lines : ref (slice u8) -> u32 -> u32 -> u32 -> u32 -> u32 / diverge :=
+  | table i end width n when i < end -> (
+    let next := wrap table i end width;
+    match next with
+      | _ when i < next -> count_lines table next end width (n + 1)
+      | _               -> n
+  )
+  | _ _ _ _ n -> n
+
+// Prefer the last space in the second half of the line. If there is none,
+// keep the entire prefix that fits.
+let {pub} wrap : ref (slice u8) -> u32 -> u32 -> u32 -> u32 :=
+  | table i end width -> (
+    let stop := fit table i end width;
+    match stop with
+      | _ when stop = end -> end
+      | _                 -> word_break table (i + div (stop - i) 2) stop stop
+  )
+
+let word_break : ref (slice u8) -> u32 -> u32 -> u32 -> u32 :=
+  | table limit i stop when limit < i ∧ i - 1 < slice.len table -> (
+    match table[i - 1] with
+      | 32 -> i
+      | _  -> word_break table limit (i - 1) stop
+  )
+  | _ _ _ stop -> stop

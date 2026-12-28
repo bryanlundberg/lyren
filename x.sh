@@ -124,7 +124,7 @@ if [ "${1-}" = progress ] || [ "${1-}" = tui ]; then
         fi
     }
     if [ "$1" = tui ]; then
-        bash .x/join.sh lyren/build/native/records.lyr \
+        bash .x/join.sh --tools "$tools" -- \
             .x/dashboard/tui.lyr .x/dashboard/screen.lyr > "$work/tui.lyr"
         progress_program tui "$boot/bind" "$boot/link" "$boot/link"
         # A boot on a Mac keeps the painter of its lyre. Take it if it is still current.
