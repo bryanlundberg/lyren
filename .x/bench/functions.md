@@ -125,10 +125,10 @@ refusal of hello. The host was busy, so the table gives only instruction counts.
 
 | Input | Request SHA-256 | Instructions | Change |
 | --- | --- | ---: | ---: |
-| [JSON numbers](../../tests/next/encoding/json/numbers.lyr) | `7d3ad6cd36c0` | 198,904,685 → 188,523,007 | −5.22 % |
-| [havlak](awfy/havlak.lyr) | `e9c2f0254263` | 58,870,905 → 57,174,521 | −2.88 % |
+| [JSON numbers](../../tests/next/encoding/json/numbers.lyr) | `7d3ad6cd36c0` | 198,904,685 → 188,523,013 | −5.22 % |
+| [havlak](awfy/havlak.lyr) | `e9c2f0254263` | 58,870,905 → 57,174,522 | −2.88 % |
 | [groups](../../tests/next/hash_maps/groups.lyr) | `a0f3dff2ded5` | 55,142,081 → 53,964,815 | −2.13 % |
-| [map](../../tests/next/map/few.lyr) | `ad8a7735d783` | 60,855,650 → 60,657,930 | −0.32 % |
+| [map](../../tests/next/map/few.lyr) | `ad8a7735d783` | 60,855,650 → 60,657,936 | −0.32 % |
 | [walks](../../tests/next/heaps/walks.lyr) | `684f391ae644` | 12,576,541 → 12,491,375 | −0.68 % |
 | [mandelbrot](awfy/mandelbrot.lyr) | `4565ef28d7fa` | 1,520,587 → 1,521,091 | +0.033 % |
 | [hello, refused](../../tests/next/hello.lyr) | `2661c678bf87` | 355,786 → 355,722 | −0.018 % |
