@@ -372,15 +372,16 @@ bytes alone and every byte outside printable ASCII shows as `\xHH`:
 `bytes "a\u{e9}"` shows 3 bytes spelled `"a\xC3\xA9"`. A literal over
 4,096 bytes shows its first 4,096 and an ellipsis, without counts.
 
-On an escape of a text literal the hover adds the scalar that the escape
-writes and the bytes of the contents that it takes, as the syntax
-library's [origins](../syntax/literals.md#origins) lead them back to it,
-over the range of the escape alone. So the `\t` of `"a\tb\u{202e}é"` adds
+On an escape the hover adds the scalar that the escape writes and the
+bytes of the contents that it takes, as the syntax library's
+[origins](../syntax/literals.md#origins) lead them back to it, over the
+range of the escape alone. So the `\t` of `"a\tb\u{202e}é"` adds
 `Escape: U+0009 at byte 1`, and the `\u{301}` of `"e\u{301}"` adds
 `Escape: U+0301 at bytes 1 to 2`. In a literal with holes the bytes of
 the text have no offset before the program runs, so `"${s}\n${s}"` adds
-`Escape: U+000A` alone. A raw string has no escapes, and a byte literal
-shows its octets alone.
+`Escape: U+000A` alone. A raw string has no escapes. A byte literal has no
+holes, and its `\xHH` writes an octet rather than a scalar, so the `\xff`
+of `bytes "a\xff"` adds `Escape: 0xFF at byte 1`.
 
 Hover over a character literal shows its scalar as the syntax library's
 [character reading](../syntax/literals.md#characters) gives it, the bytes

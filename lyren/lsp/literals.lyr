@@ -1,7 +1,7 @@
 // Hover in a next-dialect session, the filter lsp_hover: the contents of
 // the string literal under the cursor and the scalar of a character literal,
 // as text.lyr and fragments.lyr of the syntax library read them, with the
-// escape under the cursor as origins.lyr leads it to the text, or the IEEE
+// escape under the cursor as origins.lyr leads it to the contents, or the IEEE
 // bits of the numeral there, as numerals.lyr reads them, and the fixed
 // integers that hold it, as decimal.lyr decides. Append this file after
 // query.lyr and those files. The host sends
@@ -372,22 +372,21 @@ let say_literal : bytes -> bytes -> u32 -> spelling -> u32 -> u32 :=
     say_string_end b node form offset
   )
 
-// The end of the hover of a string: the escape under the cursor at offset, with the
-// scalar that it writes and its own range, or else the range of the token. A text
-// without holes has its offsets before the program runs, so there the escape also
-// shows the bytes of the text that it writes. A byte literal shows its octets alone.
+// The end of the hover of a string: the escape under the cursor at offset, with what
+// it writes and its own range, or else the range of the token. A text without holes
+// has its offsets before the program runs, and so has a byte literal, which has no
+// holes, so there the escape also shows the bytes that it writes.
 let say_string_end : bytes -> u32 -> spelling -> u32 -> u32 :=
-  | b node form offset -> match form with
-    | byte_literal -> say_token_range b node
-    | text_literal -> say_text_end b node offset
-
-let say_text_end : bytes -> u32 -> u32 -> u32 :=
-  | b node offset -> (
+  | b node form offset -> (
     let start := node_start b node;
     let end   := node_end   b node;
     let hole  := first_child b node;
-    let (from, stop) := fragment_around b node start hole offset;
-    let (reason, piece) := syntax_piece b start end from stop offset;
+    let (reason, piece) := match form with
+      | byte_literal -> syntax_byte_piece b start end offset
+      | text_literal -> (
+        let (from, stop) := fragment_around b node start hole offset;
+        syntax_piece b start end from stop offset
+      );
     match escape_piece b start reason piece with
       | true  -> say_escape b piece (hole = 0)
       | false -> say_token_range b node
@@ -414,19 +413,33 @@ let escape_piece : bytes -> u32 -> u32 -> literal_piece -> bool :=
       | _                                -> source_byte b at = 92
   )
 
-// An escape shows the scalar that it names, as syntax_char of text.lyr reads it, the
-// bytes of the text that it writes when those are known, and the range of the escape.
+// An escape shows the value that it writes, the bytes of the contents that it takes
+// when those are known, and the range of the escape.
 let say_escape : bytes -> literal_piece -> bool -> u32 :=
   | b piece known -> (
     let literal_piece (at := at, next := next, first := first, count := count) := piece;
-    let (_, _, scalar) := char_escaped b at next;
-    let _ := say_text "\\nEscape: U+" 0;
-    let _ := say_hex scalar (code_digits scalar);
+    let _ := say_escaped b at next;
     let _ := match known with
       | true  -> say_written first count
       | false -> 0;
     say_range_of b at next
   )
+
+// The octet of \xHH, which only a byte literal decodes, or else the scalar that the
+// escape names, as syntax_char of text.lyr reads it.
+let say_escaped : bytes -> u32 -> u32 -> u32 :=
+  | b at next -> match source_byte b (at + 1) with
+    | 120 -> (
+      let high := contents_digit (source_byte b (at + 2));
+      let low  := contents_digit (source_byte b (at + 3));
+      let _    := say_text "\\nEscape: 0x" 0;
+      say_hex (high * 16 + low) 2
+    )
+    | _   -> (
+      let (_, _, scalar) := char_escaped b at next;
+      let _ := say_text "\\nEscape: U+" 0;
+      say_hex scalar (code_digits scalar)
+    )
 
 let say_written : u32 -> u32 -> u32 :=
   | first count -> match count with

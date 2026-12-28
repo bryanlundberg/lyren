@@ -163,9 +163,10 @@ So the octet 2 of R208's `bytes "\x00\x7f\xff"` comes from its `\xff`, and the
   ends, so the piece is a wrapper of four words and the reason a number.
 
 The [editor's hover](../lsp/README.md#sources-in-the-full-dialect) asks
-`syntax_piece` for the piece under the cursor and shows an escape with the
-scalar that it writes and, in a literal without holes, the bytes of the
-contents that it takes, over the range of the escape alone.
+`syntax_piece`, or `syntax_byte_piece` in a byte literal, for the piece under
+the cursor and shows an escape with the scalar or octet that it writes and, in
+a literal without holes, the bytes of the contents that it takes, over the
+range of the escape alone.
 
 ## Characters
 
