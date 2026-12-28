@@ -368,6 +368,14 @@ bytes alone and every byte outside printable ASCII shows as `\xHH`:
 `bytes "a\u{e9}"` shows 3 bytes spelled `"a\xC3\xA9"`. A literal over
 4,096 bytes shows its first 4,096 and an ellipsis, without counts.
 
+Hover over a character literal shows its scalar as the syntax library's
+[character reading](../syntax/literals.md#characters) gives it, the bytes
+that UTF-8 spends on it and the literal spelled again, with its own quote
+behind a backslash: `'\u{e9}'` shows `Scalar: U+00E9, 2 bytes` and `'é'`,
+and `'😀'` shows `Scalar: U+1F600, 4 bytes`. A literal that the reading
+refuses, as `'ab'` of two scalars, answers `null`. In a hole the character
+literal answers, not the string around it.
+
 Hover over a numeral shows its IEEE bits as the syntax library's
 [numeral reading](../syntax/numerals.md#ieee-bits) gives them, rounded
 once to nearest, ties to even, from the exact decimal value: one line for

@@ -1,8 +1,9 @@
 // Hover in a next-dialect session, the filter lsp_hover: the contents of
-// the string literal under the cursor, as text.lyr of the syntax library
-// reads them, or the IEEE bits of the numeral there, as numerals.lyr reads
-// them, and the fixed integers that hold it, as decimal.lyr decides. Append
-// this file after query.lyr and those three. The host sends
+// the string literal under the cursor and the scalar of a character literal,
+// as text.lyr of the syntax library reads them, or the IEEE bits of the
+// numeral there, as numerals.lyr reads them, and the fixed integers that
+// hold it, as decimal.lyr decides. Append this file after query.lyr and
+// those three. The host sends
 // request H, a packet with the JSON-encoded request ID and the byte offset
 // of the cursor after a tab, then the image when the parse succeeded. The
 // editor has no other fact of a next-dialect source yet, so every other
@@ -10,14 +11,15 @@
 let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
 let env.s0.io.(read, write)
-let env.s0.mem.(alloc, bytes, get, size)
+let env.s0.mem.(alloc, bytes, get, put, size)
 
 // What the cursor is on: a token of a number or of a string with its
-// parent, or neither.
+// parent, a character literal, or none of them.
 let hovered := (
   | no_literal
   | number_token (u32, u32)
   | string_token (u32, u32)
+  | char_token   u32
 )
 
 let main : u32 -> u32 :=
@@ -44,18 +46,21 @@ let literal_hover : bytes -> bytes -> u32 -> u32 -> u32 :=
       | no_literal -> say_text "null" 0
       | number_token (node, parent) -> number_reply b node parent
       | string_token (node, parent) -> literal_reply b node parent
+      | char_token node             -> char_reply b node
     | _               -> say_text "null" 0
 
 // The literal that holds offset, from node down. A string with holes keeps
 // them as children. Inside a hole the literal of its expression answers, as
 // the 1.5 of "x${1.5}", and anywhere else the string, which text.lyr gives
-// no contents.
+// no contents. A character literal is a leaf of kind 37, see
+// lyren/syntax/kinds.lyr.
 let literal_at : bytes -> u32 -> u32 -> u32 -> u32 -> hovered :=
   | b node parent offset depth -> match node_kind b node with
       | _ when syntax_height_limit < depth -> no_literal
-      | 2 -> number_token (node, parent)
-      | 3 -> string_at b node parent offset depth
-      | _ -> (
+      | 2  -> number_token (node, parent)
+      | 3  -> string_at b node parent offset depth
+      | 37 -> char_token node
+      | _  -> (
         let (child, _) := holding b (inner_parts b node offset) offset 0;
         match child with
           | 0 -> no_literal
@@ -267,6 +272,13 @@ let say_literal : bytes -> bytes -> u32 -> spelling -> u32 :=
     let _ := match cut with
       | 1 -> say_text "\xe2\x80\xa6" 0
       | _ -> 0;
+    say_token_range b node
+  )
+
+// The end of a hover: the value closes, and the range of the token at node in UTF-16
+// units follows.
+let say_token_range : bytes -> u32 -> u32 :=
+  | b node -> (
     let cursor := alloc 12;
     let (line, column) := position_of b cursor (node_start b node);
     let (last, stop) := position_of b cursor (node_end b node);
@@ -400,6 +412,50 @@ let say_octets : bytes -> u32 -> u32 -> u32 :=
       say_octets out (i + 1) end
     )
 
+// A character literal shows its scalar, the bytes that UTF-8 spends on it and the
+// literal spelled again, as syntax_char of text.lyr reads it. One that text.lyr refuses,
+// such as 'ab' or '\q', answers null, as a string without contents does.
+let char_reply : bytes -> u32 -> u32 :=
+  | b node -> (
+    let (reading, scalar) := syntax_char b (node_start b node) (node_end b node);
+    match reading with
+      | char_scalar -> say_char b node scalar
+      | _           -> say_text "null" 0
+  )
+
+// text.lyr writes the bytes of the scalar from byte 8 of out on, as it writes contents.
+let say_char : bytes -> u32 -> u32 -> u32 :=
+  | b node scalar -> (
+    let out   := alloc 12;
+    let _     := store_word out 0 8;
+    let _     := store_word out 4 0;
+    let _     := contents_scalar out scalar;
+    let width := load_word out 0 - 8;
+    let _ := say_text "{\"contents\":{\"kind\":\"plaintext\",\"value\":\"Scalar: U+" 0;
+    let _ := say_hex scalar (code_digits scalar);
+    let _ := say_text ", " 0;
+    let _ := say_count width " byte" " bytes";
+    let _ := say_text "\\n'" 0;
+    let _ := say_char_scalar out width scalar;
+    let _ := say_text "'" 0;
+    say_token_range b node
+  )
+
+// A code point has four hexadecimal digits at least, as in U+00E9.
+let code_digits : u32 -> u32 :=
+  | c -> match true with
+    | _ when c < 65536   -> 4
+    | _ when c < 1048576 -> 5
+    | _                  -> 6
+
+// The scalar as a character literal spells it: its own quote behind a backslash, a
+// double quote as itself, and any other scalar as a string spells it.
+let say_char_scalar : bytes -> u32 -> u32 -> u32 :=
+  | out width c -> match c with
+    | 39 -> say_text "\\\\'" 0
+    | 34 -> say_text "\\\""  0
+    | _  -> say_scalar out 8 width c
+
 // The literal in the hole of the string at node that holds offset, or the
 // string itself where no literal of a hole does. Each hole is one level
 // deeper, so the height limit bounds the descent.
@@ -413,4 +469,5 @@ let string_at : bytes -> u32 -> u32 -> u32 -> u32 -> hovered :=
       | no_literal -> string_token (node, parent)
       | number_token (token, above) -> number_token (token, above)
       | string_token (token, above) -> string_token (token, above)
+      | char_token token            -> char_token token
   )

@@ -634,9 +634,9 @@ the editor's hover asks this library for IEEE bits. The evaluator
 [rounds numerals itself](../interpret/floats.md). The tree keeps a string with
 lines or the raw prefix as one leaf, and a string with holes as one
 token with a child per hole. The editor's hover reads the contents of a
-literal, and the evaluator and the generator read its fragments. The
-next-dialect checker types the expression in each hole and checks the
-escapes between the holes itself. No checker has the type `char` yet, so a
+literal and the scalar of a character, and the evaluator and the generator
+read its fragments. The next-dialect checker types each hole and checks
+the escapes between the holes itself. No checker has the type `char` yet, so a
 character literal stops there as `unsupported expression`. The [recursion
 groups](../elaborate/recursion.md) check the result that a constructor
 states, which the checker reports as `unsupported type`. The checker reads a

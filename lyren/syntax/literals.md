@@ -138,3 +138,5 @@ The first scalar that fails decides, so in `'a\q'` the decoder stops at the
 second scalar before it reads the escape. No checker has the type `char` yet:
 `let c : char := '('` is `rejected scope` at the unknown name `char`, and a
 character literal anywhere else is `unsupported expression` at the literal.
+The [editor's hover](../lsp/README.md#sources-in-the-full-dialect) shows the
+scalar of a `char_scalar` reading and nothing for the others.
