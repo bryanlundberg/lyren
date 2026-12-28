@@ -31,9 +31,12 @@ that way, so `olds` tells the first input of `f` in `zip_with f olds news`, and
 function whose check has ended gives its result from what its arguments tell, so for
 `rules : list rule` the pattern takes a rule apart in
 `map (| (id := _, level := l) -> l) (keep p rules)`, and so does a call of a local
-function without type parameters of its own, as `pick rules` for `pick := keep p`, see
-[INF.APP.127–133](../.x/tests/inference/application/calls.lyr). Only those calls,
-constructors and type names are read, so no function is checked before its first use.
+function without type parameters of its own, as `pick rules` for `pick := keep p`. A
+clause value among the arguments of such a call gives what its body makes by the name
+of a record, as `| (id := i, level := l) -> scored (...)` gives a `scored`, see
+[INF.APP.127–133, 139 and 140](../.x/tests/inference/application/calls.lyr). Only those
+calls, constructors and type names are read, and the body no further, so no function
+is checked before its first use.
 No move and no loan goes back with it. If the input expects a declared sum,
 an option or a result, a local with a different known head is already a type
 error. For example, no choice of `a` makes a text fit `list a`, so the error

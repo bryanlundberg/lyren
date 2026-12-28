@@ -135,11 +135,81 @@ let told_result : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
       )
   )
 
-// What an argument tells meets the input that it goes to.
+// What an argument tells meets the input that it goes to. A clause value tells what it
+// gives, see tell_result.
 let tell_input : bytes -> bytes -> u32 -> u32 -> u32 -> bool :=
-  | b e input argument depth -> match told_part b e argument depth with
-    | 0  -> false
-    | ty -> meet_quietly e input ty
+  | b e input argument depth -> (
+    let given := unwrapped b argument;
+    match node_kind b given = tree_clauses with
+      | true  -> tell_result b e input given
+      | false -> match told_part b e argument depth with
+        | 0  -> false
+        | ty -> meet_quietly e input ty
+  )
+
+// A clause value whose body makes a record by its name, as
+//
+//   | (id := i, level := l) -> scored (rule := i, score := l)
+//
+// gives a scored. That meets the result of the function that the clause value fills,
+// after one input for each of its patterns, so neither an input nor an effect is told.
+// The body is read no further, so no name that the patterns bind meets a local outside,
+// and a pattern that binds the name of the record itself tells nothing.
+let tell_result : bytes -> bytes -> u32 -> u32 -> bool :=
+  | b e input clauses -> (
+    let clause := first_child b clauses;
+    let first  := first_child b (first_child b clause);
+    let body   := unwrapped b (clause_body b clause);
+    let joined := node_with b body tree_match match_of_clauses;
+    let arm    := match joined with
+      | true  -> first_arm b body
+      | false -> 0;
+    let given := match joined with
+      | true  -> unwrapped b (arm_value b arm)
+      | false -> body;
+    let arms := match joined with
+      | true  -> 0 < next_sibling b arm
+      | false -> false;
+    let head := first_child b given;
+    let made := match true with
+      | _ when 0 < next_sibling b clause -> 0
+      | _ when arms -> 0
+      | _ when opposite (node_kind b given = tree_apply) -> 0
+      | _ when opposite (node_kind b head = tree_name)   -> 0
+      | _ when 0 < find_local b e head              -> 0
+      | _ when hides_head b e head clause first arm -> 0
+      | _                                           -> record_named b e head;
+    let result := match made with
+      | 0 -> 0
+      | _ -> result_after b e (resolve e input) first;
+    match result with
+      | 0 -> false
+      | _ -> meet_quietly e result made
+  )
+
+// Whether a pattern of the clause binds the name of the head, so that the body calls an
+// input and makes no record. The parse filter joins a clause whose input is a pattern
+// into a match on a made name, see arms.lyr, so the pattern stands in its one arm.
+let hides_head : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> bool :=
+  | b e head clause first arm -> match arm with
+    | 0 -> binds_from b e head clause 0 first
+    | _ -> spells_in b e head (first_child b arm) (first_child b arm)
+
+let record_named : bytes -> bytes -> u32 -> u32 :=
+  | b e head -> match find_declaration b e head with
+    | 0 -> 0
+    | declared -> match declaration_kind e (declared - 1) = kind_nominal with
+      | true  -> named_type b e head
+      | false -> 0
+
+// The result of a function type after one input for each pattern from this one on.
+let result_after : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b e ty pattern -> match true with
+    | _ when pattern = 0      -> ty
+    | _ when braced b pattern -> 0
+    | _ when opposite (type_kind e ty = type_arrow)             -> 0
+    | _ when opposite (elaborate_step e (node_start b pattern)) -> 0
+    | _ -> result_after b e (resolve e (type_second e ty)) (next_sibling b pattern)
 
 // A local function that keeps its type parameters tells nothing as a part, since its
 // use gives them unknowns of their own.
