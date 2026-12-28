@@ -254,6 +254,13 @@ the memory pays for its one form.
 | A vector or a mask in a record, a cell, an array or a closure | 16 bytes for each `v128` |
 | `xs[at..at + 4]` | A comparison with the length, in front of the access. The passes of Coda drop it where they can show the range, as for `at := x & 60` and an array of 64 |
 
+For a 32- or 64-bit `simd.lane` of a `simd.splat` of the same shape,
+[the reader](lane_ops.lyr) can take the original value. Through a
+`simd.sqrt` made for that read it takes one scalar root. Every lane has
+the same result. A root bound earlier can have other readers and stays
+a vector. See [lane_orders](../../tests/compiler/coda/next/lane_programs.txt)
+for a change of shape and the one-lane root in `env.std.math.sqrt`.
+
 These are refused: `simd.count_true`, whose `nat` has no form here, lanes of `u128`, `f16` and
 `fast f32` as `unsupported type`, and an exported function that takes or gives a vec. A
 program with vecs goes to WebAssembly, x86-64 and aarch64, since the lowerers for other

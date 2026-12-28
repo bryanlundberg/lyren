@@ -4,6 +4,7 @@
 // a row joins the shape with what the instruction does or with the number of a lane, by
 // shape_span. That of a shuffle is the place of its byte numbers in the pool of value
 // lists, four in a word.
+let env.core.bool.(false, true)
 let env.core.num.(u32)
 let env.s0.mem.(bytes)
 
@@ -85,6 +86,41 @@ let emit_lanes_one : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
 
 let emit_lanes_bits : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | e f does v w at -> ir_emit e f op_lanes_bits does v w 1 at
+
+// A narrow lane drops high bits. A word or a float comes back unchanged.
+// Take a scalar root only for a root made within the operand of this read.
+// A bound vector can have other readers that still need the vector root.
+let read_one_lane :
+  bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | e f shape lane v before at -> (
+    let last := load_word f (ir_blk_row (ir_cur_blk f) + 16);
+    let fill := does_splat * shape_span + shape;
+    let root := match before < last with
+      | true  -> lane_input f last v (does_vsqrt * shape_span + shape)
+      | false -> 0;
+    let row := match true with
+      | _ when shape < shape_i32 -> 0
+      | _ when root = 0          -> lane_input f last v fill
+      | _ -> lane_input f (last - 1) (load_word f (root + 12)) fill;
+    match row with
+      | 0               -> emit_lane e f shape lane v at
+      | _ when root = 0 -> load_word f (row + 12)
+      | _               -> emit_unary e f op_fsqrt (load_word f (row + 12)) at
+  )
+
+// Return the row only if this instruction made v in the given shape.
+// A bit view can name the same vector with a different shape.
+let lane_input : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | f index v form -> match index with
+    | 0 -> 0
+    | _ -> (
+      let row := ir_inst_row index;
+      match true with
+        | _ when opposite (load_word f (row + 20) = v)           -> 0
+        | _ when opposite (load_word f (row + 4) = op_lanes_one) -> 0
+        | _ when opposite (load_word f (row + 8) = form)         -> 0
+        | _                                                      -> row
+    )
 
 let emit_lane : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | e f shape lane v at -> ir_emit e f op_lane (lane * shape_span + shape) v 0 1 at
