@@ -325,9 +325,11 @@ The test requires the entire index and only the matching frames, in
 reverse row order. It lowers the private Linux helper through Coda and
 uses the process linker on Darwin.
 
-In `frames/frames.lyr` the test joins the standard number and word proofs,
-the [framing model](../../../tests/dependent/cache_frames.lyr) and a
-judgment for each reply. The checker must accept 20 exact partitions and
+The test joins the standard number and word proofs, the
+[framing model](../../../tests/dependent/cache_frames.lyr) and a judgment
+for each reply. To fit the checker arena, `frames/masks.lyr` holds the
+16 four-row cases and `frames/frames.lyr` the other 30.
+The checker must accept 20 exact partitions and
 26 refusals. Each of the 125 widths comes from the transmitted table.
 The test gives the checker the four bytes and the value the native
 `load_word` reads there. Changing a body byte, changing a loaded value
@@ -367,7 +369,7 @@ else
   chmod 700 "$trial/test"
 fi
 "$trial/test" "$work/workspace-tools" "$trial" "$platform"
-grep '^let case_' "$trial/frames/frames.lyr"
+grep '^let case_' "$trial"/frames/{frames,masks}.lyr
 tail -6 "$trial/frames/sizes.lyr"
 tail -12 "$trial/49/observed.lyr"
 ```
