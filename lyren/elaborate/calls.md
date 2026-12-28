@@ -34,6 +34,14 @@ tells its type, so `let later := | x -> (| () -> x)` has the same limit, see
 [the inputs that nothing tells](awaited.md). [MEM.OWN.371 and
 372](../.x/tests/ownership/owners/repeats.lyr) show both sides.
 
+So does what a pattern takes out of an input that
+[only its constructors tell](declarations.md), as `x` in `| none -> () | some x -> ...`.
+The end of a clause value decides: if its body told that `x` is a `u32`, it may run
+again, and if it told a box, a second call is an ownership error. While nothing has
+told, a second call is unsupported `generic`, also where a later step would tell a type
+that copies. The attacks named `inferred_payload_` in
+[tests/soundness/ownership](../../tests/soundness/ownership) show both sides.
+
 Under a signature each arm tells how often the result runs, and the arm with the
 fewest calls counts. A body that calls its own function before all arms have told
 takes the result to run again, and no arm may then give another one. Each use of an
