@@ -87,7 +87,9 @@ the second quotient, so that one stays as it is.
 [the end of it](../../../../coda/lift/README.md#the-end-of-the-memory). So the module calls
 `alloc` twice. In [again.lyr](programs/again.lyr) the main function calls itself, so its
 request has to stay a call. The lines of `runs.txt` read the last byte of the first value and
-those behind it, and show that each value keeps its bytes.
+those behind it, and show that each value keeps its bytes. With `P4` all three requests
+must fit at their original addresses. The replay checks the last byte and the byte
+behind it before and after the passes.
 
 [reals.files](programs/reals.files) joins the runtime of generated programs with
 [reals.lyr](programs/reals.lyr), which computes the fifteen operations on
