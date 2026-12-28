@@ -405,18 +405,35 @@ step and the reconstructed proof fails. The separate proof `beyond`
 succeeds since `3 ≤ 4`. Raising 3 to 4 still works. Raising it to 5
 leaves a gap at 2.
 
-Batch B sends all 512 triples from 0 through 7 to both replays.
-[The runner](run/replays.lyr) checks each pair of verdicts against the
-two coefficient conditions before counting. Both accept 252 steps and
-refuse 260 with `51`. Of those refused, 114 claims hold by the lemma and
-146 fail at `x = m`. For each refusal the runner writes a declaration in
-`decisions.lyr`. A proof applies `sufficient` to the closed inequality.
-A refutation applies `necessary` to a hypothetical proof to derive
-`1 ≤ 0`. The dependent checker accepts all 260 together. Changing the
-proof for C242 to C252 fails E37. Changing the refutation for C252 to
-C242 fails E38.
+### Recovering a refused step
 
-Only the individual examples go to the adapter. The generated proofs
-use the comparison lemma separately and leave both replays unchanged.
-The lemmas cover these natural comparisons. Parser correctness, scope
-handling and completeness for arbitrary certificates remain open.
+Run `-- 4078`. Split on `compare m x` in Lyren. The case `x < m`
+already proves the first arm. In the other case, `Rwkmq` gives a fresh
+session the fact `m ≤ x` and asks for `k ≤ w*x`. Rule 1 cites the fact
+and rule 2 gives it weight q. Taking `q = w` leaves just the constant
+`w*m − k` to check. For C242, R2422 succeeds. Changing only the weight
+to 1 or 3 fails in both replays and in the kernel adapter.
+
+Batch B sends both frames for every triple from 0 through 7. The generator
+chooses weight w without testing the bound. [The runner](run/replays.lyr)
+checks both verdicts on each frame against the coefficient conditions
+for C and the bound at `x = m` for R.
+
+| Rule 13 | Remaining comparison | Triples |
+| --- | --- | ---: |
+| Accepted | Accepted | 252 |
+| Refused | Accepted | 114 |
+| Refused | Refused | 146 |
+
+For each of the 260 refusals, the runner writes a declaration in
+`decisions.lyr`. Each recovered proof applies `split` to `| x h -> w * h`
+so that the assumption h stays inside its case. Each refutation applies
+`necessary` at `x = m` to derive `1 ≤ 0` from the claim. The dependent
+checker accepts all 260 together. In the recovered proof for C242,
+raising k to 5 or lowering the weight to 1 gives E37. Lowering k to 4
+in the refutation of C252 gives E38.
+
+The default runner sends individual examples to the adapter and checks
+the generated declarations against the original disjunctions. The split
+is local to this family of natural comparisons. Solver search and both
+replays are unchanged.

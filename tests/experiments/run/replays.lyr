@@ -31,27 +31,38 @@ let {pub} steps :=
   | () -> (
     text.words step () "A12 A22 A13 W131 W020 W121 W130 W031 W141 W241 W242";
     text.words step () "C122 C132 C222 C232 C242 C252 C002";
+    text.words step () "R2322 R2422 R2522 R0020 R2421 R2423";
     decisions (replayed "B")
   )
 
 let decisions :=
   | (rows : ref string) -> (
-    let (total, direct, more, terms) := text.lines tally (0, 0, 0, "") (
+    let (rows_seen, direct, more, terms) := text.lines tally (0, 0, 0, "") (
       string.view rows
     );
+    match rows_seen with
+      | 1024 -> ()
+      | _    -> stop "Expected 512 pairs of verdicts, got ${rows_seen} rows";
+    let total := div rows_seen 2;
+    let gaps  := total - direct - more;
     say "rule 13 on ${total} triples: ${direct} direct, ${more} true but refused";
-    say "counterexample at x = m for ${total - direct - more} triples";
+    say "counterexample at x = m for ${gaps} triples";
+    say "rule 2 after splitting: ${more} recovered, ${gaps} refused";
     confirm terms
   )
 
-// Move one proof and one refutation across the boundary at 2 * 2.
+// Move a proof and a refutation across the boundary at 2 * 2. Then
+// change just the weight of the proof, keeping the original goal.
 let confirm :=
   | (terms : ref string) -> (
     say "generated proofs and refutations: ${batch "decisions" terms}";
     let high := swapped "2 4 2" "2 5 2" terms;
     let low  := swapped "2 5 2" "2 4 2" terms;
     say "raise proof bound: ${batch "raised" high}";
-    say "lower refutation bound: ${batch "lowered" low}"
+    say "lower refutation bound: ${batch "lowered" low}";
+    let light :=
+      swapped "split 2 4 2 (| x h -> 2 * h)" "split 2 4 2 (| x h -> 1 * h)" terms;
+    say "lower proof weight: ${batch "lighter" light}"
   )
 
 let batch :=
@@ -60,30 +71,30 @@ let batch :=
     checked (place "${name}.lyr") "${prefix}${terms}"
   )
 
-// Check both verdicts before counting. For a refused step, the lemma
-// in coverage.lyr decides truth by examining the second arm at x = m.
+// The even row is the original disjunction, the odd row the remaining
+// comparison. Check the latter against the independent bound at x = m.
 let tally :=
   | (counts : (u32, u32, u32, string)) (answer : str) -> (
-    let (i, direct, more, terms) := counts;
-    let w := div i 64;
-    let k := mod (div i 8) 8;
-    let m := mod i 8;
-    match (1 ≤ w ∧ k ≤ m, answer) with
-      | (true, "00")  -> (i + 1, direct + 1, more, terms)
-      | (false, "51") -> (
-        let args := "${w} ${k} ${m}";
-        let goal := "∀ (x : nat) -> covered ${args} x";
-        match k ≤ w * m with
-          | true  -> (
-            let proof := "let p${i} : ${goal} := sufficient ${args} refl";
-            (i + 1, direct, more + 1, "${terms}\n${proof}\n")
-          )
-          | false -> (
-            let no := "let n${i} : (${goal}) -> 1 ≤ 0 :=\n  | h -> necessary ${args} h";
-            (i + 1, direct, more, "${terms}\n${no}\n")
-          )
+    let (row, direct, more, terms) := counts;
+    let i    := div row 2;
+    let w    := div i   64;
+    let k    := mod (div i 8) 8;
+    let m    := mod i 8;
+    let args := "${w} ${k} ${m}";
+    let goal := "∀ (x : nat) -> covered ${args} x";
+    match (mod row 2, 1 ≤ w ∧ k ≤ m, answer) with
+      | (0, true,  "00") -> (row + 1, direct + 1, more, terms)
+      | (0, false, "51") -> (row + 1, direct, more, terms)
+      | (1, true, "00")  -> (row + 1, direct, more, terms)
+      | (1, false, "00") when k ≤ w * m -> (
+        let proof := "let p${i} : ${goal} := split ${args} (| x h -> ${w} * h)";
+        (row + 1, direct, more + 1, "${terms}\n${proof}\n")
       )
-      | _             -> stop "C${w}${k}${m}: unexpected replay ${answer}"
+      | (1, false, "51") when w * m < k -> (
+        let no := "let n${i} : (${goal}) -> 1 ≤ 0 :=\n  | h -> necessary ${args} h";
+        (row + 1, direct, more, "${terms}\n${no}\n")
+      )
+      | _ -> stop "Unexpected replay ${answer} at row ${row} for ${args}"
   )
 
 let {pub} replayed :=
