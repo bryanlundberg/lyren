@@ -6,14 +6,16 @@ Values are shared, so `let j := i;` and a tuple with `i` hold the record of `i`.
 unit that writes `x := e;` or `p.y := e;` each local of `mut` has a record of its own,
 and a consuming use copies it. The write replaces what that record says. Nothing below
 it changes: a write of a field makes the records on the way to it anew, so an older copy
-of `p` keeps its fields. A function in a place is such a record too. A place whose value moved away gets a new record and drops
-nothing. So does a place whose value owns nothing, as a function value may have taken
-that along. A `mut` input takes a loan that names the record. A field that
-goes to one gets a record of its own first, which `p` then has too. So does an element
-`xs[i]` of what a write may replace, a field in it and an element of a field. One that is
-an array itself is lent as it stands. An element
-or a field that owns something keeps its record, since no copy may have the same
-resource, and the loan names that. `xs[i].y := e;` gives the element a new record with
+of `p` keeps its fields. A function in a place is such a record too. A place whose value
+moved away gets a new record and drops nothing. One of `mut mem.uninit` begins in that
+state, with its written type in the place of a value, see
+[empty_places.lyr](empty_places.lyr). So does a place whose value owns nothing, as a
+function value may have taken that along. A `mut` input takes a loan that names the
+record. A field that goes to one gets a record of its own first, which `p` then has too.
+So does an element `xs[i]` of what a write may replace, a field in it and an element of
+a field. One that is an array itself is lent as it stands. An element or a field that
+owns something keeps its record, since no copy may have the same resource, and the loan
+names that. `xs[i].y := e;` gives the element a new record with
 the other field. The result `mut {r} u32` of `| p -> p.y` or `| xs i ->
 xs[i].y` is such a loan as well. The checker tells where, and without its answers such a
 result is unsupported, since a copy would lose the writes.

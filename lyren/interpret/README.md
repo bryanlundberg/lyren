@@ -52,7 +52,8 @@ these files in this order.
     constructor clauses or, for a record, field by field, reads fields and
     drops values. [cells.lyr](cells.lyr) reads and writes cells, and
     [updates.lyr](updates.lyr) writes [places](#places-that-change), whose contents
-    [exchanges.lyr](exchanges.lyr) replaces and swaps.
+    [exchanges.lyr](exchanges.lyr) replaces and swaps. Those that begin
+    [empty](places.md) are in [empty_places.lyr](empty_places.lyr).
 11. [handlers.lyr](handlers.lyr) finds the handler of a scope `with h (e)` and
     runs `with attempt (e)`, whose sum of [several
     failures](../elaborate/results.md#several-failures) [caught_types.lyr](caught_types.lyr)
