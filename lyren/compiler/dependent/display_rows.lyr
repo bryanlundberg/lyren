@@ -8,6 +8,7 @@ let env.package.dependent.arena.(
 )
 let env.package.dependent.display.(show_argument, show_id, show_term, symbol)
 let env.package.dependent.substitution.(same_labels)
+let env.package.dependent.syntax.(same_name)
 let env.package.dependent.terms.(primitive_type)
 
 let {super} show : bytes -> bytes -> u32 -> u32 -> u32 :=
@@ -116,36 +117,56 @@ let {super} show_usage : bytes -> bytes -> u32 -> u32 :=
       show_term b pool (second b key)
     )
 
-// A comma and its primitive field take two nodes of the preview. Only
-// replace the two previews when they both hide the first difference.
-let {super} mismatch_fields : bytes -> u32 -> u32 -> u32 -> (u32, u32, u32) :=
+// The first and last labels of a pair are both optional.
+let {super} show_label : bytes -> bytes -> u32 -> u32 :=
+  | b pool label -> match label with
+    | 0 -> 0
+    | _ -> (
+      let _ := show_id b pool label;
+      symbol pool 14 3
+    )
+
+// Return the component number and the label and type on each side.
+// A comma and its primitive field take two nodes of the preview.
+// Keep both original types when the difference is visible or uncertain.
+let {super} mismatch_fields : bytes -> u32 -> u32 -> u32 -> (u32, u32, u32, u32, u32) :=
   | b expected actual budget -> match tag_of b expected with
     | 46 when tag_of b actual = 46 -> (
-      let (i, x, y) := pair_difference b expected actual 1;
+      let (i, p, x, q, y) := pair_difference b expected actual 1;
       match budget / 2 < i with
-        | true  -> (i, x, y)
-        | false -> (0, expected, actual)
+        | true  -> (i, p, x, q, y)
+        | false -> (0, 0, expected, 0, actual)
     )
-    | _                            -> (0, expected, actual)
+    | _                            -> (0, 0, expected, 0, actual)
 
-// Find the first difference in a row of primitive types. Inspect saved
-// normal forms only. Conversion after a rejection can fail or allocate.
-// Stop at a different label or a field whose tag alone cannot decide.
-let pair_difference : bytes -> u32 -> u32 -> u32 -> (u32, u32, u32) :=
-  | b x y i -> (
-    let (a, c) := match tag_of b x with
-      | 46 when tag_of b y = 46 -> match same_labels b (first b x) (first b y) with
-        | false -> (0, 0)
-        | true  -> (second b x, second b y)
-      | _                       -> (x, y);
-    let left  := tag_of b a;
-    let right := tag_of b c;
-    match primitive_type left with
-      | false -> (0, 0, 0)
-      | true  -> match right with
-        | _ when left = right -> match tag_of b x with
-          | 46 -> pair_difference b (third b x) (third b y) (i + 1)
-          | _  -> (0, 0, 0)
-        | _ when primitive_type right -> (i, a, c)
-        | _                           -> (0, 0, 0)
-  )
+// Inspect saved normal forms only. Conversion after a rejection can fail
+// or allocate. Skip a field only when its label and primitive type agree.
+let pair_difference : bytes -> u32 -> u32 -> u32 -> (u32, u32, u32, u32, u32) :=
+  | b x y i -> match tag_of b x with
+    | 46 when tag_of b y = 46 -> (
+      let p    := first b x;
+      let q    := first b y;
+      let a    := second b x;
+      let c    := second b y;
+      let same := match tag_of b a with
+        | kind when kind = tag_of b c -> primitive_type kind
+        | _                           -> false;
+      match true with
+        | _ when same_labels b p q -> match same with
+          | true  -> pair_difference b (third b x) (third b y) (i + 1)
+          | false -> different_types b a c i
+        // The keys differ. If the first labels agree, the last labels differ.
+        | _ when same -> match same_name b (third b p) (third b q) with
+          | true  -> (i + 1, second b p, third b x, second b q, third b y)
+          | false -> (0, 0, 0, 0, 0)
+        | _           -> (0, 0, 0, 0, 0)
+    )
+    | _                       -> different_types b x y i
+
+let different_types : bytes -> u32 -> u32 -> u32 -> (u32, u32, u32, u32, u32) :=
+  | b x y i -> match true with
+    | _ when tag_of b x = tag_of b y     -> (0, 0, 0, 0, 0)
+    | _ when primitive_type (tag_of b x) -> match primitive_type (tag_of b y) with
+      | true  -> (i, 0, x, 0, y)
+      | false -> (0, 0, 0, 0, 0)
+    | _                                  -> (0, 0, 0, 0, 0)

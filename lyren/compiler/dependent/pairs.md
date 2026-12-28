@@ -72,9 +72,11 @@ the parameter ends in `usage` and the argument ends in `nat`.
 
 [The diagnostic](display_rows.lyr) counts from one along the right side
 of the pair. It compares the saved labels and primitive types (`nat`,
-`usage`, `u32` and `bool`) without running conversion again. A visible
-difference, unequal labels or a type outside this set before the
-difference keeps the usual two previews. The
+`usage`, `u32` and `bool`) without running conversion again. If only the
+last label differs after such a prefix, the diagnostic can show that
+field too, as in `At component 18, expected z : nat, found y : nat.`
+It keeps the usual two previews for a visible difference, a change to
+an earlier label or a prefix it cannot compare this way. The
 [tests](../../../tests/compiler/evidence/rows.lyr) cover both an argument
 (E37) and a declared result (E38).
 
@@ -118,6 +120,9 @@ let nine : square {m := sums} 9 = 18 := refl
   one label twice (E33).
 - The last component can have a label too. It belongs to the type, so `(x : a, y : b)`
   and `(x : a, z : b)` do not convert to each other.
+- [Type queries and diagnostics](display.lyr) show both labels when present.
+  In `(nat, y : bool)`, hovering over `y` gives `bool`. An inferred pair
+  such as `(x := 1, y := true)` also records the type at each label.
 - Inside of the type a label is a name for the later components. Outside, a component is
   written behind its structure, `m.op x y`. So the laws of two monoids never mix.
 - `square x` finds its monoid in the type of `x` if that is `m.carrier` for some `m`. A
