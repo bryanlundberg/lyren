@@ -20,11 +20,12 @@ need the Command Line Tools of Xcode. From any directory:
 ```sh
 lyren=tarball+https://github.com/ubugeeei-prod/lyren/archive/refs/heads/main.tar.gz
 nix run "$lyren" -- --help
-nix shell "$lyren" -c lyr new hello --template minimal
+nix shell "$lyren" -c lyr new hello
 cd hello
-nix shell "$lyren" -c lyr exec app/main.lyr
-nix shell "$lyren" -c lyr run check
-.work/dev/app/main
+nix shell "$lyren" -c lyr check
+nix shell "$lyren" -c lyr build
+nix shell "$lyren" -c lyr run
+nix shell "$lyren" -c lyr test
 ```
 
 The repository uses SHA-256 Git objects. Nix versions that expect a SHA-1 revision

@@ -24,17 +24,44 @@ lyr=$(cat .work/boot-path)
 
 コピー先で検査に失敗したら，`check` の直後，ファイル名の前に `--dialect full` を挟んで再度検査します．これで通るなら，方言を指定している最寄りの設定ファイルを探します．コマンドで明示した方言が設定より優先されます．複数のファイルを一度に指定した場合は，最後のファイルの場所から探します．
 
-## 2 通りの実行結果を比べる {#section-3}
+## 新しいプロジェクトを実行する {#project}
+
+リポジトリのルートで，先ほどビルドしたドライバを使います．丸括弧の中でだけディレクトリを移動します．
 
 ```sh
-"$lyr" exec lyren/compiler/examples/next/frames.lyr
+"$lyr" new demo
+(
+  cd demo || exit 1
+  "$lyr" check
+  "$lyr" build
+  "$lyr" run
+  "$lyr" test
+)
+```
+
+`check` はアプリを実行せずにソースを検査します．既定の `dev` プロファイルではネイティブの実行ファイルを作ります．`run` は必要に応じてビルドし，アプリを実行します．画面に `Hello, demo!` と表示されます．最後のコマンドで 2 通りの挨拶をテストします．
+
+実行ファイルが複数ある場合は名前で選びます．たとえば，`"$lyr" run --bin main -- Ada` はプログラムに `Ada` を渡します．このアプリは引数を使わないので，挨拶は変わりません．設定に書かれたタスクをまとめて実行するには，プロジェクト内で `"$lyr" task check` を使います．lint，ビルド，テストも実行します．
+
+## 2 通りの実行結果を比べる {#section-3}
+
+リポジトリのルートに戻り，ファイルを直接指定します．`full` 方言では，`run` は事前コンパイル（AOT）でネイティブの実行ファイルを作って起動します．コンパイルに失敗すると，そこで止まります．参照評価器で実行するには `--interpret` を指定します．
+
+```sh
+"$lyr" run lyren/compiler/examples/next/frames.lyr
+"$lyr" run --interpret lyren/compiler/examples/next/frames.lyr
+```
+
+実行ファイルを手元に残すには，次のようにビルドします．
+
+```sh
 "$lyr" build lyren/compiler/examples/next/frames.lyr
 .work/next/frames
 ```
 
-どちらの方法でも，最初にパケットの長さが 300 バイトであること，次に入力が短すぎることを示すメッセージが出ます．最後に `main` の戻り値も表示されることを確認します．
+3 回とも，最初にパケットの長さが 300 バイトであること，次に入力が短すぎることを示すメッセージが出ます．最後に `main` の戻り値も表示されることを確認します．
 
-コンパイラはまだ開発の初期段階にあります．サンプルとドライバは同じリビジョンのものを使ってください．Lyren の `full` モードには，仕様にあっても未実装の機能があります．ブラウザのチュートリアルでは S0 revision 7 を使います．
+コンパイラはまだ開発の初期段階にあります．サンプルとドライバは同じリビジョンのものを使ってください．Lyren の `full` モードには，仕様にあっても未実装の機能があります．
 
 ## 出力の各行をコードと照らし合わせる {#transcript}
 
@@ -44,9 +71,9 @@ lyr=$(cat .work/boot-path)
 
 ## どの段階で止まったかを調べる {#diagnose}
 
-まず `.work/boot-path` が指すドライバと，サンプルが同じリビジョンから作られたものかを確かめます．次に `check` で型検査だけを行い，成功したら `exec` で評価します．実行ファイルを比べるのは最後です．
+まず `.work/boot-path` が指すドライバと，サンプルが同じリビジョンから作られたものかを確かめます．次に `check` で型検査だけを行い，成功したら `run --interpret` で評価します．実行ファイルを比べるのは最後です．
 
-`check` で止まる場合は，使用中の方言と最初の診断を確認します．`exec` が成功して実行ファイルだけが異なる場合は，同じ入力を使い，標準出力と戻り値を分けて記録します．
+`check` で止まる場合は，使用中の方言と最初の診断を確認します．`run --interpret` が成功して実行ファイルだけが異なる場合は，同じ入力を使い，標準出力と戻り値を分けて記録します．
 
 次の実験には[スライス](/ja/learn/native/)が向いています．今ビルドした例のガードを 1 文字変えると，検査器が何を根拠に読み取りを許可したかを確認できます．
 
@@ -64,13 +91,13 @@ lyr=$(cat .work/boot-path)
 
 ## 戻り値が同じ二つの例を区別する {#scale-control}
 
-[先ほどのドライバ](#section-2)を使い，リポジトリのルートで `"$lyr" exec tests/next/scale.lyr tests/next/uses.lyr` を実行します．`main` が `twice` と表示し，`double` が 21 と 21 を足すので，次の行は `value 42` です．[実行記録](https://github.com/ubugeeei-prod/lyren/blob/main/tests/next/transcript.txt#L136-L149)のファイル名には，共通の `tests/next/` が省かれています．
+[先ほどのドライバ](#section-2)を使い，リポジトリのルートで `"$lyr" run tests/next/scale.lyr tests/next/uses.lyr` を実行します．`main` が `twice` と表示し，`double` が 21 と 21 を足すので，次の行は `value 42` です．[実行記録](https://github.com/ubugeeei-prod/lyren/blob/main/tests/next/transcript.txt#L136-L149)のファイル名には，共通の `tests/next/` が省かれています．
 
 今度は同じディレクトリの `steps.lyr` と `climb.lyr` をこの順に指定します．40 に 1 を二回足すので，こちらも `value 42` ですが，`twice` は出ません．二つの例を区別するテストには，最初の一行も残しましょう．`steps.lyr` は宣言を省き，ファイル名から `env.steps` という名前を得ています．
 
 ## 読み込みに必要な情報を一つずつ外す {#scale-import}
 
-まず `"$lyr" exec tests/next/uses.lyr` として，ライブラリの指定を外します．[記録の 175 行目](https://github.com/ubugeeei-prod/lyren/blob/main/tests/next/transcript.txt#L175-L180)では N31，終了ステータス 2 です．同じディレクトリに `scale.lyr` があっても，`env.demo.scale` という名前からその場所を見つけられません．ファイルを明示すると，配置を変えずに末尾の宣言を使えます．
+まず `"$lyr" run tests/next/uses.lyr` として，ライブラリの指定を外します．[記録の 175 行目](https://github.com/ubugeeei-prod/lyren/blob/main/tests/next/transcript.txt#L175-L180)では N31，終了ステータス 2 です．同じディレクトリに `scale.lyr` があっても，`env.demo.scale` という名前からその場所を見つけられません．ファイルを明示すると，配置を変えずに末尾の宣言を使えます．
 
 次に `"$lyr" check tests/next/stray.lyr tests/next/scale.lyr` とします．今度はモジュールが見つかりますが，読み込もうとした `triple` が公開されていません．診断は一行目の 21 列目を指す N30，終了ステータスは 1 です．ファイルを探し直す前に，公開された名前の一覧と見比べます．
 

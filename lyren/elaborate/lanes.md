@@ -78,7 +78,7 @@ be that of a register.
 
 | Route | Vectors |
 | --- | --- |
-| `lyr exec` | The evaluator goes lane by lane, for every form above |
+| `lyr run --interpret` | The evaluator goes lane by lane, for every form above |
 | `lyr build --world` | [128-bit SIMD](../../coda/graph/vectors.md#in-webassembly) of WebAssembly. An engine without it refuses the module |
 | `lyr build` on Linux x86-64 | [SSE2](../../coda/graph/vectors.md#on-x86-64-and-aarch64), and AVX2 in a function that takes [`has avx2`](features.md) |
 | `lyr build` on Apple silicon | The vector registers that each aarch64 processor has. `cpu.find avx2` gives `none` |

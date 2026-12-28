@@ -7,6 +7,10 @@ out on another one, mixes two of them and turns them into hue, saturation and li
 
 ```text
 $ cat label.lyr
+let env.core.bool.(false, true)
+let env.core.mem.(ref)
+let env.core.option.(none, some)
+let env.core.text.(str, string)
 let env.std.color
 // Black or white, whichever one reads better on a color.
 let label_on : ref color.rgb -> string :=
@@ -25,7 +29,7 @@ let label : str -> string :=
 
 let main :=
   | () -> (label "#1e90ff", label "#306", label "blue")
-$ lyr exec --native label.lyr
+$ lyr run label.lyr
 value ("#000000", "#ffffff", "no color")
 ```
 

@@ -8,11 +8,11 @@
 let env.core.(
   arith.(div),
   effect.(log),
-  io.(println),
   num.(u32),
   option.(none, option, some),
   proof.(refine),
 )
+let env.std.io.(println)
 
 // A number with a proof that it is above 0.
 let positive := refine u32 (| n -> 0 < n)
@@ -38,15 +38,16 @@ let main :=
 ```
 
 ```sh
-lyr exec share.lyr
+lyr run share.lyr
 ```
 
 ```text
 12 coins for 4: 3 each
 12 coins for 0: nobody is there
+value ()
 ```
 
-`lyr exec --native share.lyr` とすると，コンパイルしてから実行します．表示は同じです．
+`lyr run` はコンパイルしてから実行します．`lyr run --interpret share.lyr` で参照評価器を使っても，同じ出力になります．
 
 ## 条件を付ける `refine` {#type}
 
@@ -100,7 +101,7 @@ nobody.lyr:15:30  error[N30] This value does not meet the condition of its type
 
 ## `lyr check` と `lyr check --dependent` {#styles}
 
-`share.lyr` は普通のプログラムなので，`lyr check` で検査し，`lyr exec` で実行します．この場合は，検査器が条件分岐や型や計算から証明を作ります．このシリーズのほかのページでは `lyr check --dependent` を使います．証明はプログラムに書きます．[整列済みのリスト](/ja/learn/proof-sorted/)や[すべての数で成り立つ公式](/ja/learn/proof-induction/)のように，より多くのことを表せます．
+`share.lyr` は普通のプログラムなので，`lyr check` で検査し，`lyr run` で実行します．この場合は，検査器が条件分岐や型や計算から証明を作ります．このシリーズのほかのページでは `lyr check --dependent` を使います．証明はプログラムに書きます．[整列済みのリスト](/ja/learn/proof-sorted/)や[すべての数で成り立つ公式](/ja/learn/proof-induction/)のように，より多くのことを表せます．
 
 ## 参照資料 {#sources}
 

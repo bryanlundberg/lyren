@@ -86,7 +86,7 @@ let main :=
     println "${name long.pitch} for ${long.beats} beats"
 ```
 
-`(..short, beats := 4)` は，`short` の部分をすべて引き継ぎ，一つだけ置き換えます．ここまでをまとめたファイルが [sounds.lyr](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/compiler/examples/next/sounds.lyr) です．`lyr exec` で実行すると，次のように表示されます．
+`(..short, beats := 4)` は，`short` の部分をすべて引き継ぎ，一つだけ置き換えます．ここまでをまとめたファイルが [sounds.lyr](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/compiler/examples/next/sounds.lyr) です．`lyr run lyren/compiler/examples/next/sounds.lyr` で実行すると，次のように表示されます．
 
 ```text
 so
@@ -189,7 +189,7 @@ It opens with mi.
 value ()
 ```
 
-上の声部は 1 + 1 + 2 で 4 拍，下の声部も 4 拍なので，曲全体も 4 拍です．`lyr exec lyren/compiler/examples/next/tune.lyr` で試せます．
+上の声部は 1 + 1 + 2 で 4 拍，下の声部も 4 拍なので，曲全体も 4 拍です．`lyr run lyren/compiler/examples/next/tune.lyr` で試せます．
 
 ## 練習問題　場合を足す {#coverage}
 

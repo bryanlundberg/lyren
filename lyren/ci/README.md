@@ -1,7 +1,7 @@
 # Run a task in CI
 
 `lyr ci` runs the steps of the [task](../build/README.md#native-workspace-driver) `ci` as
-`lyr run ci` does, but in an order that shows a failure early:
+`lyr task ci` does, but in an order that shows a failure early:
 
 ```text
 $ lyr ci
@@ -32,16 +32,16 @@ The idea and the way to weigh the runs come from
 let ci := task (name := "ci", after := [unit, pages, lint, layout])
 ```
 
-## What differs from lyr run
+## What differs from lyr task
 
 - **Order.** Steps start and end in any order that their tasks allow. The report has them
   as they end, each whole, with both of its streams in one.
 - **Programs.** A `run` step runs beside others. It waits for the tasks that its `after`
   names and for nothing else, and no step waits for it without naming it. So a program
-  that reads a product has to name the task that builds it. Under `lyr run` it stands
+  that reads a product has to name the task that builds it. Under `lyr task` it stands
   alone and behind everything before it.
 - **Checks.** Lint, build and test steps [wait for each
-  other](../build/README.md#native-workspace-driver) as under `lyr run`.
+  other](../build/README.md#native-workspace-driver) as under `lyr task`.
 
 A log goes to standard output, and the last line with the names of the failed steps to
 standard error. Under `--ai` each `Run`, `Passed` and so on is a line of JSON, such as

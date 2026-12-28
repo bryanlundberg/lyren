@@ -9,6 +9,8 @@ what waits here has the effect `async`, so the other
 
 ```text
 $ cat both.lyr
+let env.core.task.(future, join)
+let env.core.text.(string)
 let env.std.(host.(command, tool, with_argument), process)
 
 let sleeps : string -> command :=
@@ -21,7 +23,7 @@ let main :=
     let second := future (process.run (sleeps "1"));
     (join (first, second)).await
   )
-$ lyr exec --native both.lyr
+$ lyr run both.lyr
 value (ok 0, ok 0)
 ```
 

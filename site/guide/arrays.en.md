@@ -63,7 +63,7 @@ let main :=
       | none   -> 0
 ```
 
-Run `lyr exec lyren/compiler/examples/next/arrays.lyr` from the repository root with the local toolchain ready. In the [transcript](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/compiler/examples/next/transcript.txt#L54-L57), `28` comes from logging the masked lookup on 9. The evaluator prints `value 28` because the guarded lookup on 1 gives `some 28` and the match extracts its number.
+Run `lyr run --interpret lyren/compiler/examples/next/arrays.lyr` from the repository root with the local toolchain ready. In the [transcript](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/compiler/examples/next/transcript.txt#L54-L57), `28` comes from logging the masked lookup on 9. The evaluator prints `value 28` because the guarded lookup on 1 gives `some 28` and the match extracts its number.
 
 In your copy, change only `in_month 1` to `in_month 12`. The message stays 28 and the return value becomes 0. The match in `main` supplies that zero. No entry in the table contains it.
 

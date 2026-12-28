@@ -1,11 +1,39 @@
 # Check, run and build the full dialect
 
-`lyr check FILE...` checks a unit of the
-[full dialect](../syntax/), and `lyr exec FILE...` runs one that the
-checks accept. `lyr build FILE...` makes a
-[native program](#native-programs) of it. `lyr new NAME` starts a
-[project](README.md#native-binaries-in-new-projects) in this dialect. Many texts call it
-the next one, since the toolchain itself is still written in S0.
+Use `lyr new demo` to start a [project](README.md#native-binaries-in-new-projects)
+in the [full dialect](../syntax/). Many texts call it the next dialect because
+the toolchain itself still uses S0.
+
+## Run a project or a file
+
+From the project directory, `lyr check` checks the binary and library sources,
+`lyr build` builds the binaries and `lyr test` runs the [tests](#tests).
+To build and start one program, use `lyr run [--bin NAME | FILE.lyr] [-- args]`.
+
+- `lyr run` selects the only binary in the current package. At the workspace
+  root it looks across the members. If several binaries qualify, enter the
+  package directory or choose one by name with `lyr run --bin main`.
+- `lyr run app/main.lyr` selects a source file directly. You can also name
+  [other files](#modules-and-files) before the entry file. `lyr check FILE.lyr`
+  checks the unit alone. `lyr build FILE.lyr` writes a [native program](#native-programs).
+- Pass arguments after `--`, as in `lyr run --bin main -- one "two words"`.
+  The program starts in the directory where you invoked `lyr`. Its output and
+  exit status reach the caller.
+
+In the full dialect, `run` compiles ahead of time (AOT). If compilation fails,
+the command stops. To run a file in the [reference evaluator](../interpret/),
+use `lyr run --interpret FILE.lyr`. The [example below](#units) checks and
+runs in the evaluator, but the compiler reports N38.
+
+For a package binary, `run` and `build` use the same profile and reuse the
+same executable. `dev` is the default. Use `lyr run --profile NAME` to select
+a profile that builds for this host. Both `lyr run --release` and
+`lyr build --release` select the workspace's `release` profile.
+
+For compatibility, `lyr exec FILE.lyr` now uses the same default as `lyr run FILE.lyr`.
+The explicit `--native` flag still works. For [workspace tasks](README.md#tasks),
+use `lyr task NAME`. The older `lyr run NAME` and `lyr run -r NAME` still select
+tasks. Use `--bin` to run a binary that shares a task's name.
 
 ## Dialects
 
@@ -19,7 +47,7 @@ let {pub} project := package (dialect := full,)
 
 `full` is Lyren as its [specification](../.x/spec/) describes it. `s0` is
 [the part of it](../.x/spec/s0/README.md) in which Lyren itself is written. The text of a
-source never decides. `lyr check`, `exec`, `build` and `fmt` take the first of these
+source never decides. `lyr check`, `run`, `build` and `fmt` take the first of these
 that names a dialect:
 
 1. `--dialect full` or `--dialect s0` right behind the command.
@@ -27,6 +55,11 @@ that names a dialect:
    root of the [workspace](../std/build/README.md), which has the same field.
 3. A file outside of every workspace is in the full dialect, and a workspace that says
    nothing has S0 sources.
+
+For a full-dialect file, write the dialect before the mode, as in
+`lyr run --dialect full --interpret hello.lyr`. For an S0 file, `lyr run`
+keeps the S0 compiler and reads standard input. The file options `--interpret`,
+`--host`, `--native`, `--memory` and `--stack` require the full dialect.
 
 `lyr types` and `lyr profile` use the same rules for S0 files. For a loose S0 file,
 pass `--dialect s0`. Both commands also recognize the
@@ -46,8 +79,10 @@ accepts says so. The [implementation](dialect.lyr) has the rules in one place.
 
 ## Units
 
+Run these two commands in [tests/next](../../tests/next/).
+
 ```text
-$ lyr exec hello.lyr
+$ lyr run --interpret hello.lyr
 hello next, 5
 two
 lines
@@ -61,12 +96,12 @@ type.lyr:6:7  error[N30] Expected bool, found u32
 The [parse filter](../elaborate/) reads the unit first, and then the
 [group filter](../elaborate/recursion.md) and the checker read its tree at
 the same time. The first finding in this order ends the command. A broken source
-shows each of its syntax errors. `lyr exec` then runs `main` in the
+shows each of its syntax errors. `lyr run --interpret` runs `main` in the
 [reference evaluator](../interpret/) without compiling it. `println` of
-[env.std.io](../std/next/io.md) writes a line, `log` one that is spelled as in a
-literal, and the last line is main's value. The program reads no input, but
-`lyr exec --host RECORD FILE...` answers what it asks of the host from a [recorded
-run](../interpret/record.md).
+[env.std.io](../std/next/io.md) writes a line. `log` spells a value as a literal.
+The last line here shows the value of `main`. The evaluator has no live input.
+Use `lyr run --host RECORD FILE...` to supply answers to host operations
+from a [recorded run](../interpret/record.md).
 
 ### Modules and files
 
@@ -86,8 +121,12 @@ A file and all that it imports make one unit. Each file is a
 `.x` may hold a file instead. A part of a path that is no name becomes one with `_`: the
 file `match.lyr` is `env.match_`.
 
+For this example save both files together outside a workspace.
+
 ```text
 $ cat steps.lyr
+let env.core.num.(u32)
+
 let {pub} step : u32 -> u32 :=
   | n -> n + 1
 $ cat largest.lyr
@@ -96,7 +135,7 @@ let env.steps.(step)
 
 let main :=
   | () -> u32.greatest (step 1) 9
-$ lyr exec largest.lyr
+$ lyr run largest.lyr
 value 9
 ```
 
@@ -114,14 +153,15 @@ dialects make no unit yet. A file may say its module in a header at its end, suc
 `let env.module := env.std.text.ascii`. If that is another one than the import, the file
 does not count.
 
-A command may name more files in front of the one with `main`. They come before those that
-an import leads to, so a file can stand at any place if its header says the module.
+Back in [tests/next](../../tests/next/), name extra files before the one with
+`main`. These files take precedence over files found through imports. A file
+can live anywhere if its header names the module.
 [scale.lyr](../../tests/next/scale.lyr) ends with
 `let env.module := env.demo.scale`, and [uses.lyr](../../tests/next/uses.lyr)
 starts with `let env.demo.scale.(double)`:
 
 ```text
-$ lyr exec scale.lyr uses.lyr
+$ lyr run scale.lyr uses.lyr
 twice
 value 42
 $ lyr check scale.lyr misuse.lyr
@@ -222,7 +262,7 @@ let main :=
   file forgot to import from elsewhere, so nothing is written for it.
 - A file with an error of its syntax stays as it is, and `lyr check` says what is wrong.
 
-`lyr check`, `exec`, `build` and `test` refuse a file that lacks one, after every other
+`lyr check`, `run`, `build` and `test` refuse a file that lacks one, after every other
 check, and so does the editor for a file that imports others. Their files count too:
 
 ```text
@@ -286,7 +326,7 @@ needs `backend := native`, with or without `optimize`, which changes nothing her
 the full dialect, as `//std/flags:spec`, is such a target.
 
 An S0 `binary`, `library` or `suite` can depend on a `lib` in a `dialect := full`
-package, and single-file S0 commands (`lyr check`, `exec`, `types`, `test`) can import
+package, and single-file S0 commands (`lyr check`, `run`, `types`, `test`) can import
 its modules. Before interface linking, the driver checks each full-dialect module with
 `lsp_parse`, `next_groups`, `lsp_check` (`M`) and `lsp_settle` (`W`) and lowers it to S0
 with [`next_module`](../modules/README.md). A `lib` in a `dialect := full` package also
@@ -297,6 +337,10 @@ module that `next_module` refuses stops the build with `N38` (unsupported form, 
 or `N39` (limit reached, exit 3) at its source place.
 
 ### Tests
+
+With no arguments, `lyr test` runs the declared suites and test actions.
+It succeeds if there are none. To run a task with its prerequisites, use
+`lyr task NAME`.
 
 `lyr test FILE...` takes a suite of either dialect, each by its place, or all by
 `--dialect`. One in the full dialect is a program with
@@ -369,8 +413,7 @@ has an error. If that is `next_coda`, the build stops with
 `The direct compiler failed in next_coda`. Behind it the program still has another way,
 so the build takes that and says `Coda failed in optimize: G6@sum.0.2, so this program is
 built without it.` Such a line is a fault of Lyren and worth an issue.
-The program prints what `lyr exec` prints and needs nothing of Lyren
-to run:
+The program runs on its own and prints the same output as `lyr run`.
 
 ```text
 $ lyr build total.lyr --out total
@@ -400,18 +443,19 @@ takes them only over the functions that are new, and another unit finds the runt
 program is the one that a build without the log makes. lyr starts a new log if the file
 is damaged or comes from another `optimize`.
 
-`lyr exec --native FILE... [-- ARGUMENT...]` builds the unit in the same
-way and runs the program from there with these arguments. Only a native program
-reads arguments, its input and files, through the [host module](../std/next/host.md):
+`lyr run FILE... [-- ARGUMENT...]` builds the unit in the same
+way and passes the arguments to the program. Only a native program reads live
+arguments, standard input and files through the [host module](../std/next/host.md).
+Try this from the repository root.
 
 ```text
-$ lyr exec --native tests/next/host/cat.lyr -- notes.txt
-some notes
+$ lyr run tests/next/host/cat.lyr -- tests/next/host/cat.txt
+A line of cat.txt.
 ```
 
 A program of the generator has 256 MiB for its [machine](../generate/program.md) and takes
 of that what it touches. `--memory` in front of the files gives it 16, 32, 64, 128, 256, 512
-or 1,024 MiB, as `lyr exec --native --memory 64 FILE...` does. Linux starts no program
+or 1,024 MiB, as `lyr run --memory 64 FILE...` does. Linux starts no program
 that asks for more than the computer has. A unit with this option always takes the
 generator, since a program of `next_coda` has a size of its own. A
 program with [other workers](../generate/turns.md#tasks-on-other-workers) has 15 MiB
@@ -420,14 +464,14 @@ without `--memory`, since each worker starts with a look at all of it.
 ### What a program costs
 
 `--stack KIB` is a [contract](../.x/spec/31-cost.md#stack-capacity) on the stack, for
-`lyr exec --native` too. Once all functions have their machine code, the lowerer finds
+`lyr run` too. Once all functions have their machine code, the lowerer finds
 [how many bytes](../../coda/machine/README.md#the-bound-of-the-stack) their frames can take
 together at most. The program is made if that and the 32 KiB for the way out fit. If they do
 not, or if nothing shows a bound, there is no program:
 
 ```text
-$ lyr exec --native --stack 64 bounded.lyr
-bounded.lyr:8:5  error[N41] Nothing shows that this program needs at most 64 KiB of stack
+$ lyr run --stack 64 lyren/compiler/examples/next/frames.lyr
+lyren/compiler/examples/next/frames.lyr:12:5  error[N41] Nothing shows that this program needs at most 64 KiB of stack
   | let main :=
   |     ^
   = help: Allow more with --stack, or nest fewer calls.
@@ -472,31 +516,12 @@ A program of the direct Coda way ends as any
 full: with 2 and `total: Out of stack`, after far more waiting calls. A unit whose
 `main` may fail takes the way of the generator, so its program says which failure it was.
 
-The generator compiles less than the evaluator runs. It says N38 at the first
-part that it lacks, and N39 where it reaches one of its
-[limits](../generate/limits.md):
-
-```text
-$ lyr build hello.lyr
-hello.lyr:11:10  warning[N38] Not compiled yet: unsupported input
-  |   | () : retries -> (
-  |          ^
-  = help: Run it in the evaluator with lyr exec.
-```
-
-It compiles functions, also generic ones and those that take or give a function,
-integers, bools, texts, options of a `u32`, sums whose fields are a `u32` or a
-sum, boxes, cells, arenas and `attempt`. It does not compile these yet, see the
-[whole list](../generate/README.md#not-yet):
-
-- products, records and other nominal types
-- a function value that holds an owner, a provider or a handler, and a match that
-  chooses between two functions
-- results, `fail` and futures
-- options and fields of other types, and constructors with three fields
-- a `main` that gives anything but an integer, a bool, a text, `()`, an
-  `exit` or an option of a `u32`
-- a function with more than about 43 steps in a row, which is N39
+The generator reports N38 for an [unsupported form](../generate/README.md#not-yet)
+and N39 when it reaches a [limit](../generate/limits.md). For example, from the
+repository root, `lyr run tests/next/hello.lyr` stops at `default ()` with N38
+and status 2. The evaluator supports this call. Compare the
+[source](../../tests/next/hello.lyr) with the last line of the
+[evaluator output](#units).
 
 [cli/program.lyr](../cli/program.lyr) joins the filters, and
 [its programs](../generate/program.md) have a page with the memory that they

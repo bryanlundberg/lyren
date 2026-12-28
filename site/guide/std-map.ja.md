@@ -39,7 +39,7 @@ let by_name := texts |> by (| (name : ref string) -> string.view name)
 ```
 
 ```sh
-lyr exec prices.lyr
+lyr run prices.lyr
 ```
 
 ```text

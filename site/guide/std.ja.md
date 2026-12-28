@@ -18,7 +18,8 @@
 
 ```text
 lyr=$(cat .work/boot-path)
-"$lyr" exec tests/next/encoding/hex/read.lyr
+"$lyr" run tests/next/encoding/hex/read.lyr
+"$lyr" run --interpret tests/next/encoding/hex/read.lyr
 ```
 
 先頭の 4 行を[実行記録](https://github.com/ubugeeei-prod/lyren/blob/main/tests/next/encoding/hex/transcript.txt)と比べてみましょう．評価器でもネイティブ実行でも同じ 4 行が出力されます．
@@ -92,7 +93,7 @@ let read : str -> string / alloc :=
 次の例は，圧縮された文字列を三つ持っています．
 
 ```text
-"$lyr" exec tests/next/compress/page.lyr
+"$lyr" run tests/next/compress/page.lyr
 ```
 
 [page.lyr](https://github.com/ubugeeei-prod/lyren/blob/main/tests/next/compress/page.lyr) は，その一つ一つを次の関数に渡します．
@@ -138,6 +139,6 @@ let text_of : bytes -> string :=
 
 最初の 2 桁で `0b` が加わります．最後の 0 と対になる桁が必要なのは，今回の入力の位置 3 です．ベクターには 2 バイトが残り，出力は `0a0b` になります．入力を直して先頭から同じベクターに追記すると，空きがあれば `0b` が重複します．
 
-[cases.lyr](https://github.com/ubugeeei-prod/lyren/blob/main/tests/next/encoding/hex/cases.lyr) の `vecs` を読むか，`"$lyr" exec tests/next/encoding/hex/cases.lyr` で確かめてください．[読み取りの仕様](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/std/next/encoding.md)には失敗後に残る変更が書かれています．全体を読めたときだけ結果を使いたい場合は，新しいベクターに読み込んで成功時にだけ採用します．
+[cases.lyr](https://github.com/ubugeeei-prod/lyren/blob/main/tests/next/encoding/hex/cases.lyr) の `vecs` を読むか，`"$lyr" run tests/next/encoding/hex/cases.lyr` で確かめてください．[読み取りの仕様](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/std/next/encoding.md)には失敗後に残る変更が書かれています．全体を読めたときだけ結果を使いたい場合は，新しいベクターに読み込んで成功時にだけ採用します．
 
 次の [CSV と表の整形](/ja/learn/std-data/) では行全体を扱います．ほかの `full` のモジュールは[標準ライブラリ案内](/ja/learn/library/)から探せます．

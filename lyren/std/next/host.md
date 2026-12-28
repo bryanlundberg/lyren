@@ -141,10 +141,11 @@ long it took, so its `main` says `async, clock, diverge, fs.write, io, process`.
 [tidy.lyr](../../../tests/next/host/tidy.lyr) lays out a text and writes it to a file
 without saying so, which is an effect error.
 
-`lyr exec --native tests/next/host/cat.lyr -- notes.txt`
-builds it and runs it at once. The evaluator asks no host, so `lyr exec`
-stops at the first operation unless `--host` names a
-[recorded run](../../interpret/record.md) with the answers.
+`lyr run tests/next/host/cat.lyr -- notes.txt` builds the program and passes
+`notes.txt` as its first argument. With `lyr run --interpret`, evaluation
+stops at the first host operation. To supply the answers from a
+[recorded run](../../interpret/record.md), use
+`lyr run --host tests/next/host/cat.run tests/next/host/cat.lyr` instead.
 
 The functions rest on the [operations of the host](../../elaborate/host.md), which
 speak of an error as the number that the system gives it.

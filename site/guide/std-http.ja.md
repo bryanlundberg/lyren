@@ -31,7 +31,7 @@ let row : string -> u32 -> element / html a :=
 ```
 
 ```sh
-lyr exec menu.lyr
+lyr run menu.lyr
 ```
 
 ```text
@@ -151,7 +151,7 @@ let main :=
   | () -> http.serve 8080 (http.at_localhost 8080 app) ()
 ```
 
-`lyr exec --native serve.lyr` で起動し，`http://localhost:8080/` を開きます．プログラムは，Ctrl+C で止めるまで動き続けます．
+`lyr run serve.lyr` で起動し，`http://localhost:8080/` を開きます．プログラムは，Ctrl+C で止めるまで動き続けます．
 
 [Web サーバー](/ja/learn/ex-server/)は，投票の数を状態として覚えます．[フロントエンドを作る](/ja/learn/ex-frontend/)の画面にはボタンがあり，クリックするとプログラムの関数が呼ばれます．
 

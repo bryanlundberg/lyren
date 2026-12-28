@@ -7,6 +7,8 @@ a seed, and the same seed gives the same numbers on every machine.
 
 ```text
 $ cat dice.lyr
+let env.core.effect.(diverge)
+let env.core.text.(string)
 let env.std.random
 
 let two_dice : random.source -> string / diverge :=
@@ -16,7 +18,7 @@ let two_dice : random.source -> string / diverge :=
 
 let main :=
   | () -> two_dice (random.xoshiro 2026)
-$ lyr exec dice.lyr
+$ lyr run dice.lyr
 value "6 and 1"
 ```
 
@@ -57,6 +59,11 @@ ownership error, so no program uses one number twice by mistake.
 
 ```text
 $ cat drawn.lyr
+let env.core.effect.(diverge, fail)
+let env.core.mem.(alloc)
+let env.core.num.(u32)
+let env.core.option.(none, some)
+let env.core.text.(string)
 let env.std.list.(build)
 
 let env.std.random
@@ -73,7 +80,7 @@ let numbered : u32 -> u32 :=
 
 let main :=
   | () -> (winner 40 (random.split_mix 7), winner 0 (random.split_mix 7))
-$ lyr exec --native drawn.lyr
+$ lyr run drawn.lyr
 value ("ticket 132", "no ticket was sold")
 ```
 

@@ -16,7 +16,7 @@ sha256sum -c lyren-linux-x86_64.tar.gz.sha256
 tar -xzf lyren-linux-x86_64.tar.gz
 cd lyren-linux-x86_64
 cat VERSION
-./lyr exec --dialect full frames.lyr
+./lyr run --dialect full --interpret frames.lyr
 ./lyr build --dialect full frames.lyr --out frames
 ./frames
 ```

@@ -56,9 +56,9 @@ or guarantee that the OS can run it.
 
 ## Run a task with the pinned tools
 
-Run `lyr run report` from the example workspace or a subdirectory.
+Run `lyr task report` from the example workspace or a subdirectory.
 Each invocation discovers the nearest enclosing workspace, walking past
-packages. Selection runs before `tasks`, `run` (including dry
+packages. Selection runs before `tasks`, `task` (including dry
 runs), `build`, workspace `test`, workspace `lint` and `pkg`. A missing
 pin stops the command before any task, build or lockfile write. A selected
 external lyr receives the original arguments, working directory, streams

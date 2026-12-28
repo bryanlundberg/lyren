@@ -80,7 +80,7 @@ let main :=
 
 ## S0, next and dependent examples {#dialects}
 
-The [S0 example](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/compiler/examples/example.lyr) writes the chosen byte with `write` and spells the parameter type in each clause. The next-dialect examples here use `lyr exec` with the reference evaluator. For [levels.lyr](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/compiler/examples/dependent/levels.lyr), `lyr check --dependent` checks a proof such as `let same : twice swap grid = grid := refl`. The [dependent transcript](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/compiler/examples/dependent/transcript.txt) records silent success. There is no printed value to compare for that proof.
+The [S0 example](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/compiler/examples/example.lyr) writes the chosen byte with `write` and spells the parameter type in each clause. The next-dialect examples here use `lyr run --interpret` with the reference evaluator. For [levels.lyr](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/compiler/examples/dependent/levels.lyr), `lyr check --dependent` checks a proof such as `let same : twice swap grid = grid := refl`. The [dependent transcript](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/compiler/examples/dependent/transcript.txt) records silent success. There is no printed value to compare for that proof.
 
 ## Exercise — restore coverage {#coverage}
 

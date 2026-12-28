@@ -24,7 +24,7 @@ let clock : u32 -> string :=
 ```
 
 ```sh
-lyr exec minutes.lyr
+lyr run minutes.lyr
 ```
 
 ```text

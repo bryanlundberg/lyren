@@ -86,7 +86,7 @@ let main :=
     println "${name long.pitch} for ${long.beats} beats"
 ```
 
-`(..short, beats := 4)` takes every part of `short` and replaces one. These pieces are the file [sounds.lyr](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/compiler/examples/next/sounds.lyr). `lyr exec` prints this:
+`(..short, beats := 4)` takes every part of `short` and replaces one. These pieces are the file [sounds.lyr](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/compiler/examples/next/sounds.lyr). `lyr run lyren/compiler/examples/next/sounds.lyr` prints this:
 
 ```text
 so
@@ -189,7 +189,7 @@ It opens with mi.
 value ()
 ```
 
-The upper voice takes 1 + 1 + 2 beats and the lower one takes 4, so the whole tune takes 4. Try it with `lyr exec lyren/compiler/examples/next/tune.lyr`.
+The upper voice takes 1 + 1 + 2 beats and the lower one takes 4, so the whole tune takes 4. Try it with `lyr run lyren/compiler/examples/next/tune.lyr`.
 
 ## Exercise — add a case {#coverage}
 

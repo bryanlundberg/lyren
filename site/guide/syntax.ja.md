@@ -80,7 +80,7 @@ let main :=
 
 ## S0 と next と依存型の例 {#dialects}
 
-[S0 の例](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/compiler/examples/example.lyr) は節ごとに入力の型を書き，選んだバイトを `write` で出力します．ここで見た next の例は `lyr exec` で参照評価器を使います．一方，[levels.lyr](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/compiler/examples/dependent/levels.lyr) には `lyr check --dependent` を使い，`let same : twice swap grid = grid := refl` のような証明を検査します．[依存型の検査記録](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/compiler/examples/dependent/transcript.txt) では何も表示せず成功しています．この証明に照合すべき出力値はありません．
+[S0 の例](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/compiler/examples/example.lyr) は節ごとに入力の型を書き，選んだバイトを `write` で出力します．ここで見た next の例は `lyr run --interpret` で参照評価器を使います．一方，[levels.lyr](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/compiler/examples/dependent/levels.lyr) には `lyr check --dependent` を使い，`let same : twice swap grid = grid := refl` のような証明を検査します．[依存型の検査記録](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/compiler/examples/dependent/transcript.txt) では何も表示せず成功しています．この証明に照合すべき出力値はありません．
 
 ## 演習　足りない節を補う {#coverage}
 

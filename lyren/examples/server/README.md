@@ -23,7 +23,7 @@ no milk here
 Only programs on this computer reach the port. The votes are gone when the server ends.
 
 [script.lyr](script.lyr) has the same functions and asks them without a port, so it runs
-in the evaluator too: `lyr exec lyren/examples/server/script.lyr`. The
+in the evaluator too: `lyr run --interpret lyren/examples/server/script.lyr`. The
 [transcript](transcript.txt) has its answers, and a
 [test](../../build/tests/transcript.lyr) replays them. The
 [guide](../../../site/guide/ex-server.en.md) walks through the program.

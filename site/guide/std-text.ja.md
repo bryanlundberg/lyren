@@ -30,7 +30,7 @@ let told : () -> str -> () / log :=
 ```
 
 ```sh
-lyr exec sheet.lyr
+lyr run sheet.lyr
 ```
 
 ```text

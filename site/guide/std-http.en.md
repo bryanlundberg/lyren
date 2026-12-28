@@ -31,7 +31,7 @@ let row : string -> u32 -> element / html a :=
 ```
 
 ```sh
-lyr exec menu.lyr
+lyr run menu.lyr
 ```
 
 ```text
@@ -151,7 +151,7 @@ let main :=
   | () -> http.serve 8080 (http.at_localhost 8080 app) ()
 ```
 
-Start it with `lyr exec --native serve.lyr` and open `http://localhost:8080/`. The program runs until you stop it with Ctrl+C.
+Start it with `lyr run serve.lyr` and open `http://localhost:8080/`. The program runs until you stop it with Ctrl+C.
 
 [An HTTP server](/learn/ex-server/) keeps votes in its state. [An interactive frontend](/learn/ex-frontend/) has buttons, and a click calls a function of the program.
 

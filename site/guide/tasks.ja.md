@@ -40,7 +40,7 @@ let main :=
 
 ## メッセージの順番を確かめる {#trace}
 
-この版のドライバーを使い，リポジトリのルートで `lyr exec lyren/compiler/examples/next/tasks.lyr` を実行します．出力の三行を[実行記録](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/compiler/examples/next/transcript.txt) と比べてください．`left works`，`right works`，`value 25` の順で，終了コードは 0 です．
+この版のドライバーを使い，リポジトリのルートで `lyr run --interpret lyren/compiler/examples/next/tasks.lyr` を実行します．出力の三行を[実行記録](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/compiler/examples/next/transcript.txt) と比べてください．`left works`，`right works`，`value 25` の順で，終了コードは 0 です．
 
 複製を作り，和を `right.await + left.await` に変えてみましょう．[参照評価器](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/interpret/ownership.md) では，タスクを登録した後も本体の処理が進みます．待機中のタスクに対して結果を求めると，同じスコープで待機しているタスクが登録順に動きます．今回は途中で休止する仕事がありません．右の結果を先に求めても，最初のログは左です．この記録だけでは並列実行による速度の差は分かりません．
 

@@ -4,7 +4,7 @@ How much room do two boxes need if the function that takes them never opens eith
 
 ## Run the two-box program {#run}
 
-Open [arenas.lyr](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/compiler/examples/next/arenas.lyr) in the full dialect. With the driver from this checkout, run `lyr exec lyren/compiler/examples/next/arenas.lyr` from the repository root. Keep the original for comparison and make your changes in a copy beside it.
+Open [arenas.lyr](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/compiler/examples/next/arenas.lyr) in the full dialect. With the driver from this checkout, run `lyr run --interpret lyren/compiler/examples/next/arenas.lyr` from the repository root. Keep the original for comparison and make your changes in a copy beside it.
 
 ```lyren
 let env.core.(mem.(alloc, arena, box), num.(u32))

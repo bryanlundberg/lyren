@@ -15,7 +15,7 @@ requires a fresh destination and does not invoke rustc. It works on
 Apple silicon for cross-compilation. Run the outputs on Linux x86-64.
 
 ```
-lyr run package_tools
+lyr task package_tools
 ```
 
 The task exports the binaries to `.work/bin`. The separate fixed-point
@@ -35,7 +35,7 @@ probe](../../../tests/bootstrap/probe.lyr) with both input and EOF.
 
 ## Use the exported tools
 
-Set `work=.work` after `lyr run package_tools`, or keep `work` from the seed sequence.
+Set `work=.work` after `lyr task package_tools`, or keep `work` from the seed sequence.
 
 ```
 PATH= "$work/bin/lyr-check" < ../examples/example.lyr

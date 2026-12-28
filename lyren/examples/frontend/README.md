@@ -15,7 +15,7 @@ this computer reach it, all of them see the same votes, and the votes are gone w
 program ends.
 
 [script.lyr](script.lyr) has the same functions and clicks the buttons without a
-browser, so it runs in the evaluator too: `lyr exec lyren/examples/frontend/script.lyr`.
+browser, so it runs in the evaluator too: `lyr run --interpret lyren/examples/frontend/script.lyr`.
 The [transcript](transcript.txt) has what a person reads after each click, and a
 [test](../../build/tests/transcript.lyr) replays it. The
 [guide](../../../site/guide/ex-frontend.en.md) walks through the program.

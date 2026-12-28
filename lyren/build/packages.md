@@ -11,7 +11,7 @@ lyr pkg list
 lyr pkg lock
 lyr pkg verify
 lyr build //bootstrap:compiler --profile dev --frozen
-lyr run check --frozen
+lyr task check --frozen
 ```
 
 List prints tab-separated records in declaration order. Each package
@@ -32,7 +32,7 @@ configuration, undeclared files, test suites outside the package graph,
 external tools and build output are outside the lock.
 
 Verification checks exact lock bytes without rewriting them. Append
-`--frozen` to build, test, run or pkg commands to verify before proceeding.
+`--frozen` to build, test, task or pkg commands to verify before proceeding.
 Even `lyr pkg lock --frozen` only verifies. Missing inputs, a stale or
 missing lock, or an invalid dependency graph stop the command before any
 build cache lookup or task execution. Review edits before refreshing the
@@ -53,7 +53,7 @@ cd "$work/project"
 lyr pkg verify
 lyr pkg lock
 cmp lyr.lock "$OLDPWD/lyren/build/tests/packages/lyr.lock"
-test "$(lyr run check --frozen)" = A
+test "$(lyr task check --frozen)" = A
 printf '\n' >> shared/constant.lyr
 if lyr build //app:run --frozen; then exit 1; fi
 if lyr pkg lock --frozen; then exit 1; fi
@@ -156,7 +156,7 @@ cases is added to it. That code imports from the module
 
 ### One file
 
-`lyr check`, `lyr types`, `lyr exec`, `lyr profile` and `lyr test`
+`lyr check`, `lyr types`, `lyr run`, `lyr profile` and `lyr test`
 also take a file that no target names, and a [lint task](../lint/README.md)
 takes a rule. `lyr types` and `lyr profile` read S0 and dependent files. For an S0
 file outside a workspace, [select S0](next.md#dialects) with `--dialect s0`.
@@ -164,7 +164,7 @@ The imports of the file lead to the others. The workspace is the
 one around the file, or else the one around the current directory.
 
 ```sh
-lyr exec lyren/fmt/fmt.lyr < lyren/build/single.lyr
+lyr run lyren/fmt/fmt.lyr < lyren/build/single.lyr
 ```
 
 The module of the file has the name that a build gives it. These rules differ
@@ -300,8 +300,8 @@ Run from [tests/packages](tests/packages) with the packed lyr on PATH.
 
 ```
 lyr build //shared:facade --frozen
-lyr exec check.lyr < .work/dev/shared/facade.b0lib
-lyr run check --frozen
+lyr run check.lyr < .work/dev/shared/facade.b0lib
+lyr task check --frozen
 ```
 
 The first command builds a standalone B0 library. The second checks the

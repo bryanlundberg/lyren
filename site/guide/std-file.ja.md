@@ -16,21 +16,22 @@ let main :=
     | none      -> println "Who are you?"
 ```
 
-`--` の後ろがプログラムに渡ります．引数やファイルを読めるのはネイティブのプログラムだけなので，`--native` で先にビルドします．
+`full` 方言では，`lyr run` がネイティブの実行ファイルをビルドし，`--` より後ろをプログラムに渡します．参照評価器は実際の引数やファイルを読み取れません．
 
 ```sh
-lyr exec --native greet.lyr -- Ada
+lyr run greet.lyr -- Ada
 ```
 
 ```text
 Hello, Ada
+value ()
 ```
 
 `argument 0` が最初の引数です．引数がないこともあるので，答えは [option](/ja/learn/std-option/) です．
 
 ## リストをファイルに保存する {#file}
 
-このプログラムは，買い物リストに項目を足し，リストを表示し，消します．リストはファイル `shop.txt` にあります．
+このプログラムは，買い物リストに項目を足し，リストを表示し，消します．プログラムを新しいディレクトリに `shop.lyr` として保存し，そこに `shop.txt` がない状態で実行します．
 
 ```lyren full
 let env.core.(
@@ -75,29 +76,32 @@ let told : result () io_error -> () / log :=
 ```
 
 ```sh
-lyr exec --native shop.lyr -- add milk
+lyr run shop.lyr -- add milk
 ```
 
 ```text
 done
+value ()
 ```
 
 ```sh
-lyr exec --native shop.lyr -- add bread
+lyr run shop.lyr -- add bread
 ```
 
 ```text
 done
+value ()
 ```
 
 ```sh
-lyr exec --native shop.lyr
+lyr run shop.lyr
 ```
 
 ```text
 1. milk
 2. bread
 2 to buy
+value ()
 ```
 
 `main` は 2 つの引数を同時に見ます．`match` の各行が，プログラムの呼び方の 1 つに当たります．ファイルがなければ，`fs.append_text` が作ります．
@@ -108,7 +112,7 @@ lyr exec --native shop.lyr
 
 ## 複数のファイルを読む {#many}
 
-このプログラムは，指定したファイルの行数を順に数えます．
+同じディレクトリに次のプログラムを `lines.lyr` として保存します．`mon.txt` に 3 行，`tue.txt` に 2 行を書き，どの行も改行で終えます．`wed.txt` は作りません．
 
 ```lyren full
 let env.core.(
@@ -138,7 +142,7 @@ let counted : exit -> ref string -> exit / fs.read, io, log :=
 ```
 
 ```sh
-lyr exec --native lines.lyr -- mon.txt tue.txt wed.txt
+lyr run lines.lyr -- mon.txt tue.txt wed.txt
 ```
 
 ```text

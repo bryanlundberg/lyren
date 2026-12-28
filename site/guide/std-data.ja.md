@@ -10,8 +10,8 @@
 
 ```text
 lyr=$(cat .work/boot-path)
-"$lyr" exec lyren/std/examples/s0/expenses.lyr < /dev/null
-"$lyr" exec lyren/std/examples/s0/notes.lyr < /dev/null
+"$lyr" run lyren/std/examples/s0/expenses.lyr < /dev/null
+"$lyr" run lyren/std/examples/s0/notes.lyr < /dev/null
 ```
 
 [実行記録](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/std/examples/s0/transcript.txt)で最初のプログラムの出力を探してください．次の 2 行が見つかります．どちらのプログラムも終了状態は 0 です．二つ目の出力は後で使います．

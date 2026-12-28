@@ -84,7 +84,7 @@ The `ok` clause binds the number to `n` and inserts it into a sentence. The `err
 
 ## Read the recorded output {#output}
 
-From the repository root with the local toolchain ready, run `lyr exec lyren/compiler/examples/next/failures.lyr`. The [recorded output](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/compiler/examples/next/transcript.txt#L14-L18) starts with `a quarter is 3` and `3 is odd`. The same number plays two roles here. It finishes the first calculation and prevents the second from finishing.
+From the repository root with the local toolchain ready, run `lyr run lyren/compiler/examples/next/failures.lyr`. The [recorded output](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/compiler/examples/next/transcript.txt#L14-L18) starts with `a quarter is 3` and `3 is odd`. The same number plays two roles here. It finishes the first calculation and prevents the second from finishing.
 
 The last line is `value ()`. The last step of `main` logs a message. The number 3 was consumed while making the first message, so looking for `value 3` would miss the successful division.
 

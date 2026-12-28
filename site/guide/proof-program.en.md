@@ -8,11 +8,11 @@ The program on this page shares twelve coins among some people. The division has
 let env.core.(
   arith.(div),
   effect.(log),
-  io.(println),
   num.(u32),
   option.(none, option, some),
   proof.(refine),
 )
+let env.std.io.(println)
 
 // A number with a proof that it is above 0.
 let positive := refine u32 (| n -> 0 < n)
@@ -38,15 +38,16 @@ let main :=
 ```
 
 ```sh
-lyr exec share.lyr
+lyr run share.lyr
 ```
 
 ```text
 12 coins for 4: 3 each
 12 coins for 0: nobody is there
+value ()
 ```
 
-`lyr exec --native share.lyr` compiles the program first and prints the same.
+`lyr run` compiles the program first. The reference evaluator gives the same output with `lyr run --interpret share.lyr`.
 
 ## `refine`, a type with a condition {#type}
 
@@ -100,7 +101,7 @@ Only the checker uses the proof. The compiled program holds a plain `u32`, and `
 
 ## `lyr check` and `lyr check --dependent` {#styles}
 
-`share.lyr` is an ordinary program, which is checked with `lyr check` and run with `lyr exec`. In such a program the checker finds the proofs itself, from tests, types and arithmetic. The other pages of this series use `lyr check --dependent`. Their programs contain the proofs, and they can state more, such as [a sorted list](/learn/proof-sorted/) or [a formula for every number](/learn/proof-induction/).
+`share.lyr` is an ordinary program, which is checked with `lyr check` and run with `lyr run`. In such a program the checker finds the proofs itself, from tests, types and arithmetic. The other pages of this series use `lyr check --dependent`. Their programs contain the proofs, and they can state more, such as [a sorted list](/learn/proof-sorted/) or [a formula for every number](/learn/proof-induction/).
 
 ## Sources {#sources}
 

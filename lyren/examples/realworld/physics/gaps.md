@@ -256,7 +256,7 @@ No way to build has threads that share an array.
   where the limit was before.
 - `lyr test` has no vectors, so it cannot run the tests of either engine. They run as
   [a program](flat_native.lyr) of `lyr build` or in a Wasm host.
-- `lyr exec` stops at its limit of steps before a scene ends.
+- `lyr run --interpret` stops at its limit of steps before a scene ends.
 - `lyr test` does not run a world. The tests need a Wasm host.
 
 ## Language

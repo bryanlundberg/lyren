@@ -71,7 +71,7 @@ Tono はこの推論を証明書に記録します．最初のノードで前提
 
 ```text
 lyr=$(cat .work/boot-path)
-"$lyr" exec lyren/compiler/examples/next/arrays.lyr
+"$lyr" run lyren/compiler/examples/next/arrays.lyr
 "$lyr" check lyren/compiler/examples/next/reject/arrays.lyr
 ```
 

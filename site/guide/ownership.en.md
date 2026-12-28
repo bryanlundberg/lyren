@@ -45,7 +45,7 @@ After the first read, `novel` is available again. After the second, it can still
 
 ```sh
 lyr=$(cat .work/boot-path)
-"$lyr" exec lyren/compiler/examples/next/owners.lyr
+"$lyr" run lyren/compiler/examples/next/owners.lyr
 "$lyr" check lyren/compiler/examples/next/reject/owners.lyr
 ```
 

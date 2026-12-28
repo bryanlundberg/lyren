@@ -481,7 +481,7 @@ did not give is no new outcome.
 
 ## Reports for lyr
 
-`lyr exec` runs a unit with request `P`, so the observer prints
+`lyr run --interpret` runs a unit with request `P`, so the observer prints
 what the program gave: each entry of `log` on a line of its own, what `print` and
 `println` [write](../.x/spec/30-execution.md#output) as it is and, after a completed
 run, `value` and main's value. What `debug` shows is a line for the error output, so it

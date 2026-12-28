@@ -1,7 +1,7 @@
 # Choosing a provider in Coda modules
 
 `with (alloc p) (e)` runs `p` once under the surrounding provider. Then `p` serves the
-requests of `e`, as in [`lyr exec`](../interpret/storage.md), also those of the
+requests of `e`, as in [`lyr run --interpret`](../interpret/storage.md), also those of the
 functions that `e` calls. [providers.lyr](providers.lyr) lowers it.
 
 ## Bodies that ask nothing

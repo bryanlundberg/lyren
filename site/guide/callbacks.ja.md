@@ -76,7 +76,7 @@ let main :=
 
 ## 合計を確認し，違いの原因を探す {#sum}
 
-手元のツールチェーンを準備して，リポジトリのルートで `lyr exec lyren/compiler/examples/next/functions.lyr` を実行します．[実行記録](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/compiler/examples/next/transcript.txt#L11-L13)にある出力は `value 48` です．`println` の呼び出しはありません．評価器が `main` の返した合計を表示しています．
+手元のツールチェーンを準備して，リポジトリのルートで `lyr run --interpret lyren/compiler/examples/next/functions.lyr` を実行します．[実行記録](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/compiler/examples/next/transcript.txt#L11-L13)にある出力は `value 48` です．`println` の呼び出しはありません．評価器が `main` の返した合計を表示しています．
 
 手元のコピーで最後の式を `four` だけにし，次に `nothing` だけにすると，それぞれの値を調べられます．前者が 50 なら，先に 1 を足してから 10 倍していないかを確かめましょう．後者が 71 なら，既定値まで計算にかけている可能性があります．
 

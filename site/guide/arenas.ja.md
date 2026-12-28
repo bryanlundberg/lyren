@@ -4,7 +4,7 @@
 
 ## 二つの箱を渡す {#run}
 
-完全版の方言で書かれた [arenas.lyr](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/compiler/examples/next/arenas.lyr) を開きます．この版のドライバーを用意して，リポジトリのルートで `lyr exec lyren/compiler/examples/next/arenas.lyr` を実行します．元の例と比べられるように，同じ場所に複製を作り，そちらで実験しましょう．
+完全版の方言で書かれた [arenas.lyr](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/compiler/examples/next/arenas.lyr) を開きます．この版のドライバーを用意して，リポジトリのルートで `lyr run --interpret lyren/compiler/examples/next/arenas.lyr` を実行します．元の例と比べられるように，同じ場所に複製を作り，そちらで実験しましょう．
 
 ```lyren
 let env.core.(mem.(alloc, arena, box), num.(u32))

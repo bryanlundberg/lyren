@@ -58,7 +58,7 @@ Both ends can send. The texts come out whole and in the order in which they went
 - **What a program receives stays in its memory** until it ends, as with
   [connections](tcp.md#what-this-version-does-not-do).
 - **The evaluator does not run it yet**, since `receive` pauses inside of an `attempt`. Use
-  `lyr exec --native`.
+  `lyr run`.
 
 ## How it works
 

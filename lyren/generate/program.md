@@ -3,7 +3,7 @@
 The [generator](README.md) writes two kinds of programs. That of a test prints
 each request, drop and heap count. This page describes the other one, which
 [lyr build](../build/next.md#native-programs) makes. It
-prints what `lyr exec` prints: each log entry on a line, spelled as a
+prints what `lyr run --interpret` prints: each log entry on a line, spelled as a
 value's text is, what `print` and `println` write as it is, and then `value` with main's
 value. `debug` writes such a line for any value to the error output. The program has a
 helper for each type that it shows so, see [debug.lyr](debug.lyr), and all that waits
@@ -55,7 +55,7 @@ other workers. A program without this line writes its log and the line that says
 ended, and touches nothing else. A [mutation test](../test/mutation.md#the-full-dialect)
 starts only such programs.
 
-Its status says how it ended, as that of `lyr exec` does:
+Its status says how it ended, as that of `lyr run --interpret` does:
 
 | Status | Standard error | The program |
 | --- | --- | --- |
@@ -269,6 +269,6 @@ let grow_2 :=
 ```
 
 `lyr build` takes 0.16 to 0.19 s of CPU for such a program and 0.03 s
-for one that has not changed, against 0.04 to 0.06 s of `lyr exec`. The
+for one that has not changed, against 0.04 to 0.06 s of `lyr run --interpret`. The
 programs have 67 to 117 KB on a Mac and 9 to 21 KB on Linux [through
 Coda](#through-coda). To go that way takes 7 to 15 ms more.

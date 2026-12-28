@@ -41,7 +41,7 @@ let customer : str -> string / alloc, fail oom :=
 ```
 
 ```sh
-lyr exec order.lyr
+lyr run order.lyr
 ```
 
 ```text

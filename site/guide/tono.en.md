@@ -71,7 +71,7 @@ With the toolchain booted, run these commands in Bash at the repository root. Th
 
 ```text
 lyr=$(cat .work/boot-path)
-"$lyr" exec lyren/compiler/examples/next/arrays.lyr
+"$lyr" run lyren/compiler/examples/next/arrays.lyr
 "$lyr" check lyren/compiler/examples/next/reject/arrays.lyr
 ```
 

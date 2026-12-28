@@ -276,12 +276,17 @@ With [Nix](https://nixos.org/download/) on Apple silicon or Linux x86-64, try
 
 ```sh
 lyren=tarball+https://github.com/ubugeeei-prod/lyren/archive/refs/heads/main.tar.gz
-nix run "$lyren" -- new hello --template minimal
+nix run "$lyren" -- new hello
 cd hello
-nix shell "$lyren" -c lyr run check
-.work/dev/app/main
+nix shell "$lyren" -c lyr check
+nix shell "$lyren" -c lyr build
+nix shell "$lyren" -c lyr run
+nix shell "$lyren" -c lyr test
 ```
 
+`lyr run` reuses the build and prints `Hello, hello!`. The default
+[`dev` profile](lyren/build/README.md#native-binaries-in-new-projects) builds
+a native executable. Run `lyr test` to check the two greetings in the suite.
 See [the Nix guide](.x/setup.md#with-nix) to pin the compiler in another flake.
 
 Use a checkout that you trust, since a build runs its tasks without a sandbox.
@@ -293,15 +298,19 @@ Use a checkout that you trust, since a build runs its tasks without a sandbox.
 | Linux on x86-64 | Bash, Git and GNU coreutils, wherever the system keeps them |
 | Windows on x86-64 | `wsl --install`, then `./x.ps1` in place of `./x` |
 
-Build the toolchain, then run the example and compile it:
+Build the toolchain and try the packet example from the repository root.
 
 ```sh
 ./x boot
 lyr=$(cat .work/boot-path)
-"$lyr" exec lyren/compiler/examples/next/frames.lyr
-"$lyr" build lyren/compiler/examples/next/frames.lyr
-.work/next/frames
+"$lyr" run lyren/compiler/examples/next/frames.lyr
+"$lyr" run --interpret lyren/compiler/examples/next/frames.lyr
 ```
+
+In the full dialect, `run` compiles ahead of time (AOT) and runs the native
+program. The second command uses the [reference evaluator](lyren/interpret/).
+Both report a 300-byte frame and a short packet. If the compiler cannot build
+a program, `run` stops. Use `--interpret` explicitly to try the evaluator.
 
 The [setup guide](.x/setup.md) has the details of each system, other linkers and what to
 do if a boot fails.
@@ -314,9 +323,17 @@ do if a boot fails.
 | `./x boot` | Build the toolchain again after a pull |
 | `./x check` | Run lint and tests side by side |
 | `./x build` | Build every program of the workspace |
-| `lyr check FILE` | Check a file without running it |
-| `lyr exec FILE` | Check a file and run it in the evaluator |
-| `lyr build FILE` | Compile a file to a native program |
+| `lyr check` | Check the project without running it |
+| `lyr run` | Build and run the only binary in the current package or workspace |
+| `lyr run --bin NAME` | Choose a binary by name |
+| `lyr build` | Build the binaries without running them |
+| `lyr test` | Run the project's tests |
+| `lyr task NAME` | Run a [configured task](lyren/build/README.md#tasks) and its prerequisites |
+| `lyr check FILE.lyr` | Check a file without running it |
+| `lyr run FILE.lyr -- ARG` | Run a file and pass one argument to the program |
+| `lyr run --interpret FILE.lyr` | Evaluate a full-dialect file |
+| `lyr build FILE.lyr` | Compile a full-dialect file to a native program |
+| `lyr test FILE.lyr` | Run a test suite |
 | `lyr fmt --write FILE` | Format a file in place |
 | `lyr fix --write FILE` | Write the [imports](lyren/build/next.md#missing-imports) that a file lacks |
 | `lyr expand FILE` | Show what its [macros and operators](lyren/elaborate/expansions.md) stand for |

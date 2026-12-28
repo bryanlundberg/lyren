@@ -40,7 +40,7 @@ let length : ref (slice u8) -> option u16 :=
 
 ```sh
 lyr=$(cat .work/boot-path)
-"$lyr" exec lyren/compiler/examples/next/frames.lyr
+"$lyr" run lyren/compiler/examples/next/frames.lyr
 "$lyr" check lyren/compiler/examples/next/reject/frames.lyr
 ```
 
@@ -68,7 +68,7 @@ lyr=$(cat .work/boot-path)
 
 予約画面で，選んだ月に何日あるかを表示します．[日数表の例](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/compiler/examples/next/arrays.lyr)には，同じ表を引く関数が二つあります．この表では 1 月が添字 0，2 月が添字 1 で，うるう年は扱いません．まず 10 月を選んだときに期待する値を，表の先頭から数えて書いておきましょう．添字 9 の値は 31 です．
 
-ところが，[実行記録](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/compiler/examples/next/transcript.txt)の `exec arrays.lyr` の直後には `28`，`value 28`，`[0]` と並びます．最初の 28 は `log` で表示した `in_some_month 9` の結果です．次の 28 は `in_month 1` が返した `some 28` から `main` が取り出した値です．最後の 0 は終了状態です．なぜ違う月を指定して同じ値になったのでしょうか．
+ところが，[実行記録](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/compiler/examples/next/transcript.txt)の `arrays.lyr` の直後には `28`，`value 28`，`[0]` と並びます．最初の 28 は `log` で表示した `in_some_month 9` の結果です．次の 28 は `in_month 1` が返した `some 28` から `main` が取り出した値です．最後の 0 は終了状態です．なぜ違う月を指定して同じ値になったのでしょうか．
 
 ## マスクで残る月を列挙する {#calendar-mask}
 

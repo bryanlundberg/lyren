@@ -37,7 +37,7 @@ let taxed : u32 -> (() -> a / (rate, e)) -> a / e :=
 
 ```sh
 lyr=$(cat .work/boot-path)
-"$lyr" exec lyren/compiler/examples/next/effects.lyr
+"$lyr" run lyren/compiler/examples/next/effects.lyr
 "$lyr" check lyren/compiler/examples/next/reject/effects.lyr
 ```
 

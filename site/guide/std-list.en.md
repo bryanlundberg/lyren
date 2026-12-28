@@ -21,7 +21,7 @@ let add : u32 -> ref u32 -> u32 :=
 ```
 
 ```sh
-lyr exec week.lyr
+lyr run week.lyr
 ```
 
 ```text

@@ -18,7 +18,8 @@ After [building the toolchain](/learn/boot/), use Bash at the root of the checko
 
 ```text
 lyr=$(cat .work/boot-path)
-"$lyr" exec tests/next/encoding/hex/read.lyr
+"$lyr" run tests/next/encoding/hex/read.lyr
+"$lyr" run --interpret tests/next/encoding/hex/read.lyr
 ```
 
 Compare the first four lines with the [recorded run](https://github.com/ubugeeei-prod/lyren/blob/main/tests/next/encoding/hex/transcript.txt). The evaluator and the native program print the same lines.
@@ -92,7 +93,7 @@ Expect N30 and exit status 1. The function receives `text : str` and passes it d
 The next example holds three packed texts of its own.
 
 ```text
-"$lyr" exec tests/next/compress/page.lyr
+"$lyr" run tests/next/compress/page.lyr
 ```
 
 [page.lyr](https://github.com/ubugeeei-prod/lyren/blob/main/tests/next/compress/page.lyr) gives each of them to this function.
@@ -138,6 +139,6 @@ A vec already holds the byte `0a`. Append the digits `0b0` with `hex.into`. Ther
 
 The first pair adds `0b`. The last zero needs a digit at offset 3 of the new input. The vec now holds two bytes, so encoding it gives `0a0b`. If there is room, retrying the entire corrected input on this same vec will append a second copy of `0b`.
 
-Check the `vecs` function in [cases.lyr](https://github.com/ubugeeei-prod/lyren/blob/main/tests/next/encoding/hex/cases.lyr) or run `"$lyr" exec tests/next/encoding/hex/cases.lyr`. The [reader contract](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/std/next/encoding.md) explains which changes survive a failure. If the caller needs all or nothing, decode into a fresh vec and use it only on success.
+Check the `vecs` function in [cases.lyr](https://github.com/ubugeeei-prod/lyren/blob/main/tests/next/encoding/hex/cases.lyr) or run `"$lyr" run tests/next/encoding/hex/cases.lyr`. The [reader contract](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/std/next/encoding.md) explains which changes survive a failure. If the caller needs all or nothing, decode into a fresh vec and use it only on success.
 
 Continue with [CSV and text tables](/learn/std-data/) to handle whole rows. The [standard library map](/learn/library/) covers more full-dialect modules.

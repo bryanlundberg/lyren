@@ -22,7 +22,7 @@ let parts : str -> string :=
 ```
 
 ```sh
-lyr exec parts.lyr
+lyr run parts.lyr
 ```
 
 ```text
@@ -31,7 +31,7 @@ no colon in 7
 value ()
 ```
 
-`text.cut ":" time` cuts a text at its first colon. For `7:30` it gives `some ("7", "30")`, and for `7` it gives `none`. The `match` has a line for each of them. The last line of the answer is the result of `main`, which `lyr exec` adds.
+`text.cut ":" time` cuts a text at its first colon. For `7:30` it gives `some ("7", "30")`, and for `7` it gives `none`. The `match` has a line for each of them. The last line, `value ()`, shows the return value of `main`.
 
 ## Use a default {#default}
 

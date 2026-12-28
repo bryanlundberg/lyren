@@ -395,7 +395,7 @@ bash .x/join.sh lyren/cli/memory.lyr lyren/build/native/records.lyr \
   -syslibroot "$sdk" -lSystem -o "$package/pack" "$package/pack.o"
 "$package/pack" "$package" "$sdk" /usr/bin/ld 4 direct
 env -i PATH="$package" lyr --help
-env -i "$package/lyr" run check
+env -i "$package/lyr" task check
 cmp .work/dev/bootstrap/compiler.b0 "$core/compiler.b0"
 ```
 
@@ -601,7 +601,7 @@ The adjacent `.id` files supply cache keys for trusted executables.
 The host selects arm64 Mach-O for native profiles, and routes `native` and
 `aarch64_macos` profiles with `optimize := true` through Coda (`lift`,
 `optimize`, and `aarch64_macos`), falling back to `darwin_arm64` on refusal.
-`lyr build FILE` and `lyr exec --native FILE` likewise compile units in
+`lyr build FILE` and `lyr run FILE.lyr` likewise compile units in
 the [direct Coda fragment](../coda/README.md) through `next_coda`, `optimize`,
 and `aarch64_macos` to a Mach-O object linked by the system linker, falling
 back to `next_generate`, `bind`, and `link` on refusal.

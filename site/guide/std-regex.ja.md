@@ -28,7 +28,7 @@ let told : str -> () -> hit -> () / log :=
 ```
 
 ```sh
-lyr exec dates.lyr
+lyr run dates.lyr
 ```
 
 ```text

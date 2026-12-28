@@ -4,7 +4,7 @@ Small programs that do a whole job with the [standard library](../README.md). Ea
 one holds its input, so it runs as it is:
 
 ```sh
-lyr exec lyren/std/examples/photos.lyr
+lyr run lyren/std/examples/photos.lyr
 ```
 
 | Program | What it does | Modules |
@@ -21,7 +21,7 @@ lyr exec lyren/std/examples/photos.lyr
 | [setting](s0/setting.lyr) | Changes a line of a configuration and shows what would change | [diff](../text/README.md#differences), [split](../text/README.md#modules) |
 
 The programs in [s0](s0) are still in S0 and wait for their modules. They read an empty
-input, as in `lyr exec lyren/std/examples/s0/feed.lyr < /dev/null`.
+input, as in `lyr run lyren/std/examples/s0/feed.lyr < /dev/null`.
 
 [transcript.txt](transcript.txt) and [s0/transcript.txt](s0/transcript.txt) have the
 output of all of them. The

@@ -6,7 +6,7 @@ root with a driver packed from this revision.
 ## Bootstrap language
 
 The compiler and its tools are written in [S0](../../.x/spec/s0/README.md).
-`lyr exec FILE < /dev/null` runs an example. Both write the letter A.
+`lyr run FILE.lyr < /dev/null` runs an example. Both write the letter A.
 
 | Example | What it shows |
 | --- | --- |
@@ -15,13 +15,15 @@ The compiler and its tools are written in [S0](../../.x/spec/s0/README.md).
 
 ## Next dialect
 
-`lyr exec FILE` checks a file of the [next dialect](../../build/next.md)
-and runs it in the [reference evaluator](../../interpret/README.md). The last line
-is the value of `main`. Each file of the same name in [reject](next/reject/) makes
+`lyr run FILE.lyr` compiles a [full-dialect](../../build/next.md) file and
+runs the native program. Use `lyr run --interpret FILE.lyr` for the
+[reference evaluator](../../interpret/README.md). In these examples the
+last line shows the value of `main`. Each file of the same name in [reject](next/reject/) makes
 one mistake, and `lyr check` says where.
 
 ```sh
-lyr exec lyren/compiler/examples/next/tasks.lyr
+lyr run lyren/compiler/examples/next/frames.lyr
+lyr run --interpret lyren/compiler/examples/next/tasks.lyr
 lyr check lyren/compiler/examples/next/reject/tasks.lyr
 ```
 
@@ -38,7 +40,7 @@ lyr check lyren/compiler/examples/next/reject/tasks.lyr
 | [tables](next/tables.lyr) | A table that the compiler computes | |
 | [arenas](next/arenas.lyr) | Storage from a named arena | [A box that would outlive its arena](next/reject/arenas.lyr) |
 
-`lyr build FILE` makes a native program of each of them. The
+`lyr build FILE.lyr` builds the program without running it. The
 [transcript](next/transcript.txt) holds each command with its exact output. [Everyday
 programs](../../.x/tests/evaluation/programs/) show what the dialect still lacks.
 

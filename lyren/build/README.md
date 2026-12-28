@@ -165,7 +165,7 @@ test runtime.
 | 555,000 instructions before C0 removes unreachable code | `E6` |
 | 65,536 instructions of the image, for LLVM, WebAssembly and `lyr profile` | A message with their number |
 
-`lyr build`, `lyr test`, `lyr exec` and `lyr profile` share these
+`lyr build`, `lyr test`, `lyr run` and `lyr profile` share these
 limits. `lyr check` and `lyr types` read the unit of
 [one file](packages.md#one-file) with those of C0, so up to 2,359,295 bytes. The [templates](templates/) and the
 [configuration](../compiler/build/) have the limits of the plain C0: 122,879
@@ -182,7 +182,7 @@ each other one is a single argument, including embedded spaces. There is no
 interpolation or implicit shell. A `lint_rule` runs a [repository
 rule](../lint/README.md) from `.x` on the files that Git tracks or would add.
 
-Only the listed tasks are commands. The [task reader](tasks.lyr) plans them
+Use `lyr task NAME` for a listed task. The [task reader](tasks.lyr) plans tasks
 from the task rows of the evaluated root. To try it, compile
 command_names.lyr and tasks.lyr in that order. Supply the task name, or
 nothing for a list, then LF and what the root prints from its first empty
@@ -190,8 +190,8 @@ line on. It prints each task once, dependencies first, as tab-separated
 name, action and arguments. Empty arguments are significant.
 
 Each member of a workspace can list tasks of its own. `lyr tasks` names
-them `MEMBER#TASK` after the root's tasks, and `lyr run app#test` runs one
-of them. `lyr run -r test` selects `test` in every member that lists it,
+them `MEMBER#TASK` after the root's tasks, and `lyr task app#test` runs one
+of them. `lyr task -r test` selects `test` in every member that lists it,
 in member order, as one plan in which a shared step runs once. The plan
 of every step is checked before the first runs, so an unknown task or
 an invalid target fails the command before any action. A task can wait
@@ -199,7 +199,7 @@ for a task of another list, such as a root `ci` for `app#check`, when
 exactly one list holds that value. Every task runs in the workspace root.
 A name that no list holds is a mistake on the command line, so its reply
 gives no place in the configuration. It suggests the closest task, or
-`lyr plan` for `lyr run plan`.
+`lyr plan` for `lyr task plan`.
 
 ## Run lyr
 
@@ -217,8 +217,8 @@ beside it. The driver links the platform process imports and CLI sources
 together. It cannot be built as an ordinary S0 binary target.
 
 At the repository root, `./x` lists tasks and `./x check` runs the check
-group. The root `.config.lyr` lists every command in its workspace value.
-Evaluating the module does not run those tasks. `lyr run NAME` plans each
+group. The root `.config.lyr` lists the tasks in its workspace value.
+Evaluating the module does not run those tasks. `lyr task NAME` plans each
 task that NAME waits for from left to right, then the task's own action. Each
 is one step of the plan, also when several tasks wait for it. A group only
 waits for its dependencies.
@@ -231,10 +231,10 @@ not a task names the other step.
 
 | Step | Also waits for |
 | --- | --- |
-| lint | the last `exec` before it |
-| build | the last `exec` and the tests before it |
-| test | the last `exec` and the builds before it |
-| `exec` | every step before it. It runs alone, on lyr's own streams |
+| lint | the last program step before it |
+| build | the last program step and the tests before it |
+| test | the last program step and the builds before it |
+| `run` (listed as `exec`) | every step before it. It runs alone, on lyr's own streams |
 
 Two steps with the same action wait for each other as well. The report of each
 step is written whole and in the order of the plan, so N never changes it. A
@@ -295,7 +295,7 @@ repeats the comparison. See the [rebuild measurements][library-edits].
 [library-edits]: ../../.x/bench/workspace.md#rebuilds-after-library-edits
 
 The task runner keeps the validated plans for one invocation. It reads
-sources and outputs when each action runs, including after an exec task.
+sources and outputs when each action runs, including after a `run` step.
 
 Planning has its own cache. All plans are stored in `.work/.config/plans.key`,
 behind the digests of lyr and of the planner and the whole graph. A command
@@ -387,7 +387,7 @@ invoking the selected backend. The executable cache key covers the scanner
 and specializer together. Libraries and test suites retain their own input
 formats.
 
-Try `lyr exec tests/dependent/specialize/partial.lyr` for a silent identity
+Try `lyr run tests/dependent/specialize/partial.lyr` for a silent identity
 program. The [examples](../compiler/dependent/polymorphism.md) run the same
 way. The entry point has type `u32 -> u32`. A checked fragment without
 an entry point gives E45 on execution. Workspace interface validation
@@ -426,29 +426,28 @@ Each template writes a [workspace](../std/build/#workspaces) in the root
 `.config.lyr` and a package in `app/.config.lyr`. The workspace lists the
 tasks `check`, `lint` and `build`, and `test` where there is a suite.
 
-For scripts use `lyr new demo` or `lyr new demo --template minimal`.
-Use `lyr init demo` in an existing
-directory. Both commands create `app/main.lyr` for `//app:main` and refuse
-to overwrite existing files. From the project directory, run
+In a new directory use `lyr new demo`. Inside an existing project directory
+use `lyr init demo` and skip `cd demo`. Both refuse to overwrite files.
 
-~~~
-lyr exec app/main.lyr
-lyr build //app:main
-.work/dev/app/main
-lyr test //app:main
-lyr test tests/greeting.lyr
-lyr run check
+~~~sh
+lyr new demo
+cd demo
+lyr check
+lyr build
+lyr run
+lyr test
 ~~~
 
-The program prints `Hello, demo!`. A build without `--profile` uses the
-workspace's `dev` profile. The generated build task names the same value.
+`lyr check` checks the sources without running tasks. `lyr build` builds
+`//app:main` at `.work/dev/app/main`. `lyr run` builds it if needed and prints
+`Hello, demo!`. `lyr test` runs the suite in `tests/greeting.lyr`. The
+`minimal` template has no suite. `lyr task check` runs the configured group,
+including lint, the build and any tests.
 
-~~~lyren
-let dev := profile (name := "dev", backend := native)
-~~~
-
-The template `s0` has more profiles, since a package in the full dialect has native
-products only.
+In a new full-dialect app, `lyr run` and `lyr build` use the native `dev`
+profile by default. Use `--release` to select the native `release` profile.
+See [binary selection and arguments](next.md#run-a-project-or-a-file).
+The `s0` template also supports other backends.
 
 | Profile of `s0` | Binary output under `.work/PROFILE/app/` |
 | --- | --- |
@@ -512,7 +511,7 @@ The [toolchain replay](../../tests/compiler/tools/) also runs on Apple silicon.
 
 Use a disposable copy of the repository without `.work`. Keep the native
 CLI outside it and use the same executable for all three runs. Time
-`lyr run check` twice, recording elapsed time and maximum RSS. Compare
+`lyr task check` twice, recording elapsed time and maximum RSS. Compare
 stdout and the B0 files between runs. The second run should report `Reused`
 for every product and still execute the example and the suites.
 
@@ -531,7 +530,7 @@ link with a program of the project:
 ```lyren
 let env.std.build.(member, profile, workspace, x64_linux)
 
-let link   := ["lyr", "exec", "native driver.lyr"]
+let link   := ["lyr", "run", "native driver.lyr"]
 
 let custom := profile (name := "custom", backend := x64_linux (linker := link))
 
@@ -590,7 +589,7 @@ adapters and per-profile feature switches.
 
 ## Check, run and build the next dialect
 
-`lyr check FILE...`, `lyr exec FILE...` and
+`lyr check FILE...`, `lyr run FILE...` and
 `lyr build FILE...` take the files of one next-dialect unit. See
 [their results and exit statuses](next.md).
 
@@ -654,7 +653,7 @@ paths as binaries. File suites such as `lyr test tests/example.lyr` and
 the test task of the template `s0` compile under `.work/dev/.suites/`. Outside a
 workspace, lyr lowers the file suite to a native program that runs from
 memory. `lyr --linked test FILE` runs it from a file in `.work/linked`,
-which a profiler or a debugger can open. The option also works for `exec`,
+which a profiler or a debugger can open. The option also works for `run FILE.lyr`,
 for configurations and on Linux. Either way the suite's [report](../test/)
 goes to stdout and names each failed expectation by file, line and column. A
 failed case makes lyr exit with status 1. Set `LYREN_TEST_CASE` to run

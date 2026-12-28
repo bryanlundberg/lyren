@@ -1,6 +1,6 @@
 # Build from source
 
-Build the local toolchain from the repository’s seeds. Then run the same packet example in the evaluator and as a native executable.
+Build the local toolchain from the repository’s seeds. Then compare the native packet reader with the reference evaluator.
 
 ## Choose the host {#section-1}
 
@@ -24,17 +24,44 @@ Why does `check` know how to read the example? Start beside `frames.lyr`. The [p
 
 If a copy fails, repeat the check with `--dialect full` immediately after `check`, before the filename. If it now passes, look for the nearest configuration that specifies a dialect. An explicit option wins over that setting. With several files in one command, start the search at the last file.
 
-## Compare two execution paths {#section-3}
+## Run a new project {#project}
+
+From the repository root, use the driver you just built. The parentheses keep the directory change local to this example.
 
 ```sh
-"$lyr" exec lyren/compiler/examples/next/frames.lyr
+"$lyr" new demo
+(
+  cd demo || exit 1
+  "$lyr" check
+  "$lyr" build
+  "$lyr" run
+  "$lyr" test
+)
+```
+
+`check` checks the sources without running the app. The default `dev` profile builds a native executable. `run` builds it if needed and prints `Hello, demo!`. The last command tests two greetings.
+
+With several binaries, choose one by name. For example, `"$lyr" run --bin main -- Ada` passes `Ada` to the program. This app ignores arguments. To run the configured group of tasks, use `"$lyr" task check` inside the project. It also runs lint, the build and the tests.
+
+## Compare two execution paths {#section-3}
+
+Back at the repository root, run a file directly. In the full dialect, `run` compiles ahead of time (AOT) and starts the native program. If compilation fails, the command stops. Use `--interpret` to select the reference evaluator explicitly.
+
+```sh
+"$lyr" run lyren/compiler/examples/next/frames.lyr
+"$lyr" run --interpret lyren/compiler/examples/next/frames.lyr
+```
+
+To keep a standalone executable, build the file separately.
+
+```sh
 "$lyr" build lyren/compiler/examples/next/frames.lyr
 .work/next/frames
 ```
 
-Expect both runs to print the two messages and the return value of `main`. The first message reports 300 bytes, and the second reports a short packet. No network service is required to run this example.
+Expect all three runs to print the two messages and the return value of `main`. The first message reports 300 bytes, and the second reports a short packet. No network service is required to run this example.
 
-The compiler is pre-alpha. Use the checkout’s own examples and driver together. The full dialect can report an unsupported feature even when it appears in the specification. Browser tutorials here use S0 revision 7.
+The compiler is pre-alpha. Use the checkout’s own examples and driver together. The full dialect can report an unsupported feature even when it appears in the specification.
 
 ## Account for every line {#transcript}
 
@@ -44,7 +71,7 @@ The line `value ()` reports the unit result. There is no third `println`. The tr
 
 ## Locate a failing stage {#diagnose}
 
-First check that the driver named in `.work/boot-path` and the examples come from the same revision. Run `check` to isolate type checking. Once that succeeds, evaluate with `exec`. Compare the native executable last.
+First check that the driver named in `.work/boot-path` and the examples come from the same revision. Run `check` to isolate type checking. Once that succeeds, evaluate with `run --interpret`. Compare the native executable last.
 
 If `check` stops, inspect the dialect and the first diagnostic. If evaluation succeeds but the executable behaves differently, use identical inputs and record standard output and the return value separately.
 
@@ -64,13 +91,13 @@ Split the first line of [uses.lyr](https://github.com/ubugeeei-prod/lyren/blob/m
 
 ## Tell two programs with the same result apart {#scale-control}
 
-Using [the driver from earlier](#section-2), run `"$lyr" exec tests/next/scale.lyr tests/next/uses.lyr` from the repository root. The first line says `twice` because `main` logs it. Then `double` adds 21 to 21, giving `value 42` on the next line. The [transcript](https://github.com/ubugeeei-prod/lyren/blob/main/tests/next/transcript.txt#L136-L149) omits the shared `tests/next/` prefix from the filenames.
+Using [the driver from earlier](#section-2), run `"$lyr" run tests/next/scale.lyr tests/next/uses.lyr` from the repository root. The first line says `twice` because `main` logs it. Then `double` adds 21 to 21, giving `value 42` on the next line. The [transcript](https://github.com/ubugeeei-prod/lyren/blob/main/tests/next/transcript.txt#L136-L149) omits the shared `tests/next/` prefix from the filenames.
 
 Now substitute `steps.lyr` and `climb.lyr` from the same directory, in that order. Adding one to 40 twice also gives `value 42`. This time there is no `twice`. Keep the first line in any test that needs to distinguish these programs. The file `steps.lyr` omits the module declaration and takes the name `env.steps` from its filename.
 
 ## Remove one piece of import information at a time {#scale-import}
 
-First leave out the library with `"$lyr" exec tests/next/uses.lyr`. The [entry at line 175](https://github.com/ubugeeei-prod/lyren/blob/main/tests/next/transcript.txt#L175-L180) records N31 and status 2. Even though `scale.lyr` sits in the same directory, the driver cannot locate it from `env.demo.scale`. Naming the file explicitly lets the driver use its closing declaration without moving the file.
+First leave out the library with `"$lyr" run tests/next/uses.lyr`. The [entry at line 175](https://github.com/ubugeeei-prod/lyren/blob/main/tests/next/transcript.txt#L175-L180) records N31 and status 2. Even though `scale.lyr` sits in the same directory, the driver cannot locate it from `env.demo.scale`. Naming the file explicitly lets the driver use its closing declaration without moving the file.
 
 Next try `"$lyr" check tests/next/stray.lyr tests/next/scale.lyr`. This time the driver finds the module, but it exports no `triple`. Expect N30 at line 1, column 21 and status 1. Compare the requested name with the public declarations before looking for another file.
 

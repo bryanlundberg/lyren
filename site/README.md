@@ -230,7 +230,7 @@ check that profile links wrap and the biography spans the width below the avatar
   to generate `public/bindings.js`. JavaScript handles browser APIs, graphics,
   DOM events, file downloads and worker lifetime. See [the visual system](DESIGN.md).
 - The editor checks, runs and formats programs of the full dialect in the browser. The
-  filters of `lyr check` and `lyr exec` run there as WebAssembly, in the order that
+  filters of `lyr check` and `lyr run --interpret` run there as WebAssembly, in the order that
   [full_actions.lyr](tools/full_actions.lyr) gives, and
   [full_replies.lyr](tools/full_replies.lyr) writes what the page shows.
   [The build](tools/playground.lyr) also puts all modules of env.std into `library.txt`.

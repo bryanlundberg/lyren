@@ -16,21 +16,22 @@ let main :=
     | none      -> println "Who are you?"
 ```
 
-What stands behind `--` goes to the program. `--native` builds it first, since only a native program can read arguments and files.
+In the full dialect, `lyr run` builds a native program and passes it everything after `--`. The reference evaluator cannot read live arguments or files.
 
 ```sh
-lyr exec --native greet.lyr -- Ada
+lyr run greet.lyr -- Ada
 ```
 
 ```text
 Hello, Ada
+value ()
 ```
 
 `argument 0` is the first one. There may be none, so the answer is an [option](/learn/std-option/).
 
 ## Keep a list in a file {#file}
 
-This program adds an item to a shopping list, shows the list or clears it. The list is in the file `shop.txt`.
+This program adds an item to a shopping list, shows the list or clears it. Save the program as `shop.lyr` in a new directory. Run it there so it starts with no `shop.txt`.
 
 ```lyren full
 let env.core.(
@@ -75,29 +76,32 @@ let told : result () io_error -> () / log :=
 ```
 
 ```sh
-lyr exec --native shop.lyr -- add milk
+lyr run shop.lyr -- add milk
 ```
 
 ```text
 done
+value ()
 ```
 
 ```sh
-lyr exec --native shop.lyr -- add bread
+lyr run shop.lyr -- add bread
 ```
 
 ```text
 done
+value ()
 ```
 
 ```sh
-lyr exec --native shop.lyr
+lyr run shop.lyr
 ```
 
 ```text
 1. milk
 2. bread
 2 to buy
+value ()
 ```
 
 `main` looks at two arguments at once, and each line of the `match` is one way to call the program. `fs.append_text` makes the file if there is none.
@@ -108,7 +112,7 @@ The type of a function says what it does to the disk: `show` has `fs.read` and c
 
 ## Read several files {#many}
 
-This program counts the lines of each file that you name.
+Save this as `lines.lyr` in the same directory. Give `mon.txt` three lines and `tue.txt` two, each ending in a newline. Leave `wed.txt` absent.
 
 ```lyren full
 let env.core.(
@@ -138,7 +142,7 @@ let counted : exit -> ref string -> exit / fs.read, io, log :=
 ```
 
 ```sh
-lyr exec --native lines.lyr -- mon.txt tue.txt wed.txt
+lyr run lines.lyr -- mon.txt tue.txt wed.txt
 ```
 
 ```text

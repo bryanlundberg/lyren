@@ -7,6 +7,11 @@ nanosecond to some seconds. Is a change worth it, and which of two ways is short
 
 ```text
 $ cat hashes.lyr
+let env.core.array.(vec)
+let env.core.effect.(diverge, state)
+let env.core.mem.(alloc, arena, mut, ref)
+let env.core.num.(u32, u64)
+let env.core.text.(str, string)
 let env.std.(hash, testing.bench, vec)
 
 let main :=
@@ -35,7 +40,7 @@ let width : u32 -> u64 :=
     let text := "${n}";
     u64 (str.len (string.view text))
   )
-$ lyr exec --native hashes.lyr
+$ lyr run hashes.lyr
 1.08 ns (1.08 ns)  50 x 5556473  mix a number
  241 ns ( 242 ns)  48 x 25861  sum of 1000
 19.7 ns (20.2 ns)  46 x 324442  text of a number
@@ -69,7 +74,7 @@ one, then how many rounds there were of how many runs, and the title.
   round longer and never shorter. If the one in the middle is far above it, the machine had
   other work, so measure again.
 - **A native program.** The evaluator is far slower and soon ends at its limit.
-  `lyr exec --native` and `lyr build` make the same program. The clock is one of the few
+  `lyr run` and `lyr build` make the same program. The clock is one of the few
   things that a program can ask of the system and still go
   [through Coda](../../generate/program.md#through-coda). One that also reads a file or
   its arguments runs without these passes, and the times are those of that program.

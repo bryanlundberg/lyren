@@ -294,8 +294,8 @@ the `cache` row. That one has the budget in KiB and is no part of the graph,
 so neither a plan nor `lyr.lock` depends on it. The tool pins follow between
 two empty lines, and the driver resolves them before any task or build. The
 [task reader](../../build/tasks.lyr) reads everything after the first empty
-line and skips the pins. A task row continues with exactly what `lyr run
---dry-run` prints for the task.
+line and skips the pins. A task row continues with exactly what `lyr task
+NAME --dry-run` prints for the task.
 
 ```text
 workspace

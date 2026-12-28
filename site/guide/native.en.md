@@ -40,7 +40,7 @@ After booting the toolchain, run these commands at the repository root. The firs
 
 ```sh
 lyr=$(cat .work/boot-path)
-"$lyr" exec lyren/compiler/examples/next/frames.lyr
+"$lyr" run lyren/compiler/examples/next/frames.lyr
 "$lyr" check lyren/compiler/examples/next/reject/frames.lyr
 ```
 
@@ -68,7 +68,7 @@ For a stream, accept a declaration at most as large as the remainder. Consume tw
 
 A booking form needs to display the number of days in the selected month. The [calendar example](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/compiler/examples/next/arrays.lyr) has two functions that read the same table. January has index 0, February has index 1 and the table covers a non-leap year. Count from the start of the table and write down what to expect for October. The value at index 9 is 31.
 
-Yet the [transcript](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/compiler/examples/next/transcript.txt) shows `28`, `value 28` and `[0]` after `exec arrays.lyr`. The first 28 comes from logging `in_some_month 9`. The next is the value that `main` extracts from the `some 28` returned by `in_month 1`. The final zero records the exit status. How did two different month indices yield the same value?
+Yet the [transcript](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/compiler/examples/next/transcript.txt) shows `28`, `value 28` and `[0]` after `arrays.lyr`. The first 28 comes from logging `in_some_month 9`. The next is the value that `main` extracts from the `some 28` returned by `in_month 1`. The final zero records the exit status. How did two different month indices yield the same value?
 
 ## List the months a mask can reach {#calendar-mask}
 

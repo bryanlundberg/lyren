@@ -10,8 +10,8 @@ After [building the toolchain](/learn/boot/), run these commands in Bash from th
 
 ```text
 lyr=$(cat .work/boot-path)
-"$lyr" exec lyren/std/examples/s0/expenses.lyr < /dev/null
-"$lyr" exec lyren/std/examples/s0/notes.lyr < /dev/null
+"$lyr" run lyren/std/examples/s0/expenses.lyr < /dev/null
+"$lyr" run lyren/std/examples/s0/notes.lyr < /dev/null
 ```
 
 Find the first program’s two lines in the [transcript](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/std/examples/s0/transcript.txt). Both runs have exit status zero. Save the second program’s output for the comparison below.

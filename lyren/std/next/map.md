@@ -11,6 +11,11 @@ twice.
 ```text
 $ cat phones.lyr
 // A phone book: insert tells what stood there before, and look goes in order.
+let env.core.effect.(fail, log)
+let env.core.failure.(oom)
+let env.core.mem.(alloc, ref)
+let env.core.option.(none, some)
+let env.core.text.(string)
 let env.std.(cmp.(ordering, texts), map, map.(map, added, replaced))
 
 let main :=
@@ -45,7 +50,7 @@ let asked : string -> ref (map string string) -> () / log :=
 
 let listed : () -> ref string -> ref string -> () / log :=
   | _ name phone -> log "${string.view name}: ${string.view phone}"
-$ lyr exec --native phones.lyr
+$ lyr run phones.lyr
 instead of 555 0102
 Leo has 555 0103
 Bo has none
@@ -99,6 +104,9 @@ No other function of the library does that by itself.
 ```text
 $ cat squares.lyr
 // square writes a line for each time that it runs.
+let env.core.effect.(attempt, log)
+let env.core.mem.(mut, ref)
+let env.core.num.(u32)
 let env.std.(cmp, memo, memo.(memo))
 
 let square : ref u32 -> u32 / log :=
@@ -119,7 +127,7 @@ let main :=
     let first  := memo.recall order square same 3 answers
     let second := memo.recall order square same 3 answers
     (first, second, memo.size answers)
-$ lyr exec squares.lyr
+$ lyr run squares.lyr
 square 3
 value ok (9, 9, 1)
 ```

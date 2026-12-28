@@ -30,7 +30,7 @@ let main :=
   )
 ```
 
-The [recorded run](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/build/next.md#modules-and-files) of `lyr exec scale.lyr uses.lyr` logs `twice` and reports `value 42`. The log belongs to the caller. The imported function only adds its input to itself.
+The [recorded run](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/build/next.md#modules-and-files) of `lyr run scale.lyr uses.lyr` logs `twice` and reports `value 42`. The log belongs to the caller. The imported function only adds its input to itself.
 
 ## Resolve an env path {#paths}
 

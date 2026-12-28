@@ -86,7 +86,7 @@ before any target runs.
 One target alone prints only its own report, as above. The
 [lanes](../cli/lanes.lyr) follow those of the
 [native suites](../../tests/compiler/lanes.lyr). `lyr build` without a label
-and [the steps of `lyr run`](../build/README.md#native-workspace-driver) use
+and [the steps of `lyr task`](../build/README.md#native-workspace-driver) use
 them too. The CLI harness replays
 [a transcript](../../tests/lanes/transcript.txt) of both forms.
 

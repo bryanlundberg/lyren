@@ -9,6 +9,10 @@ where they can say it.
 
 ```text
 $ cat dates.lyr
+let env.core.effect.(log)
+let env.core.mem.(arena, mut)
+let env.core.option.(none, some)
+let env.core.text.(str, string)
 let env.std.(regex, regex.(hit, regex), text.builder)
 
 let r := arena 1000000
@@ -34,7 +38,7 @@ let main :=
 
 let told : str -> string -> hit -> string :=
   | text line x -> "${line} ${regex.part x text}"
-$ lyr exec dates.lyr
+$ lyr run dates.lyr
 days: 2026-12-24 2027-01-06
 the first one is in month 12
 from 24.12.2026 to 06.01.2027
@@ -153,7 +157,7 @@ let main :=
       | ok _  -> println (builder.view page)
       | err _ -> println "this takes too long"
   )
-$ lyr exec twice.lyr
+$ lyr run twice.lyr
 it was the best of times
 value ()
 ```
@@ -209,7 +213,7 @@ let main :=
 
 let listed : str -> string -> hit -> string :=
   | line names x -> "${names} ${regex.part x line}"
-$ lyr exec --native names.lyr
+$ lyr run names.lyr
 names: total lettuce
 value ()
 ```

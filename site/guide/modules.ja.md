@@ -30,7 +30,7 @@ let main :=
   )
 ```
 
-`lyr exec scale.lyr uses.lyr` の[実行記録](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/build/next.md#modules-and-files)にはログの `twice` と結果の `value 42` が並びます．ログを出すのは呼び出し側です．インポートした関数は入力を自分自身に足すだけです．
+`lyr run scale.lyr uses.lyr` の[実行記録](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/build/next.md#modules-and-files)にはログの `twice` と結果の `value 42` が並びます．ログを出すのは呼び出し側です．インポートした関数は入力を自分自身に足すだけです．
 
 ## env から始まるパスの解決 {#paths}
 

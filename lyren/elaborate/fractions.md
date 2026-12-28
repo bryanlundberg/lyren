@@ -56,5 +56,5 @@ These stay unsupported and are never accepted with another meaning:
 - `%`, `**`, `fma`, `ieee.equal` and the functions on bits at a rational
 - A decimal pattern such as `| 0.5 ->`
 - Uses of one local binding at two types, as in `let half := 0.5; (half * f64 2, half * f32 3)`
-- Native code for a rational and for a declaration that varies. `lyr exec --native` says so,
-  and `lyr exec` runs both
+- Native code for a rational and for a declaration that varies. `lyr run` reports
+  the limitation. Use `lyr run --interpret` for both

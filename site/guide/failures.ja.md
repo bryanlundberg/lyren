@@ -84,7 +84,7 @@ let told : result u32 string -> string :=
 
 ## 出力の中の 2 つの 3 を読み分ける {#output}
 
-手元のツールチェーンを準備し，リポジトリのルートで `lyr exec lyren/compiler/examples/next/failures.lyr` を実行します．[実行記録](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/compiler/examples/next/transcript.txt#L14-L18)の先頭は `a quarter is 3` と `3 is odd` です．同じ 3 が，最初の計算では最後に得られた答え，次の計算では先に進めなくなった原因を表しています．
+手元のツールチェーンを準備し，リポジトリのルートで `lyr run lyren/compiler/examples/next/failures.lyr` を実行します．[実行記録](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/compiler/examples/next/transcript.txt#L14-L18)の先頭は `a quarter is 3` と `3 is odd` です．同じ 3 が，最初の計算では最後に得られた答え，次の計算では先に進めなくなった原因を表しています．
 
 最後の行は `value ()` です．`main` の最後の処理は文を表示することです．答えの 3 は最初の文を作るところで使ったので，最後の行に `value 3` を探しても，割り算に成功したことは確認できません．
 
