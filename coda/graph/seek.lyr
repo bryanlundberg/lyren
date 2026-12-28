@@ -32,6 +32,8 @@ let env.package.graph.flow
 
 let env.package.graph.stand
 
+let env.package.graph.stand.(is_i32_literal, is_operation, word_of)
+
 // Two bytes for each block: the first new block for a loop that starts there, or 0. No
 // function is written in place of a call at the same time, so there is room.
 let {pub} ways := stand.grafted
@@ -145,8 +147,8 @@ let {pub} looks : bytes -> u32 -> u32 -> bool :=
     match true with
       | _ when misses (is_operation b d 1) -> false
       | _ when misses (cells.load b (d + 2) = flow.first_value b h) -> false
-      | _ when misses (is_literal b more)       -> false
-      | _ when misses (value_of b more = 1)     -> false
+      | _ when misses (is_i32_literal b more)   -> false
+      | _ when misses (word_of b more = 1)      -> false
       | _ when misses (climbs b h s most_steps) -> false
       | _                                       -> is_safe b
   )
@@ -155,18 +157,6 @@ let {pub} misses : bool -> bool :=
   | test -> match test with
     | true  -> false
     | false -> true
-
-// The place of an instruction, or 0, and whether it is this one with its type.
-let is_operation : bytes -> u32 -> u32 -> bool :=
-  | b d cell -> match d with
-    | 0 -> false
-    | _ -> cells.load b d = cell
-
-let {pub} is_literal : bytes -> u32 -> bool :=
-  | b v -> is_operation b (stand.definition b v) 0
-
-let {pub} value_of : bytes -> u32 -> u32 :=
-  | b v -> cells.load4 b (stand.definition b v + 2)
 
 // Go from the last block up to the first one. Each has to lead to the next. Only so
 // many instructions count, since many blocks can jump back to one that has a lot of
@@ -232,11 +222,11 @@ let is_bound : bytes -> u32 -> u32 -> bool :=
 
 let bounds : bytes -> u32 -> u32 -> u32 -> bool :=
   | b h v end -> match true with
-    | _ when misses (is_sum b h v 4)    -> false
-    | _ when misses (is_steady b h end) -> false
-    | _ when misses (is_literal b end)  -> add_row b limit_count limits v end
-    | _ when value_of b end < 8         -> false
-    | _                                 -> add_row b limit_count limits v end
+    | _ when misses (is_sum b h v 4)       -> false
+    | _ when misses (is_steady b h end)    -> false
+    | _ when misses (is_i32_literal b end) -> add_row b limit_count limits v end
+    | _ when word_of b end < 8             -> false
+    | _                                    -> add_row b limit_count limits v end
 
 let add_row : bytes -> u32 -> u32 -> u32 -> u32 -> bool :=
   | b count to x y -> (
@@ -276,7 +266,7 @@ let is_sum : bytes -> u32 -> u32 -> u32 -> bool :=
 let is_steady : bytes -> u32 -> u32 -> bool :=
   | b h v -> match is_outer b h v with
     | true  -> true
-    | false -> is_literal b v
+    | false -> is_i32_literal b v
 
 // Whether the ending of a block leads to block n as long as the loop goes on. That is a
 // jump, a limit or a test, or a switch over the byte with an edge for each of some.
@@ -313,11 +303,11 @@ let is_less : bytes -> u32 -> u32 -> u32 -> u32 -> bool :=
     let x := cells.load b (d + 2);
     let y := cells.load b (d + 4);
     match n with
-      | _ when n = if_so b last           -> bounds b h x y
-      | _ when misses (n = if_not b last) -> false
-      | _ when misses (is_literal b y)    -> false
-      | _ when 128 < value_of b y         -> false
-      | _                                 -> asks b h below x y
+      | _ when n = if_so b last            -> bounds b h x y
+      | _ when misses (n = if_not b last)  -> false
+      | _ when misses (is_i32_literal b y) -> false
+      | _ when 128 < word_of b y           -> false
+      | _                                  -> asks b h below x y
   )
 
 // An i that is not the end stays below it, or it has passed it before.
@@ -391,10 +381,10 @@ let is_sum_inside : bytes -> u32 -> bool :=
     | true  -> (
       let x := cells.load b (d + 2);
       let y := cells.load b (d + 4);
-      match is_literal b x with
-        | true  -> is_inside b (value_of b x) y 0
-        | false -> match is_literal b y with
-          | true  -> is_inside b (value_of b y) x 0
+      match is_i32_literal b x with
+        | true  -> is_inside b (word_of b x) y 0
+        | false -> match is_i32_literal b y with
+          | true  -> is_inside b (word_of b y) x 0
           | false -> false
     )
 
@@ -406,9 +396,9 @@ let is_inside : bytes -> u32 -> u32 -> u32 -> bool :=
     | _ -> (
       let end := cells.load b (limits + 6 * k + 2);
       match cells.load b (limits + 6 * k) with
-        | _ when misses (is_literal b end) -> is_inside b base v (k + 1)
+        | _ when misses (is_i32_literal b end)     -> is_inside b base v (k + 1)
         | _ when cells.load b (limits + 6 * k) = v -> (
-          let last := base + (value_of b end - 1);
+          let last := base + (word_of b end - 1);
           match last with
             | _ when last < base -> false
             | _                  -> last / 65536 < cells.load4 b places.memory

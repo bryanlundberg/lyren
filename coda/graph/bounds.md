@@ -16,8 +16,9 @@ A `load8` gives a number from 0 to 255, and a `load16` one from 0 to 65535. Behi
 
 This holds in the block behind the edge if no other edge leads there, and in
 all blocks below that one. An input of a block can be what any of its edges
-gives. The pass goes through the blocks once, so an input of a loop can be any
-number.
+gives. The pass goes through the blocks once. A missing edge usually leaves
+an input unknown. [Scalar evolution](#scalar-evolution) handles a single jump
+back to the header.
 
 | Found | Then |
 | --- | --- |
@@ -52,8 +53,8 @@ and `(0, 4294967295)` allows every word. A 1 in `may - must` is a free bit.
   after scaling fixes the entire word. [The laws](../rules/README.md#proved)
   cover the arithmetic once the input congruences hold.
 
-The operations on masks are pure. [ranges](ranges.lyr) converts its intervals
-at each bitwise operation and keeps its usual bounds afterwards. The Wasm
+The operations on masks are pure. [ranges](ranges.lyr) can use them together
+with tighter bounds and [save bits at a join](#bits-at-a-join). The Wasm
 [address calculation](spans.lyr) uses the same rules. [fold](fold.lyr) asks
 only at `(p /u 4) * 4`. It follows at most three levels of i32 additions,
 literal products and masks. An input, a different operation or the depth
@@ -64,6 +65,48 @@ To add a rule, check the masks against concrete results in
 [suite 52](../../tests/compiler/coda/graph/README.md#passes). Give the consumer
 a case where a bit decides the answer and one where it still varies. Facts
 learned on a branch hold only on that branch and where it dominates.
+
+## Bits at a join
+
+[value_facts.lyr](value_facts.lyr) keeps masks for i32 definitions during one
+walk of one function. Each incoming edge contributes its masks, or an exact
+word if the branch fixes it. Intersect the required bits and unite the
+possible bits. For example both `16*x + 5` and `1` end in binary `01`, even
+though the interval from 1 to 5 includes 2. If a second edge gives 2, the
+last two bits are both free.
+
+A tag in `stand.spare` names one of 4,095 rows in `stand.grafted`. Clear the
+tags and row count at the next function. A zero tag uses the current
+interval, also when the table fills. Only the first edge may start a row.
+A later edge must never hide an earlier unknown input. After the join, the
+row describes the definition. A branch can narrow the interval on the
+[undo stack](notes.lyr) and inform a new definition, never overwrite this row.
+
+## Scalar evolution
+
+[affine.lyr](affine.lyr) writes an i32 as `scale * base + offset` modulo 2^32.
+Follow at most eight additions, subtractions, products or left shifts with
+a literal. The first other result is the base. Two equal bases and scales
+give a constant difference. This decides equality and subtraction, but
+wrapping can reverse an unsigned comparison. [even](even.lyr) uses the same
+form for a loop step and [abreast](vectors.md#loops-in-lanes) for distances
+between addresses.
+
+[evolution.lyr](evolution.lyr) looks for a non-entry header with all initial
+edges seen and exactly one jump still to come. If the next value has the
+input itself as base and scale one, every visit gives `seed + k * step`.
+A zero step preserves the seed. Otherwise adding an arbitrary multiple of
+the step preserves just the common low bits, even on wrap.
+
+For a fixed seed below a literal limit, the test `i <u limit` must send zero
+out and its default straight to the only block that jumps back. That block
+must have no other way in. For a positive unsigned step, let
+`n = (limit - 1 - seed) / step` rounded down. The last body index
+`seed + n * step` fits. Only if the next addition also fits can we use the
+count `n + 1`, the last index in the body and the exact exit on the zero edge.
+The edge facts have the same lifetime as the other facts of a switch.
+For `1, 4, 7, 10` below 12 this removes a check for index below 11.
+The load remains subject to the memory's own bounds.
 
 ## Items of a window
 
@@ -78,8 +121,9 @@ x + 3 < n    1, and so are x < n, x + 1 < n and x + 2 < n
 
 If `x < n - c` holds and n is at least c, then `x + d < n` holds for each d from 0
 to c, and the sum does not wrap. Without the first test `n - 3` can wrap, and the
-other tests stay. The pass follows up to four sums and differences with a literal
-and looks at the switches of up to 32 blocks above. It does not learn from a
+other tests stay. Compare both pairs of [affine forms](#scalar-evolution) with
+a walk of at most four operations per side. The pass looks at the switches of
+up to 32 blocks above. It does not learn from a
 `check` in this way, nor from `x + 3 < n` that x is below n, since that sum can wrap.
 
 ## A word between two others

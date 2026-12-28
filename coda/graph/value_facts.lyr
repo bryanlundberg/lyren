@@ -1,0 +1,127 @@
+// Facts that belong to an SSA definition, including a block input. Only
+// the bounds in notes may change along the dominator walk. A narrower
+// bound can inform a new result or an edge, never change its operand here.
+let env.core.bool.(true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes)
+let env.package.graph.places
+
+let env.package.graph.cells
+
+let env.package.graph.stand
+
+let env.package.graph.number
+
+let env.package.graph.bounds
+
+let env.package.graph.bit_facts
+
+let env.package.graph.notes
+
+// ranges owns these two scratch tables until the next pass. One index per
+// value, zero if no extra information. Row zero holds the count. On running
+// out of rows keep using intervals. Never evict a partially joined input.
+let rows := stand.grafted
+
+let last := places.value_room / 4 - 1
+
+let {pub} begin : bytes -> u32 :=
+  | b -> (
+    let _ := cells.store b rows 0;
+    cells.clear b stand.spare (stand.spare + 2 * cells.load b places.value_count)
+  )
+
+let tag : u32 -> u32 :=
+  | v -> stand.spare + 2 * v
+
+let {pub} forget : bytes -> u32 -> u32 :=
+  | b v -> cells.store b (tag v) 0
+
+let row : bytes -> u32 -> u32 :=
+  | b v -> match stand.meaning_of v with
+    | stand.known       -> 0
+    | stand.other_value -> cells.load b (tag v)
+
+let {pub} bits : bytes -> u32 -> (u32, u32) :=
+  | b v -> match row b v with
+    | 0 -> bit_facts.between (notes.least b v) (notes.greatest b v)
+    | i -> (cells.load4 b (rows + 8 * i), cells.load4 b (rows + 8 * i + 4))
+
+let {pub} save : bytes -> u32 -> (u32, u32) -> u32 :=
+  | b v masks -> (
+    let (must, may) := masks;
+    match may - must with
+      | _ when may - must = bounds.most -> forget b v
+      | _ -> match cells.load b (tag v) with
+        | 0 -> fresh b v must may (cells.load b rows)
+        | i -> write_row b i must may
+  )
+
+let fresh : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b v must may n -> match n with
+    | _ when n = last -> 0
+    | _ -> (
+      let _ := cells.store b rows (n + 1);
+      let _ := cells.store b (tag v) (n + 1);
+      write_row b (n + 1) must may
+    )
+
+let write_row : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b i must may -> (
+    let _ := cells.store4 b (rows + 8 * i) must;
+    cells.store4 b (rows + 8 * i + 4) may
+  )
+
+// Before the first edge the interval is empty. A missing row afterwards
+// means either unknown bits or no room. Neither may become a fresh input.
+let {pub} include : bytes -> u32 -> u32 -> u32 -> (u32, u32) -> u32 :=
+  | b v low high masks -> (
+    let _ := match true with
+      | _ when notes.greatest b v < notes.least b v -> save b v masks
+      | _ when cells.load b (tag v) = 0             -> 0
+      | _ -> save b v (bit_facts.join (bits b v) masks);
+    notes.include b v low high
+  )
+
+// A constant on this edge may be more precise than the masks at definition.
+let {pub} give : bytes -> u32 -> u32 -> u32 :=
+  | b v x -> (
+    let low  := notes.least    b x;
+    let high := notes.greatest b x;
+    match high - low with
+      | 0 -> include b v low high (low, low)
+      | _ -> include b v low high (bits b x)
+  )
+
+// The xor of two interval prefixes is another prefix. In that case
+// bounds.result already has every bit we could save.
+// Only a literal product or shift can create new low bits from a word
+// with none. In a sum both terms must already have such bits.
+let {pub} result : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | b op v x y low high -> match op with
+    | _ when low = high -> (low, high)
+    | 8 -> refine b v low high (bit_facts.and_bits (bits b x) (bits b y))
+    | 9 -> refine b v low high (bit_facts.or_bits  (bits b x) (bits b y))
+    | 10 when 0 < row b x + row b y ->
+      refine b v low high (bit_facts.xor_bits (bits b x) (bits b y))
+    | 11 when notes.least b y = notes.greatest b y ->
+      scale b v x (number.power (notes.least b y % 32)) low high
+    | 3 when notes.least b y = notes.greatest b y  ->
+      scale b v x (notes.least b y) low high
+    | 3 when notes.least b x = notes.greatest b x  ->
+      scale b v y (notes.least b x) low high
+    | 1 when 0 < row b x + row b y ->
+      refine b v low high (bit_facts.sum (bits b x) (bits b y))
+    | _                            -> (low, high)
+
+let scale : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | b v x k low high -> match k % 2 with
+    | 1 when row b x = 0 -> (low, high)
+    | _                  -> refine b v low high (bit_facts.scale k (bits b x))
+
+let refine : bytes -> u32 -> u32 -> u32 -> (u32, u32) -> (u32, u32) :=
+  | b v low high masks -> (
+    let (must, may) := masks;
+    let _ := save b v masks;
+    (bounds.greater low must, bounds.lesser high may)
+  )

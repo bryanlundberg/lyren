@@ -35,6 +35,8 @@ let env.package.graph.number
 
 let env.package.graph.stand
 
+let env.package.graph.stand.(constant_low, is_constant)
+
 // Above all values, so that no root of this kind looks like one of them.
 let {pub} made := places.value_room
 
@@ -182,14 +184,6 @@ let is_alone : bytes -> u32 -> u32 -> bool :=
     | true  -> homes.block b v = n
     | false -> false
 
-let is_literal : bytes -> u32 -> bool :=
-  | b v -> match stand.resolve b v |> stand.meaning_of with
-    | stand.known       -> true
-    | stand.other_value -> false
-
-let low : bytes -> u32 -> u32 :=
-  | b v -> stand.resolve b v |> stand.low b
-
 let high : bytes -> u32 -> u32 :=
   | b v -> stand.resolve b v |> stand.high b
 
@@ -242,23 +236,24 @@ let written : bytes -> u32 -> (u32, u32, u32) :=
     | 1 -> (
       let x := cells.load b (at + 2) |> stand.carrier b;
       let y := cells.load b (at + 4) |> stand.carrier b;
-      match is_literal b y with
-        | true  -> match is_literal b x with
+      match is_constant b y with
+        | true  -> match is_constant b x with
           | true  -> no_form 0
-          | false -> (x, low b y, high b y)
-        | false -> match is_literal b x with
-          | true  -> (y, low b x, high b x)
+          | false -> (x, constant_low b y, high b y)
+        | false -> match is_constant b x with
+          | true  -> (y, constant_low b x, high b x)
           | false -> no_form 0
     )
     | 2 -> (
       let x := cells.load b (at + 2) |> stand.carrier b;
       let y := cells.load b (at + 4) |> stand.carrier b;
-      match is_literal b y with
+      match is_constant b y with
         | false -> no_form 0
-        | true  -> match is_literal b x with
+        | true  -> match is_constant b x with
           | true  -> no_form 0
           | false -> (
-            let (bottom, top) := apply 2 (code.type b at) 0 0 (low b y) (high b y);
+            let (bottom, top) := apply 2 (code.type b at) 0 0
+              (constant_low b y) (high b y);
             (x, bottom, top)
           )
     )
@@ -272,23 +267,23 @@ let {pub} propose : bytes -> u32 -> u32 -> (step, u32, u32, u32, u32) :=
     match code.operation b at with
       | 1  -> of_sum b n at x y
       | 2  -> of_difference b n at x y
-      | 3  -> match is_literal b y with
+      | 3  -> match is_constant b y with
         | true  -> of_product b n at x y
-        | false -> match is_literal b x with
+        | false -> match is_constant b x with
           | true  -> of_product b n at y x
           | false -> no_plan 0
-      | 11 -> match is_literal b y with
+      | 11 -> match is_constant b y with
         | true  -> of_product b n at x y
         | false -> no_plan 0
       | _  -> no_plan 0
   )
 
 let of_sum : bytes -> u32 -> u32 -> u32 -> u32 -> (step, u32, u32, u32, u32) :=
-  | b n at x y -> match is_literal b x with
-    | true  -> match is_literal b y with
+  | b n at x y -> match is_constant b x with
+    | true  -> match is_constant b y with
       | true  -> no_plan 0
       | false -> beside_literal b n at x y
-    | false -> match is_literal b y with
+    | false -> match is_constant b y with
       | true  -> beside_literal b n at y x
       | false -> of_values b n at x y
 
@@ -300,7 +295,7 @@ let beside_literal : bytes -> u32 -> u32 -> u32 -> u32 -> (step, u32, u32, u32, 
   | b n at l o -> (
     let (root, bottom, top) := form_of b o;
     let type := code.type b at;
-    let (sum, carry) := apply 1 type (low b l) (high b l) bottom top;
+    let (sum, carry) := apply 1 type (constant_low b l) (high b l) bottom top;
     match root with
       | _ when root = no_root               -> no_plan 0
       | _ when is_zero sum carry            -> no_plan 0
@@ -312,7 +307,7 @@ let beside_literal : bytes -> u32 -> u32 -> u32 -> u32 -> (step, u32, u32, u32, 
 let are_large : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> bool :=
   | b n l o bottom top -> (
     let type := homes.type b o;
-    match is_small type (low b l) (high b l) with
+    match is_small type (constant_low b l) (high b l) with
       | true  -> false
       | false -> match is_small type bottom top with
         | true  -> false
@@ -321,7 +316,7 @@ let are_large : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> bool :=
 
 // Whether the literal l is large and the number of the inner sum is small.
 let is_offset : bytes -> u32 -> u32 -> u32 -> u32 -> bool :=
-  | b type l bottom top -> match is_small type (low b l) (high b l) with
+  | b type l bottom top -> match is_small type (constant_low b l) (high b l) with
     | true  -> false
     | false -> is_small type bottom top
 
@@ -380,8 +375,8 @@ let sums : bool -> u32 -> u32 -> u32 -> u32 -> (step, u32, u32, u32, u32) :=
 // A difference with a literal behind an inner sum takes both numbers together.
 let of_difference : bytes -> u32 -> u32 -> u32 -> u32 -> (step, u32, u32, u32, u32) :=
   | b n at x y -> (
-    let alone := match is_literal b y with
-      | true  -> is_literal b x
+    let alone := match is_constant b y with
+      | true  -> is_constant b x
       | false -> true;
     match alone with
       | true  -> no_plan 0
@@ -398,7 +393,7 @@ let lessened :
     -> (step, u32, u32, u32, u32) :=
   | b n at x y root bottom top -> (
     let type := code.type b at;
-    let (rest, borrow) := apply 2 type bottom top (low b y) (high b y);
+    let (rest, borrow) := apply 2 type bottom top (constant_low b y) (high b y);
     let goes := match is_zero rest borrow with
       | true  -> false
       | false -> match is_small type rest borrow with
@@ -414,8 +409,8 @@ let of_product : bytes -> u32 -> u32 -> u32 -> u32 -> (step, u32, u32, u32, u32)
   | b n at x k -> (
     let (root, bottom, top) := form_of b x;
     let type := code.type b at;
-    let (product, above) := apply (code.operation b at) type bottom top (low b k)
-      (high b k);
+    let (product, above) := apply (code.operation b at) type bottom top
+      (constant_low b k) (high b k);
     let fits := match is_zero product above with
       | true  -> false
       | false -> match root with

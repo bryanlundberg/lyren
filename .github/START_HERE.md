@@ -443,10 +443,10 @@ next, add that to [crew.md](../coda/graph/crew.md). For full-dialect
 [key](../coda/graph/memo.lyr) and [remembered.txt](../tests/compiler/coda/graph/remembered.txt).
 [kept.lyr](../tests/compiler/coda/graph/kept.lyr) checks size and relocation.
 
-`ranges` and `fold` share [i32 bit facts](../coda/graph/bounds.md#bits-of-a-word).
-In [suite 52](../tests/compiler/coda/graph/README.md#passes) `prefix 2` takes 4 Wasm
-steps after the passes, down from 17. Next, keep low bits at a block input
-when all incoming edges agree. Test one differing edge too.
+`ranges` keeps [bits at joins and loop steps](../coda/graph/bounds.md#bits-at-a-join).
+In [suite 52](../tests/compiler/coda/graph/README.md#passes) `stride 0` takes 82 Wasm
+steps after the passes, down from 132. Next, check a varying upper bound
+against the stride. Keep the wrapping and multiple back edge cases.
 
 The [lifter](../coda/lift/README.md) indexes function heads and marks
 loops in the two frame records. The [reader](../coda/lift/image.lyr)

@@ -34,9 +34,11 @@ let env.package.graph.stand
 
 let env.package.graph.rings
 
+let env.package.graph.affine
+
 let env.package.graph.even
 
-let env.package.graph.even.(by, unknown, by_value, is_operation, is_steady, misses)
+let env.package.graph.even.(by, unknown, by_value, is_steady, misses)
 
 let env.package.graph.ahead
 
@@ -58,12 +60,13 @@ let store_count        := width + 6
 // The number of the access at hand.
 let access := width + 8
 
-// Sixteen bytes for each address: its value, the first and the last access, the first and
-// the last store there or 0, and in four bytes the literal in its sum behind the value
-// without that.
+// Twenty bytes per stream. Keep the value, the first and last access,
+// the first and last store (or 0), then the affine base, offset and scale.
+// All 16 forms take 320 of the 384 bytes from even.tests to even.stop.
+// ahead and abreast never use their tables at the same time.
 let {pub} streams := even.tests
 
-let stream_size   := 16
+let stream_size   := 20
 
 let most_streams  := 16
 
@@ -384,12 +387,13 @@ let note_stream : bytes -> u32 -> bool -> u32 -> u32 -> u32 -> bool :=
     | 0 -> match cells.load b stream_count with
       | count when count = most_streams -> false
       | count -> (
-        let (rest, sum) := even.without b address 0 even.most_sums;
+        let (base, scale, offset) := affine.form b address;
         let _ := cells.clear b row (row + stream_size);
         let _ := cells.store b row address;
         let _ := cells.store  b (row + 2)  k;
-        let _ := cells.store  b (row + 10) rest;
-        let _ := cells.store4 b (row + 12) sum;
+        let _ := cells.store  b (row + 10) base;
+        let _ := cells.store4 b (row + 12) offset;
+        let _ := cells.store4 b (row + 16) scale;
         let _ := cells.store b stream_count (count + 1);
         note_order b writes k row
       )
@@ -447,15 +451,17 @@ let is_before : bytes -> u32 -> u32 -> bool :=
     | _ -> cells.load b (x + 2) < cells.load b (y + 8)
 
 let asks : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> bool :=
-  | b x y i k ways -> match cells.load b (x + 10) = cells.load b (y + 10) with
-    | false -> note_test b i k ways
-    | true  -> (
-      let far  := cells.load4 b (y + 12) - cells.load4 b (x + 12);
-      let near := match ways with
-        | 0 -> far - 1 < 15
-        | _ -> far + 15 < 31;
-      misses near
-    )
+  | b x y i k ways -> match affine.difference (saved b y) (saved b x) with
+    | affine.unknown   -> note_test b i k ways
+    | affine.fixed far -> match ways with
+      | 0 -> misses (far - 1 < 15)
+      | _ -> misses (far + 15 < 31)
+
+let saved : bytes -> u32 -> (u32, u32, u32) :=
+  | b row -> (
+    let base := cells.load b (row + 10);
+    (base, cells.load4 b (row + 16), cells.load4 b (row + 12))
+  )
 
 let note_test : bytes -> u32 -> u32 -> u32 -> bool :=
   | b i k ways -> match cells.load b test_count with

@@ -6,6 +6,7 @@
 // inputs of each fault, and end with status 1 if there was one.
 let env.memory := 4
 
+let env.core.bool.(false, true)
 let env.core.num.(u32)
 let env.s0.io.(write)
 let env.deps.coda.graph.text
@@ -17,7 +18,7 @@ let env.deps.coda.graph.bit_facts
 let env.deps.coda.graph.bounds
 
 let main : u32 -> u32 :=
-  | _ -> match operations 1 0 + masks 0 0 0 + extremes 0 with
+  | _ -> match operations 1 0 + masks 0 0 0 + extremes 0 + loops 0 0 with
     | 0 -> 0
     | _ -> write 256
 
@@ -137,12 +138,14 @@ let masks : u32 -> u32 -> u32 -> u32 :=
     | _ -> (
       let (x, a, b) := sample i;
       let (y, c, d) := sample j;
-      let sum  := checked_mask 1 i j x y (bit_facts.sum (a, b) (c, d));
-      let mul  := checked_mask 3 i j x y (bit_facts.scale y (a, b));
-      let both := checked_mask 8  i j x y (bit_facts.and_bits (a, b) (c, d));
-      let any  := checked_mask 9  i j x y (bit_facts.or_bits  (a, b) (c, d));
-      let one  := checked_mask 10 i j x y (bit_facts.xor_bits (a, b) (c, d));
-      masks i (j + 1) (faults + sum + mul + both + any + one)
+      let sum    := checked_mask 1 i j x y (bit_facts.sum (a, b) (c, d));
+      let mul    := checked_mask 3 i j x y (bit_facts.scale y (a, b));
+      let both   := checked_mask 8  i j x y (bit_facts.and_bits (a, b) (c, d));
+      let any    := checked_mask 9  i j x y (bit_facts.or_bits  (a, b) (c, d));
+      let one    := checked_mask 10 i j x y (bit_facts.xor_bits (a, b) (c, d));
+      let join   := bit_facts.join (a, b) (c, d);
+      let misses := contains 0 i j x join + contains 0 i j y join;
+      masks i (j + 1) (faults + sum + mul + both + any + one + misses)
     )
 
 // Three bits, each fixed or free, and each possible value for them. Repeat
@@ -159,6 +162,11 @@ let sample : u32 -> (u32, u32, u32) :=
 let checked_mask : u32 -> u32 -> u32 -> u32 -> u32 -> (u32, u32) -> u32 :=
   | op i j x y bits -> (
     let (_, r, _)   := number.pair op 0 x 0 y 0;
+    contains op i j r bits
+  )
+
+let contains : u32 -> u32 -> u32 -> u32 -> (u32, u32) -> u32 :=
+  | op i j r bits -> (
     let (must, may) := bits;
     match number.common must r - must with
       | 0 when number.common may r = r -> 0
@@ -183,6 +191,41 @@ let exact_bits : u32 -> u32 -> (u32, u32) -> u32 :=
       | 0 when high = b -> 0
       | _               -> report 0 low high
   )
+
+// Compare the closed form with repeated addition, also just below 2^32.
+// Exercise zero trips, zero steps and exits which would wrap.
+let loops : u32 -> u32 -> u32 :=
+  | i faults -> match i with
+    | 4096 -> faults
+    | _    -> (
+      let seed  := i % 16;
+      let step  := i / 16 % 16;
+      let limit := i / 256;
+      let base  := bounds.most - 15;
+      let low   := progression seed step limit;
+      let high  := progression (seed + base) step (limit + base);
+      loops (i + 1) (faults + low + high)
+    )
+
+let progression : u32 -> u32 -> u32 -> u32 :=
+  | seed step limit -> (
+    let (count, last, exit) := bounds.progression seed step limit;
+    let (n, x, y) := repeat seed step limit 0 0;
+    match count - n with
+      | 0 when last = x -> match exit - y with
+        | 0 -> 0
+        | _ -> report seed step limit
+      | _               -> report seed step limit
+  )
+
+let repeat : u32 -> u32 -> u32 -> u32 -> u32 -> (u32, u32, u32) :=
+  | i step limit n last -> match step with
+    | 0 -> (0, 0, 0)
+    | _ when i < limit -> match i + step < i with
+      | true  -> (0, 0, 0)
+      | false -> repeat (i + step) step limit (n + 1) i
+    | _ when n = 0     -> (0, 0, 0)
+    | _                -> (n, last, i)
 
 // Here the bounds of one input are given, from the end k to the end l. The
 // other input can be any end.

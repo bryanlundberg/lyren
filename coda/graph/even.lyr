@@ -14,7 +14,13 @@ let env.package.graph.homes
 
 let env.package.graph.stand
 
+let env.package.graph.stand.(is_i32_literal, is_operation, word_of)
+
 let env.package.graph.rings
+
+let env.package.graph.number
+
+let env.package.graph.affine
 
 // What is known about the loop at hand, two bytes each: its stamp, how many blocks and
 // values it has, the block that leads back, whether it ends in the middle of a round, how
@@ -73,17 +79,6 @@ let {pub} misses : bool -> bool :=
 let {pub} is_inside : bytes -> u32 -> bool :=
   | b n -> cells.load b stamp |> rings.is_member b n
 
-let {pub} is_operation : bytes -> u32 -> u32 -> bool :=
-  | b d cell -> match d with
-    | 0 -> false
-    | _ -> cells.load b d = cell
-
-let {pub} is_literal : bytes -> u32 -> bool :=
-  | b v -> is_operation b (stand.definition b v) 0
-
-let {pub} value_of : bytes -> u32 -> u32 :=
-  | b v -> cells.load4 b (stand.definition b v + 2)
-
 // A value from outside of the loop is the same in each round.
 let {pub} is_outer : bytes -> u32 -> bool :=
   | b v -> homes.block b v |> is_inside b |> misses
@@ -91,7 +86,7 @@ let {pub} is_outer : bytes -> u32 -> bool :=
 let {pub} is_steady : bytes -> u32 -> bool :=
   | b v -> match is_outer b v with
     | true  -> true
-    | false -> is_literal b v
+    | false -> is_i32_literal b v
 
 // So many operations can stand between a number and the inputs of the loop.
 let {pub} most_depth := 4
@@ -125,14 +120,9 @@ let literal_only : bytes -> u32 -> change :=
     | _ -> unknown
 
 let shifted : bytes -> u32 -> change -> change :=
-  | b y x -> match is_literal b y with
-    | true  -> shift 1 (value_of b y % 32) |> scaled x
+  | b y x -> match is_i32_literal b y with
+    | true  -> number.power (word_of b y % 32) |> scaled x
     | false -> unknown
-
-let shift : u32 -> u32 -> u32 :=
-  | n left -> match left with
-    | 0 -> n
-    | _ -> shift (2 * n) (left - 1)
 
 let added : change -> change -> change :=
   | x y -> match x with
@@ -166,11 +156,11 @@ let scaled : change -> u32 -> change :=
 // One of the two stays the same.
 let times : bytes -> u32 -> u32 -> u32 -> change :=
   | b x y left -> match true with
-    | _ when is_literal b x -> scaled (change_of b y left) (value_of b x)
-    | _ when is_literal b y -> scaled (change_of b x left) (value_of b y)
-    | _ when is_outer b y   -> change_of b x left |> many b y
-    | _ when is_outer b x   -> change_of b y left |> many b x
-    | _                     -> unknown
+    | _ when is_i32_literal b x -> scaled (change_of b y left) (word_of b x)
+    | _ when is_i32_literal b y -> scaled (change_of b x left) (word_of b y)
+    | _ when is_outer b y       -> change_of b x left |> many b y
+    | _ when is_outer b x       -> change_of b y left |> many b x
+    | _                         -> unknown
 
 let many : bytes -> u32 -> change -> change :=
   | b v x -> match x with
@@ -196,6 +186,18 @@ let next_of : bytes -> u32 -> u32 -> change :=
     | _ when next = v -> by 0
     | _ -> (
       let d := stand.definition b next;
+      match direct b v d with
+        | unknown -> match affine.increment b v next with
+          | affine.fixed k -> by k
+          | affine.unknown -> unknown
+        | by k    -> by k
+        | by_value k -> by_value k
+    )
+
+let direct : bytes -> u32 -> u32 -> change :=
+  | b v d -> match d with
+    | 0 -> unknown
+    | _ -> (
       let x := cells.load b (d + 2);
       let y := cells.load b (d + 4);
       match true with
@@ -210,8 +212,8 @@ let next_of : bytes -> u32 -> u32 -> change :=
     )
 
 let amount : bytes -> u32 -> change :=
-  | b v -> match is_literal b v with
-    | true  -> by (value_of b v)
+  | b v -> match is_i32_literal b v with
+    | true  -> by (word_of b v)
     | false -> match is_outer b v with
       | true  -> by_value v
       | false -> unknown
@@ -241,9 +243,9 @@ let half := 2147483648
 // The number and the literal of a sum. Without one it is as if that was too large.
 let parts : bytes -> u32 -> u32 -> (u32, u32) :=
   | b x y -> match true with
-    | _ when is_literal b y -> (x, value_of b y)
-    | _ when is_literal b x -> (y, value_of b x)
-    | _                     -> (x, half)
+    | _ when is_i32_literal b y -> (x, word_of b y)
+    | _ when is_i32_literal b x -> (y, word_of b x)
+    | _                         -> (x, half)
 
 let {pub} note_limit : bytes -> u32 -> u32 -> u32 -> bool :=
   | b x end sum -> match change_of b x most_depth with

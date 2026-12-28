@@ -7,24 +7,11 @@ let env.core.num.(u32)
 let env.s0.mem.(bytes)
 let env.package.graph.cells
 
-let env.package.graph.words
-
-let env.package.graph.code
-
 let env.package.graph.stand
 
 let env.package.graph.notes
 
-// How many sums and differences with a literal lead from a word to its base.
-let most_steps := 4
-
-// Whether the instruction at a place asks `x < y` for words of 32 bits.
-let is_below : bytes -> u32 -> bool :=
-  | b at -> match at with
-    | 0 -> false
-    | _ -> match code.operation b at with
-      | 16 -> code.type b at = 0
-      | _  -> false
+let env.package.graph.affine
 
 // Follow at most one intermediate word during the walk up the tree of dominators.
 let {pub} search := (
@@ -36,31 +23,27 @@ let {pub} search := (
 
 // The comparison at this place holds. Can it decide x < y, alone or with another one?
 let {pub} ask : bytes -> u32 -> u32 -> u32 -> search -> search :=
-  | b at x y seen -> match is_below b at with
+  | b at x y seen -> match stand.is_operation b at 16 with
     | false -> seen
     | true  -> (
       let a := cells.load b (at + 2) |> stand.resolve b;
       let c := cells.load b (at + 4) |> stand.resolve b;
-      let (left, far) := base_of b a 0 most_steps;
-      let (start, here) := base_of b x 0 most_steps;
-      let step := here - far;
-      match true with
-        | _ when is_other left start -> join a c y false seen
-        | _ when reaches b c y step  -> proved
-        | _                          -> join a c y (step < 2) seen
+      match affine.difference (affine.address b x) (affine.address b a) with
+        | affine.unknown    -> join a c y false seen
+        | affine.fixed step -> match reaches b c y step with
+          | true  -> proved
+          | false -> join a c y (step < 2) seen
     )
 
+// A fixed difference on each side suffices if the upper bound leaves
+// enough room for both. Neither base needs an ordering of its own.
 let reaches : bytes -> u32 -> u32 -> u32 -> bool :=
-  | b c y step -> (
-    let (right, less) := base_of b c 0 most_steps;
-    let (limit, there) := base_of b y 0 most_steps;
-    let back := there - less;
-    match true with
-      | _ when is_other right limit   -> false
+  | b c y step -> match affine.difference (affine.address b y) (affine.address b c) with
+    | affine.unknown    -> false
+    | affine.fixed back -> match true with
       | _ when notes.least b y < back -> false
       | _ when back < step            -> false
       | _                             -> true
-  )
 
 // From a < m and m < y both a and a + 1 are below y. Even when a sum on the
 // way to a wrapped, a itself is too small for this last addition to wrap.
@@ -80,49 +63,3 @@ let finish : search -> bool -> bool -> search :=
     | true  -> match same with
       | true  -> proved
       | false -> seen
-
-// A literal has no base, since its number says it all.
-let is_other : u32 -> u32 -> bool :=
-  | v base -> match stand.meaning_of v with
-    | stand.known -> true
-    | stand.other_value -> match v = base with
-      | true  -> false
-      | false -> true
-
-// The word that a value starts from and what is added to it, which can wrap.
-let base_of : bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
-  | b v sum steps -> (
-    let r := stand.resolve b v;
-    match stand.meaning_of r with
-      | stand.known -> (r, sum)
-      | stand.other_value -> match steps with
-        | 0 -> (r, sum)
-        | _ -> stand.definition b r |> made b r sum (steps - 1)
-  )
-
-let made : bytes -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
-  | b r sum steps at -> match at with
-    | 0 -> (r, sum)
-    | _ -> match code.operation b at with
-      | 1 -> added b at r sum steps
-      | 2 -> match literal b (at + 4) with
-        | true  -> base_of b (cells.load b (at + 2)) (sum - number b (at + 4)) steps
-        | false -> (r, sum)
-      | _ -> (r, sum)
-
-let added : bytes -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
-  | b at r sum steps -> match true with
-    | _ when literal b (at + 4) ->
-      base_of b (cells.load b (at + 2)) (sum + number b (at + 4)) steps
-    | _ when literal b (at + 2) ->
-      base_of b (cells.load b (at + 4)) (sum + number b (at + 2)) steps
-    | _                         -> (r, sum)
-
-// Whether the operand at a place is a literal, and its number then.
-let literal : bytes -> u32 -> bool :=
-  | b place -> match cells.load b place |> stand.resolve b |> stand.meaning_of with
-      | stand.known       -> true
-      | stand.other_value -> false
-
-let number : bytes -> u32 -> u32 :=
-  | b place -> cells.load b place |> stand.resolve b |> stand.low b

@@ -1,0 +1,163 @@
+// Scalar evolution for i32 block inputs. A single jump back supplies the
+// next value. Its affine form tells which low bits are invariant even if
+// the arithmetic wraps. Ordered bounds need a separate proof below.
+let env.core.bool.(true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes)
+let env.package.graph.cells
+
+let env.package.graph.code
+
+let env.package.graph.flow
+
+let env.package.graph.homes
+
+let env.package.graph.stand
+
+let env.package.graph.bounds
+
+let env.package.graph.notes
+
+let env.package.graph.affine
+
+let env.package.graph.bit_facts
+
+let env.package.graph.value_facts
+
+// Twenty bytes per block. The first two counts are expected and visited
+// edges. Then the kind of input and the latch plus one, or zero. For a
+// forward join the last three words hold the bounds of a switch case and
+// its instruction. For a counted loop they hold the index, last and exit.
+let {pub} door : u32 -> u32 :=
+  | n -> notes.stop + 20 * n
+
+let {pub} stop := notes.stop + 81920
+
+let counted    := 4
+
+// The only accepted back edge is a jump. A second unvisited edge will
+// prevent the header from using this candidate.
+let {pub} record : bytes -> u32 -> u32 -> u32 :=
+  | b n edge -> (
+    let h := cells.load b edge;
+    match true with
+      | _ when flow.order b n < flow.order b h -> cells.store b (door h + 6) (n + 1)
+      | _                                      -> 0
+  )
+
+// The entry has an implicit edge. No fact from a subset of the edges of
+// a loop may stand for a fact about its switch.
+let {pub} header : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b h first last -> (
+    let row  := door h;
+    let seen := cells.load b (row + 2);
+    let back := cells.load b (row + 6);
+    let _    := cells.store b (row + 4) 0;
+    match h with
+      | 0               -> 0
+      | _ when back = 0 -> 0
+      | _ when seen = 0 -> 0
+      | _ when seen + 1 = cells.load b row -> (
+        let end := flow.ending b (back - 1);
+        inputs b h first last (end + 6)
+      )
+      | _                                  -> 0
+  )
+
+let inputs : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b h v last at -> match v with
+    | _ when v = last -> 1
+    | _ -> (
+      let _ := match homes.type b v with
+        | 0 -> induction b h v (cells.load b at)
+        | _ -> reset b v;
+      inputs b h (v + 1) last (at + 2)
+    )
+
+let reset : bytes -> u32 -> u32 :=
+  | b v -> (
+    let _ := value_facts.forget b v;
+    notes.define b v 0 bounds.most
+  )
+
+// Every visit gives seed + rounds * step modulo 2^32.
+let induction : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b h v next -> match affine.increment b v next with
+    | affine.unknown    -> reset b v
+    | affine.fixed step -> match step with
+      | 0 -> 0
+      | _ -> (
+        let seed  := value_facts.bits b v;
+        let more  := bit_facts.scale step (0, bounds.most);
+        let _     := value_facts.save b v (bit_facts.sum seed more);
+        let low   := notes.least    b v;
+        let high  := notes.greatest b v;
+        let limit := match low with
+          | _ when low = high -> guard b h v
+          | _                 -> 0;
+        let (turns, last, exit) := bounds.progression low step limit;
+        match turns with
+          | 0 -> notes.define b v 0 bounds.most
+          | _ -> record_bounds b h v low last exit
+      )
+
+// Only a switch on i <u limit with case zero leaving and the default
+// entering the unique latch. No side entry can bypass the test.
+let guard : bytes -> u32 -> u32 -> u32 :=
+  | b h v -> (
+    let at := flow.ending b h;
+    match code.operation b at with
+      | 24 when cells.load b (at + 4) = 1 -> (
+        let body := cells.load b (door h + 6) - 1;
+        let way  := code.after_edge b (at + 10);
+        match true with
+          | _ when 0 < stand.way b h            -> 0
+          | _ when 0 < cells.load4 b (at + 6)   -> 0
+          | _ when 1 < cells.load b (door body) -> 0
+          | _ when cells.load b way = body ->
+            bound b v (stand.definition b (cells.load b (at + 2)))
+          | _                              -> 0
+      )
+      | _                                 -> 0
+  )
+
+let bound : bytes -> u32 -> u32 -> u32 :=
+  | b v d -> match d with
+    | 0 -> 0
+    | _ -> match cells.load b d with
+      | 16 when cells.load b (d + 2) = v -> (
+        let k := stand.definition b (cells.load b (d + 4));
+        match k with
+          | 0 -> 0
+          | _ when cells.load b k = 0 -> cells.load4 b (k + 2)
+          | _                         -> 0
+      )
+      | _                                -> 0
+
+let record_bounds : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b h v seed last exit -> (
+    let at := door h;
+    let _  := cells.store  b (at + 4)  counted;
+    let _  := cells.store  b (at + 8)  v;
+    let _  := cells.store4 b (at + 12) last;
+    let _  := cells.store4 b (at + 16) exit;
+    notes.define b v seed exit
+  )
+
+// Called only for an edge whose switch still dominates this block.
+// Put the stronger bounds on the same undo stack as other branch facts.
+let {pub} listen : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b n from kind -> (
+    let h  := flow.parent b n;
+    let at := door h;
+    match cells.load b (at + 4) with
+      | 4 when flow.ending b h = from -> (
+        let v := cells.load  b (at + 8);
+        let k := cells.load4 b (at + 16);
+        match kind with
+          | 1 -> notes.learn b v k k notes.far
+          | 2 -> notes.learn b v 0 (cells.load4 b (at + 12)) notes.far
+          | _ -> 0
+      )
+      | _                             -> 0
+  )

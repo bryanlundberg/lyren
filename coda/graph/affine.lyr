@@ -1,0 +1,96 @@
+// A single i32 expression as scale * base + offset, modulo 2^32. Stop at
+// any other operation and use its result as the base. Only literal operands
+// lead to another step, so even a shared expression costs one bounded walk.
+let env.core.num.(u32)
+let env.s0.mem.(bytes)
+let env.package.graph.cells
+
+let env.package.graph.stand
+
+let env.package.graph.number
+
+// Zero denotes a constant. Otherwise the first field is one plus the
+// base value, also suitable for indexing the address tables in checks and
+// gather. Their walks stay shorter since they run at each memory access.
+let {pub} address : bytes -> u32 -> (u32, u32, u32) :=
+  | b v -> walk b v 1 0 4
+
+let {pub} form : bytes -> u32 -> (u32, u32, u32) :=
+  | b v -> walk b v 1 0 8
+
+// The expression at hand stands for scale * v + offset. Resolve learned
+// constants as well as literals, also on the last step of the walk.
+let walk : bytes -> u32 -> u32 -> u32 -> u32 -> (u32, u32, u32) :=
+  | b v scale offset left -> (
+    let r := stand.resolve b v;
+    match stand.meaning_of r with
+      | stand.known -> (0, 0, offset + scale * stand.low b r)
+      | stand.other_value -> match left with
+        | 0 -> (r + 1, scale, offset)
+        | _ -> step b (stand.definition b r) r scale offset (left - 1)
+  )
+
+let step : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> (u32, u32, u32) :=
+  | b at v scale offset left -> match at with
+    | 0 -> (v + 1, scale, offset)
+    | _ -> match cells.load b at with
+      | 1  -> pair b at v scale offset left 1
+      | 2  -> pair b at v scale offset left 2
+      | 3  -> pair b at v scale offset left 3
+      | 11 -> pair b at v scale offset left 11
+      | _  -> (v + 1, scale, offset)
+
+let pair : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> (u32, u32, u32) :=
+  | b at v scale offset left op -> (
+    let x := cells.load b (at + 2);
+    let y := cells.load b (at + 4);
+    let r := stand.resolve b y;
+    match stand.meaning_of r with
+      | stand.known -> (
+        let k := stand.low b r;
+        match op with
+          | 1 -> walk b x scale (offset + scale * k) left
+          | 2 -> walk b x scale (offset - scale * k) left
+          | 3 -> walk b x (scale * k) offset left
+          | _ -> walk b x (scale * number.power (k % 32)) offset left
+      )
+      | stand.other_value -> (
+        let l := stand.resolve b x;
+        match stand.meaning_of l with
+          | stand.known -> (
+            let k := stand.low b l;
+            match op with
+              | 1 -> walk b y scale (offset + scale * k) left
+              | 2 -> walk b y (0 - scale) (offset + scale * k) left
+              | 3 -> walk b y (scale * k) offset left
+              | _ -> (v + 1, scale, offset)
+          )
+          | stand.other_value -> (v + 1, scale, offset)
+      )
+  )
+
+let {pub} distance := (
+  | fixed u32
+  | unknown
+)
+
+// A difference of two words is constant if their variable terms cancel.
+// This says nothing about their unsigned order.
+let {pub} difference : (u32, u32, u32) -> (u32, u32, u32) -> distance :=
+  | x y -> (
+    let (a, m, p) := x;
+    let (c, n, q) := y;
+    match m - n with
+      | 0 when a = c -> fixed (p - q)
+      | _            -> unknown
+  )
+
+// The input of a loop has no definition. On a back edge only coefficient
+// one on that same input gives an additive recurrence.
+let {pub} increment : bytes -> u32 -> u32 -> distance :=
+  | b input next -> (
+    let (base, scale, offset) := form b next;
+    match scale with
+      | 1 when base = input + 1 -> fixed offset
+      | _                       -> unknown
+  )

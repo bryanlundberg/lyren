@@ -106,9 +106,9 @@ them if nobody can [tell](../.x/spec/semantics.md#joined-checks):
 And the numbers have to fit:
 
 - Both compare by `lt_u` with a literal, in 32 bits, and both addresses are the same value
-  times the same literal plus a literal. The pass follows up to four additions and
-  products. An item of a list has the address `4 * (x + 3)`, which is `4 * x + 12`, also
-  where they wrap.
+  times the same literal plus a literal. Both `checks` and `gather` use up to four
+  steps of the [affine walk](bounds.md#scalar-evolution). An item of a list has
+  the address `4 * (x + 3)`, which is `(x << 2) + 12`, also where they wrap.
 - The second address is not below the first one. A check of `x + 4` in front of one of `x`
   says nothing about an `x` for which the sum wraps.
 - The first limit is at most 2147483648 and the distance less than that, so the sum cannot

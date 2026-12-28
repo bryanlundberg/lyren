@@ -443,7 +443,22 @@ to be. What takes the place of an operation has to be its result.
 For [bit facts](../../../../coda/graph/bounds.md#bits-of-a-word) it also takes
 every three-bit number with every mask of fixed bits and repeats both in the
 top three bits. For all 4,096 pairs, each bit of the concrete sum, literal
-product, AND, OR and XOR must fit the answer. In [apart](apart.lyr) `x23`
+product, AND, OR and XOR must fit the answer. Both samples must fit their
+join. In [stretched](stretched.lyr) `b4095` keeps the first and last product's
+low bits. With one more product the first must still fold.
+Compare the last index, exit and trip count with repeated addition for
+every seed, step and limit from 0 to 15. Repeat with the seed and limit at
+the top of the word.
+
+[Progressions](modules/progressions.coda) joins equal and differing low bits.
+`stride 0` reads the four items at indices 1, 4, 7 and 10, adds 4 each time
+and returns 12 and 25. The optimized code must keep the load. A second seed
+in `side` or a wrapping step in `wrap` can reach a failing check. In
+[lanes](modules/lane_gap.coda) copying four words ahead is safe in groups
+of four. Copying one word ahead must carry the previous store into the next
+load. Both give 9 at byte 48 after twelve rounds.
+
+In [apart](apart.lyr) `x23`
 gives each of 23 functions 15,000 uses of one quotient. Asking about its
 alignment at every product used to exhaust the budget of `report fold`.
 

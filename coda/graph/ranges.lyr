@@ -24,19 +24,24 @@ let env.package.graph.stand
 
 let env.package.graph.fold
 
+let env.package.graph.number.(truth)
+
 let env.package.graph.bounds
 
 let env.package.graph.notes
 
 let env.package.graph.window
 
-// Twenty bytes for each block: how many edges can lead to it, how many of
-// them the pass has seen, what these say, two free bytes, then the least and
-// the greatest number of a case and the place of the switch.
-let doors := notes.stop
+let env.package.graph.value_facts
+
+let env.package.graph.affine
+
+let env.package.graph.evolution
+
+let env.package.graph.evolution.(door)
 
 // Two bytes for the block that the pass is in, and two free ones.
-let current := doors + 81920
+let current := evolution.stop
 
 // The room that a tool with this pass needs. It is also where the room of a pass for the
 // function that it visits ends: what stands behind holds for all functions.
@@ -49,13 +54,11 @@ let most_above := 32
 let {pub} function : bytes -> u32 -> u32 :=
   | b reached -> (
     let _ := notes.begin b;
+    let _ := value_facts.begin b;
     let _ := each_door b reached 0;
     let _ := each_edge b reached 0;
     blocks b reached 0 0 0
   )
-
-let door : u32 -> u32 :=
-  | n -> doors + 20 * n
 
 let each_door : bytes -> u32 -> u32 -> u32 :=
   | b reached k -> match k with
@@ -64,7 +67,7 @@ let each_door : bytes -> u32 -> u32 -> u32 :=
       let n     := flow.nth b reached k;
       let first := flow.first_value b n;
       let _     := cells.store4 b (door n) 0;
-      let _     := cells.store b (door n + 4) 0;
+      let _     := cells.store4 b (door n + 4) 0;
       let _     := first + cells.load b (flow.start b n) |> no_numbers b first;
       each_door b reached (k + 1)
     )
@@ -82,7 +85,11 @@ let each_edge : bytes -> u32 -> u32 -> u32 :=
   | b reached k -> match k with
     | _ when k = reached -> 0
     | _ -> (
-      let (edge, left) := flow.nth b reached k |> stand.edges b;
+      let n := flow.nth b reached k;
+      let (edge, left) := stand.edges b n;
+      let _ := match code.operation b (flow.ending b n) with
+        | 23 when left = 1 -> evolution.record b n edge
+        | _                -> 0;
       let _ := expect b edge left;
       each_edge b reached (k + 1)
     )
@@ -136,7 +143,9 @@ let inputs : bytes -> u32 -> u32 -> u32 -> access -> u32 :=
       let _     := listen b n;
       given
     )
-    | unseen -> unknown b first last
+    | unseen -> match evolution.header b n first last with
+      | 0 -> unknown b first last
+      | _ -> settle b first last 0
     | barred -> unknown b first last
 
 let unknown : bytes -> u32 -> u32 -> u32 :=
@@ -144,6 +153,7 @@ let unknown : bytes -> u32 -> u32 -> u32 :=
     | _ when v = last -> 0
     | _ -> (
       let _ := notes.define b v 0 bounds.most;
+      let _ := value_facts.forget b v;
       unknown b (v + 1) last
     )
 
@@ -170,10 +180,12 @@ let listen : bytes -> u32 -> u32 :=
     let from := cells.load4 b (at + 16);
     let low  := cells.load4 b (at + 8);
     let high := cells.load4 b (at + 12);
-    match cells.load b (at + 4) with
+    let kind := cells.load  b (at + 4);
+    let _    := match kind with
       | 1 -> notes.learn b (cells.load b (from + 2)) low high notes.far
       | 2 -> miss b from (cells.load b (from + 2)) (cells.load b (from + 4))
-      | _ -> 0
+      | _ -> 0;
+    evolution.listen b n from kind
   )
 
 // The default says that the switch reads none of its cases.
@@ -285,7 +297,12 @@ let pair : bytes -> u32 -> u32 -> u32 :=
     let xh := notes.greatest b x;
     let yl := notes.least    b y;
     let yh := notes.greatest b y;
-    let (low, high) := bounds.result op xl xh yl yh;
+    let (a, z) := bounds.result op xl xh yl yh;
+    let (low, high) := match op with
+      | 2  -> cancelled b op x y a z
+      | 14 -> cancelled b op x y a z
+      | 15 -> cancelled b op x y a z
+      | _  -> value_facts.result b op v x y a z;
     let _ := notes.define b v low high;
     match bounds.gist_of op low high xl xh yl yh with
       | bounds.itself    -> compare b op v x y
@@ -293,6 +310,22 @@ let pair : bytes -> u32 -> u32 -> u32 :=
       | bounds.the_left  -> stand_for b v x
       | bounds.the_right -> stand_for b v y
   )
+
+// fold already handles two uses of the same operand. Only a difference
+// or equality follows from cancellation modulo 2^32, never order.
+let cancelled : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | b op x y low high -> match low with
+    | _ when low = high -> (low, high)
+    | _ when x = y      -> (low, high)
+    | _ -> match affine.difference (affine.form b x) (affine.form b y) with
+      | affine.unknown -> (low, high)
+      | affine.fixed k -> (
+        let answer := match op with
+          | 2  -> k
+          | 14 -> truth (k = 0)
+          | _  -> truth (0 < k);
+        (answer, answer)
+      )
 
 // Two values are not the same if one leaves out the only number of the other.
 let compare : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
@@ -558,8 +591,8 @@ let give : bytes -> u32 -> u32 -> u32 -> u32 -> word -> u32 :=
     | _ -> (
       let x := cells.load b at |> stand.resolve b;
       let _ := match says with
-        | silence  -> widen b v x
-        | no_case  -> widen b v x
+        | silence  -> value_facts.give b v x
+        | no_case  -> value_facts.give b v x
         | number k -> cells.load b (from + 2) |> stand.resolve b |> give_case b v x k;
       give b (at + 2) last (v + 1) from says
     )
@@ -567,8 +600,5 @@ let give : bytes -> u32 -> u32 -> u32 -> u32 -> word -> u32 :=
 // If the switch itself reads the value, the edge of a case knows it.
 let give_case : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | b v x k key -> match x with
-    | _ when x = key -> notes.include b v k k
-    | _              -> widen b v x
-
-let widen : bytes -> u32 -> u32 -> u32 :=
-  | b v x -> notes.greatest b x |> notes.include b v (notes.least b x)
+    | _ when x = key -> value_facts.include b v k k (k, k)
+    | _              -> value_facts.give b v x

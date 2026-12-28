@@ -24,6 +24,8 @@ let env.package.graph.flow
 
 let env.package.graph.stand
 
+let env.package.graph.stand.(constant_low, is_constant, is_operation)
+
 let env.package.graph.rings
 
 // How many demands the loop at hand has.
@@ -67,25 +69,11 @@ let {pub} misses : bool -> bool :=
 let {pub} is_inside : bytes -> u32 -> u32 -> bool :=
   | b h n -> rings.is_member b n (h + 1)
 
-// Whether an instruction is this one with its type.
-let {pub} is_cell : bytes -> u32 -> u32 -> bool :=
-  | b d cell -> match d with
-    | 0 -> false
-    | _ -> cells.load b d = cell
-
 let {pub} is_literal : bytes -> u32 -> bool :=
-  | b place -> cells.load b place |> is_number b
-
-let is_number : bytes -> u32 -> bool :=
-  | b v -> match stand.resolve b v |> stand.meaning_of with
-    | stand.known       -> true
-    | stand.other_value -> false
+  | b place -> cells.load b place |> is_constant b
 
 let {pub} number_at : bytes -> u32 -> u32 :=
-  | b place -> cells.load b place |> number_of b
-
-let number_of : bytes -> u32 -> u32 :=
-  | b v -> stand.resolve b v |> stand.low b
+  | b place -> cells.load b place |> constant_low b
 
 let is_outer : bytes -> u32 -> u32 -> bool :=
   | b h v -> misses (homes.block b v |> is_inside b h)
@@ -115,9 +103,9 @@ let {pub} holds : bytes -> u32 -> u32 -> u32 -> u32 -> bool :=
 let need : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> bool :=
   | b h n v limit left -> match limit with
     | 0 -> false
-    | _ when is_number b v  -> number_of b v < limit
-    | _ when is_outer b h v -> demand b v limit
-    | _ when left = 0       -> false
+    | _ when is_constant b v -> constant_low b v < limit
+    | _ when is_outer b h v  -> demand b v limit
+    | _ when left = 0        -> false
     | _ when told_number b h n v most_above < limit -> true
     | _ when is_told b h n v limit -> true
     | _ when is_input b v          -> each_turn b h v limit (left - 1)
@@ -125,7 +113,7 @@ let need : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> bool :=
 
 let made : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> bool :=
   | b h n limit left d -> match d with
-    | _ when is_cell b d 1 -> (
+    | _ when is_operation b d 1 -> (
       let x  := cells.load b (d + 2);
       let y  := cells.load b (d + 4);
       let kx := known b h n x left;
@@ -137,12 +125,12 @@ let made : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> bool :=
           | true  -> true
           | false -> spans b h n y x limit
     )
-    | _ when is_cell b d 3 -> match is_literal b (d + 4) with
+    | _ when is_operation b d 3 -> match is_literal b (d + 4) with
       | true  -> scaled b h n (cells.load b (d + 2)) (number_at b (d + 4)) limit left
       | false -> match is_literal b (d + 2) with
         | true  -> scaled b h n (cells.load b (d + 4)) (number_at b (d + 2)) limit left
         | false -> false
-    | _                    -> natural b d < limit
+    | _                         -> natural b d < limit
 
 let both : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> bool :=
   | b h n left x below_x y below_y -> match need b h n x below_x left with
@@ -230,7 +218,7 @@ let span : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> reach :=
       | _ -> stand.definition b x |> span_product b h p times left
 
 let span_product : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> reach :=
-  | b h p times left d -> match is_cell b d 3 with
+  | b h p times left d -> match is_operation b d 3 with
     | false -> open
     | true  -> match is_literal b (d + 4) with
       | false -> open
@@ -260,7 +248,7 @@ let told_value : bytes -> u32 -> u32 -> u32 -> u32 -> told_bound :=
       | free    -> told_value b h (flow.parent b p) v (left - 1)
 
 let is_steady : bytes -> u32 -> u32 -> bool :=
-  | b h y -> match is_number b y with
+  | b h y -> match is_constant b y with
     | true  -> false
     | false -> is_outer b h y
 
@@ -297,8 +285,8 @@ let says : bytes -> u32 -> u32 -> answer :=
     | 24 when cells.load b (last + 4) = 1 -> (
       let d := cells.load b (last + 2) |> stand.definition b;
       match cells.load4 b (last + 6) with
-        | 0 when is_cell b d 16 -> compares b d (cells.load b (last + 10) = p)
-        | _                     -> silent
+        | 0 when is_operation b d 16 -> compares b d (cells.load b (last + 10) = p)
+        | _                          -> silent
     )
     | _                                   -> silent
 
@@ -376,8 +364,8 @@ let handed : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> bool :=
 // the first block has it if the first turn does not start above.
 let known : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | b h n v left -> match left with
-    | _ when is_number b v  -> number_of b v
-    | _ when is_outer b h v -> unknown
+    | _ when is_constant b v -> constant_low b v
+    | _ when is_outer b h v  -> unknown
     | 0 -> unknown
     | _ -> match told_number b h n v most_above with
       | k when k < unknown  -> k
@@ -386,19 +374,19 @@ let known : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
 
 let known_result : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | b h n left d -> match d with
-    | _ when is_cell b d 1 -> (
+    | _ when is_operation b d 1 -> (
       let x := known b h n (cells.load b (d + 2)) left;
       let y := known b h n (cells.load b (d + 4)) left;
       match x with
         | _ when unknown - y < x -> unknown
         | _                      -> x + y
     )
-    | _ when is_cell b d 3 -> (
+    | _ when is_operation b d 3 -> (
       let x := known b h n (cells.load b (d + 2)) left;
       let y := known b h n (cells.load b (d + 4)) left;
       product x y
     )
-    | _                    -> natural b d
+    | _                         -> natural b d
 
 let product : u32 -> u32 -> u32 :=
   | x y -> match x with
@@ -424,8 +412,8 @@ let number_told : bytes -> u32 -> answer -> u32 :=
       | true  -> less_by gap (number_or_unknown b y)
 
 let number_or_unknown : bytes -> u32 -> u32 :=
-  | b y -> match is_number b y with
-    | true  -> number_of b y
+  | b y -> match is_constant b y with
+    | true  -> constant_low b y
     | false -> unknown
 
 let less_by : u32 -> u32 -> u32 :=

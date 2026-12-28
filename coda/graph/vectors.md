@@ -136,8 +136,12 @@ most `4294967295 - i` rounds. Equality with the minimum still admits the loop.
   `abreast` leaves loops in a memory of that size alone.
 - In lanes, an access of one round comes before the earlier ones of the next rounds. If one
   of both writes, the second block asks whether the later one in the loop is less than sixteen
-  bytes above the earlier one. If only literals differ, the pass knows that itself. There are
-  at most 40 of these tests and 16 addresses.
+  bytes above the earlier one. Keep one [affine form](bounds.md#scalar-evolution)
+  per address. Equal bases and scales give the distance modulo 2^32. A gap
+  of 1 through 15 bytes in the direction at risk keeps the loop scalar.
+  Check both directions, including zero, if both orders are possible.
+  A gap of 16 needs no test. Different forms keep the run-time test.
+  There are at most 40 tests and 16 addresses.
 - A store waits until the next load or the end of the block, so that
   [one test](#one-nan) finds a NaN in all of them. Each lane gets the bits that the round
   would have written.
