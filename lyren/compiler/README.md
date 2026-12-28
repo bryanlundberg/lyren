@@ -73,7 +73,7 @@ those of the file alone, with the offsets in it.
 
 The [LSP](../lsp/) queries the same unit for the open snapshot and
 converts byte offsets to UTF-16 positions. The packaged filter accepts at most
-1,572,863 bytes of non-NUL ASCII source and resolves only what it reads.
+1,835,007 bytes of non-NUL ASCII source and resolves only what it reads.
 
 ## Steps of a block
 

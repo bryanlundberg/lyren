@@ -621,7 +621,7 @@ makes a record anew in each turn takes 30 and stops after 66,000 turns.
 Asking whether the run has halted reads one byte, which every
 evaluation does several times.
 
-Joined, the run filter takes 736,600 of the 1,572,863 bytes and about 145,600 of
+Joined, the run filter takes 736,600 of the 1,835,007 bytes and about 145,600 of
 the 327,678 tokens that the
 [wide compiler](../bootstrap/c0/core/README.md#units-with-more-tokens) reads, and
 the observer, with the lexer's text decoder, 111,900 bytes and about 23,200 tokens.
