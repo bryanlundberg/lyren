@@ -1,0 +1,275 @@
+// What env.std.compress.gzip reads. The members come from zlib 1.2.12 by way of Python,
+// and so do the answers for each changed bit. Python wrote the heads with more parts,
+// and zlib reads them.
+let env.core.(
+  array.(slice, vec),
+  bool.(false, true),
+  effect.(attempt, fail, state),
+  failure.(oom),
+  mem.(alloc, arena, mut),
+  num.(u8, u32),
+  result.(err, ok),
+  text.(bytes, str, string),
+)
+let env.std.(
+  checksum.crc32,
+  compress.deflate.(cut, damaged, flaw, too_large),
+  compress.gzip, encoding.hex,
+  encoding.hex.(lower),
+  testing.(expect, it, missed, suite),
+)
+
+let main :=
+  | () -> with suite
+    with it "unpacks a member of each level"
+      gives empty  "+"
+      gives rose   "+a rose is a rose is a rose"
+      gives stored "+stored"
+      expect (
+        read size 270 "1f8b08000000000002ff4b4c4a4e1c453004008fb3cd8a0e010000"
+      ) "270"
+    with it "reads past a name, more fields, a comment and the sum of the head"
+      gives named "+abcabcabc"
+      gives full  "+abcabcabc"
+    with it "unpacks all members of a file after each other"
+      gives three "+a rose is a rose is a roseabcabcabc"
+      within 35 pair "+a rose is a rose is a roseabcabcabc"
+      within 34 pair "too large"
+      within 25 pair "too large"
+    with it "says cut for each shorter part of a file"
+      cut_short empty
+      cut_short rose
+      cut_short full
+      gives byte_more "cut"
+      gives head_cut  "cut"
+    with it "refuses a head that is not of RFC 1952"
+      // The two bytes of the format, the method, and a flag that has no meaning.
+      gives
+        "1e8b08000000000002ff4b5428ca2f4e55c82c564844630100a36d57861a000000" "damaged 0"
+      gives
+        "1f8a08000000000002ff4b5428ca2f4e55c82c564844630100a36d57861a000000" "damaged 1"
+      gives
+        "1f8b09000000000002ff4b5428ca2f4e55c82c564844630100a36d57861a000000" "damaged 2"
+      gives
+        "1f8b08200000000002ff4b5428ca2f4e55c82c564844630100a36d57861a000000" "damaged 3"
+      gives "1e"     "damaged 0"
+      gives "1f8b09" "damaged 2"
+    with it "refuses a sum of the head that is not the one of its bytes"
+      gives
+        "1f8b081e00f15365020305004142010078612e747874006e6f746500894e4b4c4a4e04230018482d4609000000"
+        "damaged 28"
+      gives
+        "1f8b081e00f15365020304004142010078612e747874006e6f746500884e4b4c4a4e04230018482d4609000000"
+        "damaged 28"
+    with it "refuses a sum or a number that is not the one of the bytes"
+      gives
+        "1f8b08000000000002ff4b5428ca2f4e55c82c564844630100a26d57861a000000"
+        "damaged 25"
+      gives
+        "1f8b08000000000002ff4b5428ca2f4e55c82c564844630100a36d57861b000000"
+        "damaged 29"
+      gives "1f8b08000000000002ff03000000000001000000" "damaged 16"
+    with it "takes bytes behind the last member that are no member as damage"
+      gives zero_behind  "damaged 20"
+      gives wrong_behind "damaged 67"
+    with it "answers as zlib does when one bit is different"
+      expect (changed empty)  "1136859285"
+      expect (changed rose)   "1402907482"
+      expect (changed stored) "1910987567"
+      expect (changed named)  "1964764555"
+      expect (changed full)   "924686503"
+    with it "reads a member from an index behind what a vec has"
+      expect (behind 9 20 two) "51 abcabcabcabc"
+      expect (behind 9 0  two) "20 abc"
+      expect (behind 8 20 two) "too large abc"
+      expect (behind 9 21 two) "damaged 21 abc"
+      expect (behind 9 50 two) "damaged 50 abc"
+      expect (behind 9 51 two) "cut abc"
+    with it "leaves the vec as it was when the sum or the number is wrong or cut"
+      expect (
+        behind 9 0 "1f8b080800f153650203612e747874004b4c4a4e04230019482d4609000000"
+      ) "damaged 23 abc"
+      expect (
+        behind 9 0 "1f8b080800f153650203612e747874004b4c4a4e04230018482d4608000000"
+      ) "damaged 27 abc"
+      expect (
+        behind 9 0 "1f8b080800f153650203612e747874004b4c4a4e04230018482d46090000"
+      ) "cut abc"
+      expect (behind 9 0 "1f8b080800f153650203612e747874004b4c4a4e0423") "cut abc"
+    with it "leaves the vec as it was when a member behind the first one is wrong"
+      expect (kept wrong_behind) "damaged 67 abc"
+      expect (kept head_cut)     "cut abc"
+      expect (kept pair)         "whole abca rose is a rose is a roseabcabcabc"
+
+let empty  := "1f8b08000000000002ff03000000000000000000"
+
+let rose   := "1f8b08000000000002ff4b5428ca2f4e55c82c564844630100a36d57861a000000"
+
+let stored := "1f8b08000000000000ff010600f9ff73746f7265640bf9435606000000"
+
+// A member with the name a.txt.
+let named := "1f8b080800f153650203612e747874004b4c4a4e04230018482d4609000000"
+
+// A member with five bytes of more fields, a name, a comment and the sum of the head.
+let full :=
+  "1f8b081e00f15365020305004142010078612e747874006e6f746500884e4b4c4a4e04230018482d4609000000"
+
+// Files of more members, and files with bytes behind a member.
+let three             := string.view three_made
+
+let three_made        := "${rose}${empty}${named}"
+
+let pair              := string.view pair_made
+
+let pair_made         := "${rose}${named}"
+
+let head_cut          := string.view head_cut_made
+
+let head_cut_made     := "${rose}1f8b"
+
+let byte_more         := string.view byte_more_made
+
+let byte_more_made    := "${rose}1f"
+
+let zero_behind       := string.view zero_behind_made
+
+let zero_behind_made  := "${empty}00"
+
+let wrong_behind      := string.view wrong_behind_made
+
+let wrong_behind_made := "${rose}${rose}1f8c"
+
+// The members of nothing and of "abcabcabc" after each other.
+let two      := string.view two_made
+
+let two_made := "${empty}${named}"
+
+// The generator takes 64 functions and expressions within one another, and the
+// unpacking takes most of them. So each helper calls gzip itself.
+let gives : str -> str -> () / alloc, fail oom, missed :=
+  | source wanted -> expect (read shown 99 source) "${wanted}"
+
+let within : u32 -> str -> str -> () / alloc, fail oom, missed :=
+  | limit source wanted -> expect (read shown limit source) "${wanted}"
+
+// What a file means in one text, with the place of the damage. Bytes that are no text
+// stand as hexadecimal digits behind a sign.
+let shown : bytes -> string :=
+  | data -> match str.from_utf8 data with
+    | ok text -> "+${text}"
+    | err _   -> "+#${hex.encode lower data}"
+
+let size : bytes -> string :=
+  | data -> "${slice.len data}"
+
+let read : (bytes -> string) -> u32 -> str -> string / alloc, fail oom :=
+  | show limit source -> (
+    let room   := arena 200000;
+    let packed := mut (vec.empty_in room ());
+    let xs     := mut (vec.empty_in room ());
+    from_hex source packed;
+    match with (attempt flaw) (gzip.into limit xs (vec.view packed)) with
+      | ok ()   -> show (vec.view xs)
+      | err why -> told why
+  )
+
+let from_hex : str -> mut {r} (vec u8) -> () / alloc, fail oom, state r :=
+  | source xs -> match with (attempt hex.problem) (hex.into xs source) with
+    | ok () -> ()
+    | err _ -> fail (oom ())
+
+let told : flaw -> string :=
+  | cut        -> "cut"
+  | damaged at -> "damaged ${at}"
+  | too_large  -> "too large"
+
+let cut_short : str -> () / alloc, fail oom, missed :=
+  | source -> (
+    let room   := arena 1000;
+    let packed := mut (vec.empty_in room ());
+    from_hex source packed;
+    shorter 0 (vec.view packed)
+  )
+
+let shorter : u32 -> bytes -> () / alloc, fail oom, missed :=
+  | n packed when n < slice.len packed -> (
+    let room := arena 1000;
+    let xs   := mut (vec.empty_in room ());
+    let said := match with (attempt flaw) (gzip.into 1000 xs packed[0..n]) with
+      | ok ()   -> "whole"
+      | err why -> told why;
+    expect said "cut";
+    shorter (n + 1) packed
+  )
+  | _ _ -> ()
+
+// Change each bit of a file in turn. The answers go into one checksum: the data and
+// an m, a c for cut or a d for damaged.
+let changed : str -> string / alloc, fail oom :=
+  | source -> (
+    let room   := arena 4000;
+    let packed := mut (vec.empty_in room ());
+    let xs     := mut (vec.empty_in room ());
+    from_hex source packed;
+    "${turned 0 (vec.len packed << 3) packed xs 0}"
+  )
+
+// The bit n is the bit n & 7 of the byte n >> 3. xs is the room for the answers.
+let turned :
+  u32 -> u32 -> mut {r} (vec u8) -> mut {r} (vec u8) -> u32 ->
+    u32 / alloc, fail oom, state r :=
+  | n bits packed xs so_far when n < bits ∧ n >> 3 < vec.len packed -> (
+    let byte := packed[n >> 3];
+    packed[n >> 3] := byte ^ (u8 1 << (n & 7));
+    vec.truncate 0 xs;
+    let next := match with (attempt flaw) (gzip.into 1000 xs (vec.view packed)) with
+      | ok ()   -> crc32.add (vec.view xs) so_far |> crc32.add (bytes "m")
+      | err why -> crc32.add (letter why) so_far;
+    match n >> 3 < vec.len packed with
+      | true  -> (
+        packed[n >> 3] := byte;
+      )
+      | false -> ();
+    turned (n + 1) bits packed xs next
+  )
+  | _ _ _ _ so_far -> so_far
+
+let letter : flaw -> bytes :=
+  | cut       -> bytes "c"
+  | damaged _ -> bytes "d"
+  | too_large -> bytes "l"
+
+// Unpack a file into a vec that has "abc", and say how it went and what the vec has.
+let kept : str -> string / alloc, fail oom :=
+  | source -> (
+    let room   := arena 1000;
+    let packed := mut (vec.empty_in room ());
+    let xs     := mut (vec.empty_in room ());
+    from_hex source   packed;
+    from_hex "616263" xs;
+    let said := match with (attempt flaw) (gzip.into 99 xs (vec.view packed)) with
+      | ok ()   -> "whole"
+      | err why -> told why;
+    match str.from_utf8 (vec.view xs) with
+      | ok text -> "${said} ${text}"
+      | err _   -> said
+  )
+
+// Unpack the member at an index into a vec that has "abc", and say where the member ends
+// and what the vec has.
+let behind : u32 -> u32 -> str -> string / alloc, fail oom :=
+  | limit start source -> (
+    let room   := arena 1000;
+    let packed := mut (vec.empty_in room ());
+    let xs     := mut (vec.empty_in room ());
+    from_hex source   packed;
+    from_hex "616263" xs;
+    let stop := match with (
+      attempt flaw
+    ) (gzip.member limit xs start (vec.view packed)) with
+      | ok at   -> "${at}"
+      | err why -> told why;
+    match str.from_utf8 (vec.view xs) with
+      | ok text -> "${stop} ${text}"
+      | err _   -> stop
+  )

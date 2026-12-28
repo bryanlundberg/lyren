@@ -1,0 +1,164 @@
+// env.std.compress.gzip: the members of RFC 1952, as in a .gz file and in the answers
+// of servers. A member has a head of ten bytes and more, a DEFLATE stream, the CRC-32
+// sum of the unpacked bytes and their number, both low byte first. See README.md.
+let env.core.(
+  array.(slice, vec),
+  bool.(false, true),
+  effect.(attempt, fail, state),
+  failure.(oom),
+  mem.(alloc, mut),
+  num.(u8, u32),
+  option.(none, some),
+  result.(err, ok, result),
+  text.(bytes),
+)
+let env.std.(
+  checksum.crc32, compress.deflate,
+  compress.deflate.(cut, damaged, flaw),
+  encoding.binary,
+  encoding.binary.(little),
+)
+
+// Put what all members of a file stand for behind the bytes of a vec, one after
+// another. The limit says how many bytes the program is ready to take in all. Bytes
+// behind the last member that are no member are damage.
+let {pub} into :
+  u32 -> mut {r} (vec u8) -> bytes -> () / alloc, fail oom, fail flaw, state r :=
+  | limit xs packed -> (
+    let first := vec.len xs;
+    match with (
+      attempt flaw
+    ) (members ((slice.len packed >> 4) + 1) limit first xs 0 packed) with
+      | ok ()   -> ()
+      | err why -> (
+        vec.truncate first xs;
+        fail why
+      )
+  )
+
+// The same for one member that starts at an index of the data. The answer is the index
+// behind its number of bytes. After a failure the vec has what it had before.
+let {pub} member :
+  u32 -> mut {r} (vec u8) -> u32 -> bytes ->
+    u32 / alloc, fail oom, fail flaw, state r :=
+  | limit xs start data -> (
+    let first := vec.len xs;
+    let body  := head start data;
+    let stop  := deflate.stream limit xs body data;
+    match tail first stop xs data with
+      | ok behind -> behind
+      | err why   -> (
+        vec.truncate first xs;
+        fail why
+      )
+  )
+
+// The first member and those behind it. A member has 20 bytes at least, so a file has
+// fewer than one more than a sixteenth of its bytes.
+let members :
+  u32 -> u32 -> u32 -> mut {r} (vec u8) -> u32 -> bytes ->
+    () / alloc, fail oom, fail flaw, state r :=
+  | left limit first xs at packed when 0 < left -> (
+    let room := rest limit (vec.len xs) first;
+    let stop := member room xs at packed;
+    match stop < slice.len packed with
+      | true  -> members (left - 1) limit first xs stop packed
+      | false -> ()
+  )
+  | _ _ _ _ _ _ -> ()
+
+// How many bytes of the limit the members before have left.
+let rest : u32 -> u32 -> u32 -> u32 :=
+  | limit now first when first ≤ now ∧ now - first ≤ limit -> limit - (now - first)
+  | _ _ _ -> 0
+
+// The index behind the head. The first four bytes are 31, 139, the method 8 and the
+// flags, of which the upper three are 0. The time, two more flags and the system of
+// the writer follow. Then come the parts that the flags name: more fields, a name and
+// a comment, each of both with a 0 behind it, and a sum of the head.
+let head : u32 -> bytes -> u32 / fail flaw :=
+  | start data when start < 4294967040 -> (
+    is 31 start data;
+    is 139 (start + 1) data;
+    is 8   (start + 2) data;
+    let flags := u32 (byte_or 0 (start + 3) data);
+    match flags >> 5 with
+      | 0 -> ()
+      | _ -> fail (damaged (start + 3));
+    let fixed   := past 10 start data;
+    let fields  := extra (flags & 4) fixed data;
+    let name    := text (flags & 8)  (slice.len data) fields data;
+    let comment := text (flags & 16) (slice.len data) name   data;
+    summed (flags & 2) start comment data
+  )
+  | _ _ -> fail cut
+
+// A byte that is not there counts as right, so that a head that ends early is cut and
+// not damaged.
+let is : u8 -> u32 -> bytes -> () / fail flaw :=
+  | wanted at data -> match byte_or wanted at data with
+    | found when found = wanted -> ()
+    | _                         -> fail (damaged at)
+
+let byte_or : u8 -> u32 -> bytes -> u8 :=
+  | _ at data when at < slice.len data -> data[at]
+  | other _ _ -> other
+
+// The index a number of bytes behind another one, if the data has that many.
+let past : u32 -> u32 -> bytes -> u32 / fail flaw :=
+  | count at data when at ≤ slice.len data ∧ count ≤ slice.len data - at -> at + count
+  | _ _ _ -> fail cut
+
+let extra : u32 -> u32 -> bytes -> u32 / fail flaw :=
+  | 0 at _    -> at
+  | _ at data -> (
+    match binary.u16_at little at data with
+      | some size -> past (u32 size) (past 2 at data) data
+      | none      -> fail cut
+  )
+
+// The index behind the next 0, if the flag is set.
+let text : u32 -> u32 -> u32 -> bytes -> u32 / fail flaw :=
+  | 0 _ at _ -> at
+  | flag left at data when 0 < left ∧ at < slice.len data -> (
+    match data[at] with
+      | 0 -> at + 1
+      | _ -> text flag (left - 1) (at + 1) data
+  )
+  | _ _ _ _ -> fail cut
+
+// The two bytes behind the head are the low half of the CRC-32 sum of the head.
+let summed : u32 -> u32 -> u32 -> bytes -> u32 / fail flaw :=
+  | 0 _ at _ -> at
+  | _ start at data -> (
+    match binary.u16_at little at data with
+      | none -> fail cut
+      | some wanted -> match head_sum start at data with
+        | sum when sum = u32 wanted -> at + 2
+        | _                         -> fail (damaged at)
+  )
+
+let head_sum : u32 -> u32 -> bytes -> u32 :=
+  | start at data when start ≤ at ∧ at ≤ slice.len data ->
+    crc32.of data[start..at] & 65535
+  | _ _ _ -> 0
+
+// Whether the eight bytes at stop are the sum and the number of the bytes of the vec
+// from first on. The number counts modulo 2^32.
+let tail : u32 -> u32 -> mut {r} (vec u8) -> bytes -> result u32 flaw / state r :=
+  | first stop xs data -> match binary.u32_at little stop data with
+    | none -> err cut
+    | some wanted -> match sum_from first (vec.view xs) with
+      | sum when sum = wanted -> sized (vec.len xs - first) (stop + 4) data
+      | _                     -> err (damaged stop)
+
+let sized : u32 -> u32 -> bytes -> result u32 flaw :=
+  | count at data -> match binary.u32_at little at data with
+    | none -> err cut
+    | some size when size = count -> ok (at + 4)
+    | some _ -> err (damaged at)
+
+// The sum of the bytes from an index on.
+let sum_from : u32 -> bytes -> u32 :=
+  | first all when first ≤ slice.len all -> crc32.of all[first..slice.len all]
+  | _ _ -> crc32.start
