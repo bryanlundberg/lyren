@@ -184,6 +184,14 @@ second component after two turns. A write to `y` followed by a read
 through that component conflicts. See the
 [state loan cases](../.x/tests/ownership/places/iteration_loans.lyr).
 
+A turn may also leave a loan outside the state: in a cell that is bound around the loop,
+or in a task that nobody awaits, which its scope may run later. `send_loans` marks
+these loans at `next`, and the next pass starts with them. So after
+`w := i; let _ := fork (future (w := 7; u32 1)); next (i + 1)` the write of `w` in the
+second turn conflicts with the task of the first one. A loan from an arm that leaves
+the loop reaches no other turn. See the
+[cases of turns](../.x/tests/ownership/borrows/turns.lyr).
+
 The checker requires `diverge` for a transition. A state cannot carry a
 counted input's usage obligation. A loop inside cancellation cleanup is
 unsupported. See the

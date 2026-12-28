@@ -239,6 +239,8 @@ let main :=
   matters after the match and not in the other arms. After a failure that an
   `attempt` in the scope handles, or beside an arm that fails, such a use is
   unsupported.
+- `next` ends a turn of a [loop](updates.md#loop-headers) and drops the tasks that the
+  names of the turn have. A task that a turn dropped may still run in the turns after it.
 - What `join`, `race` or a product makes of tasks of several scopes leaves each task
   to its own scope where it is dropped. The type does not say which of them has a
   loan, so a loan that matters to the outermost scope is unsupported there.

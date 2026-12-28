@@ -1,0 +1,212 @@
+// MEM.BORROW - chapter 26, Borrow checking, with the loops of chapter 02 and the scopes
+// of chapter 29. A loan that one turn of a loop leaves in a cell around the loop, or
+// in a task that nobody awaits, is still in use in the next turn. Each source is a
+// whole unit.
+
+// The scope may run the task of the first turn when the second one writes to w.
+let task_of_last_turn := (
+  id := "MEM.BORROW.411",
+  source := raw """
+    let main :=
+      | () -> (
+        let w := mut (u32 1);
+        let n := with scope
+          loop (u32 0) with
+            | i when i < 3 -> (
+              w := i;
+              let _ := fork (
+                future (
+                  w := w + 7;
+                  u32 1
+                )
+              );
+              next (i + 1)
+            )
+            | i -> i;
+        (w, n)
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := overlapping_loans,
+    at := (line := 7, text := "w := i"),
+    message := "The task of the last turn may still write to w.",
+  ),
+)
+
+// Each turn waits for its task, so no loan reaches the next one.
+let task_in_turn := (
+  id := "MEM.BORROW.412",
+  source := raw """
+    let main :=
+      | () -> (
+        let w := mut (u32 1);
+        let n := with scope
+          loop (u32 0) with
+            | i when i < 3 -> (
+              w := i;
+              let k := (
+                fork (
+                  future (
+                    w := w + 7;
+                    u32 1
+                  )
+                )
+              ).await;
+              next (i + k)
+            )
+            | i -> i;
+        (w, n)
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (status := pass, value := "(9, 3)"),
+)
+
+// next ends the names of the turn, and the task that no path awaits is dropped there.
+let task_left_by_turn := (
+  id := "MEM.BORROW.413",
+  source := raw """
+    let look : ref (box u32) -> u32 :=
+      | (box n) -> n + 0
+
+    let main :=
+      | () -> with scope
+        loop (u32 0) with
+          | i when i < 3 -> (
+            let b := box i;
+            let t := fork (future (look b));
+            next (i + 1)
+          )
+          | i -> i
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := escaping_loan,
+    at := (line := 10, text := "next"),
+    message := "The task that the turn leaves may outlive b.",
+  ),
+)
+
+// The arm that drops the task leaves the loop, so no turn comes after it.
+let task_of_exit := (
+  id := "MEM.BORROW.414",
+  source := raw """
+    let main :=
+      | () -> (
+        let w := mut (u32 1);
+        let n := with scope
+          loop (u32 0) with
+            | i when i < 3 -> (
+              w := i;
+              next (i + 1)
+            )
+            | i -> (
+              let _ := fork (
+                future (
+                  w := 7;
+                  u32 1
+                )
+              );
+              i
+            );
+        (w, n)
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (status := pass, value := "(7, 3)"),
+)
+
+// The first turn lends h to the cell, so h must stay in place while c is used.
+let cell_of_last_turn := (
+  id := "MEM.BORROW.415",
+  source := raw """
+    let handle := new u32
+
+    let same : ref handle -> ref handle :=
+      | h -> h
+
+    let close : handle -> u32 :=
+      | (handle n) -> n
+
+    let look : ref (cell (option (ref handle))) -> u32 :=
+      | c -> 5
+
+    let main :=
+      | () -> (
+        let h := handle 1;
+        let c : cell (option (ref handle)) := cell none;
+        loop (u32 0) with
+          | 0 -> (
+            cell.set c (some (same h));
+            next 1
+          )
+          | i -> (
+            let n := close h;
+            look c + n + i
+          )
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := overlapping_loans,
+    at := (line := 22, text := "h;"),
+    message := "h moves while c still holds the loan of the last turn.",
+  ),
+)
+
+// The last use of c comes before h moves.
+let cell_used_before_move := (
+  id := "MEM.BORROW.416",
+  source := raw """
+    let handle := new u32
+
+    let same : ref handle -> ref handle :=
+      | h -> h
+
+    let close : handle -> u32 :=
+      | (handle n) -> n
+
+    let look : ref (cell (option (ref handle))) -> u32 :=
+      | c -> 5
+
+    let main :=
+      | () -> (
+        let h := handle 1;
+        let c : cell (option (ref handle)) := cell none;
+        loop (u32 0) with
+          | 0 -> (
+            cell.set c (some (same h));
+            next 1
+          )
+          | i -> (
+            let k := look c;
+            close h + k + i
+          )
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (
+    status := pass,
+    value := "7",
+    native := pass,
+  ),
+)
