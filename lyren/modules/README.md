@@ -38,6 +38,8 @@ place of the form, as `unsupported type@40`. The writer never guesses.
 | `≤`, `≥`, `∧`, `∨`, `¬` | Matches on `<`, `>` or the first operand |
 | A tuple with or without labels | A tuple with the same labels |
 | A record, `new t` | A product with the same labels, `new t`. A field is read through a pattern. |
+| A checked [refinement](../elaborate/transitions.md) | Its carrier. Public inputs and public aliases cannot require proof. |
+| `let c := mut (cursor …)` and `c.mode := v` in the same block | A local record and a fresh binding for each [field update](#local-field-updates). |
 | A sum | A sum with the same constructors. A private one with a payload of several words is a `new` product of the number of the constructor and a place for each payload, up to 16 words, and its constructors are functions. |
 | `ref (array u8 n)`, `slice u8` | `bytes`. An array by itself is refused, since a `bytes` does not copy. |
 | `slice.len`, `len` on octets | `size` |
@@ -75,6 +77,25 @@ A public name keeps its spelling, and the module is refused if S0 cannot read it
 other name changes when S0 would refuse or mistake it: when it hides another one, is a
 word that S0 keeps, as `size`, has letters other than `a` to `z`, or looks like a name
 of the writer. It then ends in the number of its node, as `count_at41`.
+
+## Local field updates
+
+The checker proves the initial condition when the record is made and the
+transition on each write. For example, the [trimmer](../build/trim/trim.lyr)
+can return from `escaped` to `quoted` or start a new line. It cannot go
+straight to `body`. The predicates leave no code in S0.
+
+[The writer](records.lyr) evaluates the new field once with the old binding
+in scope. It copies the other fields and uses the new record for subsequent
+reads of the same binder. A last write gives unit. A write through a loan or
+to a record bound outside the block is unsupported. A branch may choose the
+value on the right of an assignment.
+
+The [border](border.lyr) still sees the original type. It refuses a refined
+input even inside a record because S0 can supply any value of the carrier.
+See `decreasing_budget`, `field_versions` and `next_phase` in
+[suite 67](../../tests/compiler/modules/cases/values.txt) and the corresponding
+[refusals](../../tests/compiler/modules/cases/refusals.txt).
 
 ## Two failures
 
@@ -132,7 +153,7 @@ Everything but `let {self}` and a plain `let` is public here.
 ## Not yet
 
 Every form that the table leaves out: numbers of 64 and 128 bits, floating point, texts,
-functions as values, type parameters, ranges, arrays by themselves, cells and stores,
+functions as values, type parameters, ranges, arrays by themselves, cells and other stores,
 other failure rows, patterns on texts and `new t with`. S0 has the
 [limits](../bootstrap/c0/core/README.md) of C0: 62 words in the frame of a function and
 48 levels of expressions. Inputs of more words end the writer with `limit bindings` and

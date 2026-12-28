@@ -34,7 +34,10 @@ filters, since one unit would not fit C0: the collect filter reads the image and
 the table of the unit's declarations, and the generator reads the image and that table
 and writes the program. The lists [collect.files](collect.files) and
 [generate.files](generate.files) [name their files](../elaborate/README.md#add-a-file).
-Both start with the parser's arena, the tree loader and [shared.files](shared.files):
+The generator puts the full-dialect [function phases](phases/phases.lyr)
+first, so the imports of the written S0 precede the declarations of this
+single unit. Both tools use the parser's arena, the tree loader and
+[shared.files](shared.files):
 [arena.lyr](arena.lyr), which holds the registers, tables, limits and verdicts,
 [names.lyr](names.lyr), which finds names and reads numerals and the prelude's words,
 [declarations.lyr](declarations.lyr), which reads the results and fields that the unit

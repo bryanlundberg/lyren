@@ -60,3 +60,11 @@ lacks one. A text in a pattern, as in `name "lyr"`, is a guard here too.
   passes that also find their [requests](lowering.md): a function counts as pure until a
   pass finds an effect in it or in one that it calls, and nothing is written before a
   pass finds nothing new.
+
+  The [function phases](phases/phases.lyr) distinguish a fresh pass from a
+  pass over a function with a known effect. A fresh pass can finish as pure,
+  recursive or effectful. A known effect survives another pass (4 → 5 → 4),
+  even when that pass finds no effect itself. The [guard cases](../../tests/compiler/placement/guards.md)
+  exercise both pure recursion and a log reached through another function.
+  Sums and records use the same byte in their own declarations and keep
+  their own rules.

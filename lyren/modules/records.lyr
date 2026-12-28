@@ -82,19 +82,88 @@ let say_field : bytes -> bytes -> bytes -> u32 -> u32 -> u32 :=
         let field := field_spelled b e label (fields_of e t);
         match field with
           | 0 -> unsupported e missing_expression at
+          | _ -> say_record_field b e o node base t field at
+      )
+  )
+
+let say_record_field :
+  bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b e o node base t field at -> (
+    let _ := say o "(let ";
+    let _ := say_named b e o (declaration_name e (type_first e t)) at;
+    let _ := say o " (";
+    let _ := say_label b o (label_of b e field);
+    let _ := say o " := ";
+    let _ := say_made o "field" node;
+    let _ := say o ", ..) := ";
+    let _ := say_expression b e o base;
+    let _ := say o "; ";
+    let _ := say_made o "field" node;
+    put_byte o 41
+  )
+
+// In let x := mut v the checker marks the record, but the mut that makes a
+// place has no expression type. A call of a function named mut keeps its head.
+let record_initial : bytes -> bytes -> u32 -> u32 :=
+  | b e value -> match node_kind b value with
+    | 7 -> (
+      let head := first_child b value;
+      let t    := marked_type b e value;
+      match type_kind e t with
+        | 6 when 0 < marked_type b e head       -> value
+        | 6 when prelude_head b e head word_mut -> next_sibling b head
+        | _                                     -> value
+    )
+    | _ -> value
+
+// A write to a local in this block gives the rest of the block a fresh
+// record. A loan or a write across a branch would need a way to give that
+// record back to its caller or enclosing block.
+let say_update : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b e o step start at -> (
+    let place  := unwrapped b (first_child b step);
+    let base   := first_child b place;
+    let binder := binder_of b e base;
+    match true with
+      | _ when binder = 0 -> unsupported e missing_expression at
+      | _ when node_start b binder < start -> unsupported e missing_expression at
+      | _ when at < node_start b binder    -> unsupported e missing_expression at
+      | _ -> (
+        let t      := marked_type b e binder;
+        let fields := match type_kind e t with
+          | 6 -> fields_of e t
+          | _ -> 0;
+        let changed := field_spelled b e (next_sibling b base) fields;
+        match changed with
+          | 0 -> unsupported e missing_expression at
           | _ -> (
-            let _ := say o "(let ";
+            let _ := say o "let ";
+            let _ := say_made o "it" step;
+            let _ := say o " := ";
             let _ := say_named b e o (declaration_name e (type_first e t)) at;
             let _ := say o " (";
-            let _ := say_label b o (label_of b e field);
-            let _ := say o " := ";
-            let _ := say_made o "field" node;
-            let _ := say o ", ..) := ";
-            let _ := say_expression b e o base;
-            let _ := say o "; ";
-            let _ := say_made o "field" node;
-            put_byte o 41
+            let _ := say_updated b e o step base t fields changed;
+            let _ := say o ");";
+            // The right hand side still reads the old binding.
+            let _ := set_name o step made_name;
+            set_name o binder step
           )
+      )
+  )
+
+let say_updated : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b e o step base t field changed -> (
+    let _ := say_label b o (label_of b e field);
+    let _ := say o " := ";
+    let _ := match field = changed with
+      | true  -> say_expression b e o (next_sibling b (first_child b step))
+      | false -> say_record_field b e o step base t field (node_start b step);
+    match next_field e field with
+      | _ when elaborate_failed e -> 0
+      | 0    -> 0
+      | next -> (
+        let _ := say o ", ";
+        say_updated b e o step base t next changed
       )
   )
 

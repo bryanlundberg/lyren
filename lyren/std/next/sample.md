@@ -99,7 +99,9 @@ A program that also uses [env.std.text](text.md) imports `testing.sample` and wr
   In [cuts.lyr](../../../tests/next/testing/cuts.lyr)
   leaving out the last two draws of `0, 1, 3` misses nothing. Leaving out the
   first two gives `3` and the body stops after one draw. After 5,000 runs
-  the smallest row so far stands.
+  the smallest row so far stands. The [remaining budget](testing/sample.lyr)
+  starts at 5,000. Its type requires each write to take exactly one from a
+  positive balance. The search still has to make that write for each attempt.
 - **Which numbers come.** One in eight draws gives 0, 1, `most` or the number before it.
   Three in eight have any count of digits, each as often, and the rest are spread evenly.
   With `most` below 16 the unweighted draws are spread evenly. With a positive

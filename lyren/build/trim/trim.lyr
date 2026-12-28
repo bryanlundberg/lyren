@@ -10,6 +10,7 @@ let env.core.(
   mem.(mut),
   num.(u8, u32),
   option.(none, option, some),
+  proof.(refine),
 )
 
 let {pub} line_state := (
@@ -240,16 +241,36 @@ let token_room : u32 -> u8 -> u32 :=
   | room 34 -> room
   | room x  -> regroup room x
 
-let quoted_state : u8 -> line_state :=
-  | 10 -> leading
-  | 34 -> body
-  | 92 -> escaped
-  | _  -> quoted
+// Only a closing quote can leave the string in the middle of a line.
+// After a backslash even a quote belongs to the string.
+let string_step := refine line_state (| _ -> true) (
+  | quoted new  -> (new = leading) ∨ (new = body) ∨ (new = escaped) ∨ (new = quoted)
+  | escaped new -> (new = leading) ∨ (new = quoted)
+  | _ _         -> false
+)
+
+let cursor := (mode : string_step,)
+
+let quoted_state : u8 -> line_state / state :=
+  | x -> (
+    let c := mut (cursor (mode := quoted,));
+    c.mode := match x with
+      | 10 -> leading
+      | 34 -> body
+      | 92 -> escaped
+      | _  -> quoted;
+    c.mode
+  )
 
 // C0 strings end at a line break, so an unclosed quote never carries over.
-let escaped_state : u8 -> line_state :=
-  | 10 -> leading
-  | _  -> quoted
+let escaped_state : u8 -> line_state / state :=
+  | x -> (
+    let c := mut (cursor (mode := escaped,));
+    c.mode := match x with
+      | 10 -> leading
+      | _  -> quoted;
+    c.mode
+  )
 
 // The first column ends every block unless a group around the line is in one.
 // A body or a value starts one further right, unless it begins with a bar.

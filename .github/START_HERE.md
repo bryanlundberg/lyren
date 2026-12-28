@@ -162,6 +162,14 @@ checks both halves of wide integers across empty and nested fields.
 substitution across two widths in Coda and
 [`marked_loan`](../tests/compiler/modules/cases/values.txt) checks the
 width under a loan in a written S0 module.
+The [module writer](../lyren/modules/README.md#local-field-updates) now lowers
+checked refinements and same-block record updates. After `./x boot`, build
+`//driver:trim` and `//driver:plan` to exercise the string scanner and
+[DFS marks](../lyren/build/visits/visits.lyr). Suite 67 checks the values and
+refusals. The [generator](../lyren/generate/guards.md) keeps known effects
+across passes with the same mechanism. Updates to an outer record from a
+match arm still need a way to
+return the changed record from each arm.
 The [frame graph](../lyren/coda/frame_graph.lyr) finds strongly connected
 components first for declarations, then for Wire calls after resolving
 their targets. Both searches keep the return path in the same table.

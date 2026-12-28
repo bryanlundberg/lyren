@@ -37,6 +37,17 @@ segments are invalid. Only a member path may be exactly `.`, which a
 standalone package uses. A source is `NAME.lyr` or a
 [variant](packages.md#modules) `NAME.VARIANT.lyr`, so `a.b.c.lyr` is invalid.
 
+The [visit table](visits/visits.lyr) uses one byte per node. An unseen node
+becomes active (0 → 1) before the walk visits its dependencies. It becomes
+complete (1 → 2) when they have places in the plan. A later visit to 1 reports
+a cycle and a visit to 2 reuses the place. Between requests the planner resets
+each completed node (2 → 0).
+
+The full-dialect module checks each local transition with `refine`. At run
+time `advance` first checks the table bounds and the byte that the S0 caller
+expects. A failed check leaves the buffer alone. [Suite 9](../../tests/compiler/workspace/visits.lyr)
+exercises both ends of the table, a stale phase and an invalid byte.
+
 A `.x` directory is a [development scope](../.x/spec/33-build.md#development-scopes).
 No member or source path may contain a `.x` segment. `.X` is rejected too
 because it names the same directory on a case-insensitive host. The
