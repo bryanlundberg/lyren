@@ -290,6 +290,11 @@ Suite 75 tests [`next_coda`](../../../../lyren/coda/README.md) end-to-end.
    kind of place in `exchange_places`, the old array beside a write to its place in
    `exchange_arrays`, the order of the inputs and one that fails in `exchange_order`, and
    boxes and vecs that change hands in `exchange_owners`, also in 20,000 turns in one page.
+   In `exchange_frame`, three 20-byte arrays fit in 64 bytes. Copying the old
+   array again needs 80. In `exchange_bounds`, a piped box must drop once when
+   the index fails. Each turn reads 3 from the untouched element and 4 and 5
+   from two fresh boxes. A double drop aliases the boxes, and a leak exhausts
+   the page before 20,000 turns can give 345 × 20,000 = 6,900,000.
    [frames.lyr](frames.lyr) runs 10,000,000 tail calls that pass an
    array and 1,000,000 that make a cell and an array, each in 64 bytes of room, and
    1,000,000 tail calls of a generic function over an array in 192. It gives a program one

@@ -52,6 +52,17 @@ let main : () -> (u32, u32, u32, u32, u32) / state :=
       whole[0] + whole[1], r.n)
   )
 
+=== exchange_frame
+// The place, replacement and old contents each need 20 bytes. A fourth copy
+// would exceed the 64 bytes allowed by the frame test.
+let main : () -> (u32, u32) / state :=
+  | () -> (
+    let xs : array u32 5 := mut [1, 2, 3, 4, 5];
+    let old := mem.replace xs [6, 7, 8, 9, 10];
+    xs[0] := 11;
+    (old[0], xs[0])
+  )
+
 === exchange_order
 // The place runs first and then the value, and a pipe turns that around. A value that
 // fails leaves the place as it was.
@@ -139,6 +150,38 @@ let turn : u32 -> u32 -> u32 / alloc, state, fail oom, fail bounds, diverge :=
     )
 
 let main : () -> u32 / alloc, state, fail oom, fail bounds, diverge :=
+  | () -> turn 30 0
+
+=== exchange_bounds
+// Each positive index fails after the pipe has made its box. The element stays
+// live. Two fresh boxes would share a block if the pipe's box went back twice.
+let inside : ref (box u32) -> u32 :=
+  | (box n) -> n
+
+let put : mut (array (box u32) 1) -> u32 -> u32 / alloc, state, fail oom, fail bounds :=
+  | xs i -> (
+    let old := box 7 |> mem.replace xs[i];
+    inside old
+  )
+
+let step : u32 -> u32 / alloc, state, fail oom :=
+  | i -> (
+    let xs : array (box u32) 1 := mut [box 3];
+    match with (attempt bounds) (put xs i) with
+      | ok _  -> 0
+      | err _ -> (
+        let a := box 4;
+        let b := box 5;
+        inside xs[0] * 100 + inside a * 10 + inside b
+      )
+  )
+
+let turn : u32 -> u32 -> u32 / alloc, state, fail oom, diverge :=
+  | n sum -> match n with
+    | 0 -> sum
+    | _ -> turn (n - 1) (sum + step n)
+
+let main : () -> u32 / alloc, state, fail oom, diverge :=
   | () -> turn 30 0
 
 === exchange_box_local
