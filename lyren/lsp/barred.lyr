@@ -50,7 +50,7 @@ let waits_text : bytes -> bytes -> (u32, u32) -> u32 -> u32 :=
         let _ := put_text out ". Take the lock in a function of its own that gives " 0;
         put_text out "back what it read, and wait in its caller" 0
       )
-      | 2 when is_hidden text name -> 0
+      | 2 when is_hidden text name -> put_elsewhere out
       | 2 when has_part name -> (
         let _ := put_text out ". Read what you need from " 0;
         let _ := put_part out text name;
@@ -62,8 +62,12 @@ let waits_text : bytes -> bytes -> (u32, u32) -> u32 -> u32 :=
         let _ := put_text out ". Read what you need from it, and end that guard " 0;
         put_text out "with drop on every path before this" 0
       )
-      | _ -> 0
+      | _ -> put_elsewhere out
   )
+
+// What helps wherever nothing nearer does.
+let put_elsewhere : bytes -> u32 :=
+  | out -> put_text out ". Wait in a function that holds none" 0
 
 // A * stands before a name that another one hides, so no advice may use it.
 let is_hidden : bytes -> (u32, u32) -> bool :=
@@ -94,8 +98,9 @@ let put_earlier : bytes -> bytes -> (u32, u32) -> u32 :=
 
 let argument_text : bytes -> u32 :=
   | out -> (
-    let _ := put_text out "This may wait while a value that is still being put " 0;
-    put_text out "together holds a lock, and no lock is held over a wait" 0
+    let _ := put_text out "This may wait while a value that is still being put "   0;
+    let _ := put_text out "together holds a lock, and no lock is held over a wait" 0;
+    put_elsewhere out
   )
 
 // way says what holds the lock: 1 a name that drop ends, 2 a value without a name,
@@ -113,7 +118,7 @@ let relock_text : bytes -> bytes -> (u32, u32) -> (u32, u32) -> u32 -> u32 :=
       | _ -> put_lock_name out text name;
     let _ := put_text out " still holds a lock of it" 0;
     match way with
-      | 1 when is_hidden text name -> 0
+      | 1 when is_hidden text name -> put_once out
       | 1 when has_part name -> (
         let _ := put_text out ". End it with drop " 0;
         let _ := put_part out text name;
@@ -123,8 +128,11 @@ let relock_text : bytes -> bytes -> (u32, u32) -> (u32, u32) -> u32 -> u32 :=
         put_text out ". End that value with drop on every path before this" 0
       | 2 ->
         put_text out ". Give that value a name, and drop it before this" 0
-      | _ -> 0
+      | _ -> put_once out
   )
+
+let put_once : bytes -> u32 :=
+  | out -> put_text out ". Lock it once, and use that lock for both" 0
 
 // lock is 0 for a cell, 1 for a mutex, 2 for an rw_lock and 3 for a read guard, which
 // writes nothing. The letter mark says that the type holds a type parameter.
@@ -134,18 +142,18 @@ let get_copy_text : bytes -> bytes -> (u32, u32) -> (u32, u32) -> u32 -> u32 :=
     let _ := match lock with
       | 0 -> put_text out "cell holds, and " 0
       | _ -> put_text out "lock holds, and " 0;
-    match has_part letter with
+    let _ := match has_part letter with
       | true  -> (
         let _ := put_text out "nothing here tells that " 0;
         let _ := put_value out text ty;
-        put_text out " copies" 0
+        put_text out " copies. " 0
       )
       | false -> (
         let _ := put_value out text ty;
-        let _ := put_text out " does not copy. " 0;
-        let _ := put_write out lock;
-        put_text out ", which gives the old value back and puts a new one in" 0
-      )
+        put_text out " does not copy. " 0
+      );
+    let _ := put_write out lock;
+    put_text out ", which gives the old value back and puts a new one in" 0
   )
 
 let put_value : bytes -> bytes -> (u32, u32) -> u32 :=
@@ -174,15 +182,15 @@ let lost_text_of : bytes -> bytes -> (u32, u32) -> (u32, u32) -> bool -> u32 :=
     let _ := match is_hidden text lender with
       | true  -> put_text out "that one" 0
       | false -> put_lock_name out text lender;
-    let _ := put_text out " would end before the handler could use it" 0;
-    match true with
-      | _ when opposite owned        -> 0
-      | _ when is_hidden text lender -> 0
-      | _ -> (
-        let _ := put_text out ". Let " 0;
-        let _ := put_operation out text operation;
-        put_text out " take a string, which it can own, and give it that" 0
-      )
+    let _     := put_text out " would end before the handler could use it" 0;
+    let named := match is_hidden text lender with
+      | true  -> false
+      | false -> owned;
+    let _ := put_text out ". Let " 0;
+    let _ := put_operation out text operation;
+    match named with
+      | true  -> put_text out " take a string, which it can own, and give it that" 0
+      | false -> put_text out " take what it needs as a value that it can own"     0
   )
 
 let put_operation : bytes -> bytes -> (u32, u32) -> u32 :=
