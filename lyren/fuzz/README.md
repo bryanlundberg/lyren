@@ -1,6 +1,6 @@
 # Fuzzing
 
-`lyr fuzz TARGET [--seed N] [--runs M]` runs a toolchain filter on M
+`lyr fuzz TARGET [--seed N] [--runs M]` runs a part of the toolchain on M
 drawn sources, from seed N. By default it makes 100 runs from seed 0.
 Seeds and counts have at most nine digits. It prints one tally:
 
@@ -18,7 +18,8 @@ fuzz fmt_next: seed 7 failed, saved .work/fuzz/fmt_next/7.lyr
 ```
 
 A seed alone reproduces its source, so `--seed 7 --runs 1` reruns that
-case. Feed the saved file to the filter to debug it.
+case. Feed the saved file to the filter to debug it. For `native`, run it with
+`lyr exec` and see [below](#native-programs) for the other side.
 
 Each run is a child process, since one process keeps every run's
 buffers and ran out after about 3,800 parses. A run that stops without a
@@ -41,6 +42,51 @@ them, and the seed is multiplied by 2654435761 first so that neighboring
 seeds start far apart. [command.lyr](command.lyr) makes the expression the
 body of `let x :=` and runs the target.
 
+## Programs
+
+[program.lyr](program.lyr) with [its forms](program_forms.lyr) and
+[declarations](program_preamble.lyr) is the `fuzz_program` tool, the
+generator of `native`. It draws programs that own boxes: three steps of six
+statements, run in a loop. The statements make, give back, lend, change and
+consume boxes through functions, closures, record fields, partial and
+over-application, pipes, tail calls, options, results, tuples, records with
+defaults, arrays, sums, cells and `mut` places. Some move a box in one arm of a
+match only, and some fail inside `attempt` while they hold one. Log lines show
+the order in which the two sides ran.
+
+Each statement is drawn from what its step can reach, so that the checker
+accepts it, and from a seed of its own. Closures that capture a box, closures
+whose type has `alloc` or `fail`, and returned closures that capture are not
+drawn, since `next_coda` does not take them.
+
+## Native programs
+
+[native.lyr](native.lyr) runs a program with `lyr exec` and as a native
+program through `next_coda`, the passes and the lowerer of the host, and
+compares the status and stdout. It asks these filters itself, since `lyr
+build` has no option for the memory of this way. A unit that `lyr build` would
+hand to the generator counts as unsupported.
+
+The program has two pages of memory. Two things make a wrong drop visible:
+
+- Behind each statement it makes two new boxes and mixes both into its result,
+  so a block that was given back twice gives a wrong number.
+- `main` holds five arrays of 16 KiB in boxes while the loop runs, so there is
+  room for less than one lost box of each of its 900 turns, and a lost box ends
+  the run with `oom`. The evaluator has no such limit, and its limit on steps
+  allows about a thousand turns.
+
+A failing program is made smaller first: each statement that it fails without
+is left out, and it runs three turns if that is enough. Both answers of the
+smaller program go to stderr with its source. The report also counts the
+programs that `lyr check` refuses and those that a side does not take, so that
+a target that skips everything is noticed:
+
+```text
+$ lyr fuzz native --runs 64
+fuzz native: 64 runs from seed 0, 64 passed, 0 stopped at a limit, 0 refused, 0 unsupported
+```
+
 ## Package
 
 [.config.lyr](.config.lyr) declares the generator as the binary
@@ -59,13 +105,15 @@ Each target filter is the one `lyr` uses, installed beside it.
 | `lsp_parse` | exits 0 with an `LTI4` tree image | exits nonzero with one `L` line, `L<reason>@<offset>` |
 | `lsp_check` | the parse passes, and `lsp_check` and `lsp_settle` exit 0 with one verdict line | the parse stops at a limit |
 | `fmt_next` | exits 0, and the layout lays out to itself | exits nonzero with one line that starts with the name of the limit, such as `Depth` |
+| `native` | both sides give the same status and stdout | the evaluator or `lyr check` ends with status 3 |
 
 Anything else fails: a trap without its line, a signal, a second line,
 an image without its tag, or a layout that moves when formatted again.
 A recovered tree passes the parser, and the checker's `unsupported`
 verdicts pass too, since each is one verdict line.
 
-On the tools of this revision, seeds 0 to 63 pass every target. The
+On the tools of this revision, seeds 0 to 63 pass every target, `native`
+without a skipped program. The
 [runner](../../tests/compiler/fuzz/runner.lyr) pins those tallies, the
 refused arguments, `lyr help fuzz` and a failure. For the failure it puts
 the generator beside a copy of `lyr` as `fmt_next`, which reads only
@@ -73,7 +121,9 @@ digits and traps without a word on any source.
 
 ## Not yet
 
-- Shrinking a failing source.
+- Shrinking a failing source of the filters.
+- Programs of `native` with providers, vectors, generics, several modules or
+  workers, and closures that capture an owner.
 - Mutating sources by coverage.
 - Targets for C0 and the S0 dialect, whose grammar the pieces do not
   follow.
