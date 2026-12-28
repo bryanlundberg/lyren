@@ -207,9 +207,10 @@ record pattern takes the record apart. A tuple of names chooses nothing, so it s
 input and takes the told type apart as a written one, as `(a, b)` in
 `(| (a, b) -> a + b) (u32 1, u32 2)` does. An input that takes a function or a loan
 waits as before. See
-[INF.APP.148–168](../.x/tests/inference/application/heads.lyr). A local that keeps such
-clauses, as `let pick := (| 0 -> 1 | n -> n)`, applies none of them where it stands, so
-they still need a name and a match, as
+[INF.APP.148–168](../.x/tests/inference/application/heads.lyr). A local of such clauses,
+as `let pick := | 0 -> 1 | n -> n`, is joined too, and its uses tell the input, see
+join_local_set in parse.lyr and TYP.CLAUSE.150–154. A tuple that holds them applies
+none of them where it stands, so they still need a name and a match, as
 [nameless.lyr](../../tests/next/untyped/nameless.lyr) shows.
 
 ## A blocked choice
