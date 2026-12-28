@@ -276,7 +276,7 @@ several clauses or takes a pattern, [signatures.lyr](signatures.lyr) gives the t
 whole function:
 
 ```text
-A pattern does not tell the type of its input. Write the type of the function, as in let code : colour -> u32 :=
+A pattern does not tell the type of its input. Write the type of the function, as in let shade : colour -> u32 -> u32 :=
 ```
 
 The [transcript](../../tests/next/untyped/transcript.txt) shows each form.
