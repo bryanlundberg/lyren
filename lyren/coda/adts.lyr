@@ -33,7 +33,7 @@ let lower_some : bytes -> bytes -> bytes -> u32 -> u32 -> (u32, u32) :=
     | false -> (
       let (vs, vc) := lower_expr b e f arg false;
       match ir_blk_ended f (ir_cur_blk f) with
-        | true  -> (unsupported e missing_expression at, 0)
+        | true  -> (0, 0)
         | false -> (
           let tag   := emit_const32 e f 1 at;
           let out_s := ir_vlist_start f;
@@ -58,7 +58,7 @@ let lower_result_ctor :
       | _ -> (
         let (vs, vc) := lower_expr b e f arg false;
         match ir_blk_ended f (ir_cur_blk f) with
-          | true  -> (unsupported e missing_expression at, 0)
+          | true  -> (0, 0)
           | false -> (
             let tag := match is_ok with
               | true  -> emit_const32 e f 1 at
@@ -115,7 +115,7 @@ let lower_payload_ctor :
     | _ -> (
       let (pvs, pvc) := lower_expr b e f arg false;
       match ir_blk_ended f (ir_cur_blk f) with
-        | true  -> (unsupported e missing_expression at, 0)
+        | true  -> (0, 0)
         | false -> (
           let tag   := emit_const32 e f (coda_ctor_tag e ty index) at;
           let out_s := ir_vlist_start f;
@@ -217,8 +217,9 @@ let lower_record_fields :
   | b e f fields given at -> (
     let (vs, vc, gaps) := lower_given_fields b e f fields given 0 0 0 at;
     match true with
-      | _ when elaborate_failed e -> (0, 0)
-      | _ when gaps = 0           -> (vs, vc)
+      | _ when elaborate_failed e            -> (0, 0)
+      | _ when ir_blk_ended f (ir_cur_blk f) -> (0, 0)
+      | _ when gaps = 0 -> (vs, vc)
       | _ -> (
         let head := match true with
           | _ when gaps = 1 -> 0
@@ -243,10 +244,14 @@ let lower_given_fields :
       | _ -> (
         let val := next_sibling b (first_child b given);
         let (ps, pc) := lower_expr b e f val false;
-        let _        := keep_field e f field ps pc at;
-        let merged_s := ir_collect_part e f acc_s acc_c ps pc at;
-        lower_given_fields b e f (next_field e field) (next_sibling b given)
-          merged_s (acc_c + pc) gaps at
+        match ir_blk_ended f (ir_cur_blk f) with
+          | true  -> (0, 0, 0)
+          | false -> (
+            let _        := keep_field e f field ps pc at;
+            let merged_s := ir_collect_part e f acc_s acc_c ps pc at;
+            lower_given_fields b e f (next_field e field) (next_sibling b given)
+              merged_s (acc_c + pc) gaps at
+          )
       )
 
 // A binding can keep pointing to an older copy of the same values.
@@ -272,15 +277,19 @@ let lower_omitted_fields :
           let _     := coda_bind_earlier_fields b e f from field (acc_s + skip) at;
           let saved := coda_field_start f head;
           let (ps, pc) := lower_expr b e f init false;
-          let next := match true with
-            | _ when head = 0  -> (fields, 0)
-            | _ when acc_c = 0 -> (fields, 0)
-            | _ when saved = coda_field_start f head -> (field, acc_c)
-            | _                                      -> (fields, 0);
-          let _        := keep_field e f field ps pc at;
-          let merged_s := ir_join_values e f acc_s acc_c ps pc at;
-          lower_omitted_fields b e f fields (next_field e field) given vs
-            merged_s (acc_c + pc) head next at
+          match ir_blk_ended f (ir_cur_blk f) with
+            | true  -> (0, 0)
+            | false -> (
+              let next := match true with
+                | _ when head = 0  -> (fields, 0)
+                | _ when acc_c = 0 -> (fields, 0)
+                | _ when saved = coda_field_start f head -> (field, acc_c)
+                | _                                      -> (fields, 0);
+              let _        := keep_field e f field ps pc at;
+              let merged_s := ir_join_values e f acc_s acc_c ps pc at;
+              lower_omitted_fields b e f fields (next_field e field) given vs
+                merged_s (acc_c + pc) head next at
+            )
         )
 
 // The first visit still checks the width of every bound field. Only
@@ -317,9 +326,7 @@ let coda_field_start : bytes -> u32 -> u32 :=
 
 // A failure in a later field must drop this value.
 let keep_field : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | e f field ps pc at -> match ir_blk_ended f (ir_cur_blk f) with
-    | true  -> unsupported e missing_expression at
-    | false -> dr_push_inflight e f (field_type e field) ps pc at
+  | e f field ps pc at -> dr_push_inflight e f (field_type e field) ps pc at
 
 // Whether the written part `given` is for this field. The parts stand in the order of the
 // fields.
@@ -352,7 +359,7 @@ let lower_labeled_parts :
       let val := next_sibling b (first_child b part);
       let (ps, pc) := lower_expr b e f val false;
       match ir_blk_ended f (ir_cur_blk f) with
-        | true  -> (unsupported e missing_expression at, 0)
+        | true  -> (0, 0)
         | false -> (
           let _        := dr_push_inflight e f (coda_node_type b e val) ps pc at;
           let merged_s := ir_collect_part e f acc_s acc_c ps pc at;

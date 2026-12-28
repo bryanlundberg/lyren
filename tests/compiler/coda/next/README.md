@@ -141,6 +141,11 @@ Suite 75 tests [`next_coda`](../../../../lyren/coda/README.md) end-to-end.
    and 1027. Both tags in each pair must remain reachable. Selecting
    the second, first, second and first elements gives 2367. Losing the
    second tag in each chain gives 1357.
+   In [`ended_parts`](failure_programs.txt), a part that ends its block
+   stands in each kind of construction. The codes add up to 262,143 without
+   the unused 32 and the marks to 13,589, so each part in front of the
+   failing one ran and none behind it did. The array read, the cells and
+   the recursive sum must not use the value that was never made.
 2. Every row in [cases.txt](cases.txt) is checked in `//coda/graph:evaluate`, after
    `//coda/graph:optimize` (re-verified with `//coda/graph:verify`), after
    `//coda/graph:halves`, which writes it without an `i64` for processors of 32 bits,
@@ -176,7 +181,12 @@ Suite 75 tests [`next_coda`](../../../../lyren/coda/README.md) end-to-end.
    places and closures, and boxes, vectors and providers with their drops: at the end of a
    scope, by a new value, by a move in one arm only and by a failure.
    In [request_programs.txt](request_programs.txt) `default_order` logs the order of
-   written values and defaults, and `req_default_drops` fails between two defaults. In
+   written values and defaults, and `req_default_drops` fails between two defaults.
+   `req_ended_part_drops` ends a block behind boxes in tuples, records, arrays,
+   options, a push and one arm of a match. It then takes two boxes, which read the same
+   number if one went back twice. Its run has 4,096 pages and cannot tell a lost box.
+   With `P` and the byte 1, and 20,000 turns, one box lost in each turn would fill
+   the page. In
    `frame_loan_of_a_loan` an input `ref (mut a)` takes the exclusive loan itself, also through
    `|>` and a held function. In `text_static` a program logs, compares, reads and gives
    literals. `text_beside_frames` keeps two of them beside the slot of a provider, a

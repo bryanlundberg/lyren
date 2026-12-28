@@ -577,3 +577,85 @@ let main : () -> ((u32, u64, u32, u32), (u32, u32), (u32, u32)) / log :=
     let (x, y) := p.b;
     ((x, y, p.c, p.d), (q.a, q.d), (r.c, r.d))
   )
+
+=== req_ended_part_drops
+// A part that fails leaves the parts in front of it to the failure, and never makes the
+// ones behind. Each turn fails in every construction once, then takes two boxes again,
+// which read the same number if one box went back twice.
+let made := (
+  first  : box u32 := box 1,
+  second : u32     := fail 1,
+  third  : box u32,
+)
+
+let open : box u32 -> u32 :=
+  | box n -> n
+
+let tuple : u32 -> u32 / alloc, fail oom, fail u32 :=
+  | n -> (
+    let kept := box n;
+    let (held, last, behind) := (box n, fail 1, kept);
+    open held + last
+  )
+
+let written : u32 -> u32 / alloc, fail oom, fail u32 :=
+  | n -> (
+    let x := made (first := box n, second := fail 1, third := box n,);
+    x.second
+  )
+
+let defaulted : u32 -> u32 / alloc, fail oom, fail u32 :=
+  | n -> (
+    let x := made (third := box n,);
+    x.second
+  )
+
+let nested : u32 -> u32 / alloc, fail oom, fail u32 :=
+  | n -> (
+    let kept := box n;
+    let xs : array (box u32, option (box u32, u32)) 2 := [
+      (box n, none),
+      (box n, some (kept, fail 1))
+    ];
+    n
+  )
+
+let pushed : u32 -> u32 / alloc, state, fail oom, fail u32 :=
+  | n -> (
+    let r := arena 1;
+    let h : (items : vector (box u32, u32), extra : u32) := mut (
+      (items := vector.empty_in r (), extra := 0)
+    );
+    let _ := vector.push (box n, fail 1) h.items;
+    n
+  )
+
+let either : u32 -> u32 / alloc, fail oom, fail u32 :=
+  | n -> (
+    let kept := box n;
+    let (a, b) := match mod n 2 with
+      | 0 -> (kept, fail 1)
+      | _ -> (kept, n);
+    open a + b
+  )
+
+let code : result u32 u32 -> u32 :=
+  | ok n  -> n
+  | err e -> e
+
+let turn : u32 -> u32 -> u32 / alloc, state, fail oom, diverge :=
+  | n sum -> match n with
+    | 0 -> sum
+    | _ -> (
+      let a := code (with (attempt u32) (tuple     n));
+      let b := code (with (attempt u32) (written   n));
+      let c := code (with (attempt u32) (defaulted n));
+      let d := code (with (attempt u32) (nested    n));
+      let e := code (with (attempt u32) (pushed    n));
+      let f := code (with (attempt u32) (either    n));
+      let (x, y) := (box n, box (n + 1));
+      turn (n - 1) (sum + a + b + c + d + e + mod f 1000 + open y - open x)
+    )
+
+let main : () -> u32 / alloc, state, fail oom, diverge :=
+  | () -> turn 30 0
