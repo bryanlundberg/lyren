@@ -19,6 +19,8 @@ let env.package.arch.layout
 
 let env.package.arch.frame
 
+let env.package.arch.behind
+
 // Where a spot is. A value without one is a literal, which has no place.
 let {pub} place_of : u32 -> encoder.place :=
   | spot -> match seats.of_word spot with
@@ -72,17 +74,28 @@ let {pub} in_register : bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
       | 16 -> (given, encoder.load b 1 given (place b v) to)
       | _  -> (register b v, to)
 
-// Find a value in any place. A literal goes to the given register, or into a fixed
-// place if that is 16.
+// Find a value in any place. A literal that no instruction holds stands behind the function.
+// Any other one goes to the given register, or into a fixed place if that is 16. No byte may
+// follow the address of the operand.
 let {pub} anywhere : bytes -> u32 -> u32 -> u32 -> (encoder.place, u32) :=
-  | b v given to -> match v with
-    | _ when constants.is_known b v -> match given with
-      | 16 -> (
-        encoder.fixed layout.aside,
-        write_literal b v (encoder.fixed layout.aside) to
-      )
-      | _  -> (encoder.register given, literal b v given to)
-    | _                             -> (place b v, to)
+  | b v given to -> match constants.is_known b v with
+    | true  -> match stored b v with
+      | behind.there it -> (it, to)
+      | behind.nowhere  -> written b v given to
+    | false -> (place b v, to)
+
+let stored : bytes -> u32 -> behind.found :=
+  | b v -> match is_short b 1 v with
+    | true  -> behind.nowhere
+    | false -> behind.number b (constants.low b v) (constants.high b v)
+
+let written : bytes -> u32 -> u32 -> u32 -> (encoder.place, u32) :=
+  | b v given to -> match given with
+    | 16 -> (
+      encoder.fixed layout.aside,
+      write_literal b v (encoder.fixed layout.aside) to
+    )
+    | _  -> (encoder.register given, literal b v given to)
 
 // Write a literal where no register is needed, with one half after the other if
 // its upper half is not what the sign of the lower one makes.

@@ -114,7 +114,7 @@ search without a bound spends the steps of `compile`.
 | [ranges](modules/ranges.json) | `copy` and `fill` of words and single bytes, up, down and at both ends of the memory, with all registers in use, and the wide accesses with values in registers, in slots and as literals |
 | [imports](modules/imports.json) | An import of each origin, with each type at the boundary |
 | [floats](modules/floats.json) | Each [operation on floats](../../../../coda/graph/floats.md) with each type. The bits of a NaN through memory, an edge and a call, a sum over a loop, and endless loops of the operations that take long |
-| [numerals](modules/numerals.json) | Literals of floats on either side of an operation and a comparison, around a loop and as an answer, numbers that agree in one half, and more of them than [x86-64](../../../../coda/arch/x64/README.md#literals-of-floats) keeps for a function |
+| [numerals](modules/numerals.json) | Literals of floats and large words on either side of an operation and a comparison, around a loop and as an answer, numbers that agree in one half, and more of them than [x86-64](../../../../coda/arch/x64/README.md#large-literals) keeps for a function |
 | [scalars](modules/scalars.json) | Floats at the boundary of an export for C, beside words, without an action |
 | [restored](modules/restored.json) | One to seven values that live across a call which can trap, and a recursion that keeps one |
 | [untouched](modules/untouched.json) | Floats that are only moved: over a call, around a loop and from a literal |

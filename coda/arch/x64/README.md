@@ -110,7 +110,7 @@ progress of a long computation.
 | r14, r15 | The room and the units that are left |
 
 An operand can also be in its slot or, as a literal, in the instruction. So no literal of a
-word needs a register, and that of a float [stands elsewhere](#literals-of-floats). The first
+word needs a register, and that of a float [stands elsewhere](#large-literals). The first
 operand becomes the result, so it moves there first unless it is already in that place. A
 shift by a value needs cl. A division and `mul_high_u` need rax and rdx. The lowerer puts
 them aside if the function has values in them.
@@ -164,13 +164,16 @@ These take more, because SSE2 lacks them:
 | `shuffle` of groups of four bytes | One to three of `shufps`, `pshufd` and `unpcklps`, see [shuffles.lyr](shuffles.lyr) |
 | Any other `shuffle` | The longest pieces, out of the memory. `pshufb` would do it, with SSSE3 |
 
-### Literals of floats
+### Large literals
 
 No instruction on floats holds a literal. But one can read its second operand at a distance
 from its own place. So the bits of a literal stand [behind the function](behind.lyr), once
 for all instructions of the function that need them, and each reads them from there. That
 works at any address, and also in a program that a linker completes. Before, a literal took two
 instructions more, and 15 bytes in each place.
+
+A word of 64 bits that no instruction holds stands there as well. An operation reads it as its
+second operand, where it went through r11 before.
 
 A function keeps up to 64 numbers. One that has no room any more goes through r11, and a zero is
 made in its register. A comparison for `feq` has a byte behind the address of its operand, so the
@@ -443,7 +446,7 @@ the files of the unit.
 | [rooms.lyr](rooms.lyr) | Room that the code has not subtracted yet |
 | [frame.lyr](frame.lyr) | The part of the stack that a function uses |
 | [values.lyr](values.lyr) | Where an instruction finds its operands |
-| [behind.lyr](behind.lyr) | [Numbers](#literals-of-floats) and repairs of NaNs behind the code of a function |
+| [behind.lyr](behind.lyr) | [Numbers](#large-literals) and repairs of NaNs behind the code of a function |
 | [zeros.lyr](zeros.lyr) | Operations that read a word where a longer one is asked for |
 | [distances.lyr](distances.lyr), [scales.lyr](scales.lyr) | Accesses that add a literal to their [address](#distances), and sums with a [factor](#scaled-sums) |
 | [cpu.lyr](cpu.lyr) | Which [features](#avx2) the processor has |
