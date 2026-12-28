@@ -136,12 +136,13 @@ let apply_declared : bytes -> bytes -> u32 -> (u32, u32) :=
         gather_futures g b (prelude_code b head) argument at
       | _ when prelude_code b head = word_bytes    -> octets_value g b argument at
       | _ when prelude_code b head = word_len -> lower_len g b node
-      | _ when log_word b head                -> lower_log  g b argument at
-      | _ when drop_name b head               -> lower_drop g b argument at
-      | _ when linear_name b head             -> lower g b argument
-      | _ when box_word b head                -> lower_container g b 0 argument at
-      | _ when cell_word b head               -> lower_cell g b argument at
-      | _ when alloc_word b head              -> alloc_handler g b argument
+      | _ when output_word b head ->
+        lower_written g b (prelude_code b head) argument at
+      | _ when drop_name b head   -> lower_drop g b argument at
+      | _ when linear_name b head -> lower g b argument
+      | _ when box_word b head    -> lower_container g b 0 argument at
+      | _ when cell_word b head   -> lower_cell g b argument at
+      | _ when alloc_word b head  -> alloc_handler g b argument
       | _ when prelude_code b head = word_decide_bool ->
         lower_decision g b argument
       | _ -> failed_pair (out_of_scope g b head)
@@ -204,10 +205,11 @@ let word_operation : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
     (type_word, result)
   )
 
-// log of a text prints the text as an event of its own, in order with the slot events,
-// and gives unit. It reads a text of either type, so a word is a type error.
-let lower_log : bytes -> bytes -> u32 -> u32 -> (u32, u32) :=
-  | g b argument at -> (
+// log, print or println of a text prints it as an event of its own, in order with the
+// slot events, and gives unit. It reads a text of either type, so a word is a type
+// error.
+let lower_written : bytes -> bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | g b word argument at -> (
     let base := unwind_count g;
     let (ty, text) := read_value g b argument;
     match true with
@@ -217,15 +219,11 @@ let lower_log : bytes -> bytes -> u32 -> u32 -> (u32, u32) :=
         let _ := note_effect g;
         let _ := reserve_wildcard g at;
         let _ := emit_on_line g 0 "let _ := ";
+        let _ := emit_text g (output_name word (ty = type_str));
         let _ := match ty = type_str with
-          | false -> (
-            let _ := emit_text g "machine_log m ";
-            emit_operand g b text
-          )
-          | true  -> (
-            let _ := emit_text g "log_part m";
-            emit_values g b text 2
-          );
+          | false -> emit_operand g b text
+          | true  -> emit_values g b text 2;
+        let _ := emit_text g (output_rest word);
         let _ := end_with g base;
         (type_unit, 0)
       )
@@ -592,7 +590,7 @@ let argument_value : bytes -> bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
 let call_function :
   bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
   | g b ty operand code start early node -> match true with
-      | _ when is_builtin_log g code -> call_builtin_log g b code start early node
+      | _ when is_output g code -> call_output g b code start early node
       | _ when multi_clause g b code ->
         call_overload g b ty code start early node
       | _ -> call_defined g b ty operand code start early node

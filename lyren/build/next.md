@@ -55,10 +55,11 @@ The [parse filter](../elaborate/) reads the unit first, and then the
 [group filter](../elaborate/recursion.md) and the checker read its tree at
 the same time. The first finding in this order ends the command. A broken source
 shows each of its syntax errors. `lyr exec` then runs `main` in the
-[reference evaluator](../interpret/) without compiling it. Each entry of
-`log` takes a line, spelled as in a literal, and the last line is main's
-value. The program reads no input, but `lyr exec --host RECORD FILE...`
-answers what it asks of the host from a [recorded run](../interpret/record.md).
+[reference evaluator](../interpret/) without compiling it. `println` of
+[env.std.io](../std/next/io.md) writes a line, `log` one that is spelled as in a
+literal, and the last line is main's value. The program reads no input, but
+`lyr exec --host RECORD FILE...` answers what it asks of the host from a [recorded
+run](../interpret/record.md).
 
 ### Modules and files
 

@@ -487,14 +487,15 @@ outcome.
 ## Reports for lyr
 
 `lyr exec` runs a unit with request `P`, so the observer prints
-what the program gave: each log entry on a line of its own and, after a
-completed run, `value` and main's value. If that value is an
-[exit](../.x/spec/30-execution.md#program-entry), it has no line. After a NUL, which no
-such line holds, comes the row `exit 7` of such a program, with which `lyr` ends, and
-then rows for the user: why the run stopped, if it did, and that
-[something did not fit](texts.md#limits) into these lines. A row, as
-`N34@81 main failed with "too large"`, goes to the CLI diagnostics, and the
-first one decides the exit status.
+what the program gave: each entry of `log` on a line of its own, what `print` and
+`println` [write](../.x/spec/30-execution.md#output) as it is and, after a completed
+run, `value` and main's value. If that value is an
+[exit](../.x/spec/30-execution.md#program-entry), it has no line. After the last NUL
+come the row `exit 7` of such a program, with which `lyr` ends, and then rows for the
+user, in which no NUL stands: why the run stopped, if it did, and that [something did
+not fit](texts.md#limits) into these lines. A row, as
+`N34@81 main failed with "too large"`, goes to the CLI diagnostics, and the first one
+decides the exit status.
 
 | Code | Severity | Run |
 | --- | --- | --- |

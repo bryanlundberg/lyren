@@ -256,11 +256,12 @@ let coda_emit_max : bytes -> bytes -> u32 -> u32 -> u32 :=
         | _             -> emit_const64 e f 4294967295 2147483647 at
   )
 
-// Lower `log e`. Plain string literals (single-line, multiline, or raw without
-// holes) emit direct `write` actions without touching flat memory; interpolated
-// strings and dynamic `string` values delegate to `rt_str_log`.
-let lower_log : bytes -> bytes -> bytes -> u32 -> u32 -> (u32, u32) :=
-  | b e f arg at -> match true with
+// Lower `log e`, `print e` or `println e`, which the word tells. Plain string literals
+// (single-line, multiline, or raw without holes) emit direct `write` actions without
+// touching flat memory; interpolated strings and dynamic `string` values delegate to
+// `rt_str_log`, or to `rt_str_raw`, which spells nothing.
+let lower_written : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | b e f word arg at -> match true with
     | _ when arg = 0                -> (unsupported e missing_expression at, 0)
     | _ when 0 < next_sibling b arg -> (unsupported e missing_expression at, 0)
     | _ -> (
@@ -269,25 +270,33 @@ let lower_log : bytes -> bytes -> bytes -> u32 -> u32 -> (u32, u32) :=
         | true  -> first_child b inner = 0
         | false -> false;
       match plain with
-        | false -> lower_log_dynamic b e f arg at
+        | false -> lower_written_text b e f word arg at
         | true  -> (
           let start := node_start b inner;
           let stop  := node_end   b inner;
           let out   := alloc (stop - start + 16);
           let len   := coda_decode_frag b e out start stop start stop at;
-          let _     := coda_log_bytes e f out 0 len at;
-          let _     := coda_write_byte e f 10 at;
+          let _     := coda_log_bytes e f word out 0 len at;
+          let _     := coda_end_line e f word at;
           (0, 0)
         )
     )
 
-let coda_log_bytes : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
-  | e f out i len at -> match true with
+let coda_end_line : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | e f word at -> match word = word_print with
+    | true  -> 0
+    | false -> coda_write_byte e f 10 at
+
+let coda_log_bytes : bytes -> bytes -> u32 -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | e f word out i len at -> match true with
     | _ when elaborate_failed e -> 0
     | _ when opposite (i < len) -> 0
     | _ -> (
-      let _ := coda_write_spelled e f (get (out, 8 + i)) at;
-      coda_log_bytes e f out (i + 1) len at
+      let c := get (out, 8 + i);
+      let _ := match word with
+        | 12 -> coda_write_spelled e f c at
+        | _  -> coda_write_byte    e f c at;
+      coda_log_bytes e f word out (i + 1) len at
     )
 
 let coda_write_spelled : bytes -> bytes -> u32 -> u32 -> u32 :=

@@ -24,8 +24,8 @@ The rest depends on who runs it. [runtime_events.lyr](runtime_events.lyr) is for
 test and shows what happened to each slot. This page describes it, and
 [Programs of a user](program.md) what program.lyr does instead. Either file lays
 out the tables of the machine, grants and drops the slots and defines
-`machine_write`, `log_start`, `log_end`, `machine_fault` for a broken rule and
-`machine_full` for a full table, which the shared files and the helpers of
+`machine_write`, `log_start`, `log_end`, `print_part`, `machine_fault` for a broken rule
+and `machine_full` for a full table, which the shared files and the helpers of
 [cells.lyr](cells.lyr) call. So a change of the shared part needs both. A test whose
 first line ends in `with host` also joins [test_host.lyr](test_host.lyr), which
 answers the operations of the host from a
@@ -38,7 +38,8 @@ grant, failed request and payload cleanup prints one event: the
 provider's name, `+`, `!` or `-`, then `N` for a payload that holds a
 handle or a block, or its first word otherwise. A log entry is an event too, `log`
 and its text, in order with the others, so `(log "start"; note 4)`
-prints `log start`, then the callee's `log note`. The evaluator's
+prints `log start`, then the callee's `log note`. So is a text of `print` or `println`,
+and only `print_part` of program.lyr writes its octets as they are. The evaluator's
 request `L` lists the same entries, as in `logs start,note`. A log entry
 and a reported value spell their text as the evaluator prints it, so
 one line holds any text: a quote, a backslash and a `$` take a

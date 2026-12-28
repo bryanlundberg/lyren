@@ -10,6 +10,7 @@ the module header that gives its import path.
 | [option.lyr](option.lyr) | `env.std.option` |
 | [result.lyr](result.lyr) | `env.std.result` |
 | [container.lyr](container.lyr) | `env.std.container` |
+| [io.lyr](io.lyr) | `env.std.io`, see [output](io.md) |
 | [host.lyr](host.lyr) | `env.std.host`, see [the host](host.md) |
 | [list.lyr](list.lyr) | `env.std.list`, see [lists](list.md) |
 | [vector.lyr](vector.lyr) | `env.std.vector`, see [vectors of items](vector.md) |

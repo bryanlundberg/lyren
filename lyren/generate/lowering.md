@@ -357,7 +357,7 @@ value. Status 1 means it failed and already dropped what it held.
   match or at the end of a sequence there. Any other `string` from one of
   these is unsupported, and
   any other `string`, as an input of `string` passed on, is a type error.
-  `log` takes either one.
+  `log`, `print` and `println` take either one.
 - **Types.** A function is typed by lowering it, a callee on its first
   call. That writes a [draft](drafts.lyr) of its text, and the program takes the draft
   if all that it rests on still holds. Otherwise the function is lowered once more, on

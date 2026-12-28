@@ -75,6 +75,7 @@ Each of these modules is a file of [std/core](../../std/core/), as `env.core.num
 | `env.core.bool` | `bool`, `true`, `false`, `decide_bool` |
 | `env.core.effect` | `log`, `state`, `fail`, `diverge`, `attempt` |
 | `env.core.failure` | `oom`, `zero_divisor`, `bounds`, `invalid_shift`, `out_of_range` |
+| `env.core.io` | `print`, `println` |
 | `env.core.lazy` | `lazy` |
 | `env.core.mem` | `ref`, `mut`, `cell`, `box`, `alloc`, `provider`, `arena`, `stack`, `mem`, `drop`, `linear` |
 | `env.core.num` | `u8`, `u16`, `u32`, `u64`, `u128`, `i8`, `i16`, `i32`, `i64`, `i128`, `uint`, `int`, `f32`, `f64`, `float`, `rational`, `nat`, `succ`, `fin` |
@@ -96,7 +97,7 @@ have their meaning in that declaration alone.
 
 The [modules of a unit](../../elaborate/modules.md#declared-words) say what the full
 dialect has of this. The words are still in scope without an import until all files name
-them.
+them. `print` and `println` never were: without the import the names belong to the unit.
 
 ## Encapsulation
 

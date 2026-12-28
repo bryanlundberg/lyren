@@ -91,10 +91,12 @@ let text_size := 65543
 let text_limit := 65536
 
 // A text renders in two passes. The first one is unseen, asks for the work
-// of both and tells whether the text renders, and the second one is shown.
+// of both and tells whether the text renders, and the second one is shown, as a literal
+// spells it, or bare, as print writes it.
 let rendering := (
   | unseen
   | shown
+  | bare
 )
 
 // Render the text that a run gave, as the checker read its literal, from
@@ -125,12 +127,12 @@ let render_known : bytes -> u32 -> u32 -> rendering -> u32 :=
     let length := value_third v text - 1;
     let asked  := match pass with
       | unseen -> room_for v (length * 4)
-      | shown  -> room_left;
+      | _      -> room_left;
     let _ := match pass with
       | unseen -> 0
-      | shown  -> (
+      | _ -> (
         let first := run_text_base + 8 + load_word v text / 256;
-        print_decoded v first (first + length)
+        print_decoded pass v first (first + length)
       );
     match asked with
       | room_left  -> sum + length
@@ -150,7 +152,7 @@ let render_parts :
       | _ -> node_start b hole;
     let asked := match pass with
       | unseen -> room_for v (78 + (stop - from) * byte_work b end)
-      | shown  -> room_left;
+      | _      -> room_left;
     let _ := store_word out 0 8;
     let _ := store_word out 4 0;
     let (reason, _) := match asked with
@@ -159,7 +161,7 @@ let render_parts :
     let total := sum + (load_word out 0 - 8);
     let _     := match pass with
       | unseen -> 0
-      | shown  -> print_decoded out 8 (load_word out 0);
+      | _      -> print_decoded pass out 8 (load_word out 0);
     match true with
       | _ when 0 < reason         -> text_limit + 1
       | _ when text_limit < total -> text_limit + 1
@@ -190,7 +192,7 @@ let render_hole : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> rendering -> u
         | unseen -> match number_room v value with
           | room_left  -> sum + number_count v value * 10 + get (v, value + 1)
           | room_spent -> text_limit + 1
-        | shown  -> (
+        | _ -> (
           let _ := print_number v out value;
           sum
         )
@@ -202,7 +204,7 @@ let render_truth : bytes -> u32 -> u32 -> rendering -> u32 :=
     | unseen -> match value_first v value with
       | 1 -> sum + 4
       | _ -> sum + 5
-    | shown  -> (
+    | _ -> (
       let _ := match value_first v value with
         | 1 -> print_text "true"  0
         | _ -> print_text "false" 0;
@@ -251,12 +253,14 @@ let print_spelled : u32 -> u32 :=
     | _ when c < 32 -> print_scalar c
     | _             -> write c
 
-let print_decoded : bytes -> u32 -> u32 -> u32 :=
-  | out i stop -> match i < stop with
+let print_decoded : rendering -> bytes -> u32 -> u32 -> u32 :=
+  | pass out i stop -> match i < stop with
     | false -> 0
     | true  -> (
-      let _ := print_spelled (get (out, i));
-      print_decoded out (i + 1) stop
+      let _ := match pass with
+        | bare -> write (get (out, i))
+        | _    -> print_spelled (get (out, i));
+      print_decoded pass out (i + 1) stop
     )
 
 // A log entry prints its text bare, and a value of text in quotes. Each
@@ -265,10 +269,10 @@ let print_decoded : bytes -> u32 -> u32 -> u32 :=
 let text_renders : bytes -> bytes -> bytes -> u32 -> bool :=
   | b v out text -> opposite (text_limit < render_text b v out text 0 0 unseen)
 
-let print_entry : bytes -> bytes -> bytes -> u32 -> u32 :=
-  | b v out text -> match text_renders b v out text with
+let print_entry : bytes -> bytes -> bytes -> rendering -> u32 -> u32 :=
+  | b v out pass text -> match text_renders b v out text with
     | false -> print_unfit v (text_place b v text)
-    | true  -> render_text b v out text 0 0 shown
+    | true  -> render_text b v out text 0 0 pass
 
 let text_place : bytes -> bytes -> u32 -> u32 :=
   | b v text -> node_start b (value_first v text)
@@ -287,7 +291,7 @@ let print_quoted : bytes -> bytes -> bytes -> u32 -> u32 :=
 // other request a body or a drop by its name.
 let print_shown : bytes -> bytes -> bytes -> u32 -> u32 -> u32 :=
   | b v out request i -> match request with
-    | 76 -> print_entry b v out (event_node v i)
+    | 76 -> print_entry b v out shown (event_node v i)
     | 68 -> print_dropped b v (event_node v i)
     | _  -> print_name b v (event_kind v i) (event_name v i)
 

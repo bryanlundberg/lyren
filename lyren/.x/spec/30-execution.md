@@ -44,7 +44,7 @@ requests goes to the host, so the row `e` may name only what a host can answer:
 | In the row | What the host does |
 | --- | --- |
 | `io`, `fs.read`, `fs.write`, `process`, `clock`, `random` and `net`, the effects of its [operations](28-computation.md#operations) | It performs the operation and answers with a value. An error is an answer too. |
-| `log` | It writes each entry on a line of the output. |
+| `log` | It writes each entry on a line of the output, and what `print` and `println` give as it is, see [below](#output). |
 | `fail`, `fail t` | It names the failure on the error stream and leaves with status 1. |
 | `alloc`, `state`, `async`, `sync`, `diverge` | Nothing to answer: the program has its heap, its cells and its tasks for itself, and it may run without an end. |
 
@@ -65,6 +65,27 @@ let exit := (
 `success` is 0 and `failure n` is `n`, and the program prints nothing of its own. A
 `main` with any other result is a computation whose value the host shows, as
 `value 42`, before it leaves with 0.
+
+## Output
+
+A program writes texts with words that a file imports, `print` and `println` from
+`env.std.io` and `log` from [`env.core.effect`](17-library.md):
+
+| Call | What it writes |
+| --- | --- |
+| `println t` | The octets of `t` as they are and a line end, the octet 10 |
+| `print t` | The octets of `t` as they are |
+| `log t` | A line that spells `t` as a [literal](14-data.md) does, without the quotes, so an entry is one line whatever it holds |
+
+Each call only reads its text, a `string` or a `str`, for as long as it runs, and gives
+`()`. As a value each word is a function `string -> () / log`, which takes its string.
+The effect is `log` for all three, since the difference is in the octets alone. So no
+pure function prints, and no optimization drops, repeats or moves a call.
+
+The output has one order: that of the calls, and then the value of `main`. When a call
+returns, the system has its octets. What a program wrote before it failed stays in the
+output. A trace of the [evaluator](../../interpret/README.md) has an entry for each
+call.
 
 ## Operation preconditions
 

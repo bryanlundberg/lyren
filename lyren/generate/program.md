@@ -4,7 +4,8 @@ The [generator](README.md) writes two kinds of programs. That of a test prints
 each request, drop and heap count. This page describes the other one, which
 [lyr build](../build/next.md#native-programs) makes. It
 prints what `lyr exec` prints: each log entry on a line, spelled as a
-value's text is, and then `value` with main's value.
+value's text is, what `print` and `println` write as it is, and then `value` with main's
+value.
 
 Request `P` asks for it. The entry ends with that value and then the program:
 
@@ -60,8 +61,8 @@ Its status says how it ended, as that of `lyr exec` does:
 | 1 | `Broken rule: use of a cell that is not live` | broke a rule of the machine, which only a mistake of the generator does |
 | 3 | `Not completed: the text space is full` | reached a limit |
 
-Output waits in 64 KiB. Each log entry sends it out, so a program that stops
-later has shown its entries, and so does its end.
+Output waits in 64 KiB. Each log entry and each print sends it out, so a program
+that stops later has shown them, and so does its end.
 
 A slot serves again once it is dropped. In a program without
 [counted owners](counts.md), `slot_drop` only puts it on a list,

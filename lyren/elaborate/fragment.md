@@ -59,24 +59,24 @@ supplies `true`, `false`, `some`, `none`, `ok : t -> result t e`,
 `str.bytes`, `str.from_utf8` and `string.view` on [texts](../.x/spec/14-data.md#operations-of-the-prelude),
 `atomic.new`, `atomic.load` and
 the other operations on [atomic cells](atomics.md),
-`log : string -> () / log`, whose call reads a `str` too, `fail : a -> b / fail a`, which raises its
-input and never returns, a constructor for each integer type, such
-as `u8 : u8 -> u8` in `u8 3`, the constructors
-`f32 : f32 -> f32` and `f64 : f64 -> f64`, `checked.add`, `overflowing.add` and `saturating.add` on two integers of
-one type and the same forms of `sub` and `mul`, `ieee.equal` and `bits.equal`
-on two numbers of one floating type, [`fma`](rules.md) on three, `bits.u32`, `bits.u64`, `bits.f32` and
+`log : string -> () / log`, whose call reads a `str` too, and with an import of
+`env.core.io` `print` and `println` of the same type, `fail : a -> b / fail a`, which
+raises its input and never returns, a constructor for each integer type, such as
+`u8 : u8 -> u8` in `u8 3`, the constructors `f32 : f32 -> f32` and `f64 : f64 -> f64`,
+`checked.add`, `overflowing.add` and `saturating.add` on two integers of one type and
+the same forms of `sub` and `mul`, `ieee.equal` and `bits.equal` on two numbers of one
+floating type, [`fma`](rules.md) on three, `bits.u32`, `bits.u64`, `bits.f32` and
 `bits.f64`, which join a number and its bits, the storage words `box` and
-`box.init : a -> box a / alloc, fail oom`, `arena : u32 -> provider` and `alloc`,
-which makes a handler of a provider, the types and constructors `oom`, `zero_divisor`, `bounds`,
-`invalid_shift` and `out_of_range` of [what these fail with](effects.md), the members of `ptr`, see the [rules](rules.md), the failure
-handler `attempt` and the boundary `unsafe`. The integer types are
-`u8`, `u16`, `u32`, `u64`, `u128`, `i8`, `i16`, `i32`, `i64` and `i128`,
-and `u<width>` and `i<width>` for any other width from 1 to 65535, as in
-`u24 3` or `i7 (-64)`. Each width and sign is a type of its own.
-The floating types are `float 16`, `float 32`, `float 64` and
-`float 128`; `f32` and `f64` are short names of the middle two. `fast f32`
-is another type, and so is `fast` of each of the four, see the
-[rules](rules.md).
+`box.init : a -> box a / alloc, fail oom`, `arena : u32 -> provider` and `alloc`, which
+makes a handler of a provider, the types and constructors `oom`, `zero_divisor`,
+`bounds`, `invalid_shift` and `out_of_range` of [what these fail with](effects.md), the
+members of `ptr`, see the [rules](rules.md), the failure handler `attempt` and the
+boundary `unsafe`. The integer types are `u8`, `u16`, `u32`, `u64`, `u128`, `i8`, `i16`,
+`i32`, `i64` and `i128`, and `u<width>` and `i<width>` for any other width from 1 to
+65535, as in `u24 3` or `i7 (-64)`. Each width and sign is a type of its own. The
+floating types are `float 16`, `float 32`, `float 64` and `float 128`; `f32` and `f64`
+are short names of the middle two. `fast f32` is another type, and so is `fast` of each
+of the four, see the [rules](rules.md).
 
 An implicit input `{e : effect}` binds an effect variable, which a
 function type in the same clause may name: `(f : a -> b / e)` and the

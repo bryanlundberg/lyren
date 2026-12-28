@@ -1,5 +1,5 @@
 // Callback values, overload selection and recursive callback swaps:
-// - The prelude's log as a first-class function value string -> ().
+// - log, print and println of the prelude as function values string -> ().
 // - Multi-clause overload sets selected by an arrow domain or a numeric argument.
 // - Recursive template calls that only swap a function input for a closed
 //   top-level function of the unit.
@@ -9,47 +9,77 @@ let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
 let env.s0.mem.(bytes)
 
-let builtin_log     := 1
-
 let overload_clause := 3
 
-let is_builtin_log : bytes -> u32 -> bool :=
+// Whether a code names the synthetic declaration of log, print or println. Its value is
+// the word, which is no node.
+let is_output : bytes -> u32 -> bool :=
   | g code -> match true with
     | _ when code = 0 -> false
     | _ when syntax_node_base - 1 < code -> false
-    | _                                  -> declared_value g (code - 1) = builtin_log
+    | _                                  -> writes_text (declared_value g (code - 1))
 
-// The synthetic declaration that stands for prelude log as a value.
-let log_function : bytes -> bytes -> u32 -> u32 :=
-  | g b at -> named_function g (find_builtin_log g b (unit_count g) at + 1) at
+// The synthetic declaration that stands for such a word as a value.
+let output_function : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | g b word at -> named_function g (find_output g b word (unit_count g) at + 1) at
 
-let find_builtin_log : bytes -> bytes -> u32 -> u32 -> u32 :=
-  | g b index at -> match index < declared_count g with
-    | true  -> match declared_value g index = builtin_log with
+let find_output : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | g b word index at -> match index < declared_count g with
+    | true  -> match declared_value g index = word with
       | true  -> index
-      | false -> find_builtin_log g b (index + 1) at
+      | false -> find_output g b word (index + 1) at
     | false -> match index = generate_declaration_limit with
       | true  -> exceeded g exceeded_declarations at
       | false -> (
         let record := declaration_record index;
         let _      := clear_registers g record (record + 28);
-        let _      := store_word g (record + 4) builtin_log;
+        let _      := store_word g (record + 4) word;
         let _      := declare_meaning g index kind_function type_unit;
         let _      := store_word g 16 (index + 1);
         let _      := lower_quietly g b index;
         index
       )
 
-let emit_builtin_log : bytes -> u32 :=
-  | g -> (
-    let _ := note_effect g;
-    let _ := emit_text g "\nlet lrb_log :=\n  | (m : bytes) (v1 : u32)";
-    let _ := emit_text g " : (u32, u32) -> (\n    let _ := machine_log m v1;\n";
-    let _ := emit_text g "    (0, 0)\n  )\n";
+let emit_output : bytes -> u32 -> u32 :=
+  | g index -> (
+    let word := declared_value g index;
+    let _    := note_effect g;
+    let _    := emit_text g "\nlet lr";
+    let _    := emit_text g (output_letters g index);
+    let _    := emit_text g " :=\n  | (m : bytes) (v1 : u32) : (u32, u32) -> (\n    ";
+    let _    := emit_text g "let _ := ";
+    let _    := emit_text g (output_name word false);
+    let _    := emit_text g "v1";
+    let _    := emit_text g (output_rest word);
+    let _    := emit_text g ";\n    (0, 0)\n  )\n";
     type_unit
   )
 
-let meet_builtin_log : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+// The name of its function behind the lr and the row of an instance.
+let output_letters : bytes -> u32 -> bytes :=
+  | g index -> match declared_value g index with
+    | 101 -> "b_print"
+    | 102 -> "b_println"
+    | _   -> "b_log"
+
+// The function of the runtime that writes a text, by its key or as a part of one, and
+// what stands behind the text.
+let output_name : u32 -> bool -> bytes :=
+  | word part -> match word = 12 with
+    | true  -> match part with
+      | true  -> "log_part m"
+      | false -> "machine_log m "
+    | false -> match part with
+      | true  -> "print_part m"
+      | false -> "machine_print m "
+
+let output_rest : u32 -> bytes :=
+  | word -> match word with
+    | 101 -> " stays_open"
+    | 102 -> " ends_line"
+    | _   -> ""
+
+let meet_output : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | g b row arrow ty at -> (
     let left   := first_child b arrow;
     let target := arrow_target b arrow;
@@ -60,7 +90,7 @@ let meet_builtin_log : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
         | false -> 0
   )
 
-let fit_builtin_log : bytes -> u32 -> u32 -> u32 :=
+let fit_output : bytes -> u32 -> u32 -> u32 :=
   | g ty wanted -> match part_count g wanted = 2 with
     | false -> 0
     | true  -> match part_type g wanted 0 = type_string with
@@ -69,7 +99,7 @@ let fit_builtin_log : bytes -> u32 -> u32 -> u32 :=
         | true  -> ty
         | false -> 0
 
-let call_builtin_log : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
+let call_output : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
   | g b code argument early node -> (
     let at := node_start b node;
     match true with
@@ -122,7 +152,7 @@ let closed_unit_function : bytes -> u32 -> bool :=
     | false -> false
     | true  -> match words_of ty = 0 with
       | false -> false
-      | true  -> match is_builtin_log g (shape_code g ty) with
+      | true  -> match is_output g (shape_code g ty) with
         | true  -> true
         | false -> shape_code g ty < unit_count g + 1
 
@@ -271,7 +301,7 @@ let multi_clause : bytes -> bytes -> u32 -> bool :=
   | g b code -> match true with
     | _ when code = 0 -> false
     | _ when syntax_node_base - 1 < code -> false
-    | _ when is_builtin_log g code       -> false
+    | _ when is_output g code            -> false
     | _ when is_stored (declared_value g (code - 1)) -> false
     | _ -> 0 < next_sibling b (first_child b (code_value g code))
 

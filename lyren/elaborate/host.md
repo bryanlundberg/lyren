@@ -153,7 +153,7 @@ machine. Without one they stop at the first operation.
 | A stream other than 1 and 2 | `err 9` |
 | A started program | Has the three streams of this one and an empty environment, unless `run_command` says otherwise. An input comes from a file without a name, so the program can read it late or not at all. Its path is used as it is, without a search. One that a signal ends has the status 128 and the number of the signal |
 | A program that does not start | An `err`, never a status that the program could have given |
-| Order | An entry of `log` is written out before an operation writes |
+| Order | What `log`, `print` or `println` writes is out before an operation writes |
 | Room | The texts that a program holds and the [few that end late](../generate/runtime.md#room-of-texts) share [158 MB](../generate/program.md) with its arrays, and it says that the text space is full after that |
 
 ## How it works
