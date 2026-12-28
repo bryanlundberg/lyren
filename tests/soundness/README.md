@@ -57,6 +57,11 @@ work. It shows that the refusal comes from the rule and not from a feature that 
 missing. If one file has the name `moved_twice`, call the other one `moved_once` and
 say in its first line whose twin it is.
 
+Write a function as anywhere else: `let f : u32 -> u32 := | n -> …`, or `let f := | n -> …`
+where the checker finds the types. A type stays in the clause, as in `| (n : u32) -> …`,
+only where the attack needs a result or an effect that nothing states, so that the
+checker has to infer it.
+
 `refused` does not take every refusal. A text that does not parse, a name that nothing
 declares and a limit say nothing about an attack: `unsupported tree`, `rejected scope`,
 `limit`, and E30, E31, E32, E39 and E65 of the dependent checker. If one of them is
