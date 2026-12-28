@@ -6,7 +6,7 @@
 // dominates this one. Then nobody reads its own, which gets no code.
 //
 // early.lyr comes first. It empties the table and puts the literals of loops there,
-// which it has moved to the end of block 0.
+// which it has moved to the end of a block in front of them.
 //
 // The other literal lives longer for that. Values over a call would need the registers that
 // a function has to save, so a function that calls or uses a stream stays as it is, and only so
@@ -51,14 +51,18 @@ let {pub} function : bytes -> u32 -> u32 :=
 let {pub} begin : bytes -> u32 :=
   | b -> cells.store b count 0
 
-// Let later uses of the number of v read it, where v is a literal of block n. There are
-// no more than most_shared of them.
+// Let later uses of the number of v read it, where v is a literal of block n, unless there
+// are enough of them.
 let {pub} keep : bytes -> u32 -> u32 -> u32 :=
   | b v n -> (
     let k := cells.load b count;
-    let _ := cells.store b (shared + 4 * k) v;
-    let _ := cells.store b (shared + 4 * k + 2) n;
-    cells.store b count (k + 1)
+    match k with
+      | _ when k = most_shared -> 0
+      | _ -> (
+        let _ := cells.store b (shared + 4 * k) v;
+        let _ := cells.store b (shared + 4 * k + 2) n;
+        cells.store b count (k + 1)
+      )
   )
 
 // Whether no value has to live across a call.
@@ -75,7 +79,8 @@ let has_call : bytes -> u32 -> u32 -> u32 :=
         | _ -> 1
     )
 
-let calls_in : bytes -> u32 -> u32 -> u32 :=
+// 1 if there is a call among these instructions, and else 0.
+let {pub} calls_in : bytes -> u32 -> u32 -> u32 :=
   | b at stop -> match at with
     | _ when at = stop -> 0
     | _ -> match code.operation b at with
@@ -99,7 +104,7 @@ let blocks : bytes -> u32 -> u32 -> u32 :=
     )
 
 // A block comes behind those that dominate it, so each literal is known before its
-// uses, apart from those of early.lyr at the end of block 0.
+// uses, apart from those of early.lyr at the end of a block.
 let body : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | b n at stop v -> match at with
     | _ when at = stop -> 0
@@ -153,7 +158,7 @@ let find : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
     )
 
 // Whether an operand of block n with the literal v can read w of block `from` instead.
-// One that early.lyr moved to the end of block 0 is not known yet while that block is
+// One that early.lyr moved to the end of a block is not known yet while that block is
 // walked. Its number is higher than those of the operands there.
 let reads : bytes -> u32 -> u32 -> u32 -> u32 -> bool :=
   | b n v w from -> match v < w with

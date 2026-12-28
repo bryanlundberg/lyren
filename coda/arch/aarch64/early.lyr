@@ -1,19 +1,23 @@
-// Make a large literal of a loop in front of it.
+// Make the literals of a loop in front of it.
 //
 // Wire v2 puts a literal in front of each use, so one that a loop uses is made in every
-// turn, and alike.lyr can only share it below the first use. Block 0 comes before every
-// loop, since no edge leads to it. So one literal of each of the chosen numbers moves
-// to its end, and alike.lyr lets the uses in the loops read that one. A function with a
-// call is left alone, as there.
+// turn. A loop without a call can keep some of them in registers that calls change. So
+// they move to the end of the block that leads to the loop, see upward.lyr, and all uses
+// in the loop read one literal. Of loops in each other the outermost one without a call
+// counts, so the function can call something elsewhere.
 //
-// The move is sound, since a literal computes nothing and cannot trap. Values are
-// numbered by their places, so those between the two places change their numbers, as in
-// tests.lyr.
+// That block is the only one from outside that leads to the loop. If there are several,
+// a value could have to live across a call between them and the block above them all, so
+// only a function without any call takes that one.
+//
+// Words come first in alike.lyr too, which shares those that are left. A float has no
+// register as a literal, so the table of constants.lyr says which ones have to get one.
 //
 // The cost is bounded. A function of more than 1,024 blocks or 4,095 ways between them
-// stays as it is, so needs.lyr gets at most 4,096 more entries in its lists. At most
-// 256 ways back are noted, the search for the blocks of the loops follows 65,536 ways
-// at most, and only 32 numbers are looked at.
+// stays as it is. needs.lyr gets an entry for each literal in each block where it lives, and
+// at most 4,096 of them come from here. At most 256 ways back are noted, the search for the
+// blocks of the loops follows 65,536 ways at most and walks over as many blocks, and only 32
+// numbers of a loop are looked at.
 let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
 let env.s0.mem.(bytes)
@@ -35,13 +39,15 @@ let env.package.machine.constants
 
 let env.package.machine.tables
 
-let env.package.machine.tests
-
 let env.package.arch.forms
 
 let env.package.arch.alike
 
+let env.package.arch.wides
+
 let env.package.arch.behind.(price)
+
+let env.package.arch.upward
 
 let most_blocks   := 1024
 
@@ -53,13 +59,18 @@ let most_ways     := 4096
 
 let most_literals := 32
 
-// The most bytes of block 0. An instruction has two at least, so the index of its
-// ending still fits with the literals that come.
-let most_first := 65000
+// How many registers the literals of one loop can take. A call leaves fifteen of those for
+// words to the function and 21 of those for floats.
+let most_words   := alike.most_shared
+
+let most_floats  := 8
+
+let most_entries := 4096
 
 // The tables here end before needs.lyr begins with its own in the same room, and
-// within.lyr is done with it. A block has the number of the last loop head that it was
-// found to reach, plus one, and how many loops it is in.
+// within.lyr is done with it. A block has the last stamp that it got, and how many loops
+// it is in. The stamp is the number of a loop head and one more, and once the loops are
+// counted `most_blocks` more than that.
 let marked : u32 -> u32 :=
   | n -> tables.lists + 4 * n
 
@@ -72,25 +83,13 @@ let back : u32 -> u32 :=
 
 let back_count := tables.lists + 5120
 
-// Each number has one more than a literal of block 0 with it or 0, one more than a
-// literal in the deepest loop with it, how deep that is, and how many instructions its
-// uses in loops take. A number that was taken has none left and the depth `taken`.
+// Each number of a loop has one more than the literal that stands for it, whether it is
+// for a float, how deep its deepest use is, and how many instructions its uses take. A
+// number that moves has none left.
 let row : u32 -> u32 :=
   | k -> tables.lists + 5124 + 8 * k
 
 let row_count := tables.lists + 5380
-
-let taken     := 65535
-
-// One more than each literal that moves, in the order of their places, and how many.
-let mover : u32 -> u32 :=
-  | i -> tables.lists + 5384 + 2 * i
-
-let mover_count := tables.lists + 5392
-
-// The cells and the type of each of them, while the others move up.
-let saved : u32 -> u32 :=
-  | i -> tables.lists + 5394 + 12 * i
 
 // Whether a way leads back to a block, and the newest way into it, or 0.
 let headed : u32 -> u32 :=
@@ -109,34 +108,69 @@ let way_count := tables.lists + 11592
 let way_in : u32 -> u32 :=
   | e -> tables.lists + 11596 + 4 * e
 
+// Whether a block is in a loop whose literals have been looked at, and whether it has a
+// call: 0 if nobody has asked, 1 for none and 2 for one.
+let settled : u32 -> u32 :=
+  | n -> tables.lists + 28000 + 2 * n
+
+let calling : u32 -> u32 :=
+  | n -> tables.lists + 30048 + 2 * n
+
+// How many entries needs.lyr has already got from here.
+let entries := tables.lists + 32096
+
 // The tables have a place for each block by its number, also for one that is not
 // reached.
 let {pub} function : bytes -> u32 -> u32 -> u32 :=
   | b at reached -> (
     let _     := alike.begin b;
+    let _     := constants.keep_none b;
     let total := code.blocks b at |> cells.load b;
     match total < most_blocks + 1 with
       | false -> 0
-      | true  -> match alike.is_leaf b reached with
-        | false -> 0
-        | true  -> look b total reached
+      | true  -> look b total reached
   )
 
 let look : bytes -> u32 -> u32 -> u32 :=
   | b total reached -> (
-    let _ := cells.clear b (marked 0) (marked total);
-    let _ := cells.clear b (headed 0) (headed total);
-    let _ := cells.clear b (into   0) (into   total);
+    let _ := cells.clear b (marked  0) (marked  total);
+    let _ := cells.clear b (headed  0) (headed  total);
+    let _ := cells.clear b (into    0) (into    total);
+    let _ := cells.clear b (settled 0) (settled total);
+    let _ := cells.clear b (calling 0) (calling total);
     let _ := cells.store b back_count 0;
     let _ := cells.store b way_count  1;
+    let _ := cells.store b entries    0;
     let _ := find_ways b reached 0;
     match cells.load b back_count with
       | 0 -> 0
       | _ when cells.load b way_count = most_ways -> 0
       | _ -> match heads b reached 0 most_steps with
         | 0 -> 0
-        | _ -> choose b total reached
+        | _ -> (
+          let _    := upward.begin b;
+          let _    := cells.load b places.value_count |> constants.forget b;
+          let _    := define b reached 0;
+          let leaf := alike.is_leaf b reached;
+          let _    := loops b reached leaf 0 most_steps;
+          let _    := upward.finish b total;
+          hand_over b leaf 0
+        )
   )
+
+// Let alike.lyr have the words, up to as many as it takes, and note the floats.
+let hand_over : bytes -> bool -> u32 -> u32 :=
+  | b leaf i -> match i with
+    | _ when i = upward.total b -> 0
+    | _ -> (
+      let v := upward.number b i;
+      let _ := match homes.type b v |> marks.kind_of with
+        | 0 -> match leaf with
+          | true  -> alike.keep b v (homes.block b v)
+          | false -> 0
+        | _ -> constants.keep b v;
+      hand_over b leaf (i + 1)
+    )
 
 // Note the ways into each block, and those that lead back to a block that dominates the
 // one that they leave.
@@ -200,230 +234,340 @@ let heads : bytes -> u32 -> u32 -> u32 -> u32 :=
       let next := match cells.load b (headed n) with
         | 0 -> left
         | _ -> (
-          let _    := deeper b n;
-          let kept := latches b n 0 0;
-          follow_ways b n kept left
+          let _ := deeper b n;
+          gather b n 0 left
         );
       heads b reached (k + 1) next
-    )
-
-// The blocks that the ways back to the head leave are in its loop.
-let latches : bytes -> u32 -> u32 -> u32 -> u32 :=
-  | b head i kept -> match i with
-    | _ when i = cells.load b back_count -> kept
-    | _ -> match cells.load b (back i) = head with
-      | false -> latches b head (i + 1) kept
-      | true  -> (
-        let more := cells.load b (back i + 2) |> join b head kept;
-        latches b head (i + 1) more
-      )
-
-// Put a block into the loop of the head, unless it is there, and keep it for a look at
-// the ways into it. Return how many are kept. The head itself is never kept, so no way
-// is followed beyond it.
-let join : bytes -> u32 -> u32 -> u32 -> u32 :=
-  | b head kept n -> match n = head with
-    | true  -> kept
-    | false -> match cells.load b (marked n) = head + 1 with
-      | true  -> kept
-      | false -> (
-        let _ := cells.store b (marked n) (head + 1);
-        let _ := deeper b n;
-        let _ := cells.store b (waiting kept) n;
-        kept + 1
-      )
-
-// A block that leads to one of the loop is in the loop, too.
-let follow_ways : bytes -> u32 -> u32 -> u32 -> u32 :=
-  | b head kept left -> match kept with
-    | 0 -> left
-    | _ -> (
-      let n := cells.load b (waiting (kept - 1));
-      let e := cells.load b (into n);
-      follow_from b head e (kept - 1) left
-    )
-
-let follow_from : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | b head e kept left -> match e with
-    | 0               -> follow_ways b head kept left
-    | _ when left = 0 -> 0
-    | _ -> (
-      let more := cells.load b (way_in e) |> join b head kept;
-      let next := cells.load b (way_in e + 2);
-      follow_from b head next more (left - 1)
     )
 
 let deeper : bytes -> u32 -> u32 :=
   | b n -> cells.load b (depth n) + 1 |> cells.store b (depth n)
 
-// Find the literals that loops use, take at most as many as alike.lyr shares and move
-// those that block 0 does not have.
-let choose : bytes -> u32 -> u32 -> u32 :=
-  | b total reached -> (
-    let _     := cells.load b places.value_count |> constants.forget b;
-    let _     := cells.store b row_count   0;
-    let _     := cells.store b mover_count 0;
-    let _     := walk b reached 0;
-    let _     := take b alike.most_shared;
-    let first := match cells.load b mover_count with
-      | 0 -> 0
-      | _ -> move b total;
-    keep_those b first 0
+// Give all blocks of a loop but its head their stamp. The first time this counts the loops
+// that they are in, and `again` is 0. Return the steps that are left.
+let gather : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b head again left -> (
+    let stamp := head + 1 + again;
+    let kept  := latches b head stamp 0 0;
+    follow_ways b head stamp kept left
   )
 
-// Let alike.lyr have the literals of block 0 that stayed, under their numbers of now.
-let keep_those : bytes -> u32 -> u32 -> u32 :=
-  | b first k -> match k with
-    | _ when k = cells.load b row_count -> 0
+// The blocks that the ways back to the head leave are in its loop.
+let latches : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b head stamp i kept -> match i with
+    | _ when i = cells.load b back_count -> kept
+    | _ -> match cells.load b (back i) = head with
+      | false -> latches b head stamp (i + 1) kept
+      | true  -> (
+        let more := cells.load b (back i + 2) |> join b head stamp kept;
+        latches b head stamp (i + 1) more
+      )
+
+// Put a block into the loop of the head, unless it is there, and keep it for a look at
+// the ways into it. Return how many are kept. The head itself is never kept, so no way
+// is followed beyond it.
+let join : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b head stamp kept n -> match n = head with
+    | true  -> kept
+    | false -> match cells.load b (marked n) = stamp with
+      | true  -> kept
+      | false -> (
+        let _ := cells.store b (marked n) stamp;
+        let _ := match most_blocks < stamp with
+          | true  -> 0
+          | false -> deeper b n;
+        let _ := cells.store b (waiting kept) n;
+        kept + 1
+      )
+
+// A block that leads to one of the loop is in the loop, too.
+let follow_ways : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b head stamp kept left -> match kept with
+    | 0 -> left
     | _ -> (
-      let _ := match cells.load b (row k + 4) with
-        | deep when deep = taken -> match cells.load b (row k) with
-          | 0 -> 0
-          | w -> alike.keep b (number_now b first (w - 1)) 0
-        | _                      -> 0;
-      keep_those b first (k + 1)
+      let n := cells.load b (waiting (kept - 1));
+      let e := cells.load b (into n);
+      follow_from b head stamp e (kept - 1) left
     )
 
-// The number of a value that did not move, where `first` is the first one that the
-// moved literals have. It is not read if none has moved.
-let number_now : bytes -> u32 -> u32 -> u32 :=
-  | b first w -> match cells.load b mover_count with
-    | 0                -> w
-    | _ when w < first -> w
-    | count            -> w + movers_above b w count
+let follow_from : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b head stamp e kept left -> match e with
+    | 0               -> follow_ways b head stamp kept left
+    | _ when left = 0 -> 0
+    | _ -> (
+      let more := cells.load b (way_in e) |> join b head stamp kept;
+      let next := cells.load b (way_in e + 2);
+      follow_from b head stamp next more (left - 1)
+    )
 
-let movers_above : bytes -> u32 -> u32 -> u32 :=
-  | b w i -> match i with
-    | 0 -> 0
-    | _ when value_of b (i - 1) < w -> 0
-    | _                             -> 1 + movers_above b w (i - 1)
-
-let walk : bytes -> u32 -> u32 -> u32 :=
+let define : bytes -> u32 -> u32 -> u32 :=
   | b reached k -> match k with
     | _ when k = reached -> 0
     | _ -> (
       let n    := flow.nth b reached k;
       let list := flow.start b n;
       let v    := flow.first_value b n + cells.load b list;
-      let _    := body b n (code.after_list b list) (flow.ending b n) v;
-      walk b reached (k + 1)
+      let _    := define_from b (code.after_list b list) (flow.ending b n) v;
+      define b reached (k + 1)
     )
 
-let body : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | b n at stop v -> match at with
+let define_from : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b at stop v -> match at with
     | _ when at = stop -> 0
     | _ -> (
-      let op := code.operation b at;
-      let _  := match op with
-        | 0 -> (
-          let _ := constants.define b v at;
-          match n with
-            | 0 -> at_start b v
-            | _ -> 0
-        )
-        | _ when 17 < op -> 0
-        | _ -> match forms.held b at with
-          | forms.first   -> 0
-          | forms.second  -> 0
-          | forms.neither -> (
-            let _ := used b (at + 2);
-            used b (at + 4)
-          );
-      body b n (code.after b at) stop (v + code.defined b at)
+      let _ := match code.operation b at with
+        | 0 -> constants.define b v at
+        | _ -> 0;
+      define_from b (code.after b at) stop (v + code.defined b at)
     )
 
-let is_large : bytes -> u32 -> bool :=
-  | b v -> match constants.is_known b v with
-    | false -> false
-    | true  -> alike.is_large (constants.low b v) (constants.high b v)
-
-// The row of the number of a literal, which is new if there is room, or most_literals.
-let row_of : bytes -> u32 -> u32 -> u32 :=
-  | b v k -> match k with
-    | _ when k = cells.load b row_count -> match k with
-      | _ when k = most_literals -> k
-      | _ -> (
-        let _ := cells.store4 b (row k) 0;
-        let _ := cells.store4 b (row k + 4) 0;
-        let _ := cells.store b row_count (k + 1);
-        k
-      )
+// The head of a loop comes before those of the loops inside of it, so the outermost loop
+// without a call is found first. The blocks that a head dominates follow it, and the whole
+// loop is among them.
+let loops : bytes -> u32 -> bool -> u32 -> u32 -> u32 :=
+  | b reached leaf k left -> match k with
+    | _ when k = reached -> 0
+    | _ when left = 0    -> 0
     | _ -> (
-      let has := match cells.load b (row k) with
-        | 0 -> cells.load b (row k + 2)
-        | w -> w;
-      match alike.is_equal b (has - 1) v with
-        | true  -> k
-        | false -> row_of b v (k + 1)
+      let n    := flow.nth b reached k;
+      let next := match cells.load b (headed n) with
+        | 0 -> left
+        | _ when 0 < cells.load b (settled n) -> left
+        | _ -> (
+          let _     := cells.store b (marked n) (n + 1 + most_blocks);
+          let rest  := gather b n most_blocks left;
+          let below := flow.weight b n;
+          match rest < below + 1 with
+            | true  -> 0
+            | false -> (
+              let _ := loop b reached leaf n k (k + below);
+              rest - below
+            )
+        );
+      loops b reached leaf (k + 1) next
     )
 
-// Only a word serves here. A float of block 0 can have the same bits, but it has a
-// register of another kind. This runs before nans.lyr, so only the type tells which.
-let at_start : bytes -> u32 -> u32 :=
-  | b v -> match homes.type b v |> marks.kind_of with
-    | kind when kind = marks.word -> word_at_start b v
-    | _                           -> 0
+let is_in : bytes -> u32 -> u32 -> bool :=
+  | b head n -> cells.load b (marked n) = head + 1 + most_blocks
 
-// The row has no literal yet if it is new, so one of the two is noted right after.
-let word_at_start : bytes -> u32 -> u32 :=
-  | b v -> match is_large b v with
+let loop : bytes -> u32 -> bool -> u32 -> u32 -> u32 -> u32 :=
+  | b reached leaf head k stop -> match is_quiet b reached leaf head k stop with
     | false -> 0
-    | true  -> match row_of b v 0 with
-      | k when k = most_literals -> 0
-      | k -> match cells.load b (row k) with
-        | 0 -> cells.store b (row k) (v + 1)
-        | _ -> 0
+    | true  -> match cells.load b (into head) |> door b head 0 with
+      | 0 -> match leaf with
+        | false -> 0
+        | true  -> (
+          let to := flow.parent b head;
+          settle b reached head to k stop (flow.weight b to)
+        )
+      | n -> settle b reached head (n - 1) k stop (stop - k)
 
-let used : bytes -> u32 -> u32 :=
-  | b place -> (
-    let v := cells.load b place;
-    match is_large b v with
-      | false -> 0
-      | true  -> match homes.block b v |> depth |> cells.load b with
-        | 0    -> 0
-        | deep -> match row_of b v 0 with
-          | k when k = most_literals -> 0
-          | k -> note b k v deep
+// The one block outside of the loop that leads to its head and one more, or 0. If a way back
+// to the head has not been noted, it counts as a second one.
+let door : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b head found e -> match e with
+    | 0 -> found
+    | _ -> (
+      let n    := cells.load b (way_in e);
+      let next := cells.load b (way_in e + 2);
+      match is_in b head n with
+        | true  -> door b head found next
+        | false -> match found with
+          | 0 -> door b head (n + 1) next
+          | _ when found = n + 1 -> door b head found next
+          | _                    -> 0
+    )
+
+let is_quiet : bytes -> u32 -> bool -> u32 -> u32 -> u32 -> bool :=
+  | b reached leaf head k stop -> match k with
+    | _ when k = stop -> true
+    | _ when leaf     -> true
+    | _ -> (
+      let n := flow.nth b reached k;
+      match is_in b head n with
+        | false -> is_quiet b reached leaf head (k + 1) stop
+        | true  -> match has_call b n with
+          | 2 -> false
+          | _ -> is_quiet b reached leaf head (k + 1) stop
+    )
+
+let has_call : bytes -> u32 -> u32 :=
+  | b n -> match cells.load b (calling n) with
+    | 0    -> (
+      let from := flow.start b n |> code.after_list b;
+      let says := 1 + alike.calls_in b from (flow.ending b n);
+      let _    := cells.store b (calling n) says;
+      says
+    )
+    | says -> says
+
+// Look for the literals of a loop, send the best to the block in front of it, and let all
+// uses of their numbers in the loop read them. They live in so many blocks at most.
+let settle : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b reached head to k stop span -> (
+    let _     := cells.store b row_count 0;
+    let _     := each_block b reached head to k stop;
+    let taken := cells.load b entries;
+    let room  := (most_entries - taken) / span;
+    let first := take b to 0 (least most_words room);
+    let more  := least most_floats (room - first) |> take b to 1;
+    let _     := cells.store b entries (taken + (first + more) * span);
+    let _     := cells.store b (settled head) 2;
+    each_block b reached head to k stop
   )
 
+let least : u32 -> u32 -> u32 :=
+  | x y -> match x < y with
+    | true  -> x
+    | false -> y
+
+// Note the uses in the blocks of the loop. Once the head is settled let them read the
+// literals that move.
+let each_block : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b reached head to k stop -> match k with
+    | _ when k = stop -> 0
+    | _ -> (
+      let n := flow.nth b reached k;
+      let _ := match is_in b head n with
+        | false -> 0
+        | true  -> (
+          let _ := match n with
+            | _ when n = head -> 0
+            | _               -> cells.store b (settled n) 1;
+          let from := flow.start b n |> code.after_list b;
+          let ends := cells.load b (settled head) = 2;
+          body b head to n ends from (flow.ending b n)
+        );
+      each_block b reached head to (k + 1) stop
+    )
+
+let body : bytes -> u32 -> u32 -> u32 -> bool -> u32 -> u32 -> u32 :=
+  | b head to n ends at stop -> match at with
+    | _ when at = stop -> 0
+    | _ -> (
+      let _ := match code.form b at with
+        | words.pair -> match forms.held b at with
+          | forms.first   -> 0
+          | forms.second  -> 0
+          | forms.neither -> each b head to n ends (at + 2) (at + 6)
+        | words.on_floats -> each b head to n ends (at + 2) (code.after b at)
+        | _               -> 0;
+      body b head to n ends (code.after b at) stop
+    )
+
+let each : bytes -> u32 -> u32 -> u32 -> bool -> u32 -> u32 -> u32 :=
+  | b head to n ends place stop -> match place with
+    | _ when place = stop -> 0
+    | _ -> (
+      let v := cells.load b place;
+      let _ := match is_literal_of b head v with
+        | false -> 0
+        | true  -> seen b to n ends place v;
+      each b head to n ends (place + 2) stop
+    )
+
+let seen : bytes -> u32 -> u32 -> bool -> u32 -> u32 -> u32 :=
+  | b to n ends place v -> match ends with
+    | false -> used b to n v
+    | true  -> redirect b place v
+
+let is_literal_of : bytes -> u32 -> u32 -> bool :=
+  | b head v -> match constants.is_known b v with
+    | false -> false
+    | true  -> homes.block b v |> is_in b head
+
+// 1 for the literal of a float.
+let side : bytes -> u32 -> u32 :=
+  | b v -> match homes.type b v |> marks.kind_of with
+    | 0 -> 0
+    | _ -> 1
+
+// How many instructions a use of a literal takes, or 0 if the loop gains nothing from a
+// register. A float needs one more than its bits, but a zero and a short one do not.
+let cost : bytes -> u32 -> u32 :=
+  | b v -> (
+    let low  := constants.low  b v;
+    let high := constants.high b v;
+    match homes.type b v |> marks.kind_of with
+      | 0 -> match alike.is_large low high with
+        | true  -> price low high
+        | false -> 0
+      | kind when kind = marks.vector -> 0
+      | kind -> match low + high with
+        | 0 when low = 0 -> 0
+        | _ -> match wides.short_of (kind - 1) low high with
+          | 256 -> 1 + price low high
+          | _   -> 0
+  )
+
+// The row of the number of a literal, which is the first free one if there is none.
+let row_of : bytes -> u32 -> u32 -> u32 :=
+  | b v k -> match k with
+    | _ when k = cells.load b row_count -> k
+    | _ -> match cells.load b (row k + 2) = side b v with
+      | false -> row_of b v (k + 1)
+      | true  -> match alike.is_equal b (cells.load b (row k) - 1) v with
+        | true  -> k
+        | false -> row_of b v (k + 1)
+
+let used : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b to n v -> match cost b v with
+    | 0    -> 0
+    | more -> match upward.can_go b (constants.definition b v) to with
+      | false -> 0
+      | true  -> match row_of b v 0 with
+        | k when k = most_literals -> 0
+        | k -> (
+          let _ := start b k v;
+          cells.load b (depth n) |> note b k more
+        )
+
+// Begin row k for the literal v, unless there is one.
+let start : bytes -> u32 -> u32 -> u32 :=
+  | b k v -> match k with
+    | _ when k < cells.load b row_count -> 0
+    | _ -> (
+      let _ := cells.store b (row k) (v + 1);
+      let _ := side b v |> cells.store b (row k + 2);
+      let _ := cells.store4 b (row k + 4) 0;
+      cells.store b row_count (k + 1)
+    )
+
 let note : bytes -> u32 -> u32 -> u32 -> u32 :=
-  | b k v deep -> (
+  | b k more deep -> (
     let _ := match cells.load b (row k + 4) < deep with
       | false -> 0
-      | true  -> (
-        let _ := cells.store b (row k + 2) (v + 1);
-        cells.store b (row k + 4) deep
-      );
+      | true  -> cells.store b (row k + 4) deep;
     let saves := cells.load b (row k + 6);
-    let more  := price (constants.low b v) (constants.high b v);
     match saves + more < 65536 with
       | false -> 0
       | true  -> cells.store b (row k + 6) (saves + more)
   )
 
-// Take the numbers of the deepest loops first and then those that take the most there.
-let take : bytes -> u32 -> u32 :=
-  | b left -> match left with
+// Take the numbers of the deepest loops first and then those that take the most there, up
+// to so many. Return how many there are.
+let take : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b to for_floats left -> match left with
     | 0 -> 0
-    | _ -> match best b 0 most_literals with
+    | _ when upward.total b = upward.most -> 0
+    | _ -> match best b for_floats 0 most_literals with
       | k when k = most_literals -> 0
       | k -> (
-        let _ := cells.store b (row k + 4) taken;
         let _ := cells.store b (row k + 6) 0;
-        let _ := match cells.load b (row k) with
-          | 0 -> add_mover b (cells.load b (row k + 2)) (cells.load b mover_count)
-          | _ -> 0;
-        take b (left - 1)
+        let _ := upward.send b (cells.load b (row k) - 1) to;
+        1 + take b to for_floats (left - 1)
       )
 
-let best : bytes -> u32 -> u32 -> u32 :=
-  | b k found -> match k with
+let best : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b for_floats k found -> match k with
     | _ when k = cells.load b row_count -> found
     | _ -> (
       let next := match cells.load b (row k + 6) with
         | 0 -> found
-        | _ -> first_of b k found;
-      best b (k + 1) next
+        | _ -> match cells.load b (row k + 2) = for_floats with
+          | true  -> first_of b k found
+          | false -> found;
+      best b for_floats (k + 1) next
     )
 
 let first_of : bytes -> u32 -> u32 -> u32 :=
@@ -442,206 +586,9 @@ let is_before : bytes -> u32 -> u32 -> bool :=
       | _                   -> other < deep
   )
 
-// Put a literal among those that move, which stay in the order of their numbers.
-let add_mover : bytes -> u32 -> u32 -> u32 :=
-  | b w i -> match i with
-    | 0 -> (
-      let _ := cells.store b (mover 0) w;
-      cells.load b mover_count + 1 |> cells.store b mover_count
-    )
-    | _ -> match w < cells.load b (mover (i - 1)) with
-      | true  -> (
-        let _ := cells.load b (mover (i - 1)) |> cells.store b (mover i);
-        add_mover b w (i - 1)
-      )
-      | false -> (
-        let _ := cells.store b (mover i) w;
-        cells.load b mover_count + 1 |> cells.store b mover_count
-      )
-
-let value_of : bytes -> u32 -> u32 :=
-  | b i -> cells.load b (mover i) - 1
-
-let place_of : bytes -> u32 -> u32 :=
-  | b i -> value_of b i |> constants.definition b
-
-let length_of : bytes -> u32 -> u32 :=
-  | b i -> (
-    let at := place_of b i;
-    code.after b at - at
-  )
-
-// Move the literals to the end of block 0, but in front of a comparison that its switch
-// reads, so tests.lyr finds nothing to mend there. Return the number of the first one.
-let move : bytes -> u32 -> u32 :=
-  | b total -> (
-    let list    := flow.start b 0;
-    let v       := flow.first_value b 0 + cells.load b list;
-    let last    := flow.ending b 0;
-    let subject := match code.finish b last with
-      | words.switch   -> cells.load b (last + 2)
-      | words.return   -> places.value_room
-      | words.jump     -> places.value_room
-      | words.tail     -> places.value_room
-      | words.trap     -> places.value_room
-      | words.tail_ref -> places.value_room
-      | words.endless  -> places.value_room;
-    let start := code.after_list b list;
-    match last - start < most_first with
-      | false -> (
-        let _ := cells.store b mover_count 0;
-        0
-      )
-      | true  -> (
-        let (to, first) := find_end b start last v subject;
-        let _ := move_to b total to first;
-        first
-      )
-  )
-
-// The place in front of which the literals go, and the number of the first one there.
-let find_end : bytes -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
-  | b at stop v subject -> match at with
-    | _ when at = stop   -> (at, v)
-    | _ when v = subject -> match code.operation b at with
-      | op when op - words.first_comparison < 4 -> (at, v)
-      | _ -> find_end b (code.after b at) stop (v + code.defined b at) subject
-    | _ -> find_end b (code.after b at) stop (v + code.defined b at) subject
-
-let move_to : bytes -> u32 -> u32 -> u32 -> u32 :=
-  | b total to first -> (
-    let count  := cells.load b mover_count;
-    let length := save b 0 count 0;
-    let last   := value_of b (count - 1);
-    let _      := follow b 1 total count;
-    let _      := flow.ending b 0 + length |> set_block b 0 (flow.start b 0);
-    let _      := renumber b first last count;
-    let _      := open_up b count to 0;
-    let _      := put_back b 0 count to first;
-    tests.rename b 0 total
-  )
-
-// Keep the cells and the type of each literal. Return how many bytes they have.
-let save : bytes -> u32 -> u32 -> u32 -> u32 :=
-  | b i count length -> match i with
-    | _ when i = count -> length
-    | _ -> (
-      let at   := place_of b i;
-      let span := length_of b i;
-      let _    := cells.copy b at (at + span) (saved i);
-      let _    := value_of b i |> homes.type b |> cells.store b (saved i + 10);
-      save b (i + 1) count (length + span)
-    )
-
-// How many bytes the literals from place x on have, and how many there are.
-let behind : bytes -> u32 -> u32 -> (u32, u32) :=
-  | b x i -> match i with
-    | 0 -> (0, 0)
-    | _ -> match place_of b (i - 1) < x with
-      | true  -> (0, 0)
-      | false -> (
-        let (cells_of, count) := behind b x (i - 1);
-        (cells_of + length_of b (i - 1), count + 1)
-      )
-
-// Say where the blocks behind block 0 are now, while the literals are where they were.
-let follow : bytes -> u32 -> u32 -> u32 -> u32 :=
-  | b n total count -> match n with
-    | _ when n = total -> 0
-    | _ -> (
-      let start := flow.start  b n;
-      let last  := flow.ending b n;
-      let (to, values) := behind b start count;
-      let (end_to, _)  := behind b last count;
-      let v := flow.first_value b n;
-      let _ := set_block b n (start + to) (last + end_to);
-      let _ := flow.set_first_value b n (v + values);
-      follow b (n + 1) total count
-    )
-
-// flow.lyr sets a row only as a whole, which clears the first value.
-let set_block : bytes -> u32 -> u32 -> u32 -> u32 :=
-  | b n start last -> (
-    let v := flow.first_value b n;
-    let _ := flow.set b n start last (flow.tree b n) (flow.weight b n);
-    flow.set_first_value b n v
-  )
-
-// Give the values from the first new place to the last old one their new numbers, in
-// the table of homes.lyr and in that of tests.lyr. From the last one on, no row is
-// written over before it is read. The literals are still where they were.
-let renumber : bytes -> u32 -> u32 -> u32 -> u32 :=
-  | b first last count -> (
-    let _ := tests.forget b;
-    let _ := others b first (last + 1) count 0;
-    literals b first 0 count
-  )
-
-// The values below v that do not move, where `past` literals have v or a higher number.
-let others : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | b first v count past -> match v with
-    | _ when v = first -> 0
-    | _ -> (
-      let old   := v - 1;
-      let moves := match past < count with
-        | false -> false
-        | true  -> value_of b (count - 1 - past) = old;
-      match moves with
-        | true  -> others b first old count (past + 1)
-        | false -> (
-          let to := old + past;
-          let _  := homes.set b to (homes.block b old) (homes.type b old);
-          let _  := cells.store b (tests.renamed old) (to + 1);
-          others b first old count past
-        )
-    )
-
-let literals : bytes -> u32 -> u32 -> u32 -> u32 :=
-  | b first i count -> match i with
-    | _ when i = count -> 0
-    | _ -> (
-      let _ := cells.store b (value_of b i |> tests.renamed) (first + i + 1);
-      let _ := cells.load b (saved i + 10) |> homes.set b (first + i) 0;
-      literals b first (i + 1) count
-    )
-
-// Make room in front of `to` by moving each stretch between two literals up by the
-// length of those behind it, the last one first. Where each literal is comes from the
-// table of constants.lyr, which keeps the old places.
-let open_up : bytes -> u32 -> u32 -> u32 -> u32 :=
-  | b i to by -> match i with
-    | 0 -> 0
-    | _ -> (
-      let at     := place_of b (i - 1);
-      let length := code.after b at - at;
-      let up     := by + length;
-      let from   := match i with
-        | 1 -> to
-        | _ -> place_of b (i - 2) |> code.after b;
-      let _ := shift b from at up;
-      open_up b (i - 1) to up
-    )
-
-// Copy the cells from `from` to `stop` to the place `by` bytes further on, which can be
-// among them.
-let shift : bytes -> u32 -> u32 -> u32 -> u32 :=
-  | b from stop by -> match stop - from with
-    | 0 -> 0
-    | 2 -> cells.load b from |> cells.store b (from + by)
-    | _ -> (
-      let _ := cells.load4 b (stop - 4) |> cells.store4 b (stop - 4 + by);
-      shift b from (stop - 4) by
-    )
-
-let put_back : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | b i count to first -> match i with
-    | _ when i = count -> 0
-    | _ -> (
-      let kind := saved i |> code.type b;
-      let span := match kind with
-        | 0 -> 6
-        | _ -> 10;
-      let next := cells.copy b (saved i) (saved i + span) to;
-      let _    := alike.keep b (first + i) 0;
-      put_back b (i + 1) count next first
-    )
+let redirect : bytes -> u32 -> u32 -> u32 :=
+  | b place v -> match row_of b v 0 with
+    | k when k = cells.load b row_count -> 0
+    | k -> match cells.load b (row k + 6) with
+      | 0 -> cells.load b (row k) - 1 |> cells.store b place
+      | _ -> 0

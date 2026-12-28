@@ -1,0 +1,261 @@
+// Move literals to the ends of blocks above them.
+//
+// The move is sound, since a literal computes nothing and cannot trap. All cells between
+// the old place of a literal and its new one move up by its length, and all values between
+// them get a number one higher, since values are numbered by their places. Many literals
+// move at once: one walk from the last place down to the first moves each stretch between
+// two of these places, and each only once.
+//
+// A new place always comes before the old one, so no stretch ever moves down, and the walk
+// writes over nothing that it still has to read.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes)
+let env.package.graph.places
+
+let env.package.graph.cells
+
+let env.package.graph.words
+
+let env.package.graph.code
+
+let env.package.graph.flow
+
+let env.package.graph.homes
+
+let env.package.machine.constants
+
+let env.package.machine.tables
+
+let env.package.machine.tests
+
+let {pub} most := 32
+
+// The tables stand behind those of early.lyr, and needs.lyr begins with its own in the same
+// room only later. Each literal has its old place and its new one in four bytes each, then
+// its old number, the number of the first value behind its new place, its new block, its
+// length, its type and how far it has come, and then its cells.
+let row : u32 -> u32 :=
+  | i -> tables.lists + 40960 + 32 * i
+
+let count := tables.lists + 40956
+
+let {pub} begin : bytes -> u32 :=
+  | b -> cells.store b count 0
+
+let {pub} total : bytes -> u32 :=
+  | b -> cells.load b count
+
+let old_place : bytes -> u32 -> u32 :=
+  | b i -> cells.load4 b (row i)
+
+let new_place : bytes -> u32 -> u32 :=
+  | b i -> cells.load4 b (row i + 4)
+
+let old_value : bytes -> u32 -> u32 :=
+  | b i -> cells.load b (row i + 8)
+
+let new_value : bytes -> u32 -> u32 :=
+  | b i -> cells.load b (row i + 10)
+
+let block : bytes -> u32 -> u32 :=
+  | b i -> cells.load b (row i + 12)
+
+let length : bytes -> u32 -> u32 :=
+  | b i -> cells.load b (row i + 14)
+
+let state : u32 -> u32 :=
+  | i -> row i + 18
+
+let saved : u32 -> u32 :=
+  | i -> row i + 20
+
+// How far a literal has come: it still stands at its old place, its place is free, or it
+// has its new one. After that this cell has two more than its new number.
+let waits   := 0
+
+let is_away := 1
+
+// Whether a literal at this place could go to the end of block n. The index of an ending
+// fits in two bytes, also with every literal in front of it.
+let {pub} can_go : bytes -> u32 -> u32 -> bool :=
+  | b at n -> (
+    let last := flow.ending b n;
+    match last < at with
+      | false -> false
+      | true  -> last - flow.start b n < most_cells
+  )
+
+let most_cells := 65000
+
+// Send the literal v to the end of block n, but in front of a comparison that its switch
+// reads, so tests.lyr finds nothing to mend there. There has to be room for it.
+let {pub} send : bytes -> u32 -> u32 -> u32 :=
+  | b v n -> (
+    let i    := total b;
+    let at   := constants.definition b v;
+    let stop := code.after b at;
+    let list := flow.start  b n;
+    let last := flow.ending b n;
+    let (to, next) := find_end b (code.after_list b list) last
+      (flow.first_value b n + cells.load b list) (subject_of b last);
+    let _ := cells.store4 b (row i) at;
+    let _ := cells.store4 b (row i + 4)  to;
+    let _ := cells.store  b (row i + 8)  v;
+    let _ := cells.store  b (row i + 10) next;
+    let _ := cells.store  b (row i + 12) n;
+    let _ := cells.store b (row i + 14) (stop - at);
+    let _ := homes.type b v |> cells.store b (row i + 16);
+    let _ := cells.store b (state i) waits;
+    let _ := cells.copy b at stop (saved i);
+    cells.store b count (i + 1)
+  )
+
+// The value that a switch reads, or a number that no value has.
+let subject_of : bytes -> u32 -> u32 :=
+  | b last -> match code.finish b last with
+    | words.switch   -> cells.load b (last + 2)
+    | words.return   -> places.value_room
+    | words.jump     -> places.value_room
+    | words.tail     -> places.value_room
+    | words.trap     -> places.value_room
+    | words.tail_ref -> places.value_room
+    | words.endless  -> places.value_room
+
+let find_end : bytes -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | b at stop v subject -> match at with
+    | _ when at = stop   -> (at, v)
+    | _ when v = subject -> match code.operation b at with
+      | op when op - words.first_comparison < 4 -> (at, v)
+      | _ -> find_end b (code.after b at) stop (v + code.defined b at) subject
+    | _ -> find_end b (code.after b at) stop (v + code.defined b at) subject
+
+// Move them all, in a function with so many blocks.
+let {pub} finish : bytes -> u32 -> u32 :=
+  | b blocks -> match total b with
+    | 0 -> 0
+    | _ -> (
+      let _ := tests.forget b;
+      let _ := follow b 0 blocks;
+      let (at, v) := top b 0 0 0;
+      let _ := walk b at v 0 0;
+      tests.rename b 0 blocks
+    )
+
+// The number that literal i has now.
+let {pub} number : bytes -> u32 -> u32 :=
+  | b i -> cells.load b (state i) - 2
+
+// Say where the blocks will be. Values and cells move together, so the places say for both
+// which literals pass the start of a block.
+let follow : bytes -> u32 -> u32 -> u32 :=
+  | b n blocks -> match n with
+    | _ when n = blocks -> 0
+    | _ -> (
+      let start := flow.start       b n;
+      let last  := flow.ending      b n;
+      let v     := flow.first_value b n;
+      let (up, more) := passed b start 0 0 0;
+      let (further, _) := passed b last 0 0 0;
+      let _ := match up + further with
+        | 0 -> 0
+        | _ -> (
+          let over := flow.tree b n;
+          let _    := flow.set b n (start + up) (last + further) over (flow.weight b n);
+          flow.set_first_value b n (v + more)
+        );
+      follow b (n + 1) blocks
+    )
+
+// How many bytes the literals have that pass a place, and how many these are.
+let passed : bytes -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | b at i up more -> match i with
+    | _ when i = total b        -> (up, more)
+    | _ when at < new_place b i -> passed b at (i + 1) up more
+    | _ when at < old_place b i -> passed b at (i + 1) (up + length b i) (more + 1)
+    | _                         -> passed b at (i + 1) up more
+
+// The place behind the last literal, and the number of the value there.
+let top : bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | b i at v -> match i with
+    | _ when i = total b -> (at, v)
+    | _ -> (
+      let end := old_place b i + length b i;
+      match at < end with
+        | true  -> top b (i + 1) end (old_value b i + 1)
+        | false -> top b (i + 1) at v
+    )
+
+// Everything from a place on stands where it will be, and so do the values from v on. What
+// comes before that has to move up by so many bytes and so many numbers.
+let walk : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b at v up more -> match highest b 0 most 0 with
+    | i when i = most -> 0
+    | i -> match cells.load b (state i) with
+      | waiting when waiting = waits -> (
+        let end  := old_place b i + length b i;
+        let next := old_value b i;
+        let _    := raise b end at up;
+        let _    := renumber b (next + 1) v more;
+        let _    := cells.store b (state i) is_away;
+        walk b (old_place b i) next (up + length b i) (more + 1)
+      )
+      | _ -> (
+        let to   := new_place b i;
+        let next := new_value b i;
+        let _    := raise b to at up;
+        let _    := renumber b next v more;
+        let less := up - length b i;
+        let _    := cells.copy b (saved i) (saved i + length b i) (to + less);
+        let own  := next + more - 1;
+        let kind := cells.load b (row i + 16);
+        let _    := homes.set b own (block b i) kind;
+        let _    := cells.store b (old_value b i |> tests.renamed) (own + 1);
+        let _    := cells.store b (state i) (own + 2);
+        walk b to next less (more - 1)
+      )
+
+// The literal with the last place that the walk comes to next, or `most` at the end. Of two
+// that go to the same place the later one comes first. One that goes to where another one
+// ends comes before that, so places count twice here and a new one has one more.
+let highest : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b i found best -> match i with
+    | _ when i = total b -> found
+    | _ -> (
+      let here := match cells.load b (state i) with
+        | 0 -> 2 * (old_place b i + length b i)
+        | 1 -> 2 * new_place b i + 1
+        | _ -> 0;
+      match here with
+        | 0 -> highest b (i + 1) found best
+        | _ when here < best -> highest b (i + 1) found best
+        | _                  -> highest b (i + 1) i     here
+    )
+
+// Copy the cells from `from` to `stop` to the place `by` bytes further on, which can be
+// among them.
+let raise : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b from stop by -> match by with
+    | 0 -> 0
+    | _ -> match stop - from with
+      | 0 -> 0
+      | 2 -> cells.load b from |> cells.store b (from + by)
+      | _ -> (
+        let _ := cells.load4 b (stop - 4) |> cells.store4 b (stop - 4 + by);
+        raise b from (stop - 4) by
+      )
+
+// Give the values from v to `stop` higher numbers, in the table of homes.lyr and in that of
+// tests.lyr. No row is written over before it is read, since the last one goes first.
+let renumber : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b v stop more -> match more with
+    | 0 -> 0
+    | _ -> match stop with
+      | _ when stop = v -> 0
+      | _ -> (
+        let old := stop - 1;
+        let to  := old + more;
+        let _   := homes.set b to (homes.block b old) (homes.type b old);
+        let _   := cells.store b (tests.renamed old) (to + 1);
+        renumber b v old more
+      )

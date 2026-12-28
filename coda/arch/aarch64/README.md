@@ -49,10 +49,13 @@ register of the first one. A function with a call keeps them apart, since the va
 need a register that the function has to save. At most four literals of a function are shared.
 
 A literal that a loop uses would still be made in every turn. So [early.lyr](early.lyr) first
-moves one of each such number to the end of block 0, which comes before every loop, since no
-edge leads to it. It takes the numbers of the deepest loops first and then those whose
-uses take the most instructions, and they count against the same four. A function of more than 1,024 blocks or 4,095
-edges stays as it is.
+looks for the outermost loops without a call, also in a function that calls something elsewhere.
+It moves one literal of each number to the end of the block that leads to the loop, see
+[upward.lyr](upward.lyr), and all uses in the loop read that one. If several blocks lead to it,
+only a function without any call takes the block above them all, since a value would have to live
+across a call elsewhere. A loop gets up to four registers for words and eight for the literals of
+floats, first for the numbers of its deepest loops and then for those whose uses take the most
+instructions. A function of more than 1,024 blocks or 4,095 edges stays as it is.
 
 `and`, `or` and `xor` hold a literal in themselves if it is a run of ones that repeats, as
 `0x00ff00ff`, `0x7f7f7f7f` or `0xfffffff0`. [patterns.lyr](patterns.lyr) finds the 12 bits
@@ -647,6 +650,7 @@ The programs for this processor are in [targets](../../targets/README.md#program
 | [alike.lyr](alike.lyr) | Literals that are made once for several uses |
 | [behind.lyr](behind.lyr) | Literals of 64 bits that stand behind their function |
 | [early.lyr](early.lyr) | Literals of loops that are made in front of them |
+| [upward.lyr](upward.lyr) | The move of literals to blocks above them |
 | [lower.lyr](lower.lyr) | The names of the [shared lowerer](../../machine/README.md#registers-only) |
 | [streams.lyr](streams.lyr) | The buffers for input and output |
 | [ranges.lyr](ranges.lyr) | The routines that copy and fill a range of the memory |
