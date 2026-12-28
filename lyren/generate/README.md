@@ -129,9 +129,10 @@ output and a verdict. These files follow.
 | | [main.lyr](main.lyr) is the filter. |
 
 Join both units with [join.sh](../../.x/join.sh), as the workspace builder does. The
-collect filter reads an image on standard input and writes the table: the bytes `LTD5`,
+collect filter reads an image on standard input and writes the table: the bytes `LTD6`,
 how many words a function in a place has, the numbers of declarations and of declared
-providers as words, the declaration records, the name buckets, the numbers of texts and
+providers and whether a type of the unit is a floating one as words, the declaration
+records, the name buckets, the numbers of texts and
 of their bytes as words, the text records, the text bytes, the product types of the
 constructors' fields and the types that the parameters of sums stand for, as they lie in the generator's arena. A recovered tree or
 one without declarations gives an empty table, so the generator reports it. The
