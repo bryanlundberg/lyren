@@ -5,7 +5,7 @@
 // to show that text with its preview as the type and the message below it. The server
 // words the message only for an edit that the checker accepts, and it has to offer that
 // edit. cases.lyr comes first, and pairs.lyr after this file reads the requests.
-let env.core.bool.(false, true)
+let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
 let env.s0.io.(read, write)
 let env.s0.mem.(alloc, bytes, get, put, size)
@@ -55,7 +55,7 @@ let preview_case : u32 -> u32 -> bytes -> fixture -> search :=
         | 0 -> (
           let _ := match request with
             | 80 -> put_session source at
-            | _  -> preview_shows id at preview message replies;
+            | _  -> preview_shows id source at preview message replies;
           reached
         )
         | _ -> cases_before (wanted - 1)
@@ -133,9 +133,17 @@ let quote_bytes : bytes -> bytes -> u32 -> u32 -> u32 :=
         | 34 -> write_octet out 34  (write_octet out 92 at)
         | 92 -> write_octet out 92  (write_octet out 92 at)
         | 10 -> write_octet out 110 (write_octet out 92 at)
-        | _  -> write_octet out c at;
+        | _ when c < 32 -> write_in out "\\u00" at
+          |> write_octet out (48 + c / 16)
+          |> write_octet out (hex_digit (c % 16))
+        | _             -> write_octet out c at;
       quote_bytes out text (i + 1) next
     )
+
+let hex_digit : u32 -> u32 :=
+  | n -> match n < 10 with
+    | true  -> 48 + n
+    | false -> 87 + n
 
 // The place of a text on its line, in UTF-16 units from zero.
 let place_in : bytes -> bytes -> location -> u32 -> u32 :=
@@ -143,6 +151,11 @@ let place_in : bytes -> bytes -> location -> u32 -> u32 :=
     let location (line, text) := at;
     let start  := line_start source line 0;
     let column := units_until source start (located_end source at - size text) 0;
+    point_in out line column to
+  )
+
+let point_in : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | out line column to -> (
     write_in out "{\"line\":" to
       |> decimal_in out (line - 1)
       |> write_in out ",\"character\":"
@@ -165,27 +178,99 @@ let decimal_in : bytes -> u32 -> u32 -> u32 :=
     write_octet out (48 + n % 10) tens
   )
 
-// Both replies hold what the server says for this place alone, so finding the words is
-// enough.
-let preview_shows : bytes -> location -> bytes -> bytes -> bytes -> u32 :=
-  | id at preview message replies -> (
+// Compare both complete frames after initialization and diagnostics. The location
+// in the case determines the hover span and both zero-width insertion points.
+let preview_shows : bytes -> bytes -> location -> bytes -> bytes -> bytes -> u32 :=
+  | id source at preview message replies -> (
     let location (line, text) := at;
     let shown := check_join text  (check_join " : "  preview);
     let words := check_join shown (check_join "\n\n" message);
     let out   := alloc message_size;
-    let end   := write_in out "\"id\":2,\"result\":{\"contents\":{" 0
+    let stop  := located_end source at;
+    let start := stop - size text;
+    let left  := units_until source (line_start source line 0) start 0;
+    let right := units_until source start stop left;
+    let begin := slice_text out 0 (point_in out line left  0);
+    let end   := slice_text out 0 (point_in out line right 0);
+    let span  := range_text out begin end;
+    let hover := write_in out "{\"jsonrpc\":\"2.0\",\"id\":2,\"result\":{" 0
+      |> write_in out "\"contents\":{"
       |> write_in out "\"kind\":\"plaintext\",\"value\":"
       |> quote_in out words
-      |> write_in out "}";
-    let hover := slice_text out 0 end;
-    let _    := case_require id (holds replies hover) "the editor shows something else";
-    let edit := "\"id\":3,\"result\":[{\"title\":\"Insert ";
-    let _    := case_require id (holds replies edit) "the editor offers no edit";
-    let _    := check_put id;
-    let _    := check_put " observed editor ";
-    let _    := check_put shown;
+      |> write_in out "},\"range\":"
+      |> write_in out span
+      |> write_in out "}}"
+      |> framed_reply out;
+    let grouped := needs_group source start;
+    let edits   := expected_edits out begin end preview grouped;
+    let name    := match grouped with
+      | true  -> check_join "(" (check_join shown ")")
+      | false -> shown;
+    let edit := write_in out "{\"jsonrpc\":\"2.0\",\"id\":3,\"result\":[{\"title\":" 0
+      |> quote_in out (check_join "Insert " name)
+      |> write_in out ",\"kind\":\"refactor.rewrite\",\"edit\":{\"changes\":{\"case\":["
+      |> write_in out edits
+      |> write_in out "]}}}]}"
+      |> framed_reply out;
+    let first    := find_text replies "Content-Length: " 1;
+    let _        := case_require id (first < size replies) "missing diagnostics";
+    let from     := find_text replies "Content-Length: " (first + 1);
+    let expected := check_join hover edit;
+    let same     := both (from + size expected = size replies)
+      (occurs_at replies expected from 0);
+    let _ := case_require id same "unexpected editor hover or edit";
+    let _ := check_put id;
+    let _ := check_put " observed editor ";
+    let _ := check_put shown;
     check_put ", editor pass\n"
   )
 
-let holds : bytes -> bytes -> bool :=
-  | replies words -> find_text replies words 0 < size replies
+let framed_reply : bytes -> u32 -> bytes :=
+  | out n -> (
+    let body := slice_text out 0 n;
+    let end  := write_in out "Content-Length: " 0
+      |> decimal_in out n
+      |> write_in out "\r\n\r\n";
+    check_join (slice_text out 0 end) body
+  )
+
+let range_text : bytes -> bytes -> bytes -> bytes :=
+  | out begin end -> (
+    let last := write_in out "{\"start\":" 0
+      |> write_in out begin
+      |> write_in out ",\"end\":"
+      |> write_in out end
+      |> write_in out "}";
+    slice_text out 0 last
+  )
+
+// In the supported previews a product component follows ( or a comma.
+// A separate input or the value after a label needs its own parentheses.
+let needs_group : bytes -> u32 -> bool :=
+  | source start -> match start with
+    | 0 -> true
+    | _ -> match get (source, start - 1) with
+      | 40            -> false
+      | 44            -> false
+      | c when c < 33 -> needs_group source (start - 1)
+      | _             -> true
+
+let expected_edits : bytes -> bytes -> bytes -> bytes -> bool -> bytes :=
+  | out begin end preview grouped -> (
+    let open  := range_text out begin begin;
+    let close := range_text out end   end;
+    let first := match grouped with
+      | false -> 0
+      | true  -> write_in out "{\"range\":" 0
+        |> write_in out open
+        |> write_in out ",\"newText\":\"(\"},";
+    let ty := match grouped with
+      | true  -> check_join preview ")"
+      | false -> preview;
+    let last := write_in out "{\"range\":" first
+      |> write_in out close
+      |> write_in out ",\"newText\":"
+      |> quote_in out (check_join " : " ty)
+      |> write_in out "}";
+    slice_text out 0 last
+  )

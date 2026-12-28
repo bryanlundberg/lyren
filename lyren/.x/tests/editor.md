@@ -9,9 +9,11 @@ that the [next-dialect checker](README.md#the-next-dialect-checker) found. The p
 Request `P` with a number writes what an editor sends for that case: it opens the source,
 hovers over the text of `at` and asks there for an edit. Request `Q` takes the number, the
 length of the replies and the replies. The hover has to show the text of `at`, a colon and the
-`preview`, then an empty line and the `message`. The server also has to offer an edit. It
-words the message only for an edit that the checker accepts, see [the
-server](../../lsp/README.md#types-that-a-pattern-leaves-out).
+`preview`, then an empty line and the `message`. The runner compares the complete
+hover and action frames, including the URI, UTF-16 ranges and replacement text.
+The current examples insert a type after a product component or surround a
+separate input or labeled value with parentheses. The [server](../../lsp/README.md#types-that-a-pattern-leaves-out)
+offers the edit only after checking it.
 
 With `cases`, `t`, `work` and `shard` of the [recipe](reproduce.md):
 

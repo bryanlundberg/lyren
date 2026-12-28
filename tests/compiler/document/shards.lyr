@@ -493,8 +493,42 @@ let conformance_previews : u32 -> u32 -> u32 -> u32 -> u32 :=
         let counted := append (digits (length replies)) (lf 0);
         let request := cat (literal "Q") number counted;
         let _       := out (conformance_cases cases (append request replies) shard);
+        let _       := corrupt_preview cases request replies shard;
         conformance_previews tools cases shard (case + 1)
       )
+  )
+
+// Change one byte of the replacement without changing its title or frame size.
+// A reader that checks only the hover and action title would accept this.
+let corrupt_preview : u32 -> u32 -> u32 -> u32 -> u32 :=
+  | cases request replies shard -> (
+    let data  := buffer replies;
+    let key   := "\"newText\":\"";
+    let at    := preview_field data key 0;
+    let tail  := slice replies (at + 1) (length replies);
+    let wrong := cat (slice replies 0 at) (literal "!") tail;
+    let (code, said) := conformance_output cases (cat request wrong (file shard));
+    let _   := ensure (code = 1) "The reader took a wrong editor edit.\n";
+    let why := literal "unexpected editor hover or edit\n";
+    let end := length said;
+    ensure (same (slice said (end - length why) end) why) "Another preview failure.\n"
+  )
+
+let preview_field : bytes -> bytes -> u32 -> u32 :=
+  | data key i -> match true with
+    | _ when size data < i + size key + 2        -> io_fail "Missing preview field.\n"
+    | _ when equal_chunk data i key 0 (size key) -> i + size key
+    | _                                          -> preview_field data key (i + 1)
+
+let preview_controls : u32 -> u32 :=
+  | cases -> (
+    let head  := "P0\nlet c := (id := \"INF.PAT.003\", source := \"x\\r\\n\\ty\", ";
+    let check := "check := (status := pass, checker := next, verdict := accept,), ";
+    let edit  := "editor := (status := pass, at := (line := 2, text := \"y\"), ";
+    let end   := "preview := \"u8\", message := \"test\",),)\n";
+    let body  := append (literal edit) (literal end);
+    let input := cat (literal head) (literal check) body;
+    preview_field (buffer (run_filter cases input)) "x\\u000d\\n\\u0009y" 0
   )
 
 // A program of lyren/.x/runner/ in a slot of its own, so cases.lyr and the replay,
@@ -563,6 +597,7 @@ let law_refused : u32 -> bytes -> u32 :=
 let conformance_suite : u32 -> u32 :=
   | tools -> (
     let cases    := conformance_program tools (reader_files 0) "case-check" "pairs.lyr";
+    let _        := preview_controls cases;
     let _        := law_refused cases "r096";
     let _        := law_refused cases "R09a";
     let _        := law_refused cases "R096x";
