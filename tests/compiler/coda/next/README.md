@@ -351,7 +351,8 @@ Suite 75 tests [`next_coda`](../../../../lyren/coda/README.md) end-to-end.
    mode. The case of `constant_once` has fuel for one fill of its table and not for one in
    each turn. [constant_held_programs.txt](constant_held_programs.txt) holds such loans in
    partial applications, as a library, and lends tables of texts that are joined at run
-   time.
+   time. In `constant_lent` they hold a whole array, a row, a field, a range and a record,
+   and are called after another function has used the frame.
 5. Every module in [refusals.txt](refusals.txt), in
    [partial_refusals.txt](partial_refusals.txt), which has some of partial
    applications, and in [counter_refusals.txt](counter_refusals.txt) is accepted by

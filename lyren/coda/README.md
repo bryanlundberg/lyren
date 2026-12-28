@@ -158,11 +158,13 @@ Any construct outside the supported fragment exits with status 1 and prints one
 refusal line (`unsupported <reason>@<offset>`) with no part of a module on stdout.
 
 A partial application is `unsupported memory` if it would hold a value made for a
-`ref`, `mut` or `slice` input, as in `add (box 40)` or a constant, which it may
-outlive, or an input that owns something, which nothing would drop. `lyr build` then
-uses the S0 generator where that takes the unit. Library mode has no other way.
+`ref`, `mut` or `slice` input, as in `add (box 40)`, which it may outlive, or an input
+that owns something, which nothing would drop. `lyr build` then uses the S0 generator
+where that takes the unit. Library mode has no other way.
 So is a loan of a [constant](constants.lyr) that has other words than one address, as a
 pair of an array and a number, if a second fill of its place would differ.
+A constant array has [a place that lasts](#lent-constants), so `sum table` may hold a
+loan of it. One without an array is a value made at the call, so `add five` is refused.
 
 ## Lent constants
 
