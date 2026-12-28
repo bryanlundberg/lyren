@@ -419,6 +419,7 @@ The [value programs](README.md#value-programs), output, checks and evaluation.
 | array_kinds | Elements of 64 and 8 bits, text, bools and options, and an index of `fin 2`. | `log b\n -4294967297`, `log 0 -128`, then `value 3` |
 | array_pairs | Elements that are tuples, a `fin` among their parts. | `value [(4294967296, 0x1.8p+0, (2, "4294967296")), (3, 1, (0, "b"))]` |
 | array_passed | Calls take and give arrays. | `value 339` |
+| array_empty | No labels, one row with an empty array, then one label. | `value ">found"` |
 | array_order | Elements and an index that log, and an array that no local holds. | `log note 4`, `log note 5`, `log note 7`, then `value 5` |
 | array_box_cancel | A child pauses in element three. | `heap-2 heap-1` between `log win` and `log returned`, then `value 4` |
 | array_box_exchange, array_box_option | Replace and swap move the boxes. A successful write drops the old box, and an empty option owns nothing. | `value 1245` and `value 3` |
@@ -640,12 +641,11 @@ The checker accepts attempt_moved and attempt_owner. The evaluator gives 6 and 3
 and the events come from the rules of
 [lowering](../../../lyren/generate/lowering.md).
 
-It accepts array_index, bounds, kinds, passed, order, held and frame, whose runs
-give the same values and logs, array_turns, whose run reaches limit 7, and
-array_pairs, whose run is unsupported, so the values of these two come from the
-rules. It also accepts array_arm, attempt, twice, copies and lent, whose runs give the same, and
-array_guessed and widths, which run there and whose verdicts are the generator's own. It
-rejects array_outside, length, element, mixed and word at the same offsets and
+It accepts array_index, bounds, kinds, passed, empty, order, held, frame, arm, attempt,
+twice, copies and lent. Their values and logs agree. It also accepts array_turns
+(limit 7) and array_pairs (unsupported run). Their values come from the rules.
+It accepts and runs array_guessed and widths, whose verdicts are the generator's own.
+It rejects array_outside, length, element, mixed and word at the same offsets and
 leaves the others unsupported.
 
 It accepts the programs of options, marks and fields, nominal_opened, clauses_guarded,
