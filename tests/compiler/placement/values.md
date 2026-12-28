@@ -308,7 +308,7 @@ The [value programs](README.md#value-programs), output, checks and evaluation.
 | cell_piped_fails | A piped cell waits for an argument that fails, and goes with it. | `empty!3 r-2`, and `r-1` after `log after` |
 | cell_cycle | Two functions that call each other pass a loan on, with `/ state q` after their results, 100,001 times. | `value 8` |
 | cell_hidden | A loan of a declared type named `cell`. | `value 3` |
-| cell_piped_write | A piped write whose target runs a call: the input would run first. | unsupported expression at `made` |
+| cell_piped_write | Input before target. | `log given`, `log made`, then `value 5` |
 | cell_wide | New contents that a `u32` does not hold. | rejected type at `4294967296` |
 | cell_guard | A guard that writes a cell. | unsupported expression at `bump` |
 | generic_same | Instances of `same` at text, bool and word, one calling another. | `log a`, then `value 7` |
@@ -596,10 +596,10 @@ float_mixed and float_wider at the same offsets and float_whole_quotient, and
 leaves float_pattern and float_bounded unsupported.
 
 The checker accepts cell_region, cell_second, cell_give, cell_contents, cell_named,
-cell_unmade and cell_piped, whose runs give the same values and log, and
-cell_result, cell_nested, cell_entry, cell_hidden, whose run gives 3, and
-cell_piped_write, whose run logs `given`, then `made`. It rejects cell_type,
-cell_word and cell_wide at the generator's offsets, cell_guard for effect at
+cell_unmade, cell_piped and cell_piped_write, whose runs give the same values
+and logs. It also accepts cell_result, cell_nested, cell_entry and cell_hidden,
+whose run gives 3. It rejects cell_type, cell_word and cell_wide at the
+generator's offsets, cell_guard for effect at
 `bump` and cell_loan and cell_moved for ownership at the `c` that moves, where
 the generator names the lent one. It does not read `with (alloc r)` around
 these trees, so the events of cell_owned, cell_temporary, cell_failure,
