@@ -49,6 +49,8 @@ A program meets `u32`, `some` or `log` and has to find where it comes from. So e
 word is declared once, with its type and a comment, in a module of `env.core`:
 
 ```lyren
+let env.core.universe.(type)
+
 // A value that may be missing.
 let {pub} option : type 0 -> type 0 := env.builtin.option
 

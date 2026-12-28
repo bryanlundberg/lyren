@@ -72,6 +72,7 @@ when another declaration is rejected.
 
 ```lyren
 let env.core.num.(u32)
+let env.core.universe.(type)
 
 let a : type 0 := 7
 

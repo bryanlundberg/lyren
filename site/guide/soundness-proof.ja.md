@@ -9,6 +9,7 @@
 ```lyren
 let env.core.bool.(false, true)
 let env.core.num.(nat)
+let env.core.proof.(elim)
 
 let right : ∀ (n : nat) -> n < n -> true = false :=
   | n h -> elim (| (_h : n < n) -> true = false) h

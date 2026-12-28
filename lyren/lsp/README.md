@@ -63,6 +63,7 @@ declaration and at every call. Binders have no documentation.
 ```lyren
 let env.core.bool.(bool)
 let env.core.num.(u32)
+let env.core.universe.(type)
 
 let word : type 0 := u32
 

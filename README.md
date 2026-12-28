@@ -192,6 +192,7 @@ that they agree for every pair of lengths.
 
 ```lyren
 let env.core.num.(nat, u32)
+let env.core.universe.(type)
 
 let doubled :
   ∀ {a : type 0} {m : nat} -> vec a m -> ∀ {n : nat} -> vec a n ->

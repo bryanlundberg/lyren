@@ -7,6 +7,7 @@ An input may take a function that works for every type, see what the
 ```lyren
 let env.core.bool.(bool, true)
 let env.core.num.(u32)
+let env.core.universe.(type)
 
 let use : ({a : type} -> a -> a) -> (u32, bool) :=
   | f -> (f (u32 7), f true)

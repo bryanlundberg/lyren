@@ -290,6 +290,7 @@ type-valued functions, partial application and a value-dependent domain.
 ```lyren
 let env.core.bool.(bool, false)
 let env.core.num.(u32)
+let env.core.universe.(level, type)
 
 let first : ∀ (u : level) (a b : type u) -> a -> b -> a :=
   | u a b x y -> x
@@ -319,6 +320,8 @@ function from its carrier and relation to such a type, a schema over the
 levels of both. Applying the law gives the premise or result it states.
 
 ```lyren
+let env.core.universe.(level, max, type)
+
 let symmetric : ∀ (v u : level) (a : type v) -> (a -> a -> type u) -> type (max v u) :=
   | v u a r ->
     ∀ (x y : a) -> r x y -> r y x
@@ -391,6 +394,7 @@ Braces mark an implicit input, a level or a type, as in the
 
 ```lyren
 let env.core.num.(nat)
+let env.core.universe.(level, type)
 
 let id : ∀ {u : level} {a : type u} -> a -> a :=
   | x -> x
@@ -479,6 +483,7 @@ domains. Braces mark implicit binders. The prelude supplies `nat` and
 
 ```lyren
 let env.core.num.(nat)
+let env.core.universe.(usage)
 
 let ignore :=
   | (n @ 0 : nat) -> 7

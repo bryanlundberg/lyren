@@ -56,7 +56,7 @@ The [rejected packet](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/com
 let reply : packet := (two, (7, end))
 ```
 
-Why does the checker point to `end` when the header says `two`? The [record](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/compiler/examples/dependent/transcript.txt#L25-L32) gives E37 at 24:33, with `Expected (u32, done), found done.` Substitute the header into `words n`. Two steps give `(u32, (u32, done))`. After 7 the checker still needs one word. The [accepted packet](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/compiler/examples/dependent/pairs.lyr) supplies it.
+Why does the checker point to `end` when the header says `two`? The [record](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/compiler/examples/dependent/transcript.txt#L25-L32) gives E37 at 28:33, with `Expected (u32, done), found done.` Substitute the header into `words n`. Two steps give `(u32, (u32, done))`. After 7 the checker still needs one word. The [accepted packet](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/compiler/examples/dependent/pairs.lyr) supplies it.
 
 ```lyren
 let reply : packet := (two, (7, (9, end)))

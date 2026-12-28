@@ -13,6 +13,8 @@ The trusted computing base, or TCB, consists of everything that must work correc
 A universe is a type whose elements are types. In this [accepted control](https://github.com/ubugeeei-prod/lyren/blob/main/tests/soundness/kernel/universe_above.lyr), the identity function takes an element of `type 1`. Its argument is itself a universe.
 
 ```lyren
+let env.core.universe.(type)
+
 let small : type 1 -> type 1 :=
   | (a : type 1) -> a
 

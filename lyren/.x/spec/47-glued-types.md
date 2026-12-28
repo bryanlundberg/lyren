@@ -200,6 +200,9 @@ used by the program. The rule has three parts:
    r moves in its clause (E49).
 
 ```lyren
+let env.core.proof.(elim)
+let env.core.universe.(type)
+
 let light : type 0 := (
   | on
   | off
@@ -216,6 +219,9 @@ two families over `k @ 0 : light`. It moves a function `∀ (k @ 0 : light) -> n
 the path `h k`, and that term stays. The third part is about programs such as this one:
 
 ```lyren
+let env.core.proof.(elim)
+let env.core.universe.(type)
+
 let pick : light -> type 0 -> type 0 := elim (
   | (x : light) -> type 0 -> type 0
 ) (| (t : type 0) -> t) (| (t : type 0) -> light)
@@ -240,6 +246,8 @@ the choice would do no harm. The third one refuses a pair `(p i, q i)` with eras
 The pair itself chooses nothing, but a function for any type takes it as one path:
 
 ```lyren
+let env.core.universe.(type)
+
 let along : ∀ {a : type 1} (f : a -> type 0) (x @ 0 : a) (p : x = x) -> f x = f x :=
   | f x p i -> f (p i)
 ```

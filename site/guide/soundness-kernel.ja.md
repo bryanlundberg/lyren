@@ -13,6 +13,8 @@ Lyren が証明を受理したとき，どこに誤りがあれば結論が変�
 宇宙は型を要素とする型です．[受理を期待する例](https://github.com/ubugeeei-prod/lyren/blob/main/tests/soundness/kernel/universe_above.lyr)の恒等関数は `type 1` の要素を受け取ります．ここでは引数も宇宙です．
 
 ```lyren
+let env.core.universe.(type)
+
 let small : type 1 -> type 1 :=
   | (a : type 1) -> a
 

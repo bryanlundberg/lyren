@@ -56,7 +56,7 @@ reject/failures.lyr:5:11  error[N30] The body has effects that its type does not
 let reply : packet := (two, (7, end))
 ```
 
-ヘッダーが `two` なのに，なぜ `end` に印が付くのでしょうか．[検査記録](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/compiler/examples/dependent/transcript.txt#L25-L32)では24行33列の E37 に `Expected (u32, done), found done.` とあります．`words n` にヘッダーを代入し，2段展開すると `(u32, (u32, done))` です．7 の後にもう1語必要です．[受理されるパケット](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/compiler/examples/dependent/pairs.lyr)はここに値を補っています．
+ヘッダーが `two` なのに，なぜ `end` に印が付くのでしょうか．[検査記録](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/compiler/examples/dependent/transcript.txt#L25-L32)では28行33列の E37 に `Expected (u32, done), found done.` とあります．`words n` にヘッダーを代入し，2段展開すると `(u32, (u32, done))` です．7 の後にもう1語必要です．[受理されるパケット](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/compiler/examples/dependent/pairs.lyr)はここに値を補っています．
 
 ```lyren
 let reply : packet := (two, (7, (9, end)))

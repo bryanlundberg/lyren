@@ -492,7 +492,7 @@ A law that holds for all numbers but not by counting takes induction:
 
 ```lyren
 let env.core.num.(nat)
-let env.core.proof.(refl)
+let env.core.proof.(elim, refl)
 
 let cong := opaque
   | {x y : nat} (h : x = y) (f : nat -> nat) : f x = f y ->

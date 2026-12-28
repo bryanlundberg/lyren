@@ -13,6 +13,7 @@ the [cases](../tests/README.md). No edition number or release date is implied.
 
 ```lyren
 let env.core.num.(nat, u32)
+let env.core.path.(path)
 let env.core.proof.(refl)
 
 let answer := u32 42
@@ -286,6 +287,7 @@ higher rank. No self-typed universe or unrestricted impredicative inference is n
 ```lyren
 let env.core.bool.(bool, true)
 let env.core.num.(u32)
+let env.core.universe.(type)
 
 let poly := {a : type 0} -> a -> a
 

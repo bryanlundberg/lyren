@@ -79,6 +79,9 @@ points, with a dimension `i` for the place. [Chapter 12](../../.x/spec/12-kernel
 has the contract.
 
 ```lyren
+let env.core.path.(path)
+let env.core.universe.(type)
+
 let fun_ext :
   ∀ {a : type 0} ->
     ∀ {b : a -> type 0} ->
@@ -139,6 +142,8 @@ the function `| (d : p x refl) {z : a} (h : x = z) : p z h`.
 
 ```lyren
 let env.core.num.(nat)
+let env.core.proof.(elim)
+let env.core.universe.(type)
 
 let carry : ∀ (f : nat -> type 0) (x y : nat) -> x = y -> f x -> f y :=
   | f x y h w ->
@@ -188,6 +193,7 @@ each point of the path the motive gives one type of that line.
 
 ```lyren
 let env.core.num.(nat)
+let env.core.proof.(elim)
 
 let fun_ext : ∀ (f g : nat -> nat) -> (∀ (n : nat) -> f n = g n) -> f = g :=
   | f g h -> (| i n -> h n i)
@@ -254,6 +260,9 @@ and they close a box with the point as its base. That gives one path after the o
 [with its points](../examples/dependent/compose.lyr).
 
 ```lyren
+let env.core.proof.(elim)
+let env.core.universe.(type)
+
 let along : ∀ {a : type 0} {x y : a} -> x = y -> x = y :=
   | p -> (| i -> p i)
 
@@ -286,7 +295,9 @@ equivalence is a map f with an inverse g and three proofs. They say that each y 
 from one x alone, which is g y.
 
 ```lyren full
-let env.core.proof.(refl)
+let env.core.path.(path, ua)
+let env.core.proof.(elim, refl)
+let env.core.universe.(type)
 
 let itself : ∀ (a : type 0) -> a = a :=
   | a -> (

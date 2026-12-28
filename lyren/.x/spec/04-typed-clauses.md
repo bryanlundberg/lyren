@@ -112,6 +112,7 @@ hold a type of pairs, so `(x : a, y : b x) -> c` has one input and `c` does not 
 ```lyren
 let env.core.num.(nat)
 let env.core.proof.(refl)
+let env.core.universe.(type)
 
 let apply : {a b : type 0} (f : (x : a) -> b) (x : a) -> b :=
   | f x -> f x
@@ -133,6 +134,7 @@ a definition outside:
 ```lyren
 let env.core.num.(nat)
 let env.core.proof.(refl)
+let env.core.universe.(type)
 
 let same : ∀ {a : type 0} {x : a} -> x = x := refl
 
@@ -263,6 +265,8 @@ and dependent function domains. Braces select implicit arguments.
 | `(x @ q : a)` | `{x @ q : a}` | Use the bound quantity q |
 
 ```lyren
+let env.core.universe.(usage)
+
 let apply :=
   | {q : usage} (f : (v @ q : a) -> b) (x @ q : a) -> f x
 
@@ -378,6 +382,7 @@ change behavior when later specialized by the optimizer.
 ```lyren
 let env.core.bool.(bool, false)
 let env.core.num.(u32)
+let env.core.universe.(level, type)
 
 let convert :=
   | (x : u32)  : u32 -> x

@@ -7,6 +7,7 @@ contract that [pairs.lyr](pairs.lyr) and the [kernel](kernel.lyr) implement.
 ```lyren
 let env.core.num.(nat)
 let env.core.proof.(refl)
+let env.core.universe.(type)
 
 let singleton : nat -> type 0 :=
   | n -> (m : nat, n = m)
@@ -52,6 +53,7 @@ components like any other.
 ```lyren full
 let env.core.num.(nat)
 let env.core.proof.(refl)
+let env.core.universe.(type)
 
 let monoid : type 1 := (
   carrier : type 0,

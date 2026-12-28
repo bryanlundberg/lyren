@@ -24,6 +24,8 @@ A proof by calculation is a pipeline. Each stage names the next term and the
 reason:
 
 ```lyren
+let env.core.universe.(level, type)
+
 let units_agree :=
   | {u : level} {a : type u} {f : a -> a -> a} {e : a} (left : left_unit f e) {i : a}
     (right : right_unit f i) : e = i ->

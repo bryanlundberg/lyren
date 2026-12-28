@@ -6,6 +6,9 @@ A dependent file imports others at its top, as [an S0 file does](../../build/pac
 let env.std.proof.path
 let env.std.proof.path.(symm)
 
+let env.core.path.(path)
+let env.core.universe.(type)
+
 let back : ∀ {a : type 0} {x y : a} -> x = y -> y = x :=
   | h -> symm h
 

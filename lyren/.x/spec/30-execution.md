@@ -96,6 +96,7 @@ line to the error output, `value ` and what the last line of a program would sho
 
 ```lyren
 let env.core.effect.(log)
+let env.core.universe.(type)
 
 let {pub} debug : {a : type 0} -> a -> a / log
 ```

@@ -82,7 +82,7 @@ Comparing 30 with 40 gives the branch that inserts at the front a proof of `le 3
 
 ## Recover the comparison direction from a diagnostic {#schedule-direction}
 
-Line 35 of the [rejected example](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/compiler/examples/dependent/reject/insert.lyr) keeps the head in the wrong branch. Read `x.0` as the new time and `y.0.0` as the current head. Passing the entry to `r` requires proof that the head comes at or before the new time. The proof `h` establishes the reverse.
+Line 38 of the [rejected example](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/compiler/examples/dependent/reject/insert.lyr) keeps the head in the wrong branch. Read `x.0` as the new time and `y.0.0` as the current head. Passing the entry to `r` requires proof that the head comes at or before the new time. The proof `h` establishes the reverse.
 
 For example, knowing 15 comes before 20 cannot justify inserting 15 after 20. The [checker transcript](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/compiler/examples/dependent/transcript.txt#L113-L119) records status 0 for the original definition and status 1 with E37 pointing at that `h` for the rejected one. Swap the two branch bodies to put each proof where its direction is needed.
 

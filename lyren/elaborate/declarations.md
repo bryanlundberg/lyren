@@ -339,6 +339,8 @@ A type parameter may stand for a constructor such as `option`, which takes a
 type and gives one:
 
 ```lyren
+let env.core.universe.(type)
+
 let lift : {f : type -> type} -> ((a -> b) -> f a -> f b) -> (a -> b) -> f a -> f b :=
   | map g x -> map g x
 ```
@@ -550,6 +552,7 @@ several. Its type has binders in parentheses, or a name that stands for it:
 ```lyren
 let env.core.bool.(bool, true)
 let env.core.num.(u32)
+let env.core.universe.(type)
 
 let poly := {a : type} -> a -> a
 

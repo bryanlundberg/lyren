@@ -13,7 +13,8 @@ The [path rules](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/compiler
 In [paths.lyr](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/compiler/examples/dependent/paths.lyr), symmetry reverses a path. Read `elim` as taking a family of goals, a solution at `refl` and the path to use.
 
 ```lyren
-let env.core.proof.(refl)
+let env.core.proof.(elim, refl)
+let env.core.universe.(level, type)
 
 let symm : ∀ {u : level} {a : type u} {x y : a} -> x = y -> y = x :=
   | h -> elim (
@@ -34,6 +35,8 @@ For `f : a -> b`, `cong f h` instead gives `f x = f y`. Its initial goal is `f x
 
 ```lyren
 let env.core.num.(nat)
+let env.core.path.(transport)
+let env.core.universe.(type)
 
 let relay : ∀ (reply : nat -> type 0) (n m : nat) -> n = m -> reply n -> reply m :=
   | reply n m h x ->
@@ -49,6 +52,8 @@ The [rejected relay](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/comp
 [circle.lyr](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/compiler/examples/dependent/circle.lyr) declares a point and a path from that point back to itself. Defining a map out of the circle requires an image for each.
 
 ```lyren
+let env.core.proof.(elim)
+
 let reverse : circle -> circle := elim (
   | (x : circle) -> circle
 ) base (| i -> loop (¬i))

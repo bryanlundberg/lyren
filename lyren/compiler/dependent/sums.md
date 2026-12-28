@@ -7,7 +7,8 @@ choose indices. `elim` proves and computes by induction over it.
 that [sums.lyr](sums.lyr) and the [kernel](kernel_sums.lyr) implement.
 
 ```lyren
-let env.core.proof.(refl)
+let env.core.proof.(elim, refl)
+let env.core.universe.(type)
 
 let num : type 0 := (
   | zero
@@ -77,6 +78,8 @@ both cases and a method with a captured variable.
 
 ```lyren
 let env.core.num.(succ, u32)
+let env.core.proof.(elim)
+let env.core.universe.(type)
 
 let vec :=
   | (a : type 0) : (num -> type 0) -> (
@@ -125,6 +128,9 @@ A payload can hold a function whose result is the sum. The elements of `ord`
 below are ordinal numbers, and `limit` takes the limit of a sequence:
 
 ```lyren
+let env.core.proof.(elim)
+let env.core.universe.(type)
+
 let ord : type 0 := (
   | base
   | next  ord
@@ -162,7 +168,8 @@ names, so nothing marks a group, and `forest` below can follow `tree`:
 ```lyren
 let env.core.bool.(bool, false, true)
 let env.core.num.(nat)
-let env.core.proof.(refl)
+let env.core.proof.(elim, refl)
+let env.core.universe.(type)
 
 let tree :=
   | (a : type 0) : type 0 -> (
@@ -207,6 +214,9 @@ An alternative can end in a path between two elements of its sum. The circle has
 point and a path from it to itself, and `elim` takes a value for each:
 
 ```lyren
+let env.core.proof.(elim)
+let env.core.universe.(type)
+
 let circle : type 0 := (
   | base
   | loop : base = base

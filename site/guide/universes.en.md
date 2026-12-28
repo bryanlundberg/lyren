@@ -13,6 +13,8 @@ In [reject/levels.lyr](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/co
 [levels.lyr](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/compiler/examples/dependent/levels.lyr) uses one operation twice, with the result of the first application becoming the input of the second. This explains why both sides of `step` must be `a`.
 
 ```lyren
+let env.core.universe.(level, type)
+
 let twice : ∀ {u : level} {a : type u} -> (a -> a) -> a -> a :=
   | step x -> step (step x)
 
@@ -50,6 +52,7 @@ In [ranks.lyr](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/compiler/e
 ```lyren
 let env.core.bool.(bool)
 let env.core.num.(u32)
+let env.core.universe.(type)
 
 let choice : type 1 := ∀ (a : type 0) -> a -> a -> a
 

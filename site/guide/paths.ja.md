@@ -13,7 +13,8 @@
 [paths.lyr](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/compiler/examples/dependent/paths.lyr) の対称律はパスの向きを逆にします．`elim` は目標の族，`refl` の場合の解，対象のパスを順に受け取ります．
 
 ```lyren
-let env.core.proof.(refl)
+let env.core.proof.(elim, refl)
+let env.core.universe.(level, type)
 
 let symm : ∀ {u : level} {a : type u} {x y : a} -> x = y -> y = x :=
   | h -> elim (
@@ -34,6 +35,8 @@ let symm : ∀ {u : level} {a : type u} {x y : a} -> x = y -> y = x :=
 
 ```lyren
 let env.core.num.(nat)
+let env.core.path.(transport)
+let env.core.universe.(type)
 
 let relay : ∀ (reply : nat -> type 0) (n m : nat) -> n = m -> reply n -> reply m :=
   | reply n m h x ->
@@ -49,6 +52,8 @@ let relay : ∀ (reply : nat -> type 0) (n m : nat) -> n = m -> reply n -> reply
 [circle.lyr](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/compiler/examples/dependent/circle.lyr) は一点と，そこから出発して同じ点に戻るパスを宣言します．円からの写像を定義するときは，点とパスのそれぞれに行き先を与えます．
 
 ```lyren
+let env.core.proof.(elim)
+
 let reverse : circle -> circle := elim (
   | (x : circle) -> circle
 ) base (| i -> loop (¬i))

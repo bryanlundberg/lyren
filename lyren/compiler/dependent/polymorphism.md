@@ -27,6 +27,7 @@ let main : u32 -> u32 :=
 
 ```lyren
 let env.core.num.(u32)
+let env.core.universe.(level, type)
 
 let id : ∀ {u : level} {a : type u} -> a -> a :=
   | x -> x
@@ -58,6 +59,8 @@ to an `id` over `type 0` and fails with E37.
 writes `map_twice` once for every constructor that has a map:
 
 ```lyren
+let env.core.universe.(type)
+
 let mapping : (type 0 -> type 0) -> type 1 :=
   | f -> ∀ (a b : type 0) -> (a -> b) -> f a -> f b
 
@@ -79,6 +82,7 @@ for a function that works at every type, and uses it at two:
 
 ```lyren
 let env.core.num.(u32)
+let env.core.universe.(type)
 
 let apply_both : (∀ (a : type 0) -> a -> a) -> (u32 -> u32) -> u32 -> u32 :=
   | f step x ->

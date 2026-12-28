@@ -117,6 +117,7 @@ turning it into a promise about a whole function, which is what `noalias` is.
 
 ```lyren
 let env.core.num.(nat, u32)
+let env.core.universe.(type)
 
 let pick :=
   | (a : type 0) (n @ 0 : nat) (x : a) : a -> x
@@ -345,6 +346,7 @@ equation without a proof changes nothing.
 
 ```lyren full
 let env.core.num.(u32)
+let env.core.universe.(type)
 
 let associative :=
   | (f : u32 -> u32 -> u32) : type 0 -> ∀ (a b c : u32) -> f (f a b) c = f a (f b c)

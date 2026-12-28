@@ -13,6 +13,8 @@
 [levels.lyr](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/compiler/examples/dependent/levels.lyr) では同じ操作を二度適用し，一度目の結果を二度目の入力にします．このため `step` の入力と出力はともに `a` である必要があります．
 
 ```lyren
+let env.core.universe.(level, type)
+
 let twice : ∀ {u : level} {a : type u} -> (a -> a) -> a -> a :=
   | step x -> step (step x)
 
@@ -50,6 +52,7 @@ let grid : square := ((1, 2), (3, 4))
 ```lyren
 let env.core.bool.(bool)
 let env.core.num.(u32)
+let env.core.universe.(type)
 
 let choice : type 1 := ∀ (a : type 0) -> a -> a -> a
 

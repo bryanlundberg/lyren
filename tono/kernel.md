@@ -49,6 +49,8 @@ numbers, and the refutation of `1 ≤ 0` closes the arm of the negated goal:
 
 ```lyren
 let env.core.num.(nat)
+let env.core.proof.(elim)
+let env.core.universe.(type)
 
 let either : nat -> nat -> type 0 :=
   | x y -> (
@@ -93,6 +95,7 @@ counts in the same way:
 
 ```lyren
 let env.core.num.(nat)
+let env.core.universe.(type)
 
 let int : type 0 := (nat, nat)
 
@@ -131,6 +134,7 @@ is the claim, and otherwise `m < p` gives it:
 
 ```lyren
 let env.core.num.(int)
+let env.core.proof.(elim)
 
 let square := opaque
   | (x : int) : most (whole 0) (mul x x) ->
@@ -196,7 +200,8 @@ proof for its own type, so it cannot use a proof that leaves out one of its
 constructors:
 
 ```lyren full
-let env.core.proof.(refl)
+let env.core.proof.(elim, refl)
+let env.core.universe.(type)
 
 let num : type 0 := (
   | zero

@@ -130,6 +130,7 @@ conversion and makes no claim that arbitrary functions are injective.
 let env.core.bool.(bool)
 let env.core.num.(u8)
 let env.core.option.(option, some)
+let env.core.universe.(type)
 
 let probe : {f : type 0 -> type 0} -> f u8 -> f bool -> (f u8, f bool) :=
   | x y -> (x, y)

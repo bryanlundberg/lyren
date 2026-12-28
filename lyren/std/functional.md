@@ -50,6 +50,8 @@ type, so a function can ask for it as an input.
 **Checked**
 
 ```lyren
+let env.core.universe.(level, type)
+
 let associative : ∀ {u : level} {a : type u} -> (a -> a -> a) -> type u :=
   | f -> ∀ (x y z : a) -> f (f x y) z = f x (f y z)
 
@@ -68,6 +70,8 @@ has one unit at most. A left unit `e` and a right unit `i` are the same.
 **Checked**
 
 ```lyren full
+let env.core.universe.(level, type)
+
 let units_agree :=
   | {u : level} {a : type u} {f : a -> a -> a} {e : a} (left : left_unit f e) {i : a}
     (right : right_unit f i) : e = i ->
@@ -115,6 +119,8 @@ A structure is a record of operations together with proofs of their laws.
 **Target**
 
 ```lyren
+let env.core.universe.(type)
+
 let semigroup :=
   | (a : type) -> (combine : a -> a -> a, assoc : associative combine,)
 
@@ -179,6 +185,7 @@ a semigroup whose law is true by computation.
 
 ```lyren
 let env.core.proof.(refl)
+let env.core.universe.(level, type)
 
 let semigroup :=
   | {u : level} (a : type u) : type u -> (f : a -> a -> a, associative f)
@@ -198,6 +205,8 @@ carries its evidence.
 **Target**
 
 ```lyren
+let env.core.universe.(type)
+
 let ranked :=
   | (before : a -> a -> prop) (x y : a) -> (
     | first  (before x y)
@@ -265,6 +274,7 @@ folds run side by side in one pass, and the caller sees no pair of states.
 
 ```lyren
 let env.core.num.(nat)
+let env.core.universe.(type)
 
 let fold :=
   | (a b : type) -> (
@@ -303,6 +313,7 @@ constructor by name.
 
 ```lyren
 let env.core.num.(nat)
+let env.core.universe.(max)
 
 let expr := (
   | number nat
@@ -449,6 +460,8 @@ items, and `flat` makes any two proofs of one such equality equal.
 **Target**
 
 ```lyren
+let env.core.universe.(type)
+
 let bag :=
   | (a : type) -> (
     | empty

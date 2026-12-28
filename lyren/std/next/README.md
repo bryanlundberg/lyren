@@ -311,6 +311,8 @@ call uses the `map` from `a` to `b` and the next one from `b` to `a`, so its
 type has parameters of its own:
 
 ```lyren
+let env.core.universe.(type)
+
 let via : {
   f : type -> type
 } -> (

@@ -38,6 +38,7 @@ total, transparent definitions, so an endpoint may also call functions:
 
 ```lyren
 let env.core.num.(nat, succ)
+let env.core.path.(path)
 let env.core.proof.(refl)
 
 let double :=

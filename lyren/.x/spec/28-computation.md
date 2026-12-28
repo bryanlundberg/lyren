@@ -115,7 +115,7 @@ A declaration of the kind `effect` names a row. Its name stands for the entries 
 that row wherever an effect may stand, also in another row:
 
 ```lyren
-let env.core.effect.(fail, log)
+let env.core.effect.(effect, fail, log)
 let env.core.num.(u16)
 let env.core.text.(string)
 

@@ -8,8 +8,9 @@ change a part, and it changes the whole.
 **Target**
 
 ```lyren
-let env.core.effect.(fail)
+let env.core.effect.(effect, fail)
 let env.core.text.(str)
+let env.core.universe.(type)
 let env.std.list
 let env.std.list.(list)
 
@@ -69,6 +70,9 @@ are the ones of a functor:
 **Target**
 
 ```lyren
+let env.core.effect.(effect)
+let env.core.universe.(type)
+
 let container :=
   | (f : type -> type) -> (
     map   : ∀ {a b : type} {e : effect} -> (a -> b / e) -> f a -> f b / e,
@@ -115,6 +119,7 @@ cannot be copied, such as an open file.
 
 ```lyren
 let env.core.text.(str)
+let env.core.universe.(type)
 
 let lens :=
   | (s a : type) -> s -> (part : a, close : a -> s)

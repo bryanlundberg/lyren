@@ -12,6 +12,7 @@ levels. Higher-rank type quantification still works at checked levels.
 
 ```lyren
 let env.core.num.(nat)
+let env.core.universe.(level, type)
 
 let id : {u : level} -> {a : type u} -> a -> a :=
   | x -> x
