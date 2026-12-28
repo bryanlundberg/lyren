@@ -135,6 +135,15 @@ segment for both records and the work of the routine. If a branch leads
 to the call itself, open the join first. Another way may supply a
 different offset, even when the literal just before the call is valid.
 
+The [value stack](values.lyr) keeps two adjacent 16-bit counts. The
+height comes first, then the number of values. A literal offset and its
+call add one value and change the height by one, up for a read or down
+for a write. After checking the limits, add `65536 + 1` or `65536 - 1`
+to the pair. Neither change carries or borrows across the two halves.
+A swap exchanges two value numbers without changing the height. A
+binary result replaces the lower operand, and a call drops all its
+inputs with one subtraction.
+
 | In the image | In the module |
 | --- | --- |
 | A slot of a frame, a word on the stack | The value itself, without any instruction |

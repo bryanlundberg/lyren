@@ -181,6 +181,17 @@ A line of [changed.txt](changed.txt) has such changes, too, but the image still
 runs. The parts behind them are the input, the output and the end. A branch enters
 the sum of [entered.lyr](programs/entered.lyr) there, so it must not become an `and`.
 
+In `saved_word`, [turns](programs/turns.lyr) leaves two copies of 20 on
+the stack. It stores the input `U` (85) at offset 36 and reads it back.
+The exchange at 257 puts 20 on top of 85, so the subtraction gives
+65 (`A`). The write takes it, leaving the first 20 for the return.
+The jump at 260 carries that word to the end of the frame.
+
+In `saved_call`, the call to `count` at 254 takes `U` and zero from
+above two copies of 17. Since `U` is uppercase, the result is 48.
+The addition at 259 takes it and one copy of 17 to give 65. The other
+copy must still be there after the write.
+
 If C0 gives [turns.lyr](programs/turns.lyr), [arms.lyr](programs/arms.lyr),
 [entered.lyr](programs/entered.lyr) or [asks.lyr](programs/asks.lyr) other records, the
 places in these three tables have to follow.

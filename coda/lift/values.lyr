@@ -31,11 +31,10 @@ let row : u32 -> u32 :=
 
 let {pub} reset : bytes -> u32 :=
   | b -> (
-    let _ := cells.store b room.depth   0;
-    let _ := cells.store b room.values  0;
-    let _ := cells.store b room.numbers 0;
-    let _ := cells.store b room.blocks  0;
-    let _ := cells.store b room.pending nothing;
+    let _ := cells.store4 b room.depth   0;
+    let _ := cells.store  b room.numbers 0;
+    let _ := cells.store  b room.blocks  0;
+    let _ := cells.store  b room.pending nothing;
     put (b, room.slot_bytes, 0)
   )
 
@@ -72,15 +71,34 @@ let {pub} long_literal : bytes -> u32 -> u32 :=
     v
   )
 
-// A slot routine takes the offset off the stack at once. Its literal
-// still counts against the value limit and must fit on the stack.
-let {pub} count_offset : bytes -> u32 :=
+// Check the literal before moving to the slot call. The low half is
+// the height, the high half the value count. Each call adds one value
+// for the offset. The height can rise by one without a carry, and a
+// store needs a word to take, so it cannot borrow from the high half.
+let {pub} before_offset : bytes -> u32 :=
   | b -> (
-    let _ := fresh b;
-    match height b = room.most_words with
-      | true  -> refuse b
-      | false -> 0
+    let counts := cells.load4 b room.depth;
+    match counts with
+      | _ when counts / 65536 = room.most_values -> refusal.too_large b
+      | _ when counts % 65536 = room.most_words  -> refuse b
+      | _                                        -> counts
   )
+
+let {pub} read_slot : bytes -> u32 -> u32 -> u32 :=
+  | b offset counts -> (
+    let v := in_slot b offset;
+    let _ := cells.store b (room.stack + 2 * (counts % 65536)) v;
+    cells.store4 b room.depth (counts + 65536 + 1)
+  )
+
+let {pub} write_slot : bytes -> u32 -> u32 -> u32 :=
+  | b offset counts -> match counts % 65536 with
+    | 0 -> refuse b
+    | _ -> (
+      let v := on_stack b (counts % 65536 - 1);
+      let _ := cells.store4 b room.depth (counts + 65536 - 1);
+      set_slot b offset v
+    )
 
 let fresh : bytes -> u32 :=
   | b -> (
@@ -164,22 +182,43 @@ let {pub} push : bytes -> u32 -> u32 :=
     cells.store b room.depth (n + 1)
   )
 
+// The height that would remain after taking n words.
+let {pub} below : bytes -> u32 -> u32 :=
+  | b n -> (
+    let h := height b;
+    match h < n with
+      | true  -> refuse b
+      | false -> h - n
+  )
+
 let {pub} pop : bytes -> u32 :=
-  | b -> match height b with
-    | 0 -> refuse b
-    | _ -> (
-      let n := height b - 1;
-      let _ := cells.store b room.depth n;
-      on_stack b n
-    )
+  | b -> (
+    let k := below b 1;
+    let _ := cells.store b room.depth k;
+    on_stack b k
+  )
 
 let {pub} drop : bytes -> u32 -> u32 :=
-  | b n -> match n with
-    | 0 -> 0
-    | _ -> (
-      let _ := pop b;
-      drop b (n - 1)
-    )
+  | b n -> below b n |> cells.store b room.depth
+
+let {pub} duplicate : bytes -> u32 :=
+  | b -> below b 1 |> on_stack b |> push b
+
+// The two value numbers occupy the two halves of a word. Multiplying
+// by 65536 drops the high half and puts the low one in its place.
+let {pub} swap : bytes -> u32 :=
+  | b -> (
+    let at := room.stack + 2 * below b 2;
+    let v  := cells.load4 b at;
+    cells.store4 b at (v / 65536 + v * 65536)
+  )
+
+// A binary result takes the place of its left operand at index k.
+let {pub} replace : bytes -> u32 -> u32 -> u32 :=
+  | b k v -> (
+    let _ := cells.store b (room.stack + 2 * k) v;
+    cells.store b room.depth (k + 1)
+  )
 
 // The byte offset of a slot here, from its offset in the frame.
 let slot : bytes -> u32 -> u32 :=

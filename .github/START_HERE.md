@@ -264,7 +264,10 @@ position once and remember the first. [Three ways through a tuple](../tests/comp
 test both numbers. The [edits to arms](../tests/compiler/coda/lift/)
 check for old values after a reset, a gap and a join. The [walk](../coda/lift/body.lyr)
 uses a literal offset directly unless a branch can reach the slot call
-without passing through the literal.
+without passing through the literal. The [stack](../coda/lift/values.lyr)
+updates its height and the value count together in that case.
+[Two edits to turns](../tests/compiler/coda/lift/changed.txt) keep
+words under a store, a read, an exchange and a call.
 The [constant search](../coda/lift/wire.lyr) uses an odd increment per
 key. [Four colliding words](../tests/compiler/coda/lift/programs/collisions.lyr)
 exercise the wrap from the last slot to the first and repeated lookups.
