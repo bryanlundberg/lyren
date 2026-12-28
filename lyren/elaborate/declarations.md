@@ -200,10 +200,11 @@ overload sets. The [other rules](rules.md) hold inside them.
   no effect. The sort is `type`, whose level is open, `type 0` or `type u`,
   whose level is a parameter that `{u : level}` may name first. A level is
   no type, so `{a : type u} -> u -> a` is a type error, and a longer level
-  without a binder is a scope error. A universe in a function signature, as in
-  `type u -> bool`, shares the same level parameters. The second role in
-  `(u, type u)` or `(type u, u)` is a
-  [type error](../.x/tests/inference/names/shorthand.lyr).
+  without a binder is a scope error. A signature like `type u -> bool` shares
+  those levels. The second role in `(u, type u)` or `(type u, u)` is a
+  [type error](../.x/tests/inference/names/shorthand.lyr). Passing a type
+  as a value or using an input as a type, as in `(item : type 0) -> item`,
+  is unsupported `type`.
   Both `type 1` and `type (u + 1)` are unsupported `binder`.
 
   A use finds a parameter by its arguments or by the type expected of it.

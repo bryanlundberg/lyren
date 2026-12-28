@@ -203,6 +203,13 @@ a rejection.
 | [uint_input](cases/uint_input.lyr) | level_input | `uint 8`, which chapter 14 calls `u8` for short, is that type. |
 | [rational_input](cases/rational_input.lyr) | level_input | `rational`, the default type of a decimal in chapter 14, types an input as `int` does. |
 | [declared_nat](cases/declared_nat.lyr) | inference_result | A unit that declares `nat` itself gives it that meaning: accepted. |
+| [type_argument](cases/type_argument.lyr) | inference_result | A scalar passed as a type needs a universe value. |
+| [grouped_type](cases/grouped_type.lyr) | inference_result | Parentheses preserve the type argument. |
+| [record_argument](cases/record_argument.lyr) | inference_result | A named record can also stand for a type. |
+| [value_argument](cases/value_argument.lyr) | inference_result | An ordinary value cannot stand for a type. |
+| [dependent_type](cases/dependent_type.lyr) | inference_result | The first input names a type in the second input. |
+| [scalar_head](cases/scalar_head.lyr) | inference_result | A renamed scalar cannot bind a constructor letter. |
+| [scalar_input](cases/scalar_input.lyr) | inference_result | The same imported letter names a scalar on its own. |
 | [most_candidates](cases/most_candidates.lyr) | inference_head | A set holds 32 candidates, and the last one is selected. |
 | [many_candidates](cases/many_candidates.lyr) | inference_head | A 33rd candidate ends the check with `limit candidates`. |
 | [full_application](cases/full_application.lyr) | inference_partial | Dependent: with the second input supplied, `combine 1 true` selects the bool group. |

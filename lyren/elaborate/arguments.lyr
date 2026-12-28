@@ -90,17 +90,11 @@ let fill_opened : bytes -> bytes -> u32 -> u32 -> u32 :=
   | b e parameters argument -> match true with
     | _ when argument = 0                 -> 0
     | _ when opposite (braced b argument) -> 0
-    | _ when opposite (named_argument b argument) ->
-      unsupported e missing_expression (node_start b argument)
-    | _ -> (
-      let label     := first_child b (first_child b argument);
-      let parameter := find_parameter b e label parameters;
-      let index     := match parameter with
-        | 0 -> false
-        | _ -> parameter_sort e parameter = sort_index;
-      match index with
-        | false -> unsupported e missing_expression (node_start b argument)
-        | true  -> (
+    | _ -> match argument_label b e argument with
+      | 0     -> 0
+      | label -> match find_parameter b e label parameters with
+        | 0 -> unsupported e missing_expression (node_start b argument)
+        | parameter when parameter_sort e parameter = sort_index -> (
           let written := next_sibling b label;
           let value   := index_value b e written;
           let _       := add_note e (type_effects e parameter) note_given;
@@ -109,7 +103,7 @@ let fill_opened : bytes -> bytes -> u32 -> u32 -> u32 :=
             | true  -> fill_opened b e parameters (next_sibling b argument)
             | false -> reject_rule e rule_type (node_start b written)
         )
-    )
+        | _ -> unsupported e missing_expression (node_start b argument)
 
 // The type of a use of a generic function, with the arguments in braces
 // from given on, or zero. An argument tells what a parameter stands for if
@@ -168,27 +162,33 @@ let read_given : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
     | _ when given = 0                 -> list
     | _ when opposite (braced b given) -> list
     | _ when opposite (elaborate_step e (node_start b given)) -> 0
-    | _ when opposite (named_argument b given) ->
-      unsupported e missing_expression (node_start b given)
-    | _ -> (
-      let earlier := read_argument b e index (first_child b given) list;
-      read_given b e index (next_sibling b given) earlier
-    )
+    | _ -> match argument_label b e given with
+      | 0     -> 0
+      | label -> (
+        let earlier := read_argument b e index label list;
+        read_given b e index (next_sibling b given) earlier
+      )
 
-// Whether braces hold one argument by name, as {a := u8}.
-let named_argument : bytes -> u32 -> bool :=
-  | b given -> (
+// Braces hold one argument by name, as {a := u8}. A missing module
+// member must fail before its last name can match a parameter.
+let argument_label : bytes -> bytes -> u32 -> u32 :=
+  | b e given -> (
     let inner := first_child b given;
-    match true with
+    let label := first_child b inner;
+    let at    := node_start b given;
+    let named := match true with
       | _ when inner = 0                -> false
       | _ when 0 < next_sibling b inner -> false
       | _ when opposite (node_with b inner tree_assignment 1) -> false
-      | _ -> node_kind b (first_child b inner) = tree_name
+      | _ -> node_kind b label = tree_name;
+    match true with
+      | _ when opposite named     -> unsupported e missing_expression at
+      | _ when unresolved b label -> unknown_type_path b e label
+      | _                         -> label
   )
 
 let read_argument : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
-  | b e index argument list -> (
-    let label     := first_child b argument;
+  | b e index label list -> (
     let at        := node_start b label;
     let parameter := find_parameter b e label (parameters_of e index);
     let last      := match list with

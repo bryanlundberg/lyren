@@ -92,14 +92,11 @@ let zero_universe : bytes -> u32 -> bool :=
     | true  -> small_universe b node
     | false -> false
 
-// Compare the sort that a declaration writes with what its value makes. One that makes
-// no type, or takes what no rule here tells, is unsupported.
-let check_sort : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+let inferred_sort : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
   | b e index kind found -> (
-    let name    := declaration_name  e index;
-    let value   := declaration_value e index;
-    let written := declared_sort b name;
-    let made    := match kind with
+    let name  := declaration_name  e index;
+    let value := declaration_value e index;
+    match kind with
       | _ when declares_primitive b name -> sort_of_word (word_code b value)
       | _ when prelude_alias b e value   -> sort_of_word (word_code b value)
       | 1 -> makes_type
@@ -107,8 +104,33 @@ let check_sort : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
       | 6 when family_record e index             -> record_sort e (type_first e found)
       | 8 when type_kind e found = type_function -> takes_one
       | 9 -> makes_type
-      | _ -> 0;
-    let at := node_start b (first_child b (declaration_signature b name));
+      | _ -> 0
+  )
+
+// A type can stand as an argument to a universe input. This stage has no
+// value for it, even where the same spelling also names a constructor.
+let type_argument_name : bytes -> bytes -> u32 -> u32 -> bool :=
+  | b e node kind -> match true with
+    | _ when opposite (kind = type_universe) -> false
+    | _ when 0 < find_local b e node         -> false
+    | _ -> match find_declaration b e node with
+      | 0 when whole_type (word_code b node) -> true
+      | 0     -> 0 < scalar_named b e node
+      | found -> (
+        let index := found - 1;
+        let ty    := check_declaration b e index;
+        inferred_sort b e index (declaration_kind e index) ty = makes_type
+      )
+
+// Compare the sort that a declaration writes with what its value makes. One that makes
+// no type, or takes what no rule here tells, is unsupported.
+let check_sort : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b e index kind found -> (
+    let name    := declaration_name  e index;
+    let value   := declaration_value e index;
+    let written := declared_sort b name;
+    let made    := inferred_sort b e index kind found;
+    let at      := node_start b (first_child b (declaration_signature b name));
     match true with
       | _ when elaborate_failed e -> 0
       | _ when names_row b name   -> 0
