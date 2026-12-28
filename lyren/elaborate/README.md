@@ -427,6 +427,8 @@ literal, equality and patterns on `bytes` remain unsupported.
 The first verdict wins and carries the source offset where it arose.
 A rejection names the violated rule. A recovered tree, a missing feature
 or an exhausted limit is never a rejection, and neither is an internal error.
+The one exception is a tree that stopped at [a rule of operators](notation.md#what-the-errors-say)
+that no valid unit breaks.
 
 | Verdict | Detail |
 | --- | --- |

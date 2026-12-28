@@ -25,7 +25,7 @@ as covered. Cases from tests/cases keep their IDs and observations as
 | Family | Owner | Inputs |
 | --- | --- | --- |
 | INF.DICT | [Implicit bindings](../spec/18-interfaces.md#implicit-bindings) | [Selection](inference/evidence/selection.lyr) |
-| INF.GROUP | [Precedence](../spec/02-language.md#declaring-operator-groups) | [Groups](inference/operators/groups.lyr) |
+| INF.GROUP | [Precedence](../spec/02-language.md#declaring-operator-groups) | [Group scopes](inference/operators/group_scopes.lyr), [Groups](inference/operators/groups.lyr) |
 | TYP.INDIRECT | [Layout](../spec/25-placement.md#finite-representation-and-costs) | [Function edges](types/layout/functions.lyr), [mutual sums](types/layout/mutual.lyr) |
 | LIB.DERIVE | [Derived operations](../spec/46-library-laws.md) | [Utilities](library/derived.lyr) |
 | PRF.UTIL | [Function laws](../spec/46-library-laws.md#function-proof-coverage) | [Proofs](evidence/functions/utilities.lyr) |
@@ -290,16 +290,14 @@ shards, by the lines that begin a case and its phases. So `check := (` ends its 
 which `lyr fmt` undoes for a short one, and the suite fails if the counts differ. The
 [replay](../runner/replay.lyr) reads those requests with the parser,
 compares trees and checks models. A recovered source's first missing node
-must lie just after the text of its finding, past spaces and tabs at
-most. An error token prints no offset, so a recovery without a missing
-node reports its location unchecked. Outside syntax_scope each check input must parse
-completely, with `target` declared once at its `context` unless the
-check covers the unit. Each request runs once per shard in a fresh
-process. A shard holds at most 65,535 bytes and each decoded string
-8,184. A longer one stops the reader, never a truncated copy. Never
-trim an input to evade a resource limit. A pairing request reads its
-shard twice in one arena of about 1 MB that nothing frees, and each
-string literal that runs allocates there, as suite_input explains.
+must lie just after the text of its finding, past spaces and tabs at most. An error token prints no offset, so
+a recovery without a missing node reports its location unchecked. Outside syntax_scope each check input must
+parse completely, with `target` declared once at its `context` unless the check covers the unit, or stop at
+the [rule of operators](../../elaborate/notation.md#what-the-errors-say) that its check names. Each request
+runs once per shard in a fresh process. A shard holds at most 65,535 bytes and each decoded string 8,184. A
+longer one stops the reader, never a truncated copy. Never trim an input to evade a resource limit. A pairing
+request reads its shard twice in one arena of about 1 MB that nothing frees, and each string literal that runs
+allocates there, as suite_input explains.
 Keep a shard to about a dozen cases.
 
 ## The next-dialect checker
@@ -410,11 +408,12 @@ fails shows its exit status, never a verdict.
   TYP.ERASE.026, TYP.USAGE.021, 023 and INF.INDEX.034 observe. An effect not in a signature
   is `effect` there (EFF.STATE.002), as are `effect_mismatch` (EFF.JOIN.003), `unhandled_failure` (EFF.FAIL.132),
   `unstable_failure_set` (EFF.FAIL.054) and `callback` (ABI.EDGE.004). A guard stating an equality with no decision
-  procedure is `decision` at the equality, so `undecidable_guard` is decision, as
-  PRF.REL.028 observes. An operator that the dialect does not have is `operator` at the
-  operator, so `unbound_operator` is operator, as PRF.REL.031 observes. An escape that an
-  ordinary string does not know, or that names no scalar, is `literal` at its backslash,
-  so `invalid_escape` is literal (SYN.LIT.413). A rule without a word stays `pending`.
+  procedure is `decision` at the equality, so `undecidable_guard` is decision, as PRF.REL.028 observes. An
+  operator that the dialect does not have is `operator` at the operator, so `unbound_operator` is operator, as
+  PRF.REL.031 observes, and so are `precedence_cycle`, `unrelated_groups`, `reserved_token` and
+  `non_associative` (INF.GROUP.009, 006, 010, 011). An escape that an ordinary string does not know, or that
+  names no scalar, is `literal` at its backslash, so `invalid_escape` is literal (SYN.LIT.413). A rule without a
+  word stays `pending`.
 - The group filter runs first, so its line must hold instead when it does not accept the
   unit. A value of the running program where `comptime` needs a known one is `stage`, so
   `runtime_value` is (EFF.STAGE.018). A call that nothing shows to end is `termination`

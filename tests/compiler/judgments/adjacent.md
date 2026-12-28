@@ -308,6 +308,10 @@ The programs beside the scenarios of the [replay](README.md).
 | [octet_written](cases/octet_written.lyr) | octet_end | `i < slice.len b` holds for an exclusive slice, too, as long as nothing writes to the loan. |
 | [octet_lent](cases/octet_lent.lyr) | octet_written | Another function had the loan since the guard and may have replaced the slice, so its length proves nothing: an effect error at the index. |
 | [vector_below](cases/vector_below.lyr) | taken | An index of -2 ** 64 ends the read with `bounds`. Before: its lowest 64 bits, which are zero, read the first element. |
+| [repeated_nonassoc](cases/repeated_nonassoc.lyr) | judgments_bad_add | `1 ⊗ 2 ⊗ 3` for a group marked `nonassoc`: an operator error at the second sign, also with a scope in front of the group. |
+| [scoped_associativity](cases/scoped_associativity.lyr) | repeated_nonassoc | `let {self} nonassoc := left` gives the word another meaning, so the unit is valid. It is unsupported and no error of the operators. |
+| [bound_associativity](cases/bound_associativity.lyr) | scoped_associativity | A top-level pattern does the same. |
+| [scoped_group](cases/scoped_group.lyr) | scoped_associativity | `let {self} sum := top` names another group, so no group is above itself: unsupported as well. |
 | [captured_told](cases/captured_told.lyr) | sum_failed | An attempt around two options gives `(option bool \| option u16)`. The 2 shows which one it is, so the run gives `err (inr (some 2))`. |
 | [captured_alike](cases/captured_alike.lyr) | captured_told | `none` shows neither. The run is unsupported and does not take the first one. |
 | [target_name](cases/target_name.lyr) | kind_delayed | `env.target.name` has no value outside the [arms for targets](../../../lyren/elaborate/bindings.md#arms-for-targets): unsupported. |

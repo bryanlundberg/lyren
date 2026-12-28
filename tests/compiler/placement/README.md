@@ -98,8 +98,9 @@ is pending.
 | handler type | `rejected type`: `with` installs only a handler, and a word is none. The listing names the handler's value. |
 | missing body | `rejected syntax`: chapter 28 gives every scope a parenthesized body, and the parser keeps `(scope (group (app alloc r)) (missing body))`. The listing names the scope's `with`. |
 
-A recovered tree is otherwise unsupported, never rejected, so no parser
-gap passes as one of these rejections.
+A recovered tree is otherwise unsupported, but for a broken
+[rule of operators](../../../lyren/elaborate/notation.md#what-the-errors-say), so no
+parser gap passes as one of these rejections.
 
 ## Adjacent cases
 

@@ -108,6 +108,27 @@ tree as an error node, and [notations.lyr](../lsp/notations.lyr) has the
 messages. A unit that shadows a descriptor or imports another module gets the
 errors of a unit without operators.
 
+The checker does not take every N29 for a rejection, since some of these rules also stop
+a valid unit that the parser does not read yet. Two modules of a unit may each declare
+`⊗`, for example. So [refuse_recovered](refusals.lyr) answers `rejected operator` at the
+token only for a cycle, two groups without an order, a repeated `nonassoc` operator and
+a token of the grammar, which [chapter
+02](../.x/spec/02-language.md#declaring-operator-groups) forbids. Every other row stays
+`unsupported tree`.
+
+The header pass has to know what each name in a group means before it judges the order,
+so these units are `unsupported tree` as well:
+
+- A declaration inside a block may give a sign another group.
+- A binding of `sum`, `left` or another descriptor changes its meaning, with any scope,
+  as `let {self} sum := top`.
+- A top-level pattern that is no name may bind such a name.
+
+[Groups](../.x/tests/inference/operators/groups.lyr) has the rejections and [group
+scopes](../.x/tests/inference/operators/group_scopes.lyr) the valid units. With a comma,
+a colon or a bar, as in `(_ | _)`, the parentheses may hold an ordinary pattern, so that
+stays an error of the parser.
+
 The expander accepts one private, nonrecursive `u32 -> u32` macro in a
 unit. Its body can use the parameter, literals, parentheses, addition,
 subtraction and multiplication. Each use must be a direct unary call.

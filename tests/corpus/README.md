@@ -103,7 +103,9 @@ the `workspace-tools` of a
 filter writes the image, the group filter must accept it, the
 checker writes a checked image, and the settling filter gives the verdict. Only `accepted` and `rejected` count. A
 recovered tree, which includes every legacy `let x = e`, a missing
-feature and a limit are unsupported. Expressions are unsupported.
+feature and a limit are unsupported, except for a broken
+[rule of operators](../../lyren/elaborate/notation.md#what-the-errors-say) that the
+checker rejects. Expressions are unsupported.
 
 ```
 n=lyren/compiler/backends/native

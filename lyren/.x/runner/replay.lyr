@@ -7,7 +7,8 @@
 // follows, after at most spaces and tabs. Kind c requires the source to
 // parse completely and to declare target once, at the type that its check
 // names as the context. Kind u requires a complete parse alone, for a
-// check of the entire unit. Kind m checks a finite model on parsed data.
+// check of the entire unit. Kind n requires the parser to stop at the rule of
+// operators that the check names. Kind m checks a finite model on parsed data.
 // No case runs.
 let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
@@ -44,6 +45,7 @@ let request_kind := (
   | same_recovery
   | same_context
   | parsed_unit
+  | broken_unit
   | scoped_unit
   | finite_model
 )
@@ -55,6 +57,7 @@ let kind_named : u32 -> request_kind :=
     | 99  -> same_context
     | 112 -> scoped_unit
     | 117 -> parsed_unit
+    | 110 -> broken_unit
     | 109 -> finite_model
     | _   -> (let _ := check_fail "requests" "unknown kind"; parsed_unit)
 
@@ -110,11 +113,26 @@ let replay_case : request_kind -> bytes -> bytes -> bytes -> bytes -> bytes -> b
       let _ := parsed_root id b source;
       " parsed unit"
     )
+    | broken_unit   -> (
+      let _    := fixity_syntax b (syntax_copy b source 0);
+      let rule := load_word b fixity_broken;
+      let _    := check_require id (rule = notation_rule wanted) "another rule";
+      check_join " breaks " wanted
+    )
     | finite_model  -> (
       let _ := parsed_root id b source;
       let _ := resource_model id b out wanted;
       " reference model pass"
     )
+
+// The number that the parser keeps for a rule, see break_rule.
+let notation_rule : bytes -> u32 :=
+  | rule -> match true with
+    | _ when check_same rule "precedence_cycle" 0 -> broken_cycle
+    | _ when check_same rule "unrelated_groups" 0 -> broken_order
+    | _ when check_same rule "non_associative" 0  -> broken_repeat
+    | _ when check_same rule "reserved_token" 0   -> broken_reserved
+    | _                                           -> check_fail rule "unknown rule"
 
 let replay_tree : bytes -> bytes -> bytes -> bytes -> bytes -> parse_status -> u32 :=
   | id b out source tree status -> (

@@ -168,7 +168,7 @@ there that the dialect does not have, `==` or `!=`. So for
 `let f := | (x : u32) : u32 -> x` and `let n : bool := f 1` two lines
 below, N30 covers `: bool` at line 2, characters 6 to 12. An accepted
 unit adds nothing. A recovered tree keeps its syntax errors alone, since
-the checker never rejects one. If the document
+the checker adds nothing to them. If the document
 [imports](#imports), the checker reads the other files too.
 
 | Code | Severity | Verdict |

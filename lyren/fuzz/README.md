@@ -126,7 +126,7 @@ Each target filter is the one `lyr` uses, installed beside it.
 Anything else fails: a trap without its line, a signal, a second line,
 an image without its tag, or a layout that moves when formatted again.
 A recovered tree passes the parser, and the checker's `unsupported`
-verdicts pass too, since each is one verdict line.
+and `rejected` verdicts pass too, since each is one verdict line.
 
 On the tools of this revision, seeds 0 to 63 pass every target, `native`
 without a skipped program. The
