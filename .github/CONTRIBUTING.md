@@ -30,6 +30,10 @@ and the step in the owning guide or test with the change.
 | Maintainers | kazupon, mizchi, ryoppippi, t3tra-dev, wattanx, wogikaze | Maintain components, guide contributors and review changes. |
 | Write contributors | naokihaba, takymt, tanahiro2010 | Support development with focused implementation, tests, fixes and documentation. |
 
+The [page of the contributors](https://lyren.cc/contributors/) says what each of them works
+on. Change its [list](../site/ui/people.lyr) together with this table, see
+[how to add a person](../site/README.md#add-a-contributor).
+
 Classify a change by its effect, including work done through an agent.
 For Write contributors, the following distinction applies before landing on
 `main`, even if someone else presses merge or pushes the commit.

@@ -129,6 +129,20 @@ two numbers.
 A page that moves gets lines in [public/_redirects](public/_redirects), one with and one
 without the last slash.
 
+## Add a contributor
+
+[people.lyr](ui/people.lyr) holds the people of `/contributors/` and `/ja/contributors/`:
+the name on GitHub, the role, one or two sentences in both languages and three commits.
+[contributors.lyr](ui/contributors.lyr) writes the page from it. Take what a person works on
+from the commits, and check that each of the three names the person as author or co-author.
+The order and the roles are those of the table in
+[CONTRIBUTING.md](../.github/CONTRIBUTING.md#roles-and-review).
+[A test of the build](tests/people.lyr) compares the two and looks for the picture and link of each.
+
+The picture is the avatar on GitHub. The page loads it from there, so it changes with the
+profile and no copy stands in the repository. [_headers](public/_headers) allows images of
+`avatars.githubusercontent.com` on these two pages alone.
+
 ## Implementation
 
 - [The build](tools/build.lyr) packages C0, wasm1, the Linux native backend,

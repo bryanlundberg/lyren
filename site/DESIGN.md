@@ -6,7 +6,8 @@ around the mark. Use [the vector](public/assets/mark.svg) for navigation
 and [the cover](public/assets/strings.jpg) for social previews.
 The site builder publishes a versioned copy under `/content/`. Keep the
 previous image URL available for cached cards. Both JPEGs allow cross-origin
-embedding in `public/_headers`. Keep other assets same-origin.
+embedding in `public/_headers`. Keep other assets same-origin, except
+the avatars on the [page of the contributors](README.md#add-a-contributor).
 
 ## Drawing the cover
 

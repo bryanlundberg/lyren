@@ -364,6 +364,7 @@ lowers these modules to the bootstrap representation before native and Wasm emis
 - **Working on Lyren:** [start here](.github/START_HERE.md),
   [contributing](.github/CONTRIBUTING.md), [principles](.github/ENGINEERING.md) and
   [workflows for people and agents](AGENTS.md#select-the-work)
+- **People:** [contributors](https://lyren.cc/contributors/)
 - **Security:** [private reports](.github/SECURITY.md)
 - [Japanese design book](lyren/.x/book/language-design.html) (download and open locally)
 
