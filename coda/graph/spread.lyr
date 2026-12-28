@@ -1,0 +1,166 @@
+// The place of an element in a loop is often `(base + i) * 4`, where only i changes. As
+// `base * 4 + i * 4` the first product stands in front of the loop, and a processor adds
+// the second one to it in one instruction. Words wrap, so both are the same word.
+//
+//   s = x + y          y4 = y * 4                    in front of the loop
+//   p = s * 4          p  = x * 4 + y4               in the place of p
+//
+// If x is itself a product `u * 2`, the new one is `u * 8`. hoist.lyr finds such a p and
+// knows its loop. It asks that nothing else reads s, so s goes and no turn of the loop has
+// more instructions than before. rewrite.lyr writes what stands here.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes, put)
+let env.package.graph.cells
+
+let env.package.graph.words
+
+let env.package.graph.code
+
+let env.package.graph.places
+
+let env.package.graph.stand
+
+let env.package.graph.regroup
+
+let env.package.graph.pen
+
+let env.package.graph.pen.(cell)
+
+let env.package.graph.graft.(number_of, set_number)
+
+// The number of rows, and twenty bytes for each: p and x in two bytes each, y and the block
+// in front of the loop, the factors of x and y in four each, and then the row that makes
+// `y * c` and the number of that in the new code. These are 648 bytes. They stand behind the
+// tables of moved instructions, which also have to stay until the function is written, and
+// the scratch tables of hoist.lyr begin at `stop`.
+let row_count := stand.hoist_end
+
+let row_room  := 32
+
+let row : u32 -> u32 :=
+  | k -> row_count + 8 + 20 * k
+
+let {pub} stop := row row_room
+
+let {pub} begin : bytes -> u32 :=
+  | b -> cells.store4 b row_count 0
+
+// Whether this is a p, or the ending of a block with new products.
+let {pub} is_marked : bytes -> u32 -> bool :=
+  | b at -> stand.mark_of b at = regroup.with_parts
+
+// A row adds four values: two literals and the products of x and y. A function with more
+// than `value_room` would be refused, and lose all that the pass found in it.
+let {pub} has_room : bytes -> bool :=
+  | b -> (
+    let count := cells.load4 b row_count;
+    match count < row_room with
+      | false -> false
+      | true  ->
+        cells.load b places.value_count + 4 * count + 3 < places.value_room
+  )
+
+// Let `x * f + y * c` stand for the value p, whose instruction is at a place, where block n
+// ends at another one.
+let {pub} add : bytes -> (u32, u32) -> (u32, u32) -> (u32, u32) -> u32 -> u32 -> u32 :=
+  | b (p, at) (x, f) (y, c) n last -> (
+    let k := cells.load4 b row_count;
+    let _ := cells.store b (row k) p;
+    let _ := cells.store  b (row k + 2)  x;
+    let _ := cells.store  b (row k + 4)  y;
+    let _ := cells.store  b (row k + 6)  n;
+    let _ := cells.store4 b (row k + 8)  f;
+    let _ := cells.store4 b (row k + 12) c;
+    let _ := maker b k 0 |> cells.store b (row k + 16);
+    let _ := cells.store4 b row_count (k + 1);
+    let _ := put (b, stand.settled_at b at, regroup.with_parts);
+    put (b, stand.settled_at b last, regroup.with_parts)
+  )
+
+// The first row with the same product in the same block, which can be k itself.
+let maker : bytes -> u32 -> u32 -> u32 :=
+  | b k j -> match cells.load4 b (row j + 4) = cells.load4 b (row k + 4) with
+    | false -> maker b k (j + 1)
+    | true  -> match cells.load4 b (row j + 12) = cells.load4 b (row k + 12) with
+      | false -> maker b k (j + 1)
+      | true  -> j
+
+// Write the products `y * c` at the end of block n.
+let {pub} in_front : bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | b n to value -> rows b n (cells.load4 b row_count) 0 to value
+
+let rows : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | b n count k to value -> match k with
+    | _ when k = count -> (to, value)
+    | _ -> match is_made b n k with
+      | false -> rows b n count (k + 1) to value
+      | true  -> (
+        let type := type_of b k;
+        let y    := cells.load b (row k + 4);
+        let next := product b type y (cells.load4 b (row k + 12)) to value;
+        let _    := cells.store b (row k + 18) (value + 1);
+        rows b n count (k + 1) next (value + 2)
+      )
+
+let is_made : bytes -> u32 -> u32 -> bool :=
+  | b n k -> match cells.load b (row k + 6) = n with
+    | true  -> cells.load b (row k + 16) = k
+    | false -> false
+
+let type_of : bytes -> u32 -> u32 :=
+  | b k -> cells.load b (row k) |> stand.definition b |> code.type b
+
+// A literal with the number `value` and the product of it and x behind that.
+let product : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b type x factor to value -> (
+    let half    := pen.number b (256 * type) factor to;
+    let literal := match words.is_wide type with
+      | true  -> pen.word b 0 half
+      | false -> half;
+    pen.three b (3 + 256 * type) (number_of b x) value literal
+  )
+
+// Write `x * f + y4` in the place of p.
+let {pub} instruction : bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | b p to value -> (
+    let k    := row_of b p 0;
+    let type := type_of b k;
+    let x    := cells.load b (row k + 2);
+    let next := product b type x (cells.load4 b (row k + 8)) to value;
+    let made := cells.load b (row k    + 16);
+    let y    := cells.load b (row made + 18);
+    let _    := set_number b p (value + 2);
+    (cell b (1 + 256 * type) next |> cell b (value + 1) |> cell b y, value + 3)
+  )
+
+// p goes to the end of block n as a whole. If the product of y comes there too, it would stand
+// behind p, so p stays what it was, and the product goes unless another row takes it.
+let {pub} drop_at : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b p at n -> (
+    let k := row_of b p 0;
+    match cells.load b (row k + 6) = n with
+      | false -> 0
+      | true  -> (
+        let _ := put (b, stand.settled_at b at, 0);
+        let _ := cells.store b (row k) nothing;
+        match is_taken b k (cells.load4 b row_count) with
+          | true  -> 0
+          | false -> cells.store b (row k + 6) nothing
+      )
+  )
+
+// Above all values and blocks.
+let nothing := 65535
+
+let is_taken : bytes -> u32 -> u32 -> bool :=
+  | b k left -> match left with
+    | 0 -> false
+    | _ when left - 1 = k -> is_taken b k (left - 1)
+    | _ when cells.load b (row (left - 1) + 16) = k -> true
+    | _                                             -> is_taken b k (left - 1)
+
+let row_of : bytes -> u32 -> u32 -> u32 :=
+  | b p k -> match cells.load b (row k) = p with
+    | true  -> k
+    | false -> row_of b p (k + 1)

@@ -120,3 +120,33 @@ finding no change can recover up to twelve per unit for the skipped rewrite
 and check, at most half the pass rate and half the group price. A refused
 rewrite earns nothing. The balance never increases. Neither the machine
 budget nor the first pass's admission test changes.
+
+## A base that a loop scales
+
+The element i of an array of words is at `(base + i) * 4`, and only i changes in a loop.
+[hoist.lyr](hoist.lyr) takes the rest to the front, and [spread.lyr](spread.lyr) writes it:
+
+```text
+loop (i)                      base4 = base * 4
+  s = base + i                loop (i)
+  p = s * 4                     p = i * 4 + base4
+```
+
+If i is itself a product, as in `(base + i * 2) * 4`, both factors come together to
+`i * 8`. x86-64 has one `lea` for the whole second line then, and aarch64 one `add` with a
+shift. Before, the sum was scaled in an instruction of its own.
+
+Words wrap, so both forms are the same word, and nothing has to be proved. The factors are
+literals below 4,096, also as shifts. The pass asks that nothing else reads `s`, so no turn
+gets more instructions than it had. Several sums of one base with one factor share the product. A
+function has up to 32 such sums, each of which needs room for four more values, and a loop with
+a call has none, as for all that this pass moves.
+
+The new sum can be part of another product, or x a sum itself. Only the next `hoist` sees that.
+Such steps end, since each one goes from a product to a smaller part of its sum.
+
+A product whose index only changes in the outer one of two loops leaves the inner one as a
+whole, and its base the outer one.
+
+On Apple M5 heapsort takes 7.0 % fewer instructions, fannkuch-redux 6.4 % and spectral-norm
+2.0 %. The cycles stay the same within what two runs differ by.
