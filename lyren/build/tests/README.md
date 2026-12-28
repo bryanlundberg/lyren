@@ -789,10 +789,7 @@ client restores identical bytes. Its warm build sends no request. Two
 different actions share one blob. The reader leaves damage in place and
 a failed blob PUT leaves no new index row.
 
-## Replay batch reads on macOS
-
-The [batch replay](cache_batch.md) uses the same fixture with a read-only
-CGI endpoint. It checks row matching, shared downloads, local candidates,
-connection reuse and fallback during a transfer failure. The separate
-[provider replay](cache_batch.md#check-the-local-hash-provider) counts
-hash processes and checks that a damaged group sends no keys.
+The [batch replay](cache_batch.md) checks a read-only CGI endpoint, matching
+rows, local and shared blobs, connection reuse and transfer failure.
+The [provider replay](cache_batch.md#check-the-local-hash-provider) counts hash
+processes and checks that damaged groups send no keys.
