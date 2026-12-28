@@ -15,6 +15,7 @@ the evaluator say of them.
 | quad_refused | An attempt around a call that gives a `u128`, once refused. | `none_left!3`, `heap+3 heap-3` twice, then `value 340282366920938463426481119284349108225` |
 | quad_most | Three inputs and eleven sums of four words in one function. | `value 24` |
 | quad_past | One sum more. | limit 6 at the first `a` |
+| wide_past | Sixteen inputs in one function, which take 64 words. | limit 6 at the last input |
 | quad_over | `u128 340282366920938463463374607431768211456`. | rejected type at the numeral |
 | quad_under | `i128 (-170141183460469231731687303715884105729)`. | rejected type at the numeral |
 | quad_negative | `u128 (-1)`. | rejected type at the numeral |
