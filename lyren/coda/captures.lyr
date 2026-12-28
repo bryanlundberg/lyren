@@ -75,6 +75,47 @@ let cl_add_cap : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u
       )
   )
 
+let cl_caps_bytes : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | e f cs i cc acc at -> match true with
+    | _ when elaborate_failed e -> 0
+    | _ when opposite (i < cc)  -> acc
+    | _ -> (
+      let ty   := load_word f (cl_cap_row (cs + i) + 4);
+      let next := cl_add_bytes e acc (cl_cap_bytes e f ty at) at;
+      cl_caps_bytes e f cs (i + 1) cc next at
+    )
+
+let cl_store_caps : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | e f cs i cc addr off at -> match true with
+    | _ when elaborate_failed e -> off
+    | _ when opposite (i < cc)  -> off
+    | _ -> (
+      let row    := cl_cap_row (cs + i);
+      let binder := load_word f row;
+      let ty     := load_word f (row + 4);
+      let (vs, _) := lower_local_read e f binder ty at;
+      let _ := match type_kind e (resolve e ty) = 15 with
+        | true  -> emit_store32 e f (heap_addr_at e f addr off at)
+          (ir_vlist_at f vs) at
+        | false -> heap_store_value e f ty addr off vs at;
+      cl_store_caps e f cs (i + 1) cc addr (off + cl_cap_bytes e f ty at) at
+    )
+
+let cl_cap_bytes : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | e f ty at -> match type_kind e (resolve e ty) = 15 with
+    | true  -> 4
+    | false -> heap_type_bytes e f ty at
+
+// Bound running closure and partial-application environment byte totals against
+// `heap_bytes - heap_base` (`== fr_max_bytes`) before adding so huge aligned
+// layouts never wrap `u32` back to 0.
+let cl_add_bytes : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | e acc add at -> match true with
+    | _ when elaborate_failed e                 -> 0
+    | _ when heap_bytes - heap_base < add       -> unsupported e missing_memory at
+    | _ when heap_bytes - heap_base - add < acc -> unsupported e missing_memory at
+    | _                                         -> acc + add
+
 // next_coda loads one checked tree into a fresh arena. The first 65,520 bytes
 // after the source sentinel are free here. The checker uses this space for
 // unsettled terms. In read_literal, at most 70,688 bytes above digits_base
