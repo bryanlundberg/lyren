@@ -18,21 +18,29 @@ let {package} input : bytes -> u32 -> (u32, u32) :=
   )
 
 let {package} coordinate : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | b i end line col -> match i with
+  | b i end line col -> (
+    let (_, last, column) := scan_to b i end line col end;
+    point (last, column)
+  )
+
+// A stop inside a scalar leaves it for the next scan. A CR counts as a break
+// even when the stop precedes its LF, so resume beyond both within the range.
+let {package} scan_to : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> (u32, u32, u32) :=
+  | b i end line col limit -> match i with
     | _ when i < end -> (
       let x := get (b, i);
       match x with
-        | 10 -> coordinate b (i + 1) end (line + 1) 0
-        | 13 -> coordinate b (i + common.line_break b i end) end (line + 1) 0
-        | _ when x < 128 -> coordinate b (i + 1) end line (col + 1)
+        | 10 -> scan_to b (i + 1) end (line + 1) 0 limit
+        | 13 -> scan_to b (i + common.line_break b i limit) end (line + 1) 0 limit
+        | _ when x < 128 -> scan_to b (i + 1) end line (col + 1) limit
         | _ -> (
           let next := i + common.stride x;
           match next with
-            | _ when end < next -> point (line, col)
-            | _                 -> coordinate b next end line (col + common.units x)
+            | _ when end < next -> (i, line, col)
+            | _                 -> scan_to b next end line (col + common.units x) limit
         )
     )
-    | _              -> point (line, col)
+    | _              -> (i, line, col)
 
 let {package} point : (u32, u32) -> u32 :=
   | (line, col) -> (
