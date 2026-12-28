@@ -266,8 +266,123 @@ let below_zero : result f64 problem -> result f64 problem :=
   | (ok x) -> ok (signed minus x)
   | found  -> found
 
+// Most texts have at most 19 digits, which a w of 64 bits holds whatever they are, so no
+// digit needs a look at w. Any other text is read again from its start by in_front, which
+// also finds what is wrong with it. Few digits stand in front of most points, so the
+// first ones come one by one.
 let unsigned : u32 -> bytes -> result f64 problem :=
-  | at data -> in_front at 0 at data
+  | from data -> (
+    let (at, w) := first_digits 3 from 0 data;
+    match byte at data with
+      | 46 when from < at -> scanned 3 (at + 1) (u64 w) at from data
+      | _                 -> scanned 4 at (u64 w) no_point from data
+  )
+
+let first_digits : u32 -> u32 -> u32 -> bytes -> (u32, u32) :=
+  | 0 at w _ -> (at, w)
+  | n at w data when at < slice.len data ∧ data[at] - 48 < 10 ->
+    first_digits (n - 1) (at + 1) (w * 10 + u32 (data[at] - 48)) data
+  | _ at w _ -> (at, w)
+
+let no_point : u32 := 0xffffffff
+
+// The digits from an offset on, behind those of w, in at most so many words of eight. w
+// counts modulo 2^64, and point is the offset of the point once it has come.
+let scanned : u32 -> u32 -> u64 -> u32 -> u32 -> bytes -> result f64 problem :=
+  | 0 _ _ _ from data -> in_front from 0 from data
+  | n at w point from data -> (
+    let (count, number) := digits_at at data;
+    match count with
+      | _ when 7 < count ->
+        scanned (n - 1) (at + 8) (w * 100000000 + u64 number) point from data
+      | _ when count < 8 -> (
+        let stop := at + count;
+        let all  := w * u64 tens[count] + u64 number;
+        match byte stop data with
+          | 46 when (point = no_point) ∧ from < stop ->
+            scanned (n - 1) (stop + 1) all stop from data
+          | _                                        -> ended stop all point from data
+      )
+      | _                -> in_front from 0 from data
+  )
+
+// The digits end at stop. There are too many for w, or some are missing, where the exact
+// way has to look again.
+let ended : u32 -> u64 -> u32 -> u32 -> bytes -> result f64 problem :=
+  | stop w point from data -> match 0 with
+    | _ when (point = no_point) ∧ from < stop ∧ stop - from < 20 ->
+      powered stop 0 w false data
+    | _
+      when point < stop
+        ∧ 1 < stop - point
+        ∧ stop - from < 21
+        ∧ (stop = slice.len data) -> ok (lemire.shifted w (stop - point - 1))
+    | _ when point < stop ∧ 1 < stop - point ∧ stop - from < 21 ->
+      powered stop (0 - i64 (stop - point - 1)) w false data
+    | _ -> in_front from 0 from data
+
+// Up to eight digits at an offset, and how many they are. Where eight bytes are left it
+// takes them as one word, and else the last eight of the text without those in front of
+// the offset. A shorter text comes byte by byte.
+let digits_at : u32 -> bytes -> (u32, u32) :=
+  | at data when 7 < slice.len data ∧ at < slice.len data - 7 ->
+    leading (word_at at data)
+  | at data when 7 < slice.len data ∧ at < slice.len data     -> (
+    let last := word_at (slice.len data - 8) data;
+    let left := slice.len data - at;
+    leading (last >> ((64 - left * 8) & 63))
+  )
+  | at data -> single_digits at 0 0 data
+
+let word_at : u32 -> bytes -> u64 :=
+  | at data when 7 < slice.len data ∧ at < slice.len data - 7 -> (
+    let low  := half_word data[at] data[at + 1] data[at + 2] data[at + 3];
+    let high := half_word data[at + 4] data[at + 5] data[at + 6] data[at + 7];
+    u64 low | (u64 high << 32)
+  )
+  | _ _ -> 0
+
+let half_word : u8 -> u8 -> u8 -> u8 -> u32 :=
+  | b0 b1 b2 b3 -> (u32 b0 | (u32 b1 << 8) | (u32 b2 << 16) | (u32 b3 << 24))
+
+let single_digits : u32 -> u32 -> u32 -> bytes -> (u32, u32) :=
+  | at count w data when at < slice.len data ∧ data[at] - 48 < 10 ∧ count < 7 ->
+    single_digits (at + 1) (count + 1) (w * 10 + u32 (data[at] - 48)) data
+  | _ count w _ -> (count, w)
+
+// The digits at the start of eight bytes, the first one in the lowest byte. A byte is a
+// digit if neither 0x46 more nor 0x30 less gives it a highest bit. Both can only be wrong
+// behind the first byte that is none. If there is one, the digits move to the end of the
+// word and get zeros in front.
+let leading : u64 -> (u32, u32) :=
+  | word -> (
+    let less := word - 0x3030303030303030;
+    let none := ((word + 0x4646464646464646) | less) & 0x8080808080808080;
+    match none with
+      | 0 -> (8, eight_of less)
+      | _ -> (
+        let below := ((none - 1) ^ none) & 0x101010101010101;
+        let count := u32 ((below * 0x101010101010101) >> 56) - 1;
+        match count with
+          | 0 -> (0, 0)
+          | _ -> (
+            let unused := 64 - count * 8;
+            (count, eight_of (less << (unused & 63)))
+          )
+      )
+  )
+
+let tens : array u32 8 := [1, 10, 100, 1000, 10000, 100000, 1000000, 10000000]
+
+// The number of eight digits from 0 to 9, the first one in the lowest byte: pairs of
+// them, then two times two pairs with one product each.
+let eight_of : u64 -> u32 :=
+  | digits -> (
+    let pairs := digits * 10 + (digits >> 8);
+    let one   := (pairs & 0xff000000ff) * 0xf424000000064;
+    let other := ((pairs >> 16) & 0xff000000ff) * 0x271000000001;
+    u32 ((one + other) >> 32)
+  )
 
 // The scan keeps the digits as a number w below 10^19 and the power of ten that belongs
 // behind it, and cut tells whether digits were left out. Zeros in front leave w at 0, so
