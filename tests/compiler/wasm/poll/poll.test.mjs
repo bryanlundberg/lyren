@@ -113,6 +113,11 @@ test('guest failure is terminal and rejects the JS promise', async () => {
   await assert.rejects(run({ wasm }), { message: 'log a\nfail oom' })
 })
 
+test('a typed failure reaches the host with its payload', async () => {
+  build(values + '/stored_failure.lyr', 'typed-failure')
+  await assert.rejects(run({ wasm: bytes('typed-failure') }), { message: 'fail 8' })
+})
+
 test('invalid input and host I/O produce no artifacts', () => {
   writeFileSync(file('bad.lyr'), 'let main := | () -> unknown_name\n')
   build(file('bad.lyr'), 'bad', '--js', /unknown_name/)
