@@ -40,10 +40,12 @@ value "[width: 88][title: 1 + 1 = 2]"
 | `split x step made` | What `step` makes of the parts between the `x`, one after another |
 | `lines step made` | The same for the lines, without their ends |
 | `words step made` | The same for the words, which are the runs without a blank |
+| `parts x` | The parts between the `x` as a [list](list.md) of texts |
+| `join x` | The texts of a list with `x` between each two |
 | `repeat n` | The text `n` times |
 | `replace x y` | The text with `y` in the place of each `x` |
 
-- All but the last two copy nothing. What they give is a part of the text that they
+- All but the last four copy nothing. What they give is a part of the text that they
   read, so it may not outlive that text. A function that makes a text and gives
   `text.trim` of it is an ownership error.
 - `equal` compares bytes and nothing else. A zero and a U+FEFF count, `が` differs from
@@ -65,8 +67,9 @@ value "[width: 88][title: 1 + 1 = 2]"
   those in an array. A search takes none, and neither does a part, a line or a word that a
   fold gives. `repeat` takes one for each time and `replace` one for each gap, though most
   of them end at once. A [builder](builder.md) takes one for the whole text.
-- There is no list of parts yet, so `split`, `lines` and `words` are folds. `step` takes
-  what the parts before made, and then a part.
+- `split`, `lines` and `words` are folds, so they need no storage. `step` takes what the
+  parts before made, and then a part. `text.parts "," line |> text.join "; "` goes the
+  way over a list instead.
 
 The [programs](../../../tests/next/text/) try chosen texts and the laws. Python's
 bytes give the lines of their [transcript](../../../tests/next/text/transcript.txt).
@@ -93,6 +96,8 @@ one from 9 to 13.
 | text.trim, trim_start, trim_end | str | str |
 | text.split | str, b -> str -> b / e, b, str | b / e |
 | text.lines, words | b -> str -> b / e, b, str | b / e |
+| text.parts | str, str | list string |
+| text.join | str, ref (list string) | string |
 | text.repeat | u32, str | string |
 | text.replace | str, str, str | string |
 
@@ -119,6 +124,8 @@ trim t = trim_start (trim_end t)
 split "" step made t = step made t
 split x step made t = step made t, if x is not in t
 split x step made (a + x + t) = split x step (step made a) t, if cut x gives a
+join x (parts x t) = t
+join y (parts x t) = replace x y t, if x is not ""
 replace "" y t = t
 replace x x t = t
 repeat 0 t = ""
@@ -126,7 +133,8 @@ repeat (n + 1) t = t + repeat n t
 ```
 
 A [program](../../../tests/next/text/text_laws.lyr) tries the laws on nine gaps and
-fourteen texts.
+fourteen texts, and [another](../../../tests/next/text/join.lyr) those of `join` and
+`parts`.
 
 ## ASCII
 

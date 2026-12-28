@@ -2,18 +2,22 @@
 //
 // The text comes last in every function, so a pipeline reads in the order in which it
 // runs. What find, cut, trim, drop, split and lines give are parts of the text that
-// they read, so they copy nothing. Only repeat and replace build a string. Offsets
+// they read, so they copy nothing. Only join, repeat, replace and parts build one. Offsets
 // count bytes, as str.len and str.slice do, and no part ends inside a letter.
 //
 // A blank is a space, a tab or one of the ASCII bytes 10 to 13, which end lines and
 // pages. No function looks at a locale, and none changes the case of a letter. There
-// is no list of parts yet: split and lines give them to a function one after another.
+// is a list of parts, but split and lines need no storage: they give each part to a
+// function.
 let env.core.array.(slice)
 let env.core.bool.(bool, decide_bool, false, true)
+let env.core.mem.(ref)
 let env.core.num.(u8, u32)
 let env.core.option.(none, option, some)
 let env.core.result.(err, ok)
 let env.core.text.(bytes, str, string)
+let env.std.list
+let env.std.list.(cons, list, nil)
 let {pub} env.std.text.normal.(canonical_equal, is_nfc)
 
 // How many bytes a text has. str.len is the same, and this one is a function by its own
@@ -97,7 +101,7 @@ let {pub} trim_end : str -> str :=
 let {pub} split : str -> (b -> str -> b / e) -> b -> str -> b / e :=
   | gap step made text -> match str.len gap with
     | 0 -> step made text
-    | _ -> parts (str.len text) 0 gap step made text
+    | _ -> parts_from (str.len text) 0 gap step made text
 
 // Give the lines to step in the same way. A line ends at a line feed, and a carriage
 // return at its end does not belong to it. What follows the last line feed is a line
@@ -116,6 +120,21 @@ let {pub} lines : (b -> str -> b / e) -> b -> str -> b / e :=
 let {pub} words : (b -> str -> b / e) -> b -> str -> b / e :=
   | step made text -> words_on (str.len text) 0 step made text
 
+// The parts between the gaps as a list, each a text of its own. split does without.
+let {pub} parts : str -> str -> list string / alloc, fail oom :=
+  | gap text -> split gap collected nil text |> list.reverse
+
+let collected : list string -> str -> list string / alloc, fail oom :=
+  | done part -> cons ("${part}", done)
+
+// The texts of a list, one after another, with a gap between each two.
+let {pub} join : str -> ref (list string) -> string :=
+  | _ nil -> ""
+  | gap (cons (first, later)) -> list.look (beside gap) "${first}" later
+
+let beside : str -> string -> ref string -> string :=
+  | gap line next -> "${line}${gap}${next}"
+
 // A text n times, one behind the other. 0 times is "".
 let {pub} repeat : u32 -> str -> string :=
   | n text -> grow n text ""
@@ -123,7 +142,7 @@ let {pub} repeat : u32 -> str -> string :=
 // The text with another one in every gap, from left to right. A gap that only comes to
 // be by the change stays, and an empty gap changes nothing.
 let {pub} replace : str -> str -> str -> string :=
-  | gap other text -> match split gap (join other) none text with
+  | gap other text -> match split gap (rejoined other) none text with
     | none      -> ""
     | some made -> made
 
@@ -254,13 +273,13 @@ let blank : u8 -> bool :=
 
 // The parts from an offset on. Each gap takes a byte at least, so left, which counts
 // the bytes down, is not 0 before the last part.
-let parts : u32 -> u32 -> str -> (b -> str -> b / e) -> b -> str -> b / e :=
+let parts_from : u32 -> u32 -> str -> (b -> str -> b / e) -> b -> str -> b / e :=
   | 0 from gap step made text    -> step made (between from (str.len text) text)
   | left from gap step made text ->
     match seek from (str.bytes gap) (str.bytes text) with
       | none    -> step made (between from (str.len text) text)
       | some at ->
-        parts (left - 1) (at + str.len gap) gap step (
+        parts_from (left - 1) (at + str.len gap) gap step (
           step made (between from at text)
         ) text
 
@@ -297,7 +316,7 @@ let without_return : str -> str :=
       |> drop_end "\r"
       |> or_whole line
 
-let join : str -> option string -> str -> option string :=
+let rejoined : str -> option string -> str -> option string :=
   | other none part        -> some "${part}"
   | other (some made) part -> some "${made}${other}${part}"
 
