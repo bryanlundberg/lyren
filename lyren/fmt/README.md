@@ -291,29 +291,26 @@ not parse.
 
 ## Next dialect
 
-The `fmt_next` filter is the [syntax library](../syntax/), without the
-tree printer of observe.lyr, followed by the width pass of
-[width.lyr](width.lyr) and [operators.lyr](operators.lyr), and by
-[next.lyr](next.lyr). These files have no modules yet and form one.
-[memory.lyr](memory.lyr) stands in front of them and imports
-the [alignment pass](#alignment). It also asks for three MiB, which hold the text
-and the lines of that pass beside the arena of the syntax library, and give the
-filter the instructions that a source at the token limit takes. One run can lay out
-many sources, which take turns in this memory: behind a byte 252 each stands between
-a byte with its columns and a byte 255, which ends its layout too. So the driver
-lays out the [raw texts](#programs-in-raw-texts) of a file in groups of 16. A limit
-ends the whole run, and then each text of the group gets a run of its own. The filter
-parses the source and writes its [layout](../syntax/README.md#layout), which changes
-only whitespace between tokens and prints the [symbols](#symbols) in place
-of their ASCII spellings, once the [clause inputs](#clause-inputs)
-are spelled by application. Comments, literals and arrows
-keep their bytes, but the lines of a
-[multiline string](#multiline-strings) move with the line that opens
-it, which keeps its value. A sequence keeps its spelling: signs stay, and a
-[block](../syntax/README.md#blocks) stays a block. The text parses to the same
-tree, and a second pass prints it unchanged. A blank line after a comment stays, so
-[lyr docs](../build/docs.md) finds the same documented declarations
-before and after formatting.
+The `fmt_next` filter is the [syntax library](../syntax/), without the tree printer of
+observe.lyr, followed by the width pass of [width.lyr](width.lyr) and
+[operators.lyr](operators.lyr), and by [next.lyr](next.lyr). These files have no modules
+yet and form one. [memory.lyr](memory.lyr) stands in front of them and imports the
+[alignment pass](#alignment). It also asks for three MiB, which hold the text and the
+lines of that pass beside the arena of the syntax library, and give the filter the
+instructions that a source at the token limit takes. One run can lay out many sources,
+which take turns in this memory: behind a byte 252 each stands between a byte with its
+columns and a byte 255, which ends its layout too. So the driver lays out the [raw
+texts](#programs-in-raw-texts) of a file in groups of 16. A limit ends the whole run,
+and then each text of the group gets a run of its own. The filter parses the source and
+writes its [layout](../syntax/README.md#layout), which changes only whitespace between
+tokens and prints the [symbols](#symbols) in place of their ASCII spellings, once the
+[clause inputs](#clause-inputs) are spelled by application. Comments, literals and
+arrows keep their bytes, but the lines of a [multiline string](#multiline-strings) move
+with the line that opens it, which keeps its value. A sequence keeps its spelling: signs
+stay, and a [block](../syntax/README.md#blocks) stays a block. Only a [handler
+scope](#handler-scopes) loses signs. The text parses to the same tree, and a second pass
+prints it unchanged. A blank line after a comment stays, so [lyr docs](../build/docs.md)
+finds the same documented declarations before and after formatting.
 
 The filter keeps related locals grouped, as
 [the language chapter](../.x/spec/02-language.md#source-and-formatting)
@@ -490,6 +487,41 @@ let env.demo.tools.(
 Every other selection of names, such as `player.(position, health)`, takes the
 same form. The formatter of S0 fills a list only if one of its lines
 passes 88 columns, and S0 has no list in a list.
+
+### Handler scopes
+
+A scope that is a step, a value or the body of a clause or an arm has its steps on the
+lines below the handler, without parentheses:
+
+```text
+with (alloc scratch) (let a := box 1; let b := box 2; count a b)
+```
+
+becomes
+
+```text
+with alloc scratch
+  let a := box 1
+  let b := box 2
+  count a b
+```
+
+A part of a larger expression keeps both pairs, since a block ends with its line: an
+input, a component, an operand and the subject of a match. So does a callback of one
+clause on one line, as in `each (| x -> with (keep 0) (f x)) xs`.
+
+The body keeps its parentheses if
+
+- it is a product, a type or a list of clauses, whose signs these are,
+- a semicolon stands behind its last step, whose value goes then,
+- a step starts with a sign that would go on with the line above it, such as a minus,
+- it ends in arms or clauses and a bar behind the scope would join them.
+
+The handler keeps its own if it is no call within one line of 76 columns, and in front
+of a body that keeps them, as in `with (attempt oom) (box 1;)`.
+
+[lowering.lyr](lowering.lyr) gives the signs no width, as the parser has them for a
+block, so the tree stays and the layout sees a block.
 
 ### Clause inputs
 

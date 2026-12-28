@@ -502,3 +502,123 @@ let opened_result := (
     native := pending,
   ),
 )
+
+// The piped box stays with `set` or `swap` while the cell fails, which drops it.
+let failed_cell_target := (
+  id := "RUN.PROG.733",
+  source := raw """
+    let store : () -> u32 / state, alloc, fail oom, fail u32 :=
+      | () ->
+        box 1 |> cell.set (fail 2)
+        u32 0
+
+    let swap : () -> u32 / state, alloc, fail oom, fail u32 :=
+      | () ->
+        let old := box 1 |> cell.replace (
+          let c : cell (box u32) := fail 3;
+          c
+        )
+        let (box n) := old
+        n
+
+    let main :=
+      | () -> (with attempt (store ()), with attempt (swap ()))
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (
+    status := pass,
+    value := "(err (inr 2), err (inr 3))",
+    drops := ("store", "swap"),
+    destroys := ("box", "box"),
+    native := pass,
+    heap := "2",
+  ),
+)
+
+// Chapter 02, Checking and evaluation. The input runs before the target.
+// The temporary cell takes the new box and gives the old one back.
+let replaced_box := (
+  id := "RUN.PROG.734",
+  source := raw """
+    let main :=
+      | () ->
+        let old := (
+          log "input";
+          box 1
+        ) |> cell.replace (
+          log "target";
+          cell (box 2)
+        )
+        let (box n) := old
+        log "${n}"
+        let item := box 3
+        item |> cell.set (cell (box n))
+        u32 0
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (
+    status := pass,
+    trace := ("input", "target", "2"),
+    native := pass,
+    heap := "4",
+  ),
+)
+
+// Failure preparing the input skips the target altogether.
+let failed_cell_input := (
+  id := "RUN.PROG.735",
+  source := raw """
+    let store : () -> () / log, state, alloc, fail oom, fail u32 :=
+      | () ->
+        let _ := with defer (log "closed")
+        (fail (u32 7)) |> cell.set (
+          log "never";
+          cell (box 2)
+        )
+
+    let main :=
+      | () ->
+        let _ := with attempt (store ())
+        log "caught"
+        u32 0
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (
+    status := pass,
+    trace := ("closed", "caught"),
+    native := pass,
+    heap := "0",
+  ),
+)
+
+// The target cannot take the same box a second time.
+let reused_cell_input := (
+  id := "RUN.PROG.736",
+  source := raw """
+    let main :=
+      | () ->
+        let item := box 1
+        item |> cell.set (cell item)
+        u32 0
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := use_after_move,
+    at := (line := 4, text := "cell item"),
+    message := "The piped input already took the box.",
+  ),
+)

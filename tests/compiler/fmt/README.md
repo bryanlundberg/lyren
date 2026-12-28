@@ -19,6 +19,7 @@ laid out and may pass 88 columns, so it is no `.lyr` source of the tree.
 | Records | [records.in](records.in), its layout and a CRLF copy | [records.out](records.out), the same again, and CRLF |
 | Locals | [locals.in](locals.in), its layout and a CRLF copy | [locals.out](locals.out), the same again, and CRLF |
 | Blocks | [blocks.in](blocks.in), its layout and a CRLF copy | [blocks.out](blocks.out), the same again, and CRLF |
+| Handler scopes | [scopes.in](scopes.in), its layout and a CRLF copy | [scopes.out](scopes.out), the same again, and CRLF |
 | Columns | [columns.in](columns.in), its layout and a CRLF copy | [columns.out](columns.out), the same again, and CRLF |
 | Constructors | [constructors.in](constructors.in), its layout and a CRLF copy | [constructors.out](constructors.out), the same again, and CRLF |
 | Inputs | [inputs.in](inputs.in), its layout and a CRLF copy | [inputs.out](inputs.out), the same again, and CRLF |
@@ -299,7 +300,7 @@ syntax library, then judges the first result without the layout pass:
   found to be the closing line's, so the value and the indentation of
   each line relative to the others stay. A comment may only change its
   line break between LF and CRLF. Only parentheses may go, two for each
-  group that gave way.
+  group that gave way, and the signs of a [handler scope](scoped.lyr).
 - In a unit, each declaration with a missing or error node must keep
   every byte from the end of the one before it to its own end, or to the
   end of the file for the last one.
@@ -352,7 +353,7 @@ sources take six rewrites in turn:
 | `n` | A line break | |
 | `r` | CRLF | |
 | `t` | A tab, if the gap has no line break before it | Equal the source's |
-| `b` | A line break and one space more than its line starts with, if the space is the whole gap between two tokens of a step | Equal the source's |
+| `b` | A line break and one space more than its line starts with, if the space is the whole gap between two tokens of a step and not in the line of a handler | Equal the source's |
 | `m` | Itself, while every name gains `_renamed` | |
 | `c` | A line comment on a line of its own | |
 

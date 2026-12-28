@@ -1,0 +1,303 @@
+// The body of a handler scope for lyr fmt in the full dialect. Where the scope is a step, a
+// value or the body of a clause, its body goes on the lines below the handler, and both
+// lose their parentheses: lyren/fmt/README.md gives the rule. A sign that goes becomes one
+// of no width, as the parser has them for a block, before the layout reads the rows.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes, get, put)
+
+// Whether a scope is all of a step, a value or a body, or a part of an expression.
+let scope_place := (
+  | on_lines
+  | in_expression
+)
+
+// A handler with more columns keeps its parentheses, in which its lines can break.
+let handler_width := 76
+
+// Lower the bodies in all declarations that parsed completely.
+let fmt_unit_scopes : bytes -> u32 -> u32 :=
+  | b root -> (
+    let _     := layout_mark b root;
+    let first := first_child b root;
+    match node_detail b root with
+      | 1 -> fmt_declared_scopes b first
+      | _ -> fmt_scopes b first on_lines
+  )
+
+let fmt_declared_scopes : bytes -> u32 -> u32 :=
+  | b declaration -> match declaration with
+    | 0 -> 0
+    | _ -> (
+      let _ := match node_repaired b declaration with
+        | true  -> 0
+        | false -> fmt_scopes b declaration on_lines;
+      fmt_declared_scopes b (next_sibling b declaration)
+    )
+
+// What the parts of a node say about the scopes in them. The steps of a sequence stand on
+// lines of their own, and so does the last part of a clause, a binding or a declaration.
+// That of an assignment stands as the assignment does.
+let scope_parts := (
+  | no_scopes
+  | is_scope
+  | all_steps
+  | last_on_lines
+  | last_as_whole
+  | all_parts
+)
+
+let scope_parts_of : bytes -> u32 -> scope_parts :=
+  | b node -> match node_kind b node with
+    | 3  -> no_scopes
+    | 10 -> all_steps
+    | 13 -> last_on_lines
+    | 18 -> last_on_lines
+    | 22 -> last_on_lines
+    | 25 -> last_as_whole
+    | 28 -> is_scope
+    | _  -> match fmt_inline_callback b node with
+      | true  -> no_scopes
+      | false -> all_parts
+
+let fmt_scopes : bytes -> u32 -> scope_place -> u32 :=
+  | b node place -> match node with
+    | 0 -> 0
+    | _ -> (
+      let first := first_child b node;
+      match scope_parts_of b node with
+        | no_scopes     -> 0
+        | is_scope      -> fmt_scope_in    b node  place
+        | all_steps     -> fmt_scopes_all  b first on_lines
+        | last_on_lines -> fmt_scopes_last b first on_lines
+        | last_as_whole -> fmt_scopes_last b first place
+        | all_parts     -> fmt_scopes_all  b first in_expression
+    )
+
+let fmt_scopes_all : bytes -> u32 -> scope_place -> u32 :=
+  | b node place -> match node with
+    | 0 -> 0
+    | _ -> (
+      let _ := fmt_scopes b node place;
+      fmt_scopes_all b (next_sibling b node) place
+    )
+
+// The last part is the value or the body.
+let fmt_scopes_last : bytes -> u32 -> scope_place -> u32 :=
+  | b node place -> match node with
+    | 0 -> 0
+    | _ -> match next_sibling b node with
+      | 0    -> fmt_scopes b node place
+      | next -> (
+        let _ := fmt_scopes b node in_expression;
+        fmt_scopes_last b next place
+      )
+
+// A callback of one clause that stays on its line, as (| x -> with (keep 0) (f x)), is an
+// input and keeps the signs. layout_mark has found out which ones do.
+let fmt_inline_callback : bytes -> u32 -> bool :=
+  | b node -> match fmt_grouped b node with
+    | false -> false
+    | true  -> match node_kind b (first_child b node) = tree_clauses with
+      | true  -> get (b, node + 3) = 0
+      | false -> false
+
+let fmt_scope_in : bytes -> u32 -> scope_place -> u32 :=
+  | b node place -> (
+    let handler := first_child b node;
+    let body    := next_sibling b handler;
+    let _       := match place with
+      | in_expression -> 0
+      | on_lines -> match fmt_lowers b node body with
+        | true  -> fmt_hide_body b body
+        | false -> 0;
+    let _ := match scope_below b node with
+      | true  -> fmt_hide_handler b handler
+      | false -> 0;
+    let _ := fmt_scopes b handler in_expression;
+    match hidden b (first_token b body) with
+      | true  -> fmt_scopes b (first_child b body) on_lines
+      | false -> fmt_scopes b body in_expression
+  )
+
+// Whether the body can stand on the lines below: it holds steps, no comment puts the
+// handler on another line than its with, and no bar behind the scope would go to a list
+// that its last step leaves open.
+let fmt_lowers : bytes -> u32 -> u32 -> bool :=
+  | b node body -> (
+    let content := first_child b body;
+    let alone   := match fmt_ends_with_arms b content with
+      | true  -> opposite (fmt_bar_behind b node)
+      | false -> true;
+    let beside := opposite (after_comment b (first_token b (first_child b node)));
+    let stands := fmt_both (fmt_shown_group b body) (fmt_steps_stand b content);
+    fmt_both stands (fmt_both beside alone)
+  )
+
+let fmt_both : bool -> bool -> bool :=
+  | one other -> match one with
+    | true  -> other
+    | false -> false
+
+// Whether a group has its parentheses in the text. That of a block or of a handler in
+// front of one has none.
+let fmt_shown_group : bytes -> u32 -> bool :=
+  | b node -> fmt_both (fmt_parenthesized b node) (opposite (bare_handler b node))
+
+// A product, the constructors of a type, clauses and a group in parentheses of its own need
+// the ones around them, and so do steps with a semicolon behind the last one.
+let fmt_steps_stand : bytes -> u32 -> bool :=
+  | b content -> match node_kind b content with
+    | _ when content = 0 -> false
+    | 5 -> false
+    | 8 when node_detail b content = 40 -> false
+    | 9  -> false
+    | 24 -> false
+    | 25 -> false
+    | 34 -> false
+    | 10 when node_detail b content = 0 -> (
+      let first := first_child b content;
+      fmt_both (fmt_starts_body b first) (fmt_no_bars b first)
+    )
+    | 10 -> false
+    | _  -> fmt_starts_body b content
+
+let fmt_starts_body : bytes -> u32 -> bool :=
+  | b part -> starts_body (token_kind b (first_token b part))
+
+let fmt_no_bars : bytes -> u32 -> bool :=
+  | b part -> match part with
+    | 0 -> true
+    | _ when block_continues (token_kind b (first_token b part)) -> false
+    | _ -> fmt_no_bars b (next_sibling b part)
+
+// Whether a comment stands between token i and the token end.
+let fmt_commented : bytes -> u32 -> u32 -> bool :=
+  | b i end -> match i with
+    | _ when i = end                 -> false
+    | _ when after_comment b (i + 1) -> true
+    | _                              -> fmt_commented b (i + 1) end
+
+// Whether an expression ends in arms or clauses, without parentheses around them.
+let fmt_ends_with_arms : bytes -> u32 -> bool :=
+  | b node -> match node_kind b node with
+    | _ when node = 0 -> false
+    | 3               -> false
+    | 8               -> false
+    | 12              -> true
+    | 17              -> true
+    | 26              -> false
+    | 28              -> false
+    | 29              -> false
+    | 30              -> false
+    | 31              -> false
+    | _ -> match first_child b node with
+      | 0     -> false
+      | first -> fmt_ends_with_arms b (last_child b first)
+
+// Whether a bar comes next behind a scope and the groups that end with it.
+let fmt_bar_behind : bytes -> u32 -> bool :=
+  | b node -> fmt_next_bar b (token_from b (node_end b node) 0 (token_count b))
+
+let fmt_next_bar : bytes -> u32 -> bool :=
+  | b i -> match token_kind b i with
+    | 41  -> fmt_next_bar b (i + 1)
+    | 124 -> true
+    | _   -> false
+
+// Leave out the parentheses of a body and the semicolons between its steps.
+let fmt_hide_body : bytes -> u32 -> u32 :=
+  | b body -> (
+    let content := first_child b body;
+    let _       := fmt_hide_group b body;
+    match node_kind b content with
+      | 10 -> fmt_hide_between b (next_sibling b (first_child b content))
+      | _  -> 0
+  )
+
+let fmt_hide_between : bytes -> u32 -> u32 :=
+  | b part -> match part with
+    | 0 -> 0
+    | _ -> (
+      let _ := fmt_hide_separator b (first_token b part - 1);
+      fmt_hide_between b (next_sibling b part)
+    )
+
+let fmt_hide_separator : bytes -> u32 -> u32 :=
+  | b i -> match token_kind b i with
+    | 59 -> fmt_hide b i (token_start b i)
+    | _  -> 0
+
+// The places are those that blocks.lyr gives such signs. The one that opens stands behind
+// the token before it, so a comment belongs to the block, and the one that closes stands
+// where its group ends.
+let fmt_hide_group : bytes -> u32 -> u32 :=
+  | b group -> (
+    let open  := first_token b group;
+    let close := token_at b (node_end b group - 1) 0 (token_count b);
+    let place := token_end b (open - 1);
+    let _     := fmt_hide b open place;
+    let _     := store_word b (group + 4) place;
+    fmt_hide b close (node_end b group)
+  )
+
+let fmt_hide : bytes -> u32 -> u32 -> u32 :=
+  | b i place -> match hidden b i with
+    | true  -> 0
+    | false -> (
+      let row := token_row i;
+      let _   := put (b, syntax_source_base + token_start b i, 32);
+      let _   := store_word b (row + 4) place;
+      store_word b (row + 8) place
+    )
+
+// A handler in front of a block loses its parentheses if it is a call on one line.
+let fmt_hide_handler : bytes -> u32 -> u32 :=
+  | b handler -> match fmt_both (fmt_shown_group b handler) (fmt_calls b handler) with
+    | true  -> fmt_hide_group b handler
+    | false -> 0
+
+let fmt_calls : bytes -> u32 -> bool :=
+  | b handler -> (
+    let called   := first_child b handler;
+    let open     := first_token b handler;
+    let close    := token_at b (node_end b handler - 1) 0 (token_count b);
+    let applies  := node_kind b called = tree_apply;
+    let comments := fmt_commented b (open - 1) close;
+    let named    := fmt_names_handler b (first_child b called);
+    match fmt_both applies (fmt_both named (opposite comments)) with
+      | true  -> fmt_plain_call b (open + 1) close 0 handler_width
+      | false -> false
+  )
+
+// A handler without parentheses starts with a name, a selection or a group.
+let fmt_names_handler : bytes -> u32 -> bool :=
+  | b head -> match node_kind b head with
+    | 1  -> true
+    | 8  -> node_detail b head = 40
+    | 26 -> true
+    | _  -> false
+
+// Whether the tokens from i to end are atoms that take no more than left columns. Inside
+// of parentheses any token goes on.
+let fmt_plain_call : bytes -> u32 -> u32 -> u32 -> u32 -> bool :=
+  | b i end depth left -> match i with
+    | _ when i = end -> true
+    | _ -> (
+      let kind  := token_kind b i;
+      let width := fmt_token_width b i;
+      let goes  := match depth with
+        | 0 -> extends_handler kind
+        | _ -> true;
+      let fits := fmt_both (opposite (left < width)) (opposite (spans_lines b i));
+      match fmt_both goes fits with
+        | true  ->
+          fmt_plain_call b (i + 1) end (depth_after kind depth) (left - width)
+        | false -> false
+    )
+
+// The columns of token i and of the space behind it.
+let fmt_token_width : bytes -> u32 -> u32 :=
+  | b i -> match token_symbol b i with
+    | 0 -> token_end b i - token_start b i + 1
+    | _ -> 2
