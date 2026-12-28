@@ -566,9 +566,14 @@ An explicit `(n : nat)` still passes its value at run time. The checker has
 established that an argument for `array t n` has that length. With its answers,
 [the call](instances.lyr) can fill the same row from the argument's array type.
 A literal gives its count before the elements are read, so even `[]` gets its
-element type. A partial call can wait for the array. A read such as `xs[1]`
-that needs a bounds check can fail in one instance and succeed in another,
-as in [TYP.INDEX.056](../.x/tests/types/indices/explicit.lyr).
+element type. A partial call can wait for the array. An array inside a
+tuple, option or box cannot yet tell the call its length. If the row
+still lacks that length, the generator reports `unsupported input`.
+
+A read such as `xs[1]` or a slice such as `xs[0..2]` can fail with `bounds`
+in one instance and succeed in another. The signature's `n` shadows a
+constant of the same name even when the clause renames the input. See
+[TYP.INDEX.056–058](../.x/tests/types/indices/explicit.lyr).
 
 [Closed indices](../.x/spec/42-inference.md#closed-indices) compute with
 naturals. Both filters use [checked arithmetic](indices/words.lyr) for

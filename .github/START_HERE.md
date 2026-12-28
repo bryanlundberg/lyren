@@ -212,9 +212,10 @@ Both generator filters use
 [Suite 41](../tests/compiler/placement/lists/index.txt) exercises array lengths
 and `fin` bounds without a prior check.
 After `./x boot --jobs 1`, the [native replay](../lyren/.x/tests/reproduce.md)
-of [TYP.INDEX.047](../lyren/.x/tests/types/indices/explicit.lyr) gives `2`
-when a call forwards an explicit length and its array. A length available
-only through `ref (array t n)` still needs a loan to tell the instance.
+of [TYP.INDEX.047 and 056–058](../lyren/.x/tests/types/indices/explicit.lyr)
+forwards an explicit length even when a constant shares its name. Reads
+and slices past that length fail with `bounds`. An array inside a tuple,
+option, box or `ref` still needs to tell the instance its length.
 The [hexadecimal reader](../lyren/std/num/words/hex.lyr) returns `option u4`.
 [literal_hex](../tests/compiler/placement/values/literal_hex.lyr) checks both
 letter cases in a word and in a wider numeral.
