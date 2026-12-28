@@ -84,7 +84,7 @@ These files follow.
 | | [applications.lyr](applications.lyr) lowers constructors, calls and integer types. [calls.lyr](calls.lyr) tells which calls cannot fail and need no check. |
 | | [handlers.lyr](handlers.lyr) lowers handler values, scopes, also those of a function that takes the body, bindings with a handler and `alloc.in`, installs and restores providers and runs what `attempt` protects. |
 | | [functions.lyr](functions.lyr) loads the table, types and emits functions and provides `generate_unit`. |
-| | [entry.lyr](entry.lyr) finds `main`, writes the entry of the program and decides which value it prints. |
+| | [entry.lyr](entry.lyr) finds `main`, writes the entry of the program and decides which value it prints. [shown_sums.lyr](shown_sums.lyr) prints one of a sum in slots. |
 | | [passes.lyr](passes.lyr) lowers a function again when something that it read of another one has changed. [drafts.lyr](drafts.lyr) keeps the text that it writes meanwhile and decides whether the program can take it. |
 | | [recursion.lyr](recursion.lyr) finds the functions that call each other and writes each such group as one S0 function. |
 | | [instances.lyr](instances.lyr) finds or makes the instance of a generic function that a call needs. [uses.lyr](uses.lyr) reads the indexes and braces that a use gives its parameters. |
@@ -250,8 +250,8 @@ let lr_sample :=
   )
 ```
 
-The program prints `r+1`, `r+2`, `r+N`, `heap 0` and `success`. With two slots it prints
-`r+1`, `r+2`, `r!N`, `r-2`, `r-1`, `heap 0` and `fail oom`.
+The program prints `r+1`, `r+2`, `r+N`, `heap 0`, `success` and `value node (leaf 1,
+leaf 2)`, and with two slots `r+1`, `r+2`, `r!N`, `r-2`, `r-1`, `heap 0` and `fail oom`.
 
 A function that writes its result type may call itself, and functions may
 call each other:
@@ -320,11 +320,12 @@ evaluator prints it, an integer in decimal, a bool as `true` or `false`, unit as
 text between quotes, as `value "hello Lyren"` for RUN.UNIT.002, an option as its
 constructor applies, `none`, `some 3` or `some (some 3)`, a result as `ok 7` or `err
 "zero"`, a tuple as its parts between parentheses, `(74, (true, ()))` or `(3,)`, a
-record with its name and labels, `point (x 3, y 4)`, and an array as its literal, but
-only after a success. A value of another type has no report yet, so `V` leaves such a
-`result` unsupported. A product with labels prints as `(a := 1, b := 2)`. Requests `G`,
-`H` and `A` print no value, and the programs they give are the same as before `V`
-existed.
+record with its name and labels, `point (x 3, y 4)`, an array as its literal, and a sum
+in slots as its constructors apply, `cons (1, cons (2, nil))`, if each field is a number
+or a bool in one word or the sum itself, but only after a success. A value of another
+type has no report yet, so `V` leaves such a `result` unsupported. A product with labels
+prints as `(a := 1, b := 2)`. Requests `G`, `H` and `A` print no value, and the programs
+they give are the same as before `V` existed.
 
 The evaluator's [panic-free fallback](../.x/tests/execution/interpret/panic_free_fallback.lyr)
 matches an option of a word, and its `payload none` reports `value 0`

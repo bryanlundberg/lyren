@@ -1,0 +1,154 @@
+// What main gives as a sum in slots, as a list or a tree that names itself. The program
+// prints it as the evaluator does, cons (107, nil) or node (leaf 1, leaf 2), with a
+// function for the sum that walks its slots. A field prints if it takes one word of a
+// number or a bool, and one of the sum itself prints by the same function.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes, size)
+
+// Whether main may give a value of the sum, which the program prints.
+let shows_slots : bytes -> u32 -> bool :=
+  | g ty -> (
+    let sum := ty - type_sum_base;
+    fields_shown g sum (first_constructor g sum 0)
+  )
+
+let fields_shown : bytes -> u32 -> u32 -> bool :=
+  | g sum index -> match true with
+    | _ when opposite (constructs g index sum) -> true
+    | _ when opposite (field_shown g sum (declared_field g index 1)) -> false
+    | _ when opposite (field_shown g sum (declared_field g index 2)) -> false
+    | _ -> fields_shown g sum (index + 1)
+
+// No field, a bool, a number in one word or the sum itself.
+let field_shown : bytes -> u32 -> u32 -> bool :=
+  | g sum ty -> match true with
+    | _ when ty = 0         -> true
+    | _ when ty = type_bool -> true
+    | _ when number_type ty -> words_of ty = 1
+    | _                     -> ty = type_sum_base + sum
+
+// The function that prints a value of the sum, then report_product, which calls it on
+// main's value.
+let emit_slot_report : bytes -> bytes -> u32 -> u32 :=
+  | g b ty -> (
+    let sum := ty - type_sum_base;
+    let _   := emit_say_sum g b sum;
+    let _   := emit_text g "\nlet report_product :=\n  | (m : bytes) (outcome result";
+    let _   := emit_text g " : u32) : u32 -> match outcome with\n    | 0 -> (";
+    let _   := emit_text g "\n      let _ := say m \"value \";\n      let _ := ";
+    let _   := emit_sum_function g sum;
+    emit_text g " m result 0;\n      say m \"\\n\"\n    )\n    | _ -> 0\n"
+  )
+
+// The report runs after machine_finish claimed the slots, so the function reads a tag
+// where slot_tag would refuse a slot that is no longer live: an immediate one, or the
+// byte of the tag in the slot's record, which both runtimes keep at the same place.
+let emit_say_sum : bytes -> bytes -> u32 -> u32 :=
+  | g b sum -> (
+    let _ := emit_text g "\nlet ";
+    let _ := emit_sum_function g sum;
+    let _ := emit_text g " :=\n  | (m : bytes) (h : u32) (inside : u32) : u32 -> (";
+    let _ := emit_text g "\n    let tag := match immediate h with";
+    let _ := emit_text g "\n      | true  -> h - immediate_base";
+    let _ := emit_text g "\n      | false -> get (m, slot_record h + 2);";
+    let _ := emit_text g "\n    match tag with";
+    let _ := say_slots g b sum (first_constructor g sum 0);
+    emit_text g "\n  )\n"
+  )
+
+let emit_sum_function : bytes -> u32 -> u32 :=
+  | g sum -> (
+    let _ := emit_text g "say_sum_";
+    emit_decimal g sum
+  )
+
+let say_slots : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | g b sum index -> (
+    let tag  := constructor_tag (declared_meaning g index);
+    let last := opposite (constructs g (index + 1) sum);
+    let _    := emit_text g "\n      | ";
+    let _    := match last with
+      | true  -> emit_byte    g 95
+      | false -> emit_decimal g tag;
+    let _ := emit_text g " -> ";
+    let _ := say_slot g b sum index;
+    match last with
+      | true  -> 0
+      | false -> say_slots g b sum (index + 1)
+  )
+
+// One constructor: its name alone, or in parentheses where it stands inside another one
+// and carries something. A field of the sum's own type stands inside them where it is
+// the only field, as succ (succ zero) does, and alone in a pair.
+let say_slot : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | g b sum index -> (
+    let first  := declared_field g index 1;
+    let second := declared_field g index 2;
+    match first with
+      | 0 -> (
+        let _ := emit_text g "say m \"";
+        let _ := emit_name g b (declared_name g index);
+        emit_byte g 34
+      )
+      | _ -> (
+        let _ := emit_text g "(\n        let _ := match inside with";
+        let _ := emit_text g " | 0 -> 0 | _ -> say m \"(\";\n        let _ := say m \"";
+        let _ := emit_name g b (declared_name g index);
+        let _ := match second with
+          | 0 -> (
+            let _ := emit_text g " \";";
+            say_field g sum first "first" 1 ""
+          )
+          | _ -> (
+            let _ := emit_text g " (\";";
+            let _ := say_field g sum first "first" 0 ", ";
+            say_field g sum second "second" 0 ")"
+          );
+        emit_text g "\n        match inside with | 0 -> 0 | _ -> say m \")\"\n      )"
+      )
+  )
+
+// A field, which the word slot_first or slot_second of the slot holds, and the text
+// that follows it. A field of another type prints the text with it.
+let say_field : bytes -> u32 -> u32 -> bytes -> u32 -> bytes -> u32 :=
+  | g sum ty word inside after -> match ty = type_sum_base + sum with
+    | true  -> (
+      let _ := emit_text g "\n        let _ := ";
+      let _ := emit_sum_function g sum;
+      let _ := say_slot_word g word;
+      let _ := emit_byte    g 32;
+      let _ := emit_decimal g inside;
+      say_after g after
+    )
+    | false -> (
+      let _ := emit_text g "\n        let _ := ";
+      let _ := emit_text g (field_function ty);
+      let _ := say_slot_word g word;
+      let _ := emit_text g " \"";
+      let _ := emit_text g after;
+      emit_text g "\";"
+    )
+
+let say_slot_word : bytes -> bytes -> u32 :=
+  | g word -> (
+    let _ := emit_text g " m (slot_";
+    let _ := emit_text g word;
+    emit_text g " m h)"
+  )
+
+// What follows a field of the sum's own type, which its function prints alone.
+let say_after : bytes -> bytes -> u32 :=
+  | g after -> match size after with
+    | 0 -> emit_byte g 59
+    | _ -> (
+      let _ := emit_text g ";\n        let _ := say m \"";
+      let _ := emit_text g after;
+      emit_text g "\";"
+    )
+
+let field_function : u32 -> bytes :=
+  | ty -> match true with
+    | _ when ty = type_bool    -> "say_bool"
+    | _ when signed_integer ty -> "say_signed"
+    | _                        -> "say_word"
