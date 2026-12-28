@@ -38,6 +38,28 @@ The access before did not trap, so all the bytes are in the memory, and the load
 could not have trapped. A `store8` tells what a `load8` gives only if its word is surely
 below 256. `load16` and `load64` stay, and tell nothing.
 
+A `store32` to a literal address leaves other words as they were, so the last four facts
+about literal addresses beside it hold in the new state, too.
+
+The ways into a block can know different values for one address. The first `load32` from a
+literal address in a block then becomes an input of it, if nothing in front of the load
+changes the memory and every way in knows the word. [joined.lyr](joined.lyr) has the notes
+for the new code. The first block of a loop has no such load, since the way back has not had
+its turn, and a block that ends gives only one value of this kind:
+
+```text
+block 1: store32 a x, jump 3          block 1: store32 a x, jump 3 (x)
+block 2: store32 a y, jump 3          block 2: store32 a y, jump 3 (y)
+block 3: v = load32 a                 block 3 (v):
+```
+
+A `store32` to a literal address inside of the memory goes if the same block writes that word
+again and nothing between the two can read the memory. A check or a charge may stand between
+them: what the memory holds [after a trap](../.x/spec/semantics.md) is no part of a run. A
+store outside of the memory stays, since it has to trap before the charge takes its units.
+A generated function hands on all but two words of its results at fixed addresses, so its
+caller gets these words without the memory once [`embed`](embed.md) has joined the two.
+
 Each address has a list of its own accesses, and a load looks at the last two. A pass that
 goes through all accesses in front of a load pays for each of them. In a module whose loads
 take turns at 64 addresses that was so dear that the tool spent its budget and gave no

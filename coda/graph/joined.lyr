@@ -1,0 +1,97 @@
+// Loads that become an input of their block, behind those that it has, see checks.md.
+// loads.lyr finds one for a block, and rewrite.lyr asks here what to write.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes, get, put)
+let env.package.graph.places
+
+let env.package.graph.cells
+
+let env.package.graph.code
+
+let env.package.graph.stand
+
+let env.package.graph.pen.(cell)
+
+let env.package.graph.graft.(number_of, set_number)
+
+// Two bytes for each block: the value of the load plus one, or 0. No function is written
+// in place of a call at the same time, so the table of that has the room.
+let loads := stand.grafted
+
+// Two bytes for each block: the value that it gives to the new inputs behind it, plus one.
+let gifts := loads + 2 * places.block_room
+
+// The block whose ending is written.
+let source := gifts + 2 * places.block_room
+
+let wanted := 2
+
+let is_wanted : bytes -> bool :=
+  | b -> get (b, stand.pairs) = wanted
+
+let {pub} begin : bytes -> u32 -> u32 :=
+  | b count -> (
+    let _ := cells.clear b loads (loads + 2 * count);
+    let _ := cells.clear b gifts (gifts + 2 * count);
+    put (b, stand.pairs, 0)
+  )
+
+// Ask the ways into block n for what the load v reads.
+let {pub} ask : bytes -> u32 -> u32 -> u32 :=
+  | b n v -> cells.store b (loads + 2 * n) (v + 1)
+
+let {pub} give_up : bytes -> u32 -> u32 :=
+  | b n -> cells.store b (loads + 2 * n) 0
+
+// The value of the load plus one if every way so far knows what it reads.
+let {pub} asked : bytes -> u32 -> u32 :=
+  | b n -> cells.load b (loads + 2 * n)
+
+// Block `from` has x for the load of block n. It can only give one value.
+let {pub} answer : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b from n x -> (
+    let there := cells.load b (gifts + 2 * from);
+    match there with
+      | 0 -> cells.store b (gifts + 2 * from) (x + 1)
+      | _ when there = x + 1 -> 0
+      | _                    -> give_up b n
+  )
+
+// The load of block n becomes an input. Return 1.
+let {pub} take : bytes -> u32 -> u32 :=
+  | b at -> (
+    let _ := put (b, stand.pairs, wanted);
+    let _ := stand.settle b at;
+    1
+  )
+
+// How many inputs block n gets.
+let {pub} more : bytes -> u32 -> u32 :=
+  | b n -> match is_wanted b with
+    | false -> 0
+    | true  -> match asked b n with
+      | 0 -> 0
+      | _ -> 1
+
+// Write the type of the new input and give its number to the load.
+let {pub} input : bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | b n to value -> match more b n with
+    | 0 -> (to, value)
+    | _ -> (
+      let _ := set_number b (asked b n - 1) value;
+      (cell b 0 to, value + 1)
+    )
+
+let {pub} leave : bytes -> u32 -> u32 :=
+  | b n -> cells.store b source n
+
+// Write what the block that ends here gives to block n.
+let {pub} gift : bytes -> u32 -> u32 -> u32 :=
+  | b n to -> match more b n with
+    | 0 -> to
+    | _ -> (
+      let from := cells.load b source;
+      let x    := cells.load b (gifts + 2 * from) - 1;
+      cell b (number_of b x) to
+    )

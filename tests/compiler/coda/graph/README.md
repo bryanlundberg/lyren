@@ -471,6 +471,7 @@ For the module `window`, [windows.lyr](windows.lyr) gives the edit to a generato
 | [halted](modules/halted.json), [halted_less](modules/halted_less.json) | Nothing stands behind a check that always fails and behind a call to a function that never comes back, also through other calls and a tail call. A function that returns on one path does, and so may one that calls itself for ever |
 | [summed](modules/summed.json), [summed_less](modules/summed_less.json) | A number that every call gives, but that `all` only knows after its last `embed` |
 | [handed](modules/handed.json), [handed_less](modules/handed_less.json) | Numbers that every call gives, through chains, two recursions and the memory. Inputs that swap, that change on the way or that get the other half of an `i64` stay. The lines `handed_*` each break one condition for the load |
+| [brought](modules/brought.json), [brought_less](modules/brought_less.json) | A load whose ways in [know different words](../../../../coda/graph/checks.md#what-a-load-knows), a block with a word for two others, stores that the next one covers, and beside them what has to stay |
 
 These answers were checked by hand. Three comparisons of runs look for wrong
 numbers. The first and the last use the longest order of all passes:
