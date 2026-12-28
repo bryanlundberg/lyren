@@ -158,9 +158,9 @@ and serials out of file names. Moving a case between shards preserves its ID.
 
 ## Authoring
 
-Use the next-dialect products in
-[constraints.lyr](inference/application/constraints.lyr). Each source is
-self-contained, and [`lyr fmt`](../../fmt/README.md#programs-in-raw-texts) lays it out unless `// verbatim` stands above it.
+Use the products in [constraints.lyr](inference/application/constraints.lyr). A function
+has a signature and names its inputs in the clause. A type stays there, as in `(x : u8)`,
+only if the case is about that or about an inferred result. Each source is self-contained, and [`lyr fmt`](../../fmt/README.md#programs-in-raw-texts) lays it out unless `// verbatim` stands above it.
 The [reader](../runner/ir.lyr) parses [phase claims](../runner/claims.lyr) without running its declarations. Raw multiline strings
 preserve embedded escapes. Use a longer delimiter around an embedded triple quote. Keep
 invalid UTF-8 as a byte fixture in the [binary-safe corpus](../../../tests/README.md).
