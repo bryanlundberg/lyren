@@ -188,9 +188,10 @@ let a : u32 := 3;
   outlives what it holds. Two literals are two functions, also with equal constants.
 - That function starts without locals. A name in the clauses is one of their own, one of
   these bindings or a declaration of the unit, and never a local around `comptime`. An
-  input hides a binding of its name. The cases are
+  input hides a binding of its name. The value and the type of a binding see neither the
+  inputs nor the bindings before it, since they come from the maker. The cases are
   [EFF.STAGE.059, 083 and 084](../.x/tests/effects/staging/composed.lyr) and
-  [610 to 622](../.x/tests/effects/staging/captures.lyr).
+  [610 to 628](../.x/tests/effects/staging/captures.lyr).
 - Each binding has the type that the source writes for the local, so `none` and `7` need
   no more. For a local without one, as in `let t := n * 2;` or an arm `some n`, the value
   has to tell all of its type. A text, a `none` or an empty array there is unsupported

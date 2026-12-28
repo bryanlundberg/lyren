@@ -43,10 +43,11 @@ Any other value is unsupported there: a `float 16`, a `float 128` and a fast typ
 clauses with cleanup marks or with a capture whose type neither the source nor the value
 tells, see [functions as values at build time](../generate/stored.md#from-the-build). The checker
 refuses a declared `comptime [1, 2]` whose use would tell the type, as it does without
-`comptime`. A unit that binds `bits`, `f32` or `f64` itself, also as a local, has no
-literal for a floating number. A value that owns a resource, a loan or a future is unsupported for
-every request, since the program may use it many times. A function value can
-still keep a view of a resource that the build dropped. Resources get their
+`comptime`. A unit that declares `bits`, `f32` or `f64` itself, or binds one with a `let`
+or as an input with a type, has no literal for a floating number. A value that owns a
+resource, a loan or a future is unsupported for every request, since the program may use
+it many times. A function value can still keep a view of a resource that the build
+dropped. Resources get their
 numbers once for the build and `main`, so a call of it is `invalid 5`, as it
 is at run time.
 
