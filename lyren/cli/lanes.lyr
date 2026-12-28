@@ -51,8 +51,8 @@ let changed_suite := (
   | in_program u32
 )
 
-// What the lanes do with each target. A build needs the directory, source, profile
-// and a cache plan. The steps of lyr run (steps.lyr) wait for each other, and
+// What the lanes do with each target. Only builds that share HTTP reads
+// need a cache plan. The steps of lyr run (steps.lyr) wait for each other, and
 // the last word says whether both streams of a step go to one file. A manifest only
 // gives its rows (module_lanes.lyr). A lint task checks groups of files
 // (lint_groups.lyr), and lyr fmt lays out groups of files with one filter (command.lyr
@@ -60,7 +60,8 @@ let changed_suite := (
 // the code (mutation.lyr).
 let lane_work := (
   | tests     test_mode
-  | builds    (planning, u32, u32, cache_plan)
+  | builds    (planning, u32, u32)
+  | retrieves (planning, u32, u32, cache_plan)
   | steps     (step_list, worker_pool, bool)
   | manifests module_queue
   | groups    file_groups
@@ -165,6 +166,7 @@ let goes_on : lane_work -> u32 -> bool :=
   | work code -> match work with
     | tests _     -> true
     | builds _    -> code = 1
+    | retrieves _ -> code = 1
     | steps _     -> code = 1
     | manifests _ -> true
     | groups _    -> group_ended code
@@ -198,6 +200,7 @@ let is_held : lane_run -> u32 -> u32 -> bool :=
     match work with
       | tests _            -> false
       | builds _           -> false
+      | retrieves _        -> false
       | manifests _        -> false
       | groups _           -> false
       | layouts _          -> false
@@ -312,6 +315,7 @@ let in_one_file : lane_work -> bool :=
   | work -> match work with
     | tests _              -> true
     | builds _             -> true
+    | retrieves _          -> true
     | groups _             -> true
     | layouts _            -> false
     | steps (_, _, joined) -> joined
@@ -323,6 +327,7 @@ let start_turn : lane_work -> u32 :=
   | work -> match work with
     | tests _            -> 0
     | builds _           -> 0
+    | retrieves _        -> 0
     | manifests _        -> 0
     | steps (_, pool, _) -> take_turn pool
     | groups files       -> take_turn (pool_of files)
@@ -333,6 +338,7 @@ let end_turn : lane_work -> u32 :=
   | work -> match work with
     | tests _            -> 0
     | builds _           -> 0
+    | retrieves _        -> 0
     | manifests _        -> 0
     | steps (_, pool, _) -> give_turn pool
     | groups files       -> give_turn (pool_of files)
@@ -343,14 +349,16 @@ let run_alone : lane_work -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | work target plan lane writer -> (
     let _ := match work with
       | tests mode -> run_target mode target plan
-      | builds (planned, source, profile, cache) -> match profile with
+      | builds (planned, source, profile) -> match profile with
         | 0 -> check_product planned target plan
-        | _ -> build_for (lane_use cache lane writer) planned source plan target profile
+        | _ -> build planned source plan target profile
       | steps (list, pool, _) -> run_step list target plan (shared_turns pool)
-      | manifests queue       -> out (queued_module queue target)
-      | groups files          -> check_group files target plan
-      | layouts forms         -> lay_out_group forms 1 target plan
-      | mutants trial         -> try_change trial target;
+      | retrieves (planned, source, profile, cache) ->
+        build_for (lane_use cache lane writer) planned source plan target profile
+      | manifests queue -> out (queued_module queue target)
+      | groups files    -> check_group files target plan
+      | layouts forms   -> lay_out_group forms 1 target plan
+      | mutants trial   -> try_change trial target;
     process_exit 0
   )
 
@@ -392,9 +400,8 @@ let show_ready : lane_run -> u32 -> u32 :=
       | tests _            -> show_tested run i (ending_of code)
       | manifests _        -> i
       | steps (list, _, _) -> show_steps list targets results count i
-      | builds _  -> match code with
-        | 1 -> show_logged run i
-        | _ -> i
+      | builds _           -> show_build run i code
+      | retrieves _        -> show_build run i code
       | groups _  -> match code with
         | _ when group_ended code -> show_logged run i
         | _                       -> i
@@ -403,6 +410,11 @@ let show_ready : lane_run -> u32 -> u32 :=
         | _ -> i
       | mutants _ -> i
   )
+
+let show_build : lane_run -> u32 -> u32 -> u32 :=
+  | run i code -> match code with
+    | 1 -> show_logged run i
+    | _ -> i
 
 let show_logged : lane_run -> u32 -> u32 :=
   | run i -> (
