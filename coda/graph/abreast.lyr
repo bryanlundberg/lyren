@@ -84,11 +84,14 @@ let most_values := 2048
 
 let blocks_more := 4
 
-// Return how many loops get the new blocks.
+// In a full memory the last word can be followed by the word at zero. A single
+// load128 or store128 across that boundary would trap. In a smaller memory the
+// scalar access before the wrap already traps.
 let {pub} function : bytes -> u32 -> u32 -> u32 -> u32 :=
-  | b reached count values -> match hoist.has_loops b reached count with
-    | false -> 0
-    | true  -> (
+  | b reached count values -> match cells.load4 b places.memory with
+    | 65536 -> 0
+    | _ when misses (hoist.has_loops b reached count) -> 0
+    | _ -> (
       let _     := cells.clear b ahead.ways (ahead.ways + 2 * count);
       let found := each_block b reached 0 count values 0;
       let _     := cells.store b ahead.loop_count found;
@@ -206,10 +209,12 @@ let is_plain : bytes -> u32 -> bool :=
         | false -> false
   )
 
+// The vector loop skips scalar work in both blocks. Even an unused quotient
+// or remainder can trap, so keep the loop that computes it.
 let is_number : bytes -> u32 -> bool :=
   | b at -> match code.form b at with
     | words.literal -> true
-    | words.pair    -> true
+    | words.pair    -> misses (code.operation b at - 4 < 4)
     | words.single  -> true
     | _             -> false
 

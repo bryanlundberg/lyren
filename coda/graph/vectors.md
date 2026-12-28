@@ -124,6 +124,11 @@ takes the last rounds, and all if one of the first two says no.
   goes on by just that width. Between them stand `fadd`, `fsub`, `fmul`, `fdiv`, `fsqrt`,
   `bits` and `from_bits`, or on words `add`, `sub`, `mul`, `and`, `or` and `xor`, but no
   `mul` of `i64`.
+- The new blocks skip scalar work in the header and body. An integer division or
+  remainder in either block keeps the loop scalar, even if nobody uses its result.
+- With 65,536 pages an address can wrap from the last word to zero. The scalar
+  accesses can both succeed there, but a single vector access would trap.
+  `abreast` leaves loops in a memory of that size alone.
 - In lanes, an access of one round comes before the earlier ones of the next rounds. If one
   of both writes, the second block asks whether the later one in the loop is less than sixteen
   bytes above the earlier one. If only literals differ, the pass knows that itself. There are

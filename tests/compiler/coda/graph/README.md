@@ -316,6 +316,14 @@ The lines `abreast_*` and `across_*` run loops before and after they
 [become vectors](../../../../coda/graph/vectors.md#loops-in-lanes). The old loops are here as well,
 since data.txt also goes to processors that have no floats.
 
+In [lane_traps](modules/lane_traps.json) the first round divides by zero in the
+body or takes a remainder by zero in the header. Neither result has a user.
+[passes.txt](passes.txt) requires `abreast` to keep both loops unchanged. For a
+memory of 65,536 pages, [lane_tests.lyr](../../../../.x/lane_tests.lyr) runs
+`clear(-4, 8, 1)` in Wasmtime before and after the pass. The first store writes
+the last word. The other seven replace the first seven words of the 640 bytes
+that `clear` folds with multiplier 31, giving 2021960035.
+
 Those of [features.txt](features.txt) call functions that
 [need a feature](../../../../coda/graph/features.md). A request with `+x86_64.avx2` takes the
 way for a processor that has it. The other ones go the ways of floats.txt too, since no engine

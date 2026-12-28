@@ -7,7 +7,8 @@ let env.s0.mem.(alloc, bytes, get, put)
 let vector_suite : u32 -> u32 :=
   | dir -> (
     let _ := vector_module dir "tests/compiler/coda/graph/modules/vectors.json";
-    vector_module dir "tests/compiler/coda/graph/modules/repaired_lanes.json"
+    let _ := vector_module dir "tests/compiler/coda/graph/modules/repaired_lanes.json";
+    wrapping_stores dir
   )
 
 let vector_module : u32 -> bytes -> u32 :=
@@ -19,6 +20,33 @@ let vector_module : u32 -> bytes -> u32 :=
     let prefix := literal "wasmtime\trun\t-C\tcache=n\t--invoke\tevery_row\t";
     let answer := command dir (append prefix (literal "vectors.wasm"));
     ensure (is answer "0\n") "A vector instruction disagrees.\n"
+  )
+
+// The interpreter cannot hold 65,536 pages. In Wasmtime, clear writes the
+// last word and then seven words at zero. A store128 at the last word traps.
+let wrapping_stores : u32 -> u32 :=
+  | dir -> (
+    let source := file (literal "tests/compiler/coda/graph/modules/abreast.json");
+    let input  := join dir (literal "full.json");
+    let _      := save input source;
+    let _      := edit_file input "\"memory\":1" "\"memory\":65536";
+    let _      := run_clear dir input;
+    let tool   := append (parent_path (arg 0)) (literal "workspace-tools/optimize");
+    let _      := save input (append (literal "write abreast\n") (file input));
+    let status := capture_in tool input dir;
+    let _      := ensure (status = 0) "Could not optimize clear.\n";
+    let _      := save input (stream 1);
+    run_clear dir input
+  )
+
+let run_clear : u32 -> u32 -> u32 :=
+  | dir input -> (
+    let status := capture_in (literal ".work/release/coda+graph/compile") input dir;
+    let _      := ensure (status = 0) "Could not compile clear.\n";
+    let _      := save (join dir (literal "clear.wasm")) (stream 1);
+    let prefix := literal "wasmtime\trun\t-C\tcache=n\t--invoke\tclear\t";
+    let answer := command dir (append prefix (literal "clear.wasm\t-4\t8\t1"));
+    ensure (is answer "2021960035\n") "Wrong words after address wrap.\n"
   )
 
 // Each program of the table gives in a component what lane_cases.txt says of its main.
