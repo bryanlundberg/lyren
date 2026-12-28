@@ -1,29 +1,15 @@
 // Make the literals of a loop in front of it.
 //
-// Wire v2 puts a literal in front of each use, so one that a loop uses is made in every
-// turn. A loop without a call can keep some of them in registers that calls change. So
-// they move to the end of the block that leads to the loop, see upward.lyr, and all uses
-// in the loop read one literal. Of loops in each other the outermost one without a call
-// counts, so the function can call something elsewhere.
+// Wire v2 puts a literal in front of each use. A loop without a call moves its literals
+// to the end of the block in front of it (see upward.lyr) and redirects uses in the loop
+// to them; outermost quiet loops count first. If several outside blocks lead to the loop,
+// only a leaf function hoists to the loop's dominator. A loop with a call (innermost
+// first) keeps only words in callee-saved registers when uses in every turn save at least
+// `least_gain` instructions.
 //
-// That block is the only one from outside that leads to the loop. If there are several,
-// a value could have to live across a call between them and the block above them all, so
-// only a function without any call takes that one.
-//
-// A loop with a call can only keep words, in a register that the function has to save. That
-// takes two instructions in each run of the function, and the loop can end after one turn.
-// So a number gets one only if the uses that no turn passes by save `least_gain`
-// instructions, which pays for that and for the literal at once. Here the innermost loops
-// count, since the blocks around them have the calls of all others too.
-//
-// Words come first in alike.lyr too, which shares those that are left. A float has no
-// register as a literal, so the table of constants.lyr says which ones have to get one.
-//
-// The cost is bounded. A function of more than 1,024 blocks or 4,095 ways between them
-// stays as it is. needs.lyr gets an entry for each literal in each block where it lives, and
-// at most 4,096 of them come from here. At most 256 ways back are noted, the search for the
-// blocks of the loops follows 65,536 ways at most and walks over as many blocks, and only 32
-// numbers of a loop are looked at.
+// Words come first in alike.lyr too; constants.lyr records kept float literals. Bounded:
+// <= 1,024 blocks, <= 4,095 edges, <= 4,096 needs entries, <= 256 back edges, <= 65,536
+// search steps, and <= 32 distinct literals per loop.
 let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
 let env.s0.mem.(bytes)
@@ -395,6 +381,20 @@ let loop : bytes -> u32 -> bool -> u32 -> u32 -> u32 -> u32 :=
         )
       | n -> settle b reached head (n - 1) k stop (stop - k)
 
+// Every block of the loop must stand after the door in block order so that redirected
+// uses still have a higher first value than the moved literal.
+let all_after : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> bool :=
+  | b reached head to k stop -> match k with
+    | _ when k = stop -> true
+    | _ -> (
+      let n := flow.nth b reached k;
+      match is_in b head n with
+        | false -> all_after b reached head to (k + 1) stop
+        | true  -> match flow.ending b to < flow.start b n with
+          | false -> false
+          | true  -> all_after b reached head to (k + 1) stop
+    )
+
 // The one block outside of the loop that leads to its head and one more, or 0. If a way back
 // to the head has not been noted, it counts as a second one.
 let door : bytes -> u32 -> u32 -> u32 -> u32 :=
@@ -440,19 +440,21 @@ let has_call : bytes -> u32 -> u32 :=
 // Look for the literals of a loop, send the best to the block in front of it, and let all
 // uses of their numbers in the loop read them. They live in so many blocks at most.
 let settle : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | b reached head to k stop span -> (
-    let _      := cells.store b row_count 0;
-    let _      := each_block b reached head to false k stop;
-    let taken  := cells.load b entries;
-    let room   := (most_entries - taken) / span;
-    let first  := take b to 0 (least most_words room);
-    let floats := match busy b with
-      | true  -> 0
-      | false -> least most_floats (room - first);
-    let more := take b to 1 floats;
-    let _    := cells.store b entries (taken + (first + more) * span);
-    each_block b reached head to true k stop
-  )
+  | b reached head to k stop span -> match all_after b reached head to k stop with
+    | false -> 0
+    | true  -> (
+      let _      := cells.store b row_count 0;
+      let _      := each_block b reached head to false k stop;
+      let taken  := cells.load b entries;
+      let room   := (most_entries - taken) / span;
+      let first  := take b to 0 (least most_words room);
+      let floats := match busy b with
+        | true  -> 0
+        | false -> least most_floats (room - first);
+      let more := take b to 1 floats;
+      let _    := cells.store b entries (taken + (first + more) * span);
+      each_block b reached head to true k stop
+    )
 
 let needed : bytes -> u32 :=
   | b -> match busy b with
@@ -534,7 +536,14 @@ let in_each_turn : bytes -> u32 -> u32 -> u32 -> bool :=
 let is_literal_of : bytes -> u32 -> u32 -> bool :=
   | b head v -> match constants.is_known b v with
     | false -> false
-    | true  -> homes.block b v |> is_in b head
+    | true  -> is_free_in b head (homes.block b v)
+
+let is_free_in : bytes -> u32 -> u32 -> bool :=
+  | b head block -> match is_in b head block with
+    | false -> false
+    | true  -> match cells.load b (settled block) with
+      | 0 -> true
+      | m -> m = head + 1
 
 // 1 for the literal of a float.
 let side : bytes -> u32 -> u32 :=
