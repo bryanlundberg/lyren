@@ -92,7 +92,10 @@ let word : u32 -> mut {r} builder -> () / draw, alloc, fail oom, state r, diverg
 - **What gets smaller.** Up to eight numbers in a row go at once, and a search finds how
   small each one can be with the others as they are. It trades nothing between two numbers.
   So the row above stays at 2⁶³ and 0, though 1 and 2⁶⁴ - 2 miss the same thing and come
-  first in the order of rows. After 5,000 runs the smallest row so far stands.
+  first in the order of rows. In [cuts.lyr](../../../tests/next/testing/cuts.lyr)
+  leaving out the last two draws of `0, 1, 3` misses nothing. Leaving out the
+  first two gives `3` and the body stops after one draw. After 5,000 runs
+  the smallest row so far stands.
 - **Which numbers come.** One in eight draws gives 0, 1, `most` or the number before it.
   Three in eight have any count of digits, each as often, and the rest are spread evenly.
   With `most` below 16 the unweighted draws are spread evenly. With a positive

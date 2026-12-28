@@ -230,7 +230,7 @@ let shrink :
     () / alloc, state r, diverge, e :=
   | body c -> (
     let before := c.found;
-    cut 8 (vec.len c.least) body c;
+    cut false 8 (vec.len c.least) body c;
     lower 0 body c;
     match 0 < c.tries with
       | true when c.found = before -> ()
@@ -241,16 +241,27 @@ let shrink :
 // Leave out so many numbers in front of a place, then in front of the ones before it,
 // and then fewer at a time. An item of a list and the number that asks for it go
 // together, so more than one number at a time has to go.
+// After a rejected cut, moving the gap one place left replaces just the number
+// at its new start with the one at end. Slide only a plan that fit in full.
 let cut :
-  u32 -> u32 -> (() -> () / (missed, note, draw, e)) -> mut {r} choices ->
+  bool -> u32 -> u32 -> (() -> () / (missed, note, draw, e)) -> mut {r} choices ->
     () / alloc, state r, diverge, e :=
-  | 0 _ _ _ -> ()
-  | size end body c when end < size -> cut (size - 1) (vec.len c.least) body c
-  | size end body c -> (
-    plan_without (end - size) end c;
+  | _ 0 _ _ _ -> ()
+  | _ _ _ _ c when c.tries = 0        -> ()
+  | _ size end body c when end < size -> cut false (size - 1) (vec.len c.least) body c
+  | slide size end body c -> (
+    let start := end - size;
+    let after := number_at end c.least;
+    match start < vec.len c.plan with
+      | true when slide -> (
+        c.plan[start] := after;
+      )
+      | _               -> plan_without start end c;
     match improves body c with
-      | true  -> cut size (smaller (end - size) (vec.len c.least)) body c
-      | false -> cut size (end - 1) body c
+      | true -> cut false size (smaller start (vec.len c.least)) body c
+      | false when vec.len c.plan + size = vec.len c.least ->
+        cut true size (end - 1) body c
+      | false -> cut false size (end - 1) body c
   )
 
 let smaller : u32 -> u32 -> u32 :=
@@ -319,6 +330,7 @@ let less_from : u32 -> ref (vec u64) -> ref (vec u64) -> bool / diverge :=
 let lower :
   u32 -> (() -> () / (missed, note, draw, e)) -> mut {r} choices ->
     () / alloc, state r, diverge, e :=
+  | _ _ c when c.tries = 0 -> ()
   | i body c when i < vec.len c.least -> (
     let n := number_at i c.least;
     match 0 < n with
@@ -339,6 +351,7 @@ let lower_one :
 let between_two :
   u32 -> u64 -> u64 -> (() -> () / (missed, note, draw, e)) -> mut {r} choices ->
     () / alloc, state r, diverge, e :=
+  | _ _ _ _ c when c.tries = 0 -> ()
   | i low high body c when low + 1 < high -> (
     let middle := low + ((high - low) >> 1);
     match put_at i middle body c with
