@@ -59,6 +59,11 @@ that leaves the local arena:
   rejects a handler that outlives what its environment lends. The reason is
   `handler`, as in [EFF.HANDLE.161](../.x/tests/effects/handlers/values.lyr).
   A handler in a product or an option, as `(alloc a, 1)`, is still unsupported.
+- A sequence gives the provider of such an arena, which copies and names it, also
+  through another local or from an arm. The reason is `provider`, as in
+  [MEM.ALLOC.582](../.x/tests/ownership/allocation/providers.lyr). A provider or a
+  handler that a call gives back for such a provider, as `same a` or `make a`, is
+  still unsupported: the type of the result does not tell that it is the argument.
 - `cell.set` or `cell.replace` moves the box into a cell bound before the arena or behind an
   input's loan, also from a clause value that captured the box. The box may
   come from one arm of a match, or from a pattern that takes it out of a

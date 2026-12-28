@@ -1,0 +1,176 @@
+// MEM.ALLOC - chapter 25, Regions and checking: forbid escape from a local
+// region. A provider copies and names its arena, which ends with the local that
+// owns it, so no copy of it may leave the sequence of that local, alone, through
+// another local or from an arm. Inside the sequence a copy serves a scope. A call
+// that gives back its provider, or a handler of it, does not show yet that its
+// result keeps the arena, so those stay pending.
+
+let local_provider := (
+  id := "MEM.ALLOC.582",
+  source := raw """
+    let make :=
+      | () -> (
+        let a := arena 1;
+        a
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := region,
+    at := (line := 4, text := "a"),
+    message := "The provider a would outlive its arena, which ends with the sequence.",
+  ),
+)
+
+let copied_provider := (
+  id := "MEM.ALLOC.583",
+  source := raw """
+    let make :=
+      | () -> (
+        let a := arena 1;
+        let b := a;
+        b
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := region,
+    at := (line := 5, text := "b"),
+    message := "b is a copy of a, whose arena ends with the sequence.",
+  ),
+)
+
+// One arm gives the provider of the top level, the other that of the local arena.
+let arm_provider := (
+  id := "MEM.ALLOC.584",
+  source := raw """
+    let r := arena 1
+
+    let pick :=
+      | (c : bool) -> (
+        let a := arena 1;
+        match c with
+          | true  -> a
+          | false -> r
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := region,
+    at := (line := 6, text := "match c"),
+    message := "Where c holds, the match gives a, whose arena ends with the sequence.",
+  ),
+)
+
+// The control of MEM.ALLOC.583: the copy serves a scope inside the sequence.
+let provider_inside := (
+  id := "MEM.ALLOC.585",
+  source := raw """
+    let tree := (
+      | leaf u32
+      | node (tree, tree)
+    )
+
+    let same :=
+      | (p : provider) -> p
+
+    let main :=
+      | () -> (
+        let a := arena 1;
+        let q := same a;
+        let _ := with (alloc q) (leaf 1);
+        3
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (
+    status := pass,
+    value := "3",
+    native := pass,
+  ),
+)
+
+// An arena of the top level outlives every scope, so its provider may leave one.
+let returned_provider := (
+  id := "MEM.ALLOC.586",
+  source := raw """
+    let tree := (
+      | leaf u32
+      | node (tree, tree)
+    )
+
+    let r := arena 1
+
+    let pass :=
+      | () -> r
+
+    let main :=
+      | () -> (
+        let _ := with (alloc (pass ())) (leaf 1);
+        4
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (
+    status := pass,
+    value := "4",
+    native := pass,
+  ),
+)
+
+let called_provider := (
+  id := "MEM.ALLOC.587",
+  source := raw """
+    let same :=
+      | (p : provider) -> p
+
+    let make :=
+      | () -> (
+        let a := arena 1;
+        same a
+      )
+    """,
+  check := (
+    status := pending,
+    verdict := reject,
+    rule := region,
+    at := (line := 7, text := "same a"),
+    message := "same gives a back, whose arena ends with the sequence.",
+  ),
+)
+
+// The placement case handler_result, which the generator rejects for region.
+let called_handler := (
+  id := "MEM.ALLOC.588",
+  source := raw """
+    let make :=
+      | (p : provider) -> alloc p
+
+    let held :=
+      | () -> (
+        let a := arena 1;
+        make a
+      )
+    """,
+  check := (
+    status := pending,
+    verdict := reject,
+    rule := region,
+    at := (line := 7, text := "make a"),
+    message := "make a serves the arena of a, which ends with the sequence.",
+  ),
+)
