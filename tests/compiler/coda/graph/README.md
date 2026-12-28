@@ -452,6 +452,9 @@ every three-bit number with every mask of fixed bits and repeats both in the
 top three bits. For all 4,096 pairs, each bit of the concrete sum, difference,
 literal product, AND, OR and XOR must fit the answer. The unsigned difference
 must also reach the inferred lower bound. Both samples must fit their join.
+For all 11,016 combinations of a four-bit interval and a valid pair of
+masks, enumerate the allowed keys. Whenever a key exists, the count
+from `capacity` must be exact. Check the full word and all odd words too.
 In [stretched](stretched.lyr) `b4095` keeps the first and last product's
 low bits. With one more product the first must still fold.
 Compare the last index, exit and trip count with repeated addition for
@@ -478,6 +481,12 @@ In `dense`, `both` and `path` the named cases cover the interval. In
 including the sign bit in `sign`. In `hole`, 512 is impossible and
 1025 still takes the default. In `full` a width of 2^32 must not wrap
 to zero. Keep both traps and the first check in `path`.
+
+[Clipped switches](modules/clipped_switches.coda) narrow the keys of
+`x & 1025` from one end or both. In `middle`, only 6, 7, 18 and 19 fit
+the masks between 6 and 19. In `across`, 3 and the first two unsigned
+words with the sign bit set survive. Keep the checks that establish
+these bounds and the reachable defaults in `missing` and `unknown`.
 
 [Loop bounds](loops.md) covers the seed intervals, coupled steps,
 relative indices and guards used to remove checks from counted loops.

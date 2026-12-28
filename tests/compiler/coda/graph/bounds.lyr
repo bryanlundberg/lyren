@@ -18,9 +18,12 @@ let env.deps.coda.graph.bit_facts
 let env.deps.coda.graph.bounds
 
 let main : u32 -> u32 :=
-  | _ -> match operations 1 0 + masks 0 0 0 + extremes 0 + loops 0 0 + landings 0 0 with
-    | 0 -> 0
-    | _ -> write 256
+  | _ -> (
+    let bits := masks 0 0 0 + extremes 0 + capacities 0 0;
+    match operations 1 0 + bits + loops 0 0 + landings 0 0 with
+      | 0 -> 0
+      | _ -> write 256
+  )
 
 let operations : u32 -> u32 -> u32 :=
   | op faults -> match op with
@@ -195,6 +198,45 @@ let exact_bits : u32 -> u32 -> (u32, u32) -> u32 :=
       | 0 when high = b -> 0
       | _               -> report 0 low high
   )
+
+// For every interval and valid pair of masks on four bits, count
+// the keys directly. With at least one key the bound must be exact.
+let capacities : u32 -> u32 -> u32 :=
+  | i faults -> match i with
+    | 65536 -> (
+      let all := bit_facts.capacity 0 bounds.most 0 bounds.most 1 0 0;
+      let odd := bit_facts.capacity 1 bounds.most 1 bounds.most 1 0 0;
+      faults + exact_bits bounds.most 2147483647 (all, odd)
+    )
+    | _     -> (
+      let low  := i % 16;
+      let high := i / 16  % 16;
+      let must := i / 256 % 16;
+      let may  := i / 4096;
+      let more := match true with
+        | _ when high < low -> 0
+        | _ when number.common must may = must -> (
+          let last := bit_facts.capacity low high must may 1 0 0;
+          match count_keys low high must may 0 with
+            | 0 -> 0
+            | n when n = last + 1 -> 0
+            | _                   -> report 0 (i / 256) (i % 256)
+        )
+        | _                                    -> 0;
+      capacities (i + 1) (faults + more)
+    )
+
+let count_keys : u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | k high must may count -> match k with
+    | _ when high < k -> count
+    | _ -> (
+      let add := match number.common k must with
+        | x when x = must -> match number.common k may with
+          | y when y = k -> 1
+          | _            -> 0
+        | _               -> 0;
+      count_keys (k + 1) high must may (count + add)
+    )
 
 // Compare the closed form with repeated addition, also just below 2^32.
 // Exercise zero trips, zero steps and exits which would wrap.

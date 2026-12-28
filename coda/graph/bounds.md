@@ -95,13 +95,26 @@ case can share its target with an impossible one and pass different
 arguments.
 
 When several edges remain, count the distinct named keys that pass
-both tests. At most `high - low + 1` numbers lie in the interval and
-at most `2^k` fit the masks, where `k` counts the bits free to vary.
-If the named keys fill either set, leave the default out of the join.
-For example, 0, 1, 1024 and 1025 cover `x & 1025`. Replacing 1025 by
-512 leaves a hole, even though the number of cases stays the same.
-Cap both bounds at one more than the case count, before adding one
-to the width or doubling a count that has reached the cap.
+both tests. Leave the default out of the join if they cover all the
+numbers in the interval that fit the masks. For example, 0, 1, 1024
+and 1025 cover `x & 1025`. Replacing 1025 by 512 leaves a hole. But
+after a check that the key is below 1025, the first three suffice.
+
+Without a mask row the interval gives the count. Otherwise
+[`capacity`](bit_facts.lyr) starts with the one empty suffix and
+prepends one bit at a time. Track the total number of suffixes allowed
+by the masks, how many fall below the suffix of the lower bound and
+how many exceed that of the upper bound. For example, if the next bit
+of the lower bound is one, every suffix with a new zero falls below
+it. With a new one, only those already below it do. Count only the
+extensions that the masks allow.
+
+Stop when the bounds share the remaining prefix. The two outside sets
+are then disjoint. Subtract both from the total. A conflicting prefix
+or a separate path exclusion can only reduce the number of possible
+keys. Compute the count minus one modulo 2^32. A full word and an
+empty set both give the safe upper bound `0xffffffff`. Cap that at
+the case count before adding one.
 
 ## Scalar evolution
 

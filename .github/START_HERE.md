@@ -443,10 +443,10 @@ next, add that to [crew.md](../coda/graph/crew.md). For full-dialect
 [key](../coda/graph/memo.lyr) and [remembered.txt](../tests/compiler/coda/graph/remembered.txt).
 [kept.lyr](../tests/compiler/coda/graph/kept.lyr) checks size and relocation.
 
-`ranges` uses [known bits](../coda/graph/bounds.md#bits-at-a-join) and
-intervals to exclude cases and covered defaults from a switch join.
+`ranges` counts keys in a path interval that fit the
+[known bits](../coda/graph/bounds.md#bits-at-a-join) before a switch join.
 [Suite 52](../tests/compiler/coda/graph/README.md#passes) reads `bounds.txt`.
-Next, count keys that satisfy the masks and the interval together.
+Next, use a single possible key to select an edge in a wide interval.
 
 The [lifter](../coda/lift/README.md) indexes function heads and marks
 loops in the two frame records. The [reader](../coda/lift/image.lyr)
