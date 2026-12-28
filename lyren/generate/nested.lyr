@@ -60,36 +60,102 @@ let inner_type : bytes -> bytes -> u32 -> u32 :=
 // The type of what a path of fields in a local names, or zero. It runs nothing either.
 let path_type : bytes -> bytes -> u32 -> u32 :=
   | g b node -> (
+    let (ty, _, _, _, _) := path_facts g b node;
+    ty
+  )
+
+// What one walk down a path tells, so that no question about a prefix walks it again:
+//
+// - The type of what the path names, or zero.
+// - The type of the element of a vec that its last index names, or zero. With one, the
+//   first type is only that of an array, which has a block of its own there.
+// - How what holds the path may be used, and what holds that element.
+// - Whether the type of an element that no vec holds may come from its holder alone.
+let path_facts :
+  bytes -> bytes -> u32 -> (u32, u32, place_access, place_access, bool) :=
+  | g b node -> (
     let place := unwrapped b node;
     match node_kind b place with
-      | _ when names_held_array g b place -> element_named g b place
-      | 1  -> (
-        let local := find_local g b place;
-        let ty    := match local with
-          | 0 -> 0
-          | _ -> local_type g (local - 1);
-        match is_spread ty with
-          | true  -> owned_in ty
-          | false -> ty
-      )
+      | 1  -> (name_type g b place, 0, access_of g b place, unstated_place, false)
       | 26 -> (
         let atom := child_of b place;
-        let ty   := path_type g b atom;
-        match is_product ty with
-          | false -> 0
-          | true  -> (
-            let field := first_field g b ty;
-            let (part, _) := field_words g b ty 0 field (sibling_of b atom) 0;
-            part
-          )
+        let (held, element, access, around, asks) := path_facts g b atom;
+        let ty := match element with
+          | 0 -> labelled_part g b held (sibling_of b atom)
+          | _ -> kept_array g b place element around;
+        let holder := match true with
+          | _ when ty = 0      -> field_access g b place
+          | _ when 0 < element -> around
+          | _ when asks        -> access
+          | _                  -> field_access g b place;
+        (ty, element, holder, around, asks)
       )
       | _ when selects_element b place -> (
-        let held := path_type g b (first_child b place);
-        match is_loan held with
-          | true  -> contents_type g (lent_inside held)
-          | false -> contents_type g held
+        let operand := first_child b place;
+        let (held, outer, access, _, asks) := path_facts g b operand;
+        let element := match vec_behind g b operand held outer asks with
+          | 0   -> 0
+          | vec -> vec_element g vec;
+        let ty := match element with
+          | 0 -> contents_type g (unlent held)
+          | _ -> kept_array g b place element access;
+        let stated := match access with
+          | unstated_place -> 0 < held
+          | shared_loan    -> true
+          | writable_place -> true;
+        match ty with
+          | 0 -> (0, element, unstated_place, access, stated)
+          | _ -> (ty, element, access, access, stated)
       )
-      | _                              -> 0
+      | _                              -> (0, 0, unstated_place, unstated_place, false)
+  )
+
+// The type of the vec that a path names, or zero, from what path_facts tells of it.
+let vec_behind : bytes -> bytes -> u32 -> u32 -> u32 -> bool -> u32 :=
+  | g b node found element asks -> (
+    let ty := unplaced found;
+    let (held, _) := match true with
+      | _ when 0 < ty      -> (ty, 0)
+      | _ when 0 < element -> part_of_element g b node element
+      | _ when asks        -> (element_named g b node, 0)
+      | _                  -> (0, 0);
+    match is_vec held with
+      | true  -> held
+      | false -> 0
+  )
+
+let name_type : bytes -> bytes -> u32 -> u32 :=
+  | g b place -> (
+    let local := find_local g b place;
+    let ty    := match local with
+      | 0 -> 0
+      | _ -> local_type g (local - 1);
+    match is_spread ty with
+      | true  -> owned_in ty
+      | false -> ty
+  )
+
+let labelled_part : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | g b ty label -> match is_product ty with
+    | false -> 0
+    | true  -> (
+      let (part, _) := field_words g b ty 0 (first_field g b ty) label 0;
+      part
+    )
+
+// The array that a path names in an element of a vec that the program may change.
+let kept_array : bytes -> bytes -> u32 -> u32 -> place_access -> u32 :=
+  | g b place element around -> match around with
+    | shared_loan    -> 0
+    | unstated_place -> array_inside g b place element
+    | writable_place -> array_inside g b place element
+
+let array_inside : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | g b place element -> (
+    let (part, _) := part_of_element g b place element;
+    match is_array part with
+      | true  -> part
+      | false -> 0
   )
 
 // The local that a path of indices starts with, or the node itself.
