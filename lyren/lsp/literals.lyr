@@ -1,9 +1,9 @@
 // Hover in a next-dialect session, the filter lsp_hover: the contents of
 // the string literal under the cursor and the scalar of a character literal,
-// as text.lyr of the syntax library reads them, or the IEEE bits of the
-// numeral there, as numerals.lyr reads them, and the fixed integers that
-// hold it, as decimal.lyr decides. Append this file after query.lyr and
-// those three. The host sends
+// as text.lyr and fragments.lyr of the syntax library read them, or the IEEE
+// bits of the numeral there, as numerals.lyr reads them, and the fixed
+// integers that hold it, as decimal.lyr decides. Append this file after
+// query.lyr and those files. The host sends
 // request H, a packet with the JSON-encoded request ID and the byte offset
 // of the cursor after a tab, then the image when the parse succeeded. The
 // editor has no other fact of a next-dialect source yet, so every other
@@ -51,9 +51,9 @@ let literal_hover : bytes -> bytes -> u32 -> u32 -> u32 :=
 
 // The literal that holds offset, from node down. A string with holes keeps
 // them as children. Inside a hole the literal of its expression answers, as
-// the 1.5 of "x${1.5}", and anywhere else the string, which text.lyr gives
-// no contents. A character literal is a leaf of kind 37, see
-// lyren/syntax/kinds.lyr.
+// the 1.5 of "x${1.5}", and anywhere else the string, whose text
+// fragments.lyr reads around the holes. A character literal is a leaf of
+// kind 37, see lyren/syntax/kinds.lyr.
 let literal_at : bytes -> u32 -> u32 -> u32 -> u32 -> hovered :=
   | b node parent offset depth -> match node_kind b node with
       | _ when syntax_height_limit < depth -> no_literal
@@ -223,8 +223,18 @@ let spelling := (
 
 let literal_reply : bytes -> u32 -> u32 -> u32 :=
   | b node parent -> (
-    let form  := spelling_of b node parent;
-    let out   := alloc (hover_limit + 8);
+    let form := spelling_of b node parent;
+    let out  := alloc (hover_limit + 8);
+    let hole := first_child b node;
+    match hole with
+      | 0 -> contents_reply b out node form
+      | _ -> match form with
+        | text_literal -> holes_reply b out node hole
+        | byte_literal -> say_text "null" 0
+  )
+
+let contents_reply : bytes -> bytes -> u32 -> spelling -> u32 :=
+  | b out node form -> (
     let start := node_start b node;
     let end   := node_end   b node;
     let found := match form with
@@ -234,6 +244,86 @@ let literal_reply : bytes -> u32 -> u32 -> u32 :=
       | _ when found -> say_literal b out node form
       | _            -> say_text "null" 0
   )
+
+// A string with holes shows its text around them, each fragment as
+// fragments.lyr decodes it and ${…} where a hole stands. The size counts
+// the text alone. A fragment that the text rules refuse answers null, as
+// a string without contents does. Past 4096 bytes of text or 256 holes the
+// whole fragments before the limit show, and an ellipsis.
+let holes_reply : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b out node hole -> (
+    let marks := alloc (hole_marks * 4);
+    let _     := store_word out 0 8;
+    let _     := store_word out 4 0;
+    let (reason, holes) := fragments_into b out marks node (node_start b node) hole 0;
+    match reason with
+      | _ when reason = fragment_decoded -> say_holes b out marks node holes reason
+      | _ when reason = fragment_full    -> say_holes b out marks node holes reason
+      | _ when reason = holes_full       -> say_holes b out marks node holes reason
+      | _                                -> say_text "null" 0
+  )
+
+// At most this many holes have a mark, and a string with more stops at
+// holes_full, which no fragment of fragments.lyr answers.
+let hole_marks := 256
+
+let holes_full := 7
+
+// Decode the fragment from from up to hole, or to the end of the string at
+// node once hole is zero, and mark where each hole stands in out. Return
+// why the fragments stopped and how many holes have a mark.
+let fragments_into :
+  bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | b out marks node from hole count -> (
+    let start := node_start b node;
+    let end   := node_end   b node;
+    let stop  := match hole with
+      | 0 -> end
+      | _ -> node_start b hole;
+    let (reason, _) := syntax_fragment b out start end from stop;
+    match hole with
+      | 0 -> (reason,     count)
+      | _ when opposite (reason = fragment_decoded) -> (reason,     count)
+      | _ when count = hole_marks -> (holes_full, count)
+      | _ -> (
+        let _    := store_word marks (count * 4) (load_word out 0);
+        let next := next_sibling b hole;
+        fragments_into b out marks node (node_end b hole) next (count + 1)
+      )
+  )
+
+// The hover of a string with holes, whose fragments stopped for reason.
+let say_holes : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b out marks node holes reason -> (
+    let end := load_word out 0;
+    let _   := say_text "{\"contents\":{\"kind\":\"plaintext\",\"value\":\"" 0;
+    let _   := match reason with
+      | _ when reason = fragment_full -> say_text "Contents: past 4096 bytes" 0
+      | _ when reason = holes_full    -> say_text "Contents: past 256 holes"  0
+      | _ -> (
+        let _ := say_size out end text_literal;
+        let _ := say_text " and " 0;
+        say_count holes " hole" " holes"
+      );
+    let _ := say_text "\\n\\\"" 0;
+    let _ := say_pieces out marks 8 0 holes end;
+    let _ := say_text "\\\"" 0;
+    let _ := match reason with
+      | _ when reason = fragment_decoded -> 0
+      | _                                -> say_text "\xe2\x80\xa6" 0;
+    say_token_range b node
+  )
+
+// The text from from on, with ${…} at each of the marks from i.
+let say_pieces : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | out marks from i holes end -> match i with
+    | _ when i = holes -> say_spelled out from end
+    | _ -> (
+      let mark := load_word marks (i * 4);
+      let _    := say_spelled out from mark;
+      let _    := say_text "${\xe2\x80\xa6}" 0;
+      say_pieces out marks mark (i + 1) holes end
+    )
 
 let spelling_of : bytes -> u32 -> u32 -> spelling :=
   | b node parent -> (
