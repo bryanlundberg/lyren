@@ -581,15 +581,16 @@ means nothing where it stands, as `add` alone or `some` as a type, stays out of 
 type parameter that no argument gives a type, as `a` in `let empty := | () : option a ->
 none`, has the one that the checker [hands
 over](../elaborate/handlers.md#entries-with-parameters). It is unsupported `instance`
-where the checker found none, as in `empty () |> size`, or where a function only passes
-an entry on, as `u32 -> () / say s` does. A `none` at the start of a pipeline has the
-checker's type too. In `let x := keep none` it is an option of a `u32`, so a later use
-of `x` as another option is unsupported `instance`. So is an argument that does not fit
-what earlier ones gave, as `true` in `unwrap none true`: the checker may know the type
-from what surrounds the call, so the generator does not reject it. A function whose body
-is [foreign](../elaborate/bindings.md#foreign-functions) is unsupported `expression`
-where a program names it, since no call of foreign code is lowered yet. Whoever lowers
-one keeps [rule 7](../.x/spec/35-abi.md#foreign-functions): it leaves the mark of
+where the checker found none, as in `empty () |> size`. A function that only passes an
+entry on, as `u32 -> () / say s` does, has an instance for each type that its uses give
+`s`. A `none` at the start of a pipeline has the checker's type too. In
+`let x := keep none` it is an option of a `u32`, so a later use of `x` as another option
+is unsupported `instance`. So is an argument that does not fit what earlier ones gave,
+as `true` in `unwrap none true`: the checker may know the type from what surrounds the
+call, so the generator does not reject it. A function whose body is
+[foreign](../elaborate/bindings.md#foreign-functions) is unsupported `expression` where
+a program names it, since no call of foreign code is lowered yet. Whoever lowers one
+keeps [rule 7](../.x/spec/35-abi.md#foreign-functions): it leaves the mark of
 `note_effect`, and a top-level value that reaches one is not computed at each use.
 
 | Verdict | Detail |
