@@ -205,8 +205,8 @@ Suite 75 tests [`next_coda`](../../../../lyren/coda/README.md) end-to-end.
    options, a push and one arm of a match. It then takes two boxes, which read the same
    number if one went back twice. Its run has 4,096 pages and cannot tell a lost box.
    With `P` and the byte 1, and 20,000 turns, one box lost in each turn would fill
-   the page. `req_moved_arguments` hands boxes to closures, fields, the dispatcher,
-   partial applications and an over-application, and checks three new boxes behind
+   the page. `req_moved_arguments` hands boxes to closures, fields, the dispatcher
+   and an over-application, and checks three new boxes behind
    each. Its turns run in one page too, where a box kept by the piped argument of a
    call or by a tail call of a reference would end them. A reference tail call
    there leaves a live box, moves two, or reads one of its own, which it has to
