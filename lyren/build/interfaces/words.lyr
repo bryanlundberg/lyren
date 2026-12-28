@@ -3,6 +3,7 @@
 // any other name. No unit holds these sources, so this pass checks each such import
 // and leaves spaces in its place. Then no other pass meets one, and no place moves.
 // A file that uses a word without an import is refused with the line that it lacks.
+// A proof imports nat and refl, too, which the dependent checker knows by itself.
 let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
 let env.s0.io.(write)
@@ -24,17 +25,22 @@ let env.package.interfaces.scan.(next_name, path_end, quoted, refuse, skip)
 // declaration around starts and whether names are bound there, see note_sign.
 let {super} take_words : bytes -> u32 -> u32 :=
   | b p -> (
-    let core  := "core.bool bool false true .\ncore.num u32 .\ns0.io read write .\n";
+    let core  := "core.bool bool false true .\ncore.num u32 .\n";
+    let host  := "core.proof .\ns0.io read write .\n";
     let mem   := "s0.mem alloc bytes get get4 put put4 size slack .\n";
-    let rows  := alloc (size core + size mem);
+    let rows  := alloc (size core + size host + size mem);
     let _     := append rows core 0 0;
-    let _     := append rows mem (size core) 0;
+    let _     := append rows host (size core) 0;
+    let _     := append rows mem (size core + size host) 0;
     let marks := alloc (12 * size rows + 264);
     let _     := outline_words rows marks 0;
     let _     := put (marks, outline rows "let"  0 3, 1);
     let _     := put (marks, outline rows "when" 0 4, 1);
     take_files b rows marks p
   )
+
+// The words of a proof, in rows of the same form.
+let proof_words := "core.num nat .\ncore.proof refl .\n"
 
 let append : bytes -> bytes -> u32 -> u32 -> u32 :=
   | rows row at i -> match i with
@@ -362,20 +368,26 @@ let check_import : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
     match list with
       | 0 -> hidden b p path
       | _ when get (b, skip b (start + 3)) = 123 -> hidden b p path
-      | _                                        -> check_words b rows marks p row list
+      | _ -> check_words b rows marks p row (row_of b proof_words path 0) list
   )
 
-let check_words : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
-  | b rows marks p row i -> match i with
+let check_words : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b rows marks p row other i -> match i with
     | _ when initial (get (b, i)) -> (
       let j := word_in b i (finish b i) row rows;
       let _ := match j with
+        | 0 when proves b i other -> 0
         | 0 -> hidden b p i
         | _ when get4 (marks, 4 * j) = p -> refuse b p "E15" i
         | _                              -> put4 (marks, 4 * j, p);
-      check_words b rows marks p row (next_name b i)
+      check_words b rows marks p row other (next_name b i)
     )
     | _                           -> 0
+
+let proves : bytes -> u32 -> u32 -> bool :=
+  | b i row -> match row with
+    | 0 -> false
+    | _ -> 0 < word_in b i (finish b i) row proof_words
 
 // The place of the word from i to end in the row, or zero.
 let word_in : bytes -> u32 -> u32 -> u32 -> bytes -> u32 :=
