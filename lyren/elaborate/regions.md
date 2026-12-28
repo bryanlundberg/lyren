@@ -70,13 +70,20 @@ that leaves the local arena:
   The same holds for a component of a product and for what an option holds, to
   any depth, as `(alloc a, 1)` and `some (alloc a)` in
   [EFF.HANDLE.249–251](../.x/tests/effects/handlers/held.lyr), see `lending_kind`
-  in [storage.lyr](storage.lyr). A handler that a clause value captured is still
-  unsupported.
+  in [storage.lyr](storage.lyr).
 - A sequence gives the provider of such an arena, which copies and names it, also
   in a pair, through another local or from an arm. The reason is `provider`, as
   in [MEM.ALLOC.582 and 746](../.x/tests/ownership/allocation/providers.lyr). So
   does what a call gives back for such a provider, itself as `same a` or a handler
   of it as `make a`, since the call brings the provider of its argument.
+- A sequence gives a clause value that captured a box, a tree, the provider or a
+  handler of such an arena. Its type notes the arena beside its kind, see
+  `captured_type` in [owners.lyr](owners.lyr) and `capture_needs` in
+  [storage.lyr](storage.lyr). The reason is `arena`, as in
+  [EFF.HANDLE.254](../.x/tests/effects/handlers/held.lyr) and
+  [MEM.ALLOC.747](../.x/tests/ownership/allocation/providers.lyr) and
+  [748](../.x/tests/ownership/allocation/trees.lyr). A function that captured only a
+  number read from the arena leaves it, as MEM.ALLOC.749 shows.
 - `cell.set` or `cell.replace` moves the box into a cell bound before the arena or behind an
   input's loan, also from a clause value that captured the box. The box may
   come from one arm of a match, or from a pattern that takes it out of a

@@ -130,11 +130,11 @@ then, and drops it where nothing calls the function.
 | taken_lent_words | A tuple and an option, whose boxes the loans replace, in a clause of a clause. | Four boxes, each once, then `value 20` |
 | taken_lent_failed | A request between the loan and the move fails. | `heap+1 r!8 heap-1`, then `fail oom` |
 
-Each box drops once. The checker accepts all but taken_escapes, whose region it leaves
-unsupported. The evaluator gives the same values. It leaves taken_field and the
-taken_lent programs unsupported, `expression` at the `mut` input of the record or the
-tuple and a capture that owns for taken_lent_deferred, so their values follow from the
-program text alone. The programs `lent_then_taken` of
+Each box drops once. The checker accepts all but taken_escapes, which it rejects for
+region at the clause, as the generator does. The evaluator gives the same values. It
+leaves taken_field and the taken_lent programs unsupported, `expression` at the `mut`
+input of the record or the tuple and a capture that owns for taken_lent_deferred, so
+their values follow from the program text alone. The programs `lent_then_taken` of
 [soundness](../../soundness/README.md) are near ones that the evaluator runs.
 
 ## Guards beside a loan
