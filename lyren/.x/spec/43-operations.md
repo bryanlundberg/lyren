@@ -402,10 +402,9 @@ The [laws](../../../tests/next/num/unsigned_laws.lyr) of the
 
 ## Storage, text and services
 
-[Bracket indexing](30-execution.md#indexing) may request `fail bounds`. For optional
-lookup use `slice.get`. For a statically bounded borrow use `slice.at`. Neither library
-operation adds that failure effect. The prelude has [operations on a
-`str`](14-data.md#operations-of-the-prelude) beside them.
+[Bracket indexing](30-execution.md#indexing) may request `fail bounds`. Neither optional
+lookup by `slice.get` nor a statically bounded borrow by `slice.at` adds that effect.
+The prelude also has [operations on a `str`](14-data.md#operations-of-the-prelude).
 
 | Path | Inputs | Result or requirement |
 | --- | --- | --- |
@@ -426,6 +425,7 @@ operation adds that failure effect. The prelude has [operations on a
 | mem.reserve | layout, mut provider[R] | result owned_block[R] alloc_error / provider effects |
 | mem.release | owned_block[R], mut provider[R] | unit / provider effects |
 | io.flush | mut writer | result unit io_error / writer effects |
+| [fs.glob](../../std/fs/README.md#matching-names) | pattern str, ref string | result (list string) io_error / fs.read, alloc, fail oom |
 | net.accept | mut listener | result stream net_error / selected provider |
 | net.url.parse | ref str | net.url.url / fail net.url.problem |
 | sync.send | A, mut sender[A] | result unit (A,send_error) / async, state r |
