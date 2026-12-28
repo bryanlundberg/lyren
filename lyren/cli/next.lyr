@@ -155,16 +155,10 @@ let accepted_unit : bytes -> u32 -> unit_aim -> accepted :=
     let known := match end_of types with
       | finished found -> [found, image]
       | stopped _      -> [explain files (framed "v" 0 image)];
-    let solver := match aim with
-      | for_editor  -> no_run 0
-      | for_verdict -> start_solver line known
-      | for_value   -> start_tool "lsp_settle" "E" known
-      | for_program -> start_tool "lsp_settle" "E" known;
-    let verdict := ask "lsp_settle" "W" known;
-    let solved  := finish_tool solver;
-    let _       := accept files image verdict;
-    let unit    := accepted (image, line, solved, marked);
-    let _       := match aim with
+    let (verdict, solved) := settle_unit known (wants_solution line aim);
+    let _    := accept files image (end_of verdict);
+    let unit := accepted (image, line, solved, marked);
+    let _    := match aim with
       | for_editor  -> 0
       | for_verdict -> evaluate_stages files unit
       | for_value   -> evaluate_stages files unit
@@ -190,10 +184,27 @@ let checked_types : u32 -> unit_aim -> (u32, u32) :=
 let plain_types : u32 -> u32 :=
   | image -> start_tool "lsp_check" "C" [image] |> finish_tool
 
-let start_solver : u32 -> [u32] -> tool_run :=
-  | line known -> match has_stages line with
-    | true  -> start_tool "lsp_settle" "E" known
-    | false -> no_run 0
+// A check alone needs the solution only for comptime expressions.
+let wants_solution : u32 -> unit_aim -> bool :=
+  | line aim -> match aim with
+    | for_editor  -> false
+    | for_verdict -> has_stages line
+    | for_value   -> true
+    | for_program -> true
+
+// How lsp_settle ended with the verdict and with the solution, as finish_tool has it.
+// Request E makes all checks of W and writes nothing for a unit that fails one, so W has
+// to run only to say what is wrong.
+let settle_unit : [u32] -> bool -> (u32, u32) :=
+  | known wanted -> match wanted with
+    | false -> (start_tool "lsp_settle" "W" known |> finish_tool, 0)
+    | true  -> (
+      let solved  := start_tool "lsp_settle" "E" known |> finish_tool;
+      let verdict := match end_of solved with
+        | finished _ -> literal "accepted\n"
+        | stopped _  -> start_tool "lsp_settle" "W" known |> finish_tool;
+      (verdict, solved)
+    )
 
 // The file at a position, or 0 behind the last one. The files of lyr build
 // end at --out too, and those of lyr exec at the -- before the arguments of the

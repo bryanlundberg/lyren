@@ -132,3 +132,28 @@ dialect, but for [units/given](../../tests/next/units/given.lyr), which the driv
 refused: it lost a name that an import changes. So does `lyr exec`, but for 20 programs that
 stop at the limit on steps. They stop at a later place, since a unit with fewer definitions
 takes fewer steps.
+
+## One verdict for a run or a build · 2026-12-28
+
+`lyr exec` and `lyr build` asked `lsp_settle` twice at the same time: request `W` for the
+verdict and request `E` for the solution that the evaluator and the generators read. Both
+make the same checks, and `E` writes only for a unit that passes them. So
+[the driver](../../lyren/cli/next.lyr) now asks `E` alone and takes its answer for the
+verdict. If there is none, `W` runs behind it and says what is wrong. Each change that
+`lyr test --mutate` tries in a suite of the full dialect goes the same way.
+
+An Apple M5 Max with macOS 27.2, the driver before is that of `64349513a`, and the filters
+are the same bytes in both sets. Instructions of all filters that a command starts, in
+millions as `/usr/bin/time -l` counts them, of which 12 start each process:
+
+| Command | Runs of `lsp_settle` | After | Instructions | After | |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| `lyr exec` of encoding/json/numbers | 2 | 1 | 578.2 | 511.7 | −11.5 % |
+| `lyr exec` of map/few | 2 | 1 | 262.6 | 243.3 | −7.3 % |
+| `lyr build` of [the flat physics engine](../../lyren/examples/realworld/physics/flat_native.lyr) | 2 | 1 | 1,003.9 | 942.9 | −6.1 % |
+| `lyr test --mutate` of [coverage/full/changes](../../tests/coverage/full/changes.lyr) | 122 | 61 | | | |
+
+The two runs were side by side, so this frees a processor and brings little on the clock.
+The machine was busy, so there are no times. A unit that fails a check of `lsp_settle` pays
+for it, since the second run now waits for the first one. `lyr check` of a unit without
+`comptime` and the editor ask for the verdict alone, as before.
