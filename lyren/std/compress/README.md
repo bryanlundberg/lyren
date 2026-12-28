@@ -1,14 +1,16 @@
 # Compression
 
 [deflate.lyr](deflate.lyr) · [huffman.lyr](huffman.lyr) · [zlib.lyr](zlib.lyr) ·
-[gzip.lyr](gzip.lyr) · [Suite](spec.lyr) · [Suite of zlib](zlib_spec.lyr) ·
-[Suite of gzip](gzip_spec.lyr) · [Standard library](../README.md)
+[gzip.lyr](gzip.lyr) · [pack.lyr](pack.lyr) · [Suite](spec.lyr) ·
+[Suite of zlib](zlib_spec.lyr) · [Suite of gzip](gzip_spec.lyr) ·
+[Suite of pack](pack_spec.lyr) · [Standard library](../README.md)
 
 Smaller forms of bytes, and what they stand for. `env.std.compress.deflate` unpacks
 DEFLATE of RFC 1951, the form inside of gzip, zlib, ZIP and PNG.
 `env.std.compress.zlib` reads [the frame of zlib](#the-frame-of-zlib) around such a
 stream and checks its sum, and `env.std.compress.gzip` reads
-[the members of a gzip file](#the-members-of-gzip).
+[the members of a gzip file](#the-members-of-gzip). `env.std.compress.pack` goes the
+other way and [writes such a stream](#packing).
 
 ```text
 $ cat page.lyr
@@ -232,6 +234,80 @@ with each part that Python wrote and zlib reads. It takes every shorter part of 
 files and changes every bit of five, one at a time, and the answers are those of zlib.
 Twelve changes of the module, each tried alone, make a group of the suite fail.
 
+## Packing
+
+```text
+$ cat packed.lyr
+// The program of the page: three texts as streams, and what deflate.lyr reads in them.
+// The bytes of each stream are written as hexadecimal digits.
+let env.core.(
+  array.(vec),
+  effect.(attempt, fail, log),
+  failure.(oom),
+  io.(println),
+  mem.(alloc, arena, mut),
+  result.(err, ok),
+  text.(bytes, str, string),
+)
+let env.std.(
+  compress.deflate,
+  compress.deflate.(flaw),
+  compress.pack, encoding.hex,
+  encoding.hex.(lower),
+)
+
+let main :=
+  | () -> (
+    tell "a";
+    tell "a rose is a rose is a rose";
+    tell "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+  )
+
+let tell : str -> () / alloc, fail oom, log :=
+  | text -> (
+    let room   := arena 1000;
+    let packed := mut (vec.empty_in room ());
+    let xs     := mut (vec.empty_in room ());
+    pack.stream packed (str.bytes text);
+    let digits := hex.encode lower (vec.view packed);
+    println "${str.len text} to ${vec.len packed}: ${digits}";
+    match with (attempt flaw) (deflate.into 1000 xs (vec.view packed)) with
+      | ok ()   -> println (text_of (vec.view xs))
+      | err why -> println "${deflate.explain why}"
+  )
+
+let text_of : bytes -> str :=
+  | data -> match str.from_utf8 data with
+    | ok text -> text
+    | err _   -> "no text"
+
+$ lyr exec packed.lyr
+1 to 3: 4b0400
+a
+26 to 14: 4b5428ca2f4e55c82c5640670100
+a rose is a rose is a rose
+52 to 5: 4b24030000
+aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+```
+
+| Function | Answer |
+| --- | --- |
+| `pack.stream xs data` | Nothing. The stream of `data` stands behind the bytes that `xs` had |
+
+- The stream is one block with the fixed codes of RFC 1951, so `deflate.into` and each
+  other reader of DEFLATE unpack it. It has no frame and no sum.
+- Three bytes or more that stood up to 32,768 bytes before become a length and a
+  distance. The writer remembers one earlier place for each of 4,096 groups of three
+  bytes, the last one, and takes the first copy that it finds.
+- It needs no arena. The table of places and the bits that wait for a whole byte are on
+  the stack. Only `xs` grows, so the one failure is `oom`.
+- The streams are larger than those of zlib. For 5,000 bytes of two values this writer
+  needs 2,377 bytes, and zlib with the fixed codes 1,178. Bytes without any repeat grow
+  by an eighth and two bytes at most, since a byte from 144 on takes nine bits.
+
+Codes that fit the data, the choice between two copies, and the frames of zlib and gzip
+around a stream are not written yet.
+
 ## How it works
 
 A stream is a row of blocks, and each has codes of its own, in which a frequent symbol
@@ -255,5 +331,12 @@ changed afterwards, gave the same answers as Python's `zlib` and the same places
 damage as the S0 version before. For 693 KB that stand for 2 MB of words the program
 takes 24 ms on an Apple M5 Pro, where the S0 version took 51 ms.
 
-The [transcript](../../../tests/next/compress/transcript.txt) runs both programs of this
+The [suite of pack](pack_spec.lyr) gives each stream to `deflate.into` and compares
+the size and the sum of the answer with those of the data. It does so for rows of one
+value of each length up to 300, for each single byte, for 5,000 bytes of a rule with
+2, 4, 16 and 256 values, and for three bytes that stand again up to 32,769 bytes later.
+For the last two kinds it also has the size and the sum of each stream. Python's `zlib`
+unpacked the same streams to the same data before the numbers went into the suite.
+
+The [transcript](../../../tests/next/compress/transcript.txt) runs the programs of this
 page with the evaluator and as native programs.
