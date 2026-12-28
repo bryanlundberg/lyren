@@ -621,37 +621,35 @@ let lower_attempt_finish :
         let mark   := dr_get_eff_mark f (load_word f eff_depth_off);
         let _      := match normal with
           | false -> dr_set_count f mark
-          | true  -> eff_jump_attempt_ok e f err_ty join_blk bvs bvc mark
-            discard at;
-        let reached := match normal with
-          | true  -> true
-          | false -> caught;
-        match reached with
-          | false -> (0, 0)
+          | true  -> dr_emit_drops_to e f mark at;
+        let (vs, vc) := match true with
+          | _ when discard -> (0, 0)
+          | _ when normal  -> eff_build_ok_val e f err_ty bvs bvc at
+          | _              -> (0, 0);
+        // Only a failure delivered to this handler needs the reserved join.
+        // An escape to an outer handler may already have ended the block.
+        let result := match caught with
+          | false -> (vs, vc)
           | true  -> (
-            let _ := ir_enter_block f join_blk;
-            match discard with
-              | true  -> (0, 0)
-              | false -> (
-                let jvs := ir_vlist_start f;
-                let _   := ir_vlist_push_seq e f
-                  (ir_blk_args_vstart f join_blk) res_cnt at;
-                finish_tail e f (jvs, res_cnt) tail
-              )
-          )
+            let _ := match normal with
+              | true  -> ir_end_jump f join_blk vs vc
+              | false -> 0;
+            let _   := ir_enter_block f join_blk;
+            let jvs := ir_vlist_start f;
+            let _   := ir_vlist_push_seq e f (ir_blk_args_vstart f join_blk)
+              res_cnt at;
+            (jvs, res_cnt)
+          );
+        match discard with
+          | true  -> (0, 0)
+          | false -> finish_tail e f result tail
       )
 
-let eff_jump_attempt_ok :
-  bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> bool -> u32 -> u32 :=
-  | e f err_ty join_blk bvs bvc mark discard at -> (
-    let _ := dr_emit_drops_to e f mark at;
-    match discard with
-      | true  -> ir_end_jump f join_blk 0 0
-      | false -> (
-        let out_s := ir_vlist_start f;
-        let _     := ir_vlist_push e f (emit_const32 e f 1 at) at;
-        let _     := ir_vlist_push_range e f bvs bvc at;
-        let ec    := coda_push_zero_words e f err_ty at;
-        ir_end_jump f join_blk out_s (1 + bvc + ec)
-      )
+let eff_build_ok_val : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | e f err_ty bvs bvc at -> (
+    let out_s := ir_vlist_start f;
+    let _     := ir_vlist_push e f (emit_const32 e f 1 at) at;
+    let _     := ir_vlist_push_range e f bvs bvc at;
+    let ec    := coda_push_zero_words e f err_ty at;
+    (out_s, 1 + bvc + ec)
   )
