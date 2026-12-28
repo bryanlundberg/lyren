@@ -20,7 +20,7 @@ let env.s0.mem.(alloc, bytes, get, put, size)
 let spelling_size := 512
 
 let loosely : bytes -> bool :=
-  | e -> load_word e spelled_loosely = 1
+  | e -> 0 < load_word e spelled_loosely
 
 let spell_byte : bytes -> u32 -> u32 -> u32 :=
   | out i c -> match i with
@@ -103,8 +103,8 @@ let spell_name : bytes -> bytes -> bytes -> u32 -> u32 -> u32 :=
   | b e out i index -> (
     let name := declaration_name e index;
     match name_module b name with
+      | _ when loosely e -> spell_homed b e out i name
       | 0                -> spell_node b out i name
-      | _ when loosely e -> spell_node b out i name
       | _                -> 0
   )
 
@@ -114,14 +114,14 @@ let spell_type : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
     | true  -> (
       let t := resolve e ty;
       ascend e (match type_kind e t with
-        | 6  -> spell_name b e out i (type_first e t)
+        | 6  -> spell_named b e out i (type_first e t) place
         | 10 -> spell_arrow b e out i t (0 < place)
         | 43 -> (
           let nested := match type_first e t with
             | 0 -> false
             | _ -> place = place_argument;
           let open  := spell_paren out i 40 nested;
-          let named := spell_name b e out open (type_second e t);
+          let named := spell_named b e out open (type_second e t) (sum_place e t place);
           let given := match several e (type_second e t) with
             | true  -> spell_parts b e out named (type_first e t)
             | false -> spell_part  b e out named (type_first e t);
@@ -134,16 +134,16 @@ let spell_type : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
         | 46 -> spell_indexed b e out i t place "array" (type_first e t)
         | 69 -> spell_guard b e out i t t place
         | 74 -> spell_guard b e out i t (type_first e t) place
-        | 65 -> spell_text out i (failure_word (type_first e t)) 0
+        | 65 -> spell_word b e out i (failure_word (type_first e t)) place
         | 44 -> spell_product b e out i t
-        | 28 when is_octets e t        -> spell_text out i "bytes" 0
+        | 28 when is_octets e t        -> spell_word b e out i "bytes" place
         | 33 when 0 < type_effects e t -> spell_sum b e out i t
         | 11 when loosely e            -> spell_byte out i 95
         | 50 when loosely e            -> spell_text out i "number" 0
-        | 37 when loosely e            -> spell_format b e out i "f16"  t
-        | 38 when loosely e            -> spell_format b e out i "f32"  t
-        | 39 when loosely e            -> spell_format b e out i "f64"  t
-        | 40 when loosely e            -> spell_format b e out i "f128" t
+        | 37 when loosely e            -> spell_format b e out i "f16"  t place
+        | 38 when loosely e            -> spell_format b e out i "f32"  t place
+        | 39 when loosely e            -> spell_format b e out i "f64"  t place
+        | 40 when loosely e            -> spell_format b e out i "f128" t place
         | _                            -> spell_head b e out i t place)
     )
 
@@ -162,7 +162,7 @@ let spell_indexed :
   | b e out i t place word part -> (
     let nested := place = place_argument;
     let open   := spell_paren out i 40 nested;
-    let named  := spell_part b e out (spell_text out open word 0) part;
+    let named  := spell_part b e out (spell_word b e out open word place_argument) part;
     let index  := index_of e t;
     let (_, count, rest) := index_term e index;
     let sum := match is_factor e index with
@@ -399,7 +399,7 @@ let spell_guard : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
       | _ when type_second e guard = 1         -> "recovery"
       | 77 -> "read_guard"
       | _  -> type_word type_guard;
-    let named := spell_text out (spell_paren out i 40 nested) label 0;
+    let named := spell_word b e out (spell_paren out i 40 nested) label place_argument;
     spell_paren out (spell_part b e out named contents) 41 nested
   )
 
@@ -413,10 +413,10 @@ let spell_parts : bytes -> bytes -> bytes -> u32 -> u32 -> u32 :=
     )
 
 // A floating format, with fast before one of the fast types.
-let spell_format : bytes -> bytes -> bytes -> u32 -> bytes -> u32 -> u32 :=
-  | b e out i word t -> match type_first e t with
-      | 0 -> spell_text out i word 0
-      | _ -> spell_text out (spell_text out i "fast " 0) word 0
+let spell_format : bytes -> bytes -> bytes -> u32 -> bytes -> u32 -> u32 -> u32 :=
+  | b e out i word t place -> match type_first e t with
+      | 0 -> spell_word b e out i word place
+      | _ -> spell_word b e out (spell_text out i "fast " 0) word place
 
 // A type whose head is a word. The second word of a loan holds its region
 // and the third of a future its effects, which have no spelling.
@@ -433,12 +433,12 @@ let spell_head : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
       | _                -> true;
     match true with
       | _ when size word = 0              -> 0
-      | _ when opposite (holds_part kind) -> spell_text out i word 0
+      | _ when opposite (holds_part kind) -> spell_word b e out i word place
       | _ when unsaid -> 0
       | _ -> (
         let nested := place = place_argument;
-        let open   := spell_paren out i    40   nested;
-        let named  := spell_text  out open word 0;
+        let open   := spell_paren out i 40 nested;
+        let named  := spell_word b e out open word place_argument;
         let first  := spell_part b e out named (type_first e t);
         spell_paren out (spell_part b e out first second) 41 nested
       )

@@ -471,6 +471,11 @@ of the reason behind the line of `C`, then each type after a TAB:
 rejected type@39 expects	u32	string
 ```
 
+Where the two types of a reason would read the same, each name that the unit has twice
+says where it comes from, as `age of env.demo.one`, by the last part of each path where
+the line has no room for more, and both are `?` where that does not do, see
+[homes.lyr](homes.lyr).
+
 For a call that exceeds a written row, `unlisted` gives one missing effect, the name
 at the call and the [whole row](whole_rows.lyr) of the body, as in
 `unlisted	diverge	between	 / log, diverge`. An operation with type arguments stands
