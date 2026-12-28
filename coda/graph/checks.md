@@ -45,7 +45,8 @@ The ways into a block can know different values for one address. The first `load
 literal address in a block then becomes an input of it, if nothing in front of the load
 changes the memory and every way in knows the word. [joined.lyr](joined.lyr) has the notes
 for the new code. The first block of a loop has no such load, since the way back has not had
-its turn, and a block that ends gives only one value of this kind:
+its turn. Neither has a block with 128 inputs, which is as many as it can have. A block that
+ends gives only one value of this kind:
 
 ```text
 block 1: store32 a x, jump 3          block 1: store32 a x, jump 3 (x)
