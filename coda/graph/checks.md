@@ -118,18 +118,20 @@ And the numbers have to fit:
 ## Bytes that make a word
 
 A program that hashes or decodes often reads a word one byte after the other, as
-`load8 a or load8 (a + 1) shl 8 or ...`. [`gather`](gather.lyr) reads it with one `load32`
-or `load64`, since a word has its lowest byte first and an address needs no alignment.
-The bytes may be joined with `or`, `add` or `xor` in any order, moved with `shl` or
-multiplied by a power of two, and come from two halves of 32 bits.
+`load8 a or load8 (a + 1) shl 8 or ...`, or as two adjacent 32-bit halves
+`extend_u (load32 a) + (extend_u (load32 (a + 4)) shl 32)`. [`gather`](gather.lyr) reads it
+with one `load32` or `load64`, since a word has its lowest byte first and an address needs
+no alignment. The parts may be joined with `or`, `add` or `xor` in any order, moved with
+`shl` or multiplied by a power of two, and come from two halves of 32 bits.
 
 The word is read where its last part is added:
 
-- Every byte load dominates that place, so it has run, and the memory has the same
+- Every contributing load dominates that place, so it has run, and the memory has the same
   [state](#what-a-load-knows) there as at each of them. So the word cannot trap, and the
   memory has less than 65,536 pages, so that no address of it goes on at 0.
-- A byte load goes only if a check that dominates it says that it is inside of the memory.
-  Else it stays where it is. So no trap moves in front of an action or a charge.
+- A load goes only if its whole width fits. A check of the first byte of a four-byte
+  half can leave its last three bytes outside memory. In that case the load stays in
+  place so a trap still precedes any intervening output or charge.
 - Each part has one reader.
 
 A check that `ranges` has proved and taken away says nothing here, so such a load stays.

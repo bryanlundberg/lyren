@@ -1,15 +1,16 @@
-// Read a word at once where a program reads it byte by byte:
+// Read a word at once where a program reads it byte by byte or as two 32-bit halves:
 //
 //   load8 a or load8 (a + 1) shl 8 or load8 (a + 2) shl 16 or load8 (a + 3) shl 24
 //
-// is `load32 a`, and eight such bytes are `load64 a`, since a word has its lowest byte
-// first. The bytes can be put together with `or`, `add` or `xor` in any order, shifted
-// with `shl` or multiplied by the power of two, and come from two halves of 32 bits.
+// is `load32 a`, and eight such bytes or two adjacent `load32`s are `load64 a`, since a
+// word has its lowest byte first. The parts can be put together with `or`, `add` or `xor`
+// in any order, shifted with `shl` or multiplied by the power of two, and come from two
+// halves of 32 bits.
 //
-// The word is read where its last part is added. All byte loads dominate that place, so
+// The word is read where its last part is added. All its loads dominate that place, so
 // they have run, and the memory is in the same state there as at each of them. So their
-// bytes are inside of the memory and the word cannot trap. A byte load only goes if a check
-// that dominates it says that it could not have trapped. Else it stays where it is, and
+// bytes are inside of the memory and the word cannot trap. A load only goes if a check
+// that dominates it covers all its bytes. Else it stays where it is, and
 // each trap stays in front of what it was in front of.
 let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
@@ -123,6 +124,7 @@ let has_byte : bytes -> u32 -> u32 -> bool :=
   | b at last -> match at with
     | _ when at = last                -> false
     | _ when code.operation b at = 27 -> true
+    | _ when code.operation b at = 28 -> true
     | _ when code.operation b at = 33 -> true
     | _                               -> has_byte b (code.after b at) last
 
@@ -157,10 +159,8 @@ let look : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | b n at v state -> match code.operation b at with
     | 33 -> written b n at
     | _ when scatter.lets_wait b at -> value b n at v state
-    | 27 -> (
-      let _ := scatter.forget b;
-      byte b n at v state
-    )
+    | 27 -> loaded b n at v state 1  0
+    | 28 -> loaded b n at v state 15 3
     | _  -> scatter.forget b
 
 let value : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
@@ -184,22 +184,23 @@ let written : bytes -> u32 -> u32 -> u32 :=
       checks.most_steps;
     let inside := match times < 65536 with
       | false -> false
-      | true  -> is_inside b n from times there;
+      | true  -> is_inside b n from times there 0;
     match inside with
       | true  -> scatter.store b at (from + 65536 * times) there
       | false -> scatter.forget b
   )
 
-let byte : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | b n at v state -> (
+let loaded : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b n at v state mask extra -> (
+    let _       := scatter.forget b;
     let address := operand b (at + 2);
     let (from, times, there) := checks.base_of b address 1 0 checks.most_steps;
     let row := match times < 65536 with
       | false -> 0
-      | true  -> keep b v (from + 65536 * times) there 1 state (address + 1);
+      | true  -> keep b v (from + 65536 * times) there mask state (address + 1);
     match row with
       | 0 -> 0
-      | _ -> match is_inside b n from times there with
+      | _ -> match is_inside b n from times there extra with
         | true  -> put (b, row + 14, 1)
         | false -> 0
   )
@@ -304,6 +305,7 @@ let consume : bytes -> u32 -> u32 :=
     let _ := match code.operation b at with
       | 19 -> below b (at + 2)
       | 27 -> 0
+      | 28 -> 0
       | 11 -> below b (at + 2)
       | 3  -> (
         let _ := below b (at + 2);
@@ -449,11 +451,11 @@ let note : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
       )
   )
 
-// Whether the byte at `times * root + there` is inside of the memory in block n. A literal
-// address has no root.
-let is_inside : bytes -> u32 -> u32 -> u32 -> u32 -> bool :=
-  | b n from times there -> (
-    let extent := cells.load4 b places.memory * 65536;
+// Test the first byte against the space that leaves room for the rest. The memory
+// has at least one page, so taking off up to three bytes cannot wrap.
+let is_inside : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> bool :=
+  | b n from times there extra -> (
+    let extent := cells.load4 b places.memory * 65536 - extra;
     match from with
       | 0 -> there < extent
       | _ -> cells.load b (heads + 2 * from) |> search b n times there extent most_looks
@@ -507,7 +509,7 @@ let word_mark : bytes -> u32 -> u32 :=
     | 0   -> 0
     | row -> get (b, row + 15)
 
-// The parts of a word go, but for byte loads that could trap.
+// A load that could trap must stay in front of any intervening effect.
 let drop_below : bytes -> u32 -> u32 :=
   | b at -> match code.operation b at with
     | 19 -> drop b (at + 2)
@@ -525,12 +527,16 @@ let drop : bytes -> u32 -> u32 :=
       | _ -> (
         let at := stand.definition b v;
         match code.operation b at with
-          | 27 -> match get (b, record b v + 14) with
-            | 0 -> 0
-            | _ -> stand.settle b at
+          | 27 -> drop_load b at v
+          | 28 -> drop_load b at v
           | _  -> (
             let _ := stand.mark_dead b v;
             drop_below b at
           )
       )
   )
+
+let drop_load : bytes -> u32 -> u32 -> u32 :=
+  | b at v -> match get (b, record b v + 14) with
+    | 0 -> 0
+    | _ -> stand.settle b at
