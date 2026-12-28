@@ -6,7 +6,7 @@ To write your first program, start with [a byte in S0](/learn/hello/) or [the fu
 
 Repair a small program in the [repair workshop](/learn/repair-byte/) or start with a working sample in [Lyren by Example](/learn/ex-letter/). Both run in your browser.
 
-Follow [std](/learn/std/) to use the library, [Coda](/learn/coda/) to see how code is optimized, or [Tono](/learn/tono/) to see how a solver finds a proof and checks it.
+Follow [std](/learn/std/) to use the library, [Coda](/learn/coda/) to trace a loop in Wire v2 and see how code is optimized, or [Tono](/learn/tono/) to see how a solver finds a proof and checks it.
 
 The six chapters on [soundness](/learn/soundness/) explain what holds for a program that passes the checker, and how we test that optimization keeps its result. They cover the specification and the implementation.
 
