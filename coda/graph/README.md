@@ -536,11 +536,11 @@ The [passes on calls](#passes-on-calls) come first, as `inline inline loop uncal
 A program of C0 needs fewer of them. The line `all` stands for `some` with these:
 
 ```text
-ranges halt inputs inline share thread line absorb uncalled fold share thread line embed inline uncalled loads given
-wholes fold share ranges dead line absorb uncalled thread line loads checks gather dead line absorb move uncalled
-inline move uncalled jumps move uncalled jumps move uncalled inputs share ranges dead thread frames fold given wholes
-once loads fold share dead absorb uncalled thread line loads inputs fold share ranges line checks gather checks dead
-inputs fold dead hoist ahead seek assured dead share hoist line charges dead uncalled
+ranges halt answers unread inputs inline share thread line absorb uncalled fold share thread line embed inline
+uncalled loads given unread wholes fold share ranges dead line absorb uncalled thread line loads checks gather dead
+line absorb move uncalled inline move uncalled jumps move uncalled jumps move uncalled inputs share ranges dead thread
+frames fold given wholes once loads fold share dead absorb uncalled thread line loads inputs fold share ranges line
+checks gather checks dead inputs fold dead hoist ahead seek assured dead share hoist line charges dead uncalled
 ```
 
 `./x boot` and [`lyr build`](../arch/x64/README.md#programs-of-lyr-build) use it. The line
@@ -570,7 +570,7 @@ A request has a price, and 72,000,000 is the most, or [32 times that](groups.md#
 costs 31 times its [work](#refusals), and 3 for each byte of start data. Each pass costs
 6 to 40 times the work of the module at that moment, as `cost` in
 [passes.lyr](passes.lyr) says. So any single pass fits for 1,000,000 units of work, the first
-order above for 202,000 and `all` for 41,000. `move` [can cost more](tails.md#what-a-move-costs).
+order above for 202,000 and `all` for 39,000. `move` [can cost more](tails.md#what-a-move-costs).
 
 Consecutive local passes read, check and write each function once, and often
 [go on with what the one before found](groups.md). Reports run one pass at a time and take
@@ -609,6 +609,7 @@ These passes change how functions call each other.
 | `move` | Writes a function in the place of the only call or [tail call](tails.md) to it, if nothing else needs it, or of each tail call if it only returns what it gets | [C9](../optimizations/values.md) |
 | `jumps`, `loop` | `jumps` replaces a [triangular sum](reduction.md#triangular-sum) with its closed form and other self tail calls with jumps. `loop` makes a jump where [that pays in WebAssembly](tails.md#loops) | [C9](../optimizations/values.md) |
 | `wholes` | Passes and returns [a word of 64 bits in one piece](wholes.md) where a function gets or gives its halves, and as an f64 where everybody wants a float | [I5](../optimizations/program.md) |
+| `answers` | Puts a number behind each call of a function [that always returns it](answers.md), if the function itself has to keep the result | [I3](../optimizations/program.md) |
 | `halt` | Ends a block with a `trap` behind a check of the literal 0 and behind a call to a function that never comes back | [C2](../optimizations/values.md), [I6](../optimizations/program.md) |
 | `unread` | Drops a result of a function if no call reads it, or if it is always the same number. Then each call gets a literal | [I3](../optimizations/program.md) |
 | `uncalled` | Leaves out the functions that no export reaches through calls and [references](references.md#in-the-passes) | [I7](../optimizations/program.md) |
@@ -651,7 +652,8 @@ writes one there for a test that always fails.
 
 In the report `inline`, `embed`, `spare`, `absorb`, `move`, `jumps` and `loop` count calls, `thread` counts
 edges, `once` loops, and `halt` the blocks that end earlier. `given` counts the inputs that
-a function loses, its calls that give less and the load, and `unread` the same for results. `uncalled` has a line with the
+a function loses, its calls that give less and the load, and `unread` the same for results.
+`answers` counts the numbers behind calls. `uncalled` has a line with the
 number 1 for each function that goes. `too large` stands for a function that would
 have more than 131,072 bytes of cells or 4,096 blocks, or for which the module has no
 room: a pass can make it three times as large at most.

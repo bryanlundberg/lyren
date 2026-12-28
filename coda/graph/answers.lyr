@@ -1,0 +1,564 @@
+// Find the results of functions that are the same number at every return, and put that number
+// in the place of the result behind each call. A program of S0 says by a word whether a call
+// failed, and most calls cannot.
+//
+// The search starts without any answer. A block counts only if a way leads to it with what is
+// known so far, and nothing behind a call counts before the function that it calls has an
+// answer. So a function that fails only if a call of itself fails never does. An answer can
+// become a number and then anything, so the search ends. See answers.md.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes, get, put)
+let env.package.graph.places
+
+let env.package.graph.cells
+
+let env.package.graph.words
+
+let env.package.graph.names
+
+let env.package.graph.code
+
+let env.package.graph.starts
+
+let env.package.graph.flow
+
+let env.package.graph.stand
+
+let env.package.graph.interface
+
+// Twelve bytes for each value of the function under examination: what it can be, and the
+// number. These tables and those of given.lyr are never in use together.
+let facts := interface.stop
+
+// One byte for each block: 0 if no way leads to it so far, 1 if it waits for its turn, and 2
+// behind that.
+let states := facts + 12 * places.value_room
+
+// Two bytes for each block: the number of its first value.
+let firsts := states + places.block_room
+
+// Four bytes for each function by its name: the time when one of its answers changed last,
+// and the time when it had its last turn.
+let changes := firsts + 2 * places.block_room
+
+let turns   := changes + 4 * places.name_room
+
+// The time, which goes on with each answer that changes.
+let clock := turns + 4 * places.name_room
+
+// How much more work the search may do.
+let allowance := clock + 4
+
+// 1 if a value was one number and can be another one now. All blocks wait again then, since
+// any of them can read it.
+let again := allowance + 4
+
+// 1 if all answers are found.
+let done := again + 4
+
+// A function has a turn again if one that it calls has another answer, and goes over its
+// blocks again if one of them waits. Each time costs its work, and so many looks at what it
+// calls cost as much. The search may take the work of the module so many times.
+let most_turns := 8
+
+let looks      := 4
+
+// What a value can be: 0 for nothing yet, one number, or several. Only two numbers have the
+// sum 2.
+let one     := 1
+
+let several := 3
+
+let {pub} choose : bytes -> u32 :=
+  | b -> (
+    let _     := interface.begin b;
+    let _     := cells.clear  b changes clock;
+    let _     := cells.store4 b clock   1;
+    let _     := cells.store4 b allowance (most_turns * starts.total b);
+    let found := match add_rows b 0 with
+      | false -> 0
+      | true  -> rounds b true;
+    cells.store4 b done found
+  )
+
+// A row for each result. An import has none.
+let add_rows : bytes -> u32 -> bool :=
+  | b k -> match k with
+    | _ when k = starts.count b -> true
+    | _ -> (
+      let at := starts.at b k;
+      match result_count b at |> interface.add b (cells.load b at) with
+        | true  -> add_rows b (k + 1)
+        | false -> false
+    )
+
+let result_count : bytes -> u32 -> u32 :=
+  | b at -> code.results b at |> cells.load b
+
+// Go over all functions until none has a turn, once from the last to the first and once back,
+// since callers often stand on one side of what they call. Return 0 if that takes too much
+// work. The answers so far can be wrong then, even if no function had a turn at last.
+let rounds : bytes -> bool -> u32 :=
+  | b back -> (
+    let found := starts.count b |> round b back 0;
+    match cells.load4 b allowance with
+      | 0 -> 0
+      | _ -> match found with
+        | 0 -> 1
+        | _ -> match back with
+          | true  -> rounds b false
+          | false -> rounds b true
+  )
+
+let round : bytes -> bool -> u32 -> u32 -> u32 :=
+  | b back found left -> match left with
+    | 0 -> found
+    | _ -> (
+      let k := match back with
+        | true  -> left - 1
+        | false -> starts.count b - left;
+      let at     := starts.at     b k;
+      let effort := starts.effort b k;
+      match cells.load b at |> turn_of b |> is_next b at effort with
+        | false -> round b back found (left - 1)
+        | true  -> (
+          let _ := take_turn b at effort;
+          round b back 1 (left - 1)
+        )
+    )
+
+// Whether a function has a turn now, and there is enough work left for it. The time is that
+// of its last one.
+let is_next : bytes -> u32 -> u32 -> u32 -> bool :=
+  | b at effort time -> match time with
+    | 0 -> pay b effort
+    | _ -> match pay b (effort / looks + 1) with
+      | false -> false
+      | true  -> has_news b at effort time
+
+let has_news : bytes -> u32 -> u32 -> u32 -> bool :=
+  | b at effort time -> match is_due b at time with
+    | true  -> pay b effort
+    | false -> false
+
+let turn_of : bytes -> u32 -> u32 :=
+  | b f -> cells.load4 b (turns + 4 * f)
+
+// Take an amount of work from what is left. Without enough nothing is left.
+let pay : bytes -> u32 -> bool :=
+  | b amount -> match cells.load4 b allowance with
+    | n when amount < n -> (
+      let _ := cells.store4 b allowance (n - amount);
+      true
+    )
+    | _ -> (
+      let _ := cells.store4 b allowance 0;
+      false
+    )
+
+// Whether a function calls one with an answer that is newer than its last turn.
+let is_due : bytes -> u32 -> u32 -> bool :=
+  | b at time -> (
+    let list := code.blocks b at;
+    calls_newer b (list + 2) (cells.load b list) time
+  )
+
+let calls_newer : bytes -> u32 -> u32 -> u32 -> bool :=
+  | b at blocks time -> match blocks with
+    | 0 -> false
+    | _ -> match code.after_list b at |> newer b time with
+      | 0    -> true
+      | last -> calls_newer b (code.after_ending b last) (blocks - 1) time
+
+// The ending of a block without such a call, or 0.
+let newer : bytes -> u32 -> u32 -> u32 :=
+  | b time at -> (
+    let next         := code.after b at;
+    let when_changed := match code.operation b at with
+      | 21 -> cells.load b (at + 2) |> change_of b
+      | 25 -> cells.load b (at + 2) |> change_of b
+      | _  -> 0;
+    match next with
+      | _ when time < when_changed -> 0
+      | _ when next = at           -> at
+      | _                          -> newer b time next
+  )
+
+let change_of : bytes -> u32 -> u32 :=
+  | b f -> cells.load4 b (changes + 4 * f)
+
+// Follow a function from its first block on. Its inputs can be anything.
+let take_turn : bytes -> u32 -> u32 -> u32 :=
+  | b at effort -> (
+    let _      := flow.survey b at;
+    let count  := code.blocks b at |> cells.load b;
+    let stop   := number_blocks b 0 count 0;
+    let inputs := code.inputs b at |> cells.load b;
+    let _      := cells.clear b states (states + count + count % 2);
+    let _      := cells.clear b facts (fact stop);
+    let _      := give_several b 0 inputs;
+    let _      := cells.store4 b again 0;
+    let _      := put (b, states, 1);
+    let f      := cells.load b at;
+    let _      := cells.load4 b clock |> cells.store4 b (turns + 4 * f);
+    sweeps b f count effort
+  )
+
+// Return the number of values.
+let number_blocks : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b n count v -> match n with
+    | _ when n = count -> v
+    | _ -> (
+      let _  := cells.store b (firsts + 2 * n) v;
+      let at := flow.start b n;
+      number_values b (code.after_list b at) (v + cells.load b at)
+        |> number_blocks b (n + 1) count
+    )
+
+// The number of the first value behind a block.
+let number_values : bytes -> u32 -> u32 -> u32 :=
+  | b at v -> (
+    let (next, more) := code.step b at v;
+    match next with
+      | _ when next = at -> v
+      | _                -> number_values b next more
+  )
+
+let first_value : bytes -> u32 -> u32 :=
+  | b n -> cells.load b (firsts + 2 * n)
+
+let fact : u32 -> u32 :=
+  | v -> facts + 12 * v
+
+let give_several : bytes -> u32 -> u32 -> u32 :=
+  | b v stop -> match v with
+    | _ when v = stop -> 0
+    | _ -> (
+      let _ := cells.store4 b (fact v) several;
+      give_several b (v + 1) stop
+    )
+
+// Go over the blocks until none waits. The first time is already paid.
+let sweeps : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b f count effort -> (
+    let _ := sweep b f 0 count;
+    let _ := match cells.load4 b again with
+      | 0 -> 0
+      | _ -> (
+        let _ := cells.store4 b again 0;
+        wake b count
+      );
+    match waits b count with
+      | false -> 0
+      | true  -> match pay b effort with
+        | false -> 0
+        | true  -> sweeps b f count effort
+  )
+
+let sweep : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b f n count -> match n with
+    | _ when n = count -> 0
+    | _ -> (
+      let _ := match get (b, states + n) with
+        | 1 -> (
+          let _ := put (b, states + n, 2);
+          flow.start b n |> code.after_list b |> follow b f n (inputs_end b n)
+        )
+        | _ -> 0;
+      sweep b f (n + 1) count
+    )
+
+let waits : bytes -> u32 -> bool :=
+  | b left -> match left with
+    | 0 -> false
+    | _ -> match get (b, states + left - 1) with
+      | 1 -> true
+      | _ -> waits b (left - 1)
+
+// The number of the first value behind the inputs of a block.
+let inputs_end : bytes -> u32 -> u32 :=
+  | b n -> first_value b n + cells.load b (flow.start b n)
+
+let wake : bytes -> u32 -> u32 :=
+  | b left -> match left with
+    | 0 -> 0
+    | _ -> (
+      let _ := match get (b, states + left - 1) with
+        | 2 -> put (b, states + left - 1, 1)
+        | _ -> 0;
+      wake b (left - 1)
+    )
+
+// Go through a block of function f. The value of the instruction at a place has number v.
+let follow : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b f n v at -> (
+    let (next, more) := code.step b at v;
+    match code.operation b at with
+      | _ when next = at -> leave b f at
+      | 0  -> (
+        let _ := code.high b at |> become b v one (cells.load4 b (at + 2));
+        follow b f n more next
+      )
+      | 14 -> (
+        let _ := compare b at v;
+        follow b f n more next
+      )
+      | 15 -> (
+        let _ := compare b at v;
+        follow b f n more next
+      )
+      | 16 -> (
+        let _ := compare b at v;
+        follow b f n more next
+      )
+      | 21 -> match cells.load b (at + 2) |> answer b v more with
+        | false -> 0
+        | true  -> follow b f n more next
+      | _  -> (
+        let _ := give_several b v more;
+        follow b f n more next
+      )
+  )
+
+// The results of a call are the answers of the function. Return false if it has none yet, so
+// that nothing behind the call can run. One without results can always come back.
+let answer : bytes -> u32 -> u32 -> u32 -> bool :=
+  | b v stop f -> match names.code b f |> code.is_import b with
+    | true  -> (
+      let _ := give_several b v stop;
+      true
+    )
+    | false -> answers_from b v stop (interface.row_of b f 0)
+
+let answers_from : bytes -> u32 -> u32 -> u32 -> bool :=
+  | b v stop r -> match v with
+    | _ when v = stop -> true
+    | _ -> match interface.given_to b r with
+      | interface.nothing    -> false
+      | interface.one_number -> (
+        let _ := interface.high b r |> become b v one (interface.low b r);
+        answers_from b (v + 1) stop (r + 1)
+      )
+      | interface.several    -> (
+        let _ := become b v several 0 0;
+        answers_from b (v + 1) stop (r + 1)
+      )
+
+// A value is what it was or this. A number that comes again is no news.
+let become : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b v state low high -> (
+    let row := fact v;
+    match cells.load4 b row with
+      | 3 -> 0
+      | 0 -> set_fact b row state low high
+      | _ when state = several -> widen b row
+      | _ when cells.load4 b (row + 4) = low -> match cells.load4 b (row + 8) with
+        | _ when cells.load4 b (row + 8) = high -> 0
+        | _                                     -> widen b row
+      | _                                    -> widen b row
+  )
+
+let set_fact : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b row state low high -> (
+    let _ := cells.store4 b row state;
+    let _ := cells.store4 b (row + 4) low;
+    let _ := cells.store4 b (row + 8) high;
+    1
+  )
+
+let widen : bytes -> u32 -> u32 :=
+  | b row -> (
+    let _ := cells.store4 b row   several;
+    let _ := cells.store4 b again 1;
+    1
+  )
+
+let compare : bytes -> u32 -> u32 -> u32 :=
+  | b at v -> (
+    let x    := cells.load b (at + 2) |> fact;
+    let y    := cells.load b (at + 4) |> fact;
+    let both := cells.load4 b x + cells.load4 b y;
+    match both with
+      | 2 -> match code.operation b at with
+        | 14 -> is_same b x y |> number |> known b v
+        | 15 -> 1 - number (is_same b x y) |> known b v
+        | _  -> is_below b x y |> number |> known b v
+      | _ -> become b v several 0 0
+  )
+
+let known : bytes -> u32 -> u32 -> u32 :=
+  | b v n -> become b v one n 0
+
+let number : bool -> u32 :=
+  | yes -> match yes with
+    | true  -> 1
+    | false -> 0
+
+let is_same : bytes -> u32 -> u32 -> bool :=
+  | b x y -> match cells.load4 b (x + 4) with
+    | _ when cells.load4 b (x + 4) = cells.load4 b (y + 4) ->
+      cells.load4 b (x + 8) = cells.load4 b (y + 8)
+    | _                                                    -> false
+
+let is_below : bytes -> u32 -> u32 -> bool :=
+  | b x y -> match cells.load4 b (x + 8) with
+    | _ when cells.load4 b (x + 8) = cells.load4 b (y + 8) ->
+      cells.load4 b (x + 4) < cells.load4 b (y + 4)
+    | _ ->
+      cells.load4 b (x + 8) < cells.load4 b (y + 8)
+
+// Take the edges of an ending that can be taken, and note what a return gives.
+let leave : bytes -> u32 -> u32 -> u32 :=
+  | b f at -> match code.finish b at with
+    | words.return   ->
+      return_from b f (interface.row_of b f 0) (at + 4) (code.after_list b (at + 2))
+    | words.jump     -> take_edge b (at + 2)
+    | words.switch   -> (
+      let v := cells.load b (at + 2) |> fact;
+      let (edge, count) := code.first_edge b at;
+      match cells.load4 b v with
+        | 1 -> cells.load4 b (v + 4) |> take_one b edge count
+        | _ -> take_all b edge count
+    )
+    | words.tail     -> cells.load b (at + 2) |> hand_on b f
+    | words.trap     -> 0
+    | words.tail_ref -> names.code b f |> result_count b |> say_several b f
+    | words.endless  -> names.code b f |> result_count b |> say_several b f
+
+let return_from : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b f r at stop -> match at with
+    | _ when at = stop -> 0
+    | _ -> (
+      let v    := cells.load b at |> fact;
+      let news := match cells.load4 b v with
+        | 1 -> interface.give b r (cells.load4 b (v + 4)) (cells.load4 b (v + 8))
+        | _ -> interface.give_other b r;
+      let _ := tell b f news;
+      return_from b f (r + 1) (at + 2) stop
+    )
+
+// Time goes on with news about a function.
+let tell : bytes -> u32 -> u32 -> u32 :=
+  | b f news -> match news with
+    | 0 -> 0
+    | _ -> (
+      let time := cells.load4 b clock + 1;
+      let _    := cells.store4 b clock time;
+      cells.store4 b (changes + 4 * f) time
+    )
+
+// The function that a tail call leads to answers for this one. Both have the same results.
+let hand_on : bytes -> u32 -> u32 -> u32 :=
+  | b f g -> (
+    let count := names.code b f |> result_count b;
+    match names.code b g |> code.is_import b with
+      | true  -> say_several b f count
+      | false -> hand_from b f (interface.row_of b f 0) (interface.row_of b g 0) count
+  )
+
+let hand_from : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b f to from count -> match count with
+    | 0 -> 0
+    | _ -> (
+      let news := match interface.given_to b from with
+        | interface.nothing    -> 0
+        | interface.one_number ->
+          interface.give b to (interface.low b from) (interface.high b from)
+        | interface.several    -> interface.give_other b to;
+      let _ := tell b f news;
+      hand_from b f (to + 1) (from + 1) (count - 1)
+    )
+
+let say_several : bytes -> u32 -> u32 -> u32 :=
+  | b f count -> match count with
+    | 0 -> 0
+    | _ -> (
+      let _ := interface.row_of b f (count - 1) |> interface.give_other b |> tell b f;
+      say_several b f (count - 1)
+    )
+
+let take_all : bytes -> u32 -> u32 -> u32 :=
+  | b edge count -> match count with
+    | 0 -> 0
+    | _ -> (
+      let _ := take_edge b edge;
+      let (next, rest) := code.next_edge b edge count;
+      take_all b next rest
+    )
+
+// The edge for a number. The last one is for all others, and has no literal in front.
+let take_one : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b edge count n -> match count with
+    | 1 -> take_edge b edge
+    | _ when cells.load4 b (edge - 4) = n -> take_edge b edge
+    | _ -> (
+      let (next, rest) := code.next_edge b edge count;
+      take_one b next rest n
+    )
+
+let take_edge : bytes -> u32 -> u32 :=
+  | b edge -> (
+    let to   := cells.load b edge;
+    let news := hand_over b (first_value b to) (edge + 4) (code.after_edge b edge) 0;
+    match get (b, states + to) with
+      | 0               -> put (b, states + to, 1)
+      | _ when 0 < news -> put (b, states + to, 1)
+      | _               -> 0
+  )
+
+let hand_over : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b v at stop news -> match at with
+    | _ when at = stop -> news
+    | _ -> (
+      let from := cells.load b at |> fact;
+      let more := cells.load4 b (from + 8)
+        |> become b v (cells.load4 b from) (cells.load4 b (from + 4));
+      hand_over b (v + 1) (at + 2) stop (news + more)
+    )
+
+// Put the numbers behind the calls of a function. Return how many there are.
+let {pub} function : bytes -> u32 -> u32 :=
+  | b at -> match cells.load4 b done with
+    | 0 -> 0
+    | _ -> (
+      let list := code.blocks b at;
+      in_blocks b (list + 2) (cells.load b list) 0 0
+    )
+
+let in_blocks : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b at blocks v found -> match blocks with
+    | 0 -> found
+    | _ -> (
+      let (last, next, more) :=
+        in_block b (v + cells.load b at) (code.after_list b at) found;
+      in_blocks b (code.after_ending b last) (blocks - 1) next more
+    )
+
+let in_block : bytes -> u32 -> u32 -> u32 -> (u32, u32, u32) :=
+  | b v at found -> (
+    let (next, more) := code.step b at v;
+    match code.operation b at with
+      | _ when next = at -> (at, v, found)
+      | 21 -> cells.load b (at + 2)
+        |> put_numbers b v more found
+        |> in_block b more next
+      | _  -> in_block b more next found
+  )
+
+let put_numbers : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b v stop found f -> match names.code b f |> code.is_import b with
+    | true  -> found
+    | false -> put_from b v stop (interface.row_of b f 0) found
+
+let put_from : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b v stop r found -> match v with
+    | _ when v = stop -> found
+    | _ -> (
+      let here := match interface.given_to b r with
+        | interface.one_number ->
+          stand.set_literal b v (interface.low b r) (interface.high b r)
+        | interface.nothing    -> 0
+        | interface.several    -> 0;
+      put_from b (v + 1) stop (r + 1) (found + here)
+    )
