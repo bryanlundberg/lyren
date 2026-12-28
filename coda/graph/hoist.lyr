@@ -43,6 +43,9 @@ let headers   := work + 2 * places.block_room
 
 let edge_used := headers + places.block_room
 
+// The first place behind these tables.
+let {pub} stop := edge_used + 4
+
 // Count a whole reduction as one change. Otherwise count instructions moved.
 let {pub} function : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | b at reached count values -> match reduction.found b at count values with
@@ -50,22 +53,56 @@ let {pub} function : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
       | false -> invariants b reached count values
 
 let invariants : bytes -> u32 -> u32 -> u32 -> u32 :=
-  | b reached count values -> match reached < 2 with
-    | true  -> 0
+  | b reached count values -> match has_loops b reached count with
+    | false -> 0
+    | true  -> (
+      let _ := cells.clear b stand.hoist_head (stand.hoist_head + 2 * count);
+      let _ := cells.clear b stand.hoist_dest (stand.hoist_dest + 2 * values);
+      each_header b reached 0 0
+    )
+
+// Look at all edges, and return whether one leads back and they all have a row. ahead.lyr
+// asks the same, and then for the edges to a block and for the blocks of a loop.
+let {pub} has_loops : bytes -> u32 -> u32 -> bool :=
+  | b reached count -> match reached < 2 with
+    | true  -> false
     | false -> (
       let _ := cells.clear b pred_head (pred_head + 2 * count);
       let _ := cells.clear b headers (headers + count + count % 2);
+      let _ := cells.clear b in_loop (in_loop + 2 * count);
       let _ := cells.store4 b edge_used 1;
       match collect_edges b reached 0 0 with
-        | 0 -> 0
-        | _ when edge_room < cells.load4 b edge_used + 1 -> 0
-        | _ -> (
-          let _ := cells.clear b stand.hoist_head (stand.hoist_head + 2 * count);
-          let _ := cells.clear b stand.hoist_dest (stand.hoist_dest + 2 * values);
-          let _ := cells.clear b in_loop (in_loop + 2 * count);
-          each_header b reached 0 0
-        )
+        | 0 -> false
+        | _ -> cells.load4 b edge_used < edge_room
     )
+
+let {pub} is_header : bytes -> u32 -> bool :=
+  | b n -> get (b, headers + n) = 1
+
+// The first edge to a block, or 0, then the next one, and the block that one comes from.
+let {pub} first_way : bytes -> u32 -> u32 :=
+  | b n -> cells.load b (pred_head + 2 * n)
+
+let {pub} next_way : bytes -> u32 -> u32 :=
+  | b e -> cells.load b (pred_next + 2 * e)
+
+let {pub} way_from : bytes -> u32 -> u32 :=
+  | b e -> cells.load b (pred_from + 2 * e)
+
+// Find the blocks of the loop with this first block, and return how many they are. No two
+// loops can have the same stamp.
+let {pub} members : bytes -> u32 -> u32 -> u32 :=
+  | b h stamp -> (
+    let _ := cells.store b (in_loop + 2 * h) stamp;
+    let _ := cells.store b work h;
+    first_way b h |> push_latches b h stamp 1 |> walk_loop b stamp 1
+  )
+
+let {pub} member : bytes -> u32 -> u32 :=
+  | b k -> cells.load b (work + 2 * k)
+
+let {pub} is_member : bytes -> u32 -> u32 -> bool :=
+  | b n stamp -> cells.load b (in_loop + 2 * n) = stamp
 
 // Record incoming edges for reachable blocks and mark natural loop headers.
 let collect_edges : bytes -> u32 -> u32 -> u32 -> u32 :=
@@ -128,11 +165,7 @@ let hoist_header : bytes -> u32 -> u32 -> u32 :=
         let p := found - 1;
         match flow.ending b p |> code.operation b with
           | 23 when flow.dominates b p h -> (
-            let _     := cells.store b (in_loop + 2 * h) stamp;
-            let _     := cells.store b work h;
-            let total := cells.load b (pred_head + 2 * h)
-              |> push_latches b h stamp 1
-              |> walk_loop b stamp 1;
+            let total := members b h stamp;
             match loop_has_call b total 0 with
               | true  -> 0
               | false -> hoist_loop b p total 0

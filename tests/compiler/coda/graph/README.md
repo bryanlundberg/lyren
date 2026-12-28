@@ -415,6 +415,7 @@ For the module `window`, [windows.lyr](windows.lyr) gives the edit to a generato
 | [sought](modules/sought.json), [sought_words](modules/sought_words.json) | Loops that look for a byte: with one test and two limits, with three tests, with a byte that nobody knows and two ways into the loop, and with a switch over the byte. Beside them stand a loop with steps of two, one that goes on as long as it finds the byte, and one that asks for a byte from outside of the loop. The lines `sought_*` each break one condition, up to both sides of a number. The runs in data.txt have the byte at each end of a word, bytes behind it that a borrow makes look the same, limits less than a word away and the last word of the memory |
 | [sought_arms](modules/sought_arms.json) | Loops over bytes whose turns go one of two ways, by `lt_u` in both orders, by `eq` and by a switch, with writes, calls and a trap on the ways. Only the last one leads from the test to the next block itself, so `seek` may change no other |
 | [sought_beside](modules/sought_beside.json) | A loop that looks for a byte while another [thread](../../../../coda/graph/threads.md) writes the second one behind it. Nothing races, and `seek` would read both in one word |
+| [ahead](modules/ahead.json), [ahead_twice](modules/ahead_twice.json) | Loops that test their numbers against limits: two neighbours with a step that nobody knows, a loop that counts down by a comparison and one that does so by a switch, one with an early way out, and one with products and two limits. Beside them stand loops that need a value behind an early way out, have two jumps back, call a function, go down with their number, write in their first block or choose between two ways, and all of those stay. The runs in data.txt have too few rounds, the last number at its limit and one behind it, and sums that wrap |
 | [rules](modules/rules.json), [rules_folded](modules/rules_folded.json) | Each rule of `fold`, and beside them operations that have to stay |
 | [offsets](modules/offsets.json), [offsets_less](modules/offsets_less.json) | A sum still in use, offsets that cancel, two that differ only in the high half and two distinct reads. A division between writes can still trap after its result goes unused |
 | [turned](modules/turned.json), [turned_less](modules/turned_less.json) | A switch on `x = 0` looks at x, a literal stands in front of a comparison, and the last byte of a word needs no 64 bits. Beside them stand tests that look the same and have to stay |
@@ -553,7 +554,7 @@ many. In Wire v2 each store names two constants, and 8,192 stores have as many a
 [function can have values](../../../../coda/graph/wire.md#the-way-back). So with 4,096 in
 each function `move` makes one of both, and with 4,097 it does so only for Wire v1.
 
-The suite also builds the optimizer with twelve mistakes. One makes `x - 0` give 0, and
+The suite also builds the optimizer with thirteen mistakes. One makes `x - 0` give 0, and
 the sweep has to notice it. The second counts new values wrongly. The verifier has to
 refuse that code, and the old code has to stay. The third takes inputs from functions but
 not from their calls, and then no function may change. Two are in `thread`. One takes the
@@ -563,9 +564,10 @@ an `enter` in front of a question takes and one what the callers have taken, and
 notice both. One changes no function above 60 bytes, and then no other one may change. The
 passes behind it have to do then what they do without it. One is in `once`, which moves a
 question although its first block has a value that is needed behind the loop, and the
-verifier refuses that. Runs notice the last three. In `loads` a loop starts with the
+verifier refuses that. Runs notice the last four. In `loads` a loop starts with the
 memory in front of it, or a call leaves what was known about the memory as it was. In
-`checks` one check stands for two and asks only for its own.
+`checks` one check stands for two and asks only for its own. In `ahead` a limit forgets what is added to its
+number.
 
 Two more have no mistake, but less work for a request. With one a small module shows that
 the [price](../../../../coda/graph/README.md#size-of-a-request) of new code counts the words

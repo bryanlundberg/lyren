@@ -442,11 +442,11 @@ did. With `some` it runs as many of them as [fit](#size-of-a-request).
 | `gather` | Reads [a word that a program takes byte by byte](checks.md#bytes-that-make-a-word) with one load, and [writes one](checks.md#words-that-a-program-writes-byte-by-byte) with one store | |
 | `bare` | Answers each [`feature`](features.md#who-answers) with 0. As the only word of the line it stands for this pass and those of `all` | |
 | `hoist` | Moves loop-invariant pure, non-trapping computations (and loop-local constants that feed them) out of single-entry natural loops into a ready preheader block. Also recognizes [two integer reductions](reduction.md) | [L2, L5, L13](../optimizations/loops.md) |
+| `ahead` | Asks once [in front of a loop](checks.md#checks-in-front-of-a-loop) whether the numbers of all its rounds stay below their limits, and then takes a copy of it without these tests | [L14](../optimizations/loops.md) |
 | `seek` | Lets a loop that looks for a byte ask for [eight of them at a time](reduction.md#a-byte-that-a-loop-looks-for). The loop has to read one byte of the memory a turn and do nothing else | [L13](../optimizations/loops.md) |
 
-Every pass also leaves out the blocks that no path reaches any more (C2).
-
-A pass [finds out](stand.lyr) which value or literal can stand for each value and which
+Every pass also leaves out the blocks that no path reaches any more (C2). A pass
+[finds out](stand.lyr) which value or literal can stand for each value and which
 values are needed. [rewrite.lyr](rewrite.lyr) then writes the function again, and the
 verifier checks the new code. If it refuses that code, the function stays as it was. The
 report names the refusal, as in `dead main refused G1@main.0.0`. So a mistake in a pass
@@ -498,8 +498,8 @@ A program of C0 needs fewer of them. The line `all` stands for `some` with these
 ranges halt inputs inline share thread line embed uncalled fold share thread line embed inline uncalled loads given fold
 share ranges dead line embed uncalled thread line loads checks gather dead line embed move uncalled inline move uncalled
 jumps move uncalled jumps move uncalled inputs share ranges dead thread frames fold given once loads fold share dead
-embed uncalled thread line loads inputs fold share ranges checks gather line dead inputs fold dead hoist seek charges
-dead uncalled
+embed uncalled thread line loads inputs fold share ranges checks gather line dead inputs fold dead hoist ahead seek line
+charges dead uncalled
 ```
 
 `./x boot` and [`lyr build`](../arch/x64/README.md#programs-of-lyr-build) use it.
@@ -523,7 +523,7 @@ A request has a price, and 72,000,000 is the most, or [16 times that](groups.md#
 costs 31 times its [work](#refusals), and 3 for each byte of start data. Each pass costs
 6 to 40 times the work of the module at that moment, as `cost` in
 [passes.lyr](passes.lyr) says. So any single pass fits for 1,000,000 units of work, the first
-order above for 202,000 and `all` for 53,000. `move` [can cost more](tails.md#what-a-move-costs).
+order above for 202,000 and `all` for 41,000. `move` [can cost more](tails.md#what-a-move-costs).
 
 Consecutive local passes read, check and write each function once, and often
 [go on with what the one before found](groups.md). Reports run one pass at a time and take

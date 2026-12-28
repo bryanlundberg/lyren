@@ -24,7 +24,7 @@ that leave the loop.
 | L11 | **Interchange and flattening**<br>order and number of nested loops | [LLVM loop-interchange], [LLVM loop-flatten], [MLIR affine-loop-coalescing] | loops, state, arrays | Flattening needs `n * m` not to wrap. LLVM widens the counter or tests it. Coda can also take a lemma ([F5](facts.md#f5-arithmetic-without-a-check)). | Missing | M |
 | L12 | **Tiling and packing**<br>blocks that fit a cache | [MLIR affine-loop-tile], [MLIR linalg-block-pack-matmul], [MLIR affine-data-copy-generate] | loops, state, arrays, target | None. | Missing | L |
 | L13 | **Loop idioms**<br>fill, copy, search, count | [LLVM loop-idiom] | loops, state | The unsigned counter must decrease to zero without any other effect. A search may read ahead only where every byte is in the memory. | Partial. [Triangular sums](../graph/reduction.lyr) with a wrapping accumulator, and [a search for bytes](../graph/reduction.md#a-byte-that-a-loop-looks-for) eight at a time | S |
-| L14 | **Two loops behind an overlap test**<br>the fast copy knows more | [LLVM loop-versioning-licm], [LLVM loop-load-elim], [LLVM vectorizers] | loops, state | The test is real, so nothing is assumed. In Coda the fast copy receives the interval that the test proved. | Missing | M |
+| L14 | **Two loops behind an overlap test**<br>the fast copy knows more | [LLVM loop-versioning-licm], [LLVM loop-load-elim], [LLVM vectorizers] | loops, state | The test is real, so nothing is assumed. In Coda the fast copy receives the interval that the test proved. | Partial: [`ahead`](../graph/checks.md#checks-in-front-of-a-loop) asks for the limits of all indices, and the copy has no tests for them. It does not compare addresses yet | M |
 
 ## Vectors and parallel work
 

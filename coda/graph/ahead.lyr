@@ -1,0 +1,484 @@
+// Ask once in front of a loop what it asks in every round (L14 in
+// coda/optimizations/loops.md).
+//
+//   block h (i, p)   i < end, or out of the loop
+//                    p < room, or 0 in place of x     x = load (base + 4 * p)
+//                    p + 1 < room, or 0 in place of y
+//                    ...
+//                    jump h (i + 1, p + step)
+//
+// The rounds are end - i, so p is at most p + step * (rounds - 1) + 1 in all of them. If that
+// is below `room` in 64 bits, no test ever fails. So new blocks come behind those of the
+// function:
+//
+//   first (i, p)     there are some rounds and not too many, or jump h (i, p)
+//   second ()        each greatest number is below its limit, or jump h (i, p)
+//   fast (i, p) ...  the blocks of the loop without these tests
+//
+// The ways into the loop lead to the first of them. The loop itself stays as it is, for the
+// starts where one of the tests can fail. When no round is left, the fast one goes there
+// with its last i and p, and the loop ends at once. So what comes behind it needs no change.
+// fast.lyr writes all this. See checks.md.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes)
+let env.package.graph.places
+
+let env.package.graph.cells
+
+let env.package.graph.words
+
+let env.package.graph.code
+
+let env.package.graph.flow
+
+let env.package.graph.stand
+
+let env.package.graph.hoist
+
+let env.package.graph.even
+
+let env.package.graph.even.(
+  change, by, unknown, by_value, is_inside, is_operation, misses
+)
+
+// Two bytes for each block: the first new block for a loop that starts there, or 0. No
+// function is written in place of a call at the same time, so there is room. fast.lyr has
+// the half in front of it.
+let {pub} ways := stand.grafted + 40960
+
+// Two bytes for each loop: its first block.
+let {pub} rows       := even.stop
+
+let row_room         := 64
+
+let {pub} loop_count := rows + 2 * row_room
+
+// How many blocks behind loops may still be looked at.
+let patience := loop_count + 2
+
+// A loop with more blocks or instructions stays as it is, and so does one whose copy finds
+// no room. The two blocks in front of it have fewer values than `most_values`.
+let most_blocks := 255
+
+let most_steps  := 2048
+
+let most_values := 512
+
+// Return how many loops get the new blocks.
+let {pub} function : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b reached count values -> match hoist.has_loops b reached count with
+    | false -> 0
+    | true  -> (
+      let _     := cells.clear b ways (ways + 2 * count);
+      let _     := cells.store4 b patience (4 * reached);
+      let found := each_block b reached 0 count values 0;
+      let _     := cells.store b loop_count found;
+      match found with
+        | 0 -> 0
+        | _ -> (
+          let _ := stand.mark_loops b 4;
+          found
+        )
+    )
+
+// The function will have so many blocks and values with the loops found so far.
+let each_block : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b reached k count values found -> match k with
+    | _ when k = reached      -> found
+    | _ when found = row_room -> found
+    | _ -> (
+      let h    := flow.nth b reached k;
+      let more := match hoist.is_header b h with
+        | false -> false
+        | true  -> match looks b h (k + 1) with
+          | false -> false
+          | true  -> is_apart b h reached k;
+      let blocks := count + cells.load b even.member_count + 2;
+      let sum    := values + cells.load b even.value_count + most_values;
+      let fits   := match places.block_room < blocks with
+        | true  -> false
+        | false -> sum < places.value_room;
+      match both more fits with
+        | false -> each_block b reached (k + 1) count values found
+        | true  -> (
+          let _ := cells.store b (ways + 2 * h)     count;
+          let _ := cells.store b (rows + 2 * found) h;
+          each_block b reached (k + 1) blocks sum (found + 1)
+        )
+    )
+
+let both : bool -> bool -> bool :=
+  | x y -> match x with
+    | true  -> y
+    | false -> false
+
+// Whether the loop from block h on has the shape above and a test to leave out. This fills
+// the tables. A loop with another one in it stays as it is.
+let {pub} looks : bytes -> u32 -> u32 -> bool :=
+  | b h mark -> (
+    let total := hoist.members b h mark;
+    let _     := cells.clear b even.facts even.tests;
+    let _     := cells.store b even.stamp mark;
+    let _     := cells.store b even.member_count total;
+    match true with
+      | _ when most_blocks < total -> false
+      | _ when misses (hoist.first_way b h |> is_simple b h 0) -> false
+      | _ when misses (flow.ending b h |> counts b)            -> false
+      | _ when each_member b h total most_steps = 0            -> false
+      | _ -> 0 < cells.load b even.test_count
+  )
+
+// One jump leads back to the first block. If more than two edges come from outside, the
+// loop has its fast copy already.
+let is_simple : bytes -> u32 -> u32 -> u32 -> bool :=
+  | b h outside e -> match e with
+    | 0 -> match cells.load b even.latch |> flow.ending b |> code.operation b with
+      | 23 -> outside < 3
+      | _  -> false
+    | _ -> (
+      let n    := hoist.way_from b e;
+      let next := hoist.next_way b e;
+      match is_inside b n with
+        | false -> is_simple b h (outside + 1) next
+        | true  -> match cells.load b even.latch with
+          | 0 -> (
+            let _ := cells.store b even.latch n;
+            is_simple b h outside next
+          )
+          | _ -> false
+    )
+
+// Whether the first block leads out of the loop as soon as no round is left: the numbers
+// that it compares come one closer in each round, or one goes down to 0.
+let counts : bytes -> u32 -> bool :=
+  | b last -> match is_test b last with
+    | false -> false
+    | true  -> (
+      let v := cells.load b (last + 2);
+      let d := stand.definition b v;
+      match is_operation b d 16 with
+        | true  -> (
+          let x    := cells.load b (d + 2);
+          let y    := cells.load b (d + 4);
+          let near := match is_by b x 1 with
+            | true  -> is_by b y 0
+            | false -> is_by b x 0 |> both (is_by b y 4294967295);
+          let _ := cells.store b even.from x;
+          let _ := cells.store b even.to   y;
+          near
+        )
+        | false -> (
+          let _ := cells.store b even.from even.nothing;
+          let _ := cells.store b even.to v;
+          is_by b v 4294967295
+        )
+    )
+
+let is_by : bytes -> u32 -> u32 -> bool :=
+  | b v n -> match even.change_of b v even.most_depth with
+    | by m -> n = m
+    | _    -> false
+
+// Whether a block ends with a switch over a condition that stays in the loop if that holds
+// and leaves it if not.
+let is_test : bytes -> u32 -> bool :=
+  | b last -> match asks b last with
+    | false -> false
+    | true  -> match cells.load b (last + 10) |> is_inside b with
+      | true  -> false
+      | false -> if_so b last |> is_inside b
+
+let asks : bytes -> u32 -> bool :=
+  | b last -> match code.operation b last with
+    | 24 when cells.load b (last + 4) = 1 -> cells.load4 b (last + 6) = 0
+    | _                                   -> false
+
+let if_so : bytes -> u32 -> u32 :=
+  | b last -> code.after_edge b (last + 10) |> cells.load b
+
+// Go over the blocks, and return 0 if there is an instruction that can have no copy.
+let each_member : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b h k left -> match k with
+    | 0 -> left
+    | _ -> (
+      let n    := hoist.member b (k - 1);
+      let list := flow.start b n;
+      let v    := flow.first_value b n;
+      let rest := goes_over b h n (code.after_list b list) (v + cells.load b list) left;
+      match rest with
+        | 0            -> 0
+        | _ when k = 1 -> rest
+        | _ when hoist.member b (k - 1) |> hoist.is_header b -> 0
+        | _ -> each_member b h (k - 1) rest
+    )
+
+let goes_over : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b h n at v left -> (
+    let (next, w) := code.step b at v;
+    match left with
+      | 0 -> 0
+      | _ when next = at -> (
+        let count := cells.load b even.value_count + v - flow.first_value b n;
+        let _     := cells.store b even.value_count count;
+        match ends b h n at with
+          | true  -> left - 1
+          | false -> 0
+      )
+      | _ -> match can_repeat b h n at with
+        | false -> 0
+        | true  -> (
+          let _ := match code.operation b at with
+            | 31 when misses (n = h) -> cells.load b (at + 2) |> note_test b at
+            | _                      -> false;
+          goes_over b h n next w (left - 1)
+        )
+    )
+
+// Whether the fast loop can have the same instruction. The first block runs once more when
+// the fast one ends, so nobody may notice that.
+let can_repeat : bytes -> u32 -> u32 -> u32 -> bool :=
+  | b h n at -> match code.form b at with
+    | words.literal    -> true
+    | words.pair       -> true
+    | words.single     -> true
+    | words.on_vectors -> true
+    | words.on_floats  -> true
+    | words.acting    -> match n = h with
+      | false -> true
+      | true  -> match code.operation b at with
+        | 31 -> true
+        | _  -> code.operation b at |> is_load
+    | words.charging  -> false
+    | words.calling   -> false
+    | words.referring -> false
+    | words.testing   -> false
+    | words.calling_ref -> false
+    | words.atomic      -> false
+    | words.spawning    -> false
+    | words.joining     -> false
+    | words.formless    -> false
+
+let is_load : u32 -> bool :=
+  | op -> match op with
+    | 27 -> true
+    | 28 -> true
+    | 40 -> true
+    | 41 -> true
+    | 98 -> true
+    | _  -> false
+
+let is_store : u32 -> bool :=
+  | op -> match op with
+    | 33 -> true
+    | 34 -> true
+    | 42 -> true
+    | 43 -> true
+    | 99 -> true
+    | _  -> false
+
+let ends : bytes -> u32 -> u32 -> u32 -> bool :=
+  | b h n last -> match code.operation b last with
+    | 23 -> true
+    | 24 -> match n = h with
+      | true  -> true
+      | false -> (
+        let settled := match is_guard b last with
+          | false -> false
+          | true  -> cells.load b (last + 2) |> note_test b last;
+        match settled with
+          | true  -> true
+          | false -> (
+            let (way, left) := code.first_edge b last;
+            let _ := note_ends b way left;
+            true
+          )
+      )
+    | _  -> false
+
+// Note whether an edge leaves the loop. If it only leads to a trap, nothing comes behind it.
+let note_ends : bytes -> u32 -> u32 -> u32 :=
+  | b way left -> match left with
+    | 0 -> 0
+    | _ -> (
+      let n := cells.load b way;
+      let _ := match is_inside b n with
+        | true  -> 0
+        | false -> match is_trap b n with
+          | true  -> 0
+          | false -> cells.store b even.leaves 1;
+      let (following, rest) := code.next_edge b way left;
+      note_ends b following rest
+    )
+
+let is_trap : bytes -> u32 -> bool :=
+  | b n -> flow.start b n |> code.after_list b |> code.operation b |> is_trapping
+
+let is_trapping : u32 -> bool :=
+  | op -> op = 26
+
+// Whether a switch asks for a limit and not for one of two ways to go on. If the condition
+// does not hold, it leaves the loop, or else the next block reads or writes at the number
+// that it asks for.
+let is_guard : bytes -> u32 -> bool :=
+  | b last -> match is_test b last with
+    | true  -> true
+    | false -> match asks b last with
+      | false -> false
+      | true  -> (
+        let reached := cells.load b (last + 2) |> stand.definition b;
+        is_needed b (if_so b last) reached
+      )
+
+// Whether block n of the loop starts with a load or a store at the number that a comparison
+// asks for.
+let is_needed : bytes -> u32 -> u32 -> bool :=
+  | b n d -> match is_inside b n |> both (is_operation b d 16) with
+    | false -> false
+    | true  -> (
+      let x := cells.load b (d + 2);
+      let (y, _) := even.without b x 0 even.most_sums;
+      touches b x y (flow.start b n |> code.after_list b) most_far
+    )
+
+// So many instructions of that block count.
+let most_far := 12
+
+let touches : bytes -> u32 -> u32 -> u32 -> u32 -> bool :=
+  | b x y at left -> (
+    let next := code.after     b at;
+    let op   := code.operation b at;
+    match left with
+      | 0                 -> false
+      | _ when next = at  -> false
+      | _ when is_load op -> cells.load b (at + 2) |> has b x y 5
+      | _ when is_store op -> cells.load b (at + 2) |> has b x y 5
+      | _                  -> touches b x y next (left - 1)
+  )
+
+// Whether one of two numbers is a part of an address.
+let has : bytes -> u32 -> u32 -> u32 -> u32 -> bool :=
+  | b x y left v -> match v with
+    | _ when v = x    -> true
+    | _ when v = y    -> true
+    | _ when left = 0 -> false
+    | _ -> (
+      let d := stand.definition b v;
+      match d with
+        | 0 -> false
+        | _ -> match cells.load b d with
+          | 1  -> either_has b x y d (left - 1)
+          | 2  -> either_has b x y d (left - 1)
+          | 3  -> either_has b x y d (left - 1)
+          | 11 -> either_has b x y d (left - 1)
+          | _  -> false
+    )
+
+let either_has : bytes -> u32 -> u32 -> u32 -> u32 -> bool :=
+  | b x y d left -> match cells.load b (d + 2) |> has b x y left with
+    | true  -> true
+    | false -> cells.load b (d + 4) |> has b x y left
+
+// Note the test at a place if it asks whether a number that changes evenly is below one
+// that stays the same.
+let note_test : bytes -> u32 -> u32 -> bool :=
+  | b at v -> (
+    let d := stand.definition b v;
+    let n := cells.load b even.test_count;
+    match true with
+      | _ when n = even.most_tests          -> false
+      | _ when misses (is_operation b d 16) -> false
+      | _ when misses (cells.load b (d + 4) |> even.is_steady b) -> false
+      | _ -> (
+        let (x, sum) := even.without b (cells.load b (d + 2)) 0 even.most_sums;
+        match even.note_limit b x (cells.load b (d + 4)) sum with
+          | false -> false
+          | true  -> (
+            let _ := cells.store4 b (even.tests + 4 * n) at;
+            let _ := cells.store b even.test_count (n + 1);
+            true
+          )
+      )
+  )
+
+// Whether the check or the switch at a place never fails in the fast loop.
+let {pub} never_fails : bytes -> u32 -> bool :=
+  | b at -> is_among b at (cells.load b even.test_count)
+
+let is_among : bytes -> u32 -> u32 -> bool :=
+  | b at left -> match left with
+    | 0 -> false
+    | _ when cells.load4 b (even.tests + 4 * (left - 1)) = at -> true
+    | _ -> is_among b at (left - 1)
+
+// The fast loop can end in the middle of a round and go on with what comes behind the loop.
+// The values of the loop itself are not there then.
+let is_apart : bytes -> u32 -> u32 -> u32 -> bool :=
+  | b h reached k -> match cells.load b even.leaves with
+    | 0 -> true
+    | _ -> (
+      let span := flow.weight b h;
+      let left := cells.load4 b patience;
+      match left < span with
+        | true  -> false
+        | false -> (
+          let _ := cells.store4 b patience (left - span);
+          no_use b reached (k + 1) (k + span)
+        )
+    )
+
+// Whether none of the blocks in this part of the order uses a value of the loop. All that
+// can are among them.
+let no_use : bytes -> u32 -> u32 -> u32 -> bool :=
+  | b reached k last -> match k with
+    | _ when k = last -> true
+    | _ -> (
+      let n    := flow.nth b reached k;
+      let used := match is_inside b n with
+        | true  -> false
+        | false -> flow.start b n |> code.after_list b |> uses b;
+      match used with
+        | true  -> false
+        | false -> no_use b reached (k + 1) last
+    )
+
+let uses : bytes -> u32 -> bool :=
+  | b at -> (
+    let next := code.after b at;
+    match next with
+      | _ when next = at -> (
+        let (one, first, stop) := code.last_operands b at;
+        let (way, left)        := code.first_edge    b at;
+        match any_inside b one first stop with
+          | true  -> true
+          | false -> any_handed b way left
+      )
+      | _ -> (
+        let (one, first, stop) := code.operands b at;
+        match any_inside b one first stop with
+          | true  -> true
+          | false -> uses b next
+      )
+  )
+
+let any_handed : bytes -> u32 -> u32 -> bool :=
+  | b way left -> match left with
+    | 0 -> false
+    | _ -> match any_inside b 0 (way + 4) (code.after_edge b way) with
+      | true  -> true
+      | false -> (
+        let (following, rest) := code.next_edge b way left;
+        any_handed b following rest
+      )
+
+// Whether one of the values at a place or from one up to another is of the loop.
+let any_inside : bytes -> u32 -> u32 -> u32 -> bool :=
+  | b one first stop -> match one with
+    | 0 -> match first with
+      | _ when first = stop -> false
+      | _ -> match cells.load b first |> even.is_outer b with
+        | true  -> any_inside b 0 (first + 2) stop
+        | false -> true
+    | _ -> match cells.load b one |> even.is_outer b with
+      | true  -> any_inside b 0 first stop
+      | false -> true

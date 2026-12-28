@@ -161,6 +161,52 @@ r = add p 12; y = load32 r
 The lowerers leave such a load out by themselves, but they had computed its address by
 then. A load behind a call stays, since the pass does not look back over one.
 
+## Checks in front of a loop
+
+A loop over a list asks in each round whether the next index is inside:
+
+```text
+block 1 (i, p)   switch i < end          0: the way out, else block 2
+block 2 ()       switch p + 1 < room     0: block 4 (0), else block 3
+block 3 ()       x = load32 (base + 4 * (p + 1));  jump 4 (x)
+block 4 (x)      ...  jump 1 (i + 1, p + step)
+```
+
+There are `end - i` rounds, so the greatest index is `p + step * (end - i - 1) + 1`. If that is
+below `room`, no round fails. [ahead.lyr](ahead.lyr) finds such loops, and
+[fast.lyr](fast.lyr) writes new blocks behind those of the function:
+
+| Block | What it does |
+| --- | --- |
+| First | Asks for at least 4 rounds and not more than 2^24 |
+| Second | Asks for the greatest number of each limit, in 64 bits |
+| The others | The blocks of the loop without the tests |
+
+If one of the first two says no, the loop runs as it was, and nobody can tell that somebody
+asked. The fast loop still has the question of the first block. When that says no, the run
+goes to the first block of the old loop with the inputs of this round, and that one ends.
+So the blocks behind the loop find their values where they were. For the same reason the
+first block may load but not write, since it runs twice then.
+
+- The loop has one jump back and no other loop, no call and no charge inside. Its first
+  block compares a number that goes up by one with one that stays the same, or the other
+  way round with one that goes down by one, or it ends at 0.
+- A test compares by `lt_u`. Its first number changes by the same amount in each round, by a
+  literal below 2^31 or by a value from outside of the loop. It is made of inputs of the
+  first block, literals and older values with `add`, `sub`, `mul` and `shl`. The second
+  number stays the same.
+- A `check` counts, and a switch whose other way leaves the loop. So does a switch whose way
+  to go on starts with a load or a store at the number of the test. Any other switch chooses
+  between two ways, and most loops of that kind take both.
+- Two tests of one number plus different literals share the limit of the greater one. A loop
+  has up to eight limits. Tests beyond those stay.
+- Below the limit no sum has passed 2^32. So all indices before the greatest one are what
+  the 64 bits say, and are below it.
+- An early way out may stay in the fast loop if no block behind the loop reads a value of it.
+
+The copy makes the function larger, so a loop gets only one. A loop whose number goes down,
+as the index in a walk from the end, keeps its tests.
+
 ## Order
 
 `checks` comes behind `frames`, `once` and the last `line`, which take charges out of the way
@@ -171,6 +217,9 @@ are one value. The `ranges` in front of it decides the tests on words that `load
 Both also run once in front of the later `embed`s. A function that reads a word byte by
 byte has eight loads and their checks before that, too many for `embed`, and one load
 after it.
+
+`ahead` comes behind `hoist`, which takes what stays the same out of the loops. The `line`
+behind it joins the blocks between which a test was.
 
 ## What it brings
 
@@ -187,7 +236,9 @@ foresees each of these checks, so the time gets hardly shorter.
 | [checks.lyr](checks.lyr) | Checks that are there already, one for several, and loads that nobody reads |
 | [gather.lyr](gather.lyr) | Bytes that make a word, and one load for them |
 | [scatter.lyr](scatter.lyr) | The same for stores |
+| [ahead.lyr](ahead.lyr), [even.lyr](even.lyr) | Loops whose tests can be asked before, and numbers that change evenly |
+| [fast.lyr](fast.lyr) | The new blocks for them |
 | [stand.lyr](stand.lyr) | Actions that go, and other numbers in comparisons |
 
-The modules `loads`, `reread`, `rechecked` and `unread_loads` of the
+The modules `loads`, `reread`, `rechecked`, `unread_loads` and `ahead` of the
 [suite](../../tests/compiler/coda/graph/README.md#passes) have a function for each rule.
