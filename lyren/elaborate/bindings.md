@@ -28,8 +28,9 @@ an integer of 8, 16, 32 or 64 bits, `f32`, `f64`, a raw pointer or a record
 of these under `layout c`. A lone unit input states no parameters
 and a unit result no value. A `bool`, an option, a `fin`, any other number
 type, a packed record and a type parameter, also below a pointer, have no
-place, a type error at the subject. An input `slice t`, `ref (slice t)` or
-`mut (slice t)` crosses as a pointer and a length, so `t` needs a place instead.
+place, a type error at the subject. An effect letter below pointers, as in
+`ptr (ptr (u32 -> u32 / e))`, is unsupported. An input `slice t`, `ref (slice t)`
+or `mut (slice t)` crosses as a pointer and a length, so `t` needs a place instead.
 Any other loan, a slice elsewhere, a text, a box, a function and a nominal
 wrapper would cross through a lowering that the checker does not know, so they
 are unsupported. So are a pointer to a text, a slice or a function, which may
@@ -73,9 +74,11 @@ that symbol must lower to the same signature.
 The signature is all that is known of the function. Without one the body is a type
 error, and so is a signature of no function. A
 [binder in braces](declarations.md#higher-kinds), as `{a : type}` or `{n : nat}`, is
-unsupported, since C has no generics. The inputs and the result need a place
-in a C signature. A signature with a raw pointer among its inputs, also in a field of
-a `layout c` record, must name `unsafe`, an effect error at the signature otherwise.
+unsupported, since C has no generics. So is a letter for a type or an effect in a
+signature that the rules below admit, as in `u32 -> ptr (ptr (u32 -> u32 / e))`.
+The inputs and the result need a place in a C signature. A signature with a raw
+pointer among its inputs, also in a field of a `layout c` record, must name `unsafe`,
+an effect error at the signature otherwise.
 A row that names `log`, another effect of the host or an operation of the program is an
 effect error at the row, since no handler can answer for such a function.
 

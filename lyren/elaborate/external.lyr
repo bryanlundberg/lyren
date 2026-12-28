@@ -398,6 +398,15 @@ let declaration_named : bytes -> bytes -> u32 -> u32 -> u32 :=
     | _ when same_global b name (declaration_name e (i - 1)) -> i
     | _ -> declaration_named b e name (i - 1)
 
+// C has no generics, so a function that crosses introduces no letter for a type or an
+// effect. The rules for a signature do not see each one: place_type asks nothing about
+// what lies below two pointers, as in ptr (ptr (u32 -> u32 / e)). They come first, since
+// they may reject the signature for good.
+let check_closed : bytes -> u32 -> u32 -> u32 :=
+  | e index at -> match declaration_kind e index = kind_generic with
+    | true  -> unsupported e missing_generic at
+    | false -> 0
+
 // The subject names a function that the unit declares. A constructor, a
 // clause and any other function value have no declared signature to bind,
 // which is unsupported, and a value that is no function is rejected.
@@ -414,7 +423,10 @@ let check_subject : bytes -> bytes -> u32 -> u32 -> bool -> u32 :=
         | 0 -> unsupported e missing_expression at
         | _ when declaration_kind e (named - 1) = 1 ->
           unsupported e missing_expression at
-        | _ -> check_c_signature b e 0 t 0 at board
+        | _ -> (
+          let _ := check_c_signature b e 0 t 0 at board;
+          check_closed e (named - 1) at
+        )
       | _  -> reject_rule e rule_type at
   )
 
@@ -626,11 +638,18 @@ let check_foreign : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
 let check_external : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
   | b e index value about -> (
     let direction := binding_direction b value;
+    let signature := declaration_signature b (declaration_name e index);
     match true with
-      | _ when foreign_body b e value  -> check_foreign b e index value 0 about
-      | _ when foreign_match b e value -> check_target_arms b e index value about
-      | _ when direction = 0           -> 0
-      | _ when elaborate_failed e      -> 0
+      | _ when foreign_body b e value  -> (
+        let _ := check_foreign b e index value 0 about;
+        check_closed e index (node_start b signature)
+      )
+      | _ when foreign_match b e value -> (
+        let _ := check_target_arms b e index value about;
+        check_closed e index (node_start b signature)
+      )
+      | _ when direction = 0      -> 0
+      | _ when elaborate_failed e -> 0
       | _ when documented_rest b (next_sibling b direction) false ->
         check_binding b e index about direction
       | _ -> unsupported e missing_type_form (node_start b value)
