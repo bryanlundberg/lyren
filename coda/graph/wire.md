@@ -12,8 +12,8 @@ their input, and `convert` [translates](#the-way-back) from one to the other.
 [`coda_asm`](asm.md) makes a `.cw` module of that.
 
 Reader and writer take F0, F1, P2, M2, the flat atomic forms, `spawn` with
-`join`, [`wait` and `wake`](threads.md#sleep), F5 and [F2](#owned-memory). The reader also
-takes [F4](roots.md), with which only `verify` and `evaluate` go on.
+`join`, [`wait` and `wake`](threads.md#sleep), F5, [F2](#owned-memory) and
+[F4](roots.md).
 
 | File | Contents |
 | --- | --- |
@@ -163,6 +163,8 @@ A module with owned memory has some more forms in the text that Wire v2 writes i
 - A state without a grant comes back as `["state"]`. In a block `"state"` stands for one
   with any grants.
 
+Wire v1 has no words for [trees](roots.md), so only `coda_asm` writes them.
+
 [written.txt](../../tests/compiler/coda/wire/written.txt) says for each module of the
 repository which of these holds.
 
@@ -217,7 +219,7 @@ These lines are no verdict about a module:
 
 | Answer | Reason |
 | --- | --- |
-| `unsupported profile` | The module has a [volatile access](owned.md#shared-grants). Also a module with [F4](roots.md) for each tool but `verify` and `evaluate`, and one with F2 in which the reader has found no fault, for each tool but [`verify`](owned.md), `evaluate`, `convert` and `coda_dis` |
+| `unsupported profile` | The module has a [volatile access](owned.md#shared-grants). Also a module with [F4](roots.md) for each tool but `verify`, `evaluate` and `coda_dis`, and one with F2 in which the reader has found no fault, for each tool but [`verify`](owned.md), `evaluate`, `convert` and `coda_dis` |
 | `unsupported feature` | A feature with a right name that the graph does not have |
 | `unsupported export` | An export for C. The graph has no such form |
 | `unsupported import` | A service for the environment, or a name for WebAssembly with other characters than those of Wire v1 |

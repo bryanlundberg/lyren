@@ -3,17 +3,16 @@
 Status: approved ([ADR-084](../spec/decisions.md#adr-084)).
 [Records](../spec/wire-v2-records.md) and
 [notation](../spec/wire-v2-text.md) define the expected translations.
-[Suite 85](../../../tests/compiler/coda/wire/README.md) reads those without owned
-memory and trees, suite 86 writes them, and suite 2 assembles the notation.
+[Suite 85](../../../tests/compiler/coda/wire/README.md) reads them, suite 86 takes those that
+Wire v1 can say there and back, and suite 2 assembles the notation.
 Given each source, assemble and compare every byte below. Disassemble the bytes and reassemble with names preserved.
 Require byte equality again. Offsets below are decimal from byte zero.
 
 A case belongs to the [phase](../spec/roadmap.md#4-phased-migration-plan) that adds
 all profiles of its module. CW14 and CW20 need phase 4, and CW22 to CW25 phase 6. CW02, and
-CW04 and CW13, which change it, need both. Until then a tool answers `unsupported`. All
-other cases belong to phase 1. Of phase 4 only the reader, `verify` and `evaluate` have
-[trees](../../graph/roots.md) so far. So CW02 and CW14 have their verdicts and CW02 its
-result, but no tool goes through the notation of CW02.
+CW04 and CW13, which change it, need both. All other cases belong to phase 1. Every case
+passes. The tools that change or compile a graph answer `unsupported profile` for
+[trees](../../graph/roots.md), as in CW02 and CW14.
 
 ## CW01. Return a constant
 

@@ -43,6 +43,8 @@ let env.package.graph.asm_numbers
 
 let env.package.graph.asm_places
 
+let env.package.graph.asm_roots
+
 let env.package.graph.asm_strings
 
 let env.package.graph.asm_text
@@ -65,6 +67,7 @@ let {pub} module : bytes -> u32 :=
       (asm_text.position b);
     let _ := all_declared b 0 (names.count b);
     let _ := asm_grants.end_by_imports b;
+    let _ := asm_roots.settle b;
     let _ := owned_text.clean b;
     let _ := clean b;
     count
@@ -94,7 +97,7 @@ let head : bytes -> u32 :=
     asm_text.line b
   )
 
-// The declarations stand in the order of their groups: memory, room, types, data,
+// The declarations stand in the order of their groups: memory, room, shapes, types, data,
 // imports, exports and functions. `group` is the first one that can come. `next` is the
 // address behind the segments. Return how many functions there are.
 let declarations : bytes -> u32 -> u32 -> u32 -> u32 :=
@@ -112,8 +115,7 @@ let declarations : bytes -> u32 -> u32 -> u32 -> u32 :=
     | _   -> (
       let at  := asm_text.position b;
       let _   := asm_text.word     b;
-      let n   := asm_words.find b notation.memory_word 6;
-      let _   := must_be_known b n at;
+      let n   := group_of b at;
       let _   := asm_text.must b (group < n + 1) asm_text.bad_order at;
       let _   := asm_text.spaces b;
       let end := declaration b n next;
@@ -121,9 +123,8 @@ let declarations : bytes -> u32 -> u32 -> u32 -> u32 :=
       declarations b (behind n) end count
     )
 
-// The words of the groups stand in this order in notation.lyr, and the functions come
-// last.
-let functions := 6
+// The functions come last.
+let functions := 7
 
 // The first group that can come behind a line. Only one says how much memory or room
 // there is.
@@ -132,21 +133,33 @@ let behind : u32 -> u32 :=
     | true  -> n + 1
     | false -> n
 
-let must_be_known : bytes -> u32 -> u32 -> u32 :=
-  | b n at -> match n < functions with
-    | true  -> 0
-    | false -> match asm_words.is_among b "shape map proto " with
-      | true  -> asm_text.unsupported b "unsupported profile"
-      | false -> asm_text.refuse b asm_text.bad_word at
+// The group of the word that was read last. All but `shape` stand in this order in
+// notation.lyr.
+let group_of : bytes -> u32 -> u32 :=
+  | b at -> (
+    let n := asm_words.find b notation.memory_word 6;
+    match n with
+      | _ when n < 2 -> n
+      | _ when n < 6 -> n + 1
+      | _ -> match asm_words.find b notation.shape_word 1 with
+        | 0 -> 2
+        | _ -> refuse_word b at
+  )
+
+let refuse_word : bytes -> u32 -> u32 :=
+  | b at -> match asm_words.is_among b "map proto " with
+    | true  -> asm_text.unsupported b "unsupported profile"
+    | false -> asm_text.refuse b asm_text.bad_word at
 
 // Read what stands behind the word of a declaration.
 let declaration : bytes -> u32 -> u32 -> u32 :=
   | b n next -> match n with
     | 0 -> positive b 65536 places.memory
     | 1 -> positive b 2147483647 places.room
-    | 2 -> asm_types.line b
-    | 3 -> asm_strings.segment b next
-    | 4 -> asm_imports.line b
+    | 2 -> asm_roots.line b
+    | 3 -> asm_types.line b
+    | 4 -> asm_strings.segment b next
+    | 5 -> asm_imports.line b
     | _ -> export b
 
 let positive : bytes -> u32 -> u32 -> u32 :=

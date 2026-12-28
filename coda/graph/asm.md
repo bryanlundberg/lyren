@@ -25,6 +25,7 @@ and blocks, and the bytes are those that it had read if this writer made them.
 | [asm.lyr](asm.lyr) | The module, its declarations and exports |
 | [asm_blocks.lyr](asm_blocks.lyr) | Functions, blocks and endings |
 | [asm_code.lyr](asm_code.lyr), [asm_owned.lyr](asm_owned.lyr) | Instructions, without and with owned memory |
+| [asm_roots.lyr](asm_roots.lyr) | The `shape` lines for [trees](roots.md#in-the-text) |
 | [asm_operands.lyr](asm_operands.lyr) | Operands and their lists |
 | [asm_lanes.lyr](asm_lanes.lyr) | Shapes, lanes, the literals of [vectors](vectors.md), and features |
 | [asm_imports.lyr](asm_imports.lyr) | The `imp` lines |
@@ -96,12 +97,12 @@ of the text, which counts from 0.
 | `T6` | A definition has another number than this one |
 | `T7` | A second definition, or a second line for one type |
 | `T8` | Nothing defines this up to here, or nowhere in the case of a function |
-| `T9` | No type of the module is that of this `type` line |
+| `T9` | No type of the module is that of this `type` line, or nothing uses this shape |
 | `T10` | Something in the wrong order, an edge of `invoke` with another number than its outcome, start data outside of the memory, or a module without exports or functions |
 | `T11` | A string that does not end in its line, with a wrong escape, or empty start data |
 | `T12` | A call gives another number of results than names stand in front of it |
 | `T13` | An import against [the rules](imports.md), an import as an export, or an owner that ends with a function that is no import |
-| `T14` | More than 128 inputs, results, outcomes or grants, or more than 1,024 cases |
+| `T14` | More than 128 inputs, results, outcomes, grants or children of a shape, or more than 1,024 cases |
 
 A text with a fault can also have bytes for `T1` or a character for `T2` further on. Then
 the line says that instead. An [escape](../.x/spec/wire-v2-text.md#3-literals) in start data
@@ -117,7 +118,7 @@ These are no verdicts about a text:
 
 | Answer | Reason |
 | --- | --- |
-| `unsupported profile` | Trees, or volatile access and what goes with a mapping |
+| `unsupported profile` | Volatile access and what goes with a mapping |
 | `unsupported feature` | A feature in `cpu` or `!need` that the graph does not have |
 | `unsupported import`, `unsupported export` | A form that Wire v1 does not have either |
 | `unsupported names` | See above |

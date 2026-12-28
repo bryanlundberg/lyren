@@ -169,7 +169,7 @@ track.
 | | F1. `f32` and `f64` in reader, verifier and interpreter | The numeric cases of Lyren |
 | | F2. `slot`, `alloc`, accesses, `split`, `merge`, lending to calls, outcomes | Each claim of the verifier has a module that is refused without it. The interpreter tracks objects and never contradicts the verifier |
 | | F3. Atomics and threads on flat memory, which need F0 only. Then those on owned memory, `share` and volatile, which need F2 | The scenarios of Lyren's [memory model][l22] |
-| | F4. Shapes for pointers in memory | A tree and a reversed list verify, which they [do](../../graph/roots.md). The interpreter runs both. The text of Wire v2 follows |
+| | F4. Shapes for pointers in memory | A tree and a reversed list verify, which they [do](../../graph/roots.md). The interpreter runs both, and the text of Wire v2 has them |
 | | F5. [Vectors and processor features](vectors.md), which need F0 and F1 | The byte count of the design book gives the same for lengths 0, 1, 15, 16, 17, 31, 32 and 33 with and without vectors. `v128` is done [but for most lowerers](../../graph/vectors.md#the-other-tools), and `feature` [for AVX2](../../graph/features.md) |
 | **After these** | Passes that use tokens, certificates, loops as vectors, further targets | The [optimization plan](optimization.md) and its measurements |
 

@@ -27,6 +27,7 @@ arguments, so the request is part of the input. Another line that begins with `a
 | [dis_main.lyr](dis_main.lyr) | The request, the checks and the two passes |
 | [dis.lyr](dis.lyr) | The module, its data, exports, functions and blocks |
 | [dis_code.lyr](dis_code.lyr), [dis_owned.lyr](dis_owned.lyr) | Instructions and endings, without and with owned memory |
+| [dis_roots.lyr](dis_roots.lyr) | Shapes, and the instructions and endings for [trees](roots.md#in-the-text) |
 | [dis_lists.lyr](dis_lists.lyr) | Operands, their lists and edges |
 | [dis_imports.lyr](dis_imports.lyr) | The `imp` lines |
 | [dis_types.lyr](dis_types.lyr) | The types and the `type` lines, in the order that [wire_entries.lyr](wire_entries.lyr) finds |

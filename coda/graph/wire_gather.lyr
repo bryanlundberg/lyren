@@ -24,6 +24,8 @@ let env.package.graph.owned_code
 
 let env.package.graph.owned_types
 
+let env.package.graph.roots
+
 let env.package.graph.signatures
 
 let env.package.graph.wire
@@ -166,6 +168,9 @@ let note_inside : bytes -> u32 -> u32 :=
       | true  -> wire_marks.floats b
       | false -> 0;
     let _ := note_shared b set;
+    let _ := match wire_entries.has set wire_entries.a_root with
+      | true  -> wire_marks.rooted b
+      | false -> 0;
     match wire_entries.has set wire_entries.owned with
       | true  -> wire_marks.owned b
       | false -> 0
@@ -319,10 +324,12 @@ let evidence : bytes -> u32 -> u32 -> u32 :=
         | true  -> wire_marks.floats b
         | false -> 0
     )
-    | words.formless   -> (
-      let _ := owned_evidence b at;
-      use_from b (owned_code.first_value b at) next
-    )
+    | words.formless   -> match code.operation b at |> roots.is_instruction with
+      | true  -> root_evidence b at next
+      | false -> (
+        let _ := owned_evidence b at;
+        use_from b (owned_code.first_value b at) next
+      )
 
 // An instruction for owned memory. Only `address`, `split`, `merge`, `share` and `unshare`
 // need no memory.
@@ -346,6 +353,25 @@ let owned_evidence : bytes -> u32 -> u32 :=
           | true  -> wire_marks.note b wire_flags.atomics
           | false -> 0
       )
+  )
+
+// The same for trees and nullable pointers. Only `null` names a type.
+let root_evidence : bytes -> u32 -> u32 -> u32 :=
+  | b at next -> (
+    let _ := wire_marks.rooted b;
+    match code.operation b at with
+      | 176 -> 0
+      | 177 -> (
+        let _ := wire_marks.note b wire_flags.memory;
+        let _ := use_from b (at + 4) (at + 10);
+        use_from b (at + 12) next
+      )
+      | 179 -> (
+        let type := cells.load b (at + 6);
+        let _    := wire_entries.use b type;
+        note_type b type
+      )
+      | _   -> use_from b (at + 2) next
   )
 
 let note_width : bytes -> u32 -> u32 :=
@@ -396,6 +422,20 @@ let ending : bytes -> u32 -> u32 :=
 
 // An ending for owned memory. What an edge hands on is not among its values.
 let owned_ending : bytes -> u32 -> u32 :=
+  | b at -> match code.operation b at |> roots.is_ending with
+    | true  -> root_ending b at
+    | false -> its_ending b at
+
+let root_ending : bytes -> u32 -> u32 :=
+  | b at -> (
+    let _ := wire_marks.rooted b;
+    let _ := match code.operation b at with
+      | 178 -> wire_marks.note b wire_flags.memory
+      | _   -> 0;
+    use_from b (at + 2) (at + 4)
+  )
+
+let its_ending : bytes -> u32 -> u32 :=
   | b at -> (
     let _ := wire_marks.owned b;
     match code.operation b at with
@@ -448,6 +488,17 @@ let foreign_lists : bytes -> u32 -> u32 -> u32 :=
       foreign_lists b (code.after_list b list) (left - 1)
     )
 
+let foreign_inside : bytes -> u32 -> u32 :=
+  | b set -> (
+    let _ := note_shared b set;
+    let _ := match wire_entries.has set wire_entries.a_root with
+      | true  -> wire_marks.needs b wire.has_roots
+      | false -> 0;
+    match wire_entries.has set wire_entries.owned with
+      | true  -> wire_marks.needs b wire.has_owned
+      | false -> 0
+  )
+
 let foreign_types : bytes -> u32 -> u32 :=
   | b list -> foreign_from b (list + 2) (code.after_list b list)
 
@@ -458,10 +509,7 @@ let foreign_from : bytes -> u32 -> u32 -> u32 :=
       let type := cells.load b at;
       let _    := wire_entries.use b type;
       let _    := match owned_types.is_one type with
-        | true  -> (
-          let _ := wire_entries.inside b type |> note_shared b;
-          wire_marks.needs b wire.has_owned
-        )
+        | true  -> wire_entries.inside b type |> foreign_inside b
         | false -> 0;
       let _ := match words.is_float type with
         | true  -> wire_marks.needs b wire.has_floats

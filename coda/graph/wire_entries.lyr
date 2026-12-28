@@ -94,6 +94,9 @@ let {pub} a_shared    := 8
 
 let {pub} owned       := 16
 
+// A tree or a nullable pointer.
+let {pub} a_root := 32
+
 // What a value of a type has or is, a signature aside.
 let {pub} inside : bytes -> u32 -> u32 :=
   | b type -> match is_entry b type with
@@ -134,18 +137,34 @@ let known : bytes -> u32 -> u32 :=
             let _     := wire.must_fit (depth < deepest + 1);
             put (b, at + 13, depth)
           )
-          | false -> (
-            let _ := match owned_types.is_shared b type with
-              | true  -> put (b, at + 12, owned + a_shared)
-              | false -> put (b, at + 12, owned);
-            match owned_types.outcomes b type with
-              | 0     -> 0
-              | place -> look_all b at (place + 2) (cells.load b place)
-          );
+          | false -> record_inside b at type;
         at
       )
       | _ -> at
   )
+
+// The same for a type with a record, whose row is at a place.
+let record_inside : bytes -> u32 -> u32 -> u32 :=
+  | b at type -> match pointer_of b type with
+    | 0 when owned_types.is_root b type -> put (b, at + 12, a_root)
+    | 0     -> (
+      let _ := match owned_types.is_shared b type with
+        | true  -> put (b, at + 12, owned + a_shared)
+        | false -> put (b, at + 12, owned);
+      match owned_types.outcomes b type with
+        | 0     -> 0
+        | place -> look_all b at (place + 2) (cells.load b place)
+    )
+    | child -> (
+      let _ := put (b, at + 12, a_root);
+      inherit b at child
+    )
+
+// The type of the pointer in a nullable one, or 0 for any other type.
+let pointer_of : bytes -> u32 -> u32 :=
+  | b type -> match owned_types.family b type = owned_types.option with
+    | false -> 0
+    | true  -> owned_types.record b type + 8 |> cells.load b
 
 let look_all : bytes -> u32 -> u32 -> u32 -> u32 :=
   | b at list left -> match left with
@@ -188,7 +207,7 @@ let raise : bytes -> u32 -> u32 -> u32 :=
     | false -> 0
 
 let add : bytes -> u32 -> u32 -> u32 :=
-  | b at set -> put (b, at, union (get (b, at)) set owned)
+  | b at set -> put (b, at, union (get (b, at)) set a_root)
 
 let union : u32 -> u32 -> u32 -> u32 :=
   | left right part -> match part with
@@ -216,7 +235,10 @@ let {pub} use : bytes -> u32 -> u32 :=
               let _ := signatures.inputs b type |> use_list b;
               signatures.results b type |> use_list b
             )
-            | false -> owned_types.outcomes b type |> use_outcomes b
+            | false -> (
+              let _ := pointer_of b type |> use b;
+              owned_types.outcomes b type |> use_outcomes b
+            )
         )
         | _ -> 0
     )
@@ -345,6 +367,14 @@ let write_entry : bytes -> u32 -> u32 :=
           let _ := wire_sink.byte b 1;
           let _ := cells.load b (at + 2) |> wire_sink.number b;
           write_lists b (at + 4) (cells.load b (at + 2))
+        )
+        | _ when kind = owned_types.is_tree   -> (
+          let _ := wire_sink.byte b 5;
+          cells.load b (at + 2) |> wire_sink.number b
+        )
+        | _ when kind = owned_types.is_option -> (
+          let _ := wire_sink.byte b 6;
+          pointer_of b type |> number b |> wire_sink.number b
         )
         | _ -> (
           let _ := wire_sink.byte b (kind + 1);

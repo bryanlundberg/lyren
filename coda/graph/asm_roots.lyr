@@ -1,0 +1,126 @@
+// The shapes of `.coda` and their numbers. The lines stand in front of everything that names
+// a shape but another shape. See roots.lyr for the records.
+let env.core.bool.(false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes, put)
+let env.package.graph.cells
+
+let env.package.graph.notation
+
+let env.package.graph.owned_text
+
+let env.package.graph.places
+
+let env.package.graph.roots
+
+let env.package.graph.wire_places
+
+let env.package.graph.wire_roots
+
+let env.package.graph.asm_numbers
+
+let env.package.graph.asm_places
+
+let env.package.graph.asm_text
+
+let env.package.graph.asm_words
+
+// Note that the module has trees or nullable pointers.
+let {pub} note : bytes -> u32 :=
+  | b -> (
+    let _ := owned_text.note b;
+    put (b, places.has_roots, 1)
+  )
+
+// No size, alignment or offset is greater.
+let most          := 2147483647
+
+let most_children := 128
+
+let child_size    := 6
+
+// Read a line behind its word. The children wait until their number is known.
+let {pub} line : bytes -> u32 :=
+  | b -> (
+    let _      := note b;
+    let at     := asm_text.position b;
+    let _      := asm_text.take b 35;
+    let k      := asm_numbers.index b;
+    let _      := asm_text.must b (k = roots.count b) asm_text.bad_place at;
+    let _      := asm_text.must_fit b (k < roots.most);
+    let _      := asm_text.binding b;
+    let length := asm_numbers.amount b most;
+    let _      := asm_text.take      b 64;
+    let align  := asm_numbers.amount b most;
+    let count  := match asm_text.mark b 123 with
+      | 125 -> 0
+      | _   -> children b 0;
+    let _    := asm_text.take b 125;
+    let to   := roots.append b length align at count;
+    let from := asm_places.type_lists;
+    let _    := cells.copy b from (from + child_size * count) to;
+    0
+  )
+
+// Return how many children there are.
+let children : bytes -> u32 -> u32 :=
+  | b i -> (
+    let at := asm_text.position b;
+    let _  := asm_text.must b (i < most_children) asm_text.too_many at;
+    let to := asm_places.type_lists + child_size * i;
+    let _  := asm_numbers.amount b most |> cells.store4 b to;
+    let _  := asm_text.mark b 58;
+    let _  := asm_words.one_of b notation.child_word 1;
+    let _  := asm_text.spaces b;
+    let _  := child b |> cells.store b (to + 4);
+    match asm_text.spaces b with
+      | 44 -> (
+        let _ := asm_text.mark b 44;
+        children b (i + 1)
+      )
+      | _  -> i + 1
+  )
+
+// A child can have a shape further on. Only the greatest number has to be looked up later.
+let child : bytes -> u32 :=
+  | b -> (
+    let at := asm_text.position b;
+    let _  := asm_text.take b 35;
+    let k  := asm_numbers.index b;
+    let _  := match k < cells.load4 b asm_places.far_shape with
+      | true  -> 0
+      | false -> (
+        let _ := cells.store4 b asm_places.far_at at;
+        cells.store4 b asm_places.far_shape (k + 1)
+      );
+    k
+  )
+
+// Read the number of a shape behind a type or an instruction.
+let {pub} named : bytes -> u32 :=
+  | b -> (
+    let _  := note b;
+    let _  := asm_text.spaces   b;
+    let at := asm_text.position b;
+    let _  := asm_text.take b 35;
+    let k  := asm_numbers.index b;
+    let _  := asm_text.must b (k < roots.count b) asm_text.unknown at;
+    let _  := wire_roots.mark b k;
+    k
+  )
+
+// Refuse a child whose shape the module does not have, and a shape that nothing names, once
+// the whole text was read.
+let {pub} settle : bytes -> u32 :=
+  | b -> match roots.count b with
+    | 0     -> 0
+    | count -> (
+      let is_there := cells.load4 b asm_places.far_shape < count + 1;
+      let _        := cells.load4 b asm_places.far_at
+        |> asm_text.must b is_there asm_text.unknown;
+      let k := wire_roots.first_unused b;
+      let _ := match k < count with
+        | true -> roots.shape b k |> roots.offset b |> asm_text.refuse b asm_text.unused
+        | false -> 0;
+      cells.clear b wire_places.shape_marks wire_places.stop
+    )

@@ -48,10 +48,9 @@ The three-result version returns the difference, another literal 42
 and the wrapped value. That literal leaves the last operand counting
 back one in the module, even though it adds a value to the graph.
 
-The cases `cw01` to `cw25` are those of the vectors, and `02 00` in numbers.txt is CW05. Only
-`verify` and `evaluate` have the [trees](../../../../coda/graph/roots.md) of CW02 so
-far. The lines behind `cw14` hold each rule for them. The other cases about one rule differ
-from a valid module only in what breaks it.
+The cases `cw01` to `cw25` are those of the vectors, and `02 00` in numbers.txt is CW05. The
+lines behind `cw14` hold each rule for [trees](../../../../coda/graph/roots.md). The other
+cases about one rule differ from a valid module only in what breaks it.
 
 Last, two modules of [limits.lyr](../graph/limits.lyr) are at the
 [limit of coda_dis](../../../../coda/graph/dis.md#the-limit): the text of one has to be
@@ -98,11 +97,13 @@ the request for these passes.
 Suite 2 runs [assembled.lyr](assembled.lyr). It gives [`coda_asm`](../../../../coda/graph/asm.md)
 each file of [text](text/) that a line of text.txt names. The result has to be the bytes of
 the module of that line, from builder.lyr or `convert`, and `coda_dis` has to print the file
-from them again. The text of CW01 has to give the bytes of cw01.hex.
+from them again. The text of CW01 has to give the bytes of cw01.hex. The lines of
+assembled.txt from `shape_spaces` on are about [trees](../../../../coda/graph/roots.md#in-the-text).
 
 The valid modules of [suite 82](../ownership/README.md) are texts too, and so are those of the
-graph suites with the result `coda` in written.txt. `coda_dis` has to print each one again, from the bytes of `coda_asm` and from the Wire v1 that `convert` makes of
-them, and that has to give the same bytes on its way back. Print a new one with `coda_dis`.
+graph suites with the result `coda` in written.txt. `coda_dis` has to print each one again,
+from the bytes of `coda_asm` and from the Wire v1 that `convert` makes of them, and that
+has to give the same bytes on its way back. Print a new one with `coda_dis`.
 
 A line of [assembled.txt](assembled.txt) is `NAME | TEXT | EDITS | ANSWER`:
 

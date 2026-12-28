@@ -10,8 +10,9 @@ shape H, or empty. Whoever has the root owns all nodes below it. A *nullable poi
 pointer or nothing, and owns nothing.
 
 `verify` reads both from a `.cw` module and decides whether it is valid, and
-[`evaluate`](#in-the-interpreter) runs it. Every other tool answers `unsupported profile`,
-which is no verdict. Wire v1 has no words for these forms.
+[`evaluate`](#in-the-interpreter) runs it. [`coda_dis`](#in-the-text) prints it as text and
+`coda_asm` makes the module of that. Every other tool answers `unsupported profile`, which is
+no verdict. Wire v1 has no words for these forms, so `convert` is one of these.
 
 | Operation | Takes | Gives |
 | --- | --- | --- |
@@ -123,6 +124,30 @@ in a run, which is `inconclusive room` for more.
 [unchecked.txt](../../tests/compiler/coda/wire/unchecked.txt) has what the interpreter says
 without the rules of ownership about modules that break one.
 
+## In the text
+
+[`coda_dis`](dis.md) and [`coda_asm`](asm.md) have the forms of the
+[notation](../.x/spec/wire-v2-text.md#6-types):
+
+```text
+shape #0 := 24@8 { 8: child #0, 16: child #0 }
+type #1 := ptr(8)
+type #2 := tree #0
+type #3 := nullable(#1)
+```
+
+The `shape` lines stand behind `room` and in front of the types, and count from 0 on their
+own. One without children ends in `{}`. `null` and `nullable` take `ptr`,
+`ptr(8)` or the number of a line for one. `coda_dis` prints the number, but `null ptr` and
+`nullable(ptr)` for the pointer to bytes, which has no line.
+
+| Fault in a text | Answer |
+| --- | --- |
+| A type or an operation names a shape that no line has, or a child does | `T8` at the number. Of several children it is that with the greatest number |
+| A shape that nothing in use names, as [above](#shapes) | `T9` at the line |
+| `null` or `nullable` with something that is no pointer | `T4` |
+| More than 128 children | `T14` |
+
 ## Files
 
 | File | Contents |
@@ -131,7 +156,8 @@ without the rules of ownership about modules that break one.
 | [root_rules.lyr](root_rules.lyr) | The rules of ownership for each operation |
 | [root_run.lyr](root_run.lyr) | What each operation does in a run |
 | [owned_debts.lyr](owned_debts.lyr) | What has to be used from a place on: owners, states and trees |
-| [wire_roots.lyr](wire_roots.lyr) | The table of shapes in Wire v2 |
+| [wire_roots.lyr](wire_roots.lyr) | The table of shapes in Wire v2, and which of them are in use |
+| [dis_roots.lyr](dis_roots.lyr), [asm_roots.lyr](asm_roots.lyr) | The text |
 
 The lines from `cw14` on in [graphs.txt](../../tests/compiler/coda/wire/graphs.txt) of suite
 85 break one rule each.
