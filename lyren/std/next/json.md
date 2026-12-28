@@ -74,6 +74,7 @@ A value is one of seven kinds, so a `match` over it is complete:
 | `member name x` | A loan of the value for a name, or `none` |
 | `item n x` | A loan of the value at an index of an array, or `none` |
 | `find pointer x` | A loan of what a pointer of [RFC 6901](https://www.rfc-editor.org/rfc/rfc6901) names, or `none` |
+| `put name x fields` | The members of an object with one more, or with another value for a name that is there |
 | `add step before x page` | Puts the text of a value into a [builder](builder.md), behind so many blanks |
 | `quote s page` | Puts a text in quotes into a builder |
 | `message` | What a problem is in words |
@@ -105,6 +106,9 @@ A value is one of seven kinds, so a `match` over it is complete:
   deeper, and `encode` then ends with the full stack.
 - **Loans.** What `member`, `item` and `find` give lends the value. To keep a part take
   the value apart with a `match`.
+- **Objects.** A program builds one a member at a time, and the names keep their order:
+  `nil |> put "name" (text "Ada") |> put "cups" (whole 2) |> members`. Each `put` looks
+  through the names, so for thousands of them make the list with `cons`.
 - **Pointers.** `/tags/1` leads to the second item of `tags`, `""` to the whole value,
   and `~1` and `~0` in a name stand for `/` and `~`. An index has no `0` in front, and
   `-` finds nothing. A part without `~` borrows its text from the pointer.
@@ -129,6 +133,7 @@ If two of these hashes meet, somebody chose the names for that. Then the names g
 ```text
 parse (encode x) = x, if x has finite numbers, no name twice and at most 128 levels
 encode (parse (encode x)) = encode x, with such an x
+member n (members (put n x fields)) = some x
 find "" x = some x
 ```
 
@@ -137,6 +142,7 @@ its place, the [numbers](../../../tests/next/encoding/json/numbers.lyr) agree wi
 and [find.lyr](../../../tests/next/encoding/json/find.lyr) follows the pointers of the
 RFC. [long.lyr](../../../tests/next/encoding/json/long.lyr) has an object of 20,000
 names and one whose names all want the same place.
+[put.lyr](../../../tests/next/encoding/json/put.lyr) builds objects and changes them.
 [ends.lyr](../../../tests/next/encoding/json/ends.lyr) damages lists of up to 200 items
 at their ends, and [full.lyr](../../../tests/next/encoding/json/full.lyr) reads one that
 the heap has no room for. The
