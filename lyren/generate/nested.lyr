@@ -2,7 +2,7 @@
 // around it, one inner array after another, so a copy of the outer block is a copy of all
 // and one drop gives all of it back. An inner array has no block of its own then:
 //
-// - g[i] by value makes a block with a copy of its part.
+// - g[i] by value makes a block with a copy of its part. A row with boxes only moves.
 // - g[i][j] reads the element where it is. The path to it, g[i], is lowered as a slice of
 //   the inner elements, which has a block, a first place and a length.
 // - A literal and g[i] := e; copy the block of the new inner array into the outer one and
@@ -312,18 +312,22 @@ let emit_inner_place : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
     emit_byte g 41
   )
 
-// xs[i] by value for an element that is an array, as a block of its own.
+// xs[i] by value for an element that is an array, as a block of its own. Two blocks may
+// not own the same slots, so one with boxes is never copied.
 let read_inner : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | g b block start place ty at -> (
     let made := fresh_variable g at;
     let _    := emit_binding g made;
-    let _    := emit_inner_copy g b block start place ty;
+    let _    := emit_inner_copy g b block start place ty at;
     let _    := emit_byte g 59;
     made
   )
 
-let emit_inner_copy : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | g b block start place ty -> (
+let emit_inner_copy : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | g b block start place ty at -> (
+    let _ := match boxed_array g ty with
+      | true  -> lacking g lacking_expression at
+      | false -> 0;
     let _ := emit_text g "block_part m ";
     let _ := emit_operand g b block;
     let _ := emit_byte g 32;
@@ -363,10 +367,13 @@ let fill_inner :
         let _     := note_effect g;
         let block := fresh_variable g at;
         let _     := emit_binding g block;
-        let _     := emit_block g element (made * element_items g element);
-        let _     := emit_byte g 59;
-        let _     := place_inner g element block entry 0 made at;
-        let _     := pop_unwind g made;
+        let words := made * element_items g element;
+        let _     := match boxed_array g element with
+          | true  -> emit_box_block g "box_block m " element words
+          | false -> emit_block g element words;
+        let _ := emit_byte g 59;
+        let _ := place_inner g element block entry 0 made at;
+        let _ := pop_unwind g made;
         (array_type g element count at, block)
       )
   )
@@ -388,7 +395,7 @@ let lower_inner : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
         | false -> checked_type g b node found element;
       let _ := match taken with
         | 0 -> 0
-        | _ -> push_unwind g unwind_block value at;
+        | _ -> push_unwind g (drop_action g element) value at;
       lower_inner g b (next_sibling b node) element early operand (count + 1)
     )
 
@@ -398,18 +405,29 @@ let place_inner : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
       | false -> (
         let extent := elements_size g element 1;
         let value  := unwind_operand g entry;
-        let _      := reserve_wildcard g at;
-        let _      := emit_on_line g 0 "let _ := block_fill m ";
-        let _      := emit_variable g block;
-        let _      := emit_byte     g 32;
-        let _      := emit_decimal g (index * extent);
-        let _      := emit_byte     g 32;
-        let _      := emit_variable g value;
-        let _      := emit_byte     g 32;
-        let _      := emit_decimal  g extent;
-        let _      := emit_text     g " + block_drop m ";
-        let _      := emit_variable g value;
-        let _      := emit_byte     g 59;
+        let boxed  := boxed_array g element;
+        let _      := match boxed with
+          | true  ->
+            set_region g block (union_of (region_of g block) (region_of g value))
+          | false -> 0;
+        let _ := reserve_wildcard g at;
+        let _ := match boxed with
+          | true  -> emit_on_line g 0 "let _ := give_boxes m "
+          | false -> emit_on_line g 0 "let _ := block_fill m ";
+        let _ := emit_variable g block;
+        let _ := emit_byte     g 32;
+        let _ := emit_decimal g (index * extent);
+        let _ := emit_byte     g 32;
+        let _ := emit_variable g value;
+        let _ := emit_byte     g 32;
+        let _ := emit_decimal  g extent;
+        let _ := match boxed with
+          | true  -> 0
+          | false -> (
+            let _ := emit_text g " + block_drop m ";
+            emit_variable g value
+          );
+        let _ := emit_byte g 59;
         place_inner g element block (entry + 1) (index + 1) count at
       )
 

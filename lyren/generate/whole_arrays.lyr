@@ -55,40 +55,64 @@ let pass_box_item :
   )
 
 // The name of a mutable array always denotes the same block. Transferring
-// its elements leaves the name empty until the next whole assignment.
-let take_boxes : bytes -> u32 -> u32 -> u32 -> u32 :=
-  | g ty block at -> (
-    let width := words_of (array_element g ty);
-    let made  := fresh_variable g at;
-    let _     := emit_binding g made;
-    let _     := emit_box_block g "take_box_block m " (array_length g ty * width) width;
-    let _     := emit_byte     g 32;
-    let _     := emit_variable g block;
-    let _     := emit_byte     g 59;
-    let _     := set_region g made (region_of g block);
+// its elements leaves the name empty until the next whole assignment. The slots of a
+// row leave the block around it in the same way.
+let take_boxes : bytes -> bytes -> u32 -> (u32, u32, u32) -> u32 -> u32 :=
+  | g b ty (block, start, place) at -> (
+    let made := fresh_variable g at;
+    let _    := emit_binding g made;
+    let _    := emit_box_block g "take_box_block m " ty (element_items g ty);
+    let _    := emit_byte g 32;
+    let _    := emit_operand g b block;
+    let _    := emit_byte g 32;
+    let _    := emit_box_start g b ty start place;
+    let _    := emit_byte g 59;
+    let _    := set_region g made (region_of g block);
     made
   )
 
+// The runtime call that makes a block for so many words of the slots in type ty.
 let emit_box_block : bytes -> bytes -> u32 -> u32 -> u32 :=
-  | g op words width -> (
+  | g op ty words -> (
     let _ := emit_text    g op;
     let _ := emit_decimal g words;
     let _ := emit_byte    g 32;
-    emit_decimal g width
+    emit_decimal g (slot_stride g ty)
   )
 
-let replace_boxes : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | g b ty block value at -> (
-    let words := array_length g ty * words_of (array_element g ty);
-    let _     := note_effect g;
-    let _     := reserve_wildcard g at;
-    let _     := emit_on_line g 0 "let _ := replace_box_block m ";
-    let _     := emit_operand g b block;
-    let _     := emit_byte g 32;
-    let _     := emit_operand g b value;
-    let _     := emit_byte    g 32;
-    let _     := emit_decimal g words;
-    let _     := emit_byte    g 59;
+// How many words lie from one slot to the next in a block of such elements.
+let slot_stride : bytes -> u32 -> u32 :=
+  | g ty -> match is_array ty with
+    | true  -> slot_stride g (array_element g ty)
+    | false -> words_of ty
+
+// The first word of an array that lies in a block. place counts such arrays, and start
+// too if there is a place. Without one, start counts the elements, as in a loan.
+let emit_box_start : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | g b ty start place -> match true with
+    | _ when start + place = 0 -> emit_byte g 48
+    | _ -> (
+      let _ := emit_byte g 40;
+      let _ := match place with
+        | 0 -> emit_first_word g b 0 start (element_items g (array_element g ty))
+        | _ -> emit_first_word g b start place (element_items g ty);
+      emit_byte g 41
+    )
+
+let replace_boxes :
+  bytes -> bytes -> u32 -> (u32, u32, u32) -> u32 -> u32 -> u32 :=
+  | g b ty (block, start, place) value at -> (
+    let _ := note_effect g;
+    let _ := reserve_wildcard g at;
+    let _ := emit_on_line g 0 "let _ := replace_box_block m ";
+    let _ := emit_operand g b block;
+    let _ := emit_byte g 32;
+    let _ := emit_box_start g b ty start place;
+    let _ := emit_byte g 32;
+    let _ := emit_operand g b value;
+    let _ := emit_byte g 32;
+    let _ := emit_decimal g (element_items g ty);
+    let _ := emit_byte g 59;
     add_region g block (region_of g value)
   )
 
@@ -126,7 +150,7 @@ let write_whole : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
         failed_pair (refuse g violated_ownership (node_start b target))
       | _ -> (
         let _ := match boxed_array g held with
-          | true  -> replace_boxes g b held block value at
+          | true  -> replace_boxes g b held (block, start, 0) value at
           | false -> store_array_at g b block start held value at;
         (type_unit, 0)
       )

@@ -33,8 +33,8 @@ let main :=
   no provider: a number, a `fin`, `bool`, `()`, `str`, `string`, a
   [function](stored.md) or an option, a tuple or a record of these. An owning element
   can be a `box t`, an `option (box t)` or a record or tuple of one word that copies and
-  then a box, as `(n : u32, b : box u32)`. A type letter in `array a n` binds the
-  element type and the instance still checks the length.
+  then a box, as `(n : u32, b : box u32)`, or an array of these at any depth. A type
+  letter in `array a n` binds the element type and the instance still checks the length.
 - An array and a `fin` may be the type of an input, of a result and of a
   binding, and `ref (array t n)` that of an input. A constructor, a [box](holders.md), a
   tuple and an option may hold an array. A cell may hold one whose elements
@@ -222,6 +222,12 @@ The elements of an array may be arrays. They lie flat in the block of the outer 
 
 - **Copies and drops.** A copy of the outer block copies all of it, and one drop gives all
   of it back.
+- **Owners.** The outer block of an `array (array (box t) n) m` has all slots of its rows,
+  which `boxed_array` tells at any depth. A literal moves the slots of each row there with
+  `give_boxes`. A new row trades places with the old one, whose block then drops the old
+  boxes, last first. An exchange takes the slots of a row along and leaves none behind.
+  No second block may own them, so `slice.at` and `slice.get` of such a row are
+  unsupported. See [replaced.lyr](../.x/tests/types/arrays/replaced.lyr).
 - **Elements of elements.** `g[i][j]` lowers `g[i]` as a slice of the inner elements, which
   is three words, and copies one element. An element for a `mut` input goes the same way,
   so what the call writes reaches the block.
@@ -620,7 +626,8 @@ limit 14.
   array is as deep as it has turns.
 - An index in hex.
 - An array in an option, a result or a sum that `main` gives.
-- Nested arrays of boxes, returning an array of boxes from `main`, a field of an
+- An array of boxes in a record that is an element, returning one from `main`, an index
+  into a row of a temporary array of owners, as `(make ())[0][1]`, a field of an
   element of a temporary array of owners, as `[mk 1, mk 2][0].n`, and other owning
   element layouts beyond the generated scalar cleanup above, as `(box u32, u32)`,
   `(box u32, box u32)` or a word of 64 bits in front of the box.
