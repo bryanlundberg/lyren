@@ -540,7 +540,7 @@ its value. Status 1 means it failed and already dropped what it held.
   outlives it, so a longer-lived parent never prolongs a child. The provider of `with
   (alloc (arena 1)) (e)` has no name: it opens before `e`, closes after it and is called
   `arena` in the events. That of `let h := alloc (arena 1);` lasts for the rest of the
-  sequence. Any other `arena n` without a name is unsupported, as an argument is. For a
+  sequence, that of an argument for its call. Other unnamed ones are unsupported. For a
   product with several owners, [result places](result_places.lyr) keep a mask per word.
   A direct call that [selects an
   arm](../elaborate/regions.md#boxes-returned-in-a-product) of a word match uses the

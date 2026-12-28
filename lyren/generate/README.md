@@ -504,7 +504,9 @@ is checked against a written result, so `let b : bool := 3;` is rejected for typ
 and `let s : str := "a";` lends the literal's text. In a sequence, `let _ := with h;`
 protects the rest of the sequence with the handler `h`, as `let _ := with (alloc r);`
 and `let _ := with attempt;` do, and `let a := arena 3;` opens a [local
-provider](lowering.md) for the rest. A match takes an integer subject and arms, guarded
+provider](lowering.md) for the rest. An argument `arena n` opens one for its call, as
+in `count (arena 1)`, and a call whose result still reaches it is unsupported. A match
+takes an integer subject and arms, guarded
 or not: numerals of its type that no earlier arm without a guard names, then a final `_`
 or name, which binds the value for its arm, as in `match k with | 0 -> leaf 7 | n ->
 leaf n`. A text and a function take names alone, and so does a loan of anything but a

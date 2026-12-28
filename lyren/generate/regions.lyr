@@ -348,6 +348,100 @@ let open_unnamed : bytes -> bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
       )
   )
 
+// A call whose arguments make arenas, as count (arena 1), opens each of them before the
+// arguments run and closes it when the call is back, on every exit, as the scope of
+// with (alloc (arena n)) does for its body. Such an arena is a local without a name, so
+// its record names the argument, which alone finds it, see argument_arena. A result
+// that still reaches one is unsupported: the checker lets the value that keeps the arena
+// own it, as f in let f := fill (arena 1), and this generator does not yet.
+let call_opening : bytes -> bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | g b declared argument node -> match made_arenas g b argument with
+    | 0    -> call_function g b 0 0 declared argument 0 node
+    | made -> (
+      let mark := local_count g;
+      let last := open_arguments g b argument;
+      let (ty, operand) := match generation_failed g with
+        | true  -> (0, 0)
+        | false -> call_function g b 0 0 declared argument 0 node;
+      let _       := store_word g 20 mark;
+      let reached := value_region g ty operand;
+      let _       := close_arguments g reached last made (node_start b node);
+      (ty, operand)
+    )
+
+// How many of the arguments from argument on make an arena of their own.
+let made_arenas : bytes -> bytes -> u32 -> u32 :=
+  | g b argument -> match argument with
+    | 0 -> 0
+    | _ -> match makes_arena g b argument with
+      | true  -> 1 + made_arenas g b (next_sibling b argument)
+      | false -> made_arenas g b (next_sibling b argument)
+
+// An argument arena n, unless a local or a declaration takes the place of arena.
+let makes_arena : bytes -> bytes -> u32 -> bool :=
+  | g b argument -> (
+    let value := unwrapped b argument;
+    match arena_value b value with
+      | false -> false
+      | true  -> opposite (renamed_word g b (first_child b value))
+  )
+
+// Open the arena of each such argument in their order. Return the unwind entry of the
+// last one, or zero after a verdict.
+let open_arguments : bytes -> bytes -> u32 -> u32 :=
+  | g b argument -> match argument with
+    | 0 -> unwind_count g
+    | _ -> (
+      let _ := match makes_arena g b argument with
+        | true  -> open_argument g b (unwrapped b argument)
+        | false -> 0;
+      match generation_failed g with
+        | true  -> 0
+        | false -> open_arguments g b (next_sibling b argument)
+    )
+
+let open_argument : bytes -> bytes -> u32 -> u32 :=
+  | g b value -> (
+    let at := node_start b value;
+    let (capacity, bit) := arena_room g b value value;
+    match generation_failed g with
+      | true  -> 0
+      | false -> (
+        let opened := open_provider g b 0 capacity bit at;
+        push_local g b value type_provider opened 0 at
+      )
+  )
+
+// Close the arenas of a call that is back, the last one first. Their entries are the
+// top of the unwind stack again, since the call took those of its arguments.
+let close_arguments : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | g reached last count at -> match true with
+    | _ when generation_failed g -> 0
+    | _ when count = 0           -> 0
+    | _ when opposite (unwind_count g = last) -> lacking g lacking_expression at
+    | _ -> (
+      let opened := unwind_operand g last;
+      let _      := match mask_has reached (region_of g opened) with
+        | true  -> lacking g lacking_expression at
+        | false -> emit_statement g unwind_close opened at;
+      let _ := pop_unwind g 1;
+      close_arguments g reached (last - 1) (count - 1) at
+    )
+
+// The provider that call_opening opened for the argument arena n at node. Any other
+// arena n without a name is out of scope, as it was before arguments made them.
+let argument_arena : bytes -> bytes -> u32 -> u32 -> (u32, u32) :=
+  | g b node head -> match opened_for g node (local_count g) with
+    | 0      -> failed_pair (out_of_scope g b head)
+    | opened -> (type_provider, opened)
+
+let opened_for : bytes -> u32 -> u32 -> u32 :=
+  | g node i -> match local_floor g < i with
+    | false -> 0
+    | true  -> match local_name g (i - 1) = node with
+      | true  -> local_operand g (i - 1)
+      | false -> opened_for g node (i - 1)
+
 // The arena n in a handler alloc (arena n), or zero.
 let unnamed_arena : bytes -> bytes -> u32 -> u32 :=
   | g b handler -> (
