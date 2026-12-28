@@ -126,23 +126,47 @@ let put : slice u8 -> mut {r} builder -> () / alloc, fail oom, state r :=
     | ok text -> builder.add text page
     | err _   -> ()
 
-// How many signs stand in part once the groups of a run are written. i is the place
-// of the next byte and at that of its sign. The first bound of i keeps i + 2 from
-// going round to 0.
+// Take four groups (12 bytes, 16 signs) while both rows have room. The bound on
+// i leaves room for the advance in u32, so the last index cannot wrap either.
+// Finish with single groups and return the number of signs written.
 let write_groups :
   u32 -> u32 -> ref (array u8 64) -> bytes -> mut {s} (array u8 1024) ->
     u32 / state s :=
-  | i at signs data part when at < 1021 ∧ i < 4294967293 ∧ i + 2 < slice.len data -> (
-    let a := data[i];
-    let b := data[i + 1];
-    let c := data[i + 2];
-    part[at] := sign (a >> 2) signs;
-    part[at + 1] := sign ((a & 3) << 4 | (b >> 4)) signs;
-    part[at + 2] := sign ((b & 15) << 2 | (c >> 6)) signs;
-    part[at + 3] := sign (c & 63) signs;
+  | i at signs data part when at < 1009 ∧ i < 4294967284 ∧ i + 11 < slice.len data -> (
+    let x := triple data[i] data[i + 1] data[i + 2];
+    part[at] := signs[(x >> 18) & 63];
+    part[at + 1] := signs[(x >> 12) & 63];
+    part[at + 2] := signs[(x >> 6) & 63];
+    part[at + 3] := signs[x & 63];
+    let y := triple data[i + 3] data[i + 4] data[i + 5];
+    part[at + 4] := signs[(y >> 18) & 63];
+    part[at + 5] := signs[(y >> 12) & 63];
+    part[at + 6] := signs[(y >> 6) & 63];
+    part[at + 7] := signs[y & 63];
+    let z := triple data[i + 6] data[i + 7] data[i + 8];
+    part[at + 8] := signs[(z >> 18) & 63];
+    part[at + 9] := signs[(z >> 12) & 63];
+    part[at + 10] := signs[(z >> 6) & 63];
+    part[at + 11] := signs[z & 63];
+    let w := triple data[i + 9] data[i + 10] data[i + 11];
+    part[at + 12] := signs[(w >> 18) & 63];
+    part[at + 13] := signs[(w >> 12) & 63];
+    part[at + 14] := signs[(w >> 6) & 63];
+    part[at + 15] := signs[w & 63];
+    write_groups (i + 12) (at + 16) signs data part
+  )
+  | i at signs data part when at < 1021 ∧ i < 4294967293 ∧ i + 2 < slice.len data  -> (
+    let x := triple data[i] data[i + 1] data[i + 2];
+    part[at] := signs[(x >> 18) & 63];
+    part[at + 1] := signs[(x >> 12) & 63];
+    part[at + 2] := signs[(x >> 6) & 63];
+    part[at + 3] := signs[x & 63];
     write_groups (i + 3) (at + 4) signs data part
   )
   | _ at _ _ _ -> at
+
+let triple : u8 -> u8 -> u8 -> u32 :=
+  | a b c -> (u32 a << 16 | (u32 b << 8) | u32 c)
 
 let sign : u8 -> ref (array u8 64) -> u8 :=
   | n signs -> signs[n & 63]
@@ -187,29 +211,61 @@ let keep :
     | ok _  -> ()
     | err _ -> wrong no_room at
 
-// Where the first group stands that has another sign or none, or that part has no room
-// for, and how many bytes stand in part. The first bound of at keeps at + 3 from going
-// round to 0.
+// Check 16 signs before writing any of their 12 bytes. The bound on i keeps
+// i + 16 in u32. On a short block or a bad sign, read one group at a time
+// from the same place. This keeps the complete prefix and leaves the first
+// incomplete or invalid group for read_end, including any fillers.
 let read_groups :
   u32 -> u32 -> ref (array u8 256) -> bytes -> mut {s} (array u8 768) ->
     (u32, u32) / state s :=
-  | at to worths text part
-    when to < 766 ∧ at < 4294967292 ∧ at + 3 < slice.len text -> (
-      let a := u32 worths[text[at]] - 1;
-      let b := u32 worths[text[at + 1]] - 1;
-      let c := u32 worths[text[at + 2]] - 1;
-      let d := u32 worths[text[at + 3]] - 1;
-      match (a | b | c | d) < 64 with
-        | false -> (at, to)
-        | true  -> (
-          let word := a << 18 | (b << 12) | (c << 6) | d;
-          part[to] := octet (word >> 16);
-          part[to + 1] := octet (word >> 8);
-          part[to + 2] := octet word;
-          read_groups (at + 4) (to + 3) worths text part
-        )
-    )
-  | at to _ _ _ -> (at, to)
+  | i to map src part when to < 757 ∧ i < 4294967280 ∧ i + 15 < slice.len src -> (
+    let x := pack map[src[i]] map[src[i + 1]] map[src[i + 2]] map[src[i + 3]];
+    let y := pack map[src[i + 4]]  map[src[i + 5]]  map[src[i + 6]]  map[src[i + 7]];
+    let z := pack map[src[i + 8]]  map[src[i + 9]]  map[src[i + 10]] map[src[i + 11]];
+    let w := pack map[src[i + 12]] map[src[i + 13]] map[src[i + 14]] map[src[i + 15]];
+    match (x | y | z | w) < 16777216 with
+      | false -> read_singles i to map src part
+      | true  -> (
+        part[to] := octet (x >> 16);
+        part[to + 1] := octet (x >> 8);
+        part[to + 2] := octet x;
+        part[to + 3] := octet (y >> 16);
+        part[to + 4] := octet (y >> 8);
+        part[to + 5] := octet y;
+        part[to + 6] := octet (z >> 16);
+        part[to + 7] := octet (z >> 8);
+        part[to + 8] := octet z;
+        part[to + 9] := octet (w >> 16);
+        part[to + 10] := octet (w >> 8);
+        part[to + 11] := octet w;
+        read_groups (i + 16) (to + 12) map src part
+      )
+  )
+  | i to map src part -> read_singles i to map src part
+
+let read_singles :
+  u32 -> u32 -> ref (array u8 256) -> bytes -> mut {s} (array u8 768) ->
+    (u32, u32) / state s :=
+  | i to map src part when to < 766 ∧ i < 4294967292 ∧ i + 3 < slice.len src -> (
+    let word := pack map[src[i]] map[src[i + 1]] map[src[i + 2]] map[src[i + 3]];
+    match word < 16777216 with
+      | false -> (i, to)
+      | true  -> (
+        part[to] := octet (word >> 16);
+        part[to + 1] := octet (word >> 8);
+        part[to + 2] := octet word;
+        read_singles (i + 4) (to + 3) map src part
+      )
+  )
+  | i to _ _ _ -> (i, to)
+
+// Four values of six bits fit below 2^24. A zero table entry becomes all
+// ones in u32. Even after the largest shift (18), bit 31 stays set, so one
+// comparison of the OR of several words detects any invalid sign.
+let pack : u8 -> u8 -> u8 -> u8 -> u32 :=
+  | a b c d -> (
+    (u32 a - 1) << 18 | ((u32 b - 1) << 12) | ((u32 c - 1) << 6) | (u32 d - 1)
+  )
 
 let octet : u32 -> u8 :=
   | n -> u8 (n & 255)

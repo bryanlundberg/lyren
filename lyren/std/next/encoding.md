@@ -206,7 +206,9 @@ part of a row of 45 bytes in both forms and gets it back, and compares the texts
 those of Python. [signs.lyr](../../../tests/next/encoding/base64/signs.lyr)
 checks each position against the alphabets of RFC 4648. It tries every
 last sign for loose bits and checks the bytes and error offsets around
-the end of a 768-byte run. The
+the end of a 768-byte run. The reader checks four groups together before
+writing their bytes. The tests put a bad sign at each of the 16 positions
+with more input behind it, so they also check which groups the reader keeps. The
 [transcript](../../../tests/next/encoding/base64/transcript.txt) runs them.
 
 ## Blocks with a label
