@@ -410,7 +410,8 @@ fails shows its exit status, never a verdict.
   out a dictionary which no binding gives is `evidence` there, so `missing_evidence` is
   evidence (INF.DICT.002), and so are `duplicate_evidence` and `foreign_evidence` at the
   name of the binding (INF.DICT.005, 011). A public one whose type fewer modules see is
-  `scope` at its name, so `invalid_scope` is scope (INF.DICT.010). A match whose arms
+  `scope` at the hidden name in its signature, so `invalid_scope` is scope
+  (INF.DICT.010, 050). A match whose arms
   leave a value of its subject uncovered is `coverage` at the match, so `missing_case` is
   coverage, as RUN.UNIT.009 observes. A
   clause that only names what an earlier one took is `coverage` at its bar, so

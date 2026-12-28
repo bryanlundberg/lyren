@@ -35,7 +35,8 @@ with type parameters is a protocol, and a value of it a dictionary.
   owns the dictionary, and that of the protocol where no module declares the type, as for
   `score u32`. One from another module, and a second one for a type, are `evidence` at its
   name. Without `{pub}` only its own module finds it. With it every module that sees it has
-  to see its type, or it is `scope` at its name.
+  to see each name written in its type, even a transparent alias. A hidden name
+  there is `scope` at that name.
 - **Values that serve again.** Any number of calls may take one dictionary, so its value
   has to copy, wherever it is bound. An owner in a field would have several owners else.
   The initializer has to be pure, which is `effect` otherwise.
