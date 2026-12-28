@@ -123,26 +123,21 @@ let serves_scope : bytes -> bytes -> u32 -> bool :=
     | 0  -> false
     | ty -> type_kind e ty = type_alloc
 
-// What a local holds at a use: the value of its let if nothing names it in between, or
-// what the last write before the use put there. That write has to stand in the same run
-// of steps, so neither in an arm nor in what runs later.
+// What a local holds at a use: what the last write put there, or the value of its let.
+// Nothing else may have named the place, see one_name.
 let local_region : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
   | b e use end depth -> match find_local b e use with
     | 0     -> 0
     | found -> (
-      let name := binding_name e (found - 1);
-      let last := named_before b e (use - 20) name;
+      let name  := binding_name e (found - 1);
+      let last  := bound_before b e (use - 20) name;
+      let value := match last with
+        | 0 -> let_value b e name (name + 20) use
+        | _ -> written_value b e last;
       match true with
         | _ when opposite (selector_binds b e name use) -> 0
-        | _ when lent_elsewhere e found 0               -> 0
-        | _ when captured_before b e (use - 20) name nowhere -> 0
-        | _ when last = 0 ->
-          sure_region b e (let_value b e name (name + 20) use) end (depth - 1)
-        | _ when opposite (selector_binds b e name last) -> 0
-        | _ when written_value b e last = 0              -> 0
-        | _ when opposite (in_steps b e last (last + 20) use)            -> 0
-        | _ when shared_apart b e name last (binding_type e (found - 1)) -> 0
-        | _ -> sure_region b e (written_value b e last) end (depth - 1)
+        | _ when opposite (one_name b e found use)      -> 0
+        | _ -> sure_region b e value end (depth - 1)
     )
 
 // The value in let x := v; or let x := mut v; for the binder x, or zero where the name
@@ -165,11 +160,32 @@ let without_mut : bytes -> bytes -> u32 -> u32 :=
       | true  -> next_sibling b (first_child b value)
       | false -> value
 
-// Whether the place of a local, counted from one, may have another name: something
-// keeps a loan of it, as a local, a clause value, a future or what a pattern takes
-// apart, or the local itself keeps a loan of another one. No row tells when that ends,
-// and it does not matter here whether anyone uses it. What the body being checked
-// captured is the same name, and captured_before asks for the bodies in front of it.
+// Whether the place of a local, counted from one, has no other name up to this use of it.
+// Every earlier use of the local only wrote there, in the steps that lead to this one.
+// So no argument, clause value or delayed cleanup took it. No row of the table of loans
+// has a loan of it, and no input could be one, for which there is no row.
+let one_name : bytes -> bytes -> u32 -> u32 -> bool :=
+  | b e found use -> match true with
+    | _ when lent_elsewhere e found 0 -> false
+    | _ when input_reaches e found 0  -> false
+    | _ -> only_written b e (use - 20) (binding_name e (found - 1)) use
+
+let only_written : bytes -> bytes -> u32 -> u32 -> u32 -> bool :=
+  | b e node name use -> match bound_before b e node name with
+    | 0    -> true
+    | last -> match written_value b e last with
+      | 0     -> false
+      | value -> (
+        let done := match next_sibling b last with
+          | 0 -> last + 20
+          | _ -> value + 20;
+        match in_steps b e done (done + 20) use with
+          | true  -> only_written b e (last - 20) name use
+          | false -> false
+      )
+
+// Whether something keeps a loan of the place of a local, or the local itself keeps one
+// of another place. What the body being checked captured is the same name.
 let lent_elsewhere : bytes -> u32 -> u32 -> bool :=
   | e found i -> match true with
     | _ when opposite (i < loan_count e)        -> false
@@ -180,6 +196,39 @@ let lent_elsewhere : bytes -> u32 -> u32 -> bool :=
     | _ when lent_name (loan_place e i) = 0     -> lent_elsewhere e found (i + 1)
     | _                                         -> true
 
+// Whether another local may lead to a cell in the place of this one although no row says
+// so. An input of the function or of a clause value is such a loan, or a function that
+// writes through one. The caller may pass one cell twice, or a cell from before the
+// input that the clause captured. An input that came before the place is bound cannot
+// lead there, and an exclusive loan is alone.
+let input_reaches : bytes -> u32 -> u32 -> bool :=
+  | e found j -> (
+    let own  := binding_type e (found - 1);
+    let from := match loan_free e own with
+      | true  -> found
+      | false -> 0;
+    match true with
+      | _ when opposite (reaches_cell e own)          -> false
+      | _ when type_kind e (resolve e own) = type_mut -> false
+      | _ when j < from -> input_reaches e found from
+      | _ when opposite (j < binding_count e) -> false
+      | _ when opposite (elaborate_step e 0)  -> true
+      | _ when j + 1 = found               -> input_reaches e found (j + 1)
+      | _ when may_be_lent e j (j < found) -> true
+      | _                                  -> input_reaches e found (j + 1)
+  )
+
+// before tells whether the local stood there before the input did.
+let may_be_lent : bytes -> u32 -> bool -> bool :=
+  | e j before -> (
+    let ty := binding_type e j;
+    match true with
+      | _ when type_kind e (resolve e ty) = type_mut -> false
+      | _ when opposite (reaches_cell e ty)          -> false
+      | _ when loan_free e ty -> before
+      | _                     -> opposite (keeps_any e (j + 1) 0)
+  )
+
 // The last node before this one that spells the local, or zero.
 let named_before : bytes -> bytes -> u32 -> u32 -> u32 :=
   | b e node name -> match true with
@@ -189,6 +238,17 @@ let named_before : bytes -> bytes -> u32 -> u32 -> u32 :=
       | true  -> node
       | false -> named_before b e (node - 20) name
     | _                                   -> named_before b e (node - 20) name
+
+// The last use of the local before this node, or zero. Another local of the same spelling
+// has another mark. A name without one is not checked yet, as in a delayed cleanup, which
+// runs later than it stands.
+let bound_before : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b e node name -> match named_before b e node name with
+    | 0    -> 0
+    | last -> match true with
+      | _ when load_half e (mark_row last + 2) = 0 -> last
+      | _ when selector_binds b e name last        -> last
+      | _                                          -> bound_before b e (last - 20) name
 
 // The value that a write moves into the place that this name is, or zero where the name
 // stands for anything else. A node comes right after its last child.
@@ -233,8 +293,8 @@ let pushes_element : bytes -> u32 -> bool :=
     | gives_view     -> false
     | no_member      -> false
 
-// Whether each part around the first node that ends before the last one runs in place:
-// no arm, no clause value, no future and no body that a handler may leave out.
+// Whether a write runs whenever the use behind it does: around it stand only groups, the
+// steps of a sequence, the value of a let and a scope of an arena.
 let in_steps : bytes -> bytes -> u32 -> u32 -> u32 -> bool :=
   | b e inner node last -> match true with
     | _ when node = last -> true
@@ -242,22 +302,11 @@ let in_steps : bytes -> bytes -> u32 -> u32 -> u32 -> bool :=
     | _ when node_start b inner < node_start b node ->
       in_steps b e inner (node + 20) last
     | _ -> match node_kind b node with
-      | 12 -> false
-      | 13 -> false
-      | 7 when 0 < making_word b e (first_child b node) -> false
-      | 28 when opposite (serves_scope b e node)        -> false
-      | _ -> in_steps b e inner (node + 20) last
-
-// A cell may change through another loan while its name is not used. So each use of one
-// before that write has to be a write, too.
-let shared_apart : bytes -> bytes -> u32 -> u32 -> u32 -> bool :=
-  | b e name last ty -> match type_kind e (resolve e ty) = type_vec with
-    | true  -> false
-    | false -> match named_before b e (last - 20) name with
-      | 0     -> false
-      | other -> match written_value b e other with
-        | 0 -> true
-        | _ -> shared_apart b e name other ty
+      | 8  -> in_steps b e inner (node + 20) last
+      | 10 -> in_steps b e inner (node + 20) last
+      | 22 -> in_steps b e inner (node + 20) last
+      | 28 when serves_scope b e node -> in_steps b e inner (node + 20) last
+      | _                             -> false
 
 // Where a use of a place has to start so that it comes before the end of the arena of a
 // region. The arena that a local owns ends with the scope of the local, which the first

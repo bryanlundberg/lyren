@@ -98,14 +98,19 @@ what it holds. A write of one into an older place is rejected if two things hold
   [MEM.ALLOC.220](../.x/tests/ownership/allocation/vec_fields.lyr). The scope may only
   lend the arena to `alloc` or to a new vec.
 
-Both ask that the place, or the local, has one name. If anything else keeps a loan of
-it, or if a function value or a future captured it, a write may go through that. Then the
-write is unsupported, also where the type of the box alone names the arena, see
+Both ask that the place, or the local, has one name. Until the write, each use of it may
+only be a write, one that surely ran before: around it stand groups, steps of a sequence,
+the value of a `let` and scopes of an arena, and nothing else. No other local may keep a
+loan of it. An input of a function or of a clause value is a loan of a cell that nobody
+names here. So it may be the same cell as another input, or as one that the clause
+captured. Where any of this fails, the write is unsupported, also where the type of the
+box alone names the arena, see
 [the correct programs](../../tests/compiler/judgments/regions.md).
 
-The proof speaks of every run in which the write takes place. A `vec.push` that the
-arena of the vec refuses gives the box back, so such a run is no escape, but the
-program is rejected for the others.
+The proof speaks of every run in which this write and each write that it builds on
+succeeded. In MEM.ALLOC.151 that is every run in which the earlier `vec.push`
+succeeded. One that the arena of the vec refuses gives the box back, so such a run is
+no escape. A write in an arm that no run takes is rejected too.
 
 ## Boxes returned in a product
 

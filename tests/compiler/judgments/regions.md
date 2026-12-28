@@ -61,7 +61,11 @@ rejected, and each is close to one that is.
 
 - The box leaves its place before the arena ends: region_cleared, region_alias,
   region_popped, region_rewritten, region_unnamed, region_renewed.
-- The write does not run before the move: region_other, region_uncalled.
+- The write does not run before the move: region_other, region_uncalled, and
+  region_unpushed, where it stands behind `&&`.
+- Another write follows, although it stands before this one: in a delayed cleanup
+  (region_reset_later), or in a call that has a loan of the place while its next argument
+  runs (region_in_flight).
 - The place has a second name, through which another write takes the box out: a loan in
   a local (region_renamed), in a tuple (region_tuple), in the binder of an arm
   (region_matched), from a call that gives its input back (region_returned), in a clause
@@ -70,7 +74,8 @@ rejected, and each is close to one that is.
 - The box goes in through the loan and out through the local: region_through,
   region_through_call, region_through_cell.
 - The callee has the second name (region_callee, region_named), or it gets one place twice
-  (region_doubled, region_aliased).
+  (region_doubled, region_aliased, region_same_input). A clause value gets the place that
+  it captured (region_lent_back, region_lent_in).
 - The callee gives an older box back (region_other_box, region_family), takes its box out
   again (region_refilled), does not store one in this call (region_guarded) or has an
   arena of its own (region_scoped).
