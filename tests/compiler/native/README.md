@@ -57,15 +57,16 @@ chmod 700 "$BUILD/replay"
 "$BUILD/replay" "$LOWER0" "$DIR" --only "0 65" 4
 ```
 
-The binder emits LRP2, fifteen little-endian import indices and the B0 image.
-The matching linker resolves those imports. Compiling replay.lyr as an ordinary
-program leaves the host traps in place.
+For the runner, the binder emits [LRP7](../../../lyren/build/native/README.md#folders-links-and-facts-about-files)
+with 33 little-endian import indices and the B0 image. Finding programs uses
+the file bindings. The matching linker resolves those imports. Compiling
+the runner as an ordinary program leaves the host traps in place.
 
 On Apple silicon, use the native Mac compiler to build bind.b0 and link.b0
 from the same sources. Lower each to a Mach-O object with the Mac lowerer
 and link it with the platform linker. The resulting Mac bind and link can
 perform the last two translations unchanged, producing the Linux test
-ELF. Executing that ELF and testing LRP2 process behavior requires Linux.
+ELF. Executing that ELF and testing its process bindings requires Linux.
 
 ## Run chosen suites
 
