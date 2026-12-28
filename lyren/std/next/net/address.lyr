@@ -4,12 +4,11 @@
 // words with the highest first. An address is a value and owns nothing. The text of
 // IPv6 is the one form of RFC 5952, so two addresses are equal exactly if their texts
 // are. Names of hosts, zones as %eth0 and connections are not here.
-let env.core.bool.(bool, false, true)
+let env.core.array.(slice)
+let env.core.bool.(bool, decide_bool, false, true)
 let env.core.effect.(fail)
-let env.core.num.(u32, u64)
-let env.core.option.(none, some)
-let env.core.result.(err, ok)
-let env.core.text.(str, string)
+let env.core.num.(u32)
+let env.core.text.(bytes, str, string)
 
 let {pub} address := (
   | v4 u32
@@ -47,8 +46,8 @@ let {pub} kind := (
 // front, since some programs take such a number for octal. An address of IPv6 can end
 // with one of IPv4.
 let {pub} parse : str -> address / fail problem :=
-  | text when has_colon (str.len text) 0 text -> start text
-  | text -> v4 (four (str.len text + 1) text 0 0 0)
+  | text when has_colon 0 (str.bytes text) -> start (str.bytes text)
+  | text -> v4 (four (str.bytes text) 0 0 0 0 0)
 
 // The text of an address. IPv6 has small letters, no zeros in front, and :: in place
 // of the longest run of at least two groups of zeros, or of the first of several. An
@@ -111,40 +110,42 @@ let kind_of_six : u32 -> u32 -> u32 -> kind :=
   | _ _ 255  -> multicast
   | _ _ _    -> other
 
-let has_colon : u32 -> u32 -> str -> bool :=
-  | 0 _ _ -> false
-  | left at text -> match byte at text with
-    | 58 -> true
-    | _  -> has_colon (left - 1) (at + 1) text
+let has_colon : u32 -> bytes -> bool :=
+  | at data when at < slice.len data -> (
+    match data[at] with
+      | 58 -> true
+      | _  -> has_colon (at + 1) data
+  )
+  | _ _ -> false
 
-// A byte of the text, or 256 behind its end.
-let byte : u32 -> str -> u32 :=
-  | at text -> match str.get at text with
-    | some c -> u32 c
-    | none   -> 256
-
-// The word of an address of IPv4 that goes from an offset to the end of the text.
-// count numbers are read, and word holds them.
-let four : u32 -> str -> u32 -> u32 -> u32 -> u32 / fail problem :=
-  | 0 _ at _ _ -> wrong wrong_count at
-  | left text at count word -> (
-    let first  := decimal (byte at text);
-    let second := decimal (byte (at + 1) text);
-    match (first, second < 10) with
-      | (16, _)   -> wrong no_digit     at
-      | (0, true) -> wrong leading_zero at
-      | _         -> ();
-    let (number, next) := digits 10 text at 0;
-    match number < 256 with
-      | false -> wrong too_large at
-      | true  -> ();
-    let made := (word << 8) | number;
-    match (byte next text, count) with
-      | (256, 3) -> made
-      | (256, _) -> wrong wrong_count next
-      | (46, 3)  -> wrong wrong_count next
-      | (46, _)  -> four (left - 1) text (next + 1) (count + 1) made
-      | _        -> wrong wrong_character next
+// The word of an address of IPv4 that ends the text. The number that is read now
+// started at from and has this value so far. count numbers are read before it, and word
+// holds them.
+let four : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 / fail problem :=
+  | data at from value count word when at < slice.len data -> (
+    let c     := u32 data[at];
+    let empty := decide_bool (at = from);
+    match decimal c with
+      | 16    -> (
+        match (empty, c, count) with
+          | (true, _, _)   -> wrong no_digit    at
+          | (false, 46, 3) -> wrong wrong_count at
+          | (false, 46, _) ->
+            four data (at + 1) (at + 1) 0 (count + 1) ((word << 8) + value)
+          | _              -> wrong wrong_character at
+      )
+      | digit -> (
+        match (empty, value, value * 10 + digit < 256) with
+          | (false, 0, _)     -> wrong leading_zero from
+          | (false, _, false) -> wrong too_large    from
+          | _                 -> four data (at + 1) from (value * 10 + digit) count word
+      )
+  )
+  | _ at from value count word -> (
+    match (decide_bool (at = from), count) with
+      | (true, _)  -> wrong no_digit at
+      | (false, 3) -> (word << 8) + value
+      | _          -> wrong wrong_count at
   )
 
 let wrong : flaw -> u32 -> a / fail problem :=
@@ -155,19 +156,66 @@ let decimal : u32 -> u32 :=
   | c when c - 48 < 10 -> c - 48
   | _                  -> 16
 
-// The number of the digits of a base from an offset on, and the offset behind them.
-// The number stops to grow above 16 times the base, which is too large for every
-// place.
-let digits : u32 -> str -> u32 -> u32 -> (u32, u32) :=
-  | base text at made when at < str.len text ∧ worth base (byte at text) < 16 -> (
-    let next := made * base + worth base (byte at text);
-    digits base text (at + 1) (smaller next 1048576)
-  )
-  | _ _ at made -> (made, at)
+// The groups of IPv6 so far: those before the gap and how many, whether :: came, and
+// those behind it and how many. Each part is four words with the last group lowest.
+let start : bytes -> address / fail problem :=
+  | data -> match (byte 0 data, byte 1 data) with
+    | (58, 58) ->
+      six (slice.len data + 1) data 2 true ((0, 0, 0, 0), 0, true, (0, 0, 0, 0), 0)
+    | _ ->
+      six (slice.len data + 1) data 0 false ((0, 0, 0, 0), 0, false, (0, 0, 0, 0), 0)
 
-let worth : u32 -> u32 -> u32 :=
-  | 10 c -> decimal c
-  | _ c  -> hexadecimal c
+// A byte of the text, or 256 behind its end.
+let byte : u32 -> bytes -> u32 :=
+  | at data when at < slice.len data -> u32 data[at]
+  | _ _ -> 256
+
+// Read the group at an offset and what follows it: the end, a colon and the next
+// group, or ::. fresh says that :: stands right before it, after which
+// the text may end.
+let six :
+  u32 -> bytes -> u32 -> bool ->
+    ((u32, u32, u32, u32), u32, bool, (u32, u32, u32, u32), u32) ->
+    address / fail problem :=
+  | 0 _ at _ _ -> wrong wrong_count at
+  | _ data at true groups when slice.len data ≤ at -> whole at groups
+  | left data at _ groups when at < slice.len data -> (
+    let first := hexadecimal (u32 data[at]);
+    match first with
+      | 16 -> wrong no_digit at
+      | _  -> ();
+    let (number, next) := digits data (at + 1) first;
+    match byte next data with
+      | 46 -> ended data at groups
+      | follower -> (
+        match (count groups, next - at < 5) with
+          | (8, _)     -> wrong wrong_count at
+          | (_, false) -> wrong too_large   at
+          | _          -> ();
+        let more := pushed number groups;
+        match follower with
+          | 256 -> whole next more
+          | 58  -> (
+            match (byte (next + 1) data, gapped more) with
+              | (58, true)  -> wrong second_gap next
+              | (58, false) -> six (left - 1) data (next + 2) true (opened more)
+              | _           -> six (left - 1) data (next + 1) false more
+          )
+          | _   -> wrong wrong_character next
+      )
+  )
+  | _ _ at _ _ -> wrong no_digit at
+
+// The address that ends with one of IPv4, which takes the place of two groups.
+let ended :
+  bytes -> u32 -> ((u32, u32, u32, u32), u32, bool, (u32, u32, u32, u32), u32) ->
+    address / fail problem :=
+  | _ at groups when 6 < count groups -> wrong wrong_count at
+  | data at groups -> (
+    let word := four data at at 0 0 0;
+    let more := pushed (word & 65535) (pushed (word >> 16) groups);
+    whole (slice.len data) more
+  )
 
 // The worth of a hexadecimal digit, or 16 for any other byte.
 let hexadecimal : u32 -> u32 :=
@@ -176,120 +224,81 @@ let hexadecimal : u32 -> u32 :=
   | c when c - 65 < 6  -> c - 55
   | _                  -> 16
 
+// The number of the hexadecimal digits from an offset on, and the offset behind them.
+// made is the number of the digits before it. It stops to grow above 1048576, which is too
+// large for a group.
+let digits : bytes -> u32 -> u32 -> (u32, u32) :=
+  | data at made when at < slice.len data -> (
+    match hexadecimal (u32 data[at]) with
+      | 16    -> (made, at)
+      | digit -> digits data (at + 1) (smaller (made * 16 + digit) 1048576)
+  )
+  | _ at made -> (made, at)
+
 let smaller : u32 -> u32 -> u32 :=
   | a b when a < b -> a
   | _ b            -> b
 
-// The groups of IPv6 so far: those before the gap and how many, whether :: came, and
-// those behind it and how many. Each part is two words of 64 bits.
-let start : str -> address / fail problem :=
-  | text -> match (byte 0 text, byte 1 text) with
-    | (58, 58) -> six (str.len text + 1) text 2 true  (0, 0, 0, true,  0, 0, 0)
-    | _        -> six (str.len text + 1) text 0 false (0, 0, 0, false, 0, 0, 0)
+let count : ((u32, u32, u32, u32), u32, bool, (u32, u32, u32, u32), u32) -> u32 :=
+  | (_, before, _, _, behind) -> before + behind
 
-// Read the group at an offset and what follows it: the end, a colon and the next
-// group, or ::. fresh says that :: stands right before it, after which
-// the text may end.
-let six :
-  u32 -> str -> u32 -> bool -> (u64, u64, u32, bool, u64, u64, u32) ->
-    address / fail problem :=
-  | 0 _ at _ _ -> wrong wrong_count at
-  | _ text at true groups when str.len text ≤ at -> whole at groups
-  | left text at _ groups -> (
-    match hexadecimal (byte at text) with
-      | 16 -> wrong no_digit at
-      | _  -> ();
-    let (number, next) := digits 16 text at 0;
-    match byte next text with
-      | 46 -> ended text at groups
-      | _  -> (
-        match (count groups, next - at < 5) with
-          | (8, _)     -> wrong wrong_count at
-          | (_, false) -> wrong too_large   at
-          | _          -> ();
-        let more  := pushed (u64 number) groups;
-        let after := byte (next + 1) text;
-        match (byte next text, after, gapped more) with
-          | (256, _, _)     -> whole next more
-          | (58, 58, true)  -> wrong second_gap next
-          | (58, 58, false) -> six (left - 1) text (next + 2) true (opened more)
-          | (58, _,  _)     -> six (left - 1) text (next + 1) false more
-          | _               -> wrong wrong_character next
-      )
-  )
-
-// The address that ends with one of IPv4, which takes the place of two groups.
-let ended :
-  str -> u32 -> (u64, u64, u32, bool, u64, u64, u32) -> address / fail problem :=
-  | _ at groups when 6 < count groups -> wrong wrong_count at
-  | text at groups -> (
-    let word := four 5 text at 0 0;
-    let more := pushed (u64 (word & 65535)) (pushed (u64 (word >> 16)) groups);
-    whole (str.len text) more
-  )
-
-let count : (u64, u64, u32, bool, u64, u64, u32) -> u32 :=
-  | (_, _, before, _, _, _, behind) -> before + behind
-
-let gapped : (u64, u64, u32, bool, u64, u64, u32) -> bool :=
-  | (_, _, _, gap, _, _, _) -> gap
+let gapped : ((u32, u32, u32, u32), u32, bool, (u32, u32, u32, u32), u32) -> bool :=
+  | (_, _, gap, _, _) -> gap
 
 let opened :
-  (u64, u64, u32, bool, u64, u64, u32) -> (u64, u64, u32, bool, u64, u64, u32) :=
-  | (high, low, before, _, far, near, behind) -> (
-    high,
-    low,
-    before,
-    true,
-    far,
-    near,
-    behind
-  )
+  ((u32, u32, u32, u32), u32, bool, (u32, u32, u32, u32), u32) ->
+    ((u32, u32, u32, u32), u32, bool, (u32, u32, u32, u32), u32) :=
+  | (front, before, _, back, behind) -> (front, before, true, back, behind)
 
 // Put a group behind those of its part.
 let pushed :
-  u64 -> (u64, u64, u32, bool, u64, u64, u32) -> (u64, u64, u32, bool, u64, u64, u32) :=
-  | group (high, low, before, false, far, near, behind) -> (
-    (high << 16) | (low >> 48),
-    (low << 16) | group,
+  u32 -> ((u32, u32, u32, u32), u32, bool, (u32, u32, u32, u32), u32) ->
+    ((u32, u32, u32, u32), u32, bool, (u32, u32, u32, u32), u32) :=
+  | group (front, before, false, back, behind) -> (
+    raised group front,
     before + 1,
     false,
-    far,
-    near,
+    back,
     behind
   )
-  | group (high, low, before, true, far, near, behind)  -> (
-    high,
-    low,
+  | group (front, before, true, back, behind)  -> (
+    front,
     before,
     true,
-    (far << 16) | (near >> 48),
-    (near << 16) | group,
+    raised group back,
     behind + 1
+  )
+
+// Move four words up by one group and put a group below. The parts do not overlap, so
+// + joins them.
+let raised : u32 -> (u32, u32, u32, u32) -> (u32, u32, u32, u32) :=
+  | group (a, b, c, d) -> (
+    (a << 16) + (b >> 16),
+    (b << 16) + (c >> 16),
+    (c << 16) + (d >> 16),
+    (d << 16) + group
   )
 
 // The address of all groups, if their count fits. A gap stands for at least one
 // group of zeros.
-let whole : u32 -> (u64, u64, u32, bool, u64, u64, u32) -> address / fail problem :=
-  | _ (high, low, 8, false, _, _, _) -> words high low
-  | at (_, _, _, false, _, _, _)     -> wrong wrong_count at
-  | at (high, low, before, true, far, near, behind) -> match before + behind < 8 with
+let whole :
+  u32 -> ((u32, u32, u32, u32), u32, bool, (u32, u32, u32, u32), u32) ->
+    address / fail problem :=
+  | _ (all, 8, false, _, _) -> v6 all
+  | at (_, _, false, _, _)  -> wrong wrong_count at
+  | at (front, before, true, back, behind) -> match before + behind < 8 with
     | false -> wrong wrong_count at
     | true  -> (
-      let (top, bottom) := widened (8 - before) high low;
-      words (top | far) (bottom | near)
+      let (a, b, c, d) := widened (8 - before) front;
+      let (e, f, g, h) := back;
+      v6 (a + e, b + f, c + g, d + h)
     )
 
 // Move the groups of the first part up by so many groups.
-let widened : u32 -> u64 -> u64 -> (u64, u64) :=
-  | 0 high low -> (high, low)
-  | n high low -> widened (n - 1) ((high << 16) | (low >> 48)) (low << 16)
-
-let words : u64 -> u64 -> address :=
-  | high low -> v6 (half (high >> 32), half high, half (low >> 32), half low)
-
-let half : u64 -> u32 :=
-  | wide -> u32 (wide & 4294967295)
+let widened : u32 -> (u32, u32, u32, u32) -> (u32, u32, u32, u32) :=
+  | n (_, b, c, d) when 1 < n -> widened (n - 2) (b, c, d, 0)
+  | 1 words -> raised 0 words
+  | _ words -> words
 
 let dotted : u32 -> string :=
   | word -> "${word >> 24}.${(word >> 16) & 255}.${(word >> 8) & 255}.${word & 255}"
@@ -319,27 +328,50 @@ let run : u32 -> u32 -> u32 -> u32 -> u32 -> (u32, u32, u32, u32) -> (u32, u32) 
   | _ _ _ best most _ -> (best, most)
 
 let shortened : (u32, u32, u32, u32) -> (u32, u32) -> string :=
-  | words (best, most) when 1 < most ->
-    "${joined best 0 words ""}::${joined (8 - (best + most)) (best + most) words ""}"
-  | words _ -> joined 8 0 words ""
+  | words (best, most) when 1 < most -> (
+    let head := joined best 0 words "" "";
+    joined (8 - (best + most)) (best + most) words "" "${head}::"
+  )
+  | words _ -> joined 8 0 words "" ""
 
-// So many groups from an index on, with colons between them.
-let joined : u32 -> u32 -> (u32, u32, u32, u32) -> string -> string :=
-  | 0 _ _ made -> made
-  | n at words made when str.len (string.view made) < 1 ->
-    joined (n - 1) (at + 1) words (hexed 4 (group at words))
-  | n at words made ->
-    joined (n - 1) (at + 1) words "${made}:${hexed 4 (group at words)}"
+// Put so many groups from an index on behind a text, with mark in front of the first
+// of them and a colon in front of each other one.
+let joined : u32 -> u32 -> (u32, u32, u32, u32) -> str -> string -> string :=
+  | 0 _ _ _ made -> made
+  | n at words mark made ->
+    joined (n - 1) (at + 1) words ":" (hexed made mark (group at words))
 
-// A group in small hexadecimal digits without zeros in front.
-let hexed : u32 -> u32 -> string :=
-  | 0 _             -> ""
-  | _ n when n < 16 -> "${digit n}"
-  | left n          -> "${hexed (left - 1) (n >> 4)}${digit (n & 15)}"
+// A text with a mark and a group behind it, in small hexadecimal digits without zeros
+// in front. made has to stand first, so that the new text grows behind its bytes.
+let hexed : string -> str -> u32 -> string :=
+  | made mark n when n < 16   -> "${made}${mark}${digit n}"
+  | made mark n when n < 256  -> "${made}${mark}${digit (n >> 4)}${digit (n & 15)}"
+  | made mark n when n < 4096 ->
+    "${made}${mark}${digit (n >> 8)}${digit ((n >> 4) & 15)}${digit (n & 15)}"
+  | made mark n -> (
+    let first  := n >> 12;
+    let second := (n >> 8) & 15;
+    let third  := (n >> 4) & 15;
+    let fourth := n & 15;
+    "${made}${mark}${digit first}${digit second}${digit third}${digit fourth}"
+  )
 
 let digit : u32 -> str :=
-  | n -> match str.slice n (n + 1) "0123456789abcdef" with
-    | ok found -> found
-    | err _    -> ""
+  | 0  -> "0"
+  | 1  -> "1"
+  | 2  -> "2"
+  | 3  -> "3"
+  | 4  -> "4"
+  | 5  -> "5"
+  | 6  -> "6"
+  | 7  -> "7"
+  | 8  -> "8"
+  | 9  -> "9"
+  | 10 -> "a"
+  | 11 -> "b"
+  | 12 -> "c"
+  | 13 -> "d"
+  | 14 -> "e"
+  | _  -> "f"
 
 let env.module := env.std.net.address
