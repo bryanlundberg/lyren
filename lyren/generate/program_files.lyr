@@ -9,35 +9,17 @@ let env.s0.mem.(bytes, get, put, size)
 // same there.
 let not_text := 84
 
-// The octets of a text as a name of the system, and whether they are one. The system
-// would end a name at a zero octet and take another file.
-let system_name : bytes -> u32 -> u32 -> (bool, bytes) :=
-  | m text room -> (
-    let (start, length) := text_span m text;
-    let named := count_zeros m start (start + length) 0 = 0;
-    (named, copy_behind m start length (length + 1 + room))
-  )
-
 // Two names in one region and where the second one starts.
 let system_names : bytes -> u32 -> u32 -> (bool, u32, bytes) :=
   | m first second -> (
     let (start, length)  := text_span m first;
     let (after, further) := text_span m second;
-    let zeros := count_zeros m start (start + length)  0;
-    let later := count_zeros m after (after + further) 0;
-    let names := name_bytes m (length + further + 2);
-    let _     := copy_out m names start 0 length;
-    let _     := copy_behind_name m names after (length + 1) further;
-    (zeros + later = 0, length + 1, names)
+    let names := name_room m (length + further + 2);
+    let _     := put (names, size names - 1, 0);
+    match copy_name m names start 0 length with
+      | false -> (false, 0, names)
+      | true  -> (copy_name m names after (length + 1) further, length + 1, names)
   )
-
-let copy_behind_name : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
-  | m to from at count -> match count with
-    | 0 -> 0
-    | _ -> (
-      let _ := put (to, at, get (m, from));
-      copy_behind_name m to (from + 1) (at + 1) (count - 1)
-    )
 
 // An answer of the system as the words of a result that holds nothing.
 let settled : u32 -> (u32, u32) :=
@@ -49,7 +31,7 @@ let refused_name := 4294967274
 
 let host_make : bytes -> u32 -> u32 -> (u32, u32) :=
   | m mode path -> (
-    let (named, name) := system_name m path 0;
+    let (named, _, name) := system_name m path 0;
     match named with
       | true  -> settled (host_make_folder (mode, name))
       | false -> settled refused_name
@@ -57,7 +39,7 @@ let host_make : bytes -> u32 -> u32 -> (u32, u32) :=
 
 let host_mode : bytes -> u32 -> u32 -> (u32, u32) :=
   | m mode path -> (
-    let (named, name) := system_name m path 0;
+    let (named, _, name) := system_name m path 0;
     match named with
       | true  -> settled (host_set_mode (mode, name))
       | false -> settled refused_name
@@ -65,7 +47,7 @@ let host_mode : bytes -> u32 -> u32 -> (u32, u32) :=
 
 let host_drop_file : bytes -> u32 -> (u32, u32) :=
   | m path -> (
-    let (named, name) := system_name m path 0;
+    let (named, _, name) := system_name m path 0;
     match named with
       | true  -> settled (host_remove_file name)
       | false -> settled refused_name
@@ -73,7 +55,7 @@ let host_drop_file : bytes -> u32 -> (u32, u32) :=
 
 let host_drop_folder : bytes -> u32 -> (u32, u32) :=
   | m path -> (
-    let (named, name) := system_name m path 0;
+    let (named, _, name) := system_name m path 0;
     match named with
       | true  -> settled (host_remove_folder name)
       | false -> settled refused_name
@@ -127,36 +109,21 @@ let read_as_text : bytes -> u32 -> (u32, u32) :=
       | false -> text_answer m (built_room m count) count
   )
 
-// Most links hold a short path, and none more than 4,095 octets. One that fills the
-// room is read again with more, since nothing gives room for names back.
+// A link holds at most 4,095 octets. Copy the answer before the next call.
 let host_link_text : bytes -> u32 -> (u32, u32) :=
   | m path -> (
-    let (count, second, name) := read_link m path 256;
-    match count with
-      | 256 -> (
-        let (whole, start, longer) := read_link m path 4096;
-        link_answer m whole start longer
-      )
-      | _   -> link_answer m count second name
-  )
-
-let read_link : bytes -> u32 -> u32 -> (u32, u32, bytes) :=
-  | m path room -> (
-    let (named, name) := system_name m path room;
-    let second := size name - room;
-    match named with
-      | true  -> (host_readlink (second, name), second, name)
-      | false -> (refused_name, second, name)
-  )
-
-let link_answer : bytes -> u32 -> u32 -> bytes -> (u32, u32) :=
-  | m count second name -> match host_failed count with
+    let (named, second, name) := system_name m path 4096;
+    let count := match named with
+      | true  -> host_readlink (second, name)
+      | false -> refused_name;
+    match host_failed count with
       | true  -> (1, 0 - count)
       | false -> (
         let start := built_room m count;
         let _     := copy_in m name second start count;
         text_answer m start count
       )
+  )
 
 let copy_in : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
   | m from i to count -> match count with
@@ -169,7 +136,7 @@ let copy_in : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
 // The folder in which the program runs.
 let host_working : bytes -> (u32, u32) :=
   | m -> (
-    let name   := name_bytes m 4096;
+    let name   := waiting_records 512;
     let answer := host_folder name;
     match host_failed answer with
       | true  -> (1, 0 - answer)
@@ -191,8 +158,7 @@ let name_length : bytes -> u32 -> u32 :=
 // follow is 1 for the file to which a link leads, and 0 for the link itself.
 let host_facts : bytes -> u32 -> u32 -> (u32, u32, u32, u32, u32, u32, u32) :=
   | m follow path -> (
-    let (named, name) := system_name m path 144;
-    let second := size name - 144;
+    let (named, second, name) := system_name m path 144;
     let answer := match named with
       | true  -> match follow with
         | 0 -> host_lstat (second, name)

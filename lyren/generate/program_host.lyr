@@ -3,7 +3,7 @@
 // the number that the system has for it.
 let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
-let env.s0.mem.(alloc, bytes, get, put)
+let env.s0.mem.(alloc, bytes, get, put, size)
 
 // Whether an answer of the system is an error.
 let host_failed : u32 -> bool :=
@@ -92,26 +92,63 @@ let host_put_text : bytes -> u32 -> u32 -> (u32, u32) :=
     host_put_file m path start length
   )
 
-// The system would end a path at a zero octet and open another file, so such a path
-// is EINVAL. The system has read the path once the file is open, so all paths but very
-// long ones take the same room, and a program can open files as long as it runs.
-let open_named : bytes -> u32 -> u32 -> u32 -> u32 :=
-  | m path flags mode -> (
-    let record := text_record m path;
-    let start  := word_at m record;
-    let length := word_at m (record + 4);
-    match count_zeros m start (start + length) 0 with
-      | 0 when length < 4096 -> (
-        let name := waiting_records (length / 8 + 1);
-        let _    := copy_out m name start 0 length;
-        let _    := put (name, length, 0);
-        host_open (flags, mode, name)
+// Two paths of up to 4,095 octets, or one and its answer, fit in the same
+// scratch space. Only a call that finishes before the next wait can use it.
+// A wait can have left more than the 32 KiB that a path may occupy.
+let name_room : bytes -> u32 -> bytes :=
+  | m count -> match 8192 < count with
+    | true  -> name_bytes m count
+    | false -> (
+      let name := waiting_records ((count + 7) / 8);
+      match 32768 < size name with
+        | true  -> name_bytes m count
+        | false -> name
+    )
+
+// A zero octet within the path would name another file. Look for it while
+// copying and put a new terminator even if the previous name was longer.
+let copy_name : bytes -> bytes -> u32 -> u32 -> u32 -> bool :=
+  | m to from at count -> match count with
+    | 0 -> (
+      let _ := put (to, at, 0);
+      true
+    )
+    | _ -> (
+      let octet := get (m, from);
+      match octet with
+        | 0 -> false
+        | _ -> (
+          let _ := put (to, at, octet);
+          copy_name m to (from + 1) (at + 1) (count - 1)
+        )
+    )
+
+// The native calls check the octet before the answer or at the end of
+// the region, even when there is a gap after the path.
+let system_name : bytes -> u32 -> u32 -> (bool, u32, bytes) :=
+  | m text room -> (
+    let (start, length) := text_span m text;
+    match length < 4096 with
+      | false -> match count_zeros m start (start + length) 0 with
+        | 0 -> (true, length + 1, copy_behind m start length (length + 1 + room))
+        | _ -> (false, 0, "")
+      | true  -> (
+        let name   := name_room m (length + 1 + room);
+        let second := size name - room;
+        let _      := put (name, second - 1, 0);
+        (copy_name m name start 0 length, second, name)
       )
-      | 0 -> host_open (flags, mode, copy_behind m start length (length + 1))
-      | _ -> 0 - 22
   )
 
-// The path as the system reads it, or nothing if a zero octet would end it early.
+let open_named : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | m path flags mode -> (
+    let (named, _, name) := system_name m path 0;
+    match named with
+      | true  -> host_open (flags, mode, name)
+      | false -> 0 - 22
+  )
+
+// The ring can still be reading this path when the next call starts.
 let path_octets : bytes -> u32 -> bytes :=
   | m path -> (
     let (start, length) := text_span m path;

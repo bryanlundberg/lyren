@@ -144,12 +144,19 @@ The room of a text comes [back](runtime.md#room-of-texts) with the end of its ow
 the system write to the room of a vec, so nothing stays. Only while that is full, the
 next 64 KiB of a file go behind the built texts first, and from there to the vec.
 
-The system reads a path and the words of a
-command from bytes of their own, for which 355,000 bytes are left. Each call takes
-the length of its path and 16 bytes from them, `take_facts` 144 more and `take_link`
-256 more. A path that only opens a file takes none of them if it has less than 4,096
-bytes, since the next one lies in the same place. A copy and the removal of a tree go
-through the free end of the built texts and take nothing there.
+The paths of a call that finishes at once share the room of a wait. There is space
+for two paths of up to 4,095 bytes or one path and the answer of `take_facts` or
+`take_link`. The system reads each path up to its zero byte. The native code also
+checks the end of the region, so both places get a zero on every use. The answer
+becomes words or a text of its own before the next call, as
+[facts_again](../../tests/compiler/program/facts_again.lyr) and
+[paths_again](../../tests/compiler/program/paths_again.lyr) check.
+
+The machine leaves 355,000 bytes for names that have to stay, including the words
+of a command and a path still with the ring. Each allocation takes 16 more bytes
+than its length. A longer path, a pair that needs more than 8 KiB or a wait that
+has left a region above the native path limit of 32 KiB also uses this space.
+A copy and the removal of a tree go through the free end of the built texts.
 
 A program is started as `host_run` does it: a child process gets the streams and
 calls `host_exec`, or `host_command` to pass the environment on. A pipe between the two
