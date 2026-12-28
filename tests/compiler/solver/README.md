@@ -19,6 +19,9 @@ empty stderr.
    a direct assumption must agree. Each final proof has to replay with the
    original facts alone. With no budget the three-edge chain must report
    exhaustion in both sessions.
+   The [prover budget test](../../../lyren/prove/tests/budget.lyr) checks both
+   limits on a guarded sum. A required question must retry the same comparison
+   after a cutoff, including a proof that the sum does not wrap.
 3. Pass the sessions of [wire.lyr](../../solver/wire.lyr), client phase W,
    through the solver process and let client phase C check the outputs.
 4. Pass client phases A and B through the solver process.

@@ -164,11 +164,16 @@ Two numerals without a sign that divide give a numeral.
 A question past a limit is open. The count of all searches keeps the filter from running
 out of the instructions that its [memory](../bootstrap/b0/README.md#memory) pays for.
 A place whose row lets it [fail](../elaborate/effects.md#checks) gets a check where its
-question stays open. Such a question starts a search only while less than 6,144 steps
-are gone, so the other half stays for the places that have to be proved, in whatever
-order the declarations of a unit come.
+question stays open. Each session of that question, including those for its operands,
+can spend only what remains of the first 6,144 steps. Each session first needs room
+for its 16 steps and at least one solver step. The solver gets at most 512 steps
+and never more than remain after that charge.
+
 A question that comes again before any fact changed takes the earlier answer and no
-steps.
+steps. If the limit cut a search short, a place that needs a proof can try the open
+question again, including any operand whose exact value is still in doubt. After
+boot, check [both limits and the retry](tests/budget.lyr) with
+`"$(cat .work/boot-path)" exec lyren/prove/tests/budget.lyr < /dev/null`.
 
 ## Checks
 

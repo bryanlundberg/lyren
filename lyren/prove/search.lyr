@@ -116,15 +116,50 @@ let {package} unit_budget := 12288
 // declarations of a unit come.
 let optional_budget := 6144
 
-let {package} budget_of : bytes -> u32 -> u32 :=
-  | p question -> match steps.deferred p question with
-    | true  -> optional_budget
-    | false -> unit_budget
-
-let session_cost := 16
+let session_cost    := 16
 
 let {package} spent : bytes -> u32 :=
   | p -> get4 (p, 60)
+
+// All sessions of a question share this limit, including those that prove its
+// operands exact and those that try the opposite or a proof by cases.
+let {package} begin_question : bytes -> u32 -> bool :=
+  | p question -> (
+    let limit := match steps.deferred p question with
+      | true  -> optional_budget
+      | false -> unit_budget;
+    let _ := put4 (p, 80, limit);
+    spent p + session_cost < limit
+  )
+
+let allowance : bytes -> u32 :=
+  | p -> (
+    let limit := get4 (p, 80);
+    let start := spent p + session_cost;
+    match start < limit with
+      | false -> 0
+      | true  -> match limit - start < budget with
+        | true  -> limit - start
+        | false -> budget
+  )
+
+let cutoff : bytes -> finding :=
+  | p -> (
+    let _ := put4 (p, 80, 0);
+    nothing_found
+  )
+
+// A required question may ask for the same value with a larger allowance.
+// Keep completed proofs, but retry both the open question and its operands.
+let {package} finish_question : bytes -> u32 -> steps.answer -> u32 :=
+  | p question said -> match get4 (p, 80) with
+    | 0 -> (
+      let _ := facts.changed p;
+      match said with
+        | steps.open -> 0
+        | _          -> steps.settle p question said
+    )
+    | _ -> steps.settle p question said
 
 // The solver nests about 215 calls, so a question that comes up deeper is open.
 let {package} solver_calls := 220
@@ -143,26 +178,33 @@ let {package} search : prover -> choice -> subject -> goal -> (finding, bool) :=
       | true  -> match true with
         | _ when term = 0                -> nothing_found
         | _ when slack () < solver_calls -> nothing_found
-        | _ when unit_budget < spent p   -> nothing_found
-        | _ -> solve_session tools (term - 1) (terms.length p);
+        | _ -> match allowance p with
+          | 0    -> cutoff p
+          | left -> solve_session tools (term - 1) (terms.length p) left;
     (said, more)
   )
 
-let solve_session : prover -> u32 -> u32 -> finding :=
-  | tools term at -> (
+let solve_session : prover -> u32 -> u32 -> u32 -> finding :=
+  | tools term at left -> (
     let prover (p, c, arena, output, _) := tools;
     let _ := put4 (c, at * 4, 11);
     let _ := put4 (c, at * 4 + 4,  term);
     let _ := put4 (c, at * 4 + 8,  all_rules);
-    let _ := put4 (c, at * 4 + 12, budget);
+    let _ := put4 (c, at * 4 + 12, left);
     let _ := put4 (c, at * 4 + 16, 0);
     let _ := run_words arena c output (at + 5);
-    let _ := put4 (p, 60, spent p + session_cost + get4 (output, 16));
+    let _ := put4 (p, 60, spent p + session_cost);
     match get4 (output, 4) with
-      | 11 -> match get4 (output, 8) with
-        | 1 -> confirmed_by_both tools term at
-        | 2 -> has_model
-        | _ -> nothing_found
+      | 11 -> (
+        let _ := put4 (p, 60, spent p + get4 (output, 16));
+        match get4 (output, 8) with
+          | 1 -> confirmed_by_both tools term at
+          | 2 -> has_model
+          | 3 when left < budget -> match get4 (output, 12) with
+            | 1 -> cutoff p
+            | _ -> nothing_found
+          | _                    -> nothing_found
+      )
       | _  -> nothing_found
   )
 
