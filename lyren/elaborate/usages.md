@@ -81,6 +81,11 @@ of a type `f u8` is linear, so the three rules hold for `f u8` as they do for `a
 [a function that loses it](../../tests/soundness/ownership/linear_by_type_function.lyr) is
 `unsupported generic`.
 
+An inferred `f` never brings a duty. The arguments tell it, and a clause may
+[drop a value](../../tests/soundness/ownership/linear_dropped_before_function.lyr) of type
+`f a` before that. So `lose (good ())` with a `result (linear token) u8` is `unsupported
+generic` as well, and braces say it where the function hands the value on.
+
 ## In a type
 
 The usage is a part of the function type. `(v @ 0 : u32) -> u32` takes no function
