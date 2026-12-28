@@ -41,23 +41,50 @@ jobs:
   check:
     runs-on: blacksmith-32vcpu-ubuntu-2404
     timeout-minutes: 8
+    env:
+      B0_WRITER: >-
+        ${{ github.event_name == 'push' && github.ref == 'refs/heads/main'
+            && 'true' || 'false' }}
     steps:
       - {uses: actions/checkout@v7, with: {persist-credentials: false}}
       # What a new contributor runs. The other steps take their tools from this boot.
       - run: ./x boot
       # The bytes of each tool and its limit in .x/tool_sizes.lyr. A boot only names one above it.
       - run: awk '{ print } $1 > $2 { over = over " " $3 } END { if (over) { print "Above the limit:" over; exit 1 } }' "$(dirname "$(cat .work/boot-path)")/workspace-tools.sizes.tsv"
+      # Enable Sticky Disk branch protection before setting the key (CONTRIBUTING.md).
+      - name: Mount the shared B0 cache
+        id: b0
+        if: vars.LYREN_B0_STICKY_KEY != ''
+        uses: useblacksmith/stickydisk@61dac6a8aa5927f7d3343d9dbdc8153787d08a1c # v1
+        continue-on-error: true
+        with:
+          key: lyren-b0-v1-${{ runner.os }}-${{ runner.arch }}-${{ vars.LYREN_B0_STICKY_KEY }}
+          path: ${{ runner.temp }}/lyren-b0
+          commit: ${{ env.B0_WRITER }}
       # The task ci of .config.lyr, see .x/ci/README.md. In a pull request the first failure
       # ends it, so its author knows of it soon. Main runs every step, and so does a run
       # again with debug logging.
       - name: Run the checks
-        env: {ALL: "${{ (github.event_name != 'pull_request' || runner.debug == '1') && '--all' || '' }}"}
-        run: '"$(cat .work/boot-path)" ci $ALL'
+        shell: bash
+        env:
+          ALL: ${{ (github.event_name != 'pull_request' || runner.debug == '1') && '--all' || '' }}
+          B0_MOUNT: ${{ steps.b0.outcome }}
+        run: |
+          lyr=$(cat .work/boot-path)
+          cache="$RUNNER_TEMP/lyren-b0"
+          if [[ "$B0_MOUNT" != success ]] || ! mountpoint -q "$cache"; then
+            exec "$lyr" ci ${ALL:+"$ALL"}
+          fi
+          "$lyr" ci ci_checks ${ALL:+"$ALL"}
+          mode=--shared-cache
+          if [[ "$B0_WRITER" == true ]]; then mode=--write-shared-cache; fi
+          exec "$lyr" "$mode" "$cache" build
       - name: Compare inline cache decisions
         shell: bash
         run: |
-          work=$(dirname "$(cat .work/boot-path)") api="lyren/build/native/records.lyr .x/native_host.lyr"
-          bash .x/join.sh tests/compiler/memory.lyr $api .x/{build_steps,workspace,coda_tools}.lyr \
+          work=$(dirname "$(cat .work/boot-path)")
+          bash .x/join.sh tests/compiler/memory.lyr lyren/build/native/records.lyr \
+            .x/{native_host,build_steps,workspace,coda_tools}.lyr \
             lyren/build/cache_selection.lyr lyren/build/tests/{copies,inline}.lyr \
             lyren/build/tests/inline_{words,index,reads,selection,windows,origins,provider,staging,exec}.lyr | "$work/bind" | "$work/link" > "$work/inline"
           chmod 700 "$work/inline" && "$work/inline" "$work/workspace-tools" "$(mktemp -d)" linux

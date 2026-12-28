@@ -280,6 +280,7 @@ product with the key of the other.
 
 For S0 programs and suites targeting B0, see [shared cache](shared_cache.md)
 for `--shared-cache`, `--write-shared-cache` and `--batch-shared-cache`.
+See [Blacksmith CI](../../.github/CONTRIBUTING.md#shared-b0-builds-on-blacksmith).
 
 After an S0 library edit a [linked program or suite](body_keys.lyr) can reuse
 its product if only unused bodies changed. Its source, plan, tools and
