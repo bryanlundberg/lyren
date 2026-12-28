@@ -344,7 +344,11 @@ that comes in with it.
 - `cell.get c` and `cell.replace c x` are unsupported for a cell with room for a loan.
   `c` does not name the loans that went into it after it was bound, so what comes back
   would have none of them. That is also why a loan or a function in a cell needs no
-  further check: nothing in this fragment takes one out.
+  further check: nothing in this fragment takes one out. The one exception is
+  `cell.get c` of a cell that a local of the computation names whose contents' loans
+  can all be texts: that cell takes on what `cell.set` puts in, and what the read copies
+  out keeps it (`keeps_texts` in [cells.lyr](cells.lyr),
+  [MEM.BORROW.610–613](../.x/tests/ownership/borrows/cell_texts.lyr)).
   Behind a type parameter `a` of a `cell a` that is up to whoever uses the function: `a`
   gets the [note](loanless.lyr) that it holds no loan, and
   [a use that puts one there](../../tests/soundness/ownership/cell_of_letter_keeps_loan.lyr)
