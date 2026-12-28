@@ -90,6 +90,7 @@ These files follow.
 | | [boxes.lyr](boxes.lyr) lowers `box e` and the direct initializer `box.init e`. |
 | | [counts.lyr](counts.lyr) lowers [strong and weak handles](counts.md) and views of their payloads. |
 | | [matches.lyr](matches.lyr) lowers matches on an integer, a text, a bool, an option, a result, a product or a sum, read in place or consumed, one group per arm. |
+| | [numerals.lyr](numerals.lyr) checks the numerals in the arms of a match on an integer: the type, repetition and the last arm. |
 | | [given.lyr](given.lyr) gives the arms of a match what one of them moves from outside. |
 | | [perhaps.lyr](perhaps.lyr) keeps what one arm moves and another one leaves for the code after the match. |
 | | [taken.lyr](taken.lyr) finds the owners that clauses take and lowers the unit again. [one_of.lyr](one_of.lyr) does so for a match whose arms give [different functions](stored.md#arms-that-give-different-functions). |
