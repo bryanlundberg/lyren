@@ -169,7 +169,8 @@ let double : mut (vec u32) -> u32 -> () / state, diverge :=
 
 No row of `double` names `fail`, since the guard proves both accesses. A vec behind
 a `ref`, or one that nobody lends exclusively, has one length. That of any other holds
-as long as its name stands only in `vec.len xs`, `xs[i]` and `xs[i] := e;`.
+as long as its name stands only in `vec.len xs`, `xs[i]`, `xs[i] := e;` and
+the shared arguments described below.
 [sized.lyr](sized.lyr) forgets it where the name stands anywhere else,
 or in an arm before, and where a function begins or ends, since its body
 may run again after the vec changed. A call that takes another vec or record, as
@@ -180,6 +181,15 @@ in this way, since the callee runs behind the arguments. The index may be a name
 some number of their type, see `some_option` in [matched.lyr](matched.lyr). The
 [guards](../.x/tests/evaluation/units/vec_guards.lyr) show what is proved, and the
 attacks `index_*` and `length_*` of the [soundness tests](../../tests/soundness/README.md) what is not.
+
+In a direct call to a declared function, the reader follows the checked
+input types. A local name passed to a `ref` input keeps its length and the
+lengths of its fields. For example, [`p.n := read_n p`](../../tests/soundness/numbers/field_length_in_call_twin.lyr)
+keeps the bound on `p.xs` when `read_n` takes a `ref bag`. The same write
+with [`cut p`](../../tests/soundness/numbers/field_length_in_call.lyr) can shorten
+`p.xs` through a `mut bag`. The reader checks [each argument](../../tests/soundness/numbers/length_mixed_inputs_twin.lyr)
+in order. A shared argument cannot restore a bound lost earlier in the call.
+At a braced argument or an unknown input the reader stops following the types.
 
 For a direct `vec.pop xs` on a local with a known length, the reader relates
 the fresh length to the old one. An empty vec stays empty and any other loses
@@ -193,12 +203,13 @@ still proves `xs[0]` after three pops.
 In a field, `i < vec.len p.xs` proves `p.xs[i]` in the same way, also in `q.p.xs`.
 Behind a `ref`, or in a local that nobody lends exclusively, the length stays, whatever
 `p` goes into. Any other `p` keeps it while it stands only in such lengths and elements,
-in their writes and in other fields that hold a number. A direct write to another
-field also keeps it, and so does one inside an element, as in `p.xs[i].y := e;`. For
+in their writes, in shared arguments and in other fields that hold a number.
+A direct write to another field also keeps it, and so does one inside an
+element, as in `p.xs[i].y := e;`. For
 example, after `i < vec.len p.a.x`, replacing `p.a.y` or `p.b.x` leaves `p.a.x[i]` in
 bounds. [field_writes.lyr](field_writes.lyr) compares paths after the right side runs, so a pop from `p.a.x` there still ends
 the proof. So do writes to `p.a.x`, `p.a` or `p`, a push and a call that takes
-`p`. See [MEM.FACT](../.x/tests/ownership/evidence/lengths.lyr).
+`p` exclusively. See [MEM.FACT](../.x/tests/ownership/evidence/lengths.lyr).
 [field_lengths.lyr](field_lengths.lyr) has room for eight lengths of one declaration at a
 time. It forgets the rest, whose accesses then need `fail bounds`.
 

@@ -5,7 +5,7 @@
 // vec, since no other exclusive loan may live at a use of it. So its binder keeps
 // one step until
 //
-//   the name stands anywhere else, as in vec.push x xs, which may change it
+//   the name stands elsewhere without a known shared loan, as in vec.push x xs
 //   a call ends that passes on some name, if an argument asked for the length, as the
 //   callee runs behind the arguments
 //   a function begins or ends, whose body may run again later
@@ -50,6 +50,39 @@ let holds_row : bytes -> bytes -> u32 -> bool :=
         | _ when type_kind e row = type_slice -> stated_extent e row < 1
         | _                                   -> false
     )
+
+// A direct call has checked input types. Only follow the arrows as long as
+// the written arguments line up with them. An unknown input may write.
+let read_named_call : bytes -> bytes -> bytes -> u32 -> u32 :=
+  | b e p node -> (
+    let head := first_child b node;
+    let _    := read_each b e p (next_sibling b head) (stated_type b e head);
+    some_value b e p node
+  )
+
+// The local lent through ref, if any, and the type for the rest of the call.
+// A compound argument still runs in full, including any writes it makes.
+let shared_argument : bytes -> bytes -> u32 -> u32 -> (u32, u32) :=
+  | b e node arrow -> match true with
+    | _ when arrow = 0        -> (0, 0)
+    | _ when in_braces b node -> (0, 0)
+    | _ when opposite (type_kind e arrow = type_arrow) -> (0, 0)
+    | _ -> (
+      let input := resolve e (type_first  e arrow);
+      let rest  := resolve e (type_second e arrow);
+      let name  := unwrapped b node;
+      match true with
+        | _ when opposite (type_kind e input = type_ref) -> (0,    rest)
+        | _ when opposite (node_kind b name = tree_name) -> (0,    rest)
+        | _ when 0 < refined_row e name -> (0,    rest)
+        | _                             -> (name, rest)
+    )
+
+let pass_argument : bytes -> bytes -> u32 -> u32 :=
+  | b e node -> (
+    let _ := use_name b e node;
+    pass_name b e node
+  )
 
 // The name stands where its vec may change.
 let pass_name : bytes -> bytes -> u32 -> u32 :=
