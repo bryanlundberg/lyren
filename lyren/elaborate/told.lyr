@@ -136,20 +136,43 @@ let told_local : bytes -> u32 -> u32 :=
       | false -> 0
   )
 
-// Keep the equations between the fresh unknowns of this call. In compose same
-// rule_of, same relates the input and result of b -> c before rule_of tells b.
-// Each argument tells once, without checking any use ahead of its turn.
+// The arguments of a call tell in two rounds, see told_result.
+let told_round := (
+  | other_inputs
+  | function_inputs
+)
+
+// Data arguments fix the input before a conflicting function can obscure it.
+// In twice add1 r, r tells us to expect rule -> rule at add1. Within the second
+// round, fresh unknowns still link the inputs of compose same rule_of.
 let told_result : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | b e f argument depth base -> (
+    let _ := tell_round b e f argument depth base other_inputs;
+    tell_round b e f argument depth base function_inputs
+  )
+
+// The arguments of one round tell. What the call gives follows the last argument.
+let tell_round : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> told_round -> u32 :=
+  | b e f argument depth base round -> (
     let t := resolve e f;
     match true with
       | _ when argument = 0 -> t
       | _ when opposite (type_kind e t = type_arrow) -> 0
       | _ -> (
-        let _ := tell_input b e (type_first e t) argument depth base;
-        told_result b e (type_second e t) (next_sibling b argument) depth base
+        let input := type_first e t;
+        let _     := match in_round e input round with
+          | true  -> tell_input b e input argument depth base
+          | false -> false;
+        tell_round b e (type_second e t) (next_sibling b argument) depth base round
       )
   )
+
+// The type that the callee writes for an input says whether it takes a function, and
+// no unknown that the first round solves does, so no argument tells twice.
+let in_round : bytes -> u32 -> told_round -> bool :=
+  | e input round -> match round with
+    | function_inputs -> type_kind e input = type_arrow
+    | other_inputs    -> opposite (type_kind e input = type_arrow)
 
 // What an argument tells meets the input that it goes to. A clause value tells what it
 // gives, see tell_result.

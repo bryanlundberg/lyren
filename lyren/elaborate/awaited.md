@@ -36,13 +36,16 @@ clause value among the arguments of such a call gives what its body makes by the
 of a record, as `| (id := i, level := l) -> scored (...)` gives a `scored`, and the
 name of such a function has its type, as `to_scored` in `map to_scored rules`, see
 [INF.APP.127–133 and 139–142](../.x/tests/inference/application/calls.lyr). A generic
-function gets fresh unknowns at each use. Within the call, the checker keeps equations
+function gets fresh unknowns at each use. Arguments for data inputs tell first,
+then those for function inputs. In `twice add1 r`, `r : rule` fixes the expected
+type of `add1` at `rule -> rule`, so a mismatch points to `add1` and the outer
+pattern still sees a `rule`. Within the call, the checker keeps equations
 between those unknowns. In `compose same rule_of`, matching `same : d -> d` to `b -> c`
 equates `b` and `c`. When `rule_of : entry -> rule` fixes `b`, the result is therefore
 `entry -> rule`. This comparison leaves unknowns from enclosing bindings separate.
-See [INF.APP.143–147 and 157–165](../.x/tests/inference/application/functions.lyr). Only those
-calls, constructors and type names are read, and the body no further, so no function
-is checked before its first use.
+See [INF.APP.143–147 and 157–166](../.x/tests/inference/application/functions.lyr).
+Only those calls, constructors and type names are read, and the body no further,
+so no function is checked before its first use.
 No move and no loan goes back with it. If the input expects a declared sum,
 an option or a result, a local with a different known head is already a type
 error. For example, no choice of `a` makes a text fit `list a`, so the error
