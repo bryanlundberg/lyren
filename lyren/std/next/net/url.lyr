@@ -9,17 +9,17 @@
 // type them. The server takes neither. Nothing here looks up a host or opens a
 // connection.
 let env.core.(
-  array.(slice, vec),
-  bool.(bool, decide_bool, false, true),
+  array.(array, slice, vec),
+  bool.(bool, false, true),
   effect.(attempt, fail, state),
   failure.(oom),
-  mem.(alloc, arena, mut, ref),
+  mem.(alloc, arena, mut, ref, stack),
   num.(u8, u32),
   option.(none, option, some),
   result.(err, ok),
   text.(bytes, str, string),
 )
-let env.std.(encoding.hex, net.address, parse.(natural), text, text.ascii, vec)
+let env.std.(net.address, parse.(natural), text.ascii, vec)
 
 // Who answers for the URL. The host of [::1] is ::1. A port can be empty, as in
 // http://a:/, and is then a port that is given. It keeps its leading zeros.
@@ -57,11 +57,12 @@ let {pub} problem := (
 let {pub} parse : str -> url / fail problem :=
   | source -> (
     let end := str.len source;
-    let (question, hash) := signs 0 end end (str.bytes source) source;
-    let (scheme, rest) := scheme_of (part 0 question source);
-    let (server, path) := server_of (question - str.len rest) rest;
+    let (question, hash) := signs 0 end end (str.bytes source);
+    let front := part 0 question source;
+    let start := scheme_end (str.bytes front);
+    let (server, path) := server_of start front;
     url (
-      scheme   := scheme,
+      scheme   := scheme_of start front,
       server   := server,
       path     := path,
       query    := behind question hash source,
@@ -76,12 +77,20 @@ let {pub} parse : str -> url / fail problem :=
 // port its digits.
 let {pub} join : url -> string :=
   | it -> (
-    let front := match it.scheme with
-      | some name -> "${spelled in_scheme name 0 0 ""}:"
-      | none      -> "";
-    let path := spelled in_path it.path 0 0 "";
-    let lead := lead_of it (string.view path);
-    "${front}${place_of it.server}${lead}${path}${led "?" it.query}${led "#" it.fragment}"
+    let scheme   := escaped in_scheme (given it.scheme);
+    let path     := escaped in_path it.path;
+    let query    := escaped in_query (given it.query);
+    let fragment := escaped in_query (given it.fragment);
+    let front    := shown (given it.scheme) (string.view scheme);
+    let middle   := shown it.path (string.view path);
+    let asked    := shown (given it.query)    (string.view query);
+    let last     := shown (given it.fragment) (string.view fragment);
+    let place    := place_of it.server;
+    let lead     := lead_of it middle;
+    let a        := sign_of ":" it.scheme;
+    let b        := sign_of "?" it.query;
+    let c        := sign_of "#" it.fragment;
+    "${front}${a}${place}${lead}${middle}${b}${asked}${c}${last}"
   )
 
 // The text of the place that a link on a page leads to, by section 5.2 of the RFC. The
@@ -107,11 +116,13 @@ let {pub} resolve : url -> url -> string / alloc, fail oom :=
 // none, and the query. A fragment stays with the program that has followed the link.
 let {pub} request_target : url -> string :=
   | it -> (
-    let path := spelled in_path it.path 0 0 "";
-    let lead := match code_at (str.bytes it.path) 0 with
+    let path  := escaped in_path it.path;
+    let query := escaped in_query (given it.query);
+    let asked := shown (given it.query) (string.view query);
+    let lead  := match code_at (str.bytes it.path) 0 with
       | 47 -> ""
       | _  -> "/";
-    "${lead}${path}${led "?" it.query}"
+    "${lead}${shown it.path (string.view path)}${sign_of "?" it.query}${asked}"
   )
 
 // The server as the field Host of a request names it: the host, with the port if
@@ -148,124 +159,134 @@ let told : flaw -> str :=
 // A # that is missing is at the end, and a ? that is missing is where the # is. A ?
 // behind the # belongs to the fragment. This looks at each byte, so it also finds what no
 // part can hold: a control character, and a % without two digits.
-let signs : u32 -> u32 -> u32 -> bytes -> str -> (u32, u32) / fail problem :=
-  | at question hash data source when at < slice.len data -> (
+let signs : u32 -> u32 -> u32 -> bytes -> (u32, u32) / fail problem :=
+  | at question hash data when at < slice.len data -> (
     let end := slice.len data;
     match data[at] with
-      | 37 -> (
-        escape_at at source;
-        signs (at + 1) question hash data source
-      )
-      | 63 when question = end -> signs (at + 1) at       hash data source
-      | 35 when question = end -> signs (at + 1) at       at   data source
-      | 35 when hash     = end -> signs (at + 1) question at   data source
-      | 127           -> wrong control_character at
-      | c when c < 32 -> wrong control_character at
-      | _             -> signs (at + 1) question hash data source
+      | c when has special c = false -> signs (at + 1) question hash data
+      | 37 when is_escape data at    -> signs (at + 1) question hash data
+      | 37 -> wrong wrong_escape at
+      | 63 when question = end -> signs (at + 1) at       hash data
+      | 63 -> signs (at + 1) question hash data
+      | 35 when question = end -> signs (at + 1) at       at   data
+      | 35 when hash     = end -> signs (at + 1) question at   data
+      | 35 -> signs (at + 1) question hash data
+      | _  -> wrong control_character at
   )
-  | _ question hash _ _ -> (question, hash)
-
-let escape_at : u32 -> str -> () / fail problem :=
-  | at source -> match with (attempt hex.problem) (hex.byte_at (at + 1) source) with
-    | ok _  -> ()
-    | err _ -> wrong wrong_escape at
+  | _ question hash _ -> (question, hash)
 
 let wrong : flaw -> u32 -> a / fail problem :=
   | what at -> fail (problem (at := at, what := what))
 
-// The scheme, and what follows its colon. A colon behind a / is one of the path.
-let scheme_of : str -> (option str, str) / fail problem :=
-  | source -> (
-    let (start, _) := before "/" source;
-    match text.cut ":" start with
-      | none -> (none, source)
-      | some (name, _) when is_scheme (str.bytes name) -> (
-        some name,
-        part (str.len name + 1) (str.len source) source
-      )
-      | _                                              -> wrong wrong_scheme 0
+// The offset behind the colon of the scheme, or 0 without one. A colon behind a / is one
+// of the path.
+let scheme_end : bytes -> u32 / fail problem :=
+  | data -> (
+    let stop := past in_scheme 0 data;
+    let at   := sought 58 data stop;
+    match code_at data at with
+      | 58 when (at = stop) ∧ (code_at data 0 | 32) - 97 < 26 -> at + 1
+      | 58 -> wrong wrong_scheme 0
+      | _  -> 0
   )
 
-let is_scheme : bytes -> bool :=
-  | name when 0 < slice.len name -> (
-    match ascii.class_of name[0] with
-      | ascii.upper_letter -> decide_bool (past in_scheme 1 name = slice.len name)
-      | ascii.lower_letter -> decide_bool (past in_scheme 1 name = slice.len name)
-      | _                  -> false
-  )
-  | _                            -> false
+let scheme_of : u32 -> str -> option str :=
+  | 0 _         -> none
+  | start front -> some (part 0 (start - 1) front)
 
-// The server behind //, up to the next /, and the path. at is where the text stands.
+// The server behind //, up to the next /, and the path. Every offset from here on counts
+// from the start of the whole text.
 let server_of : u32 -> str -> (option server, str) / fail problem :=
-  | at source -> match text.drop_start "//" source with
-    | none -> (none, source)
-    | some rest -> (
-      let (name, path) := before "/" rest;
-      (some (user_of (at + 2) name), path)
-    )
+  | at front -> (
+    let data := str.bytes front;
+    match (code_at data at, code_at data (at + 1)) with
+      | (47, 47) -> (
+        let (found, stop) := user_of (at + 2) front;
+        (some found, part stop (str.len front) front)
+      )
+      | _        -> (none, part at (str.len front) front)
+  )
 
-// A text up to a sign, and the rest with the sign.
-let before : str -> str -> (str, str) :=
-  | sign source -> match text.find sign source with
-    | none    -> (source, "")
-    | some at -> (part 0 at source, part at (str.len source) source)
+// The server from an offset on, and where it ends.
+let user_of : u32 -> str -> (server, u32) / fail problem :=
+  | from front -> (
+    let data := str.bytes front;
+    let stop := past in_user from data;
+    let at   := sought 64 data stop;
+    match code_at data at with
+      | 64 when at = stop -> host_of (some (part from at front)) (at + 1) front
+      | 64                -> wrong wrong_user stop
+      | _                 -> host_of none from front
+  )
 
-let user_of : u32 -> str -> server / fail problem :=
-  | at source -> match text.cut "@" source with
-    | none -> host_of none at source
-    | some (user, rest) -> (
-      all_of in_user wrong_user at user;
-      host_of (some user) (at + str.len user + 1) rest
-    )
+let host_of : option str -> u32 -> str -> (server, u32) / fail problem :=
+  | user from front when code_at (str.bytes front) from = 91 -> (
+    let data := str.bytes front;
+    let stop := sought 93 data (from + 1);
+    let host := part (from + 1) stop front;
+    match (is_six host, code_at data stop) with
+      | (false, _) -> wrong wrong_host from
+      | (_, 93)    -> port_of user host (stop + 1) front
+      | _          -> wrong wrong_host stop
+  )
+  | user from front -> (
+    let stop := past in_host from (str.bytes front);
+    port_of user (part from stop front) stop front
+  )
 
-let host_of : option str -> u32 -> str -> server / fail problem :=
-  | user at source -> match text.drop_start "[" source with
-    | none -> (
-      let (host, rest) := before ":" source;
-      all_of in_host wrong_host at host;
-      port_of user host (at + str.len host) rest
-    )
-    | some rest -> (
-      let (host, more) := before "]" rest;
-      match (is_six host, text.drop_start "]" more) with
-        | (false, _)     -> wrong wrong_host at
-        | (_, none)      -> wrong wrong_host (at + str.len source)
-        | (_, some more) -> port_of user host (at + str.len host + 2) more
-    )
+// What stands behind the host: a port, or the end of the server.
+let port_of : option str -> str -> u32 -> str -> (server, u32) / fail problem :=
+  | user host at front -> (
+    let data := str.bytes front;
+    let bare := server (user := user, host := host, port := none);
+    match code_at data at with
+      | 58  -> (
+        let stop  := past in_port (at + 1) data;
+        let port  := part (at + 1) stop front;
+        let found := server (user := user, host := host, port := some port);
+        match (is_port port, code_at data stop) with
+          | (true, 47)  -> (found, stop)
+          | (true, 256) -> (found, stop)
+          | _           -> wrong wrong_port (at + 1)
+      )
+      | 47  -> (bare, at)
+      | 256 -> (bare, at)
+      | _   -> wrong wrong_host at
+  )
+
+// Whether digits alone are a port. Four of them always are.
+let is_port : str -> bool :=
+  | digits when str.len digits < 5 -> true
+  | digits -> match natural 65535 digits with
+    | ok _  -> true
+    | err _ -> false
+
+// The first offset from an offset on at which a sign or a / stands, or the end.
+let sought : u8 -> bytes -> u32 -> u32 :=
+  | sign data at when at < slice.len data -> (
+    match data[at] with
+      | 47              -> at
+      | c when c = sign -> at
+      | _               -> sought sign data (at + 1)
+  )
+  | _ _ at -> at
 
 let is_six : str -> bool :=
   | host -> match with (attempt address.problem) (address.parse host) with
     | ok (address.v6 _) -> true
     | _                 -> false
 
-let port_of : option str -> str -> u32 -> str -> server / fail problem :=
-  | user host _  ""   -> server (user := user, host := host, port := none)
-  | user host at rest -> match text.drop_start ":" rest with
-    | none -> wrong wrong_host at
-    | some port when is_port port ->
-      server (user := user, host := host, port := some port)
-    | _                           -> wrong wrong_port (at + 1)
-
-let is_port : str -> bool :=
-  | ""   -> true
-  | port -> match natural 65535 port with
-    | ok _  -> true
-    | err _ -> false
-
 // A link without a path stays on the page. A path of the page that starts with / loses
 // its segments of dots here too, so that the answer leads to itself.
 let stayed : url -> url -> mut {r} (vec u8) -> string / alloc, fail oom, state r :=
   | page link made -> (
-    let rooted := match code_at (str.bytes page.path) 0 with
-      | 47 -> (
-        undotted (str.len page.path + 1) page.path 0 made;
-        read made
-      )
+    let path := match code_at (str.bytes page.path) 0 with
+      | 47 -> level page.path made
       | _  -> page.path;
     join (
       scheme   := page.scheme,
       server   := page.server,
-      path     := rooted,
+      path     := path,
       query    := either link.query page.query,
       fragment := link.fragment,
     )
@@ -275,16 +296,14 @@ let stayed : url -> url -> mut {r} (vec u8) -> string / alloc, fail oom, state r
 let rooted :
   option str -> option server -> url -> mut {r} (vec u8) ->
     string / alloc, fail oom, state r :=
-  | scheme host link made -> (
-    undotted (str.len link.path + 1) link.path 0 made;
+  | scheme host link made ->
     join (
       scheme   := scheme,
       server   := host,
-      path     := read made,
+      path     := level link.path made,
       query    := link.query,
       fragment := link.fragment,
     )
-  )
 
 // The path of the link in place of the last segment of the page.
 let beside : url -> url -> mut {r} (vec u8) -> string / alloc, fail oom, state r :=
@@ -292,11 +311,10 @@ let beside : url -> url -> mut {r} (vec u8) -> string / alloc, fail oom, state r
     let merged := match (page.server, str.len page.path) with
       | (some _, 0) -> "/${link.path}"
       | _           -> "${folder_of page.path}${link.path}";
-    undotted (str.len (string.view merged) + 1) (string.view merged) 0 made;
     join (
       scheme   := page.scheme,
       server   := page.server,
-      path     := read made,
+      path     := level (string.view merged) made,
       query    := link.query,
       fragment := link.fragment,
     )
@@ -316,47 +334,65 @@ let behind_slash : bytes -> u32 -> u32 :=
   | data at when code_at data (at - 1) = 47 -> at
   | data at -> behind_slash data (at - 1)
 
-// Put the path behind what made has, without the segments . and .., of which the
-// second takes the one in front of it away. Each step reads one segment with the /
-// in front of it. left counts the bytes of the path, of which each step reads one or
-// more.
+// The path without the segments . and .., of which the second takes the one in front of
+// it away. A path without any is the answer itself.
+let level : str -> mut {r} (vec u8) -> str / alloc, fail oom, state r :=
+  | path made -> match dots_from (str.bytes path) 0 with
+    | stop when stop = str.len path -> path
+    | _ -> (
+      undotted (str.len path + 1) path 0 made;
+      read made
+    )
+
+// Each step puts what stands in front of the next segment of dots behind what made has,
+// and works that segment out. left counts the bytes of the path, of which each step
+// reads one or more.
 let undotted : u32 -> str -> u32 -> mut {r} (vec u8) -> () / alloc, fail oom, state r :=
   | 0 _ _ _ -> ()
   | left path from made when from < str.len path -> (
     let data := str.bytes path;
-    let lead := match code_at data from with
+    let stop := dots_from data from;
+    put (part from stop path) made;
+    let lead := match code_at data stop with
       | 47 -> 1
       | _  -> 0;
-    let stop := slash_from data (from + lead);
-    let dots := dots_in data (from + lead) stop;
-    taken dots (part from stop path) made;
-    closed dots lead stop (str.len path) made;
-    undotted (left - 1) path (onward dots lead stop (str.len path)) made
+    let dots := dots_at data (stop + lead);
+    let end  := stop + lead + dots;
+    match dots with
+      | 2 -> vec.truncate (last_start made) made
+      | _ -> ();
+    closed dots lead end (str.len path) made;
+    undotted (left - 1) path (onward dots lead end (str.len path)) made
   )
   | _ _ _ _ -> ()
 
-// The offset of the first / at an offset or behind it, or the end.
-let slash_from : bytes -> u32 -> u32 :=
+// The first offset at an offset or behind it where a segment of dots starts, with the /
+// in front of it, or the end. A segment has to start at the given offset.
+let dots_from : bytes -> u32 -> u32 :=
+  | data at when 0 < dots_at data at -> at
+  | data at -> slash_dots data at
+
+let slash_dots : bytes -> u32 -> u32 :=
   | data at when at < slice.len data -> (
     match data[at] with
-      | 47 -> at
-      | _  -> slash_from data (at + 1)
+      | 47 when 0 < dots_at data (at + 1) -> at
+      | _                                 -> slash_dots data (at + 1)
   )
   | _ at -> at
 
-// How many dots a segment is: 1 for . and 2 for .., and 0 for each other one.
-let dots_in : bytes -> u32 -> u32 -> u32 :=
-  | data at stop -> match (stop - at, code_at data at, code_at data (at + 1)) with
-    | (1, 46, _)  -> 1
-    | (2, 46, 46) -> 2
-    | _           -> 0
-
-// A segment that is no dots goes behind the bytes. Two dots cut the last segment and
-// the / in front of it off, which reads the bytes that it cuts and no others.
-let taken : u32 -> str -> mut {r} (vec u8) -> () / alloc, fail oom, state r :=
-  | 0 piece made -> put piece made
-  | 1 _ _        -> ()
-  | _ _ made     -> vec.truncate (last_start made) made
+// How many dots the segment at an offset is: 1 for . and 2 for .., and 0 for each other
+// one.
+let dots_at : bytes -> u32 -> u32 :=
+  | data at -> match (code_at data at, code_at data (at + 1)) with
+    | (46, 47)  -> 1
+    | (46, 256) -> 1
+    | (46, 46)  -> (
+      match code_at data (at + 2) with
+        | 47  -> 2
+        | 256 -> 2
+        | _   -> 0
+    )
+    | _         -> 0
 
 let put : str -> mut {r} (vec u8) -> () / alloc, fail oom, state r :=
   | piece made -> match vec.append (str.bytes piece) made with
@@ -393,18 +429,17 @@ let onward : u32 -> u32 -> u32 -> u32 -> u32 :=
 let place_of : option server -> string :=
   | none    -> ""
   | some it -> (
-    let name := match it.user with
-      | some user -> "${spelled in_user user 0 0 ""}@"
-      | none      -> "";
-    let port := match it.port with
-      | some number -> ":${spelled in_port number 0 0 ""}"
-      | none        -> "";
-    "//${name}${host_text it.host}${port}"
+    let user := escaped in_user (given it.user);
+    let port := escaped in_port (given it.port);
+    let name := shown (given it.user) (string.view user);
+    let host := host_text it.host;
+    let last := shown (given it.port) (string.view port);
+    "//${name}${sign_of "@" it.user}${host}${sign_of ":" it.port}${last}"
   )
 
 let named : str -> option str -> string :=
   | host (some "")   -> host_text host
-  | host (some port) -> "${host_text host}:${spelled in_port port 0 0 ""}"
+  | host (some port) -> "${host_text host}:${spelled in_port port}"
   | host none        -> host_text host
 
 let number_of : option str -> option str -> option u32 :=
@@ -424,10 +459,12 @@ let usual : option str -> option u32 :=
   | (some name) when ascii.same "ftp"   name -> some 21
   | _                                        -> none
 
+// A host whose bytes can all stand there has no colon, so it is no address of IPv6.
 let host_text : str -> string :=
+  | host when past in_host 0 (str.bytes host) = str.len host -> spelled in_host host
   | host -> match is_six host with
     | true  -> "[${host}]"
-    | false -> spelled in_host host 0 0 ""
+    | false -> spelled in_host host
 
 // What stands in front of the path, so that the text reads as the parts say.
 let lead_of : url -> str -> str :=
@@ -444,139 +481,172 @@ let lead_of : url -> str -> str :=
 // Whether the first segment has a : that would end a scheme.
 let before_colon : option str -> bytes -> str :=
   | (some _) _ -> ""
-  | none data  -> match code_at data (colon_or_slash data 0) with
+  | none data  -> match code_at data (sought 58 data 0) with
     | 58 -> "./"
     | _  -> ""
 
-let colon_or_slash : bytes -> u32 -> u32 :=
-  | data at when at < slice.len data -> (
-    match data[at] with
-      | 58 -> at
-      | 47 -> at
-      | _  -> colon_or_slash data (at + 1)
+let given : option str -> str :=
+  | some it -> it
+  | none    -> ""
+
+let sign_of : str -> option str -> str :=
+  | sign (some _) -> sign
+  | _ none        -> ""
+
+// A part as it is written: made, or the part itself where escaped made nothing.
+let shown : str -> str -> str :=
+  | source "" -> source
+  | _ made    -> made
+
+let spelled : u8 -> str -> string :=
+  | room source -> (
+    let made := escaped room source;
+    match str.len (string.view made) with
+      | 0 -> "${source}"
+      | _ -> made
   )
-  | _ at -> at
 
-let led : str -> option str -> string :=
-  | sign (some it) -> "${sign}${spelled in_query it 0 0 ""}"
-  | _ none         -> ""
+// The part with a % and two digits for each byte that cannot stand in it, or "" if there
+// is no such byte. No byte above 127 stands in any part, so what this makes is ASCII.
+let escaped : u8 -> str -> string :=
+  | room source -> (
+    let data := str.bytes source;
+    match right_from room 0 data with
+      | stop when stop < slice.len data -> (
+        let piece := mut (stack.array u8 128);
+        written (slice.len data) room stop data piece "${part 0 stop source}"
+      )
+      | _                               -> ""
+  )
 
-// from is where the text that made does not hold yet starts. A byte that stays is one
-// character or a part of one that stays too, so every cut stands between two
-// characters.
-let spelled : place -> str -> u32 -> u32 -> string -> string :=
-  | room source from at made when at < str.len source -> (
-    let b := byte at source;
-    match is_right room source at with
-      | true -> spelled room source from (at + 1) made
-      | false when from < at -> (
-        let more := "${made}${part from at source}%${digit (b >> 4)}${digit b}";
-        spelled room source (at + 1) (at + 1) more
+// An append costs far more than a byte, so each one takes a full piece. left counts the
+// bytes, of which each step reads one or more.
+let written :
+  u32 -> u8 -> u32 -> bytes -> mut {s} (array u8 128) -> string -> string / state s :=
+  | left room at data piece made when 0 < left ∧ at < slice.len data -> (
+    let (next, count) := filled room at 0 data piece;
+    written (left - 1) room next data piece "${made}${ascii_of count piece}"
+  )
+  | _ _ _ _ _ made -> made
+
+// The other arms never run.
+let ascii_of : u32 -> ref (array u8 128) -> str :=
+  | count piece when count < 129 -> (
+    match str.from_utf8 piece[0..count] with
+      | ok found -> found
+      | err _    -> ""
+  )
+  | _ _ -> ""
+
+// Fill the piece from an offset of the data on, and give the offsets where both stop.
+let filled :
+  u8 -> u32 -> u32 -> bytes -> mut {s} (array u8 128) -> (u32, u32) / state s :=
+  | room at to data piece when at < slice.len data ∧ to < 126 -> (
+    let c := data[at];
+    match is_right room data at with
+      | true  -> (
+        piece[to] := c;
+        filled room (at + 1) (to + 1) data piece
       )
       | false -> (
-        let more := "${made}%${digit (b >> 4)}${digit b}";
-        spelled room source (at + 1) (at + 1) more
+        piece[to] := 37;
+        piece[to + 1] := digit (c >> 4);
+        piece[to + 2] := digit (c & 15);
+        filled room (at + 1) (to + 3) data piece
       )
   )
-  | _ source from at made -> "${made}${part from at source}"
+  | _ at to _ _ -> (at, to)
 
-let is_right : place -> str -> u32 -> bool :=
-  | in_scheme source at -> takes in_scheme (byte at source)
-  | in_port   source at -> is_digit (byte at source)
-  | room source at when byte at source = 37 -> has_digits at source
-  | room source at -> takes room (byte at source)
+let digit : u8 -> u8 :=
+  | n when n < 10 -> n + 48
+  | n             -> n + 55
 
-// A port has digits alone. A % with two digits is no part of it or of a scheme, so
-// it gets a % of its own there.
-let is_digit : u8 -> bool :=
-  | c -> match ascii.class_of c with
-    | ascii.digit -> true
-    | _           -> false
+// The first offset from an offset on whose byte cannot stay as it is, or the end.
+let right_from : u8 -> u32 -> bytes -> u32 :=
+  | room at data when at < slice.len data -> (
+    match is_right room data at with
+      | true  -> right_from room (at + 1) data
+      | false -> at
+  )
+  | _ at _ -> at
+
+// A % stays where two digits stand behind it. A port and a scheme take none.
+let is_right : u8 -> bytes -> u32 -> bool :=
+  | room data at when at < slice.len data -> (
+    match data[at] with
+      | 37 when has room 37 -> is_escape data at
+      | c -> has room c
+  )
+  | _ _ _ -> false
 
 // Whether two hexadecimal digits stand behind an offset.
-let has_digits : u32 -> str -> bool :=
-  | at source -> match with (attempt hex.problem) (hex.byte_at (at + 1) source) with
-    | ok _  -> true
-    | err _ -> false
-
-let digit : u8 -> str :=
-  | n -> hex.digit hex.upper n
-
-// The second arm never runs.
-let byte : u32 -> str -> u8 :=
-  | at source -> match str.get at source with
-    | some c -> c
-    | none   -> 0
+let is_escape : bytes -> u32 -> bool :=
+  | data at when at + 1 < slice.len data ∧ at + 2 < slice.len data -> (
+    match has hex_digit data[at + 1] with
+      | true  -> has hex_digit data[at + 2]
+      | false -> false
+  )
+  | _ _ -> false
 
 // A byte of the text, or 256 behind its end.
 let code_at : bytes -> u32 -> u32 :=
   | data at when at < slice.len data -> u32 data[at]
   | _ _ -> 256
 
-// Where a byte stands. The parts differ in what can stand in them as it is. An escape
-// is right by now, so its % counts as one of these.
-let place := (
-  | in_scheme
-  | in_user
-  | in_host
-  | in_path
-  | in_query
-  | in_port
-)
+// Where a byte can stand as it is, a bit for each part. An escape is right by now, so
+// its % counts as one of the bytes that a user, a host, a path and a query have. hex_digit
+// is a digit of an escape, and special is a byte that signs has to look at.
+let in_scheme : u8 := 1
 
-let all_of : place -> flaw -> u32 -> str -> () / fail problem :=
-  | room what at source -> match past room 0 (str.bytes source) with
-    | stop when stop < str.len source -> wrong what (at + stop)
-    | _                               -> ()
+let in_user : u8 := 2
 
-let past : place -> u32 -> bytes -> u32 :=
+let in_host : u8 := 4
+
+let in_path : u8 := 8
+
+let in_query : u8 := 16
+
+let in_port : u8 := 32
+
+let hex_digit : u8 := 64
+
+let special : u8 := 128
+
+// The bits of each byte from 0 to 127. A scheme has the signs + - and . alone.
+// The names have ! $ % & ' ( ) * + , - . ; = _ and ~, and the one of a user has a : too.
+// A path and a query also have / : and @, and a query has a ? too.
+let rooms : array u8 128 := [
+  128, 128, 128, 128, 128, 128, 128, 128, 128, 128, 128, 128, 128, 128, 128, 128, 128,
+  128, 128, 128, 128, 128, 128, 128, 128, 128, 128, 128, 128, 128, 128, 128, 0, 30, 0,
+  128, 30, 158, 30, 30, 30, 30, 30, 31, 30, 31, 31, 24, 127, 127, 127, 127, 127, 127,
+  127, 127, 127, 127, 26, 30, 0, 30, 0, 144, 24, 95, 95, 95, 95, 95, 95, 31, 31, 31, 31,
+  31, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31, 0, 0, 0, 0, 30, 0, 95,
+  95, 95, 95, 95, 95, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31,
+  31, 31, 31, 31, 0, 0, 0, 30, 128
+]
+
+let has : u8 -> u8 -> bool :=
+  | room c when c < 128 -> (
+    match rooms[c] & room with
+      | 0 -> false
+      | _ -> true
+  )
+  | _ _ -> false
+
+let past : u8 -> u32 -> bytes -> u32 :=
   | room at data when at < slice.len data -> (
-    match takes room data[at] with
+    match has room data[at] with
       | true  -> past room (at + 1) data
       | false -> at
   )
   | _ at _ -> at
-
-let takes : place -> u8 -> bool :=
-  | room c -> match ascii.class_of c with
-    | ascii.digit        -> true
-    | ascii.lower_letter -> true
-    | ascii.upper_letter -> true
-    | ascii.mark         -> takes_sign room c
-    | _                  -> false
-
-// A scheme has the signs + - and . alone. The names have ! $ % & ' ( ) * + , - . ; = _
-// and ~, and the one of a user has a : too.
-let takes_sign : place -> u8 -> bool :=
-  | in_scheme 43         -> true
-  | in_scheme 45         -> true
-  | in_scheme 46         -> true
-  | in_scheme _          -> false
-  | in_user 58           -> true
-  | _ 33                 -> true
-  | _ 59                 -> true
-  | _ 61                 -> true
-  | _ 95                 -> true
-  | _ 126                -> true
-  | _ c when c - 36 < 11 -> true
-  | in_path c            -> in_segments c
-  | in_query 63          -> true
-  | in_query c           -> in_segments c
-  | _ _ -> false
-
-// A path and what follows it have / : and @ too.
-let in_segments : u8 -> bool :=
-  | 47 -> true
-  | 58 -> true
-  | 64 -> true
-  | _  -> false
 
 // What stands behind a sign, or none if the sign is where the part ends.
 let behind : u32 -> u32 -> str -> option str :=
   | at stop source when at < stop -> some (part (at + 1) stop source)
   | _ _ _ -> none
 
-// Each cut is at a sign below 128, hence between two characters.
+// Each cut is where a character starts or the text ends, so the second arm never runs.
 let part : u32 -> u32 -> str -> str :=
   | from stop source -> match str.slice from stop source with
     | ok found -> found

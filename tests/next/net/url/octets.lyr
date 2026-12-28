@@ -1,0 +1,187 @@
+// What env.std.net.url does with each byte of ASCII in each part, and with many bytes
+// that need a sign. The bytes that a part keeps are those of appendix A of RFC 3986.
+let env.core.(
+  bool.(bool, false, true),
+  effect.(attempt),
+  num.(u8, u32),
+  option.(none, option, some),
+  result.(err, ok),
+  text.(str, string),
+)
+let env.std.(net.url, testing.(expect, it, missed, suite), text)
+
+let main :=
+  | () -> with suite
+    with it "keeps the bytes of each part and no others"
+      expect (
+        kept by_scheme
+      ) "+-.0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz"
+      expect (
+        kept by_user
+      ) "!$&'()*+,-.0123456789:;=ABCDEFGHIJKLMNOPQRSTUVWXYZ_abcdefghijklmnopqrstuvwxyz~"
+      expect (
+        kept by_host
+      ) "!$&'()*+,-.0123456789;=ABCDEFGHIJKLMNOPQRSTUVWXYZ_abcdefghijklmnopqrstuvwxyz~"
+      expect (kept by_port) "0123456789"
+      expect (
+        kept by_path
+      ) "!$&'()*+,-./0123456789:;=@ABCDEFGHIJKLMNOPQRSTUVWXYZ_abcdefghijklmnopqrstuvwxyz~"
+      expect (
+        kept by_query
+      ) "!$&'()*+,-./0123456789:;=?@ABCDEFGHIJKLMNOPQRSTUVWXYZ_abcdefghijklmnopqrstuvwxyz~"
+    with it "takes the digits of an escape and no neighbor of them"
+      expect (kept first_digit)  "0123456789ABCDEFabcdef"
+      expect (kept second_digit) "0123456789ABCDEFabcdef"
+      expect (
+        verdict "a%"
+      ) "has a % without two hexadecimal digits behind it at offset 1"
+      expect (
+        verdict "a%4"
+      ) "has a % without two hexadecimal digits behind it at offset 1"
+      expect (
+        verdict "%41%"
+      ) "has a % without two hexadecimal digits behind it at offset 3"
+      expect (
+        verdict "%é"
+      ) "has a % without two hexadecimal digits behind it at offset 0"
+      expect (
+        verdict "%4é"
+      ) "has a % without two hexadecimal digits behind it at offset 0"
+      expect (verdict "%4f")  "right"
+      expect (path_of "%")    "%25"
+      expect (path_of "%4")   "%254"
+      expect (path_of "%%41") "%25%41"
+    with it "refuses a control character wherever it stands"
+      expect (refused 0 0) "33"
+      expect (
+        verdict "\u{1f}"
+      ) "has a line break or another control character at offset 0"
+      expect (
+        verdict "é\u{7f}"
+      ) "has a line break or another control character at offset 2"
+      expect (
+        verdict "a#b\0"
+      ) "has a line break or another control character at offset 3"
+      expect (verdict "é\u{80}/日") "right"
+    with it "writes many signs behind each other"
+      same_as_replaced 12 (text.repeat 36 " ")
+      same_as_replaced 6  (text.repeat 80 " ")
+      same_as_replaced 6 ""
+    with it "takes a port up to 65535 and any zeros in front of it"
+      expect (verdict "//h:65535")        "right"
+      expect (verdict "//h:000000065535") "right"
+      expect (verdict "//h:65536")        "has no port from 0 to 65535 at offset 4"
+      expect (verdict "//h:4294967376")   "has no port from 0 to 65535 at offset 4"
+      expect (
+        verdict "//h:99999999999999999999/"
+      ) "has no port from 0 to 65535 at offset 4"
+      expect (verdict "//h:1234a") "has no port from 0 to 65535 at offset 4"
+
+// The bytes of ASCII, one after another, for which a test holds.
+let kept : (str -> bool) -> string :=
+  | test -> kept_from 0 test ""
+
+let kept_from : u32 -> (str -> bool) -> string -> string :=
+  | code test made when code < 128 -> (
+    let one  := [u8 code];
+    let sign := match str.from_utf8 one[0..1] with
+      | ok found -> found
+      | err _    -> "";
+    match test sign with
+      | true  -> kept_from (code + 1) test "${made}${sign}"
+      | false -> kept_from (code + 1) test made
+  )
+  | _ _ made -> made
+
+let by_scheme : str -> bool :=
+  | sign -> has_text "${sign}:" (some sign) none "" none
+
+let by_path : str -> bool :=
+  | sign -> has_text "x:a${sign}" (some "x") none "a${sign}" none
+
+let by_query : str -> bool :=
+  | sign -> has_text "?${sign}" none none "" (some sign)
+
+let by_user : str -> bool :=
+  | sign -> (
+    let here : url.server := (user := some sign, host := "h", port := none);
+    has_text "//${sign}@h" none (some here) "" none
+  )
+
+let by_host : str -> bool :=
+  | sign -> (
+    let here : url.server := (user := none, host := sign, port := none);
+    has_text "//${sign}" none (some here) "" none
+  )
+
+let by_port : str -> bool :=
+  | sign -> (
+    let here : url.server := (user := none, host := "h", port := some sign);
+    has_text "//h:${sign}" none (some here) "" none
+  )
+
+// Whether join writes the parts as this text.
+let has_text :
+  string -> option str -> option url.server -> string -> option str -> bool :=
+  | wanted scheme server path query -> (
+    let made := url.join (
+      scheme   := scheme,
+      server   := server,
+      path     := string.view path,
+      query    := query,
+      fragment := none
+    );
+    text.equal (string.view made) (string.view wanted)
+  )
+
+let first_digit : str -> bool :=
+  | sign -> is_right "%${sign}0"
+
+let second_digit : str -> bool :=
+  | sign -> is_right "%0${sign}"
+
+let is_right : string -> bool :=
+  | source -> match with (attempt url.problem) (url.parse (string.view source)) with
+    | ok _  -> true
+    | err _ -> false
+
+let verdict : str -> string :=
+  | source -> match with (attempt url.problem) (url.parse source) with
+    | ok _    -> "right"
+    | err why -> url.message why
+
+// How many bytes of ASCII a text cannot have.
+let refused : u32 -> u32 -> string :=
+  | code count when code < 128 -> (
+    let one  := [97, u8 code];
+    let sign := match str.from_utf8 one[0..2] with
+      | ok found -> found
+      | err _    -> "";
+    match with (attempt url.problem) (url.parse sign) with
+      | err (at := 1, what := url.control_character) -> refused (code + 1) (count + 1)
+      | _                                            -> refused (code + 1) count
+  )
+  | _ count -> "${count}"
+
+let path_of : str -> string :=
+  | path ->
+    url.join (
+      scheme   := none,
+      server   := none,
+      path     := path,
+      query    := none,
+      fragment := none
+    )
+
+// Paths that grow from a given one by a few bytes at a time, most of them blanks. join
+// writes up to 128 bytes at once, so the lengths go past that.
+let same_as_replaced : u32 -> string -> () / missed :=
+  | 0 _ -> ()
+  | left made -> (
+    let more := match left & 7 with
+      | 0 -> "${made}abc"
+      | 3 -> "${made}%41"
+      | _ -> "${made} ";
+    expect (path_of (string.view more)) (text.replace " " "%20" (string.view more));
+    same_as_replaced (left - 1) more
+  )
