@@ -1,0 +1,128 @@
+// 4073 supplies the checked names. A rejected statement can admit extra
+// outputs in the finite search, but those rows do not enter the repair set.
+let env.core.arith.(div)
+let env.core.bool.(bool, decide_bool, false, true)
+let env.core.mem.(ref)
+let env.core.num.(u32)
+let env.core.option.(none, some)
+let env.core.result.(ok)
+let env.core.text.(str, string)
+let env.std.num.u32
+let env.std.text
+let env.tools.(alike, contents, keep, place, say, stop)
+
+let {pub} start :=
+  | () -> keep (place "accepted") "\n"
+
+let {pub} admit :=
+  | (law tag : ref string) -> (
+    let path := place "accepted";
+    keep path "${contents path}${law} ${tag}\n"
+  )
+
+let saved := "tests/experiments/reports/law_cases.txt"
+
+let {pub} collect :=
+  | (shown : ref string) -> (
+    let names := contents (place "accepted");
+    let rows  := text.lines (select (string.view names)) "" (string.view shown);
+    let path  := place "law_cases.txt";
+    keep path rows;
+    match alike rows (contents "${saved}") with
+      | true  -> ()
+      | false -> stop "Witnesses changed. Compare ${saved} with ${path}"
+  )
+
+let select :=
+  | (names : str) (rows : string) (line : str) -> match text.drop_start "+" line with
+    | none     -> (
+      say "${line}";
+      rows
+    )
+    | some row -> (
+      let (law, rest) := split row;
+      let (tag, _) := split rest;
+      let key := "\n${law} ${tag}\n";
+      match text.has (string.view key) names with
+        | true  -> "${rows}${row}\n"
+        | false -> rows
+    )
+
+let split :=
+  | (row : str) -> match text.cut " " row with
+    | some pair -> pair
+    | none      -> stop "Incomplete witness ${row}"
+
+// 4074 reads the committed rows, even when discovery did not run. Check
+// every saved verdict before trying either repair.
+let {pub} replay :=
+  | () -> (
+    let rows  := contents "${saved}";
+    let total := text.lines validate 0 (string.view rows);
+    let (n, first, all) := text.lines shifted (0, 0, 0) (string.view rows);
+    let left := text.lines successor 0 (string.view rows);
+    say "law witnesses replayed ${total}";
+    say
+      "shifted remainder admits ${first}/1 on first replay, ${all}/${n} on full replay";
+    say "successor laws admit ${left}/${total} on full replay"
+  )
+
+// Solve for the extra outputs directly. Only n = 8 has a positive
+// quotient by eight in this domain. The extra quotient is floor(n/k) + 1.
+let validate :=
+  | (n : u32) (row : str) -> (
+    let (law, tag, x, y, z) := parse row;
+    let valid := match (law, tag, x) with
+      | ("minus_law", "strict", _)               -> decide_bool (x = y) ∧ 0 < z
+      | ("remainder_below", "inclusive", _)      -> 0 < y ∧ decide_bool (z = y)
+      | ("remainder_below", "quotient",  8)      -> 0 < y ∧ decide_bool (z = y)
+      | ("quotient_most", "extra", _) when 0 < y -> decide_bool (z = div x y + 1)
+      | _                                        -> false;
+    match valid with
+      | true  -> n + 1
+      | false -> stop "Invalid witness ${row}"
+  )
+
+let parse :=
+  | (row : str) -> (
+    let (law, rest) := split row;
+    let (tag, args) := split rest;
+    let (a, more) := split args;
+    let (b, c) := split more;
+    (law, tag, digit a, digit b, digit c)
+  )
+
+let digit :=
+  | (word : str) -> match u32.parse word with
+    | ok n when n ≤ 8 -> n
+    | _               -> stop "Outside the witness domain: ${word}"
+
+// Replace the inclusive bound with the other surviving weakening.
+let shifted :=
+  | (counts : (u32, u32, u32)) (row : str) -> (
+    let (law, tag, n, k, r) := parse row;
+    let (seen, first, all) := counts;
+    match (law, tag) with
+      | ("remainder_below", "inclusive") -> (
+        let missed := amount (r < k + div n 8);
+        match seen with
+          | 0 -> (1, missed, missed)
+          | _ -> (seen + 1, first, all + missed)
+      )
+      | _                                -> counts
+  )
+
+let successor :=
+  | (missed : u32) (row : str) -> (
+    let (law, _, x, y, z) := parse row;
+    let admitted := match law with
+      | "minus_law"       -> x + 1 ≤ y ∨ decide_bool (z + y = x)
+      | "remainder_below" -> z + 1 ≤ y
+      | "quotient_most"   -> y * z < x + 1
+      | _                 -> stop "Unknown law ${law}";
+    missed + amount admitted
+  )
+
+let amount : bool -> u32 :=
+  | true  -> 1
+  | false -> 0

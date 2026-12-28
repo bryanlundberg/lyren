@@ -112,10 +112,12 @@ Of 14 changes, three partial applications fail as types (E37). Seven
 of the 11 well-formed statements pass with the original proof.
 
 [law_witnesses.lyr](law_witnesses.lyr) compares the outputs each statement
-allows, including answers the implementation never gives. The evaluator and
-native executable must agree on the first difference. Search 0 through 8
-for each input and proposed output, starting divisors at 1. Test each
-division bound in isolation, without the division equation.
+allows, including answers the implementation never gives. Each predicate
+models a declaration by hand. Search 0 through 8 for each input and proposed
+output, starting divisors at 1. Test each division bound in isolation,
+without the division equation. The evaluator and native executable must
+agree on the first difference in either direction and every newly allowed
+answer.
 
 | Original law | Weaker statement accepted by the proof | Newly allowed answer |
 | --- | --- | --- |
@@ -137,6 +139,15 @@ does not establish strength. Dropping the factor `k` also fails (E38),
 yet `q ≤ n` admits `n = 1, k = 2, q = 1`. A separate proof checks
 `q ≤ k * q ≤ n` using `1 ≤ k` and the original bound.
 
+[The runner](run/witnesses.lyr) retains a newly allowed answer only when
+both the changed type and the unchanged proof pass. It compares
+`.work/experiments/law_cases.txt` with [the saved cases](reports/law_cases.txt)
+byte for byte. Each row gives the law, change, two inputs and proposed
+output. In table order the four changes contribute 72, 72, 8 and 71 rows.
+The eight cases for the third change also occur under the second, leaving
+215 distinct observations across 223 rows. Keeping both tags lets us
+replay each change separately.
+
 ## [4074](https://github.com/ubugeeei-prod/lyren/issues/4074) · Timing of corrective feedback
 
 [phases.lyr](phases.lyr) tests involutions on all eight bit triples against
@@ -152,6 +163,17 @@ correction to the last slot produces 0123 and sixteen, including the
 same ten. Both finish with zero misses. The difference comes from
 spending fewer slots repeating a known repair. This scheduling example
 says nothing about the success rate of a learned repair strategy.
+
+Run `-- 4073 4074` to compare discovery with replay. Running `-- 4074`
+alone reads the same saved cases. Before testing repairs, check each row
+independently by solving for the extra outputs. For example, the relaxed
+quotient bound admits exactly one extra integer, `floor(n / k) + 1`,
+when that integer fits the search range.
+
+Changing `r ≤ k` to `r < k + quotient n 8` rejects the first bad answer,
+`n = 0, k = 1, r = 1`. Replaying all 72 cases for the inclusive bound
+finds eight that still pass, one per divisor at `n = 8`. The three
+equivalent successor formulations reject all 223 saved answers.
 
 ## [4075](https://github.com/ubugeeei-prod/lyren/issues/4075) · Reuse a checked rotation
 
