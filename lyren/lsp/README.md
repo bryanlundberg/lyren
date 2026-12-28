@@ -190,7 +190,8 @@ The message of N30 comes from one of three places, and the first that has words 
    For `n / 2` between integers it says `Integers have no /, since it would not say how
    it rounds. Write div n 2 to round down, or quot n 2 to round toward zero`.
 2. [reasons.lyr](reasons.lyr) words the [reason](../elaborate/README.md#reasons) that
-   the checker noted, with the types or the names that belong to it, as in
+   the checker noted, with the types or the names that belong to it and the words of
+   [value_words.lyr](value_words.lyr) around them, as in
    `Nothing here has the name heigth. A similar name is height`. If a module of the unit
    gives the name, [imported.lyr](imported.lyr) writes the import instead, as in
    `Nothing here has the name cons. Import it with let env.std.list.(cons)`. Behind
