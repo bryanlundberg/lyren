@@ -9,7 +9,7 @@ Use the [native Mac tools](../../../lyren/build/native_darwin.md#build-a-mac-pro
    `tests/compiler/` and append `.lyr`.
 2. Compile the unit with `c0`, lower the B0 with `lower` and link with macOS
    `ld`. Also pass the same source to the [process binder](../native/README.md#build).
-   Expect an LRP2 image with 15 imports. The full replay needs Linux x86-64.
+   Expect an LRP7 image with 33 imports. The full replay needs Linux x86-64.
    The plain Mac build leaves the host calls as traps.
 3. Build [the width rule](../../../.x/lint/code_width.lyr) separately.
    Feed `layout.lyr`, a zero byte and this directory's file of that name to it

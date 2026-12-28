@@ -1,9 +1,11 @@
 // Running the tools of a suite and the programs that they make.
-let env.core.bool.(false, true)
+let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
-let env.s0.mem.(alloc, bytes)
+let env.s0.mem.(alloc, bytes, get, size)
+let env.deps.compiler.backends.native.file_process.(host_remove_file)
+let env.deps.compiler.backends.native.report_process.(host_monotonic)
 let env.deps.driver.native.host.(append_bytes, arg, no_args, spawn)
-let env.package.compiler.native.checks.(expect, expect_exit, save)
+let env.package.compiler.native.checks.(checked, expect, expect_exit, save)
 let env.package.compiler.native.elf.(inspect)
 let env.package.compiler.native.units.(join_unit, source_paths)
 
@@ -69,13 +71,34 @@ let {package} build : bytes -> bytes -> bytes -> bytes -> u32 :=
     inspect exe
   )
 
-// Run a tool whose output is a program.
+// Run a tool whose output is a program. Remove an existing file first so the
+// new program takes a fresh inode instead of truncating one that just ran.
 let {package} make_program : bytes -> bytes -> bytes -> bytes -> u32 :=
   | dir exe input output -> (
+    let _     := unlink_program output;
     let error := append_bytes dir "stderr";
     let pid   := spawn (arg (exe, no_args)) input output error true;
     expect_quiet exe error pid 0
   )
+
+// Ignore ENOENT when no earlier program stands at path, and leave invalid
+// paths for open_file in spawn to report.
+let unlink_program : bytes -> u32 :=
+  | path -> match true with
+    | _ when 4095 < size path    -> 0
+    | _ when path_has_nul path 0 -> 0
+    | _ -> (
+      let result := host_remove_file (append_bytes path (alloc 1));
+      match result with
+        | 4294967294 -> 0
+        | _          -> checked result path
+    )
+
+let path_has_nul : bytes -> u32 -> bool :=
+  | path i -> match i with
+    | _ when i = size path     -> false
+    | _ when get (path, i) = 0 -> true
+    | _                        -> path_has_nul path (i + 1)
 
 let {package} observe : bytes -> bytes -> bytes -> u32 -> bytes -> u32 :=
   | dir exe data code expected -> (
