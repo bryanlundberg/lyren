@@ -10,16 +10,20 @@ let env.core.(
   num.(u32),
   option.(none, option, some),
   result.(err, ok),
-  text.(str, string),
+  text.(str),
 )
 let env.std.(
-  regex.tree,
+  regex.classes.(
+    between, byte_at, character, escaped, is_shorthand, members, name_end,
+    put_shorthand, wrong
+  ),
   regex.tree.(
-    add, both, class_of, edge, either, empty_in, endless, group, group_of, highest,
-    least, letters, line_end, line_start, lone_close, lone_escape, mistake, name,
-    name_twice, node, no_word_edge, not_regular, nothing_to_repeat, open_class,
-    open_group, place, problem, put, repetition, text_end, text_start, too_deep, tree,
-    unknown_class, unknown_escape, unknown_group, word_edge, wrong_count, wrong_range
+    add, ahead, behind, both, class_of, edge, either, empty_in, endless, every_form,
+    forms, group, group_of, least, line_end, line_start, lone_close, looks, name,
+    name_twice, no_way, no_word_edge, node, not_regular, nothing_to_repeat, open_group,
+    place, problem, put, recalls, regular, repetition, side, some_way, text_end,
+    text_start, too_deep, tree, tried, unknown_group, unknown_reference, wanted,
+    word_edge, wrong_count
   ),
   vec,
 )
@@ -52,9 +56,9 @@ let stage := (
 )
 
 let {pub} read :
-  provider -> str -> tree / alloc, fail oom, fail problem, state, diverge :=
-  | p text -> (
-    let t    := mut (empty_in p);
+  provider -> forms -> str -> tree / alloc, fail oom, fail problem, state, diverge :=
+  | p takes text -> (
+    let t    := mut (empty_in p takes);
     let mode := manner (any_case := false, each_line := false, over_lines := false);
     let top  := items (started mode none) 0 text t;
     t.top := top;
@@ -62,9 +66,6 @@ let {pub} read :
       | true  -> wrong lone_close t.at
       | false -> t
   )
-
-let wrong : mistake -> u32 -> a / fail problem :=
-  | what at -> fail (problem (at := at, what := what))
 
 let started : manner -> option u32 -> open :=
   | mode front ->
@@ -86,12 +87,6 @@ let items :
       let next := item sign o depth text t;
       items next depth text t
     )
-
-// The byte at an offset, or 256 at the end.
-let byte_at : u32 -> str -> u32 :=
-  | at text -> match str.get at text with
-    | some c -> u32 c
-    | none   -> 256
 
 let closed : open -> mut tree -> u32 / alloc, fail oom, state :=
   | o t -> (
@@ -172,28 +167,6 @@ let with_letter : u32 -> open -> mut tree -> open / alloc, fail oom, state, dive
     with_item n o t
   )
 
-// The character at an offset and the offset behind it.
-let character : u32 -> str -> (u32, u32) :=
-  | at text -> match byte_at at text with
-    | c when c < 128 -> (c, at + 1)
-    | c when c < 224 -> (c & 31 |> more (at + 1) text, at + 2)
-    | c when c < 240 -> (
-      c & 15
-        |> more (at + 1) text
-        |> more (at + 2) text,
-      at + 3
-    )
-    | c -> (
-      c & 7
-        |> more (at + 1) text
-        |> more (at + 2) text
-        |> more (at + 3) text,
-      at + 4
-    )
-
-let more : u32 -> str -> u32 -> u32 :=
-  | at text high -> high * 64 + (byte_at at text & 63)
-
 // The last item again and again. A ? behind the sign, which has so many bytes, makes it
 // rather take less.
 let again :
@@ -246,11 +219,11 @@ let count_at : u32 -> str -> count :=
       )
       | _   -> no_count
 
-// The number that starts at an offset, or one above 1000 for a greater one.
+// The number that starts at an offset, or 100,000 for a greater one.
 let digits : u32 -> u32 -> str -> (u32, u32) :=
   | n at text when at < str.len text -> (
     match byte_at at text - 48 with
-      | d when d < 10 -> digits (least 1001 (n * 10 + d)) (at + 1) text
+      | d when d < 10 -> digits (least 100000 (n * 10 + d)) (at + 1) text
       | _             -> (n, at)
   )
   | n at _ -> (n, at)
@@ -302,12 +275,12 @@ let special :
   open -> u32 -> str -> mut tree ->
     open / alloc, fail oom, fail problem, state, diverge :=
   | o depth text t -> match (byte_at (t.at + 2) text, byte_at (t.at + 3) text) with
-    | (60, 33) -> wrong not_regular t.at
-    | (60, 61) -> wrong not_regular t.at
+    | (60, 33) -> looking behind no_way   4 o depth text t
+    | (60, 61) -> looking behind some_way 4 o depth text t
     | (60, _)  -> named 3 o depth text t
     | (80, 60) -> named 4 o depth text t
-    | (33, _)  -> wrong not_regular t.at
-    | (61, _)  -> wrong not_regular t.at
+    | (33, _)  -> looking ahead no_way   3 o depth text t
+    | (61, _)  -> looking ahead some_way 3 o depth text t
     | _ -> match flags_at (t.at + 2) true o.mode text with
       | no_flags -> wrong unknown_group t.at
       | rest (mode, at)   -> (
@@ -324,6 +297,18 @@ let special :
         let n := body (at - t.at) mode depth text t;
         with_item n o t
       )
+
+// The body of a look is like that of a group, and has no number.
+let looking :
+  side -> wanted -> u32 -> open -> u32 -> str -> mut tree ->
+    open / alloc, fail oom, fail problem, state, diverge :=
+  | side wanted size o depth text t -> match t.takes with
+    | regular    -> wrong not_regular t.at
+    | every_form -> (
+      let n    := body size o.mode depth text t;
+      let look := looks (side, wanted, n);
+      with_node (tried look) o t
+    )
 
 let named :
   u32 -> open -> u32 -> str -> mut tree ->
@@ -343,26 +328,6 @@ let named :
       | err _ -> fail (oom ());
     numbered (end + 1 - t.at) o depth text t
   )
-
-let name_end : u32 -> str -> u32 :=
-  | at text when at < str.len text -> (
-    match is_word (byte_at at text) with
-      | true  -> name_end (at + 1) text
-      | false -> at
-  )
-  | at _ -> at
-
-// Whether a byte is a letter below 128, a digit or _.
-let {pub} is_word : u32 -> bool :=
-  | c when (c | 32) - 97 < 26 -> true
-  | c when c - 48 < 10        -> true
-  | 95 -> true
-  | _  -> false
-
-let between : u32 -> u32 -> str -> str :=
-  | from to text -> match str.slice from to text with
-    | ok part -> part
-    | err _   -> ""
 
 // The letters behind (? that change how the rest of the group is read, or how the group
 // that starts here is. A - turns off what follows it, so a letter has to.
@@ -415,8 +380,16 @@ let escape_from :
     | 66  -> edge_behind no_word_edge o t
     | 98  -> edge_behind word_edge    o t
     | 122 -> edge_behind text_end     o t
-    | 107 when names_group (t.at + 2) text -> wrong not_regular t.at
-    | c when c - 49 < 9     -> wrong not_regular t.at
+    | 107 when names_group (t.at + 2) text -> (
+      let end := name_end (t.at + 3) text;
+      match group_of (between (t.at + 3) end text) t.names with
+        | some number -> refer number (end + 1) o t
+        | none        -> refer 0 (end + 1) o t
+    )
+    | c when c - 49 < 9     -> (
+      let (number, end) := digits 0 (t.at + 1) text;
+      refer number end o t
+    )
     | c when is_shorthand c -> (
       t.at := t.at + 2;
       vec.truncate 0 t.members;
@@ -438,93 +411,29 @@ let names_group : u32 -> str -> bool :=
   )
   | _ _ -> false
 
+// What a group has found once more. The group has to end in front of this place.
+let refer :
+  u32 -> u32 -> open -> mut tree ->
+    open / alloc, fail oom, fail problem, state, diverge :=
+  | number after o t -> match (t.takes, vec.any (is_group number) t.nodes) with
+    | (regular, _) -> wrong not_regular t.at
+    | (_, false)   -> wrong unknown_reference t.at
+    | (_, true)    -> (
+      let once_more := recalls (number, o.mode.any_case);
+      t.at := after;
+      with_node (tried once_more) o t
+    )
+
+let is_group : u32 -> ref node -> bool :=
+  | number x -> match x with
+    | group (this, _) when this = number -> true
+    | _                                  -> false
+
 let edge_behind : edge -> open -> mut tree -> open / alloc, fail oom, state :=
   | here o t -> (
     t.at := t.at + 2;
     with_node (place here) o t
   )
-
-// Whether \ and this byte stand for a class: d, s, w or one of these large.
-let is_shorthand : u32 -> bool :=
-  | 68  -> true
-  | 83  -> true
-  | 87  -> true
-  | 100 -> true
-  | 115 -> true
-  | 119 -> true
-  | _   -> false
-
-let put_shorthand : u32 -> mut tree -> () / alloc, fail oom, state :=
-  | 100 t -> put 48 57 t
-  | 68 t  -> (
-    put 0 47 t;
-    put 58 highest t
-  )
-  | 115 t -> (
-    put 9  10 t;
-    put 12 13 t;
-    put 32 32 t
-  )
-  | 83 t  -> (
-    put 0  8       t;
-    put 11 11      t;
-    put 14 31      t;
-    put 33 highest t
-  )
-  | 119 t -> (
-    put 48 57  t;
-    put 65 90  t;
-    put 95 95  t;
-    put 97 122 t
-  )
-  | _ t   -> (
-    put 0   47      t;
-    put 58  64      t;
-    put 91  94      t;
-    put 96  96      t;
-    put 123 highest t
-  )
-
-// The character that a \ at an offset and what follows stand for, and the offset behind.
-let escaped : u32 -> str -> (u32, u32) / fail problem :=
-  | at text -> match byte_at (at + 1) text with
-    | 256 -> wrong lone_escape at
-    | 97  -> (7,  at + 2)
-    | 102 -> (12, at + 2)
-    | 110 -> (10, at + 2)
-    | 114 -> (13, at + 2)
-    | 116 -> (9,  at + 2)
-    | 118 -> (11, at + 2)
-    | 120 -> numeral at text
-    | c when is_word c ∨ c < 33 ∨ 126 < c -> wrong unknown_escape at
-    | c -> (c, at + 2)
-
-// The character of \x41 or \x{1f600}.
-let numeral : u32 -> str -> (u32, u32) / fail problem :=
-  | at text -> match byte_at (at + 2) text with
-    | 123 -> (
-      match hexadecimal 0 8 (at + 3) text with
-        | (code, end) when at + 3 < end ∧ (byte_at end text = 125) ∧ code ≤ highest -> (
-          code,
-          end + 1
-        )
-        | _ -> wrong unknown_escape at
-    )
-    | _   -> match hexadecimal 0 2 (at + 2) text with
-      | (code, end) when end = at + 4 -> (code, end)
-      | _                             -> wrong unknown_escape at
-
-// So many digits at most.
-let hexadecimal : u32 -> u32 -> u32 -> str -> (u32, u32) :=
-  | n 0    at _    -> (n, at)
-  | n left at text -> match hex_digit (byte_at at text) with
-    | 16 -> (n, at)
-    | d  -> hexadecimal (n * 16 + d) (left - 1) (at + 1) text
-
-let hex_digit : u32 -> u32 :=
-  | c when c - 48 < 10       -> c - 48
-  | c when (c | 32) - 97 < 6 -> (c | 32) - 87
-  | _                        -> 16
 
 let class_from :
   open -> str -> mut tree -> open / alloc, fail oom, fail problem, state, diverge :=
@@ -538,119 +447,6 @@ let class_from :
     t.at := end;
     let n := class_of others o.mode.any_case t;
     with_item n o t
-  )
-
-// Read the members of a class up to its ] and give the offset behind that. A ] in front
-// of every other member is one itself.
-let members :
-  u32 -> u32 -> str -> mut tree ->
-    u32 / alloc, fail oom, fail problem, state, diverge :=
-  | start at text t -> match byte_at at text with
-    | 256 -> wrong open_class start
-    | 93 when 0 < vec.len t.members -> at + 1
-    | 91 when byte_at (at + 1) text = 58 -> (
-      let end := name_end (at + 2) text;
-      match (byte_at end text, byte_at (end + 1) text) with
-        | (58, 93) -> ()
-        | _        -> wrong unknown_class at;
-      put_named at (between (at + 2) end text) t;
-      members start (end + 2) text t
-    )
-    | 92 when is_shorthand (byte_at (at + 1) text) -> (
-      put_shorthand (byte_at (at + 1) text) t;
-      members start (at + 2) text t
-    )
-    | _ -> (
-      let end := range_from at text t;
-      members start end text t
-    )
-
-// One character, or all from one to another one.
-let range_from : u32 -> str -> mut tree -> u32 / alloc, fail oom, fail problem, state :=
-  | at text t -> (
-    let (from, after) := one_at at text;
-    match byte_at after text with
-      | c when c < 45 ∨ 45 < c -> (
-        put from from t;
-        after
-      )
-      | _ when ends_class (byte_at (after + 1) text) -> (
-        put from from t;
-        after
-      )
-      | _ -> (
-        let (to, end) := range_to at (after + 1) text;
-        match to < from with
-          | true  -> wrong wrong_range at
-          | false -> put from to t;
-        end
-      )
-  )
-
-let one_at : u32 -> str -> (u32, u32) / fail problem :=
-  | at text -> match byte_at at text with
-    | 92 -> escaped at text
-    | _  -> character at text
-
-let ends_class : u32 -> bool :=
-  | 93  -> true
-  | 256 -> true
-  | _   -> false
-
-let range_to : u32 -> u32 -> str -> (u32, u32) / fail problem :=
-  | start at text -> match byte_at at text with
-    | 92 when is_shorthand (byte_at (at + 1) text) -> wrong wrong_range start
-    | 92 when is_edge (byte_at (at + 1) text)      -> wrong wrong_range start
-    | _                                            -> one_at at text
-
-let is_edge : u32 -> bool :=
-  | 65  -> true
-  | 66  -> true
-  | 98  -> true
-  | 122 -> true
-  | _   -> false
-
-let put_named : u32 -> str -> mut tree -> () / alloc, fail oom, fail problem, state :=
-  | at called t -> match called with
-    | "alnum"  -> (
-      put 48 57 t;
-      put_both t
-    )
-    | "alpha"  -> put_both t
-    | "blank"  -> (
-      put 9  9  t;
-      put 32 32 t
-    )
-    | "cntrl"  -> (
-      put 0   31  t;
-      put 127 127 t
-    )
-    | "digit"  -> put 48 57  t
-    | "graph"  -> put 33 126 t
-    | "lower"  -> put 97 122 t
-    | "print"  -> put 32 126 t
-    | "punct"  -> (
-      put 33  47  t;
-      put 58  64  t;
-      put 91  96  t;
-      put 123 126 t
-    )
-    | "space"  -> (
-      put 9  13 t;
-      put 32 32 t
-    )
-    | "upper"  -> put 65 90 t
-    | "xdigit" -> (
-      put 48 57  t;
-      put 65 70  t;
-      put 97 102 t
-    )
-    | _        -> wrong unknown_class at
-
-let put_both : mut tree -> () / alloc, fail oom, state :=
-  | t -> (
-    put 65 90  t;
-    put 97 122 t
   )
 
 let env.module := env.std.regex.syntax

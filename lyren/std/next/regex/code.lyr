@@ -3,24 +3,34 @@
 // Bytes that no set of the expression tells apart have one class, so a machine has a
 // row of a few entries for each state and not one of 256.
 let env.core.(
-  array.(vec),
+  array.(slice, vec),
   bool.(bool, decide_bool, false, true),
   effect.(diverge, fail, state),
   failure.(oom),
   mem.(alloc, mut, provider, ref),
-  num.(u8, u32, u64),
+  num.(u32, u64, u8),
+  text.(bytes),
   result.(err, ok),
 )
-let env.std.(regex.syntax.(is_word), regex.tree, regex.tree.(edge, least), vec)
+let env.std.(
+  regex.classes.(is_word),
+  regex.tree.(
+    between, edge, least, line_end, line_start, no_word_edge, text_end, text_start,
+    trial, word_edge
+  ),
+  vec,
+)
 
 // take goes on if the byte is in a set and fork has a first and a second way. note keeps
-// the place for the start or the end of a group, twice its number or one more.
+// the place for the start or the end of a group, twice its number or one more. The body
+// of a look in probe is a step too, and goes on to step 0.
 let {pub} step := (
   | done
-  | take (u32,  u32)
-  | fork (u32,  u32)
-  | note (u32,  u32)
-  | pass (edge, u32)
+  | take  (u32,   u32)
+  | fork  (u32,   u32)
+  | note  (u32,   u32)
+  | pass  (edge,  u32)
+  | probe (trial, u32)
 )
 
 // A bit for each byte.
@@ -49,14 +59,57 @@ let {pub} step_at : u32 -> ref code -> step :=
   | n c when n < vec.len c.steps -> c.steps[n]
   | _ _ -> done
 
+// Whether every match starts where the text does.
+let {pub} starts_text : u32 -> ref code -> bool / diverge :=
+  | n c -> match step_at n c with
+    | note (_, next)           -> starts_text next c
+    | pass (text_start, _)     -> true
+    | pass (between (1, _), _) -> true
+    | _                        -> false
+
 let {pub} class_of : u8 -> ref code -> u32 :=
   | byte c -> byte_in (u32 byte) c.bytes
 
 // What an edge asks for: 0 for no byte, 1 for a line feed, 2 for a letter of a word, 4
-// for a byte within a character and 3 for any other one. A byte that no edge asks for is
-// a 3 too.
+// for a byte within a character and 3 for any other one. What no edge asks for is a 3 too.
 let {pub} kind_of : u32 -> ref code -> u32 :=
   | class c -> byte_in (256 + class) c.bytes
+
+// What an edge asks for on the two sides of an offset.
+let {pub} kind_before : u32 -> bytes -> ref code -> u32 :=
+  | 0 _ c     -> outside c
+  | at data c -> kind_at (at - 1) data c
+
+let {pub} kind_at : u32 -> bytes -> ref code -> u32 :=
+  | at data c when at < slice.len data -> kind_of (class_of data[at] c) c
+  | _ _ c -> outside c
+
+// No byte has the last class.
+let outside : ref code -> u32 :=
+  | c when 0 < c.width -> kind_of (c.width - 1) c
+  | _                  -> 0
+
+// Whether an edge is between what stands on the two sides. No place within a character
+// is one of any kind.
+let {pub} holds : edge -> (u32, u32) -> bool :=
+  | text_start (0, _) -> true
+  | text_end (_, 0)   -> true
+  | (between (a, b)) (before, after) -> (
+    let one   := a >> (before & 31);
+    let other := b >> (after & 31);
+    decide_bool (one & other & 1 = 1)
+  )
+  | line_start (before, _) when before < 2 -> true
+  | line_end (_, after) when after < 2     -> true
+  | word_edge (2, 2)    -> false
+  | word_edge (2, _)    -> true
+  | word_edge (_, 2)    -> true
+  | no_word_edge (_, 4) -> false
+  | no_word_edge (2, 2) -> true
+  | no_word_edge (2, _) -> false
+  | no_word_edge (_, 2) -> false
+  | no_word_edge _      -> true
+  | _ _                 -> false
 
 let {pub} accepts : u32 -> u32 -> ref code -> bool :=
   | set class c -> match byte_in (256 + c.width * (set + 1) + class) c.bytes with
@@ -71,7 +124,7 @@ let byte_in : u32 -> ref (vec u8) -> u32 :=
   | n xs when n < vec.len xs -> u32 xs[n]
   | _ _ -> 0
 
-let word_in : u32 -> ref (vec u32) -> u32 :=
+let {pub} word_in : u32 -> ref (vec u32) -> u32 :=
   | n xs when n < vec.len xs -> xs[n]
   | _ _ -> 0
 
@@ -130,41 +183,54 @@ let sort_bytes :
     u32 / alloc, fail oom, state, diverge :=
   | p steps sets bytes -> (
     let size  := vec.len sets;
-    let edges := asked 0 (false, false, false) steps;
-    let (lines, words, inside) := edges;
-    let line := with_bytes 10 10 empty_set;
-    let word :=
+    let kinds := asked 0 0 steps;
+    let line  := with_bytes 10 10 empty_set;
+    let word  :=
       empty_set
         |> with_bytes 48 57
         |> with_bytes 65 90
         |> with_bytes 95 95
         |> with_bytes 97 122;
-    also lines line sets;
-    also words word sets;
-    also inside (with_bytes 128 191 empty_set) sets;
+    also (asks 1 kinds) line sets;
+    also (asks 2 kinds) word sets;
+    also (asks 4 kinds) (with_bytes 128 191 empty_set) sets;
     let seen := mut (vec.empty_in p ());
     vec.grow 256 (| (_ : u32) -> u8 0) bytes;
     vec.grow 512 (| (_ : u32) -> 0) seen;
     let count := parted 0 1 sets seen bytes;
     remember 256 seen bytes;
-    kinds_from 0 count edges seen bytes;
+    kinds_from 0 count kinds seen bytes;
     rows_from 0 0 size count sets seen bytes;
     count
   )
 
-// Whether an edge asks for a line feed, for the letters of a word and for what is within
-// a character. The last one is for a place that is no edge of a word.
-let asked : u32 -> (bool, bool, bool) -> ref (vec step) -> (bool, bool, bool) :=
-  | n (lines, words, inside) steps when n < vec.len steps -> (
+// A bit for each kind that an edge tells from any other byte. What is within a character is
+// one for a place that is no edge of a word.
+let asked : u32 -> u32 -> ref (vec step) -> u32 :=
+  | n kinds steps when n < vec.len steps -> (
     let more := match steps[n] with
-      | pass (tree.line_start,   _) -> (true,  words, inside)
-      | pass (tree.line_end,     _) -> (true,  words, inside)
-      | pass (tree.word_edge,    _) -> (lines, true,  inside)
-      | pass (tree.no_word_edge, _) -> (lines, true,  true)
-      | _                           -> (lines, words, inside);
-    asked (n + 1) more steps
+      | pass (text_start,   _)   -> 1
+      | pass (text_end,     _)   -> 1
+      | pass (line_start,   _)   -> 3
+      | pass (line_end,     _)   -> 3
+      | pass (word_edge,    _)   -> 4
+      | pass (no_word_edge, _)   -> 20
+      | pass (between (a, b), _) -> (told a | told b)
+      | _                        -> 0;
+    asked (n + 1) (kinds | more) steps
   )
-  | _ edges _ -> edges
+  | _ kinds _ -> kinds
+
+// The kinds that one side of an edge tells from any other byte.
+let told : u32 -> u32 :=
+  | side -> match side & 8 with
+    | 0 -> side
+    | _ -> side ^ 31
+
+let asks : u32 -> u32 -> bool :=
+  | kind kinds -> match (kinds >> (kind & 31)) & 1 with
+    | 0 -> false
+    | _ -> true
 
 let also : bool -> set -> mut (vec set) -> () / alloc, fail oom, state :=
   | true s sets -> (
@@ -234,7 +300,7 @@ let numbered : u32 -> u32 -> mut (vec u32) -> (u32, u32) / state :=
     )
     | class -> (class - 1, count)
 
-let put_word : u32 -> u32 -> mut (vec u32) -> () / state :=
+let {pub} put_word : u32 -> u32 -> mut (vec u32) -> () / state :=
   | n x xs when n < vec.len xs -> (
     xs[n] := x;
     ()
@@ -250,19 +316,29 @@ let remember : u32 -> mut (vec u32) -> ref (vec u8) -> () / state, diverge :=
   )
 
 let kinds_from :
-  u32 -> u32 -> (bool, bool, bool) -> ref (vec u32) -> mut (vec u8) ->
+  u32 -> u32 -> u32 -> ref (vec u32) -> mut (vec u8) ->
     () / alloc, fail oom, state, diverge :=
-  | n count edges seen bytes when n < count -> (
-    let byte := word_in n seen;
-    let kind := match edges with
-      | (true, _, _) when byte = 10     -> u8 1
-      | (_, true, _) when is_word byte  -> 2
-      | (_, _, true) when byte >> 6 = 2 -> 4
-      | _                               -> 3;
-    push_byte kind bytes;
-    kinds_from (n + 1) count edges seen bytes
+  | n count kinds seen bytes when n < count -> (
+    let kind := kind_like (word_in n seen);
+    push_byte (as_asked kinds kind) bytes;
+    kinds_from (n + 1) count kinds seen bytes
   )
-  | _ _ _ _ bytes -> push_byte 0 bytes
+  | _ _ kinds _ bytes -> push_byte (as_asked kinds 0) bytes
+
+let as_asked : u32 -> u32 -> u8 :=
+  | kinds kind when asks kind kinds ∧ kind < 256 -> u8 kind
+  | _ _ -> 3
+
+let kind_like : u32 -> u32 :=
+  | 10 -> 1
+  | byte when is_word byte  -> 2
+  | byte when byte >> 6 = 2 -> 4
+  | _                       -> 3
+
+let {pub} push : u32 -> mut (vec u32) -> () / alloc, fail oom, state :=
+  | x xs -> match vec.push x xs with
+    | ok _  -> ()
+    | err _ -> fail (oom ())
 
 let push_byte : u8 -> mut (vec u8) -> () / alloc, fail oom, state :=
   | x bytes -> match vec.push x bytes with
@@ -313,6 +389,7 @@ let ways : step -> (u32, u32) :=
   | take (_, next)    -> (next,       0xffffffff)
   | note (_, next)    -> (next,       0xffffffff)
   | pass (_, next)    -> (next,       0xffffffff)
+  | probe (_, next)   -> (next,       0xffffffff)
   | fork (one, other) -> (one, other)
 
 // The end of each row in place of its length. Filling it from there leaves its start.

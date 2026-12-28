@@ -98,12 +98,79 @@ A `hit` has the offset `from` at which a match starts and the offset `to` behind
 
 These are forms of the package `regexp` of Go with the same answers, also for the groups.
 [The module in S0](../regex/README.md#what-an-expression-can-say) takes the same ones and
-says what of Go is missing. It has two more engines, one for `both` and `other_than` and one
-for looks and references, such as `(?=x)` and `\1`. Here those are a `problem`, since they
-take more than one pass. Groups lie at most 64 deep in one another, because each takes
-room on the [stack](../../build/next.md) of calls. An expression has at most 65,536 steps:
-one for each byte of a character that it takes, each edge and each choice, where `x{3}`
-has those of `x` three times.
+says what of Go is missing. Looks and references, such as `(?=x)` and `\1`, are a
+`problem` here, since they take more than one pass, and
+[another engine](#looks-and-references) has them. Groups lie at most 64 deep in one
+another, because each takes room on the [stack](../../build/next.md) of calls. An
+expression has at most 65,536 steps: one for each byte of a character that it takes, each
+edge and each choice, where `x{3}` has those of `x` three times.
+
+## Looks and references
+
+`env.std.regex.backtrack` tries one way after the other and goes back where a way ends. It
+takes all the forms above and these:
+
+| Form | Matches |
+| --- | --- |
+| `(?=x)`, `(?!x)` | The place in front of an `x`, any other place |
+| `(?<=x)`, `(?<!x)` | The place behind an `x`, any other place. `x` can have any length |
+| `\1`, `\k<name>` | What this group has found, once more. The group has to end in front of it. If it took no part, nothing matches |
+
+The time has no bound that a program could rely on: `(a|a)*b` takes twice as long for
+each `a` more. So a program says how many steps a search may take. If they do not do,
+the search fails with `out_of_steps`, which never means that there is no match. No
+function of `env.std.regex` goes over to this engine by itself. Who wants it writes its
+name.
+
+```text
+$ cat twice.lyr
+let env.core.(
+  effect.(attempt, log),
+  mem.(arena, mut),
+  result.(err, ok),
+)
+let env.std.(
+  io.(println),
+  regex.backtrack,
+  regex.backtrack.(out_of_steps),
+  text.builder,
+)
+
+let r := arena 1000000
+
+let main :=
+  | () -> (
+    let twice := mut (backtrack.parse_in r raw "\b(\w+) \1\b");
+    let page  := mut (builder.empty_in r);
+    let text  := "it was the the best of of times";
+    let made  := with (attempt out_of_steps) (
+      backtrack.replace 100000 "$1" text twice page
+    );
+    match made with
+      | ok _  -> println (builder.view page)
+      | err _ -> println "this takes too long"
+  )
+$ lyr exec twice.lyr
+it was the best of times
+value ()
+```
+
+The functions have the names of those above and take the steps first: `first steps text x`,
+`next steps at text x`, `after steps hit text x`, `whole steps text x`, `occurs steps text
+x`, and `fold`, `split` and `replace`, whose searches share the steps. `groups x` gives the
+groups of the last match, and nothing is searched again for them. On the forms that both
+engines take they find the same matches and groups.
+
+A step is one of the expression, or a byte that a reference compares. A search keeps what it
+has to come back to, which is sixteen bytes for a step at most and as a rule far less. These
+rules say what else could differ from one library to the next:
+
+- A look finds its body once. The search does not come back into it for another match.
+- The groups in `(?=x)` and `(?<=x)` keep what they have found. Those in `(?!x)` and
+  `(?<!x)` never take part, as in Node.
+- `(?<=x)` tries the nearest start first. That decides what its groups find, and Perl and
+  Node can find something else there.
+- A way that comes to the same step again without a byte ends. That is how `(a*)*` stops.
 
 ## How it searches
 
@@ -128,14 +195,17 @@ walk takes the first way of all and never turns back.
 ## How it is tested
 
 [draws.lyr](../../../tests/next/regex/draws.lyr) draws 1,200 expressions and three texts
-for each. What it finds there, with all groups, parts and replacements, is what Go finds.
-[laws.lyr](../../../tests/next/regex/laws.lyr) runs what
-[chapter 46](../../.x/spec/46-library-laws.md#searches-with-an-expression) says.
+for each. What it finds there, with all groups, parts and replacements, is what Go
+finds. [laws.lyr](../../../tests/next/regex/laws.lyr) runs what [chapter
+46](../../.x/spec/46-library-laws.md#searches-with-an-expression) says.
+[draws_back.lyr](../../../tests/next/regex/draws_back.lyr) lets the engine for looks
+find the same there. [looks.lyr](../../../tests/next/regex/looks.lyr) has what that one
+alone can say, with the answers of Perl.
 [cases.lyr](../../../tests/next/regex/cases.lyr) has one example for each form,
 [refused.lyr](../../../tests/next/regex/refused.lyr) each problem,
 [captured.lyr](../../../tests/next/regex/captured.lyr) the texts of groups,
-[strays.lyr](../../../tests/next/regex/strays.lyr) offsets and hits that fit nothing, and
-[tables.lyr](../../../tests/next/regex/tables.lyr) texts that fill a table. The
+[strays.lyr](../../../tests/next/regex/strays.lyr) offsets and hits that fit nothing,
+and [tables.lyr](../../../tests/next/regex/tables.lyr) texts that fill a table. The
 [transcript](../../../tests/next/regex/transcript.txt) runs them as native programs.
 
 ## What it costs

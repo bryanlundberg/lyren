@@ -1,0 +1,217 @@
+// What only the engine that tries one way after the other can say: a look ahead or back
+// and a group that comes again. A line has each match with its groups. Perl finds the same,
+// except for a group within a look that must fail: it has found nothing, as in Node.
+let env.core.(
+  array.(slice),
+  effect.(attempt, diverge, fail, log, state),
+  failure.(oom),
+  mem.(alloc, arena, mut),
+  num.(u32),
+  option.(none, option, some),
+  result.(err, ok),
+  text.(str, string),
+)
+let env.std.(
+  io.(println),
+  regex.backtrack,
+  regex.backtrack.(expression, hit, out_of_steps, problem),
+  text.builder,
+  text.builder.(builder),
+)
+
+let r := arena 4000000
+
+let main :=
+  | () -> (
+    looks ();
+    comes_back ();
+    must_fail ();
+    again ();
+    names ();
+    ends ();
+    refused ()
+  )
+
+let looks : () -> () / alloc, fail oom, log, state, diverge :=
+  | () -> (
+    show "a(?=b)"    "aab";
+    show "a(?!b)"    "abaa";
+    show "(?<=a)b"   "bab";
+    show "(?<!a)b"   "bab";
+    show "(?=(a+))a" "baaa";
+    show raw "(?=(a+))(a|b)*?\1b" "aab";
+    show "(?<=(a|b)c)x" "acxbcx";
+    show "(?<=a{1,3})b" "aaab";
+    show "(?<!^|,)b"    "b,bab";
+    show "(?=.*c)(?!.*bb)[abc]+" "abbc";
+    show "(?:(?=a)a|(?<=a)b)+"   "aabba";
+    show "(?<=(?<!a)b)c"         "abcbc";
+    show "(?<=é)b" "éb";
+    show "(?=a(?=b)b)a" "ab";
+    show "(?<=(?=(a|ab))ab)c"  "abc";
+    show raw "(?=(?!a)b|a)\w"  "cab";
+    show "(?<=(?<!b)a|ba)c"    "bac";
+    show raw "(?!(?!a)b|a)\w"  "abc";
+    show "(?=(?=a(?!b))a|ab)a" "ab aa";
+    show "(?s:.)(?=.)"         "\n\na"
+  )
+
+// A look finds its body once. The search never comes back into it, but it does come back to
+// what was tried before the look, and as if the look had never been.
+let comes_back : () -> () / alloc, fail oom, log, state, diverge :=
+  | () -> (
+    show raw "(?=(a+))a*b\1" "baaabac";
+    show "a*(?=(?:b|a))ab"   "aab";
+    show "(?:(?=(a))ab|ac)"  "ac";
+    show raw "(a)??(a)??(?=(?:b|)*)\1b"   "aab";
+    show raw "(?:(a)|(a))(?=(?:x|)*a)\2b" "aab"
+  )
+
+// Perl keeps here what such a group found on a way that failed.
+let must_fail : () -> () / alloc, fail oom, log, state, diverge :=
+  | () -> (
+    show "(?!(a)b)a"  "abac";
+    show "(?<!(a)b)c" "aabc";
+    show "(?<!(a)b)c" "aac"
+  )
+
+// What a group has found comes again.
+let again : () -> () / alloc, fail oom, log, state, diverge :=
+  | () -> (
+    show raw "(a)\1"        "aA";
+    show raw "(a|b)\1"      "abbaa";
+    show raw "(a*)b\1"      "aabaaa";
+    show raw "(a)|b\1"      "ba";
+    show raw "(?:(a|b)\1)+" "aabba";
+    show raw "(?i)(a)\1"    "aAb";
+    show raw "(a)(?i)\1"    "aAAa";
+    show raw "(a)(b)?\2"    "ab";
+    show raw "((a)b)\2\1"   "abaab";
+    show raw "((a)\2)b"     "aab";
+    show raw "((a)(b)\3\2)\1"  "abbaabba";
+    show raw "(\w)(\w)\2\1"    "xabbay";
+    show raw "(é|か)\1"        "éかか";
+    show raw "(?<x>a|b)-\k<x>" "a-b-b"
+  )
+
+let names :
+  () -> () / alloc, fail oom, fail out_of_steps, fail problem, log, state, diverge :=
+  | () -> (
+    in_form "$<y>$<x>$1 " raw "(?<x>\d+)(?<y>[a-z])?" "12b 3";
+    in_form "" "[ab]*c|a" "aaaaaaaa b"
+  )
+
+// A search with too few steps says so. It never says that there is no match, and the next
+// one starts as if it had not been.
+let ends : () -> () / alloc, fail oom, fail problem, log, state, diverge :=
+  | () -> (
+    together 30 "a" "aaaaaaaaaaaaaaaaaaaa";
+    together 60 "a" "aaaaaaaaaaaaaaaaaaaa";
+    in_steps 100000 "(a|a)*b" "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+    in_steps 100000 "(a|a)*b" "aaaaa";
+    in_steps 0      ""        "";
+    in_steps 20 "(?=(a*)*b)a|a(c)" "aac";
+    in_steps 40 "(?=(a*)*b)a|a(c)" "aac";
+    only "a|ab"    "ab";
+    only "b"       "ab";
+    only "(?<=a)b" "b";
+    only "(a|a)*b" "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+  )
+
+// Where an expression is wrong.
+let refused : () -> () / alloc, fail oom, log, state, diverge :=
+  | () -> (
+    show raw "\1(a)"    "";
+    show raw "(a\1)"    "";
+    show raw "(a)\2"    "";
+    show raw "a\k<x>"   "";
+    show raw "(a)\k<x>" "";
+    show raw "a\k"      "";
+    show "a(?=b"        "";
+    show "a(?<b"        "";
+    show "((a{1000}){1000}){1000}" ""
+  )
+
+let show : str -> str -> () / alloc, fail oom, log, state, diverge :=
+  | form text -> match with (attempt problem) (shown form text) with
+    | ok _    -> ()
+    | err why -> println "${form}: ${backtrack.message why}"
+
+let shown : str -> str -> () / alloc, fail oom, fail problem, log, state, diverge :=
+  | form text -> (
+    let x := mut (backtrack.parse_in r form);
+    println "${form} on ${text}:${all 10000 text x}"
+  )
+
+let all : u32 -> str -> mut expression -> string / alloc, fail oom, state, diverge :=
+  | steps text x -> (
+    let page := mut (builder.empty_in r);
+    match with (attempt out_of_steps) (every steps text x page) with
+      | ok _  -> builder.text page
+      | err _ -> "${builder.view page} too few steps"
+  )
+
+let every :
+  u32 -> str -> mut expression -> mut builder ->
+    () / alloc, fail oom, fail out_of_steps, state, diverge :=
+  | steps text x page -> each steps (backtrack.first steps text x) text x page
+
+let each :
+  u32 -> option hit -> str -> mut expression -> mut builder ->
+    () / alloc, fail oom, fail out_of_steps, state, diverge :=
+  | _ none _ _ _ -> ()
+  | steps (some found) text x page -> (
+    each_group 0 (backtrack.groups x) page;
+    builder.add ";" page;
+    each steps (backtrack.after steps found text x) text x page
+  )
+
+let each_group :
+  u32 -> slice u32 -> mut builder -> () / alloc, fail oom, state, diverge :=
+  | n places page when 2 * n < slice.len places -> (
+    let line := match backtrack.group n places with
+      | some (from := from, to := to) -> " ${from}-${to}"
+      | none -> " none";
+    builder.add (string.view line) page;
+    each_group (n + 1) places page
+  )
+  | _ _ _ -> ()
+
+let in_steps :
+  u32 -> str -> str -> () / alloc, fail oom, fail problem, log, state, diverge :=
+  | steps form text -> (
+    let x := mut (backtrack.parse_in r form);
+    println "${form} in ${steps} steps:${all steps text x}, then${all 10000000 text x}"
+  )
+
+// All searches in a text have so many steps together.
+let together :
+  u32 -> str -> str -> () / alloc, fail oom, fail problem, log, state, diverge :=
+  | steps form text -> (
+    let x := mut (backtrack.parse_in r form);
+    match with (attempt out_of_steps) (backtrack.fold steps count 0 text x) with
+      | ok hits -> println "${form} in ${steps} steps together: ${hits} matches"
+      | err _   -> println "${form} in ${steps} steps together: too few steps"
+  )
+
+let count : u32 -> hit -> u32 :=
+  | hits _ -> hits + 1
+
+// Whether the whole text is a match.
+let only : str -> str -> () / alloc, fail oom, fail problem, log, state, diverge :=
+  | form text -> (
+    let x := mut (backtrack.parse_in r form);
+    match with (attempt out_of_steps) (backtrack.whole 10000 text x) with
+      | ok all -> println "${form} is ${text}: ${all}"
+      | err _  -> println "${form} is ${text}: too few steps"
+  )
+
+let in_form :
+  str -> str -> str ->
+    () / alloc, fail oom, fail out_of_steps, fail problem, log, state, diverge :=
+  | form words text -> (
+    let x    := mut (backtrack.parse_in r words);
+    let page := mut (builder.empty_in r);
+    backtrack.replace 10000 form text x page;
+    println (builder.text page)
+  )

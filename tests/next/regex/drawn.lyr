@@ -1,0 +1,234 @@
+// Expressions and texts that a generator of numbers draws, for the programs that let an
+// engine search for them, and a hash of what it finds.
+let env.core.(
+  arith.(rem),
+  array.(slice),
+  bool.(bool, false, true),
+  effect.(diverge, fail, log, state),
+  failure.(oom),
+  mem.(alloc, arena, mut),
+  num.(u32, u64),
+  option.(none, some),
+  text.(str),
+)
+let env.std.(io.(println), text.builder, text.builder.(builder))
+
+// A line for each seed below 13. The function searches three texts for an expression and
+// gives the number behind the last draw.
+let {pub} walk_from :
+  u32 -> (str -> u32 -> (u32, u64) -> (u32, (u32, u64)) / e) ->
+    () / alloc, fail oom, log, state, diverge, e :=
+  | seed searched when seed < 13 -> (
+    let (matches, h) := walk 100 (seed * 7919) (0, 7) searched;
+    println "${matches} ${h}";
+    walk_from (seed + 1) searched
+  )
+  | _ _ -> ()
+
+let walk :
+  u32 -> u32 -> (u32, u64) -> (str -> u32 -> (u32, u64) -> (u32, (u32, u64)) / e) ->
+    (u32, u64) / alloc, fail oom, state, diverge, e :=
+  | 0 _ so_far _ -> so_far
+  | n seed so_far searched -> (
+    let page  := mut (builder.empty_in r);
+    let after := expression 3 (next seed) page;
+    let (last, found) := searched (builder.view page) after so_far;
+    walk (n - 1) last found searched
+  )
+
+let r := arena 100000000
+
+let next : u32 -> u32 :=
+  | seed -> seed * 1664525 + 1013904223
+
+// A number below n.
+let below : u32 -> u32 -> u32 :=
+  | n seed when 0 < n -> rem (seed >> 12) n
+  | _ _               -> 0
+
+let {pub} expression :
+  u32 -> u32 -> mut builder -> u32 / alloc, fail oom, state, diverge :=
+  | depth seed page -> ways depth (row_of depth seed page) page
+
+let ways : u32 -> u32 -> mut builder -> u32 / alloc, fail oom, state, diverge :=
+  | depth seed page -> match below 3 seed with
+    | 0 -> (
+      builder.add "|" page;
+      ways depth (row_of depth (next seed) page) page
+    )
+    | _ -> next seed
+
+let row_of : u32 -> u32 -> mut builder -> u32 / alloc, fail oom, state, diverge :=
+  | depth seed page -> match below 20 seed with
+    | 0 -> next seed
+    | x -> items (rem x 4 + 1) depth (next seed) page
+
+let items : u32 -> u32 -> u32 -> mut builder -> u32 / alloc, fail oom, state, diverge :=
+  | 0 _ seed _ -> seed
+  | n depth seed page -> (
+    let more := match item depth seed page with
+      | (after, true) when below 3 after = 0 -> (
+        let which := below 12 (next after);
+        builder.add (count which) page;
+        next (next after)
+      )
+      | (after, _) -> next after;
+    items (n - 1) depth more page
+  )
+
+// The answer tells whether a count may stand behind the item.
+let item : u32 -> u32 -> mut builder -> (u32, bool) / alloc, fail oom, state, diverge :=
+  | depth seed page -> (
+    let after := next seed;
+    match below 22 seed with
+      | k when k < 9  -> drawn (letter     (below 10 after)) true  after page
+      | k when k < 11 -> drawn (class_text (below 16 after)) true  after page
+      | k when k < 13 -> drawn (place      (below 6  after)) false after page
+      | 21            -> drawn (flag       (below 4  after)) false after page
+      | k when 0 < depth ∧ k < 17 -> inside depth "("   after page
+      | k when 0 < depth ∧ k < 19 -> inside depth "(?:" after page
+      | _ when 0 < depth -> (
+        builder.add "(?" page;
+        builder.add (mode (below 6 after)) page;
+        inside depth ":" (next after) page
+      )
+      | _                -> drawn (other (below 4 after)) true after page
+  )
+
+let drawn :
+  str -> bool -> u32 -> mut builder -> (u32, bool) / alloc, fail oom, state, diverge :=
+  | text may seed page -> (
+    builder.add text page;
+    (next seed, may)
+  )
+
+let inside :
+  u32 -> str -> u32 -> mut builder -> (u32, bool) / alloc, fail oom, state, diverge :=
+  | depth open seed page -> (
+    builder.add open page;
+    let after := expression (depth - 1) seed page;
+    builder.add ")" page;
+    (after, true)
+  )
+
+// A text of up to 13 characters.
+let {pub} text_of : u32 -> mut builder -> u32 / alloc, fail oom, state, diverge :=
+  | seed page -> glyphs (below 14 seed) (next seed) page
+
+let glyphs : u32 -> u32 -> mut builder -> u32 / alloc, fail oom, state, diverge :=
+  | 0 seed _    -> seed
+  | n seed page -> (
+    builder.add (glyph (below 16 seed)) page;
+    glyphs (n - 1) (next seed) page
+  )
+
+// The places of a match and of its groups.
+let {pub} each_place : u32 -> u64 -> slice u32 -> u64 / diverge :=
+  | n h places when n < slice.len places ->
+    each_place (n + 1) (taken h (u64 places[n])) places
+  | _ h _ -> h
+
+let {pub} taken : u64 -> u64 -> u64 :=
+  | h x -> h * 1099511628211 + x
+
+let {pub} with_part : u64 -> str -> u64 / diverge :=
+  | h part -> hash_of 0 (taken h 256) part
+
+let {pub} hash_of : u32 -> u64 -> str -> u64 / diverge :=
+  | at h text -> match str.get at text with
+    | some byte -> hash_of (at + 1) (taken h (u64 byte)) text
+    | none      -> h
+
+// What an expression is made of.
+let letter : u32 -> str :=
+  | 0 -> "a"
+  | 1 -> "b"
+  | 2 -> "c"
+  | 3 -> "a"
+  | 4 -> "b"
+  | 5 -> "é"
+  | 6 -> "か"
+  | 7 -> "_"
+  | 8 -> "1"
+  | _ -> " "
+
+let class_text : u32 -> str :=
+  | 0  -> "."
+  | 1  -> "\\d"
+  | 2  -> "\\w"
+  | 3  -> "\\s"
+  | 4  -> "\\D"
+  | 5  -> "\\W"
+  | 6  -> "\\S"
+  | 7  -> "[ab]"
+  | 8  -> "[^a]"
+  | 9  -> "[b-é]"
+  | 10 -> "[^b-か]"
+  | 11 -> "[[:alpha:]1]"
+  | 12 -> "[\\w-]"
+  | 13 -> "[あ-ん]"
+  | 14 -> "[^a-c\\n]"
+  | _  -> "[\\x{80}-\\x{10ffff}]"
+
+let place : u32 -> str :=
+  | 0 -> "^"
+  | 1 -> "\$"
+  | 2 -> "\\b"
+  | 3 -> "\\B"
+  | 4 -> "\\A"
+  | _ -> "\\z"
+
+let flag : u32 -> str :=
+  | 0 -> "(?i)"
+  | 1 -> "(?m)"
+  | 2 -> "(?s)"
+  | _ -> "(?-m)"
+
+let mode : u32 -> str :=
+  | 0 -> "i"
+  | 1 -> "m"
+  | 2 -> "s"
+  | 3 -> "im"
+  | 4 -> "-i"
+  | _ -> "s-m"
+
+let other : u32 -> str :=
+  | 0 -> "a"
+  | 1 -> "b"
+  | 2 -> "A"
+  | _ -> "B"
+
+let count : u32 -> str :=
+  | 0  -> "*"
+  | 1  -> "+"
+  | 2  -> "?"
+  | 3  -> "*?"
+  | 4  -> "+?"
+  | 5  -> "??"
+  | 6  -> "{2}"
+  | 7  -> "{0,2}"
+  | 8  -> "{1,3}?"
+  | 9  -> "{2,}"
+  | 10 -> "{0}"
+  | _  -> "{0,}?"
+
+// What a text is made of.
+let glyph : u32 -> str :=
+  | 0  -> "a"
+  | 1  -> "b"
+  | 2  -> "a"
+  | 3  -> "b"
+  | 4  -> "c"
+  | 5  -> "A"
+  | 6  -> "B"
+  | 7  -> "é"
+  | 8  -> "か"
+  | 9  -> "ん"
+  | 10 -> "_"
+  | 11 -> "1"
+  | 12 -> " "
+  | 13 -> "\n"
+  | 14 -> "-"
+  | _  -> "😀"
+
+let env.module := env.drawn

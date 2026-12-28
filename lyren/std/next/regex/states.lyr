@@ -14,7 +14,7 @@ let env.core.(
   effect.(diverge, fail, state),
   failure.(oom),
   mem.(alloc, mut, provider, ref),
-  num.(u8, u32, u64),
+  num.(u32, u64, u8),
   option.(none, some),
   result.(err, ok),
   text.(bytes),
@@ -23,11 +23,10 @@ let env.std.(
   hash, hash_map,
   hash_map.(hash_map),
   regex.code.(
-    accepts, class_of, code, done, fork, into_at, kind_of, note, pass, step_at, take
+    accepts, class_of, code, done, fork, holds, into_at, kind_at, kind_before, kind_of,
+    note, pass, probe, push, step_at, take
   ),
-  regex.tree.(
-    edge, line_end, line_start, no_word_edge, text_end, text_start, word_edge
-  ),
+  regex.tree.(edge),
   vec,
 )
 
@@ -47,6 +46,7 @@ let {pub} table := (
 // next. next is the state that is being made and todo what the walk has to come back to.
 let {pub} machine := (
   code  : code,
+  stops : bool,
   table : table,
   marks : vec u32,
   time  : u32,
@@ -91,12 +91,21 @@ let {pub} machine_in : provider -> code -> machine / alloc, fail oom, state, div
     vec.grow (2 * steps) (| (_ : u32) -> 0) marks;
     machine (
       code  := c,
+      stops := true,
       table := t,
       marks := marks,
       time  := 0,
       todo  := vec.empty_in p (),
       next  := vec.empty_in p ()
     )
+  )
+
+// Whether a match keeps the machine from going the ways behind it, as a search wants it.
+// One that goes on finds where any match ends.
+let {pub} stop_at_match : bool -> mut machine -> () / alloc, fail oom, state, diverge :=
+  | stops m -> (
+    m.stops := stops;
+    clear m.code.width m.table
   )
 
 // Forget all states but the first one.
@@ -110,11 +119,6 @@ let clear : u32 -> mut table -> () / alloc, fail oom, state, diverge :=
     vec.grow starts (| (_ : u32) -> unknown) t.rows
   )
 
-let {pub} push : u32 -> mut (vec u32) -> () / alloc, fail oom, state :=
-  | x xs -> match vec.push x xs with
-    | ok _  -> ()
-    | err _ -> fail (oom ())
-
 // The end of the first match from an offset on, or nowhere. Of those that start first it
 // is the one that an engine would find that tries one way after another. If it may not
 // start later, only a match at this offset counts.
@@ -126,18 +130,9 @@ let {pub} end_from :
     forward start at nowhere data m
   )
 
-// What an edge asks for on the two sides of an offset.
-let {pub} kind_before : u32 -> bytes -> ref code -> u32 :=
-  | 0 _ _     -> 0
-  | at data c -> kind_at (at - 1) data c
-
-let {pub} kind_at : u32 -> bytes -> ref code -> u32 :=
-  | at data c when at < slice.len data -> kind_of (class_of data[at] c) c
-  | _ _ _ -> 0
-
 // A state of the machine that goes forward starts with twice what an edge asks for
 // before it, and one more while a match may still start at a later place.
-let begin_forward :
+let {pub} begin_forward :
   bool -> u32 -> mut machine -> u32 / alloc, fail oom, state, diverge :=
   | later before m -> (
     let head := match later with
@@ -214,7 +209,8 @@ let entry : bytes -> slice u32 -> u32 -> u8 -> u32 :=
 
 // The entry of a state and a class, which is made if nobody has asked for it before. If
 // the table starts anew for that, the state has no row there any more.
-let step_forward : u32 -> u32 -> mut machine -> u32 / alloc, fail oom, state, diverge :=
+let {pub} step_forward :
+  u32 -> u32 -> mut machine -> u32 / alloc, fail oom, state, diverge :=
   | here class m -> match row_entry (here + class) m.table with
     | 0xffffffff -> (
       let turns := m.table.turns;
@@ -254,11 +250,17 @@ let made_forward : u32 -> u32 -> mut machine -> u32 / alloc, fail oom, state, di
           put_word 0 (2 * kind_of class m.code + 1) m.next;
           vec.truncate 0 m.todo;
           push m.code.entry m.todo;
-          try_ways sides class m
+          try_ways false sides class m
         );
     match found with
       | true  -> put_word 0 (2 * kind_of class m.code) m.next
       | false -> ();
+    match m.stops with
+      | true  -> ()
+      | false -> (
+        vec.truncate 1 m.next;
+        in_order 0 m
+      );
     let next := match (vec.len m.next, word_at 0 m.next & 1) with
       | (1, 0) -> 0
       | _      -> in_table m.code.width true m.next m.table;
@@ -267,6 +269,16 @@ let made_forward : u32 -> u32 -> mut machine -> u32 / alloc, fail oom, state, di
       | (false, 0) -> finished
       | _          -> next
   )
+
+// The steps of the next state again, by their numbers.
+let in_order : u32 -> mut machine -> () / alloc, fail oom, state, diverge :=
+  | n m when n < vec.len m.code.steps -> (
+    match word_at (n + vec.len m.code.steps) m.marks with
+      | time when time = m.time -> push n m.next
+      | _                       -> ();
+    in_order (n + 1) m
+  )
+  | _ _ -> ()
 
 // Where the word for a state stands.
 let set_of : u32 -> u32 -> ref table -> u32 :=
@@ -284,15 +296,19 @@ let put_word : u32 -> u32 -> mut (vec u32) -> () / state :=
   | _ _ _ -> ()
 
 // Whether a match ends here, on the way of one of the steps from a place on. What is
-// behind such a step does not count any more.
+// behind such a step does not count any more if the machine stops there.
 let try_all :
   u32 -> u32 -> (u32, u32) -> u32 -> mut machine ->
     bool / alloc, fail oom, state, diverge :=
   | n stop sides class m when n < stop -> (
     vec.truncate 0 m.todo;
     push (word_at n m.table.sets) m.todo;
-    match try_ways sides class m with
-      | true  -> true
+    match try_ways false sides class m with
+      | true when m.stops -> true
+      | true  -> (
+        let _ := try_all (n + 1) stop sides class m;
+        true
+      )
       | false -> try_all (n + 1) stop sides class m
   )
   | _ _ _ _ _ -> false
@@ -300,30 +316,32 @@ let try_all :
 // Follow the last step to do and what it leads to, the first way first, up to the steps
 // that take a byte. One that takes this class leads into the next state.
 let try_ways :
-  (u32, u32) -> u32 -> mut machine -> bool / alloc, fail oom, state, diverge :=
-  | sides class m -> match vec.pop m.todo with
-    | none   -> false
+  bool -> (u32, u32) -> u32 -> mut machine -> bool / alloc, fail oom, state, diverge :=
+  | found sides class m -> match vec.pop m.todo with
+    | none   -> found
     | some n -> match is_new n m with
-      | false -> try_ways sides class m
+      | false -> try_ways found sides class m
       | true  -> match step_at n m.code with
-        | done -> true
+        | done when m.stops -> true
+        | done              -> try_ways true sides class m
         | take (bytes, next)   -> (
           lead_to bytes next class m;
-          try_ways sides class m
+          try_ways found sides class m
         )
         | fork (first, second) -> (
           push second m.todo;
           push first  m.todo;
-          try_ways sides class m
+          try_ways found sides class m
         )
         | note (_, next)    -> (
           push next m.todo;
-          try_ways sides class m
+          try_ways found sides class m
         )
         | pass (here, next) -> (
           pass_to here next sides m;
-          try_ways sides class m
+          try_ways found sides class m
         )
+        | probe _ -> try_ways found sides class m
 
 // Start another walk. A number that comes again would find the marks of the walk that
 // had it before, so the marks start anew with the numbers.
@@ -370,23 +388,6 @@ let lead_to : u32 -> u32 -> u32 -> mut machine -> () / alloc, fail oom, state :=
 let pass_to : edge -> u32 -> (u32, u32) -> mut machine -> () / alloc, fail oom, state :=
   | here next sides m when holds here sides -> push next m.todo
   | _ _ _ _ -> ()
-
-// Whether an edge is between what stands on the two sides. No place within a character
-// is one of any kind.
-let {pub} holds : edge -> (u32, u32) -> bool :=
-  | text_start (0, _) -> true
-  | text_end (_, 0)   -> true
-  | line_start (before, _) when before < 2 -> true
-  | line_end (_, after) when after < 2     -> true
-  | word_edge (2, 2)    -> false
-  | word_edge (2, _)    -> true
-  | word_edge (_, 2)    -> true
-  | no_word_edge (_, 4) -> false
-  | no_word_edge (2, 2) -> true
-  | no_word_edge (2, _) -> false
-  | no_word_edge (_, 2) -> false
-  | no_word_edge _      -> true
-  | _ _                 -> false
 
 // The state that next stands for, which is a new one if the table has none like it. A
 // full table starts anew if it may.
@@ -608,7 +609,8 @@ let sources :
           | true  -> todo_once source m
           | false -> ()
       )
-      | _               -> todo_once source m;
+      | probe _ -> ()
+      | _       -> todo_once source m;
     sources (n + 1) stop sides class m
   )
   | _ _ _ _ _ -> ()

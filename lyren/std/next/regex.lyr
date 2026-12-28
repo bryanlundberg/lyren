@@ -9,29 +9,32 @@ let env.core.(
   effect.(diverge, fail, state),
   failure.(oom),
   mem.(alloc, mut, provider, ref),
-  num.(u8, u32),
+  num.(u32, u8),
   option.(none, option, some),
   result.(err, ok),
   text.(str, string),
 )
 let env.std.(
   list.(cons, list, nil),
-  regex.code.(code, note, pass, step_at),
+  regex.code,
+  regex.code.(code),
   regex.flow, regex.groups,
   regex.groups.(walk),
-  regex.states,
+  regex.hits, regex.states,
   regex.states.(machine),
   regex.syntax, regex.tree,
-  regex.tree.(name, text_start, tree),
+  regex.tree.(name, regular),
   text.builder,
   text.builder.(builder),
   vec,
 )
 
+let {pub} env.std.regex.hits.(group, hit, part)
+
 let {pub} env.std.regex.tree.(
-  lone_close, lone_escape, mistake, name_twice, not_regular, nothing_to_repeat,
+  lone_close, lone_escape, message, mistake, name_twice, not_regular, nothing_to_repeat,
   open_class, open_group, problem, too_deep, too_large, unknown_class, unknown_escape,
-  unknown_group, wrong_count, wrong_range
+  unknown_group, unknown_reference, wrong_count, wrong_range
 )
 
 // An expression that is ready. Only parse_in makes one. What it holds lies in a vec of
@@ -50,51 +53,32 @@ let {pub} parts := (
   at_start : bool
 )
 
-// Where a match or a group starts and the offset behind it.
-let {pub} hit := (
-  from : u32,
-  to   : u32
-)
-
 // Read an expression. What it needs lies in the memory of the provider.
 let {pub} parse_in :
   provider -> str -> regex / alloc, fail oom, fail problem, state, diverge :=
   | p text -> (
-    let made := parts_of p (syntax.read p text);
-    hold p made
+    let t := syntax.read p regular text;
+    let c := flow.compile p t;
+    hold p t.names t.groups c
   )
 
-let parts_of :
-  provider -> tree -> parts / alloc, fail oom, fail problem, state, diverge :=
-  | p t -> (
-    let c        := flow.compile p t;
-    let at_start := starts_text c.entry c;
-    parts (
-      names    := t.names,
-      groups   := t.groups,
+// The expression for some steps. The modules beside this one make more of them.
+let {package} hold :
+  provider -> vec name -> u32 -> code -> regex / alloc, fail oom, state, diverge :=
+  | p names count c -> (
+    let at_start := code.starts_text c.entry c;
+    let inside   := mut (vec.empty_in p ());
+    let made     := parts (
+      names    := names,
+      groups   := count,
       machine  := states.machine_in p c,
       walk     := groups.walk_in p,
       at_start := at_start
-    )
-  )
-
-let hold : provider -> parts -> regex / alloc, fail oom, state :=
-  | p made -> (
-    let inside : vec parts := mut (vec.empty_in p ());
+    );
     match vec.push made inside with
       | ok _  -> regex (inside := inside, places := vec.empty_in p ())
       | err _ -> fail (oom ())
   )
-
-// Whether every match starts where the text does.
-let starts_text : u32 -> ref code -> bool / diverge :=
-  | n c -> match step_at n c with
-    | note (_, next)       -> starts_text next c
-    | pass (text_start, _) -> true
-    | _                    -> false
-
-let {pub} message : problem -> string :=
-  | x -> "${tree.told x.what} at offset ${x.at}"
 
 // The first match in a text.
 let {pub} first : str -> mut regex -> option hit / alloc, fail oom, state, diverge :=
@@ -114,7 +98,7 @@ let next_in : u32 -> str -> mut parts -> option hit / alloc, fail oom, state, di
     | true             -> here_in at text x
     | false -> (
       let data := str.bytes text;
-      let low  := whole_from 3 at text;
+      let low  := hits.whole_from 3 at text;
       match states.end_from true low data x.machine with
         | 0xffffffff -> none
         | end -> (
@@ -122,13 +106,6 @@ let next_in : u32 -> str -> mut parts -> option hit / alloc, fail oom, state, di
           some (hit (from := start, to := end))
         )
     )
-
-// The first offset from another one on at which a character starts or the text ends.
-let whole_from : u32 -> u32 -> str -> u32 :=
-  | 0 at _ -> at
-  | left at text -> match str.get at text with
-    | some byte when byte & 192 = 128 -> whole_from (left - 1) (at + 1) text
-    | _                               -> at
 
 // The match that starts at this offset and nowhere else.
 let {pub} here :
@@ -146,14 +123,10 @@ let here_in : u32 -> str -> mut parts -> option hit / alloc, fail oom, state, di
 // not count, so a loop over all matches comes to an end.
 let {pub} after :
   hit -> str -> mut regex -> option hit / alloc, fail oom, state, diverge :=
-  | (from := from, to := to) text x when from = to -> next (behind to text) text x
-  | (from := _, to := to) text x -> match next to text x with
-    | some (from := start, to := end) when (start = to) ∧ (end = to) ->
-      next (behind to text) text x
-    | found -> found
+  | found text x -> hits.after (from text) found text x
 
-let behind : u32 -> str -> u32 :=
-  | at text -> whole_from 3 (at + 1) text
+let from : str -> u32 -> mut regex -> option hit / alloc, fail oom, state, diverge :=
+  | text at x -> next at text x
 
 // Whether a match is somewhere in a text.
 let {pub} occurs : str -> mut regex -> bool / alloc, fail oom, state, diverge :=
@@ -175,16 +148,7 @@ let {pub} whole : str -> mut regex -> bool / alloc, fail oom, state, diverge :=
 let {pub} fold :
   (b -> hit -> b / e) -> b -> str -> mut regex ->
     b / alloc, fail oom, state, diverge, e :=
-  | step made text x -> folded step made (first text x) text x
-
-let folded :
-  (b -> hit -> b / e) -> b -> option hit -> str -> mut regex ->
-    b / alloc, fail oom, state, diverge, e :=
-  | _ made none _ _ -> made
-  | step made (some found) text x -> (
-    let next := step made found;
-    folded step next (after found text x) text x
-  )
+  | step made text x -> hits.fold (from text) step made text x
 
 // Give the parts between the matches to step in the same way. n matches make n + 1 parts,
 // some of them empty, but an empty match at the start or the end of the text cuts
@@ -192,36 +156,7 @@ let folded :
 let {pub} split :
   (b -> str -> b / e) -> b -> str -> mut regex ->
     b / alloc, fail oom, state, diverge, e :=
-  | step made text x -> parted step 0 made (first text x) text x
-
-let parted :
-  (b -> str -> b / e) -> u32 -> b -> option hit -> str -> mut regex ->
-    b / alloc, fail oom, state, diverge, e :=
-  | step from made none text _ -> step made (between from (str.len text) text)
-  | step from made (some found) text x -> (
-    let (from := start, to := end) := found;
-    match start with
-      | _ when cuts_nothing start end text ->
-        parted step from made (after found text x) text x
-      | _ -> (
-        let next := step made (between from start text);
-        parted step end next (after found text x) text x
-      )
-  )
-
-let cuts_nothing : u32 -> u32 -> str -> bool :=
-  | 0 0 _ -> true
-  | start end text when start < end -> false
-  | start _ text -> decide_bool (start = str.len text)
-
-// What a match or a group has found.
-let {pub} part : hit -> str -> str :=
-  | (from := from, to := to) text -> between from to text
-
-let between : u32 -> u32 -> str -> str :=
-  | from to text -> match str.slice from to text with
-    | ok found -> found
-    | err _    -> ""
+  | step made text x -> hits.split (from text) step made text x
 
 // The groups of a match in this text, for group.
 let {pub} groups_of :
@@ -239,19 +174,6 @@ let fill_in :
   hit -> str -> mut parts -> mut (vec u32) -> () / alloc, fail oom, state, diverge :=
   | (from := from, to := to) text x places ->
     groups.fill (x.groups + 1) from to (str.bytes text) x.machine x.walk places
-
-// Where the group with a number stands, or none if it took no part. Group 0 is the
-// match.
-let {pub} group : u32 -> slice u32 -> option hit :=
-  | n found -> group_at (2 * n) found
-
-let group_at : u32 -> slice u32 -> option hit :=
-  | at found when at < slice.len found ∧ at + 1 < slice.len found -> (
-    match found[at + 1] with
-      | 0xffffffff -> none
-      | to         -> some (hit (from := found[at], to := to))
-  )
-  | _ _ -> none
 
 // What the groups of the first match have found, in their order. A group that took no
 // part has found the empty text.
@@ -289,92 +211,23 @@ let {pub} count : ref regex -> u32 :=
 // A group that took no part, or that is none, stands for nothing.
 let {pub} replace :
   str -> str -> mut regex -> mut builder -> () / alloc, fail oom, state, diverge :=
-  | form text x page -> replaced 0 (first text x) form text x page
+  | form text x page -> match hits.has_dollar form with
+    | true  -> hits.replace (from text) (groups_in form text) text x page
+    | false -> hits.replace (from text) (alone form) text x page
 
-let replaced :
-  u32 -> option hit -> str -> str -> mut regex -> mut builder ->
+let groups_in :
+  str -> str -> hit -> mut regex -> mut builder ->
     () / alloc, fail oom, state, diverge :=
-  | from none _ text _ page -> builder.add (between from (str.len text) text) page
-  | from (some found) form text x page -> (
-    let (from := start, to := end) := found;
-    builder.add (between from start text) page;
-    match dollar_from 0 form with
-      | at when at < str.len form -> (
-        fill_groups found text x;
-        filled 0 at form text x page
-      )
-      | _                         -> builder.add form page;
-    replaced end (after found text x) form text x page
+  | form text found x page -> (
+    fill_groups found text x;
+    match 0 < vec.len x.inside with
+      | true  -> hits.write form text x.inside[0].names (vec.view x.places) page
+      | false -> ()
   )
 
-// The offset of the next dollar, or the end.
-let dollar_from : u32 -> str -> u32 / diverge :=
-  | at form -> match str.get at form with
-    | none -> at
-    | some byte when byte = 0x24 -> at
-    | some _ -> dollar_from (at + 1) form
-
-// Add what stands for a match from an offset on. The next dollar is at at.
-let filled :
-  u32 -> u32 -> str -> str -> ref regex -> mut builder ->
-    () / alloc, fail oom, state, diverge :=
-  | from at form text x page when at < str.len form -> (
-    builder.add (between from at form) page;
-    let (end, piece) := piece_at (at + 1) form x;
-    match piece with
-      | words   -> builder.add (between at end form) page
-      | dollar  -> builder.add "$" page
-      | nothing -> ()
-      | of_group n -> (
-        match group n (vec.view x.places) with
-          | some found -> builder.add (part found text) page
-          | none       -> ()
-      );
-    filled end (dollar_from end form) form text x page
-  )
-  | from _ form _ _ page -> builder.add (between from (str.len form) form) page
-
-let piece := (
-  | words
-  | dollar
-  | nothing
-  | of_group u32
-)
-
-// What a dollar in front of an offset stands for, and where the text goes on.
-let piece_at : u32 -> str -> ref regex -> (u32, piece) / diverge :=
-  | at form x -> match str.get at form with
-    | none -> (at, words)
-    | some byte when byte = 0x24 -> (at + 1, dollar)
-    | some byte when byte = 0x3c -> (
-      match closed_from (at + 1) form with
-        | end when end < str.len form -> (
-          let name := between (at + 1) end form;
-          match number_of name x with
-            | some n -> (end + 1, of_group n)
-            | none   -> (end + 1, nothing)
-        )
-        | _                           -> (at, words)
-    )
-    | some byte when 0x30 ≤ byte ∧ byte ≤ 0x39 -> number_at 0 at form
-    | some _ -> (at, words)
-
-let closed_from : u32 -> str -> u32 / diverge :=
-  | at form -> match str.get at form with
-    | none -> at
-    | some byte when byte = 0x3e -> at
-    | some _ -> closed_from (at + 1) form
-
-// The number whose digits go on at an offset. No expression has 100,000 groups.
-let number_at : u32 -> u32 -> str -> (u32, piece) / diverge :=
-  | n at form -> match str.get at form with
-    | some byte when 0x30 ≤ byte ∧ byte ≤ 0x39 -> (
-      let more := match n < 100000 with
-        | true  -> n * 10 + u32 (byte - 0x30)
-        | false -> n;
-      number_at more (at + 1) form
-    )
-    | _                                        -> (at, of_group n)
+let alone :
+  str -> hit -> mut regex -> mut builder -> () / alloc, fail oom, state, diverge :=
+  | form _ _ page -> builder.add form page
 
 // Add the expression that matches this text alone to a page.
 let {pub} escape : str -> mut builder -> () / alloc, fail oom, state, diverge :=
@@ -383,9 +236,9 @@ let {pub} escape : str -> mut builder -> () / alloc, fail oom, state, diverge :=
 let escaped :
   u32 -> u32 -> str -> mut builder -> () / alloc, fail oom, state, diverge :=
   | from at text page -> match str.get at text with
-    | none -> builder.add (between from at text) page
+    | none -> builder.add (hits.between from at text) page
     | some byte when has_meaning byte -> (
-      builder.add (between from at text) page;
+      builder.add (hits.between from at text) page;
       builder.add "\\" page;
       escaped at (at + 1) text page
     )
