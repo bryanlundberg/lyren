@@ -64,6 +64,12 @@ value (2, 2, 7, 11)
   [temporaries.lyr](../.x/tests/ownership/places/temporaries.lyr), whose only push goes
   through `id xs`: a function of one clause whose result is a letter that one input
   writes, see `meet_through` in [open_vecs.lyr](open_vecs.lyr).
+- **Partial application.** In `(change (vec.empty_in r ())) rows[i]`,
+  `change : a -> mut a -> a / state` holds the empty vec. Its element type
+  can still come from `rows[i]`. The [function value](arrows.lyr) keeps
+  the binding of `a` open until that argument arrives.
+  [vec_grouped](../../tests/compiler/placement/values/vec_grouped.lyr)
+  checks the lengths of the old vec and its replacement.
 - **Growing.** A push takes the element, then lends the vec. A full vec of the
   capacity c asks its provider for 2c slots at once, and an empty one for 1. The new
   buffer is there before the old one goes, so a refused push changes nothing. An arena

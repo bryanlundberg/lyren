@@ -291,9 +291,10 @@ let fill_known : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
 let settle_function : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
   | g b ty row at -> (
     let code := shape_code g ty;
+    let held := supplied_count g ty;
     match true with
       | _ when generation_failed g -> drop_row g row
-      | _ when lacks_input g b row (first_input g b code) -> (
+      | _ when lacks_input g b row (first_input g b code) held -> (
         let draft := held_again g b ty row at;
         let _     := keep_known g draft (row_record row) 0;
         let _     := drop_row g row;
@@ -307,9 +308,10 @@ let settle_function : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
       )
   )
 
-// Whether the type of some input from pattern on is still open.
-let lacks_input : bytes -> bytes -> u32 -> u32 -> bool :=
-  | g b row pattern -> (
+// Whether an input from pattern on is still open. The first held inputs
+// have their arguments already. Only a later argument can refine a vec.
+let lacks_input : bytes -> bytes -> u32 -> u32 -> u32 -> bool :=
+  | g b row pattern held -> (
     let written := match pattern with
       | 0 -> 0
       | _ -> input_written b pattern;
@@ -318,15 +320,29 @@ let lacks_input : bytes -> bytes -> u32 -> u32 -> bool :=
       | _ when open_input b pattern -> waits_input g b row pattern
       | 0 -> match written with
         | 0 -> false
-        | _ -> waits_input g b row pattern
+        | _ when waits_input g b row pattern -> true
+        | _ when 0 < held -> false
+        | _               -> waits_for_elements g b row written
       | _ -> match binds_parameter b (aliased_arrow g b written) with
         | true  -> kept_type g b row (pattern + 1) = 0
         | false -> opposite (resolved g b (kept_type g b row (pattern + 1)));
     match true with
       | _ when pattern = 0 -> false
       | _ when open        -> true
-      | _                  -> lacks_input g b row (next_sibling b pattern)
+      | _ when 0 < held    -> lacks_input g b row (next_sibling b pattern) (held - 1)
+      | _                  -> lacks_input g b row (next_sibling b pattern) 0
   )
+
+// In (change (vec.empty_in r ())) xs[i], the mut a input can still tell
+// us the element type of a. Keep the row for match_type at the next call.
+// The vec rule matches a type with itself only for an unknown element.
+let waits_for_elements : bytes -> bytes -> u32 -> u32 -> bool :=
+  | g b row written -> match generic_part g b written with
+    | 0    -> false
+    | name -> (
+      let ty := found_type g b row name;
+      takes_vec g ty ty
+    )
 
 // The value of an instance holds the words that the open function did.
 let instance_type : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
