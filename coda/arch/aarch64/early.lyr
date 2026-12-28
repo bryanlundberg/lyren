@@ -35,21 +35,21 @@ let env.package.arch.forms
 
 let env.package.arch.alike
 
+let env.package.arch.candidates
+
 let env.package.arch.wides
 
 let env.package.arch.behind.(price)
 
 let env.package.machine.upward
 
-let most_blocks   := 1024
+let most_blocks := 1024
 
-let most_steps    := 65536
+let most_steps  := 65536
 
-let most_backs    := 256
+let most_backs  := 256
 
-let most_ways     := 4096
-
-let most_literals := 32
+let most_ways   := 4096
 
 // How many registers the literals of one loop can take. A call leaves fifteen of those for
 // words to the function and 21 of those for floats.
@@ -77,14 +77,6 @@ let back : u32 -> u32 :=
   | i -> tables.lists + 4096 + 4 * i
 
 let back_count := tables.lists + 5120
-
-// Each number of a loop has one more than the literal that stands for it, whether it is
-// for a float, how deep its deepest use is, and how many instructions its uses take. A
-// number that moves has none left.
-let row : u32 -> u32 :=
-  | k -> tables.lists + 5124 + 8 * k
-
-let row_count := tables.lists + 5380
 
 // Whether a way leads back to a block, and the newest way into it, or 0.
 let headed : u32 -> u32 :=
@@ -443,7 +435,7 @@ let settle : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | b reached head to k stop span -> match all_after b reached head to k stop with
     | false -> 0
     | true  -> (
-      let _      := cells.store b row_count 0;
+      let _      := candidates.begin b;
       let _      := each_block b reached head to false k stop;
       let taken  := cells.load b entries;
       let room   := (most_entries - taken) / span;
@@ -516,7 +508,7 @@ let each : bytes -> u32 -> u32 -> u32 -> bool -> u32 -> u32 -> u32 :=
 
 let seen : bytes -> u32 -> u32 -> u32 -> bool -> u32 -> u32 -> u32 :=
   | b head to n ends place v -> match ends with
-    | true  -> redirect b place v
+    | true  -> candidates.redirect b place v
     | false -> match busy b with
       | false -> used b to n v
       | true  -> match in_each_turn b head n 0 with
@@ -545,12 +537,6 @@ let is_free_in : bytes -> u32 -> u32 -> bool :=
       | 0 -> true
       | m -> m = head + 1
 
-// 1 for the literal of a float.
-let side : bytes -> u32 -> u32 :=
-  | b v -> match homes.type b v |> marks.kind_of with
-    | 0 -> 0
-    | _ -> 1
-
 // How many instructions a use of a literal takes, or 0 if the loop gains nothing from a
 // register. A short float still takes an fmov each turn. Leave zero to the encoder.
 let cost : bytes -> u32 -> u32 :=
@@ -570,49 +556,12 @@ let cost : bytes -> u32 -> u32 :=
           | _   -> 1
   )
 
-// The row of the number of a literal, which is the first free one if there is none.
-let row_of : bytes -> u32 -> u32 -> u32 :=
-  | b v k -> match k with
-    | _ when k = cells.load b row_count -> k
-    | _ -> match cells.load b (row k + 2) = side b v with
-      | false -> row_of b v (k + 1)
-      | true  -> match alike.is_equal b (cells.load b (row k) - 1) v with
-        | true  -> k
-        | false -> row_of b v (k + 1)
-
 let used : bytes -> u32 -> u32 -> u32 -> u32 :=
   | b to n v -> match cost b v with
     | 0    -> 0
     | more -> match upward.can_go b (constants.definition b v) to with
       | false -> 0
-      | true  -> match row_of b v 0 with
-        | k when k = most_literals -> 0
-        | k -> (
-          let _ := start b k v;
-          cells.load b (depth n) |> note b k more
-        )
-
-// Begin row k for the literal v, unless there is one.
-let start : bytes -> u32 -> u32 -> u32 :=
-  | b k v -> match k with
-    | _ when k < cells.load b row_count -> 0
-    | _ -> (
-      let _ := cells.store b (row k) (v + 1);
-      let _ := side b v |> cells.store b (row k + 2);
-      let _ := cells.store4 b (row k + 4) 0;
-      cells.store b row_count (k + 1)
-    )
-
-let note : bytes -> u32 -> u32 -> u32 -> u32 :=
-  | b k more deep -> (
-    let _ := match cells.load b (row k + 4) < deep with
-      | false -> 0
-      | true  -> cells.store b (row k + 4) deep;
-    let saves := cells.load b (row k + 6);
-    match saves + more < 65536 with
-      | false -> 0
-      | true  -> cells.store b (row k + 6) (saves + more)
-  )
+      | true  -> cells.load b (depth n) |> candidates.offer b v more
 
 // Take the numbers of the deepest loops first and then those that take the most there, up
 // to so many. Return how many there are.
@@ -620,46 +569,9 @@ let take : bytes -> u32 -> u32 -> u32 -> u32 :=
   | b to for_floats left -> match left with
     | 0 -> 0
     | _ when upward.total b = upward.most -> 0
-    | _ -> match best b for_floats 0 most_literals with
-      | k when k = most_literals -> 0
-      | k -> (
-        let _ := cells.store b (row k + 6) 0;
-        let _ := upward.send b (cells.load b (row k) - 1) to;
+    | _ -> match candidates.next b for_floats (needed b) with
+      | 0 -> 0
+      | v -> (
+        let _ := upward.send b (v - 1) to;
         1 + take b to for_floats (left - 1)
       )
-
-let best : bytes -> u32 -> u32 -> u32 -> u32 :=
-  | b for_floats k found -> match k with
-    | _ when k = cells.load b row_count -> found
-    | _ -> (
-      let next := match cells.load b (row k + 6) with
-        | 0 -> found
-        | gain when gain < needed b -> found
-        | _ -> match cells.load b (row k + 2) = for_floats with
-          | true  -> first_of b k found
-          | false -> found;
-      best b for_floats (k + 1) next
-    )
-
-let first_of : bytes -> u32 -> u32 -> u32 :=
-  | b k found -> match found with
-    | _ when found = most_literals -> k
-    | _ -> match is_before b k found with
-      | true  -> k
-      | false -> found
-
-let is_before : bytes -> u32 -> u32 -> bool :=
-  | b k j -> (
-    let deep  := cells.load b (row k + 4);
-    let other := cells.load b (row j + 4);
-    match deep with
-      | _ when deep = other -> cells.load b (row j + 6) < cells.load b (row k + 6)
-      | _                   -> other < deep
-  )
-
-let redirect : bytes -> u32 -> u32 -> u32 :=
-  | b place v -> match row_of b v 0 with
-    | k when k = cells.load b row_count -> 0
-    | k -> match cells.load b (row k + 6) with
-      | 0 -> cells.load b (row k) - 1 |> cells.store b place
-      | _ -> 0
