@@ -57,8 +57,17 @@ used to run out of fuel while writing the program from JSON
 end of each [streak](../../../../coda/arch/x64/README.md#streaks) once and counts
 values and instructions while measuring its cost. The test lets the lowerer
 choose its turns and compares the final programs from both formats. Only `f0`
-runs, so the output must be the low bytes of 1 through 4,096. The separate case
-of many sums live at once on the other processors remains open.
+runs, so the output must be the low bytes of 1 through 4,096.
+
+All six suites also lower [live_sums.lyr](../graph/live_sums.lyr) with the
+usual budget in both formats. Each of 60 functions checks ten groups of 100
+sums. All sums in a group are live before the first xor.
+Once all 128 slots for moving a word out of a register have been used,
+[the allocator](../../../../coda/machine/spots.lyr) used to search the registers
+and those slots again for each spill. That exhausted the lowerer in the other
+case of [#4066](https://github.com/ubugeeei-prod/lyren/issues/4066). Only
+`f0` runs. The xor of 1 through 100 is 100, so every check must pass and the
+program must return without writing anything.
 
 Two modules are about the [bound of the stack](../../../../coda/machine/README.md#the-bound-of-the-stack).
 [wide](../graph/modules/wide.json) nests as many calls as its room admits, which take more

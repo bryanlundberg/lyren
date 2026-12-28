@@ -334,6 +334,8 @@ let settle_both : bytes -> u32 -> u32 -> u32 -> u32 :=
         | registers.slot     _ -> settle b w (spot - 1)
   )
 
+let last_new := registers.first_slot + 127
+
 // A register instead of a slot, if another value there needs it less. The first register
 // that would do comes along.
 let better : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
@@ -342,8 +344,12 @@ let better : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
     | registers.register _ -> spot
     | registers.wide     _ -> spot
     | registers.slot     _ -> match seats.is_wide kind with
-      | false ->
-        lightest b i first bank.last_kept 0 (4 * weights.of b v) |> handed b spot
+      // Word slots fill from the front and stay used for the whole function.
+      // Once the last one that new_up can give has held a word, no register
+      // can change hands. Keep the free slot without searching for a victim.
+      | false -> match get (b, tables.used + last_new) with
+        | 1 -> spot
+        | _ -> lightest b i first bank.last_kept 0 (4 * weights.of b v) |> handed b spot
       | true  -> match first with
         | 1 -> (
           let last := bank.first_wide + bank.wides - 1;
@@ -429,14 +435,13 @@ let handed : bytes -> u32 -> u32 -> u32 :=
         )
     )
 
-// A slot that no value has had, or 0. A frame has at most 255 words, so there are not many
-// of these.
+// A slot that no value has had, or 0.
 let new_up : bytes -> u32 -> u32 :=
   | b spot -> match spot with
-    | _ when registers.first_slot + 127 < spot -> 0
-    | _ when bank.last_slot < spot             -> 0
-    | _ when get (b, tables.used + spot) = 0   -> spot
-    | _                                        -> new_up b (spot + 1)
+    | _ when last_new < spot                 -> 0
+    | _ when bank.last_slot < spot           -> 0
+    | _ when get (b, tables.used + spot) = 0 -> spot
+    | _                                      -> new_up b (spot + 1)
 
 // The same for a vector or, if two is 1, for a pair, which takes the slot in front of it as
 // well.
