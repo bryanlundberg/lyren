@@ -5,6 +5,10 @@ let env.core.num.(u32)
 let env.s0.mem.(bytes)
 let env.package.graph.cells
 
+let env.package.graph.code
+
+let env.package.graph.flow
+
 let env.package.graph.stand
 
 let env.package.graph.number
@@ -75,6 +79,35 @@ let {pub} compose : u32 -> u32 -> (u32, u32, u32) -> (u32, u32, u32) :=
     let (base, m, p) := inner;
     (base, scale * m, offset + scale * p)
   )
+
+// A single predecessor can send several different sets of arguments in
+// a switch. Use only a direct jump.
+let {pub} entry : bytes -> u32 -> u32 -> u32 :=
+  | b h way -> match way with
+    | 0            -> 0
+    | _ when h = 0 -> 0
+    | _ -> (
+      let at := flow.ending b (way - 1);
+      match code.operation b at with
+        | 23 when cells.load b (at + 2) = h -> at + 2
+        | _                                 -> 0
+    )
+
+// Replace a block input with its value on this edge. Keep the same
+// expression if there is no such input or the entry is ambiguous.
+let {pub} incoming : bytes -> u32 -> (u32, u32, u32) -> (u32, u32, u32) :=
+  | b edge outer -> match edge with
+    | 0 -> outer
+    | _ -> (
+      let (base, m, p) := outer;
+      let first := flow.first_value b (cells.load b edge);
+      match base - 1 - first with
+        | i when i < cells.load b (edge + 2) -> (
+          let seed := cells.load b (edge + 4 + 2 * i);
+          compose m p (form b seed)
+        )
+        | _                                  -> outer
+    )
 
 let {pub} distance := (
   | fixed u32

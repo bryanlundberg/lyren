@@ -473,6 +473,17 @@ In [stretched](stretched.lyr) `i4095` fills the recurrence table over
 32 loops. Both differences in the last loop are zero. With one more
 input, the first difference must still fold.
 
+[Seed ranges](modules/seed_ranges.coda) starts `slice` in `[0, 3]` and
+steps by 3 up to a limit in `[9, 16]`. Two to six turns put the companion
+at most at 25 in the body and at least at 13 on exit. In `back` the exit
+lies in `[1, 8]`. In `middle` the two extreme seeds reach the limit exactly
+but an intermediate seed wraps. Keep its trap and the underflow in `under`.
+In `related` the second index stays four times the first plus three, even
+across wrap. Check the difference with independent inputs in `offset` and
+two possible jumps from one switch in `choice`. The last two varying inputs
+in `j4052` share a seed and step. Their 42 width slots just fit. In `j4053`
+there is no room for all widths, so neither difference should fold.
+
 [Lane pairs](modules/lane_pairs.coda) starts two pointers from a common
 base. Check the emitted blocks for a distance of 16 bytes (no alias test)
 and 4 bytes (scalar). In `fork` one switch can supply either distance,

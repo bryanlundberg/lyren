@@ -54,6 +54,7 @@ let reserve : bytes -> u32 -> u32 -> u32 :=
     let count := bounds.lesser size (capacity - used);
     let start := series + 8 * (used + 1);
     let _     := cells.store b series (used + count);
+    let _     := cells.store b (row + 6) 0;
     let _     := cells.store b (row + 8) (used + 1);
     let _     := cells.store b (row + 10) count;
     cells.clear b start (start + 8 * count)
@@ -125,42 +126,29 @@ let bound : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
     )
 
 let counter : bytes -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
-  | b h v next k -> match notes.least b v with
-    | seed when seed = notes.greatest b v -> match affine.increment b v next with
-      | affine.fixed step -> limit b h seed step k
-      | affine.unknown    -> (0, 0)
-    | _                                   -> (0, 0)
+  | b h v next k -> match affine.increment b v next with
+    | affine.unknown    -> (0, 0)
+    | affine.fixed step -> (
+      let (low, high) := limit b h k;
+      bounds.turns (notes.least b v) (notes.greatest b v) step low high
+    )
 
 // A literal may be defined in the header. Any other bound must be
 // available on entry: another input's seed does not bound later visits.
-let limit : bytes -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
-  | b h seed step v -> match stand.is_i32_literal b v with
+let limit : bytes -> u32 -> u32 -> (u32, u32) :=
+  | b h v -> match stand.is_i32_literal b v with
     | true  -> (
       let n := stand.word_of b v;
-      turns seed step n n
+      (n, n)
     )
     | false -> (
       let k := stand.resolve b v;
       match stand.meaning_of k with
-        | stand.known -> turns seed step (stand.low b k) (stand.low b k)
+        | stand.known -> (stand.low b k, stand.low b k)
         | stand.other_value -> match homes.block b k with
           | block when block = h -> (0, 0)
-          | _ -> turns seed step (notes.least b k) (notes.greatest b k)
+          | _                    -> (notes.least b k, notes.greatest b k)
     )
-
-// The trip count is monotone in the limit until the first wrap. Prove
-// that the latest exit fits before using either endpoint.
-let turns : u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
-  | seed step low high -> (
-    let (n, _, _) := bounds.progression seed step high;
-    match n with
-      | 0                 -> (0, 0)
-      | _ when low = high -> (n, n)
-      | _ -> (
-        let (m, _, _) := bounds.progression seed step low;
-        (m, n)
-      )
-  )
 
 let inputs : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | b h v last at -> match v with
@@ -183,6 +171,31 @@ let slot : bytes -> u32 -> u32 -> u32 :=
     | _ when i < cells.load b (row + 10) -> series + 8 * (cells.load b (row + 8) + i)
     | _                                  -> 0
 
+// After guard has read the latch, its field names an optional slice for
+// seed widths. Take two widths per row from the same pool. Zero widths
+// describe fixed seeds, including those saved before the first varying one.
+let widths : bytes -> u32 -> u32 :=
+  | b row -> match cells.load b (row + 6) with
+    | 0 -> (
+      let used  := cells.load b series;
+      let need  := (cells.load b (row + 10) + 1) / 2;
+      let start := series + 8 * (used + 1);
+      match capacity - used < need with
+        | true  -> 0
+        | false -> (
+          let _ := cells.store b series (used + need);
+          let _ := cells.store b (row + 6) (used + 1);
+          let _ := cells.clear b start (start + 8 * need);
+          start
+        )
+    )
+    | i -> series + 8 * i
+
+let width : bytes -> u32 -> u32 -> u32 :=
+  | b row i -> match cells.load b (row + 6) with
+    | 0 -> 0
+    | k -> cells.load4 b (series + 8 * k + 4 * i)
+
 // Every visit gives seed + rounds * step modulo 2^32.
 let induction : bytes -> u32 -> u32 -> u32 -> u32 :=
   | b h v next -> match affine.increment b v next with
@@ -193,47 +206,95 @@ let induction : bytes -> u32 -> u32 -> u32 -> u32 :=
         let bits := value_facts.bits b v;
         let more := bit_facts.scale step (0, bounds.most);
         let _    := value_facts.save b v (bit_facts.sum bits more);
-        let at   := slot b (door h) (v - flow.first_value b h);
-        let seed := notes.least b v;
-        match at with
-          | 0 -> notes.define b v 0 bounds.most
-          | _ when seed = notes.greatest b v -> save b h at v seed step
-          | _                                -> notes.define b v 0 bounds.most
+        let i    := v - flow.first_value b h;
+        let row  := door h;
+        match slot b row i with
+          | 0  -> notes.define b v 0 bounds.most
+          | at -> save b row at i v step
       )
 
 let save : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | b h at v seed step -> (
-    let _ := cells.store4 b at seed;
-    let _ := cells.store4 b (at + 4) step;
-    match cells.load4 b (door h + 16) with
+  | b row at i v step -> (
+    let low  := notes.least    b v;
+    let high := notes.greatest b v;
+    let n    := cells.load4 b (row + 16);
+    let keep := match high - low with
+      | 0 -> true
+      | w -> match widths b row with
+        | 0 -> false
+        | p -> (
+          let _ := cells.store4 b (p + 4 * i) w;
+          true
+        );
+    let _ := match keep with
+      | false -> 0
+      | true  -> (
+        let _ := cells.store4 b at low;
+        cells.store4 b (at + 4) step
+      );
+    match n with
       | 0 -> notes.define b v 0 bounds.most
-      | n -> (
-        let (lo, hi) := bounds.span seed step 0 n;
+      | _ -> (
+        let (lo, hi) := bounds.span low high step 0 n;
         notes.define b v lo hi
       )
   )
 
-// Give each header its own turn variable, distinct from every SSA base.
-// Equal slopes cancel even if the trip count is unknown or an input wraps.
-let {pub} form : bytes -> u32 -> (u32, u32, u32) :=
-  | b v -> (
-    let (base, m, p) := affine.form b v;
-    match base with
-      | 0 -> (base, m, p)
-      | _ when cells.load b series = 0 -> (base, m, p)
-      | _ -> (
-        let h  := homes.block b (base - 1);
-        let at := match cells.load b (door h + 4) with
-          | 4 -> slot b (door h) (base - 1 - flow.first_value b h)
-          | _ -> 0;
-        match at with
-          | 0 -> (base, m, p)
-          | _ when cells.load4 b (at + 4) = 0 -> (base, m, p)
-          | _ -> (
-            let turn := places.value_room + 1 + h;
-            affine.compose m p (turn, cells.load4 b (at + 4), cells.load4 b at)
-          )
-      )
+// Locate a recurrence by the base of an affine form. A constant, a
+// non-input or a missing record cannot supply a nonzero step.
+let lookup : bytes -> u32 -> (u32, u32, u32) :=
+  | b base -> match base with
+    | 0 -> (0, 0, 0)
+    | _ -> (
+      let h  := homes.block b (base - 1);
+      let i  := base - 1 - flow.first_value b h;
+      let at := match cells.load b (door h + 4) with
+        | 4 -> slot b (door h) i
+        | _ -> 0;
+      match at with
+        | 0 -> (0, 0, 0)
+        | _ -> (h, at, cells.load4 b (at + 4))
+    )
+
+let {pub} difference : bytes -> u32 -> u32 -> affine.distance :=
+  | b x y -> (
+    let left  := affine.form b x;
+    let right := affine.form b y;
+    match affine.difference left right with
+      | affine.fixed k -> affine.fixed k
+      | affine.unknown -> match cells.load b series with
+        | 0 -> affine.unknown
+        | _ -> coupled b left right
+  )
+
+// Equal slopes on the same turn cancel modulo 2^32. For nonconstant
+// seeds, compare the expressions on the sole jump into the loop. Never
+// substitute an endpoint of an interval as though it were the seed.
+let coupled : bytes -> (u32, u32, u32) -> (u32, u32, u32) -> affine.distance :=
+  | b left right -> (
+    let (a, m, p) := left;
+    let (c, n, q) := right;
+    let (h, u, i) := lookup b a;
+    let (k, v, j) := lookup b c;
+    match i with
+      | 0            -> affine.unknown
+      | _ when j = 0 -> affine.unknown
+      | _ when h = k -> match m * i - n * j with
+        | 0 -> (
+          let row   := door h;
+          let first := flow.first_value b h + 1;
+          let wa    := width b row (a - first);
+          match bounds.greater wa (width b row (c - first)) with
+            | 0 -> affine.fixed (p + m * cells.load4 b u - q - n * cells.load4 b v)
+            | _ when cells.load b (row + 2) = 1 -> (
+              let edge := affine.entry b h (flow.parent b h + 1);
+              let x    := affine.incoming b edge left;
+              affine.difference x (affine.incoming b edge right)
+            )
+            | _                                 -> affine.unknown
+        )
+        | _ -> affine.unknown
+      | _            -> affine.unknown
   )
 
 // Called only for an edge whose switch still dominates this block.
@@ -250,23 +311,25 @@ let {pub} listen : bytes -> u32 -> u32 -> u32 -> u32 :=
         let start := series + 8 * cells.load b (at + 8);
         match kind with
           | _ when high = 0 -> 0
-          | 1               -> learn b first count start (cells.load4 b (at + 12)) high
-          | 2               -> learn b first count start 0 (high - 1)
-          | _               -> 0
+          | 1 -> learn b at first count start (cells.load4 b (at + 12)) high
+          | 2 -> learn b at first count start 0 (high - 1)
+          | _ -> 0
       )
       | _                             -> 0
   )
 
-let learn : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | b v left at first last -> match left with
+let learn : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b row v left at first last -> match left with
     | 0 -> 0
     | _ -> (
       let step := cells.load4 b (at + 4);
       let _    := match step with
         | 0 -> 0
         | _ -> (
-          let (lo, hi) := bounds.span (cells.load4 b at) step first last;
+          let low  := cells.load4 b at;
+          let high := low + width b row (cells.load b (row + 10) - left);
+          let (lo, hi) := bounds.span low high step first last;
           notes.learn b v lo hi notes.far
         );
-      learn b (v + 1) (left - 1) (at + 8) first last
+      learn b row (v + 1) (left - 1) (at + 8) first last
     )
