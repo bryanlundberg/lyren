@@ -90,11 +90,17 @@ in scope. It copies the other fields and uses the new record for subsequent
 reads of the same binder. A last write gives unit. A branch may choose the
 value on the right of an assignment.
 
-A unit-valued [match statement](matches.lyr) can update one record from the
-surrounding block. Each arm starts with the same binding and returns its
-last version. An arm without a write returns the incoming value. See
-`write_in_arm` and `branch_versions` in the [match cases](../../tests/compiler/modules/cases/matches.txt).
-The writer refuses a second outer record.
+A unit-valued [match statement](joins.lyr) can update records declared in
+the surrounding block. The writer collects the bindings that a direct field
+assignment or a helper call can update. It identifies each binding by its
+declaration, so a local of the same name inside an arm stays local.
+
+Each arm starts with the same incoming values. It returns the last version of
+each record, keeping the incoming value for a record it did not change. For
+one record the result is the record itself. For several, the writer uses the
+same order for each tuple and the pattern that receives it. The match runs
+once. See `two_arm_writes`, `record_order`, `shadowed_record` and
+`nested_records` in the [match cases](../../tests/compiler/modules/cases/matches.txt).
 
 A private `mut point -> () / state` helper can write fields of its single
 record parameter in its body block. In S0 the helper takes and returns a
@@ -172,8 +178,10 @@ other failure rows, patterns on texts and `new t with`. S0 has the
 [limits](../bootstrap/c0/core/README.md) of C0: 62 words in the frame of a function and
 48 levels of expressions. Inputs of more words end the writer with `limit bindings` and
 46 locals in a row are the most before `limit nesting`, each at the name of the
-declaration. The locals of a function and the arguments of its calls count too, and
-where only these pass a limit C0 refuses the written text.
+declaration. A match returning a product known to exceed 62 words gives
+`limit bindings` at the match. The locals of a function and the arguments
+of its calls count too, and where only these pass a limit C0 refuses the
+written text.
 
 ## Files
 
@@ -192,8 +200,9 @@ there and these.
 7. [expressions.lyr](expressions.lyr) writes expressions, operators and bindings.
 8. [calls.lyr](calls.lyr) writes calls and the forms of the prelude.
    [failures.lyr](failures.lyr) writes the two failures and their handlers.
-9. [records.lyr](records.lyr) writes constructions and reads fields.
-10. [matches.lyr](matches.lyr) writes matches.
+9. [records.lyr](records.lyr) writes constructions, field reads and updates.
+10. [matches.lyr](matches.lyr) writes matches. [joins.lyr](joins.lyr) carries
+    updated records out of their arms.
 11. [patterns.lyr](patterns.lyr) writes patterns, their tests and their names.
 12. [border.lyr](border.lyr) writes the checks of public functions.
 13. [limits.lyr](limits.lyr) looks for what C0 cannot read.

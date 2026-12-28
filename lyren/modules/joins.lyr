@@ -1,0 +1,168 @@
+// Each arm of a unit match returns the same records in the same order. A
+// single record needs no tuple. A private helper uses the same single result.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes)
+
+let arm_results : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b e o step start at -> (
+    let clauses := next_sibling b (first_child b step);
+    let arms    := first_child b clauses;
+    let results := collect_arms b e o arms start at 0;
+    let _       := check_width e (result_words b e o results) at;
+    results
+  )
+
+let collect_arms : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b e o arm start at results -> match arm with
+    | 0 -> results
+    | _ when elaborate_failed e -> 0
+    | _ -> (
+      let body  := unwrapped b (clause_body b arm);
+      let found := match node_kind b body with
+        | 10 -> collect_writes b e o (first_child b body) start at results
+        | _  -> results;
+      collect_arms b e o (next_sibling b arm) start at found
+    )
+
+// Only bindings from the immediately surrounding block can escape. Keep
+// the first write to each, using its target node to name the joined value.
+// The step itself names the value inside its arm.
+let collect_writes : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b e o step start at results -> match step with
+    | 0 -> results
+    | _ when elaborate_failed e -> 0
+    | _ -> (
+      let binder := step_record b e o step;
+      let found  := match true with
+        | _ when opposite (local_record b binder start at) -> results
+        | _ when has_result e o results binder             -> results
+        | _ -> save_result b e o binder (first_child b step) results;
+      collect_writes b e o (next_sibling b step) start at found
+    )
+
+// One row per active binding. Its index, counted from one, remains valid
+// while an arm shadows the spelling. A nested match can only collect bindings
+// of its own surrounding block, so its rows are disjoint from these.
+let save_result : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b e o binder fresh next -> (
+    let slot := find_local b e binder;
+    match slot with
+      | 0 -> unsupported e missing_expression (node_start b binder)
+      | _ when binding_name e (slot - 1) = binder -> (
+        let row := result_row slot;
+        let _   := store_word o row next;
+        let _   := store_word o (row + 4) (load_word o (named_row binder));
+        let _   := store_word o (row + 8) fresh;
+        slot
+      )
+      | _ -> unsupported e missing_expression (node_start b binder)
+  )
+
+let result_row : u32 -> u32 :=
+  | slot -> result_base + (slot - 1) * 12
+
+let has_result : bytes -> bytes -> u32 -> u32 -> bool :=
+  | e o slot binder -> match slot with
+    | 0 -> false
+    | _ when binding_name e (slot - 1) = binder -> true
+    | _ -> has_result e o (load_word o (result_row slot)) binder
+
+let result_words : bytes -> bytes -> bytes -> u32 -> u32 :=
+  | b e o slot -> match slot with
+    | 0 -> 0
+    | _ -> (
+      let binder := binding_name e (slot - 1);
+      let rest   := result_words b e o (load_word o (result_row slot));
+      words_of e o (node_type b e binder) 8 + rest
+    )
+
+let say_changes : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b e o step results at -> (
+    let clauses := next_sibling b (first_child b step);
+    let _       := name_arms b o (first_child b clauses) results;
+    let _       := say o "let ";
+    let _       := say_versions b e o results at true;
+    let _       := say o " := ";
+    let _       := say_expression b e o step;
+    let _       := put_byte o 59;
+    use_versions e o results true
+  )
+
+// Use the same traversal for the pattern and the values it receives.
+let say_versions : bytes -> bytes -> bytes -> u32 -> u32 -> bool -> u32 :=
+  | b e o slot at pattern -> match load_word o (result_row slot) with
+    | 0 -> say_versions_from b e o slot at pattern
+    | _ -> (
+      let _ := put_byte o 40;
+      let _ := say_versions_from b e o slot at pattern;
+      put_byte o 41
+    )
+
+let say_versions_from : bytes -> bytes -> bytes -> u32 -> u32 -> bool -> u32 :=
+  | b e o slot at pattern -> (
+    let row := result_row slot;
+    let _   := match pattern with
+      | true  -> say_made o "it" (load_word o (row + 8))
+      | false -> say_named b e o (binding_name e (slot - 1)) at;
+    match load_word o row with
+      | 0     -> 0
+      | later -> (
+        let _ := say o ", ";
+        say_versions_from b e o later at pattern
+      )
+  )
+
+// Restore the incoming names after each arm. Install the pattern names
+// only when the entire match has been emitted.
+let use_versions : bytes -> bytes -> u32 -> bool -> u32 :=
+  | e o slot joined -> match slot with
+    | 0 -> 0
+    | _ -> (
+      let row  := result_row slot;
+      let name := match joined with
+        | false -> load_word o (row + 4)
+        | true  -> (
+          let fresh := load_word o (row + 8);
+          let _     := set_name o fresh made_name;
+          fresh
+        );
+      let _ := set_name o (binding_name e (slot - 1)) name;
+      use_versions e o (load_word o row) joined
+    )
+
+let name_arms : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b o arm results -> match arm with
+    | 0 -> 0
+    | _ -> (
+      let _ := set_name o arm results;
+      name_arms b o (next_sibling b arm) results
+    )
+
+let say_arm : bytes -> bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b e o arm failing -> (
+    let body := clause_body b arm;
+    match load_word o (named_row arm) with
+      | 0 -> say_return b e o body failing
+      | results -> (
+        let _ := say_record_body b e o body results;
+        use_versions e o results false
+      )
+  )
+
+let say_record_body : bytes -> bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b e o body results -> (
+    let node := unwrapped b body;
+    let at   := node_start b node;
+    match node_kind b node with
+      | 10 -> match descend_by e 7 at with
+        | false -> 0
+        | true  -> ascend_by e 7 (say_block b e o node results)
+      | _  -> (
+        let _ := say o "(let _ := ";
+        let _ := say_expression b e o body;
+        let _ := say o "; ";
+        let _ := say_versions b e o results at false;
+        put_byte o 41
+      )
+  )
