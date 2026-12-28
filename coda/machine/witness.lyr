@@ -113,9 +113,7 @@ let held : bytes -> u32 -> u32 :=
 // pair has the number of its lower half. Whoever writes only that changes the upper one, so
 // the other half is there as long as this number is.
 let hold : bytes -> u32 -> u32 -> u32 :=
-  | b v spot -> match spot with
-    | 0 -> 0
-    | _ -> cells.store b (tables.board + 2 * spot) (named b v)
+  | b spot name -> cells.store b (tables.board + 2 * spot) name
 
 let named : bytes -> u32 -> u32 :=
   | b v -> match pairs.is_behind b v with
@@ -127,7 +125,9 @@ let expect : bytes -> u32 -> u32 :=
     | 0 -> 0
     | _ -> (
       let v := needs.value b entry;
-      let _ := tables.spot b v |> hold b v;
+      let _ := match tables.spot b v with
+        | 0    -> 0
+        | spot -> hold b spot (named b v);
       needs.next b entry |> expect b
     )
 
@@ -166,6 +166,17 @@ let find_all : bytes -> u32 -> u32 -> u32 :=
 let body : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | b n at stop v i -> match at with
     | _ when at = stop -> i
+    // A literal, unary or binary word operation has one result. It cannot
+    // join a vector pair, read a reference or flags, or clobber registers.
+    | _ when code.operation b at |> words.is_plain -> (
+      let _     := stand b n i;
+      let after := code.after_fixed b at;
+      let _     := match code.operation b at with
+        | 0 -> 0
+        | _ -> find_all b (at + 2) after;
+      let _ := define b v 1;
+      body b n after stop (v + 1) (i + 1)
+    )
     | _ when pairs.are_joined b at v -> (
       let _     := stand b n i;
       let other := used b at;
@@ -230,39 +241,50 @@ let clobber_free : bytes -> u32 :=
     cells.clear b first (first + 2 * bank.wides)
   )
 
-// Values that are defined at once take their spots at once.
+// Values defined together take their spots before any check for collisions.
 let define : bytes -> u32 -> u32 -> u32 :=
+  | b v count -> match count with
+    | 0 -> 0
+    | _ -> (
+      let last := take b v count;
+      settled b v (count - 1) last
+    )
+
+// Return the spot of the last value. An upper half sharing a register
+// must find the lower half still there instead of writing a new name.
+let take : bytes -> u32 -> u32 -> u32 :=
   | b v count -> (
-    let _ := take b v count;
-    settled b v count
+    let spot := tables.spot b v;
+    let _    := match spot with
+      | 0 -> 0
+      | _ when pairs.is_behind b v -> find b 2 v
+      | _                          -> hold b spot (v + 1);
+    match count with
+      | 1 -> spot
+      | _ -> take b (v + 1) (count - 1)
   )
 
-let take : bytes -> u32 -> u32 -> u32 :=
-  | b v count -> match count with
-    | 0 -> 0
-    | _ -> (
-      let _ := match pairs.is_behind b v with
-        | true  -> find b 2 v
-        | false -> tables.spot b v |> hold b v;
-      take b (v + 1) (count - 1)
-    )
+// Only the values before the last can have lost their spots. The last
+// name was just written or checked. Check every frame entry in order.
+let settled : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b v left last -> (
+    let spot := match left with
+      | 0 -> last
+      | _ -> match tables.spot b v with
+        | 0 -> 0
+        | s when held b s = named b v -> s
+        | _                           -> refuse b 2;
+    let _ := check_frame b v spot;
+    match left with
+      | 0 -> 0
+      | _ -> settled b (v + 1) (left - 1) last
+  )
 
-let settled : bytes -> u32 -> u32 -> u32 :=
-  | b v count -> match count with
-    | 0 -> 0
-    | _ -> (
-      let _ := tables.spot b v |> owns b v;
-      settled b (v + 1) (count - 1)
-    )
-
-// A value has its spot only if no other one took it at the same time.
-let owns : bytes -> u32 -> u32 -> u32 :=
+let check_frame : bytes -> u32 -> u32 -> u32 :=
   | b v spot -> match spot with
     | 0 -> 0
-    | _ when held b spot = named b v -> match spot with
-      | _ when is_in_frame b spot (marks.kind b v) -> 0
-      | _                                          -> refuse b 3
-    | _                              -> refuse b 2
+    | _ when is_in_frame b spot (marks.kind b v) -> 0
+    | _                                          -> refuse b 3
 
 // A spot has to be one for values, and the frame has to know it, since it
 // restores registers and has room for slots. A register and a slot have to be of the

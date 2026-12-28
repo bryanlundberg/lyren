@@ -149,6 +149,20 @@ reference of an indirect call when its last use is there.
 keeps for each spot which value it holds. An operand has to be where the
 instruction will look for it. A call empties the registers that it may change.
 
+For a literal or a unary or binary word operation, the first cell gives
+the length. A literal has no operands. The others read every cell after
+the first. Each defines one value.
+[Suite 3](../../tests/compiler/coda/graph/README.md#operand-places) checks
+these forms against the vocabulary and the vector operations.
+
+When several values are defined together, the witness first records them
+all, then checks them in order. This includes the inputs of a block and
+the results of two instructions joined in a vector pair. Only earlier
+values can have lost a spot. For the last one, the witness just wrote
+or checked its name, so a group of n values needs n − 1 comparisons.
+An upper half still has to find its lower half in the shared register.
+Every occupied spot still has to fit the frame.
+
 The lists of the first step tell the witness what a block may expect when it
 starts. Every edge has to keep that promise, so one walk is enough for loops
 as well. A wrong list cannot hide a mistake. If it lacks a value, the witness

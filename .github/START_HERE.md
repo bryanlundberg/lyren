@@ -283,6 +283,12 @@ the graph and machine walks, empty ranges and both calls through a reference.
 The allocator only checks for a reference when the operand range starts
 eight bytes in. The suite also checks an owned `free` at that offset.
 
+The [witness](../coda/machine/README.md#witness) checks for collisions
+among values defined together. Only earlier values can lose their spots.
+[Suite 55](../tests/compiler/coda/machine/README.md#spots) hides the register
+of a single constant or the last block input from the frame and makes two
+block inputs collide. Each mistake must be refused at its definition.
+
 The [Coda passes](../coda/graph/README.md#optimize-a-module) now reuse
 dominating quotients and recognize two integer reductions. The `inputs`
 pass revisits the users of a changed value and keeps one argument from

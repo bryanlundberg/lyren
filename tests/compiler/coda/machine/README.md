@@ -45,6 +45,14 @@ the system, hide one from the frame, and lose a need, a use or a wish.
 `semantics_spill` is a row of the
 [execution scenarios](../../../../coda/.x/tests/semantics.jsonl).
 
+In [hash](../graph/modules/hash.json), the two inputs of `rotate` occupy
+`x0` and `x1`. The first constant takes `x14`, the last free register.
+`last_free_unmarked` records its use at index zero in the frame table. The
+witness must report W3 at that constant even though it defines just one
+value. The `even_spots_unmarked` case hides `x1` at spot 2, the last of
+the two inputs, while `x0` and `x14` still have their frame entries.
+The `inputs_together` case needs W2 for a collision between block inputs.
+
 The [sum example](../../../../coda/examples/sum.json) has no pairs. If
 `no_block_inputs` skips the inputs, the jump at the end of block 0 cannot
 pass the argument on. If `no_results` skips the results of instructions,

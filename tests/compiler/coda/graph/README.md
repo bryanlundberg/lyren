@@ -250,6 +250,12 @@ offset 2. Both calls still read it when their list at offset 8 is empty.
 The empty range after an owned `free` starts at 8 too and has no reference.
 Only `call`, `call_ref`, `spawn` and `join` give the search their number.
 
+The [witness](../../../../coda/machine/README.md#witness) handles the operations
+in `words.is_plain` together. Compare this set with the literal, unary and
+binary word forms, including `mul_high_u`. Each defines one value and none
+can join another instruction in a vector pair. The fixed length has to
+agree with the general walk. Except for a literal the operands start at 2.
+
 ## Runs
 
 [Runs](runs.md) says how a line of [runs.txt](runs.txt) states what a module answers, and which
