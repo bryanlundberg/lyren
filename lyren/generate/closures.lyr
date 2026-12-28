@@ -469,8 +469,9 @@ let bind_held_from : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
         bind_held_from g b record (i + 1) (count + words)
       )
 
-// A head that is a local or in parentheses is a value to apply. What a
-// pipeline sends into a head that runs something runs before it.
+// A head that is a local, in parentheses or the clause of an operator's name, as
+// (_ - _), is a value to apply. What a pipeline sends into a head that runs something
+// runs before it.
 let apply_value : bytes -> bytes -> u32 -> (u32, u32) :=
   | g b node -> (
     let head  := first_child b node;
@@ -537,6 +538,7 @@ let partial_function :
       | true  -> lacking g lacking_input at
       | false -> 0;
     let held  := close_shape g draft at;
+    let _     := type_operand g b code row at;
     let whole := match row with
       | 0 -> held
       | _ when generation_failed g -> 0
@@ -553,4 +555,38 @@ let hold_inputs : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
     | _ -> (
       let _ := hold_type g draft 0 (expected_input g b types pattern) at;
       hold_inputs g b draft types (next_sibling b pattern) stop at
+    )
+
+// (_ - _) x is the clause | x y -> x - y with x alone, and x gives y its type, as the
+// checker reads it, see synth_named in lyren/elaborate/operators.lyr. A numeral as x
+// has the type that the checker found for it. The key of an open input in a row is
+// its pattern plus two, see take_type.
+let type_operand : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | g b code row at -> match true with
+    | _ when row = 0                          -> 0
+    | _ when code < syntax_node_base          -> 0
+    | _ when opposite (names_operator b code) -> 0
+    | _ -> (
+      let first := first_input g b code;
+      let given := kept_type g b row (first + 2);
+      let other := next_sibling b first + 2;
+      let open  := kept_type g b row other = 0;
+      let _     := match given with
+        | 0           -> false
+        | _ when open -> fill_row g (row_record row) other given at 0
+        | _           -> false;
+      0
+    )
+
+// Whether a clause is the one that the parse filter makes of an operator between
+// two holes. It keeps the operator as its detail, as its body does. A clause of the
+// source has none.
+let names_operator : bytes -> u32 -> bool :=
+  | b code -> match node_kind b code = tree_clauses with
+    | false -> false
+    | true  -> (
+      let (_, _, body) := code_parts b code;
+      match node_kind b body = tree_infix with
+        | false -> false
+        | true  -> node_detail b body = node_detail b code
     )

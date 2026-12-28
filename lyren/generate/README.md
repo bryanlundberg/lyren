@@ -403,7 +403,10 @@ the name of a function, a clause in parentheses, as `(| (x : u32) -> x + k)`, or
 a call with too few arguments, as `add 4`. A result, a binding, an arm of a match
 and the end of a sequence may be one too, and a local or an expression in
 parentheses is applied like a function. [Function values](lowering.md) says what
-one may hold and what is unsupported.
+one may hold and what is unsupported. An operator in parentheses is the clause
+`| x y -> x - y` that the parse filter makes of `(_ - _)`, so `(_ - _) (u8 7)` is
+the function that subtracts its input from 7. The operand gives the type of both
+inputs, as in the [checker](../elaborate/operators.md).
 
 `future e` runs nothing and is a value as a clause without an input is. `f.await`
 runs its `e`, as in `let later := future (log "body"; k + 1); later.await`. See
