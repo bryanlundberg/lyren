@@ -488,6 +488,12 @@ the masks between 6 and 19. In `across`, 3 and the first two unsigned
 words with the sign bit set survive. Keep the checks that establish
 these bounds and the reachable defaults in `missing` and `unknown`.
 
+[Single keys](modules/single_keys.coda) leave one value in a wide
+interval. In `later`, 1024 is the third label and the only possible
+one. In `shared` the chosen edge passes the original input. Compare
+`alone` and `either`. Both keys are below 1024 after the check, but
+the extra low bit in `either` can still take the default and trap.
+
 [Loop bounds](loops.md) covers the seed intervals, coupled steps,
 relative indices and guards used to remove checks from counted loops.
 It includes the first visit to an equality target across wrap.

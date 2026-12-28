@@ -88,11 +88,16 @@ the masks with the literal pair `(k, k)`. For example, `x & 5` is between
 0 and 5 but cannot be 2 or 3. A required bit can exclude a case too.
 
 For an interval of up to 32 numbers, enumerate the possible keys to
-find a single live edge. For a longer interval try to prove that only
-the default remains by inspecting the named cases. Even when several
-edges remain, exclude each impossible case from the join. A reachable
-case can share its target with an impossible one and pass different
-arguments.
+find a single live edge. For a longer interval, look for the first
+possible case. With none, take the default. With a match, count the
+keys as below. If there can be at most one, take the matching edge,
+including its arguments. For example, `x & 1024` below 1024 must be
+zero. Keep the check that established the bound.
+
+Cap the count at one more than the number of remaining labels, including
+the match. Earlier labels were impossible. Reuse the count at the join,
+where a reachable case can share its target with an impossible one and
+pass different arguments.
 
 When several edges remain, count the distinct named keys that pass
 both tests. Leave the default out of the join if they cover all the
