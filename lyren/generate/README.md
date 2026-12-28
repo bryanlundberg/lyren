@@ -216,18 +216,18 @@ lowercase letters, digits and underscores. So a function with another name, as
 
 ```lyren full
 let lr_sample :=
-  | (m : bytes) : (u32, u32) -> (
+  | (m : bytes) : (u32, u32, u32) -> (
     // leaf
     let (v1, v2) := slot_place m 1 0 1 0;
     match v1 with
-      | 1 -> (1, 0)
+      | 1 -> (1, 0, 0)
       | _ -> (
         // leaf
         let (v3, v4) := slot_place m 1 0 2 0;
         match v3 with
           | 1 -> (
             let _ := slot_drop m v2;
-            (1, 0)
+            (1, 0, 0)
           )
           | _ -> (
             // node
@@ -236,9 +236,9 @@ let lr_sample :=
               | 1 -> (
                 let _ := slot_drop m v4;
                 let _ := slot_drop m v2;
-                (1, 0)
+                (1, 0, 0)
               )
-              | _ -> ((0, v6))
+              | _ -> ((0, v6, 0))
           )
       )
   )
@@ -318,11 +318,11 @@ matches an option of a word, and its `payload none` reports `value 0`
 natively too. An option is a value, never a slot:
 
 ```lyren full
-let lr_payload : bytes -> u32 -> u32 -> (u32, u32) :=
+let lr_payload : bytes -> u32 -> u32 -> (u32, u32, u32) :=
   | m v1 v2 -> (
     match v1 with
-      | 2 -> ((0, v2))
-      | _ -> ((0, 0))
+      | 2 -> ((0, v2, 0))
+      | _ -> ((0, 0,  0))
   )
 ```
 
@@ -551,8 +551,8 @@ names, as the cases of the
 
 ## Lowering
 
-Every generated function takes the machine and returns a status and a
-value. [Lowering](lowering.md) gives the rules: the order of evaluation,
+Every generated function takes the machine and returns a status and two
+words of a value. [Lowering](lowering.md) gives the rules: the order of evaluation,
 unwinding, calls, matches and handlers.
 
 ## Runtime

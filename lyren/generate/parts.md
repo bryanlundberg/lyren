@@ -6,7 +6,7 @@ function that is being written, that one ends with a call and the rest of the se
 follows in the next:
 
 ```lyren
-let lr_main : bytes -> (u32, u32) :=
+let lr_main : bytes -> (u32, u32, u32) :=
   | m -> (
     let v1 := 1;
     let v2 := v1 + 1;
@@ -14,7 +14,7 @@ let lr_main : bytes -> (u32, u32) :=
     part_7_1 m v32
   )
 // The rest of main.
-let part_7_1 : bytes -> u32 -> (u32, u32) :=
+let part_7_1 : bytes -> u32 -> (u32, u32, u32) :=
   | m v1 -> (
     let v2 := v1 + 1;
     ...
@@ -31,7 +31,7 @@ The first number is the one of the function among the declarations.
 - **Bodies.** The body of a function ends with its last part. The call of a part is a
   tail call, which takes no frame, and the generator writes one text after the other.
 - **Arms and other sequences.** Behind them the function goes on, so their part is
-  written behind it, and its status and value come back. Each such part takes a level
+  written behind it, and its triple comes back. Each such part takes a level
   of depth. A part of an arm that moves an owner from outside takes it like the arm.
 - **The last element.** It ends its function, so it stays there. Only if the names or the
   levels do not suffice is the unit lowered again with parts that begin early, a last
@@ -42,13 +42,13 @@ The first number is the one of the function among the declarations.
   one begins parts early there too. The values that live in the arena go in the part, or
   behind it, and always before the arena ends. If the third does not fit either, the
   message is that of the second.
-- **Words without names.** In such a second run a copy that only the next call reads takes
-  no names if they would not fit: the call has `(cell_read m v1)` as an argument. So has
-  one that takes a result, with `(kept m 0)`, and the cells made of a result. A part that
-  begins right behind a call fetches the words of the result itself. An element of an
-  array is read in the call too, and a field of it alone has names. Nothing
-  may run between the two, so `f b (g b)` needs the names if `g` may write `b`. Each
-  argument that waits for a read makes the frame larger, by up to 16 bytes. See
+- **Words without names.** In such a second run a copy that only the next call reads
+  takes no names if they would not fit: the call has `(cell_read m v1)` as an argument.
+  So has one that takes a result, with `(kept m 1)`, and the cells made of a result. A
+  part that begins right behind a call fetches the words of the result itself. An
+  element of an array is read in the call too, and a field of it alone has names.
+  Nothing may run between the two, so `f b (g b)` needs the names if `g` may write `b`.
+  Each argument that waits for a read makes the frame larger, by up to 16 bytes. See
   [late.lyr](late.lyr).
 - **More than eight drops** in one place are one sum of calls, which takes one name.
 

@@ -180,29 +180,37 @@ let away_watch : bytes -> u32 -> u32 -> u32 :=
       request
     )
 
-// Give the task its turns until it is done. Return the first word of its result.
-let away_alone : bytes -> u32 -> u32 -> u32 -> u32 :=
-  | m request status value -> (
+// Give the task its turns until it is done. Return the first word of its result and
+// leave the second one in the kept word 0.
+let away_alone : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | m request status value second -> (
     let ticket := block_word m request 8;
     match status with
       | 3 -> match block_word m ticket 6 with
         | 0 -> (
-          let (_, _) := resume m value 1;
+          let (_, _, _) := resume m value 1;
           let _ := away_leave m ticket;
           let _ := end_worker_output m (word_at m machine_away);
           host_finish ""
         )
         | _ -> (
-          let (after, given) := resume m value 0;
-          away_alone m request after given
+          let (after, given, other) := resume m value 0;
+          away_alone m request after given other
         )
       | _ -> (
         let _ := match ticket with
           | 0 -> 0
           | _ -> away_leave m ticket;
+        let _ := keep_second m status second;
         value
       )
   )
+
+// A failure keeps its own words where the second word of a result goes.
+let keep_second : bytes -> u32 -> u32 -> u32 :=
+  | m status second -> match status with
+    | 1 -> 0
+    | _ -> keep m 0 second
 
 // All threads share their descriptors, so the worker closes those of its loop.
 let away_leave : bytes -> u32 -> u32 :=
@@ -229,7 +237,7 @@ let away_providers : bytes -> u32 -> u32 :=
 
 // The last step of the worker. The length of each text stands behind the words of the
 // result, or away_known. held is how many texts were built before the thread began.
-let away_end : bytes -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
+let away_end : bytes -> u32 -> u32 -> u32 -> u32 -> (u32, u32, u32) :=
   | m value further texts held -> (
     let words := waiting_records away_records;
     let _     := set_word words 0 value;
@@ -239,7 +247,7 @@ let away_end : bytes -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
       | true  -> 0
       | false -> end_worker_output m away;
     let _ := away_give m words 0 (further + 1) texts held;
-    (host_finish words, 0)
+    (host_finish words, 0, 0)
   )
 
 let away_words : bytes -> bytes -> u32 -> u32 :=
@@ -476,12 +484,13 @@ let away_finish : bytes -> u32 -> (u32, u32, u32) :=
       let child   := block_word m block   1;
       let first   := match block_word m request 7 with
         | 0 -> (
-          let (_, _) := resume m child 1;
+          let (_, _, _) := resume m child 1;
           let _ := away_kept m block 0 further;
           block_word m block 5
         )
         | _ -> (
-          let (_, value) := resume m child 0;
+          let (status, value, second) := resume m child 0;
+          let _ := keep_second m status second;
           value
         );
       let _ := block_drop m block;
@@ -545,7 +554,7 @@ let away_kept_words := 39
 let away_aside : bytes -> u32 -> u32 -> u32 -> u32 :=
   | m child given count -> match count with
     | 0 -> (
-      let (_, _) := resume m child given;
+      let (_, _, _) := resume m child given;
       0
     )
     | _ -> (
@@ -569,7 +578,7 @@ let away_frame : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
     frame
   )
 
-let away_turn : bytes -> u32 -> u32 -> (u32, u32) :=
+let away_turn : bytes -> u32 -> u32 -> (u32, u32, u32) :=
   | m f w -> (
     let scope   := block_word m f 2;
     let further := block_word m f 3;
@@ -587,18 +596,18 @@ let away_turn : bytes -> u32 -> u32 -> (u32, u32) :=
       | _ -> away_start m child scope further texts once (mode / 2)
   )
 
-let away_start : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
+let away_start : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> (u32, u32, u32) :=
   | m child scope further texts once mask -> (
     let request := loop_submit m 0 0;
     let held    := word_at m 24;
     match away_spawn m request child scope further texts once mask with
       | 0 -> (
         let _ := text_fork m held;
-        let (status, first) := resume m child 0;
-        let value := away_alone m request status first;
+        let (status, first, second) := resume m child 0;
+        let value := away_alone m request status first second;
         away_end m value further texts held
       )
-      | 1 -> (3, request)
+      | 1 -> (3, request, 0)
       | _ -> (
         let _ := loop_drop m request;
         resume m child 0

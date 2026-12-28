@@ -2,8 +2,8 @@
 
 The [generator](README.md) lowers checked units to S0 for this [runtime](runtime.md).
 
-Every generated function takes the machine and returns a status and a
-value. Status 1 means it failed and already dropped what it held.
+Every generated function takes the machine and returns a status and two words of
+its value. Status 1 means it failed and already dropped what it held.
 
 - **Order.** Evaluate a constructor's fields once, left to right, then
   request one slot from the selected provider and move the fields into
@@ -75,7 +75,7 @@ value. Status 1 means it failed and already dropped what it held.
   argument passes both. A group's status is 1 when it failed, so a group
   that gives an option gives the tag as its status and the payload as its
   value, and the tags stay apart from a failure: `none` is 0 and `some` is
-  2. `(1, 0)` still ends every failed group, and the runtime counts any
+  2. `(1, 0, 0)` still ends every failed group, and the runtime counts any
   status but 1 as a success. A match reads the tag in S0, and `some x`
   binds `x` to the payload's variable.
 - **Options of more words.** An option of any other type that copies is its tag
@@ -131,20 +131,27 @@ value. Status 1 means it failed and already dropped what it held.
   stands as its words, `lr_f m 3 0 0 0`, which the generator reads from its
   digits. To show a number the program writes its words into the machine, where
   `divide_words` divides them by ten once for each digit.
-- **Values of several words.** An option uses the status and the value of a
+- **Values of several words.** An option uses the status and the first word of a
   group for its two words. A wide integer and a function value that holds more
   have no word that is free to mean a failure, and the type of a group is not
   known yet where its first failure arm is written. So every group gives a
-  pair, and a value leaves it as `(0, v1 + keep m 0 v2)`, the status and the
-  first word. `keep` writes the other one into the machine and gives zero, and
-  each further word adds one more to the chain, which takes a single level of C0
-  for any number of words. The code after the step reads
-  them first: `let (v3, v4) := lr_f m v1 v2;`, the failure arm, then
-  `let v5 := kept m 0;`, or `let (v5, v6) := (kept m 0, kept m 1);` for a
-  value of three words. Drops at the end of a group come before `keep` and
-  nothing runs between it and `kept`, so one place in the machine is enough, a
-  failure stays `(1, 0)`, and a tail call passes its callee's pair on
-  untouched. The words of a value need not be neighbors, see
+  triple, the status and the first two words of its value, `(0, v1, v2)`. The second
+  one is 0 for a value of one word, and a failure is `(1, 0, 0)`. A third word
+  leaves as `(0, v1 + keep m 1 v3, v2)`: `keep` writes word `i + 1` of a value as
+  kept word `i` and gives zero, and each further word adds one more to the chain,
+  which takes a single level of C0 for any number of words. The code after the step
+  is `let (v4, v5, v6) := lr_f m v1 v2;`, the failure arm, then
+  `let v7 := kept m 1;` for a value of three words. Drops at the end of a group come
+  before `keep` and nothing runs between it and `kept`, so one place in the machine is
+  enough, and a tail call passes its callee's triple on untouched. Where a result
+  waits, as that of a task, of a task on a worker or of `main` for its report, the
+  second word goes to kept word 0 after a success. A failure has its own words there.
+- **Names of a step.** C0 counts every name that a `let` binds, `_` as well, so a
+  call whose value has no second word takes the third one in a group of its own,
+  `let (v3, v4) := (let (x, y, z) := lr_f m v1; (x, y));`. A match, a part and an
+  `attempt` bind all three. An operation of the runtime and a check that stands
+  where it is used end no group and give a pair.
+- **Neighbors.** The words of a value need not be neighbors, see
   [aliases.lyr](aliases.lyr): the generator notes which operand each one is and
   writes that operand wherever the word is used, so no line copies them.
 - **Tuples.** The value of `(e, f)` is the words of its parts in a row, so making
@@ -153,9 +160,9 @@ value. Status 1 means it failed and already dropped what it held.
   arguments do. Then the tuple is an argument and its words are the next
   parameters, `lr_turn m 3 v1 1`, or the generator keeps where each word
   stands, and the tuple takes no variable of its own. A tuple that ends a body
-  leaves as `(0, v2 + keep m 0 v4)`. A pattern `(x, y)` of an input or an arm names these words and copies
-  none. So an arm that takes every value tests nothing, and its body stands where
-  the match does: `match split 47 with | (tens, ones) -> ones * 10 + tens` is
+  leaves as `(0, v2, v4)`. A pattern `(x, y)` of an input or an arm names these words
+  and copies none. So an arm that takes every value tests nothing, and its body stands
+  where the match does: `match split 47 with | (tens, ones) -> ones * 10 + tens` is
   `let v4 := v3 * 10; let v5 := v4 + v2;` after the call. Any other arm tests its
   parts left to right, as [decisions](#lowering) do the fields of a sum. Each tuple
   type has one entry with the types of its parts, so two that are written apart
@@ -237,7 +244,8 @@ value. Status 1 means it failed and already dropped what it held.
   and a number that two types hold has the same word in both, a signed one with copies
   of its sign. Only more words take a step, for the ones above its own:
   `let (v5, v6) := (v4, 0);`, or `0 - v4 / 2147483648` for a signed one. A check of
-  `u8 n` comes first: `match 255 < v1 with | true -> failed_with m 773 | false -> (0, 0)`.
+  `u8 n` comes first:
+  `match 255 < v1 with | true -> (noted_failure m 773, 0) | false -> (0, 0)`.
 - **Bits.** S0 has no operator on bits, so they become its arithmetic. `~a` is
   `4294967295 - a`, `a << 3` is `a * 8`, `a >> 3` is `a / 8` and a mask of low bits
   such as `a & 255` is `a % 256`. Any other `a & b`, `a | b` or `a ^ b` calls
@@ -280,7 +288,8 @@ value. Status 1 means it failed and already dropped what it held.
   `a % 3`, which for words are the same pair. A zero numeral is a type error, as in the
   checker, so no test stands before the division. Any other divisor `y` gets the check
   of [chapter 16](../.x/spec/16-division.md#failure-and-evidence): the step
-  `match y with | 0 -> zero_failed m | _ -> (0, x / y)` fails as a refused request does,
+  `match y with | 0 -> (noted_failure m 1, 0) | _ -> (0, x / y)` fails as a refused
+  request does,
   and word 52 of the machine keeps the two apart. The checker decides which divisors may
   fail and names those that its prover showed to be no zero, see `mark_places` in
   [conversions.lyr](conversions.lyr). They get no test. The test still stands where an
@@ -295,7 +304,7 @@ value. Status 1 means it failed and already dropped what it held.
   `quad_divided` of [runtime_quotients.lyr](runtime_quotients.lyr), which divides the
   sizes in the memory of the machine, a word of the quotient at a time.
 - **Logical demand.** `a && b` and `a || b` match the word of `a`. The
-  arm that it decides is `(0, 0)` or `(0, 1)`, and the other one runs `b`
+  arm that it decides is `(0, 0, 0)` or `(0, 1, 0)`, and the other one runs `b`
   in a group of its own, as a match arm runs, so nothing of a skipped `b`
   happens and a failure inside it undoes only what `b` acquired before the
   expression fails and undoes the rest. When `b` has type `never`, the deciding
@@ -502,7 +511,7 @@ value. Status 1 means it failed and already dropped what it held.
   [calls.lyr](calls.lyr) decides that from the steps that were lowered, and any
   other call is checked.
 - **Tail calls.** The step that ends the body of a function or of an arm gives
-  its status and value as the body's own, unchecked, when the body holds
+  its triple as the body's own, unchecked, when the body holds
   nothing else. It is a call or a match, also in parentheses or behind the
   other steps of a sequence, and the arms of such a match end in the same way.
   So a function that calls itself there makes an S0 tail call. It runs in constant
@@ -521,7 +530,7 @@ value. Status 1 means it failed and already dropped what it held.
 
   ```lyren
   let lr_even :=
-    | (m : bytes) (v0 v1 : u32) : (u32, u32) -> match v0 with
+    | (m : bytes) (v0 v1 : u32) : (u32, u32, u32) -> match v0 with
       // even
       | 0 -> ...
       // odd

@@ -37,7 +37,8 @@ before limit 7 ends a fourteenth. A local provider takes two words and two
 levels, its binding and the wildcard of its close, so all sixteen of limit
 11 fit. The arms of a match share their words and levels, since only one of
 them runs, so its widest arm counts. A step that can fail takes two words
-and two levels, its binding and the group behind its failure arm. A call that
+and two levels, its binding and the group behind its failure arm. A call whose value has
+more than one word, a match, a part and an `attempt` take a third word. A call that
 [cannot fail](lowering.md) takes two words and one level. So a sum of 14 calls that can
 fail fits, and one of 19 that cannot.
 A value takes the names of its words once, also where they lie apart. A record of 30

@@ -2,12 +2,13 @@
 // follow each other, and its operand names the first: the tag and the payload
 // of an option, the halves of a u64 and what a function value holds.
 //
-// A generated function gives two words, its status and the first word of its value,
-// and so does the group of an arm. An option uses both. What else a value has goes
-// through the machine: keep writes it as the last thing that a group does, and kept
-// reads it as the first thing after the step that ran the group, so no other value
-// comes between. A failure gives (1, 0) as always, and a pair that passes through a
-// tail call leaves the words where they are.
+// A generated function gives three words, its status and the first two words of its
+// value, and so does the group of an arm. An option uses the first two. What else a
+// value has goes through the machine: keep writes it as the last thing that a group
+// does, and kept reads it as the first thing after the step that ran the group, so no
+// other value comes between. Word i + 1 of a value is kept word i, so kept word 0 is
+// free to hold the second word where a result has to wait. A failure gives (1, 0, 0),
+// and a triple that passes through a tail call leaves the words where they are.
 let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
 let env.s0.mem.(bytes)
@@ -74,15 +75,20 @@ let end_list : bytes -> u32 -> u32 :=
     | 1 -> 0
     | _ -> emit_byte g 41
 
-// The value that a group gives after its status. A chain of + takes one level of C0
-// for any number of words.
+// The two words that a group gives after its status. A chain of + takes one level of
+// C0 for any number of words.
 let emit_result : bytes -> bytes -> u32 -> u32 -> u32 :=
   | g b ty operand -> (
     let _ := emit_operand g b operand;
-    emit_further g b operand 0 (further_words ty)
+    let _ := emit_further g b operand 1 (further_words ty);
+    let _ := emit_text g ", ";
+    match further_words ty with
+      | 0 -> emit_byte g 48
+      | _ -> emit_operand g b (operand + 1)
   )
 
-// The words of a value that a pair has no room for.
+// The words of a value behind the first one, but for an option, whose two words are
+// the status and the value of a group.
 let further_words : u32 -> u32 :=
   | ty -> match words_of ty with
     | 0 -> 0
@@ -90,9 +96,9 @@ let further_words : u32 -> u32 :=
     | _                       -> words_of ty - 1
 
 let emit_further : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
-  | g b operand index count -> match index = count with
-    | true  -> 0
-    | false -> (
+  | g b operand index count -> match index < count with
+    | false -> 0
+    | true  -> (
       let _ := emit_keep g b index (operand + index + 1);
       emit_further g b operand (index + 1) count
     )
@@ -105,37 +111,48 @@ let emit_keep : bytes -> bytes -> u32 -> u32 -> u32 :=
     emit_operand g b operand
   )
 
-// The value of a step that ran a group: status and value are its variables. An
-// option is its tag, the status, and its payload, the value, so it names the status.
-// Further words land behind the first one, which gets a row with them when other
-// variables were made since, as by the arms of a match. A step that gives its pair on as it is
-// binds nothing.
+// The value of a step that ran a group: status and value are its variables, and the
+// variable behind the value has the second word. An option is its tag, the status, and
+// its payload, the value, so it names the status. Words from the third on land behind
+// the second one, which gets a row with them when other variables were made since, as
+// by the arms of a match. A step that gives its triple on as it is binds nothing. A
+// value of one word needs the third variable no more, so no frame saves it.
 let landed_value : bytes -> u32 -> u32 -> u32 -> bool -> u32 -> (u32, u32) :=
   | g ty status value direct at -> (
     let further := match direct with
       | true  -> 0
       | false -> further_words ty;
+    let _ := match further with
+      | 0 when opposite direct -> unbind g (value + 1)
+      | _                      -> 0;
     match further with
       | _ when ty = type_option -> (ty, status)
       | 0 -> (ty, value)
+      | 1 -> (
+        let _ := spread_owned g ty value value;
+        (ty, value)
+      )
       | _ when kept_late g ty -> (
-        let first := late_result g value further at;
+        let first := late_result g value (further - 1) at;
         (ty, first)
       )
       | _ -> (
         let _     := before_names g;
-        let rest  := begin_words g further at;
-        let _     := emit_landed g further 0;
+        let rest  := begin_words g (further - 1) at;
+        let _     := emit_landed g (further - 1) 0;
         let _     := after_names g 0;
-        let first := match rest = value + 1 with
+        let first := match rest = value + 2 with
           | true  -> value
-          | false -> alias_landed g value rest further at;
-        let _ := match holds_owner ty with
-          | true  -> spread_result g ty first (region_of g value)
-          | false -> 0;
+          | false -> alias_landed g value rest (further - 1) at;
+        let _ := spread_owned g ty first value;
         (ty, first)
       )
   )
+
+let spread_owned : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | g ty first value -> match holds_owner ty with
+    | true  -> spread_result g ty first (region_of g value)
+    | false -> 0
 
 let emit_landed : bytes -> u32 -> u32 -> u32 :=
   | g count i -> match i = count with
@@ -145,8 +162,8 @@ let emit_landed : bytes -> u32 -> u32 -> u32 :=
     )
     | false -> (
       let _ := emit_comma g count i;
-      let _ := emit_text    g "kept m ";
-      let _ := emit_decimal g i;
+      let _ := emit_text g "kept m ";
+      let _ := emit_decimal g (i + 1);
       emit_landed g count (i + 1)
     )
 
@@ -159,3 +176,57 @@ let run_erased : bytes -> bytes -> u32 -> u32 :=
       let (_, _) := lower g b argument;
       0
     )
+
+// Bind what a group gives: the status, the first word and the second one, whose
+// variable follows that of the first. The caller writes the call.
+let begin_step : bytes -> u32 -> (u32, u32) :=
+  | g at -> (
+    let _ := note_status g;
+    begin_group g at
+  )
+
+// Bind the status and the value of an operation of the runtime or of a check that
+// stands where it is used. Neither ends a group, so it gives no third word.
+let begin_operation : bytes -> u32 -> (u32, u32) :=
+  | g at -> (
+    let _ := note_status g;
+    begin_pair g at
+  )
+
+let begin_group : bytes -> u32 -> (u32, u32) :=
+  | g at -> (
+    let status := fresh_variable g at;
+    let _      := note_flat g 2;
+    let value  := fresh_variable g at;
+    let second := fresh_variable g at;
+    let _      := emit_on_line g 0 "let (";
+    let _      := emit_variable g status;
+    let _      := emit_text     g ", ";
+    let _      := emit_variable g value;
+    let _      := emit_text     g ", ";
+    let _      := emit_variable g second;
+    let _      := emit_text     g ") := ";
+    (status, value)
+  )
+
+// The same for a call. Where its value has no second word, a group of its own takes
+// the third one, so that C0 holds no name for it beside those behind the call. The
+// caller ends that group with close_narrow.
+let open_call : bytes -> bool -> bool -> u32 -> (u32, u32) :=
+  | g direct narrow at -> match true with
+    | _ when direct          -> open_group g direct at
+    | _ when opposite narrow -> open_group g direct at
+    | _ -> (
+      let _ := note_waiting g;
+      let (status, value) := begin_pair g at;
+      let _ := emit_narrowing g;
+      (status, value)
+    )
+
+let emit_narrowing : bytes -> u32 :=
+  | g -> emit_text g "(let (x, y, z) := "
+
+let close_narrow : bytes -> bool -> u32 :=
+  | g narrow -> match narrow with
+    | true  -> emit_text g "; (x, y))"
+    | false -> 0

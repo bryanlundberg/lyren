@@ -18,7 +18,8 @@
 // looks for the innermost link whose handler answers it, and calls f or g there:
 //
 //   let request_7 :=
-//     | (m : bytes) (top link v1 : u32) : (u32, u32) -> match link_call m link with
+//     | (m : bytes) (top link v1 : u32) : (u32, u32, u32) ->
+//     match link_call m link with
 //       | 1 -> ...
 //       | _ -> request_7 m top (block_word m link 0) v1
 //
@@ -148,11 +149,16 @@ let lower_request : bytes -> bytes -> u32 -> (u32, u32) :=
       | _ -> (
         let last   := unwind_count g;
         let direct := load_word g 100 = first;
-        let (status, value) := open_step g direct at;
+        let narrow := match direct with
+          | true  -> false
+          | false -> further_words ty = 0;
+        let _ := note_status g;
+        let (status, value) := open_call g direct narrow at;
         let _ := emit_request_name g (load_word g 92 - 1);
         let _ := emit_text g " m (word_at m 36) (word_at m 36)";
         let _ := emit_arguments g b (last - count) last;
         let _ := pop_unwind g count;
+        let _ := close_narrow g narrow;
         let _ := close_step g direct status at;
         landed_value g ty status value direct at
       )
@@ -512,7 +518,7 @@ let emit_request : bytes -> bytes -> u32 -> u32 :=
     let _     := emit_request_name g operation;
     let _     := emit_text         g " :=\n  | (m : bytes) (top link";
     let _     := emit_members g 1 (words + 1);
-    let _     := emit_text g " : u32) : (u32, u32) -> match ";
+    let _     := emit_text g " : u32) : (u32, u32, u32) -> match ";
     let key   := operation_key g b operation;
     let _     := match key < asked_base with
       | true  -> 0
@@ -560,7 +566,7 @@ let emit_answer : bytes -> bytes -> u32 -> u32 -> u32 :=
         emit_text g "(block_word m link 2);"
       )
       | false -> 0;
-    let _ := emit_text g "\n      let (status, value) := ";
+    let _ := emit_text g "\n      let (status, value, second) := ";
     let _ := emit_callee g b index;
     let _ := emit_linked g (load_word g (row + 12)) held 0;
     let _ := emit_linked g link_inputs inputs 0;
@@ -572,7 +578,7 @@ let emit_answer : bytes -> bytes -> u32 -> u32 -> u32 :=
       | false -> 0;
     let _ := emit_text g "\n      let _ := set_word m 36 top;";
     let _ := match states with
-      | 0 -> emit_text g "\n      (status, value)"
+      | 0 -> emit_text g "\n      (status, value, second)"
       | _ -> emit_replaced g index inputs;
     emit_text g "\n    )"
   )
@@ -595,8 +601,8 @@ let emit_replaced : bytes -> u32 -> u32 -> u32 :=
     let answer := part_type g whole (part_count g whole - 1);
     let _      := emit_text g "\n      match status with\n        | 1 -> ";
     let _      := match holds_owner whole with
-      | false -> emit_text g "(1, 0)"
-      | true  -> emit_text g "(0, machine_fault m \"a clause failed\")";
+      | false -> emit_text g "(1, 0, 0)"
+      | true  -> emit_text g "(0, machine_fault m \"a clause failed\", 0)";
     let _ := emit_text g "\n        | _ -> (";
     let _ := match inputs with
       | 0 -> 0
@@ -610,51 +616,23 @@ let emit_replaced : bytes -> u32 -> u32 -> u32 :=
       | 0 -> emit_byte g 48
       | _ -> emit_value_word g inputs;
     let _ := emit_byte g 59;
-    let _ := match further_words answer with
-      | 0 -> 0
-      | _ -> (
+    // The second word is read before the further ones move down over it.
+    let _ := match words_of answer < 2 with
+      | true  -> emit_text g "\n          let other := 0;"
+      | false -> (
+        let _ := emit_text g "\n          let other := ";
+        let _ := emit_value_word g (inputs + 1);
+        emit_byte g 59
+      );
+    let _ := match 1 < further_words answer with
+      | false -> 0
+      | true  -> (
         let _ := emit_text g "\n          let _ := 0";
-        let _ := emit_moving g (inputs + 1) (further_words answer) 0;
+        let _ := emit_moving g (inputs + 1) (further_words answer) 1;
         emit_byte g 59
       );
     let _ := match answer = type_option with
-      | false -> emit_text g "\n          (0, first)"
-      | true  -> (
-        let _ := emit_text g "\n          (first, ";
-        let _ := emit_value_word g (inputs + 1);
-        emit_byte g 41
-      );
+      | false -> emit_text g "\n          (0, first, other)"
+      | true  -> emit_text g "\n          (first, other, 0)";
     emit_text g "\n        )"
   )
-
-let emit_replacing : bytes -> u32 -> u32 -> u32 :=
-  | g inputs i -> match i = inputs with
-    | true  -> 0
-    | false -> (
-      let _ := emit_text g " + block_put m link ";
-      let _ := emit_decimal g (link_inputs + i);
-      let _ := emit_byte g 32;
-      let _ := emit_value_word g i;
-      emit_replacing g inputs (i + 1)
-    )
-
-let emit_moving : bytes -> u32 -> u32 -> u32 -> u32 :=
-  | g from count i -> match i = count with
-    | true  -> 0
-    | false -> (
-      let _ := emit_text    g " + keep m ";
-      let _ := emit_decimal g i;
-      let _ := emit_byte    g 32;
-      let _ := emit_value_word g (from + i);
-      emit_moving g from count (i + 1)
-    )
-
-// Word i of what the function gave.
-let emit_value_word : bytes -> u32 -> u32 :=
-  | g i -> match i with
-    | 0 -> emit_text g "value"
-    | _ -> (
-      let _ := emit_text g "(kept m ";
-      let _ := emit_decimal g (i - 1);
-      emit_byte g 41
-    )

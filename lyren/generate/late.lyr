@@ -99,20 +99,21 @@ let is_late : u32 -> bool :=
 let kept_late : bytes -> u32 -> bool :=
   | g ty -> match holds_owner ty with
     | true  -> false
-    | false -> comes_late g (further_words ty) 1
+    | false -> comes_late g (further_words ty - 1) 1
 
 let late_result : bytes -> u32 -> u32 -> u32 -> u32 :=
   | g value count at -> (
-    let first := make_aliases g (count + 1) at;
+    let first := make_aliases g (count + 2) at;
     let _     := match first with
       | 0 -> 0
       | _ -> (
         let _ := set_alias g first value 0 (region_of g value);
-        keep_late g (first + 1) 0 count
+        let _ := set_alias g (first + 1) (value + 1) 0 (region_of g (value + 1));
+        keep_late g (first + 2) 0 count
       );
     let _ := match first with
       | 0 -> 0
-      | _ -> note_late g (first + 1) count at;
+      | _ -> note_late g (first + 2) count at;
     first
   )
 
@@ -120,7 +121,7 @@ let keep_late : bytes -> u32 -> u32 -> u32 -> u32 :=
   | g first index count -> match index = count with
     | true  -> 0
     | false -> (
-      let _ := set_alias g (first + index) alias_kept index 0;
+      let _ := set_alias g (first + index) alias_kept (index + 1) 0;
       keep_late g first (index + 1) count
     )
 
@@ -280,8 +281,9 @@ let after_names : bytes -> u32 -> u32 :=
 // the operand of the same words.
 //
 // The reads come back in the order of the names, so the words have to stand in that
-// order too: (b, v.k, v.n) of a result v is no row of names. The first word of a result
-// is no name of these and may be any variable from before.
+// order too: (a, b, v.l, v.k) of a result v is no row of names. The first two words of a
+// result are no names of these. They may be any two variables from before of which one
+// follows the other, as late_result takes them.
 let without_names : bytes -> u32 -> u32 -> u32 -> u32 :=
   | g operand count at -> (
     let before := late_word g 24;
@@ -291,10 +293,11 @@ let without_names : bytes -> u32 -> u32 -> u32 -> u32 :=
       | _ when opposite (comes_late g count count)       -> operand
       | _ when opposite (late_word g 32 = output_size g) -> operand
       | _ when late_word g 36 = 0 -> match true with
-        | _ when opposite (names + 1 = count)  -> operand
-        | _ when opposite (first - 1 < before) -> operand
-        | _ when opposite (names_row g (operand + 1) (before + 1) names) -> operand
-        | _ when 0 < joined_regions g (operand + 1) names                -> operand
+        | _ when opposite (names + 2 = count)           -> operand
+        | _ when opposite (first - 1 < before - 1)      -> operand
+        | _ when opposite (names_row g operand first 2) -> operand
+        | _ when opposite (names_row g (operand + 2) (before + 1) names) -> operand
+        | _ when 0 < joined_regions g (operand + 2) names                -> operand
         | _ -> (
           let _ := undo_names g;
           late_result g first names at
@@ -388,9 +391,9 @@ let kept_run : bytes -> u32 -> u32 -> u32 -> u32 :=
     | true  -> (
       let (word, literal) := variable_word g (number + index);
       match true with
-        | _ when opposite (word = alias_kept) -> index
-        | _ when opposite (literal = index)   -> index
-        | _                                   -> kept_run g number count (index + 1)
+        | _ when opposite (word = alias_kept)   -> index
+        | _ when opposite (literal = index + 1) -> index
+        | _                                     -> kept_run g number count (index + 1)
     )
 
 let stand_for : bytes -> u32 -> u32 -> u32 -> u32 :=

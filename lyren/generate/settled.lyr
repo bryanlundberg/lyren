@@ -14,8 +14,8 @@
 // a function in the program that takes a value through a list:
 //
 //   let settle_1 :=
-//     | (m : bytes) (first v1 : u32) : (u32, u32) -> match first with
-//       | 0 -> (0, v1)
+//     | (m : bytes) (first v1 : u32) : (u32, u32, u32) -> match first with
+//       | 0 -> (0, v1, 0)
 //       | _ -> match block_word m first 1 with
 //         | 4 -> ...
 //
@@ -195,13 +195,14 @@ let emit_settle : bytes -> bytes -> u32 -> u32 :=
     let _     := emit_settle_name g ty;
     let _     := emit_text        g " :=\n  | (m : bytes) (first";
     let _     := emit_members g 1 (words + 1);
-    let _     := emit_text g " : u32) : (u32, u32) -> match first with\n    | 0 -> (";
-    let _     := match ty = type_option with
-      | true  -> emit_text  g "v1, v2)"
+    let _ := emit_text g " : u32) : (u32, u32, u32) -> match first with\n    | 0 -> (";
+    let _ := match ty = type_option with
+      | true  -> emit_text  g "v1, v2, 0)"
       | false -> emit_final g words;
     let _ := emit_text g "\n    | _ -> match block_word m first 1 with";
     let _ := emit_waiting_arms g b ty 0;
-    emit_text g "\n      | _ -> (0, machine_fault m \"unknown work after a request\")\n"
+    let _ := emit_text g "\n      | _ -> (0, machine_fault m ";
+    emit_text g "\"unknown work after a request\", 0)\n"
   )
 
 let emit_final : bytes -> u32 -> u32 :=
@@ -211,9 +212,11 @@ let emit_final : bytes -> u32 -> u32 :=
       | 0 -> emit_byte g 48
       | _ -> (
         let _ := emit_text g "v1";
-        emit_final_words g words 1
+        emit_final_words g words 2
       );
-    emit_byte g 41
+    match words < 2 with
+      | true  -> emit_text g ", 0)"
+      | false -> emit_text g ", v2)"
   )
 
 let emit_final_words : bytes -> u32 -> u32 -> u32 :=
@@ -249,7 +252,7 @@ let emit_waiting_arm : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
     let _     := emit_text    g "\n      | ";
     let _     := emit_decimal g index;
     let _     := emit_text    g " -> (\n        let later := block_word m first 0;";
-    let _     := emit_text    g "\n        let (status, value) := ";
+    let _     := emit_text    g "\n        let (status, value, second) := ";
     let _     := emit_callee    g b    index;
     let _     := emit_set_aside g held 0;
     let _     := emit_members g 1 (words + 1);
@@ -267,7 +270,7 @@ let emit_waiting_arm : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
         let _ := emit_text        g " m later";
         let _ := emit_next_words g words 0;
         let _ := emit_text g "\n          | _ -> (0, machine_fault m ";
-        emit_text g "\"work after a request failed\")"
+        emit_text g "\"work after a request failed\", 0)"
       );
     emit_text g "\n      )"
   )
@@ -318,3 +321,36 @@ let emit_settling : bytes -> u32 :=
     let _ := emit_text g "\n      let _ := block_drop m first;";
     emit_text g "\n      settle_free m later\n    )\n"
   )
+
+let emit_replacing : bytes -> u32 -> u32 -> u32 :=
+  | g inputs i -> match i = inputs with
+    | true  -> 0
+    | false -> (
+      let _ := emit_text g " + block_put m link ";
+      let _ := emit_decimal g (link_inputs + i);
+      let _ := emit_byte g 32;
+      let _ := emit_value_word g i;
+      emit_replacing g inputs (i + 1)
+    )
+
+let emit_moving : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | g from count i -> match i = count with
+    | true  -> 0
+    | false -> (
+      let _ := emit_text    g " + keep m ";
+      let _ := emit_decimal g i;
+      let _ := emit_byte    g 32;
+      let _ := emit_value_word g (from + i);
+      emit_moving g from count (i + 1)
+    )
+
+// Word i of what the function gave.
+let emit_value_word : bytes -> u32 -> u32 :=
+  | g i -> match i with
+    | 0 -> emit_text g "value"
+    | 1 -> emit_text g "second"
+    | _ -> (
+      let _ := emit_text g "(kept m ";
+      let _ := emit_decimal g (i - 1);
+      emit_byte g 41
+    )
