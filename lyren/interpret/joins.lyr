@@ -144,7 +144,8 @@ let drop_slots : bytes -> bytes -> u32 -> u32 -> u32 :=
       let _    := store_word v (slot + 4) 0;
       let _    := match held with
         | 0 -> 0
-        | _ -> drop_pending b v held at;
+        | _ when is_done v slot -> drop_value b v held at
+        | _                     -> cancel_child b v held at;
       drop_slots b v (value_third v slot) at
     )
 
@@ -161,12 +162,11 @@ let slots_keep : bytes -> bytes -> u32 -> u32 -> bool :=
 let run_beside_tasks : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
   | b v scope children at -> (
     let turns := load_word v run_turns;
-    let joins := match value_second v scope with
-      | 75 -> only_tasks v children
-      | _  -> false;
-    let _ := match joins with
-      | true  -> 0
-      | false -> store_word v run_turns turns_kept;
+    let mode  := match value_second v scope with
+      | 75 when only_tasks v children -> turns
+      | 76 when value_kind v (value_first v children) = value_task -> turns_race
+      | _                                                          -> turns_kept;
+    let _      := store_word v run_turns mode;
     let result := match value_second v scope with
       | 75 -> (
         let results := join_children b v children (run_binding_count v) at;
@@ -222,11 +222,33 @@ let drop_results : bytes -> bytes -> u32 -> u32 -> u32 :=
       drop_results b v (index + 1) at
     )
 
-// A child that never starts gives up what it captured.
+// A losing child may already be waiting in the queue of an enclosing scope.
 let release_children : bytes -> bytes -> u32 -> u32 -> u32 :=
   | b v component at -> match component with
     | 0 -> 0
     | _ -> (
-      let _ := drop_value b v (value_first v component) at;
+      let _ := cancel_child b v (value_first v component) at;
       release_children b v (value_second v component) at
+    )
+
+let cancel_child : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b v child at -> match value_kind v child with
+    | 37 -> cancel_task b v child at
+    | 33 -> (
+      let children := value_first v child;
+      match value_kind v children = value_unit with
+        | true  -> 0
+        | false -> cancel_product b v children (count_chain v children 0) at
+    )
+    | _  -> drop_pending b v child at
+
+// A nested join or race that never started still holds its product. Keep
+// the reverse order of drop_fields, cancelling any submitted children.
+let cancel_product : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b v first count at -> match count with
+    | 0 -> 0
+    | _ -> (
+      let last := field_at v first (count - 1);
+      let _    := cancel_child b v (value_first v last) at;
+      cancel_product b v first (count - 1) at
     )

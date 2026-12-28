@@ -99,7 +99,7 @@ let await_group : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> (u32, u32
     let whole := unpack_group g b word ty operand node at;
     match generation_failed g with
       | true  -> (0, 0)
-      | false -> await_task g b whole at
+      | false -> await_task g b whole false at
   )
 
 let unpack_group : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
@@ -139,8 +139,49 @@ let hold_slots : bytes -> u32 -> u32 -> u32 -> u32 :=
     | _ -> (
       let record := task_record (stop - 1);
       let ty     := load_word g record;
-      let _      := push_unwind g (held_action g ty) (load_word g (record + 12)) at;
+      let _      := match is_task ty with
+        | true  -> hold_task g ty at
+        | false -> push_unwind g (held_action g ty) (load_word g (record + 12)) at;
       hold_slots g child (stop - 1) at
+    )
+
+// A submitted child can still be on its scope's queue when a sibling
+// fails. Keep the task in the machine so either exit can dispose of it.
+// Its type identifies its record, even for a group inside another group.
+let hold_task : bytes -> u32 -> u32 -> u32 :=
+  | g ty at -> match load_word g (task_record (ty - type_task_base)) with
+    | 0 -> push_unwind g 0 0 at
+    | _ when ends_draft g -> (
+      let _ := keep_tasks g;
+      push_unwind g 0 0 at
+    )
+    | _                   -> push_unwind g ty 0 at
+
+// An unopened group releases its product from the last field back.
+let emit_cancel : bytes -> u32 -> u32 :=
+  | g task -> (
+    let record := task_record task;
+    match load_word g (record + 4) with
+      | 75 -> cancel_fields g task (load_word g (record + 8))
+      | 76 -> cancel_fields g task (load_word g (record + 8))
+      | _  -> (
+        let _ := emit_text g "task_cancel m ";
+        emit_variable g (load_word g (record + 12))
+      )
+  )
+
+let cancel_fields : bytes -> u32 -> u32 -> u32 :=
+  | g task count -> match count with
+    | 0 -> emit_byte g 48
+    | _ -> (
+      let ty := load_word g (task_record (task + count) + 8);
+      let _  := match is_task ty with
+        | false -> 0
+        | true  -> (
+          let _ := emit_cancel g (ty - type_task_base);
+          emit_text g " + "
+        );
+      cancel_fields g task (count - 1)
     )
 
 // The slot is empty while the child runs. Its result replaces the
@@ -151,7 +192,7 @@ let child_results : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
     | _ when generation_failed g -> words
     | _ -> (
       let _ := forget_entry g entry;
-      let (ty, operand) := await_child g b child at;
+      let (ty, operand) := await_child g b child false at;
       let _    := store_word g (unwind_record entry) (held_action g ty);
       let _    := store_word g (unwind_record entry + 4) operand;
       let more := join_part g ty operand at;

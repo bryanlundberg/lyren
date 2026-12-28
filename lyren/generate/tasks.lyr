@@ -12,7 +12,7 @@
 // and those of a task
 //
 //   0   its frame while it waits
-//   1   0 before it starts, 1 once it paused and 2 once it is done
+//   1   0 before it starts, 1 after a pause, 2 after completion or cancellation
 //   2   the next task that waits and 3 the next one in the order of the forks
 //   4   its scope and 5 the provider that it selected
 //   6   the status and 7 the first word of its result
@@ -24,6 +24,8 @@
 let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
 let env.s0.mem.(bytes)
+
+let task_race_register := 2776
 
 let emit_tasks_runtime : bytes -> u32 :=
   | g -> (
@@ -142,14 +144,26 @@ let emit_turn_runtime : bytes -> u32 :=
     let _ := emit_text g "  | (m : bytes) (scope : u32) : u32 -> (\n";
     let _ := emit_text g "    let task := block_word m scope 0;\n";
     let _ := emit_text g "    let _    := block_put m scope 0 (block_word m task 2);\n";
+    let _ := emit_text g "    match block_word m task 1 with\n";
+    let _ := emit_text g "      | 2 -> 0\n      | _ -> task_poll m scope task 0\n";
+    let _ := emit_text g "  )\n\nlet task_poll :=\n";
+    let _ := emit_text g "  | (m : bytes) (scope task race : u32) : u32 -> (\n";
     let _ := emit_text g "    let (status, value, second) := ";
     let _ := emit_text g "task_run m scope task 0;\n";
     let _ := emit_text g "    match status with\n      | 3 -> (\n";
     let _ := emit_text g "        let _ := block_put m task 0 value;\n";
     let _ := emit_text g "        let _ := block_put m task 1 1;\n";
-    let _ := emit_text g "        let _ := task_queue m scope task;\n        0\n";
+    let _ := emit_text g "        match race with\n          | 0 -> (\n";
+    let _ := emit_text g "            let _ := task_queue m scope task;\n";
+    let _ := emit_text g "            0\n          )\n";
+    let _ := emit_text g "          | _ -> task_poll m scope task race\n";
     let _ := emit_text g "      )\n      | _ -> ";
     let _ := emit_text g "task_end m task status value second\n  )\n\n";
+    emit_round_runtime g
+  )
+
+let emit_round_runtime : bytes -> u32 :=
+  | g -> (
     let _ := emit_text g "let tasks_count :=\n";
     let _ := emit_text g "  | (m : bytes) (task count : u32) : u32 -> match task ";
     let _ := emit_text g "with\n";
@@ -181,13 +195,41 @@ let emit_scope_runtime : bytes -> u32 :=
     let _ := emit_text g "      | 0 -> 0\n      | _ -> kept m 0;\n";
     let _ := emit_text g "    (block_word m task 6, ";
     let _ := emit_text g "block_word m task 7, second)\n  )\n\n";
+    let _ := match pause_register g task_race_register with
+      | 0 -> 0
+      | _ -> emit_task_race g;
+    emit_task_await_runtime g
+  )
+
+// A race polls its first task in place. A worker may still need
+// turns to deliver the report. Never append a second queue link.
+let emit_task_race : bytes -> u32 :=
+  | g -> (
+    let _ := emit_text g "let task_race :=\n";
+    let _ := emit_text g "  | (m : bytes) (task : u32) : (u32, u32, u32) -> match ";
+    let _ := emit_text g "block_word m task 1 with\n";
+    let _ := emit_text g "    | 2 -> task_pair m task\n";
+    let _ := emit_text g "    | _ -> match task_poll m (block_word m task 4) ";
+    let _ := emit_text g "task 1 with\n      | 1 -> (1, 0, 0)\n";
+    emit_text g "      | _ -> task_pair m task\n\n"
+  )
+
+let emit_task_await_runtime : bytes -> u32 :=
+  | g -> (
+    let _ := emit_text g "let task_cancel :=\n";
+    let _ := emit_text g "  | (m : bytes) (task : u32) : u32 -> match ";
+    let _ := emit_text g "block_word m task 1 with\n    | 2 -> 0\n    | _ -> (\n";
+    let _ := emit_text g "      let _ := block_put m task 1 2;\n";
+    let _ := emit_text g "      let (_, _, _) := task_run m (block_word m task 4) ";
+    let _ := emit_text g "task 1;\n      0\n    )\n\n";
     let _ := emit_text g "let task_await :=\n";
     let _ := emit_text g "  | (m : bytes) (task : u32) : (u32, u32, u32) -> (\n";
     let _ := emit_text g "    let scope := block_word m task 4;\n";
     let _ := emit_text g "    let head  := block_word m scope 0;\n";
     let _ := emit_text g "    let ends  := match block_word m task 1 with\n";
     let _ := emit_text g "      | 2 -> match head with\n        | 0 -> 1\n";
-    let _ := emit_text g "        | _ -> block_word m head 1\n      | _ -> 0;\n";
+    let _ := emit_text g "        | _ -> block_word m head 1 % 2\n";
+    let _ := emit_text g "      | _ -> 0;\n";
     let _ := emit_text g "    match ends with\n";
     let _ := emit_text g "      | 0 -> match task_turn m scope with\n";
     let _ := emit_text g "        | 1 -> (1, 0, 0)\n        | _ -> task_await m task\n";
@@ -204,10 +246,7 @@ let emit_scope_runtime : bytes -> u32 :=
     let _ := emit_text g "with\n";
     let _ := emit_text g "    | 0 -> block_drop m scope\n    | _ -> (\n";
     let _ := emit_text g "      let next := block_word m task 3;\n";
-    let _ := emit_text g "      let _    := match block_word m task 1 with\n";
-    let _ := emit_text g "        | 2 -> 0\n        | _ -> (\n";
-    let _ := emit_text g "          let (_, _, _) := task_run m scope task 1;\n";
-    let _ := emit_text g "          0\n        );\n";
+    let _ := emit_text g "      let _    := task_cancel m task;\n";
     let _ := emit_text g "      let _ := block_drop m task;\n";
     let _ := emit_text g "      tasks_free m scope next\n    )\n\n";
     let _ := emit_text g "let tasks_drop :=\n";
@@ -329,11 +368,15 @@ let emit_future_words : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
     )
 
 // The result of a task comes like that of a call. The await that has it run may fail.
-let await_kept : bytes -> u32 -> u32 -> (u32, u32) :=
-  | g record at -> (
+let await_kept : bytes -> u32 -> bool -> u32 -> (u32, u32) :=
+  | g record racing at -> (
     let ran := load_word g (record + 4);
     let (status, value) := begin_step g at;
     let _ := match ran with
+      | 0 when racing -> (
+        let _ := set_pause_register g task_race_register 1;
+        emit_text g "task_race m "
+      )
       | 0 -> emit_text g "task_await m "
       | _ -> emit_text g "task_pair m ";
     let _ := emit_variable g (load_word g (record + 12));

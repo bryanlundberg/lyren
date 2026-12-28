@@ -301,6 +301,16 @@ the body of a scope the waiting tasks then have one turn each, as after `give_tu
 child that is a `join` or a `race` itself has one of its own rounds as its turn. A
 `join` of tasks alone awaits them one after another.
 
+When a local future wins a race or fails a join, a sibling submitted by
+`fork` may still be waiting in its own scope. The evaluator takes what the
+task holds before publishing the result. It releases the captures of an
+unstarted task, unwinds a paused task or drops a completed result. The queue
+skips the empty task on its next turn. This also ends the task's loans.
+When the first child of a race is a task, it runs in place, even if another
+child was queued before it. Ordinary handle drop still lets the task run.
+[RUN.UNIT.443–452](../.x/tests/evaluation/units/child_turns.lyr) check these
+paths in the evaluator and in [native code](../generate/turns.md#children-that-pause).
+
 When the [protected rest of a cleanup](../elaborate/results.md#delayed-cleanup)
 pauses, its first binding keeps the paused evaluation. A normal resumption
 finishes the implicit `attempt`. Cancellation restores the frames instead,

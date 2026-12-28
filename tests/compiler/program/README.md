@@ -109,6 +109,9 @@ Each of these changes makes the suite fail:
 - [count_race.lyr](count_race.lyr) checks that a paused loser drops its
   handle before the caller gets the winner. A weak upgrade succeeds until
   the caller drops the returned handle.
+- [count_submitted.lyr](count_submitted.lyr) gives a submitted task a turn
+  before a local future wins a race or fails a join. Its log and the last
+  release must precede publication with one worker and with a spare worker.
 - [count_join.lyr](count_join.lyr) checks that a sibling failure releases
   a held result, a suspended child and an unstarted child in input order.
   A weak upgrade of the held result must fail after the join closes.

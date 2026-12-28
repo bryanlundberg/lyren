@@ -105,6 +105,22 @@ the winning value or raising its failure. A winning `rc` or `arc` moves to
 the caller. The [race cases](../.x/tests/ownership/sharing/races.lyr) check
 the order and the lifetime of the returned handle.
 
+A child submitted with `fork` already has a place in its own scope.
+[The unwind stack](joins.lyr) keeps its task number until the group takes
+its result. On failure or a lost race, `task_cancel` marks the task done
+before unwinding its frame. A later turn skips it and closing the scope
+only frees its block. A task which already reported has no frame to unwind.
+A race polls its first task in place, so an earlier fork cannot start a
+loser. An ordinary await still runs the queue. Dropping a handle alone
+still lets the task run.
+
+[RUN.UNIT.443–452](../.x/tests/evaluation/units/child_turns.lyr) compare
+these exits with the evaluator. The
+[worker test](../../tests/compiler/program/count_submitted.lyr) checks
+that a task given one turn before a race or a failed join releases its
+last strong handle and delivers its log before the caller continues,
+including when that turn sent it to another worker.
+
 For a [delayed cleanup](../elaborate/results.md#delayed-cleanup) a cancellation
 at a point in the protected rest crosses the first implicit `attempt`.
 [locals.lyr](locals.lyr) emits the work of the next binding before testing

@@ -1,0 +1,41 @@
+// The first turn starts a worker or completes the local task. A race
+// must collect the log and release the last strong owner before returning.
+let token := new u32
+
+let drop : token -> () / log :=
+  | (token n) -> log "closed ${n}"
+
+let give_turn : () -> () / async
+
+let race_task :=
+  | (workers : u32) -> with (scope workers) (
+    let x := arc.new (token 7);
+    let w := arc.downgrade x;
+    let t := fork (future (log "child"; x; u32 2));
+    give_turn ();
+    let n := (race (future (u32 1), t)).await;
+    log "published";
+    (n, match arc.upgrade w with
+      | some _ -> false
+      | none   -> true)
+  )
+
+// A local failure must collect the same log before the handler runs.
+let refuse : u32 -> u32 / fail u32 :=
+  | n -> fail n
+
+let fail_join :=
+  | (workers : u32) -> with (scope workers) (
+    let x := arc.new (token 8);
+    let w := arc.downgrade x;
+    let t := fork (future (log "child"; x; u32 2));
+    give_turn ();
+    let result := with attempt ((join (future (refuse 9), t)).await; u32 0);
+    log "caught";
+    (result, match arc.upgrade w with
+      | some _ -> false
+      | none   -> true)
+  )
+
+let main :=
+  | () -> (race_task 2, race_task 1, fail_join 2, fail_join 1)

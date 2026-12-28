@@ -341,3 +341,291 @@ let kept_arenas := (
   check := (status := pass, checker := next, verdict := accept),
   execute := (status := pass, value := "(2, 40, 300)", native := pass),
 )
+
+// Only the loser gives up its capture. The two tasks whose handles the body
+// drops still run in order, even the one queued after the race.
+let queued_loser := (
+  id := "RUN.UNIT.443",
+  law := "R022",
+  source := raw """
+    let handle := new u32
+
+    let close : handle -> u32 / log :=
+      | (handle n) -> (
+        log "child";
+        n
+      )
+
+    let main :=
+      | () -> with scope
+        let h := handle 2
+        let _ := fork (future (log   "before"))
+        let t := fork (future (close h))
+        let n := (race (future (u32 1), t)).await
+        let _ := fork (future (log "after"))
+        log "published"
+        n
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (
+    status := pass,
+    trace := ("published", "before", "after"),
+    drops := ("main",),
+    destroys := ("handle",),
+    native := pass,
+  ),
+)
+
+// A local failure stops the submitted sibling before the caller can catch it.
+let failed_mixed_join := (
+  id := "RUN.UNIT.444",
+  source := raw """
+    let refuse : u32 -> u32 / fail u32 :=
+      | n -> fail n
+
+    let main :=
+      | () -> with scope
+        let t := fork (future (log "child"))
+        let _ := with attempt
+          (join (future (refuse 7), t)).await
+        log "after"
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (status := pass, trace := ("after",), native := pass),
+)
+
+// The task has already paused when the race starts. Its cleanup runs before
+// publication and the body never resumes.
+let paused_loser := (
+  id := "RUN.UNIT.445",
+  law := "R022",
+  source := raw """
+    let give_turn : () -> () / async
+
+    let work :=
+      | () ->
+        let _ := with defer
+          log "closed"
+        log "start"
+        give_turn ()
+        log "continued"
+        u32 2
+
+    let main :=
+      | () -> with scope
+        let t := fork (future (work ()))
+        give_turn ()
+        let n := (race (future (u32 9), t)).await
+        log "published"
+        n
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (
+    status := pass,
+    trace := ("start", "closed", "published"),
+    native := pass,
+  ),
+)
+
+// The outer race gives up the inner one before its first turn. Its task
+// already belongs to the queue of the enclosing scope.
+let nested_loser := (
+  id := "RUN.UNIT.446",
+  law := "R022",
+  source := raw """
+    let main :=
+      | () -> with scope
+        let t     := fork (future (log "child"))
+        let inner := race (t, future (log "inner"))
+        let _     := (race (future (log "won"), inner)).await
+        log "published"
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (status := pass, trace := ("won", "published"), native := pass),
+)
+
+// Waiting for the first task must stop at its report. An ordinary await
+// would also start the next task before returning.
+let first_task_wins := (
+  id := "RUN.UNIT.447",
+  law := "R022",
+  source := raw """
+    let main :=
+      | () -> with scope
+        let a := fork (future (log "won"))
+        let b := fork (future (log "lost"))
+        let _ := (race (a, b)).await
+        log "published"
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (status := pass, trace := ("won", "published"), native := pass),
+)
+
+// As in MEM.BORROW.135, the await ends the loan. Here the task never
+// starts, so its place in the queue must no longer keep h.
+let cancelled_loan := (
+  id := "RUN.UNIT.448",
+  law := "R022",
+  source := raw """
+    let handle := new u32
+
+    let size : ref handle -> u32 :=
+      | h -> 3
+
+    let close : handle -> u32 -> u32 :=
+      | h n -> n
+
+    let main :=
+      | () -> with scope
+        let h := handle 1
+        let t := fork (future (size h))
+        let n := (race (future (u32 1), t)).await
+        close h n
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (
+    status := pass,
+    value := "1",
+    drops := ("close",),
+    destroys := ("handle",),
+    native := pass,
+  ),
+)
+
+// An intervening await skips the cancelled task and still starts the
+// next waiting task. The following join takes the results in input order.
+let past_cancelled := (
+  id := "RUN.UNIT.449",
+  law := "R022",
+  source := raw """
+    let main :=
+      | () -> with scope
+        let a := fork (
+          future (
+            log "first";
+            u32 3
+          )
+        )
+        let b := fork (
+          future (
+            log "lost";
+            u32 2
+          )
+        )
+        let c := fork (
+          future (
+            log "last";
+            u32 5
+          )
+        )
+        let n := (race (future (u32 1), b)).await
+        let m := a.await
+        log "joined"
+        let (x, y) := (join (c, future (m + n))).await
+        log "${x} then ${y}"
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (
+    status := pass,
+    trace := ("first", "last", "joined", "5 then 4"),
+    native := pass,
+  ),
+)
+
+// The failure escapes only after both tasks have unwound, in slot order.
+let paused_siblings := (
+  id := "RUN.UNIT.450",
+  source := raw """
+    let give_turn : () -> () / async
+
+    let work :=
+      | (n : u32) ->
+        let _ := with defer
+          log "closed ${n}"
+        give_turn ()
+        log "continued"
+        n
+
+    let refuse : u32 -> u32 / fail u32 :=
+      | n -> fail n
+
+    let main :=
+      | () -> with scope
+        let a := fork (future (work 1))
+        let b := fork (future (work 2))
+        give_turn ()
+        let result := with attempt
+          (join (future (refuse 7), b, a)).await
+        match result with
+          | ok _    -> log "unexpected"
+          | err why -> log "caught ${why}"
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (
+    status := pass,
+    trace := ("closed 2", "closed 1", "caught 7"),
+    native := pass,
+  ),
+)
+
+// The first race slot is later in the fork queue. Both are ready, so
+// polling the queue up to the selected slot would start the loser.
+let reversed_race := (
+  id := "RUN.UNIT.451",
+  law := "R022",
+  source := raw """
+    let main :=
+      | () -> with scope
+        let a := fork (future (log "lost"))
+        let b := fork (future (log "won"))
+        let _ := (race (b, a)).await
+        log "published"
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (status := pass, trace := ("won", "published"), native := pass),
+)
+
+// A task races a local future. No other task belongs to that race.
+let race_before_queue := (
+  id := "RUN.UNIT.452",
+  law := "R022",
+  source := raw """
+    let main :=
+      | () -> with scope
+        let _ := fork (future (log "earlier"))
+        let a := fork (future (log "won"))
+        let _ := fork (future (log "later"))
+        let _ := (race (a, future (log "lost"))).await
+        log "published"
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (
+    status := pass,
+    trace := ("won", "published", "earlier", "later"),
+    native := pass,
+  ),
+)
