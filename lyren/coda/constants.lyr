@@ -1,0 +1,200 @@
+// Constants that are lent. A constant lives as long as the program, but its function
+// fills the place that the caller gives, which a use takes from its own frame. So a
+// loan of one takes a place in static memory, between the texts and the request header.
+// The function builds the value in its frame and copies it over at its end, so a loan
+// from an earlier use reads the same bytes while a later one fills the place again. A
+// value use keeps its own copy. A module has one thread; with more, two fills race.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes)
+
+// The bytes that all places may take.
+let fr_place_limit := 16777216
+
+// Give a place to each constant that a loan may reach, and answer the bytes of all
+// places. The scan takes what a field, an item or a range is read of, the subject of a
+// match, and what a ref, mut or slice input takes. lower_name refuses a loan of a
+// constant that this missed.
+let fr_find_places : bytes -> bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b e f node last -> match node < last with
+    | false -> round_up (load_word f fr_place_room_off) 64
+    | true  -> (
+      let _ := match node_kind b node with
+        | 7  -> fr_call_places b e f node
+        | 17 -> fr_places_under b e f (first_child b node) 0
+        | 26 -> fr_places_under b e f (first_child b node) 0
+        | 30 -> fr_places_under b e f (first_child b node) 0
+        | _  -> 0;
+      fr_find_places b e f (node + 20) last
+    )
+
+// The arguments that an input takes by its address. A head that is no arrow, as a
+// word of the prelude, may take any.
+let fr_call_places : bytes -> bytes -> bytes -> u32 -> u32 :=
+  | b e f node -> (
+    let head := first_child b node;
+    let args := coda_explicit_from b (next_sibling b head);
+    fr_arg_places b e f args (coda_node_type b e head) 0
+  )
+
+let fr_arg_places : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b e f arg ty count -> match true with
+    | _ when arg = 0    -> 0
+    | _ when 64 < count -> 0
+    | _ -> (
+      let arrow := resolve e ty;
+      let known := type_kind e arrow = type_arrow;
+      let lent  := match known with
+        | false -> true
+        | true  -> match type_kind e (resolve e (type_first e arrow)) with
+          | 8  -> true
+          | 9  -> true
+          | 28 -> true
+          | _  -> false;
+      let next := match known with
+        | false -> 0
+        | true  -> type_second e arrow;
+      let _ := match lent with
+        | true  -> fr_places_under b e f arg 0
+        | false -> 0;
+      fr_arg_places b e f (coda_next_explicit b arg) next (count + 1)
+    )
+
+let fr_places_under : bytes -> bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b e f node depth -> match true with
+    | _ when node = 0   -> 0
+    | _ when 96 < depth -> 0
+    | _ when node_kind b node = tree_name -> fr_give_place b e f node
+    | _ -> fr_places_below b e f (first_child b node) (depth + 1)
+
+let fr_places_below : bytes -> bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b e f node depth -> match node with
+    | 0 -> 0
+    | _ -> (
+      let _ := fr_places_under b e f node depth;
+      fr_places_below b e f (next_sibling b node) depth
+    )
+
+let fr_give_place : bytes -> bytes -> bytes -> u32 -> u32 :=
+  | b e f node -> match marked_meaning e node with
+    | means_declared index -> (
+      let at   := node_start b node;
+      let need := fr_place_bytes e index at;
+      let room := load_word f fr_place_room_off;
+      match true with
+        | _ when need = 0 -> 0
+        | _ when 0 < load_word f (fr_place_word index) -> 0
+        | _ when fr_place_limit - room < need -> unsupported e missing_memory at
+        | _ -> (
+          let _ := store_word f (fr_place_word index) (room + 1);
+          store_word f fr_place_room_off (room + need)
+        )
+    )
+    | means_local _ -> 0
+    | means_prelude -> 0
+    | means_nothing -> 0
+
+// The bytes that the constant of a declaration needs for its place, or 0 if it needs
+// none: it has no part that lies in a frame.
+let fr_place_bytes : bytes -> u32 -> u32 -> u32 :=
+  | e index at -> match declaration_kind e index = 3 with
+    | false -> 0
+    | true  -> (
+      let ty := resolve e (declaration_type e index);
+      match type_kind e ty = type_provider with
+        | true  -> 0
+        | false -> (
+          let (need, _) := fr_out_bytes_align e ty at;
+          round_up need 16
+        )
+    )
+
+// The word that holds one more than the offset of a declaration's place, or 0.
+let fr_place_word : u32 -> u32 :=
+  | index -> fr_place_table + 4 * index
+
+// Fill the place of a constant for a loan of it, and give the words that point there.
+// A second fill must write what the first wrote: a box, a vec, a cell or a text that
+// is joined at run time would be a new block each time.
+let lower_lent_constant :
+  bytes -> bytes -> bytes -> u32 -> u32 -> bool -> u32 -> (u32, u32) :=
+  | b e f node index tail at -> (
+    let ty    := resolve e (declaration_type e index);
+    let value := declaration_value e index;
+    let word  := load_word f (fr_place_word index);
+    match true with
+      | _ when fr_fills_differ b e ty value -> (unsupported e missing_memory at, 0)
+      | _ when word = 0 -> (unsupported e missing_memory at, 0)
+      | _ -> (
+        let room := round_up (load_word f fr_place_room_off) 64;
+        let addr := fr_base_addr f - req_hdr_size - room + word - 1;
+        let args := ir_vlist_start f;
+        let _    := ir_vlist_push e f (emit_const32 e f addr at) at;
+        let rc   := coda_flat_count e f ty at;
+        let vs   := emit_call e f index args 1 rc at;
+        let res  := ir_vlist_start f;
+        let _    := ir_vlist_push_seq e f vs rc at;
+        finish_tail e f (res, rc) tail
+      )
+  )
+
+let fr_fills_differ : bytes -> bytes -> u32 -> u32 -> bool :=
+  | b e ty value -> match true with
+    | _ when fr_ty_holds e ty 1 0 -> true
+    | _ when fr_ty_holds e ty 2 0 -> fr_computes b value 0
+    | _                           -> false
+
+// Whether a type holds, for what 1, a box, a vec or a cell, and for what 2, a text
+// or a function. A provider in a constant has a refusal of its own, in its function.
+let fr_ty_holds : bytes -> u32 -> u32 -> u32 -> bool :=
+  | e ty what depth -> (
+    let t := resolve e ty;
+    match true with
+      | _ when t = 0      -> false
+      | _ when 12 < depth -> true
+      | _ -> match type_kind e t with
+        | 3 -> what = 2
+        | 6 when 0 < fields_of e t ->
+          fr_fields_hold e (fields_of e t) what (depth + 1)
+        | 6  -> fr_ty_holds e (type_second e t) what (depth + 1)
+        | 7  -> fr_ty_holds e (type_first  e t) what (depth + 1)
+        | 10 -> what = 2
+        | 15 -> what = 1
+        | 18 -> what = 2
+        | 27 -> fr_fields_hold e (coda_fields_of e t) what (depth + 1)
+        | 29 -> what = 1
+        | 30 -> what = 1
+        | 33 -> fr_pair_holds e t what (depth + 1)
+        | 43 -> true
+        | 44 -> fr_pair_holds e t what (depth + 1)
+        | 46 -> fr_ty_holds e (type_first e t) what (depth + 1)
+        | _  -> false
+  )
+
+let fr_pair_holds : bytes -> u32 -> u32 -> u32 -> bool :=
+  | e t what depth -> match fr_ty_holds e (type_first e t) what depth with
+    | true  -> true
+    | false -> fr_ty_holds e (type_second e t) what depth
+
+let fr_fields_hold : bytes -> u32 -> u32 -> u32 -> bool :=
+  | e field what depth -> match field with
+    | 0 -> false
+    | _ -> match fr_ty_holds e (field_type e field) what depth with
+      | true  -> true
+      | false -> fr_fields_hold e (next_field e field) what depth
+
+// Whether a constant's value calls something or renders a hole.
+let fr_computes : bytes -> u32 -> u32 -> bool :=
+  | b node depth -> match true with
+    | _ when node = 0             -> false
+    | _ when 96 < depth           -> true
+    | _ when node_kind b node = 7 -> true
+    | _ when node_kind b node = tree_text -> 0 < first_child b node
+    | _ -> fr_any_computes b (first_child b node) (depth + 1)
+
+let fr_any_computes : bytes -> u32 -> u32 -> bool :=
+  | b node depth -> match node with
+    | 0 -> false
+    | _ -> match fr_computes b node depth with
+      | true  -> true
+      | false -> fr_any_computes b (next_sibling b node) depth

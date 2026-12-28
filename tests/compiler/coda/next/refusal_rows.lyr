@@ -1,0 +1,45 @@
+// The replay of the rows of refused modules, see README.md.
+let env.core.num.(u32)
+let env.s0.mem.(alloc, bytes, size)
+
+// Walk === sections in a table of refusals: `=== NAME VERDICT: SNIPPET`.
+let check_refusals : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | dir text at count -> match size text - at with
+    | 0 -> count
+    | _ -> (
+      let end      := find text 10 at;
+      let next     := next_section text end;
+      let space    := find text 32 (at + 4);
+      let name     := slice text (at    + 4) space;
+      let expected := slice text (space + 1) end;
+      let source   := slice text (end   + 1) next;
+      let _        := save (append_bytes dir "refuse.lyr") source;
+      let _        := in_child dir (append_bytes name (append_bytes "|" expected))
+        checked_refusal;
+      check_refusals dir text next (count + 1)
+    )
+
+let run_refusal : bytes -> bytes -> u32 :=
+  | dir line -> (
+    let bar      := find line 124 0;
+    let name     := slice line 0 bar;
+    let expected := slice line (bar + 1) (size line);
+    let src      := append_bytes dir "refuse.lyr";
+    let source   := load src;
+    let pair     := append_bytes dir "refuse-pair";
+    let _        := prepare_pair dir (alloc 65536) src (append_bytes dir "refuse.tree")
+      (append_bytes dir "next-checked") "" pair true name;
+    let out     := append_bytes dir "refuse.out";
+    let _       := run dir (append_bytes dir "coda-emit") pair out 1;
+    let _       := refused_in_both dir pair out name;
+    let verdict := load out;
+    let mark    := find verdict  64 0;
+    let colon   := find expected 58 0;
+    let here    := number_from verdict (mark + 1) 0;
+    let text    := slice expected (colon + 2) (size expected);
+    let left    := slice source here (size source);
+    let msg     := append_bytes "unexpected refusal for " name;
+    let _       := require (mark = colon) msg;
+    let _       := require (equal_prefix verdict expected colon) msg;
+    require (equal_prefix left text (size text)) msg
+  )

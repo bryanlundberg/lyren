@@ -293,6 +293,10 @@ Suite 75 tests [`next_coda`](../../../../lyren/coda/README.md) end-to-end.
    itself through a box. The next search starts at `nums` and must visit
    it again. Reusing the first search's marks gives `limit depth` at
    `box nil` instead of the required memory refusal.
+   [constant_programs.txt](constant_programs.txt) hands out each kind of loan of a
+   constant and reads it after another call took the frame, in Program and Library
+   mode. [constant_held_programs.txt](constant_held_programs.txt) holds such loans in
+   partial applications, as a library.
 5. Every module in [refusals.txt](refusals.txt), in
    [partial_refusals.txt](partial_refusals.txt), which has some of partial
    applications, and in [counter_refusals.txt](counter_refusals.txt) is accepted by
