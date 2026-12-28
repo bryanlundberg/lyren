@@ -64,6 +64,11 @@ With an `o`, so many functions have 10,000 charges each and call a small one of 
 less of the request is left, and it writes 10. Behind ten other passes it stops after 12 of
 16 functions.
 
+With an `x`, each of so many functions returns what the next one gives. Those with an odd number
+stand behind all others, so whether [answers](../../../../coda/graph/answers.md) begins with the
+first function or the last one, each time only one of them gets an answer. With `x23` the search
+takes too long, and no number may come of it then.
+
 With an `h` the number counts calls of `f1`, each with 128 of 3,000 literals. All literals
 have one hash in the [table of constants](../../../../coda/graph/locals.lyr). In `h100` a
 search without a bound spends the steps of `compile`.

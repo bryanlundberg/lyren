@@ -561,6 +561,7 @@ These passes change how functions call each other.
 | --- | --- | --- |
 | `inline` | Writes a function in the place of each call to it, if it has one block, at most 32 instructions, or 128 that are all literals and charges, without inputs also words made of them, no call, also none through a reference, and a `return` | [I1](../optimizations/program.md) |
 | `given` | Drops an input of a function if every call gives it the same number and it has no [reference](references.md#in-the-passes). The function gets a literal instead. [Two halves](given.md#halves-of-a-word) of a word become one input | [I3](../optimizations/program.md) |
+| `answers` | Puts a number behind each call of a function [that always returns it](answers.md) | [I3](../optimizations/program.md) |
 | `embed` | Writes a function with up to 20 blocks in the place of the calls to it, if it is light or [has few of them](embed.md). It may call others, but not itself, and no edge may lead back | [I1](../optimizations/program.md) |
 | `expand` | The same as `embed`, with [higher limits](embed.md#small-modules) in a small module | [I1](../optimizations/program.md) |
 | `move` | Writes a function in the place of the only call or [tail call](tails.md) to it, if nothing else needs it, or of each tail call if it only returns what it gets | [C9](../optimizations/values.md) |
@@ -593,10 +594,11 @@ always fails.
 
 In the report `inline`, `embed`, `expand`, `move`, `jumps` and `loop` count calls, `thread`
 counts edges, `once` loops, and `halt` the blocks that end earlier. `given` counts the
-inputs that a function loses, its calls that give less and the load. `uncalled` has a line
-with the number 1 for each function that goes. `too large` stands for a function that would
-have more than 131,072 bytes of cells or 4,096 blocks, or for which the module has no room:
-a pass can make it three times as large at most.
+inputs that a function loses, its calls that give less and the load, `answers` the numbers
+behind calls. `uncalled` has a line with the number 1 for each function that goes. `too
+large` stands for a function that would have more than 131,072 bytes of cells or 4,096
+blocks, or for which the module has no room: a pass can make it three times as large at
+most.
 
 ## Files
 
