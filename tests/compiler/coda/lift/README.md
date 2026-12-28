@@ -20,6 +20,10 @@ those for Windows and for WASI, and one with other imports is refused for both. 
 no part of a module before it. Copies of the first function of
 [turns.lyr](programs/turns.lyr) fill the table. The module with 4,080 functions
 in its image must verify. One more function must give `unsupported size`.
+With 4,079 copies of the single function in [takes.lyr](programs/takes.lyr)
+behind [pieces.lyr](programs/pieces.lyr), both `F` and `FE` must give valid
+modules. They must differ. The last entry of the table holds the end of
+the image, so writing it must leave the request for `E` intact.
 
 ## Tables
 
@@ -215,6 +219,13 @@ piece_last_byte | pieces | - | dc | ABC | return | 1048476
 piece_odd | pieces | record 250 1 98 | fa | ABC | return | -
 ```
 
+The replay extends the 370 records of [pieces.lyr](programs/pieces.lyr) to
+225,146. It appends six copies of records 246 through 369, each with 18,659
+extra copies of the push and drop at 257 and 258 just before record 250.
+One last unaltered copy starts at record 225,022. Input `ec` asks for one
+byte too many. The image and both modules must trap without writing a byte.
+With `E` the first allocation still starts at 1048476.
+
 In `saved_word`, [turns](programs/turns.lyr) leaves two copies of 20 on
 the stack. It stores the input `U` (85) at offset 36 and reads it back.
 The exchange at 257 puts 20 on top of 85, so the subtraction gives
@@ -227,5 +238,6 @@ The addition at 259 takes it and one copy of 17 to give 65. The other
 copy must still be there after the write.
 
 If C0 gives [turns.lyr](programs/turns.lyr), [arms.lyr](programs/arms.lyr),
-[entered.lyr](programs/entered.lyr) or [asks.lyr](programs/asks.lyr) other records, the
-places in these three tables have to follow.
+[entered.lyr](programs/entered.lyr), [asks.lyr](programs/asks.lyr) or
+[pieces.lyr](programs/pieces.lyr) other records, the places in these tables have to
+follow.

@@ -35,6 +35,8 @@
 // The lines of pieces.txt are `NAME | PROGRAM | EDITS | INPUT | OUTPUT | END | PLACE`. The
 // module behind an E does the same, and the first allocation of its program is at PLACE. A
 // `-` there says that the module is the one without the E.
+// One more program has that allocation behind 225,146 records, where the record table
+// used to cover the fields of the first allocation.
 //
 // The lines of processes.txt are `NAME | PROGRAM | EDITS | REQUEST | END`. Only a linker
 // gives the imports their code, so machine.lyr cannot run such an image, and the line
@@ -57,6 +59,7 @@ let main : u32 -> u32 :=
     let _     := report sums " counts of instructions were as stated\n";
     let _     := in_child dir "" rewritten;
     let _     := in_child dir "" function_limit;
+    let _     := in_child dir "" piece_room;
     let _     := every_line dir (lift_file "changed.txt")   changed_run;
     let asks  := every_line dir (lift_file "processes.txt") asked;
     let _     := report asks " runs of a process ended as stated\n";
@@ -145,6 +148,7 @@ let task := (
   | counted
   | rewritten
   | function_limit
+  | piece_room
   | changed_run
   | asked
   | paged
@@ -167,6 +171,7 @@ let answer_line : bytes -> bytes -> task -> u32 :=
     | counted             -> count_line dir line
     | rewritten           -> write_reals dir
     | function_limit      -> many_functions dir
+    | piece_room          -> piece_over_ways dir
     | changed_run         -> change_line dir line
     | asked               -> ask_line dir line
     | paged               -> page_line dir line
@@ -400,7 +405,46 @@ let many_functions : bytes -> u32 :=
     let full  := append_bytes image (function_copies first 4078);
     let _     := bound_module dir full;
     let _     := save path (append_bytes full first);
-    must_refuse dir path "unsupported size"
+    let _     := must_refuse dir path "unsupported size";
+    // The end of the last function takes a head of its own. Keep E clear of it.
+    let _     := program "takes" |> make_image dir;
+    let takes := load path;
+    let body  := slice takes (4 + 5 * 246) (size takes);
+    let _     := program "pieces" |> make_image dir;
+    let whole := append_bytes (load path) (function_copies body 4079);
+    let _     := save path whole;
+    let plain := make_free dir "F";
+    let _     := observe_file dir (append_bytes dir "check") plain 0 (alloc 0);
+    let _     := bound_module dir (append_bytes "FE" whole);
+    let other := append_bytes dir "bound.cw";
+    require (0 < checked (compare_files plain other) other) "E at the function limit"
+  )
+
+// The last function starts at record 370 + 6 * (124 + 2 * 18,659) = 225,022.
+// Its head used to overwrite last_call. The uncalled functions before it repeat
+// a push and a drop (records 257 and 258) to put the head there.
+let piece_over_ways : bytes -> u32 :=
+  | dir -> (
+    let _      := program "pieces" |> make_image dir;
+    let path   := image_path dir;
+    let image  := load path;
+    let setup  := slice image (4 + 5 * 246) (4 + 5 * 250);
+    let rest   := slice image (4 + 5 * 250) (4 + 5 * 370);
+    let pair   := slice image (4 + 5 * 257) (4 + 5 * 259);
+    let body   := slice image (4 + 5 * 246) (4 + 5 * 370);
+    let pairs  := function_copies pair 18659;
+    let middle := append_bytes setup (append_bytes pairs rest);
+    let copies := function_copies middle 6;
+    let whole  := append_bytes image (append_bytes copies body);
+    let _      := save path whole;
+    let input  := append_bytes dir "input";
+    let _      := save input "ec";
+    let ended  := image_outcome dir input (size whole) 10000000;
+    let _      := must_end ended "" "trap";
+    let _      := compare_free dir "F"  input ended;
+    let _      := compare_free dir "FE" input ended;
+    let module := append_bytes dir "free.cw" |> text_of dir;
+    0 < times 0 0 "1048476:i32" module |> demand "no " "1048476"
   )
 
 let function_copies : bytes -> u32 -> bytes :=
@@ -511,7 +555,10 @@ let make_free : bytes -> bytes -> bytes :=
   | dir letters -> (
     let wanted := append_bytes dir "free.b0";
     let free   := append_bytes dir "free.cw";
-    let _      := image_path dir |> load |> append_bytes letters |> save wanted;
+    let fd     := checked (open_file wanted 577 384) wanted;
+    let _      := write_part fd letters 0 (size letters);
+    let _      := source_part fd (alloc 4096) (image_path dir);
+    let _      := checked (host_close fd) wanted;
     let _      := run dir (append_bytes dir "lift") wanted free 0;
     free
   )
