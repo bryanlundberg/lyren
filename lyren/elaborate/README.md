@@ -541,6 +541,9 @@ and they are told where the two types differ in regions alone, see
 message advises to give two loans one region, since a caller may have two. `packed_place`
 is for a field of a packed record that is lent and needs an alignment.
 
+Where a value of a type that a function leaves open would get out of it, `escaping`
+says so, see [why.lyr](why.lyr).
+
 A type without a spelling, or with one of more than 64 bytes, leaves its place empty.
 For an index `xs[i]` that nothing proves these are the types of `xs` and `i`, and behind
 `stated` it is the source of an equality. Where a type lacks a field, the names of those
