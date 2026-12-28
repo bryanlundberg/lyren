@@ -144,7 +144,7 @@ The flaws are those of `deflate`, and `xs` has what it had before after each of 
   that the frame needs a dictionary. The reader has no way to take one.
 - `into` takes bytes behind the sum as damage. A program that reads frames after each
   other takes `frame`.
-- Packing is not written yet.
+- `write` puts a frame around the stream that [`pack`](#packing) writes.
 
 The [suite of zlib](zlib_spec.lyr) has frames of zlib 1.2.12 at three levels and with
 three windows. It takes every shorter part of three frames and changes every bit of
