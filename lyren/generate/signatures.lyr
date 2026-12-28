@@ -139,34 +139,39 @@ let record_parts : bytes -> bytes -> u32 -> u32 :=
 
 // The type of a field of a record, the one that it writes, as a does in
 // (a : u8 := 1, b := a). Where only its value types it, as for b, that value may see
-// the fields before it, as chapter 07 says, and a name of one of them gives its type.
-// Any other value of such a field is unsupported yet.
+// the fields before it, as chapter 07 says.
 let record_field_type : bytes -> bytes -> u32 -> u32 -> u32 :=
   | g b first field -> (
     let place := written_field b field;
     match node_kind b place = tree_ascription with
       | true  -> kept_written g b (next_sibling b (first_child b place)) lacking_field
-      | false -> initialized_type g b first field
+      | false -> match initializer_type g b first field (initializer_of b field) with
+        | 0  -> lacking g lacking_field (node_start b field)
+        | ty -> ty
   )
 
-let initialized_type : bytes -> bytes -> u32 -> u32 -> u32 :=
-  | g b first field -> (
-    let named := earlier_field b first field (initializer_name b field);
-    match named with
-      | 0 -> lacking g lacking_field (node_start b field)
-      | _ -> record_field_type g b first named
-  )
-
-// The name that the value of a field is, or zero.
-let initializer_name : bytes -> u32 -> u32 :=
+// The value of a field, or zero.
+let initializer_of : bytes -> u32 -> u32 :=
   | b field -> match node_kind b field = tree_assignment with
     | false -> 0
-    | true  -> (
-      let value := unwrapped b (next_sibling b (first_child b field));
-      match node_kind b value = tree_name with
-        | true  -> value
-        | false -> 0
-    )
+    | true  -> unwrapped b (next_sibling b (first_child b field))
+
+// The type that a value gives a field: that of an earlier field that it names, the one
+// that a conversion such as f64 x writes, that of the operands of +, -, * and /, which
+// a typed one on either side tells, or bool for an order, && and ||. Any other value
+// is unsupported yet.
+let initializer_type : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | g b first field value -> match true with
+    | _ when value = 0 -> 0
+    | _ when node_kind b value = tree_name  -> earlier_type g b first field value
+    | _ when node_kind b value = tree_apply -> converted_type g b value
+    | _ when node_kind b value = tree_infix -> operated_type g b first field value
+    | _                                     -> 0
+
+let earlier_type : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | g b first field name -> match earlier_field b first field name with
+    | 0     -> 0
+    | named -> record_field_type g b first named
 
 // The field before field from first on whose label is name, or zero.
 let earlier_field : bytes -> u32 -> u32 -> u32 -> u32 :=
@@ -175,6 +180,29 @@ let earlier_field : bytes -> u32 -> u32 -> u32 -> u32 :=
     | _ when first = field -> 0
     | _ when same_spelling b (field_label b first) name -> first
     | _ -> earlier_field b (next_sibling b first) field name
+
+let converted_type : bytes -> bytes -> u32 -> u32 :=
+  | g b node -> (
+    let head := first_child b node;
+    match true with
+      | _ when 0 < sibling_of b (next_sibling b head) -> 0
+      | _ when 0 < find_declared g b head             -> 0
+      | _ -> noted_type g (number_word b head)
+  )
+
+let operated_type : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | g b first field node -> (
+    let operator := node_detail b node;
+    let left     := unwrapped b (first_child b node);
+    let right    := unwrapped b (sibling_of b (first_child b node));
+    match true with
+      | _ when compares operator   -> type_bool
+      | _ when connects operator   -> type_bool
+      | _ when arithmetic operator -> match initializer_type g b first field left with
+        | 0  -> initializer_type g b first field right
+        | ty -> ty
+      | _                          -> 0
+  )
 
 // A sum of the unit is read again where it is declared, which reports what a payload
 // lacks. Nothing reads an instance or a record again that something else holds, so what
