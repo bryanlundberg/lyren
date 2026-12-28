@@ -16,7 +16,7 @@ let env.s0.mem.(bytes, get, size)
 let env.package.dependent.arena
 let env.package.dependent.arena.(first, here, load32, node, second, store32, third)
 let env.package.dependent.syntax
-let env.package.dependent.syntax.(advance, expect, name)
+let env.package.dependent.syntax.(advance, expect)
 let env.package.dependent.terms
 
 // Read the scope of a declaration, which the linker of the build has checked. Names of
@@ -39,52 +39,93 @@ let {super} directive : bytes -> u32 :=
     let _    := advance b;
     let _    := expect b 46;
     let from := here b;
-    let end  := path_end b (step b);
     match arena.token b with
-      | _ when arena.failed b        -> 0
-      | 22 when spells_module b from -> close b (closed_path b)
-      | 46 -> (
-        let _ := advance b;
-        match declares_words b from end with
-          | true  -> skip_words b (expect b 40)
-          | false -> (
-            let module := find b (spelled b from end);
-            let _      := expect b 40;
-            import_names b module
+      | 40 -> elements b 0 (advance b)
+      | _  -> (
+        let path := joined_path b 0 from (path_end b (step b));
+        match arena.token b with
+          | _ when arena.failed b        -> 0
+          | 22 when spells_module b from -> close b (closed_path b)
+          | 46 -> (
+            let _ := advance b;
+            elements b path (expect b 40)
           )
+          | _  -> bind_module b path
       )
-      | _  -> bind b (last_step b from end) (find b (spelled b from end))
   )
+
+// Take the elements of a list, each with the front of its path: names of the module in
+// front of the list, and modules with or without a list of their own. A plain name stands
+// for a module where the front only holds some, as in env.std.(map, set).
+let elements : bytes -> u32 -> u32 -> u32 :=
+  | b front _ -> match arena.failed b with
+    | true  -> 0
+    | false -> (
+      let from := here b;
+      let end  := step b;
+      let path := joined_path b front from (path_end b end);
+      let _    := match arena.token b with
+        | 46 -> (
+          let _ := advance b;
+          elements b path (expect b 40)
+        )
+        | _ when arena.failed b            -> 0
+        | _ when holds_modules b front     -> bind_module b path
+        | _ when first b path = end - from -> import_name b front path
+        | _                                -> bind_module b path;
+      match arena.token b with
+        | 44 -> (
+          let _ := advance b;
+          match arena.token b with
+            | 41 -> advance b
+            | _  -> elements b front 0
+        )
+        | _  -> expect b 41
+    )
 
 // The checker knows the words of S0 and refl by itself. So an import of them brings
 // nothing, and the linker of the build has checked it. A source on its own can have one.
-let declares_words : bytes -> u32 -> u32 -> bool :=
-  | b from end -> match end - from with
-    | 8  -> spells b from "core.num"
-    | 9  -> spells b from "core.bool"
-    | 10 -> spells b from "core.proof"
-    | 5  -> spells b from "s0.io"
-    | 6  -> spells b from "s0.mem"
-    | _  -> false
+let declares_words : bytes -> u32 -> bool :=
+  | b path -> match true with
+    | _ when spells b path "core.num"   -> true
+    | _ when spells b path "core.bool"  -> true
+    | _ when spells b path "core.proof" -> true
+    | _ when spells b path "s0.io"      -> true
+    | _                                 -> spells b path "s0.mem"
+
+// Whether a path is none of a module but only leads to some.
+let holds_modules : bytes -> u32 -> bool :=
+  | b path -> match path with
+    | 0 -> true
+    | _ when spells b path "core" -> true
+    | _ when spells b path "std"  -> true
+    | _                           -> spells b path "deps"
 
 let spells : bytes -> u32 -> bytes -> bool :=
-  | b from path -> spells_from b from path 0
+  | b path word -> spells_from b path word (size word)
 
+// Whether a path is the first n bytes of a word. Its last part ends there, and its front
+// stands before the dot in front of that part.
 let spells_from : bytes -> u32 -> bytes -> u32 -> bool :=
-  | b from path i -> match i with
-    | _ when i = size path -> true
-    | _ when arena.source b (from + i) = get (path, i) ->
-      spells_from b from path (i + 1)
-    | _                                                -> false
+  | b path word n -> (
+    let part  := first b path;
+    let front := second b path;
+    let start := n - part;
+    match true with
+      | _ when n < part -> false
+      | _ when part_is b (arena.at_pos b path) word start n -> match front with
+        | 0                -> start = 0
+        | _ when start < 2 -> false
+        | _ when get (word, start - 1) = 46 -> spells_from b front word (start - 1)
+        | _                                 -> false
+      | _                                                   -> false
+  )
 
-// Only names and commas stand in the list.
-let skip_words : bytes -> u32 -> u32 :=
-  | b _ -> match arena.token b with
-    | 41 -> advance b
-    | 44 -> skip_words b (advance b)
-    | _ when arena.failed b -> 0
-    | _ when starts_word b  -> skip_words b (advance b)
-    | _                     -> expect b 41
+let part_is : bytes -> u32 -> bytes -> u32 -> u32 -> bool :=
+  | b from word i n -> match i with
+    | _ when i = n -> true
+    | _ when arena.source b from = get (word, i) -> part_is b (from + 1) word (i + 1) n
+    | _                                          -> false
 
 // Take one step of a path and give its end. A word like bool can be one too.
 let step : bytes -> u32 :=
@@ -120,7 +161,7 @@ let closed_path : bytes -> u32 :=
       | false -> arena.reject b 31 (here b);
     let _    := expect b 46;
     let from := here b;
-    spelled b from (path_end b (step b))
+    joined_path b 0 from (path_end b (step b))
   )
 
 // Whether the declaration at hand is an import or a header: the name env and a dot.
@@ -132,14 +173,23 @@ let {super} starts : bytes -> bool :=
       | _                                        -> false
   )
 
-// A whole path is one name, so paths compare by their spelling. An import and a header
-// spell a path alike, without spaces. The tag 21 keeps it out of the facts.
+// A path keeps the part that stands in one piece (21), from its first byte to its last one,
+// and the front that a list around it has, or zero. An import and a header spell a part
+// alike, without spaces. The tag keeps it out of the facts.
+let joined_path : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b front from end -> node b 21 from (end - from) front 0
+
 let spelled : bytes -> u32 -> u32 -> u32 :=
   | b from end -> node b 21 from (end - from) 0 (syntax.spelling b from end 1)
 
-// The last step of a path is the name of the module where it is imported.
-let last_step : bytes -> u32 -> u32 -> u32 :=
-  | b from end -> spelled b (step_start b from end) end
+// Import a whole module. The last step of its path is its name here.
+let bind_module : bytes -> u32 -> u32 :=
+  | b path -> (
+    let module := find b path;
+    let from   := arena.at_pos b path;
+    let end    := from + first b path;
+    bind b (spelled b (step_start b from end) end) module
+  )
 
 let step_start : bytes -> u32 -> u32 -> u32 :=
   | b from i -> match i with
@@ -158,25 +208,39 @@ let find : bytes -> u32 -> u32 :=
 let closed : bytes -> u32 -> u32 -> u32 :=
   | b module path -> match module with
     | 0 -> 0
-    | _ when syntax.same_name b (first b module) path -> module
-    | _                                               -> closed b (third b module) path
+    | _ when is_path b (first b module) (first b (first b module)) path -> module
+    | _ -> closed b (third b module) path
 
-let import_names : bytes -> u32 -> u32 :=
-  | b module -> match arena.failed b with
+// Whether a path is the first n bytes of the one in a header, which has no front.
+let is_path : bytes -> u32 -> u32 -> u32 -> bool :=
+  | b whole n path -> (
+    let part  := first b path;
+    let front := second b path;
+    let start := n - part;
+    let place := arena.at_pos b whole + start;
+    match true with
+      | _ when n < part -> false
+      | _ when syntax.same_bytes b place (arena.at_pos b path) part -> match front with
+        | 0                -> start = 0
+        | _ when start < 2 -> false
+        | _ when arena.source b (place - 1) = 46 -> is_path b whole (start - 1) front
+        | _                                      -> false
+      | _                                                           -> false
+  )
+
+// Import a name of the module in front of the list.
+let import_name : bytes -> u32 -> u32 -> u32 :=
+  | b front path -> match declares_words b front with
     | true  -> 0
     | false -> (
-      let id    := name b;
-      let entry := exported b module id;
-      let _     := terms.remember b id (second b entry);
-      let _     := bind b id entry;
-      match arena.token b with
-        | 44 -> (
-          let _ := advance b;
-          match arena.token b with
-            | 41 -> advance b
-            | _  -> import_names b module
-        )
-        | _  -> expect b 41
+      let module := find b front;
+      let from   := arena.at_pos b path;
+      let length := first b path;
+      let hash   := syntax.spelling b from (from + length) 1;
+      let id     := node b 1 from length 0 hash;
+      let entry  := exported b module id;
+      let _      := terms.remember b id (second b entry);
+      bind b id entry
     )
 
 // A use of a name behind its module.
