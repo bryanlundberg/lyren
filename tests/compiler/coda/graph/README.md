@@ -30,14 +30,15 @@ as known ones. `consacd` shares the first four bytes of `const`, and
 The [atomic case](atomic_cases.txt) checks the middle too, since
 `atomaacroad` shares both ends of `atomic_load`.
 
-For the module `limit`, EDIT is a request to [limits.lyr](limits.lyr), which
-writes a module of that size. Each limit has a line for the largest module
-that fits and one for the next larger one. A tool also refuses a module that
-could spend its budget, so rows of a few thousand blocks have such lines too.
-The same program writes a byte behind a module that a line of a table cannot
-hold. For the module `apart`, EDIT is the number of functions that
-[apart.lyr](apart.lyr) writes. Their loads take turns at many addresses, and a pass that
-looks for each one among the last accesses spends its budget before it has an answer.
+For the module `limit`, EDIT is a request to [limits.lyr](limits.lyr), which writes a
+module of that size. Each limit has a line for the largest module that fits and one for
+the next larger one. A tool also refuses a module that could spend its budget, so rows of
+a few thousand blocks have such lines too. The same program writes a byte behind a module
+that a line of a table cannot hold. For the module `apart`, EDIT is the number of
+functions that [apart.lyr](apart.lyr) writes. Their loads take turns at many addresses,
+and a pass that looks for each one among the last accesses spends its budget before it has
+an answer. For the module `stretched`, [stretched.lyr](stretched.lyr) writes sums and
+bytes far behind the start of a function, at both sides of the most that a pass takes.
 With a `q` before the number, each function has 4,095 divisions on one
 branch and 4,096 remainders on the other. All divisions, including one in
 the entry block, have the same hash. The first lookup must discard the
@@ -418,6 +419,7 @@ For the module `window`, [windows.lyr](windows.lyr) gives the edit to a generato
 | [windows](modules/windows.json), [windows_less](modules/windows_less.json) | Tests of items behind `x < n - 3`. Those stay that are past the window, that have another limit or that no test keeps from wrapping |
 | [checked](modules/checked.json), [checked_less](modules/checked_less.json) | A check goes behind an equal or a stronger one, and decides a switch. One that only some ways to it have passed stays, and so does one that always fails |
 | [actions](modules/actions.json), [actions_kept](modules/actions_kept.json) | A load that nobody reads stays, and so do two equal loads with a store between. A function with actions is written in the place of its call. A byte is below 256 |
+| [regrouped](modules/regrouped.json), [regrouped_shared](modules/regrouped_shared.json), [regrouped_again](modules/regrouped_again.json) | [Sums of an inner sum](../../../../coda/graph/shorter.md#sums-of-an-inner-sum): bytes and items side by side with and without one at the start, a root that a block above has, three and four terms, products and shifts, differences, 64 bits, large and small numbers, sums that wrap, shift counts of the width and more and equal shapes in both widths. Beside them an inner sum with a second reader and one from another block stay. A second `share` only merges literals |
 | [repeated](modules/repeated.json), [repeated_shared](modules/repeated_shared.json) | Equal values below each other are shared. Those of two sides, of another type and of calls are not |
 | [viewed](modules/viewed.json), [viewed_less](modules/viewed_less.json) | Words that a loop carries for [floats](../../../../coda/graph/shorter.md#floats-that-a-block-gets), one that is also read as a word, and two that stay words. `bits` and `from_bits` behind each other and of literals keep the bits of each NaN |
 | [carried](modules/carried.json), [carried_dropped](modules/carried_dropped.json) | Inputs of a loop that never change go. Two that swap stay |

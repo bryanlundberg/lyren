@@ -30,6 +30,32 @@ as sums and products, and the [lifter](../lift/README.md) knows the `and` and th
 `1 shl n` in them. The last row is the place of an element in a table: with one number
 behind the product, a load can [add it by itself](../arch/x64/README.md#distances).
 
+## Sums of an inner sum
+
+A program that reads bytes side by side computes `start + (at + 1)`, `start + (at + 2)`
+and so on. `share` makes this `(start + at) + 1` and `(start + at) + 2`, so that the root
+`start + at` is computed once. [`checks`](checks.md#one-check-for-two) then joins the checks
+of these addresses, and a lowerer finds them at one base. [regroup.lyr](regroup.lyr) says
+what moves:
+
+| Sum | Becomes |
+| --- | --- |
+| `x + (y + c)`, `(y + c) + d`, `(y - c) + d` | `(x + y) + c`, `y + (c + d)` |
+| `x + (y - c)`, `(y + c) - d` | `(x + y) + (-c)`, `y + (c - d)` |
+| `(y + c) * k`, `(y + c) shl k` | `y * k + c * k`, `(y shl k) + (c shl k)` |
+
+Words of 32 and 64 bits wrap, so each of these gives the same word. It must not cost
+anything: the new root is in a block that dominates this one already, or each inner sum has
+no other reader and stands in the same block, so that it goes. A product only moves if
+`c * k` is small, which is below 4096 to either side. Two numbers become one if their sum
+is small. Else only a large one, such as the place of a memory, joins the root, and a small
+one stays outside. So a number only ever moves out, and a second `share` finds nothing to
+turn back.
+
+One case does cost. The readers are counted once, before `share` has made all equal values
+one. So where a program writes the same inner sum twice, each of the two outer sums can make
+a root of its own, at one addition more.
+
 ## Halves of a word
 
 A program of S0 has a word of 64 bits as two of 32, and the lifter

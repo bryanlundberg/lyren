@@ -20,6 +20,8 @@ let env.package.graph.flow
 
 let env.package.graph.stand
 
+let env.package.graph.regroup
+
 // How often the pass may still compare two instructions that are not equal. Each
 // value brings some, so the whole effort is in proportion to the function, even
 // if all values have one hash.
@@ -37,13 +39,15 @@ let slot_count := stand.rest + 1008
 
 let slot_room  := 4096
 
-// Count repeated values and remainders that can use an earlier quotient.
+// Count repeated values, remainders that can use an earlier quotient and sums that
+// regroup.lyr changes.
 let {pub} function : bytes -> u32 -> u32 :=
   | b reached -> (
     let slots := slots_for (cells.load b places.value_count);
     let _     := cells.store b slot_count slots;
     let _     := forget b stand.numbers (stand.numbers + 2 * slots);
     let _     := cells.store4 b patience 0;
+    let _     := regroup.forget b;
     blocks b reached 0 0
   )
 
@@ -122,8 +126,12 @@ let value : bytes -> u32 -> u32 -> u32 -> u32 :=
     let own := stand.direct b v;
     match own with
       | _ when own = v -> match code.operation b at with
-        | _ when code.operation b at |> words.is_pair ->
-          pair_hash b at |> look b n at v
+        | _ when code.operation b at |> words.is_pair -> (
+          let found := pair_hash b at |> look b n at v;
+          match found with
+            | 0 -> moved b n at v
+            | _ -> found
+        )
         | 0 -> literal_hash b at |> look b n at v
         | _ when code.operation b at |> words.is_plain ->
           operand b (at + 2) |> look b n at v
@@ -229,6 +237,100 @@ let look : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
         let _ := stand.set b v (found - 1);
         1
       )
+  )
+
+// A value that is new so far. regroup.lyr may compute it from a root that is here
+// already, or make one that later sums find.
+let moved : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b n at v -> match regroup.propose b n at with
+    | regroup.keep -> 0
+    | regroup.onto (root, bottom, top)  -> onto b at root bottom top
+    | regroup.fresh (x, y, bottom, top) -> (
+      let found := root_of b n at x y;
+      match found with
+        | 0 -> provide b n at v x y bottom top
+        | _ -> onto b at (found - 1) bottom top
+    )
+    | regroup.found (x, y, bottom, top) -> (
+      let found := root_of b n at x y;
+      match found with
+        | 0 -> 0
+        | _ -> onto b at (found - 1) bottom top
+    )
+
+let onto : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b at root bottom top -> (
+    let _ := regroup.note_onto b at root bottom top;
+    1
+  )
+
+let root_slot : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b name x y -> name * 7 + (x * 31 + y) |> slot b
+
+// 1 more than the root with the operation of this instruction and these inputs, or 0.
+let root_of : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b n at one other -> (
+    let name := cells.load b at;
+    let (x, y) := regroup.ordered name one other;
+    let place := root_slot b name x y;
+    let first := cells.load b place |> above b n;
+    let _     := cells.store b place first;
+    root_in b name x y first
+  )
+
+let root_in : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b name x y next -> match next with
+    | 0 -> 0
+    | _ -> (
+      let found := is_root b name x y (next - 1);
+      match found with
+        | 0 -> (
+          let left := cells.load4 b patience;
+          match left with
+            | 0 -> 0
+            | _ -> (
+              let _ := cells.store4 b patience (left - 1);
+              cells.load b (stand.spare + 2 * next - 2) |> root_in b name x y
+            )
+        )
+        | _ -> found
+    )
+
+// 1 more than the root that value v is or makes, if it has these inputs, or 0.
+let is_root : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b name x y v -> (
+    let at := stand.definition b v;
+    match at with
+      | 0 -> 0
+      | _ when cells.load b at = name -> match stand.mark_of b at with
+        | 9 -> match regroup.makes b at x y with
+          | true  -> v + regroup.made + 1
+          | false -> 0
+        | _ -> (
+          let (one, other) := operands b at;
+          let same := match one = x with
+            | true  -> other = y
+            | false -> false;
+          match same with
+            | true  -> v + 1
+            | false -> 0
+        )
+      | _                             -> 0
+  )
+
+// This instruction makes a root. It is found by the inputs of that and not by its own.
+let provide : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b n at v one other bottom top -> (
+    let name := cells.load b at;
+    let (x, y) := regroup.ordered name one other;
+    let own   := name * 7 + pair_hash b at |> slot b;
+    let _     := cells.load b (stand.spare + 2 * v) |> cells.store b own;
+    let place := root_slot b name x y;
+    let first := cells.load b place |> above b n;
+    let _     := cells.store b (stand.spare + 2 * v) first;
+    let _     := cells.store b place (v + 1);
+    let _     := regroup.note_new b at x y bottom top;
+    1
   )
 
 // The same for a value that is a literal, or that another pass made one.
