@@ -411,7 +411,8 @@ into the memory this way costs 44 instructions, and 184 without it.
 The [room](../../graph/README.md#actions) that is left matters only to a function that
 is called or returned to. So r14 [follows](rooms.lyr) `enter` and `leave` no earlier
 than that. An `enter` compares, and only if the function has not yet asked for as many
-bytes on the same path. A function that calls nothing never changes r14.
+bytes on the same path. A function that calls nothing never changes r14. If a call or `room`
+follows in any case, one subtraction does both.
 
 This takes for granted that every function gives back what it took. The programs of C0
 do. For a module with another function r14 follows each `enter` and `leave`.
