@@ -167,7 +167,7 @@ the steps of `compile`.
 | [references](modules/references.coda) | [References](../../../../coda/graph/references.md) over an edge, as an input and as a result, to a function that takes one, in tail calls that need one frame, and to functions that write, store and trap |
 | [referred](modules/referred.coda) | References in front of each pass, see [below](#passes) |
 | [atomics](modules/atomics.coda) | Each [atomic form](../../../../coda/graph/atomics.md) with each width, a lock and a fence |
-| [atomic_each](modules/atomic_each.coda) | Each operation of a read-modify-write and a compare-and-swap with each width, one value as every input, and more values around them than registers |
+| [atomic_each](modules/atomic_each.coda) | Each operation of a read-modify-write and a compare-and-swap with each width, one value as every input, and more values around them than registers. `chosen` prints a letter for each `min` and `max` of a byte with a sign bit |
 | [fullest](modules/fullest.coda) | The last bytes of the largest memory that the interpreter keeps |
 | [ordered](modules/ordered.coda) | Atomic forms and fences in front of each pass, see [below](#passes) |
 | [threads](modules/threads.coda), [thread_orders](modules/thread_orders.coda), [crews](modules/crews.coda) | [Threads](../../../../coda/graph/threads.md) with each way to use a handle, the orders that hand on a word, each kind of race, the room, the streams and the ends of a run. The last one has inputs of each type with and without a register, recursion in a thread, more threads than a tool can have at a time, streams that several threads use, a float and a vector over a `join`, and ends while others wait or run |

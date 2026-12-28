@@ -154,7 +154,8 @@ Apply [the memory model](../../../lyren/.x/spec/22-memory.md) to all
 threads including host callbacks. Check bounds and natural alignment
 before atomic access at widths 8, 16, 32 or 64. Loads allow relaxed,
 acquire or seq_cst. Stores allow relaxed, release or seq_cst. Exchange,
-integer add/subtract, bitwise and/or/xor and strong compare-exchange
+integer add/subtract, bitwise and/or/xor, the smaller and the larger word with
+and without a sign, and strong compare-exchange
 allow all five orders including acq_rel. Return the previous word,
 plus success for compare-exchange. Arithmetic wraps at access width.
 Failure is a load, never release or acq_rel, and no stronger than the

@@ -27,7 +27,7 @@ and repeat the entry of one that the compiler adds as well. Both compile
 the bits. Both give a
 [reference](../../graph/references.md#in-webassembly) a place in a table, and both compile the
 flat [atomic forms](../../graph/atomics.md#in-webassembly). All other rules there stay as they are. The rest of this page adds F0 (`data`, start services), F1 (`fma`/`fmuladd`), F2 (`slot`/`alloc`),
-and the rest of F3 (`_at` forms, `min`/`max`, `threads`).
+and the rest of F3 (`_at` forms, `threads`).
 
 ## 2. Targets
 

@@ -271,6 +271,8 @@ point in the order of all threads.
 - A subtraction changes the sign of its operand and takes `lock xadd`.
 - No instruction gives the old word of `and`, `or` or `xor`. If somebody reads it,
   [atomics.lyr](atomics.lyr) goes round `lock cmpxchg` until nobody has written between.
+- `min` and `max` take the same loop, also if nobody reads the old word. The input goes to the
+  work register, `cmp` compares rax with its lowest bytes, and `cmovcc` takes the old word.
 - `cmpxchg` compares with rax. What rax has for the function waits in a fixed place of the
   [layout](layout.lyr) meanwhile, and so does rdx if r11 has the address.
 - Only a `seq_cst` fence is an instruction, `mfence`. The lowerer moves no access over the others.

@@ -182,14 +182,14 @@ again: ldaxr w0, [x15]
        cbnz  w17, again
 ```
 
-- It is as strong as `acq_rel` for every order. Each aarch64 has these instructions. Those of
-  version 8.1, which need no loop, are not used.
-- The address goes to x15, since these instructions add no offset. Then the loop may need more
-  registers than x16 and x17. [atomics.lyr](atomics.lyr) borrows one or two that can have a
-  value, and `fmov` keeps that in v30 or v31.
+- Every order uses an `acq_rel` or stronger loop without the 8.1 instructions.
+- The address takes x15 since no offset is allowed. Beyond x16 and x17,
+  [atomics.lyr](atomics.lyr) saves up to two live registers in v30 and v31 with `fmov`.
 - No instruction in the loop goes to the memory but the two themselves. A literal is written
   there, into the register that `stlxr` answers in.
 - The comparison with a word of one or two bytes takes only these of the expected one.
+- `min` and `max` have a `cmp` and a `csel` in the loop. For a signed one `sxtb` or `sxth`
+  extends the old word first, and `cmp` does so with the input.
 - `tst` looks at the lowest bits of the address, behind a comparison with the end if any.
 
 ## Calls and frames

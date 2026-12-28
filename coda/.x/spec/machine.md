@@ -308,7 +308,7 @@ store a release, so only `seq_cst` costs something.
 | `atomic_store` `seq_cst` | `xchg` | a changes |
 | `atomic_rmw` `xchg` | `xchg` | a becomes the old word |
 | `add`, `sub` | `lock xadd`, for `sub` with −a | The same |
-| `and` `or` `xor` `min_u` `max_u` `min_s` `max_s` | A loop: load, compute, `lock cmpxchg`, again if it fails. One instruction such as `lock and` if nothing uses the old word | Old word in `rax`, new one in `r11` |
+| `and` `or` `xor` `min_u` `max_u` `min_s` `max_s` | A loop: load, compute, `lock cmpxchg`, again if it fails. One instruction such as `lock and` if nothing uses the old word of the first three | Old word in `rax`, new one in `r11` |
 | `atomic_cas` | `lock cmpxchg [p], b`, `sete`, `movzx` | Expected and old word in `rax`; `p` and `b` not in `rax` |
 | `fence` `seq_cst` | `mfence` | |
 | Other `fence`, `share`, `unshare` | No code. The lowerer moves no access over a `fence` | |

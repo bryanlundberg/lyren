@@ -1,7 +1,6 @@
-// The instructions of x86-64 that the lowerer writes. Every function here takes
-// the place to write to last and returns the one after it. A type of 1 means 64
-// bits, and a register has the number of the manual, from rax with 0 to r15. An
-// instruction on 32 bits clears the upper half of its result.
+// Each x86-64 encoder takes the output position last and returns the next one.
+// Type 1 means 64 bits. A 32-bit write clears the upper half of the register.
+// Registers follow the manual from rax (0) to r15.
 let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
 let env.s0.mem.(bytes, get, put)
@@ -29,8 +28,7 @@ let {pub} rsi   := 6
 
 let {pub} rdi   := 7
 
-// Write the lowest bytes of a word. The others fall on free bytes, which the
-// next instruction writes again.
+// Write the low bytes. The next instruction overwrites the extra bytes.
 let some_bytes : bytes -> u32 -> u32 -> u32 -> u32 :=
   | b w count to -> match to with
     | _ when to < places.other_stop - 4 -> (
@@ -45,9 +43,7 @@ let {pub} byte : bytes -> u32 -> u32 -> u32 :=
 let {pub} word : bytes -> u32 -> u32 -> u32 :=
   | b n to -> some_bytes b n 4 to
 
-// An instruction has an opcode, and then often a byte with a register and an
-// operand that is another register or stands in memory. The opcodes that begin
-// with 15 have 256 more here.
+// Opcodes starting with 15 have 256 added before the operands are encoded.
 let long := 256
 
 // A prefix stands in front of the opcode if there is one.
@@ -60,15 +56,13 @@ let opcode : bytes -> u32 -> u32 -> u32 -> u32 :=
       | _ when op < long -> some_bytes b (prefix + 256 * op) 2 to
       | _                -> some_bytes b (prefix + 3840 + 65536 * (op - long)) 3 to
 
-// The prefix says that the operands have 64 bits, and it has the highest bit of
-// both registers.
+// The prefix encodes 64-bit width and the high bit of each register.
 let prefix_of : u32 -> u32 -> u32 -> u32 :=
   | type r x -> match 8 * type + 4 * (r / 8) + x / 8 with
     | 0 -> 0
     | _ -> 64 + 8 * type + 4 * (r / 8) + x / 8
 
-// The lowest byte of rsp to rdi needs a prefix. Without one the same number means
-// the second byte of another register.
+// The low bytes of rsp through rdi need a prefix to distinguish them from ah to bh.
 let byte_prefix : u32 -> u32 -> u32 -> u32 :=
   | narrow r x -> match narrow / 4 with
     | 1 -> 64 + 4 * (r / 8) + x / 8
@@ -103,9 +97,8 @@ let on_place : bytes -> u32 -> u32 -> u32 -> place -> u32 -> u32 :=
       own_copy b op 0 to |> opcode b (prefix_of type r 0) op |> alone b r n
     | near cell  -> opcode b (prefix_of type r 0) op to |> beneath b r cell
 
-// In a program with workers each thread has its own copy of all that the code names, and
-// FS holds how much further that is. This byte in front of an instruction adds it, see
-// copies.lyr. The stack pointer has it already, and an address alone needs none.
+// FS locates each worker's copy of the data. See copies.lyr. The stack pointer
+// already includes the offset, and absolute addresses need none.
 let own_copy : bytes -> u32 -> u32 -> u32 -> u32 :=
   | b op x to -> match get (b, tables.distant) with
     | 0                -> to
@@ -424,6 +417,13 @@ let {pub} exchange_and_add : bytes -> u32 -> u32 -> place -> u32 -> u32 :=
 // into rax. The flags say whether they were equal.
 let {pub} exchange_if_equal : bytes -> u32 -> u32 -> place -> u32 -> u32 :=
   | b width x it to -> locked b (long + 176) width x it to
+
+// Compare rax with x and conditionally copy the old word from rax into x.
+let {pub} compare_old : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b width x to -> half_first b width to |> on_width b 56 width x (register rax)
+
+let {pub} take_old_if : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b type x condition to -> on_two b (long + 64 + condition) type x rax to
 
 // `lock op [place], x`, but for a product.
 let {pub} change_place :
