@@ -337,12 +337,14 @@ layout. It deletes the inner closing brace of `let s := "${f {x}}"`,
 which leaves the hole open, so the literal is one error token while
 `let g := 2` on the next line keeps its declaration. It deletes the inner
 brace of `f {a := g {b := 1}}`, whose braces keep `(missing close@27)`,
-and the parenthesis of `"${f (x)}"`, which recovers inside the hole.
-Restored on the same arena, each source must give the node table of its
-clean parse byte for byte, spans included. A copy of tokens.lyr whose
-reset kept the repair count failed the restored parse, and one that kept
-the node cursor failed the parse. The runner checks
-`edits: 3 inner closers deleted, recovered and restored`.
+and the parenthesis of `"${f (x)}"`, which recovers inside the hole. It
+deletes the closing quote of `'('`, which leaves an error token up to the
+line break, and of `'}'` in a hole, which leaves the hole open and the
+string one error token. Restored on the same arena, each source must give
+the node table of its clean parse byte for byte, spans included. A copy
+of tokens.lyr whose reset kept the repair count failed the restored parse,
+and one that kept the node cursor failed the parse. The runner checks
+`edits: 5 inner closers deleted, recovered and restored`.
 
 ## Constructors
 
