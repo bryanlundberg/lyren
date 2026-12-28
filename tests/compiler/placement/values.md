@@ -423,10 +423,10 @@ The [value programs](README.md#value-programs), output, checks and evaluation.
 | array_order | Elements and an index that log, and an array that no local holds. | `log note 4`, `log note 5`, `log note 7`, then `value 5` |
 | array_box_cancel | A child pauses in element three. | `heap-2 heap-1` between `log win` and `log returned`, then `value 4` |
 | array_box_exchange, array_box_option | Replace and swap move the boxes. A successful write drops the old box, and an empty option owns nothing. | `value 1245` and `value 3` |
-| array_box_failure | Neither a failing array initializer nor a failing element write changes the destination. | `heap-5 heap-4` before `log caught`, then `heap-3 heap-2 heap-1` and `value 12` |
+| array_box_failure, array_cells_failure | Neither a failing array initializer nor a failing element write changes the destination. Cells drop their boxes as well. | `heap-5 heap-4` before `log caught`, then `heap-3 heap-2 heap-1` and `value 12`. For cells `heap-2 heap-1` before `log caught`, then `value 5` |
 | array_box_lent | A box and two options lie on loan to calls that put another box there. | `heap-5` at the write, the boxes of the arrays last first at the end, then `value 2443` |
 | array_box_tail, array_box_temporary | A final call and a call borrowing a temporary both precede cleanup. | `log called` or `log read` before `heap-2 heap-1` |
-| array_box_rows, array_box_whole | Write, replace and swap rows of boxes, whole arrays and a box in a row. A row from an arena that ends first is `rejected region` in `_escape` and `_swapped`, and `slice.get` of a row is `unsupported expression` in `_found`. | `heap-2 heap-1` behind the new row, then `value 6812` and `value 258` |
+| array_box_rows, array_box_whole, array_cells, array_cells_rows | Write, replace and swap rows of boxes, whole arrays, a box in a row, and cells. A row from an arena that ends first is `rejected region` in `_escape` and `_swapped`, `slice.get` of a row is `unsupported expression` in `_found`, and an array of arrays of cells is not there yet. | `heap-2 heap-1` behind the new row, then `value 6812` and `value 258`; for cells `heap-6` at the write, then `value (43, 15, 7)` and unsupported expression at `array` |
 | array_held | A request fails while a local, a literal and a call hold arrays. | `r+1 r!2 r-1 r!2 r!3`, then `value 6` |
 | array_turns | 9,000 turns that each make an array for a call. | `value 9000` |
 | array_frame | A literal of 32 elements in one function. | `value 32` |
