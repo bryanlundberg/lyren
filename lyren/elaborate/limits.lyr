@@ -56,9 +56,10 @@ let runs_brought : bytes -> u32 -> u32 -> u32 :=
   | e left wanted -> (
     let input := resolve e (type_first e left);
     match true with
-      | _ when opposite (runs_of e input = runs_shape) -> runs_supplied e input 0
-      | _ when runs_of e wanted = runs_again           -> set_runs e input runs_again
-      | _                                              -> runs_once
+      | _ when opposite (runs_of e input = runs_shape) ->
+        runs_supplied e input wanted 0
+      | _ when runs_of e wanted = runs_again -> set_runs e input runs_again
+      | _                                    -> runs_once
   )
 
 // Whether what is found may be called as often as what is expected, the left arrow.
@@ -66,9 +67,16 @@ let runs_agree : bytes -> u32 -> u32 -> bool :=
   | e left right -> match compares_shapes e with
       | true  -> true
       | false -> (
-        let wanted := runs_of e left;
-        let given  := runs_of e right;
-        let _      := match wanted with
+        let wanted := match true with
+          | _ when untold (runs_of e left) -> runs_of e left
+          | _ when is_alone e left         -> runs_once
+          | _                              -> runs_of e left;
+        let own   := runs_of e right;
+        let alone := is_alone e right;
+        let given := match alone with
+          | true  -> runs_once
+          | false -> own;
+        let _ := match wanted with
           | _ when opposite (given = runs_shape) -> 0
           | _ when counting wanted               -> 0
           | 3 -> 0
@@ -82,9 +90,14 @@ let runs_agree : bytes -> u32 -> u32 -> bool :=
         let _ := match load_word e calls_domain / 16 * 16 = left with
           | true  -> note_taken e (known_runs e right)
           | false -> 0;
+        let taken := match alone with
+          | true  -> match own with
+            | 7 -> runs_again
+            | _ -> own
+          | false -> found;
         match true with
           | _ when wanted = found     -> true
-          | _ when untold wanted      -> takes_runs e left found
+          | _ when untold wanted      -> takes_runs e left taken alone
           | _ when found = runs_again -> true
           | _ when counting wanted    -> gives_runs e left found
           | _ when wanted = runs_once -> true
@@ -106,31 +119,42 @@ let hold_owner : bytes -> u32 -> u32 :=
 
 // What a prefix holds of an input of this type. told is the word of calls_taken for the
 // argument, which tells more of a function than the type does. No place holds a new
-// owner that the argument lends, so it belongs to the prefix, whose call ends it. A loan
-// of a place ends with the prefix and limits nothing.
-let runs_supplied : bytes -> u32 -> u32 -> u32 :=
-  | e domain told -> (
+// owner that the argument lends, so it belongs to the prefix, whose call ends it. A
+// shared loan of a place ends with the prefix and limits nothing. An exclusive loan of
+// a place allows repeated sequential calls when the final result is loan-free, and
+// limits the prefix to one call whenever the result may hold a loan.
+let runs_supplied : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | e domain rest told -> (
     let ty    := resolve e domain;
     let taken := told % 256;
     let lent  := told / 256;
     match type_kind e ty with
-      | 8 when 0 < lent   -> lent - 1
-      | 9 when 0 < lent   -> lent - 1
-      | 8                 -> runs_again
-      | 9                 -> runs_again
+      | 8 when 0 < lent -> lent - 1
+      | 9 when 0 < lent -> lent - 1
+      | 8               -> runs_again
+      | 9 when loan_free e (final_result e rest) -> runs_again
+      | 9                 -> runs_once
       | 10 when 0 < taken -> taken - 1
       | _                 -> runs_owning e ty
   )
 
 // A type that is still open takes over what is found.
-let takes_runs : bytes -> u32 -> u32 -> bool :=
-  | e ty found -> (
+let takes_runs : bytes -> u32 -> u32 -> bool -> bool :=
+  | e ty found alone -> (
+    let keep := match alone with
+      | true  -> runs_alone
+      | false -> alone_of e ty;
     let _ := match found with
-      | _ when runs_of e ty = runs_shape   -> set_runs e ty (found % runs_counted)
-      | _ when runs_of e ty = runs_assumed -> keeps_assumed e found
-      | 0 -> set_runs e ty runs_shown
-      | 4 -> set_runs e ty runs_shown
-      | 5 -> set_runs e ty runs_shown
+      | _ when runs_of e ty = runs_shape   ->
+        set_runs e ty (found % runs_counted + keep)
+      | _ when runs_of e ty = runs_assumed ->
+        keeps_assumed e (match alone with
+          | true  -> runs_once
+          | false -> found)
+      | 0 -> set_runs e ty (runs_shown + keep)
+      | 4 -> set_runs e ty (runs_shown + keep)
+      | 5 -> set_runs e ty (runs_shown + keep)
+      | 7 -> set_runs e ty (runs_shown + keep)
       | _ -> set_runs e ty found;
     true
   )
@@ -225,7 +249,7 @@ let close_top : bytes -> u32 -> u32 :=
   | e ty -> (
     let t := resolve e ty;
     let _ := match untold (runs_of e t) with
-      | true  -> set_runs e t runs_again
+      | true  -> set_runs e t (runs_again + alone_of e t)
       | false -> 0;
     ty
   )
@@ -237,8 +261,8 @@ let close_spine : bytes -> u32 -> u32 :=
       let result := resolve e (type_second e ty);
       let _      := close_count e (type_first e ty);
       let _      := match runs_of e result with
-        | 6 -> set_runs e result runs_held
-        | 7 -> set_runs e result runs_again
+        | 6 -> set_runs e result (runs_held  + alone_of e result)
+        | 7 -> set_runs e result (runs_again + alone_of e result)
         | _ -> 0;
       match elaborate_step e 0 with
         | true  -> close_spine e result
@@ -342,6 +366,7 @@ let solution_of : bytes -> u32 -> u32 -> u32 :=
         | false -> rerun e ty runs_shape
       | _ when opposite opens    -> ty
       | _ when 0 < runs_of e ty  -> ty
+      | _ when is_alone e ty     -> rerun e ty (runs_shown + runs_alone)
       | _                        -> rerun e ty runs_shown
   )
 
@@ -382,8 +407,11 @@ let join_runs : bytes -> u32 -> u32 -> u32 :=
           | 3 when runs_of e other = runs_again -> set_runs e input runs_again
           | _                                   -> 0;
         let rest := resolve e (type_second e left);
-        let more := runs_of e (resolve e (type_second e right));
-        let _    := match is_arrow e rest with
+        let next := resolve e (type_second e right);
+        let more := match is_alone e next with
+          | true  -> runs_once
+          | false -> runs_of e next;
+        let _ := match is_arrow e rest with
           | true  -> set_runs e rest (newer (runs_of e rest) more)
           | false -> 0;
         join_runs e rest (type_second e right)
@@ -416,3 +444,37 @@ let hold_prefix : bytes -> u32 -> u32 :=
       | 6 -> set_runs e t runs_held
       | _ -> 0
   )
+
+// A clause value that gives an exclusive loan of a captured place, or updates a
+// captured place while giving any loan, may still be called in turn on its local,
+// where lend_environment checks each call, but cannot satisfy a multi-call function
+// type where the callee does not track its environment.
+let alone_closure : bytes -> u32 -> bool :=
+  | e base -> match true with
+    | _ when gives_exclusive e base                -> true
+    | _ when updates_captured e base held_by_value -> gives_loan e base
+    | _                                            -> false
+
+let is_alone : bytes -> u32 -> bool :=
+  | e ty -> match type_kind e ty with
+    | 10 -> mask_has (get (e, ty + 3)) runs_alone
+    | 12 -> mask_has (get (e, ty + 3)) runs_alone
+    | _  -> false
+
+let alone_of : bytes -> u32 -> u32 :=
+  | e ty -> match is_alone e ty with
+    | true  -> runs_alone
+    | false -> 0
+
+let mark_alone : bytes -> u32 -> u32 :=
+  | e ty -> match type_kind e ty with
+    | 10 -> set_alone e ty
+    | 12 -> (
+      let _ := set_alone e ty;
+      let _ := set_alone e (type_first e ty);
+      mark_alone e (type_second e ty)
+    )
+    | _  -> 0
+
+let set_alone : bytes -> u32 -> u32 :=
+  | e ty -> put (e, ty + 3, with_flag (get (e, ty + 3)) runs_alone)

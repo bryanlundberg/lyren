@@ -39,9 +39,15 @@ fewest calls counts. A body that calls its own function before all arms have tol
 takes the result to run again, and no arm may then give another one. Each use of an
 alias of a function type, as `let step := u32 -> u32`, has a number of its own.
 
-A loan of a place limits nothing here, since [kept loans](loans.md) already follow it.
-A new value that an input only lends is an owner that the prefix holds, since no place
-has it, so its one call ends it:
+A shared loan of a place limits nothing here, since [kept loans](loans.md) already follow
+it. An exclusive loan of a place allows repeated sequential calls when the prefix's final
+result is loan-free, and limits the prefix to one call whenever that result may hold a
+loan. A clause value that gives an exclusive loan of a captured place, or updates a
+captured place while giving any loan, may still be called in turn on its local (typed or
+untyped), where `lend_environment` checks each call, but counts as running once when
+passed to an input, stored in a field or matched where the callee does not track its
+environment. A new value that an input only lends is an owner that the prefix holds,
+since no place has it, so its one call ends it:
 
 ```lyren
 let env.core.mem.(ref)
