@@ -285,6 +285,28 @@ function invoke(name, input) {
   return Buffer.from(bytes)
 }
 
+test('full diagnostics map byte offsets to UTF-16 across CRLF and astral text', () => {
+  const source = 'é\r\n𠮷foo_2\n'
+  const library = 17
+  // The compiler reports offsets in the joined unit, including the library.
+  const offsets = [0, library + 4, library + 8, library + Buffer.byteLength(source)]
+  const rows = Buffer.from(offsets.map(n => 'N30@' + n + ' test\n').join(''))
+  const header = Buffer.alloc(10)
+  header[0] = 10 // placed
+  header.writeUInt32LE(rows.length, 2)
+  header.writeUInt32LE(library, 6)
+  const frame = Buffer.concat([header, rows, Buffer.from(source)])
+  const { reply } = JSON.parse(invoke('full_actions', frame))
+  assert.deepEqual(reply.diagnostics.map(({ line, column, start, end }) =>
+    [line, column, start, end, source.slice(start, end)]
+  ), [
+    [1, 1, 0, 1, 'é'],
+    [2, 1, 3, 5, '𠮷'],
+    [2, 3, 5, 10, 'foo_2'],
+    [3, 1, 11, 11, '']
+  ])
+})
+
 function listing(mode, address, bytes) {
   const header = Buffer.alloc(5)
   header[0] = mode
