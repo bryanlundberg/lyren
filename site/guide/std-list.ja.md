@@ -74,7 +74,11 @@ day 3 is free
 `slice.map` は項目ごとに `pay` を呼び，答えをリストにします．
 
 ```lyren full
-let env.core.(mem.(ref), num.(u32))
+let env.core.(
+  effect.(log),
+  mem.(ref),
+  num.(u32),
+)
 let env.std.(io.(println), list, slice)
 
 let main :=
@@ -108,6 +112,7 @@ let show : ref u32 -> () / log :=
 ```lyren full
 let env.core.(
   bool.(bool),
+  effect.(log),
   mem.(ref),
   num.(u32),
 )

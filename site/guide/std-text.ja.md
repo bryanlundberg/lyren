@@ -93,7 +93,7 @@ the time of Leo has no digit at offset 0
 `fmt.left 6` は 6 文字になるまで右に空白を足し，`fmt.right 5` は左に足します．
 
 ```lyren
-let env.core.text.(str, string)
+let env.core.(effect.(log), text.(str, string))
 let env.std.(fmt, io.(println), option, text)
 
 let main :=

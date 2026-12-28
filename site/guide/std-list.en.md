@@ -74,7 +74,11 @@ day 3 is free
 `slice.map` calls `pay` for each item and makes a list of the answers.
 
 ```lyren full
-let env.core.(mem.(ref), num.(u32))
+let env.core.(
+  effect.(log),
+  mem.(ref),
+  num.(u32),
+)
 let env.std.(io.(println), list, slice)
 
 let main :=
@@ -108,6 +112,7 @@ This program finds the three days that paid best. Each step takes the list from 
 ```lyren full
 let env.core.(
   bool.(bool),
+  effect.(log),
   mem.(ref),
   num.(u32),
 )

@@ -93,7 +93,7 @@ the time of Leo has no digit at offset 0
 `fmt.left 6` fills a text up to six characters, and `fmt.right 5` puts the blanks in front.
 
 ```lyren
-let env.core.text.(str, string)
+let env.core.(effect.(log), text.(str, string))
 let env.std.(fmt, io.(println), option, text)
 
 let main :=
