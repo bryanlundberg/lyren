@@ -19,11 +19,28 @@ of [pauses.lyr](pauses.lyr) shows one, and [resumes.lyr](resumes.lyr) writes the
 `resume` finds the function by the number in the frame. A call that ends a body gives
 the frame of its callee on, so a loop of tail calls pauses in constant space.
 
-A long function without a pause goes on in [parts](parts.lyr). One that may pause does
-not, since its points name its own variables, so it meets the limit on frame words.
+A long sequence can go on in [parts](parts.lyr) only in a function that never
+pauses. A sequence in a function that pauses must fit the frame.
 
 Which functions pause is known once all of them have their types: `settle_pauses`
 spreads it from the callees to the callers.
+
+## Loop parts
+
+A [loop](parts.md#loop-states) has a part of its own. Its points and the
+caller's share one sequence of numbers. The part binds different variables,
+so [iterations.lyr](iterations.lyr) saves the caller's bindings, groups
+and open matches and starts with the captures and state bound. On replay
+[resumes.lyr](resumes.lyr) keeps only the function that starts at the
+requested point. A `next` calls the same part in tail position.
+
+When the part pauses, the caller saves its own frame with that of the
+part as its child. The cells that track moves stay live until the part
+returns or fails. Cancellation unwinds the child first. If the task
+stops while building the next state, that cleanup covers both the
+replacement so far and what remains of the current state. Inside a
+`scope` the part takes the queue as a capture and runs the waiting
+tasks itself. See the [turn cases](../.x/tests/ownership/places/iteration_turns.lyr).
 
 ## Tasks that pause
 

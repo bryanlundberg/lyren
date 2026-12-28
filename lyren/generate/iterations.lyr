@@ -3,7 +3,7 @@
 // the new state. Only an ordinary arm returns to the enclosing function.
 let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
-let env.s0.mem.(bytes)
+let env.s0.mem.(alloc, bytes)
 
 // One register and 25 rows of six words. Row zero stays empty. A
 // helper remembers its part number, capture width, state type, unwind
@@ -41,7 +41,6 @@ let lower_transition : bytes -> bytes -> u32 -> u32 -> (u32, u32) :=
       | _ when 0 < next_sibling b after -> not_lowered g at
       | _ when load_word g iteration_depth = generate_nesting_limit ->
         failed_pair (exceeded g exceeded_nesting at)
-      | _ when pauses_itself g -> not_lowered g at
       | _ -> (
         let (ty, operand) := match_subject g b input;
         match true with
@@ -78,14 +77,15 @@ let lower_loop : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
       | _ when opposite pushed -> not_lowered g at
       | _ when opposite (can_watch_rows g from outer first) -> not_lowered g at
       | _ -> (
-        let _     := restore_enclose_mark g;
-        let _     := restore_enclose_rows g from;
-        let _     := alloc_watched_rows g from outer first at;
-        let _     := enter_attempt g first;
-        let again := iteration_part g b node input state initial;
-        let _     := bind_watched_rows g from outer first at;
-        let _     := clear_watched_range g from outer first;
-        again
+        let _ := restore_enclose_mark g;
+        let _ := restore_enclose_rows g from;
+        let _ := alloc_watched_rows g from outer first at;
+        let _ := enter_attempt g first;
+        let (ty, status) := iteration_part g b node input state initial;
+        let _ := pause_before_watches g status at;
+        let _ := bind_watched_rows g from outer first at;
+        let _ := clear_watched_range g from outer first;
+        (ty, status)
       );
     let _ := enter_attempt g saved;
     let _ := pop_enclose_mark g pushed;
@@ -93,14 +93,27 @@ let lower_loop : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
     match true with
       | _ when generation_failed g -> (0, 0)
       | _ -> (
-        let _ := match counted < steps_counted g with
-          | true  -> check_step g status at
-          | false -> 0;
+        let _ := match true with
+          | _ when pauses_itself g           -> check_step g status at
+          | _ when counted < steps_counted g -> check_step g status at
+          | _                                -> 0;
         let (given, landed) := landed_value g ty status (status + 1) false at;
         let _ := reach_places g landed false;
         (given, landed)
       )
   )
+
+// A suspended part can still move an owner. Save the caller with its
+// tracking cells live. Only a final success or failure reads them.
+let pause_before_watches : bytes -> u32 -> u32 -> u32 :=
+  | g status at -> match pause_register g 24 with
+    | 1 -> (
+      let _ := emit_on_line g 0 "match ";
+      let _ := emit_variable g status;
+      let _ := emit_text     g " with";
+      open_rest g status at
+    )
+    | _ -> 0
 
 // Leave the helper's text behind its caller, as lower_part does. Restore
 // the caller's operands before reading the cells and checking the status.
@@ -119,6 +132,8 @@ let iteration_part : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
     let _       := emit_next g number;
     let _       := emit_values g b initial words;
     let start   := output_size g;
+    let queue   := pause_register g 28;
+    let _       := iteration_queue g (new_number g queue);
     let _       := rename_words g first;
     let floor   := unwind_floor g;
     let marked  := load_word g 100;
@@ -128,15 +143,22 @@ let iteration_part : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
     let _       := match marked = input with
       | true  -> 0
       | false -> store_word g 112 0;
+    let paused := pauses_itself g;
     let (ty, operand) := match generate_variable_limit < count + words with
       | true  -> failed_pair (exceeded g exceeded_variables at)
       | false -> (
+        let saved := match paused with
+          | true  -> enter_iteration_pauses g start (count + words)
+          | false -> g;
         let _ := open_text g b number (count + words) at;
         let _ := clear_origins g (count + 1) (count + words + 1);
         let _ := reach_words g (count + 1) words regions;
         let (ty, result) := iteration_body g b node input state count regions;
         let _ := finish_group g b ty result 0;
         let _ := close_text g;
+        let _ := match paused with
+          | true  -> leave_iteration_pauses g saved start
+          | false -> lay_text g start;
         (ty, result)
       );
     let past     := left_since g first before;
@@ -145,7 +167,7 @@ let iteration_part : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
     let _        := restore_words g kept;
     let _        := restore_watched g cells 1;
     let _        := restore_aliases g rows;
-    let _        := lay_text g start;
+    let _        := iteration_queue g queue;
     let _        := store_word g 32  floor;
     let _        := store_word g 100 marked;
     match true with
@@ -153,10 +175,53 @@ let iteration_part : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
       | _ when past                -> not_lowered g at
       | _ when is_result ty        -> not_lowered g at
       | _ -> (
+        let _ := match task_register g 4 with
+          | 0 -> meet_pause g b paused false false status value at
+          | _ -> 0;
         let _ := emit_byte g 59;
         let _ := set_region g value returned;
         (ty, status)
       )
+  )
+
+// Inside a scope tasks_turn runs the next task in the part itself.
+// Its queue is an implicit capture, also for an attempt in the part.
+let iteration_queue : bytes -> u32 -> u32 :=
+  | g queue -> match queue with
+    | 0 -> 0
+    | _ -> (
+      let _ := set_pause_register g 28 queue;
+      store_word g (scope_var_slot (task_register g 4)) queue
+    )
+
+// A part shares the declaration's point numbers, but has its own
+// variables, groups, wrappers and start of output. Save registers 8
+// through 24 and the active tables described in pauses.lyr.
+let enter_iteration_pauses : bytes -> u32 -> u32 -> bytes :=
+  | g start inputs -> (
+    let reached := pause_register g 4;
+    let length  := wrapper_record (pause_register g 12) - bound_mark 0;
+    let saved   := alloc (20 + length);
+    let _       := copy_between g saved (generate_arena_size + 8) 0 20;
+    let _       := copy_between g saved (bound_mark 0) 20 length;
+    let _       := begin_pauses g inputs;
+    let _       := set_pause_register g 4  reached;
+    let _       := set_pause_register g 16 start;
+    saved
+  )
+
+// During a replay keep only the part that opened the requested resume
+// function. The other parts were written with the original function.
+let leave_iteration_pauses : bytes -> bytes -> u32 -> u32 :=
+  | g saved start -> (
+    let past   := pause_register g 8;
+    let _      := copy_between saved g 0 (generate_arena_size + 8) 20;
+    let length := wrapper_record (pause_register g 12) - bound_mark 0;
+    let _      := copy_between saved g 20 (bound_mark 0) length;
+    match true with
+      | _ when opposite (goes_on g) -> lay_text g start
+      | _ when past = 1             -> lay_text g start
+      | _                           -> store_word g 12 start
   )
 
 let iteration_body :

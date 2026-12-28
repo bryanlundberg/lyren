@@ -57,7 +57,7 @@ The first number is the one of the function among the declarations.
 
 ## Loop states
 
-[iterations.lyr](iterations.lyr) gives a synchronous
+[iterations.lyr](iterations.lyr) gives a
 [`loop`](../elaborate/updates.md#loop-headers) a part of its own.
 The caller evaluates the initial state once. The part takes the outer
 words its arms use, followed by the state. A value returns to the caller.
@@ -75,9 +75,10 @@ or failure, so an owner left in place lives until its own scope ends. See
 [280–281](../.x/tests/ownership/places/iteration_states.lyr).
 
 The state can be a number, a boolean, unit or a product. The new state
-must keep its word count and the same set of region providers. Functions
-that suspend inside the loop still need a way to resume in the part.
-See the [state cases](../.x/tests/ownership/places/iteration_states.lyr).
+must keep its word count and the same set of region providers. A
+[suspended loop](turns.md#loop-parts) keeps its state until the task
+resumes or is cancelled. See the
+[state cases](../.x/tests/ownership/places/iteration_states.lyr).
 
 ## Names of a step
 

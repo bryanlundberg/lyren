@@ -108,7 +108,10 @@ also run [276–281](../lyren/.x/tests/ownership/places/iteration_states.lyr)
 for evaluation order, a leading transition, a captured input and failure
 while constructing a new state. The last two cases check destructor order
 at each transition and on two exits with different moves.
-Suspension and cancellation in 250–252 still need native support.
+Both the evaluator and native code now run suspension and cancellation
+in 250–252. Replay [282–289](../lyren/.x/tests/ownership/places/iteration_turns.lyr)
+for [resuming a loop](../lyren/generate/turns.md#loop-parts), cancelling
+a replacement state and serving a child from the loop.
 
 The [names of the checker](../lyren/elaborate/limits.md#local-names) are found by a row
 for each spelling, which also keeps the newest binding and the declaration. Suite 43

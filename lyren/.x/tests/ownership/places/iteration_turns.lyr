@@ -1,0 +1,343 @@
+// MEM.PLACE - Chapters 02, 26 and 29. Loop states across task switches.
+
+// A pause inside the inner loop restores both loop states. The caller
+// also pauses before and after the loops. The partial sums are 6, 3 and 1.
+let nested_parts := (
+  id := "MEM.PLACE.282",
+  source := raw """
+    let give_turn : () -> () / async
+
+    let go : u32 -> u32 / diverge, async :=
+      | n -> (
+        give_turn ();
+        let v := loop (n, u32 0) with
+          | (0, a) -> a
+          | (k, a) -> (
+            let t := loop (k, u32 0) with
+              | (0, s) -> s
+              | (i, s) -> (
+                give_turn ();
+                next (i - 1, s + i)
+              );
+            next (k - 1, a + t)
+          );
+        give_turn ();
+        v + n
+      )
+
+    let main :=
+      | () -> (
+        let (a, b) := (join (future (go 3), future (u32 1))).await;
+        a + b
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (
+    status := pass,
+    value := "14",
+    native := pass,
+    heap := "0",
+  ),
+)
+
+// Two loops in one function have separate resume points. The second
+// starts once with the value returned by the first.
+let separate_parts := (
+  id := "MEM.PLACE.283",
+  source := raw """
+    let give_turn : () -> () / async
+
+    let go : u32 -> u32 / diverge, async, log :=
+      | n -> (
+        let x := loop n with
+          | 0 -> 1
+          | k -> (
+            log "a";
+            give_turn ();
+            next (k - 1)
+          );
+        let y := loop x with
+          | 0 -> 2
+          | k -> (
+            log "b";
+            give_turn ();
+            next (k - 1)
+          );
+        log "end";
+        x + y
+      )
+
+    let main :=
+      | () -> (
+        let (a, b) := (join (future (go 2), future (u32 1))).await;
+        a + b
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (
+    status := pass,
+    trace := ("a", "a", "b", "end"),
+    drops := (),
+    native := pass,
+    heap := "0",
+  ),
+)
+
+// The exclusive loan in the state still reaches x after each turn.
+// Three increments from 7 and the other child give 11.
+let resume_loan := (
+  id := "MEM.PLACE.284",
+  source := raw """
+    let give_turn : () -> () / async
+
+    let get : ref u32 -> u32 :=
+      | r -> r + 0
+
+    let go : u32 -> u32 / diverge, async, state :=
+      | n -> (
+        let x := mut 7;
+        loop (n, mut x) with
+          | (0, r) -> get r
+          | (k, r) -> (
+            r := get r + 1;
+            give_turn ();
+            next (k - 1, r)
+          )
+      )
+
+    let main :=
+      | () -> (
+        let (a, b) := (join (future (go 3), future (u32 1))).await;
+        a + b
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (
+    status := pass,
+    value := "11",
+    native := pass,
+    heap := "0",
+  ),
+)
+
+// The race cancels the first transition with both box 7 and its
+// replacement box 3 still live.
+let cancel_fresh := (
+  id := "MEM.PLACE.285",
+  source := raw """
+    let give_turn : () -> () / async
+
+    let go : u32 -> u32 / diverge, async, alloc, fail oom :=
+      | n -> loop (n, box 7) with
+        | (0, _) -> 1
+        | (k, b) -> next (
+          let fresh := box k;
+          give_turn ();
+          (k - 1, fresh)
+        )
+
+    let main :=
+      | () -> (race (future (go 3), future (u32 9))).await
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (
+    status := pass,
+    value := "9",
+    drops := ("go", "go"),
+    destroys := ("box", "box"),
+    native := pass,
+    heap := "2",
+  ),
+)
+
+// The other child yields once. The first transition drops box 7.
+// Cancellation now drops box 2 under construction and the current box 3.
+let cancel_second := (
+  id := "MEM.PLACE.286",
+  source := raw """
+    let give_turn : () -> () / async
+
+    let go : u32 -> u32 / diverge, async, alloc, fail oom :=
+      | n -> loop (n, box 7) with
+        | (0, _) -> 1
+        | (k, b) -> next (
+          let fresh := box k;
+          give_turn ();
+          (k - 1, fresh)
+        )
+
+    let slow : () -> u32 / async :=
+      | () -> (
+        give_turn ();
+        9
+      )
+
+    let main :=
+      | () -> (race (future (go 3), future (slow ()))).await
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (
+    status := pass,
+    value := "9",
+    drops := ("go", "go", "go"),
+    destroys := ("box", "box", "box"),
+    native := pass,
+    heap := "3",
+  ),
+)
+
+// The first child keeps its owner across the loop and logs before
+// closing it. The second moves it into the exiting arm and closes it there.
+let resume_moves := (
+  id := "MEM.PLACE.287",
+  source := raw """
+    let give_turn : () -> () / async
+
+    let token := new u32
+
+    let drop : token -> () / log :=
+      | (token n) -> log "closed ${n}"
+
+    let go : u32 -> u32 / diverge, async, log, alloc, fail oom :=
+      | n -> (
+        let y := arc.new (token 7);
+        let r := loop n with
+          | 0 -> 11
+          | 1 -> (
+            let z := y;
+            22
+          )
+          | k -> (
+            give_turn ();
+            next (k - 2)
+          );
+        log "done";
+        r
+      )
+
+    let main :=
+      | () -> (
+        let (a, b) := (join (future (go 2), future (go 3))).await;
+        a + b
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (
+    status := pass,
+    trace := ("done", "closed 7", "closed 7", "done"),
+    drops := ("drop", "go", "drop", "go"),
+    destroys := ("token", "arc", "token", "arc"),
+    native := pass,
+    heap := "2",
+  ),
+)
+
+// The arm has moved y before the race cancels it. Only the arm owns
+// the last release. Cancellation skips the log after the loop.
+let cancel_moved := (
+  id := "MEM.PLACE.288",
+  source := raw """
+    let give_turn : () -> () / async
+
+    let token := new u32
+
+    let drop : token -> () / log :=
+      | (token n) -> log "closed ${n}"
+
+    let go : u32 -> u32 / diverge, async, log, alloc, fail oom :=
+      | n -> (
+        let y := arc.new (token 7);
+        let r := loop n with
+          | 0 -> 11
+          | 1 -> (
+            let z := y;
+            give_turn ();
+            22
+          )
+          | k -> (
+            give_turn ();
+            next (k - 2)
+          );
+        log "done";
+        r
+      )
+
+    let main :=
+      | () -> (race (future (go 1), future (u32 9))).await
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (
+    status := pass,
+    trace := ("closed 7",),
+    drops := ("drop", "go"),
+    destroys := ("token", "arc"),
+    native := pass,
+    heap := "1",
+  ),
+)
+
+// A loop in the body of a scope serves the waiting child on its first
+// turn. The queue is distinct from the state on both turns.
+let scope_queue := (
+  id := "MEM.PLACE.289",
+  source := raw """
+    let give_turn : () -> () / async
+
+    let main :=
+      | () -> with scope
+        let _ := fork (
+          future (
+            log "child";
+            7
+          )
+        )
+        let n := u32 2
+        loop n with
+          | 0 -> 42
+          | k -> (
+            log "turn";
+            give_turn ();
+            next (k - 1)
+          )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (
+    status := pass,
+    trace := ("turn", "child", "turn"),
+    drops := (),
+    native := pass,
+    heap := "0",
+  ),
+)
