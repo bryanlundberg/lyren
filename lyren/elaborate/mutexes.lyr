@@ -145,16 +145,12 @@ let mutex_call : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
       | _ when count_arguments b argument 0 = inputs -> 0
       | _ -> unsupported e missing_expression at;
     let _ := match member with
-      | repairs_mutex -> check_repair_name b e argument
-      | makes_mutex   -> 0
-      | acquires_mutex _ -> match true with
-        | _ when reenters b e family argument         -> reject_rule e rule_ownership at
-        | _ when names_place b (unwrapped b argument) -> 0
-        | _ when views_owner b e (unwrapped b argument) -> 0
-        | _ -> unclear_region e reason_lock_place (node_start b argument)
+      | repairs_mutex    -> check_repair_name b e argument
+      | makes_mutex      -> 0
+      | acquires_mutex _ -> admit_lock b e family argument at
       | copies_guarded   -> 0
       | writes_guarded   -> 0
-      | no_mutex -> 0;
+      | no_mutex         -> 0;
     let early := match member with
       | repairs_mutex    -> 0
       | makes_mutex      -> expected
@@ -184,6 +180,41 @@ let mutex_call : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
       | no_mutex         -> 0;
     result
   )
+
+// Whether the lock that a call asks for is free and stays where its guard needs it.
+let admit_lock : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b e family argument at -> (
+    let holder := reenters b e family argument;
+    match true with
+      | _ when 0 < holder -> refuse_relock b e argument (holder - 1) at
+      | _ when names_place b (unwrapped b argument)   -> 0
+      | _ when views_owner b e (unwrapped b argument) -> 0
+      | _ -> unclear_region e reason_lock_place (node_start b argument)
+  )
+
+// holder is that of the loan: a binding counted from one, or a held_by code, see
+// loans.lyr. drop ends only what a name owns.
+let refuse_relock : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b e argument holder at -> (
+    let named := match holder with
+      | 0 -> false
+      | _ -> holder - 1 < binding_count e;
+    let reason := match true with
+      | _ when named                 -> drop_reason e (holder - 1)
+      | _ when holder = held_by_rest -> reason_relock_rest
+      | _ when holder = held_by_guard -> reason_relock_argument
+      | _                             -> reason_relock_held;
+    let name := match named with
+      | true  -> noted_binding e (holder - 1)
+      | false -> 0;
+    let _ := note_reason e reason (unwrapped b argument) name;
+    reject_rule e rule_ownership at
+  )
+
+let drop_reason : bytes -> u32 -> u32 :=
+  | e index -> match type_kind e (resolve e (binding_type e index)) - type_ref < 2 with
+    | true  -> reason_relock_held
+    | false -> reason_relock_drop
 
 // The evaluator and native code both call a declared function on a copy.
 // Its arrow below requires a total, pure check even in an effectful caller.
@@ -234,42 +265,52 @@ let argument_holder : bytes -> u32 -> u32 -> u32 :=
     | true  -> held_by_guard
     | false -> held_by_value
 
-// Aliases through a different handle meet at run time.
-let reenters : bytes -> bytes -> u32 -> u32 -> bool :=
+// Aliases through a different handle meet at run time. What holds the lock already, as
+// loan_holder tells it, plus one, or zero.
+let reenters : bytes -> bytes -> u32 -> u32 -> u32 :=
   | b e family argument -> match family = type_rw_lock with
-    | false -> false
+    | false -> 0
     | true  -> (
       let name := find_local b e (unwrapped b argument);
       match name with
-        | 0 -> false
-        | _ when held_lock e name (loan_count e) -> true
-        | _ when type_kind e (local_type b e argument) = type_ref ->
-          held_through_ref e name (loan_count e)
-        | _                                                       -> false
+        | 0 -> 0
+        | _ -> held_twice b e name argument
     )
 
-let held_through_ref : bytes -> u32 -> u32 -> bool :=
+let held_twice : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b e name argument -> (
+    let own := held_lock e name (loan_count e);
+    match true with
+      | _ when 0 < own -> own
+      | _ when type_kind e (local_type b e argument) = type_ref ->
+        held_through_ref e name (loan_count e)
+      | _                                                       -> 0
+  )
+
+let held_through_ref : bytes -> u32 -> u32 -> u32 :=
   | e name i -> match i with
-    | 0 -> false
+    | 0 -> 0
     | _ when loan_holder e (i - 1) = name -> (
       let owner := lent_name (loan_place e (i - 1));
-      match true with
-        | _ when owner = 0 -> held_through_ref e name (i - 1)
-        | _ when held_lock e owner (loan_count e) -> true
-        | _                                       -> held_through_ref e name (i - 1)
+      let found := match owner with
+        | 0 -> 0
+        | _ -> held_lock e owner (loan_count e);
+      match found with
+        | 0 -> held_through_ref e name (i - 1)
+        | _ -> found
     )
     | _                                   -> held_through_ref e name (i - 1)
 
-let held_lock : bytes -> u32 -> u32 -> bool :=
+let held_lock : bytes -> u32 -> u32 -> u32 :=
   | e name i -> match i with
-    | 0 -> false
-    | _ when opposite (elaborate_step e 0) -> false
+    | 0 -> 0
+    | _ when opposite (elaborate_step e 0) -> 0
     | _ -> (
       let live := match lent_name (loan_place e (i - 1)) = name with
         | false -> false
         | true  -> holds_lock_loan e (loan_holder e (i - 1)) (loan_flags e (i - 1));
       match live with
-        | true  -> true
+        | true  -> loan_holder e (i - 1) + 1
         | false -> held_lock e name (i - 1)
     )
 
