@@ -49,7 +49,7 @@ place of the form, as `unsupported type@40`. The writer never guesses.
 | Any other match: a pattern inside another one, a guard on a constructor, several inputs | `match true with` and a test for each arm, behind which its names are bound |
 | A name of another module, as `shapes.line` or `line` behind an import | `shapes.line`, and an import of the module |
 | `(x @ 1 : t)` | An input. How often the body uses it says nothing to S0. |
-| `checked.add`, `checked.sub` and `checked.mul` of `u32` | A function `checked_add` and so on, which the module gets with the first use |
+| `checked.add`, `checked.sub` and `checked.mul` of `u32` | A private helper such as `checked_add_at0` on first use. The suffix keeps `checked_add` free for the public API. |
 | `overflowing.add`, `overflowing.sub` and `overflowing.mul` of `u32` | The same overflow test as in the corresponding `checked` function, returning only the flag |
 | `div`, `mod`, `quot` and `rem` of unsigned numbers | `/` and `%` |
 | A name of a type for another one | Nothing, unless it is public |
