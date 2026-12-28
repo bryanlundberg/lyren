@@ -14,8 +14,8 @@ lyr run lyren/std/examples/photos.lyr
 | [login](s0/login.lyr) | Follows the answer of a server: the next request has the right target, host and cookie | [http](../net/http/README.md), [cookie](../net/http/README.md#cookies), [url](../net/README.md#urls) |
 | [letter](s0/letter.lyr) | Lists the parts of a mail with their names, types and sizes | [multipart](../encoding/mime/README.md), [table](../text/README.md#tables) |
 | [strangers](strangers.lyr) | Finds the addresses in a log that are in no allowed network | [regex](../regex/README.md), [address and block](../next/address.md) |
-| [expenses](s0/expenses.lyr) | Adds up the rows of a CSV file by one of its columns | [csv](../encoding/README.md#tables), [digits](../num/README.md#numerals), [table](../text/README.md#tables) |
-| [notes](s0/notes.lyr) | Turns lines of JSON into a table of Markdown and into CSV | [json](../encoding/README.md#json), [csv](../encoding/README.md#tables), [table](../text/README.md#tables) |
+| [expenses](expenses.lyr) | Adds up the rows of a CSV file by one of its columns | [csv](../encoding/csv/README.md), [u32](../next/num/u32.lyr), [fmt](../next/fmt.md) |
+| [notes](notes.lyr) | Turns lines of JSON into a table of Markdown and into CSV | [json](../next/json.md), [csv](../encoding/csv/README.md), [fmt](../next/fmt.md) |
 | [photos](photos.lyr) | Gives files a name that starts with their date, and tells of dates that do not exist | [regex](../regex/README.md), [calendar](../time/README.md#the-calendar), [path](../fs/path.md) |
 | [ignored](s0/ignored.lyr) | Says which files a .gitignore leaves over | [pattern](../text/README.md#patterns), [split](../text/README.md#modules) |
 | [setting](s0/setting.lyr) | Changes a line of a configuration and shows what would change | [diff](../text/README.md#differences), [split](../text/README.md#modules) |
