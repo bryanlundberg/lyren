@@ -3,7 +3,8 @@
 [deflate.lyr](deflate.lyr) · [huffman.lyr](huffman.lyr) · [zlib.lyr](zlib.lyr) ·
 [gzip.lyr](gzip.lyr) · [pack.lyr](pack.lyr) · [Suite](spec.lyr) ·
 [Suite of zlib](zlib_spec.lyr) · [Suite of gzip](gzip_spec.lyr) ·
-[Suite of pack](pack_spec.lyr) · [Standard library](../README.md)
+[Suite of pack](pack_spec.lyr) · [Suite of the written frames](write_spec.lyr) ·
+[Standard library](../README.md)
 
 Smaller forms of bytes, and what they stand for. `env.std.compress.deflate` unpacks
 DEFLATE of RFC 1951, the form inside of gzip, zlib, ZIP and PNG.
@@ -127,6 +128,7 @@ value ()
 | Name | Type | Meaning |
 | --- | --- | --- |
 | `zlib.into limit xs packed` | `() / alloc, fail oom, fail flaw, state r` | Puts what a whole frame stands for behind the bytes of the vec `xs` |
+| `zlib.write xs data` | `() / alloc, fail oom, state r` | Puts the frame of `data` behind the bytes of the vec `xs`: the head `78 01`, [the stream of `pack`](#packing) and the sum |
 | `zlib.frame limit xs start data` | `u32 / alloc, fail oom, fail flaw, state r` | The same for a frame that starts at a byte of the data. The answer is the index of the byte behind its sum. |
 
 The flaws are those of `deflate`, and `xs` has what it had before after each of them.
@@ -210,6 +212,7 @@ value ()
 | Name | Type | Meaning |
 | --- | --- | --- |
 | `gzip.into limit xs packed` | `() / alloc, fail oom, fail flaw, state r` | Puts what all members of a file stand for behind the bytes of the vec `xs`, one after another |
+| `gzip.write xs data` | `() / alloc, fail oom, state r` | Puts one member with `data` behind the bytes of the vec `xs`: a head of ten bytes without time, name and system, [the stream of `pack`](#packing), the sum and the number of bytes |
 | `gzip.member limit xs start data` | `u32 / alloc, fail oom, fail flaw, state r` | The same for one member that starts at a byte of the data. The answer is the index of the byte behind its number of bytes. |
 
 The flaws are those of `deflate`, and `xs` has what it had before after each of them.
@@ -305,8 +308,62 @@ aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
   needs 2,377 bytes, and zlib with the fixed codes 1,178. Bytes without any repeat grow
   by an eighth and two bytes at most, since a byte from 144 on takes nine bits.
 
-Codes that fit the data, the choice between two copies, and the frames of zlib and gzip
-around a stream are not written yet.
+`zlib.write` and `gzip.write` put a frame around such a stream:
+
+```text
+$ cat written.lyr
+// The program of the page: a text as a frame of zlib and as a member of gzip, and what
+// zlib.into and gzip.into read in them. The bytes are written as hexadecimal digits.
+let env.core.(
+  array.(vec),
+  effect.(attempt, fail, log),
+  failure.(oom),
+  io.(println),
+  mem.(alloc, arena, mut),
+  result.(err, ok),
+  text.(bytes, str, string),
+)
+let env.std.(
+  compress.deflate,
+  compress.deflate.(flaw),
+  compress.gzip, compress.zlib, encoding.hex,
+  encoding.hex.(lower),
+)
+
+let main :=
+  | () -> (
+    let text   := str.bytes "a rose is a rose is a rose";
+    let room   := arena 2000;
+    let frame  := mut (vec.empty_in room ());
+    let member := mut (vec.empty_in room ());
+    let first  := mut (vec.empty_in room ());
+    let second := mut (vec.empty_in room ());
+    zlib.write frame text;
+    gzip.write member text;
+    println (hex.encode lower (vec.view frame));
+    println (hex.encode lower (vec.view member));
+    match with (attempt flaw) (zlib.into 1000 first (vec.view frame)) with
+      | ok ()   -> println (text_of (vec.view first))
+      | err why -> println "${deflate.explain why}";
+    match with (attempt flaw) (gzip.into 1000 second (vec.view member)) with
+      | ok ()   -> println (text_of (vec.view second))
+      | err why -> println "${deflate.explain why}"
+  )
+
+let text_of : bytes -> str :=
+  | data -> match str.from_utf8 data with
+    | ok text -> text
+    | err _   -> "no text"
+
+$ lyr exec written.lyr
+78014b5428ca2f4e55c82c564067010076a208e7
+1f8b08000000000004ff4b5428ca2f4e55c82c5640670100a36d57861a000000
+a rose is a rose is a rose
+a rose is a rose is a rose
+```
+
+Two members that `gzip.write` puts after each other are one file, and `gzip.into` reads
+both. Codes that fit the data and the choice between two copies are not written yet.
 
 ## How it works
 
@@ -337,6 +394,11 @@ value of each length up to 300, for each single byte, for 5,000 bytes of a rule 
 2, 4, 16 and 256 values, and for three bytes that stand again up to 32,769 bytes later.
 For the last two kinds it also has the size and the sum of each stream. Python's `zlib`
 unpacked the same streams to the same data before the numbers went into the suite.
+
+The [suite of the frames that are written](write_spec.lyr) has the bytes of three
+frames of each kind, gives texts and 6,000 bytes of a rule to `zlib.into` and
+`gzip.into` again, and has the size and the sum of the long frames. Python's `zlib` and
+`gzip` unpacked the same frames to the same data.
 
 The [transcript](../../../tests/next/compress/transcript.txt) runs the programs of this
 page with the evaluator and as native programs.
