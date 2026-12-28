@@ -334,3 +334,116 @@ let too_late := (
     message := "The place may still be empty.",
   ),
 )
+
+// A resumed initializer fails before it can replace the live field.
+let failure_on_resume := (
+  id := "MEM.PLACE.229",
+  source := raw """
+    let give_turn : () -> () / async
+
+    let first  := new (box u32)
+
+    let second := new (box u32)
+
+    let trio   := (
+      x : first,
+      y : second,
+      z : u32
+    )
+
+    let child : () -> u32 / async, log, state, alloc, fail oom, fail bool :=
+      | () -> (
+        let p : trio := mut mem.uninit;
+        p.y := second (box 2);
+        p.x := first (box 1);
+        p.y := (
+          let t := second (box 4);
+          log "ready";
+          give_turn ();
+          log "resumed";
+          fail true;
+          t
+        );
+        u32 1
+      )
+
+    let main :=
+      | () ->
+        let r := with attempt bool
+          (
+            race (
+              future (child ()),
+              future (
+                give_turn ();
+                u32 2
+              ),
+            )
+          ).await
+        match r with
+          | err true -> log "caught"
+          | _        -> log "missed"
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (
+    status := pass,
+    trace := ("ready", "resumed", "caught"),
+    drops := ("child", "child", "child", "child", "child", "child"),
+    destroys := ("second", "box", "first", "box", "second", "box"),
+    native := pass,
+    heap := "3",
+  ),
+)
+
+// A direct local write also waits for the last turn of its right side.
+let whole_local := (
+  id := "MEM.PLACE.230",
+  source := raw """
+    let give_turn : () -> () / async
+
+    let child : () -> u32 / async, log, state :=
+      | () -> (
+        let value : u32 := mut mem.uninit;
+        value := (
+          log "before";
+          give_turn ();
+          log "middle";
+          give_turn ();
+          log "after";
+          u32 7
+        );
+        log "stored ${value}";
+        value + 0
+      )
+
+    let main :=
+      | () -> (
+        let (a, b) := (
+          join (
+            future (child ()),
+            future (
+              log "other";
+              u32 4
+            )
+          )
+        ).await;
+        log "returned";
+        a + b
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (
+    status := pass,
+    trace := ("before", "other", "middle", "after", "stored 7", "returned"),
+    drops := (),
+    native := pass,
+    heap := "0",
+  ),
+)

@@ -251,7 +251,7 @@ a local or its field, an array element, the subject and an arm of a match, a cal
 and the await of a future. A suspended write keeps the target node. It resolves
 the place only when the right side succeeds. On cancellation the right side ends
 before the old fields, as in
-[MEM.PLACE.223–228](../.x/tests/ownership/places/empty_cancel.lyr).
+[MEM.PLACE.223–230](../.x/tests/ownership/places/empty_cancel.lyr).
 A suspended array literal
 keeps its cursor and the hidden owners of the finished elements. Resumption continues
 at that cursor. Cancellation releases the owners in reverse order, as in
