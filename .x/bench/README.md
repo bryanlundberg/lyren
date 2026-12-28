@@ -54,3 +54,35 @@ results and the per-language JSON files for the individual measurements.
 compare.log lists baseline versions and skips. The earlier Rust harness
 timed pipes and measured memory in the same launch. Avoid combining
 samples collected by the two methods into one time series.
+
+### Check the oracle in full Lyren
+
+The [full oracle](reference_full.lyr) reads only the first byte and writes
+four bytes. The [standalone Linux driver](../../lyren/build/native.lyr) builds
+only S0. Keep [reference.lyr](reference.lyr) in the [probe](native.lyr) until
+that driver can build the full version for [#4409](https://github.com/ubugeeei-prod/lyren/issues/4409).
+
+From the root after boot, compare every seed in Bash. Seed 42 must give
+`3d 3c 0b 46` in hex, one of the [eight fixed answers](../compare.lyr).
+Empty input must exit with status 1 and write nothing to standard output.
+
+```bash
+set -euo pipefail
+lyr=${LYREN:-$(cat .work/boot-path)}
+dir=$(mktemp -d .work/reference.XXXXXXXX)
+"$lyr" build --dialect full .x/bench/reference_full.lyr --out "$dir/oracle"
+for seed in {0..255}; do
+  printf -v octal '%03o' "$seed"
+  printf '%b' "\\0$octal" > "$dir/seed"
+  "$lyr" exec --dialect s0 .x/bench/reference.lyr < "$dir/seed" > "$dir/s0"
+  "$dir/oracle" < "$dir/seed" > "$dir/full"
+  test "$(wc -c < "$dir/full")" -eq 4
+  cmp "$dir/s0" "$dir/full"
+done
+printf '*\x00\xff' | "$dir/oracle" > "$dir/warmup"
+printf '\x3d\x3c\x0b\x46' | cmp - "$dir/warmup"
+status=0
+"$dir/oracle" < /dev/null > "$dir/empty" || status=$?
+test "$status" = 1
+test ! -s "$dir/empty"
+```
