@@ -16,9 +16,10 @@ Suite 75 tests [`next_coda`](../../../../lyren/coda/README.md) end-to-end.
    `shift_u8` still has to wrap 264 to 8 before the right shift gives 4.
    In [`bit_widths`](effect_programs.txt), the mask −64 selects just the
    sign bit of an `i7`, while 63 selects the other six bits. Both neighboring
-   values outside that range must fail conversion. Complementing the low
-   32 bits set in a `u33` leaves only bit 32 set, as the two words of
-   [`bit_flip_high`](cases.txt) show.
+   values outside that range must fail conversion. With the low 32 bits set
+   and bit 32 clear, [`bit_flip_high` and `bit_flip_sign`](cases.txt) take
+   the same two words. The complement sets just bit 32 for `u33`, but
+   repeats that sign bit through the whole high word for `i33`.
    In [`bounded`](programs.txt), `bounded_cost` gives `ovf_all_i8` ten units of
    fuel for three operations, three offsets from the signed minimum, three
    unsigned comparisons and the return. The previous
