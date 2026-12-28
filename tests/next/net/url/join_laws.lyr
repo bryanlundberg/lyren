@@ -1,0 +1,203 @@
+// The laws of url.join for each text and each record of the lists below. main writes
+// each law that held and fails at one that did not. The texts are compared with
+// env.std.text, which does not know the module.
+let env.demo.laws.(broken, held, law, outcome)
+let env.std.net.url
+let env.std.text
+
+let main :=
+  | () -> (
+    every same
+      |> law
+        "join (parse t) = t, if t has one # at most and no byte that needs a sign in each part"
+      |> log;
+    every settled
+      |> law "parse reads w = join (parse t), and join gives w back"
+      |> log;
+    each kept
+      |> law "parse (join u) has a part exactly where u has one"
+      |> log;
+    each tamed
+      |> law "the path of parse (join u) has no ? and no #, and its query no #"
+      |> log;
+    each whole
+      |> law "no query and no fragment of parse (join u) is shorter than that of u"
+      |> log
+  )
+
+let same : str -> bool :=
+  | t when plain 0 (str.bytes t) ∧ (hashes 0 0 (str.bytes t) < 2) -> (
+    match with (attempt url.problem) (url.parse t) with
+      | err _ -> false
+      | ok it -> (
+        let made := url.join it;
+        text.equal (string.view made) t
+      )
+  )
+  | _                                                             -> true
+
+// Whether no byte from an offset on needs a sign in each part.
+let plain : u32 -> bytes -> bool :=
+  | at data when at < slice.len data -> (
+    match needs_sign (u32 data[at]) with
+      | true  -> false
+      | false -> plain (at + 1) data
+  )
+  | _ _ -> true
+
+// How many # stand from an offset on.
+let hashes : u32 -> u32 -> bytes -> u32 :=
+  | at sum data when at < slice.len data -> (
+    match u32 data[at] with
+      | 35 -> hashes (at + 1) (sum + 1) data
+      | _  -> hashes (at + 1) sum data
+  )
+  | _ sum _ -> sum
+
+// A blank, " < > \ ^ ` { | } and each byte that is not of ASCII.
+let needs_sign : u32 -> bool :=
+  | 32 -> true
+  | 34 -> true
+  | 60 -> true
+  | 62 -> true
+  | 92 -> true
+  | 94 -> true
+  | 96 -> true
+  | code when 122 < code -> true
+  | _                    -> false
+
+let settled : str -> bool :=
+  | t -> match with (attempt url.problem) (url.parse t) with
+    | err _ -> false
+    | ok it -> (
+      let made := url.join it;
+      same (string.view made)
+    )
+
+let kept : url.url -> bool :=
+  | u -> (
+    let made := url.join u;
+    match with (attempt url.problem) (url.parse (string.view made)) with
+      | err _ -> false
+      | ok it -> match (front u it, alike u.query it.query) with
+        | (true, true) -> alike u.fragment it.fragment
+        | _            -> false
+  )
+
+let front : url.url -> url.url -> bool :=
+  | u it -> match (alike u.scheme it.scheme, served u.server it.server) with
+    | (true, true) -> true
+    | _            -> false
+
+let alike : option str -> option str -> bool :=
+  | (some _) (some _) -> true
+  | none none         -> true
+  | _ _               -> false
+
+let served : option url.server -> option url.server -> bool :=
+  | (some a) (some b) -> both (alike a.user b.user) (alike a.port b.port)
+  | none none         -> true
+  | _ _               -> false
+
+let both : bool -> bool -> bool :=
+  | true true -> true
+  | _ _       -> false
+
+let tamed : url.url -> bool :=
+  | u -> (
+    let made := url.join u;
+    match with (attempt url.problem) (url.parse (string.view made)) with
+      | err _ -> false
+      | ok it -> match (text.has "?" it.path, text.has "#" it.path, it.query) with
+        | (false, false, some asked) -> lacks_hash asked
+        | (false, false, none)       -> true
+        | _                          -> false
+  )
+
+let whole : url.url -> bool :=
+  | u -> (
+    let made := url.join u;
+    match with (attempt url.problem) (url.parse (string.view made)) with
+      | err _ -> false
+      | ok it -> both (as_long u.query it.query) (as_long u.fragment it.fragment)
+  )
+
+let as_long : option str -> option str -> bool :=
+  | (some a) (some b) when str.len b < str.len a -> false
+  | _ _ -> true
+
+let lacks_hash : str -> bool :=
+  | it -> match text.has "#" it with
+    | true  -> false
+    | false -> true
+
+let every : (str -> bool) -> outcome :=
+  | holds -> every_from 0 holds
+
+let every_from : u32 -> (str -> bool) -> outcome :=
+  | n holds -> match (n < 12, holds (sample n)) with
+    | (false, _)    -> held
+    | (true, true)  -> every_from (n + 1) holds
+    | (true, false) -> broken
+
+let sample : u32 -> str :=
+  | 0  -> ""
+  | 1  -> "foo://u:p@example.com:8042/over/there?name=ferret#nose"
+  | 2  -> "http://a:/?#"
+  | 3  -> "//[2001:db8::7]:80"
+  | 4  -> "urn:example:animal:ferret:nose"
+  | 5  -> "../img/a b.png"
+  | 6  -> "a/b:c?d:e#f:g"
+  | 7  -> "?a/b?c#d?e#f"
+  | 8  -> "http://a%40b@c/d%2Fe"
+  | 9  -> "/é?ü#ß"
+  | 10 -> "//a//b"
+  | _  -> "#\"<>|^`{}"
+
+let each : (url.url -> bool) -> outcome :=
+  | holds -> each_from 0 holds
+
+let each_from : u32 -> (url.url -> bool) -> outcome :=
+  | n holds -> match (n < 5, holds (made_up n)) with
+    | (false, _)    -> held
+    | (true, true)  -> each_from (n + 1) holds
+    | (true, false) -> broken
+
+// Records that no text gives: with the signs of other parts in each part, with a path
+// that starts as a server or as a scheme does, and with a path beside a server.
+let made_up : u32 -> url.url :=
+  | 0 -> (
+    scheme   := some "http",
+    server   := some (user := some "a@b/", host := "c?d", port := none),
+    path     := "/e?f#g%h%20\r\n",
+    query    := some "i#j",
+    fragment := some "k#é",
+  )
+  | 1 -> (
+    scheme   := none,
+    server   := none,
+    path     := "//a/b",
+    query    := none,
+    fragment := none
+  )
+  | 2 -> (
+    scheme   := none,
+    server   := none,
+    path     := "a:b?c",
+    query    := none,
+    fragment := none
+  )
+  | 3 -> (
+    scheme   := none,
+    server   := some (user := none, host := "::1", port := some "80"),
+    path     := "a#b",
+    query    := some "",
+    fragment := none,
+  )
+  | _ -> (
+    scheme   := some "x",
+    server   := none,
+    path     := "",
+    query    := none,
+    fragment := some "#?#",
+  )

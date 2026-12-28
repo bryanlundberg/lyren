@@ -69,6 +69,20 @@ let {pub} parse : str -> url / fail problem :=
     )
   )
 
+// The text of the parts. A character that cannot stand in its part becomes a % with two
+// digits, and a % that has two digits stays. Text from a user can thus not end its
+// part, and what parse has read comes back. A path that would be read as a server or
+// a scheme gets a dot in front. The scheme and the port stand as they are.
+let {pub} join : url -> string :=
+  | it -> (
+    let front := match it.scheme with
+      | some name -> "${name}:"
+      | none      -> "";
+    let path := spelled in_path it.path 0 0 "";
+    let lead := lead_of it (string.view path);
+    "${front}${place_of it.server}${lead}${path}${led "?" it.query}${led "#" it.fragment}"
+  )
+
 // What a problem is in words, to stand behind the text.
 let {pub} message : problem -> string :=
   | (at := at, what := what) -> "${told what} at offset ${at}"
@@ -189,12 +203,106 @@ let is_port : str -> bool :=
     | ok _  -> true
     | err _ -> false
 
+let place_of : option server -> string :=
+  | none    -> ""
+  | some it -> (
+    let name := match it.user with
+      | some user -> "${spelled in_user user 0 0 ""}@"
+      | none      -> "";
+    let port := match it.port with
+      | some number -> ":${number}"
+      | none        -> "";
+    "//${name}${host_text it.host}${port}"
+  )
+
+let host_text : str -> string :=
+  | host -> match is_six host with
+    | true  -> "[${host}]"
+    | false -> spelled in_host host 0 0 ""
+
+// What stands in front of the path, so that the text reads as the parts say.
+let lead_of : url -> str -> str :=
+  | it path -> (
+    let data := str.bytes path;
+    match (it.server, code_at data 0, code_at data 1) with
+      | (some _, 47,  _) -> ""
+      | (some _, 256, _) -> ""
+      | (some _, _,   _) -> "/"
+      | (none, 47, 47)   -> "/."
+      | (none, _,  _)    -> before_colon it.scheme data
+  )
+
+// Whether the first segment has a : that would end a scheme.
+let before_colon : option str -> bytes -> str :=
+  | (some _) _ -> ""
+  | none data  -> match code_at data (colon_or_slash data 0) with
+    | 58 -> "./"
+    | _  -> ""
+
+let colon_or_slash : bytes -> u32 -> u32 :=
+  | data at when at < slice.len data -> (
+    match data[at] with
+      | 58 -> at
+      | 47 -> at
+      | _  -> colon_or_slash data (at + 1)
+  )
+  | _ at -> at
+
+let led : str -> option str -> string :=
+  | sign (some it) -> "${sign}${spelled in_query it 0 0 ""}"
+  | _ none         -> ""
+
+// from is where the text that made does not hold yet starts. A byte that stays is one
+// character or a part of one that stays too, so every cut stands between two
+// characters.
+let spelled : place -> str -> u32 -> u32 -> string -> string :=
+  | room source from at made when at < str.len source -> (
+    let b := byte at source;
+    match is_right room source at with
+      | true -> spelled room source from (at + 1) made
+      | false when from < at -> (
+        let more := "${made}${part from at source}%${digit (b >> 4)}${digit b}";
+        spelled room source (at + 1) (at + 1) more
+      )
+      | false -> (
+        let more := "${made}%${digit (b >> 4)}${digit b}";
+        spelled room source (at + 1) (at + 1) more
+      )
+  )
+  | _ source from at made -> "${made}${part from at source}"
+
+let is_right : place -> str -> u32 -> bool :=
+  | room source at when byte at source = 37 -> has_digits at source
+  | room source at -> takes room (byte at source)
+
+// Whether two hexadecimal digits stand behind an offset.
+let has_digits : u32 -> str -> bool :=
+  | at source -> match with (attempt hex.problem) (hex.byte_at (at + 1) source) with
+    | ok _  -> true
+    | err _ -> false
+
+let digit : u8 -> str :=
+  | n -> hex.digit hex.upper n
+
+// The second arm never runs.
+let byte : u32 -> str -> u8 :=
+  | at source -> match str.get at source with
+    | some c -> c
+    | none   -> 0
+
+// A byte of the text, or 256 behind its end.
+let code_at : bytes -> u32 -> u32 :=
+  | data at when at < slice.len data -> u32 data[at]
+  | _ _ -> 256
+
 // Where a byte stands. The parts differ in what can stand in them as it is. An escape
 // is right by now, so its % counts as one of these.
 let place := (
   | in_scheme
   | in_user
   | in_host
+  | in_path
+  | in_query
 )
 
 let all_of : place -> flaw -> u32 -> str -> () / fail problem :=
@@ -232,7 +340,17 @@ let takes_sign : place -> u8 -> bool :=
   | _ 95                 -> true
   | _ 126                -> true
   | _ c when c - 36 < 11 -> true
+  | in_path c            -> in_segments c
+  | in_query 63          -> true
+  | in_query c           -> in_segments c
   | _ _ -> false
+
+// A path and what follows it have / : and @ too.
+let in_segments : u8 -> bool :=
+  | 47 -> true
+  | 58 -> true
+  | 64 -> true
+  | _  -> false
 
 // What stands behind a sign, or none if the sign is where the part ends.
 let behind : u32 -> u32 -> str -> option str :=
