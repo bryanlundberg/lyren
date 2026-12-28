@@ -14,7 +14,7 @@ let module_as_program : bytes -> bytes -> bytes -> bytes :=
     let command := command_of request;
     let rest    := slice command (find command 32 0) (size command);
     let text    := append_bytes dir "plain.coda";
-    let _       := run dir (append_bytes dir "dis") (ordered dir from) text 0;
+    let _       := run dir (append_bytes dir "dis") from text 0;
     let whole   := with_request dir (append_bytes "1" rest) text;
     let program := append_bytes dir "program.coda";
     let _       := run dir (append_bytes dir "wrap") whole program 0;
@@ -43,7 +43,7 @@ let wire_of : bytes -> bytes -> bytes -> bytes :=
     module
   )
 
-// The module that one of the programs here writes for a request.
+// The JSON that one of the programs here writes for a request.
 let written : bytes -> bytes -> bytes -> bytes -> bytes :=
   | dir tool edit made -> (
     let request := append_bytes dir "request";
@@ -52,13 +52,31 @@ let written : bytes -> bytes -> bytes -> bytes -> bytes :=
     made
   )
 
+// DIR/LEAF, the module of Wire v2 for JSON that a program wrote. Every tool gets this one.
+// A wrong module and one beyond a limit of the format have none, so the tools get the JSON.
+// `convert` verifies, and its answer is in DIR/LEAF then.
+let in_wire : bytes -> bytes -> bytes -> bytes :=
+  | dir leaf json -> (
+    let path  := append_bytes dir leaf;
+    let tool  := arg (append_bytes dir "convert", no_args);
+    let error := append_bytes dir "stderr";
+    let pid   := spawn tool json path error false;
+    let code  := match wait_process pid with
+      | failed _   -> fail json
+      | signaled _ -> fail json
+      | exited n   -> n;
+    match code with
+      | 0 -> path
+      | _ -> json
+  )
+
 // A module made of rows, or one of a text here, which is assembled once. Only the reader of
 // JSON meets the unknown instruction of `unknown`.
 let module_path : bytes -> bytes -> bytes :=
   | dir name -> match true with
-    | _ when same name "numbers" -> append_bytes dir "numbers.json"
-    | _ when same name "wrong"   -> append_bytes dir "wrong.json"
-    | _ when same name "far"     -> append_bytes dir "far.json"
+    | _ when same name "numbers" -> append_bytes dir "numbers.cw"
+    | _ when same name "wrong"   -> append_bytes dir "wrong.cw"
+    | _ when same name "far"     -> append_bytes dir "far.cw"
     | _ when same name "unknown" -> graph_file "modules/unknown.json"
     | _ -> (
       let leaf := append_bytes "of." (append_bytes name ".cw");
@@ -92,8 +110,8 @@ let pass_requests : u32 -> bytes :=
 let modules_of_numbers : bytes -> u32 :=
   | dir -> (
     let rows := load (graph_file "numbers.json");
-    let _    := module_of_rows dir rows "numbers.json";
-    module_of_rows dir (with_wrong_row rows) "wrong.json"
+    let _    := module_of_rows dir rows "numbers.cw";
+    module_of_rows dir (with_wrong_row rows) "wrong.cw"
   )
 
 // The program `rows` makes a module of a table, and leaves it in DIR.
@@ -101,7 +119,21 @@ let module_of_rows : bytes -> bytes -> bytes -> u32 :=
   | dir rows leaf -> (
     let input := append_bytes dir "rows.txt";
     let _     := append_bytes (load (graph_file "rows.txt")) rows |> save input;
-    run dir (append_bytes dir "rows") input (append_bytes dir leaf) 0
+    let made  := append_bytes dir "rows.json";
+    let _     := run dir (append_bytes dir "rows") input made 0;
+    must_be_wire dir leaf made
+  )
+
+// Leave the module of Wire v2 in DIR/LEAF for JSON that has to have one, see in_wire.
+let must_be_wire : bytes -> bytes -> bytes -> u32 :=
+  | dir leaf json ->
+    run dir (append_bytes dir "convert") json (append_bytes dir leaf) 0
+
+let save_wire : bytes -> bytes -> bytes -> u32 :=
+  | dir leaf json -> (
+    let path := append_bytes dir "saved.json";
+    let _    := save path json;
+    must_be_wire dir leaf path
   )
 
 let with_wrong_row : bytes -> bytes :=
@@ -193,8 +225,8 @@ let through_passes : bytes -> bytes -> bytes :=
     let again := "line inputs fold share pure ranges loads hoist ahead seek assured ";
     let last  := "dead frames fold once line checks gather dead charges uncalled rank";
     let words := append_bytes again last |> append_bytes first |> append_bytes calls;
-    let _     := optimized dir "optimize" words input "new.json";
-    let new   := append_bytes dir "new.json";
+    let _     := optimized dir "optimize" words input "new.cw";
+    let new   := append_bytes dir "new.cw";
     let _     := passes_left dir new;
     new
   )
@@ -267,17 +299,6 @@ let starts_with : bytes -> bytes -> bool :=
   | text words -> match size text < size words with
     | true  -> false
     | false -> same (slice text 0 (size words)) words
-
-// A text puts each block behind its dominators, and `dis` refuses other orders. JSON takes
-// any, and `convert` sorts the blocks.
-let ordered : bytes -> bytes -> bytes :=
-  | dir from -> match first_byte from with
-    | 123 -> (
-      let path := append_bytes dir "ordered.cw";
-      let _    := run dir (append_bytes dir "convert") from path 0;
-      path
-    )
-    | _   -> from
 
 // Leave the module in DIR/case.wasm.
 let compiled : bytes -> bytes -> u32 :=

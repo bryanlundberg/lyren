@@ -2,7 +2,7 @@
 
 [Graph contract](../spec/ownership.md). All fifteen rows below are verified by
 [`//coda/graph:verify`](../../graph/owned.md) in
-[Suite 82](../../../tests/compiler/coda/ownership/README.md), in both formats. F2.15 is about
+[Suite 82](../../../tests/compiler/coda/ownership/README.md). F2.15 is about
 two modules, which [`//coda/ownership:pair`](../../ownership/README.md#pairs-of-modules)
 compares. Each row starts with fresh state. Read ranges as half-open. The refusal
 column changes only the indicated part of the valid case.

@@ -168,50 +168,32 @@ let every_slot : bytes -> bytes -> u32 -> u32 -> u32 :=
       every_slot dir tool (seed + 1) last
     )
 
-// Keep the ASCII text exact and compare the outputs of both readers before
-// and after lowering. The input is already available in both formats.
+// Keep the ASCII text exact and compare the output before and after lowering.
 let lowers_alike : bytes -> bytes -> u32 -> bool :=
   | dir tool seed -> (
     let text := drawn_by dir "draw_slots" "" seed;
-    let (wire, cw) := round_trip dir text "drawn";
-    let dis   := append_bytes dir "dis";
-    let _     := observe_file dir dis (with_request dir "ascii" cw) 0 (load text);
-    let check := append_bytes dir "check.real";
-    let _     := expect_verdict dir check cw   "valid";
-    let _     := expect_verdict dir check wire "valid";
-    let eval  := append_bytes dir "run.real";
+    let cw   := from_text dir text "drawn";
+    let _ := load text |> observe_file dir (append_bytes dir "dis") (with_request dir "ascii" cw) 0;
+    let _     := expect_verdict dir (append_bytes dir "check") cw "valid";
     let first := append_bytes dir "slots.answer";
-    let _     := run dir eval (with_request dir "20000 main 5" cw) first 0;
-    let want  := load first;
-    let _     := observe_file dir eval (with_request dir "20000 main 5" wire) 0 want;
+    let input := with_request dir "20000 main 5" cw;
+    let _     := run dir (append_bytes dir "run") input first 0;
     let flat  := append_bytes dir "slots.coda";
-    let code  := status_of dir tool cw flat;
-    let copy  := append_bytes dir "slots-v1.coda";
-    let _ := require (status_of dir tool wire copy = code) "lowering status differs";
-    match code with
-      | 0 -> (
-        let _ := identical flat copy;
-        slots_match dir flat want
-      )
+    match status_of dir tool cw flat with
+      | 0 -> load first |> slots_match dir flat
       | _ -> false
   )
 
-// A wrong lowerer may write an invalid module. On success use the assembler's
-// output for the run and compare it with the run of the Wire v1 copy.
+// A wrong lowerer may write an invalid module.
 let slots_match : bytes -> bytes -> bytes -> bool :=
   | dir text want -> match accepts dir "asm" text with
     | 0 -> false
     | _ -> (
-      let cw   := append_bytes dir "drawn.verdict";
-      let wire := append_bytes dir "slots.json";
-      let _    := run dir (append_bytes dir "both-convert") cw wire 0;
-      let eval := append_bytes dir "run.real";
-      let out  := append_bytes dir "slots.lowered";
-      let req  := "900000 main 5";
-      let _    := run dir eval (with_request dir req cw) out 0;
-      let got  := load out;
-      let _    := observe_file dir eval (with_request dir req wire) 0 got;
-      same want got
+      let cw    := append_bytes dir "drawn.verdict";
+      let out   := append_bytes dir "slots.lowered";
+      let input := with_request dir "900000 main 5" cw;
+      let _     := run dir (append_bytes dir "run") input out 0;
+      load out |> same want
     )
 
 let status_of : bytes -> bytes -> bytes -> bytes -> u32 :=

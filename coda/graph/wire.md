@@ -75,8 +75,8 @@ zeros there, so reader.lyr wipes them once the module is read. It wipes each tab
 as the reader has written, since wiping all of their 2.7 MB took most of the time of a
 small module. Whoever calls wire_reader.lyr without reader.lyr still finds them.
 
-The [suites of Coda](../../tests/compiler/coda/README.md#both-formats) give each tool their
-modules in both formats and list every case where the answers differ.
+The [suites of Coda](../../tests/compiler/coda/README.md#one-format) give each tool modules of
+Wire v2 alone.
 
 ### Places in a boot
 

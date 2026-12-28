@@ -17,7 +17,7 @@ let main : u32 -> u32 :=
     let _     := report count " F2 cases verified, lowered and checked\n";
     let _     := in_child dir "mutant_events" bad_events;
     let pairs := every_line dir (own_file "pairs.txt") paired;
-    let _     := report pairs " pairs of modules got their answers in both formats\n";
+    let _     := report pairs " pairs of modules got their answers\n";
     let rules := every_line dir (own_file "rules.txt") refused_alike;
     let _     := report rules " modules around the rules got their answers\n";
     let calls := every_line dir (own_file "foreign.txt") checked_alike;
@@ -77,7 +77,7 @@ let task := (
 let answer_line : bytes -> bytes -> task -> u32 :=
   | dir line use -> match use with
     | built          -> build_tools dir
-    | wire_ok        -> check_wire_v1_baseline dir
+    | wire_ok        -> check_baseline dir
     | verified       -> check_case dir line
     | paired         -> check_pair dir line
     | refused_alike  -> check_rule dir line false
@@ -105,32 +105,36 @@ let own_file : bytes -> bytes :=
 
 let build_tools : bytes -> u32 :=
   | dir -> (
-    let _     := build_wide dir "coda/ownership/lower_main.lyr" "lower_owned";
-    let _     := build_wide dir "coda/ownership/pair_main.lyr"  "pair";
-    let _     := build_graph dir "dis";
-    let _     := build_graph dir "check";
-    let _     := build_graph dir "run";
-    let _     := build_graph dir "compile";
-    let _     := build_wide dir "coda/graph/optimize_main.lyr" "optimize";
-    let _     := build_wide dir "coda/targets/x64_linux.files" "program";
-    let _     := build_wrap dir;
-    let _     := build_graph dir "asm";
-    let tools := "check run compile optimize program";
-    let _     := in_both_formats dir tools;
+    let _ := build_wide dir "coda/ownership/lower_main.lyr" "lower_owned";
+    let _ := build_wide dir "coda/ownership/pair_main.lyr"  "pair";
+    let _ := build_graph dir "dis";
+    let _ := build_graph dir "check";
+    let _ := build_graph dir "run";
+    let _ := build_graph dir "compile";
+    let _ := build_wide dir "coda/graph/optimize_main.lyr" "optimize";
+    let _ := build_wide dir "coda/targets/x64_linux.files" "program";
+    let _ := build_wrap dir;
+    let _ := build_graph dir "asm";
     build_engine dir
   )
 
-// Baseline: a valid Wire v1 module is accepted by the verifier, and so is what the
-// lowerer makes of it.
-let check_wire_v1_baseline : bytes -> u32 :=
+// Baseline: a valid module without owned memory is accepted by the verifier, and so is what
+// the lowerer makes of it.
+let check_baseline : bytes -> u32 :=
   | dir -> (
-    let sum := "coda/examples/sum.json";
+    let sum := sum_module dir;
     let _   := observe_file dir (append_bytes dir "check") sum 0 (alloc 0);
     observe_file dir (append_bytes dir "check") (lowered dir sum "sum") 0 (alloc 0)
   )
 
-// Flat memory in the place of the owned memory of a module. The lowerer writes a text
-// of Wire v2, and the path is that of the same module in Wire v1.
+let sum_module : bytes -> bytes :=
+  | dir -> (
+    let _ := must_be_wire dir "sum.cw" "coda/examples/sum.json";
+    append_bytes dir "sum.cw"
+  )
+
+// Flat memory in the place of the owned memory of a module. The lowerer writes a text,
+// and the path is that of the module.
 let lowered : bytes -> bytes -> bytes -> bytes :=
   | dir module name -> (
     let text := append_bytes dir (append_bytes name ".coda");
@@ -150,74 +154,42 @@ let check_case : bytes -> bytes -> u32 :=
     match same expected "valid" with
       | false -> expect_verdict dir low path expected
       | true  -> match same name "import_end_accept" with
-        | true  -> (
-          let _ := observe_file dir low path 1 "unsupported imports\n";
-          observe_file dir low (assembled dir name) 1 "unsupported imports\n"
-        )
-        | false -> check_lowered dir path (assembled dir name) graph
+        | true  -> observe_file dir low path 1 "unsupported imports\n"
+        | false -> check_lowered dir path graph
   )
 
-// The second module determines the location of F17. Compare all four orders
-// unless a module is itself invalid and has no Wire v2 representation.
+// The second module determines the location of F17.
 let check_pair : bytes -> bytes -> u32 :=
   | dir line -> (
     let answer  := part line 3;
     let differs := stands_at answer "F17@" 0 0;
-    let both    := match differs with
-      | true  -> true
-      | false -> same answer "valid";
-    let (one, one_cw) := pair_module dir "one" (part line 1) both;
-    let (other, other_cw) := match same (part line 1) (part line 2) with
-      | true  -> (one, one_cw)
-      | false -> pair_module dir "other" (part line 2) both;
+    let one     := pair_module dir "one" (part line 1);
+    let other   := match same (part line 1) (part line 2) with
+      | true  -> one
+      | false -> pair_module dir "other" (part line 2);
     let _ := expect_pair dir "pair" one other answer;
-    match both with
+    match differs with
       | false -> 0
-      | true  -> (
-        let _ := expect_pair dir "pair" one    other_cw (part line 4);
-        let _ := expect_pair dir "pair" one_cw other_cw (part line 4);
-        let _ := expect_pair dir "pair" one_cw other answer;
-        match differs with
-          | false -> 0
-          | true  -> (
-            let _ := expect_pair dir "bad_events" one other "valid";
-            expect_pair dir "bad_events" one_cw other_cw "valid"
-          )
-      )
+      | true  -> expect_pair dir "bad_events" one other "valid"
   )
 
-// Inline Wire v1 preserves a refusal or the positions of literal instructions.
-let pair_module : bytes -> bytes -> bytes -> bool -> (bytes, bytes) :=
-  | dir name field both -> match stands_at field "\"" 0 0 with
+// A module that is a part of the line is JSON, and stays so if it is wrong.
+let pair_module : bytes -> bytes -> bytes -> bytes :=
+  | dir name field -> match stands_at field "\"" 0 0 with
     | true  -> (
       let path := append_bytes dir (append_bytes name ".json");
       let _    := save path (joined ["{\"version\":1,", field, "}\n"]);
-      let cw   := match both with
-        | false -> ""
-        | true  -> in_second_as dir path (append_bytes name ".cw");
-      (path, cw)
+      in_wire dir (append_bytes name ".cw") path
     )
     | false -> fixture dir (append_bytes "pairs/" field) name
 
-// Assemble once. Both formats have to print the fixture exactly, and the trip
-// through Wire v1 has to give the very bytes that the assembler wrote.
-let fixture : bytes -> bytes -> bytes -> (bytes, bytes) :=
+// Assemble a text, which `coda_dis` has to print exactly.
+let fixture : bytes -> bytes -> bytes -> bytes :=
   | dir leaf name -> (
     let text := append_bytes leaf ".coda" |> own_file;
-    let (wire, cw) := round_trip dir text name;
-    let dis  := append_bytes dir "dis";
-    let want := load text;
-    let _    := observe_file dir dis cw   0 want;
-    let _    := observe_file dir dis wire 0 want;
-    (wire, cw)
-  )
-
-let round_trip : bytes -> bytes -> bytes -> (bytes, bytes) :=
-  | dir text name -> (
-    let wire := from_text dir text name;
-    let cw   := assembled dir name;
-    let _    := observe_file dir (append_bytes dir "both-convert") wire 0 (load cw);
-    (wire, cw)
+    let cw   := from_text dir text name;
+    let _    := load text |> observe_file dir (append_bytes dir "dis") cw 0;
+    cw
   )
 
 let expect_pair : bytes -> bytes -> bytes -> bytes -> bytes -> u32 :=
@@ -227,14 +199,11 @@ let expect_pair : bytes -> bytes -> bytes -> bytes -> bytes -> u32 :=
     expect_verdict dir (append_bytes dir tool) input expected
   )
 
-// The fixture already checks conversion, so call both readers directly.
 let check_rule : bytes -> bytes -> bool -> u32 :=
   | dir line foreign -> match same (part line 1) "valid" with
     | true  -> (
-      let (wire, cw) := fixture dir (append_bytes "rules/" (part line 0)) "rule";
-      let check := append_bytes dir "check.real";
-      let _     := expect_verdict dir check cw "valid";
-      expect_verdict dir check wire "valid"
+      let cw := fixture dir (append_bytes "rules/" (part line 0)) "rule";
+      expect_verdict dir (append_bytes dir "check") cw "valid"
     )
     | false -> (
       let imports := match foreign with
@@ -323,26 +292,13 @@ let joined : [bytes] -> bytes :=
 
 // Invalid inputs remain in Wire v1 because assembly verifies first.
 let own_module : bytes -> bytes -> bytes :=
-  | dir name -> wire_v1_of dir (append_bytes "modules/" name |> own_file) name
+  | dir name -> module_at dir (append_bytes "modules/" name |> own_file) name
 
-// Reuse the bytes that from_text left beside the Wire v1 input.
-let assembled : bytes -> bytes -> bytes :=
-  | dir name -> append_bytes dir (append_bytes name ".cw")
-
-let check_lowered : bytes -> bytes -> bytes -> bytes -> u32 :=
-  | dir path cw graph -> (
-    let wire := lowered dir path "lowered";
-    let _    := observe_file dir graph wire 0 (alloc 0);
-    let opt  := through_passes dir wire;
-    let _    := observe_file dir graph opt 0 (alloc 0);
-    observe_file dir graph (lowered dir cw "lowered") 0 (alloc 0)
-  )
-
-let in_second_as : bytes -> bytes -> bytes -> bytes :=
-  | dir path name -> (
-    let second := append_bytes dir name;
-    let _      := run dir (append_bytes dir "both-convert") path second 0;
-    second
+let check_lowered : bytes -> bytes -> bytes -> u32 :=
+  | dir path graph -> (
+    let flat := lowered dir path "lowered";
+    let _    := observe_file dir graph flat 0 (alloc 0);
+    observe_file dir graph (through_passes dir flat) 0 (alloc 0)
   )
 
 let expect_verdict : bytes -> bytes -> bytes -> bytes -> u32 :=
@@ -355,7 +311,7 @@ let check_run : bytes -> bytes -> u32 :=
   | dir line -> (
     let mod_name := part line 1;
     let path     := match same mod_name "sum" with
-      | true  -> "coda/examples/sum.json"
+      | true  -> sum_module dir
       | false -> own_module dir mod_name;
     let req      := part line 2;
     let ans      := part line 3;
@@ -369,19 +325,13 @@ let check_run_lowered : bytes -> bytes -> bytes -> bytes -> bytes -> bytes -> u3
   | dir mod_name path req ans expected -> match should_diff_lower mod_name req ans with
       | false -> 0
       | true  -> (
-        let wire := lowered dir path "lowered";
+        let flat := lowered dir path "lowered";
         let greq := boost_fuel req;
         let _    := observe_file dir (append_bytes dir "run")
-          (with_request dir greq wire) 0 expected;
-        let opt := through_passes dir wire;
-        let _   := observe_file dir (append_bytes dir "run")
-          (with_request dir greq opt) 0 expected;
-        let cw := match same mod_name "sum" with
-          | true  -> in_second_as dir path "sum.cw"
-          | false -> assembled dir mod_name;
-        let again := lowered dir cw "lowered";
+          (with_request dir greq flat) 0 expected;
+        let opt := through_passes dir flat;
         observe_file dir (append_bytes dir "run")
-          (with_request dir greq again) 0 expected
+          (with_request dir greq opt) 0 expected
       )
 
 // The lowerer gives a pointer of the export no object, and knows neither shared grants nor

@@ -41,56 +41,31 @@ their name in one of the tables. Those that nothing can run yet stand in
 [pending.txt](graph/pending.txt) with the reason. Suite 51 fails if one has no
 line at all.
 
-## Both formats
+## One format
 
-The modules of the tables are texts of [Wire v2](../../../coda/graph/wire.md), and each tool
-gets what [the assembler](graph/README.md) makes of them. Only the programs that write a
-large or a drawn module still give Wire v1. A tool has to answer the same for both formats
-of these. After building its tools, a suite names those that read a module in
-`in_both_formats`, and [both.lyr](both.lyr) stands in for each. It gives the tool its input
-as it is, and a module of Wire v1 again as `convert` translates it, also in front of what a
-program reads and of the rest of a lowerer. Of the turns of a lowerer it compares the
-program in the end, since a rest names its module. So a turn in the middle that takes the
-last rest of the same module translates nothing. The suite gets the answer of the first
-run, so its own expectations stay as they are. A module in an answer has to be the one of
-Wire v2 too.
+Every tool gets modules of [Wire v2](../../../coda/graph/wire.md). Those of the tables are
+texts, and the tool gets what [the assembler](graph/README.md) makes of them. `dis` stands in
+front of `wrap`, which reads and writes the text of a module, and
+[roomy.lyr](graph/roomy.lyr) behind it. That is the assembler with the budget of `verify`,
+since `asm` refuses the text of a module with 60,000 tests.
 
-`wrap` is not compared: it reads and writes the text of a module. `dis` stands in front of
-it and [roomy.lyr](graph/roomy.lyr) behind it, so the program of a run is always a module of
-Wire v2. That is the assembler with the budget of `verify`, since `asm` refuses the text of
-a module with 60,000 tests.
+Some programs here still write a large or a drawn module as JSON, the form of Wire v1. A
+suite gives it to `convert` once, where it is made (`in_wire` and `must_be_wire` in
+[modules.lyr](graph/modules.lyr)), and works on the module of Wire v2. That has one literal for
+each use and none that nobody takes, see [the way
+back](../../../coda/graph/wire.md#the-way-back). So a program that needs many literals has to
+use them, and a line about a limit counts them as Wire v2 does.
+
+These get JSON until [Wire v1 goes](../../../coda/.x/spec/roadmap.md#the-order-of-phase-5):
+
+- A module that is wrong, or beyond a limit of the format, if no text can hold the mistake.
+  `convert` verifies first and writes nothing for it.
+- The modules that suite 82 draws, since most of them are wrong.
+- Suites 85 and 86, which test `convert` itself.
 
 A table whose lines edit a program, as [refused_programs.txt](machine/refused_programs.txt)
-does, edits this text. `\n` in the edit is a line break. `json OLD => NEW` edits the JSON of
+does, edits its text. `\n` in the edit is a line break. `json OLD => NEW` edits the JSON of
 the program instead, for a mistake that no text can hold.
-
-Where the two answers differ, the stand-in finds out why. A fault of the reader or the
-writer of Wire v2 is in the answer and in the text of `convert` alike. So `literals` also
-needs `moved.lyr`, which knows neither, and is never the reason for another answer of `run`:
-
-| Kind | Meaning | Needs a line |
-| --- | --- | --- |
-| `literals` | Wire v2 has the answer to the text that `convert` writes of the module. That text has one literal for each use, see [the way back](../../../coda/graph/wire.md#the-way-back). [moved.lyr](wire/moved.lyr) has to make the same text of the module | No |
-| `later` | The passes [stop in the middle](../../../coda/graph/groups.md#a-pass-in-several-requests) for both texts, but at another place, since a literal is work in Wire v1. The next request goes on in both | No |
-| `fuel` | A run answers the same with all the fuel there is. A literal of Wire v2 costs none | Yes |
-| `room` | The literals take room in the graph, and the module of Wire v2 has too much | Yes |
-| `unwritten` | `convert` has no module of Wire v2, and its refusal is not the answer of the tool: the graph has no such profile, or a size is over a limit of the format | Yes |
-| `differs` | None of these | Yes |
-
-A line of [formats.txt](formats.txt) is `CASE | TOOLS | KIND | ANSWER`, where ANSWER is the
-first line of what the module of Wire v2 gets, `-` for a program. A case with a difference
-that has no line fails and prints it. A line can name several tools, and a new one needs a
-reason. The `differs` lines have these:
-
-| Cases | Reason |
-| --- | --- |
-| `text_byte_after` | Something stands behind the module, so both refuse it, each at an offset of its own format |
-| `moved_many` | A function would have more literals than [the reader of Wire v2](../../../coda/graph/wire.md#the-way-back) takes, so it stays as it was |
-
-Nothing fails for a line that no case uses any more. Suites 62, 75 and 84 have only modules
-of Wire v2, since `lift` and `next_coda` write nothing else. Suites 74, 76 to 79 and 88 compare only
-their own lowerer, since suites 69 and 87 give `run` and `optimize` the same inputs. Suites
-85 and 86 give the tools modules of Wire v2 by themselves and do not use the stand-in.
 
 Outside of these suites, the [workspace fixture](../../../lyren/build/tests/coda.lyr)
 builds the tools as a package, and the

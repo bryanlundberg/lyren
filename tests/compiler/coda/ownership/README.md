@@ -16,11 +16,10 @@ NAME | MODULE | ANSWER
 ```
 
 - `MODULE` names a file under [modules](modules/) without its extension. A valid module is a
-  [text of Wire v2](../../../../coda/graph/asm.md). The suite assembles it and makes the
-  Wire v1 of that with [`convert`](../../../../coda/graph/wire.md#the-way-back).
+  [text of Wire v2](../../../../coda/graph/asm.md), which the suite assembles.
 - A module that is wrong is a file of Wire v1. `coda_asm`, `coda_dis` and `convert` all refuse
   it, so nothing makes a `.cw` module of it for the other tools.
-- `ANSWER` is what `coda/graph:verify` says about the module in either format: `valid` for
+- `ANSWER` is what `coda/graph:verify` says about the module: `valid` for
   exit status 0 with silent stdout, or an exact refusal line with exit status 1.
 - Except for `import_end_accept`, which must get `unsupported imports`, each valid
   module is also lowered by `//coda/ownership:lower` to a text of
@@ -33,29 +32,23 @@ Each line of [pairs.txt](pairs.txt) holds `//coda/ownership:pair` to its answer 
 modules:
 
 ```text
-NAME | FIRST | SECOND | ANSWER | ANSWER_2
+NAME | FIRST | SECOND | ANSWER
 ```
 
 - `FIRST` and `SECOND` name [pairs](pairs/) files without `.coda`. For example,
   [f2_15](pairs/f2_15.coda) and [stores_swapped](pairs/stores_swapped.coda)
   write the same two bytes in the same order while storing them in a different order.
-- A field starting with `"` still gives what follows the version in Wire v1.
-  Keep invalid inputs here, along with literal instructions whose position matters.
-  `plain_step_gone` drops an unused literal. In `f2_15_refuse`, printing one literal
-  per use would move the refusal from step 7 to 8. Dropping an unused literal in
-  `later_block` would move it from step 2 to 1.
-- The suite passes each pair in all four mixes of the formats. `ANSWER_2` is about a second
-  module in Wire v2, where no literal counts in a place. A refusal of one module alone comes
-  before that, so such a pair stays in Wire v1.
+- A field starting with `"` still gives what follows the version in Wire v1. Keep modules
+  here that are wrong by themselves. `convert` makes Wire v2 of any other one.
+- No literal counts in the place of a refusal, since Wire v2 has none in a block.
 
 For each text in [pairs](pairs/) or [rules](rules/), the suite assembles it once
-and passes those bytes directly to the tool. For comparison it also asks `convert`
-for Wire v1. Converting back must give exactly the assembled bytes, and
-[`coda_dis`](../../../../coda/graph/dis.md) must print the exact file from either
-format. The event comparison mutant has to miss every F17 in both formats.
+and passes those bytes directly to the tool.
+[`coda_dis`](../../../../coda/graph/dis.md) must print the exact file from them. The
+event comparison mutant has to miss every F17.
 
 In [rules.txt](rules.txt) and [foreign.txt](foreign.txt), `NAME | valid` checks
-[rules/NAME.coda](rules/) in both formats. Keep the following longer form for
+[rules/NAME.coda](rules/). Keep the following longer form for
 refusals and controls that need the original Wire v1 spelling:
 
 ```text
@@ -100,7 +93,7 @@ NAME | MODULE | REQUEST | ANSWER
   OOM edges, overlapping `copy_at`/`fill_at`/`address`, `copy_in`/`copy_out`
   flat-memory bridge, `invoke`/`return_as`/`tail`, `spend`/`enter`/`leave`/`room`,
   stream I/O, fuel exhaustion and explicit traps) through
-  `//coda/graph:evaluate`, in both formats.
+  `//coda/graph:evaluate`.
 - Every deterministic scalar-export run without `@ALLOCS` is differentially
   checked against `//coda/ownership:lower` -> `//coda/graph:evaluate` both
   before and after `//coda/graph:optimize`.
@@ -155,7 +148,7 @@ The interpreter refuses a tree of another shape itself.
 [draw_slots.lyr](draw_slots.lyr) writes 240 modules in ASCII `.coda`. Their slots
 go through a loop, a branch and an `invoke`. In a third of them each slot can
 become a value, in another third some can, and the rest need a frame. The suite
-checks the exact ASCII text and canonical bytes, then compares both formats
+checks the exact ASCII text, then compares the runs
 before and after lowering. All runs must write and return the same bytes.
 Four mistakes in the lowerer each change the result of a selected seed.
 

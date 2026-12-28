@@ -69,11 +69,10 @@ used to run out of fuel while writing the program from JSON
 ([#4066](https://github.com/ubugeeei-prod/lyren/issues/4066)). It now finds the
 end of each [streak](../../../../coda/arch/x64/README.md#streaks) once and counts
 values and instructions while measuring its cost. The test lets the lowerer
-choose its turns and compares the final programs from both formats. Only `f0`
-runs, so the output must be the low bytes of 1 through 4,096.
+choose its turns. Only `f0` runs, so the output must be the low bytes of 1 through 4,096.
 
 All six suites also lower [live_sums.lyr](../graph/live_sums.lyr) with the
-usual budget in both formats. Each of 60 functions checks ten groups of 100
+usual budget. Each of 60 functions checks ten groups of 100
 sums. All sums in a group are live before the first xor.
 Once all 128 slots for moving a word out of a register have been used,
 [the allocator](../../../../coda/machine/spots.lyr) used to search the registers

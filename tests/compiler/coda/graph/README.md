@@ -91,8 +91,8 @@ second table has a row for each input and ends between `n256` and `n257`. With a
 this kind go where the call was. With an `l`, `f1` has that many literals and gets one
 more from its only call. A pass has places for 7,900 numbers, and `given` needs one for
 each input that it drops. Without places of its own the sum in `l7900` came out as
-7,901. With a `b`, `f0` calls three functions once each, of that many blocks, of 32 and
-of 3. With `b60` the function around the calls gets 96 blocks. With one more the largest
+7,901. `f1` checks each of them, since Wire v2 has no literal that nobody takes. With a
+`b`, `f0` calls three functions once each, of that many blocks, of 32 and of 3. With `b60` the function around the calls gets 96 blocks. With one more the largest
 stays. With an `o`, so many functions have 10,000 charges each and call a small one of
 their own. [move](../../../../coda/graph/tails.md#what-a-move-costs) writes 30 of them.
 Behind `share` less of the request is left, and it writes 10. Behind ten other passes it

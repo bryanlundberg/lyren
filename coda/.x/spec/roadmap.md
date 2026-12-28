@@ -165,11 +165,9 @@ formats permanently.
 
 ### The order of phase 5
 
-1. **Fixtures**, one suite at a time. While Wire v1 is there, a suite assembles its `.coda`
-   and works on what `convert` makes of it, so each tool still answers for both formats.
-   The valid modules of [suite 82](../../../tests/compiler/coda/ownership/README.md) are done,
-   and eight of the graph suites that only [suite 83](../../../tests/compiler/coda/component/README.md)
-   names.
+1. **Fixtures**, one suite at a time. The suites give their tools modules of
+   [Wire v2 alone](../../../tests/compiler/coda/README.md#one-format) and compare no formats.
+   Left are the examples, the programs that write JSON for `convert`, and the wrong modules.
 2. **Documents**, once the files that they name have moved.
 3. **The reader and the printer**, last, with the words of Wire v1 and `convert`.
 
