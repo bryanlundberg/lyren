@@ -372,12 +372,12 @@ fails shows its exit status, never a verdict.
   proposes another constructor than an earlier one, or none at all, is `type` at it, so
   `constructor_conflict` and `missing_constructor` are type, as INF.KIND.021 and 017
   observe, and a name in braces that the function does not bind is an `input_mismatch`
-  at that name, as INF.KIND.031 observes. A use of a place
-  that an earlier use moved is `ownership` at that use, so `use_after_move` is ownership,
-  as INF.PROJ.020 and TYP.MATCH.019 observe, and so are `moved_input`, where the pipeline
-  moved the place, as INF.PIPE.011 observes, and `moved_future`, where a scope took the
-  future, as EFF.BATCH.263 and 264 observe, and a loan that overlaps an exclusive loan of
-  the same call, so `overlapping_loans` is ownership, as INF.PROJ.025 observes. A linear
+  at that name, as INF.KIND.031 observes. A use of a place that an earlier use moved is
+  `ownership` at that use, so `use_after_move` is ownership (INF.PROJ.020,
+  TYP.MATCH.019), and so are `moved_field` and `moved_receiver` (MEM.PROJ.019, 020),
+  `moved_input`, where the pipeline moved it (INF.PIPE.011), and `moved_future`, where a
+  scope took the future (EFF.BATCH.263, 264), and a loan that overlaps an exclusive loan
+  of the same call, `overlapping_loans` (INF.PROJ.025). A linear
   value that a path leaves is `ownership` where it is left, so `unused_linear`,
   `linear_discard`, `linear_exit` and `linear_loser` are ownership, as MEM.OWN.095,
   EFF.FAIL.062, EFF.FAIL.063 and EFF.BATCH.265 observe. A failure payload that keeps
@@ -414,9 +414,9 @@ fails shows its exit status, never a verdict.
   ordinary string does not know, or that names no scalar, is `literal` at its backslash,
   so `invalid_escape` is literal (SYN.LIT.413). A rule without a word stays `pending`.
 - The group filter runs first, so its line must hold instead when it does not accept the
-  unit. A value of the running program where `comptime` needs a known one is `stage` at
-  that value, so `runtime_value` is stage, as EFF.STAGE.018 and 019 observe. A call that
-  nothing shows to end is `termination` there (RUN.PROG.208).
+  unit. A value of the running program where `comptime` needs a known one is `stage`, so
+  `runtime_value` is (EFF.STAGE.018). A call that nothing shows to end is `termination`
+  (RUN.PROG.208), and a `negative_occurrence` is `positivity` (TYP.INDIRECT.004).
 - Any other line is evidence, not a claim. An unsupported feature, an
   exhausted limit or a false rejection never earns a pass.
 
