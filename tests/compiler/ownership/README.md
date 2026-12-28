@@ -7,7 +7,7 @@ same answer, and the run of an accepted program has to destroy each owner once. 
 of CI then says, for example:
 
 ```text
-1500 programs drawn, 699 accepted, 688 of them run, 801 refused, 0 wrong
+1500 programs drawn, 699 accepted and run, 801 refused, 0 wrong
 ```
 
 A wrong program ends the suite with its seed, its source and what each side said. The
@@ -75,8 +75,6 @@ of the 1,500 programs are accepted that the model refuses. The later holes count
 ## Not yet
 
 - The checker names the place of an error, but the model does not say where it has to be.
-- The evaluator does not run a function or a future that calls a partial application
-  with an owner. The suite counts such programs as accepted and not run.
 - Accepted programs run in the evaluator only and not natively.
 - Records, arrays, slices, vecs, boxes, arenas, handlers, `join`, `race` and calls of
   functions that the program declares itself do not occur.

@@ -32,6 +32,12 @@ does the same, even inside another product or a consuming argument such as
 `box (x, y)`. The label in `x := y` names a field. A call in a component
 still follows its input, so `(arc.downgrade x, y)` lends `x` and moves `y`.
 
+In `(| () -> f 7)`, if `f` is a [partial application](calls.md) that owns
+an argument, the call takes that argument. The clause therefore takes `f`
+when it is made. In [INF.USE.032 and 035](../.x/tests/inference/usage/calls.lyr)
+the ticket leaves `later` with the clause. Calling the clause gives the ticket
+to `consume`. Dropping the clause uncalled drops the ticket with it.
+
 Each [match arm and nested clause](../.x/tests/ownership/owners/repeats.lyr)
 has its own result. In `match take with | b when b -> h | _ -> handle 2`
 the first arm moves `h` to the caller. If the guard fails, the clause

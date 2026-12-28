@@ -119,6 +119,20 @@ let returned_component : bytes -> u32 -> u32 -> u32 :=
     | _ when encloses_node b part name -> tail_use b (given_component b part) name
     | _ -> returned_component b (next_sibling b part) name
 
+// Calling a partial application takes the owners it holds, see take_supplied.
+// A clause value may own captures that it only reads, so its call alone
+// cannot tell us whether to move it.
+let calls_partial : bytes -> bytes -> u32 -> u32 -> bool :=
+  | b v head name -> (
+    let callee := inside_parentheses b head;
+    match true with
+      | _ when opposite (node_kind b callee = tree_name) -> false
+      | _ when opposite (same_name b callee name)        -> false
+      | _ when marks_loan v callee       -> false
+      | _ when first_argument b head = 0 -> false
+      | _ -> value_kind v (held_value b v name) = value_partial
+  )
+
 // A nested future has its own result expression. Keep the enclosing node
 // for resolving names so a local that shadows the prelude still wins.
 let call_use : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
@@ -130,12 +144,14 @@ let call_use : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
       | _ when 0 < lookup_declaration b v head -> false
       | _ when bound_in_body b v head node     -> false
       | _                                      -> opposite (binds_name b node head);
-    match future with
-      | false -> use_walk b v head name node node head 0 depth 1
-      | true  -> (
+    match true with
+      | _ when future -> (
         let body := next_sibling b head;
         use_walk b v body name node body 0 0 depth 1
       )
+      | _ when calls_partial b v head name ->
+        use_walk b v (next_sibling b head) name node node head 1 depth 2
+      | _ -> use_walk b v head name node node head 0 depth 1
   )
 
 // How a use of the name takes it. Where only a letter lends it, the checker tells.
