@@ -42,5 +42,5 @@ What it accepts and rejects is in
 | [rank_hidden](cases/rank_hidden.lyr) | rank_open | The input `use` hides the function `use`, so nothing tells the type of `f`: unsupported. |
 | [rank_open](cases/rank_open.lyr) | rank_hidden | `choose` states a type that names its own `b`, which this use would have to find out: unsupported. |
 | [rank_cause](cases/rank_cause.lyr) | rank_open | `start 3` proposes `result u32` for `f`, and the clause value needs the function from `a` to `result a string`: unsupported. |
-| [usage_closed](cases/usage_closed.lyr) | clause_headless | A [proof as an input](../../../lyren/elaborate/propositions.md) can say that two function types differ. Here each side has a usage of its own. |
+| [usage_closed](cases/usage_closed.lyr) | clause_headless | A [proof as an input](../../../lyren/elaborate/propositions.md) can say that two function types are one. Here each side writes its usage. |
 | [usage_open](cases/usage_open.lyr) | usage_closed | The usage `q` of one side comes from the call. At `q := 1` the two types are one, so the declaration cannot decide it: unsupported. |

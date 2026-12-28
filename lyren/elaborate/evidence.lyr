@@ -93,12 +93,17 @@ let read_parts : bytes -> bytes -> bytes -> u32 -> u32 -> u32 :=
       )
   )
 
-// The checker has decided t = u for two function types, see function_claims.lyr. It did
-// not reach one without a mark.
+// Whether two function types are one, see function_claims.lyr. The checker did not reach
+// an equation without a mark. Conversion proves one, but refutes none: currying and ua
+// make (a, b) -> c and a -> b -> c one type (spec 12). So nobody knows about two types
+// that differ by conversion, and a number that can be 0 or not stands for that.
 let read_equation : bytes -> bytes -> u32 -> u32 :=
   | e p found -> match true with
     | _ when found = claims_agree  -> steps.add_truth p 1
-    | _ when found = claims_differ -> steps.add_truth p 0
+    | _ when found = claims_differ -> (
+      let either := steps.add_free p steps.exact_form;
+      steps.compare p steps.equal either (steps.add_number p 0 steps.exact_form)
+    )
     | _                            -> steps.add_unread p
 
 // A number of a proposition, which no width makes wrap.
@@ -140,8 +145,35 @@ let hold_claims : bytes -> bytes -> bytes -> u32 -> u32 :=
       let claim := proof_claim b pattern;
       let _     := match claim with
         | 0 -> 0
-        | _ -> steps.hold p (read_claim b e p claim);
+        | _ -> (
+          let _ := leave_unsettled b e p claim;
+          steps.hold p (read_claim b e p claim)
+        );
       hold_claims b e p (next_sibling b pattern)
+    )
+
+// The body may know that two types are one which conversion tells apart. No step says
+// that, and the place where the body needs it would seem to be without a proof. So the
+// prover answers nothing about this body.
+let leave_unsettled : bytes -> bytes -> bytes -> u32 -> u32 :=
+  | b e p written -> (
+    let node := claim_node b written;
+    match slack () < reading_calls with
+      | true  -> steps.spoil p
+      | false -> leave_parts b e p node (first_child b node)
+  )
+
+let leave_parts : bytes -> bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b e p node first -> match claim_form_of b node with
+    | no_claim       -> 0
+    | relation_claim -> 0
+    | function_claim -> match marked_meaning e node = claims_differ with
+      | true  -> steps.spoil p
+      | false -> 0
+    | denied_claim   -> leave_unsettled b e p first
+    | joined_claim   -> (
+      let _ := leave_unsettled b e p first;
+      leave_unsettled b e p (next_sibling b first)
     )
 
 // The head of a call that owes proofs has a note before the prover answers: one more

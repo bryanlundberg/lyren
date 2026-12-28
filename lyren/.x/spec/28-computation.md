@@ -126,10 +126,20 @@ others, and an unbound letter in the declaration, since no function binds it.
 Two function types are one by conversion if their inputs and results are and each entry
 of either row has its like in the other one. Two failures are alike if their types
 convert. So `refl` proves `(a -> b / (log, io)) = (a -> b / (io, log))` and not
-`(a -> b) = (a -> b / log)`, although the wider allowance admits every pure function.
-A function type lives in the maximum of the universes of its input, its result and the
-types that its failures carry. The [kernel](../../compiler/dependent/rows.md) takes no
-call that asks for effects for a term, so none has an equality of its own.
+`(a -> b) = (a -> b / log)`. That `refl` does not prove an equation is no proof of its
+negation: `((a, b) -> c) = (a -> b -> c)` needs [`ua`](12-kernel.md#glued-types), and a checker
+without a path for it knows neither.
+
+The dependent checker decides three things about rows:
+
+- **Universe.** A function type lives in the maximum of the universes of its input, its
+  result and the types that its failures carry. So `u32 -> u32 / fail (type 0)` is in
+  `type 1`.
+- **Calls.** The [kernel](../../compiler/dependent/rows.md) takes no call that asks for
+  effects for a term, so none has an equality of its own.
+- **Inclusion.** The wider allowance admits every pure function in a program, but not in
+  the kernel, where a term has one type up to conversion. A pure function is no term of
+  `a -> b / log` there.
 
 ### Joining latent effects
 

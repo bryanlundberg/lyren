@@ -48,10 +48,17 @@ let run :=
 
 Both types have to be closed: no parameter for a type or a usage, letter of a row, region,
 loan or index.
-So [the checker](function_claims.lyr) decides the proposition where it stands, and every
-call gets the same answer from the prover. [EFF.KERNEL.007, 008 and 019
-to 021](../.x/tests/effects/kernel/conversion.lyr) show a call with `refl` and one without a
-proof.
+So [the checker](function_claims.lyr) compares them where the proposition stands, and
+every call gets the same answer from the prover:
+
+- Two types that conversion takes for one have a proof, `refl` or none at all.
+  [EFF.KERNEL.007, 008 and 019 to 021](../.x/tests/effects/kernel/conversion.lyr) show
+  both.
+- About two others nobody knows anything, so neither `t = u` nor `¬(t = u)` has a proof.
+  Conversion refutes no equation. The kernel has [a path](../../tests/soundness/kernel/curried_type_by_refl_twin.lyr)
+  from `(u32, u32) -> u32` to `u32 -> u32 -> u32`, for one.
+- In the body of a function that asks for such an equation the prover answers nothing. A
+  call that owes a proof is `unsupported expression` there.
 
 The numbers are exact, as those of an index are. `i + 1` is one more than `i` also for
 the greatest `u32`, so `{h @ 0 : i < i + 1}` holds at every call. The body computes with
