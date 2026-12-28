@@ -199,6 +199,14 @@ n cannot have `@ 0` here. For the third part these rules say what else a dimensi
 
 All parts are the stricter choice, so a later rule can only accept more programs. The
 second one also refuses a function whose result takes the input as an erased one, where
-the choice would do no harm. The third one refuses a pair `(p i, q i)` with erased ends,
-which chooses nothing before `| i -> pick (r i).0 (r i).1`. `ua` itself does not use the
+the choice would do no harm. The third one refuses a pair `(p i, q i)` with erased ends.
+The pair itself chooses nothing, but a function for any type takes it as one path:
+
+```lyren
+let along : ∀ {a : type 1} (f : a -> type 0) (x @ 0 : a) (p : x = x) -> f x = f x :=
+  | f x p i -> f (p i)
+```
+
+With `| r -> pick r.0 r.1` for f and that pair for p, the result is `both`. The body of
+`along` cannot see the pair, so the pair has to use the ends. `ua` itself does not use the
 types a and b, since only the map and its proofs say how a value moves.
