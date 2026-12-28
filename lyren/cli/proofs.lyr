@@ -262,34 +262,138 @@ let rows_behind : bytes -> u32 -> u32 -> line_starts -> file_texts -> u32 :=
 
 // An audit runs the whole graph with its own allowlist. No prefix or result in
 // .work/proofs can authorize an assumption, even across changes of policy.
-let audit_options : u32 -> u32 :=
-  | at -> match matches (option at) "--allow-axioms" with
-    | false -> audit_file at (literal "")
-    | true  -> match option (at + 1) with
-      | 0     -> wants "package or a comma-separated list of qualified axiom names"
-      | names -> audit_file (at + 2) names
-
-let audit_file : u32 -> u32 -> u32 :=
-  | at names -> match option at with
-    | 0    -> wants "a source file"
+let audit_options : u32 -> u32 -> u32 -> u32 :=
+  | at names report -> match option at with
+    | 0 -> wants "a source file"
+    | flag when matches flag "--allow-axioms"  -> match names with
+      | 0 -> (
+        let what := "package or a comma-separated list of qualified axiom names";
+        let list := audit_argument (at + 1) what;
+        audit_options (at + 2) list report
+      )
+      | _ -> unexpected flag
+    | flag when matches flag "--verify-ledger" -> match report with
+      | 0 when matches (option 1) "check" -> (
+        let path := audit_argument (at + 1) "a ledger file after --verify-ledger";
+        audit_options (at + 2) names path
+      )
+      | _                                 -> unexpected flag
     | path -> (
       let _ := nothing_at (at + 1);
-      let _ := match is (basename path) ".config.lyr" with
-        | true  -> fail "Use lyr check .config.lyr for a configuration."
-        | false -> 0;
-      let one := proof_of path (source_file path);
-      let proof (files, unit) := one;
-      let count   := append (digits (length unit)) (lf 0);
-      let grants  := audit_grants files path names;
-      let policy  := append (literal " ") grants;
-      let request := cat (literal "L") count (append unit policy);
-      match end_of (run_image (tool "specialize") request) with
-        | stopped finding -> show_finding files finding
-        | finished answer -> (
-          let _ := name_words one;
-          out answer
-        )
+      audit_file path names report
     )
+
+let audit_argument : u32 -> bytes -> u32 :=
+  | at what -> match option at with
+    | 0 -> wants what
+    | word when flag_word word -> wants what
+    | word -> word
+
+let audit_file : u32 -> u32 -> u32 -> u32 :=
+  | path names report -> (
+    let _ := match is (basename path) ".config.lyr" with
+      | true  -> fail "Use lyr check .config.lyr for a configuration."
+      | false -> 0;
+    let one := proof_of path (source_file path);
+    let proof (files, unit) := one;
+    let count   := append (digits (length unit)) (lf 0);
+    let grants  := audit_grants files path names;
+    let policy  := append (literal " ") grants;
+    let request := cat (literal "L") count (append unit policy);
+    match end_of (run_image (tool "specialize") request) with
+      | stopped finding -> show_finding files finding
+      | finished answer -> (
+        let _ := name_words one;
+        match report with
+          | 0 -> out answer
+          | _ -> verify_ledger report answer
+      )
+  )
+
+// Open the claimed ledger only after checking every declaration. Its
+// contents never supply permissions, source text or an accepted prefix.
+let ledger_result := (
+  | ledger_equal
+  | ledger_differs u32
+  | ledger_unreadable
+)
+
+let verify_ledger : u32 -> u32 -> u32 :=
+  | path checked -> match host_open (0, 0, buffer path) with
+    | 4294967294 -> unread "Missing ledger file " path
+    | fd when fd < 2147483648 -> (
+      let result := compare_ledger fd checked (length checked) 0;
+      let _      := io_result (host_close fd);
+      match result with
+        | ledger_equal      -> 0
+        | ledger_differs at -> ledger_error path checked at
+        | ledger_unreadable -> unread "Cannot read ledger file " path
+    )
+    | _                       -> unread "Cannot read ledger file " path
+
+// Read at most the expected length plus one byte. Inspect EOF explicitly:
+// neither a NUL nor a missing final LF counts as the end of a valid report.
+let compare_ledger : u32 -> u32 -> u32 -> u32 -> ledger_result :=
+  | fd checked n at -> (
+    let b    := scratch 0;
+    let take := chunk (n - at + 1, 16384);
+    match host_read (fd, 16400, take, b) with
+      | 0 when at = n -> ledger_equal
+      | 0             -> ledger_differs at
+      | got when take < got -> ledger_unreadable
+      | got -> (
+        let k     := chunk (got, n - at);
+        let start := window_at (checked + 4 + at) 16 k;
+        match equal_words b start b 16400 k with
+          | false -> ledger_differs (at + first_change b start 0)
+          | true  -> match got - k with
+            | 0 -> compare_ledger fd checked n (at + got)
+            | _ -> ledger_differs n
+      )
+  )
+
+// The two windows already differ at some byte in their common length.
+let first_change : bytes -> u32 -> u32 -> u32 :=
+  | b start i -> match get (b, start + i) = get (b, 16400 + i) with
+    | true  -> first_change b start (i + 1)
+    | false -> i
+
+// Only the kernel's row supplies a name or a field for a diagnostic.
+let ledger_error : u32 -> u32 -> u32 -> u32 :=
+  | path checked at -> (
+    let n      := length checked;
+    let reason := match at with
+      | _ when at = n -> literal ": extra bytes after the checked ledger."
+      | _ -> (
+        let (start, field) := ledger_field checked at 0;
+        let name := slice checked start (ledger_name_end checked start);
+        let part := match record_byte checked at with
+          | 10 -> " (line ending)."
+          | _  -> ledger_label field;
+        cat (literal ": ledger differs at ") name (literal part)
+      );
+    fatal 0 0 (append path reason)
+  )
+
+let ledger_field : u32 -> u32 -> u32 -> (u32, u32) :=
+  | checked i field -> match i with
+    | 0 -> (i, field)
+    | _ -> match record_byte checked (i - 1) with
+      | 10 -> (i, field)
+      | 9  -> ledger_field checked (i - 1) (field + 1)
+      | _  -> ledger_field checked (i - 1) field
+
+let ledger_name_end : u32 -> u32 -> u32 :=
+  | checked i -> match record_byte checked i with
+    | 9   -> i
+    | 256 -> i
+    | _   -> ledger_name_end checked (i + 1)
+
+let ledger_label : u32 -> bytes :=
+  | 0 -> " (declaration)."
+  | 1 -> " (type)."
+  | 2 -> " (assumptions)."
+  | _ -> " (schema applications)."
 
 // One slot per imported file holds its policy for this audit. The last
 // file has its own absolute module name and policy. Zero denotes a file

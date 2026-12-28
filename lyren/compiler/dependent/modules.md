@@ -148,6 +148,38 @@ names still work subject to any defining package's list.
 records. The [module tests](../../build/tests/modules.lyr) remove a grant
 after planning and check both the new rejection and the stale lock.
 
+### Verify a saved ledger
+
+Run these commands in [the library examples](../../../tests/dependent/library/).
+The imported axiom is still needed through the opaque lemma.
+
+```sh
+ledger=$(mktemp)
+lyr types --dependent --allow-axioms env.postulate.law through.lyr > "$ledger"
+lyr check --dependent --verify-ledger "$ledger" \
+  --allow-axioms env.postulate.law through.lyr
+lyr check --dependent --verify-ledger "$ledger" through.lyr
+```
+
+The first check succeeds silently. The second fails with E69. For a package
+use `--allow-axioms package` on both commands to apply the current lists.
+The two flags can appear in either order before the one source path.
+
+The [driver](../../cli/proofs.lyr) checks the current unit and all its imports
+before opening the saved file. Only a successful audit supplies the expected
+bytes. Any difference, including a missing row, a different order, a changed
+level or an extra byte after the final LF, fails the check. At the first
+difference the diagnostic names the expected declaration and field, or
+reports trailing bytes. For example, removing the dependency of
+`root.consequence` gives `ledger differs at root.consequence (assumptions)`.
+A missing or unreadable report has a separate diagnostic. Verification
+writes no rows, on either success or failure.
+
+This verifies the displayed ledger for the current inputs. Two proofs can
+have the same report, and types use the same display budget as above.
+Replay uses the [same checker and dependency collector](trusted.md#conditional-checking).
+The report carries no authority to admit an axiom or skip a body.
+
 ### Audit request
 
 The driver sends `L`, the decimal byte count of the joined unit, LF, that

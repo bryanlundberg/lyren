@@ -14,6 +14,7 @@ let main : u32 -> u32 :=
     let _      := directory_cases driver work;
     let _      := package_cases driver work;
     let _      := axiom_cases driver work;
+    let _      := ledger_bytes driver work;
     let _      := join_cases (copy_fixture work "modules" "module joins");
     let _      := order_cases driver work;
     let _      := refusal_cases driver (copy_fixture work "modules" "module names") 0;
@@ -340,15 +341,18 @@ let axiom_cases : u32 -> u32 -> u32 :=
     let _     := edit dir "app/.config.lyr" last (append_text last allow);
     let _     := answered driver dir "\tplan" 0;
     let (graph, _) := answered driver dir "\tpkg\tlist" 0;
-    let _ := reports graph "package\tkit\naxiom\tenv.deps.kit.law.admit\n";
-    let _ := answered driver dir "\tpkg\tlock" 0;
-    let _ := prints driver dir "\tpkg\tverify" "";
-    let _ := imported_axioms driver dir audit exact;
-    let _ := edit dir "kit/.config.lyr" allow "";
-    let _ := refuses driver dir "\tpkg\tverify" "Stale lyr.lock";
-    let _ := refuses driver dir audit deny;
-    let _ := refuses driver dir exact deny;
-    let _ := nested_axioms driver dir law shown;
+    let _      := reports graph "package\tkit\naxiom\tenv.deps.kit.law.admit\n";
+    let _      := answered driver dir "\tpkg\tlock" 0;
+    let _      := prints driver dir "\tpkg\tverify" "";
+    let _      := imported_axioms driver dir audit exact;
+    let _      := edit dir "kit/.config.lyr" allow "";
+    let _      := refuses driver dir "\tpkg\tverify" "Stale lyr.lock";
+    let start  := "\tcheck\t--dependent\t--allow-axioms\tpackage";
+    let verify := append_text start "\t--verify-ledger\taudit.tsv\tapp/use.lyr";
+    let _      := refuses driver dir verify deny;
+    let _      := refuses driver dir audit  deny;
+    let _      := refuses driver dir exact  deny;
+    let _      := nested_axioms driver dir law shown;
     policy_errors driver dir allow
   )
 
@@ -361,6 +365,7 @@ let imported_axioms : u32 -> u32 -> bytes -> bytes -> u32 :=
     let shown := append_text first (append_text next last);
     let _     := prints driver dir audit shown;
     let _     := prints driver dir exact shown;
+    let _     := ledger_cases driver dir shown;
     let _     := refuses driver dir "\tcheck\t--dependent\tapp/use.lyr" "error[E69]";
     let _     := refuses driver dir "\ttypes\t--dependent\tapp/use.lyr" "error[E69]";
     let wrong := "\tcheck\t--dependent\t--allow-axioms\troot.admit\tapp/use.lyr";
@@ -394,3 +399,115 @@ let policy_errors : u32 -> u32 -> bytes -> u32 :=
     let _    := edit dir path "env.deps.kit" "env.deps.kit.a\", \"env.deps.kit.a";
     refuses driver dir "\tplan" "error[C6]"
   )
+
+// The expected ledger is written from the two declarations in kit and
+// the single opaque import in app. A report never authorizes its own rows.
+let ledger_cases : u32 -> u32 -> bytes -> u32 :=
+  | driver dir shown -> (
+    let report := under dir "audit.tsv";
+    let _      := save report (literal shown);
+    let start  := "\tcheck\t--dependent\t--verify-ledger\taudit.tsv\t";
+    let file   := "app/use.lyr";
+    let policy := "--allow-axioms\tpackage\t";
+    let check  := append_text start (append_text policy file);
+    let _      := prints driver dir check "";
+    let _      := refuses driver dir (append_text start file) "error[E69]";
+    let _      := edit dir "audit.tsv" "root.used\t" "root.other\t";
+    let _      := refuses driver dir check "root.used (declaration)";
+    let _      := save report (literal shown);
+    let _      := edit dir "audit.tsv" "root.used\t(1 = 0)" "root.used\t(2 = 0)";
+    let _      := refuses driver dir check "root.used (type)";
+    let _      := save report (literal shown);
+    let _      := edit dir "audit.tsv" "root.used\t(1 = 0)\tenv.deps.kit.law.admit"
+      "root.used\t(1 = 0)\t-";
+    let _ := refuses driver dir check "root.used (assumptions)";
+    let _ := save report (literal shown);
+    let _ := edit dir file "used := closed" "used := 1";
+    let _ := refuses driver dir check "root.used (type)";
+    let _ := edit dir file "used := 1" "used := closed";
+    let _ := edit dir "kit/law.lyr" "opaque admit" "opaque 42";
+    let _ := refuses driver dir check "kit/law.lyr:3:36  error[E38]";
+    let _ := edit dir "kit/law.lyr" "opaque 42" "opaque admit";
+    prints driver dir check ""
+  )
+
+// No grants are needed for a closed declaration. Both the final LF
+// and EOF matter, even when the next byte is zero or the report is empty.
+let ledger_bytes : u32 -> u32 -> u32 :=
+  | driver work -> (
+    let dir    := copy_fixture work "modules" "ledger bytes";
+    let source := under dir "one.lyr";
+    let report := under dir "one.tsv";
+    let check  := "\tcheck\t--dependent\t--verify-ledger\tone.tsv\tone.lyr";
+    let _      := save source (literal "let x := 1\n");
+    let _      := refuses driver dir check "Missing ledger file one.tsv";
+    let _      := save report (literal "");
+    let _      := refuses driver dir check "root.x (declaration)";
+    let row    := literal "root.x\tu32\t-\t-\n";
+    let _      := save report row;
+    let _      := prints driver dir check "";
+    let _      := save report (slice row 0 (length row - 1));
+    let _      := refuses driver dir check "root.x (line ending)";
+    let _      := save report (append row (literal "\x00"));
+    let _      := refuses driver dir check "extra bytes after the checked ledger";
+    let _      := save report (append row row);
+    let _      := refuses driver dir check "extra bytes after the checked ledger";
+    let _      := save source (literal "");
+    let _      := refuses driver dir check "extra bytes after the checked ledger";
+    let _      := save report (literal "");
+    let _      := prints driver dir check "";
+    let option := "\tcheck\t--dependent\t--verify-ledger";
+    let _      := refuses driver dir option "needs a ledger file";
+    let twice  := append_text option "\tone.tsv\t--verify-ledger\tone.tsv\tone.lyr";
+    let _      := refuses driver dir twice "Unexpected argument --verify-ledger";
+    let wrong  := "\ttypes\t--dependent\t--verify-ledger\tone.tsv\tone.lyr";
+    let _      := refuses driver dir wrong "Unexpected argument --verify-ledger";
+    let _      := schema_ledger driver dir;
+    ledger_windows driver dir
+  )
+
+// The schema and its two instances have their own rows in the dependent
+// library transcript. Changing only the level must change the verdict.
+let schema_ledger : u32 -> u32 -> u32 :=
+  | driver dir -> (
+    let source := file (literal "tests/dependent/library/schema.lyr");
+    let _      := save (under dir "schema.lyr") source;
+    let audit  := "\ttypes\t--dependent\t--allow-axioms\troot.choose\tschema.lyr";
+    let (rows, _) := answered driver dir audit 0;
+    let _     := reports rows "root.high\ttype 0\troot.choose\troot.choose 1\n";
+    let _     := save (under dir "schema.tsv") rows;
+    let start := "\tcheck\t--dependent\t--allow-axioms\troot.choose";
+    let check := append_text start "\t--verify-ledger\tschema.tsv\tschema.lyr";
+    let _     := prints driver dir check "";
+    let _     := edit dir "schema.tsv" "root.choose 1" "root.choose 0";
+    let (out, err) := answered driver dir check 1;
+    let _ := ensure (length out = 0) "A rejected ledger printed rows.\n";
+    reports err "root.high (schema applications)"
+  )
+
+// A 50-byte identifier gives a 64-byte row for a u32 with no assumptions.
+// The first 256 rows fill one comparison window exactly.
+let ledger_windows : u32 -> u32 -> u32 :=
+  | driver dir -> (
+    let source := alloc (257 * 60);
+    let _      := ledger_lines source 0;
+    let _      := save (under dir "many.lyr") (literal source);
+    let (rows, _) := answered driver dir "\ttypes\t--dependent\tmany.lyr" 0;
+    let _      := ensure (length rows = 257 * 64) "Wrong ledger size.\n";
+    let report := under dir "many.tsv";
+    let check  := "\tcheck\t--dependent\t--verify-ledger\tmany.tsv\tmany.lyr";
+    let _      := save report rows;
+    let _      := prints driver dir check "";
+    let _      := save report (slice rows 0 16384);
+    refuses driver dir check "number_1256 (declaration)"
+  )
+
+let ledger_lines : bytes -> u32 -> u32 :=
+  | source i -> match i with
+    | 257 -> 0
+    | _   -> (
+      let prefix := literal "let for_the_assumption_ledger_a_long_local_number_";
+      let line   := cat prefix (digits (1000 + i)) (literal " := 1\n");
+      let _      := read_store (line + 4) source (60 * i) (length line);
+      ledger_lines source (i + 1)
+    )

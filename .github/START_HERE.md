@@ -61,10 +61,10 @@ The checker also uses [registered evidence](../lyren/compiler/dependent/modules.
 and reports the claim that needs a unique witness. For a family application,
 [registration](../lyren/compiler/dependent/modules.md#who-may-register-a-proof)
 belongs to the family or type owner. Other modules can pass a proof explicitly.
-E36 distinguishes missing, ambiguous and cyclic evidence. The [assumption
-audit](../lyren/compiler/dependent/modules.md#assumption-audits) checks the whole
-unit. `--allow-axioms package` checks both [package policies](../lyren/compiler/dependent/modules.md#package-policies).
-Independent ledger verification remains open. [Boolean induction](../lyren/compiler/dependent/sums.md#booleans)
+E36 distinguishes missing, ambiguous and cyclic evidence. The [audit](../lyren/compiler/dependent/modules.md#assumption-audits)
+checks the unit under both [package policies](../lyren/compiler/dependent/modules.md#package-policies)
+with `--allow-axioms package`. [`--verify-ledger`](../lyren/compiler/dependent/modules.md#verify-a-saved-ledger)
+replays the audit. Independent collection remains open. [Boolean induction](../lyren/compiler/dependent/sums.md#booleans)
 supports decidable equality and the [first model](../lyren/compiler/dependent/judgments.md)
 checks dependent functions and booleans in Lyren.
 See [#4838](https://github.com/ubugeeei-prod/lyren/issues/4838) for the remaining work.

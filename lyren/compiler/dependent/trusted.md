@@ -39,8 +39,11 @@ through a seal. No grants exist on the ordinary path.
 The source ledger additionally trusts name resolution and selection of inserted
 arguments. The checker collects their dependencies before reduction can erase
 an argument. Each checked global keeps its group's set independently of shared
-normal forms. The kernel rechecks terms and admission, not the displayed
-dependency sets. In particular the report alone cannot authorize another check.
+normal forms. The kernel rechecks terms and admission. When [verifying a
+saved ledger](modules.md#verify-a-saved-ledger), the driver compares it
+with a fresh audit using the same collector. This catches changes to the
+report but cannot detect a mistake shared by both runs. A report alone
+cannot authorize another check.
 
 ## Code that both halves use
 
