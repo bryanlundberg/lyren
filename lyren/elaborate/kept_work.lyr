@@ -7,7 +7,7 @@
 // failure in its own type, even when attempt kept several as a sum.
 let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
-let env.s0.mem.(bytes, get, put)
+let env.s0.mem.(bytes)
 
 // The type and one more than the row that the next such scope starts with, or zero.
 let kept_goal := 83552
@@ -47,7 +47,7 @@ let mark_cleanup_head : bytes -> bytes -> u32 -> u32 -> u32 :=
 // to this binding, even when the body shadows its name. Keep it
 // through the generated call so that its other fields outlive it.
 let required_fields : u32 -> u32 :=
-  | index -> parted_marks + elaborate_binding_limit + index * 4
+  | index -> parted_marks + elaborate_binding_limit * 2 + index * 4
 
 let protect_fields : bytes -> bytes -> u32 -> u32 :=
   | b e work -> (
@@ -138,8 +138,8 @@ let check_kept_result : bytes -> bytes -> u32 -> u32 -> u32 :=
       | _ -> synth_sequence b e (next_sibling b work) 0 expected
   )
 
-// An attempt around the rest saves a row for every name in scope. At the
-// same offset beyond the marks, keep the fields missing at any suspension.
+// The attempt around the rest saves one state byte per name in scope.
+// Each such byte has a half word of fields missing at any suspension.
 // The work uses the row until its own attempt ends. Neither attempt can
 // contain another such pair at the same offset unless this row is empty.
 // A frame packs the address for index zero and the end of its bindings.
@@ -150,24 +150,16 @@ let open_cancel : bytes -> u32 -> u32 :=
     let from := scope_floor e;
     let end  := binding_count e;
     let used := load_word e 44;
-    let row  := marked_arena_size + used - from;
+    let row  := marked_arena_size + used * 2 - from * 2;
     match true with
       | _ when from = end -> 0
       | _ when elaborate_snapshot_limit < used + end - from ->
         exhausted e limit_snapshots at
       | _ -> (
-        let _ := clear_cancel e (row + from) (row + end);
+        let _ := clear_bytes e (row + from * 2) (row + end * 2);
         row * cancel_stride + end
       )
   )
-
-let clear_cancel : bytes -> u32 -> u32 -> u32 :=
-  | e i end -> match i < end with
-    | false -> 0
-    | true  -> (
-      let _ := put (e, i, 0);
-      clear_cancel e (i + 1) end
-    )
 
 // A suspension reaches the innermost cleanup. On its way to the next one
 // it has also seen the moves and writes of that cleanup, in reverse order
@@ -176,13 +168,13 @@ let remember_pause : bytes -> u32 -> u32 -> u32 -> u32 :=
   | e frame inner i -> match i < frame % cancel_stride with
     | false -> 0
     | true  -> (
-      let row    := frame / cancel_stride + i;
-      let before := get (e, row);
+      let row    := frame / cancel_stride + i * 2;
+      let before := load_half e row;
       let lost   := match inner with
         | 0 when binding_moved e i -> parted_fields e i
         | 0 -> 0
-        | _ -> get (e, inner / cancel_stride + i);
-      let _ := put (e, row, unite before lost 1);
+        | _ -> load_half e (inner / cancel_stride + i * 2);
+      let _ := store_half e row (unite before lost 1);
       remember_pause e frame inner (i + 1)
     )
 
@@ -193,28 +185,28 @@ let copy_cancel : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | e frame i saved how -> match i < frame % cancel_stride with
     | false -> 0
     | true  -> (
-      let row  := frame / cancel_stride + i;
-      let slot := marked_arena_size + elaborate_snapshot_limit +
-        (saved - elaborate_snapshot_base);
+      let row  := frame / cancel_stride + i * 2;
+      let slot := marked_arena_size + elaborate_snapshot_limit * 2 +
+        (saved - elaborate_snapshot_base) * 2;
       match how with
-        | 0 -> put (e, slot, get (e, row))
-        | 1 -> put (e, row,  get (e, slot))
-        | 3 -> put (e, slot, 0)
-        | _ -> put (e, slot, unite (get (e, slot)) (get (e, row)) 1)
+        | 0 -> store_half e slot (load_half e row)
+        | 1 -> store_half e row  (load_half e slot)
+        | 3 -> store_half e slot 0
+        | _ -> store_half e slot (unite (load_half e slot) (load_half e row) 1)
     )
 
 let cancel_slot : bytes -> u32 -> u32 :=
   | e index -> (
     let frame := load_word e cancel_reading;
     match index < frame % cancel_stride with
-      | true  -> frame / cancel_stride + index
+      | true  -> frame / cancel_stride + index * 2
       | false -> 0
   )
 
 let check_cancel : bytes -> u32 -> elements -> u32 -> u32 :=
   | e index part at -> match cancel_slot e index with
     | 0    -> 0
-    | slot -> match get (e, slot) with
+    | slot -> match load_half e slot with
       | 0 -> 0
       | _ when keeps_value e index -> 0
       | mask -> match find_mask e index part mask with
@@ -227,14 +219,14 @@ let check_cancel : bytes -> u32 -> elements -> u32 -> u32 :=
 let take_on_cancel : bytes -> u32 -> u32 -> u32 :=
   | e index bit -> match cancel_slot e index with
     | 0    -> 0
-    | slot -> put (e, slot, with_flag (get (e, slot)) bit)
+    | slot -> store_half e slot (with_flag (load_half e slot) bit)
 
 let refill_cancel : bytes -> u32 -> elements -> bool -> u32 :=
   | e index part whole -> match cancel_slot e index with
     | 0 -> 0
     | _ when index < capture_floor e -> 0
-    | slot when whole                -> put (e, slot, 0)
-    | slot -> put (e, slot, rows_outside e index part (get (e, slot)) 0 1)
+    | slot when whole                -> store_half e slot 0
+    | slot -> store_half e slot (rows_outside e index part (load_half e slot) 0 1)
 
 // A cancelled frame has no continuation and may already be propagating
 // a sibling's failure. Its cleanup may log, but cannot ask a handler

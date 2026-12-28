@@ -1,26 +1,26 @@
 // A field that moves out of a local, chapter 26: let o := p.out; takes that field and
-// leaves the others. So the local has moved from there on, see flow.lyr, but a byte
+// leaves the others. So the local has moved from there on, see flow.lyr, but a mask
 // beside its state tells which of its fields went on some path to the code being checked.
 // A use of another field finds that there, and a write to one that went gives it back.
 let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
 let env.s0.mem.(bytes, get, put)
 
-// The fields that went: a bit for each of the first six that the binding has a row for,
-// then one for any other and one for the whole. Zero stands for the whole, too.
-let parted_other := 64
+// The low eight bits name rows. The next two mark a move of an unknown
+// part and a move of the whole. Zero stands for the whole, too.
+let parted_other := 256
 
-let parted_whole := 128
+let parted_whole := 512
 
-let parted_limit := 6
+let parted_limit := 8
 
-// Up to six pairs of words for each binding: the first and the last number of a field that
-// moved on some path, as span_of gives them, or two zeros. A row stays when a path ends,
-// since the bits alone say what moved on another one.
-// Four of the rows stand together and two in a table behind facts.lyr.
+// Each row holds the first and last numbers of a field from span_of, or
+// two zeros. A row stays when a path ends, since only its bit says whether
+// the field moved on another path.
+// The second four rows follow the cancellation masks of kept_work.lyr.
 let parted_base := 67120
 
-let parted_late := 88000
+let parted_late := marked_arena_size + elaborate_snapshot_limit * 4
 
 // The name whose rows these are, counted from one. A binding that takes the place of
 // another one has another name.
@@ -29,11 +29,11 @@ let parted_names := 59688
 let parted_row : u32 -> u32 -> u32 :=
   | index slot -> match slot < 4 with
     | true  -> parted_base + index * 32 + slot * 8
-    | false -> parted_late + index * 16 + (slot - 4) * 8
+    | false -> parted_late + index * 32 + (slot - 4) * 8
 
 let parted_fields : bytes -> u32 -> u32 :=
   | e index -> (
-    let mask := get (e, parted_marks + index);
+    let mask := load_half e (parted_marks + index * 2);
     match mask with
       | 0 -> parted_whole
       | _ -> mask
@@ -51,7 +51,7 @@ let own_rows : bytes -> u32 -> u32 :=
       | false -> (
         let _ := store_word e (parted_names + index * 4) name;
         let _ := clear_words e (parted_row index 0) (parted_row index 0 + 32);
-        clear_words e (parted_row index 4) (parted_row index 4 + 16)
+        clear_words e (parted_row index 4) (parted_row index 4 + 32)
       )
   )
 
@@ -82,7 +82,7 @@ let note_parted : bytes -> u32 -> u32 -> elements -> bool -> u32 :=
       | true  -> parted_bit e index part 0 1
       | false -> parted_other;
     let _ := take_on_cancel e index bit;
-    put (e, parted_marks + index, with_flag before bit)
+    store_half e (parted_marks + index * 2) (with_flag before bit)
   )
 
 let row_part : bytes -> u32 -> u32 -> elements :=
@@ -144,7 +144,7 @@ let fill_part : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
         | _ when index < capture_floor e -> unsupported e missing_expression at
         | _ when left = 0                -> hold_again e index
         | _ -> (
-          let _ := put (e, parted_marks + index, left);
+          let _ := store_half e (parted_marks + index * 2) left;
           match lost_part e index part with
             | true  -> unsupported e missing_expression at
             | false -> 0

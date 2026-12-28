@@ -271,3 +271,255 @@ let empty_field_of_generic := (
     message := "The place may still be empty.",
   ),
 )
+
+// A seventh field may be read while its neighbours are still empty.
+let seventh_field := (
+  id := "MEM.PLACE.302",
+  law := "R078",
+  source := raw """
+    let row := (
+      a : u32,
+      b : u32,
+      c : u32,
+      d : u32,
+      e : u32,
+      f : u32,
+      g : u32
+    )
+
+    let main :=
+      | () -> (
+        let r : row := mut mem.uninit;
+        r.g := 7;
+        r.a := 1;
+        r.g + r.a
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (
+    status := pass,
+    value := "8",
+    native := pass,
+  ),
+)
+
+// Each arm supplies h before the whole record is read.
+let eighth_on_both_paths := (
+  id := "MEM.PLACE.303",
+  law := "R078",
+  source := raw """
+    let row := (
+      a : u32,
+      b : u32,
+      c : u32,
+      d : u32,
+      e : u32,
+      f : u32,
+      g : u32,
+      h : u32
+    )
+
+    let sum : row -> u32 :=
+      | r -> r.a + r.b + r.c + r.d + r.e + r.f + r.g + r.h
+
+    let add : u32 -> u32 / state :=
+      | n -> (
+        let r : row := mut mem.uninit;
+        r.g := 7;
+        r.f := 6;
+        r.e := 5;
+        r.d := 4;
+        r.c := 3;
+        r.b := 2;
+        r.a := 1;
+        match n with
+          | 0 -> (
+            r.h := 8;
+          )
+          | _ -> (
+            r.h := 4;
+          );
+        sum r
+      )
+
+    let main :=
+      | () -> add 0 * 100 + add 1
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (
+    status := pass,
+    value := "3632",
+    native := pass,
+  ),
+)
+
+// Leaving h empty on just one path rules out the same read.
+let eighth_on_one_path := (
+  id := "MEM.PLACE.304",
+  law := "R078",
+  source := raw """
+    let row := (
+      a : u32,
+      b : u32,
+      c : u32,
+      d : u32,
+      e : u32,
+      f : u32,
+      g : u32,
+      h : u32
+    )
+
+    let sum : row -> u32 :=
+      | r -> r.a + r.b + r.c + r.d + r.e + r.f + r.g + r.h
+
+    let add : u32 -> u32 / state :=
+      | n -> (
+        let r : row := mut mem.uninit;
+        r.g := 7;
+        r.f := 6;
+        r.e := 5;
+        r.d := 4;
+        r.c := 3;
+        r.b := 2;
+        r.a := 1;
+        match n with
+          | 0 -> (
+            r.h := 8;
+          )
+          | _ -> ();
+        sum r
+      )
+
+    let main :=
+      | () -> add 0 * 100 + add 1
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := uninitialized,
+    at := (line := 30, text := "r"),
+    message := "The place may still be empty.",
+  ),
+)
+
+// Until f completes the record, g drops before h. Afterwards h drops first.
+let last_two_owners := (
+  id := "MEM.PLACE.305",
+  source := raw """
+    let first  := new (box u32)
+
+    let second := new (box u32)
+
+    let row    := (
+      a : u32,
+      b : u32,
+      c : u32,
+      d : u32,
+      e : u32,
+      f : u32,
+      g : first,
+      h : second
+    )
+
+    let make : u32 -> u32 / state, alloc, fail oom :=
+      | n -> (
+        let p : row := mut mem.uninit;
+        p.a := 1;
+        p.b := 2;
+        p.c := 3;
+        p.d := 4;
+        p.e := 5;
+        p.h := second (box 2);
+        p.g := first (box 1);
+        match n with
+          | 0 -> ()
+          | _ -> (
+            p.f := 6;
+          );
+        n + 1
+      )
+
+    let main : () -> u32 / state, alloc, fail oom :=
+      | () -> make 0 * 10 + make 1
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (
+    status := pass,
+    value := "12",
+    drops := ("make", "make", "make", "make", "make", "make", "make", "make", "make"),
+    destroys := (
+      "first",
+      "box",
+      "second",
+      "box",
+      "row",
+      "second",
+      "box",
+      "first",
+      "box",
+    ),
+    native := pass,
+    heap := "4",
+  ),
+)
+
+// Giving up just h on one path must not hide the whole move on the other.
+let whole_or_eighth := (
+  id := "MEM.PLACE.307",
+  source := raw """
+    let row := (
+      a : u32,
+      b : u32,
+      c : u32,
+      d : u32,
+      e : u32,
+      f : u32,
+      g : box u32,
+      h : box u32
+    )
+
+    let take : (box u32) -> u32 :=
+      | (box n) -> n
+
+    let consume : row -> u32 :=
+      | p -> take p.h
+
+    let read : u32 -> u32 / state, alloc, fail oom :=
+      | n -> (
+        let p : row := mut mem.uninit;
+        p.a := 1;
+        p.b := 2;
+        p.c := 3;
+        p.d := 4;
+        p.e := 5;
+        p.f := 6;
+        p.g := box 7;
+        p.h := box 8;
+        let x := match n with
+          | 0 -> take p.h
+          | _ -> consume p;
+        x + take p.g
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := uninitialized,
+    at := (line := 32, text := "p.g"),
+    message := "The place may still be empty.",
+  ),
+)

@@ -49,11 +49,12 @@ let keeps_value : bytes -> u32 -> bool :=
     | true  -> false
     | false -> stays_usable e index
 
-// Which fields of a name that moved went, a byte for each binding, see field_moves.lyr. A
-// snapshot has a second byte for each name in rows of their own, parted_shift behind.
-let parted_marks := 96192
+// A half word beside each name holds the eight field bits and the two
+// move flags of field_moves.lyr. Each saved state needs the same mask.
+let parted_marks := 61736
 
-let parted_shift := 32936
+let saved_parts : u32 -> u32 :=
+  | saved -> 88000 + (saved - elaborate_snapshot_base) * 2
 
 let mark_moved : bytes -> u32 -> u32 :=
   | e index -> (
@@ -63,7 +64,7 @@ let mark_moved : bytes -> u32 -> u32 :=
 
 let mark_taken : bytes -> u32 -> u32 :=
   | e index -> (
-    let _     := put (e, parted_marks + index, 0);
+    let _     := store_half e (parted_marks + index * 2) 0;
     let noted := name_state e index / state_counted * state_counted;
     let _     := match noted with
       | 0 -> 0
@@ -116,7 +117,7 @@ let save_states : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
       let mask  := match mask_has here state_moved with
         | true  -> parted_fields e i
         | false -> 0;
-      let _ := put (e, saved + parted_shift, mask);
+      let _ := store_half e (saved_parts saved) mask;
       let _ := put (e, saved, here);
       save_states e row from (i + 1) end
     )
@@ -126,7 +127,8 @@ let restore_states : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
     | false -> 0
     | true  -> (
       let saved := row + (i - from);
-      let _     := put (e, parted_marks + i, get (e, saved + parted_shift));
+      let mask  := load_half e (saved_parts saved);
+      let _     := store_half e (parted_marks + i * 2) mask;
       let _     := put (e, binding_row i + 8, joined_state (get (e, saved)));
       restore_states e row from (i + 1) end
     )
@@ -137,7 +139,7 @@ let unknown_states : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
     | true  -> (
       let here  := get (e, binding_row i + 8);
       let saved := row + (i - from);
-      let _     := put (e, saved + parted_shift, 0);
+      let _     := store_half e (saved_parts saved) 0;
       let _ := put (e, saved, without_flag (without_flag here state_moved) state_kept);
       unknown_states e row from (i + 1) end
     )
@@ -151,8 +153,8 @@ let merge_states : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
       let _     := match mask_has here state_moved with
         | false -> 0
         | true  -> (
-          let slot := saved + parted_shift;
-          put (e, slot, unite (get (e, slot)) (parted_fields e i) 1)
+          let slot := saved_parts saved;
+          store_half e slot (unite (load_half e slot) (parted_fields e i) 1)
         );
       let _ := put (e, saved, unite (get (e, saved)) (path_state here) 1);
       merge_states e row from (i + 1) end
@@ -166,7 +168,7 @@ let copy_states_cancel : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 
       let saved := row + (i - from);
       let here  := get (e, state);
       let there := get (e, saved);
-      let _     := copy_parted e i (saved + parted_shift) here how;
+      let _     := copy_parted e i (saved_parts saved) here how;
       let _     := copy_cancel e frame i saved how;
       let _     := match how with
         | 0 -> put (e, saved, here)
@@ -183,10 +185,10 @@ let copy_parted : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
       | true  -> parted_fields e index
       | false -> 0;
     match how with
-      | 0 -> put (e, saved, mask)
-      | 1 -> put (e, parted_marks + index, get (e, saved))
-      | 3 -> put (e, saved, 0)
-      | _ -> put (e, saved, unite (get (e, saved)) mask 1)
+      | 0 -> store_half e saved mask
+      | 1 -> store_half e (parted_marks + index * 2) (load_half e saved)
+      | 3 -> store_half e saved 0
+      | _ -> store_half e saved (unite (load_half e saved) mask 1)
   )
 
 // Reserve both rows. Return the address of the first, or zero after a

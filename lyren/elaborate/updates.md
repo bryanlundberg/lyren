@@ -138,16 +138,19 @@ beside the state of the name says that it began empty, see
   that a failure or a cancellation may run before it.
 - `mem.uninit` is no value. Anywhere but behind the `mut` of a local with a written type it
   is an ownership error with the reason `storage`.
-- A declared record with up to six fields can take them in any order. Each
+- A declared record with up to eight fields can take them in any order. Each
   field starts in the same state as after a move, with a row of its own in
   [field_moves.lyr](field_moves.lyr). Only the fields already written can be read
   or lent. Passing the whole record requires all of them on every incoming path.
   See [MEM.PLACE.169 and 170](../.x/tests/ownership/places/empty_types.lyr)
   and the cases for [field writes](../.x/tests/ownership/places/empty_fields.lyr)
   and [control flow](../.x/tests/ownership/places/empty_paths.lyr).
-- A larger record still needs a whole first value. Unsupported types include an
-  array, also in a tuple or an option, a function, a loan, a refinement and a
-  type parameter.
+- A larger record still needs a whole first value. The
+  [evaluator](../interpret/empty_places.lyr) and
+  [generated code](../generate/runtime_vecs.lyr) keep three bits per field number
+  to drop an unfinished record's fields in reverse acquisition order.
+- Unsupported types include an array, also in a tuple or an option, a function,
+  a loan, a refinement and a type parameter.
 
 The cases are [the ones that run](../.x/tests/ownership/places/empty_runs.lyr), [their
 types](../.x/tests/ownership/places/empty_types.lyr), [uses that come too

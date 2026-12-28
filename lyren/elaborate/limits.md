@@ -9,7 +9,7 @@ What stops the [checker](README.md) with a limit, and what a check costs.
 | `types` | 32,768 records of 16 bytes. A use of a function copies the parts of its type that name a type parameter or an effect variable. The imports of `vec`, `deque`, `heap` and `hash_map` together make 17,574 |
 | `steps` | 400,000 in each filter. A step through a [layout](layouts.md#layout-queries) takes eight of them |
 | `depth` | room for 24 more calls in a filter, and 48 levels of a type or a parameter summary |
-| `snapshots` | 4,096 bytes for branches and [loops](updates.md#loop-headers). A loop adds 12 bytes and two rows of one byte per name to the two rows of a match. Field masks have a parallel table. |
+| `snapshots` | 4,096 bytes for branches and [loops](updates.md#loop-headers). A loop adds 16 bytes and two rows of one byte per name to the two rows of a match. Each saved state has a two-byte field mask in a parallel table. |
 | `nesting` | 16 declarations checked within one another, also in a [second reading](#a-second-reading) |
 | `solutions` | 128 rows in the calls being checked: what was found for an effect variable, or what an argument allows it |
 | `resolutions` | 256 `default` calls in a unit |
@@ -55,13 +55,13 @@ A provisional error type in an attempt requires a final reading without that
 assumption. A change of order starts row inference again.
 
 S0 keeps allocations until the filter exits. The 3 MiB include 65,536 bytes
-for frames, 1,423,564 for the tree and spellings, 1,064,796 for the checker
+for frames, 1,423,564 for the tree and spellings, 1,089,372 for the checker
 and at most 149,496 for the callee walk. Each pass clears the walk's header
 and declaration rows. Stack entries and hidden names are written before use.
 
 All readings in both orders share one 409,600-byte allowance for multi-word
 sum payloads, dictionary marks and repeated byte literals. Running out gives
-`limit types`. This leaves 32,736 bytes for the image tags and spare room.
+`limit types`. This leaves 8,160 bytes for the image tags and spare room.
 Charge new allocations to `reserve_reading` before constructing them. A sum
 payload of two or more words takes four bytes per word. A selector step
 reserves 80 bytes for its own temporaries. Combining two periodic operands
