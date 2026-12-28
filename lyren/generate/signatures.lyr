@@ -156,15 +156,14 @@ let initializer_of : bytes -> u32 -> u32 :=
     | false -> 0
     | true  -> unwrapped b (next_sibling b (first_child b field))
 
-// The type that a value gives a field: that of an earlier field that it names, the one
-// that a conversion such as f64 x writes, that of the operands of +, -, * and /, which
-// a typed one on either side tells, or bool for an order, && and ||. Any other value
-// is unsupported yet.
+// The type that a value gives a field: that of an earlier field that it names, that of
+// an application, that of the operands of +, -, * and /, which a typed one on either
+// side tells, or bool for an order, && and ||. Any other value is unsupported yet.
 let initializer_type : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
   | g b first field value -> match true with
     | _ when value = 0 -> 0
     | _ when node_kind b value = tree_name  -> earlier_type g b first field value
-    | _ when node_kind b value = tree_apply -> converted_type g b value
+    | _ when node_kind b value = tree_apply -> called_type g b value
     | _ when node_kind b value = tree_infix -> operated_type g b first field value
     | _                                     -> 0
 
@@ -181,14 +180,67 @@ let earlier_field : bytes -> u32 -> u32 -> u32 -> u32 :=
     | _ when same_spelling b (field_label b first) name -> first
     | _ -> earlier_field b (next_sibling b first) field name
 
-let converted_type : bytes -> bytes -> u32 -> u32 :=
+// The type of a conversion such as f64 x, or the result that a function of the unit
+// writes for a call that gives all of its inputs.
+let called_type : bytes -> bytes -> u32 -> u32 :=
   | g b node -> (
-    let head := first_child b node;
-    match true with
-      | _ when 0 < sibling_of b (next_sibling b head) -> 0
-      | _ when 0 < find_declared g b head             -> 0
-      | _ -> noted_type g (number_word b head)
+    let head  := first_child b node;
+    let first := next_sibling b head;
+    match find_declared g b head with
+      | 0 when 0 < sibling_of b first -> 0
+      | 0     -> noted_type g (number_word b head)
+      | found -> written_result_of g b (found - 1) first
   )
+
+// That of its signature, or else that of its one clause, as | (n : u8) : u8 -> n + n.
+// The collector reads fields before it classifies functions, so this reads the tree.
+let written_result_of : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | g b index argument -> (
+    let value     := declared_value g index;
+    let signature := next_sibling b (declared_name g index);
+    match true with
+      | _ when opposite (node_kind b value = tree_clauses) -> 0
+      | _ when node_kind b signature = tree_signature ->
+        result_after g b (first_child b signature) argument
+      | _ -> one_clause_result g b (first_child b value) argument
+  )
+
+// The type after one arrow for each argument. A call that leaves an input open gives a
+// function, and a result with an effect asks the field for more, so neither is read,
+// and nor is a type parameter.
+let result_after : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | g b ty argument -> (
+    let arrow := arrow_of b ty;
+    let after := sibling_of b (child_of b arrow);
+    match true with
+      | _ when 0 < argument -> match arrow with
+        | 0 -> 0
+        | _ -> result_after g b after (next_sibling b argument)
+      | _ when 0 < arrow    -> 0
+      | _ when node_with b ty tree_infix 47 -> 0
+      | _ when 0 < generic_within g b ty    -> 0
+      | _                                   -> kept_written g b ty lacking_field
+  )
+
+// A clause that writes its result, for a call with an argument for each input.
+let one_clause_result : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | g b clause argument -> (
+    let inputs := first_child b clause;
+    let result := next_sibling b inputs;
+    let fits   := as_many b (first_child b inputs) argument;
+    match true with
+      | _ when 0 < next_sibling b clause -> 0
+      | _ when opposite (node_kind b result = tree_result) -> 0
+      | _ when opposite fits -> 0
+      | _                    -> result_after g b (child_of b result) 0
+  )
+
+// Whether two lists of siblings are as long.
+let as_many : bytes -> u32 -> u32 -> bool :=
+  | b first second -> match true with
+    | _ when first = 0  -> second = 0
+    | _ when second = 0 -> false
+    | _                 -> as_many b (next_sibling b first) (next_sibling b second)
 
 let operated_type : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
   | g b first field node -> (
