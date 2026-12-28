@@ -427,6 +427,7 @@ operation adds that failure effect. The prelude has [operations on a
 | mem.release | owned_block[R], mut provider[R] | unit / provider effects |
 | io.flush | mut writer | result unit io_error / writer effects |
 | net.accept | mut listener | result stream net_error / selected provider |
+| net.url.parse | ref str | net.url.url / fail net.url.problem |
 | sync.send | A, mut sender[A] | result unit (A,send_error) / async, state r |
 | simd.load | ref slice[A,N] | lanes[A,N] at [element alignment](35-abi.md#portable-lane-access) |
 | simd.store | lanes[A,N], mut slice[A,N] | unit at [element alignment](35-abi.md#portable-lane-access), beside [others on lanes](35-abi.md#lane-operations) |
@@ -444,6 +445,16 @@ Release needs the original allocation identity, even for providers of the same t
 fallible asynchronous close stays in the explicit resource protocol. Math sum starts at
 the given identity and folds left. Reordering needs a checked law and effect
 independence. Decision evidence must produce one of the two checked alternatives.
+
+### URL parts
+
+For a [valid URL or relative link](../../std/next/url.md), `net.url.parse` borrows
+the original spelling of the scheme, authority fields, path, query and fragment.
+It preserves escapes. A missing optional field gives `none`, and a present one
+gives `some` of its text, even when empty. These choices are
+[independent](../../../tests/next/net/url/choices.lyr). The path is always a text.
+Invalid input fails with the kind of problem and a zero-based byte offset.
+Parsing needs no allocation or network service.
 
 ## Collection storage
 
