@@ -46,7 +46,8 @@ The suites above check this with their own cases. After building its tools, a su
 those that read a module in `in_both_formats`, and [both.lyr](both.lyr) stands in for each.
 It gives the tool its input as it is, and again with the module translated by `convert`,
 also in front of what a program reads and of the rest of a lowerer. Of the turns of a
-lowerer it compares the program in the end, since a rest names its module. The suite gets the
+lowerer it compares the program in the end, since a rest names its module. So a turn in the
+middle that takes the last rest of the same module translates nothing. The suite gets the
 answer of the first run, so its own expectations stay as they are. A module in an answer
 has to be the one of Wire v2 too.
 `wrap` is not compared: it writes its answer from the JSON text of a second copy of the
