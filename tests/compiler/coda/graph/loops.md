@@ -128,6 +128,10 @@ last store puts both directions at risk for the second pair. With inputs
 16,384 apart have the same hash. Dropping the second test gives 3
 instead of 1 for `16 16384 4`.
 
+Run the same requests on the [original](flat.txt) and
+[vectorized](vectors.txt) modules. The usual sequence in
+[through_passes](modules.lyr) leaves vectorization to a separate pass.
+
 In `forty` the last pair has the same gap as an earlier pair,
 `(194 - 185) * x = (185 - 176) * x`. The table is already full.
 Changing the earlier multiplier 117 to 118 gives 41 distinct tests.
