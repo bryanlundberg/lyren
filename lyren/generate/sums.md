@@ -89,10 +89,10 @@ let assoc :=
   `| v -> ( | leaf | node (tree v, v, tree v) )`. The parts of a payload run left to
   right, and each tells the parameters that its written type names before the next one
   runs. Before that, a part whose type shows before it runs, a numeral, a text literal,
-  `true`, `false`, a local, a conversion or a field of a local, tells the parameter that
-  its written type is. One that tells its type only once it runs, as `(2, 3)` in
-  `node (leaf, (2, 3), leaf)`, leaves the first `leaf` to guess, which is unsupported
-  `instance` there.
+  `true`, `false`, a local, a conversion, a field of a local or a tuple of these, as
+  `(2, 3)`, tells the parameter that its written type is. One that tells its type only
+  once it runs, as `(two (), 3)` in `node (leaf, (two (), 3), leaf)`, leaves the first
+  `leaf` to guess, which is unsupported `instance` there.
 - What only a later argument tells is unsupported `instance`:
   `or_else (left true) (u16 5)` for `or_else : either a b -> b -> b`.
 - A type parameter that no field names takes no room, but two instances that differ in
