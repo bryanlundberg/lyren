@@ -656,8 +656,8 @@ of declarations. The checker and the evaluator read brackets and an index for
 [arrays](../elaborate/arrays.md) alone, and neither a chain nor a spread. The
 [generator](../generate/) reads none of these yet, nor `?`. The tree image
 carries the codes of the first thirty-five kinds, up to the hole, which the
-editor reads, and a row of effects travels unchecked. The specification
-ranks no range operator yet, so a byte
+editor reads, while a row of effects and a character literal travel unchecked.
+The specification ranks no range operator yet, so a byte
 range such as `s[i..j]` keeps its dots as an error. The `cleanup` case
 [INF.USE.012](../.x/tests/inference/usage/contracts.lyr), written before the
 handler rules, spells `let _ := with defer (finish x);`, which rule 13
