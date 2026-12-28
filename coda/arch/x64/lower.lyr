@@ -509,16 +509,15 @@ let choose_head : bytes -> u32 -> bool -> u32 -> u32 -> u32 -> header :=
     | _ when back_direct b no  -> make_head b flags last true  no  yes
     | _                        -> keep_jump
 
-// Each copy of the test has the moves of the edge `rest` behind it, so there may be a few.
+// Each copy of the test has the moves and NaN repairs of the edge `rest` behind it.
 let make_head : bytes -> bool -> u32 -> bool -> u32 -> u32 -> header :=
-  | b flags last invert taken rest -> match has_moves b 8 rest with
+  | b flags last invert taken rest -> match exceeds b 8 rest with
     | true  -> keep_jump
     | false -> match flags with
       | true  -> on_test  (last, invert, taken, rest)
       | false -> on_value (last, invert, taken, rest)
 
-// Whether more than `few` inputs of the target get their value from another spot.
-let has_moves : bytes -> u32 -> u32 -> bool :=
+let exceeds : bytes -> u32 -> u32 -> bool :=
   | b few way -> (
     let first := cells.load b way |> flow.first_value b;
     has_more b few (way + 4) (code.after_edge b way) first
@@ -526,17 +525,24 @@ let has_moves : bytes -> u32 -> u32 -> bool :=
 
 let has_more : bytes -> u32 -> u32 -> u32 -> u32 -> bool :=
   | b few at stop v -> match at with
-    | _ when at = stop    -> false
-    | _ when stays b at v -> has_more b few (at + 2) stop (v + 1)
-    | _ -> match few with
-      | 0 -> true
-      | _ -> has_more b (few - 1) (at + 2) stop (v + 1)
+    | _ when at = stop -> false
+    | _ -> match cost b (cells.load b at) v with
+      | n when few < n -> true
+      | n              -> has_more b (few - n) (at + 2) stop (v + 1)
 
-// Nobody reads an input without a spot.
-let stays : bytes -> u32 -> u32 -> bool :=
-  | b at v -> match tables.spot b v with
-    | 0  -> true
-    | to -> to = (cells.load b at |> tables.spot b)
+// Putting a float right can take code even where it keeps its spot.
+let cost : bytes -> u32 -> u32 -> u32 :=
+  | b x v -> (
+    let move := match tables.spot b v with
+      | 0 -> 0
+      | to when to = tables.spot b x -> 0
+      | _                            -> 1;
+    match marks.has_late b with
+      | false -> move
+      | true  -> match wides.repairs b x v with
+        | false -> move
+        | true  -> move + 1
+  )
 
 let back_direct : bytes -> u32 -> bool :=
   | b way -> (
@@ -555,7 +561,7 @@ let edge_is_empty : bytes -> u32 -> bool :=
     | true  -> true
     | false -> match marks.has_late b with
       | true  -> false
-      | false -> match has_moves b 0 way with
+      | false -> match exceeds b 0 way with
         | true  -> false
         | false -> true
 

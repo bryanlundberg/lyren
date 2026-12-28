@@ -478,8 +478,9 @@ comparison and eight unspotted literals, with no fuel charges), and one edge goe
 into the loop without edge moves, `lower.lyr` repeats that test after the incoming edge's
 moves. Each turn of the loop then ends with the conditional branch back to the body and
 avoids the unconditional jump to the header. The moves of the way out stand behind each
-copy, so a header whose way out needs more than eight keeps its place, and the code stays
-linear in the size of the module.
+copy, so a header whose way out needs more than eight keeps its place. On
+[x86-64](../arch/x64/README.md) each NaN repair also counts against those eight.
+The code stays linear in the size of the module.
 
 ## Without flags
 

@@ -366,16 +366,23 @@ let {pub} result : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
       | true  -> put_right b (marks.kind b v) lanes d to
       | false -> to
 
+let waits : bytes -> u32 -> bool :=
+  | b v -> match marks.late b v with
+    | 0 -> false
+    | _ -> 0 < tables.spot b v
+
 // An input of a block can have waited until something reads its bits. Then it is put right
 // where it lives.
 let {pub} settle : bytes -> u32 -> u32 -> u32 :=
-  | b v to -> match marks.late b v with
-    | 0 -> to
-    | _ when tables.spot b v = 0 -> to
-    | _ -> (
-      let (x, next) := in_register b v first to;
-      put_right b (marks.kind b v) (marks.late b v) x next |> keep b v x
-    )
+  | b v to -> match waits b v with
+    | false -> to
+    | true  -> settle_now b v to
+
+let settle_now : bytes -> u32 -> u32 -> u32 :=
+  | b v to -> (
+    let (x, next) := in_register b v first to;
+    put_right b (marks.kind b v) (marks.late b v) x next |> keep b v x
+  )
 
 // Do so for what an instruction reads, which defines the value v, and for all values of a
 // list.
@@ -417,12 +424,18 @@ let {pub} before_edge : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
     | false -> to
     | true  -> edge b from stop input to
 
+let {pub} repairs : bytes -> u32 -> u32 -> bool :=
+  | b v input -> match marks.is_wanted b input with
+    | false -> false
+    | true  -> waits b v
+
 let edge : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | b at stop input to -> match at with
     | _ when at = stop -> to
     | _ -> (
-      let next := match marks.is_wanted b input with
-        | true  -> settle b (cells.load b at) to
+      let v    := cells.load b at;
+      let next := match repairs b v input with
+        | true  -> settle_now b v to
         | false -> to;
       edge b (at + 2) stop (input + 1) next
     )

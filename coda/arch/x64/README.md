@@ -441,10 +441,11 @@ in the program behind it 5 percent slower, although each instruction was the sam
 have both.
 
 On a backward jump to a pure two-way `switch` header (at most a fused comparison and
-unspotted literals, with no fuel charges) whose back-edge into the loop needs no edge
-moves or room changes, [lower.lyr](lower.lyr) repeats the test in place of the
-unconditional jump back to the header. The way out may need eight moves at most, since
-they stand behind each copy.
+eight unspotted literals, with no fuel charges) whose back-edge into the loop needs
+no moves or room changes, [lower.lyr](lower.lyr) can repeat the test in place of the
+unconditional jump. The way out stands behind each copy. Its moves and NaN repairs
+together may number at most eight. A float can need both, or only a repair where
+it keeps its spot.
 
 ## Measurements
 
