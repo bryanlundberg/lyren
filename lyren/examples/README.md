@@ -36,10 +36,10 @@ to see why the proof needs more than this one example.
 
 ## [server](server/README.md)
 
-Trace a request from incoming bytes to a routed HTTP response.
+Count votes over HTTP with a function from a request to a reply.
 
-Send the same body to `POST /echo` and `POST /stats`. Follow the split
-between parsing the request and choosing how to represent its response.
+Follow one vote from its line in `app` to the state of the next request. Then ask the
+same function without a port, with a script of requests.
 
 ## [frontend](frontend/README.md)
 
