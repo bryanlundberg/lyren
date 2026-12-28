@@ -546,21 +546,16 @@ filter](../lsp/reasons.lyr) puts it into words. The line of `C` stays as it is, 
 nothing that compares verdicts depends on a reason. Without a note the message only
 names the rule. To add a reason, give it a number and a word, in the order of the
 numbers, and its sentence in the editor filter. The sentence has to be true wherever the
-reason is noted: replay the rejected programs of the corpora and read it for each.
+reason is noted: replay the rejected programs of the corpora and read it for each. In
+[barred.lyr](barred.lyr), `waits_*` and `relock_*` name lock holders, `*_copy` types
+copied by `get`, and `lost_text`/`lost_loan` locals lent past their end.
 
-For a wait while a lock is held, `waits_here`, `waits_given` and `waits_kept` name the
-holder, by whether the declaration took a lock itself, was given the guard or neither,
-see [barred.lyr](barred.lyr).
-The `relock_` words give a lock that is locked again and what still holds it.
-`cell_copy`, `mutex_copy` and `rw_copy` give the type that a `get` would copy.
-
-For [regions](regions.md), `unclear_region` records which lifetime the checker
-cannot establish. For instance `unsupported region@33 local_arena` tells the
-[editor and CLI](../lsp/verdicts.lyr) that a result may depend on a local
-arena. Only a proven escape gives `rejected region@33 arena`. A field of an
-owned local cannot supply a borrow for a region named by another input.
-[demands.lyr](demands.lyr) reports `local_field` at that selection and leaves
-an uncertain origin unsupported.
+For [regions](regions.md), `unclear_region` records which lifetime the checker cannot
+establish. For instance `unsupported region@33 local_arena` tells the [editor and
+CLI](../lsp/verdicts.lyr) that a result may depend on a local arena. Only a proven escape
+gives `rejected region@33 arena`. A field of an owned local cannot supply a borrow for a
+region named by another input. [demands.lyr](demands.lyr) reports `local_field` at that
+selection and leaves an uncertain origin unsupported.
 
 ## Limits and cost
 
