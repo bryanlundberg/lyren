@@ -1,0 +1,144 @@
+// Templates of markup: what a hole becomes at its place, and what the buttons send. A
+// hole without a safe meaning becomes the word misplaced.
+let env.core.(
+  mem.(ref),
+  num.(i64, nat, u32),
+  text.(string, template),
+)
+let env.std.(
+  html,
+  html.(
+    address, block, button, element, html, li, markup, on, part, render, show, text,
+    typed, url
+  ),
+  testing.(expect, it, missed, suite),
+)
+
+let main :=
+  | () -> with suite
+    with it "writes words"
+      let said := "<b> & \"c\" 'd'"
+      let as   := "&lt;b&gt; &amp; &quot;c&quot; &#39;d&#39;"
+      expect (page "<p>${said}</p>") "<p>${as}</p>"
+      expect (page "<p title=\"${said}\"></p>") "<p title=\"${as}\"></p>"
+      expect (page "<P TITLE='${said}'></P>")   "<P TITLE='${as}'></P>"
+      expect (page "<title>${said}</title>")    "<title>${as}</title>"
+      expect (page "<i data-a='${said}'></i>")  "<i data-a='${as}'></i>"
+    with it "writes numbers"
+      expect (page "<b>${u32 7}</b>")    "<b>7</b>"
+      expect (page "<b>${i64 (-7)}</b>") "<b>-7</b>"
+      expect (page "<td colspan='${u32 7}'></td>")    "<td colspan='7'></td>"
+      expect (page "<i style='top: ${u32 7}px'></i>") "<i style='top: 7px'></i>"
+      expect (page "<td colspan=${u32 7}></td>")      "<td colspan=misplaced></td>"
+    with it "writes addresses"
+      expect (page "<a href='${url "/a?b&c"}'>x</a>") "<a href='/a?b&amp;c'>x</a>"
+      expect (page "<a href='${url bad}'>x</a>")      "<a href='about:invalid'>x</a>"
+      expect (page "<a href='/a/${"b/c&d e"}'>x</a>") "<a href='/a/b%2Fc%26d%20e'>x</a>"
+      expect (page "<a href='${bad}'>x</a>")         "<a href='javascript%3Aa'>x</a>"
+      expect (page "<a href='data:${"a"}'>x</a>")    "<a href='data:misplaced'>x</a>"
+      expect (page "<a href='a&colon;${"a"}'>x</a>") "<a href='a&colon;misplaced'>x</a>"
+      expect (page "<a href='/a${url "/b"}'>x</a>")  "<a href='/amisplaced'>x</a>"
+      expect (page "<p title='${url "/b"}'>x</p>")   "<p title='misplaced'>x</p>"
+    with it "has no words that could be a program"
+      let a := "a"
+      expect (page "<script>'${a}'</script>")  "<script>'misplaced'</script>"
+      expect (page "<style>${a}</style>")      "<style>misplaced</style>"
+      expect (page "<b onclick='${a}'></b>")   "<b onclick='misplaced'></b>"
+      expect (page "<b style='${a}'></b>")     "<b style='misplaced'></b>"
+      expect (page "<b srcdoc='${a}'></b>")    "<b srcdoc='misplaced'></b>"
+      expect (page "<embed src='${a}'>")       "<embed src='misplaced'>"
+      expect (page "<!-- ${a} --><b>${a}</b>") "<!-- misplaced --><b>a</b>"
+    with it "has no words that could be an element or an attribute"
+      let a := "a"
+      expect (page "<${a}></b>")       "<misplaced></b>"
+      expect (page "<b ${a}></b>")     "<b misplaced></b>"
+      expect (page "<b ${a}='1'></b>") "<b misplaced='1'></b>"
+      expect (page "<b id=${a}></b>")  "<b id=misplaced></b>"
+    with it "writes no markup that ends within a tag, a comment or a title"
+      expect (page "<b>a</b><!-- ") "misplaced"
+      expect (page "a <b")         "misplaced"
+      expect (page "a <b title='") "misplaced"
+      expect (page "<title>a")     "misplaced"
+      expect (page "a < b")        "a < b"
+    with it "writes markup of other templates and of blocks"
+      let items := with render
+        show "<ul>${item "a < b"}${item "c"}</ul>"
+      expect items "<ul><li>a &lt; b</li><li>c</li></ul>"
+      let blocks := with render
+        show "<ul>${block rows}</ul>"
+      expect blocks "<ul><li>1</li><li>2</li></ul>"
+      let title := with render
+        show "<p title='${item "a"}'></p>"
+      expect title "<p title='misplaced'></p>"
+      let area := with render
+        show "<textarea>${item "a"}</textarea>"
+      expect area "<textarea>misplaced</textarea>"
+    with it "sends the message of a button"
+      let said := html.play buttons change "start" presses
+      expect said """
+        start
+        [Save] [Save & go] [x] [with a block] name: Ada
+        > click Save
+        save
+        [Save] [Save & go] [x] [with a block] name: Ada
+        > click Save & go
+        go
+        [Save] [Save & go] [x] [with a block] name: Ada
+        > click delete it
+        delete
+        [Save] [Save & go] [x] [with a block] name: Ada
+        > type name Bo
+        > click with a block
+        block Bo
+        [Save] [Save & go] [x] [with a block] name: Ada
+
+        """
+    with it "has a message only in the tag of a button"
+      let word := with render
+        show "<p>${on ()}</p>"
+      expect word "<p>misplaced</p>"
+      let link := with render
+        show "<a ${on ()}>x</a>"
+      expect link "<a misplaced>x</a>"
+
+let bad := "javascript:a"
+
+let page : {n : nat} -> template part n -> string :=
+  | t -> with render
+    show t
+
+let item : string -> element / html a :=
+  | name -> markup "<li>${name}</li>"
+
+let rows : () -> () / html () :=
+  | () ->
+    show "<li>${u32 1}</li>"
+    with li
+      text "2"
+
+let change : string -> ref string -> string :=
+  | said _ -> said
+
+let buttons : ref string -> () / html string :=
+  | last ->
+    let name := typed "name"
+    show """
+      <p>${last}</p>
+      <button ${on "save"}>Save</button>
+      <button ${on "go"} class="wide">Save &amp; <b>${"go"}</b></button>
+      <button aria-label="${"delete it"}" ${on "delete"}>x</button>
+      ${block (| () -> boxed name)}
+      <p><input name="name" value="Ada"></p>
+      """
+
+let boxed : string -> () / html string :=
+  | name -> with button "block ${name}"
+    text "with a block"
+
+let presses := """
+  click Save
+  click Save & go
+  click delete it
+  type name Bo
+  click with a block
+  """

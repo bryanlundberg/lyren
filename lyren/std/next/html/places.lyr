@@ -1,0 +1,163 @@
+// env.std.html.places: where a piece of markup ends, as a browser reads it. A template
+// asks in front of each hole, since what a text can do depends on what is around it.
+let env.core.(
+  bool.(bool, false, true),
+  num.(u32),
+  option.(none, some),
+  text.(str, string),
+)
+let env.std.(text, text.ascii, text.utf8)
+
+// The names of elements and attributes have small letters here. That of an element that
+// ends starts with /, so no rule about an attribute fits it.
+let {pub} place := (
+  // Between elements.
+  | content
+  // In an element that holds no other, as title or script, with what may be the start of
+  // the tag that ends it.
+  | held      (string, string)
+  // Behind <, in the name of an element, and between its attributes.
+  | opened
+  | named     string
+  | inside    string
+  // In the name of an attribute, behind it, and behind its =.
+  | attribute (string, string)
+  | waiting   (string, string)
+  | given     (string, string)
+  // In a value with the quote and the text so far, and in one without quotes.
+  | valued    (string, string, string, string)
+  | bare      string
+  // Behind <! or <? with the text so far, which may start a comment.
+  | declared  string
+)
+
+// Where a text ends that begins at a place.
+let {pub} behind : place -> str -> place :=
+  | at markup -> after (str.len markup) at markup
+
+let after : u32 -> place -> str -> place :=
+  | 0 at _  -> at
+  | _ at "" -> at
+  | n content markup -> (
+    match text.cut "<" markup with
+      | none           -> content
+      | some (_, rest) -> after (n - 1) opened rest
+  )
+  | n (valued (name, key, quote, so_far)) markup -> (
+    match text.cut (string.view quote) markup with
+      | none           -> valued (name, key, quote, "${so_far}${markup}")
+      | some (_, rest) -> after (n - 1) (inside name) rest
+  )
+  | n (held (name, read)) markup when text.equal (string.view read) "" -> (
+    match text.cut "<" markup with
+      | none           -> held (name, read)
+      | some (_, rest) -> after (n - 1) (held (name, "<")) rest
+  )
+  | n (declared said) markup -> (
+    match text.cut ">" markup with
+      | none                -> declared "${said}${markup}"
+      | some (before, rest) -> after (n - 1) (behind_end "${said}${before}") rest
+  )
+  | n at markup -> (
+    let (sign, rest) := utf8.cut 1 markup;
+    after (n - 1) (step at sign) rest
+  )
+
+let step : place -> str -> place :=
+  | at sign -> (
+    let small := one_blank (ascii.lower sign);
+    next at (string.view small)
+  )
+
+let one_blank : string -> string :=
+  | sign -> match string.view sign with
+    | "\n" -> " "
+    | "\r" -> " "
+    | "\t" -> " "
+    | _    -> sign
+
+let next : place -> str -> place :=
+  | content _                 -> content
+  | opened "/"                -> named "/"
+  | opened "!"                -> declared ""
+  | opened "?"                -> declared "?"
+  | opened "<"                -> opened
+  | opened c when is_letter c -> named "${c}"
+  | opened _          -> content
+  | (named  name) " " -> inside name
+  | (named  name) "/" -> inside name
+  | (named  name) ">" -> entered name
+  | (named  name) c   -> named "${name}${c}"
+  | (inside name) c   -> in_tag name c
+  | (attribute (name, key)) "="  -> given (name, key)
+  | (attribute (name, key)) " "  -> waiting (name, key)
+  | (attribute (name, _))   "/"  -> inside name
+  | (attribute (name, _))   ">"  -> entered name
+  | (attribute (name, key)) c    -> attribute (name, "${key}${c}")
+  | (waiting   (name, key)) "="  -> given (name, key)
+  | (waiting   (name, key)) " "  -> waiting (name, key)
+  | (waiting   (name, _))   c    -> in_tag name c
+  | (given     (name, key)) "\"" -> valued (name, key, "\"", "")
+  | (given     (name, key)) "'"  -> valued (name, key, "'",  "")
+  | (given     (name, key)) " "  -> given (name, key)
+  | (given     (name, _))   ">"  -> entered name
+  | (given     (name, _))   _    -> bare name
+  | (bare name) " "              -> inside name
+  | (bare name) ">"              -> entered name
+  | (bare name) _                -> bare name
+  | (held (name, _))    "<"      -> held (name, "<")
+  | (held (name, read)) c        -> held_on name read c
+  | at _ -> at
+
+// Only --> ends a comment.
+let behind_end : string -> place :=
+  | said -> (
+    let start := string.view said;
+    match text.starts "--" start ∧ ¬(text.ends "--" start) with
+      | true  -> declared "${said}>"
+      | false -> content
+  )
+
+let is_letter : str -> bool :=
+  | sign -> "a" ≤ sign ∧ sign ≤ "z"
+
+let in_tag : string -> str -> place :=
+  | name " " -> inside name
+  | name "/" -> inside name
+  | name ">" -> entered name
+  | name c   -> attribute (name, "${c}")
+
+// What a browser does with the inside of an element depends on its name.
+let entered : string -> place :=
+  | name -> match string.view name with
+    | "script"    -> held (name, "")
+    | "style"     -> held (name, "")
+    | "title"     -> held (name, "")
+    | "textarea"  -> held (name, "")
+    | "xmp"       -> held (name, "")
+    | "iframe"    -> held (name, "")
+    | "noembed"   -> held (name, "")
+    | "noframes"  -> held (name, "")
+    | "noscript"  -> held (name, "")
+    | "plaintext" -> held (name, "")
+    | _           -> content
+
+// Only the tag that ends the element counts, as </style> or </style >.
+let held_on : string -> string -> str -> place :=
+  | name read c -> (
+    let end  := "</${name}";
+    let more := "${read}${c}";
+    let same := text.equal (string.view read) (string.view end);
+    match text.starts (string.view more) (string.view end) with
+      | true -> held (name, more)
+      | false when same ∧ ends_name c -> in_tag "/${name}" c
+      | false -> held (name, "")
+  )
+
+let ends_name : str -> bool :=
+  | " " -> true
+  | "/" -> true
+  | ">" -> true
+  | _   -> false
+
+let env.module := env.std.html.places

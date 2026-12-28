@@ -513,7 +513,7 @@ the row names. Nothing waits for an answer.
 | `with HANDLER` at the end of a line handles what the block below it does. A handler has no parentheses around the program | [Handlers](../lyren/.x/spec/03-syntax.md#layout-of-sequences) |
 | S0 gets no new features. C0 only gets repairs | [#4409](https://github.com/ubugeeei-prod/lyren/issues/4409) |
 | There is one text type, `str`, whose loan is `ref str`. The array that grows is `vec`, and `vector` stays a word of mathematics | [#4502](https://github.com/ubugeeei-prod/lyren/issues/4502) |
-| A page of `env.std.html` is a program: an element handles the messages of its block, and attributes are lines of the block. Trees as values were not taken. [Templates](../lyren/elaborate/templates.md) now hand their fixed texts and their holes to a library apart, and `env.std.sql` takes its statements so. A view as HTML in `"""` with escaped holes and typed clicks comes next. No library can refuse a fixed text at compile time yet | [html.md](../lyren/std/next/html.md) |
+| A page of `env.std.html` is a program: an element handles the messages of its block, and attributes are lines of the block. Trees as values were not taken. A view can also be HTML in `"""`: `show` takes a [template](../lyren/elaborate/templates.md), and what a hole can hold depends on its place on the page. `env.std.sql` takes its statements in the same way. No library can refuse a fixed text at compile time yet, so a hole without a safe meaning shows the word `misplaced` | [html.md](../lyren/std/next/html.md) |
 
 A pull request whose author asks to wait stays open and is kept free of conflicts:
 [#4596](https://github.com/ubugeeei-prod/lyren/pull/4596) waits for a review that its

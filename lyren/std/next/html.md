@@ -2,12 +2,16 @@
 
 [Library modules of the next dialect](README.md)
 
-With `env.std.html` a page is a function that says what stands on it. An element is a
-block, a component is a function, and a click is a value of your own type.
+With `env.std.html` a page is a function that writes HTML. A text in a hole never becomes
+markup, a component is a function, and a click is a value of your own type.
 
 ```lyren
-let env.core.(mem.(ref), num.(u32))
-let env.std.(html, html.(button, h1, html, li, progress, text, ul), io.(print))
+let env.core.(
+  mem.(ref),
+  num.(u32),
+  text.(string),
+)
+let env.std.(html, html.(element, html, markup, on, show), io.(print))
 
 let votes := (
   tea    : u32,
@@ -27,19 +31,16 @@ let change : message -> ref votes -> votes :=
   | coffee v -> votes (..v, coffee := v.coffee + 1)
 
 let view : ref votes -> () / html message :=
-  | v ->
-    with h1
-      text "Tea or coffee?"
-    with ul
-      row "Tea"    tea    v.tea    (v.tea + v.coffee)
-      row "Coffee" coffee v.coffee (v.tea + v.coffee)
+  | v -> show """
+    <h1>Tea or coffee?</h1>
+    <ul>
+      ${row "Tea"    tea    v.tea}
+      ${row "Coffee" coffee v.coffee}
+    </ul>
+    """
 
-let row : string -> message -> u32 -> u32 -> () / html message :=
-  | name vote count all -> with li
-    with button vote
-      text "${name}"
-    text " ${count} "
-    progress count all
+let row : string -> message -> u32 -> element / html message :=
+  | name vote count -> markup "<li><button ${on vote}>${name}</button> ${count}</li>"
 
 let script := """
   click Tea
@@ -63,14 +64,82 @@ Tea or coffee?
 [Coffee] 1
 ```
 
+## Templates
+
+`show` writes a [template](../../elaborate/templates.md) on the page. `markup` makes an
+`element` of one, which can stand in the hole of another template. So a component is a
+function to `element / html message`. One whose buttons say nothing has the type
+`element / html a` and fits into every page.
+
+What a hole can hold depends on its place, as a browser reads the page:
+
+| In the hole | Where | What the page has |
+| --- | --- | --- |
+| A text | Between tags, in `title` and `textarea`, and in the attributes for texts | The words, with `&`, `<`, `>` and quotes as entities |
+| A text | In an address, as in `href="/of/${name}"` | The text percent-encoded, as one part of the address |
+| `u32`, `u64`, `i32`, `i64` | Between tags, and in the quotes of every attribute | The number |
+| `markup "…"`, `block body` | Between tags | The markup |
+| `on message` | In the tag of a `button` | A button that sends the message |
+| `url place` | At the start of an address | The address. One that could run a program becomes `about:invalid` |
+
+- The attributes for texts are `alt`, `class`, `datetime`, `dir`, `for`, `id`, `label`,
+  `lang`, `placeholder`, `role`, `title`, `value` and all that start with `aria-` or
+  `data-`.
+- Addresses stand in `href` of `a` and `area`, `src` of `img`, `audio`, `video` and
+  `source`, `poster`, `action`, `formaction` and `cite`.
+- At every other place the page has the word `misplaced` and not the value. Such places
+  are a script, a style sheet, a comment, `onclick`, `style`, the name of a tag and an
+  attribute without quotes.
+- A template that ends in a tag, a comment, a `title` or a script becomes `misplaced` as a
+  whole.
+
+No library can refuse the fixed text of a template while it compiles yet. So a test should
+look at each page once.
+
+`typed` answers with what stands in a field, so a message is whole when its button is
+written:
+
+```lyren
+let env.core.(mem.(ref), text.(string))
+let env.std.html.(html, on, show, typed)
+
+let message := (
+  | greet string
+)
+
+let view : ref string -> () / html message :=
+  | last ->
+    let name := typed "name"
+    show """
+      <p>Hello, ${last}!</p>
+      <input name="name" placeholder="Ada">
+      <button ${on (greet name)}>Greet</button>
+      """
+```
+
 ## Blocks
 
-`with` opens the block of an element, and each line below says one thing about it: an
-attribute, a text or another element. An attribute counts for the element around it,
-wherever it stands in the block.
+A page can also have a block for each element. `with` opens it, and each line below says
+one thing about the element: an attribute, a text or another element. An attribute counts
+for the element around it, wherever it stands in the block.
 
-A component is a function to `() / html message`. One whose buttons say nothing has the
-type `() / html a` and fits into every page.
+`show` can stand in a block, and `block` puts what a block writes into a hole. This list
+comes from a function that calls itself:
+
+```lyren
+let env.core.num.(u32)
+let env.std.html.(block, html, li, show, text)
+
+let countdown : u32 -> () / html () :=
+  | n -> show "<ol>${block (| () -> steps n)}</ol>"
+
+let steps : u32 -> () / html () :=
+  | 0 -> ()
+  | n ->
+    with li
+      text "${n}"
+    steps (n - 1)
+```
 
 | Name | What it is |
 | --- | --- |
@@ -79,31 +148,11 @@ type `() / html a` and fits into every page.
 | `button message` | A button with a block. Its message comes when somebody clicks it |
 | `link place` | A link with a block |
 | `image place words` | A picture, and the words for those who do not see it |
-| `input name` | A field with a block. It answers with what stands in it |
+| `input name` | A field with a block. It answers with what stands in it, as `typed` does |
 | `progress done all` | A bar |
 | `class`, `id`, `label`, `lang`, `placeholder`, `pressed`, `size` | Attributes |
 | `css sheet` | A style sheet, which the page has once however often it is said |
 | `trusted markup` | Markup of another program, as it is |
-
-`input` answers, so a message is whole when its button is written:
-
-```lyren
-let env.core.(mem.(ref), text.(string))
-let env.std.html.(button, html, input, p, placeholder, text)
-
-let message := (
-  | greet string
-)
-
-let view : ref string -> () / html message :=
-  | last ->
-    with p
-      text "Hello, ${last}!"
-    let name := with input "name"
-      placeholder "Ada"
-    with button (greet name)
-      text "Greet"
-```
 
 ## What to do with a page
 
@@ -174,7 +223,8 @@ server with more pages. It answers to every name, see
   else has changed the state since the page was shown, the button may mean another
   message. If it is gone, nothing changes and the browser shows the page as it is now.
 - A field whose name starts with a colon has one more in the markup, since `:click` is
-  the name of the button in the form.
+  the name of the button in the form. `input` writes both, and a template has to:
+  `typed ":a"` reads the field `<input name="::a">`.
 - `live.serve` is for the browsers of this computer. It listens at 127.0.0.1 and answers
   to `localhost`, `127.0.0.1` and `[::1]` with its own port. Any other name in `Host`
   gets 421, so no site can make its own name lead here.
@@ -185,10 +235,14 @@ server with more pages. It answers to every name, see
 
 ## What cannot happen
 
-- **A text becomes no markup.** `text` and every attribute write `&`, `<` and `>` as
-  entities, attributes also both quotes. Only `trusted` writes a text as it is.
-- **An address runs no program.** `link` and `image` keep `http`, `https`, `mailto`,
-  `tel` and addresses without a scheme. Any other becomes `about:invalid`.
+- **A text becomes no markup.** `text`, every attribute and every hole of a template write
+  `&`, `<` and `>` as entities, attributes and holes also both quotes. Only `trusted`
+  writes a text as it is. The fixed texts of a template are markup, and a literal has them
+  from the source. A program that builds the value of a template by hand decides itself
+  what is markup.
+- **An address runs no program.** `url`, `link` and `image` keep `http`, `https`,
+  `mailto`, `tel` and addresses without a scheme. Any other becomes `about:invalid`. A
+  text in an address is percent-encoded, so it brings no scheme.
 - **A style sheet stays in its element.** Only `</style` ends it, so `css` writes the `<`
   before a slash as `\3c `, which is how CSS escapes it. What stands in `${…}` is still
   CSS. It can add rules and load pictures from anywhere, so a text from outside never
@@ -201,6 +255,10 @@ these places and compares the shape of the page with that of a harmless one.
 - `seen (render (text s))` is `s`.
 - The markup of two parts is that of the first and then that of the second.
 - An attribute may stand anywhere in its block.
+- `seen` of a text in a template is that text, and an attribute in a template has the
+  same markup as in a block.
+
+[template.lyr](../../../tests/next/html/template.lyr) has a case for each place of a hole.
 
 ## Why a page is a block and no tree
 
@@ -219,7 +277,10 @@ a row of several effects, which could hide the storage.
 - A page that changes in the browser without loading again. That takes another reader of
   the same view, which changes the document.
 - Other events than a click, and fields other than one line of text.
-- `seen` knows the five entities that are written here, no others.
+- `seen` knows the five entities that are written here, no others. It reads tags and
+  attributes in small letters and values in double quotes, so `play` finds only such
+  fields and labels in a template.
+- A check of the fixed texts while a program compiles.
 
 ## What it makes needless
 

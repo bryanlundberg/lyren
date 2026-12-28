@@ -11,21 +11,55 @@ let env.std.text
 // The words of a page, with a line for each paragraph, heading and item. A button stands
 // in brackets.
 let {pub} seen : str -> string :=
-  | markup -> after (str.len markup + 1) "" markup
+  | markup -> after (str.len markup + 1) flows "" markup
 
 // The same as whole lines, for a script that goes on below them.
 let {pub} read : str -> string :=
   | markup -> on_a_line (seen markup)
 
+// How the lines of the markup count. In pre they stay as they are.
+let lines := (
+  | flows
+  | stays
+)
+
 // Each step takes a tag, and there are fewer of those than bytes.
-let after : u32 -> string -> str -> string :=
-  | 0 made _    -> made
-  | n made left -> match text.cut "<" left with
-    | none -> "${made}${plain left}"
+let after : u32 -> lines -> string -> str -> string :=
+  | 0 _ made _ -> made
+  | n lines made left -> match text.cut "<" left with
+    | none -> put lines made (plain left)
     | some (before, rest) -> match text.cut ">" rest with
       | none -> made
-      | some (tag, more) ->
-        after (n - 1) (marked "${made}${plain before}" (name_of tag) tag) more
+      | some (tag, more) -> (
+        let name := name_of tag;
+        let said := marked (put lines made (plain before)) name tag;
+        after (n - 1) (behind lines name) said more
+      )
+
+let behind : lines -> str -> lines :=
+  | _ "pre"  -> stays
+  | _ "/pre" -> flows
+  | lines _  -> lines
+
+let put : lines -> string -> string -> string :=
+  | stays made words -> "${made}${words}"
+  | flows made words -> match text.cut "\n" (string.view words) with
+    | none                -> "${made}${words}"
+    | some (first, later) -> text.split "\n" next_line "${made}${first}" later
+
+// A browser shows the end of a line in the markup and the blanks around it as one blank,
+// and at the start of a line as nothing.
+let next_line : string -> str -> string :=
+  | made line -> (
+    let words := text.trim_start line;
+    match starts_line (string.view made) with
+      | true  -> "${made}${words}"
+      | false -> "${made} ${words}"
+  )
+
+let starts_line : str -> bool :=
+  | ""   -> true
+  | made -> text.ends "\n" made ∨ text.ends " " made ∨ text.ends "[" made
 
 let name_of : str -> str :=
   | tag -> match text.cut " " tag with
@@ -35,7 +69,7 @@ let name_of : str -> str :=
 // The words so far with what a tag shows.
 let marked : string -> str -> str -> string :=
   | made "button"  _   -> "${made}["
-  | made "/button" _   -> "${made}]"
+  | made "/button" _   -> "${text.trim_end (string.view made)}]"
   | made "img"     tag -> "${made}${value_in "alt" tag}"
   | made "input"   tag ->
     on_a_line "${made}${value_in "name" tag}: ${value_in "value" tag}"
@@ -74,7 +108,10 @@ let on_a_line : string -> string :=
 // The name of a button: its label if its attributes have one, or what it shows.
 let {pub} named : str -> str -> string :=
   | attributes inner -> match value_in "aria-label" attributes with
-    | ""    -> seen inner
+    | ""    -> (
+      let words := seen inner;
+      "${text.trim (string.view words)}"
+    )
     | label -> label
 
 let value_in : str -> str -> string :=

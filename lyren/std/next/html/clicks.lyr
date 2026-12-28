@@ -1,12 +1,14 @@
 // env.std.html.clicks: what a click on a page does to its state.
 let env.core.(
+  bool.(bool, false, true),
   effect.(diverge, fail),
   failure.(oom),
   mem.(alloc, ref),
+  num.(u32),
   option.(none, option, some),
   text.(str, string),
 )
-let env.std.(html.fields, html.markup.(asked, clicked, html), option)
+let env.std.(html.fields, html.markup.(asked, called, html, waits), option, text)
 
 // The first input shows the state and the second one makes the next one from a message.
 // Then come the name of a button and what stands in the fields, as a form.
@@ -15,7 +17,9 @@ let {pub} turned :
     (a -> ref s -> s / (alloc, fail oom, diverge)) -> string -> string -> ref s ->
     turn s / alloc, fail oom, diverge :=
   | view change name typed state -> (
-    let found := with pressed name typed none
+    let numbers := with named name "${typed}" 0 " "
+      view state;
+    let found := with pressed numbers typed 0 none
       view state;
     match found with
       | none         -> stays
@@ -29,17 +33,54 @@ let {pub} turn :=
     | goes s
   )
 
-// The message of the first button with a name.
-let pressed :
-  string -> string -> option a -> (() -> () / (html a, e)) -> option a / alloc, e :=
-  | name typed found (html (asked field) k) -> (
-    let sent  := fields.sent_name (string.view field);
-    let words := fields.value_of (string.view sent) (string.view typed);
-    k name typed found (words |> option.or_value "")
+// The numbers of the messages whose buttons have a name, with a blank around each. A
+// button may say its name after others have come, so nobody knows the message before.
+let named :
+  string -> string -> u32 -> string -> (() -> () / (html a, e)) -> string / alloc, e :=
+  | name typed n found (html (called (number, said)) k) -> (
+    let more := match text.equal (string.view said) (string.view name) with
+      | true  -> "${found}${number} "
+      | false -> found;
+    k name typed n more ""
   )
-  | name typed none (html (clicked (label, message)) k)
-    when string.view label = string.view name -> k name typed (some message) ""
-  | name typed found (html _ k) -> k name typed found ""
-  | _ _ found _                 -> found
+  | name typed n found (html (waits _)     k) -> k name typed (n + 1) found "${n}"
+  | name typed n found (html (asked field) k) -> (
+    let words := stands (string.view typed) field;
+    k name typed n found words
+  )
+  | name typed n found (html _ k) -> k name typed n found ""
+  | _ _ _ found _                 -> found
+
+// The first message with one of these numbers.
+let pressed :
+  string -> string -> u32 -> option a -> (() -> () / (html a, e)) ->
+    option a / alloc, e :=
+  | numbers typed n found (html (waits message) k) -> (
+    let chosen := first_of found message (is_among numbers n);
+    k numbers typed (n + 1) chosen "${n}"
+  )
+  | numbers typed n found (html (asked field) k)   -> (
+    let words := stands (string.view typed) field;
+    k numbers typed n found words
+  )
+  | numbers typed n found (html _ k) -> k numbers typed n found ""
+  | _ _ _ found _ -> found
+
+let first_of : option a -> a -> bool -> option a :=
+  | none message true -> some message
+  | found _ _         -> found
+
+let is_among : ref string -> u32 -> bool :=
+  | numbers n -> (
+    let number := " ${n} ";
+    text.has (string.view number) (string.view numbers)
+  )
+
+// What stands in a field of the form.
+let stands : str -> string -> string / alloc :=
+  | typed field -> (
+    let sent := fields.sent_name (string.view field);
+    fields.value_of (string.view sent) typed |> option.or_value ""
+  )
 
 let env.module := env.std.html.clicks

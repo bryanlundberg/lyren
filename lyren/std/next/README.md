@@ -38,7 +38,7 @@ the module header that gives its import path.
 | [net/url.lyr](net/url.lyr) | `env.std.net.url`, see [URLs](url.md) |
 | [net/tcp.lyr](net/tcp.lyr), [net/address.lyr](net/address.lyr) and [net/block.lyr](net/block.lyr) | `env.std.net.tcp`, see [connections over TCP](tcp.md), `env.std.net.address`, see [addresses of the Internet](address.md), and `env.std.net.block`, see [blocks](address.md#blocks) |
 | [http.lyr](http.lyr) and [nine below it](http/) | `env.std.http`, see [programs that answer over HTTP](http.md) |
-| [html.lyr](html.lyr) and [nine below it](html/) | `env.std.html`, see [pages as programs](html.md) |
+| [html.lyr](html.lyr) and [eleven below it](html/) | `env.std.html`, see [pages as programs](html.md) |
 | [pin.lyr](pin.lyr) | `env.std.pin`, see [values that stay in place](pin.md) |
 | [ptr/device.lyr](ptr/device.lyr) | `env.std.ptr.device`, see [registers of a device](device.md) |
 | [ptr/code.lyr](ptr/code.lyr) | `env.std.ptr.code`, see [addresses of machine code](code.md) |
