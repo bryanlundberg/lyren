@@ -181,7 +181,7 @@ that starts a failing loop or at the escaping use.
 
 ### Without a signature
 
-One clause that writes the type of each input and of its result says as much as a
+A clause that writes the type of each input and of its result says as much as a
 signature, so it may call itself, alone or in a circle:
 
 ```lyren full
@@ -198,14 +198,25 @@ let sum :=
       | _               -> total
 ```
 
-[annotated.lyr](annotated.lyr) finds such a clause. The filter reads the inputs from it
-and certifies the group as any other. The checker takes the type of the inner call from
-it, see [interfaces.lyr](interfaces.lyr). A call in the body cannot know what the body
-does, so what the clause leaves out is unsupported `recursion`:
+[annotated.lyr](annotated.lyr) also recognises guarded clauses with one input
+of the same named type and written results, where the clauses omit their rows.
+The group filter uses the input types for the same descent checks as a signature.
+A loop without a proof of descent is rejected for `termination` unless the clause
+writes `/ diverge`. Limits of the descent check still give `unsupported` or `limit`.
 
-- a loop that nothing certifies, at the call, unless the clause writes `/ diverge`,
-- an effect of the body that the clause does not write, at the name of the function,
-- an input that holds a function, or a result that keeps a loan, an arena or a function.
+For a recursive call [interfaces.lyr](interfaces.lyr) starts with the written row
+or the empty row. Once the numerals have their types it compares the inferred row
+with the one the recursive calls used. If they differ, [callees.lyr](callees.lyr)
+checks the unit again with the new row, including earlier callers in the group.
+This lets a guard see a failure even when the recursive call came before the
+`fail`. Only a stable reading can pass. See the
+[program cases](../.x/tests/evaluation/programs/claims.lyr) and
+[recursive effect dependencies](../.x/spec/28-computation.md).
+
+Masks, host requests, operations without parameters and failure payloads at fixed
+type addresses survive a reading. An inferred row needing other type records,
+local regions or effect variables is unsupported `recursion`. So are inputs that
+hold functions and results that keep loans, arenas or functions.
 
 Any other function without a signature is unsupported `recursion` in the checker, at its
 name. The filter says whether its group is total or diverges.

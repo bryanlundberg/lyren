@@ -47,7 +47,10 @@ they counted and trapped without a verdict. Now none does.
 A unit that ends with `limit nesting` or `limit depth` is read once more from the start by
 [callees.lyr](callees.lyr). This time a declaration is checked after those that it
 names, so no check nests another one, and a chain of 1,000 functions below their callers is
-accepted. Every other unit is read once and keeps its verdict and its types.
+accepted. A [recursive row](recursion.md#without-a-signature) that changes
+also requires a new reading. The checker reserves 4,096 words for changed rows,
+including a mask and an end word per row. Running out gives `limit types`.
+After 16 further readings a row that still changes gives `limit steps`.
 
 The order comes from the names in the signature and the value of each declaration. A local
 hides the declaration of its name from where the checker binds it to the end of its scope,

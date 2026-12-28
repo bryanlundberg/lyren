@@ -1,12 +1,7 @@
-// The type of a call that a function without a signature makes to itself, alone or
-// through others. A clause that writes the type of each input and of its result has
-// written the type of the function too, see annotated.lyr. It is read from the clause
-// where the first such call needs it, as a signature is, with parameters of its own.
-//
-// The effects, the regions and how often an input runs are found in the body, which a
-// call in it cannot know yet. So the type must leave nothing of that open: no input
-// holds a function, the result keeps no loan, no arena and no function, and a body
-// with effects writes its row.
+// A recursive use takes its inputs and result from the clause. Its row starts
+// with the written effects or, where omitted, the last row found in the body.
+// A function input would also need its usage, and a result that holds a loan,
+// an arena or a function would need information that the body alone can give.
 let env.core.bool.(false, true)
 let env.core.num.(u32)
 let env.s0.mem.(bytes)
@@ -30,6 +25,7 @@ let interface_type : bytes -> bytes -> u32 -> u32 -> u32 :=
         let side       := turn_side e gives_side;
         let _          := introduce_indexes b e patterns at;
         let ty         := interface_arrows b e patterns (interface_result b value) at;
+        let _          := restore_interface b e index patterns ty;
         let _          := leave_input e side;
         let _          := set_declaration e index 1 (function_kind e index) ty;
         let _          := pop_bindings b e bindings;
@@ -97,22 +93,106 @@ let interface_end : bytes -> bytes -> u32 -> u32 -> (u32, u32) :=
       | _                                -> (ty, word)
   )
 
-// The body of a function whose clause wrote its type for a call in it has no effect
-// that the clause does not write. lent is what check_signature reads too: one more than
-// the place that ends an exclusive loan of a number, or zero.
+// The termination filter relies on a number staying unchanged after a test.
 let close_interface : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
-  | b e index found lent -> (
-    let value    := declaration_value e index;
-    let at       := node_start b (declaration_name e index);
-    let patterns := first_child b (first_child b (first_child b value));
-    let arrow    := saturated_arrow b e patterns found;
-    let effects  := type_effects e arrow;
-    match true with
-      | _ when elaborate_failed e -> found
-      | _ when opposite (declaration_state e index = 3) -> found
-      | _ when row_has effects effect_diverge           -> found
-      | _ when 0 < lent -> unsupported e missing_recursion (lent - 1)
-      | _ when effects_slot b (interface_result b value) -> found
-      | _ when effects = 0 -> found
-      | _                  -> unsupported e missing_recursion at
+  | b e index found lent -> match true with
+    | _ when elaborate_failed e -> found
+    | _ when lent = 0           -> found
+    | _ when opposite (declaration_state e index = 3) -> found
+    | _ when admits_diverge b e index found           -> found
+    | _ -> unsupported e missing_recursion (lent - 1)
+
+let changed_row    := traced_size
+
+let saved_names    := traced_size + 4
+
+let saved_rows     := traced_size + 8
+
+let row_space      := saved_rows + elaborate_declaration_limit * 4
+
+let recursive_size := row_space + elaborate_declaration_limit * 16
+
+// Only the recursive edges read a provisional row. The rest of the calls read
+// the finished type as usual. Save a changed row past the part of the arena
+// cleared between readings. A row is its mask followed by names and a zero.
+// No type address from one reading may escape into another except a fixed one.
+let restore_interface : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b e index patterns ty -> match load_word e (saved_rows + index * 4) with
+    | 0 -> 0
+    | _ when elaborate_failed e -> 0
+    | row -> (
+      let arrow := saturated_arrow b e patterns ty;
+      match arrow with
+        | 0 -> unsupported e missing_recursion (node_start b patterns)
+        | _ -> (
+          let names := restore_names e (row + 4) 0;
+          store_word e (arrow + 12) (with_names (load_word e row) names)
+        )
+    )
+
+let restore_names : bytes -> u32 -> u32 -> u32 :=
+  | e row names -> match load_word e row with
+    | 0    -> names
+    | name -> restore_names e (row + 4) (put_name e name names)
+
+// Compare after closing numerals, so fail 3 has a concrete payload. A change
+// needs another reading even for a direct call: a handler or a pure guard may
+// have used that call before the effect was known.
+let finish_interface : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b e index written ty -> match true with
+    | _ when 0 < written -> 0
+    | _ when opposite (declaration_state e index = 3) -> 0
+    | _ when elaborate_failed e -> 0
+    | _ -> (
+      let value    := declaration_value e index;
+      let patterns := first_child b (first_child b (first_child b value));
+      let arrow    := saturated_arrow b e patterns ty;
+      let prior    := saturated_arrow b e patterns (declaration_type e index);
+      let row      := type_effects e arrow;
+      let at       := node_start b (declaration_name e index);
+      match true with
+        | _ when arrow = 0 -> unsupported e missing_recursion at
+        | _ when prior = 0 -> unsupported e missing_recursion at
+        | _ when same_word e (type_effects e prior) row -> 0
+        | _ when opposite (writes_interface b value)    ->
+          unsupported e missing_recursion at
+        | _ when effects_slot b (interface_result b value) ->
+          unsupported e missing_recursion at
+        | _ -> (
+          let start := row_space + load_word e saved_names;
+          let _     := store_word e changed_row (at + 1);
+          let _     := store_word e (saved_rows + index * 4) start;
+          let _     := save_part e (effect_bits row) at;
+          save_names e (names_of row) at
+        )
+    )
+
+let save_part : bytes -> u32 -> u32 -> u32 :=
+  | e part at -> (
+    let used := load_word e saved_names;
+    match row_space + used < recursive_size with
+      | false -> exhausted e limit_types at
+      | true  -> (
+        let _ := store_word e (row_space + used) part;
+        store_word e saved_names (used + 4)
+      )
   )
+
+let save_names : bytes -> u32 -> u32 -> u32 :=
+  | e names at -> match names with
+    | 0 -> save_part e 0 at
+    | _ when elaborate_failed e -> 0
+    | _ -> (
+      let name := first_name e names;
+      let ty   := resolve e (type_of_name e name);
+      let _    := match true with
+        | _ when is_request name   -> save_part e name at
+        | _ when is_operation name -> match is_applied name with
+          | false -> save_part e name at
+          | true  -> unsupported e missing_recursion at
+        | _ when opposite (is_payload name) -> unsupported e missing_recursion at
+        | _ when fixed_failure failure_out_of_range < ty ->
+          unsupported e missing_recursion at
+        | _ -> save_part e (payload_name ty) at;
+      save_names e (later_names e names) at
+    )

@@ -1,12 +1,10 @@
-// A second reading of a unit whose uses of later declarations nest too deep.
+// Checking a unit again for recursive effects or deeply nested declarations.
 //
 // A declaration is checked at its first use, so in a file that puts each function below
 // the one that calls it a check nests the checks of all that it calls, up to the limit
 // nesting or, with larger functions, depth. Such a unit is read once more from the
 // start, and this time what a declaration names is checked before it. Then no check
 // nests another one, except within a group of declarations that refer to one another.
-//
-// A unit that keeps within the limits is read once, so this changes nothing about it.
 let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
 let env.s0.mem.(alloc, bytes)
@@ -14,18 +12,42 @@ let env.s0.mem.(alloc, bytes)
 // Check a unit, see elaborate_unit, and again if its checks nest too deep.
 let elaborate_nested : bytes -> bytes -> u32 -> u32 :=
   | b e root -> (
-    let found := elaborate_unit b e root false;
+    let found := check_rows b e root false 0;
     match nests_too_deep e with
       | false -> found
       | true  -> (
-        let _ := clear_words e 0 mark_base;
-        let _ := match traces e with
-          | true  -> clear_words e trace_input traced_size
-          | false -> 0;
-        let _ := clear_marks b e (load_word b 20 - 20);
-        let _ := clear_words b spelled_base spelled_tree_size;
-        elaborate_unit b e root true
+        let _ := clear_words e traced_size recursive_size;
+        let _ := clear_reading b e;
+        check_rows b e root true 0
       )
+  )
+
+// A recursive call sees the row of the previous reading, see interfaces.lyr.
+// Reread all uses, including a completed member of a mutual group. Never publish
+// a provisional type if the rows fail to settle within the nesting limit.
+let check_rows : bytes -> bytes -> u32 -> bool -> u32 -> u32 :=
+  | b e root callees_first pass_count -> (
+    let _     := store_word e changed_row 0;
+    let found := elaborate_unit b e root callees_first;
+    match load_word e changed_row with
+      | 0 -> found
+      | _ when elaborate_failed e -> found
+      | place when pass_count = elaborate_nesting_limit ->
+        exhausted e limit_steps (place - 1)
+      | _ -> (
+        let _ := clear_reading b e;
+        check_rows b e root callees_first (pass_count + 1)
+      )
+  )
+
+let clear_reading : bytes -> bytes -> u32 :=
+  | b e -> (
+    let _ := clear_words e 0 mark_base;
+    let _ := match traces e with
+      | true  -> clear_words e trace_input traced_size
+      | false -> 0;
+    let _ := clear_marks b e (load_word b 20 - 20);
+    clear_words b spelled_base spelled_tree_size
   )
 
 // The first reading took the proofs that a call gives out of the tree, see
