@@ -1,0 +1,352 @@
+// After cache_frames.lyr. A live payload has at least one byte.
+// A closed descriptor reads as nil. Only the view at the start of
+// hashing matters here, before the child consumes any of the files.
+let files    := nat -> stream
+
+let opened   := (nat, body)
+
+let stages   := seq opened
+
+let by_stage := opaque
+  | (p : stages -> type 0) (end : p nil)
+    (step : ∀ (xs : (opened, stages)) -> p xs.1 -> p (more xs)) (ys : stages) : p ys ->
+      elim p end step ys
+
+let same_zero :=
+  | (x : nat) : nat -> elim (| (n : nat) -> nat) 1 (| (n r : nat) -> 0) x
+
+let same_fd :=
+  | (x y : nat) : nat -> same_zero (minus x y + minus y x)
+
+let no_distance := opaque
+  | (x : nat) : minus x x = 0 ->
+    same_number (minus x x) 0 (at_most (minus_law x x refl)) refl
+
+let own_fd := opaque
+  | (x : nat) : same_fd x x = 1 -> (
+    | i -> same_zero (no_distance x i + no_distance x i)
+  )
+
+let apart :=
+  | (x y : nat) : type 0 -> (
+    | lower  (x < y)
+    | higher (y < x)
+  )
+
+let distance := opaque
+  | (x y : nat) (h : apart x y) : 1 ≤ minus x y + minus y x ->
+    elim (| (p : apart x y) -> 1 ≤ minus x y + minus y x) (
+      | (a : x < y) -> at_least (minus_law y x a) + a
+    ) (| (b : y < x) -> at_least (minus_law x y b) + b) h
+
+let distinct := opaque
+  | (x y : nat) (h : apart x y) : same_fd x y = 0 ->
+    elim (| (k : nat) -> 1 ≤ k -> same_zero k = 0) (
+      | (bad : 1 ≤ 0) -> elim (| (q : 1 ≤ 0) -> same_zero 0 = 0) bad
+    ) (
+      | (k : nat) (ih : 1 ≤ k -> same_zero k = 0) (ok : 1 ≤ k + 1) -> refl
+    ) (minus x y + minus y x) (distance x y h)
+
+let choose_file :=
+  | (old new : stream) (flag : nat) : stream ->
+    elim (| (n : nat) -> stream) old (| (n : nat) (r : stream) -> new) flag
+
+let replace :=
+  | (f : files) (fd : nat) (xs : stream) (i : nat) : stream ->
+    choose_file (f i) xs (same_fd i fd)
+
+let changed := opaque
+  | (f : files) (fd : nat) (xs : stream) : replace f fd xs fd = xs -> (
+    | i -> choose_file (f fd) xs (own_fd fd i)
+  )
+
+let unchanged := opaque
+  | (f : files) (fd : nat) (xs : stream) (i : nat) (other : apart i fd)
+    : replace f fd xs i = f i -> (| r -> choose_file (f i) xs (distinct i fd other r))
+
+let chain_bytes := opaque
+  | {x y : stream} (e : x = y) {z : stream} (h : y = z) : x = z ->
+    elim (| (w : stream) (q : y = w) -> x = w) e h
+
+// part_file creates and rewinds a fresh source. dup2 overwrites
+// only the destination. The source becomes the next destination.
+let create_file :=
+  | (f : files) (s : opened) : files -> replace f s.0 (more s.1)
+
+let duplicate :=
+  | (f : files) (src dst : nat) : files -> replace f dst (f src)
+
+let install :=
+  | (f : files) (dst : nat) (s : opened) : files -> duplicate (create_file f s) s.0 dst
+
+let installed := opaque
+  | (f : files) (dst : nat) (s : opened) : install f dst s dst = more s.1 ->
+    chain_bytes (
+      changed (create_file f s) dst (create_file f s s.0)
+    ) (changed f s.0 (more s.1))
+
+let protected := opaque
+  | (f : files) (dst : nat) (s : opened) (i : nat) (a : apart i dst) (b : apart i s.0)
+    : install f dst s i = f i ->
+      chain_bytes (
+        unchanged (create_file f s) dst (create_file f s s.0) i a
+      ) (unchanged f s.0 (more s.1) i b)
+
+// No constraint on allocation order. The borrowed destination and
+// every newly opened descriptor must be distinct throughout descent.
+let outside :=
+  | (i : nat) (xs : stages) : type 0 ->
+    elim (| (ys : stages) -> type 0) (0 = 0) (
+      | (p : (opened, stages)) (rest : type 0) -> (apart i p.0.0, rest)
+    ) xs
+
+let fresh :=
+  | (xs : stages) : (nat -> type 0) ->
+    elim (| (ys : stages) -> nat -> type 0) (| (dst : nat) -> 0 = 0) (
+      | (p : (opened, stages)) (rest : nat -> type 0) (dst : nat) -> (
+        outside dst (more p),
+        rest p.0.0
+      )
+    ) xs
+
+let descend :=
+  | (xs : stages) : (files -> nat -> files) ->
+    elim (| (ys : stages) -> files -> nat -> files) (| (f : files) (dst : nat) -> f) (
+      | (p : (opened, stages)) (rest : files -> nat -> files) (f : files) (dst : nat) ->
+        rest (install f dst p.0) p.0.0
+    ) xs
+
+let keeps :=
+  | (xs : stages) : type 0 ->
+    ∀ (f : files) (
+      dst i : nat
+    ) -> apart i dst -> outside i xs -> descend xs f dst i = f i
+
+let keep_step := opaque
+  | (p : (opened, stages)) (ih : keeps p.1) : keeps (more p) -> (
+    | f dst i other no ->
+      chain_bytes (
+        ih (install f dst p.0) p.0.0 i no.0 no.1
+      ) (protected f dst p.0 i other no.0)
+  )
+
+let persistent := opaque
+  | (xs : stages) : keeps xs -> by_stage keeps (| f dst i other no -> refl) keep_step xs
+
+// Read every argument in the same final table. A later alias cannot
+// silently replace a previous body, even if two bodies compare equal.
+let views := seq (nat, stream)
+
+let snapshot :=
+  | (xs : stages) : (files -> nat -> views) ->
+    elim (| (ys : stages) -> files -> nat -> views) (| (f : files) (dst : nat) -> nil) (
+      | (p : (opened, stages)) (rest : files -> nat -> views) (f : files) (dst : nat) ->
+        more ((dst, f dst), rest f p.0.0)
+    ) xs
+
+let expected :=
+  | (xs : stages) : (nat -> views) ->
+    elim (| (ys : stages) -> nat -> views) (| (dst : nat) -> nil) (
+      | (p : (opened, stages)) (rest : nat -> views) (dst : nat) ->
+        more ((dst, more p.0.1), rest p.0.0)
+    ) xs
+
+let ready :=
+  | (xs : stages) : type 0 ->
+    ∀ (f : files) (
+      dst : nat
+    ) -> fresh xs dst -> snapshot xs (descend xs f dst) dst = expected xs dst
+
+let head_file := opaque
+  | (s : opened) (xs : stages) (f : files) (dst : nat) (no : outside dst (more (s, xs)))
+    : descend xs (install f dst s) s.0 dst = more s.1 ->
+      chain_bytes (
+        persistent xs (install f dst s) s.0 dst no.0 no.1
+      ) (installed f dst s)
+
+let ready_step := opaque
+  | (p : (opened, stages)) (ih : ready p.1) : ready (more p) -> (
+    | f dst ok r ->
+      more ((dst, head_file p.0 p.1 f dst ok.0 r), ih (install f dst p.0) p.0.0 ok.1 r)
+  )
+
+let hash_inputs := opaque
+  | (xs : stages) : ready xs -> by_stage ready (| f dst ok -> refl) ready_step xs
+
+// Push each newly opened source before recursion. On return, close
+// that stack from the head. This includes partial groups with no hash.
+let push_fd :=
+  | (i : nat) (ds : stream) : stream -> more (i, ds)
+
+let stack :=
+  | (xs : stages) : (stream -> stream) ->
+    elim (| (ys : stages) -> stream -> stream) (| (ds : stream) -> ds) (
+      | (p : (opened, stages)) (rest : stream -> stream) (ds : stream) ->
+        rest (push_fd p.0.0 ds)
+    ) xs
+
+let release :=
+  | (ds : stream) : (files -> files) ->
+    elim (| (es : stream) -> files -> files) (| (f : files) -> f) (
+      | (p : body) (rest : files -> files) (f : files) -> rest (replace f p.0 nil)
+    ) ds
+
+let empty_slot := opaque
+  | (k : nat) : choose_file nil nil k = nil ->
+    elim (| (n : nat) -> choose_file nil nil n = nil) refl (
+      | (n : nat) (ih : choose_file nil nil n = nil) -> refl
+    ) k
+
+let stays_closed := opaque
+  | (f : files) (i fd : nat) (h : f i = nil) : replace f fd nil i = nil ->
+    elim (
+      | (xs : stream) (q : f i = xs) ->
+        choose_file xs nil (same_fd i fd) = nil -> replace f fd nil i = nil
+    ) (| e -> e) h (empty_slot (same_fd i fd))
+
+let preserves_close :=
+  | (ds : stream) : type 0 ->
+    ∀ (f : files) (i : nat) -> f i = nil -> release ds f i = nil
+
+let no_reopen := opaque
+  | (ds : stream) : preserves_close ds ->
+    elim preserves_close (| f i h -> h) (
+      | (p : body) (ih : preserves_close p.1) (f : files) (i : nat) (h : f i = nil) ->
+        ih (replace f p.0 nil) i (stays_closed f i p.0 h)
+    ) ds
+
+let vacant :=
+  | (ds : stream) : (files -> type 0) ->
+    elim (| (es : stream) -> files -> type 0) (| (f : files) -> 0 = 0) (
+      | (p : body) (rest : files -> type 0) (f : files) -> (f p.0 = nil, rest f)
+    ) ds
+
+let released :=
+  | (ds : stream) : type 0 -> ∀ (f : files) -> vacant ds (release ds f)
+
+let all_closed := opaque
+  | (ds : stream) : released ds ->
+    elim released (| f -> refl) (
+      | (p : body) (ih : released p.1) (f : files) -> (
+        no_reopen p.1 (replace f p.0 nil) p.0 (changed f p.0 nil),
+        ih (replace f p.0 nil)
+      )
+    ) ds
+
+// Account for the sources in opening order, independently of the
+// order of the close events. Include an arbitrary outer stack.
+let owned :=
+  | (xs : stages) : stream ->
+    elim (| (ys : stages) -> stream) nil (
+      | (p : (opened, stages)) (ds : stream) -> more (p.0.0, ds)
+    ) xs
+
+let accounted :=
+  | (xs : stages) : type 0 ->
+    ∀ (
+      ds : stream
+    ) (f : files) -> vacant (stack xs ds) f -> (vacant ds f, vacant (owned xs) f)
+
+let move_head := opaque
+  | (i : nat) (ds rest : stream) (f : files)
+    (ok : (vacant (push_fd i ds) f, vacant rest f))
+    : (vacant ds f, vacant (push_fd i rest) f) -> (ok.0.1, (ok.0.0, ok.1))
+
+let account_step := opaque
+  | (p : (opened, stages)) (ih : accounted p.1) : accounted (more p) -> (
+    | ds f h -> move_head p.0.0 ds (owned p.1) f (ih (push_fd p.0.0 ds) f h)
+  )
+
+let account := opaque
+  | (xs : stages) : accounted xs ->
+    by_stage accounted (| ds f h -> (h, refl)) account_step xs
+
+let closed_sources :=
+  | (xs : stages) (ds : stream) : type 0 ->
+    ∀ (f : files) -> vacant (owned xs) (release ds f)
+
+let closed_stack := opaque
+  | (xs : stages) (f : files) : vacant (owned xs) (release (stack xs nil) f) ->
+    (account xs nil (release (stack xs nil) f) (all_closed (stack xs nil) f)).1
+
+// The borrowed name never appears among the releases. A stack may
+// already have a suffix when the next stage is entered.
+let spares :=
+  | (i : nat) (ds : stream) : type 0 -> ∀ (f : files) -> release ds f i = f i
+
+let spared :=
+  | (xs : stages) : type 0 ->
+    ∀ (i : nat) (ds : stream) -> outside i xs -> spares i ds -> spares i (stack xs ds)
+
+let spare_one := opaque
+  | (i fd : nat) (ds : stream) (other : apart i fd) (ok : spares i ds)
+    : spares i (more (fd, ds)) -> (
+      | f -> chain_bytes (ok (replace f fd nil)) (unchanged f fd nil i other)
+    )
+
+let spare_step := opaque
+  | (p : (opened, stages)) (ih : spared p.1) : spared (more p) -> (
+    | i ds no ok -> ih i (more (p.0.0, ds)) no.1 (spare_one i p.0.0 ds no.0 ok)
+  )
+
+let spare_stack := opaque
+  | (xs : stages) : spared xs -> by_stage spared (| i ds no ok -> ok) spare_step xs
+
+let head_clear := opaque
+  | (xs : stages) (dst : nat) (ok : fresh xs dst) : outside dst xs ->
+    elim (| (ys : stages) -> fresh ys dst -> outside dst ys) (| h -> refl) (
+      | (p : (opened, stages)) (ih : fresh p.1 dst -> outside dst p.1)
+        (h : fresh (more p) dst) -> h.0
+    ) xs ok
+
+let cleanup := opaque
+  | (xs : stages) (dst : nat) (ds : stream) (ok : fresh xs dst)
+    (order : stack xs nil = ds) : (closed_sources xs ds, spares dst ds) -> (
+      elim (
+        | (es : stream) (e : stack xs nil = es) -> closed_sources xs es
+      ) (closed_stack xs) order,
+      elim (| (es : stream) (e : stack xs nil = es) -> spares dst es) (
+        spare_stack xs dst nil (head_clear xs dst ok) (| f -> refl)
+      ) order
+    )
+
+let checked_files := opaque
+  | (xs : stages) (dst : nat) (seen : views) (ok : fresh xs dst)
+    (actual : expected xs dst = seen)
+    : (∀ (f : files) -> snapshot xs (descend xs f dst) dst = seen) ->
+      elim (
+        | (vs : views) (h : expected xs dst = vs) ->
+          ∀ (f : files) -> snapshot xs (descend xs f dst) dst = vs
+      ) (| f -> hash_inputs xs f dst ok) actual
+
+// One event records the range passed to part_file, its result and
+// cursor, both operands of dup2 and the argument passed to hash_arg.
+let duplication   := ((nat, nat), nat)
+
+let staging_event := ((nat, nat), ((nat, nat), duplication))
+
+let duplicated :=
+  | (fd dst : nat) : duplication -> ((fd, dst), dst)
+
+let operation :=
+  | (at n fd dst : nat) : staging_event -> ((at, n), ((fd, 0), duplicated fd dst))
+
+let operations := seq staging_event
+
+let prepare :=
+  | (xs : stages) : (nat -> nat -> operations) ->
+    elim (| (ys : stages) -> nat -> nat -> operations) (| (dst at : nat) -> nil) (
+      | (p : (opened, stages)) (rest : nat -> nat -> operations) (dst at : nat) ->
+        more (
+          operation at (length p.0.1.1 + 1) p.0.0 dst,
+          rest p.0.0 (at + length p.0.1.1 + 1)
+        )
+    ) xs
+
+let staged_prefix := opaque
+  | (xs : stages) (dst at : nat) (calls : operations) (ds : stream) (ok : fresh xs dst)
+    (trace : prepare xs dst at = calls) (order : stack xs nil = ds)
+    : (prepare xs dst at = calls, (closed_sources xs ds, spares dst ds)) -> (
+      trace,
+      cleanup xs dst ds ok order
+    )

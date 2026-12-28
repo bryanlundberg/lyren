@@ -1,0 +1,197 @@
+// A separate helper writes staging events to fd 3. Keep the original
+// helper's nested calls, header checks and provider invocation intact.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes, get, size)
+
+let verify_staging : u32 -> u32 -> bool -> u32 -> u32 :=
+  | tools work darwin unit -> (
+    let exe   := under work "stage";
+    let _     := link_helper tools darwin (staging_source work unit) exe;
+    let shell := literal "/bin/sh\t-c\texec \"$@\" 3>journal\tsh\t";
+    let cmd   := cat shell exe (literal "\t60\t");
+    let wire  := file (under work "provider.in");
+    let run   := staging_run (cmd, work, wire);
+    let terms := staging_cases run 0;
+    prove_staging (under tools "lyr") work terms
+  )
+
+let staging_source : u32 -> u32 -> u32 :=
+  | work unit -> (
+    let leaf := "stage.lyr";
+    let path := under work leaf;
+    let _    := save path unit;
+    let old  := "inline_images data n (scratch_file 0)";
+    let _    := edit work leaf old "stage_packet data n (scratch_file 0)";
+    let _    := edit work leaf "part_file start n"     "stage_file start n";
+    let _    := edit work leaf "host_dup (fd, dst)"    "stage_dup (fd, dst)";
+    let _    := edit work leaf "provider_arg args dst" "stage_arg args dst";
+    let _    := edit work leaf "match hash_parts args" "match stage_hash args";
+    let call := "i fd next;\n          let _    := io_result (host_close fd)";
+    let next := "i fd next;\n          let _    := stage_close fd";
+    let _    := edit work leaf call next;
+    append (file path) (unit_text (literal "lyren/build/tests/staging_trace.lyr"))
+  )
+
+let staging_run := new (u32, u32, u32)
+
+// Stop after each possible prefix, then drop the final provider LF,
+// then let the real four-file result pass without alteration.
+let staging_cases : staging_run -> u32 -> u32 :=
+  | run id -> match id with
+    | 7 -> 0
+    | _ -> (
+      let staging_run (cmd, work, wire) := run;
+      let path  := under work "stage.in";
+      let input := match id with
+        | 0 -> cat (slice wire 0 516) (frame_word 0) (slice wire 520 (length wire))
+        | 1 -> slice wire 0 533
+        | 2 -> slice wire 0 535
+        | 3 -> slice wire 0 537
+        | 4 -> append wire (lf 0)
+        | _ -> wire;
+      let _   := save path input;
+      let arg := match id with
+        | 5 -> literal "short"
+        | _ -> literal "4";
+      let reply := must_run (append cmd arg) path work;
+      let ref   := file (under work "origin-2.bin");
+      let want  := match id with
+        | 6 -> ref
+        | _ -> slice ref 0 4;
+      let _    := ensure (same reply want) "Staging changed the inline result.\n";
+      let log  := file (under work "journal");
+      let leaf := cat (under work "stage-") (digits id) (literal ".bin");
+      let _    := save leaf log;
+      match id with
+        | 6 -> ensure (same log (file (under work "stage-5.bin"))) "Cleanup changed.\n"
+        | _ -> (
+          let seen := staging_terms (buffer log) (load_word (buffer ref) 0) id;
+          append seen (staging_cases run (id + 1))
+        )
+    )
+
+// The seven words of each call and every close are independent
+// observations. Only the new source numbers enter the reference plan.
+let staging_terms : bytes -> u32 -> u32 -> u32 :=
+  | b data id -> (
+    let n := match id < 4 with
+      | true  -> id
+      | false -> 4;
+    let stop := 4 + 28 * n;
+    let _    := ensure (stop + 4 * n < size b) "Short staging trace.\n";
+    let end  := size b - 1 - 4 * n;
+    let _    := match id < 5 with
+      | true  -> ensure (stop = end) "Hashed a malformed group.\n"
+      | false -> ensure (stop < end) "Missing provider entry.\n";
+    let dst  := load_word b 0;
+    let k    := digits id;
+    let plan := stage_binding "parts_" k " : stages := "     (stage_parts b 4 stop);
+    let log  := stage_binding "ops_"   k " : operations := " (stage_calls b 4 stop);
+    let fds  := stage_binding "fds_" k " : stream := " (stage_fds b end);
+    let tys  := cat (literal " : fresh parts_") k (literal " ");
+    let ok   := cat (digits dst) (literal " := ") (stage_fresh b dst 4 stop);
+    let law  := stage_binding "open_" k "" (append tys ok);
+    let args := cat k (literal " ") (digits dst);
+    let base := cat (literal " ") (digits (data + 4 + 532)) (literal " ops_");
+    let rest := cat k (literal " fds_") (append k (literal " open_"));
+    let call := cat (append args base) rest (append k (literal " refl refl"));
+    let done := stage_binding "run_" k " := staged_prefix parts_" call;
+    let seen := stage_snapshot b stop end k args;
+    cat (cat plan log fds) law (append done seen)
+  )
+
+let stage_binding : bytes -> u32 -> bytes -> u32 -> u32 :=
+  | name k ty value -> (
+    let head := cat (literal "\nlet ") (literal name) k;
+    cat head (literal ty) (append value (lf 0))
+  )
+
+let stage_parts : bytes -> u32 -> u32 -> u32 :=
+  | b at stop -> match stop - at with
+    | 0 -> literal "nil"
+    | _ -> (
+      let fd   := digits (load_word b (at + 8));
+      let id   := get ("\x00\x01\x01\x02", (at - 4) / 28);
+      let part := origin_body id;
+      let raw  := buffer part;
+      let body := origin_pair (digits (get (raw, 0))) (sequence raw 1 (length part));
+      cons_term (origin_pair fd body) (stage_parts b (at + 28) stop)
+    )
+
+let stage_calls : bytes -> u32 -> u32 -> u32 :=
+  | b at stop -> match stop - at with
+    | 0 -> literal "nil"
+    | _ -> (
+      let arg   := digits (load_word b (at + 24));
+      let dup   := origin_pair (word_pair b (at + 16)) arg;
+      let file  := origin_pair (word_pair b (at + 8))  dup;
+      let event := origin_pair (word_pair b at) file;
+      cons_term event (stage_calls b (at + 28) stop)
+    )
+
+let stage_fds : bytes -> u32 -> u32 :=
+  | b at -> match size b - at with
+    | 1 -> literal "nil"
+    | _ -> cons_term (digits (load_word b at)) (stage_fds b (at + 4))
+
+let stage_fresh : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b dst at stop -> match stop - at with
+    | 0 -> literal "refl"
+    | _ -> (
+      let next := load_word b (at + 8);
+      let tail := stage_fresh b next (at + 28) stop;
+      origin_pair (stage_apart b dst at stop) tail
+    )
+
+let stage_apart : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b dst at stop -> match stop - at with
+    | 0 -> literal "refl"
+    | _ -> (
+      let term := match dst < load_word b (at + 8) with
+        | true  -> literal "lower refl"
+        | false -> literal "higher refl";
+      origin_pair term (stage_apart b dst (at + 28) stop)
+    )
+
+let stage_snapshot : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b at end k args -> match end - at with
+    | 0 -> 0
+    | _ -> (
+      let seen := stage_binding "views_" k " : views := " (file_views b at end);
+      let rest := cat (literal " views_") k (literal " open_");
+      let call := cat args rest (append k (literal " refl"));
+      append seen (stage_binding "held_" k " := checked_files parts_" call)
+    )
+
+let file_views : bytes -> u32 -> u32 -> u32 :=
+  | b at end -> match end - at with
+    | 0 -> literal "nil"
+    | _ -> (
+      let _    := ensure (7 < end - at) "Truncated descriptor view.\n";
+      let fd   := digits (load_word b at);
+      let n    := load_word b (at + 4);
+      let _    := ensure (n < end - at - 7) "Truncated staged file.\n";
+      let next := at + 8 + n;
+      let view := origin_pair fd (sequence b (at + 8) next);
+      cons_term view (file_views b next end)
+    )
+
+let prove_staging : u32 -> u32 -> u32 -> u32 :=
+  | driver work terms -> (
+    let nums   := file (literal "lyren/std/proof/numbers.lyr");
+    let words  := file (literal "lyren/std/proof/words.lyr");
+    let frames := file (literal "tests/dependent/cache_frames.lyr");
+    let spec   := file (literal "tests/dependent/cache_staging.lyr");
+    let unit   := append (cat nums words frames) (append spec terms);
+    let path   := under work "staging.lyr";
+    let _      := save path unit;
+    let check  := "\tcheck\t--dependent\tstaging.lyr";
+    let _      := prints driver work check "";
+    let _      := edit work "staging.lyr" "ops_1 fds_1" "ops_1 nil";
+    let _      := refuses driver work check "error[E37]";
+    let _      := save path unit;
+    let _      := edit work "staging.lyr" "more (255, nil)" "more (254, nil)";
+    let _      := refuses driver work check "error[E37]";
+    save path unit
+  )

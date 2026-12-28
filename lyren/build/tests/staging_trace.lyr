@@ -1,0 +1,80 @@
+// The fixture reserves fd 3 for this journal. The child of captured
+// closes it before exec. Keep the entire origin trace on stdout.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(alloc, bytes, size)
+
+let stage_packet : u32 -> u32 -> u32 -> u32 :=
+  | data n dst -> (
+    let _ := stage_word dst;
+    let _ := inline_images data n dst;
+    let _ := io_result (host_seek (dst, 0, 1));
+    io_result (host_close dst)
+  )
+
+let stage_word : u32 -> u32 :=
+  | n -> (
+    let b := alloc 4;
+    let _ := store_word b 0 n;
+    write_all 3 b 0 4
+  )
+
+let stage_file : u32 -> u32 -> u32 :=
+  | start n -> (
+    let fd := part_file start n;
+    let _  := stage_word start;
+    let _  := stage_word n;
+    let _  := stage_word fd;
+    let _  := stage_word (io_result (host_seek (fd, 0, 1)));
+    fd
+  )
+
+let stage_dup : (u32, u32) -> u32 :=
+  | (src, dst) -> (
+    let result := host_dup (src, dst);
+    let _      := stage_word src;
+    let _      := stage_word dst;
+    result
+  )
+
+let stage_arg : u32 -> u32 -> u32 :=
+  | args dst -> (
+    let _ := stage_word dst;
+    provider_arg args dst
+  )
+
+let stage_hash : u32 -> bytes -> u32 -> bool :=
+  | args slots start -> (
+    let _ := stage_views slots 0;
+    hash_parts args slots start
+  )
+
+// Fail on a moved cursor before seeking. Read each whole file after
+// the last dup2 and restore its position before the real command.
+let stage_views : bytes -> u32 -> u32 :=
+  | slots at -> match size slots - at with
+    | 0 -> 0
+    | _ -> (
+      let fd := load_word slots at;
+      match io_result (host_seek (fd, 0, 1)) with
+        | 0 -> (
+          let n := extent fd;
+          let b := alloc n;
+          let _ := position_fd fd 0;
+          let _ := read_all fd b 0 n;
+          let _ := position_fd fd 0;
+          let _ := stage_word fd;
+          let _ := stage_word n;
+          let _ := write_all 3 b 0 n;
+          stage_views slots (at + 4)
+        )
+        | _ -> io_fail "Moved hash input.\n"
+    )
+
+let stage_close : u32 -> u32 :=
+  | fd -> (
+    let _ := io_result (host_close fd);
+    match host_seek (fd, 0, 1) < 2147483648 with
+      | true  -> io_fail "Closed file still seekable.\n"
+      | false -> stage_word fd
+  )

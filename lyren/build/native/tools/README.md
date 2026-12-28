@@ -418,8 +418,21 @@ and `stage_part` read back the slots.
 The [native probe](../../tests/provider_trace.lyr) records the actual
 arguments, labels, reads and writes. The model assumes faithful slot
 operations, a decimal renderer and a provider that hashes the file it
-names. It does not establish what bytes the inherited descriptors expose
-or cover the separate `parallel_parts` path.
+names.
+
+The [staging proof](../../../../tests/dependent/cache_staging.lyr) models
+a fresh rewound file per body and the destination overwritten by each
+successful `dup2`. A source becomes the next destination. For any initial
+file table and distinct names, `hash_inputs` reads every destination
+from the final table and recovers the original bodies in argument order.
+For any prefix, `cleanup` relates the reverse close trace to all sources
+in opening order. It leaves the caller's destination open with its current
+contents. The first duplication has already replaced its old contents.
+
+The [staging replay](../../tests/README.md#inline-file-staging) observes
+the parent immediately before hashing. File creation, I/O, descriptor
+inheritance across exec and cleanup on fatal process exit still depend
+on the host. The separate `parallel_parts` path is outside this model.
 
 The replay compares native replies byte for byte. The model does not
 verify the S0 compiler, memory operations, transport or hash provider.

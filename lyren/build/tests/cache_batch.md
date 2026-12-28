@@ -373,6 +373,8 @@ cursor, next cursor, returned handle, write offset, stored handle and
 offset and input cursor. `provider.lyr` checks these assignments and
 the raw labels. `labels.bin` has one success followed by 633 refusals
 for an extra LF, every short prefix and every single NUL substitution.
+The [staging run](README.md#inline-file-staging) also checks the file bytes
+at provider entry and the close order on every rejected prefix.
 
 The first 46 requests call operation 60 directly. They use the four bytes
 0, 1, 2, 3. Test every pair of widths from 0 through 4, one three-row
@@ -387,8 +389,7 @@ The test joins the standard number and word proofs, the
 [framing model](../../../tests/dependent/cache_frames.lyr) and a judgment
 for each reply. To fit the checker arena, `frames/masks.lyr` holds the
 16 four-row cases and `frames/frames.lyr` the other 30.
-The checker must accept 20 exact partitions and
-26 refusals. Each of the 125 widths comes from the transmitted table.
+Check 20 exact partitions and 26 refusals with 125 transmitted widths.
 The test gives the checker the four bytes and the value the native
 `load_word` reads there. Changing a body byte, changing a loaded value
 without its bytes or claiming a truncated body has trailing bytes must
@@ -447,7 +448,7 @@ unit() {
   bash .x/join.sh tests/compiler/memory.lyr lyren/build/native/records.lyr \
     .x/{native_host,build_steps,workspace,coda_tools}.lyr \
     lyren/build/cache_selection.lyr lyren/build/tests/{copies,inline}.lyr \
-    lyren/build/tests/inline_{words,index,reads,selection,windows,origins,provider}.lyr |
+    lyren/build/tests/inline_{words,index,reads,selection,windows,origins,provider,staging}.lyr |
     "$work/bind" | "$work/link"
 }
 if [ "$(uname)" = Darwin ]; then
@@ -503,7 +504,8 @@ CGI
   test "$(cat "$server/httpd.pid")" = "$pid"
   "$trial/test" "$work/workspace-tools" "$server/work" darwin "$server/cgi"
   cmp "$trial/windows.bin" "$server/work/windows.bin"
-  for leaf in origin-{0..4}.bin origins{,_widths}.lyr provider.{bin,lyr} labels.bin; do
+  for leaf in origin-{0..4}.bin origins{,_widths}.lyr provider.{bin,lyr} labels.bin \
+    stage-{0..6}.bin staging.lyr; do
     cmp "$trial/$leaf" "$server/work/$leaf"
   done
   awk '$1 != "GET" || $2 != "/lyren-b0-v1/batch" || $3 != 200 {exit 1}

@@ -330,6 +330,35 @@ still require different labels. Interchanging their lines must suppress
 the whole reply. A synthetic run of `part_keys` also tests all prefixes
 and all single NUL substitutions in a reply with variable-width names.
 
+### Inline file staging
+
+[inline_staging.lyr](inline_staging.lyr) builds another copy of the
+origin helper with [probes](staging_trace.lyr). Run the
+[inline replay](cache_batch.md#compare-native-reads-with-the-proof)
+to produce `stage-0.bin` through `stage-6.bin` and `staging.lyr`.
+The first five runs reject a zero first width, three truncated payloads
+and one trailing byte. They stage zero through four files respectively.
+No hash command may run. The next run removes the last LF from the real
+provider result. Only the final run may return the index and frames.
+Its stdout must match `origin-2.bin`. Its staging log must be identical
+to the preceding run, including the releases after provider rejection.
+
+The helper writes the borrowed destination to fd 3, then seven u32s per
+row giving the source address, width, new file number, cursor, both
+`dup2` operands and the argument to `hash_arg`. At provider entry the
+probe checks each slot's cursor before seeking and records the descriptor,
+length and exact file bytes. It restores the cursor before the command.
+After each successful close the probe requires a failed seek and records
+the closed number. The fixture checks that the borrowed destination still
+supports seeking and closes it separately.
+
+The [proof](../../../tests/dependent/cache_staging.lyr) uses the opened
+numbers with independently specified input bytes. It checks the calls,
+distinctness, file views and reverse close order. Removing one release
+or changing the final byte of a file view must give E37.
+
+### Inline packet checks
+
 Before the builds the test calls operation 60 directly. For 46 small
 packets it compares the entire output with an independently assembled
 index and checked frames. The [framing proof](../../../tests/dependent/cache_frames.lyr)
