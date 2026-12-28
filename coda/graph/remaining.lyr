@@ -1,0 +1,139 @@
+// Let a loop test the number of rounds left. A step of -1 lets ahead
+// and abreast recognise this count after the comparison has gone.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes, put)
+let env.package.graph.cells
+
+let env.package.graph.code
+
+let env.package.graph.flow
+
+let env.package.graph.stand
+
+let env.package.graph.pen
+
+let env.package.graph.regroup
+
+let env.package.graph.graft.(number_of, set_number)
+
+let env.package.graph.rings
+
+let env.package.graph.number.(misses)
+
+// The caller found one way in, a jump from p, and gathered the loop.
+// Only the nonzero way of the test may lead back to h.
+let {pub} shift : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b p h stamp -> (
+    let last := flow.ending b h;
+    match code.operation b last with
+      | 24 when cells.load b (last + 4) = 1 -> match cells.load4 b (last + 6) with
+        | 0 -> match rings.is_member b (cells.load b (last + 10)) stamp with
+          | true  -> 0
+          | false -> comparison b p h (cells.load b (last + 2))
+        | _ -> 0
+      | _                                   -> 0
+  )
+
+let comparison : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b p h test -> (
+    let d := stand.definition b test;
+    match stand.is_operation b d 16 with
+      | false -> 0
+      | true  -> (
+        let i     := cells.load b (d + 2);
+        let limit := cells.load b (d + 4);
+        let slot  := i - flow.first_value b h;
+        match slot < cells.load b (flow.start b h) with
+          | false -> 0
+          | true  -> match stand.is_i32_literal b limit with
+            | false -> 0
+            | true  -> jumps b p h (slot * 2 + 6) (i, test, stand.word_of b limit)
+      )
+  )
+
+// There must be exactly two jumps, one to start and one to continue.
+let jumps : bytes -> u32 -> u32 -> u32 -> (u32, u32, u32) -> u32 :=
+  | b p h offset counter -> (
+    let a := rings.first_way b h;
+    match rings.next_way b a with
+      | 0 -> 0
+      | e -> match rings.next_way b e with
+        | 0 -> (
+          let u := rings.way_from b a;
+          let v := match u with
+            | _ when u = p -> rings.way_from b e
+            | _            -> u;
+          let first := flow.ending b p;
+          let last  := flow.ending b v;
+          match code.operation b last with
+            | 23 -> replace b first (cells.load b (first + offset))
+              (cells.load b (last + offset)) counter
+            | _  -> 0
+        )
+        | _ -> 0
+  )
+
+let advances : bytes -> u32 -> u32 -> bool :=
+  | b next i -> (
+    let d := stand.definition b next;
+    match stand.is_operation b d 1 with
+      | false -> false
+      | true  -> (
+        let x := cells.load b (d + 2);
+        let y := cells.load b (d + 4);
+        match true with
+          | _ when x = i -> one b y
+          | _ when y = i -> one b x
+          | _            -> false
+      )
+  )
+
+let one : bytes -> u32 -> bool :=
+  | b v -> match stand.is_i32_literal b v with
+    | true  -> stand.word_of b v = 1
+    | false -> false
+
+// From any start below the limit, i reaches it exactly. The number of rounds
+// left fits in a word even for a limit of 4294967295.
+let replace : bytes -> u32 -> u32 -> u32 -> (u32, u32, u32) -> u32 :=
+  | b jump start next (i, test, limit) -> match true with
+    | _ when misses (stand.is_i32_literal b start)  -> 0
+    | _ when misses (advances b next i)             -> 0
+    | _ when misses (stand.word_of b start < limit) -> 0
+    | _ when misses (regroup.read_once b next)      -> 0
+    | _ when misses (regroup.read_once b test)      -> 0
+    | _ when misses (regroup.read_twice b i)        -> 0
+    | _ -> (
+      let _    := stand.mark_hoists b;
+      let _    := stand.set b test i;
+      let step := stand.definition b next;
+      let _    := put (b, stand.settled_at b step, regroup.with_counter);
+      let _    := put (b, stand.settled_at b (jump + 2), regroup.with_counter);
+      1
+    )
+
+// A literal can start other counters too. Only this edge gets the new word.
+let {pub} initial : bytes -> u32 -> (u32, u32) :=
+  | b at -> (
+    let h     := cells.load b (at + 2);
+    let test  := cells.load b (flow.ending b h + 2);
+    let d     := stand.definition b test;
+    let i     := cells.load b (d + 2);
+    let limit := cells.load b (d + 4);
+    let place := at + 6 + 2 * (i - flow.first_value b h);
+    let first := cells.load b place;
+    (place, stand.word_of b limit - stand.word_of b first)
+  )
+
+// Either operand can be the literal one. The counter is the block input.
+let {pub} step : bytes -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | b at v to value -> (
+    let x := cells.load b (at + 2);
+    let y := cells.load b (at + 4);
+    let (i, one) := match stand.definition b x with
+      | 0 -> (x, y)
+      | _ -> (y, x);
+    let _ := set_number b v value;
+    (pen.three b 2 (number_of b i) (number_of b one) to, value + 1)
+  )

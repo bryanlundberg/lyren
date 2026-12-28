@@ -250,6 +250,12 @@ rounds. For `i < 3` there are at most three, even starting at zero. For
 `4294967292 < i` there are at most three, even starting at the greatest word.
 Neither loop can run the fast copy for four rounds. The pass leaves both alone.
 
+When the switch tests a count down to zero directly, one jump into the loop
+can supply a literal for that input. This also keeps the bound available when
+[`hoist`](reduction.md#a-counter-that-only-stops-the-loop) removes the comparison.
+With several ways in, a switch on entry or a computed count, the pass assumes
+the loop can run long enough.
+
 For four to seven possible rounds, the wide tests in front of the loop can
 cost more than the checks they save. The pass leaves checks to
 [`assured`](assured.md), which can ask a simpler question about a fixed limit.

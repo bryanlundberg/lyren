@@ -174,6 +174,28 @@ On Apple M5 heapsort takes 7.0 % fewer instructions, fannkuch-redux 6.4 % and sp
 2.0 %. The cycles stay the same within what two runs differ by. The literals take another
 9.8 % of heapsort, 6.8 % of nbody, 4.8 % of sieve and 4.8 % of fannkuch-redux.
 
+## A counter that only stops the loop
+
+In [remaining.lyr](remaining.lyr), `hoist` can take a comparison out of a loop.
+A jump into its header sets an i32 input i to a literal a. The header asks whether
+i is below a literal n, as unsigned words. Its switch sends zero out of the loop
+and takes the other way to continue. The only other jump to the header gives i + 1
+or 1 + i for that input. The loop may stop earlier on another test.
+
+For a < n the counter goes from a towards n without passing it. A word that
+starts at n − a and goes down by one reaches zero exactly when i would reach n,
+even at n = 2³² − 1. The switch can read this word directly. All other actions,
+including checks and earlier exits, stay in their old order. Both [ahead](ahead.lyr)
+and [abreast](abreast.lyr) recognise a count down to zero.
+
+Only the comparison and the step may read i. Only the switch may read the
+comparison, and only the jump may read the step. [regroup.lyr](regroup.lyr)
+counts readers up to three to distinguish two from more. The literal a may have
+other readers. [rewrite.lyr](rewrite.lyr) writes a new literal at the entry jump
+and changes just that argument. It asks `remaining.step` to write the subtraction
+with the block input on the left. See the
+[examples](../../tests/compiler/coda/graph/modules/remaining.coda).
+
 ## A value that few ways read
 
 A loop often computes what only the way out of it reads, such as the halves of a sum of 64
