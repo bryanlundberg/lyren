@@ -1,0 +1,215 @@
+// env.std.regex.sweep: the rest of the matches of a text in one pass, see README.md.
+//
+// A search can read far behind the end of its match, and the next one reads the same
+// bytes again: .*a|b looks for an a behind each b. A loop over all matches counts what
+// its searches have read in vain. If that is too much, one pass finds all matches that
+// are left. It holds for each way where its match has started and where the one before
+// has ended.
+let env.core.(
+  array.(slice, vec),
+  bool.(bool, false, true),
+  effect.(diverge, fail, state),
+  failure.(oom),
+  mem.(alloc, mut, provider, ref),
+  num.(u32, u64),
+  option.(none, option, some),
+  result.(err, ok),
+  text.(bytes),
+)
+let env.std.(
+  regex.code.(class_of, kind_before, kind_of),
+  regex.hits.(hit),
+  regex.states.(is_new, lead, machine, nowhere, tick),
+  vec,
+)
+
+// The searches of a loop may still read so many bytes in vain, or the match that ends at
+// an offset is the next one.
+let {pub} stage := (
+  | searching u64
+  | swept     u32
+)
+
+// links has what is known of the match that ends at an offset, from first on. now and
+// later are the ways at a place and at the next one, the best way first.
+let {pub} sweep := (
+  stage : stage,
+  first : u32,
+  links : vec link,
+  now   : vec way,
+  later : vec way
+)
+
+// Where a match starts and where the one before it ends. After the pass it is the one
+// behind it.
+let {pub} link := (
+  from  : u32,
+  other : u32
+)
+
+let {pub} way := (
+  step   : u32,
+  from   : u32,
+  before : u32
+)
+
+let {pub} sweep_in : provider -> sweep :=
+  | p ->
+    sweep (
+      stage := searching 0,
+      first := 0,
+      links := vec.empty_in p (),
+      now   := vec.empty_in p (),
+      later := vec.empty_in p ()
+    )
+
+// Another loop starts, whose searches may read so many bytes in vain.
+let {pub} start : u64 -> mut sweep -> () / state :=
+  | bytes s -> (
+    s.stage := searching bytes;
+    ()
+  )
+
+// A search has read so many bytes behind its match.
+let {pub} count : u32 -> mut sweep -> () / state :=
+  | vain s -> match s.stage with
+    | searching left when u64 vain ≤ left -> (
+      s.stage := searching (left - u64 vain);
+      ()
+    )
+    | searching _ -> (
+      s.stage := searching 0;
+      ()
+    )
+    | swept _     -> ()
+
+// The first match that is left from an offset on.
+let {pub} next : u32 -> mut sweep -> option hit / state, diverge :=
+  | at s -> match s.stage with
+    | searching _      -> none
+    | swept 0xffffffff -> none
+    | swept end -> (
+      let (from := from, other := other) := link_at (end - s.first) s.links;
+      s.stage := swept other;
+      match from < at with
+        | true  -> next at s
+        | false -> some (hit (from := from, to := end))
+    )
+
+let link_at : u32 -> ref (vec link) -> link :=
+  | place links when place < vec.len links -> links[place]
+  | _ _ -> link (from := 0, other := nowhere)
+
+// Find all matches from an offset on.
+let {pub} rest :
+  u32 -> bytes -> mut machine -> mut sweep -> () / alloc, fail oom, state, diverge :=
+  | at data m s -> (
+    s.first := at;
+    vec.truncate 0 s.links;
+    vec.truncate 0 s.now;
+    let last := pass at nowhere data m s.links s.now s.later;
+    s.stage := swept (turned at last nowhere s.links);
+    ()
+  )
+
+// Take the ways at an offset over the byte there. before is the end of the last match for
+// a way that has not started yet, which is the worst of all. It is the answer at the end
+// of the text.
+let pass :
+  u32 -> u32 -> bytes -> mut machine -> mut (vec link) -> mut (vec way) ->
+    mut (vec way) -> u32 / alloc, fail oom, state, diverge :=
+  | at before data m links now later -> (
+    let class := match at < slice.len data with
+      | true  -> class_of data[at] m.code
+      | false -> m.code.width - 1;
+    let sides := (kind_before at data m.code, kind_of class m.code);
+    let entry := m.code.entry;
+    vec.truncate 0 m.next;
+    vec.truncate 0 later;
+    tick m;
+    let ended := match go_all 0 sides class now m later with
+      | none when is_start at data ->
+        go (way (step := entry, from := at, before := before)) sides class m later
+      | found -> found;
+    let before := match ended with
+      | none -> (
+        push_link (link (from := at, other := nowhere)) links;
+        before
+      )
+      | some (step := _, from := from, before := other) -> (
+        push_link (link (from := from, other := other)) links;
+        tick m;
+        mark_next 0 m;
+        let _ := go (way (step := entry, from := at, before := at)) sides class m later;
+        at
+      );
+    match at < slice.len data with
+      | true  -> pass (at + 1) before data m links later now
+      | false -> before
+  )
+
+// No match starts within a character.
+let is_start : u32 -> bytes -> bool :=
+  | at data when at < slice.len data ∧ (data[at] & 192 = 128) -> false
+  | _ _ -> true
+
+// Take one way after another over a byte. The first one that is at the end of its match
+// is the answer, and what is behind it does not count any more.
+let go_all :
+  u32 -> (u32, u32) -> u32 -> ref (vec way) -> mut machine -> mut (vec way) ->
+    option way / alloc, fail oom, state, diverge :=
+  | n sides class now m later when n < vec.len now -> (
+    match go now[n] sides class m later with
+      | none  -> go_all (n + 1) sides class now m later
+      | found -> found
+  )
+  | _ _ _ _ _ _ -> none
+
+let go :
+  way -> (u32, u32) -> u32 -> mut machine -> mut (vec way) ->
+    option way / alloc, fail oom, state, diverge :=
+  | one sides class m later -> (
+    let ended := lead one.step sides class m;
+    keep_ways one m.next later;
+    match ended with
+      | true  -> some one
+      | false -> none
+  )
+
+// The steps that are new in the next state belong to this way.
+let keep_ways :
+  way -> ref (vec u32) -> mut (vec way) -> () / alloc, fail oom, state, diverge :=
+  | one steps later when vec.len later < vec.len steps -> (
+    let step := steps[vec.len later];
+    match vec.push (
+      way (step := step, from := one.from, before := one.before)
+    ) later with
+      | ok _  -> keep_ways one steps later
+      | err _ -> fail (oom ())
+  )
+  | _ _ _ -> ()
+
+let push_link : link -> mut (vec link) -> () / alloc, fail oom, state :=
+  | x links -> match vec.push x links with
+    | ok _  -> ()
+    | err _ -> fail (oom ())
+
+// The way that starts where a match has ended may go through the same steps once more.
+// Only what is in the next state stays there.
+let mark_next : u32 -> mut machine -> () / state, diverge :=
+  | n m when n < vec.len m.next -> (
+    let _ := is_new (m.next[n] + vec.len m.code.steps) m;
+    mark_next (n + 1) m
+  )
+  | _ _ -> ()
+
+// Let each link lead to the match behind it, from the last one on. The answer is the end
+// of the first one.
+let turned : u32 -> u32 -> u32 -> mut (vec link) -> u32 / state, diverge :=
+  | first end behind links when first ≤ end ∧ end - first < vec.len links -> (
+    let place := end - first;
+    let (from := from, other := other) := links[place];
+    links[place] := link (from := from, other := behind);
+    turned first other end links
+  )
+  | _ _ behind _ -> behind

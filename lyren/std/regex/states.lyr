@@ -119,11 +119,11 @@ let clear : u32 -> mut table -> () / alloc, fail oom, state, diverge :=
     vec.grow starts (| (_ : u32) -> unknown) t.rows
   )
 
-// The end of the first match from an offset on, or nowhere. Of those that start first it
-// is the one that an engine would find that tries one way after another. If it may not
-// start later, only a match at this offset counts.
+// The end of the first match from an offset on, or nowhere, and how far the search has
+// read. Of those that start first it is the one that an engine would find that tries one
+// way after another. If it may not start later, only a match at this offset counts.
 let {pub} end_from :
-  bool -> u32 -> bytes -> mut machine -> u32 / alloc, fail oom, state, diverge :=
+  bool -> u32 -> bytes -> mut machine -> (u32, u32) / alloc, fail oom, state, diverge :=
   | later at data m -> (
     let before := kind_before at data m.code;
     let start  := begin_forward later before m;
@@ -159,13 +159,14 @@ let started : u32 -> mut machine -> u32 / alloc, fail oom, state, diverge :=
   )
 
 let forward :
-  u32 -> u32 -> u32 -> bytes -> mut machine -> u32 / alloc, fail oom, state, diverge :=
+  u32 -> u32 -> u32 -> bytes -> mut machine ->
+    (u32, u32) / alloc, fail oom, state, diverge :=
   | here at last data m -> (
     let (here, at, last) := glide (vec.view m.code.bytes) (
       vec.view m.table.rows
     ) data here at last;
     match here with
-      | 0 -> last
+      | 0 -> (last, at)
       | _ -> (
         let class := match at < slice.len data with
           | true  -> class_of (byte_at at data) m.code
@@ -173,11 +174,11 @@ let forward :
         match step_forward here class m with
           | next when next < matched ∧ at < slice.len data ->
             forward next (at + 1) last data m
-          | next when next < matched -> last
+          | next when next < matched -> (last, at)
           | next when next < finished ∧ at < slice.len data ->
             forward (next - matched) (at + 1) at data m
-          | next when next < finished -> at
-          | _                         -> last
+          | next when next < finished -> (at,   at)
+          | _                         -> (last, at)
       )
   )
 
@@ -248,9 +249,7 @@ let made_forward : u32 -> u32 -> mut machine -> u32 / alloc, fail oom, state, di
         | 0 -> false
         | _ -> (
           put_word 0 (2 * kind_of class m.code + 1) m.next;
-          vec.truncate 0 m.todo;
-          push m.code.entry m.todo;
-          try_ways false sides class m
+          lead m.code.entry sides class m
         );
     match found with
       | true  -> put_word 0 (2 * kind_of class m.code) m.next
@@ -301,9 +300,7 @@ let try_all :
   u32 -> u32 -> (u32, u32) -> u32 -> mut machine ->
     bool / alloc, fail oom, state, diverge :=
   | n stop sides class m when n < stop -> (
-    vec.truncate 0 m.todo;
-    push (word_at n m.table.sets) m.todo;
-    match try_ways false sides class m with
+    match lead (word_at n m.table.sets) sides class m with
       | true when m.stops -> true
       | true  -> (
         let _ := try_all (n + 1) stop sides class m;
@@ -312,6 +309,15 @@ let try_all :
       | false -> try_all (n + 1) stop sides class m
   )
   | _ _ _ _ _ -> false
+
+// Follow a step to all that take this class. Those behind them are in next then.
+let {pub} lead :
+  u32 -> (u32, u32) -> u32 -> mut machine -> bool / alloc, fail oom, state, diverge :=
+  | n sides class m -> (
+    vec.truncate 0 m.todo;
+    push n m.todo;
+    try_ways false sides class m
+  )
 
 // Follow the last step to do and what it leads to, the first way first, up to the steps
 // that take a byte. One that takes this class leads into the next state.

@@ -251,8 +251,14 @@ class for each byte, so that bytes which no step tells apart are one.
 [states.lyr](states.lyr) has two machines. One goes forward from where the search
 starts and finds the end of the match. The other one goes backward from there and finds its
 start. So a search reads each byte at most twice, whatever the expression is: `(a|a)*b`
-takes no longer than `a*b`. A loop over all matches can still read the same bytes again
-and again: `.*a|b` looks for an `a` behind each `b`, and 100,000 times `b` take 8 seconds.
+takes no longer than `a*b`.
+
+A search can read far behind the end of its match, and the next one would read the same
+bytes again: `.*a|b` looks for an `a` behind each `b`. So `fold`, `split` and `replace`
+count what their searches have read in vain. Once that is more than four times the text,
+[sweep.lyr](sweep.lyr) finds the rest of the matches in one pass, with all ways side by
+side. The time of a loop over all matches therefore grows with the text and never with its
+square.
 
 What a machine can still do at a place is a state. It makes a state when a text first leads
 there and keeps the way to it in a table. After that a byte costs two loads. When the table
@@ -277,7 +283,7 @@ what is hard to say in a row:
 
 | Test | What it asks |
 | --- | --- |
-| [spec](spec.lyr) | Each function of the module |
+| [spec](spec.lyr) | Each function of the module, and how often a loop over all matches reads the text |
 | [forms_spec](forms_spec.lyr), [ways_spec](ways_spec.lyr) | 226 expressions with all matches of a text and all groups: what a form stands for, and which way wins |
 | [wrong_spec](wrong_spec.lyr) | What is wrong with a text that is no expression, and where |
 | [draws](../../../tests/next/regex/draws.lyr), [draws_back](../../../tests/next/regex/draws_back.lyr) | 1,200 drawn expressions with three texts each. Both engines find what Go finds, with groups, parts and replacements |
