@@ -25,8 +25,9 @@ A constructor applied to such locals, a tuple of them or a record written there 
 its type as well, so a pattern takes a rule apart in
 `map (| (id := _, level := l) -> l + bonus) (cons (first, nil))`, and so do `some`,
 `none`, `ok` and `err` of the prelude. Each argument after the first tells its type
-that way, so `olds` tells the first input of `f` in `zip_with f olds news`, see
-[INF.APP.114–126](../.x/tests/inference/application/constructions.lyr). A call of a
+that way, so `olds` tells the first input of `f` in `zip_with f olds news`, and
+`u32 0` the accumulator of `fold f (u32 0) rules`, see
+[INF.APP.114–126 and 138](../.x/tests/inference/application/constructions.lyr). A call of a
 function whose check has ended gives its result from what its arguments tell, so for
 `rules : list rule` the pattern takes a rule apart in
 `map (| (id := _, level := l) -> l) (keep p rules)`, and so does a call of a local
