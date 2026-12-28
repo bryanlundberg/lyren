@@ -1,0 +1,88 @@
+// A series of guide pages, each around programs that a reader can run. The programs and
+// the transcript of their answers stand in one folder below site/guide/examples.
+let env.core.effect.(log)
+let env.core.mem.(ref)
+let env.core.option.(none, some)
+let env.core.text.(str, string)
+let env.std.fs
+let env.std.option
+let env.std.result
+let env.std.testing
+let env.std.testing.(it)
+let env.std.text
+
+// Both languages of one page, as page "proofs" "proof" "number" for proof-number.en.md.
+let {pub} page : str -> str -> str -> () / (fs.read, testing.ended, log) :=
+  | folder series name -> (
+    let record   := read "examples/${folder}/transcript.txt";
+    let programs := text.lines (joined folder) "" (string.view record);
+    with (it "the English page about ${name} agrees") (
+      let page := read "${series}-${name}.en.md";
+      agrees (string.view programs) (string.view record) (string.view page)
+    );
+    with (it "the Japanese page about ${name} agrees") (
+      let page := read "${series}-${name}.ja.md";
+      agrees (string.view programs) (string.view record) (string.view page)
+    )
+  )
+
+let agrees : str -> str -> str -> () / (testing.missed, fs.read) :=
+  | programs record page -> (
+    text.split "```" (compared programs record) () page;
+    text.lines typed () page
+  )
+
+// What stands between two fences is a block, which starts with its language, or prose.
+let compared : str -> str -> () -> str -> () / testing.missed :=
+  | programs record () piece -> match text.cut "\n" piece with
+    | some ("lyren", program) -> shown program programs
+    | some ("sh",    command) -> shown (ran command) record
+    | some ("text",  answer)  -> shown answer record
+    | _                       -> ()
+
+let shown : str -> str -> () / testing.missed :=
+  | block known when text.has block known -> ()
+  | block _ -> testing.missed ("only the page has ${block}", "a file with it")
+
+// The transcript writes a command without the name lyr.
+let ran : str -> str :=
+  | command -> match text.cut "lyr " command with
+    | some ("", rest) -> rest
+    | _               -> command
+
+// The programs that the commands of the transcript name, one behind the other. A command
+// ends with its program.
+let joined : str -> string -> str -> string / fs.read :=
+  | folder before line -> match (text.drop_start "$ " line, text.cut_last " " line) with
+    | (some _, some (_, name)) -> "${before}${read "examples/${folder}/${name}"}\n"
+    | _                        -> before
+
+// A row of a table that starts with a function, as | `option.map` | `its type` | …, has
+// the type that the source of the module declares.
+let typed : () -> str -> () / (testing.missed, fs.read) :=
+  | () line ->
+    match text.drop_start "| `" line |> option.and_then (text.cut "` | `") with
+      | none -> ()
+      | some (name, rest) -> match (text.cut "." name, text.cut "` |" rest) with
+        | (some (module, word), some (type, _)) -> (
+          let source := read_module module;
+          let plain  := text.words spaced "" (string.view source);
+          let wanted := "let {pub} ${word} : ${type} :=";
+          shown (string.view wanted) (string.view plain)
+        )
+        | _                                     -> ()
+
+let spaced : string -> str -> string :=
+  | before word -> "${before} ${word}"
+
+let read_module : str -> string / fs.read :=
+  | name -> from_root "lyren/std/next/${name}.lyr"
+
+let read : string -> string / fs.read :=
+  | path -> from_root "site/guide/${path}"
+
+let from_root : string -> string / fs.read :=
+  | path -> (
+    let place := "../../../${path}";
+    fs.read_to_string (ref place) |> result.or_value "no ${path}"
+  )

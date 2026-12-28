@@ -10,6 +10,8 @@ The [module resolver](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/bui
 
 ## option and result for missing values {#results}
 
+New to these two? [When a value may be missing](/learn/std-option/) builds a small clock with them.
+
 Use [option.map](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/std/next/option.lyr) to transform a present value and `option.and_then` when the next operation can itself return `none`. In [option_effects.lyr](https://github.com/ubugeeei-prod/lyren/blob/main/tests/next/option_effects.lyr), `some 3` reaches the transformation and the predicate. For `none`, `or_else` calls a fallback that supplies `some 7`. The [log](https://github.com/ubugeeei-prod/lyren/blob/main/tests/next/transcript.txt) shows a single fallback call and a total of 10.
 
 When absence needs an explanation, [result.from_option](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/std/next/result.lyr) takes the cause first. `result.and_then` passes an `err` through and skips the next operation. Use `result.map_err` to change how the caller sees that cause. A function with a `fail` effect can be handled with `with attempt`, as in [failures.lyr](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/compiler/examples/next/failures.lyr).
