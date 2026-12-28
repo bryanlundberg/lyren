@@ -135,7 +135,8 @@ have the rules for [guards and patterns](guards.md) and for
   `f64 0.1 + 0.2`, by [chapter 15](../.x/spec/15-numeric.md#floating-semantics),
   and `f64 1.5 + f32 2.5` is a type error at the right operand. A shared loan of
   a number is an operand like the number, by
-  [chapter 26](../.x/spec/26-destruction.md#numbers-behind-a-loan). An operand
+  [chapter 26](../.x/spec/26-destruction.md#values-behind-a-loan), and so is one of a
+  truth value, a character or a text where that value could stand. An operand
   of any other type is unsupported. The
   [reference evaluator](../interpret/operators.md) runs these at every
   width, so `u8 255 + u8 1` returns 0, as row judgments_wrap says,

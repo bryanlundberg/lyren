@@ -554,10 +554,6 @@ tuples in Python. An order of teams does not compare
   checker and evaluator disagree.
 - **Functions that run once.** `constant file` gives up the file on its first call.
   The checker does not count calls yet, so a second call ends with `N37`.
-- **Texts and truth values behind a loan.** The test of `filter` and the look of `tap`
-  get a loan. An operator and a hole of a text read a number through it, as in
-  `option.filter (| (n : ref u32) -> n < 10)`. They do not read a `ref string` or a
-  `ref bool` yet. A field of a record reads as usual, as in `grown` above.
 - **A container as a value.** The [design](../functional_focus.md) puts `map` and
   the proofs of its laws into one record over `f`. The checker reads no record
   with a parameter of the kind `type -> type`, and no field whose type has

@@ -60,7 +60,7 @@ place of the form, as `unsupported type@40`. The writer never guesses.
 A call in last position stays one, so C0 makes a loop of it.
 
 Either operand of a `checked` or `overflowing` operation can be a
-[shared loan](../.x/spec/26-destruction.md#numbers-behind-a-loan). The checker
+[shared loan](../.x/spec/26-destruction.md#values-behind-a-loan). The checker
 establishes the common number type. The writer passes the word to the helper
 once per operand. The [loan cases](../../tests/compiler/modules/cases/values.txt) use the
 [suite 67 format](../../tests/compiler/modules/README.md) to check the last
