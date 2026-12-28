@@ -61,11 +61,11 @@ match x with
 
 ## Grammar
 
-A source that starts with `let` is a unit of declarations. Any other
-source is one standalone expression. Two choices depend on spacing: a
-bracket indexes the operand it touches (rule 14), and columns separate the
-steps of a [block](#blocks). No other line break or indentation selects a
-parse.
+A source that starts with `let`, perhaps behind error tokens, is a unit of
+declarations that keeps those tokens as junk. Any other source is one
+standalone expression. Two choices depend on spacing: a bracket indexes the
+operand it touches (rule 14), and columns separate the steps of a
+[block](#blocks). No other line break or indentation selects a parse.
 
 ```text
 unit        = declaration+
