@@ -9,7 +9,7 @@
 let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
 let env.s0.io.(read, write)
-let env.s0.mem.(alloc, bytes, get, put, size)
+let env.s0.mem.(alloc, bytes, get, put, size, slack)
 
 // Verdict detail code for `unsupported entry@<offset>` (beyond report.lyr's 1..13).
 let missing_entry := 14
@@ -424,11 +424,93 @@ let inst_decl_is_poly_cached : bytes -> bytes -> u32 -> bool :=
   | e f decl -> match decl < elaborate_declaration_limit with
     | false -> inst_decl_is_poly e decl
     | true  -> (
-      let addr := inst_base + inst_decl_q_pos + decl;
-      match get (f, addr) / 2 % 4 with
-        | 1 -> false
-        | 2 -> true
-        | _ -> inst_store_decl_flag e f addr (inst_decl_is_poly e decl) 2
+      let addr  := inst_base + inst_decl_q_pos + decl;
+      let flags := get (f, addr);
+      match flags / 2 % 4 with
+        | 1 -> inst_poly_hit e decl (flags / 32) false
+        | 2 -> inst_poly_hit e decl (flags / 32) true
+        | _ -> inst_store_poly_flag e f decl addr (inst_decl_is_poly e decl)
+    )
+
+let inst_poly_hit : bytes -> u32 -> u32 -> bool -> bool :=
+  | e decl need res -> match need with
+    | 0 -> res
+    | _ -> match true with
+      | _ when elaborate_failed e -> inst_decl_is_poly e decl
+      | _ when load_word e 40 + (need - 1) * 4 < elaborate_depth_limit ->
+        match slack () < walk_reserve + need * 512 with
+          | true  -> inst_decl_is_poly e decl
+          | false -> res
+      | _ -> inst_decl_is_poly e decl
+
+let inst_store_poly_flag : bytes -> bytes -> u32 -> u32 -> bool -> bool :=
+  | e f decl addr res -> (
+    let _ := match true with
+      | _ when elaborate_failed e -> 0
+      | _ when declaration_kind e decl = 2 -> match res with
+        | true  -> 0
+        | false -> (
+          let need := coda_closed_depth e (declaration_type e decl) 0;
+          match need < 7 with
+            | false -> 0
+            | true  -> put (f, addr, get (f, addr) + 2 + need * 32)
+        )
+      | _ -> (
+        let bit := match res with
+          | true  -> 4
+          | false -> 2;
+        put (f, addr, get (f, addr) + bit)
+      );
+    res
+  )
+
+// Maximum 1-based depth (capped at 7) that coda_type_has_open reaches on a
+// closed type. Returns 0 when ty resolves to 0.
+let coda_closed_depth : bytes -> u32 -> u32 -> u32 :=
+  | e ty level -> (
+    let t := resolve e ty;
+    match true with
+      | _ when t = 0     -> 0
+      | _ when 6 < level -> 7
+      | _ -> (
+        let here := level + 1;
+        let kind := type_kind e t;
+        match kind with
+          | 46 -> larger here (coda_closed_depth e (type_first e t) here)
+          | _ when opposite (holds_part kind) -> here
+          | _                                 -> coda_closed_parts_depth e t kind here
+      )
+  )
+
+let coda_closed_parts_depth : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | e t kind here -> (
+    let d1 := match type_first e t with
+      | 0     -> here
+      | first -> larger here (coda_closed_depth e first here);
+    let eff_word := match kind = 10 with
+      | true  -> type_effects e t
+      | false -> match kind = 14 with
+        | true  -> type_effects e t
+        | false -> 0;
+    let d2 := match eff_word with
+      | 0 -> d1
+      | _ -> larger d1 (coda_eff_names_depth e (names_of eff_word) here);
+    match holds_second kind with
+      | false -> d2
+      | true  -> match type_second e t with
+        | 0      -> d2
+        | second -> larger d2 (coda_closed_depth e second here)
+  )
+
+let coda_eff_names_depth : bytes -> u32 -> u32 -> u32 :=
+  | e names here -> match names with
+    | 0 -> here
+    | _ -> (
+      let name := first_name e names;
+      let d    := match is_payload name with
+        | true  -> larger here (coda_closed_depth e (named_payload name) here)
+        | false -> here;
+      larger d (coda_eff_names_depth e (later_names e names) here)
     )
 
 let inst_decl_takes_fail_cached : bytes -> bytes -> u32 -> bool :=
