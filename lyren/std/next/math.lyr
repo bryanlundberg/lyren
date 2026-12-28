@@ -9,8 +9,8 @@
 // Each error stays below one unit in the last place, and mostly close to the half
 // that rounding costs. The README lists what was measured.
 let env.core.(
-  arith.(bits, div, ieee),
-  num.(f64, i32, i64, u32),
+  arith.(bits, div, ieee, mod),
+  num.(f64, i32, u32, u64),
   option.(none, option, some),
   simd.(simd),
 )
@@ -61,27 +61,34 @@ let {pub} remainder : f64 -> f64 -> f64 :=
   | y x -> match size y with
     | _ when infinite ≤ size x -> nothing
     | b when infinite ≤ b      -> x
+    | b when size x < b        -> x
     | b when 0 < b             -> x |> left_over (f64.split b)
     | _                        -> nothing
 
 let left_over : option (f64, i32) -> f64 -> f64 :=
   | y x -> match (y, f64.split x) with
     | (some (b, n), some (a, m)) when n ≤ m ->
-      left (u32 (m - n & 4095)) b (size a)
+      left (u32 (m - n & 4095)) (digits b) (digits a)
+        |> fraction
         |> f64.scale n
         |> like x
     | _                                     -> x
 
-// The remainder of a * 2^n by b, for digits a and b.
-let left : u32 -> f64 -> f64 -> f64 :=
-  | n b a -> match n with
-    | 0 -> lowered b a
-    | _ -> left (n - 1) b (2 * lowered b a)
+let digits : f64 -> u64 :=
+  | x -> (bits.u64 x & 0xfffffffffffff) + 0x10000000000000
 
-let lowered : f64 -> f64 -> f64 :=
-  | b a -> match a with
-    | _ when a < b -> a
-    | _            -> a - b
+// Each residue has at most 53 bits, leaving room for eleven more in a word.
+let left : u32 -> u64 -> u64 -> u64 :=
+  | _ _ 0 -> 0
+  | n b a when 11 < n ∧ 0 < b -> left (n - 11) b (mod (a << 11) b)
+  | n b a when n ≤ 11 ∧ 0 < b -> mod (a << n) b
+  | _ _ _ -> 0
+
+// Put the low 52 bits after the point, removing the implicit one if needed.
+let fraction : u64 -> f64 :=
+  | n -> match n with
+    | _ when n < 0x10000000000000 -> bits.f64 (0x3ff0000000000000 + n) - 1
+    | _                           -> bits.f64 (0x3fe0000000000000 + n)
 
 // The square root, rounded to nearest.
 let {pub} sqrt : f64 -> f64 :=
@@ -90,23 +97,29 @@ let {pub} sqrt : f64 -> f64 :=
 // The cube root, which has the sign of x.
 let {pub} cbrt : f64 -> f64 :=
   | x -> match f64.split x with
-    | some (a, n) ->
-      cube_root (size a * two_to (n - 3 * third n))
-        |> f64.scale (third n)
+    | some (a, n) -> (
+      let k := third n;
+      let m := size a * two_to (n - 3 * k);
+      cube_root m
+        |> f64.scale k
         |> like x
+    )
     | none -> x
 
-// The cube root of a number from 1 up to 8, by three steps of Halley.
+// On [1, 8), the exponent and fraction together approximate a logarithm.
+// Restore two thirds of the exponent bias, less 1/32 to centre the error.
 let cube_root : f64 -> f64 :=
   | m ->
-    0.9 + m / 7
-      |> closer m
+    bits.f64 (div (bits.u64 m) 3 + 0x2a9f800000000000)
       |> closer m
       |> closer m
       |> cube_settled m
 
 let closer : f64 -> f64 -> f64 :=
-  | m c -> c - c * ((c * c * c - m) / (2 * c * c * c + m))
+  | m c -> (
+    let p := c * c * c;
+    c - c * ((p - m) / (2 * p + m))
+  )
 
 let cube_settled : f64 -> f64 -> f64 :=
   | m c -> (
@@ -114,12 +127,12 @@ let cube_settled : f64 -> f64 -> f64 :=
     c + wide.near rest / (3 * c * c)
   )
 
-// 2^n for the n that an f64 has exactly.
+// 2^n for -1022 ≤ n ≤ 1023.
 let two_to : i32 -> f64 :=
-  | n -> f64.scale n 1
+  | n -> bits.f64 (u64 (n + 1023 & 2047) << 52)
 
 let third : i32 -> i32 :=
-  | n -> i32 (div (u32 (n + 3072 & 8191)) 3 & 4095) - 1024
+  | n -> i32 ((u32 (n + 3072 & 8191) * 0xaaab) >> 17) - 1024
 
 // The length of the way to the point (x, y). It is right also where the square of x
 // or y would be too great or too small, and infinite beside a NaN too if the other
@@ -131,6 +144,7 @@ let {pub} hypot : f64 -> f64 -> f64 :=
     | a                 -> longer a (size y)
 
 let longer : f64 -> f64 -> f64 :=
+  | a b when 0x1p-400 ≤ a ∧ a ≤ 0x1p400 -> leg a b |> wide.near
   | a b -> match f64.split a with
     | some (c, n) ->
       f64.scale (0 - n) b
@@ -146,78 +160,87 @@ let {pub} exp : f64 -> f64 :=
   | x -> match x with
     | _ when 710 < x    -> infinite
     | _ when x < (-746) -> 0
-    | _ when x ≤ 710    -> power_of (x, 0)
+    | _ when x ≤ 710    -> exponential 0 (x, 0)
     | _                 -> x
 
-// e^x for a pair between -746 and 710.
-let power_of : (f64, f64) -> f64 :=
-  | x -> (
-    let n := halvings x;
-    let r := reduced n x;
+// Taking half before scaling keeps sinh and cosh finite past the limit of exp.
+let exponential : i32 -> (f64, f64) -> f64 :=
+  | offset (x, y) -> (
+    let t := sixteenths x;
+    let n := exponent t;
+    let p := reduced t (x, y);
+    wide.rounded (n + offset) p
+  )
+
+// Adding 1.5 * 2^52 rounds to a whole number and leaves its low bits in place.
+let sixteenths : f64 -> f64 :=
+  | x -> x * 0x1.71547652b82fep4 + 0x1.8p52
+
+let exponent : f64 -> i32 :=
+  | t -> i32 ((bits.u64 t + 32776 & 65535) >> 4) - 2048
+
+// t encodes 16 * n + j with -8 ≤ j < 8. The first product is exact even
+// for the largest n, since the multiplier still has at most fifteen significant bits.
+let reduced : f64 -> (f64, f64) -> (f64, f64) :=
+  | t x -> (
+    let k := (t - 0x1.8p52) * 0.0625;
+    let r := x |> wide.less (ln2_times k);
     let p := rise r;
-    let y := wide.plus (1, 0) p;
-    wide.rounded n y
+    let c := factor (u32 (bits.u64 t + 8 & 15));
+    wide.plus c (wide.times c p)
   )
 
-// The n for which x lies nearest to n times the logarithm of 2.
-let halvings : (f64, f64) -> i32 :=
-  | (x, _) -> as_i32 (round (x * 0x1.71547652b82fep+0))
+// 2^(j/16) rounded to nearest and the rounded residual.
+let factor : u32 -> (f64, f64) :=
+  | i -> match i with
+    | 0  -> (0x1.6a09e667f3bcdp-1, -0x1.bdd3413b26456p-55)
+    | 1  -> (0x1.7a11473eb0187p-1, -0x1.41577ee04992fp-56)
+    | 2  -> (0x1.8ace5422aa0dbp-1, 0x1.6e9f156864b27p-55)
+    | 3  -> (0x1.9c49182a3f090p-1, 0x1.c7c46b071f2bep-57)
+    | 4  -> (0x1.ae89f995ad3adp-1, 0x1.7a1cd345dcc81p-55)
+    | 5  -> (0x1.c199bdd85529cp-1, 0x1.11065895048ddp-56)
+    | 6  -> (0x1.d5818dcfba487p-1, 0x1.2ed02d75b3707p-56)
+    | 7  -> (0x1.ea4afa2a490dap-1, -0x1.e9c23179c2893p-55)
+    | 8  -> (1, 0)
+    | 9  -> (0x1.0b5586cf9890fp+0, 0x1.8a62e4adc610bp-54)
+    | 10 -> (0x1.172b83c7d517bp+0, -0x1.19041b9d78a76p-55)
+    | 11 -> (0x1.2387a6e756238p+0, 0x1.9b07eb6c70573p-54)
+    | 12 -> (0x1.306fe0a31b715p+0, 0x1.6f46ad23182e4p-55)
+    | 13 -> (0x1.3dea64c123422p+0, 0x1.ada0911f09ebcp-55)
+    | 14 -> (0x1.4bfdad5362a27p+0, 0x1.d4397afec42e2p-56)
+    | _  -> (0x1.5ab07dd485429p+0, 0x1.6324c054647adp-54)
 
-// A whole number below 2048 in size.
-let as_i32 : f64 -> i32 :=
-  | x -> i32 (bits.u64 (x + 0x1.8p52) + 2048 & 4095) - 2048
-
-// What is left of x without n times the logarithm of 2, at most 0.35 in size.
-let reduced : i32 -> (f64, f64) -> (f64, f64) :=
-  | n x -> (
-    let t := ln2_times (of_i32 n);
-    x |> wide.less t
-  )
-
-// n times the logarithm of 2, whose first two parts have 42 bits each, so that
-// their products are exact.
+// n times the logarithm of 2, whose first two parts have at most 38 bits.
+// Their products with a 15-bit multiplier are exact.
 let ln2_times : f64 -> (f64, f64) :=
   | n ->
-    wide.sum (n * 0x1.62e42fefa38p-1) (
-      n * 0x1.ef35793c76p-45 + n * 0x1.cc01f97b57a08p-87
-    )
+    wide.sum (n * 0x1.62e42fefap-1) (n * 0x1.cf79abc9ep-40 + n * 0x1.d9cc01f97b578p-79)
 
-let of_i32 : i32 -> f64 :=
-  | n -> f64.of_i64 (i64 n)
-
-// e^r - 1 for a small r: Taylor's series up to r^17 / 17!, the first terms in pairs.
+// |r| ≤ ln(2)/32. Keep the first terms in pairs, including for expm1 near zero.
 let rise : (f64, f64) -> (f64, f64) :=
   | r -> (
-    let tail := rise_tail (wide.near r);
-    let s5   := (tail, 0) |> wide.step r (0x1.1111111111111p-7, 0x1.1111111111111p-63);
-    let s4   := s5 |> wide.step r (0x1.5555555555555p-5, 0x1.5555555555555p-59);
-    let s3   := s4 |> wide.step r (0x1.5555555555555p-3, 0x1.5555555555555p-57);
-    let s2   := s3 |> wide.step r (0.5, 0);
-    let s1   := s2 |> wide.step r (1, 0);
-    s1 |> wide.times r
+    let t    := wide.near r;
+    let tail :=
+      0x1.71de3a556c734p-19
+        |> onto t 0x1.a01a01a01a01ap-16
+        |> onto t 0x1.a01a01a01a01ap-13
+        |> onto t 0x1.6c16c16c16c17p-10
+        |> onto t 0x1.1111111111111p-7
+        |> onto t 0x1.5555555555555p-5;
+    let s := (tail, 0) |> step r (0x1.5555555555555p-3, 0x1.5555555555555p-57);
+    s
+      |> step r (0.5, 0)
+      |> step r (1, 0)
+      |> wide.times r
   )
 
-let rise_tail : f64 -> f64 :=
-  | r -> (
-    let s1 :=
-      0x1.952c77030ad4ap-49
-        |> onto r 0x1.ae7f3e733b81fp-45
-        |> onto r 0x1.ae7f3e733b81fp-41
-        |> onto r 0x1.93974a8c07c9dp-37;
-    let s2 :=
-      s1
-        |> onto r 0x1.6124613a86d09p-33
-        |> onto r 0x1.1eed8eff8d898p-29
-        |> onto r 0x1.ae64567f544e4p-26;
-    let s3 :=
-      s2
-        |> onto r 0x1.27e4fb7789f5cp-22
-        |> onto r 0x1.71de3a556c734p-19
-        |> onto r 0x1.a01a01a01a01ap-16;
-    s3
-      |> onto r 0x1.a01a01a01a01ap-13
-      |> onto r 0x1.6c16c16c16c17p-10
-  )
+// In both series the coefficient dominates the product. FastTwoSum therefore
+// leaves the addition error in the low part without renormalising each step.
+let step : (f64, f64) -> (f64, f64) -> (f64, f64) -> (f64, f64) :=
+  | (x, y) (c, d) (a, b) -> added c (d + (x * b + y * a)) (wide.product x a)
+
+let added : f64 -> f64 -> (f64, f64) -> (f64, f64) :=
+  | c d (p, q) -> (c + p, p - (c + p - c) + (q + d))
 
 let onto : f64 -> f64 -> f64 -> f64 :=
   | r c s -> c + r * s
@@ -232,13 +255,13 @@ let {pub} expm1 : f64 -> f64 :=
 
 // e^x - 1 for a pair below 50 in size.
 let less_one : (f64, f64) -> (f64, f64) :=
-  | x -> (
-    let n := halvings x;
-    let c := f64.scale n 1;
-    let r := reduced n x;
-    let p := rise r;
-    wide.plus (wide.sum c (-1)) (wide.by c p)
-  )
+  | (x, y) -> match sixteenths x with
+    | t when ieee.equal t 0x1.8p52 -> rise (x, y)
+    | t -> (
+      let c := two_to (exponent t);
+      let p := reduced t (x, y);
+      wide.by c p |> wide.less (1, 0)
+    )
 
 // The logarithm of x to the base e, to the base 2 and to the base 10. It is
 // infinite for a zero and NaN below.
@@ -252,11 +275,15 @@ let log_of : (f64, f64) -> (f64, f64) :=
   | (x, y) -> match f64.split x with
     | some (a, n) -> (
       let k := n + shift a;
-      let z := f64.scale (0 - k) y;
+      let z := scaled_low k y;
       let c := centered a;
       log_scaled k z c
     )
     | none -> (x, y)
+
+let scaled_low : i32 -> f64 -> f64 :=
+  | k y when ieee.equal y 0 -> 0
+  | k y -> f64.scale (0 - k) y
 
 // Digits from 1 up to 2 come closest to 1 as they are or halved.
 let shift : f64 -> i32 :=
@@ -271,31 +298,43 @@ let centered : f64 -> f64 :=
 
 let log_scaled : i32 -> f64 -> f64 -> (f64, f64) :=
   | n y a -> (
-    let u := wide.sum a (-1) |> wide.plus (y, 0);
+    let u := wide.sum (a - 1) y;
     let s := log_near u;
     let m := of_i32 n;
     let t := ln2_times m;
     wide.plus t s
   )
 
+let of_i32 : i32 -> f64 :=
+  | n -> bits.f64 (u64 (n + 2048 & 4095) + 0x4330000000000000) - 0x1.00000000008p52
+
 // The logarithm of 1 + u for a u from -0.293 to 0.415 is twice the inverse
 // hyperbolic tangent of u / (2 + u), whose series runs up to the 29th power.
 let log_near : (f64, f64) -> (f64, f64) :=
-  | u -> (
-    let t := wide.plus (2, 0) u;
-    let s := u |> wide.over t;
+  | (x, y) -> (
+    let s := ratio x y (wide.sum 2 x);
     let z := wide.times s s;
     let c := log_series z;
-    let y := c |> wide.times s;
-    wide.by 2 y
+    let v := c |> wide.times s;
+    wide.by 2 v
+  )
+
+// Recover the division error from the exact product. The same low part y
+// occurs in the numerator and denominator.
+let ratio : f64 -> f64 -> (f64, f64) -> (f64, f64) :=
+  | x y (a, b) -> (
+    let q   := x / a;
+    let low := q * (b + y);
+    match wide.product q a with
+      | (p, r) -> (q, (x - p + (y - r - low)) / a)
   )
 
 let log_series : (f64, f64) -> (f64, f64) :=
   | z -> (
     let tail := log_tail (wide.near z);
-    let s2   := (tail, 0) |> wide.step z (0x1.999999999999ap-3, -0x1.999999999999ap-57);
-    let s1   := s2 |> wide.step z (0x1.5555555555555p-2, 0x1.5555555555555p-56);
-    s1 |> wide.step z (1, 0)
+    let s2   := (tail, 0) |> step z (0x1.999999999999ap-3, -0x1.999999999999ap-57);
+    let s1   := s2 |> step z (0x1.5555555555555p-2, 0x1.5555555555555p-56);
+    s1 |> step z (1, 0)
   )
 
 let log_tail : f64 -> f64 :=
@@ -334,7 +373,7 @@ let {pub} log2 : f64 -> f64 :=
 
 let twos : f64 -> f64 -> f64 :=
   | n a -> (
-    let l := log_near (wide.sum a (-1));
+    let l := log_near (a - 1, 0);
     let y := l |> wide.times (0x1.71547652b82fep+0, 0x1.777d0ffda0d24p-56);
     y
       |> wide.plus (n, 0)
@@ -367,8 +406,11 @@ let log_above : (f64, f64) -> (f64, f64) :=
 // x to the power of y, as in x |> power y. A number below zero has whole powers
 // only, and anything to the power of 0 is 1.
 let {pub} power : f64 -> f64 -> f64 :=
+  | y x when ieee.equal y 0 -> 1
+  | y x when ieee.equal y 1 -> x
+  | y x when ieee.equal y 2 -> x * x
+  | y x when 0 < x          -> raised 1 y x
   | y x -> match parity_of y with
-    | _ when ieee.equal y 0 -> 1
     | broken when (x < 0) ∧ (size x < infinite) -> nothing
     | odd -> raised (like x 1) y (size x)
     | _   -> raised 1 y (size x)
@@ -385,23 +427,16 @@ let parity_of_half : f64 -> parity :=
 
 // s * a^y for an a that is not below zero.
 let raised : f64 -> f64 -> f64 -> f64 :=
-  | s y a -> (
-    let l := log a;
-    match y * l with
-      | _ when ieee.equal a 1 -> s
-      | h when 710 < h        -> s * infinite
-      | h when h < -746       -> s * 0
-      | h when h ≤ 710        -> raised_near s y a
-      | h -> h
-  )
-
-let raised_near : f64 -> f64 -> f64 -> f64 :=
-  | s y a -> (
+  | s y a when ieee.equal a 1 -> s
+  | s y a when 0 < a ∧ a < infinite -> (
     let l := log_of (a, 0);
-    let x := wide.times (y, 0) l;
-    let z := power_of x;
-    s * z
+    match y * wide.near l with
+      | h when 710 < h  -> s * infinite
+      | h when h < -746 -> s * 0
+      | h when h ≤ 710  -> s * exponential 0 (wide.times (y, 0) l)
+      | h               -> h
   )
+  | s y a -> s * exp (y * log_edge a)
 
 let parity := (
   | odd
@@ -434,13 +469,7 @@ let odd_half : (f64, f64) -> f64 :=
   )
 
 let half_power : f64 -> f64 :=
-  | a -> (
-    let n := halvings (a, 0);
-    let r := reduced n (a, 0);
-    let p := rise r;
-    let y := wide.plus (1, 0) p;
-    wide.rounded (n - 1) y
-  )
+  | a -> exponential (-1) (a, 0)
 
 let {pub} cosh : f64 -> f64 :=
   | x -> match size x with
