@@ -54,7 +54,7 @@ stop` in [fragments.lyr](fragments.lyr) appends the text of the fragment
 from `from` to `stop` of the string token from `start` to `end` to `out`.
 
 ```lyren
-let title : str -> str -> str -> bytes :=
+let title : str -> str -> str -> string :=
   | id name law -> """
     ${id}: ${name}
       law ${law}
@@ -65,8 +65,10 @@ let main :=
 ```
 
 Here the four fragments read empty, `: `, LF with two spaces and `law `,
-and empty again. The [reference evaluator](../interpret/) renders each
-hole between them, so this run gives
+and empty again. A literal with holes makes a new `string`, as chapter 14
+says, so `title` gives one, and with `bytes` the checker refuses it. The
+[reference evaluator](../interpret/) renders each hole between the
+fragments, so this run gives
 `"R220: Holes\n  law A hole renders its value."`, and the checker rejects
 the unit if `title` takes `220` in place of its first text.
 
