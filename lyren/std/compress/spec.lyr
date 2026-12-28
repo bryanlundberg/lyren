@@ -6,7 +6,7 @@ let env.core.(
   bool.(false, true),
   effect.(attempt, fail, state),
   failure.(oom),
-  mem.(alloc, arena, mut, ref),
+  mem.(alloc, arena, mut, ref, stack),
   num.(u8, u32),
   option.(none, some),
   result.(err, ok),
@@ -15,7 +15,7 @@ let env.core.(
 let env.std.(
   checksum.crc32, compress.deflate,
   compress.deflate.(cut, damaged, flaw, too_large),
-  encoding.hex,
+  compress.huffman, encoding.hex,
   encoding.hex.(lower),
   text,
   testing.(expect, it, missed, suite),
@@ -39,6 +39,11 @@ let main :=
     with (
       it "copies from 32768 bytes back"
     ) (expect (read sum 33026 farthest) "1969552505");
+    with (it "copies overlapping runs and long non-overlapping matches") (
+      expect (read sum 375        overlap_rle) "2803402220";
+      expect (read sum 519        long_copy)   "3196827036";
+      expect (read sum 4294967295 overlap_rle) "2803402220"
+    );
     with (it "stops at the limit") (
       within 5     plain      "too large";
       within 25    rose       "too large";
@@ -156,6 +161,11 @@ let main :=
       refused "4b043e000000";
       // A copy from before the start.
       refused "4b044200"
+    );
+    with (it "clears reused huffman tables over 288 symbols") (
+      let reused := rebuilt_oversized ();
+      let fresh  := fresh_oversized ();
+      expect reused fresh
     )
   )
 
@@ -187,6 +197,18 @@ let numbers_made := (
 
 let long :=
   "05e0819224499224c97e2b128b9a4756cfdefb7f00008007dabdeff7f7efbffffddffffbfffe7fff7f"
+
+let overlap_rle := "73741cf1c0c91917747175c385dc3d3cbd70616f1f5f3fff80407c1400"
+
+let long_copy   := string.view long_copy_made
+
+let long_copy_made := (
+  let a := "5350545256515553d7d0d4d2d6d1d5d33730343236313533b7b0b4b2b6b1b5b377707472";
+  let b := "76717573f7f0f4f2f6f1f5f30f080c0a0e090d0b8f888c8a8e898d8b4f484c4a4e494d4b";
+  let c :=
+    "cfc8cccacec9cdcb2f282c2a2e292d2bafa8acaaaea9ada3ae71e46bc6632c50b7c2880f0400";
+  "${a}${b}${c}"
+)
 
 let low_bytes := "0580870900300083baf7ee85feff44303f23"
 
@@ -348,4 +370,30 @@ let behind : u32 -> str -> string / alloc, fail oom :=
     match str.from_utf8 (vec.view xs) with
       | ok text -> "${stop} ${text}"
       | err _   -> stop
+  )
+
+let rebuilt_oversized : () -> string / alloc, fail oom :=
+  | () -> (
+    let first := mut (stack.array u8 3);
+    first[1] := 1;
+    first[2] := 1;
+    let wide := mut (stack.array u8 289);
+    wide[0] := 1;
+    wide[288] := 1;
+    let table := mut (huffman.empty ());
+    huffman.build first[0..3]  table;
+    huffman.build wide[0..289] table;
+    let (sym, len) := huffman.meaning table 1;
+    "${sym} ${len}"
+  )
+
+let fresh_oversized : () -> string / alloc, fail oom :=
+  | () -> (
+    let wide := mut (stack.array u8 289);
+    wide[0] := 1;
+    wide[288] := 1;
+    let table := mut (huffman.empty ());
+    huffman.build wide[0..289] table;
+    let (sym, len) := huffman.meaning table 1;
+    "${sym} ${len}"
   )

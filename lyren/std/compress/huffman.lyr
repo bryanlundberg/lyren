@@ -3,6 +3,7 @@
 // codes come first, and those of one length count up in the order of their symbols.
 let env.core.(
   array.(array, slice),
+  bool.(false, true),
   effect.(state),
   mem.(mut, ref, stack),
   num.(u8, u16, u32, u64),
@@ -47,12 +48,30 @@ let {pub} build : slice u8 -> mut {s} code -> shape / state s :=
     let counts := mut (stack.array u32 16);
     count 0 lengths counts;
     let (patterns, used) := rows 1 0 0 counts made;
-    clear 0 made;
+    let deep_lo := counts[10] | counts[11] | counts[12];
+    let deep_hi := counts[13] | counts[14] | counts[15];
+    let deep    := deep_lo | deep_hi;
     match (patterns, used) with
-      | (32768, _) -> listed 0 lengths whole  made
-      | (0, _)     -> listed 0 lengths sparse made
-      | (16384, 1) -> listed 0 lengths sparse made
-      | _          -> crooked
+      | (32768, _) -> (
+        // A complete code over at most 288 symbols with no lengths longer than 9 bits
+        // overwrites all 512 short entries, so clearing first is unnecessary.
+        match (deep, slice.len lengths ≤ 288) with
+          | (0, true) -> ()
+          | _         -> clear 64 0 made;
+        listed 0 lengths whole made
+      )
+      | (0, _)     -> (
+        clear 64 0 made;
+        listed 0 lengths sparse made
+      )
+      | (16384, 1) -> (
+        clear 64 0 made;
+        listed 0 lengths sparse made
+      )
+      | _ -> (
+        clear 64 0 made;
+        crooked
+      )
   )
 
 // How many symbols have each length.
@@ -78,12 +97,20 @@ let rows :
   )
   | _ number place _ _ -> (number, place)
 
-let clear : u32 -> mut {s} code -> () / state s :=
-  | at made when at < 512 -> (
+let clear : u32 -> u32 -> mut {s} code -> () / state s :=
+  | 0 _ _ -> ()
+  | rem at made when at < 505 -> (
     made.short[at] := 0;
-    clear (at + 1) made
+    made.short[at + 1] := 0;
+    made.short[at + 2] := 0;
+    made.short[at + 3] := 0;
+    made.short[at + 4] := 0;
+    made.short[at + 5] := 0;
+    made.short[at + 6] := 0;
+    made.short[at + 7] := 0;
+    clear (rem - 1) (at + 8) made
   )
-  | _ _ -> ()
+  | _ _ _ -> ()
 
 // Give each symbol the next number of its length.
 let listed : u32 -> slice u8 -> shape -> mut {s} code -> shape / state s :=
@@ -110,18 +137,28 @@ let put : u32 -> u32 -> u32 -> mut {s} code -> () / state s :=
     match length < 10 with
       | true  -> (
         let entry := u16 ((symbol & 511) << 4 | (length & 15));
-        repeat 0 (u32 512 >> (length & 15)) length (turned length number 0) entry made
+        let n     := u32 512 >> (length & 15);
+        let step  := u32 1 << (length & 15);
+        repeat n (turned length number 0) step entry made
       )
       | false -> ()
   )
 
 // Every pattern that starts with the bits of a code means the same. n of them do.
-let repeat : u32 -> u32 -> u32 -> u32 -> u16 -> mut {s} code -> () / state s :=
-  | i n length start entry made when i < n -> (
-    made.short[(i << (length & 15) | start) & 511] := entry;
-    repeat (i + 1) n length start entry made
+let repeat : u32 -> u32 -> u32 -> u16 -> mut {s} code -> () / state s :=
+  | 0 _ _ _ _ -> ()
+  | n at step entry made when 4 ≤ n ∧ step ≤ 128 ∧ at < 512 - step * 3 -> (
+    made.short[at] := entry;
+    made.short[at + step] := entry;
+    made.short[at + step * 2] := entry;
+    made.short[at + step * 3] := entry;
+    repeat (n - 4) (at + step * 4) step entry made
   )
-  | _ _ _ _ _ _ -> ()
+  | n at step entry made when at < 512 -> (
+    made.short[at] := entry;
+    repeat (n - 1) (at + step) step entry made
+  )
+  | _ _ _ _ _ -> ()
 
 // The lowest bits of a number in the opposite order, as many as a length says.
 let turned : u32 -> u32 -> u32 -> u32 :=
@@ -129,11 +166,22 @@ let turned : u32 -> u32 -> u32 -> u32 :=
   | n number made -> turned (n - 1) (number >> 1) (made << 1 | (number & 1))
 
 // The symbol whose code the next bits start with, the first bit lowest, and the length
-// of the code. No code has the length 0.
+// of the code. No code has the length 0. Requires a code from a whole or sparse build.
+// On a short-table miss the code length is at least 10 (or invalid), so walk resumes
+// directly at length 10 from the reversed 9-bit prefix.
 let {pub} meaning : ref code -> u64 -> (u32, u32) :=
   | code bits -> match code.short[u32 (bits & 511)] with
-    | 0     -> walk code bits 1 0
+    | 0     -> walk code (bits >> 9) 10 (turned9 (u32 (bits & 511)))
     | entry -> (u32 entry >> 4, u32 entry & 15)
+
+// Reverse the lowest nine bits without recursion.
+let turned9 : u32 -> u32 :=
+  | x -> (
+    let a := ((x & 1) << 8) | ((x & 2) << 6) | ((x & 4) << 4);
+    let b := ((x & 8) << 2) | (x & 16) | ((x & 32) >> 2);
+    let c := ((x & 64) >> 4) | ((x & 128) >> 6) | ((x & 256) >> 8);
+    a | b | c
+  )
 
 // The first bit is the highest one of the number, which ends the row of its length or
 // belongs to a longer code.

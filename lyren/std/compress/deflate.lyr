@@ -60,18 +60,22 @@ let {pub} stream :
   u32 -> mut {r} (vec u8) -> u32 -> bytes ->
     u32 / alloc, fail oom, fail flaw, state r :=
   | limit xs start data -> (
-    let first  := vec.len xs;
-    let room   := goal (first := first, limit := limit);
-    let tables := mut (
+    let first      := vec.len xs;
+    let total_bits := bits_of data;
+    let room       := goal (first := first, limit := limit);
+    let tables     := mut (
       tables (
         lengths   := no_lengths (),
         literals  := huffman.empty (),
         distances := huffman.empty (),
       )
     );
+    let copy := mut (stack.array u8 258);
     match with (
       attempt flaw
-    ) (blocks (bits_of data + 1) data (u64 start << 3) room tables xs) with
+    ) (
+      blocks (total_bits + 1) data total_bits (u64 start << 3) room tables copy xs
+    ) with
       | ok stop -> byte_of (stop + 7)
       | err why -> (
         vec.truncate first xs;
@@ -107,26 +111,26 @@ let byte_of : u64 -> u32 :=
 // Every block, symbol and length takes a bit at least. So the number of bits bounds
 // the steps, which steps counts down.
 let blocks :
-  u64 -> bytes -> u64 -> goal -> mut {s} tables -> mut {r} (vec u8) ->
-    u64 / alloc, fail oom, fail flaw, state r, state s :=
-  | 0 _ _ _ _ _ -> fail cut
-  | steps data bit room tables xs -> (
+  u64 -> bytes -> u64 -> u64 -> goal -> mut {s} tables -> mut {c} (array u8 258) ->
+    mut {r} (vec u8) -> u64 / alloc, fail oom, fail flaw, state c, state r, state s :=
+  | 0 _ _ _ _ _ _ _ -> fail cut
+  | steps data total_bits bit room tables copy xs -> (
     let head := peek bit data;
     let next := bit + 3;
-    reach next data;
+    reach next total_bits;
     let stop := match head >> 1 & 3 with
       | 0 -> stored data (byte_of (next + 7)) room xs
       | 1 -> (
         fixed tables;
-        symbols steps data next room tables.literals tables.distances xs
+        symbols steps data total_bits next room tables.literals tables.distances copy xs
       )
       | 2 -> (
-        let now := dynamic data next tables;
-        symbols steps data now room tables.literals tables.distances xs
+        let now := dynamic data total_bits next tables;
+        symbols steps data total_bits now room tables.literals tables.distances copy xs
       )
       | _ -> broken bit;
     match head & 1 with
-      | 0 -> blocks (steps - 1) data stop room tables xs
+      | 0 -> blocks (steps - 1) data total_bits stop room tables copy xs
       | _ -> stop
   )
 
@@ -134,8 +138,8 @@ let broken : u64 -> a / fail flaw :=
   | bit -> fail (damaged (byte_of bit))
 
 // Whatever ends at this bit is there.
-let reach : u64 -> bytes -> () / fail flaw :=
-  | bit data when bit ≤ bits_of data -> ()
+let reach : u64 -> u64 -> () / fail flaw :=
+  | bit total_bits when bit ≤ total_bits -> ()
   | _ _ -> fail cut
 
 // The bits from a place on, the first one lowest. At least 57 of them count.
@@ -167,7 +171,7 @@ let stored :
       let start := at + 4;
       match count + (word >> 16) with
         | 0xffff when start ≤ slice.len data ∧ count ≤ slice.len data - start -> (
-          fits count room xs;
+          fits count room (vec.len xs - room.first);
           keep data[start..start + count] xs;
           u64 (start + count) << 3
         )
@@ -175,8 +179,10 @@ let stored :
         | _      -> fail (damaged at)
     )
 
-let fits : u32 -> goal -> ref (vec u8) -> () / fail flaw :=
-  | count room xs when count ≤ room.limit - (vec.len xs - room.first) -> ()
+// Invariant: written = vec.len xs - room.first ≤ room.limit, so the subtraction never
+// underflows and limit = u32::MAX works without wrapping.
+let fits : u32 -> goal -> u32 -> () / fail flaw :=
+  | count room written when count ≤ room.limit - written -> ()
   | _ _ _ -> fail too_large
 
 let keep : bytes -> mut {r} (vec u8) -> () / alloc, fail oom, state r :=
@@ -207,77 +213,86 @@ let fixed_lengths : u32 -> mut {s} tables -> () / state s :=
 
 // Unpack the symbols of a block up to its end, and give the bit behind it. A symbol is a
 // byte, or the length of a copy whose distance follows.
+// One peek yields at least 57 valid bits, covering the worst-case match:
+// 15b literal/length + 5b length extra + 15b distance + 13b distance extra = 48 bits.
 let symbols :
-  u64 -> bytes -> u64 -> goal -> ref code -> ref code -> mut {r} (vec u8) ->
-    u64 / alloc, fail oom, fail flaw, state r :=
-  | 0 _ _ _ _ _ _ -> fail cut
-  | steps data bit room literals distances xs -> match known literals bit data with
-    | (256, next) -> next
-    | (symbol, next) when symbol < 256 -> (
-      fits 1 room xs;
-      put (u8 (symbol & 255)) xs;
-      symbols (steps - 1) data next room literals distances xs
-    )
-    | (symbol, next) -> (
-      let (count, from) := count_of (symbol - 257) next data;
-      let (back, behind) := distance_of distances from data;
-      within back (vec.len xs - room.first) from;
-      fits count room xs;
-      again count back xs;
-      symbols (steps - 1) data behind room literals distances xs
-    )
+  u64 -> bytes -> u64 -> u64 -> goal -> ref code -> ref code ->
+    mut {c} (array u8 258) -> mut {r} (vec u8) ->
+    u64 / alloc, fail oom, fail flaw, state c, state r :=
+  | 0 _ _ _ _ _ _ _ _ -> fail cut
+  | steps data total_bits bit room literals distances copy xs -> (
+    let bits := peek bit data;
+    match decode_sym literals bits bit total_bits with
+      | (256, next, _) -> next
+      | (symbol, next, _) when symbol < 256 -> (
+        fits 1 room (vec.len xs - room.first);
+        put (u8 (symbol & 255)) xs;
+        symbols (steps - 1) data total_bits next room literals distances copy xs
+      )
+      | (symbol, next, rest) -> (
+        let (count, from, rest2) := count_of (symbol - 257) rest next total_bits;
+        let (back, behind) := distance_of distances rest2 from total_bits;
+        let written := vec.len xs - room.first;
+        within back written from;
+        fits count room written;
+        again count back copy xs;
+        symbols (steps - 1) data total_bits behind room literals distances copy xs
+      )
+  )
 
 let put : u8 -> mut {r} (vec u8) -> () / alloc, fail oom, state r :=
   | byte xs -> match vec.push byte xs with
     | ok _  -> ()
     | err _ -> fail (oom ())
 
-// The symbol at a bit and the bit behind it.
-let known : ref code -> u64 -> bytes -> (u32, u64) / fail flaw :=
-  | code bit data -> match meaning code (peek bit data) with
-    | (_, 0) when bit = bits_of data -> fail cut
+// The symbol at a bit, the bit behind it, and the remaining shifted bits.
+let decode_sym : ref code -> u64 -> u64 -> u64 -> (u32, u64, u64) / fail flaw :=
+  | code bits bit total_bits -> match meaning code bits with
+    | (_, 0) when bit = total_bits -> fail cut
     | (_, 0) -> broken bit
     | (symbol, length) -> (
       let next := bit + u64 length;
-      reach next data;
-      (symbol, next)
+      reach next total_bits;
+      (symbol, next, bits >> (length & 15))
     )
+
+// RFC 1951 length codes 257..285 packed as (base << 4) | extra_bits.
+let len_table : array u32 29 := [
+  48, 64, 80, 96, 112, 128, 144, 160, 177, 209, 241, 273, 306, 370, 434, 498, 563, 691,
+  819, 947, 1076, 1332, 1588, 1844, 2101, 2613, 3125, 3637, 4128,
+]
+
+// RFC 1951 distance codes 0..29 packed as (base << 4) | extra_bits.
+let dist_table : array u32 30 := [
+  16, 32, 48, 64, 81, 113, 146, 210, 275, 403, 532, 788, 1045, 1557, 2070, 3094, 4119,
+  6167, 8216, 12312, 16409, 24601, 32794, 49178, 65563, 98331, 131100, 196636, 262173,
+  393245,
+]
 
 // A length and a distance are both written as a symbol for a range and the place in the
 // range, whose size is a power of two.
-let count_of : u32 -> u64 -> bytes -> (u32, u64) / fail flaw :=
-  | symbol bit _ when 28 < symbol -> broken bit
-  | symbol bit data -> (
-    let (more, least) := match symbol with
-      | 28 -> (0, 255)
-      | _  -> range 2 symbol;
-    let next := bit + u64 more;
-    reach next data;
-    (low more (peek bit data) + least + 3, next)
+let count_of : u32 -> u64 -> u64 -> u64 -> (u32, u64, u64) / fail flaw :=
+  | symbol bits bit total_bits when symbol < 29 -> (
+    let entry := len_table[symbol];
+    let more  := entry & 15;
+    let base  := entry >> 4;
+    let next  := bit + u64 more;
+    reach next total_bits;
+    (low more bits + base, next, bits >> (more & 15))
   )
+  | _ _ bit _ -> broken bit
 
-let distance_of : ref code -> u64 -> bytes -> (u32, u64) / fail flaw :=
-  | distances bit data -> match known distances bit data with
-    | (symbol, _) when 29 < symbol -> broken bit
-    | (symbol, from) -> (
-      let (more, least) := range 1 symbol;
-      let next := from + u64 more;
-      reach next data;
-      (low more (peek from data) + least + 1, next)
+let distance_of : ref code -> u64 -> u64 -> u64 -> (u32, u64) / fail flaw :=
+  | distances bits bit total_bits -> match decode_sym distances bits bit total_bits with
+    | (symbol, from, rest) when symbol < 30 -> (
+      let entry := dist_table[symbol];
+      let more  := entry & 15;
+      let base  := entry >> 4;
+      let next  := from + u64 more;
+      reach next total_bits;
+      (low more rest + base, next)
     )
-
-// How many bits the place in a range takes, and where the range starts. The ranges
-// double in size after every few symbols, and two to the power fold tells how many.
-let range : u32 -> u32 -> (u32, u32) :=
-  | fold symbol -> (
-    let few := u32 1 << (fold & 7);
-    match symbol < few with
-      | true  -> (0, symbol)
-      | false -> (
-        let more := (symbol >> (fold & 7)) - 1;
-        (more, few + (symbol & few - 1) << (more & 31))
-      )
-  )
+    | _                                     -> broken bit
 
 // The lowest bits, as many as n says.
 let low : u32 -> u64 -> u32 :=
@@ -288,35 +303,118 @@ let within : u32 -> u32 -> u64 -> () / fail flaw :=
   | _ _ bit -> broken bit
 
 // Put so many bytes again that stand so far back. The copy can reach bytes that it wrote
-// itself, which repeats them.
-let again : u32 -> u32 -> mut {r} (vec u8) -> () / alloc, fail oom, state r :=
-  | 0 _ _ -> ()
-  | n back xs when 0 < back ∧ back ≤ vec.len xs -> (
-    put xs[vec.len xs - back] xs;
-    again (n - 1) back xs
+// itself, which repeats them. Staging into the 258-byte scratch buffer lets a single
+// atomic vec.append emit the whole match without per-byte capacity checks.
+let again :
+  u32 -> u32 -> mut {c} (array u8 258) -> mut {r} (vec u8) ->
+    () / alloc, fail oom, state c, state r :=
+  | 0 _ _ _ -> ()
+  | count back copy xs -> (
+    let len := vec.len xs;
+    match 0 < back ∧ back ≤ len ∧ count ≤ 258 with
+      | true  -> (
+        fill_copy count back (len - back) (vec.view xs) copy;
+        keep copy[0..count] xs
+      )
+      | false -> ()
   )
-  | _ _ _ -> ()
+
+let fill_copy : u32 -> u32 -> u32 -> bytes -> mut {c} (array u8 258) -> () / state c :=
+  | count 1 start src copy when start < slice.len src -> (
+    fill_byte count 0 src[start] copy
+  )
+  | count back start src copy when count ≤ back -> (copy_direct count 0 start src copy)
+  | count back start src copy -> (
+    copy_direct back 0 start src copy;
+    copy_repeat (count - back) back back copy
+  )
+
+let fill_byte : u32 -> u32 -> u8 -> mut {c} (array u8 258) -> () / state c :=
+  | 0 _ _ _ -> ()
+  | rem i b copy when 16 ≤ rem ∧ i < 243 -> (
+    copy[i] := b;
+    copy[i + 1] := b;
+    copy[i + 2] := b;
+    copy[i + 3] := b;
+    copy[i + 4] := b;
+    copy[i + 5] := b;
+    copy[i + 6] := b;
+    copy[i + 7] := b;
+    copy[i + 8] := b;
+    copy[i + 9] := b;
+    copy[i + 10] := b;
+    copy[i + 11] := b;
+    copy[i + 12] := b;
+    copy[i + 13] := b;
+    copy[i + 14] := b;
+    copy[i + 15] := b;
+    fill_byte (rem - 16) (i + 16) b copy
+  )
+  | rem i b copy when 4 ≤ rem ∧ i < 255  -> (
+    copy[i] := b;
+    copy[i + 1] := b;
+    copy[i + 2] := b;
+    copy[i + 3] := b;
+    fill_byte (rem - 4) (i + 4) b copy
+  )
+  | rem i b copy when i < 258 -> (
+    copy[i] := b;
+    fill_byte (rem - 1) (i + 1) b copy
+  )
+  | _ _ _ _ -> ()
+
+let copy_direct :
+  u32 -> u32 -> u32 -> bytes -> mut {c} (array u8 258) -> () / state c :=
+  | 0 _ _ _ _ -> ()
+  | rem i start src copy
+    when 4 ≤ rem ∧ i < 255 ∧ 4 ≤ slice.len src ∧ start ≤ slice.len src - 4 -> (
+      copy[i] := src[start];
+      copy[i + 1] := src[start + 1];
+      copy[i + 2] := src[start + 2];
+      copy[i + 3] := src[start + 3];
+      copy_direct (rem - 4) (i + 4) (start + 4) src copy
+    )
+  | rem i start src copy when i < 258 ∧ start < slice.len src -> (
+    copy[i] := src[start];
+    copy_direct (rem - 1) (i + 1) (start + 1) src copy
+  )
+  | _ _ _ _ _ -> ()
+
+let copy_repeat : u32 -> u32 -> u32 -> mut {c} (array u8 258) -> () / state c :=
+  | 0 _ _ _ -> ()
+  | rem i back copy when 4 ≤ rem ∧ i < 255 ∧ back ≤ i -> (
+    copy[i] := copy[i - back];
+    copy[i + 1] := copy[i + 1 - back];
+    copy[i + 2] := copy[i + 2 - back];
+    copy[i + 3] := copy[i + 3 - back];
+    copy_repeat (rem - 4) (i + 4) back copy
+  )
+  | rem i back copy when i < 258 ∧ back ≤ i -> (
+    copy[i] := copy[i - back];
+    copy_repeat (rem - 1) (i + 1) back copy
+  )
+  | _ _ _ _ -> ()
 
 // Read the codes at the start of a block, and give the bit behind them. Their lengths are
 // symbols of a code too, whose own lengths take three bits each.
-let dynamic : bytes -> u64 -> mut {s} tables -> u64 / fail flaw, state s :=
-  | data bit tables -> (
+let dynamic : bytes -> u64 -> u64 -> mut {s} tables -> u64 / fail flaw, state s :=
+  | data total_bits bit tables -> (
     let head      := peek bit data;
     let literals  := u32 (head & 31) + 257;
     let distances := u32 (head >> 5  & 31) + 1;
     let count     := u32 (head >> 10 & 15) + 4;
     let from      := bit + 14;
     let next      := from + u64 count * 3;
-    reach from data;
+    reach from total_bits;
     match literals ≤ 286 ∧ distances ≤ 30 with
       | true  -> ()
       | false -> broken bit;
-    reach next data;
+    reach next total_bits;
     outer 0 count (peek from data) tables;
     match build tables.lengths[0..19] tables.literals with
       | whole -> ()
       | _     -> broken next;
-    let stop := lengths 320 data next 0 (literals + distances) 0 tables;
+    let stop := lengths 320 data total_bits next 0 (literals + distances) 0 tables;
     match tables.lengths[256] with
       | 0 -> broken stop
       | _ -> ();
@@ -350,27 +448,28 @@ let order : array u8 19 := [
 ]
 
 // Read the lengths from an index up to a stop. The symbols from 16 on repeat the last
-// one or 0.
+// one or 0. One peek yields at least 57 bits, covering max 7b code + 7b extra = 14 bits.
 let lengths :
-  u32 -> bytes -> u64 -> u32 -> u32 -> u8 -> mut {s} tables ->
+  u32 -> bytes -> u64 -> u64 -> u32 -> u32 -> u8 -> mut {s} tables ->
     u64 / fail flaw, state s :=
-  | steps data bit at stop last tables when 0 < steps ∧ at < stop -> (
-    let (symbol, next) := known tables.literals bit data;
-    let rest := peek next data;
+  | steps data total_bits bit at stop last tables when 0 < steps ∧ at < stop -> (
+    let (symbol, next, rest) := decode_sym tables.literals (
+      peek bit data
+    ) bit total_bits;
     let (length, times, more) := match symbol with
       | 16 -> (last, u32 (rest & 3) + 3, u64 2)
       | 17 -> (0, u32 (rest & 7)   + 3,  3)
       | 18 -> (0, u32 (rest & 127) + 11, 7)
       | _  -> (u8 (symbol & 15), 1, 0);
-    reach (next + more) data;
+    reach (next + more) total_bits;
     match symbol with
       | _ when stop - at < times -> broken bit
       | 16 when at = 0           -> broken bit
       | _                        -> ();
     set at (at + times) length tables;
-    lengths (steps - 1) data (next + more) (at + times) stop length tables
+    lengths (steps - 1) data total_bits (next + more) (at + times) stop length tables
   )
-  | _ _ bit _ _ _ _ -> bit
+  | _ _ _ bit _ _ _ _ -> bit
 
 let set : u32 -> u32 -> u8 -> mut {s} tables -> () / state s :=
   | at stop length tables when at < stop ∧ at < 320 -> (
