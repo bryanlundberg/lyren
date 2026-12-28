@@ -31,6 +31,10 @@ can supply that input at the binding, as
 [INF.APP.011 and 012](../.x/tests/inference/application/constraints.lyr) show.
 The [grouped calls](../.x/tests/inference/application/shapes.lyr) also check the
 order of captures and moves across more than one pair of parentheses.
+A call nested in a head or argument can still receive an input from outside.
+Where the checker cannot carry that information, as in
+[run (apply pick) (u32 7)](../../tests/compiler/inference/cases/prefix_argument.lyr),
+it reports `unsupported clauses` at `pick` and leaves the choice open.
 
 Before suggesting a type, the checker looks for a contradiction in the clause. A call
 that passes the input to itself, as `x x`, is a type error at that call: all uses share
