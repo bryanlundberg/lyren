@@ -94,18 +94,24 @@ The first design had 30 features. Seven need forms of their own
 A failing operation shows the pattern. This function shifts left. It returns a tag
 and a value, and tag 1 stands for `fail invalid_shift`.
 
-```json
-{"version":1,"exports":["shift"],"functions":[
-  {"name":"shift","results":["i32","i32"],"blocks":[
-    {"args":["i32","i32"],"body":[["const","i32",32],["lt_u",1,2]],"end":["switch",3,[[0,2]],[1]]},
-    {"args":[],"body":[["const","i32",0],["shl",0,1]],"end":["return",4,5]},
-    {"args":[],"body":[["const","i32",1],["const","i32",0]],"end":["return",6,7]}
-  ]}
-]}
+```text
+coda 2 {
+  export @shift
+  @shift(%0: i32, %1: i32) → (i32, i32) {
+  ^0:
+    %2 := %1 <u 32:i32
+    ? %2 { 0 ↦ ^2, _ ↦ ^1 }
+  ^1:
+    %3 := %0 ≪ %1
+    ← 0:i32, %3
+  ^2:
+    ← 1:i32, 0:i32
+  }
+}
 ```
 
 `shift 1 31` returns `0 -2147483648`, and `shift 1 32` returns `1 0`. With evidence
-that the count is below 32 the lowering writes only the `shl`.
+that the count is below 32 the lowering writes only the `≪`.
 
 ## 5. Duties of the lowering
 

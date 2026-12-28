@@ -121,12 +121,17 @@ code. Machine code has more state, such as registers and slots, and the witness 
 
 ### 3.2 An example
 
-```json
-{"version":1,"exports":["keep"],"functions":[
-  {"name":"keep","results":["i32"],"blocks":[
-    {"args":["i32","i32"],"body":[["div_u",0,1],["add",0,1],["add",0,0]],"end":["return",4]}
-  ]}
-]}
+```text
+coda 2 {
+  export @keep
+  @keep(%0: i32, %1: i32) → i32 {
+  ^0:
+    %2 := %0 ÷u %1
+    %3 := %0 + %1
+    %4 := %0 + %0
+    ← %4
+  }
+}
 ```
 
 Nobody uses values 2 and 3. A pass may drop the `add`, since it cannot trap. It may

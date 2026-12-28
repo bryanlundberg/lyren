@@ -72,15 +72,28 @@ bits of `vbits` behind the last real lane are masked away.
 
 This function counts the zero bytes among the 16 bytes at an address.
 
-```json
-{"version":1,"memory":1,"exports":["zeros"],"functions":[
-  {"name":"zeros","results":["i32"],"blocks":[
-    {"args":["i32"],"body":[["load128",0],["const","i32",0],["splat","i8",2],["veq","i8",1,3],["vbits","i8",4]],"end":["jump",[1,5,2]]},
-    {"args":["i32","i32"],"body":[],"end":["switch",6,[[0,3]],[2]]},
-    {"args":[],"body":[["const","i32",1],["sub",6,8],["and",6,9],["add",7,8]],"end":["jump",[1,10,11]]},
-    {"args":[],"body":[],"end":["return",7]}
-  ]}
-]}
+```text
+coda 2 {
+  memory 1
+  export @zeros
+  @zeros(%0: i32) → i32 {
+  ^0:
+    %1 := ld128 [%0]
+    %2 := splat.i8 0:i32
+    %3 := veq.i8 %1, %2
+    %4 := vbits.i8 %3
+    → ^1(%4, 0:i32)
+  ^1(%5: i32, %6: i32):
+    ? %5 { 0 ↦ ^3, _ ↦ ^2 }
+  ^2:
+    %7 := %5 - 1:i32
+    %8 := %5 & %7
+    %9 := %6 + 1:i32
+    → ^1(%8, %9)
+  ^3:
+    ← %6
+  }
+}
 ```
 
 ## 4. Processor features
@@ -115,16 +128,27 @@ A function that needs something is **guarded**:
 A reference may be kept and called later, since the answer does not change. So a program
 chooses once and not in every turn of a loop.
 
-```json
-{"version":1,"exports":["sum"],"functions":[
-  {"name":"wide","needs":["x86_64.avx2"],"results":["i32"],"blocks":[{"args":["i32"],"body":[],"end":["return",0]}]},
-  {"name":"plain","results":["i32"],"blocks":[{"args":["i32"],"body":[],"end":["return",0]}]},
-  {"name":"sum","results":["i32"],"blocks":[
-    {"args":["i32"],"body":[["feature","x86_64.avx2"]],"end":["switch",1,[[1,1]],[2]]},
-    {"args":[],"body":[],"end":["tail","wide",0]},
-    {"args":[],"body":[],"end":["tail","plain",0]}
-  ]}
-]}
+```text
+coda 2 {
+  export @sum
+  @wide(%0: i32) → i32 !need(x64.avx2) {
+  ^0:
+    ← %0
+  }
+  @plain(%0: i32) → i32 {
+  ^0:
+    ← %0
+  }
+  @sum(%0: i32) → i32 {
+  ^0:
+    %1 := cpu(x64.avx2)
+    ? %1 { 1 ↦ ^1, _ ↦ ^2 }
+  ^1:
+    ⇒ @wide(%0)
+  ^2:
+    ⇒ @plain(%0)
+  }
+}
 ```
 
 | Who | Does what |

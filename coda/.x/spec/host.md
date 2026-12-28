@@ -22,16 +22,23 @@ version, memory, room, data, imports, exports, functions
 ```
 
 This program prints one line with a system call of Linux. A result below 0 is an error
-and becomes the status 1.
+and becomes the status 1. The examples of this page are
+[Wire v2 text](wire-v2-text.md#5-module-declarations). The tables name the same parts as
+the fields of Wire v1.
 
-```json
-{"version":1,"memory":1,"data":[[16,"68656c6c6f0a"]],
- "imports":[{"name":"write_out","from":["linux",1],"args":["i32",["flat","r",["arg",2,1]],"i64"],"results":["i64"],"reach":"args"}],
- "exports":["main"],"functions":[
-  {"name":"main","results":["i32"],"blocks":[
-    {"args":[],"body":[["const","i32",1],["const","i32",16],["const","i64",6,0],["call","write_out",0,1,2],["const","i64",0,0],["lt_s",3,4]],"end":["return",5]}
-  ]}
-]}
+```text
+coda 2 {
+  memory 1
+  data 16 = x"68656c6c6f0a"
+  imp @write_out = linux 1 (i32, flat.r[%2 × 1], i64) → i64 !args
+  export @main
+  @main() → i32 {
+  ^0:
+    %0 := @write_out(1:i32, 16:i32, 6:i64)
+    %1 := %0 <s 0:i64
+    ← %1
+  }
+}
 ```
 
 ### 1.1 `memory`
@@ -141,22 +148,26 @@ one import takes the range, the other one an `i64` of 0.
 `puts` needs no length, but the check does. The producer passes the length of the text
 with its zero byte.
 
-```json
-{"version":1,"memory":1,"data":[[16,"68656c6c6f00"]],
- "imports":[{"name":"put_line","from":["c","puts"],"args":[["flat","r",["arg",1,1]],"hidden"],"results":["i32"],"reach":"args"}],
- "exports":["greet"],"functions":[
-  {"name":"greet","results":["i32"],"blocks":[
-    {"args":[],"body":[["const","i32",16],["const","i32",6],["call","put_line",0,1]],"end":["return",2]}
-  ]}
-]}
+```text
+coda 2 {
+  memory 1
+  data 16 = x"68656c6c6f00"
+  imp @put_line = c "puts" (flat.r[%1 × 1], hid) → i32 !args
+  export @greet
+  @greet() → i32 {
+  ^0:
+    %0 := @put_line(16:i32, 6:i32)
+    ← %0
+  }
+}
 ```
 
 ### 3.2 Exports with a signature
 
 An element of `exports` is a name as on main, or a declaration for C.
 
-```json
-{"name":"add_one","symbol":"ly_add_one","args":["u8"],"results":["u8"]}
+```text
+export @add_one as c "ly_add_one" (u8) → u8
 ```
 
 The types are those of the table above without `flat` and `hidden`, and each fits the
@@ -197,12 +208,18 @@ pointer never becomes a `ptr`. For an import returning a new `own` and grant of 
 `["at", ["in", k], s]`, the caller must prove `in[k] * s <= 2^63 - 1` (or the import's
 failure outcome triggers above `2^63 - 1`).
 
-```json
-[{"name":"take","from":["c","malloc"],"args":["i64","state"],"choose":"not_zero",
-  "results":["or",[["ptr",16],["own",0,["at",["in",0],1],"give"],["state",[0,0,["at",["in",0],1],"w"]]],["state"]],"reach":"args"},
- {"name":"give","from":["c","free"],"args":["ptr",["hidden","i64"],["own",0,["at",1,1],"give"],["state",[0,0,["at",1,1],"w"]]],"results":["state"],"reach":"args"},
- {"name":"read","from":["c","read"],"args":["i32","ptr","i64",["state",[1,0,["at",2,1],"w"]]],"choose":"not_negative",
-  "results":["or",["i64",["state",[["in",1],0,["at",0,1],"rw"],[["in",1],["at",0,1],["at",["in",2],1],"w"]]],["i64",["state",[["in",1],0,["at",["in",2],1],"w"]]]],"reach":"args"}]
+```text
+type #0 := ptr(16)
+type #1 := own(%0, in(%0) × 1, @give)
+type #2 := own(%0, %1 × 1, @give)
+type #3 := state[%0: 0..in(%0) × 1 w]
+type #4 := state[%0: 0..%1 × 1 w]
+type #5 := state[%1: 0..%2 × 1 w]
+type #6 := state[in(%1): 0..in(%2) × 1 w]
+type #7 := state[in(%1): 0..%0 × 1 rw, in(%1): %0 × 1..in(%2) × 1 w]
+imp @take = c "malloc" (i64, state[]) → (#0, #1, #3) | (state[]) choose not_zero !args
+imp @give = c "free" (ptr, hid(i64), #2, #4) → state[] !args
+imp @read = c "read" (i32, ptr, i64, #5) → (i64, #7) | (i64, #6) choose not_negative !args
 ```
 
 After a successful `read` the first bytes have values, as many as C says, and the others
@@ -210,8 +227,8 @@ have none. `give` asks for the mode `w`, so it takes bytes with and without valu
 
 ## 4. Threads
 
-Wire v1 has [`spawn` and `join`](../../graph/threads.md) now, which decide against two rows
-below: a start gives a handle that has to be joined once, and a return of the export with a
+The package has [`spawn` and `join`](../../graph/threads.md) now, which decide against
+two rows below: a start gives a handle that has to be joined once, and a return of the export with a
 thread that nobody has joined traps. The room, the budget and the streams are as here. `wait`
 and `wake` have [records](wire-v2-records.md) in Wire v2 alone, and `coda/graph`
 [runs them](../../graph/threads.md#sleep). No lowerer does yet.
@@ -251,20 +268,37 @@ takes it, `atomic_store` of 0 with `release` gives it back, and `wait` and `wake
 turning in a loop. Data under a lock is plain flat memory, and that nobody touches it
 without the lock was checked by Lyren, not by Coda.
 
-This module counts to 2 with two threads. `main` waits until both have added.
+This module counts to 2 with two threads. `main` waits until both have added. It starts and
+joins its thread as the package does.
 
-```json
-{"version":1,"memory":1,"exports":["main"],"functions":[
-  {"name":"main","results":["i32"],"blocks":[
-    {"args":[],"body":[["const","i32",64],["thread","work",0],["check",1],["call","work",0]],"end":["jump",[1]]},
-    {"args":[],"body":[["atomic_load","i32","acquire",0],["const","i32",2],["eq",2,3]],"end":["switch",4,[[0,2]],[3]]},
-    {"args":[],"body":[["const","i64",-1,-1],["wait",0,2,5]],"end":["jump",[1]]},
-    {"args":[],"body":[["const","i32",0]],"end":["return",7]}
-  ]},
-  {"name":"work","results":[],"blocks":[
-    {"args":["i32"],"body":[["const","i32",1],["atomic_rmw","add","i32","release",0,1],["wake",0,1]],"end":["return"]}
-  ]}
-]}
+```text
+coda 2 {
+  memory 1
+  export @main
+  @main() → i32 {
+  ^0:
+    %0 := spawn @work(64:i32)
+    chk %0
+    @work(64:i32)
+    → ^1
+  ^1:
+    %1 := ald.i32.acq [64:i32]
+    %2 := %1 = 2:i32
+    ? %2 { 0 ↦ ^2, _ ↦ ^3 }
+  ^2:
+    %3 := wait [64:i32], %1, -1:i64
+    → ^1
+  ^3:
+    join %0
+    ← 0:i32
+  }
+  @work(%0: i32) → () {
+  ^0:
+    %1 := armw.add.i32.rel [%0], 1:i32
+    %2 := wake [%0], 1:i32
+    ←
+  }
+}
 ```
 
 ## 5. Programs

@@ -127,11 +127,11 @@ to `p` + `to`, without the last one.
 | `["val",v]` | Value v of the function, which has to be visible in the block without being its input | Inputs of a block other than 0 |
 
 These inputs are a pointer to words of 8 bytes, their number, and the right to read and
-write all of them. The result gives the right back for the pointer that came in:
+write all of them. The result gives the right back for the pointer that came in. In
+[Wire v2 text](wire-v2-text.md#6-types) `["in",k]` is `in(%k)`:
 
-```json
-{"args":[["ptr",8],"i64",["state",[0,0,["at",1,8],"rw"]]],
- "results":[["state",[["in",0],0,["at",["in",1],8],"rw"]]]}
+```text
+(%0: ptr(8), %1: i64, %2: state[%0: 0..%1 × 8 rw]) → state[in(%0): 0..in(%1) × 8 rw]
 ```
 
 An `own` has `p` and `size` with the same meaning. The object begins at `p` and has
@@ -269,12 +269,18 @@ last edge is still there and leads to a `trap`.
 
 This function stores the first record of the table at an address of flat memory.
 
-```json
-{"version":1,"memory":1,"exports":["put"],"functions":[
-  {"name":"put","results":[],"blocks":[
-    {"args":["i32","i32","i32"],"body":[["store8",0,1],["const","i32",4],["add",0,3],["store32",4,2]],"end":["return"]}
-  ]}
-]}
+```text
+coda 2 {
+  memory 1
+  export @put
+  @put(%0: i32, %1: i32, %2: i32) → () {
+  ^0:
+    st8 [%0], %1
+    %3 := %0 + 4:i32
+    st32 [%3], %2
+    ←
+  }
+}
 ```
 
 ## 5. Values and blocks

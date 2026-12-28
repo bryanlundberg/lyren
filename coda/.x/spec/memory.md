@@ -117,19 +117,27 @@ function, but its bytes can be lent.
 Instructions on one chain of states run in the order of the chain. A function without a
 `state` input cannot touch owned memory.
 
-```json
-{"version":1,"exports":["cell"],"functions":[
-  {"name":"cell","results":["i32","i32","state"],"blocks":[
-    {"args":["i32","state"],"body":[["const","i64",8,0]],"end":["alloc",2,8,1,[1],[2]]},
-    {"args":[["ptr",8],"own","state"],"body":[["const","i32",0],["store_at","i32",4,3,0,5],["load_at","i32",4,3,7],["free",3,4,9]],"end":["return",6,8,10]},
-    {"args":["state"],"body":[["const","i32",1],["const","i32",0]],"end":["return",12,13,11]}
-  ]}
-]}
+```text
+coda 2 {
+  type #0 := fn(i32, state[]) → (i32, i32, state[])
+  type #1 := ptr(8)
+  export @cell
+  @cell(%0: i32, %1: state[]) → (i32, i32, state[]) {
+  ^0:
+    alloc 8:i64@8, %1 { ok ↦ ^1, err ↦ ^2 }
+  ^1(%2: #1, %3: own, %4: state):
+    %5 := st.i32@4 [%2], %0, %4
+    %6, %7 := ld.i32@4 [%2], %5
+    %8 := free %2, %3, %7
+    ← 0:i32, %6, %8
+  ^2(%9: state):
+    ← 1:i32, 0:i32, %9
+  }
+}
 ```
 
 The function stores its input in a new object of 8 bytes, reads it back and ends the
-object. It returns the tag 0 and the word, or the tag 1 for `fail oom`. Upstream answers
-`P8@93` today, an unknown type.
+object. It returns the tag 0 and the word, or the tag 1 for `fail oom`.
 
 ## 4. What the verifier proves
 
@@ -216,15 +224,28 @@ back, and then nobody could end the object.
 A loop lists the grants of its head. This function fills an array with zeros. At the head
 the first i elements have values and the others do not.
 
-```json
-{"version":1,"exports":["zeros"],"functions":[
-  {"name":"zeros","results":[["state",[["in",0],0,["at",["in",1],8],"rw"]]],"blocks":[
-    {"args":[["ptr",8],"i64",["state",[0,0,["at",1,8],"w"]]],"body":[["const","i64",0,0]],"end":["jump",[1,3,2]]},
-    {"args":["i64",["state",[["val",0],0,["at",0,8],"rw"],[["val",0],["at",0,8],["at",["val",1],8],"w"]]],"body":[["lt_u",4,1]],"end":["switch",6,[[0,3]],[2]]},
-    {"args":[],"body":[["const","i64",8,0],["mul",4,7],["offset",0,8],["store_at","i64",8,9,3,5],["const","i64",1,0],["add",4,11]],"end":["jump",[1,12,10]]},
-    {"args":[],"body":[],"end":["return",5]}
-  ]}
-]}
+```text
+coda 2 {
+  type #0 := ptr(8)
+  type #1 := state[%0: 0..%1 × 8 w]
+  type #2 := state[in(%0): 0..in(%1) × 8 rw]
+  export @zeros
+  @zeros(%0: #0, %1: i64, %2: #1) → #2 {
+  ^0:
+    → ^1(0:i64, %2)
+  ^1(%3: i64, %4: state[%0: 0..%3 × 8 rw, %0: %3 × 8..%1 × 8 w]):
+    %5 := %3 <u %1
+    ? %5 { 0 ↦ ^3, _ ↦ ^2 }
+  ^2:
+    %6 := %3 × 8:i64
+    %7 := off %0, %6
+    %8 := st.i64@8 [%7], 0:i64, %4
+    %9 := %3 + 1:i64
+    → ^1(%9, %8)
+  ^3:
+    ← %4
+  }
+}
 ```
 
 ## 6. Lending to a call
@@ -257,22 +278,42 @@ may be left.
 
 This program puts an `i64` into a box, reads it through a loan and ends the box.
 
-```json
-{"version":1,"exports":["use"],"functions":[
-  {"name":"box","results":["or",[["ptr",8],["own",0,8,"alloc"],["state",[0,0,8,"rw"]]],["state"]],"blocks":[
-    {"args":["i64","state"],"body":[["const","i64",8,0]],"end":["alloc",2,8,1,[1],[2]]},
-    {"args":[["ptr",8],"own","state"],"body":[["store_at","i64",8,3,0,5]],"end":["return_as",0,3,4,6]},
-    {"args":["state"],"body":[],"end":["return_as",1,7]}
-  ]},
-  {"name":"get","results":["i64",["state",[["in",0],0,8,"r"]]],"blocks":[
-    {"args":[["ptr",8],["state",[0,0,8,"r"]]],"body":[["load_at","i64",8,0,1]],"end":["return",2,3]}
-  ]},
-  {"name":"use","results":["i64","state"],"blocks":[
-    {"args":["state"],"body":[["const","i64",7,0]],"end":["invoke","box",[1,0],[1],[2]]},
-    {"args":[["ptr",8],"own","state"],"body":[["call","get",2,4],["free",2,3,6]],"end":["return",5,7]},
-    {"args":["state"],"body":[["const","i64",0,0]],"end":["return",9,8]}
-  ]}
-]}
+```text
+coda 2 {
+  type #0 := fn(state[]) → (i64, state[])
+  type #1 := ptr(8)
+  type #2 := own(%0, 8, alloc)
+  type #3 := state[%0: 0..8 r]
+  type #4 := state[%0: 0..8 rw]
+  type #5 := state[in(%0): 0..8 r]
+  type #6 := fn(#1, #3) → (i64, #5)
+  type #7 := (#1, #2, #4) | (state[])
+  export @use
+  @box(%0: i64, %1: state[]) → #7 {
+  ^0:
+    alloc 8:i64@8, %1 { ok ↦ ^1, err ↦ ^2 }
+  ^1(%2: #1, %3: own, %4: state):
+    %5 := st.i64@8 [%2], %0, %4
+    ← #0 %2, %3, %5
+  ^2(%6: state):
+    ← #1 %6
+  }
+  @get(%0: #1, %1: #3) → (i64, #5) {
+  ^0:
+    %2, %3 := ld.i64@8 [%0], %1
+    ← %2, %3
+  }
+  @use(%0: state[]) → (i64, state[]) {
+  ^0:
+    invoke @box(7:i64, %0) { 0 ↦ ^1, 1 ↦ ^2 }
+  ^1(%1: #1, %2: own, %3: state):
+    %4, %5 := @get(%1, %3)
+    %6 := free %1, %2, %5
+    ← %4, %6
+  ^2(%7: state):
+    ← 0:i64, %7
+  }
+}
 ```
 
 `box` has two [outcomes](instructions.md#outcomes), and only the first one has an object.
@@ -321,13 +362,10 @@ that the caller knows speaks against them.
 
 A function that returns a part of its input returns two numbers, not a new pointer. Its
 grants cut the input at these numbers. Here are the results of a function that finds a
-word in a text of `["in",1]` bytes:
+word in a text of `in(%1)` bytes. Here `%0` and `%1` are the two numbers of the list:
 
-```json
-["i64","i64",["state",
-  [["in",0],0,["at",0,1],"r"],
-  [["in",0],["at",0,1],["at",1,1],"r"],
-  [["in",0],["at",1,1],["at",["in",1],1],"r"]]]
+```text
+(i64, i64, state[in(%0): 0..%0 × 1 r, in(%0): %0 × 1..%1 × 1 r, in(%0): %1 × 1..in(%1) × 1 r])
 ```
 
 The caller learns from the list that start ≤ end ≤ length. The three ranges together are
@@ -471,16 +509,30 @@ grows. A bound needs nothing in the module. The check uses the
 [actions of main][actions]. The module says in `room` how many bytes its frames have,
 and a call that could be one too many asks first ([ADR-073](decisions.md#adr-073)).
 
-```json
-{"version":1,"room":4096,"exports":["sum"],"functions":[
-  {"name":"sum","results":["i32","i32"],"blocks":[
-    {"args":["i32"],"body":[],"end":["switch",0,[[0,1]],[2]]},
-    {"args":[],"body":[["const","i32",0],["const","i32",0]],"end":["return",1,2]},
-    {"args":[],"body":[["room"],["const","i32",64],["lt_u",3,4]],"end":["switch",5,[[0,3]],[4]]},
-    {"args":[],"body":[["enter",64],["const","i32",1],["sub",0,6],["call","sum",7],["leave",64],["add",0,9]],"end":["return",8,10]},
-    {"args":[],"body":[["const","i32",1],["const","i32",0]],"end":["return",11,12]}
-  ]}
-]}
+```text
+coda 2 {
+  room 4096
+  export @sum
+  @sum(%0: i32) → (i32, i32) {
+  ^0:
+    ? %0 { 0 ↦ ^1, _ ↦ ^2 }
+  ^1:
+    ← 0:i32, 0:i32
+  ^2:
+    %1 := room
+    %2 := %1 <u 64:i32
+    ? %2 { 0 ↦ ^3, _ ↦ ^4 }
+  ^3:
+    enter 64
+    %3 := %0 - 1:i32
+    %4, %5 := @sum(%3)
+    leave 64
+    %6 := %0 + %5
+    ← %4, %6
+  ^4:
+    ← 1:i32, 0:i32
+  }
+}
 ```
 
 The room admits 64 nested calls of 64 bytes. The interpreter returns `0 2080` for 64.
