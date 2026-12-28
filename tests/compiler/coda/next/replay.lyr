@@ -64,6 +64,9 @@ let whole_programs : bytes -> u32 :=
     let parted := whole_file dir "clause_programs.txt"   cut;
     let traded := whole_file dir "exchange_programs.txt" parted;
     let _      := report traded " direct program-mode binaries matched evaluator\n";
+    let hosts  := walk_sections dir (load (next_file "host_programs.txt"))
+      "host-" checked_host 0 0;
+    let _      := report hosts " programs asked the host as they state\n";
     let _      := in_child dir "frame_graph"  ran_frame_graph;
     let _      := in_child dir "frame_stress" ran_frame_stress;
     let _      := show "10M tail calls and 1M cells and arrays ran in one frame\n";
@@ -93,6 +96,7 @@ let task := (
   | ran_native_refs
   | ran_native_one
   | checked_entry
+  | checked_host
   | ran_frame_graph
   | ran_frame_stress
   | ran_request_stress
@@ -115,6 +119,7 @@ let answer_line : bytes -> bytes -> task -> u32 :=
     | ran_native_refs    -> run_native_ref_checks dir
     | ran_native_one     -> run_native_one    dir line
     | checked_entry      -> run_entry_program dir line
+    | checked_host       -> run_host_program  dir line
     | ran_frame_graph    -> run_frame_graph    dir
     | ran_frame_stress   -> run_frame_stress   dir
     | ran_request_stress -> run_request_stress dir
@@ -511,7 +516,7 @@ let run_native_one : bytes -> bytes -> u32 :=
     let exe     := append_bytes dir "native-bin";
     let _       := run dir (append_bytes dir "program") mod exe 0;
     let out     := append_bytes dir "native-stdout";
-    let status  := run_exe exe out (append_bytes dir "native-stderr");
+    let status  := run_exe exe no_args out (append_bytes dir "native-stderr");
     let wrote   := load out;
     let how     := match status with
       | 0 -> "return"
@@ -549,22 +554,12 @@ let run_entry_program : bytes -> bytes -> u32 :=
   | dir name -> (
     let buf    := alloc 65536;
     let src    := section_source dir "entry-" name;
+    let module := made_entry dir src "P" name;
+    let exe    := native_entry dir module;
     let tree   := append_bytes dir "entry.tree";
-    let marked := append_bytes dir "next-checked";
-    let pair   := append_bytes dir "entry-pair";
-    let _      := prepare_pair dir buf src tree marked "P" pair true name;
-    let module := append_bytes dir "entry.cw";
-    let _      := run dir (append_bytes dir "coda-emit") pair module 0;
-    let _      := observe_file dir (append_bytes dir "check") module 0 "";
-    let _      := optimized dir "optimize" "all" module "entry-opt.cw";
-    let opt    := append_bytes dir "entry-opt.cw";
-    let _      := observe_file dir (append_bytes dir "check") opt 0 "";
-    let _      := entry_for_wasi dir opt;
-    let exe    := append_bytes dir "entry-bin";
-    let _      := run dir (append_bytes dir "program") opt exe 0;
     let out    := append_bytes dir "entry-stdout";
     let err    := append_bytes dir "entry-stderr";
-    let code   := run_exe exe out err;
+    let code   := run_exe exe no_args out err;
     let solved := append_bytes dir "entry-solved";
     let _      := settle_image dir buf "coda" "E" tree solved;
     let req    := staged_request dir buf "P" tree solved;
@@ -605,29 +600,8 @@ let compare_entry_outcome :
       )
   )
 
-// WebAssembly has no `send` and no `stop`, so a program that reports a failure of
-// `main` runs in native code only.
-let entry_for_wasi : bytes -> bytes -> u32 :=
-  | dir opt -> (
-    let text := text_of dir opt;
-    match has_part text "\n    stop " 0 with
-      | true  -> 0
-      | false -> run dir (append_bytes dir "wasi") opt (append_bytes dir "entry.wasm") 0
-  )
-
 let check_exit_hdr : bytes -> bytes -> bytes -> u32 :=
   | dir module name ->
     append_bytes "exit entry must emit F0 start exit import: " name
       |> begins_with (text_of dir module)
         "coda 2 {\n  imp @rt_exit = start exit (i32) \xE2\x86\x92 () !args\n  export @main\n"
-
-let run_exe : bytes -> bytes -> bytes -> u32 :=
-  | exe out err -> (
-    let args := arg ("/bin/chmod", arg ("700", arg (exe, no_args)));
-    let pid  := spawn args "/dev/null" "/dev/null" "/dev/null" false;
-    let _    := expect_exit pid 0 exe;
-    match wait_process (spawn (arg (exe, no_args)) "/dev/null" out err false) with
-      | exited n   -> n
-      | signaled n -> unexpected exe " signal " n
-      | failed n   -> unexpected exe " errno "  n
-  )

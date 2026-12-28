@@ -2,7 +2,7 @@
 let env.core.bool.(false, true)
 let env.core.num.(u32)
 let env.s0.io.(write)
-let env.s0.mem.(bytes)
+let env.s0.mem.(bytes, get, size)
 
 // Everything that can run out of room.
 let w2_prepare : bytes -> bytes -> bytes -> bytes -> u32 :=
@@ -42,7 +42,7 @@ let w2_make_bodies : bytes -> bytes -> bytes -> u32 -> u32 -> u32 :=
       w2_make_bodies e o f (k + 1) count
     )
 
-// The import has no float and no reference.
+// The imports have no float and no reference.
 let w2_note_callees : bytes -> bytes -> bytes -> u32 -> u32 -> u32 :=
   | e o f k count -> match k < count with
     | false -> 0
@@ -127,7 +127,7 @@ let w2_write_module : bytes -> bytes -> u32 :=
     let _ := w2_names   o;
     let _ := w2_types   o;
     let _ := w2_consts  o;
-    let _ := w2_import  o;
+    let _ := w2_imports o;
     let _ := w2_sigs    o;
     let _ := w2_exports o;
     let _ := w2_data o f pooled;
@@ -138,7 +138,7 @@ let w2_write_module : bytes -> bytes -> u32 :=
 let w2_header : bytes -> u32 -> u32 -> u32 -> u32 :=
   | o pages room pooled -> (
     let profiles := load_word o w2_profiles_off + w2_some pages 1 + w2_some room 2 +
-      w2_some pooled 4 + 8 * load_word o w2_import_off;
+      w2_some pooled 4 + w2_some (load_word o w2_import_off) 8;
     let _ := w2_out4 o 1094995779;
     let _ := w2_out4 o 169478669;
     let _ := w2_out4 o (profiles * 65536 + 2);
@@ -342,25 +342,84 @@ let w2_const_values : bytes -> u32 -> u32 -> u32 :=
       w2_const_values o (k + 1) count
     )
 
-// One import, `rt_exit` from the start with its number 3. It takes an i32, gives nothing
-// and reaches its input only.
-let w2_import : bytes -> u32 :=
+let w2_imports : bytes -> u32 :=
   | o -> match load_word o w2_import_off with
-    | 0 -> 0
-    | _ -> (
-      let at := w2_end o;
-      let _  := w2_number o 1;
-      let _  := w2_number o (w2_func o (load_word o w2_func_count_off) 12);
-      let _  := w2_put    o 3;
-      let _  := w2_put    o 3;
-      let _  := w2_number o 1;
-      let _  := w2_put    o 0;
-      let _  := w2_number o 0;
-      let _  := w2_put    o 0;
-      let _  := w2_number o 0;
-      let _  := w2_put2   o 0;
+    | 0     -> 0
+    | count -> (
+      let at    := w2_end o;
+      let first := load_word o w2_func_count_off;
+      let _     := w2_number o count;
+      let _     := w2_imports_from o first (first + count) (host_first_import o);
       w2_section o 5 at
     )
+
+// The rows of the import and of the next symbol. Each has the number of its name, where its
+// code is, its types, a 0 for one list of results and one for no choice, and how far it
+// reaches: a 0 for its inputs, or a 4 for these and a stated stack.
+let w2_imports_from : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | o k symbol id -> match id with
+    | 0 -> 0
+    | _ -> (
+      let (args, results) := host_types_of id;
+      let _     := w2_number o (w2_func o k 12);
+      let later := match host_origin_of id with
+        | host_own -> symbol
+        | host_start (which, _) -> (
+          let _ := w2_put o 3;
+          let _ := w2_put o which;
+          symbol
+        )
+        | host_symbol _ -> (
+          let _ := w2_put o 0;
+          let _ := w2_number o (w2_func o symbol 12);
+          symbol + 1
+        );
+      let _ := w2_foreign_types o args;
+      let _ := w2_put o 0;
+      let _ := w2_foreign_types o results;
+      let _ := w2_put o 0;
+      let _ := match later = symbol with
+        | true  -> w2_put o 0
+        | false -> (
+          let _ := w2_put o 4;
+          w2_number o host_c_stack
+        );
+      w2_imports_from o (k + 1) later (host_next_import o id)
+    )
+
+let w2_foreign_types : bytes -> bytes -> u32 :=
+  | o letters -> (
+    let _ := w2_number o (size letters);
+    w2_foreign_from o letters 0
+  )
+
+// A 0 and the type for a word, and 5 or 6 for bytes that the import reads or writes, with
+// a 1, the input that counts them and how many bytes each one stands for.
+let w2_foreign_from : bytes -> bytes -> u32 -> u32 :=
+  | o letters i -> match i < size letters with
+    | false -> 0
+    | true  -> (
+      let _ := match get (letters, i) with
+        | 105 -> w2_foreign_word o 0
+        | 108 -> w2_foreign_word o 1
+        | 112 -> w2_foreign_range o 6 2
+        | n   -> w2_foreign_range o 5 (n - 48);
+      w2_foreign_from o letters (i + 1)
+    )
+
+let w2_foreign_word : bytes -> u32 -> u32 :=
+  | o type -> (
+    let _ := w2_put o 0;
+    w2_number o type
+  )
+
+let w2_foreign_range : bytes -> u32 -> u32 -> u32 :=
+  | o access input -> (
+    let _ := w2_put    o access;
+    let _ := w2_put    o 1;
+    let _ := w2_number o input;
+    w2_number o 1
+  )
 
 let w2_sigs : bytes -> u32 :=
   | o -> (

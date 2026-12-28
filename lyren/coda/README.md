@@ -43,6 +43,8 @@ internally, and emits only `"main"` (`() -> ()`) as the module's export:
   `invalid_shift`, `bounds`, `out_of_range`, `oom`, and printable user failures)
   writes `main failed with <value>\n` to stderr via `send` on stream 2
   (preserving order behind `write`) and ends with `stop 1`.
+- A `main` with `io` can write to both streams, see
+  [host.md](host.md).
 
 Any missing or non-unit entry, or non-printable result or failure payload,
 refuses with `unsupported entry@<offset>`. So does a payload with a text or a
@@ -53,7 +55,8 @@ cells, arrays, slices, `mut` places and closures all lie in frames runs directly
 vecs come from a heap behind the frames and go back to it when their owner ends, see
 [requests.lyr](requests.lyr). A literal without holes is start data and takes nothing from
 a heap, so a program can read, compare, log and give it.
-Behind the `P` the input may have one byte from 1 to 64, the
+Behind the `P` the input may have an `M` for a program that runs on
+[macOS](host.md#what-a-failed-write-reports), and then one byte from 1 to 64, the
 pages of the memory; without it a program with such a heap has 4096. The drop of a type
 that holds itself, such as a list of boxes, would call itself for each link and need any
 amount of stack. So a program with such a box or vec refuses, and a library never
@@ -61,11 +64,8 @@ frees one, see [owner_cycles.lyr](owner_cycles.lyr). A program that needs the
 bump heap, which never frees (a `string` made at run time, a recursive sum, an atomic or
 a closure that escapes), still refuses with `unsupported memory@<offset>`, and so does a recursion that is no tail call
 and has a frame: how much room it may take is a question of
-[issue 3575](https://github.com/ubugeeei-prod/lyren/issues/3575). Host `io` operations such
-as `argument` continue refusing cleanly with `unsupported effects@<offset>`, since
-`argument` allocates flat-memory `string` values and requires a stderr error contract for
-non-UTF-8 arguments. The compiler for WebAssembly has neither `send` nor `stop`, so it
-refuses a `main` that may fail.
+[issue 3575](https://github.com/ubugeeei-prod/lyren/issues/3575). The compiler for WebAssembly has neither `send` nor `stop`, so it
+refuses a `main` that may fail or asks the host.
 
 The allocator of flat memory only moves a cursor through 1 MiB and never frees. The
 program traps at the end of that memory, without a word, after 262,143 cells of one
@@ -208,7 +208,7 @@ So is a loan of a [constant](constants.lyr) whose second fill of its place would
 | Multi-module units | Earlier closed modules lower as mangled internal helpers in one module; only the final module exports `{pub}` and `main` |
 | `main : () -> exit` in Program mode (`let exit := ( \| success \| failure u8 )`) | Coda [F0](../../coda/graph/imports.md#services-of-the-process) `["start", "exit"]` import (`rt_exit`) with `success` -> `0` and `failure c` -> `c`; prints no `value ...\n` line, omits `"memory"` when pure/`log`-only, and runs on all six Linux targets and WASI Preview 1 (`compile_wasi`) |
 | Generic declarations & reachable-only lowering | Worklist-driven monomorphization from `main` (Program mode) or `{pub}`/`main` roots (Library mode); unreachable declarations are never instantiated or refused. Specializes type parameters, effect row parameters (`e`), compile-time `{n : nat}` index parameters, higher-order/known-callee fallible arguments, and non-growing direct or mutual generic recursion (`gi_<k>`). Each instance gets its own call-graph node (`"room"`) and failure row. A module with such a declaration has the dispatchers `cl_apply` only and no references of P2. Exported `{pub}` generic functions, a type parameter that stands for a `mut` loan, a type of 1024 nodes or more, as repeated calls of a generic function make it, a type function that is not the outermost constructor of its result, and growing polymorphic recursion (`nest a -> nest (a, a)`) refuse with `unsupported generic@<offset>` |
-| Effects | Pure, `log`, `state` (including `state r`), `diverge`, `alloc`, `sync`, and any combination of catchable `fail E` (including prelude failures `zero_divisor`, `invalid_shift`, `bounds`, `out_of_range`, `oom`, up to 16 distinct domains per function row) |
+| Effects | Pure, `log`, `state` (including `state r`), `diverge`, `alloc`, `sync`, and any combination of catchable `fail E` (including prelude failures `zero_divisor`, `invalid_shift`, `bounds`, `out_of_range`, `oom`, up to 16 distinct domains per function row). In Program mode also [`io`](host.md) |
 
 All `{pub}` declarations (and `main` if declared) of the final module are exported.
 Exported names must satisfy the name rule `^[a-z][a-z_0-9]{0,95}$`. Private
@@ -597,8 +597,9 @@ Static literals need no `rt_str_alloc` or runtime stores. A
     and prelude failures.
 36. [float_rt.lyr](float_rt.lyr) emits on-demand memory-free `rt_f32`
     and `rt_f64` formatting helpers for Program mode.
-37. [host.lyr](host.lyr) emits Coda F0 `start exit` process service
-    imports and the end of a `main : () -> exit` for Program mode.
+37. [host.lyr](host.lyr) emits the imports of a program and lowers operations of the host
+    and the end of a `main : () -> exit`. [host_rt.lyr](host_rt.lyr) has the functions
+    behind them, see [host.md](host.md).
 38. [world.lyr](world.lyr) implements World mode (`W`): what the source offers, the
     functions around those with a string, and the end of a call.
     [world_border.lyr](world_border.lyr) builds these functions from the same records as

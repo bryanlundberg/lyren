@@ -3,7 +3,7 @@ let env.core.num.(u32)
 let env.s0.mem.(alloc, bytes, size)
 
 // Verify Program mode refuses missing main, non-unit input, non-printable output or
-// failure payload, bare `fail`, an unsupported host effect, and flat memory.
+// failure payload, bare `fail`, an unsupported host effect or operation, and flat memory.
 let run_entry_refusals : bytes -> u32 :=
   | dir -> (
     let m := "let main : () -> ";
@@ -19,8 +19,9 @@ let run_entry_refusals : bytes -> u32 :=
       (append_bytes bl "  | () -> bn\n") "unsupported entry@37\n";
     let sum := "let exit := (\n  | success\n  | failure u8\n)\n\n";
     let e48 := "unsupported effects@48\n";
-    let _   := expect_entry_refusal dir "exit_io"
-      (append_bytes sum "let main : () -> exit / io :=\n  | () -> success\n") e48;
+    let _   := expect_entry_refusal dir "exit_clock"
+      (append_bytes sum "let main : () -> exit / clock :=\n  | () -> success\n") e48;
+    let _ := unknown_requests dir;
     let _ := kept_mem dir "exit_mem"
       (append_bytes sum "let main : () -> exit :=\n  | () -> (\n    let _ := \"${")
       "u32 1}\";\n    success\n  )\n";
@@ -60,6 +61,19 @@ let run_entry_refusals : bytes -> u32 :=
     let _ := kept_mem dir "kept_str"
       (append_bytes m "string :=\n  | () -> \"n ${") "u32 1}\"\n";
     kept_default dir m
+  )
+
+// io lets a program ask for more than next_coda lowers, as for the input. That refuses where
+// the operation is declared.
+let unknown_requests : bytes -> u32 :=
+  | dir -> (
+    let pour := "let pour_input : u32 -> mut (vec u8) -> result u32 u32";
+    let row  := " / alloc, io, state\n\nlet main : () -> u32 / alloc, io, state :=\n";
+    let make := "  | () -> (\n    let p := arena 8;\n    let xs := mut (vec.empty_in p";
+    let use  := " ());\n    match pour_input 1 xs with\n      | ok n  -> n\n";
+    let head := append_bytes (append_bytes pour row) (append_bytes make use);
+    expect_entry_refusal dir "asks_input"
+      (append_bytes head "      | err n -> n\n  )\n") "unsupported expression@4\n"
   )
 
 // A scope would count in the frame of make, which has ended.

@@ -316,10 +316,21 @@ Suite 75 tests [`next_coda`](../../../../lyren/coda/README.md) end-to-end.
    skips `hub`, and only one of the three frames is left.
    The generated `deep_frames` program reaches its one cell through 512 functions, needs
    64 bytes of room and returns 11.
+   [host_programs.txt](host_programs.txt) has programs that ask the
+   [host](../../../../lyren/coda/host.md). The evaluator asks none, so each source states
+   its output behind `//>`, its error output behind `//!` and its status behind `//?`, and
+   [host_programs.lyr](host_programs.lyr) runs it with the words behind its name. It also
+   lowers each for macOS, where the module may have no `send`. `host_streams` has both
+   streams in the order of the calls, `host_names` two functions with the names of symbols
+   of C.
+   [A transcript](../../../next/host/transcript.txt) runs `written` both ways: with
+   `--memory` a program goes through the generator.
    [entry_refusals.lyr](entry_refusals.lyr) holds
    what Program mode refuses. Missing or non-unit `main` entries and non-printable
    results or failure payloads refuse with `unsupported entry@<offset>`, bare `fail`
-   and an unsupported host effect refuse with `unsupported effects@<offset>`, and the
+   and an unsupported host effect refuse with `unsupported effects@<offset>`. An
+   operation with `io` that has no form here refuses with `unsupported expression@<offset>`
+   where it is declared. The
    bump heap (a `string` with a hole, also in the default of a field, a recursive sum),
    a box in a type that holds itself and a frame in a recursion that is no tail call refuse with
    `unsupported memory@<offset>`: the native runs of `fill` show the end of that memory.

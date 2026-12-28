@@ -1,0 +1,142 @@
+let env.core.bool.(false, true)
+let env.core.num.(u32)
+let env.s0.mem.(alloc, bytes, get, put, size)
+
+// Programs that ask the host, which the evaluator does not do. So each section of
+// host_programs.txt states what the program writes and how it ends, in comments of its
+// source: `//> ` is a line of the output, `//! ` one of the error output, and `//? ` the
+// status. The words behind the name of the section are the arguments of the program.
+let run_host_program : bytes -> bytes -> u32 :=
+  | dir line -> (
+    let space  := find line 32 0;
+    let name   := slice line 0 space;
+    let src    := section_source dir "host-" line;
+    let source := load src;
+    let mac    := made_entry dir src "PM" name;
+    let _      := match has_part (text_of dir mac) " := send " 0 with
+      | true  -> append_bytes "a program for macOS uses send: " name |> fail
+      | false -> 0;
+    let exe  := made_entry dir src "P" name |> native_entry dir;
+    let out  := append_bytes dir "host-stdout";
+    let err  := append_bytes dir "host-stderr";
+    let args := host_words line space;
+    let code := run_exe exe args out err;
+    let _    := require (same (load out) (stated_lines source 62))
+      (append_bytes "wrong output of " name);
+    let _ := require (same (load err) (stated_lines source 33))
+      (append_bytes "wrong error output of " name);
+    let status := stated_lines source 63;
+    require (code = number_from status 0 0) (append_bytes "wrong status of " name)
+  )
+
+// Lower a source with next_coda, verify it, and return the path of the module. The first
+// bytes of the request are front.
+let made_entry : bytes -> bytes -> bytes -> bytes -> bytes :=
+  | dir src front name -> (
+    let pair := append_bytes dir "entry-pair";
+    let _    := prepare_pair dir (alloc 65536) src (append_bytes dir "entry.tree")
+      (append_bytes dir "next-checked") front pair true name;
+    let module := append_bytes dir "entry.cw";
+    let _      := run dir (append_bytes dir "coda-emit") pair module 0;
+    let _      := observe_file dir (append_bytes dir "check") module 0 "";
+    module
+  )
+
+// Take a module through the passes to a program for Linux, and to one for WASI if that has
+// all that it needs. Return the path of the first one.
+let native_entry : bytes -> bytes -> bytes :=
+  | dir module -> (
+    let _   := optimized dir "optimize" "all" module "entry-opt.cw";
+    let opt := append_bytes dir "entry-opt.cw";
+    let _   := observe_file dir (append_bytes dir "check") opt 0 "";
+    let _   := entry_for_wasi dir opt;
+    let exe := append_bytes dir "entry-bin";
+    let _   := run dir (append_bytes dir "program") opt exe 0;
+    exe
+  )
+
+// WebAssembly has no `send` and no `stop`, so a program that writes to the error output or
+// asks the host to write runs in native code only.
+let entry_for_wasi : bytes -> bytes -> u32 :=
+  | dir opt -> (
+    let text := text_of dir opt;
+    match true with
+      | _ when has_part text "\n    stop " 0 -> 0
+      | _ when has_part text " := send " 0   -> 0
+      | _ -> run dir (append_bytes dir "wasi") opt (append_bytes dir "entry.wasm") 0
+  )
+
+// The words of a line from a space on, as the arguments of a program. "" is an empty one,
+// and a circumflex stands for the octet 255, which no text has.
+let host_words : bytes -> u32 -> argv :=
+  | line space -> match space < size line with
+    | false -> no_args
+    | true  -> (
+      let stop  := find line 32 (space + 1);
+      let given := match same (slice line (space + 1) stop) "\"\"" with
+        | true  -> ""
+        | false -> host_word line (space + 1) stop;
+      arg (given, host_words line stop)
+    )
+
+let host_word : bytes -> u32 -> u32 -> bytes :=
+  | line start stop -> (
+    let octets := alloc (stop - start);
+    let _      := copy_host_word line start octets 0;
+    octets
+  )
+
+let copy_host_word : bytes -> u32 -> bytes -> u32 -> u32 :=
+  | line start octets i -> match size octets - i with
+    | 0 -> 0
+    | _ -> (
+      let next := match get (line, start + i) with
+        | 94 -> 255
+        | c  -> c;
+      let _ := put (octets, i, next);
+      copy_host_word line start octets (i + 1)
+    )
+
+// The lines that a source states behind `//`, this mark and a space (or end of line for an
+// empty one), each with its end.
+let stated_lines : bytes -> u32 -> bytes :=
+  | source mark -> (
+    let lines := alloc (size source);
+    let count := copy_stated source mark 0 lines 0;
+    slice lines 0 count
+  )
+
+let copy_stated : bytes -> u32 -> u32 -> bytes -> u32 -> u32 :=
+  | source mark at lines count -> match at + 3 < size source with
+    | false -> count
+    | true  -> (
+      let stop := find source 10 at;
+      let head := get (source, at) + 256 * get (source, at + 1) +
+        65536 * get (source, at + 2);
+      let hit := match head = 12079 + 65536 * mark with
+        | false -> false
+        | true  -> match at + 3 = stop with
+          | true  -> true
+          | false -> get (source, at + 3) = 32;
+      match hit with
+        | false -> copy_stated source mark (stop + 1) lines count
+        | true  -> (
+          let from := match at + 4 < stop with
+            | true  -> at + 4
+            | false -> stop;
+          let taken := copy_into lines count (slice source from stop) 0;
+          let _     := put (lines, taken, 10);
+          copy_stated source mark (stop + 1) lines (taken + 1)
+        )
+    )
+
+let run_exe : bytes -> argv -> bytes -> bytes -> u32 :=
+  | exe words out err -> (
+    let args := arg ("/bin/chmod", arg ("700", arg (exe, no_args)));
+    let pid  := spawn args "/dev/null" "/dev/null" "/dev/null" false;
+    let _    := expect_exit pid 0 exe;
+    match wait_process (spawn (arg (exe, words)) "/dev/null" out err false) with
+      | exited n   -> n
+      | signaled n -> unexpected exe " signal " n
+      | failed n   -> unexpected exe " errno "  n
+  )

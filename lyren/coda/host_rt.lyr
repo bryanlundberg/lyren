@@ -1,0 +1,146 @@
+// The functions behind the operations of the host, see host.lyr. Each stands in the module
+// only if something there calls it.
+let env.core.bool.(false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes)
+
+// Where the reason of a failure comes to on macOS, behind the buffer of err_rt.lyr.
+let host_reason_at := 4104
+
+// EBADF for a stream that is none of the two, EIO if the system takes nothing, and EINTR
+// if a signal came first.
+let host_no_stream   := 9
+
+let host_no_progress := 5
+
+let host_interrupted := 4
+
+// A part needs those that it calls, so each comes behind all of its callers here.
+let host_close_needs : bytes -> u32 :=
+  | o -> match host_on_mac o with
+    | false -> 0
+    | true  -> (
+      let sends := match host_is_needed o host_give with
+        | true  -> true
+        | false -> coda_has_bit (coda_expand_rt_mask (load_word o out_rt_off)) 1048576;
+      match sends with
+        | false -> 0
+        | true  -> (
+          let _ := host_need o host_send;
+          let _ := host_need o host_c_write;
+          let _ := host_need o host_c_error;
+          host_need o host_c_copy
+        )
+    )
+
+let host_emit_parts : bytes -> bytes -> bytes -> bytes -> u32 :=
+  | b e o f -> (
+    let _ := match host_is_needed o host_send with
+      | true  -> host_emit_rt_send b e o f
+      | false -> 0;
+    match host_is_needed o host_give with
+      | true  -> host_emit_rt_give b e o f
+      | false -> 0
+  )
+
+// rt_send(stream, addr, count) -> i32: `write` of macOS until no signal comes first. C
+// gives -1 for a failure and keeps the reason outside of the memory of the module.
+// `__error` gives the address, and `memcpy` brings the four bytes there into the memory.
+let host_emit_rt_send : bytes -> bytes -> bytes -> bytes -> u32 :=
+  | b e o f -> (
+    let stream := host_begin e f 3;
+    let count  := emit_unary e f op_extend_u (stream + 2) 0;
+    let again  := ir_new_block e f 0 0 0;
+    let done   := ir_new_block e f 0 0 0;
+    let lost   := ir_new_block e f 0 0 0;
+    let tell   := ir_new_block e f 0 0 0;
+    let _      := ir_end_jump f again 0 0;
+    let _      := ir_enter_block f again;
+    let wl     := ir_vlist_push e f stream 0;
+    let _      := ir_vlist_push e f (stream + 1) 0;
+    let _      := ir_vlist_push e f count 0;
+    let taken  := emit_unary e f op_wrap (host_call e f host_c_write wl 3 1 0) 0;
+    let failed := emit_binary e f op_eq taken (emit_const32 e f 4294967295 0) 0;
+    let _      := host_when e f failed lost done;
+    let _      := ir_enter_block f done;
+    let _      := host_return e f taken;
+    let _      := ir_enter_block f lost;
+    let from   := host_call e f host_c_error 0 0 1 0;
+    let to     := emit_const32 e f host_reason_at 0;
+    let cl     := ir_vlist_push e f to   0;
+    let _      := ir_vlist_push e f from 0;
+    let _      := ir_vlist_push e f (emit_const64 e f 4 0 0) 0;
+    let _      := host_call e f host_c_copy cl 3 0 0;
+    let reason := emit_load32 e f to 0;
+    let early  := emit_binary e f op_eq reason (emit_const32 e f host_interrupted 0) 0;
+    let _      := host_when e f early again tell;
+    let _      := ir_enter_block f tell;
+    let _ := host_return e f (emit_binary e f op_sub (emit_const32 e f 0 0) reason 0);
+    host_print b e o f host_send
+  )
+
+// rt_give(stream, addr, count) -> i32: all bytes to the stream 1 or 2, behind the output
+// that waits. The answer is 0 or the reason, as that of give_rest in program_host.lyr.
+let host_emit_rt_give : bytes -> bytes -> bytes -> bytes -> u32 :=
+  | b e o f -> (
+    let stream := host_begin e f 3;
+    let zero   := emit_const32 e f 0 0;
+    let known  := emit_binary e f op_lt_u
+      (emit_binary e f op_sub stream (emit_const32 e f 1 0) 0) (emit_const32 e f 2 0) 0;
+    let other  := ir_new_block e f 0 0 0;
+    let loop   := ir_new_i32_block e f 2;
+    let all    := ir_new_block e f 0 0 0;
+    let some   := ir_new_block e f 0 0 0;
+    let next   := ir_new_block e f 0 0 0;
+    let lost   := ir_new_block e f 0 0 0;
+    let none   := ir_new_block e f 0 0 0;
+    let why    := ir_new_block e f 0 0 0;
+    let start  := ir_vlist_push e f (stream + 1) 0;
+    let _      := ir_vlist_push e f (stream + 2) 0;
+    let _      := ir_end_test e f known loop start 2 other 0 0;
+    let _      := ir_enter_block f other;
+    let _      := host_return e f (emit_const32 e f host_no_stream 0);
+    let _      := ir_enter_block     f loop;
+    let addr   := ir_blk_args_vstart f loop;
+    let left   := addr + 1;
+    let _      := host_when e f left some all;
+    let _      := ir_enter_block f all;
+    let _      := host_return e f zero;
+    let _      := ir_enter_block f some;
+    let taken  := host_emit_send e o f stream addr left 0;
+    let _      := host_when e f (emit_binary e f op_lt_s zero taken 0) next lost;
+    let _      := ir_enter_block f next;
+    let rest   := emit_binary e f op_sub left taken 0;
+    let behind := ir_vlist_push e f (emit_binary e f op_add addr taken 0) 0;
+    let _      := ir_vlist_push e f rest 0;
+    let _      := ir_end_jump f loop behind 2;
+    let _      := ir_enter_block f lost;
+    let _      := host_when e f taken why none;
+    let _      := ir_enter_block f none;
+    let _      := host_return e f (emit_const32 e f host_no_progress 0);
+    let _      := ir_enter_block f why;
+    let _      := host_return e f (emit_binary e f op_sub zero taken 0);
+    host_print b e o f host_give
+  )
+
+// Start a function that takes so many i32 and gives one.
+let host_begin : bytes -> bytes -> u32 -> u32 :=
+  | e f nargs -> (
+    let _   := ir_reset f;
+    let _   := ir_push_i32_n e f (nargs + 1);
+    let _   := store_word f ir_fres_start_off nargs;
+    let _   := store_word f ir_fres_count_off 1;
+    let blk := ir_new_block e f 0 nargs 0;
+    let _   := ir_enter_block f blk;
+    ir_blk_args_vstart f blk
+  )
+
+let host_return : bytes -> bytes -> u32 -> u32 :=
+  | e f vid -> ir_end_return f (ir_vlist_push e f vid 0) 1
+
+// Go on in one of two blocks that take nothing.
+let host_when : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | e f test yes no -> ir_end_test e f test yes 0 0 no 0 0
+
+let host_print : bytes -> bytes -> bytes -> bytes -> u32 -> u32 :=
+  | b e o f id -> ir_add_noted b e o f (rt_fn_base + id)

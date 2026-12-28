@@ -11,20 +11,17 @@ let w2_by_bytes := 1
 
 let w2_by_value := 2
 
-// The import has the row behind those of the functions, and its number comes first.
+// The imports have the rows behind those of the functions, and their numbers come first.
 let w2_settle_names : bytes -> bytes -> bytes -> u32 :=
   | b e o -> (
     let count := load_word o w2_func_count_off;
-    let more  := match coda_has_bit (load_word o out_rt_off) host_bit_exit with
-      | false -> 0
-      | true  -> (
-        let _ := w2_name_func b e o count (rt_fn_base + host_rt_exit);
-        1
-      );
-    let _ := store_word o w2_import_off more;
-    let _ := match load_word o w2_feature_off with
+    let more  := w2_name_imports b e o count (host_first_import o) - count;
+    let _     := store_word o w2_import_off more;
+    let after := w2_name_symbols o (count + more) (host_first_import o);
+    let _     := store_word o w2_symbol_off (after - count - more);
+    let _     := match load_word o w2_feature_off with
       | 0 -> 0
-      | _ -> w2_name_feature o (count + more);
+      | _ -> w2_name_feature o after;
     let names := w2_name_count o;
     let _     := w2_list_rows o w2_name_base 0 names;
     let _     := w2_sort o w2_by_name w2_name_base names;
@@ -32,17 +29,45 @@ let w2_settle_names : bytes -> bytes -> bytes -> u32 :=
     w2_file_funcs o 0 (count + more)
   )
 
-// The feature stands behind the import. Wire v2 calls the processor as Lyren does.
+// Name the import with this number and the later ones, and give the row behind them.
+let w2_name_imports : bytes -> bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b e o k id -> match id with
+    | 0 -> k
+    | _ -> (
+      let _ := w2_name_func b e o k (rt_fn_base + id);
+      w2_name_imports b e o (k + 1) (host_next_import o id)
+    )
+
+// The same for the symbols of those that come from C.
+let w2_name_symbols : bytes -> u32 -> u32 -> u32 :=
+  | o k id -> match id with
+    | 0 -> k
+    | _ -> (
+      let next := match host_origin_of id with
+        | host_own           -> k
+        | host_start _       -> k
+        | host_symbol symbol -> w2_name_text o k symbol + 1;
+      w2_name_symbols o next (host_next_import o id)
+    )
+
+// The feature stands behind them. Wire v2 calls the processor as Lyren does.
 let w2_name_feature : bytes -> u32 -> u32 :=
   | o k -> (
+    let _ := w2_name_text o k "x64.avx2";
+    0
+  )
+
+let w2_name_text : bytes -> u32 -> bytes -> u32 :=
+  | o k text -> (
     let _ := w2_set_func o k 0 (out_text_base + load_word o out_used_off);
-    let _ := out_say o "x64.avx2";
-    w2_set_func o k 1 (out_text_base + load_word o out_used_off)
+    let _ := out_say o text;
+    let _ := w2_set_func o k 1 (out_text_base + load_word o out_used_off);
+    k
   )
 
 let w2_name_count : bytes -> u32 :=
   | o -> load_word o w2_func_count_off + load_word o w2_import_off +
-    load_word o w2_feature_off
+    load_word o w2_symbol_off + load_word o w2_feature_off
 
 // The number of the feature's name.
 let w2_feature : bytes -> u32 :=
@@ -323,10 +348,11 @@ let w2_slot_from : bytes -> u32 -> u32 -> u32 :=
 // The number of a function in the module.
 let w2_identity : bytes -> u32 -> u32 :=
   | o id -> (
-    let row := w2_row_of o id;
-    match row = load_word o w2_func_count_off with
-      | true  -> 0
-      | false -> row + load_word o w2_import_off
+    let row   := w2_row_of o id;
+    let count := load_word o w2_func_count_off;
+    match row < count with
+      | true  -> row + load_word o w2_import_off
+      | false -> row - count
   )
 
 let w2_row_of : bytes -> u32 -> u32 :=

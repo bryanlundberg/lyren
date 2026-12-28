@@ -1,19 +1,193 @@
-// F0 process start service emission for next_coda (`["start", "exit"]`).
+// What a program asks of the machine that runs it: the imports of the module, and the
+// operations of the host that this filter lowers. host_rt.lyr has the functions behind
+// them, and host.md says what they promise.
 //
-// In Program mode (`P`), a root `main : () -> exit` (where `exit` is
-// `( | success | failure u8 )`) calls the lowered user `main : () -> (i32, i32)`,
-// maps `success` (tag 0) to 0 and `failure c` (tag 1) to `c`, and calls the
-// portable process service `exit` as `rt_exit`.
-let env.core.bool.(false, true)
+// A Linux program writes with `send`. On macOS that tells no reason for a failure, so an
+// 'M' in the request asks for calls of the library of C there, as in coda/lift.
+let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
-let env.s0.mem.(bytes)
+let env.s0.mem.(bytes, get, size)
 
 let host_rt_exit  := 19
 
 let host_bit_exit := 262144
 
+// The numbers of the other parts go on behind those of World mode. Each has a bit in a
+// mask of its own, from the first one on.
+let host_first   := 35
+
+let host_c_write := 35
+
+let host_c_error := 36
+
+let host_c_copy  := 37
+
+let host_send    := 38
+
+let host_give    := 39
+
+let host_name : u32 -> bytes :=
+  | id -> match id with
+    | 35 -> "rt_c_write"
+    | 36 -> "rt_c_error"
+    | 37 -> "rt_c_copy"
+    | 38 -> "rt_send"
+    | _  -> "rt_give"
+
+// Whether a name is that of a symbol of C above. Wire v2 has each text once, so a program
+// calls no function of its own like that.
+let host_is_symbol : bytes -> u32 -> bool :=
+  | b name -> host_is_symbol_from b name host_first
+
+let host_is_symbol_from : bytes -> u32 -> u32 -> bool :=
+  | b name id -> match id with
+    | 0 -> false
+    | _ -> (
+      let same := match host_origin_of id with
+        | host_own           -> false
+        | host_start _       -> false
+        | host_symbol symbol -> host_spells b name symbol;
+      match same with
+        | true  -> true
+        | false -> host_is_symbol_from b name (host_later_import id)
+    )
+
+let host_spells : bytes -> u32 -> bytes -> bool :=
+  | b name text -> (
+    let start := node_start b name;
+    match node_end b name - start = size text with
+      | false -> false
+      | true  -> host_spells_from b start text 0
+  )
+
+let host_spells_from : bytes -> u32 -> bytes -> u32 -> bool :=
+  | b start text i -> match i < size text with
+    | false -> true
+    | true  -> match source_byte b (start + i) = get (text, i) with
+      | true  -> host_spells_from b start text (i + 1)
+      | false -> false
+
+let host_need : bytes -> u32 -> u32 :=
+  | o id ->
+    store_word o out_host_off (coda_add_bit (load_word o out_host_off) (host_bit id))
+
+let host_first_import : bytes -> u32 :=
+  | o -> host_import_from o host_rt_exit
+
+// How many bytes of the stack a function of C takes at most, as in coda/lift/origins.lyr.
+let host_c_stack := 32768
+
+// The inputs and the result of an import, a letter for each: i and l for the words of 32
+// and 64 bits, a digit for bytes that it reads and p for bytes that it writes. Those are as
+// many as the input with that number says, which is 2 for p.
+let host_types_of : u32 -> (bytes, bytes) :=
+  | id -> match id with
+    | 19 -> ("i", "")
+    | 35 -> ("i2l", "l")
+    | 36 -> ("",    "l")
+    | _  -> ("pll", "")
+
+let host_next_import : bytes -> u32 -> u32 :=
+  | o id -> host_import_from o (host_later_import id)
+
+// The first import from this one on that the module needs, or 0.
+let host_import_from : bytes -> u32 -> u32 :=
+  | o id -> match id with
+    | 0 -> 0
+    | _ -> match host_is_needed o id with
+      | true  -> id
+      | false -> host_import_from o (host_later_import id)
+
+let host_is_needed : bytes -> u32 -> bool :=
+  | o id -> match id = host_rt_exit with
+    | true  -> coda_has_bit (load_word o out_rt_off) host_bit_exit
+    | false -> coda_has_bit (load_word o out_host_off) (host_bit id)
+
+// The import behind this one in the order of the module, or 0 behind the last one.
+let host_later_import : u32 -> u32 :=
+  | id -> match id with
+    | 19 -> host_first
+    | _  -> match host_origin_of (id + 1) with
+      | host_own      -> 0
+      | host_start _  -> id + 1
+      | host_symbol _ -> id + 1
+
+// Where the code of a part is: in this module, in the start of the process, by its number
+// in Wire v2, or behind a symbol of C.
+let host_origin := (
+  | host_own
+  | host_start  (u32, bytes)
+  | host_symbol bytes
+)
+
+let host_origin_of : u32 -> host_origin :=
+  | id -> match id with
+    | 19 -> host_start (3, "exit")
+    | 35 -> host_symbol "write"
+    | 36 -> host_symbol "__error"
+    | 37 -> host_symbol "memcpy"
+    | _  -> host_own
+
+// Give bytes of the memory to a stream. The value is how many of them the system took, or
+// the reason below zero.
+let host_emit_send : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | e o f stream addr count at -> match host_on_mac o with
+    | false -> emit_send e f stream addr count at
+    | true  -> (
+      let vl := ir_vlist_push e f stream at;
+      let _  := ir_vlist_push e f addr   at;
+      let _  := ir_vlist_push e f count  at;
+      host_call e f host_send vl 3 1 at
+    )
+
+let host_on_mac : bytes -> bool :=
+  | o -> 0 < load_word o out_mac_off
+
+// Lower the call that stands for an operation of the host, see operations.lyr of the
+// parse filter. An operation answers an error as a value, so none can fail.
+let lower_operation : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | b e f code arg at -> match asked_operation code with
+    | op_give_bytes -> lower_give b e f arg at
+    | op_give_text  -> lower_give b e f arg at
+    | _             -> (unsupported e missing_expression at, 0)
+
+// Both take the number of a stream first. A text has its length in front of its bytes.
+let lower_give : bytes -> bytes -> bytes -> u32 -> u32 -> (u32, u32) :=
+  | b e f arg at -> (
+    let what   := next_sibling b arg;
+    let stream := lower_scalar b e f arg at;
+    let (vs, vc) := lower_expr b e f what false;
+    match ir_goes_on e f with
+      | false -> (0, 0)
+      | true  -> (
+        let first := ir_vlist_at f vs;
+        let (addr, count) := match vc with
+          | 1 -> (heap_addr_at e f first 4 at, emit_load32 e f first at)
+          | _ -> (first, ir_vlist_at f (vs + 1));
+        let vl     := ir_vlist_push e f stream at;
+        let _      := ir_vlist_push e f addr   at;
+        let _      := ir_vlist_push e f count  at;
+        let reason := host_call e f host_give vl 3 1 at;
+        let gone   := emit_binary e f op_eq reason (emit_const32 e f 0 at) at;
+        coda_two_i32 e f gone reason at
+      )
+  )
+
+// Call a part. Its numbers are above the 32 of the other mask.
+let host_call : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | e f id args_s args_c res_c at -> (
+    let mask := load_word f ir_host_mask_off;
+    let _    := store_word f ir_host_mask_off (coda_add_bit mask (host_bit id));
+    let _    := ir_use_memory f at;
+    ir_emit e f op_rt_call id args_s args_c res_c at
+  )
+
+let host_bit : u32 -> u32 :=
+  | id -> coda_pow2 (id - host_first)
+
 // End the exported `main : () -> ()` with the status of an `exit`: `tag` is 0 for
-// `success`, and any other one is `failure code`.
+// `success`, and any other one is `failure code`. The service `rt_exit` writes the output
+// that waits.
 let host_emit_exit : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
   | e f tag code at -> (
     let ok_blk   := ir_new_block e f 0 0 at;

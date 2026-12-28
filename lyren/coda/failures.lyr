@@ -29,20 +29,29 @@ let eff_stack_limit   := 32
 // effect families, open effect variables, and unsupported payload types.
 let eff_word_has_fail : bytes -> bytes -> u32 -> u32 -> bool :=
   | e f word at -> (
-    let bits    := effect_bits word;
-    let names   := names_of word;
-    let allowed := effect_log + effect_state + effect_fail + effect_diverge +
-      effect_alloc + effect_sync;
+    let bits   := effect_bits word;
+    let names  := names_of word;
     let has_st := mask_has bits effect_state;
     let has_fl := mask_has bits effect_fail;
     match true with
       | _ when word = 0 -> false
-      | _ when opposite (mask_within bits allowed 1) ->
+      | _ when opposite (mask_within bits (eff_allowed f) 1) ->
         0 < unsupported e missing_effect_set at
       | _ when has_fl -> match tells e names effect_fail with
         | false -> 0 < unsupported e missing_effect_set at
         | true  -> eff_check_names e f names has_st false at
       | _             -> eff_check_names e f names has_st false at
+  )
+
+// The host stands behind main, so only a program may ask it. A row that asks says what
+// for by its names, see eff_is_silent.
+let eff_allowed : bytes -> u32 :=
+  | f -> (
+    let own := effect_log + effect_state + effect_fail + effect_diverge + effect_alloc +
+      effect_sync;
+    match fr_is_prog f with
+      | true  -> own + effect_asks
+      | false -> own
   )
 
 let eff_check_names : bytes -> bytes -> u32 -> bool -> bool -> u32 -> bool :=
@@ -57,9 +66,9 @@ let eff_check_names : bytes -> bytes -> u32 -> bool -> bool -> u32 -> bool :=
             | false -> 0 < unsupported e missing_effect_set at
           | _ when is_payload name ->
             eff_check_payload e f rest has_st (resolve e (named_payload name)) at
-          | _ when eff_is_call_evar e name ->
+          | _ when eff_is_silent e name ->
             eff_check_names e f rest has_st found at
-          | _                              -> 0 < unsupported e missing_effect_set at
+          | _                           -> 0 < unsupported e missing_effect_set at
       )
 
 let eff_check_payload : bytes -> bytes -> u32 -> bool -> u32 -> u32 -> bool :=
@@ -77,15 +86,13 @@ let eff_check_payload : bytes -> bytes -> u32 -> bool -> u32 -> u32 -> bool :=
 // canonical order (deduplicated). Returns the failure count (0..eff_row_limit).
 let eff_collect_row : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
   | b e f word row_base at -> (
-    let bits    := effect_bits word;
-    let names   := names_of word;
-    let allowed := effect_log + effect_state + effect_fail + effect_diverge +
-      effect_alloc + effect_sync;
+    let bits   := effect_bits word;
+    let names  := names_of word;
     let has_st := mask_has bits effect_state;
     let has_fl := mask_has bits effect_fail;
     match true with
       | _ when word = 0 -> 0
-      | _ when opposite (mask_within bits allowed 1) ->
+      | _ when opposite (mask_within bits (eff_allowed f) 1) ->
         unsupported e missing_effect_set at
       | _ when has_fl -> match tells e names effect_fail with
         | false -> unsupported e missing_effect_set at
@@ -107,10 +114,17 @@ let eff_collect_names :
           | _ when is_payload name ->
             eff_collect_one b e f rest has_st (resolve e (named_payload name))
               row_base count at
-          | _ when eff_is_call_evar e name ->
+          | _ when eff_is_silent e name ->
             eff_collect_names b e f rest has_st row_base count at
-          | _                              -> unsupported e missing_effect_set at
+          | _                           -> unsupported e missing_effect_set at
       )
+
+// Whether a name of a row changes neither the inputs nor the results of a function: io,
+// whose requests host.lyr answers in place, and a letter that a call has settled.
+let eff_is_silent : bytes -> u32 -> bool :=
+  | e name -> match name = names_of (request_of host_io) with
+    | true  -> true
+    | false -> eff_is_call_evar e name
 
 // Whether `name` is an already-discharged call-site copy of an effect variable
 // (`type_second > 0`), as opposed to a rigid uninstantiated binder (`0`).
