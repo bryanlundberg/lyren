@@ -13,7 +13,9 @@ let env.package.dependent.arena
 let env.package.dependent.arena.(error_position, failed, load32, store32)
 let env.package.dependent.declarations
 let env.package.dependent.dialect.(dependent_source)
-let env.package.dependent.display.(mismatch, write_facts)
+let env.package.dependent.display.(display_type, mismatch, type_symbols, write_facts)
+let env.package.dependent.arena.(at_pos, first, second, third)
+let env.package.dependent.facts.(print_slice)
 let env.package.dependent.facts.(ingest, ingest_up_to)
 let env.package.dependent.specialize.(specialize)
 
@@ -26,10 +28,14 @@ let main : u32 -> u32 :=
   | _ -> (
     let b    := alloc arena.wide;
     let mode := request b (read 0);
-    let n    := match load32 b (arena.accepted b) with
+    let unit := match mode with
+      | 76 -> number 0 (read 0)
+      | _  -> 0;
+    let n := match load32 b (arena.accepted b) with
       | 0 -> ingest b 0
       | _ -> ingest_up_to b 1048576 0;
     match mode with
+      | 76  -> audit b unit n
       | 68  -> dependent_request b n mode
       | 88  -> dependent_request b n mode
       | 65  -> automatic_request b n mode
@@ -102,3 +108,99 @@ let automatic_request : bytes -> u32 -> u32 -> u32 :=
   | b n mode -> match dependent_source b 64 (64 + n) with
     | false -> write 83
     | true  -> dependent_request b n mode
+
+// L<count> LF <unit> SP <policy>. Never trust a previously checked prefix.
+// The count excludes the separator, which becomes the source sentinel.
+let audit : bytes -> u32 -> u32 -> u32 :=
+  | b unit n -> (
+    let _ := match true with
+      | _ when 0 < load32 b (arena.accepted b) -> arena.reject b 69 0
+      | _ when 65535 < unit             -> arena.reject b 39 65535
+      | _ when 131071 < n               -> arena.reject b 39 0
+      | _ when n < unit + 1             -> arena.reject b 69 0
+      | _ when arena.source b unit = 32 -> declarations.check_with_policy b unit n
+      | _                               -> arena.reject b 69 0;
+    match failed b with
+      | true  -> cli_error b
+      | false -> (
+        let _ := rows b (type_symbols 0) (load32 b (arena.base b)) (load32 b 20);
+        store32 b 60 0
+      )
+  )
+
+// TSV in dependency order: origin, checked signature, transitive assumptions.
+// A group's declarations share all dependencies of its constructor types.
+let rows : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b pool at end -> match at with
+    | _ when at = end -> 0
+    | _ -> (
+      let _ := match arena.tag_of b at with
+        | 31 -> (
+          let entry := second b at;
+          let group := third b entry;
+          let _     := qualified b (at_pos b group) (first b at);
+          let _     := write 9;
+          let _     := display_type b pool (second b entry);
+          let _     := write 9;
+          let _     := assumptions b (first b group);
+          let _     := write 9;
+          let _     := instances b pool (second b group);
+          write 10
+        )
+        | _  -> 0;
+      rows b pool (at + 20) end
+    )
+
+let assumptions : bytes -> u32 -> u32 :=
+  | b list -> match list with
+    | 0 -> write 45
+    | _ -> (
+      let grant := first b list;
+      let _     := qualified b (at_pos b grant) (second b grant);
+      match third b list with
+        | 0    -> 0
+        | tail -> (
+          let _ := write 44;
+          assumptions b tail
+        )
+    )
+
+let qualified : bytes -> u32 -> u32 -> u32 :=
+  | b path id -> (
+    let _ := match path with
+      | 0 -> print_slice "root" 0 4
+      | _ -> (
+        let _ := print_slice "env." 0 4;
+        print_slice b (64 + at_pos b path) (first b path)
+      );
+    let _ := write 46;
+    print_slice b (64 + at_pos b id) (first b id)
+  )
+
+let instances : bytes -> bytes -> u32 -> u32 :=
+  | b pool list -> match list with
+    | 0 -> write 45
+    | _ -> (
+      let _ := schema b pool (first b list);
+      match third b list with
+        | 0    -> 0
+        | rest -> (
+          let _ := write 44;
+          instances b pool rest
+        )
+    )
+
+let schema : bytes -> bytes -> u32 -> u32 :=
+  | b pool term -> match arena.tag_of b term with
+    | 10 -> (
+      let _ := schema b pool (first b term);
+      let _ := write 32;
+      display_type b pool (second b term)
+    )
+    | _  -> origin b term (at_pos b (load32 b 60))
+
+let origin : bytes -> u32 -> u32 -> u32 :=
+  | b seal grant -> match grant with
+    | 0 -> write 256
+    | _ when first b grant = seal -> qualified b (at_pos b grant) (second b grant)
+    | _                           -> origin b seal (third b grant)

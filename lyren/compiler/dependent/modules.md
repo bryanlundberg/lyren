@@ -83,6 +83,44 @@ This is a rule for written family applications. It does not recover a
 family from a structurally equal claim, change conversion or settle ties
 between two permitted witnesses.
 
+## Assumption audits
+
+For [chapter 48](../../.x/spec/48-mathematical-foundations.md#tracking-and-checking-trust),
+ask about the entire graph, including private declarations. From
+[the examples](../../../tests/dependent/library/transcript.txt), run
+
+```sh
+lyr types --dependent through.lyr
+lyr types --dependent --allow-axioms env.postulate.law through.lyr
+lyr check --dependent --allow-axioms root.one,root.another assumed.lyr
+```
+
+The first command fails at the imported axiom (E69). An allowlist names only
+whole declarations, separated by commas, with no spaces. The last file uses
+`root.name`. An import uses the full header path, even after a local alias.
+A grant applies to this invocation, including uses in the transitive imports.
+There is no persistent package grant. Every declaration of an axiom needs
+permission, used or not. Even with a grant, a missing signature, a level
+value or a declaration registered as implicit evidence fails. Search can use
+a separately checked, registered lemma that depends on the axiom.
+
+Both allowed commands print one tab-separated line per declaration, in check
+order. The four fields are the qualified name, the checked type (including
+hypotheses), the comma-separated set of axioms, and completed applications of
+axiom schemas with their level arguments. A dash means none. An axiom lists
+itself. The type has the same display budget as a hover. A schema use records
+levels at the site of application, so a level bound there can remain symbolic
+when a later declaration inherits the dependency. A mutual group shares the
+dependencies of all its members. No entries are printed on rejection.
+
+The driver sends `L`, the decimal byte count of the joined unit, LF, that
+unit, one space and the policy. This request has no accepted prefix and
+neither reads nor writes the ordinary proof cache. It checks every body,
+including opaque ones, in one arena (65,535 source bytes, E39 on overflow).
+This trades reuse for a new check on every change of inputs or policy.
+The ledger is an invocation report, not a serialized proof or an executable
+interface. The tests repeat ordinary checks after a successful audit.
+
 ## Checked once
 
 `lyr check` proves the modules one after the other, each behind those that it stands

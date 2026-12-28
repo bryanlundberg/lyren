@@ -9,6 +9,7 @@ let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
 let env.s0.mem.(bytes, get, put)
 let env.package.dependent.arena
+let env.package.dependent.trust
 let env.package.dependent.arena.(first, load32, node, second, store32, third)
 let env.package.dependent.check
 let env.package.dependent.evidence
@@ -16,20 +17,27 @@ let env.package.dependent.groups
 let env.package.dependent.kernel.(first_round, recheck_from)
 let env.package.dependent.kernel_uses.(verify_context, verify_scope)
 let env.package.dependent.modules
-let env.package.dependent.signatures.(below, definition)
+let env.package.dependent.signatures.(admission, below, definition)
 let env.package.dependent.sums
 let env.package.dependent.syntax
 let env.package.dependent.syntax.(advance, expect, expect_body, expression, name)
 let env.package.dependent.terms.(bucket, remember, typed)
 
 let {pub} check_all : bytes -> u32 -> u32 :=
-  | b n -> (
-    let base := first_record n;
-    let _    := store32 b 20 base;
-    let _    := store32 b (arena.base       b) base;
-    let _    := store32 b (arena.unseen     b) base;
-    let _    := store32 b (modules.evidence b) 0;
-    let _    := elaborate b b 0 n;
+  | b n -> check_with_policy b n n
+
+let {super} check_with_policy : bytes -> u32 -> u32 -> u32 :=
+  | b n total -> (
+    let base   := first_record total;
+    let _      := store32 b 20 base;
+    let _      := store32 b (arena.base       b) base;
+    let _      := store32 b (arena.unseen     b) base;
+    let _      := store32 b (modules.evidence b) 0;
+    let policy := match n = total with
+      | true  -> 0
+      | false -> node b 14 0 (n + 1) total 0;
+    let _ := store32 b 60 policy;
+    let _ := elaborate b b 0 n;
     match arena.failed b with
       | true  -> 0
       | false -> (
@@ -241,7 +249,8 @@ let read_binding : bytes -> u32 -> u32 -> u32 -> u32 :=
     let shut := opaque_body b;
     let term := match shut with
       | 1 when start < load32 b (arena.accepted b) -> theorem b signature end
-      | _                                          -> syntax.initializer b;
+      | 0 -> trust.initializer b end
+      | _ -> syntax.initializer b;
     let sum := sums.of b term;
     let _   := match shut with
       | 1 when 0 < sum -> arena.reject_at   b 31   term
@@ -398,6 +407,7 @@ let settle : bytes -> bytes -> u32 -> u32 :=
       | 60 -> members + 20
       | _  -> first b members;
     let _ := store32 b 8 (arena.at_pos b id);
+    let _ := trust.begin_group b;
     let _ := match arena.tag_of b members with
       | 60 -> (
         let entry := checked_entry b kernel members id;
@@ -434,6 +444,7 @@ let checked_entry : bytes -> bytes -> u32 -> u32 -> u32 :=
       | 0 -> without_proof b term
       | _ -> 0;
     match arena.braces b item with
+      | 0 when arena.tag_of b term = 101 -> admission b id signature term
       | 0 -> definition b 0 signature term
       | _ when arena.at_pos b item < accepted ->
         sealed b item id (statement b id signature term)
@@ -596,7 +607,7 @@ let {super} declare : bytes -> u32 -> u32 -> u32 :=
     | false -> (
       let fact := remember b id (second b entry);
       let slot := bucket b id;
-      store32 b slot (node b 31 0 id entry (load32 b slot))
+      store32 b slot (node b 31 0 id (trust.published b entry) (load32 b slot))
     )
 
 // Of all errors the one that stands first in the text is the error of the

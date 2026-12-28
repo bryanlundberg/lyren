@@ -11,7 +11,7 @@ those. It lets [two replays](../../audit/README.md) decide.
 
 ## What an accepted unit means
 
-Every program of the checker calls `check_all` in [declarations.lyr](declarations.lyr).
+Ordinary checking calls `check_all` in [declarations.lyr](declarations.lyr).
 It calls [kernel.lyr](kernel.lyr) for a theorem as soon as that has no error, since the
 records of its proof are dropped then, and for all other declarations at the end. The
 unit is accepted only if neither half finds an error. So both halves have to agree.
@@ -27,6 +27,20 @@ That the records say what the source says is the word of the elaborator alone. T
 includes [nested types](sums.md#nested-types). The kernel checks the sum that stands for
 `list (tree a)`, the functions to it and back and the proofs that they are inverse. That
 `node` in the source means the function that goes through them is not its question.
+
+## Conditional checking
+
+In an [assumption audit](modules.md#assumption-audits), [trust.lyr](trust.lyr)
+keeps a private list of grants. The kernel checks a bodyless seal (67) only at
+the very record and name that the driver policy authorized. It verifies the
+closed signature before making the seal available. No conversion computes
+through a seal. No grants exist on the ordinary path.
+
+The source ledger additionally trusts name resolution and selection of inserted
+arguments. The checker collects their dependencies before reduction can erase
+an argument. Each checked global keeps its group's set independently of shared
+normal forms. The kernel rechecks terms and admission, not the displayed
+dependency sets. In particular the report alone cannot authorize another check.
 
 ## Code that both halves use
 

@@ -1,0 +1,185 @@
+// An audit is confined to a fresh arena. Word 60, otherwise zero while checking,
+// points to its header (14): grants, policy start and end, current group. None of
+// the lists below are terms. Only the kernel can validate an admitted signature.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes)
+let env.package.dependent.arena
+let env.package.dependent.arena.(
+  at_pos, first, load32, node, second, source, store32, third
+)
+let env.package.dependent.syntax
+
+// Only a complete initializer is special. Keep axiom usable in an application.
+let {super} initializer : bytes -> u32 -> u32 :=
+  | b end -> (
+    let start := arena.here b;
+    match arena.token b with
+      | 1 when load32 b 12 - start = 5 -> match load32 b (64 + start) with
+        | 1869183073 when source b (start + 4) = 109 -> (
+          let _ := syntax.advance b;
+          match arena.token b with
+            | 0 -> node b 101 start 0 0 0
+            | _ when arena.here b = end -> node b 101 start 0 0 0
+            | _ -> (
+              let _ := syntax.start_at b start;
+              syntax.initializer b
+            )
+        )
+        | _                                          -> syntax.initializer b
+      | _                              -> syntax.initializer b
+  )
+
+// One mutable set per declaration or mutually checked group. A header following
+// a module has been parsed but its path does not have an end address yet.
+let {super} begin_group : bytes -> u32 :=
+  | b -> match load32 b 60 with
+    | 0 -> 0
+    | ledger -> (
+      let path  := first b (load32 b (arena.modules b));
+      let owner := match third b path with
+        | 0 -> path
+        | _ -> 0;
+      store32 b (ledger + 16) (node b 14 owner 0 0 0)
+    )
+
+// Keep globals distinct even if they return the very same typed entry.
+// Do not attach dependencies to shared normal forms or local binders.
+let {super} published : bytes -> u32 -> u32 :=
+  | b entry -> match load32 b 60 with
+    | 0      -> entry
+    | ledger -> node b 19 ledger (first b entry) (second b entry) (third b ledger)
+
+let {super} used : bytes -> u32 -> u32 :=
+  | b entry -> match load32 b 60 with
+    | 0 -> 0
+    | ledger when at_pos b entry = ledger ->
+      inherited b (third b ledger) (third b entry)
+    | _                                   -> 0
+
+let collect : bytes -> u32 -> u32 -> u32 :=
+  | b group list -> match list with
+    | 0 -> 0
+    | _ -> (
+      let _ := include_grant b group (first b list) (first b group);
+      collect b group (third b list)
+    )
+
+let include_grant : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b group grant list -> match list with
+    | _ when arena.failed b -> 0
+    | 0 -> store32 b (group + 8) (node b 14 0 grant 0 (first b group))
+    | _ when first b list = grant -> 0
+    | _                           -> include_grant b group grant (third b list)
+
+// The caller has checked a written signature. A grant is for exactly this seal,
+// never for another constant of the same type or spelling.
+let {super} admit : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b id ty term -> (
+    let ledger := load32 b 60;
+    let group  := third b ledger;
+    let path   := at_pos b group;
+    match true with
+      | _ when arena.failed b -> 0
+      | _ when ledger = 0     -> arena.reject_at b 69 term
+      | _ when allowed b path id (first b ledger) (second b ledger) -> (
+        let seal  := node b 67 0 0 ty id;
+        let grant := node b 14 path seal id (at_pos b ledger);
+        let _     := store32 b (ledger + 4) grant;
+        let _     := include_grant b group grant (first b group);
+        node b 19 0 seal ty 0
+      )
+      | _ -> arena.reject_at b 69 term
+  )
+
+let {super} authorized : bytes -> u32 -> bool :=
+  | b seal -> match load32 b 60 with
+    | 0      -> false
+    | ledger -> granted b seal (at_pos b ledger)
+
+let granted : bytes -> u32 -> u32 -> bool :=
+  | b seal grant -> match grant with
+    | 0 -> false
+    | _ when first b grant = seal -> second b grant = third b seal
+    | _                           -> granted b seal (third b grant)
+
+// Match a whole comma-delimited name. Module paths start just after env.
+let allowed : bytes -> u32 -> u32 -> u32 -> u32 -> bool :=
+  | b path id from end -> match from < end with
+    | false -> false
+    | true  -> (
+      let to  := comma b from end;
+      let dot := to - first b id - 1;
+      match true with
+        | _ when to - from < first b id + 5 -> allowed b path id (to + 1) end
+        | _ when qualified b path from dot  -> match same b id (dot + 1) 0 with
+          | true  -> true
+          | false -> allowed b path id (to + 1) end
+        | _                                 -> allowed b path id (to + 1) end
+    )
+
+let comma : bytes -> u32 -> u32 -> u32 :=
+  | b i end -> match i with
+    | _ when i = end         -> end
+    | _ when source b i = 44 -> i
+    | _                      -> comma b (i + 1) end
+
+let qualified : bytes -> u32 -> u32 -> u32 -> bool :=
+  | b path from dot -> match source b dot with
+    | 46 -> match path with
+      | 0 when from + 4 = dot -> load32 b (64 + from) = 1953460082
+      | 0 -> false
+      | _ when from + 4 + first b path = dot -> match load32 b (64 + from) with
+        | 779513445 -> same b path (from + 4) 0
+        | _         -> false
+      | _                                    -> false
+    | _  -> false
+
+let same : bytes -> u32 -> u32 -> u32 -> bool :=
+  | b id from i -> match i with
+    | _ when i = first b id -> true
+    | _ when source b (from + i) = source b (at_pos b id + i) -> same b id from (i + 1)
+    | _                                                       -> false
+
+// The second list of a group keeps completed schema applications separately.
+// Keep the levels at the site that chose them, including a surrounding binder.
+let {super} instantiated : bytes -> u32 -> u32 :=
+  | b term -> match load32 b 60 with
+    | 0 -> 0
+    | ledger -> (
+      let seal := head b term;
+      match granted b seal (at_pos b ledger) with
+        | false -> 0
+        | true  -> (
+          let group := third b ledger;
+          include_instance b group term (second b group)
+        )
+    )
+
+let head : bytes -> u32 -> u32 :=
+  | b term -> match arena.tag_of b term with
+    | 10 -> head b (first b term)
+    | _  -> term
+
+let inherited : bytes -> u32 -> u32 -> u32 :=
+  | b group other -> match group = other with
+    | true  -> 0
+    | false -> (
+      let _ := collect b group (first b other);
+      instances b group (second b other)
+    )
+
+let instances : bytes -> u32 -> u32 -> u32 :=
+  | b group list -> match list with
+    | 0 -> 0
+    | _ -> (
+      let _ := include_instance b group (first b list) (second b group);
+      instances b group (third b list)
+    )
+
+let include_instance : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b group term list -> match list with
+    | _ when arena.failed b -> 0
+    | 0 -> store32 b (group + 12) (node b 14 0 term 0 (second b group))
+    | _ when first b list = term -> 0
+    | _                          -> include_instance b group term (third b list)

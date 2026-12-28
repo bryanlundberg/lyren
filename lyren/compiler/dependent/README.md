@@ -184,7 +184,7 @@ declaration = import | "let" ["{" path "}"] binding ":=" initializer
 binding     = name [":" (expr | "level")] | "{" name ":" expr "}"
 import      = "let" "env." path [".(" name ("," name)* ")"]
 path        = name ("." name)*
-initializer = ["opaque"] expr | sum | "|" group+ ":" result "->" sum
+initializer = "axiom" | ["opaque"] expr | sum | "|" group+ ":" result "->" sum
 sum         = "(" alternative+ ")"
 alternative = "|" name implicit* [atom] [":" equality]
 clause      = "|" (group+ [":" result] | name+) "->" expr
@@ -364,6 +364,13 @@ to implication on `type 0` and to Leibniz equality on `u32`, deducing `same 2 3`
 `same 1 2` and `same 1 3`. The fragment has no `prop`, so a relation takes its values in
 `type u`. `elim` gives induction over a [declared sum](sums.md) and over
 [`nat`](numbers.md). Each input of a `∀` needs a type.
+
+## Explicit axioms
+
+An [audit](modules.md#assumption-audits) can admit a typed declaration without a body.
+Ordinary checking, specialization and execution have no such permission. An axiom
+stays neutral even if its type is a function. Use an implicit hypothesis instead
+when the caller should supply the proof.
 
 ## Opaque definitions
 
