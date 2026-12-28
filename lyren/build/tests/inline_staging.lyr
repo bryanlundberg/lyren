@@ -58,22 +58,22 @@ let staging_cases : staging_run -> u32 -> u32 :=
         | 4 -> append wire (lf 0)
         | _ -> wire;
       let _   := save path input;
-      let arg := match id with
+      let tag := match id with
         | 5 -> literal "short"
         | _ -> literal "4";
-      let reply := must_run (append cmd arg) path work;
+      let reply := must_run (append cmd tag) path work;
       let ref   := file (under work "origin-2.bin");
       let want  := match id with
         | 6 -> ref
         | _ -> slice ref 0 4;
       let _    := ensure (same reply want) "Staging changed the inline result.\n";
-      let log  := file (under work "journal");
+      let raw  := file (under work "journal");
       let leaf := cat (under work "stage-") (digits id) (literal ".bin");
-      let _    := save leaf log;
+      let _    := save leaf raw;
       match id with
-        | 6 -> ensure (same log (file (under work "stage-5.bin"))) "Cleanup changed.\n"
+        | 6 -> ensure (same raw (file (under work "stage-5.bin"))) "Cleanup changed.\n"
         | _ -> (
-          let seen := staging_terms (buffer log) (load_word (buffer ref) 0) id;
+          let seen := staging_terms (buffer raw) (load_word (buffer ref) 0) id;
           append seen (staging_cases run (id + 1))
         )
     )
@@ -94,7 +94,7 @@ let staging_terms : bytes -> u32 -> u32 -> u32 :=
     let dst  := load_word b 0;
     let k    := digits id;
     let plan := stage_binding "parts_" k " : stages := "     (stage_parts b 4 stop);
-    let log  := stage_binding "ops_"   k " : operations := " (stage_calls b 4 stop);
+    let ops  := stage_binding "ops_"   k " : operations := " (stage_calls b 4 stop);
     let fds  := stage_binding "fds_" k " : stream := " (stage_fds b end);
     let tys  := cat (literal " : fresh parts_") k (literal " ");
     let ok   := cat (digits dst) (literal " := ") (stage_fresh b dst 4 stop);
@@ -105,7 +105,7 @@ let staging_terms : bytes -> u32 -> u32 -> u32 :=
     let call := cat (append args base) rest (append k (literal " refl refl"));
     let done := stage_binding "run_" k " := staged_prefix parts_" call;
     let seen := stage_snapshot b stop end k args;
-    cat (cat plan log fds) law (append done seen)
+    cat (cat plan ops fds) law (append done seen)
   )
 
 let stage_binding : bytes -> u32 -> bytes -> u32 -> u32 :=
@@ -133,10 +133,10 @@ let stage_calls : bytes -> u32 -> u32 -> u32 :=
   | b at stop -> match stop - at with
     | 0 -> literal "nil"
     | _ -> (
-      let arg   := digits (load_word b (at + 24));
-      let dup   := origin_pair (word_pair b (at + 16)) arg;
-      let file  := origin_pair (word_pair b (at + 8))  dup;
-      let event := origin_pair (word_pair b at) file;
+      let fdn   := digits (load_word b (at + 24));
+      let dup   := origin_pair (word_pair b (at + 16)) fdn;
+      let part  := origin_pair (word_pair b (at + 8))  dup;
+      let event := origin_pair (word_pair b at) part;
       cons_term event (stage_calls b (at + 28) stop)
     )
 
@@ -192,19 +192,22 @@ let file_views : bytes -> u32 -> u32 -> u32 :=
 
 let prove_staging : u32 -> u32 -> u32 -> u32 :=
   | driver work terms -> (
-    let nums   := file (literal "lyren/std/proof/numbers.lyr");
-    let words  := file (literal "lyren/std/proof/words.lyr");
-    let frames := frame_spec 0;
-    let spec   := file (literal "tests/dependent/cache_staging.lyr");
-    let unit   := append (cat nums words frames) (append spec terms);
-    let path   := under work "staging.lyr";
-    let _      := save path unit;
-    let check  := "\tcheck\t--dependent\tstaging.lyr";
-    let _      := prints driver work check "";
-    let _      := edit work "staging.lyr" "ops_1 fds_1" "ops_1 nil";
-    let _      := refuses driver work check "error[E37]";
-    let _      := save path unit;
-    let _      := edit work "staging.lyr" "more (255, nil)" "more (254, nil)";
-    let _      := refuses driver work check "error[E37]";
+    let unit  := append (staging_spec 0) terms;
+    let path  := under work "staging.lyr";
+    let _     := save path unit;
+    let check := "\tcheck\t--dependent\tstaging.lyr";
+    let _     := prints driver work check "";
+    let _     := edit work "staging.lyr" "ops_1 fds_1" "ops_1 nil";
+    let _     := refuses driver work check "error[E37]";
+    let _     := save path unit;
+    let _     := edit work "staging.lyr" "more (255, nil)" "more (254, nil)";
+    let _     := refuses driver work check "error[E37]";
     save path unit
+  )
+
+let staging_spec : u32 -> u32 :=
+  | _ -> (
+    let nums := file (literal "lyren/std/proof/numbers.lyr");
+    let spec := file (literal "tests/dependent/cache_staging.lyr");
+    cat nums (stream_spec 0) spec
   )

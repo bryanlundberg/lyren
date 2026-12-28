@@ -20,12 +20,12 @@ let verify_exec : u32 -> u32 -> u32 -> u32 :=
     let path  := under work "provider.in";
     let ref   := file (under work "origin-2.bin");
     let gates := exec_cases cmd path work ref 0;
-    let log   := file (under work "capture-0.bin");
+    let raw   := file (under work "capture-0.bin");
     let child := file (under work "exec0.bin");
-    let terms := child_inputs (buffer log) (buffer child);
+    let terms := child_inputs (buffer raw) (buffer child);
     let call  := literal "\nlet witness := exec_inputs staged_files ";
     let proof := literal " private_names inputs unique distinct_args refl\n";
-    let fd    := digits (load_word (buffer log) 0);
+    let fd    := digits (load_word (buffer raw) 0);
     prove_exec driver work (cat terms (cat call fd proof) gates)
   )
 
@@ -39,12 +39,12 @@ let exec_cases : u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
         | 0 -> ref
         | _ -> slice ref 0 4;
       let _    := ensure (same reply want) "Unexpected child result.\n";
-      let log  := file (under work "journal");
+      let raw  := file (under work "journal");
       let leaf := cat (under work "capture-") (digits id) (literal ".bin");
-      let _    := save leaf log;
+      let _    := save leaf raw;
       let name := cat (under work "exec") (digits id) (literal ".bin");
       let seen := file name;
-      let term := check_capture work log seen id;
+      let term := check_capture work raw seen id;
       append term (exec_cases cmd path work ref (id + 1))
     )
 
@@ -52,14 +52,14 @@ let exec_cases : u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
 // four file views and four closes. The new trace inserts a capture
 // record and a word on entry to part_keys just before those closes.
 let check_capture : u32 -> u32 -> u32 -> u32 -> u32 :=
-  | work log child id -> (
+  | work raw child id -> (
     let parent := file (under work "stage-6.bin");
     let _      := ensure (length parent = 170) "Changed four-file layout.\n";
-    let _      := ensure (193 < length log) "Short capture record.\n";
-    let b      := buffer log;
-    let _ := ensure (same (slice log 0 154) (slice parent 0 154)) "Changed staging.\n";
-    let end    := length log - 16;
-    let tail   := slice log end (length log);
+    let _      := ensure (193 < length raw) "Short capture record.\n";
+    let b      := buffer raw;
+    let _ := ensure (same (slice raw 0 154) (slice parent 0 154)) "Changed staging.\n";
+    let end    := length raw - 16;
+    let tail   := slice raw end (length raw);
     let _      := ensure (same tail (slice parent 154 170)) "Changed release order.\n";
     let _      := check_inherited work b child tail;
     let status := load_word b 166;
@@ -148,16 +148,11 @@ let private_apart : bytes -> u32 -> u32 -> u32 :=
 
 let prove_exec : u32 -> u32 -> u32 -> u32 :=
   | driver work terms -> (
-    let nums   := file (literal "lyren/std/proof/numbers.lyr");
-    let words  := file (literal "lyren/std/proof/words.lyr");
-    let frames := frame_spec 0;
-    let stage  := file (literal "tests/dependent/cache_staging.lyr");
-    let spec   := file (literal "tests/dependent/cache_exec.lyr");
-    let unit   := append (cat nums words frames) (cat stage spec terms);
-    let path   := under work "exec.lyr";
-    let _      := save path unit;
-    let check  := "\tcheck\t--dependent\texec.lyr";
-    let _      := prints driver work check "";
+    let unit  := append (exec_spec 0) terms;
+    let path  := under work "exec.lyr";
+    let _     := save path unit;
+    let check := "\tcheck\t--dependent\texec.lyr";
+    let _     := prints driver work check "";
     // The first source becomes the second input, even with gaps between fds.
     let before := "private_names : stream := more (3,";
     let after  := "private_names : stream := more (staged_files.0.0,";
@@ -169,6 +164,9 @@ let prove_exec : u32 -> u32 -> u32 -> u32 :=
     let _      := reject_exec ctx "gate 1792 0 0"   "gate 1792 0 1";
     reject_exec ctx "gate 1792 1 0" "gate 1792 1 1"
   )
+
+let exec_spec : u32 -> u32 :=
+  | _ -> append (staging_spec 0) (file (literal "tests/dependent/cache_exec.lyr"))
 
 let exec_check := new (u32, u32, u32, bytes, bytes)
 
@@ -184,7 +182,7 @@ let reject_exec : exec_check -> bytes -> bytes -> u32 :=
 // complete checked_part history. Only the index claims change between
 // the two runs. Both use the real provider and identical input files.
 let pipeline_case : u32 -> origin_probe -> bytes -> bytes -> bytes -> u32 :=
-  | driver ctx mode claims reference -> (
+  | driver ctx mode claims expected -> (
     let origin_probe (cmd, work, table) := ctx;
     let input := origin_rows table "0112" claims 0;
     let origin_input (rows, sizes, data, _) := input;
@@ -193,13 +191,13 @@ let pipeline_case : u32 -> origin_probe -> bytes -> bytes -> bytes -> u32 :=
     let got   := must_run (append cmd (literal mode)) path work;
     let name  := under work mode;
     let _     := save (append name (literal ".out")) got;
-    let log   := file (under work "journal");
-    let _     := save (append name (literal ".capture")) log;
+    let raw   := file (under work "journal");
+    let _     := save (append name (literal ".capture")) raw;
     let child := file (append name (literal ".bin"));
-    let _     := check_capture work log child 0;
-    let b     := buffer log;
+    let _     := check_capture work raw child 0;
+    let b     := buffer raw;
     let n     := load_word b 170;
-    let _     := ensure (length log = 198 + n) "Missing successful parser event.\n";
+    let _     := ensure (length raw = 198 + n) "Missing successful parser event.\n";
     let start := 24 + n;
     let last  := start + 4 * 92;
     let end   := last + 12;
@@ -209,7 +207,7 @@ let pipeline_case : u32 -> origin_probe -> bytes -> bytes -> bytes -> u32 :=
     let _     := ensure (equal_chunk c 24 b 174 n) "Parser input changed.\n";
     let _     := ensure (load_word c last = 16) "Changed pipeline slot count.\n";
     let reply := append (slice got 0 4) (slice got end (length got));
-    let ref   := file (under work reference);
+    let ref   := file (under work expected);
     let _     := ensure (same reply ref) "Pipeline changed the checked output.\n";
     let args  := child_inputs b (buffer child);
     let calls := provider_events c table start 0;
@@ -220,7 +218,7 @@ let pipeline_case : u32 -> origin_probe -> bytes -> bytes -> bytes -> u32 :=
   )
 
 // Take the names from argv construction, independently of both the
-// child and the slot reads. The reference digests were computed by
+// child and the slot reads. The expected digests were computed by
 // hash_sample on the original three distinct byte strings.
 let pipeline_rows : bytes -> bytes -> u32 -> u32 :=
   | b claims i -> match size claims - i with
@@ -237,7 +235,7 @@ let pipeline_terms : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | b rs calls n trace -> (
     let rows  := stage_binding "records" 0 " : receipts := " rs;
     let steps := stage_binding "calls"   0 " : trace := "    calls;
-    let log   := stage_binding "events"  0 " : history := "  trace;
+    let ops   := stage_binding "events"  0 " : history := "  trace;
     let dst   := digits (load_word b 0);
     let names := origin_pair (literal "private_names") (literal "inputs");
     let args  := origin_pair (literal "staged_files") (origin_pair dst names);
@@ -248,19 +246,15 @@ let pipeline_terms : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
     let seen  := origin_pair (origin_pair code err) end;
     let reply := stage_binding "reply" 0 " : capture := " seen;
     let base  := stage_binding "base" 0 " : nat := " (digits (load_word b 4));
-    cat (cat rows steps log) child (append reply base)
+    cat (cat rows steps ops) child (append reply base)
   )
 
 let prove_pipeline : u32 -> u32 -> bytes -> u32 -> u32 :=
   | driver work mode terms -> (
-    let nums  := file (literal "lyren/std/proof/numbers.lyr");
-    let stage := file (literal "tests/dependent/cache_staging.lyr");
-    let exec  := file (literal "tests/dependent/cache_exec.lyr");
     let flow  := file (literal "tests/dependent/cache_pipeline.lyr");
     let use   := file (literal "tests/dependent/cache_sample.lyr");
-    let files := cat (stream_spec 0) stage exec;
     let model := cat (assignment_spec 0) (emission_spec 0) flow;
-    let unit  := cat (append nums files) model (append terms use);
+    let unit  := cat (exec_spec 0) model (append terms use);
     let leaf  := "pipeline.lyr";
     let path  := under work leaf;
     let _     := save path unit;
