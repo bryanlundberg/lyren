@@ -56,8 +56,12 @@ Track implementation and differential replay against the [acceptance cases](../t
 
 [Clause boundaries](05-bars.md) and [pure guards](06-guards.md) are settled.
 The [syntax tests](../../../tests/compiler/syntax/README.md) replay all
-[bar cases](../tests/bars.jsonl). One case is left, operators without an order
-between them. It needs the operator declarations of
+[bar cases](../tests/bars.jsonl).
+For [operator groups](02-language.md#declaring-operator-groups)
+with no order between them, the [group cases](../tests/inference/operators/groups.lyr)
+reject the second operator in either declaration order (INF.GROUP.006 and
+INF.GROUP.007). Parentheses select the inner operation in INF.GROUP.008.
+The wider syntax extension question remains with
 [#77](https://github.com/ubugeeei-prod/lyren/issues/77).
 
 Scope — Book pp. 25–28, 45, 294, R229–R240
