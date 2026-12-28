@@ -16,12 +16,6 @@ workers gets [15 MiB](../../../lyren/generate/room.lyr). To reproduce
 shows. To add one, write both files. A program without its `.out` and an `.out` without
 its program stop the replay, and it prints how many runs passed.
 
-Keep each program self-contained. The replay passes one image straight to the
-checker, without resolving package imports. For example, [brimful](brimful.lyr)
-and [overfull](overfull.lyr) grow a string by 16 bytes at a time. Doubling it
-instead leaves free rooms that the later texts can reuse, moving the boundary
-that the two programs measure.
-
 On Linux on x86-64 each program is built a second time
 [through Coda](../../../lyren/generate/program.md#through-coda) and has to do the same.
 The suite fails if fewer than 110 runs go through Coda. Raise the number in replay.lyr
@@ -145,12 +139,7 @@ Each of these changes makes the suite fail:
 - A `stack.array` that keeps the words of its block: unwritten ends with `value 6`.
 - Texts that do not count the blocks of arrays: shared completes.
 - A block that has the word of its size within its power of two: tables stops before
-  its second line.
-- A buffer that always moves to another block when it grows: tables stops there, too.
-- A buffer that grows in its place although a free block has the new size: regrown says
-  that the array space is full.
-- A buffer that asks for one word more than it takes to grow in its place: brimful says
-  so, too. One that asks for four words less: overfull ends with a value.
+  its first entry.
 - A table that takes no space: constants gives another prime.
 - Built texts that start where the tables lie: constants gives another prime.
 - A worker that serves requests for the arena of its caller: spread gives another count
