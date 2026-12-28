@@ -54,3 +54,32 @@ On failure inspect `DIR/parts-output`, `DIR/sweeps-output`, `DIR/models-output`,
 `DIR/inequalities-output`, `DIR/phase`, `DIR/frames`, `DIR/outputs`, `DIR/second`,
 `DIR/wire-cases`, `DIR/report`, `DIR/mutants`,
 `DIR/kernel-input`, `DIR/kernel`, `DIR/forged` and `DIR/sessions`.
+
+## Missed propagation in a chain
+
+After `./x boot`, run `"$(cat .work/boot-path)" exec tono/tests/inequalities.lyr`.
+Expect `47 proofs and 17 models, fresh and after pop` for the 64 graphs.
+These counts cover one goal on four naturals with forward edges only.
+
+The extra checks for [#3985](https://github.com/ubugeeei-prod/lyren/issues/3985)
+give the facts of graph 7 in reverse order. With `x2 < x3` first and
+`x0 < x1` last, one [pass](../../../tono/README.md#differences) reaches
+only `x1`. The next reaches `x2`. After seven candidates and two passes
+over three facts and four natural bounds, budget 21 runs out. Step 22
+proves `x0 < x3`. Both sessions must also prove it at budget 4096.
+
+For a negative control, set `DIR` to the directory of suite 33 after the
+Linux x86-64 replay. Skip further passes only during proof search. The
+countermodel search has target 17.
+
+```sh
+sed '/| 3 -> match passes with/i\
+      | 3 when target < 17 -> (2, after)
+' "$DIR/inequalities.lyr" | "$DIR/c0-wide" | "$DIR/compact" > "$DIR/once"
+chmod 700 "$DIR/once"
+"$DIR/once"
+```
+
+The forward graphs alone passed this change. The extra check exits nonzero
+with `fresh graph 7 reversed budget 4096 expected 1 found 0`. Here 0 means
+no accepted answer. Budget exhaustion would print 3.
