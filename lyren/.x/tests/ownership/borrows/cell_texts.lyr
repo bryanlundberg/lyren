@@ -177,3 +177,323 @@ let replaced_owes := (
     message := "c, bound before later, would keep its view after later ends.",
   ),
 )
+
+// What comes out of the cell after the replace is the new view.
+let later_escapes := (
+  id := "MEM.BORROW.618",
+  source := raw """
+    let escape : () -> str / state :=
+      | () -> (
+        let first : string   := "kept";
+        let later : string   := "late";
+        let c     : cell str := cell "";
+        cell.set c (string.view first);
+        let old := cell.replace c (string.view later);
+        cell.get c
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := escaping_loan,
+    at := (line := 8, text := "cell.get c"),
+    message := "cell.get gives the view of later, which ends with the function.",
+  ),
+)
+
+let later_moves_under_cell := (
+  id := "MEM.BORROW.619",
+  source := raw """
+    let main : () -> u32 / state :=
+      | () -> (
+        let first : string   := "kept";
+        let later : string   := "late";
+        let c     : cell str := cell "";
+        cell.set c (string.view first);
+        let old   := cell.replace c (string.view later);
+        let moved := later;
+        str.len (cell.get c)
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := overlapping_loans,
+    at := (line := 8, text := "later;"),
+    message := "later moves while c, which is read later, keeps its view.",
+  ),
+)
+
+let first_escapes := (
+  id := "MEM.BORROW.620",
+  source := raw """
+    let escape : () -> str / state :=
+      | () -> (
+        let first : string   := "kept";
+        let later : string   := "late";
+        let c     : cell str := cell "";
+        cell.set c (string.view first);
+        let old := cell.replace c (string.view later);
+        old
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := escaping_loan,
+    at := (line := 8, text := "old"),
+    message := "old is the view of first, which ends with the function.",
+  ),
+)
+
+let first_moves_under_old := (
+  id := "MEM.BORROW.621",
+  source := raw """
+    let main : () -> u32 / state :=
+      | () -> (
+        let first : string   := "kept";
+        let later : string   := "late";
+        let c     : cell str := cell "";
+        cell.set c (string.view first);
+        let old   := cell.replace c (string.view later);
+        let moved := first;
+        str.len old
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := overlapping_loans,
+    at := (line := 8, text := "first;"),
+    message := "first moves while old, which is used later, is its view.",
+  ),
+)
+
+// The new value runs after c was lent, and what it stores there comes back out.
+let argument_stores := (
+  id := "MEM.BORROW.622",
+  source := raw """
+    let main : () -> u32 / state :=
+      | () -> (
+        let later : string   := "late";
+        let c     : cell str := cell "";
+        let old := cell.replace c (
+          cell.set c (string.view later);
+          "x"
+        );
+        let moved := later;
+        str.len old
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := overlapping_loans,
+    at := (line := 9, text := "later;"),
+    message := "old is the view that the new value put into c before the replace.",
+  ),
+)
+
+// One arm replaces the view, so c may have either loan after the match.
+let replaced_in_arm := (
+  id := "MEM.BORROW.623",
+  source := raw """
+    let run : u32 -> u32 / state :=
+      | n -> (
+        let first : string   := "kept";
+        let later : string   := "late";
+        let c     : cell str := cell (string.view first);
+        let old := match n with
+          | 0 -> cell.replace c (string.view later)
+          | _ -> "none";
+        let moved := later;
+        str.len (cell.get c)
+      )
+
+    let main : () -> u32 / state :=
+      | () -> run 0
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := overlapping_loans,
+    at := (line := 9, text := "later;"),
+    message := "later moves while c may keep its view.",
+  ),
+)
+
+// d gets the view of later only on the second turn, out of c.
+let replaced_in_loop := (
+  id := "MEM.BORROW.624",
+  source := raw """
+    let run : u32 -> u32 / diverge, state :=
+      | n -> (
+        let later : string   := "late";
+        let c     : cell str := cell "";
+        let d     : cell str := cell "";
+        let count := loop n with
+          | 0 -> 0
+          | k -> (
+            let old := cell.replace d (cell.get    c);
+            let was := cell.replace c (string.view later);
+            next (k - 1)
+          );
+        let moved := later;
+        count + str.len (cell.get d)
+      )
+
+    let main : () -> u32 / diverge, state :=
+      | () -> run 2
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := overlapping_loans,
+    at := (line := 13, text := "later;"),
+    message := "later moves while d, which is read later, keeps its view.",
+  ),
+)
+
+// Both words of each view survive: where the text starts and how long it is. The texts
+// are built, so a view of one that ended would show.
+let characters := (
+  id := "MEM.BORROW.625",
+  source := raw """
+    let show : u32 -> string / state :=
+      | n -> (
+        let first : string   := "a${n}";
+        let later : string   := "bcd${n}";
+        let c     : cell str := cell (string.view first);
+        let one := cell.replace c (string.view later);
+        let two := cell.replace c "é漢";
+        let six := cell.replace c one;
+        "${one}|${two}|${six}|${cell.get c}"
+      )
+
+    let main : () -> string / state :=
+      | () -> show 42
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (
+    status := pass,
+    value := "\"a42|bcd42|é漢|a42\"",
+    native := pass,
+  ),
+)
+
+let characters_in_arms := (
+  id := "MEM.BORROW.626",
+  source := raw """
+    let pick : u32 -> string / state :=
+      | n -> (
+        let first : string   := "first${n}";
+        let later : string   := "later${n}";
+        let c     : cell str := cell (string.view first);
+        let old := match n with
+          | 0 -> cell.replace c (string.view later)
+          | 1 -> cell.replace c ""
+          | _ -> "many";
+        "${old}/${cell.get c}"
+      )
+
+    let main : () -> string / state :=
+      | () -> "${pick 0} ${pick 1} ${pick 2}"
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (
+    status := pass,
+    value := "\"first0/later0 first1/ many/first2\"",
+    native := pass,
+  ),
+)
+
+// Each turn stores what the cell holds again and then the view of later.
+let characters_in_loop := (
+  id := "MEM.BORROW.627",
+  source := raw """
+    let run : u32 -> string / diverge, state :=
+      | n -> (
+        let first : string   := "a${n}";
+        let later : string   := "bcd${n}";
+        let c     : cell str := cell (string.view first);
+        let sum := loop (n, 0) with
+          | (0, sum) -> sum
+          | (k, sum) -> (
+            let same := cell.replace c (cell.get    c);
+            let old  := cell.replace c (string.view later);
+            next (k - 1, sum * 10 + str.len old)
+          );
+        "${sum} ${cell.get c}"
+      )
+
+    let main : () -> string / diverge, state :=
+      | () -> run 3
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (
+    status := pass,
+    value := "\"244 bcd3\"",
+    native := pass,
+  ),
+)
+
+// The arena has no room for the box, so the cell ends with a view in it. Each text ends
+// once on either way out.
+let ends_on_failure := (
+  id := "MEM.BORROW.628",
+  source := raw """
+    let count : u32 -> u32 / alloc, fail oom, state :=
+      | n -> (
+        let first : string   := "first${n}";
+        let later : string   := "later${n}";
+        let c     : cell str := cell (string.view first);
+        let old  := cell.replace c (string.view later);
+        let kept := box n;
+        let more := match kept with
+          | box k -> k;
+        str.len old + str.len (cell.get c) + more
+      )
+
+    let narrow : u32 -> result u32 oom / alloc, state :=
+      | n -> with alloc (arena 0)
+        with attempt oom
+          count n
+
+    let wide : u32 -> result u32 oom / alloc, state :=
+      | n -> with attempt oom
+        count n
+
+    let main : () -> (result u32 oom, result u32 oom) / alloc, state :=
+      | () -> (narrow 5, wide 5)
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (
+    status := pass,
+    value := "(err oom, ok 17)",
+    drops := ("count",),
+    native := pass,
+  ),
+)
