@@ -27,8 +27,58 @@ let linked_samples : u32 -> u32 :=
     let other := behind_last (buffer unit) "let {pub} find :" 0 0;
     let _     := ensure (other = 0) "A unit has what nothing names.\n";
     let large := linked_unit tools (literal "let env.std.encoding.json");
-    ensure (length large < 131072) "A module of the library is too long for a parse.\n"
+    let _ := ensure (length large < 131072) "A module of the library is too long.\n";
+    let _ := kept_source tools (literal "let env.std.encoding.json\n\n// A comment.\n");
+    let _ := kept_source tools (literal "let env.std.regex // A comment.\n");
+    let _ := kept_source tools (long_source 0);
+    every_start tools
   )
+
+// More bytes than a parse takes, nearly all in comments. The parse filter refuses such
+// a unit, so only its case fails.
+let long_source : u32 -> u32 :=
+  | _ -> (
+    let line  := literal "// The comments of a case stay where they are.\n";
+    let lines := doubled line 12;
+    cat (literal "let env.std.text.(equal)\n") lines (literal "let main := 1\n")
+  )
+
+let doubled : u32 -> u32 -> u32 :=
+  | text times -> match times with
+    | 0 -> text
+    | _ -> doubled (append text text) (times - 1)
+
+let kept_source : u32 -> u32 -> u32 :=
+  | tools source -> (
+    let unit  := linked_unit tools source;
+    let front := length unit - length source;
+    let _     := ensure (length source < length unit) "A unit lacks its modules.\n";
+    let whole := same (slice unit front (length unit)) source;
+    ensure whole "A unit changes the source of its case.\n"
+  )
+
+// What somebody types into a file stops at every byte once, and each of these sources has
+// a unit. They end in the middle of an import, of a scope, of a list, of a comment and of
+// a header. The second one has the line breaks of Windows.
+let every_start : u32 -> u32 :=
+  | tools -> (
+    let text   := file (literal "tests/compiler/document/imports.txt");
+    let joiner := append (under tools "case-unit") (literal "\t--prefixes");
+    let turns  := append (digits (2 * length text + 2)) (lf 0);
+    let _      := ensure (same (run_filter joiner text) turns) "A start is missing.\n";
+    let wide   := with_returns (buffer text) 0 (literal "");
+    let more   := append (digits (2 * length wide + 2)) (lf 0);
+    ensure (same (run_filter joiner wide) more) "A start is missing.\n"
+  )
+
+let with_returns : bytes -> u32 -> u32 -> u32 :=
+  | text i made -> match get (text, i) with
+    | 0 -> made
+    | _ -> (
+      let end := line_end text i;
+      cat made (record_bytes text i end) (literal "\r\n")
+        |> with_returns text (end + 1)
+    )
 
 // A unit without an import that has a file stays as it is, however short its last line is.
 let kept_unit : u32 -> bytes -> u32 :=
@@ -52,7 +102,21 @@ let moved_line : bytes -> bytes -> u32 :=
 let linked_unit : u32 -> u32 -> u32 :=
   | tools source -> match imports_library (buffer source) 0 with
     | false -> source
-    | true  -> run_filter (under tools "case-unit") source
+    | true  -> (
+      let (code, unit) := joined_with (under tools "case-unit") source;
+      match code with
+        | 0 -> unit
+        | _ -> source
+    )
+
+// A case that has no unit goes on without its modules and says why. So its import fails,
+// and the pairing names this case and no other.
+let joined_with : u32 -> u32 -> (u32, u32) :=
+  | joiner source -> (
+    let code := filter_status joiner source;
+    let _    := log (stream 2);
+    (code, stream 1)
+  )
 
 let imports_library : bytes -> u32 -> bool :=
   | text i -> (

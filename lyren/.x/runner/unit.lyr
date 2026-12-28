@@ -5,17 +5,51 @@
 // The program reads the source and writes the modules of the library that it asks for,
 // each behind its own imports, and then the source. A module that the source closes
 // itself needs no file, and one without a file stays missing, for the parse filter to say
-// so. So the bytes in front of the source are those of the unit without it.
+// so. The source itself stays as it is, however long the unit gets, so the bytes in front
+// of it are those of the unit without it.
+//
+// With --prefixes the program joins each start of the source instead, as it is and with a
+// line break behind it, and writes how many there are. An editor shows such sources.
 let env.memory := 5
 
 let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
-let env.s0.mem.(alloc, bytes, get, size)
+let env.s0.mem.(alloc, bytes, get)
 
 let main : u32 -> u32 :=
   | _ -> (
-    let _ := initialize_driver 0;
-    out (case_unit (read_fd 0))
+    let _      := initialize_driver 0;
+    let source := read_fd 0;
+    match arg 1 with
+      | 0 -> out (case_unit source)
+      | _ -> out (append (digits (every_prefix source 0)) (lf 0))
+  )
+
+// Each one has a process, since nothing gives back what a unit takes.
+let every_prefix : u32 -> u32 -> u32 :=
+  | source n -> (
+    let text := slice source 0 n;
+    let _    := joined_apart text;
+    let _    := joined_apart (append text (lf 0));
+    match n < length source with
+      | true  -> every_prefix source (n + 1)
+      | false -> 2 * n + 2
+  )
+
+let joined_apart : u32 -> u32 :=
+  | source -> (
+    let pid := io_result (host_fork 0);
+    match pid with
+      | 0 -> (
+        let _ := case_unit source;
+        process_exit 0
+      )
+      | _ -> match io_result (host_wait pid) with
+        | 0 -> 0
+        | _ -> (
+          let _ := log source;
+          io_fail "<- This source stops the join.\n"
+        )
   )
 
 // As in unit.lyr, a row of the table has the path, the source and what closes the module
@@ -26,12 +60,20 @@ let case_unit : u32 -> u32 :=
     let (asked, known) := links_of (buffer source) 0 none none;
     let table := alloc (12 * (most_modules + 2));
     let (n, _) := library_rows table 0 (buffer asked) 0 known;
-    let _     := unit_row table n (literal "case.lyr") source none;
-    let unit  := joined_source table;
-    let whole := slice unit (length unit - length source) (length unit);
-    let _     := io_ensure (same whole source) "The unit changes the case.\n";
-    unit
+    let _ := unit_row table n (literal "case.lyr") source none;
+    match n with
+      | 0 -> source
+      | _ -> (
+        let unit := joined_whole_root table;
+        let _    := io_ensure (ends_with unit source) "The unit changes the case.\n";
+        unit
+      )
   )
+
+let ends_with : u32 -> u32 -> bool :=
+  | unit source -> match length unit < length source with
+    | true  -> false
+    | false -> same (slice unit (length unit - length source) (length unit)) source
 
 let most_modules := 300
 
@@ -60,6 +102,9 @@ let library_row : bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
         let lines := buffer (in_own_package asked (literal "std"));
         let (more, others) := library_rows table n lines 0 met;
         let _ := io_ensure (more < most_modules) "A case asks for too many modules.\n";
+        let _ := io_ensure (closes_module own module) (
+          "A file of env.std has another header than its path.\n"
+        );
         let close := match length own with
           | 0 -> header_of module
           | _ -> none;
@@ -67,6 +112,13 @@ let library_row : bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
         (more + 1, others)
       )
   )
+
+// Whether a file with these headers can be the file of a module, as in unit.lyr of the
+// driver. One without a header gets that of its path.
+let closes_module : u32 -> u32 -> bool :=
+  | own module -> match length own with
+    | 0 -> true
+    | _ -> has_line (buffer own) 0 (buffer module) 0 (length module)
 
 let unit_row : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | table n path source close -> (

@@ -14,11 +14,17 @@ file of cases stands in no list of shards.
 
 The unit of a case is its source behind the modules of
 [the library](../../../lyren/std/next/README.md) that it imports, as
-[unit.lyr](../../../lyren/.x/runner/unit.lyr) joins them with the code of the driver. So it
-has only what something in it names, and `env.std.encoding.json` fits into a parse. The
-suite starts that program for a source that names `env.std` and for no other. An offset that a filter prints counts from the
-start of the unit, so [linked.lyr](linked.lyr) moves it back into the source. If it lies in a module,
-the line ends in `in the library at byte` and the offset, and no rejection can claim it.
+[unit.lyr](../../../lyren/.x/runner/unit.lyr) joins them with the code of the driver. So
+of the library it has only what something in it names. The source itself stays as it is.
+The suite starts that program for a source with a line that starts with `let env.std.`
+or `let {scope} env.std.`, and for no other. A case whose modules cannot be joined goes
+on without them, so its import fails and the suite names it.
+
+An offset that a filter prints counts from the start of the unit, so
+[linked.lyr](linked.lyr) moves it back into the source. If it lies in a module, the line
+ends in `in the library at byte` and the offset, and no rejection can claim it. Before
+the first shard, the suite joins every start of [imports.txt](imports.txt), since an
+editor shows sources that end anywhere.
 
 A case with a `main` that gives a number or a bool runs a third way beside the
 evaluator and the generator: [next_module](../../../lyren/modules/) writes it as a
