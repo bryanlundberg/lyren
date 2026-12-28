@@ -49,6 +49,12 @@ that leaves the local arena:
   locals. The arena recorded for the result must be definite and end with
   that binding. [Opening the outer box](../.x/tests/ownership/allocation/owners.lyr)
   keeps the dependency of an inner box. Returning just its number is safe.
+- A sequence gives the handler `alloc p` of such an arena, directly or through
+  a local or the arms of a match. The handler keeps the arena whether or not a
+  scope installs it, and [chapter 28](../.x/spec/28-computation.md#handler-values)
+  rejects a handler that outlives what its environment lends. The reason is
+  `handler`, as in [EFF.HANDLE.161](../.x/tests/effects/handlers/values.lyr).
+  A handler in a product or an option, as `(alloc a, 1)`, is still unsupported.
 - `cell.set` or `cell.replace` moves the box into a cell bound before the arena or behind an
   input's loan, also from a clause value that captured the box. The box may
   come from one arm of a match, or from a pattern that takes it out of a

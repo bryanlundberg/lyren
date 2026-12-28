@@ -269,6 +269,22 @@ let under_options : bytes -> u32 -> u32 -> u32 -> u32 :=
       | _                           -> held
   )
 
+// The value of a sequence or an arm outlives the names bound in it, and the arenas
+// that they own. Where it keeps one of those arenas for sure, it escapes. Where it
+// only may keep one, that is unsupported.
+let leave_bindings : bytes -> u32 -> u32 -> u32 -> bool -> u32 :=
+  | e ty mark at sequence -> (
+    let word := load_word e region_given;
+    match true with
+      | _ when arena_ending word < owner_end (mark + 1) -> 0
+      | _ when opposite (can_keep e ty)                 -> close_given e (0, 0)
+      | _ when leaves_local_arena e ty word sequence ->
+        reject_because e reason_arena 0 rule_region at
+      | _ when handler_leaves e ty word sequence     ->
+        reject_because e reason_handler 0 rule_region at
+      | _ -> unclear_region e reason_local_arena at
+  )
+
 // Only an exact dependency on a local arena proves an escape. A flag
 // can mean the result owns the arena or only might use it. A pattern
 // binding alone does not say when the arena of its subject ends.
@@ -285,15 +301,19 @@ let leaves_local_arena : bytes -> u32 -> u32 -> bool -> bool :=
       | _                                                  -> region_end e region = word
   )
 
-let leave_bindings : bytes -> u32 -> u32 -> u32 -> bool -> u32 :=
-  | e ty mark at sequence -> (
-    let word := load_word e region_given;
+// A handler alloc p serves the arena of p whether or not a scope installs it, so
+// its environment lends that arena, and chapter 28 rejects a handler that outlives
+// it. mark_handler noted the word of the arena in the type of the handler, under
+// the same rules of proof as above.
+let handler_leaves : bytes -> u32 -> u32 -> bool -> bool :=
+  | e ty word sequence -> (
+    let t := resolve e ty;
     match true with
-      | _ when arena_ending word < owner_end (mark + 1) -> 0
-      | _ when opposite (can_keep e ty)                 -> close_given e (0, 0)
-      | _ when leaves_local_arena e ty word sequence ->
-        reject_because e reason_arena 0 rule_region at
-      | _ -> unclear_region e reason_local_arena at
+      | _ when opposite sequence -> false
+      | _ when word % 2 = 1      -> false
+      | _ when opposite (word = arena_ending word)   -> false
+      | _ when opposite (type_kind e t = type_alloc) -> false
+      | _                                            -> type_first e t = word
   )
 
 // What an arm brings joins what the earlier ones did.
