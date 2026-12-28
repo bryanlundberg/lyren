@@ -166,7 +166,7 @@ that lends the input and a name behind an operand of an open type, as `b` in `a 
 `n` in `2 * n`, leave it waiting. The number that such a name gives has no digits to
 check. [TYP.TERM.046 and 047](../.x/tests/types/terms/inputs.lyr) wait for that. So do a pattern in the place of a name, an overload set that waits for the
 type, a hole of a text, a conversion and an open part, as in `| n -> n * 2`. An input
-that still waits outside the clause, as `m` in `| n -> (| m -> m + n) a`, keeps the
+that still waits outside the clause, as `m` in `| n -> (| m -> m + n)`, keeps the
 first one waiting too, since nothing would refuse it once the first had a type. A type
 that holds a function or a loan other than a text needs a written one: the stages after
 this one read from it how often a function runs and whether an input lends.
@@ -175,6 +175,19 @@ Each later verdict still refuses an input that waits, so an error in the clause,
 second move of the input, is `unsupported binder`, see
 [told_owner_twice](../../tests/soundness/ownership/told_owner_twice.lyr). So is a
 function that calls itself, whose recursion needs a signature as before.
+
+## A clause applied where it stands
+
+A call may apply a clause value where it stands, as `(| n -> n + 1) (u32 2)` does.
+Then [told.lyr](told.lyr) gives each input that is a name the type that its argument
+tells, as a callback takes the domain of its callee, if that type is whole. So `n` is a
+`u32` there, `(| x -> x) true` gives `true`, and `(| n -> n + 1) true` is a type error
+at `n + 1`. In `| n -> (| m -> m + n) a` with `a : u32`, `m` does not wait, so the
+clause proves `n`. The arguments are still checked where they stand, after the head,
+so no move goes back with a type, see
+[applied_owner_twice](../../tests/soundness/ownership/applied_owner_twice.lyr). An
+input that takes a function or a loan, and a pattern in the place of a name, wait as
+before. See [INF.APP.148–156](../.x/tests/inference/application/heads.lyr).
 
 ## A blocked choice
 

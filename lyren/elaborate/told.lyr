@@ -9,15 +9,15 @@ let env.s0.mem.(bytes)
 
 // The type of an argument, or zero. A local has the type of its binding. A constructor
 // of a checked sum has a type with unknowns of its own, as nil has list _, and so has a
-// word of the prelude that makes an option or a result, as none has option _. Applied,
-// a constructor gives its result once each argument has told its input, so
-// cons (third, nil) is a list rule for a local third of type rule, and some third an
-// option rule. A part that tells nothing leaves its unknown open. A call whose head
-// names a nominal or a scalar type has that type, as rule (...) and u32 7 have, and a
-// call of a function whose check has ended gives its result the same way, see
-// told_function, as does one of a local function, see told_local. Such a function as
-// an argument has its type, see told_name. No function is checked here before its
-// first use.
+// word of the prelude that makes an option or a result, as none has option _, while
+// true and false are a bool. Applied, a constructor gives its result once each argument
+// has told its input, so cons (third, nil) is a list rule for a local third of type
+// rule, and some third an option rule. A part that tells nothing leaves its unknown
+// open. A call whose head names a nominal or a scalar type has that type, as rule (...)
+// and u32 7 have, and a call of a function whose check has ended gives its result the
+// same way, see told_function, as does one of a local function, see told_local. Such a
+// function as an argument has its type, see told_name. No function is checked here
+// before its first use.
 let told_argument : bytes -> bytes -> u32 -> u32 -> u32 :=
   | b e node depth -> (
     let given := unwrapped b node;
@@ -57,7 +57,7 @@ let told_constructor : bytes -> bytes -> u32 -> u32 :=
   )
 
 // some, none, ok and err make the types that prelude_value gives them, each with
-// unknowns of its own.
+// unknowns of its own, and true and false are a bool.
 let told_word : bytes -> bytes -> u32 -> u32 :=
   | b e name -> (
     let code := word_code b name;
@@ -65,6 +65,8 @@ let told_word : bytes -> bytes -> u32 -> u32 :=
     match code with
       | 1 -> wrapping e type_option 0 at
       | 2 -> new_type e type_option (fresh_meta e 0) 0 0 at
+      | 3 -> prim type_bool
+      | 4 -> prim type_bool
       | _ when result_word code -> result_constructor e code at
       | _                       -> 0
   )
@@ -274,4 +276,98 @@ let told_tuple : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
         | ty -> ty;
       let (start, made) := with_component e first last told 0 at;
       told_tuple b e (next_sibling b part) start made depth
+    )
+
+// The clause value that a call applies while its head is checked, or zero, and the
+// arrow of what the arguments tell its inputs, see applied_goal.
+let applied_clauses := 86064
+
+let applied_inputs  := 86068
+
+// A clause value that a call applies where it stands takes, for its inputs, the types
+// that the arguments tell, as a callback takes the domain of its callee: in
+// (| n -> n + 1) (u32 2) the input n is a u32. Chapter 42 lets the type go back, but no
+// move and no loan, and each argument is checked where it stands, after the head. Only
+// a whole type tells, as in told_inputs.lyr, so an input that takes a function or a
+// loan, and each input after one that nothing tells, waits as before. goal_choice gives
+// the inputs alone, so the body keeps its own effects and result.
+let synth_applied : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b e head argument -> (
+    let clauses := unwrapped b head;
+    let told    := match node_kind b clauses = tree_clauses with
+      | true  -> told_domains b e (first_pattern b clauses) argument told_depth
+      | false -> 0;
+    let _  := store_word e applied_clauses (applied_by e clauses told);
+    let _  := store_word e applied_inputs told;
+    let ty := synth b e head (use_of_head b e head);
+    let _  := store_word e applied_clauses 0;
+    ty
+  )
+
+// The inputs from this pattern on, each with what its argument tells, as an arrow to
+// an unknown, or zero where the first of them tells nothing. A written input keeps its
+// type, so the arrow has an unknown there, and a pattern in the place of a name tells
+// nothing, since only an argument joins a clause into a match, see arms.lyr. room
+// bounds how many inputs tell.
+let told_domains : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b e pattern argument room -> (
+    let at   := node_start b pattern;
+    let told := match true with
+      | _ when pattern = 0      -> 0
+      | _ when argument = 0     -> 0
+      | _ when room = 0         -> 0
+      | _ when braced b pattern -> 0
+      | _ when opposite (elaborate_step e at)    -> 0
+      | _ when 0 < input_type b pattern          -> fresh_meta e at
+      | _ when opposite (name_pattern b pattern) -> 0
+      | _                                        -> whole_told b e argument;
+    match told with
+      | 0  -> 0
+      | ty -> (
+        let next  := next_sibling b pattern;
+        let later := next_sibling b argument;
+        let rest  := match told_domains b e next later (room - 1) with
+          | 0     -> fresh_meta e at
+          | inner -> inner;
+        new_type e type_arrow ty rest 0 at
+      )
+  )
+
+// Whether an input is a name, which nothing takes apart.
+let name_pattern : bytes -> u32 -> bool :=
+  | b pattern -> node_kind b (unwrapped b pattern) = tree_name
+
+// What an argument tells, where that is a whole type, or zero.
+let whole_told : bytes -> bytes -> u32 -> u32 :=
+  | b e argument -> match told_part b e argument told_depth with
+    | 0  -> 0
+    | ty -> match told_whole e ty with
+      | true  -> ty
+      | false -> 0
+
+// The first input of the first clause.
+let first_pattern : bytes -> u32 -> u32 :=
+  | b clauses -> first_child b (first_child b (first_child b clauses))
+
+// The clause value, where an argument told one of its inputs.
+let applied_by : bytes -> u32 -> u32 -> u32 :=
+  | e clauses told -> match tells_input e told with
+    | true  -> clauses
+    | false -> 0
+
+let tells_input : bytes -> u32 -> bool :=
+  | e arrow -> match type_kind e arrow = type_arrow with
+    | false -> false
+    | true  -> match stands_free e (resolve e (type_first e arrow)) with
+      | false -> true
+      | true  -> tells_input e (type_second e arrow)
+
+// What a call that applies this clause value where it stands tells of its inputs, see
+// synth_applied, or nothing.
+let applied_goal : bytes -> u32 -> clause_goal :=
+  | e node -> match load_word e applied_clauses = node with
+    | false -> goal_open
+    | true  -> (
+      let _ := store_word e applied_clauses 0;
+      goal_choice (load_word e applied_inputs)
     )
