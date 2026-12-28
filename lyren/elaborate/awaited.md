@@ -167,10 +167,12 @@ its own calls. [TYP.TERM.036–047](../.x/tests/types/terms/inputs.lyr) show it:
 A use proves a type where no other one fits there: an operand beside one of a known
 type, an argument of a function that takes a known type, and a pattern of
 constructors. A numeral proves that the type is one of numbers, as `2` in `n * 2` and the
-pattern `0` do. A suggestion proves nothing, so `p.age`, `xs[i]`, `x / 2`, `!x`, a call
-that lends the input and a name behind an operand of an open type, as `b` in `a + b` or
-`n` in `2 * n`, leave it waiting. The number that such a name gives has no digits to
-check. [TYP.TERM.046 and 047](../.x/tests/types/terms/inputs.lyr) wait for that. So do a pattern in the place of a name, an overload set that waits for the
+pattern `0` do, and so does a name beside an operand of an open type, as `b` in `a + b`
+or `n` in `2 * n`, whose number has no digits that the end of the declaration would
+check. So `| a b -> a + b + bonus` and `| n -> 2 * n + a` have their inputs, see
+[TYP.TERM.046–052](../.x/tests/types/terms/inputs.lyr). A suggestion proves nothing, so
+`p.age`, `xs[i]`, `x / 2`, `!x` and a call that lends the input leave it waiting. So do
+a pattern in the place of a name, an overload set that waits for the
 type, a hole of a text, a conversion and an open part, as in `| n -> n * 2`. An input
 that still waits outside the clause, as `m` in `| n -> (| m -> m + n)`, keeps the
 first one waiting too, since nothing would refuse it once the first had a type. A type
