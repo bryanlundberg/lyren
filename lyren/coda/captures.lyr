@@ -11,29 +11,29 @@ let env.core.num.(u32)
 let env.s0.mem.(bytes)
 
 let cl_collect_caps :
-  bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | b e f clause node cs cc at -> match true with
+  bytes -> bytes -> bytes -> (u32, u32) -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b e f scope node cs cc at -> match true with
     | _ when node = 0           -> cc
     | _ when elaborate_failed e -> cc
     | _ -> match node_kind b node with
-      | 1  -> cl_collect_name b e f clause node cs cc at
+      | 1  -> cl_collect_name b e f scope node cs cc at
       | 15 -> cc
       | 19 -> cc
-      | _  -> cl_collect_list b e f clause (first_child b node) cs cc at
+      | _  -> cl_collect_list b e f scope (first_child b node) cs cc at
 
 let cl_collect_list :
-  bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | b e f clause child cs cc at -> match true with
+  bytes -> bytes -> bytes -> (u32, u32) -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b e f scope child cs cc at -> match true with
     | _ when child = 0          -> cc
     | _ when elaborate_failed e -> cc
     | _ -> (
-      let cc1 := cl_collect_caps b e f clause child cs cc at;
-      cl_collect_list b e f clause (next_sibling b child) cs cc1 at
+      let cc1 := cl_collect_caps b e f scope child cs cc at;
+      cl_collect_list b e f scope (next_sibling b child) cs cc1 at
     )
 
 let cl_collect_name :
-  bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | b e f clause node cs cc at -> match marked_meaning e node with
+  bytes -> bytes -> bytes -> (u32, u32) -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b e f (clause, last) node cs cc at -> match marked_meaning e node with
     | means_local binder -> (
       let scope := syntax_node_limit + 1 + load_word f cl_count_off;
       let addr  := cl_mark_addr binder;
@@ -41,7 +41,7 @@ let cl_collect_name :
         | true  -> cc
         | false -> (
           let _ := store_half b addr scope;
-          cl_add_cap b e f node binder cs cc at
+          cl_add_cap b e f last node binder cs cc at
         )
     )
     | means_declared _   -> cc
@@ -50,8 +50,9 @@ let cl_collect_name :
 
 // A closure that only reads a place holds the value that is there now. As long as the
 // closure is in use, the checker lets nothing change the place.
-let cl_add_cap : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | b e f node binder cs cc at -> (
+let cl_add_cap :
+  bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b e f last node binder cs cc at -> (
     let bty := coda_node_type b e binder;
     let ty  := match true with
       | _ when 0 < coda_subst_lookup_known e binder -> prim type_u32
@@ -61,7 +62,7 @@ let cl_add_cap : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u
     match true with
       | _ when elaborate_failed e                -> cc
       | _ when opposite (cs + cc < cl_cap_limit) -> exhausted e limit_steps at
-      | _ when opposite (coda_type_hands_on e ty at) ->
+      | _ when opposite (cl_can_hold e f last ty at) ->
         unsupported e missing_type_form (node_start b node)
       | _ when dr_type_owns e f ty at     ->
         unsupported e missing_type_form (node_start b node)
@@ -142,3 +143,16 @@ let cl_mark_list : bytes -> u32 -> u32 -> u32 :=
       let _ := cl_mark_list b (first_child b node) scope;
       cl_mark_list b (next_sibling b node) scope
     )
+
+// Storing an array inline copies the elements. A writer or a returned loan
+// would need the original place instead.
+let cl_can_hold : bytes -> bytes -> u32 -> u32 -> u32 -> bool :=
+  | e f last ty at -> (
+    let t := resolve e ty;
+    match true with
+      | _ when coda_type_hands_on e t at             -> true
+      | _ when opposite (type_kind e t = type_array) -> false
+      | _ when mask_has (effect_bits (type_effects e last)) effect_state -> false
+      | _ when fr_ty_carries_borrow e f (type_second e last) 0           -> false
+      | _ -> closed_index (index_of e t)
+  )
