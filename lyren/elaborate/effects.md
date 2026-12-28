@@ -110,7 +110,11 @@ What the [checker](README.md) asks of effect rows, handlers and failures.
   enclosing computation: under a pure signature or in a guard,
   `(with attempt (risky stop); 2)` is accepted where `(risky stop; 2)`
   is an effect error, while a `log` inside the scope still reaches the
-  signature. A function takes `e` as its last input, see
+  signature. `attempt` is a value too: `let h := attempt;` installs nothing, and
+  `with h (e)` handles every failure of `e`, as does a handler that a call gives,
+  while a failure of that call stays outside, see
+  [EFF.HANDLE.180–190](../.x/tests/effects/handlers/values.lyr). `attempt e` as a
+  value is unsupported. A function takes `e` as its last input, see
   [handlers of a program](handlers.md). A known value that is no handler, as `u32 3` in
   `with (u32 3) (e)`, is a type error at it. An `alloc p` scope has the
   type and effects of `e`, see storage. An `attempt` scope gives

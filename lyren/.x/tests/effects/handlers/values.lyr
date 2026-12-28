@@ -202,3 +202,372 @@ let input_handler := (
     native := pass,
   ),
 )
+
+// attempt is a value as well. Binding it installs nothing, and with h (body) installs
+// the handler that h holds, which takes every failure of the body: risky true fails
+// with 7, so the scope gives err 7. The evaluator does not take attempt as a value yet.
+let bound_attempt := (
+  id := "EFF.HANDLE.180",
+  source := raw """
+    let risky : bool -> u32 / fail u32 :=
+      | true  -> fail 7
+      | false -> 1
+
+    let main : () -> u32 :=
+      | () -> (
+        let h := attempt;
+        match with h (risky true) with
+          | ok n  -> n
+          | err e -> e + 10
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (
+    status := pending,
+    value := "17",
+    native := pass,
+  ),
+)
+
+// attempt holds nothing, so one value serves two scopes, each with its own result.
+let reused_attempt := (
+  id := "EFF.HANDLE.181",
+  source := raw """
+    let risky : bool -> u32 / fail u32 :=
+      | true  -> fail 7
+      | false -> 1
+
+    let count : result u32 u32 -> u32 :=
+      | ok n  -> n
+      | err e -> e * 100
+
+    let main : () -> u32 :=
+      | () -> (
+        let h      := attempt;
+        let first  := with h (risky true);
+        let second := with h (risky false);
+        count first + count second
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (
+    status := pending,
+    value := "701",
+    native := pass,
+  ),
+)
+
+// let _ := with h; protects the rest of its sequence, as with h (rest) does.
+let rest_attempt := (
+  id := "EFF.HANDLE.182",
+  source := raw """
+    let risky : bool -> u32 / fail u32 :=
+      | true  -> fail 7
+      | false -> 1
+
+    let main : () -> u32 :=
+      | () -> (
+        let h       := attempt;
+        let outcome := (
+          let _ := with h;
+          risky true
+        );
+        match outcome with
+          | ok n  -> n
+          | err e -> e + 20
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (
+    status := pending,
+    value := "27",
+    native := pass,
+  ),
+)
+
+// A call gives the handler, which the scope evaluates once before its body.
+let made_attempt := (
+  id := "EFF.HANDLE.183",
+  source := raw """
+    let risky : bool -> u32 / fail u32 :=
+      | true  -> fail 7
+      | false -> 1
+
+    let pick :=
+      | () -> attempt
+
+    let main : () -> u32 :=
+      | () -> match with (pick ()) (risky true) with
+        | ok n  -> n
+        | err e -> e + 30
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (
+    status := pending,
+    value := "37",
+    native := pass,
+  ),
+)
+
+// Both arms give the handler attempt, so they agree on its type.
+let matched_attempt := (
+  id := "EFF.HANDLE.184",
+  source := raw """
+    let risky : bool -> u32 / fail u32 :=
+      | true  -> fail 7
+      | false -> 1
+
+    let handler :=
+      | (quiet : bool) -> match quiet with
+        | true  -> attempt
+        | false -> attempt
+
+    let main : () -> u32 :=
+      | () -> match with (handler true) (risky true) with
+        | ok n  -> n
+        | err e -> e + 60
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (
+    status := pending,
+    value := "67",
+    native := pass,
+  ),
+)
+
+// The scope evaluates pick true in the computation around it, so the failure of pick
+// leaves main, which admits none. The handler takes only what its body requests.
+let failing_handler := (
+  id := "EFF.HANDLE.185",
+  source := raw """
+    let risky : bool -> u32 / fail u32 :=
+      | true  -> fail 7
+      | false -> 1
+
+    let pick :=
+      | (stop : bool) -> match stop with
+        | true  -> fail (u32 9)
+        | false -> attempt
+
+    let main : () -> u32 :=
+      | () -> match with (pick true) (risky false) with
+        | ok n  -> n
+        | err e -> e + 30
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := unhandled_failure,
+    at := (line := 10, text := ": () -> u32"),
+    message := "pick true fails before the handler stands, and main admits no failure.",
+  ),
+)
+
+// The control of EFF.HANDLE.185: an attempt around the scope takes the failure of pick,
+// so the inner handler never stands and the outer scope gives err 9.
+let caught_handler := (
+  id := "EFF.HANDLE.186",
+  source := raw """
+    let risky : bool -> u32 / fail u32 :=
+      | true  -> fail 7
+      | false -> 1
+
+    let pick :=
+      | (stop : bool) -> match stop with
+        | true  -> fail (u32 9)
+        | false -> attempt
+
+    let main : () -> u32 :=
+      | () -> match with attempt (with (pick true) (risky false)) with
+        | ok (ok  n) -> n
+        | ok (err e) -> e + 30
+        | err e      -> e + 40
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (
+    status := pass,
+    value := "49",
+    native := pass,
+  ),
+)
+
+// As in EFF.FAIL.131, the kept payload borrows h, which target drops, whichever value
+// of attempt the scope installs.
+let kept_loan := (
+  id := "EFF.HANDLE.187",
+  source := raw """
+    let handle := new u32
+
+    let stop :=
+      | (h : ref handle) : u32 -> fail h
+
+    let target :=
+      | (h : handle) -> (
+        let catch := attempt;
+        with catch (stop h)
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := escaping_loan,
+    at := (line := 7, text := "-> ("),
+    message := "The kept payload borrows h, which target drops.",
+  ),
+)
+
+let made_loan := (
+  id := "EFF.HANDLE.188",
+  source := raw """
+    let handle := new u32
+
+    let stop :=
+      | (h : ref handle) : u32 -> fail h
+
+    let catch :=
+      | () -> attempt
+
+    let target :=
+      | (h : handle) -> with (catch ()) (stop h)
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := escaping_loan,
+    at := (line := 10, text := "with (catch ())"),
+    message := "The kept payload borrows h, which target drops.",
+  ),
+)
+
+// Both handlers are values. sample asks a for three slots, and the node finds none, so
+// the two leaves go back, the newest first, and the scope gives err.
+let failed_storage := (
+  id := "EFF.HANDLE.189",
+  source := raw """
+    let tree := (
+      | leaf u32
+      | node (tree, tree)
+    )
+
+    let sample :=
+      | () -> node (leaf 1, leaf 2)
+
+    let total : ref tree -> u32 :=
+      | leaf n      -> n
+      | node (l, r) -> total l + total r
+
+    let main :=
+      | () -> (
+        let a     := arena 2;
+        let h     := alloc a;
+        let catch := attempt;
+        match with catch (with h (sample ())) with
+          | ok t  -> total t
+          | err _ -> 0
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (
+    status := pending,
+    value := "0",
+    native := pass,
+  ),
+)
+
+// The control of EFF.HANDLE.189: three slots serve the tree, which a keeps until main
+// ends.
+let served_storage := (
+  id := "EFF.HANDLE.190",
+  source := raw """
+    let tree := (
+      | leaf u32
+      | node (tree, tree)
+    )
+
+    let sample :=
+      | () -> node (leaf 1, leaf 2)
+
+    let total : ref tree -> u32 :=
+      | leaf n      -> n
+      | node (l, r) -> total l + total r
+
+    let main :=
+      | () -> (
+        let a     := arena 3;
+        let h     := alloc a;
+        let catch := attempt;
+        match with catch (with h (sample ())) with
+          | ok t  -> total t
+          | err _ -> 0
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (
+    status := pending,
+    value := "3",
+    native := pass,
+  ),
+)
+
+// Pending: attempt u32 as a value takes the failures of one type, which no type of the
+// checker holds yet, and the generator does not take it either.
+let selected_attempt := (
+  id := "EFF.HANDLE.191",
+  source := raw """
+    let risky : bool -> u32 / fail u32 :=
+      | true  -> fail 7
+      | false -> 1
+
+    let main : () -> u32 :=
+      | () -> (
+        let h := attempt u32;
+        match with h (risky true) with
+          | ok n  -> n
+          | err e -> e + 10
+      )
+    """,
+  check := (
+    status := pending,
+    verdict := accept,
+  ),
+  execute := (
+    status := pending,
+    value := "17",
+    native := pending,
+  ),
+)
