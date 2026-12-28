@@ -41,7 +41,7 @@ room would change what `dead` knows about other functions, and `~ TEXT` asks for
 module that still has TEXT. With an `e`, `fold` makes a function of that many cells
 longer by two. The new code of `e65533` takes all the space that a function has. Up to
 `e65529` the [copy](../../../../coda/graph/plain.lyr) asks for space once for the whole
-row. With a `q` before the number, each function has 4,095
+row. With `h` or `v`, a full caller (`wholes`) hits its code or Wire v2 value limit. With a `q` before the number, each function has 4,095
 divisions on one branch and 4,096 remainders on the other. All divisions, including one
 in the entry block, have the same hash. The first lookup must discard the whole sibling
 branch once and keep the entry quotient for the last lookup. With an `i` the number
@@ -340,7 +340,7 @@ For the module `window`, [windows.lyr](windows.lyr) gives the edit to a generato
 | [started_given](modules/started_given.json) | A start with the same numbers as every call takes no input from its function, and it stands between a store and the call that reads it |
 | [halted](modules/halted.json), [halted_less](modules/halted_less.json) | Nothing stands behind a check that always fails and behind a call to a function that never comes back, also through other calls and a tail call. A function that returns on one path does, and so may one that calls itself for ever |
 | [summed](modules/summed.json), [summed_less](modules/summed_less.json) | A number that every call gives, but that `all` only knows after its last `embed` |
-| [handed](modules/handed.json), [handed_less](modules/handed_less.json) | Numbers that every call gives, through chains, two recursions and the memory. Inputs that swap, that change on the way or that get the other half of an `i64` stay. The lines `handed_*` each break one condition for the load |
+| [handed](modules/handed.json), [handed_less](modules/handed_less.json), [halves_given](modules/halves_given.json), [halves_given_less](modules/halves_given_less.json), [halves_late](modules/halves_late.json), [halves_named](modules/halves_named.json), [halves_named_less](modules/halves_named_less.json) | Numbers that every call gives, through chains, two recursions and the memory (`handed_*`). Plus [halves of a word](../../../../coda/graph/wholes.md) over calls: joined behind statuses, calls, tail calls, returns, recursion and `from_bits` floats, beside halves read apart, late joins and referenced functions |
 | [brought](modules/brought.json), [brought_less](modules/brought_less.json) | A load whose ways in [know different words](../../../../coda/graph/checks.md#what-a-load-knows), a block with a word for two others, stores that the next one covers, and beside them what has to stay |
 
 In [floats.txt](floats.txt), `scale_four` adds 2 × √9 / 2 four times. Dividing
@@ -406,7 +406,7 @@ many. In Wire v2 each store names two constants, and 8,192 stores have as many a
 [function can have values](../../../../coda/graph/wire.md#the-way-back). So with 4,096 in
 each function `move` makes one of both, and with 4,097 it does so only for Wire v1.
 
-The suite plants sixteen mistakes. The sweep catches `x - 0` giving 0. A wrong count of
+The suite plants nineteen mistakes. The sweep catches `x - 0` giving 0. A wrong count of
 new values must leave the old code intact. The third takes inputs from functions but
 not from their calls, and then no function may change. Two are in `thread`. One takes the
 wrong way at a switch, which a run notices. The other lets an edge pass a value that is
@@ -415,11 +415,11 @@ an `enter` in front of a question takes and one what the callers have taken, and
 notice both. One changes no function above 60 bytes, and then no other one may change. The
 passes behind it have to do then what they do without it. One is in `once`, which moves a
 question although its first block has a value that is needed behind the loop, and the
-verifier refuses that. Runs notice the last seven. In `loads` a loop starts with the memory
+verifier refuses that. Runs notice the last ten. In `loads` a loop starts with the memory
 in front of it, or a call leaves what was known about the memory as it was. In `checks`
 one check stands for two and asks only for its own. In `ahead` a limit forgets what is
 added to its number, in `abreast` a store may be too near behind a load, and in `across`
-the last lane has no test. In `hoist` two products wrongly share a base across factors.
+the last lane has no test, and in `hoist` two products wrongly share a base across factors. In `wholes` the lower half comes twice (run), a tail call disagrees (verifier), or a full caller keeps old code while its callee returns one word (run).
 
 Two more have no mistake, but less work for a request. With one a small module shows that
 the [price](../../../../coda/graph/README.md#size-of-a-request) of new code counts the words

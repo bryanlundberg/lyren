@@ -1,0 +1,354 @@
+// Go over all functions once and find out who has a word whole and who wants it so, for
+// wholes.lyr.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes, get)
+let env.package.graph.places
+
+let env.package.graph.cells
+
+let env.package.graph.names
+
+let env.package.graph.code
+
+let env.package.graph.wholes_rows.(
+  as_word, direct, fix, fix_rows, fixed, inputs_of, link
+)
+
+let env.package.graph.wholes_rows.(
+  mark, results_of, tied, to_input, to_result, wanted, wide
+)
+
+// Four bytes for each value of the function at hand: what it is, and of which value or row.
+// Nobody has looked at a function yet when the pass is prepared, so stand.lyr has nothing
+// there.
+let notes  := places.own
+
+let other  := 0
+
+let number := 1
+
+let none   := 2
+
+// The number 32 as an i64.
+let width := 3
+
+// The first two are the halves of a value, and the third is that value shifted down.
+let low_of  := 4
+
+let high_of := 5
+
+let above   := 6
+
+// The i32 of a value as an i64, and in its upper half.
+let extended := 7
+
+let raised   := 8
+
+// An input of the function or a result of a call, first one of 32 bits and then of 64.
+let row      := 9
+
+let wide_row := 10
+
+// The bits of an f64.
+let as_bits := 11
+
+let of_value : u32 -> u32 -> u32 :=
+  | what x -> what + 65536 * x
+
+let note : bytes -> u32 -> u32 -> u32 :=
+  | b v what -> cells.store4 b (notes + 4 * v) what
+
+let what_of : bytes -> u32 -> u32 :=
+  | b v -> cells.load b (notes + 4 * v)
+
+let source_of : bytes -> u32 -> u32 :=
+  | b v -> cells.load b (notes + 4 * v + 2)
+
+// Go over all functions once. A value stands behind those that it reads.
+let {pub} scan : bytes -> u32 -> u32 -> u32 :=
+  | b at stop -> match at with
+    | _ when at = stop -> 0
+    | _ -> (
+      let f     := cells.load b at;
+      let list  := code.blocks b at;
+      let given := cells.load b (list + 2);
+      let _     := note_rows b 0 given (inputs_of b f);
+      let next  := scan_block b f (list + 2) (cells.load b list) given;
+      let _     := match next - at < places.most_code with
+        | true  -> 0
+        | false -> (
+          let _ := fix b f;
+          fix_called b (list + 2) (cells.load b list)
+        );
+      scan b next stop
+    )
+
+// No pass writes a function that is so large again, so its calls stay as they are.
+let fix_called : bytes -> u32 -> u32 -> u32 :=
+  | b at left -> match left with
+    | 0 -> 0
+    | _ -> (
+      let last := code.after_list b at |> fix_calls b;
+      fix_called b (code.after_ending b last) (left - 1)
+    )
+
+let fix_calls : bytes -> u32 -> u32 :=
+  | b at -> (
+    let open  := code.next_open b at;
+    let next  := code.after     b open;
+    let calls := match code.operation b open with
+      | 21 -> true
+      | op -> op = 25;
+    let _ := match calls with
+      | false -> 0
+      | true  -> cells.load b (open + 2) |> fix b;
+    match next = open with
+      | true  -> open
+      | false -> fix_calls b next
+  )
+
+let note_rows : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b v left r -> match left with
+    | 0 -> 0
+    | _ -> (
+      let _ := of_value (row + get (b, wide + r)) r |> note b v;
+      note_rows b (v + 1) (left - 1) (r + 1)
+    )
+
+let scan_blocks : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b f at left v -> match left with
+    | 0 -> at
+    | _ -> (
+      let first := v + cells.load b at;
+      let _     := note_others b v first;
+      scan_block b f at left first
+    )
+
+// The inputs of the first of these blocks have their notes, and `first` is behind them.
+let scan_block : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b f at left first -> (
+    let (last, next) := scan_code b (code.after_list b at) first;
+    let _ := scan_ending b f last;
+    scan_blocks b f (code.after_ending b last) (left - 1) next
+  )
+
+let note_others : bytes -> u32 -> u32 -> u32 :=
+  | b v stop -> match v with
+    | _ when v = stop -> 0
+    | _ -> (
+      let _ := note b v other;
+      note_others b (v + 1) stop
+    )
+
+let scan_code : bytes -> u32 -> u32 -> (u32, u32) :=
+  | b at v -> (
+    let (next, more) := code.step b at v;
+    match next = at with
+      | true  -> (at, v)
+      | false -> (
+        let _ := match code.operation b at with
+          | 21 -> (
+            let g := cells.load b (at + 2);
+            let _ := give_all b (at + 4) (inputs_of b g) to_input;
+            note_rows b v (more - v) (results_of b g)
+          )
+          | op -> match more - v with
+            | 1 -> look b at op |> note b v
+            | _ -> (
+              let _ := read_words b at;
+              note_others b v more
+            );
+        scan_code b next more
+      )
+  )
+
+// Mark the rows of what an instruction reads, and say what its value is.
+let look : bytes -> u32 -> u32 -> u32 :=
+  | b at op -> (
+    let x := cells.load b (at + 2);
+    match op with
+      | 0  -> literal b at
+      | 55 -> match what_of b x = wide_row with
+        | true  -> source_of b x |> mark b wanted |> nothing
+        | false -> other
+      | 62 -> fix b x |> nothing
+      | 70 -> fix b x |> nothing
+      | _  -> (
+        let _ := read_words b at;
+        match op with
+          | 9  -> joined b x (cells.load b (at + 4))
+          | 11 -> shifted b at x extended raised
+          | 12 -> shifted b at x other    above
+          | 18 -> match what_of b x = above with
+            | true  -> source_of b x |> of_value high_of
+            | false -> of_value low_of x
+          | 19 -> of_value extended x
+          | 54 when code.input_type b at = 3 -> of_value as_bits  x
+          | _                                -> other
+      )
+  )
+
+// Who reads an i64 as a word wants no float.
+let read_words : bytes -> u32 -> u32 :=
+  | b at -> (
+    let (one, from, stop) := code.operands b at;
+    let _ := match one with
+      | 0 -> 0
+      | _ -> cells.load b one |> read_word b;
+    read_from b from stop
+  )
+
+let read_from : bytes -> u32 -> u32 -> u32 :=
+  | b at stop -> match at with
+    | _ when at = stop -> 0
+    | _ -> (
+      let _ := cells.load b at |> read_word b;
+      read_from b (at + 2) stop
+    )
+
+let read_word : bytes -> u32 -> u32 :=
+  | b v -> match what_of b v with
+    | 10 -> source_of b v |> mark b fixed
+    | _  -> 0
+
+let literal : bytes -> u32 -> u32 :=
+  | b at -> (
+    let n := cells.load4 b (at + 2);
+    match code.type b at with
+      | 0 -> match n with
+        | 0 -> none
+        | _ -> number
+      | 1 when n = 32 -> match code.high b at with
+        | 0 -> width
+        | _ -> other
+      | _             -> other
+  )
+
+// `shl` raises only a word that was extended, and `shr_u` takes any one.
+let shifted : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b at x from to -> match cells.load b (at + 4) |> what_of b with
+    | 3 -> match from with
+      | 0 -> of_value to x
+      | _ -> match what_of b x = from with
+        | true  -> source_of b x |> of_value to
+        | false -> other
+    | _ -> other
+
+// The halves of a pair meet again.
+let joined : bytes -> u32 -> u32 -> u32 :=
+  | b x y -> (
+    let (first, second) := match what_of b x = extended with
+      | true  -> (x, y)
+      | false -> (y, x);
+    match what_of b first * 16 + what_of b second with
+      | 120 -> (
+        let low := source_of b first;
+        match source_of b second |> is_pair b low with
+          | true  -> source_of b low |> mark b wanted |> nothing
+          | false -> other
+      )
+      | _   -> other
+  )
+
+let nothing : u32 -> u32 :=
+  | _ -> other
+
+// Whether two values came to the function side by side in one list.
+let is_pair : bytes -> u32 -> u32 -> bool :=
+  | b low high -> match high - low with
+    | 1 -> match what_of b low * 16 + what_of b high with
+      | 153 -> source_of b high - source_of b low = 1
+      | _   -> false
+    | _ -> false
+
+let scan_ending : bytes -> u32 -> u32 -> u32 :=
+  | b f at -> match code.operation b at with
+    | 23 -> read_edges b (at + 2) 1
+    | 24 -> read_edges b (at + 10) (cells.load b (at + 4) + 1)
+    | 22 -> give_all b (at + 2) (results_of b f) to_result
+    | 25 -> (
+      let g := cells.load b (at + 2);
+      let _ := give_all b (at + 4) (inputs_of b g) to_input;
+      match g with
+        | _ when g = f -> 0
+        | _ ->
+          names.code b f |> code.results b |> cells.load b
+            |> tie b (results_of b f) (results_of b g)
+      )
+    | 64 -> (
+      let _ := read_from b (at + 8) (code.after_ending b at);
+      names.code b f |> code.results b |> cells.load b |> fix_rows b (results_of b f)
+    )
+    | _  -> 0
+
+let read_edges : bytes -> u32 -> u32 -> u32 :=
+  | b way left -> match left with
+    | 0 -> 0
+    | _ -> (
+      let _ := read_from b (way + 4) (code.after_edge b way);
+      let (following, rest) := code.next_edge b way left;
+      read_edges b following rest
+    )
+
+let tie : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b own its count -> match count with
+    | 0 -> 0
+    | _ -> (
+      let _ := link b its own tied;
+      tie b (own + 1) (its + 1) (count - 1)
+    )
+
+// What a list gives to the rows from one on, one by one and two at a time.
+let give_all : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b list r kind -> match cells.load b list with
+    | 0 -> 0
+    | n -> (
+      let _ := give_words b (list + 2) n r;
+      give_from b (list + 2) (n - 1) r kind
+    )
+
+let give_words : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b at left r -> match left with
+    | 0 -> 0
+    | _ -> (
+      let v := cells.load b at;
+      let _ := match what_of b v with
+        | 11 -> mark b direct r
+        | 10 -> match source_of b v with
+          | from when from = r -> 0
+          | from               -> link b from r as_word
+        | _  -> 0;
+      give_words b (at + 2) (left - 1) (r + 1)
+    )
+
+let give_from : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b at left r kind -> match left with
+    | 0 -> 0
+    | _ -> (
+      let _ := give b (cells.load b at) (cells.load b (at + 2)) r kind;
+      give_from b (at + 2) (left - 1) (r + 1) kind
+    )
+
+// A word of 32 bits below a zero is as good as whole. Two numbers are neither here nor
+// there. Any other two values would have to be put together. In front of a call that is no
+// more than the function did before, but a result would then cost more than it saves.
+let give : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b low high r kind -> (
+    let from   := source_of b low;
+    let second := what_of b high;
+    match what_of b low * 16 + second with
+      | 69 when from = source_of b high -> mark b direct r
+      | 17 -> 0
+      | 18 -> 0
+      | 33 -> 0
+      | 34 -> 0
+      | _ when get (b, wide + r) = 1 -> 0
+      | _ when second = none         -> mark b direct r
+      | _ when is_pair b low high -> match from = r with
+        | true  -> 0
+        | false -> link b from r kind
+      | _ -> match kind with
+        | 0 -> 0
+        | _ -> mark b fixed r
+  )

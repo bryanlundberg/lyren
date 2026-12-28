@@ -59,6 +59,10 @@ let env.package.graph.interface
 
 let env.package.graph.given
 
+let env.package.graph.wholes
+
+let env.package.graph.idle
+
 let env.package.graph.inline
 
 let env.package.graph.embed
@@ -111,6 +115,7 @@ let {pub} pass := (
   | crossing
   | assuring
   | lacking
+  | completing
 )
 
 // What a pass costs for each unit of work, in thousands of units of the budget. A
@@ -148,6 +153,7 @@ let {pub} cost : pass -> u32 :=
     | crossing      -> 30
     | assuring      -> 24
     | lacking       -> 24
+    | completing    -> 22
 
 // To read, to check and to print the module. One that consists of loads takes up to 35. The
 // passes that are dear for such modules, `loads` and `checks`, pay for the rest.
@@ -186,6 +192,7 @@ let {pub} number_at : bytes -> u32 -> u32 :=
     | _ when text.is_word b at "abreast"  -> 29
     | _ when text.is_word b at "across"   -> 30
     | _ when text.is_word b at "assured"  -> 25
+    | _ when text.is_word b at "wholes"   -> 26
     | _                                   -> text.stop "unknown pass"
 
 let {pub} numbered : u32 -> pass :=
@@ -213,11 +220,13 @@ let {pub} numbered : u32 -> pass :=
     | 20 -> giving
     | 21 -> halting
     | 22 -> seeking
+    | 23 -> lacking
     | 24 -> gathering
+    | 25 -> assuring
+    | 26 -> completing
     | 28 -> guarding
     | 29 -> widening
     | 30 -> crossing
-    | 25 -> assuring
     | _  -> lacking
 
 // What the passes behind `embed` may cost in the usual order. The dearest of those that
@@ -259,44 +268,20 @@ let {pub} prepare : bytes -> pass -> u32 -> u32 -> u32 :=
     | crossing      -> 0
     | assuring      -> 0
     | lacking       -> 0
+    | completing    -> wholes.choose b
 
 // Whether the functions can only be checked together, since the calls and the inputs
 // change at the same time.
 let {pub} is_whole : bytes -> bool :=
-  | b -> interface.is_active b
+  | b -> match interface.is_active b with
+    | true  -> true
+    | false -> interface.makes_wholes b
 
 // Whether a pass looks into a function. Leaving out whole ones needs no table of any.
 let {pub} is_reading : pass -> bool :=
   | it -> match it with
-    | dropping      -> false
-    | folding       -> true
-    | bounding      -> true
-    | cleaning      -> true
-    | sharing       -> true
-    | purifying     -> true
-    | binding       -> true
-    | straightening -> true
-    | charging      -> true
-    | framing       -> true
-    | asking        -> true
-    | forwarding    -> true
-    | checking      -> true
-    | gathering     -> true
-    | hoisting      -> true
-    | threading     -> true
-    | inlining      -> true
-    | embedding     -> true
-    | moving        -> true
-    | looping       -> true
-    | jumping       -> true
-    | giving        -> true
-    | halting       -> true
-    | seeking       -> true
-    | guarding      -> true
-    | widening      -> true
-    | crossing      -> true
-    | assuring      -> true
-    | lacking       -> true
+    | dropping -> false
+    | _        -> true
 
 // Whether a pass looks at one function and changes only that, so it can follow another
 // such pass before the next function has its turn. The summary of all functions, which two
@@ -332,6 +317,7 @@ let {pub} is_local : pass -> bool :=
     | crossing      -> true
     | assuring      -> true
     | lacking       -> true
+    | completing    -> false
 
 // Whether a pass can take its turn at a function right after another one, before the next
 // function has its own. `frames` has to find each function as `prepare` found it, or a
@@ -367,6 +353,7 @@ let {pub} can_follow : pass -> bool :=
     | crossing      -> true
     | assuring      -> true
     | lacking       -> true
+    | completing    -> false
 
 // Whether a pass can stop behind any function and go on there in the next request, see
 // groups.md. `inline` and `move` can then write a little more in place of calls, and `dead`
@@ -417,9 +404,18 @@ let {pub} is_lasting : pass -> bool :=
     | crossing      -> false
     | assuring      -> false
     | lacking       -> false
+    | completing    -> false
+
+// Whether the functions that change have been chosen, and this one is none of them.
+let {pub} has_no_turn : bytes -> pass -> u32 -> u32 -> bool :=
+  | b it f at -> match it with
+    | completing -> wholes.is_untouched b f at
+    | _ -> match is_for_calls it with
+      | true  -> idle.calls_unmarked b at
+      | false -> false
 
 // Whether a pass changes only functions that call one with a mark.
-let {pub} is_for_calls : pass -> bool :=
+let is_for_calls : pass -> bool :=
   | it -> match it with
     | folding       -> false
     | bounding      -> false
@@ -450,6 +446,7 @@ let {pub} is_for_calls : pass -> bool :=
     | crossing      -> false
     | assuring      -> false
     | lacking       -> false
+    | completing    -> false
 
 // Whether a pass can work on what another one has just found in a function, before anybody
 // writes that. The numbers are those below: 0 is `fold`, 1 `ranges`, 2 `dead`, 3 `share` and
@@ -513,6 +510,7 @@ let number_of : pass -> u32 :=
     | crossing      -> 30
     | assuring      -> 25
     | lacking       -> 0
+    | completing    -> 0
 
 // What a pass pays at this price. One that can use more pays for that.
 let {pub} paid : bytes -> pass -> u32 -> u32 :=
@@ -568,6 +566,7 @@ let {pub} keep_code : bytes -> pass -> u32 -> u32 :=
     | crossing      -> 0
     | assuring      -> 0
     | lacking       -> 0
+    | completing    -> wholes.keep_code b f
 
 // Whether the new functions can do with those that kept their code.
 let {pub} is_right : bytes -> bool :=
@@ -576,35 +575,8 @@ let {pub} is_right : bytes -> bool :=
 // Whether a function stays in the module.
 let {pub} stays : bytes -> pass -> u32 -> bool :=
   | b it f -> match it with
-    | folding       -> true
-    | bounding      -> true
-    | cleaning      -> true
-    | sharing       -> true
-    | purifying     -> true
-    | binding       -> true
-    | straightening -> true
-    | charging      -> true
-    | framing       -> true
-    | asking        -> true
-    | forwarding    -> true
-    | checking      -> true
-    | gathering     -> true
-    | hoisting      -> true
-    | threading     -> true
-    | inlining      -> true
-    | embedding     -> true
-    | moving        -> true
-    | looping       -> true
-    | jumping       -> true
-    | dropping      -> names.mark b f = 1
-    | giving        -> true
-    | halting       -> true
-    | seeking       -> true
-    | guarding      -> true
-    | widening      -> true
-    | crossing      -> true
-    | assuring      -> true
-    | lacking       -> true
+    | dropping -> names.mark b f = 1
+    | _        -> true
 
 // Find out what changes in a function that was checked, and note it in
 // stand.lyr. Return how many changes there are.
@@ -643,4 +615,5 @@ let {pub} find : bytes -> pass -> u32 -> u32 :=
       | crossing      -> across.function b reached count values
       | assuring      -> assured.function b reached count values
       | lacking       -> fold.without b count
+      | completing    -> 1
   )

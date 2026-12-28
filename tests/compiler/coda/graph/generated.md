@@ -20,3 +20,12 @@ and 40 wild modules, before and after the passes, without adding a step to any o
 
 To look for faults with more seeds, build `grow`, `run`, `compile`, `optimize` and `engine` as
 the suite does and repeat its steps. A reduced failing seed becomes a module in runs.txt.
+
+[coupled.lyr](coupled.lyr) writes modules whose functions give each other words of 64 bits, most
+of them as two halves: of one word, in the wrong order, of literals, or handed on from a call.
+40 of them have to give the same answers behind [`wholes`](../../../../coda/graph/wholes.md),
+behind two runs of it and behind all passes. [coupling.lyr](coupling.lyr) has this check. Six
+more of the kind `long` have one function with about as much code as a pass still changes, and
+six of the kind `many` one with almost as many values as a function can have. Half of these
+functions end with a call and return the second of its results, so a caller that counts the
+results otherwise than its callee returns another value.

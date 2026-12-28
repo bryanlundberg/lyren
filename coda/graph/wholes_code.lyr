@@ -1,0 +1,244 @@
+// Write a function again whose inputs or results become whole words, or that calls one of
+// these, see wholes.lyr. The blocks and their instructions keep their order. Only a join
+// or a split comes beside what gives or gets a pair, so the numbers of the values move up.
+let env.core.num.(u32)
+let env.s0.mem.(bytes)
+let env.package.graph.cells
+
+let env.package.graph.code
+
+let env.package.graph.stand
+
+let env.package.graph.pen
+
+let env.package.graph.pen.(cell, copy)
+
+let env.package.graph.graft.(own_number, set_number, to_cell)
+
+let env.package.graph.seams
+
+let env.package.graph.wholes_rows
+
+// Two bytes for each argument of a list: the number of the word that a pair became. No
+// reader takes a list of more than 128, and no pass makes one longer.
+let made := stand.spare
+
+// Return the place behind the new code.
+let {pub} function : bytes -> u32 -> u32 -> u32 :=
+  | b at to -> (
+    let _    := pen.start b;
+    let f    := cells.load b at;
+    let own  := code.results b at;
+    let list := code.blocks  b at;
+    let next := cell b f to
+      |> types b own (wholes_rows.results_of b f)
+      |> cell b (cells.load b list);
+    let first := list + 2;
+    let start := types b first (wholes_rows.inputs_of b f) next;
+    let rows  := wholes_rows.inputs_of b f;
+    let (end, value) := received b 0 (cells.load b first) rows start 0;
+    let (last, v, stop, more) :=
+      body b (code.after_list b first) (cells.load b first) end value;
+    let done := ending b f last stop more;
+    blocks b f (code.after_ending b last) (cells.load b list - 1) v done
+  )
+
+// A list of types, in which an i64 stands for each pair.
+let types : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b list r to -> (
+    let count := cells.load b list;
+    cell b (count - wholes_rows.pairs b r 0 count) to
+      |> types_from b (list + 2) (code.after_list b list) r
+  )
+
+let types_from : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b at stop r to -> match at with
+    | _ when at = stop -> to
+    | _ -> match wholes_rows.change_of b r with
+      | wholes_rows.to_word  -> cell b 1 to |> types_from b (at + 4) stop (r + 2)
+      | wholes_rows.to_float -> cell b 3 to |> types_from b (at + 2) stop (r + 1)
+      | wholes_rows.stays    ->
+        cell b (cells.load b at) to |> types_from b (at + 2) stop (r + 1)
+
+// Give numbers to so many values from v on, which a list with these rows defines. Then
+// take the words apart behind them.
+let received : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | b v count r to value -> (
+    let next := number_all b v (v + count) r value;
+    split_all b v (v + count) r to next
+  )
+
+let number_all : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b v stop r value -> match v with
+    | _ when v = stop -> value
+    | _ -> (
+      let _ := set_number b v value;
+      match wholes_rows.change_of b r with
+        | wholes_rows.to_word  -> number_all b (v + 2) stop (r + 2) (value + 1)
+        | wholes_rows.to_float -> number_all b (v + 1) stop (r + 1) (value + 1)
+        | wholes_rows.stays    -> number_all b (v + 1) stop (r + 1) (value + 1)
+    )
+
+let split_all : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | b v stop r to value -> match v with
+    | _ when v = stop -> (to, value)
+    | _ -> match wholes_rows.change_of b r with
+      | wholes_rows.to_word  -> (
+        let next := seams.split b (own_number b v) value to;
+        let more := value + seams.splitting;
+        let _    := set_number b v value;
+        let _    := set_number b (v + 1) (more - 1);
+        split_all b (v + 2) stop (r + 2) next more
+      )
+      | wholes_rows.to_float -> (
+        let next := seams.bits_of b (own_number b v) to;
+        let _    := set_number b v value;
+        split_all b (v + 1) stop (r + 1) next (value + 1)
+      )
+      | wholes_rows.stays    -> split_all b (v + 1) stop (r + 1) to value
+
+let blocks : bytes -> u32 -> u32 -> u32 -> u32 -> (u32, u32) -> u32 :=
+  | b f at left v so_far -> (
+    let (to, value) := so_far;
+    match left with
+      | 0 -> to
+      | _ -> (
+        let from := code.after_list b at;
+        let more := number_plain b v (v + cells.load b at) value;
+        let (last, w, end, next) := copy b at from to
+          |> body_with b from (v + cells.load b at) more;
+        let done := ending b f last end next;
+        blocks b f (code.after_ending b last) (left - 1) w done
+      )
+  )
+
+let number_plain : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b v stop value -> match v with
+    | _ when v = stop -> value
+    | _ -> (
+      let _ := set_number b v value;
+      number_plain b (v + 1) stop (value + 1)
+    )
+
+let body_with : bytes -> u32 -> u32 -> u32 -> u32 -> (u32, u32, u32, u32) :=
+  | b at v value to -> body b at v to value
+
+// Write the instructions of a block. Return the place of its ending and the value behind
+// it, and both of the new code.
+let body : bytes -> u32 -> u32 -> u32 -> u32 -> (u32, u32, u32, u32) :=
+  | b at v to value -> (
+    let (next, more) := code.step b at v;
+    match next with
+      | _ when next = at -> (at, v, to, value)
+      | _ -> match code.operation b at with
+        | 21 -> (
+          let g := cells.load b (at + 2);
+          let (start, own) := arguments b (at + 4) (wholes_rows.inputs_of b g) to value;
+          let end := cell b 21 start
+            |> cell b g
+            |> list_of b (at + 4) (wholes_rows.inputs_of b g);
+          let rows := wholes_rows.results_of b g;
+          let (stop, some) := received b v (more - v) rows end own;
+          body b next more stop some
+        )
+        | _  -> (
+          let end  := same b at next to;
+          let some := number_plain b v more value;
+          body b next more end some
+        )
+  )
+
+// An instruction with new numbers for what it reads.
+let same : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b at next to -> (
+    let (one, from, last) := code.operands b at;
+    match from with
+      | _ when from = at -> copy b at next to
+      | _ -> match one with
+        | 0 -> copy b at from to |> numbers_of b from last
+        | _ -> copy b at one to
+          |> numbers_of b one (one + 2)
+          |> copy b (one + 2) from
+          |> numbers_of b from last
+    )
+
+let numbers_of : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b from last to -> match from with
+    | _ when from = last -> to
+    | _ -> cells.load b from |> own_number b |> to_cell b to
+      |> numbers_of b (from + 2) last
+
+// Put the pairs of a list together that go to these rows.
+let arguments : bytes -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | b list r to value ->
+    arguments_from b (list + 2) (code.after_list b list) r made to value
+
+let arguments_from :
+  bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | b at stop r place to value -> match at with
+    | _ when at = stop -> (to, value)
+    | _ -> (
+      let v := cells.load b at |> own_number b;
+      match wholes_rows.change_of b r with
+        | wholes_rows.to_word  -> (
+          let high := cells.load b (at + 2) |> own_number b;
+          let next := seams.join b v high value to;
+          let more := value + seams.joining;
+          let _    := cells.store b place (more - 1);
+          arguments_from b (at + 4) stop (r + 2) (place + 2) next more
+        )
+        | wholes_rows.to_float -> (
+          let next := seams.float_of b v to;
+          let _    := cells.store b place value;
+          arguments_from b (at + 2) stop (r + 1) (place + 2) next (value + 1)
+        )
+        | wholes_rows.stays    -> (
+          let _ := cells.store b place v;
+          arguments_from b (at + 2) stop (r + 1) (place + 2) to value
+        )
+    )
+
+// The list after that, with one value for each pair.
+let list_of : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b list r to -> (
+    let count := cells.load b list;
+    let left  := count - wholes_rows.pairs b r 0 count;
+    cell b left to |> copy b made (made + 2 * left)
+  )
+
+let ending : bytes -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | b f at to value -> match code.operation b at with
+      | 22 -> (
+        let r := wholes_rows.results_of b f;
+        let (next, more) := arguments b (at + 2) r to value;
+        (cell b 22 next |> list_of b (at + 2) r, more)
+      )
+      | 25 -> (
+        let g := cells.load b (at + 2);
+        let r := wholes_rows.inputs_of b g;
+        let (next, more) := arguments b (at + 4) r to value;
+        (cell b 25 next |> cell b g |> list_of b (at + 4) r, more)
+      )
+      | 23 -> (cell b 23 to |> edge b (at + 2), value)
+      | 24 -> (
+        let count := cells.load b (at + 4);
+        let start := cell b 24 to |> numbers_of b (at + 2) (at + 4) |> cell b count;
+        (cases b (at + 6) count start, value)
+      )
+      | 64 -> (
+        let start := cell b 64 to |> numbers_of b (at + 2) (at + 4);
+        let end   := copy b (at + 4) (at + 8) start;
+        (numbers_of b (at + 8) (code.after_ending b at) end, value)
+      )
+      | _  -> (cell b (cells.load b at) to, value)
+
+let edge : bytes -> u32 -> u32 -> u32 :=
+  | b at to -> copy b at (at + 4) to |> numbers_of b (at + 4) (code.after_edge b at)
+
+let cases : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b at left to -> match left with
+    | 0 -> edge b at to
+    | _ -> (
+      let next := copy b at (at + 4) to |> edge b (at + 4);
+      cases b (code.after_edge b (at + 4)) (left - 1) next
+    )

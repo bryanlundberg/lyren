@@ -1,0 +1,244 @@
+// A program of S0 has a word of 64 bits as two halves, so it splits each one in front of a
+// call and puts it together again behind it. Here two inputs or two results of a function
+// become one i64 if some way gives the halves of one word and somebody puts them together:
+//
+//   call f (wrap w) (wrap (w shr_u 32))        call f w
+//   f (low high) = ... low or (high shl 32)    f (v) = ... v
+//
+// All calls of f are known, since it is no export, has no reference and starts no thread.
+// They and the function change together, so the verifier looks at the module as a whole
+// then, as for given.lyr. wholes_code.lyr writes each function with one join or split where
+// the halves were, and `fold` and `dead` take away those that meet.
+//
+// An i64 that is one already becomes an f64 in the same way if all who read it take it for
+// the bits of a float, and some way gives those:
+//
+//   call f (bits x)      f (v) = ... from_bits v ...
+//
+// A value can go through a function that only hands it on. So this first follows from those
+// that want it to all that give it, and then back from the words and floats.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes, get, put)
+let env.package.graph.cells
+
+let env.package.graph.names
+
+let env.package.graph.imports
+
+let env.package.graph.starts
+
+let env.package.graph.interface
+
+let env.package.graph.depth
+
+let env.package.graph.idle
+
+let env.package.graph.wholes_rows.(
+  all_rows, arrives, chosen, clear_marks, direct, fix_exports, fix_imports, fixed
+)
+
+let env.package.graph.wholes_rows.(
+  inputs_of, kinds, link_count, links, mark, row_count, rows_in, tied, turns, wanted
+)
+
+let env.package.graph.wholes_rows.(wide)
+
+let env.package.graph.wholes_scan.(scan)
+
+// Find the pairs before any function changes.
+let {pub} choose : bytes -> u32 :=
+  | b -> (
+    let _ := interface.begin b;
+    let _ := cells.store4 b row_count  1;
+    let _ := cells.store4 b link_count 0;
+    let _ := cells.store4 b turns      most_turns;
+    match all_rows b with
+      | false -> no_function b 0
+      | true  -> (
+        let last := cells.load4 b row_count;
+        let _    := clear_marks b last;
+        let _    := fix_imports b imports.first;
+        let _    := fix_exports b 0;
+        let _    := scan b (starts.first b) (starts.stop b);
+        match cells.load4 b link_count with
+          | 32768 -> no_function b 0
+          | _     -> (
+            let _ := follow b asking;
+            let _ := take b 1 last;
+            let _ := settle b last;
+            match touch b 0 0 with
+              | 0 -> 0
+              | _ -> interface.activate_wholes b
+          )
+      )
+  )
+
+let no_function : bytes -> u32 -> u32 :=
+  | b k -> match k with
+    | _ when k = starts.count b -> 0
+    | _ -> (
+      let f := starts.at b k |> cells.load b;
+      let _ := names.set_mark b f 0;
+      no_function b (k + 1)
+    )
+
+// A turn goes over the links up and down again, so a chain of functions that hand a pair on
+// takes one or two if it stands in either order. A module that is not done after so many
+// turns keeps all of its pairs.
+let most_turns := 64
+
+let has_turn : bytes -> bool :=
+  | b -> match cells.load4 b turns with
+    | 0 -> false
+    | n -> (
+      let _ := cells.store4 b turns (n - 1);
+      true
+    )
+
+// How to go over the links: who gives a wanted pair should have it whole, too, a whole word
+// arrives where it is handed on, or a pair is given up.
+let walk := (
+  | asking
+  | spreading
+  | dropping
+)
+
+// Go over the links until nothing changes.
+let follow : bytes -> walk -> u32 :=
+  | b how -> match up_and_down b how with
+    | 0 -> 0
+    | _ -> match has_turn b with
+      | true  -> follow b how
+      | false -> 0
+
+let up_and_down : bytes -> walk -> u32 :=
+  | b how -> (
+    let count := cells.load4 b link_count;
+    let news  := up b how 0 count 0;
+    down b how count news
+  )
+
+let up : bytes -> walk -> u32 -> u32 -> u32 -> u32 :=
+  | b how n count news -> match n with
+    | _ when n = count -> news
+    | _                -> up b how (n + 1) count (news + visit b how n)
+
+let down : bytes -> walk -> u32 -> u32 -> u32 :=
+  | b how left news -> match left with
+    | 0 -> news
+    | _ -> down b how (left - 1) (news + visit b how (left - 1))
+
+// Return 1 if a link has changed one of its rows.
+let visit : bytes -> walk -> u32 -> u32 :=
+  | b how n -> (
+    let from := cells.load b (links + 4 * n);
+    let to   := cells.load b (links + 4 * n + 2);
+    match how with
+      | asking    -> ask b n from to
+      | spreading -> spread b n from to
+      | dropping  -> drop b n from to
+  )
+
+let ask : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b n from to -> match get (b, wanted + from) + 2 * get (b, wanted + to) with
+    | 2 -> mark b wanted from
+    | 1 when get (b, kinds + n) = tied -> mark b wanted to
+    | _                                -> 0
+
+// Two pairs cannot share a row. The lower one has it. An i64 has a row of its own.
+let take : bytes -> u32 -> u32 -> u32 :=
+  | b r last -> match r < last with
+    | false -> 0
+    | true  -> match get (b, wanted + r) + 2 * get (b, fixed + r) with
+      | 1 -> (
+        let _ := mark b chosen r;
+        take b (r + 2 - get (b, wide + r)) last
+      )
+      | _ -> take b (r + 1) last
+
+// A pair only stays chosen while a whole word arrives at it, and an i64 while a float does.
+// One that gives it up can take that from others, so look again. An i64 also stays one if
+// somebody who gets it wants a word.
+let settle : bytes -> u32 -> u32 :=
+  | b last -> match has_turn b with
+    | false -> cells.clear b chosen (chosen + last + last % 2)
+    | true  -> (
+      let _ := cells.copy b direct (direct + last + last % 2) arrives;
+      let _ := follow b spreading;
+      match drop_rows b 1 last 0 + up_and_down b dropping with
+        | 0 -> 0
+        | _ -> settle b last
+    )
+
+let spread : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b n from to -> match hands_on b from to with
+    | true  -> mark b arrives to
+    | false -> match get (b, kinds + n) = tied with
+      | false -> 0
+      | true  -> match hands_on b to from with
+        | true  -> mark b arrives from
+        | false -> 0
+
+let hands_on : bytes -> u32 -> u32 -> bool :=
+  | b from to -> match get (b, chosen + from) + get (b, arrives + from) with
+    | 2 -> get (b, arrives + to) = 0
+    | _ -> false
+
+let drop_rows : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b r last lost -> match r < last with
+    | false -> lost
+    | true  -> match get (b, chosen + r) + 2 * get (b, arrives + r) with
+      | 1 -> (
+        let _ := put (b, chosen + r, 0);
+        drop_rows b (r + 1) last (lost + 1)
+      )
+      | _ -> drop_rows b (r + 1) last lost
+
+let drop : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b n from to -> match get (b, chosen + from) + 2 * get (b, chosen + to) with
+    | 1 when 1 < get (b, kinds + n)     -> give_up b from
+    | 2 when get (b, kinds + n) - 1 < 2 -> give_up b to
+    | _                                 -> 0
+
+let give_up : bytes -> u32 -> u32 :=
+  | b r -> (
+    let _ := put (b, chosen + r, 0);
+    1
+  )
+
+// Mark the functions whose own inputs or results change, and count them.
+let touch : bytes -> u32 -> u32 -> u32 :=
+  | b k found -> match k with
+    | _ when k = starts.count b -> found
+    | _ -> (
+      let f       := starts.at b k |> cells.load b;
+      let changes := match rows_in b f |> changing b (inputs_of b f) with
+        | false -> 0
+        | true  -> 1;
+      let _ := names.set_mark b f changes;
+      touch b (k + 1) (found + changes)
+    )
+
+// Whether one of so many rows changes.
+let changing : bytes -> u32 -> u32 -> bool :=
+  | b r left -> match left with
+    | 0 -> false
+    | _ -> match get (b, chosen + r) with
+      | 0 -> changing b (r + 1) (left - 1)
+      | _ -> true
+
+// Whether a function and all that it calls keep their inputs and results.
+let {pub} is_untouched : bytes -> u32 -> u32 -> bool :=
+  | b f at -> match names.mark b f with
+    | 0 -> idle.calls_unmarked b at
+    | _ -> false
+
+// The new code of a function has no room, so it keeps the old one. A call there that gave
+// two halves and now gives one word moves the numbers of all values behind it, and the
+// verifier can take those for others. So if a call or the function itself was to change,
+// none may.
+let {pub} keep_code : bytes -> u32 -> u32 :=
+  | b f -> match names.code b f |> is_untouched b f with
+    | true  -> 0
+    | false -> depth.refuse b

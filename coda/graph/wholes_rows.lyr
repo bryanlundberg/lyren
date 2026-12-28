@@ -1,0 +1,216 @@
+// The rows of the inputs and results of all functions, for wholes.lyr: what a scan of the
+// module finds out about them, and what becomes of each.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes, get, put)
+let env.package.graph.places
+
+let env.package.graph.cells
+
+let env.package.graph.names
+
+let env.package.graph.code
+
+let env.package.graph.imports
+
+let env.package.graph.starts
+
+let env.package.graph.graft
+
+// These tables are for the whole module. They stand where interface.lyr and given.lyr have
+// theirs, which no function asks for while this pass is active: 573,452 bytes of the
+// 860,184 up to given.extent. No table of a single function comes behind graft.extent.
+let {pub} row_count := graft.extent
+
+// Two bytes for each function: the row of its first input, and that of its first result.
+// Each list has a row more than it is long, so no pair goes from one to the next.
+let first_inputs  := row_count + 4
+
+let first_results := first_inputs + 2 * places.name_room
+
+let row_room      := 65536
+
+// A byte for each row in each of these tables. The row of a pair is that of its lower half.
+let marks := first_results + 2 * places.name_room
+
+// Somebody puts the pair together. Then: a way gives the halves of one word, the pair
+// cannot change, it changes, and such a word arrives there.
+let {pub} wanted  := marks
+
+let {pub} direct  := wanted + row_room
+
+let {pub} fixed   := direct + row_room
+
+let {pub} chosen  := fixed + row_room
+
+let {pub} arrives := chosen + row_room
+
+// The input or the result is an i64.
+let {pub} wide := arrives + row_room
+
+// Where a function gives a pair or an i64 that came to it: the row it came from, the one
+// that it goes to, and a byte for what that is.
+let {pub} kinds      := wide + row_room
+
+let link_room        := 32768
+
+let {pub} links      := kinds + link_room
+
+let {pub} link_count := links + 4 * link_room
+
+// How often the links can still be gone over.
+let {pub} turns := link_count + 4
+
+// A pair goes to an input, or to a result. Or it is a tail call, whose results are those of
+// its function, or an i64 goes to either.
+let {pub} to_input  := 0
+
+let {pub} to_result := 1
+
+let {pub} tied      := 2
+
+let {pub} as_word   := 3
+
+let {pub} mark : bytes -> u32 -> u32 -> u32 :=
+  | b table r -> put (b, table + r, 1)
+
+// The rows of the inputs and of the results of a function.
+let {pub} inputs_of : bytes -> u32 -> u32 :=
+  | b f -> cells.load b (first_inputs + 2 * f)
+
+let {pub} results_of : bytes -> u32 -> u32 :=
+  | b f -> cells.load b (first_results + 2 * f)
+
+// What becomes of a row: nothing, one i64 with the next one, or an f64.
+let {pub} change := (
+  | stays
+  | to_word
+  | to_float
+)
+
+let {pub} change_of : bytes -> u32 -> change :=
+  | b r -> match get (b, chosen + r) with
+    | 0 -> stays
+    | _ -> match get (b, wide + r) with
+      | 0 -> to_word
+      | _ -> to_float
+
+let {pub} clear_marks : bytes -> u32 -> u32 :=
+  | b last -> clear_tables b wanted (last + last % 2)
+
+let clear_tables : bytes -> u32 -> u32 -> u32 :=
+  | b table taken -> match table with
+    | _ when table = wide -> 0
+    | _ -> (
+      let _ := cells.clear b table (table + taken);
+      clear_tables b (table + row_room) taken
+    )
+
+let {pub} all_rows : bytes -> bool :=
+  | b -> match rows_from b 0 with
+    | true  -> rows_of_imports b imports.first
+    | false -> false
+
+let rows_from : bytes -> u32 -> bool :=
+  | b k -> match k with
+    | _ when k = starts.count b -> true
+    | _ -> match starts.at b k |> rows_of b with
+      | true  -> rows_from b (k + 1)
+      | false -> false
+
+let rows_of_imports : bytes -> u32 -> bool :=
+  | b at -> match at with
+    | _ when at = imports.stop b -> true
+    | _ -> match rows_of b at with
+      | true  -> imports.after b at |> rows_of_imports b
+      | false -> false
+
+let rows_of : bytes -> u32 -> bool :=
+  | b at -> (
+    let f      := cells.load  b at;
+    let first  := cells.load4 b row_count;
+    let behind := first + (code.inputs b at |> cells.load b) + 1;
+    let last   := behind + (code.results b at |> cells.load b) + 1;
+    match last < row_room with
+      | false -> false
+      | true  -> (
+        let _ := cells.store b (first_inputs  + 2 * f) first;
+        let _ := cells.store b (first_results + 2 * f) behind;
+        let _ := cells.store4 b row_count last;
+        let _ := note_types b (code.inputs  b at) first;
+        let _ := note_types b (code.results b at) behind;
+        true
+      )
+  )
+
+let note_types : bytes -> u32 -> u32 -> u32 :=
+  | b list r -> note_types_from b (list + 2) (code.after_list b list) r
+
+let note_types_from : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b at stop r -> match at with
+    | _ when at = stop -> put (b, wide + r, 0)
+    | _ -> (
+      let is_wide := match cells.load b at with
+        | 1 -> 1
+        | _ -> 0;
+      let _ := put (b, wide + r, is_wide);
+      note_types_from b (at + 2) stop (r + 1)
+    )
+
+// How many rows a function has, with the one between its inputs and its results.
+let {pub} rows_in : bytes -> u32 -> u32 :=
+  | b f -> (
+    let results := names.code b f |> code.results b |> cells.load b;
+    results_of b f + results - inputs_of b f
+  )
+
+// Somebody else knows the inputs and the results of such a function.
+let {pub} fix : bytes -> u32 -> u32 :=
+  | b f -> rows_in b f |> fix_rows b (inputs_of b f)
+
+let {pub} fix_rows : bytes -> u32 -> u32 -> u32 :=
+  | b r left -> match left with
+    | 0 -> 0
+    | _ -> (
+      let _ := mark b fixed r;
+      fix_rows b (r + 1) (left - 1)
+    )
+
+let {pub} fix_imports : bytes -> u32 -> u32 :=
+  | b at -> match at with
+    | _ when at = imports.stop b -> 0
+    | _ -> (
+      let f := cells.load b at;
+      let _ := fix b f;
+      let _ := names.set_mark b f 0;
+      imports.after b at |> fix_imports b
+    )
+
+let {pub} fix_exports : bytes -> u32 -> u32 :=
+  | b k -> match k with
+    | _ when k = cells.load b places.export_count -> 0
+    | _ -> (
+      let _ := names.exported b k |> fix b;
+      fix_exports b (k + 1)
+    )
+
+let {pub} link : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b from to kind -> (
+    let n := cells.load4 b link_count;
+    match n with
+      | _ when n = link_room -> 0
+      | _ -> (
+        let _ := cells.store4 b (links + 4 * n) (from + 65536 * to);
+        let _ := put (b, kinds + n, kind);
+        cells.store4 b link_count (n + 1)
+      )
+  )
+
+// How many of so many rows begin a pair that becomes one word.
+let {pub} pairs : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b r so_far left -> match left with
+    | 0 -> so_far
+    | _ -> match change_of b r with
+      | to_word  -> pairs b (r + 1) (so_far + 1) (left - 1)
+      | to_float -> pairs b (r + 1) so_far (left - 1)
+      | stays    -> pairs b (r + 1) so_far (left - 1)
