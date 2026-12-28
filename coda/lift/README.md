@@ -172,7 +172,7 @@ failure comes first.
 | A branch to the trap | `check` |
 | The index of `get` or `put` | `lt_u` with the size, `check`, `add`, and then `load8` or `store8` |
 | The index p of `get4` or `put4` | p + 3 as an `i64`, `lt_u` with the size, `check`, `add`, and then `load32` or `store32` |
-| The sum of sixteen digits that programs of S0 write for [the bits that two words share](../../lyren/std/num/bits.lyr), 351 records | `and` |
+| The sum of sixteen digits that programs of S0 write for [the bits that two words share](../../lyren/std/num/masks.lyr), 351 records | `and` |
 | The function of programs of S0 that [multiplies two words](../../lyren/generate/lowering.md) in parts of 16 bits and gives both halves, 92 records | `extend_u` of both, `mul`, `wrap` for the low half, `shr_u` by 32 and `wrap` for the high one |
 | The function of programs of S0 that gives [2 to a power](../../lyren/generate/bits.lyr) below 32 as a factor for each bit of it | `shl` of the literal 1. The function takes the power modulo 32, as `shl` does |
 | A function that only [copies](copies.lyr) bytes or words of a value, a turn for each, behind an `F`, from the first one on or from the last one | A way in front of the loop with one `copy`, where both parts lie inside of the value and no turn reads what one before it wrote. Else the loop runs as it is, a trap included |

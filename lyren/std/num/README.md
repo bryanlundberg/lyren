@@ -45,6 +45,16 @@ sets, `and a` keeps what both have and `count` gives the size.
 No function fails. `checked_shl` of `arithmetic` is the shift that refuses
 a count of 32 or more.
 
+[Shifts and rotations](shifts/shifts.lyr) use the full dialect. A guard
+limits each shift to a count below 32. A rotation takes the count modulo
+32 as a `u5`. Negating it in the same type gives the distance the other way.
+
+The [settling filter](../../elaborate/settle.files) checks a full-dialect
+module before the writer can lower it. Tono needs only the
+[masks](masks.lyr) during this step. The filter selects
+[bits.bootstrap.lyr](bits.bootstrap.lyr) to read those same S0 functions
+without depending on the writer.
+
 ## Numerals
 
 [words/words.lyr](words/words.lyr) (`env.std.num.words`, full dialect) holds
