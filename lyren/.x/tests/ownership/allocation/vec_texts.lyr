@@ -1,4 +1,7 @@
-// MEM.ALLOC - 43, 14 and 26, texts that nobody owns as the elements of a vec
+// MEM.ALLOC - 43, 14 and 26, texts as the elements of a vec. A text that nobody owns
+// goes into any vec. A view of a place goes into a vec that a local names, which takes
+// on its loan: the vec may not outlive the place, the place may not move while the vec
+// is used later, and what pop or an index gives back keeps the loan.
 
 // A text literal lives as long as the program, so the vec may keep it whatever its
 // region, through push and through a write of an element.
@@ -91,7 +94,7 @@ let built_texts := (
   execute := (status := pass, value := "10", native := pass),
 )
 
-// The string outlives the vec, but the type of a vec has no region for the view yet.
+// The string outlives the vec, which takes on the loan of the view.
 let view_outlives := (
   id := "MEM.ALLOC.733",
   source := raw """
@@ -106,7 +109,310 @@ let view_outlives := (
       )
     """,
   check := (
-    status := pending,
+    status := pass,
+    checker := next,
     verdict := accept,
+  ),
+  execute := (status := pass, value := "1", native := pass),
+)
+
+// What pop gives back keeps the loan, which the string outlives.
+let view_popped := (
+  id := "MEM.ALLOC.750",
+  source := raw """
+    let r := arena 8
+
+    let main :=
+      | () -> (
+        let text : string  := "kept";
+        let xs   : vec str := mut (vec.empty_in r ());
+        vec.push (string.view text) xs;
+        match vec.pop xs with
+          | some s -> str.len s
+          | none   -> 0
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (status := pass, value := "4", native := pass),
+)
+
+let views_indexed := (
+  id := "MEM.ALLOC.751",
+  source := raw """
+    let r := arena 8
+
+    let main : () -> u32 / alloc, fail bounds :=
+      | () -> (
+        let first  : string  := "ada";
+        let second : string  := "lovelace";
+        let names  : vec str := mut (vec.empty_in r ());
+        vec.push (string.view first)  names;
+        vec.push (string.view second) names;
+        str.len names[0] + str.len names[1]
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (status := pass, value := "11", native := pass),
+)
+
+// The popped view lives on while the vec takes another text.
+let view_beside_push := (
+  id := "MEM.ALLOC.752",
+  source := raw """
+    let r := arena 8
+
+    let main : () -> u32 / alloc :=
+      | () -> (
+        let text : string  := "kept";
+        let xs   : vec str := mut (vec.empty_in r ());
+        vec.push (string.view text) xs;
+        let top := vec.pop xs;
+        vec.push "more" xs;
+        match top with
+          | some s -> str.len s + vec.len xs
+          | none   -> 0
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (status := pass, value := "5", native := pass),
+)
+
+// An input lends what its caller holds, so the local vec may keep it.
+let input_view := (
+  id := "MEM.ALLOC.753",
+  source := raw """
+    let r := arena 8
+
+    let count : str -> u32 / alloc :=
+      | text -> (
+        let xs : vec str := mut (vec.empty_in r ());
+        vec.push text xs;
+        vec.push text xs;
+        vec.len xs
+      )
+
+    let main :=
+      | () -> (
+        let owned : string := "kept";
+        count (string.view owned)
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (status := pass, value := "2", native := pass),
+)
+
+// The view goes on into a vec that the string outlives too.
+let view_passed_on := (
+  id := "MEM.ALLOC.754",
+  source := raw """
+    let r := arena 8
+
+    let main : () -> u32 / alloc :=
+      | () -> (
+        let text : string  := "kept";
+        let xs   : vec str := mut (vec.empty_in r ());
+        let ys   : vec str := mut (vec.empty_in r ());
+        vec.push (string.view text) xs;
+        let _ := match vec.pop xs with
+          | some s -> vec.push s ys
+          | none   -> ok ();
+        vec.len ys
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (status := pass, value := "1", native := pass),
+)
+
+// The vec is bound before the string, so it would keep the view after the string ends.
+let vec_outlives_view := (
+  id := "MEM.ALLOC.755",
+  source := raw """
+    let r := arena 8
+
+    let main :=
+      | () -> (
+        let xs   : vec str := mut (vec.empty_in r ());
+        let text : string  := "kept";
+        vec.push (string.view text) xs;
+        vec.len xs
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := escaping_loan,
+    at := (line := 7, text := "(string.view text)"),
+    message := "xs ends after text, so it would keep the view of text.",
+  ),
+)
+
+let moved_under_vec := (
+  id := "MEM.ALLOC.756",
+  source := raw """
+    let r := arena 8
+
+    let main :=
+      | () -> (
+        let text : string  := "kept";
+        let xs   : vec str := mut (vec.empty_in r ());
+        vec.push (string.view text) xs;
+        let moved := text;
+        vec.len xs
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := overlapping_loans,
+    at := (line := 8, text := "text;"),
+    message := "text moves while xs, which is used later, keeps its view.",
+  ),
+)
+
+let popped_escapes := (
+  id := "MEM.ALLOC.757",
+  source := raw """
+    let r := arena 8
+
+    let escape : () -> str / alloc :=
+      | () -> (
+        let text : string  := "kept";
+        let xs   : vec str := mut (vec.empty_in r ());
+        vec.push (string.view text) xs;
+        match vec.pop xs with
+          | some s -> s
+          | none   -> ""
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := escaping_loan,
+    at := (line := 8, text := "match vec.pop xs with"),
+    message := "The popped view of text would leave the function that text ends with.",
+  ),
+)
+
+let indexed_escapes := (
+  id := "MEM.ALLOC.758",
+  source := raw """
+    let r := arena 8
+
+    let escape : () -> str / alloc, fail bounds :=
+      | () -> (
+        let text : string  := "kept";
+        let xs   : vec str := mut (vec.empty_in r ());
+        vec.push (string.view text) xs;
+        xs[0]
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := escaping_loan,
+    at := (line := 8, text := "xs[0]"),
+    message := "xs[0] is the view of text, which ends with the function.",
+  ),
+)
+
+let vec_escapes := (
+  id := "MEM.ALLOC.759",
+  source := raw """
+    let r := arena 8
+
+    let make : () -> vec str / alloc :=
+      | () -> (
+        let text : string  := "kept";
+        let xs   : vec str := mut (vec.empty_in r ());
+        vec.push (string.view text) xs;
+        xs
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := escaping_loan,
+    at := (line := 8, text := "xs"),
+    message := "xs keeps the view of text, which ends with the function.",
+  ),
+)
+
+// The control of MEM.ALLOC.754: here the vec that takes the view is bound before the
+// string.
+let passed_to_older := (
+  id := "MEM.ALLOC.760",
+  source := raw """
+    let r := arena 8
+
+    let main : () -> u32 / alloc :=
+      | () -> (
+        let ys   : vec str := mut (vec.empty_in r ());
+        let text : string  := "kept";
+        let xs   : vec str := mut (vec.empty_in r ());
+        vec.push (string.view text) xs;
+        let _ := match vec.pop xs with
+          | some s -> vec.push s ys
+          | none   -> ok ();
+        vec.len ys
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := escaping_loan,
+    at := (line := 10, text := "vec.push s ys"),
+    message := "ys ends after text, so it would keep the view of text.",
+  ),
+)
+
+// Another name for the vec keeps its loan.
+let renamed_vec := (
+  id := "MEM.ALLOC.761",
+  source := raw """
+    let r := arena 8
+
+    let main :=
+      | () -> (
+        let text : string  := "kept";
+        let xs   : vec str := mut (vec.empty_in r ());
+        vec.push (string.view text) xs;
+        let ys    := xs;
+        let moved := text;
+        vec.len ys
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := overlapping_loans,
+    at := (line := 9, text := "text;"),
+    message := "text moves while ys, the vec that keeps its view, is used later.",
   ),
 )

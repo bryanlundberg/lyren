@@ -1,0 +1,63 @@
+// What a vec keeps of what a member puts into it, chapters 26 and 43. An element
+// stays in the vec past the call that put it there, so the loans that it holds stay
+// too. A vec that a local of this computation names takes them on, as a local cell
+// takes on what cell.set stores, see store_one_row in uses.lyr: a later use of the vec
+// uses them, a vec bound before a lent place owes the loan until that place ends, and
+// what pop or an index gives back holds them as any value of the vec does. A vec behind
+// an input or in a capture keeps only what holds no loan of anybody, see unowned.lyr.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes)
+
+// What the vec keeps of the first argument: the element that push puts in, or the
+// elements of a slice or of another vec. The rows of the call start at base.
+let finish_member : bytes -> bytes -> vec_member -> u32 -> (u32, u32) -> u32 :=
+  | b e member argument pushed -> (
+    let at := node_start b argument;
+    let (element, base) := pushed;
+    match member with
+      | makes_empty    -> 0
+      | gives_length   -> 0
+      | gives_capacity -> 0
+      | pushes         -> pushed_element b e argument pushed at
+      | appends        -> keeps_copies e element at
+      | pops           -> 0
+      | cuts           -> 0
+      | trades_parts   -> 0
+      | moves_parts    -> keeps_element e element at
+      | gives_view     -> 0
+      | no_member      -> 0
+  )
+
+// Only an element type whose loans can all be texts takes them on, see a_place in
+// loan_types.lyr: a value of any other type with room for a loan may hold one whose
+// region the vec cannot keep, or a provider or a future.
+let pushed_element : bytes -> bytes -> u32 -> (u32, u32) -> u32 -> u32 :=
+  | b e value pushed at -> (
+    let (element, base) := pushed;
+    let holder := own_vec b e (next_sibling b value) element;
+    match true with
+      | _ when holder = 0 -> vec_keeps b e value element at
+      | _ when opposite (free_of e element a_place) -> keeps_element e element at
+      | _ -> take_rows e base (loan_count e) holder at
+  )
+
+// The binding, counted from one, of a vec that this computation owns, or zero.
+let own_vec : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b e operand element -> match storage_of b e operand element with
+    | own_storage   -> target_local b e operand
+    | given_storage -> 0
+    | other_storage -> 0
+
+// The rows of the value of the call that came in with its first argument, the element.
+// The vec's own loan came in with the second one.
+let take_rows : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | e i stop holder at -> match i < stop with
+    | false -> 0
+    | true  -> (
+      let came := loan_flags e i % loan_part / loan_argument;
+      let _    := match loan_holder e i with
+        | 0 when came = 1 -> store_one_row e i holder at
+        | _               -> 0;
+      take_rows e (i + 1) stop holder at
+    )
