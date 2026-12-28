@@ -133,17 +133,21 @@ from a fixed source set. Use the workspace CLI below for library linkage and
 file access.
 
 The [native workspace replay](../../tests/compiler/workspace/build.lyr)
-rebuilds the checked-in compiler from the root and member configurations.
-It executes the dev and release formatters, made by the ordinary and the
-compact lowerer, and compares their output.
+checks the plan from the root and member configurations. Plain C0 reads
+the [joined](../../.x/join.sh) core directly and must reproduce
+[`compiler.b0`](../bootstrap/c0/core/compiler.b0) byte for byte. The wide
+compiler reads the formatter. The replay compares the output of the dev
+and release formatters, made by the ordinary and the compact lowerer.
 
-To fit the core into plain C0 the replay first runs
-[`trim`](native/trim_main.lyr). The [scanner](trim/trim.lyr) can carry a
-slash or a space into the next chunk. Offset zero is free for that byte.
+Suite 9 builds [`trim`](native/trim_main.lyr) for a separate test. The
+[scanner](trim/trim.lyr) can carry a slash or a space into the next chunk.
+Offset zero is free for that byte.
 Reading pairs from offset one leaves a single byte at 65,535. Output
 uses little-endian words followed by up to three bytes. Suite 9 checks
 22 full chunks of repeated `abcde` with the final byte changed to a slash
 and `z/` appended. Every byte must survive within the ordinary step limit.
+A space at the end of a chunk must separate two words. If a NUL follows
+the second word in the next chunk, only the first word reaches stdout.
 
 ### Limits of a target
 

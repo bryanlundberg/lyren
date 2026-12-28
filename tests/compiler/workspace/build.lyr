@@ -33,17 +33,14 @@ let file_from : bytes -> bytes -> bytes :=
     field (alloc (end - start)) archive start 0
   )
 
-// With their comments the core and the formatter are longer than what the plain
-// C0 reads. The core is trimmed for it, and the wide one reads the formatter.
+// Plain C0 reads the joined core. The formatter needs the wide compiler.
 let build_profiles : bytes -> u32 :=
   | dir -> (
     let graph   := workspace dir;
     let c0      := append_bytes dir "c3";
     let wide    := append_bytes dir "c0-wide";
     let b0      := append_bytes dir "build.b0";
-    let whole   := build_plan dir graph 1 "dev" "B";
-    let core    := append_bytes dir "core.lyr";
-    let _       := trim_unit dir whole core;
+    let core    := build_plan dir graph 1 "dev" "B";
     let _       := run dir c0 core b0 0;
     let _       := identical "lyren/bootstrap/c0/core/compiler.b0" b0;
     let fmt     := build_plan dir graph 2 "dev" "B";
@@ -62,17 +59,24 @@ let build_profiles : bytes -> u32 :=
     observe dir release src 0 out
   )
 
-// Reuse the trimmer built by build_profiles. The last full chunk ends
-// with a pending slash. Its next byte and the final slash must both survive.
+// The last full chunk ends with a pending slash. Its next byte and the
+// final slash must both survive.
 let trim_chunks : bytes -> u32 :=
   | dir -> (
-    let trim := append_bytes dir "unit-trim";
+    let trim := compile_program dir "lyren/build/native/trim_main.lyr" "unit-trim";
     let n    := 22 * 65535;
     let text := fill_with (alloc (n + 2)) "abcde" 0 n;
     let _    := copy_into text (n - 1) "/z/" 0;
-    let _    := observe dir trim text    0 text;
-    let _    := observe dir trim "ab cd" 0 "ab cd";
-    observe dir trim "x\x00y" 1 ""
+    let _    := observe dir trim text     0 text;
+    let _    := observe dir trim "ab cd"  0 "ab cd";
+    let _    := observe dir trim "x\x00y" 1 "";
+
+    // A space at byte 65,535 waits for the next word. A rejected chunk
+    // writes neither the space nor the word.
+    let prefix := slice text 0 65534;
+    let spaced := append_bytes prefix " b";
+    let _      := observe dir trim spaced 0 spaced;
+    observe dir trim (append_bytes spaced "\x00") 1 prefix
   )
 
 // Verify the complete plan before opening any source. The first line of the
