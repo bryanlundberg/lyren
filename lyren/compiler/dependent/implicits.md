@@ -206,8 +206,10 @@ let goal := need 3
 ```
 
 A second registration with the same conclusion leaves the call open.
-Write `need {h := two} 3` to choose. With no unique proof, E36 prints
-the instantiated claim, here `(2 = 2)`. See the
+Write `need {h := two} 3` to choose. E36 prints the instantiated claim,
+here `(2 = 2)`. For a tie it names two candidates. For an unsolved
+premise or a cycle it shows the registered rules leading to that goal.
+The search limit has a separate message. See the
 [scope rules](modules.md#registered-evidence) for evidence from other modules.
 
 A rule may have leading implicit inputs. For example, the library's

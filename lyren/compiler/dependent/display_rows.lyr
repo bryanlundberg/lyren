@@ -3,10 +3,14 @@ let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
 let env.s0.io.(write)
 let env.s0.mem.(bytes, get)
+let env.package.dependent.arena.(at_pos, modules)
+let env.package.dependent.facts.(print_text)
 let env.package.dependent.arena.(
   braces, first, load32, second, tag_of, third, zero_inferred
 )
-let env.package.dependent.display.(show_argument, show_id, show_term, symbol)
+let env.package.dependent.display.(
+  display_type, show_argument, show_id, show_term, symbol
+)
 let env.package.dependent.substitution.(same_labels)
 let env.package.dependent.syntax.(same_name)
 let env.package.dependent.terms.(primitive_type)
@@ -180,3 +184,67 @@ let formed : u32 -> bool :=
   | 36   -> true
   | 46   -> true
   | kind -> primitive_type kind
+
+// Search failures are rendered only for the reported E36. A path is
+// newest first. Report the outer goal first and stop at the failed premise.
+let {super} proof_error : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b pool goal detail -> (
+    let path := second b detail;
+    let _    := match path with
+      | 0 -> 0
+      | _ -> (
+        let _ := print_text " While proving ";
+        let _ := display_type b pool goal;
+        let _ := rules b pool path;
+        write 46
+      );
+    let reason := at_pos b detail;
+    let _      := match reason with
+      | 1 -> print_text " Multiple implicit proofs of "
+      | 2 -> print_text " Cyclic implicit proof of "
+      | 3 -> print_text " Reached the 32-rule limit while proving "
+      | _ -> print_text " No implicit proof of ";
+    let claim := match detail with
+      | 0 -> goal
+      | _ -> first b detail;
+    let _ := display_type b pool claim;
+    match reason with
+      | 1 -> (
+        let pair := third b detail;
+        let _    := print_text ". Pass a proof explicitly. Candidates include ";
+        let _    := candidate b pool (first b pair) (load32 b (modules b));
+        let _    := print_text " and ";
+        candidate b pool (second b pair) (load32 b (modules b))
+      )
+      | _ -> 0
+  )
+
+let rules : bytes -> bytes -> u32 -> u32 :=
+  | b pool path -> (
+    let _ := match second b path with
+      | 0     -> print_text " via "
+      | prior -> (
+        let _ := rules b pool prior;
+        print_text " -> "
+      );
+    show_id b pool (third b path)
+  )
+
+// Two modules can offer proofs with the same spelling. Only a reported
+// ambiguity needs a walk back to the headers.
+let candidate : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b pool id module -> match module with
+    | 0 -> show_id b pool id
+    | _ when offered b id (at_pos b module) -> (
+      let _ := print_text "env.";
+      let _ := show_id b pool (first b module);
+      let _ := write 46;
+      show_id b pool id
+    )
+    | _                                     -> candidate b pool id (third b module)
+
+let offered : bytes -> u32 -> u32 -> bool :=
+  | b id cell -> match cell with
+    | 0 -> false
+    | _ when first b cell = id -> true
+    | _                        -> offered b id (third b cell)

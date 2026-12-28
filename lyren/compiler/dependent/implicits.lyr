@@ -97,9 +97,10 @@ let implicit_inputs : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
       | _ when arena.failed b -> 0
       | _ when terms.implicit_input b ty -> (
         let value  := implicit_value b env env ty arg actual wanted;
-        let filled := match value with
-          | 0 -> 0
-          | _ -> implicit_inputs b env (applied b env fn value) arg actual wanted;
+        let filled := match tag_of b value with
+          | 0  -> 0
+          | 14 -> 0
+          | _  -> implicit_inputs b env (applied b env fn value) arg actual wanted;
         spent b env ty value filled
       )
       | _                                -> fn
@@ -421,11 +422,16 @@ let filled_call : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
     match terms.implicit_input b ty with
       | false -> given b env fn arg entry
       | true  -> (
-        let value := implicit_value b env scope ty arg (second b entry) wanted;
-        match value with
-          | _ when arena.failed b  -> 0
-          | 0 when told_later b ty -> kept_open b env scope fn arg entry wanted
-          | 0 -> unfilled b env fn arg (second b entry) wanted
+        let value   := implicit_value b env scope ty arg (second b entry) wanted;
+        let missing := match tag_of b value with
+          | 0  -> true
+          | 14 -> true
+          | _  -> false;
+        match true with
+          | _ when arena.failed b -> 0
+          | _ when missing -> match told_later b ty with
+            | true  -> kept_open b env scope fn arg entry wanted
+            | false -> unfilled b env fn arg (second b entry) wanted value
           | _ -> (
             let next := applied b env fn value;
             filled_call b env scope next arg entry wanted |> spent b env ty value
@@ -489,8 +495,8 @@ let another : bytes -> u32 -> u32 :=
 // Say why an implicit input got no value. If the type of the next argument names it, show
 // this type and the one of the argument. They clash if no number makes them one, as n + 1
 // and 0 (E37). Else other choices may fit, or nothing determines the input (E36).
-let unfilled : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | b env fn arg actual wanted -> (
+let unfilled : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b env fn arg actual wanted detail -> (
     let (domain, named) := partly_filled b env (second b fn) actual wanted false;
     let ty := second b fn;
     match true with
@@ -499,7 +505,7 @@ let unfilled : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
         | true  -> check.mismatch b arg actual domain 37
         | false -> check.mismatch b arg actual domain 36
       | _ when tag_of b ty = 11 -> match evidence.is_claim b (second b ty) with
-        | true  -> check.mismatch b arg 0 (second b ty) 36
+        | true  -> check.mismatch b arg detail (second b ty) 36
         | false -> arena.reject_at b 36 arg
       | _                       -> arena.reject_at b 36 arg
   )

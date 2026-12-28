@@ -15,25 +15,31 @@ let env.package.dependent.solutions.(family_rank, solving, with_rank)
 let env.package.dependent.substitution.(convertible, instance)
 let env.package.dependent.terms.(implicit_input)
 
-// Return a checked term for the caller to use, or zero for an open input.
-// In each candidate list, zero means none and one means a tie. A local
-// tie precludes a registered default. Neither tie allows derivation.
+// A successful search returns the checked proof. A failed one returns
+// zero for a simple miss, or a diagnostic (14). Never apply a diagnostic.
+// The path already needed to detect cycles carries the selected rule names.
 let {super} found : bytes -> u32 -> u32 -> u32 :=
   | b env claim -> search b env claim 0
 
 let search : bytes -> u32 -> u32 -> u32 -> u32 :=
-  | b env claim path -> match local b env claim 0 with
-    | 0     -> (
-      let here := candidates b env claim (load32 b (modules.evidence b)) true 0;
-      let best := closed b env claim (load32 b (arena.modules b)) here;
-      match best with
-        | 0 -> proposition b env claim
-        | 1 -> 0
-        | _ when waits b claim path 0 -> 0
-        | _                           -> fill b env best (node b 14 0 claim path 0)
-    )
-    | 1     -> 0
-    | value -> value
+  | b env claim path -> (
+    let near := local b env claim 0;
+    match tag_of b near with
+      | 14 -> node b 14 1 claim path near
+      | 0  -> (
+        let here := candidates b env claim (load32 b (modules.evidence b)) true 0;
+        let best := closed b env claim (load32 b (arena.modules b)) here;
+        match tag_of b best with
+          | 0  -> match proposition b env claim with
+            | 0 when 0 < path -> node b 14 0 claim path 0
+            | proof           -> proof
+          | 14 -> node b 14 1 claim path best
+          | _  -> match stop b claim path 0 with
+            | 0 -> fill b env (second b best) (node b 14 0 claim path (first b best))
+            | reason -> node b 14 reason claim path 0
+      )
+      | _  -> near
+  )
 
 // The nearest proof of a stronger order suffices. All proofs of one
 // order are equal, so in this case the choice cannot matter.
@@ -61,21 +67,21 @@ let {super} given : bytes -> u32 -> bool :=
 let unique : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | b next claim best key -> match best with
     | 0 -> local b next claim key
-    | _ -> 1
+    | _ -> node b 14 0 (third b best) (third b key) 0
 
 // Stop a rule that needs its own conclusion, or a chain of growing
 // hypotheses. A direct answer at the end requires no further step.
-let waits : bytes -> u32 -> u32 -> u32 -> bool :=
+let stop : bytes -> u32 -> u32 -> u32 -> u32 :=
   | b claim path count -> match path with
-    | _ when count = 32 -> true
-    | 0                 -> false
-    | _ when convertible b (first b path) claim -> true
-    | _ -> waits b claim (second b path) (count + 1)
+    | _ when count = 32 -> 3
+    | 0                 -> 0
+    | _ when convertible b (first b path) claim -> 2
+    | _ -> stop b claim (second b path) (count + 1)
 
 let closed : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | b env claim module best -> match module with
-    | 0               -> best
-    | _ when best = 1 -> 1
+    | 0 -> best
+    | _ when tag_of b best = 14 -> best
     | _ -> (
       let next := candidates b env claim (arena.at_pos b module) false best;
       closed b env claim (third b module) next
@@ -94,8 +100,8 @@ let candidates : bytes -> u32 -> u32 -> u32 -> bool -> u32 -> u32 :=
         | false -> false;
       match fits with
         | true  -> match best with
-          | 0 -> candidates b env claim (third b cell) own entry
-          | _ -> 1
+          | 0 -> candidates b env claim (third b cell) own cell
+          | _ -> node b 14 0 (first b best) (first b cell) 0
         | false -> candidates b env claim (third b cell) own best
     )
 
@@ -135,9 +141,10 @@ let fill : bytes -> u32 -> u32 -> u32 -> u32 :=
         let arg := match inferred b env ty claim with
           | 0     -> search b env (second b ty) path
           | value -> value;
-        match arg with
-          | 0 -> 0
-          | _ -> fill b env (applied b env entry arg) path
+        match tag_of b arg with
+          | 0  -> 0
+          | 14 -> arg
+          | _  -> fill b env (applied b env entry arg) path
       )
   )
 
