@@ -1,0 +1,246 @@
+// INF.APP - chapter 42, Inference across an application: a later argument tells an
+// argument for a function input that waits. A generic function given by its name, as
+// same : a -> a, has unknowns of its own, and two unknowns tell each other nothing
+// before the call is checked. So the argument for the function input of map tells once
+// the list after it has told a, and the call gives a list of what the list holds. The
+// clause value in front of that call takes its input from there.
+
+// map same rules gives a list rule, so the pattern takes a rule apart.
+let generic_name := (
+  id := "INF.APP.143",
+  source := raw """
+    let rule := (
+      id    : str,
+      level : u32,
+    )
+
+    let list :=
+      | a -> (
+        | nil
+        | cons (a, list a)
+      )
+
+    let map : (a -> b) -> list a -> list b / alloc, fail :=
+      | f nil            -> nil
+      | f (cons (x, xs)) -> cons (f x, map f xs)
+
+    let sum : list u32 -> u32 :=
+      | nil          -> 0
+      | cons (x, xs) -> x + sum xs
+
+    let same : a -> a :=
+      | x -> x
+
+    let main : () -> u32 / alloc, fail :=
+      | () -> (
+        let bonus := u32 10;
+        let rules := cons (
+          rule (id := "R001", level := 2),
+          cons (rule (id := "R002", level := 3), nil)
+        );
+        sum (map (| (id := _, level := l) -> l + bonus) (map same rules))
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (status := pass, value := "25", native := pass),
+)
+
+// One pipeline uses same at a rule and at a u32. The clauses capture bonus and take an
+// option apart inside the record, and add 1 is a partial application.
+let two_element_types := (
+  id := "INF.APP.144",
+  source := raw """
+    let rule := (
+      id    : str,
+      level : option u32,
+    )
+
+    let list :=
+      | a -> (
+        | nil
+        | cons (a, list a)
+      )
+
+    let map : (a -> b) -> list a -> list b / alloc, fail :=
+      | f nil            -> nil
+      | f (cons (x, xs)) -> cons (f x, map f xs)
+
+    let sum : list u32 -> u32 :=
+      | nil          -> 0
+      | cons (x, xs) -> x + sum xs
+
+    let same : a -> a :=
+      | x -> x
+
+    let add : u32 -> u32 -> u32 :=
+      | n m -> n + m
+
+    let main : () -> u32 / alloc, fail :=
+      | () -> (
+        let bonus := u32 10;
+        let rules := cons (
+          rule (id := "R001", level := some 2),
+          cons (rule (id := "R002", level := none), nil)
+        );
+        let levels := map (
+          | (id := _, level := some l) -> l + bonus
+          | (id := _, level := none)   -> bonus
+        ) (map same rules);
+        sum (map same (map (add 1) levels))
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (status := pass, value := "24", native := pass),
+)
+
+// A rule has no field score, which the pattern names once the call has told its input.
+let generic_label := (
+  id := "INF.APP.145",
+  source := raw """
+    let rule := (
+      id    : str,
+      level : u32,
+    )
+
+    let list :=
+      | a -> (
+        | nil
+        | cons (a, list a)
+      )
+
+    let map : (a -> b) -> list a -> list b / alloc, fail :=
+      | f nil            -> nil
+      | f (cons (x, xs)) -> cons (f x, map f xs)
+
+    let sum : list u32 -> u32 :=
+      | nil          -> 0
+      | cons (x, xs) -> x + sum xs
+
+    let same : a -> a :=
+      | x -> x
+
+    let main : () -> u32 / alloc, fail :=
+      | () -> (
+        let bonus := u32 10;
+        let rules := cons (rule (id := "R001", level := 2), nil);
+        sum (map (| (id := _, score := s) -> s + bonus) (map same rules))
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := pattern_labels,
+    at := (line := 27, text := "score := s"),
+    message := "A rule has the fields id and level, and no score.",
+  ),
+)
+
+// No move goes back with the type: map same rules moves rules, and the later map takes
+// it again.
+let generic_moved := (
+  id := "INF.APP.146",
+  source := raw """
+    let rule := (
+      id    : str,
+      level : u32,
+    )
+
+    let list :=
+      | a -> (
+        | nil
+        | cons (a, list a)
+      )
+
+    let map : (a -> b) -> list a -> list b / alloc, fail :=
+      | f nil            -> nil
+      | f (cons (x, xs)) -> cons (f x, map f xs)
+
+    let sum : list u32 -> u32 :=
+      | nil          -> 0
+      | cons (x, xs) -> x + sum xs
+
+    let same : a -> a :=
+      | x -> x
+
+    let main : () -> u32 / alloc, fail :=
+      | () -> (
+        let bonus := u32 10;
+        let rules := cons (rule (id := "R001", level := 2), nil);
+        let kept  := map (| (id := _, level := l) -> l + bonus) (map same rules);
+        sum kept + sum (map (| (id := _, level := l) -> l) rules)
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := use_after_move,
+    at := (line := 28, text := "rules"),
+    message := "map same rules took rules, so the later map cannot have it too.",
+  ),
+)
+
+// Each argument tells once. Of compose same rule_of, the argument for g tells before
+// rule_of has told b, so c stays unknown and the clause value waits.
+let function_chain := (
+  id := "INF.APP.147",
+  source := raw """
+    let rule := (
+      id    : str,
+      level : u32,
+    )
+
+    let entry := (
+      name : str,
+      rule : rule,
+    )
+
+    let list :=
+      | a -> (
+        | nil
+        | cons (a, list a)
+      )
+
+    let map : (a -> b) -> list a -> list b / alloc, fail :=
+      | f nil            -> nil
+      | f (cons (x, xs)) -> cons (f x, map f xs)
+
+    let sum : list u32 -> u32 :=
+      | nil          -> 0
+      | cons (x, xs) -> x + sum xs
+
+    let same : a -> a :=
+      | x -> x
+
+    let compose : (b -> c) -> (a -> b) -> a -> c :=
+      | g f x -> g (f x)
+
+    let rule_of : entry -> rule :=
+      | (name := _, rule := r) -> r
+
+    let main : () -> u32 / alloc, fail :=
+      | () -> (
+        let bonus   := u32 10;
+        let entries := cons (
+          entry (name := "first", rule := rule (id := "R001", level := 2)),
+          nil
+        );
+        sum (
+          map (
+            | (id := _, level := l) -> l + bonus
+          ) (map (compose same rule_of) entries)
+        )
+      )
+    """,
+  check := (status := pending, verdict := accept),
+  execute := (status := pending, value := "12"),
+)

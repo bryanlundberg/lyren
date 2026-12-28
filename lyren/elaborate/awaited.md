@@ -35,7 +35,11 @@ function without type parameters of its own, as `pick rules` for `pick := keep p
 clause value among the arguments of such a call gives what its body makes by the name
 of a record, as `| (id := i, level := l) -> scored (...)` gives a `scored`, and the
 name of such a function has its type, as `to_scored` in `map to_scored rules`, see
-[INF.APP.127–133 and 139–142](../.x/tests/inference/application/calls.lyr). Only those
+[INF.APP.127–133 and 139–142](../.x/tests/inference/application/calls.lyr). A generic
+one has unknowns of its own, and two unknowns tell each other nothing, so an argument
+for a function input tells after the others: `same : a -> a` in `map same rules` meets
+`rule -> b` once `rules` has told `a`, see
+[INF.APP.143–147](../.x/tests/inference/application/functions.lyr). Only those
 calls, constructors and type names are read, and the body no further, so no function
 is checked before its first use.
 No move and no loan goes back with it. If the input expects a declared sum,
