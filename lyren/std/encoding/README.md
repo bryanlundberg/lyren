@@ -17,7 +17,11 @@ protocols do. Both have the same functions.
 | `store region word at`, `store_half region half at` | The index after the bytes that were put |
 
 [leb128.lyr](leb128.lyr) has the numbers of WebAssembly and DWARF, which take
-one to five bytes.
+one to five bytes. The [readers](leb/leb.lyr) share a cursor whose group index
+can only advance by one, from zero through four. Each of the first four bytes
+contributes a `u7`. The fifth contributes a `u4` and must end the number.
+Its three unused payload bits are zero for unsigned words and copies of the
+sign bit for signed words.
 
 | Function | Answer |
 | --- | --- |

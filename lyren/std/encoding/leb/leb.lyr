@@ -1,0 +1,66 @@
+let env.core.(
+  arith.(mod),
+  array.(slice),
+  bool.(bool, false, true),
+  effect.(state),
+  mem.(mut, ref),
+  num.(u8, u32),
+  proof.(refine),
+)
+
+// The number of complete seven-bit groups before the current byte.
+// A continuation advances exactly one group and never past the fifth byte.
+let index  := refine u32 (| n -> n < 5) (| old new -> new = old + 1)
+
+let cursor := (group : index,)
+
+// The word and the index after it, an incomplete input, or a word that cannot fit.
+let {pub} loaded := (
+  | number (word : u32, stop : u32)
+  | cut
+  | too_large
+)
+
+let {pub} load : ref (slice u8) -> u32 -> loaded / state :=
+  | region at -> read_from region false at 0 0
+
+let {pub} load_signed : ref (slice u8) -> u32 -> loaded / state :=
+  | region at -> read_from region true at 0 0
+
+let read_from : ref (slice u8) -> bool -> u32 -> u32 -> index -> loaded / state :=
+  | region signed at sum group when at < slice.len region -> (
+    let byte := region[at];
+    let c    := mut (cursor (group := group,));
+    match c.group with
+      | _ when c.group < 4 ∧ 128 ≤ byte -> (
+        c.group := c.group + 1;
+      )
+      | _                               -> ();
+    match group with
+      | 4 -> fifth signed byte sum (at + 1)
+      | _ -> (
+        let digit := u7 (mod byte 128);
+        let unit  := u32 1 << u5 (group * 7);
+        let word  := sum + u32 digit * unit;
+        match byte with
+          | _ when byte < 128 -> (
+            let value := match signed with
+              | true when 64 ≤ byte -> word - 128 * unit
+              | _                   -> word;
+            number (word := value, stop := at + 1)
+          )
+          | _                 -> read_from region signed (at + 1) word c.group
+      )
+  )
+  | _ _ _ _ _ -> cut
+
+// Only four bits remain. The upper bits must be zero or repeat the sign bit.
+let fifth : bool -> u8 -> u32 -> u32 -> loaded :=
+  | false byte sum stop when byte < 16 -> finish (u4 byte) sum stop
+  | true byte sum stop when byte < 8   -> finish (u4 byte) sum stop
+  | true byte sum stop when 120 ≤ byte ∧ byte < 128 ->
+    finish (u4 (mod byte 16)) sum stop
+  | _ _ _ _ -> too_large
+
+let finish : u4 -> u32 -> u32 -> loaded :=
+  | high sum stop -> number (word := sum + (u32 high << 28), stop := stop)
