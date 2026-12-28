@@ -27,30 +27,59 @@ let {pub} step : bytes -> u32 -> u32 -> u32 :=
       | 56 -> match state.field w 21 1 with
         | 0 -> after_one m w base
         | _ -> at_register m w base
+      | 60 -> float_at_register m w base
       | 57 -> (
         let far := state.field w 10 12 * number.power (state.field w 30 2);
         let _   := aligned w (base + far);
         one m w (base + far)
       )
-      | 61 -> of_float m w (base + 8 * state.field w 10 12)
+      | 61 -> (
+        let far := base + float_length w * state.field w 10 12;
+        let _   := aligned w far;
+        of_float m w far
+      )
       | _  -> state.unknown w;
     at + 4
   )
 
-// `ldr d, [x, #n]` and `str`, the only ones for a register that has a float.
+// `ldr d, [x, #n]` and `str`, and those of `s`, the only ones for a register that has a
+// float.
+let float_length : u32 -> u32 :=
+  | w -> match state.field w 30 2 with
+    | 2 -> 4
+    | 3 -> 8
+    | _ -> (
+      let _ := state.unknown w;
+      8
+    )
+
+// The same with the address in a second register.
+let float_at_register : bytes -> u32 -> u32 -> u32 :=
+  | m w base -> (
+    let _ := state.need (state.field w 21 1) 1;
+    let _ := state.need (state.field w 10 6) 26;
+    let (low, high) := state.second w |> state.value m 1;
+    match high with
+      | 0 when base < base + low + 1 -> of_float m w (base + low)
+      | _                            -> out_of_reach low
+  )
+
 let of_float : bytes -> u32 -> u32 -> u32 :=
   | m w address -> (
-    let _ := aligned w address;
-    let n := state.target w;
+    let length := float_length w;
+    let n      := state.target w;
     match state.field w 22 2 with
       | 0 -> (
         let (low, high) := state.float m n;
-        keep m address 8 low high
+        keep m address length low high
       )
       | 1 -> (
-        let _  := reach m address 8 loading;
+        let _  := reach m address length loading;
         let at := backing m address;
-        cells.load4 m (at + 4) |> state.set_float m n (cells.load4 m at)
+        let high := match length with
+          | 8 -> cells.load4 m (at + 4)
+          | _ -> 0;
+        state.set_float m n (cells.load4 m at) high
       )
       | _ -> state.unknown w
   )
