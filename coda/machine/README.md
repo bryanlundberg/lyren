@@ -443,10 +443,9 @@ block dominates that of the access. At most eight facts about one value are look
 For a table at a fixed address, the index itself can suffice. A `load8` gives
 at most 255 and a `load16` at most 65535. A literal mask, unsigned remainder,
 unsigned quotient or logical right shift can bound an index too. The lowerer
-looks through one multiplication by a literal or left shift. If `end` is the
-first address too high for this access and `base < end`, the last safe index
-for a positive stride is `(end - 1 - base) / stride`. Multiplying the greatest
-index first could wrap. The [inside cases](../../tests/compiler/coda/graph/flat.txt)
+looks through sums, products and shifts to the left by a literal. A product
+that could wrap can be any number, since it can give a small address even where
+a smaller index goes past the end. The [inside cases](../../tests/compiler/coda/graph/flat.txt)
 include a stride where index 3 gives address 2 but index 1 traps.
 
 In [CRC-32](../../lyren/std/checksum/crc32.lyr), each four bytes need
@@ -457,7 +456,25 @@ on Apple silicon, run `./x boot`, then
 `"$(cat .work/boot-path)" build --dialect full .x/bench/std/sums.lyr --out .work/sums`.
 Compare `otool -tv .work/sums` and `/usr/bin/time -l .work/sums` on both builds.
 On an M2 Max, ten warm pairs gave median counts of 3,153 and 2,641 million
-instructions. Tables with a variable base still need a separate fact.
+instructions. A table with a variable base needs one of the facts below.
+
+If no fact tells enough about the address itself, `upper` adds up the greatest numbers of its
+parts:
+
+- A literal, a value that a comparison bounds, also by another value whose greatest number is
+  known, one that its operation bounds as above, and a sum or a product of such values. If
+  one could wrap, nothing is known.
+- An input of the first block of a loop, by what each edge into it brings. For a way back the
+  switches of the loop say how great the value can be at its end.
+- `x + base` with `base < end - m`, where a comparison says that x is not greater than m. The
+  two may be the same multiple of others. Then the sum is less than `end`, if m itself is not
+  greater.
+
+This can save a comparison in the copy of a loop whose tests hold.
+Each access has 64 visits for values and incoming edges together, with at most eight
+levels of operations. Before looking up both answers of a switch the search reserves
+two visits per arm, including the default. If the proof runs out of visits, the check
+stays.
 
 A program that the [lifter](../lift/README.md) makes compares each address with its own
 memory first and then adds the place of that memory. So most of its accesses need only that

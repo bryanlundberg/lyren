@@ -1,0 +1,446 @@
+// The greatest number that a value can be in a block, by the facts that within.lyr has noted
+// so far and by what the value is made of. Both files share the tables here, which end
+// before needs.lyr begins with its own in the same room.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes)
+let env.package.graph.places
+
+let env.package.graph.cells
+
+let env.package.graph.homes
+
+let env.package.graph.code
+
+let env.package.graph.flow
+
+let env.package.machine.tables
+
+let env.package.machine.constants
+
+// Every value is a sum of its root and an offset. Two bytes have the root and one more, or
+// 0 for a value that is its own, and four bytes have the offset.
+let {pub} root : u32 -> u32 :=
+  | v -> tables.newest + 2 * v
+
+let {pub} offset : u32 -> u32 :=
+  | v -> tables.lasts + 4 * v
+
+// How many ways lead into a block.
+let {pub} ways : u32 -> u32 :=
+  | n -> tables.traits + 2 * n
+
+// The newest fact about a root, or 0. A fact has the block where it holds, the value that
+// is below a limit, the fact before it, and the limit.
+let {pub} known : u32 -> u32 :=
+  | v -> tables.ways + 2 * v
+
+let {pub} fact : u32 -> u32 :=
+  | n -> tables.lists + 12 * n
+
+let {pub} fact_count := tables.lists
+
+let {pub} fact_room  := 4096
+
+// The newest fact that compares a value with another one, or 0. Such a fact has the other
+// value in place of the limit, and the gap between the two in the upper half.
+let {pub} compared : u32 -> u32 :=
+  | v -> tables.wishes + 2 * v
+
+// The last edge into the first block of a loop, `no_edge` before one is known, and 0 for
+// any other block. An edge takes the place of a fact: the block that it comes from, the edge
+// before it and where it stands.
+let {pub} edge_into : u32 -> u32 :=
+  | n -> tables.traits + 2 * places.block_room + 2 * n
+
+let {pub} no_edge := 65535
+
+// Facts need room as well. If there are more edges, nothing is known about any loop.
+let {pub} edge_room  := 2048
+
+let {pub} edges_lost := fact_count + 4
+
+// Values, incoming edges and switch arms share one budget per access.
+let {pub} patience      := fact_count + 6
+
+let {pub} most_patience := 64
+
+let {pub} most_depth    := 8
+
+// How many products stand between an index and what a comparison says about it.
+let most_factors := 3
+
+// So many facts about one root are looked at.
+let {pub} most_looks := 8
+
+let {pub} is_literal : bytes -> u32 -> bool :=
+  | b place -> cells.load b place |> constants.is_known b
+
+let {pub} root_of : bytes -> u32 -> u32 :=
+  | b v -> match cells.load b (root v) with
+    | 0 -> v
+    | _ -> cells.load b (root v) - 1
+
+let {pub} offset_of : bytes -> u32 -> u32 :=
+  | b v -> match cells.load b (root v) with
+    | 0 -> 0
+    | _ -> cells.load4 b (offset v)
+
+// The operation, and 256 or more on top of that if its operands are no i32.
+let {pub} kind : bytes -> u32 -> u32 :=
+  | b at -> code.operation b at + 256 * code.type b at
+
+let {pub} number : bytes -> u32 -> u32 :=
+  | b place -> cells.load b place |> constants.low b
+
+// What a comparison says if it holds, or does not: that the first value is so much below the
+// second one, or more. That is 1 for `less`, and 0 where the second one is not less.
+let {pub} answer := (
+  | silent
+  | apart (u32, u32, u32)
+)
+
+let {pub} says : bytes -> u32 -> bool -> answer :=
+  | b v holds -> (
+    let at := constants.definition b v;
+    match at with
+      | 0 -> silent
+      | _ -> match kind b at with
+        | 16 -> compares holds (cells.load b (at + 2)) (cells.load b (at + 4))
+        | _  -> silent
+  )
+
+let compares : bool -> u32 -> u32 -> answer :=
+  | holds x y -> match holds with
+    | true  -> apart (x, y, 1)
+    | false -> apart (y, x, 0)
+
+let {pub} way_to : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b n way left -> match left with
+    | 1 -> way
+    | _ when cells.load4 b (way - 4) = n -> way
+    | _ -> (
+      let (following, rest) := code.next_edge b way left;
+      way_to b n following rest
+    )
+
+// Nothing is known.
+let any := 4294967295
+
+// Reserve both walks of a switch before starting either one.
+let spend : bytes -> u32 -> bool :=
+  | b count -> (
+    let left := cells.load b patience;
+    match left < count with
+      | true  -> (
+        let _ := cells.store b patience 0;
+        false
+      )
+      | false -> (
+        let _ := cells.store b patience (left - count);
+        true
+      )
+  )
+
+// The greatest number that v can be in block n, or `any`. A sum or a product that could wrap
+// can be any number.
+let {pub} upper : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b n v depth -> match depth with
+    | 0 -> any
+    | _ when spend b 1 -> match constants.is_known b v with
+      | true  -> constants.low b v
+      | false -> (
+        let told := root_of b v |> known |> cells.load b
+          |> by_number b n v any most_looks;
+        let pair := compared v |> cells.load b
+          |> by_value b n told (depth - 1) most_looks;
+        by_parts b n v (depth - 1) |> lesser pair
+      )
+    | _                -> any
+
+let lesser : u32 -> u32 -> u32 :=
+  | x y -> match x < y with
+    | true  -> x
+    | false -> y
+
+// Whether fact i holds in block n.
+let holds_in : bytes -> u32 -> u32 -> bool :=
+  | b i n -> flow.dominates b (cells.load b (fact i)) n
+
+// The least of `best` and what the facts from place i of the list on say.
+let by_number : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b n v best left i -> match i with
+    | 0               -> best
+    | _ when left = 0 -> best
+    | _ -> (
+      let s     := cells.load b (fact i + 2);
+      let d     := offset_of b v - offset_of b s;
+      let limit := cells.load4 b (fact i + 6);
+      let here  := match limit with
+        | 0 -> any
+        | _ when any - d < limit -> any
+        | _ -> match holds_in b i n with
+          | true  -> limit - 1 + d
+          | false -> any;
+      cells.load b (fact i + 4) |> by_number b n v (lesser best here) (left - 1)
+    )
+
+let by_value : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b n best depth left i -> match i with
+    | 0               -> best
+    | _ when left = 0 -> best
+    | _ -> (
+      let y    := cells.load b (fact i + 6);
+      let gap  := cells.load b (fact i + 8);
+      let here := match holds_in b i n with
+        | true  -> upper b n y depth |> below gap
+        | false -> any;
+      cells.load b (fact i + 4) |> by_value b n (lesser best here) depth (left - 1)
+    )
+
+// The greatest number that is so much below one of up to y. If y can only be less than the
+// gap, no run comes to the place.
+let below : u32 -> u32 -> u32 :=
+  | gap y -> match y with
+    | 4294967295     -> any
+    | _ when y < gap -> any
+    | _              -> y - gap
+
+let by_parts : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b n v depth -> (
+    let at := constants.definition b v;
+    match at with
+      | 0 -> each_turn b v depth
+      | _ -> match kind b at with
+        | 1 -> (
+          let x := upper b n (cells.load b (at + 2)) depth;
+          let y := upper b n (cells.load b (at + 4)) depth;
+          match any - y < x with
+            | false -> x + y
+            | true  ->
+              both_ways b n (cells.load b (at + 2)) (cells.load b (at + 4)) depth
+        )
+        | 3 -> (
+          let x := upper b n (cells.load b (at + 2)) depth;
+          upper b n (cells.load b (at + 4)) depth |> product x
+        )
+        | 11 when is_literal b (at + 4) ->
+          upper b n (cells.load b (at + 2)) depth |> product (shift_factor b at)
+        | _                             -> narrow b at
+  )
+
+let both_ways : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b n x y depth -> (
+    let first := cells.load b (compared y) |> beside b n x depth most_looks;
+    match first with
+      | _ when first < any -> first
+      | _                  -> cells.load b (compared x) |> beside b n y depth most_looks
+  )
+
+// The greatest sum of x and a value that the facts from place i of the list on compare with
+// others. If one of these is what m leaves of a literal, and x is not greater than m, then
+// the sum is not greater than the literal.
+let beside : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b n x depth left i -> match i with
+    | 0               -> any
+    | _ when left = 0 -> any
+    | _ -> (
+      let at   := cells.load b (fact i + 6) |> constants.definition b;
+      let gap  := cells.load b (fact i + 8);
+      let here := match holds_in b i n with
+        | false -> any
+        | true  -> match is_rest b at with
+          | false -> any
+          | true  -> beside_rest b n x depth at |> below gap;
+      match here with
+        | _ when here < any -> here
+        | _ -> cells.load b (fact i + 4) |> beside b n x depth (left - 1)
+    )
+
+// The literal that the difference at a place takes m from, if x is not greater than m.
+let beside_rest : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b n x depth at -> (
+    let whole := number b (at + 2);
+    let m     := cells.load b (at + 4);
+    match upper b n m depth with
+      | most when whole < most -> any
+      | _ -> match is_under b n x m depth most_factors with
+        | true  -> whole
+        | false -> any
+  )
+
+let is_rest : bytes -> u32 -> bool :=
+  | b at -> match at with
+    | 0 -> false
+    | _ -> match kind b at with
+      | 2 -> is_literal b (at + 2)
+      | _ -> false
+
+let is_compared : bytes -> u32 -> u32 -> u32 -> bool :=
+  | b n x m -> compared x |> cells.load b |> has_told b n m most_looks
+
+// Whether x is not greater than m in block n. The same multiple of two values keeps their
+// order if the greater one does not wrap. Something can say that a product is below a number
+// although it has wrapped, so only its parts count here.
+let is_under : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> bool :=
+  | b n x m depth left -> match is_compared b n x m with
+    | true  -> true
+    | false -> (
+      let over  := constants.definition b x;
+      let under := constants.definition b m;
+      match left with
+        | 0 -> false
+        | _ when is_multiple b over under -> match by_parts b n m depth < any with
+          | false -> false
+          | true  -> (
+            let i := cells.load b (over  + 2);
+            let k := cells.load b (under + 2);
+            is_under b n i k depth (left - 1)
+          )
+        | _                               -> false
+    )
+
+let is_multiple : bytes -> u32 -> u32 -> bool :=
+  | b x y -> match x with
+    | 0            -> false
+    | _ when y = 0 -> false
+    | _ -> match factor b x with
+      | 0 -> false
+      | k -> factor b y = k
+
+// The literal behind a product, or 0.
+let factor : bytes -> u32 -> u32 :=
+  | b at -> match kind b at with
+    | 3 when is_literal b (at + 4) -> number b (at + 4)
+    | _                            -> 0
+
+let has_told : bytes -> u32 -> u32 -> u32 -> u32 -> bool :=
+  | b n m left i -> match i with
+    | 0               -> false
+    | _ when left = 0 -> false
+    | _ -> (
+      let here := match cells.load b (fact i + 6) = m with
+        | true  -> holds_in b i n
+        | false -> false;
+      match here with
+        | true  -> true
+        | false -> cells.load b (fact i + 4) |> has_told b n m (left - 1)
+    )
+
+// An input of the first block of a loop is what one of the edges brings. If a way back gives
+// it to itself, that says nothing new.
+let each_turn : bytes -> u32 -> u32 -> u32 :=
+  | b v depth -> (
+    let h     := homes.block b v;
+    let index := v - flow.first_value b h;
+    let first := cells.load b (edge_into h);
+    match first with
+      | 0 -> any
+      | _ when cells.load b edges_lost = 1 -> any
+      | _ when index < cells.load b (flow.start b h) ->
+        over_edges b h v index depth 0 first
+      | _                                            -> any
+  )
+
+let over_edges : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b h v index depth most i -> match i with
+    | _ when i = no_edge -> most
+    | _ when most = any  -> any
+    | _ when spend b 1   -> (
+      let n    := cells.load b (fact i);
+      let x    := cells.load b (cells.load4 b (fact i + 4) + 4 + 2 * index);
+      let here := match flow.dominates b h n with
+        | false -> upper b n x depth
+        | true  -> turn_gives b h v x depth n;
+      let more := match here < most with
+        | true  -> most
+        | false -> here;
+      cells.load b (fact i + 2) |> over_edges b h v index depth more
+    )
+    | _                  -> any
+
+// The same for what a way back from block n gives.
+let turn_gives : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b h v x depth n -> match x with
+    | _ when x = v -> 0
+    | _ when constants.is_known b x -> constants.low b x
+    | _                             -> turn_ends b h x depth n most_looks
+
+// The walk may not have come to the end of the loop yet, so there are no facts about it. Look
+// at the switches from block p up to the first block of the loop. What x is compared with has
+// to be there from the start of a turn.
+let turn_ends : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b h x depth p left -> match left with
+    | 0            -> any
+    | _ when p = h -> any
+    | _ when cells.load b (ways p) = 1 -> (
+      let over := flow.parent b p;
+      match flow.ending b over |> answer_for b p |> about b h x with
+        | silent            -> turn_ends b h x depth over (left - 1)
+        | apart (_, y, gap) -> upper b h y depth |> below gap
+    )
+    | _ -> turn_ends b h x depth (flow.parent b p) (left - 1)
+
+// The answer if it compares x with something that is there before block h.
+let about : bytes -> u32 -> u32 -> answer -> answer :=
+  | b h x it -> match it with
+    | silent -> silent
+    | apart (s, y, gap) -> match s = x with
+      | false -> silent
+      | true  -> match is_there b h y with
+        | true  -> apart (s, y, gap)
+        | false -> silent
+
+// Whether a value is the same before block h starts. A literal is the same everywhere.
+let is_there : bytes -> u32 -> u32 -> bool :=
+  | b h y -> match constants.is_known b y with
+    | true  -> true
+    | false -> flow.dominates b (homes.block b y) h
+
+// The greatest number that an operation can give whatever its first operand is. The type byte
+// of a load may already carry a mark.
+let narrow : bytes -> u32 -> u32 :=
+  | b at -> match code.operation b at with
+    | 27 -> 255
+    | 40 -> 65535
+    | 4 when is_literal b (at + 4)  -> match number b (at + 4) with
+      | 0 -> any
+      | d -> any / d
+    | 5 when is_literal b (at + 4)  -> number b (at + 4) - 1
+    | 8 when is_literal b (at + 4)  -> number b (at + 4)
+    | 8 when is_literal b (at + 2)  -> number b (at + 2)
+    | 12 when is_literal b (at + 4) -> any / shift_factor b at
+    | _                             -> any
+
+let product : u32 -> u32 -> u32 :=
+  | x y -> match x with
+    | 0 -> 0
+    | _ when any / x < y -> any
+    | _                  -> x * y
+
+let shift_factor : bytes -> u32 -> u32 :=
+  | b at -> cells.load b (at + 4) |> constants.count b at |> power
+
+let power : u32 -> u32 :=
+  | n -> match n with
+    | 0 -> 1
+    | _ -> 2 * power (n - 1)
+
+// What the ending in front of block p says there.
+let answer_for : bytes -> u32 -> u32 -> answer :=
+  | b p at -> match code.operation b at with
+    | 24 -> (
+      let (way, left) := code.first_edge b at;
+      match spend b (2 * left) with
+        | false -> silent
+        | true  -> (
+          let yes := way_to b 1 way left;
+          let no  := way_to b 0 way left;
+          match cells.load b yes with
+            | _ when yes = no            -> silent
+            | to when to = p             -> says b (cells.load b (at + 2)) true
+            | _ when cells.load b no = p -> says b (cells.load b (at + 2)) false
+            | _                          -> silent
+        )
+    )
+    | _  -> silent

@@ -268,6 +268,12 @@ looks at these registers after every run, also after a trap and without room.
 
 ## Programs
 
+[loop_budget.lyr](loop_budget.lyr) inspects the mark on the first load after
+verification and address analysis. With 61 back edges, the input, its initial
+literal and the 62 incoming edges use all 64 visits. One more edge keeps the
+check. A second loop needs the result of a switch on the way back. A single
+case fits, while 1,024 cases keep the check.
+
 [system.lyr](system.lyr) starts a [program](../../../../coda/arch/aarch64/README.md#programs)
 from its object file. It does what macOS does for the seven functions that a
 program calls: memory, guard page, input, output, the signal and the line for the
