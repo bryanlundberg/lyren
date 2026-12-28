@@ -1,0 +1,178 @@
+// Raw pointers, chapter 23. ptr a only reads and ptr_mut a also writes, and the type
+// says which, so nothing recovers a permission. Making a pointer is safe. An access
+// requests unsafe, and what it reads has to copy.
+//
+// The operations that derive a pointer from another one give the type that they took:
+//
+//   address      : P -> u64 / address_observation
+//   offset       : P -> i64 -> P / fail bounds
+//   with_address : P -> u64 -> P / fail bounds
+//   map_address  : P -> (u64 -> u64 / e) -> P / address_observation, e, fail bounds
+//
+// P is ptr t or ptr_mut t. So each of them is a set of two functions, of which the first
+// argument chooses one, as chapter 42 has it for any overload.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes)
+
+// A distance in elements has a sign and the width of an address.
+let type_target_distance := 24
+
+// Whether a selection names an operation on a pointer or a register. A local or a
+// declaration takes the name ptr or volatile.
+let names_pointer : bytes -> bytes -> u32 -> bool :=
+  | b e head -> (
+    let atom := first_child b head;
+    match true with
+      | _ when opposite (node_kind b head = tree_select) -> false
+      | _ when prelude_head b e atom word_ptr            -> true
+      | _ when opposite (names_volatile b atom)          -> false
+      | _ when 0 < find_local b e atom -> false
+      | _                              -> find_declaration b e atom = 0
+  )
+
+// The operations that take a scalar alone need their call, see access_call.
+let pointer_value : bytes -> bytes -> u32 -> u32 :=
+  | b e node -> (
+    let member := pointer_call_of b (first_child b node);
+    let at     := node_start b node;
+    match true with
+      | _ when names_nothing member   -> reject_rule e rule_type at
+      | _ when derives_pointer member -> pointer_set e member at
+      | _ when accesses_scalar member -> unsupported e missing_expression at
+      | _                             -> pointer_type e member (fresh_meta e at) at
+  )
+
+let names_nothing : pointer_call -> bool :=
+  | no_pointer_operation -> true
+  | _                    -> false
+
+// Whether an operation takes either pointer and keeps its permission.
+let derives_pointer : pointer_call -> bool :=
+  | tells_address  -> true
+  | moves_elements -> true
+  | moves_address  -> true
+  | maps_address   -> true
+  | _              -> false
+
+let pointer_type : bytes -> pointer_call -> u32 -> u32 -> u32 :=
+  | e member element at -> match member with
+    | points_shared    -> drawn_type e type_ref     type_ptr     element at
+    | points_exclusive -> drawn_type e type_mut     type_ptr_mut element at
+    | narrows_pointer  -> drawn_type e type_ptr_mut type_ptr     element at
+    | writes_pointer   -> stored_type e element at
+    | writes_unaligned -> stored_type e element at
+    | writes_register  -> stored_type e element at
+    | _                -> loaded_type e element at
+
+let drawn_type : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | e from to element at -> (
+    let origin := new_type e from element 0 0 at;
+    let made   := new_type e to   element 0 0 at;
+    new_type e type_arrow origin made 0 at
+  )
+
+let loaded_type : bytes -> u32 -> u32 -> u32 :=
+  | e element at -> (
+    let _       := add_note e element note_copies;
+    let pointer := new_type e type_ptr element 0 0 at;
+    new_type e type_arrow pointer element effect_unsafe at
+  )
+
+let stored_type : bytes -> u32 -> u32 -> u32 :=
+  | e element at -> (
+    let pointer := new_type e type_ptr_mut element 0 0 at;
+    let stored  := new_type e type_arrow element (prim type_unit) effect_unsafe at;
+    new_type e type_arrow pointer stored 0 at
+  )
+
+let pointer_set : bytes -> pointer_call -> u32 -> u32 :=
+  | e member at -> (
+    let writer := deriving_type e member type_ptr_mut at;
+    let last   := new_type e type_candidate writer 0 0 at;
+    let reader := deriving_type e member type_ptr at;
+    new_type e type_candidate reader last 0 at
+  )
+
+let deriving_type : bytes -> pointer_call -> u32 -> u32 -> u32 :=
+  | e member permission at -> (
+    let pointer := new_type e permission (fresh_meta e at) 0 0 at;
+    let address := later_scalar type_target_index;
+    let refuses := raised_failure failure_bounds;
+    match member with
+      | tells_address  -> new_type e type_arrow pointer address effect_observes at
+      | moves_elements -> (
+        let count := later_scalar type_target_distance;
+        let moves := new_type e type_arrow count pointer refuses at;
+        new_type e type_arrow pointer moves 0 at
+      )
+      | maps_address   -> (
+        let letter    := load_word e 12 / 16;
+        let _         := new_type e type_effect_variable letter 0 0 at;
+        let own       := letter_effects letter;
+        let transform := new_type e type_arrow address address own at;
+        let row       := merge_words e (merge_words e effect_observes refuses) own;
+        let maps      := new_type e type_arrow transform pointer row at;
+        new_type e type_arrow pointer maps 0 at
+      )
+      | _ -> (
+        let moves := new_type e type_arrow address pointer refuses at;
+        new_type e type_arrow pointer moves 0 at
+      )
+  )
+
+// An access without the alignment of its type and one of a register take a scalar.
+let accesses_scalar : pointer_call -> bool :=
+  | reads_unaligned  -> true
+  | writes_unaligned -> true
+  | reads_register   -> true
+  | writes_register  -> true
+  | _                -> false
+
+let accesses : bytes -> bytes -> u32 -> bool :=
+  | b e head -> match names_pointer b e head with
+    | true  -> accesses_scalar (pointer_call_of b (first_child b head))
+    | false -> false
+
+let access_call : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b e node argument expected -> (
+    let head   := first_child b node;
+    let at     := node_start b head;
+    let held   := fresh_meta e at;
+    let member := pointer_call_of b (first_child b head);
+    let callee := pointer_type e member held at;
+    let _      := match expected with
+      | 0 -> false
+      | _ -> meet_result b e callee argument expected 64;
+    let result := match elaborate_failed e with
+      | true  -> 0
+      | false -> apply_call b e head callee argument (earlier_input b e node);
+    let _ := match elaborate_failed e with
+      | true  -> 0
+      | false -> check_scalar e (resolve e held) at;
+    result
+  )
+
+// Numbers of a fixed width, truth values and raw pointers are scalars. What is made of
+// several values or borrows some is none. No rule says yet what else is one.
+let check_scalar : bytes -> u32 -> u32 -> u32 :=
+  | e held at -> match type_kind e held with
+    | _ when exact_type e held   -> unsupported e missing_expression at
+    | _ when integer_type e held -> 0
+    | _ when float_type e held   -> 0
+    | _ when is_open e held      -> 0
+    | 1  -> 0
+    | 34 -> 0
+    | 35 -> 0
+    | 42 -> unsupported e missing_generic at
+    | 48 -> unsupported e missing_generic at
+    | 6  -> reject_rule e rule_type at
+    | 7  -> reject_rule e rule_type at
+    | 8  -> reject_rule e rule_type at
+    | 18 -> reject_rule e rule_type at
+    | 28 -> reject_rule e rule_type at
+    | 33 -> reject_rule e rule_type at
+    | 43 -> reject_rule e rule_type at
+    | 44 -> reject_rule e rule_type at
+    | 46 -> reject_rule e rule_type at
+    | _  -> unsupported e missing_expression at

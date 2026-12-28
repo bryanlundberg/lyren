@@ -248,6 +248,81 @@ let lock_case : bytes -> u32 -> u32 :=
         | _   -> 0
     | _                                                                         -> 0
 
+// The operations on raw pointers and on the registers of a device, chapter 23. read,
+// write, from_ref and from_mut have codes of their own, see words.lyr. The words with
+// the names of the others would no longer bind in a pattern, so those are compared here.
+let pointer_call := (
+  | reads_pointer
+  | writes_pointer
+  | points_shared
+  | points_exclusive
+  | tells_address
+  | moves_elements
+  | moves_address
+  | maps_address
+  | narrows_pointer
+  | reads_unaligned
+  | writes_unaligned
+  | reads_register
+  | writes_register
+  | no_pointer_operation
+)
+
+let pointer_call_of : bytes -> u32 -> pointer_call :=
+  | b atom -> (
+    let label := next_sibling b atom;
+    let code  := family_code b label;
+    match family_code b atom with
+      | 49 -> match code with
+        | 51 -> reads_pointer
+        | 52 -> writes_pointer
+        | 53 -> points_shared
+        | 54 -> points_exclusive
+        | 0  -> derived_member b label
+        | _  -> no_pointer_operation
+      | 0 when names_volatile b atom -> match code with
+        | 51 -> reads_register
+        | 52 -> writes_register
+        | _  -> no_pointer_operation
+      | _                            -> no_pointer_operation
+  )
+
+let derived_member : bytes -> u32 -> pointer_call :=
+  | b label -> match true with
+    | _ when text_is b label 6 (packed 111 102 102 115) (packed 101 116 0 0)     ->
+      moves_elements
+    | _ when text_is b label 7 (packed 97 100 100 114) (packed 101 115 115 0)    ->
+      tells_address
+    | _ when text_is b label 8 (packed 97 115 95 99) (packed 111 110 115 116)    ->
+      narrows_pointer
+    | _ when text_is b label 11 (packed 109 97 112 95) (packed 97 100 100 114)   ->
+      behind_eight b label maps_address (packed 101 115 115 0) 0
+    | _ when text_is b label 12 (packed 119 105 116 104) (packed 95 97 100 100)  ->
+      behind_eight b label moves_address (packed 114 101 115 115) 0
+    | _ when text_is b label 14 (packed 114 101 97 100) (packed 95 117 110 97)   ->
+      behind_eight b label reads_unaligned (packed 108 105 103 110) (packed 101 100 0 0)
+    | _ when text_is b label 15 (packed 119 114 105 116) (packed 101 95 117 110) -> (
+      let rest := packed 97 108 105 103;
+      behind_eight b label writes_unaligned rest (packed 110 101 100 0)
+    )
+    | _ -> no_pointer_operation
+
+// The operation, if these are the bytes of its name after the first eight.
+let behind_eight : bytes -> u32 -> pointer_call -> u32 -> u32 -> pointer_call :=
+  | b label named first second -> (
+    let start  := syntax_source_base + node_start b label + 8;
+    let length := node_end b label - node_start b label - 8;
+    match text_at b start length first second with
+      | true  -> named
+      | false -> no_pointer_operation
+  )
+
+// volatile has no code, since a unit may use the name for something else.
+let names_volatile : bytes -> u32 -> bool :=
+  | b atom -> match node_kind b atom = tree_name with
+    | true  -> text_is b atom 8 (packed 118 111 108 97) (packed 116 105 108 101)
+    | false -> false
+
 // Whether a member is spelled with the given length and first word. A
 // member of three letters leaves the word's last byte zero.
 let member_spells : bytes -> u32 -> u32 -> u32 -> bool :=

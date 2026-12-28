@@ -177,6 +177,7 @@ start with `lyren/syntax/arena.lyr`, [tree.lyr](tree.lyr) and the first six of t
     [duties.lyr](duties.lyr) behind them follows the values of `linear x`, and
     [destructors.lyr](destructors.lyr) finds the [destructors](declarations.md#destructors).
 43. [atomics.lyr](atomics.lyr) checks atomic cells and the orders of operations.
+    [pointers.lyr](pointers.lyr) types the operations on [raw pointers](pointers.md).
     [mutexes.lyr](mutexes.lyr) checks [mutexes](mutexes.md) and their guards.
     [Sharing](sharing.md) covers counted owners, worker transfer and guards across waits.
 44. [vectors.lyr](vectors.lyr) checks the operations on a
@@ -407,7 +408,7 @@ type parameters, sums, records and overload sets. [Results](results.md),
 [products](products.md), [arrays](arrays.md), [slices](slices.md),
 [indexes](indices.md), [written usages](usages.md), [proofs as inputs](propositions.md),
 [vectors](vectors.md), [arenas](regions.md), [atomic cells](atomics.md), [mutexes](mutexes.md),
-[named operators](operators.md) and
+[raw pointers](pointers.md), [named operators](operators.md) and
 [values at build time](stages.md) have rules of their own.
 
 ### Bytes

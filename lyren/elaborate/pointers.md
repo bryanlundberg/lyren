@@ -1,0 +1,52 @@
+# Raw pointers
+
+What the [checker](README.md) asks of the operations on raw pointers and on the registers
+of a device, by [chapter 23](../.x/spec/23-provenance.md). [pointers.lyr](pointers.lyr)
+gives them their types, and the [evaluator](../interpret/pointers.md) checks each access of
+a run.
+
+## Making and using one
+
+`ptr t` is a raw pointer that only reads and `ptr_mut t` one that also
+writes. `ptr.from_ref` derives the first from a `ref` origin and `ptr.from_mut` the
+second from a `mut` origin, as [addresses and access
+authority](../.x/spec/23-provenance.md) asks. Neither has an effect. An input
+`x : mut u16` is a shared origin too, whose pointer is a `ptr u16`: a `ref` input of
+an unknown type reads through an exclusive loan. `ptr.read` reads through `ptr`,
+`ptr.write` writes through `ptr_mut`, and both request `unsafe`. [What a read gives
+must copy](../.x/tests/ownership/pointers/reads.lyr), also inside the boundary. A
+pointer does, a function that runs at most once is rejected and any other is
+unsupported. A write over an owner still checks. A `ptr` where `ptr_mut` is expected
+is a type error, since a write may not recover permission from a shared view, and only
+`ptr.as_const` narrows a `ptr_mut` to a `ptr`.
+
+## The boundary
+
+The boundary `with unsafe (e)` discharges
+`unsafe` from `e` and adds its other effects to the enclosing computation. Every other
+handler leaves `unsafe` in place. The sequence form `let _ := with unsafe;` does the
+same for the rest of its sequence, and what ran before it keeps its effects. A pointer
+keeps no loan of its origin, unlike a `ref` result, see [kept loans](loans.md).
+
+## Addresses
+
+`ptr.address`, `ptr.offset`, `ptr.with_address` and `ptr.map_address`
+have the [signatures](../.x/spec/23-provenance.md#pointer-signatures) of chapter 23,
+where an address is a `u64` and a distance an `i64` on this target.
+[pointers.lyr](pointers.lyr) makes each of them a set of two functions, for `ptr t` and
+for `ptr_mut t`, and the first argument chooses one. So the result has the permission of
+the argument, and an input whose type nothing tells yet is unsupported, as for any
+overload. Reading an address has the effect `address_observation`, which no boundary
+takes away. The others may fail with `bounds`, also where the distance is zero.
+`ptr.map_address p f` has the effects of `f` as well. See the
+[cases](../.x/tests/ownership/pointers/derived.lyr).
+
+## Scalar accesses
+
+`ptr.read_unaligned`, `ptr.write_unaligned`, `volatile.read` and
+`volatile.write` request `unsafe` and take a number of a fixed width, a truth value or
+a raw pointer. A record, a tuple, an option, a sum, an array, a text or a loan is a type
+error there, an owner does not copy, and a type parameter is unsupported `generic`.
+Each of them needs its call, so as a value it is unsupported. The checker has no
+`mapping t` yet, so it types an access of a register, but no program can make the pointer
+to one. See the [cases](../.x/tests/ownership/pointers/scalars.lyr).

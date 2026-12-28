@@ -349,6 +349,7 @@ let prelude_value : bytes -> bytes -> u32 -> u32 :=
       | _ when 0 < applied_kind code    -> unsupported e missing_type_form  at
       | _ when 0 < division_word b node -> unsupported e missing_expression at
       | _ when fused_word b node        -> unsupported e missing_expression at
+      | _ when names_volatile b node    -> unsupported e missing_expression at
       | _ when fast_word b node         -> unsupported e missing_expression at
       | _ when drop_word b node         -> unsupported e missing_expression at
       | _ when linear_word b node       -> unsupported e missing_expression at
@@ -466,30 +467,6 @@ let synth_name : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
       )
   )
 
-// The members of the prelude's ptr namespace: read, write, from_ref and
-// from_mut, with the permission of each pointer type in its spelling. The derivation is
-// safe and requests no effect; reading or writing requests unsafe. A shared ptr never
-// widens to the ptr_mut that write expects. What read gives has to copy, by chapter 23.
-let ptr_member : bytes -> u32 -> u32 -> u32 :=
-  | e word at -> (
-    let element := fresh_meta e at;
-    match word with
-      | 51 -> (
-        let _ := add_note e element note_copies;
-        new_type e type_arrow (new_type e type_ptr element 0 0 at)
-          element effect_unsafe at
-      )
-      | 52 -> (
-        new_type e type_arrow (new_type e type_ptr_mut element 0 0 at)
-          (new_type e type_arrow element (prim type_unit) effect_unsafe at) 0 at
-      )
-      | 53 -> new_type e type_arrow (new_type e type_ref element 0 0 at)
-        (new_type e type_ptr element 0 0 at) 0 at
-      | 54 -> new_type e type_arrow (new_type e type_mut element 0 0 at)
-        (new_type e type_ptr_mut element 0 0 at) 0 at
-      | _  -> reject_rule e rule_type at
-  )
-
 // A selection after a dot. The postfix await of a future, member word 21, the prelude's
 // cell.set, word 23, box.init and the operations on slices and texts are part of this
 // fragment, and any other member projects a field of a record, see records.lyr.
@@ -503,24 +480,23 @@ let synth_select : bytes -> bytes -> u32 -> u32 -> u32 :=
       | 21 -> await_future b e atom at
       | 23 when prelude_head b e atom word_cell -> cell_write e at
       | _ when takes_contents b e node          -> unsupported e missing_expression at
-      | _ when prelude_head b e atom word_slice  -> match slice_member_of b atom with
+      | _ when prelude_head b e atom word_slice -> match slice_member_of b atom with
         | counts_elements    -> slice_length e at
         | finds_element      -> slice_get    e at
         | lends_element      -> unsupported e missing_expression at
         | no_slice_operation -> read_field b e node how
-      | _ when prelude_head b e atom word_box    -> (
+      | _ when prelude_head b e atom word_box   -> (
         let init_word := packed 105 110 105 116;
         match member_spells b (next_sibling b atom) 4 init_word with
           | true  -> wrapping e type_box (storage_row e) at
           | false -> read_field b e node how
       )
-      | _ when prelude_head b e atom word_ptr    ->
-        ptr_member e (word_code b (next_sibling b atom)) at
+      | _ when names_pointer b e node            -> pointer_value b e node
       | _ when prelude_head b e atom word_str    -> text_operation b e node at
       | _ when prelude_head b e atom word_string -> text_operation b e node at
-      | _ when names_atomic b e node -> unsupported e missing_expression at
-      | _ when 0 < query_of b e node -> unsupported e missing_expression at
-      | _                            -> read_field b e node how
+      | _ when names_atomic b e node             -> unsupported e missing_expression at
+      | _ when 0 < query_of b e node             -> unsupported e missing_expression at
+      | _                                        -> read_field b e node how
   )
 
 // Meet the expected result before checking arguments. For example,
@@ -601,7 +577,8 @@ let synth_apply : bytes -> bytes -> u32 -> u32 -> u32 :=
       )
       | _ when grows   -> (0, vector_call b e node argument expected)
       | _ when names_len b e head     -> (0, synth_len b e node expected)
-      | _ when lends_at b e head      -> (0, synth_at  b e node expected)
+      | _ when accesses b e head      -> (0, access_call b e node argument expected)
+      | _ when lends_at b e head      -> (0, synth_at b e node expected)
       | _ when finds_feature b e head -> (0, synth_find b e node)
       | _ when reads      -> (0, contents_call b e node argument expected)
       | _ when 0 < input  -> synth_ahead b e node input expected
