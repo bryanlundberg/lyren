@@ -72,22 +72,24 @@ writes one thing for some bytes and another one for the rest, two ways meet agai
 later block, and the pass leaves the loop as it is.
 
 So a turn has no effect that anybody can see, and block 1 with a later i goes on as if the
-turns before had run. [eight.lyr](eight.lyr) writes four blocks behind those of the
+turns before had run. [eight.lyr](eight.lyr) writes some blocks behind those of the
 function, and the way into the loop leads to the first one:
 
 ```text
 first (i)     end' = end - 7;  room' = room - 7;  mark = 10 in each byte
               switch 7 < end      0: jump 1 (i), else turn (i)
-turn (i)      switch i < end' and start + i < room'      0: jump 1 (i), else word
+turn (i)      switch i < end'              0: jump 1 (i), else inside
+inside ()     switch start + i < room'     0: jump 1 (i), else word
 word ()       w = load64 (base + start + i);  y = w xor mark
               some = (y - 0x01...01) & (y xor 0x80...80) & 0x80...80
               switch some = 0     0: last, else jump turn (i + 8)
 last ()       jump 1 (i + how many bytes stand before the first of some)
 ```
 
-A limit less seven bounds all eight, and none of the sums wraps, since the least one is so
-far below its limit. If a limit is a literal below eight or a number that turns out to be,
-the loop runs as before.
+Each limit has a block of its own, so a lowerer knows in front of `load64` that the
+address is inside of the memory. A limit less seven bounds all eight, and none of the sums
+wraps, since the least one is so far below its limit. If a limit is a literal below eight
+or a number that turns out to be, the loop runs as before.
 
 A byte of y is 0 where the text has a 10. The subtraction gives such a byte a borrow, which
 sets its highest bit, and that bit was 0 before. A byte that is not 0 borrows only if the

@@ -6,11 +6,12 @@
 //                 jump h (i + 1)
 //
 // Eight bytes make one word, and a few operations on it tell whether one of them would
-// leave the loop, and which is the first. So four blocks come behind those of the
+// leave the loop, and which is the first. So some blocks come behind those of the
 // function:
 //
 //   first (i)     what stays the same: end - 7, room - 7 and each byte eight times
-//   turn (i)      i < end - 7 and p < room - 7, or jump h (i)
+//   turn (i)      i < end - 7, or jump h (i)
+//   ...           a block like this for each other limit, as p < room - 7
 //   word ()       if none of the eight leaves, jump turn (i + 8)
 //   last ()       jump h (i + how many of them stay)
 //
@@ -43,6 +44,9 @@ let row_room         := 64
 
 let {pub} loop_count := rows + 4 * row_room
 
+// How many blocks the loops get, in two bytes behind that.
+let {pub} block_count := loop_count + 2
+
 // What is known about the loop at hand. The counts of the rows below, the value that is
 // loaded and the one that the tests ask about, two bytes each.
 let {pub} limit_count := loop_count + 4
@@ -66,8 +70,11 @@ let {pub} tests  := limits + 6 * most_items
 // The most instructions of a loop, and one more for each block behind the first.
 let most_steps := 64
 
-// Four new blocks have fewer values than these.
+// The new blocks of a loop have fewer values than these.
 let most_values := 192
+
+// The blocks beside one for each limit.
+let {pub} other_blocks := 3
 
 // The loop goes on if the byte is not equal to the value of a test, or not below it, or
 // not equal to a number that stands in the row itself.
@@ -88,7 +95,7 @@ let {pub} function : bytes -> u32 -> u32 -> u32 -> u32 :=
 let loops : bytes -> u32 -> u32 -> u32 -> u32 :=
   | b reached count values -> (
     let _     := cells.clear b ways (ways + 2 * count);
-    let found := each_block b reached count values 0 0;
+    let found := each_block b reached count values 0 0 0;
     let _     := cells.store b loop_count found;
     match found with
       | 0 -> 0
@@ -98,12 +105,14 @@ let loops : bytes -> u32 -> u32 -> u32 -> u32 :=
       )
   )
 
-let each_block : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | b reached count values k found -> match k with
-    | _ when k = reached      -> found
-    | _ when found = row_room -> found
-    | _ when places.block_room < count + 4 * found + 4              -> found
-    | _ when places.value_room < values + most_values * (found + 1) -> found
+let each_block : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b reached count values k found more_blocks -> match k with
+    | _ when k = reached      -> found_all b found more_blocks
+    | _ when found = row_room -> found_all b found more_blocks
+    | _ when places.block_room < count + more_blocks + other_blocks + most_items ->
+      found_all b found more_blocks
+    | _ when places.value_room < values + most_values * (found + 1) ->
+      found_all b found more_blocks
     | _ -> (
       let s    := flow.nth b reached k;
       let h    := header_of b s;
@@ -111,13 +120,20 @@ let each_block : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
         | 0 -> false
         | _ -> looks b h s;
       match more with
-        | false -> each_block b reached count values (k + 1) found
+        | false -> each_block b reached count values (k + 1) found more_blocks
         | true  -> (
-          let _ := cells.store  b (ways + 2 * h)     (count + 4     * found);
-          let _ := cells.store4 b (rows + 4 * found) (h     + 65536 * s);
-          each_block b reached count values (k + 1) (found + 1)
+          let _    := cells.store b (ways + 2 * h) (count + more_blocks);
+          let _    := cells.store4 b (rows + 4 * found) (h + 65536 * s);
+          let next := more_blocks + other_blocks + cells.load b limit_count;
+          each_block b reached count values (k + 1) (found + 1) next
         )
     )
+
+let found_all : bytes -> u32 -> u32 -> u32 :=
+  | b found more_blocks -> (
+    let _ := cells.store b block_count more_blocks;
+    found
+  )
 
 // The first block of a loop that this one closes by a jump with one value, or 0.
 let header_of : bytes -> u32 -> u32 :=
