@@ -23,8 +23,9 @@ checked, so `n` is a `u32` in `map (| n -> n + bonus) lengths` for `lengths : li
 A constructor applied to such locals, a tuple of them or a record written there tells
 its type as well, so a pattern takes a rule apart in
 `map (| (id := _, level := l) -> l + bonus) (cons (first, nil))`, and so do `some`,
-`none`, `ok` and `err` of the prelude, see
-[INF.APP.114–123](../.x/tests/inference/application/constructions.lyr). Only
+`none`, `ok` and `err` of the prelude. Each argument after the first tells its type
+that way, so `olds` tells the first input of `f` in `zip_with f olds news`, see
+[INF.APP.114–126](../.x/tests/inference/application/constructions.lyr). Only
 constructors and type names are read, so no function is checked before its first use.
 No move and no loan goes back with it. If the input expects a declared sum,
 an option or a result, a local with a different known head is already a type
