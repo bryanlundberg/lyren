@@ -127,8 +127,11 @@ compared. No sort can always do with less than 19,053 comparisons.
   item among those before it, and one turn brings it there. Then it merges the runs in
   place, as SymMerge of Kim and Kutzner does, down to two runs of fewer than 80 items
   together. It knits those from the front: the items of the second run that come before
-  the first of the first one go there in one turn. Nothing goes to a second vector, so
-  it moves items more often than a merge into other storage would.
+  the first of the first one go there in one turn. Both searches borrow the item that
+  stays put until the turn. Only the other index needs a check at each comparison.
+  [Interrupted sorts](../../../tests/next/vectors/interrupted.lyr) show which boxes
+  have moved when a comparison fails and how a second sort orders ties.
+  Sorting in place moves items more often than merging into a second vector would.
   [Speed](../core.md#speed) has the times of both.
 - A loop asks for the length once a round, since each index needs a guard. `search`
   halves its range twice in a round, and `retain` and `dedup` move no item before the
