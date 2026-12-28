@@ -236,12 +236,22 @@ let dr_overwrite_live : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
 // Whether a node under `lower_lent` makes an owned value, which somebody has to drop. A
 // name, a field and an element are places that keep theirs. The checker moves what a
 // block or a match gives, also out of a name.
-let dr_is_fresh_lent : bytes -> u32 -> bool :=
-  | b node -> match node_kind b (unwrapped b node) with
-    | 1  -> false
+let dr_is_fresh_lent : bytes -> bytes -> u32 -> bool :=
+  | b e node -> match node_kind b (unwrapped b node) with
+    | 1  -> dr_names_made_anew b e (unwrapped b node)
     | 26 -> false
     | 30 -> false
     | _  -> true
+
+// Whether a name is that of a constant that has no place, so that each use computes it.
+let dr_names_made_anew : bytes -> bytes -> u32 -> bool :=
+  | b e name -> match marked_meaning e name with
+    | means_declared index -> match declaration_kind e index with
+      | 3 -> fr_place_bytes e index (node_start b name) = 0
+      | _ -> false
+    | means_local _ -> false
+    | means_prelude -> false
+    | means_nothing -> false
 
 let dr_mark : bytes -> u32 :=
   | f -> load_word f dr_count_off
@@ -272,6 +282,7 @@ let dr_type_has : bytes -> bytes -> u32 -> u32 -> bool -> bool :=
       | _ when opposite (load_word e 40 < elaborate_depth_limit) ->
         dr_type_has_deep e f t at cyclic
       | _ when slack () < walk_reserve -> dr_type_has_deep e f t at cyclic
+      | _ when kind = 3                -> dr_text_owns f cyclic
       | _ when kind < 6                -> false
       | _ when kind - 8 < 7            -> false
       | _ when kind - 16 < 11          -> false
@@ -281,6 +292,12 @@ let dr_type_has : bytes -> bytes -> u32 -> u32 -> bool -> bool :=
       | _ when kind = 51               -> false
       | _                              -> dr_type_has_deep e f t at cyclic
   )
+
+// A text holds no block of its own type.
+let dr_text_owns : bytes -> bool -> bool :=
+  | f cyclic -> match cyclic with
+    | true  -> false
+    | false -> texts_go_back f
 
 let dr_type_has_deep : bytes -> bytes -> u32 -> u32 -> bool -> bool :=
   | e f t at cyclic -> match descend_by e 4 at with
@@ -293,6 +310,7 @@ let dr_type_has_deep : bytes -> bytes -> u32 -> u32 -> bool -> bool :=
 
 let dr_type_has_in : bytes -> bytes -> u32 -> u32 -> bool -> bool :=
   | e f t at cyclic -> match type_kind e t with
+    | 3  -> dr_text_owns f cyclic
     | 6  -> match fields_of e t with
       | 0      -> dr_type_has e f (type_second e t) at cyclic
       | fields -> dr_fields_have e f fields at cyclic

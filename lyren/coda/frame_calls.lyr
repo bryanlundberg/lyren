@@ -211,13 +211,14 @@ let fr_args_borrow_frame : bytes -> bytes -> bytes -> u32 -> u32 -> bool :=
     )
 
 let fr_arg_borrows_one : bytes -> bytes -> bytes -> u32 -> u32 -> bool :=
-  | b e f arg dom -> match fr_ty_carries_borrow e dom 0 with
+  | b e f arg dom -> match fr_ty_carries_borrow e f dom 0 with
       | false -> false
       | true  -> (
         let inner := unwrapped b arg;
-        match node_kind b inner = tree_name with
-          | false -> true
-          | true  -> fr_name_borrows_local e f inner
+        match node_kind b inner with
+          | 1 -> fr_name_borrows_local e f inner
+          | 3 -> 0 < first_child b inner
+          | _ -> true
       )
 
 let fr_name_borrows_local : bytes -> bytes -> u32 -> bool :=
@@ -232,64 +233,66 @@ let fr_name_borrows_local : bytes -> bytes -> u32 -> bool :=
     | means_prelude -> false
     | means_nothing -> true
 
-// Whether a value of type `ty` can carry a loan, slice, or closure address.
-let fr_ty_carries_borrow : bytes -> u32 -> u32 -> bool :=
-  | e ty depth -> (
+// Whether a value of type `ty` can carry a loan, slice, or closure address. The view of a
+// text is a loan where the text goes back.
+let fr_ty_carries_borrow : bytes -> bytes -> u32 -> u32 -> bool :=
+  | e f ty depth -> (
     let t := resolve e ty;
     match true with
       | _ when t = 0      -> false
       | _ when 12 < depth -> true
       | _ -> match type_kind e t with
         | 6 when 0 < fields_of e t ->
-          fr_fields_carry_borrow e (fields_of e t) (depth + 1)
-        | 6  -> fr_ty_carries_borrow e (type_second e t) (depth + 1)
-        | 7  -> fr_ty_carries_borrow e (type_first  e t) (depth + 1)
+          fr_fields_carry_borrow e f (fields_of e t) (depth + 1)
+        | 6  -> fr_ty_carries_borrow e f (type_second e t) (depth + 1)
+        | 7  -> fr_ty_carries_borrow e f (type_first  e t) (depth + 1)
         | 8  -> true
         | 9  -> true
         | 10 -> true
-        | 15 -> fr_ty_carries_borrow   e (type_first     e t) (depth + 1)
-        | 27 -> fr_fields_carry_borrow e (coda_fields_of e t) (depth + 1)
+        | 15 -> fr_ty_carries_borrow e f (type_first e t) (depth + 1)
+        | 18 -> texts_go_back f
+        | 27 -> fr_fields_carry_borrow e f (coda_fields_of e t) (depth + 1)
         | 28 -> true
-        | 29 -> fr_ty_carries_borrow e (type_first e t) (depth + 1)
+        | 29 -> fr_ty_carries_borrow e f (type_first e t) (depth + 1)
         | 30 -> true
         | 31 -> true
-        | 33 -> fr_pair_carries_borrow e t (depth + 1)
-        | 43 -> fr_sum_carries_borrow  e t (depth + 1)
-        | 44 -> fr_pair_carries_borrow e t (depth + 1)
-        | 46 -> fr_ty_carries_borrow e (type_first e t) (depth + 1)
+        | 33 -> fr_pair_carries_borrow e f t (depth + 1)
+        | 43 -> fr_sum_carries_borrow  e f t (depth + 1)
+        | 44 -> fr_pair_carries_borrow e f t (depth + 1)
+        | 46 -> fr_ty_carries_borrow e f (type_first e t) (depth + 1)
         | _  -> false
   )
 
-let fr_pair_carries_borrow : bytes -> u32 -> u32 -> bool :=
-  | e t depth -> match fr_ty_carries_borrow e (type_first e t) depth with
+let fr_pair_carries_borrow : bytes -> bytes -> u32 -> u32 -> bool :=
+  | e f t depth -> match fr_ty_carries_borrow e f (type_first e t) depth with
       | true  -> true
-      | false -> fr_ty_carries_borrow e (type_second e t) depth
+      | false -> fr_ty_carries_borrow e f (type_second e t) depth
 
-let fr_fields_carry_borrow : bytes -> u32 -> u32 -> bool :=
-  | e field depth -> match field with
+let fr_fields_carry_borrow : bytes -> bytes -> u32 -> u32 -> bool :=
+  | e f field depth -> match field with
     | 0 -> false
-    | _ -> match fr_ty_carries_borrow e (field_type e field) depth with
+    | _ -> match fr_ty_carries_borrow e f (field_type e field) depth with
       | true  -> true
-      | false -> fr_fields_carry_borrow e (next_field e field) depth
+      | false -> fr_fields_carry_borrow e f (next_field e field) depth
 
-let fr_sum_carries_borrow : bytes -> u32 -> u32 -> bool :=
-  | e t depth -> (
+let fr_sum_carries_borrow : bytes -> bytes -> u32 -> u32 -> bool :=
+  | e f t depth -> (
     let index := type_second e t;
     match true with
       | _ when family_record e index ->
-        fr_fields_carry_borrow e (fields_of e t) depth
+        fr_fields_carry_borrow e f (fields_of e t) depth
       | _ when 0 < sum_shape e index -> true
-      | _ -> fr_ctors_carry_borrow e t (first_constructor e index) depth
+      | _ -> fr_ctors_carry_borrow e f t (first_constructor e index) depth
   )
 
-let fr_ctors_carry_borrow : bytes -> u32 -> u32 -> u32 -> bool :=
-  | e t ctor depth -> match ctor with
+let fr_ctors_carry_borrow : bytes -> bytes -> u32 -> u32 -> u32 -> bool :=
+  | e f t ctor depth -> match ctor with
     | 0 -> false
     | _ -> (
       let pty := coda_ctor_payload e ctor t 0;
-      match fr_ty_carries_borrow e pty depth with
+      match fr_ty_carries_borrow e f pty depth with
         | true  -> true
-        | false -> fr_ctors_carry_borrow e t
+        | false -> fr_ctors_carry_borrow e f t
           (later_constructor e (type_second e t) ctor) depth
     )
 

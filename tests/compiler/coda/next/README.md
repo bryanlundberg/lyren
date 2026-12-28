@@ -194,6 +194,7 @@ Suite 75 tests [`next_coda`](../../../../lyren/coda/README.md) end-to-end.
    [entry_array_programs.txt](entry_array_programs.txt),
    [entry_lane_programs.txt](entry_lane_programs.txt),
    [text_programs.txt](text_programs.txt),
+   [joined_programs.txt](joined_programs.txt),
    [frame_programs.txt](frame_programs.txt),
    [request_programs.txt](request_programs.txt),
    [moved_programs.txt](moved_programs.txt),

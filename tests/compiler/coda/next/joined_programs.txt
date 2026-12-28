@@ -1,0 +1,208 @@
+=== joined_turns
+// A text with holes comes from the heap and has one owner. Its end gives the block back,
+// so many turns fit in one page, and a text that is still held keeps its bytes.
+let page := (
+  title : string,
+  size  : u32,
+)
+
+let name : u32 -> string :=
+  | n -> "page ${n}"
+
+let long : ref string -> u32 :=
+  | s -> str.len (string.view s)
+
+let title_of : page -> string :=
+  | (title := t, size := _) -> t
+
+let sorted : string -> u32 :=
+  | "page 3" -> 1
+  | "page 4" -> 2
+  | _        -> 0
+
+let kept : u32 -> string -> option string :=
+  | n s -> match mod n 2 with
+    | 0 -> some s
+    | _ -> none
+
+let turn : u32 -> u32 -> u32 / diverge :=
+  | n sum -> match n with
+    | 0 -> sum
+    | _ -> (
+      let first  := name n;
+      let both   := "${first}, ${name (n + 1)} and ${"in ${name (n + 2)}"}";
+      let row    := page (title := name n, size := long both);
+      let (a, _) := (title_of row, name (n + 3));
+      let same   := match decide_bool (a = first) with
+        | true  -> 1
+        | false -> 1000;
+      let some_long := match kept n both with
+        | some s -> long s
+        | none   -> 0;
+      turn (n - 1) (sum + same + sorted a + some_long)
+    )
+
+let main : () -> u32 / diverge :=
+  | () -> turn 30 0
+
+=== joined_places
+// A new value for a place ends the text that stood there, and an exchange gives it out.
+let name : u32 -> string :=
+  | n -> "text ${n}"
+
+let long : ref string -> u32 :=
+  | s -> str.len (string.view s)
+
+let rename : mut string -> u32 -> () / state :=
+  | s n -> (
+    let next := name n;
+    s := next;
+  )
+
+let turn : u32 -> u32 -> u32 / state, diverge :=
+  | n sum -> match n with
+    | 0 -> sum
+    | _ -> (
+      let s := mut (name 0);
+      let t := mut (name n);
+      rename s n;
+      let same := match decide_bool (string.view s = string.view t) with
+        | true  -> 1
+        | false -> 1000;
+      s := name (n + 1);
+      mem.swap s t;
+      let old := mem.replace t "a literal";
+      turn (n - 1) (sum + same + long s + long t + long old)
+    )
+
+let main : () -> u32 / state, diverge :=
+  | () -> turn 30 0
+
+=== joined_ways_out
+// A failure ends the texts of each function that it leaves, and nobody has to name what an
+// attempt gives.
+let name : u32 -> string :=
+  | n -> "text ${n}"
+
+let long : ref string -> u32 :=
+  | s -> str.len (string.view s)
+
+let made : u32 -> string / fail u32 :=
+  | n -> (
+    let held := name n;
+    match mod n 3 with
+      | 0 -> fail n
+      | _ -> held
+  )
+
+let joined : u32 -> string / fail u32 :=
+  | n -> (
+    let first := name (n + 100);
+    "${first} ${made n} ${made (n + 1)}"
+  )
+
+let told : u32 -> string / fail string :=
+  | n -> match mod n 2 with
+    | 0 -> fail "no ${name n}"
+    | _ -> name n
+
+let turn : u32 -> u32 -> u32 / diverge :=
+  | n sum -> match n with
+    | 0 -> sum
+    | _ -> (
+      let _ := with attempt u32
+        joined n;
+      let a := match with (attempt u32) (joined n) with
+        | ok s  -> long s
+        | err e -> mod e 7;
+      let b := match with (attempt string) (told n) with
+        | ok s  -> long s
+        | err s -> 100 + long s;
+      turn (n - 1) (sum + a + b)
+    )
+
+let main : () -> u32 / diverge :=
+  | () -> turn 30 0
+
+=== joined_lent
+// A view and the bytes of a text keep it until their last use, also as an argument of a
+// call in tail position. A constant without a place is a new text at each use.
+let hello := "hello ${u32 7}"
+
+let name : u32 -> string :=
+  | n -> "text ${n}"
+
+let long : ref string -> u32 :=
+  | s -> str.len (string.view s)
+
+let summed : bytes -> u32 -> u32 -> u32 / diverge :=
+  | xs i sum when i < slice.len xs -> summed xs (i + 1) (sum + u32 xs[i])
+  | _ _ sum                        -> sum
+
+let read : u32 -> u32 / diverge :=
+  | n -> (
+    let held := name n;
+    summed (str.bytes (string.view held)) 0 0
+  )
+
+let turn : u32 -> u32 -> u32 / diverge :=
+  | n sum -> match n with
+    | 0 -> sum
+    | _ -> (
+      let first := read n;
+      let view  := long (name n);
+      let word  := long hello;
+      turn (n - 1) (sum + mod first 50 + view + word)
+    )
+
+let main : () -> u32 / diverge :=
+  | () -> turn 30 0
+
+=== joined_beside_boxes
+// A text shares the heap with boxes and vecs, and a block of the one serves the other. The
+// arena is full after some turns. From then on a push gives its text back in an error that
+// nobody names, which ends it.
+let room := arena 8
+
+let name : u32 -> string :=
+  | n -> "text ${n}"
+
+let long : ref string -> u32 :=
+  | s -> str.len (string.view s)
+
+let turn : u32 -> u32 -> u32 / alloc, fail oom, state, diverge :=
+  | n sum -> match n with
+    | 0 -> sum
+    | _ -> (
+      let v : vec string := mut (vec.empty_in room ());
+      vec.push (name n)  v;
+      vec.push "literal" v;
+      vec.push (name 7)  v;
+      let popped := match vec.pop v with
+        | some s -> long s
+        | none   -> 100;
+      let held       := box (name (n + 1), n);
+      let more       := box (name (n + 2));
+      let box (t, m) := held;
+      let box u      := more;
+      turn (n - 1) (sum + popped + vec.len v + long t + mod m 3 + long u)
+    )
+
+let main : () -> u32 / alloc, fail oom, state, diverge :=
+  | () -> turn 30 0
+
+=== joined_given
+// The text that main gives outlives the program, and so does the default of a field.
+let row := (
+  size : u32,
+  name : string := "n ${size}",
+)
+
+let named : u32 -> string :=
+  | n -> (
+    let (size := _, name := t) := row (size := n,);
+    t
+  )
+
+let main : () -> (string, string, option string) :=
+  | () -> ("a literal", named 7, some "${named 8} and ${true}")

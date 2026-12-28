@@ -31,3 +31,27 @@ and the verdict would depend on that one.
 
 In Library mode the same count tells whether the frames have to stand behind the
 texts.
+
+## Texts that a program joins
+
+In Program mode a text with holes comes from the request heap, as a box does, see
+[joined_texts.lyr](joined_texts.lyr). A `string` moves and never copies, so it has one owner,
+and the [drops](drops.lyr) give its block back: at the end of a scope, on a failure that
+leaves it, where a new text takes its place, and behind the text of a hole such as `${n}`.
+
+A literal is a `string` too and lies in the start data in front of that heap. The drop
+compares the address with both ends of the heap and lets a literal stand. A program that
+joins no text keeps no such drops.
+
+- A `ref string`, a `str` and the octets of `str.bytes` count as loans of the text. A call
+  in tail position that gets one is an ordinary call if the text ends in this function.
+- A constant without a place, as `"a ${u32 1}"` with a name, is a new text at each use, so
+  each use ends its own. The text of a constant with a place stays.
+- A text has at most 2^26 - 4 bytes, as the greatest block of the heap holds it. A program
+  that joins a longer one, or whose heap is full, ends with
+  `Not completed: the text space is full` and status 3. `lyr build --memory MIB` takes the
+  generator, whose texts can be longer.
+- A text with more than 62 holes refuses with `unsupported memory`. Up to there the sum of
+  the lengths needs no check, since a block has fewer than 2^26 bytes.
+
+A library and World mode keep joined texts in the bump heap.
