@@ -187,14 +187,16 @@ let derive_node : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
       | false -> (0, value);
     match admits_access v node storage (permission = reads_writes) at with
       | false -> 0
-      | true  -> (
-        let made := new_value v (kind + permission * 256) storage node
-          (newest_node v) at;
-        let _ := match made with
-          | 0 -> 0
-          | _ -> store_word v (shared_value shared_nodes + 4) made;
-        made
-      )
+      | true  -> new_node v (kind + permission * 256) storage node at
+  )
+
+let new_node : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | v word storage node at -> (
+    let made := new_value v word storage node (newest_node v) at;
+    let _    := match made with
+      | 0 -> 0
+      | _ -> store_word v (shared_value shared_nodes + 4) made;
+    made
   )
 
 // What an argument lent from a place gives to a ref or mut input. A letter
@@ -334,36 +336,13 @@ let read_node : bytes -> u32 -> u32 -> u32 :=
         | _ -> copied_whole v (held_at v storage) at
   )
 
-// Whether atom.label is a member of the prelude's ptr.
-let names_member : bytes -> bytes -> u32 -> u32 -> bool :=
-  | b v atom label -> match true with
-    | _ when opposite (word_code b atom = word_ptr) -> false
-    | _ when local_place b v atom            -> false
-    | _ when 0 < lookup_declaration b v atom -> false
-    | _                                      -> member_word (word_code b label)
-
-// read, write, from_ref and from_mut.
-let member_word : u32 -> bool :=
-  | word -> word - word_read < 4
-
-// The members of ptr take their arguments at once.
-let apply_member : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
-  | b v word argument at -> (
-    let second := match argument with
-      | 0 -> 0
-      | _ -> next_sibling b argument;
-    let count := match true with
-      | _ when argument = 0              -> 0
-      | _ when second = 0                -> 1
-      | _ when next_sibling b second = 0 -> 2
-      | _                                -> 3;
-    match word with
-      | 51 when count = 1 -> read_pointer b v argument at
-      | 52 when count = 2 -> write_pointer b v argument second at
-      | 53 when count = 1 -> make_pointer b v argument reads_only   at
-      | 54 when count = 1 -> make_pointer b v argument reads_writes at
-      | _                 -> lacking v lacking_call at
-  )
+// Whether atom.label is an operation of the prelude on a pointer or a register.
+let names_member : bytes -> bytes -> u32 -> bool :=
+  | b v atom -> match pointer_call_of b atom with
+    | no_pointer_operation -> false
+    | _ -> match local_place b v atom with
+      | true  -> false
+      | false -> lookup_declaration b v atom = 0
 
 // ptr.from_ref x and ptr.from_mut x. x is a local or an input, or a field or an
 // element of one, see part_places.lyr, or a call, whose value is a temporary that ends
@@ -401,6 +380,7 @@ let read_pointer : bytes -> bytes -> u32 -> u32 -> u32 :=
     match true with
       | _ when run_halted v -> 0
       | _ when value_kind v pointer = value_pointer -> read_node v pointer at
+      | _ when value_kind v pointer = value_moved   -> broken v broken_range at
       | _                                           -> lacking v lacking_call at
   )
 
@@ -412,6 +392,7 @@ let write_pointer : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
     let storage := match true with
       | _ when run_halted v -> 0
       | _ when value_kind v pointer = value_pointer -> value_first v pointer
+      | _ when value_kind v pointer = value_moved   -> broken v broken_range at
       | _                                           -> lacking v lacking_call at;
     let traced := match storage with
       | 0 -> false

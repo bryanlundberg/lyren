@@ -67,7 +67,8 @@ join these files in this order.
     does after the rest.
 13. [storage.lyr](storage.lyr) makes boxes and arenas and runs the scope
     `with (alloc p) (e)`.
-14. [pointers.lyr](pointers.lyr) runs the members of `ptr` and asks each access
+14. [pointers.lyr](pointers.lyr) runs the members of `ptr`, of which
+    [addresses.lyr](addresses.lyr) has those that derive a pointer, and asks each access
     of a place that has a pointer or a loan whether it is valid, and
     [part_places.lyr](part_places.lyr) finds the fields and elements that they name.
 15. [operators.lyr](operators.lyr) runs the operators on integers and truth
@@ -256,7 +257,7 @@ failure `oom`, the drops, what ends with an arena and how a `vector t` grows.
 
 ## Pointers
 
-`ptr.from_ref`, `ptr.from_mut`, `ptr.read` and `ptr.write` run, and each access
+The operations of `ptr` run, and each access
 is checked against the [origin of its pointer](pointers.md). A misuse ends the
 run as invalid 7, 8 or 9.
 

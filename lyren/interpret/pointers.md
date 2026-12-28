@@ -1,11 +1,12 @@
 # Raw pointers
 
-How the [reference evaluator](README.md) runs `ptr.from_ref`, `ptr.from_mut`,
-`ptr.read` and `ptr.write`, which the [checker](../elaborate/rules.md) types,
+How the [reference evaluator](README.md) runs the operations of `ptr`, which the
+[checker](../elaborate/pointers.md) types,
 as [addresses and access authority](../.x/spec/23-provenance.md) and the
 [raw access model](../.x/spec/18-interfaces.md#raw-access-model) ask.
-[pointers.lyr](pointers.lyr) holds the rules, and [part_places.lyr](part_places.lyr)
-those for a part of a place. The RUN.PTR cases, for
+[pointers.lyr](pointers.lyr) holds the rules, [part_places.lyr](part_places.lyr)
+those for a part of a place and [addresses.lyr](addresses.lyr) those for the pointers that
+come from another one. The RUN.PTR cases, for
 [numbers](../.x/tests/evaluation/units/pointers.lyr) and
 [parts](../.x/tests/evaluation/units/pointer_parts.lyr), and the `ptr_` cases of the
 [execution suite](../../tests/compiler/execution/README.md) observe them.
@@ -47,6 +48,17 @@ This run gives `value 7`. With `let y := x;` before the write it stops as
   use of the owner is a read. No event marks the end of a pointer, so a conflict
   shows at the next use of the pointer that it ended, and a pointer that no
   later use reaches breaks nothing.
+- **Addresses.** The address of a number or a truth value is where the run keeps its
+  storage. It is never zero, a place ends before the next one starts, and no later place
+  gets the same address. It is no constant of the program. `ptr.with_address`,
+  `ptr.offset` and `ptr.map_address` accept the addresses from the start of the place to
+  its end, and any other one is the failure `bounds`, also where the arithmetic would wrap.
+  The new pointer has the origin of the old one, so a write through either leaves the
+  other valid. The start of the place gives the old pointer back. The transform of
+  `ptr.map_address` runs once, before the range is checked.
+  [MEM.ADDR](../.x/tests/ownership/pointers/ranges.lyr) shows these.
+- **Narrowing.** `ptr.as_const p` reads through `p` and makes an origin below it that
+  only reads. A later write through `p` ends it, as a write ends every pointer that reads.
 - **The boundary.** `with unsafe (e)` runs `e` as it is, and
   `let _ := with unsafe;` changes nothing for the rest of its sequence. Every
   access is checked, inside the boundary too.
@@ -58,12 +70,15 @@ This run gives `value 7`. With `let y := x;` before the write it stops as
 | `invalid 7` | a write through an origin that only reads. The checker rejects most such programs. |
 | `invalid 8` | through a pointer whose place ended |
 | `invalid 9` | through a pointer that a conflicting access ended |
+| `invalid 10` | through a pointer that is not at the start of its place, so the access would pass the end |
 
 A pointer reaches numbers and truth values, and records, tuples, options, arrays and
 sums without a payload that are made of these. So no access of this fragment can be
 misaligned or of storage without a value.
 
-Unsupported are a pointer to a value with an owner in it, as a box or a vector, to a
+Unsupported are the address of a place that holds no single number or truth value, and a
+move of its pointer by anything but zero. So is each access of a register, since nothing
+gives a program one. Unsupported are a pointer to a value with an owner in it, as a box or a vector, to a
 text, a sum with a payload or a failure, to a top-level value, to a part of what an input
 only lends, and to a name that a clause value captured. So are a slice of an array while
 a pointer names something in it, `mem.replace` and `mem.swap`, and a captured place that
