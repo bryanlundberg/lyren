@@ -179,7 +179,9 @@ the fresh length to the old one. An empty vec stays empty and any other loses
 one element. Thus `1 < vec.len xs` proves [`xs[0]` after one pop](../../tests/soundness/numbers/length_after_pop_twin.lyr).
 The same guard leaves [`xs[1]`](../../tests/soundness/code/proved_numeral_then_pop.lyr)
 and [`xs[0]` after two pops](../../tests/soundness/numbers/length_after_pop.lyr)
-in need of a bounds check.
+in need of a bounds check. Since each pop removes at most one element,
+[`3 < vec.len xs`](../../tests/soundness/numbers/length_after_three_pops.lyr)
+still proves `xs[0]` after three pops.
 
 In a field, `i < vec.len p.xs` proves `p.xs[i]` in the same way, also in `q.p.xs`.
 Behind a `ref`, or in a local that nobody lends exclusively, the length stays, whatever
