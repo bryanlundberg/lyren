@@ -425,6 +425,28 @@ through `(a179 : nat) ` and supply 180 copies of `1 ` before q.
 Request D gives E39@4 at the declaration. Moving the limit to the
 kernel changes the offset to the end of the unit.
 
+## Comparing two binders
+
+In the [scopes probe](../../../lyren/compiler/dependent/tests/cases.scopes.lyr),
+rename q on the left and r on the right to one fresh key. Each side
+already maps the other name to zero. Byte 150 leaves two records and
+checks all four lookups. It gives K. Byte 152 leaves room for only the
+left binding and gives E39@94. Bytes 151 and 153 pass zero or a different
+fresh key as the common parameter. Both must give E38@0.
+
+For a source check, use this single line without a trailing newline.
+
+`let main := | (f : forall (p : usage) (v @ p : nat) -> nat) (g : (forall (q : usage) (w @ 0 : nat) -> nat) -> nat) -> g f`
+
+Request D gives E37@120. Changing `w @ 0` to `w @ q` makes the types
+agree. Starting from that version, change `v @ p` to `v @ 0` to get
+E37@120 again. In a test build of `substitution.same_binder`, set
+`arg` to `node b 2 0 0 0 0` when the domain has tag 35. Keep the
+fresh key. Without the [comparison check](../../../lyren/compiler/dependent/trusted.md#comparing-two-binders)
+all three pass. With it all three give E38@0. In separate builds
+replace just the left or right cell's argument in `kernel_calls.bind_both`
+by that zero. Each fault must still give E38@0.
+
 ## Normal form sharing
 
 The kernel keeps the count of each part in a cell, since records are shared. Without

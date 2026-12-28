@@ -329,6 +329,20 @@ the old key, the verified value and the previous environment. The
 [scopes probe](../../../tests/compiler/evidence/usages.md#renaming-under-a-binder)
 checks the result and the space needed to open the type.
 
+## Comparing two binders
+
+The names p and q in `forall (p : usage) (v @ p : nat) -> nat` and
+`forall (q : usage) (w @ q : nat) -> nat` stand for the same input.
+Replacing both by zero would also make either type agree with one
+that always erases its second input.
+
+When [`same_binder`](substitution.lyr) opens two bodies together, the
+domains have already compared equal. [`bind_both`](kernel_calls.lyr)
+checks the common parameter against the fresh key and the first domain.
+It checks each binding against its own original key, that parameter
+and its own outer environment before either body opens. See the
+[comparison probes](../../../tests/compiler/evidence/usages.md#comparing-two-binders).
+
 ## Symbolic substitution
 
 Suppose f has type `forall (p : usage) (v @ p : nat) -> nat`.
@@ -386,9 +400,10 @@ a unit that should fail.
   at binding time and [symbolic substitution](#symbolic-substitution)
   on renewal. It checks [argument bindings](#argument-bindings) against
   their callers and [renaming](#renaming-under-a-binder) in
-  `substitution.rebind`. It still trusts the parser's grouping,
-  the choice of binder, domain and argument, and other environments
-  such as the two renamings used to compare open terms.
+  `substitution.rebind`. It checks [both renamings](#comparing-two-binders)
+  in `substitution.same_binder`. It still trusts the parser's grouping,
+  the choice of binder, domain and argument, the supply of fresh keys
+  and other environments such as the one for function eta.
   It checks when a source key may carry an inferred zero.
   It does not require every eligible input to have one. Both name
   searches rely on positions, lengths and `same_bytes`.
