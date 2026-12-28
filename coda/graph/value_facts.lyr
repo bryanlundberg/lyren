@@ -85,11 +85,31 @@ let {pub} include : bytes -> u32 -> u32 -> u32 -> (u32, u32) -> u32 :=
     notes.include b v low high
   )
 
+// Round each endpoint inward to a word allowed by the definition.
+// Complementing a word reverses unsigned order and swaps the two
+// masks. Keep the original interval when the intersection is empty.
+let {pub} interval : bytes -> u32 -> (u32, u32) :=
+  | b x -> (
+    let low  := notes.least    b x;
+    let high := notes.greatest b x;
+    match row b x with
+      | 0                 -> (low, high)
+      | _ when low = high -> (low, high)
+      | _ -> (
+        let (must, may) := bits b x;
+        let first := bit_facts.ceiling low must may;
+        let top   := bounds.most;
+        let last  := top - bit_facts.ceiling (top - high) (top - may) (top - must);
+        match first with
+          | _ when last < first -> (low, high)
+          | _                   -> (first, last)
+      )
+  )
+
 // A constant on this edge may be more precise than the masks at definition.
 let {pub} give : bytes -> u32 -> u32 -> u32 :=
   | b v x -> (
-    let low  := notes.least    b x;
-    let high := notes.greatest b x;
+    let (low, high) := interval b x;
     match high - low with
       | 0 -> include b v low high (low, low)
       | _ -> include b v low high (bits b x)
@@ -150,7 +170,14 @@ let {pub} result : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> (u32, u32)
       scale b v y (notes.least b x) low high
     | 1 when 0 < row b x + row b y ->
       refine b v low high (bit_facts.sum (bits b x) (bits b y))
-    | _                            -> (low, high)
+    | _ when op - 16 < 2 -> match row b x + row b y with
+      | 0 -> (low, high)
+      | _ -> (
+        let (xl, xh) := interval b x;
+        let (yl, yh) := interval b y;
+        bounds.result op xl xh yl yh
+      )
+    | _                  -> (low, high)
 
 let scale : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
   | b v x k low high -> match k % 2 with

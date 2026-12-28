@@ -82,6 +82,21 @@ A later edge must never hide an earlier unknown input. After the join, the
 row describes the definition. A branch can narrow the interval on the
 [undo stack](notes.lyr) and inform a new definition, never overwrite this row.
 
+Before comparing two words or passing an argument to a block, round
+the endpoints of the path interval inward to words allowed by the row.
+For example, after checking that `x & 1025` is below 1024, its only
+values are 0 and 1. A two-element lookup can skip its index check.
+The guard and the load still matter.
+
+To find the first allowed word at or above the lower bound, drop the
+low bit. If the bound is odd and a one there is forbidden, the prefix
+must increase. Find the first allowed prefix at or above that threshold.
+If it grows, take the smallest allowed low bit. Otherwise keep a one
+from the bound or take the required bit. Repeat for the upper bound
+by complementing the word and exchanging the complemented masks.
+Keep the original bounds if the interval and masks disagree. These
+temporary bounds never change the row or the notes of a sibling path.
+
 Use the same facts when a switch tests the word. First ask whether the
 interval or an exclusion along the path rules out the case. Then compare
 the masks with the literal pair `(k, k)`. For example, `x & 5` is between

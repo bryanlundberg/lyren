@@ -11,6 +11,9 @@ traps in [actions.txt](actions.txt) and the Wasm instruction counts in
 `stride 0` reads the four items at indices 1, 4, 7 and 10, adds 4 each time
 and returns 12 and 25. The optimized code must keep the load. A second seed
 in `side` or a wrapping step in `wrap` can reach a failing check. In
+`wrap`, starting at −3 and adding 4 always leaves the low bits `01`.
+The loop cannot reach −1 and traps at 1. Change the seed to −5 and the
+first step reaches −1, so the loop exits. In
 [lanes](modules/lane_gap.coda) copying four words ahead is safe in groups
 of four. Copying one word ahead must carry the previous store into the next
 load. Both give 9 at byte 48 after twelve rounds.

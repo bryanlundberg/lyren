@@ -454,7 +454,8 @@ literal product, AND, OR and XOR must fit the answer. The unsigned difference
 must also reach the inferred lower bound. Both samples must fit their join.
 For all 11,016 combinations of a four-bit interval and a valid pair of
 masks, enumerate the allowed keys. Whenever a key exists, the count
-from `capacity` must be exact. Check the full word and all odd words too.
+from `capacity` and both endpoints from `ceiling` must be exact. Check
+the full word and all odd words too.
 In [stretched](stretched.lyr) `b4095` keeps the first and last product's
 low bits. With one more product the first must still fold.
 Compare the last index, exit and trip count with repeated addition for
@@ -493,6 +494,13 @@ interval. In `later`, 1024 is the third label and the only possible
 one. In `shared` the chosen edge passes the original input. Compare
 `alone` and `either`. Both keys are below 1024 after the check, but
 the extra low bit in `either` can still take the default and trap.
+
+[Masked bounds](modules/masked_bounds.coda) round the ends of an interval.
+In `lookup`, keep the early return and the load. Only 0 and 1 can
+reach the array. Change the mask to 1027 or shorten the array to one
+element to restore the index check. In `order` both operands need
+rounding. In `edge` the argument must be zero. In `scope` the two
+arms must give different answers for the same comparison.
 
 [Loop bounds](loops.md) covers the seed intervals, coupled steps,
 relative indices and guards used to remove checks from counted loops.
