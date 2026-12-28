@@ -19,23 +19,44 @@ let slot_done  := 1
 // Otherwise it gives the slot that won the race.
 let round_waits := 1
 
+// A queue is a value address. Zero means no submitted children and
+// one means the group needs to poll its task slots individually.
+let separate_slots := 1
+
+// A task with a deposited result takes precedence over one that would
+// need a new poll. Local children still receive their input-order turn.
+let reports_wait := 2
+
 let run_scope : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
   | b v scope open at -> (
     let children := value_first v scope;
     match true with
       | _ when value_kind v children = value_unit -> children
-      | _ when names_task v children -> match value_second v scope with
-        | 76 when only_tasks v children -> race_tasks b v children open at
-        | 75 when only_tasks v children -> join_tasks b v scope children open at
-        | _                             -> run_beside_tasks b v scope children at
+      | _ when load_word v run_turns = turns_task ->
+        run_slots b v scope (make_slots v children at) open at
+      | _ when only_tasks v children -> match value_second v scope with
+        | 76 -> race_tasks b v children open at
+        | _  -> join_tasks b v scope children open at
       | _ -> run_slots b v scope (make_slots v children at) open at
     )
 
-let names_task : bytes -> u32 -> bool :=
-  | v component -> match true with
-    | _ when component = 0 -> false
-    | _ when value_kind v (value_first v component) = value_task -> true
-    | _ -> names_task v (value_second v component)
+// Only a flat join can drive a single common queue. Walking that queue
+// beside a nested group could run the nested group's loser a second time.
+let common_queue : bytes -> u32 -> u32 -> u32 :=
+  | v part scope -> match true with
+    | _ when part = 0 -> scope
+    | _ when value_kind v part = value_unit -> scope
+    | _ -> (
+      let child := value_first  v part;
+      let later := value_second v part;
+      match value_kind v child with
+        | 37 -> match scope with
+          | 0 -> common_queue v later (value_second v child)
+          | _ when value_second v child = scope -> common_queue v later scope
+          | _                                   -> separate_slots
+        | 33 when 0 < common_queue v (value_first v child) 0 -> separate_slots
+        | _ -> common_queue v later scope
+    )
 
 let make_slots : bytes -> u32 -> u32 -> u32 :=
   | v component at -> match component with
@@ -55,11 +76,22 @@ let run_slots : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
       | 0 -> store_word v run_turns turns_task
       | 3 -> store_word v run_turns turns_task
       | _ -> 0;
-    let round := run_children b v (value_second v scope) slots 0 at;
+    let queue  := common_queue v (value_first v scope) 0;
+    let word   := value_second v scope;
+    let served := match true with
+      | _ when word = 76 -> match ready_task v (value_first v scope) with
+        | 0 -> separate_slots
+        | _ -> reports_wait
+      | _ when turns = turns_task     -> separate_slots
+      | _ when queue = separate_slots -> separate_slots
+      | _                             -> 0;
+    let round := run_children b v word slots 0 served at;
     let _     := store_word v run_turns turns;
     let _     := match round with
-      | 1 -> give_turn b v open at
-      | _ -> 0;
+      // A mixed group already gave the submitted tasks their turn.
+      | 1 when 0 < queue -> 0
+      | 1                -> give_turn b v open at
+      | _                -> 0;
     let _ := store_word v 16 base;
     match true with
       | _ when run_halted v -> (
@@ -71,19 +103,58 @@ let run_slots : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
       | _               -> run_slots b v scope slots open at
   )
 
-let run_children : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | b v word slot waits at -> match true with
-    | _ when slot = 0       -> waits
-    | _ when is_done v slot -> run_children b v word (value_third v slot) waits at
+// A mixed join gives the queue one round at the first pending task.
+// A race polls only its own participants, in their input order.
+let run_children : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b v word slot waits served at -> match true with
+    | _ when slot = 0 -> waits
+    | _ when is_done v slot ->
+      run_children b v word (value_third v slot) waits served at
     | _ -> (
-      let _ := run_slot b v slot at;
+      let held := value_first v slot;
+      let next := match value_kind v held = value_task with
+        | true  -> run_submitted b v slot held served at
+        | false -> (
+          let _ := run_slot b v slot at;
+          served
+        );
       match true with
         | _ when run_halted v -> 0
         | _ when opposite (is_done v slot) ->
-          run_children b v word (value_third v slot) round_waits at
+          run_children b v word (value_third v slot) round_waits next at
         | _ when word = 76 -> slot
-        | _                -> run_children b v word (value_third v slot) waits at
+        | _                -> run_children b v word (value_third v slot) waits next at
     )
+
+// A pending slot keeps the handle. Once the result moves into the
+// slot, the scope sees an empty task on the original queue link.
+let run_submitted : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b v slot task served at -> (
+    let scope := value_second v task;
+    let next  := match true with
+      | _ when get (v, task + 1) = task_done -> served
+      | _ when served = reports_wait         -> served
+      | _ when served = separate_slots -> (
+        let turns := load_word v run_turns;
+        let _     := store_word v run_turns turns_race;
+        let _     := wait_for_tasks b v scope task at;
+        let _     := store_word v run_turns turns;
+        served
+      )
+      | _ when served = scope -> served
+      | _ -> (
+        let _ := wait_for_tasks b v scope until_round at;
+        scope
+      );
+    let _ := match true with
+      | _ when run_halted v -> 0
+      | _ when get (v, task + 1) = task_done -> (
+        let _ := store_word v (slot + 4) (await_task b v task 0 at);
+        put (v, slot + 1, slot_done)
+      )
+      | _                                    -> 0;
+    next
+  )
 
 let is_done : bytes -> u32 -> bool :=
   | v slot -> get (v, slot + 1) = slot_done
@@ -160,41 +231,22 @@ let slots_keep : bytes -> bytes -> u32 -> u32 -> bool :=
     | _ when awaits_loan b v (value_first v slot) value -> true
     | _ -> slots_keep b v (value_third v slot) value
 
-// Beside a task the children run one after another, each to its end, so none of them
-// may give its turn. The tasks of a join of tasks alone have their turns with the others
-// of their scope.
-let run_beside_tasks : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
-  | b v scope children at -> (
-    let turns := load_word v run_turns;
-    let mode  := match value_second v scope with
-      | 75 when only_tasks v children -> turns
-      | 76 when value_kind v (value_first v children) = value_task -> turns_race
-      | _                                                          -> turns_kept;
-    let _      := store_word v run_turns mode;
-    let result := match value_second v scope with
-      | 75 -> (
-        let results := join_children b v children (run_binding_count v) at;
-        let _       := match run_halted v with
-          | true  -> 0
-          | false -> copy_labels v children results;
-        results
-      )
-      | _  -> (
-        let first := run_future b v (value_first v children) 0 at;
-        let _     := release_children b v (value_second v children) at;
-        first
-      );
-    let _ := store_word v run_turns turns;
-    result
+let take_join : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b v children at -> (
+    let results := join_children b v children (run_binding_count v) at;
+    let _       := match run_halted v with
+      | true  -> 0
+      | false -> copy_labels v children results;
+    results
   )
 
 // In a nested scope leave completed results in their tasks until the
 // whole product is ready. Cancellation still owns every handle.
 let join_tasks : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | b v scope part open at -> match true with
-    | _ when part = 0 -> run_beside_tasks b v scope (value_first v scope) at
+    | _ when part = 0 -> take_join b v (value_first v scope) at
     | _ when opposite (load_word v run_turns = turns_nested) ->
-      run_beside_tasks b v scope (value_first v scope) at
+      take_join b v (value_first v scope) at
     | _ -> (
       let task := value_first v part;
       let _    := match get (v, task + 1) = task_done with
@@ -228,6 +280,8 @@ let same_queue : bytes -> u32 -> u32 -> bool :=
 let ready_task : bytes -> u32 -> u32 :=
   | v part -> match part with
     | 0 -> 0
+    | _ when opposite (value_kind v (value_first v part) = value_task) ->
+      ready_task v (value_second v part)
     | _ when get (v, value_first v part + 1) = task_done -> value_first v part
     | _ -> ready_task v (value_second v part)
 

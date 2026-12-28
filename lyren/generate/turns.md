@@ -152,6 +152,25 @@ A return, an escaping request, a failure or cancellation runs it once,
 as [EFF.HOST.075 and 076](../.x/tests/effects/host/cleanup.lyr) check.
 No synthetic result needs an owner on the cancelled path.
 
+### Mixed groups
+
+[mixed.lyr](mixed.lyr) gives a submitted child a frame that refers to
+the original task. The scope keeps its queue link and the task's handler
+and provider. Local captures travel in the group's product. A task needs
+no extra product word because its type identifies its record. Rebuild
+the inner groups before looking up the parent's queue. Otherwise a
+captured child can hide its task and let the parent poll it twice.
+
+An extra word after the child slots records whether a
+[join](../.x/tests/evaluation/units/mixed_groups.lyr) has already served
+the queue this round. For a [race](../.x/tests/evaluation/units/task_races.lyr)
+it records whether a task already reported before the first poll. Nested
+groups that share a queue poll individual tasks in their own slots.
+See the [evaluator order](../interpret/ownership.md#turns-of-children).
+Cancelling the slot calls `task_cancel` once. A failure from a task still
+ends its original scope, while an attempt around the group can catch a
+local failure.
+
 ### Nested groups
 
 A local `join` or `race` can occupy a child slot. Its frame takes one
@@ -450,10 +469,9 @@ the events that the evaluator has.
 
 ## What is unsupported
 
-A `join` or `race` that combines an owned capture beyond texts with a
-forked task is an unsupported `expression`. Local children can return
-owners that fit a product field, including nested tuples. Forked tasks
-still require results whose only owners are texts.
+Local children can return owners that fit a product field, including
+nested tuples. Forked tasks still require results whose only owners are
+texts.
 
 When [a later argument fails](../.x/tests/ownership/sharing/attempts.lyr)
 while assembling the group, earlier futures drop their captures. An outer
@@ -464,7 +482,6 @@ A pause is an unsupported `expression`
 
 - while the function has a handler of its own open, since its record nests in the machine,
 - in the code of a handler,
-- in a `join` or `race` mixing local children with submitted tasks,
 - in a scope inside a local child of `join` or `race`.
 
 A race of submitted tasks currently requires a single source scope.

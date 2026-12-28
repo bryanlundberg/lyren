@@ -117,14 +117,14 @@ for [loop turns](../lyren/generate/turns.md#loop-parts), cancellation and child 
 check [suspended tuple components and attempts](../lyren/interpret/ownership.md#turns-of-tasks)
 on both engines. In 297 cancellation closes the new handle first and skips the
 error arm. In 298–299 a loop ends the sequence under `let _ := with (attempt u8);`.
-[Nested joins and races](../lyren/generate/turns.md#nested-groups) run
-one round per parent turn in [RUN.UNIT.220](../lyren/.x/tests/evaluation/units/child_turns.lyr).
-Replay [431–442](../lyren/.x/tests/evaluation/units/nested_turns.lyr) for
-result transfer and destructor order before and after the first pause.
+[RUN.UNIT.220](../lyren/.x/tests/evaluation/units/child_turns.lyr) checks nested
+rounds and [431–442](../lyren/.x/tests/evaluation/units/nested_turns.lyr) cleanup.
 [453–461](../lyren/.x/tests/evaluation/units/task_races.lyr) cover races of tasks.
 [462–472](../lyren/.x/tests/evaluation/units/task_turns.lyr) cover nested scopes.
 [RUN.UNIT.473–479](../lyren/.x/tests/evaluation/units/operand_turns.lyr) check
 operand order, widths and cleanup across turns. RUN.UNIT.176 now gives 5.
+[Mixed groups](../lyren/.x/tests/evaluation/units/mixed_groups.lyr) run in 480–492.
+Replay 493–499 in task races and 500–501 in nested scopes for cancellation.
 
 The [names of the checker](../lyren/elaborate/limits.md#local-names) are found by a row
 for each spelling, which also keeps the newest binding and the declaration. Suite 43

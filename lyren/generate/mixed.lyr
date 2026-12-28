@@ -1,0 +1,153 @@
+// A suspended group owns one slot per argument. For a submitted slot
+// the frame borrows the task's place in its scope until the result is
+// transferred or the slot is cancelled. It never copies the task frame.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes)
+
+let submitted : bytes -> u32 -> bool :=
+  | g ty -> match is_task ty with
+    | false -> false
+    | true  -> load_word g (task_record (ty - type_task_base) + 4) < child_held
+
+let mixed_group : bytes -> u32 -> bool :=
+  | g task -> (
+    let record := task_record task;
+    match true with
+      | _ when generation_failed g      -> false
+      | _ when opposite (keeps_tasks g) -> false
+      | _ when load_word g record = 0   -> false
+      | _ when opposite (group_state (load_word g (record + 4))) -> false
+      | _ -> opposite (queue_members g (task + 1) (load_word g (record + 8)))
+  )
+
+// Only the outer join may drive the queue, and only when all tasks
+// belong directly to that join and share a scope.
+let common_queue : bytes -> u32 -> u32 -> bool :=
+  | g task count -> match count with
+    | 0 -> true
+    | _ when generation_failed g -> false
+    | _ -> (
+      let ty := load_word g (task_record (task + count) + 8);
+      match is_task ty with
+        | false -> common_queue g task (count - 1)
+        | true  -> match load_word g (task_record (ty - type_task_base)) with
+          | 0 -> common_queue g task (count - 1)
+          | scope when scope = load_word g (task_record task) ->
+            match submitted g ty with
+              | true  -> common_queue g task (count - 1)
+              | false -> false
+          | _                                                 -> false
+    )
+
+// A queue failure belongs to the original scope, even inside an attempt.
+// A local failure still belongs to the group that awaited the children.
+let submitted_frame : bytes -> bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | g b block ty at -> (
+    let task  := task_record (ty - type_task_base);
+    let scope := load_word g task;
+    let _     := match true with
+      | _ when opposite (keeps_tasks g) -> lacking g lacking_expression at
+      | _ when reaches_scope g scope    -> 0
+      | _ when attempt_reaches g scope  -> note_awaited_scope g scope at
+      | _                               -> lacking g lacking_expression at;
+    let _     := set_pause_register g mixed_register 1;
+    let frame := fresh_variable g at;
+    let _     := emit_binding g frame;
+    let _     := emit_text    g "submitted_new m ";
+    let _     := emit_variable g (load_word g (task + 12));
+    let _     := emit_byte g 32;
+    let _     := match block with
+      | 0 -> emit_byte     g 48
+      | _ -> emit_variable g block;
+    let _ := emit_byte g 59;
+    (frame, child_type g b ty at)
+  )
+
+// A mixed round has already polled its submitted slots. Driving the scope
+// again here would give them two turns or start an unrelated race loser.
+let meet_rounds : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | g b task status value at -> match true with
+    | _ when opposite (mixed_group g task) ->
+      meet_pause g b true false false status value at
+    | _ when nested_queue g -> (
+      let _ := emit_text g "; (s, v, t))";
+      meet_point g b false status value at
+    )
+    | _                     -> emit_text g "; tasks_alone m s v t)"
+
+let emit_submitted_point : bytes -> u32 :=
+  | g -> match pause_register g mixed_register with
+    | 0 -> 0
+    | _ -> emit_text g "\n        | 65541 -> submitted_run m f w"
+
+let emit_submitted : bytes -> u32 :=
+  | g -> match pause_register g mixed_register with
+    | 0 -> 0
+    | _ -> (
+      let _ := emit_submitted_frame g;
+      emit_submitted_turn g
+    )
+
+// The task keeps its original queue link. Cancellation takes the
+// pending frame at most once, even if scope exit follows immediately.
+let emit_submitted_frame : bytes -> u32 :=
+  | g -> (
+    let _ := emit_text g "\n";
+    let _ := emit_text g "let submitted_new :=\n";
+    let _ := emit_text g "  | (m : bytes) (task block : u32) : u32 -> (\n";
+    let _ := emit_text g "    let f := frame_new m 1 65541 task;\n";
+    let _ := emit_text g "    let _ := block_put m f 2 block;\n";
+    let _ := emit_text g "    let _ := match block with\n";
+    let _ := emit_text g "      | 0 -> 0\n";
+    let _ := emit_text g "      | _ when block_word m task 1 = 2 ->\n";
+    let _ := emit_text g "        block_put m block (block_word m block 2 + 3) 1\n";
+    let _ := emit_text g "      | _ -> 0;\n";
+    let _ := emit_text g "    f\n";
+    let _ := emit_text g "  )\n\n";
+    let _ := emit_text g "let submitted_run :=\n";
+    let _ := emit_text g "  | (m : bytes) (f w : u32) : (u32, u32, u32) -> (\n";
+    let _ := emit_text g "    let task := block_word m f 1;\n";
+    let _ := emit_text g "    let failed := match w with\n";
+    let _ := emit_text g "      | 0 when block_word m task 1 = 2 -> 0\n";
+    let _ := emit_text g "      | 0 -> submitted_turn m task (block_word m f 2)\n";
+    let _ := emit_text g "      | _ -> 1;\n";
+    let _ := emit_text g "    match failed with\n";
+    let _ := emit_text g "      | 1 -> (\n";
+    let _ := emit_text g "        let _ := task_cancel m task;\n";
+    let _ := emit_text g "        let _ := block_drop m f;\n";
+    let _ := emit_text g "        (1, 0, 0)\n";
+    let _ := emit_text g "      )\n";
+    let _ := emit_text g "      | _ when block_word m task 1 = 2 -> (\n";
+    let _ := emit_text g "        let _ := block_drop m f;\n";
+    let _ := emit_text g "        task_pair m task\n";
+    let _ := emit_text g "      )\n";
+    let _ := emit_text g "      | _ -> (3, f, 0)\n";
+    emit_text g "  )\n"
+  )
+
+// In a join the extra word stops a second queue turn. In a race
+// a task that already reported stops any new task polls. A nested
+// join has no shared queue to drive and polls each slot in place.
+let emit_submitted_turn : bytes -> u32 :=
+  | g -> (
+    let _ := emit_text g "\n";
+    let _ := emit_text g "let submitted_turn :=\n";
+    let _ := emit_text g "  | (m : bytes) (task block : u32) : u32 -> (\n";
+    let _ := emit_text g "    let scope := block_word m task 4;\n";
+    let _ := emit_text g "    match block with\n";
+    let _ := emit_text g "      | 0 -> task_poll m scope task 2\n";
+    let _ := emit_text g "      | _ -> (\n";
+    let _ := emit_text g "        let served := block_word m block 2 + 3;\n";
+    let _ := emit_text g "        match block_word m block served with\n";
+    let _ := emit_text g "          | 1 -> 0\n";
+    let _ := emit_text g "          | _ when block_word m block 1 = 1 -> task_poll ";
+    let _ := emit_text g "m scope task 2\n";
+    let _ := emit_text g "          | _ -> (\n";
+    let _ := emit_text g "            let _ := block_put m block served 1;\n";
+    let _ := emit_text g "            tasks_round m scope (tasks_count m ";
+    let _ := emit_text g "(block_word m scope 0) 0)\n";
+    let _ := emit_text g "          )\n";
+    let _ := emit_text g "      )\n";
+    emit_text g "  )\n"
+  )

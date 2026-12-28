@@ -6,10 +6,11 @@
 //
 //   0   join_point, so that it is a frame too, which takes the next round
 //   1   0 for a join and 1 for a race, then the word of the child that won
-//   2   how many children there are, and then each
+//   2   how many children there are, and then each. For mixed groups
+//       a final word marks a queue turn or a deposited race result.
 //
-// The function that awaits them pauses between two rounds, as at any other call. Where
-// all children run to their end without a pause, none of this is written.
+// The function that awaits them pauses between two rounds, as at any other call.
+// Mixed groups use the same frames even if every child reports immediately.
 let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
 let env.s0.mem.(bytes)
@@ -84,7 +85,8 @@ let group_parts : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
           let inner := task_record task;
           let word  := load_word g (inner + 4);
           match group_state word with
-            | false -> failed_pair (lacking g lacking_expression at)
+            // A submitted task has no words. Its type names the record.
+            | false -> (known, 0)
             | true  -> keep_group g b task word (load_word g (inner + 8))
                 (load_word g (inner + 12)) at
         );
@@ -107,8 +109,10 @@ let unpack_group : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
     let whole := task_register g 12;
     let count := part_count g ty;
     let _     := hold_product g b ty operand node 0 0 count at;
-    let _     := record_group g whole word count (record_owner g ty) node at;
-    let _     := unpack_children g b (whole + 1) (whole + 1 + count) node at;
+    // Reserve the slots first. Only a rebuilt child names its task scope.
+    let _ := set_task_register g 12 (whole + 1 + count);
+    let _ := unpack_children g b (whole + 1) (whole + 1 + count) node at;
+    let _ := record_group g whole word count (record_owner g ty) node at;
     whole
   )
 
@@ -212,6 +216,7 @@ let joins_pause : bytes -> u32 -> bool :=
   | g task -> (
     let record := task_record task;
     match load_word g (record + 4) with
+      | _ when mixed_group g task -> true
       | 75 -> child_pauses g (task + 1) (task + 1 + load_word g (record + 8))
       | 76 when 0 < load_word g (record + 8) -> child_pauses g (task + 1) (task + 2)
       | _                                    -> false
@@ -326,14 +331,14 @@ let run_rounds : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
       | 0 -> set_pause_register g joins_register 1
       | _ -> 0;
     let made  := load_word g 36 + 1;
-    let block := start_group g b task word at;
+    let block := start_group g b task word true at;
     let _     := unbind_from g made (load_word g 36 + 1);
     let (status, value) := open_step g false at;
     let _ := open_turns g true;
     let _ := emit_text     g "join_run m ";
     let _ := emit_variable g block;
     let _ := emit_text     g " 0";
-    let _ := meet_pause g b true false false status value at;
+    let _ := meet_rounds g b task status value at;
     let _ := close_step g false status at;
     value
   )
@@ -349,8 +354,8 @@ let unbind_from : bytes -> u32 -> u32 -> u32 :=
 
 // A group is itself a frame. Build the tree before the first poll so
 // each child can take one turn or be cancelled without starting.
-let start_group : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
-  | g b task word at -> (
+let start_group : bytes -> bytes -> u32 -> u32 -> bool -> u32 -> u32 :=
+  | g b task word root at -> (
     let count := load_word g (task_record task + 8);
     let block := fresh_variable g at;
     let _     := emit_binding g block;
@@ -359,34 +364,45 @@ let start_group : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
     let _     := emit_byte    g 32;
     let _     := emit_decimal g count;
     let _     := emit_byte    g 59;
-    let _     := start_children g b block (task + 1) count 0 at;
+    let queue := match true with
+      | _ when word = 1      -> block
+      | _ when opposite root -> 0
+      | _ when common_queue g task count -> block
+      | _                                -> 0;
+    let _ := start_children g b block queue (task + 1) count 0 at;
     block
   )
 
-let start_children : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | g b block child count i at -> match true with
+let start_children : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | g b block queue child count i at -> match true with
     | _ when i = count           -> 0
     | _ when generation_failed g -> 0
     | _ -> (
       let record := task_record child;
       let known  := load_word g (record + 8);
-      let (frame, given) := child_frame g b record known at;
+      let (frame, given) := child_frame g b queue record known at;
       let _ := match generation_failed g with
         | true  -> 0
-        | false -> emit_child g block (i + 3) frame given (is_task known) at;
-      start_children g b block (child + 1) count (i + 1) at
+        | false -> (
+          let nested := match is_task known with
+            | false -> false
+            | true  -> opposite (submitted g known);
+          emit_child g block (i + 3) frame given nested at
+        );
+      start_children g b block queue (child + 1) count (i + 1) at
     )
 
-let child_frame : bytes -> bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
-  | g b record known at -> match true with
-    | _ when is_task known   -> (
+let child_frame : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | g b block record known at -> match true with
+    | _ when submitted g known -> submitted_frame g b block known at
+    | _ when is_task known     -> (
       let task := known - type_task_base;
       match load_word g (task_record task + 4) with
-        | 75 -> (start_group g b task 0 at, child_type g b known at)
-        | 76 -> (start_group g b task 1 at, child_type g b known at)
+        | 75 -> (start_group g b task 0 false at, child_type g b known at)
+        | 76 -> (start_group g b task 1 false at, child_type g b known at)
         | _  -> failed_pair (lacking g lacking_expression at)
     )
-    | _ when is_stored known -> failed_pair (lacking g lacking_expression at)
+    | _ when is_stored known   -> failed_pair (lacking g lacking_expression at)
     | _ when main_reaches g (shape_code g known - 1) ->
       start_frame g b known (load_word g (record + 12)) true at
     | _ -> failed_pair (lacking g lacking_expression at)
@@ -526,7 +542,9 @@ let emit_group_runtime : bytes -> u32 :=
   | g -> (
     let _ := emit_text g "let join_new :=\n";
     let _ := emit_text g "  | (m : bytes) (word count : u32) : u32 -> (\n";
-    let _ := emit_text g "    let block := block_new m (count + 3);\n";
+    let _ := match pause_register g mixed_register with
+      | 0 -> emit_text g "    let block := block_new m (count + 3);\n"
+      | _ -> emit_text g "    let block := block_zeros m (count + 4);\n";
     let _ := emit_text g "    let _     := block_put m block 0 65536;\n";
     let _ := emit_text g "    let _     := block_put m block 1 word;\n";
     let _ := emit_text g "    let _     := block_put m block 2 count;\n    block\n";
@@ -623,6 +641,14 @@ let emit_rounds_runtime : bytes -> u32 :=
     let _ := emit_text g "                  0\n                )\n        )\n    )\n\n";
     let _ := emit_text g "let join_run :=\n";
     let _ := emit_text g "  | (m : bytes) (block w : u32) : (u32, u32, u32) -> (\n";
+    let _ := match pause_register g mixed_register with
+      | 0 -> 0
+      | _ -> (
+        let _ := emit_text g "    let _ := match block_word m block 1 with\n";
+        let _ := emit_text g "      | 0 -> block_put m block ";
+        let _ := emit_text g "(block_word m block 2 + 3) 0\n";
+        emit_text g "      | _ -> 0;\n"
+      );
     let _ := emit_text g "    let ended := match w with\n";
     let _ := emit_text g "      | 0 -> join_round m block 0 0\n      | _ -> 1;\n";
     let _ := emit_text g "    match ended with\n      | 1 -> (\n";

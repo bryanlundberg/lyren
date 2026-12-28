@@ -498,3 +498,133 @@ let inner_deadline := (
     heap := "0",
   ),
 )
+
+// A parent failure closes a mixed group in the inner scope.
+
+// An outer failure closes both paused slots once, in input order.
+let cancel_mixed_join := (
+  id := "RUN.UNIT.500",
+  source := raw """
+    let give_turn : () -> () / async
+
+    let token := new u32
+
+    let drop : token -> () / log :=
+      | (token n) -> log "closed ${n}"
+
+    let fail_at : u32 -> u32 / fail u32 :=
+      | n -> fail n
+
+    let inner :=
+      | () -> with scope
+        let a := arc.new (token 1)
+        let b := arc.new (token 2)
+        let t := fork (
+          future (
+            log "task";
+            give_turn ();
+            log "never";
+            a;
+            u32 4
+          )
+        )
+        let (x, y) := (
+          join (
+            t,
+            future (
+              log "local";
+              give_turn ();
+              log "never";
+              b;
+              u32 2
+            )
+          )
+        ).await
+        x + y
+
+    let main :=
+      | () -> with attempt
+        with scope
+          let u := fork (future (inner ()))
+          let t := fork (
+            future (
+              log "fail";
+              fail_at 7
+            )
+          )
+          u.await + t.await
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (
+    status := pass,
+    trace := ("task", "local", "fail", "closed 1", "closed 2"),
+    drops := ("drop", "inner", "drop", "inner"),
+    destroys := ("token", "arc", "token", "arc"),
+    native := pass,
+    heap := "2",
+  ),
+)
+
+// Both captures are discharged once on cancellation by the parent.
+let cancel_mixed_race := (
+  id := "RUN.UNIT.501",
+  law := "R022",
+  source := raw """
+    let give_turn : () -> () / async
+
+    let token := new u32
+
+    let drop : token -> () / log :=
+      | (token n) -> log "closed ${n}"
+
+    let fail_at : u32 -> u32 / fail u32 :=
+      | n -> fail n
+
+    let inner :=
+      | () -> with scope
+        let a := arc.new (token 1)
+        let b := arc.new (token 2)
+        let t := fork (
+          future (
+            log "task";
+            give_turn ();
+            log "never";
+            a;
+            u32 4
+          )
+        )
+        (
+          race (
+            future (
+              log "local";
+              give_turn ();
+              log "never";
+              b;
+              u32 2
+            ),
+            t
+          )
+        ).await
+
+    let main :=
+      | () -> with attempt
+        with scope
+          let u := fork (future (inner ()))
+          let t := fork (
+            future (
+              log "fail";
+              fail_at 7
+            )
+          )
+          u.await + t.await
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (
+    status := pass,
+    trace := ("local", "task", "fail", "closed 2", "closed 1"),
+    drops := ("drop", "inner", "drop", "inner"),
+    destroys := ("token", "arc", "token", "arc"),
+    native := pass,
+    heap := "2",
+  ),
+)

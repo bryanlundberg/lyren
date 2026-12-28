@@ -282,7 +282,6 @@ A turn is `unsupported` elsewhere:
 
 - in a prefix operand, an argument, a guard, an indexed or traced write and under
   a user-defined handler,
-- in a `join` or `race` that mixes tasks with local children,
 - where a value that is still being made holds an arena. One that a binding of the task or
   the child holds waits with it.
 
@@ -307,10 +306,22 @@ round every child without a result runs in input order until it is done or pause
 [RUN.UNIT.217](../.x/tests/evaluation/units/child_turns.lyr) shows. The first one that
 decides the scope ends the round, and no later child runs in it.
 
-A round is one turn of whoever awaits the scope. In a task the task pauses after it. In
-the body of a scope the waiting tasks then have one turn each, as after `give_turn`. A
-child that is a `join` or a `race` itself has one of its own rounds as its turn. A
-`join` of tasks alone awaits them one after another.
+A round is one turn of whoever awaits the group. In a task the task pauses
+after it. After a round of local futures in a scope body the waiting tasks
+each have one turn, as after `give_turn`. A nested group has one round as
+its turn. A top-level `join` of tasks alone awaits them one after another.
+
+In a [mixed join](../.x/tests/evaluation/units/mixed_groups.lyr) the first
+pending task gives its queue one round in fork order. Other slots in the
+same round take results already available. Where the tasks belong to
+nested groups or different queues, each slot polls its own task in place.
+This keeps a sibling from starting work that a nested race might cancel.
+
+In a [mixed race](../.x/tests/evaluation/units/task_races.lyr) local
+futures keep their turns in input order. If a submitted task already has
+a result, pending tasks receive no further polls. Otherwise each submitted
+task gets one poll in its slot. The first report ends the race. Neither
+mixed operation drives the queue again between rounds.
 
 When a local future wins a race or fails a join, a sibling submitted by
 `fork` may still be waiting in its own scope. The evaluator takes what the

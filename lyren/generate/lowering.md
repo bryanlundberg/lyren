@@ -462,10 +462,10 @@ its value. Status 1 means it failed and already dropped what it held.
   is rejected for `region`.
 - **Joins.** `join (f, g)` and `race (f, g)` keep records of the children.
   A group that owns storage keeps the futures in a movable product until
-  the await builds the records. The await of a join calls each child in
-  its order, or awaits one that is a task or another join, and puts the results in a
-  row as a tuple. That of a race calls the first child alone. Only children that
-  [pause](turns.md#children-that-pause) take turns. A race has the type that every
+  the await builds the records. A join returns a tuple of results in input
+  order. A race stops on the first report. Children that
+  [pause](turns.md#children-that-pause) take turns, including in
+  [mixed groups](turns.md#mixed-groups). A race has the type that every
   child gives. Where the generator reads another type for one of them, as for
   `race (future 1, future (u8 2))`, the race is unsupported `expression`.
   A [nested group](turns.md#nested-groups) can also return an `rc` or
