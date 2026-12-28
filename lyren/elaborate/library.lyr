@@ -147,24 +147,20 @@ let library_member : bytes -> u32 -> u32 -> u32 :=
       prelude_word b member
     )
 
-// env.target.find needs no import, as chapter 35 writes it. Whether a unit selects
-// anything from env.target. One that has the name env anywhere but before a dot, as one
-// that binds it, keeps every use as it is.
-let asks_target : bytes -> u32 -> u32 -> u32 -> bool -> bool :=
-  | b node names uses found -> match node < load_word b 20 with
-      | false -> match names = uses with
-        | true  -> found
-        | false -> false
-      | true  -> (
-        let next := node + 20;
-        match true with
-          | _ when names_env b node   ->
-            asks_target b next (names + 1) uses found
-          | _ when selects_env b node ->
-            asks_target b next names (uses + 1) found
-          | _ when selects_target b node -> asks_target b next names uses true
-          | _                            -> asks_target b next names uses found
-      )
+// Skip linking in a unit without env or imports. A binding of env anywhere
+// in the unit leaves its selections alone.
+let free_env : bytes -> u32 -> u32 -> u32 -> bool :=
+  | b node names uses -> match node < load_word b 20 with
+    | false -> match names with
+      | 0 -> false
+      | _ -> names = uses
+    | true  -> (
+      let next := node + 20;
+      match true with
+        | _ when names_env b node   -> free_env b next (names + 1) uses
+        | _ when selects_env b node -> free_env b next names (uses + 1)
+        | _                         -> free_env b next names uses
+    )
 
 let names_env : bytes -> u32 -> bool :=
   | b node -> match node_kind b node = tree_name with
@@ -176,10 +172,14 @@ let selects_env : bytes -> u32 -> bool :=
     | true  -> names_env b (first_child b node)
     | false -> false
 
-let selects_target : bytes -> u32 -> bool :=
-  | b node -> match node_kind b node = tree_select with
-    | false -> false
-    | true  -> whole_library b (first_child b node) = library_target
+// Only env.target and the declared core words have direct paths here.
+let direct_module : bytes -> bytes -> u32 -> u32 :=
+  | b l owner -> match whole_library b owner with
+    | target when target = library_target -> target
+    | core when core_base < core + 1 -> match find_module b l owner module_row_base with
+      | 0   -> core
+      | row -> row_module row
+    | _                              -> 0
 
 // Whether the prelude has this operation on a slice, word 44, or a vec, word 46, as
 // vec.push. A module of the library with the same name may add to these.

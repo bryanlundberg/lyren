@@ -173,14 +173,11 @@ let erased : bytes -> u32 -> bool :=
       | true  -> true
       | false -> binds_parameter e index
 
-// A parameter stands alone for a type unless it is a level or a constructor.
+// Only sort_type and sort_small stand alone as types.
 let parameter_alone : bytes -> u32 -> u32 -> u32 :=
-  | e parameter at -> match parameter_sort e parameter with
-    | 2 -> reject_rule e rule_type at
-    | 3 -> reject_rule e rule_type at
-    | 4 -> reject_rule e rule_type at
-    | 5 -> reject_rule e rule_type at
-    | _ -> parameter
+  | e parameter at -> match parameter_sort e parameter < sort_level with
+    | true  -> parameter
+    | false -> reject_rule e rule_type at
 
 let parameter_sort : bytes -> u32 -> u32 :=
   | e parameter -> get (e, parameter + 1)
@@ -191,13 +188,16 @@ let sort_of_tree : bytes -> bytes -> u32 -> u32 :=
   | b e written -> (
     let node := unwrapped b written;
     let head := first_child b node;
+    let code := word_code b node;
     match node_kind b node with
-      | 1 when word_code b node = word_type  -> sort_type
-      | 1 when word_code b node = word_level -> sort_level
-      | 1 when word_code b node = word_nat   -> sort_index
-      | 1 when word_code b node = word_usage -> sort_usage
-      | 6 when node_detail b node = 10       -> constructor_sort b e head
-      | 7 when word_code b head = word_type  -> universe b e (next_sibling b head)
+      | 1 when code = word_type        -> sort_type
+      | 1 when code = word_level       -> sort_level
+      | 1 when code = word_nat         -> sort_index
+      | 1 when code = word_usage       -> sort_usage
+      | 6 when node_detail b node = 10 -> constructor_sort b e head
+      | 7 when word_code b head = word_type -> match universe b e head with
+        | 0 -> sort_small
+        | _ -> sort_type
       | _ -> unsupported e missing_binder_type (node_start b written)
   )
 
@@ -237,15 +237,15 @@ let level_zero : bytes -> u32 -> bool :=
 
 // The level of a universe: zero, or a name for any level.
 let universe : bytes -> bytes -> u32 -> u32 :=
-  | b e level -> (
+  | b e head -> (
+    let level := next_sibling b head;
     let at    := node_start b level;
-    let digit := source_byte b at - 48;
     match node_kind b level with
       | _ when 0 < next_sibling b level -> unsupported e missing_binder_type at
-      | 1 -> level_name b e level at
-      | 2 when plain_word b level -> match digits_of b level with
-        | 0 -> sort_small
-        | _ -> unsupported e missing_binder_type at
+      | 1 when unresolved b level       -> unknown_type_path b e level
+      | 1  -> level_name b e level at
+      | 26 -> unknown_type_path b e level
+      | _ when level_zero b level -> 0
       | _                         -> unsupported e missing_binder_type at
   )
 
@@ -271,7 +271,7 @@ let level_name : bytes -> bytes -> u32 -> u32 -> u32 :=
 let name_level : bytes -> u32 -> u32 :=
   | e level -> (
     let _ := store_word e (level + 12) level_named;
-    sort_type
+    level
   )
 
 // Whether the parameters in scope hold one of this sort.

@@ -200,8 +200,11 @@ overload sets. The [other rules](rules.md) hold inside them.
   no effect. The sort is `type`, whose level is open, `type 0` or `type u`,
   whose level is a parameter that `{u : level}` may name first. A level is
   no type, so `{a : type u} -> u -> a` is a type error, and a longer level
-  without a binder is a scope error. Every type of this checker lives in
-  level zero, so `type 1` and `type (u + 1)` are unsupported `binder`.
+  without a binder is a scope error. A universe in a function signature, as in
+  `type u -> bool`, shares the same level parameters. The second role in
+  `(u, type u)` or `(type u, u)` is a
+  [type error](../.x/tests/inference/names/shorthand.lyr).
+  Both `type 1` and `type (u + 1)` are unsupported `binder`.
 
   A use finds a parameter by its arguments or by the type expected of it.
   One that the type does not name, as `a` in `{a : type} -> u32 -> u32`,
@@ -421,8 +424,10 @@ let lift : {f : type -> type} -> ((a -> b) -> f a -> f b) -> (a -> b) -> f a -> 
   is an unknown too, which keeps the application as its second word and waits
   in a list at the head. Solving the head gives each of them its type at once,
   so the [settling filter](README.md) reads no open application.
-- **Levels.** Every type of this checker lives in level zero, so it compares no
-  levels. A named level beside a constructor, as in `{f : type u -> type u}`
+- **Levels.** A universe (kind 84) holds zero or a rigid level parameter. Two
+  universes agree only at the same level. Instantiating a function whose
+  type contains a named universe is unsupported `generic`. A named level
+  beside a constructor, as in `{f : type u -> type u}`
   or `{a : type u}` with an `f` in scope, is unsupported `binder`.
 - **Other stages.** The [group filter](README.md#recursive-groups) reads a
   name in braces as a binder, and the name before `:=` as that of a parameter,
