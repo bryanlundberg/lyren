@@ -29,6 +29,12 @@ let id_path : ∀ (n : nat) -> id n = n :=
   right endpoint must inhabit `a` (E37). A path in `a : type u` lives in
   `type u` too, as [spec 11](../../.x/spec/11-levels.md#inference) states,
   so `path nat u32` lives in `type 1`. A bare `path` has no carrier (E36).
+- **Ends in a sum declaration.** A [path constructor](sums.md#sums-with-paths)
+  can name earlier constructors. If `node` takes a [nested](sums.md#nested-types)
+  input such as `list tree`, the checker builds the maps for that input only
+  after the group is complete. An end such as `node nil` therefore gets E58
+  at `node`. A later constructor or a misspelling still gets E32. See
+  [PRF.HIGHER.019–024](../../.x/tests/evidence/sums/higher.lyr).
 - **Introduction.** `refl` takes the left endpoint of the expected path
   type, and its own type `x = x` must convert to that type (E38, or E37
   as an argument). Any other expected type, or none, gives it no type (E38).
