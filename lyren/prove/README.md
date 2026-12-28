@@ -157,14 +157,11 @@ Two numerals without a sign that divide give a numeral.
 | Steps back to an equal operation | 512 |
 | Blocks inside each other | 128 |
 | Steps of one search | 512 |
-| Steps of all searches of a unit, 16 more for each session, times the words of the session | 15,728,640 |
+| Steps of all searches of a unit, 16 more for each session | 12,288 |
 | Variables, terms and facts of a session | [Those of Tono](../../tono/README.md#limits) |
 
 A question past a limit is open. The count of all searches keeps the filter from running
 out of the instructions that its [memory](../bootstrap/b0/README.md#memory) pays for.
-A session has 1,280 words at most, so 12,288 steps always have room. With 100 to 500
-words, as most have, there is room for 30,000 to 150,000. A decoder of PNG with what it
-uses of the library took 56,000 on 2026-12-28.
 A question that comes again before any fact changed takes the earlier answer and no
 steps.
 
