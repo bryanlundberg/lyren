@@ -276,41 +276,85 @@ let lookup : bytes -> u32 -> (u32, u32, u32) :=
         | _ -> (h, at, cells.load4 b (at + 4))
     )
 
-let {pub} difference : bytes -> u32 -> u32 -> affine.distance :=
-  | b x y -> (
+let {pub} difference : bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | b here x y -> (
     let left  := affine.form b x;
     let right := affine.form b y;
     match affine.difference left right with
-      | affine.fixed k -> affine.fixed k
+      | affine.fixed k -> (k, k)
       | affine.unknown -> match cells.load b series with
-        | 0 -> affine.unknown
-        | _ -> coupled b left right
+        | 0 -> (0, bounds.most)
+        | _ -> coupled b here left right
   )
 
-// Equal slopes on the same turn cancel modulo 2^32. For nonconstant
-// seeds, compare the expressions on the sole jump into the loop. Never
-// substitute an endpoint of an interval as though it were the seed.
-let coupled : bytes -> (u32, u32, u32) -> (u32, u32, u32) -> affine.distance :=
-  | b left right -> (
+// Subtract the initial expressions and the scaled steps separately.
+// A width rules out using the least seed as though it were the only one.
+let coupled : bytes -> u32 -> (u32, u32, u32) -> (u32, u32, u32) -> (u32, u32) :=
+  | b here left right -> (
     let (a, m, p) := left;
     let (c, n, q) := right;
     let (h, u, i) := lookup b a;
     let (k, v, j) := lookup b c;
+    let step := m * i - n * j;
     match i with
-      | 0            -> affine.unknown
-      | _ when j = 0 -> affine.unknown
-      | _ when h = k -> match m * i - n * j with
-        | 0 -> (
-          let row   := door h;
-          let first := flow.first_value b h + 1;
-          let wa    := width b row (a - first);
-          match bounds.greater wa (width b row (c - first)) with
-            | 0 -> affine.fixed (p + m * cells.load4 b u - q - n * cells.load4 b v)
-            | _ -> on_entry b h left right
-        )
-        | _ -> affine.unknown
-      | _            -> affine.unknown
+      | 0 when j = 0 -> (0, bounds.most)
+      | 0            -> distance b here k step (relative b k a left right)
+      | _ when j = 0 -> distance b here h step (relative b h c left right)
+      | _ when h = k -> (
+        let row   := door h;
+        let first := flow.first_value b h + 1;
+        let wa    := width b row (a - first);
+        let start := match bounds.greater wa (width b row (c - first)) with
+          | 0 -> affine.fixed (p + m * cells.load4 b u - q - n * cells.load4 b v)
+          | _ -> on_entry b h left right;
+        distance b here h step start
+      )
+      | _            -> (0, bounds.most)
   )
+
+// An untracked input might change on every visit. Only a literal or a
+// definition strictly dominating the header can stand for a fixed base.
+let relative :
+  bytes -> u32 -> u32 -> (u32, u32, u32) -> (u32, u32, u32) -> affine.distance :=
+  | b h base left right -> (
+    let fixed := match base with
+      | 0 -> true
+      | _ -> match homes.block b (base - 1) with
+        | owner when owner = h -> false
+        | owner                -> flow.dominates b owner h;
+    match fixed with
+      | false -> affine.unknown
+      | true  -> on_entry b h left right
+  )
+
+// A zero slope cancels even without a trip count. Otherwise start at
+// the first relevant turn modulo 2^32. Only the remaining steps need
+// to fit in one unsigned interval.
+let distance : bytes -> u32 -> u32 -> u32 -> affine.distance -> (u32, u32) :=
+  | b here h step start -> match start with
+    | affine.unknown -> (0, bounds.most)
+    | affine.fixed k -> (
+      let high := cells.load4 b (door h + 16);
+      match step with
+        | 0               -> (k, k)
+        | _ when high = 0 -> (0, bounds.most)
+        | _ -> (
+          let kind := match cells.load4 b (door here + 16) with
+            | at when at = flow.ending b h -> cells.load b (door here + 4)
+            | _                            -> 0;
+          let (first, last) := turns b (door h) high kind;
+          let initial := k + step * first;
+          bounds.span initial initial step 0 (last - first)
+        )
+    )
+
+// A case or default of the guard narrows the range for this block.
+// Without the edge fact include every visit to the header.
+let turns : bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | b row high kind -> match kind with
+    | 1 -> (cells.load4 b (row + 12), high)
+    | 2 -> (0, high - 1)
+    | _ -> (0, high)
 
 // Called only for an edge whose switch still dominates this block.
 // Put the stronger bounds on the same undo stack as other branch facts.
@@ -325,10 +369,13 @@ let {pub} listen : bytes -> u32 -> u32 -> u32 -> u32 :=
         let count := cells.load b (at + 10);
         let start := series + 8 * cells.load b (at + 8);
         match kind with
+          | 0               -> 0
           | _ when high = 0 -> 0
-          | 1 -> learn b at first count start (cells.load4 b (at + 12)) high
-          | 2 -> learn b at first count start 0 (high - 1)
-          | _ -> 0
+          | _ when kind < 3 -> (
+            let (low, last) := turns b at high kind;
+            learn b at first count start low last
+          )
+          | _               -> 0
       )
       | _                             -> 0
   )

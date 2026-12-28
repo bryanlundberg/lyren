@@ -443,10 +443,10 @@ next, add that to [crew.md](../coda/graph/crew.md). For full-dialect
 [key](../coda/graph/memo.lyr) and [remembered.txt](../tests/compiler/coda/graph/remembered.txt).
 [kept.lyr](../tests/compiler/coda/graph/kept.lyr) checks size and relocation.
 
-`ranges` uses a [fixed gap](../coda/graph/bounds.md#scalar-evolution)
-between the seed and limit. In [suite 52](../tests/compiler/coda/graph/README.md#passes)
-`tail -13` takes 55 Wasm steps after the passes, down from 72. Next, bound
-the distance travelled in the body and on exit, including zero turns.
+`ranges` bounds [relative indices](../coda/graph/bounds.md#relative-indices)
+in the body and on exit. In [suite 52](../tests/compiler/coda/graph/README.md#passes)
+`rates -2` takes 45 Wasm steps after the passes, down from 140. Next, try
+limits tested in the other direction. Keep zero turns and wraps distinct.
 
 The [lifter](../coda/lift/README.md) indexes function heads and marks
 loops in the two frame records. The [reader](../coda/lift/image.lyr)

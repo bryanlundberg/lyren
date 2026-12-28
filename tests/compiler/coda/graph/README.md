@@ -494,6 +494,14 @@ With a gap of 11, `slip -12` wraps on its third step and traps on the
 fourth visit. Keep the trap in `moving`, where the limit changes on every
 turn, and the different counts from the two entries in `choice`.
 
+[Relative indices](modules/relative_indices.coda) checks the distance from
+the start and to the end of a slice. In `bytes` each load needs four of
+the twelve bytes. In `rates` the difference grows by two and reaches 11 on
+exit even when the two inputs wrap. In `past` a check that always holds in
+the body can still trap on exit. Keep the checks against a doubling input
+in `drift` and an independent input in `mixed`. In `cross` the differences
+are 3, 1 and -1, so the third unsigned check must trap.
+
 [Lane pairs](modules/lane_pairs.coda) starts two pointers from a common
 base. Check the emitted blocks for a distance of 16 bytes (no alias test)
 and 4 bytes (scalar). In `fork` one switch can supply either distance,

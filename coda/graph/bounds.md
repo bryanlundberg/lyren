@@ -153,6 +153,25 @@ and advances by one up to a limit in `[0, 15]`. A second input starting at
 This removes the check for an index below 60. The load still has the
 memory's own bounds.
 
+### Relative indices
+
+Subtracting two expressions on the same turn gives another progression.
+Its initial value is the difference on entry and its step is the difference
+of the scaled steps. A literal or a value defined strictly above the header
+can also act as the fixed end of a difference. A missing record for a
+header input gives no such guarantee.
+
+Use the same turn interval as for the individual indices. Evaluate the
+difference on the first relevant turn modulo 2^32, then check the steps
+from there to the last turn for wrap. This also covers a single exit
+turn after the inputs have wrapped. Intersect the result with the bounds
+of the subtraction. A range that excludes zero rules out equality, even
+when the difference varies. It still says nothing about unsigned order.
+
+For example, if `i` advances by one and `j` by six, `j - 4*i` advances by
+two. From an initial difference of three, four turns give 3 through 9 in
+the body and 11 on exit. Only the body may drop a check for less than 10.
+
 ## Items of a window
 
 A loop that takes four items a round asks for each of them, and `x` and `n` both
