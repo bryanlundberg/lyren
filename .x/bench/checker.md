@@ -295,3 +295,56 @@ The x86-64 `next_coda` binary grows from 983.3 KiB to 995.0 KiB (limit 1,184 KiB
 all 12,852 tracked `.lyr` files that parse and check, both builds matched byte for byte in
 exit status and output across all 25,704 paired runs (`P` and library modes: 2,064 `P`
 passes, 2,294 library passes, 0 differences).
+
+## Fast paths in `next_groups` and spelling lookups · 2026-12-28
+
+Hot name-resolution and walk helpers in `next_groups` repeated spelling and scope lookups
+multiple times per name and scanned the tree twice for stage marks:
+
+- [spellings.lyr](../../lyren/elaborate/spellings.lyr) and
+  [scope.lyr](../../lyren/elaborate/scope.lyr) move the cache-miss paths of `spelling`,
+  `find_declaration`, and `prelude_head` into separate helpers (`spelling_miss`,
+  `find_declaration_miss`) and pass the node index into `row_in_bucket` without loading
+  row 0 on new entries.
+- [references.lyr](../../lyren/elaborate/references.lyr) and
+  [phases.lyr](../../lyren/elaborate/phases.lyr) resolve locals and unlinked declarations
+  from one spelling read in `referent_name`, guard `member_named` on `pass_calls`, reuse
+  `refer`'s `found` result in `member_found`, dispatch `labels_field` vs `laid_type` once
+  per application, defer `held_call` / `alone` until `stages_read` or `pass_calls` needs
+  it, and fuse `has_code` and `has_stage` into one node scan (`scan_stages`).
+- [needed.lyr](../../lyren/elaborate/needed.lyr) returns early from `note_use` and
+  `note_type` when `needed_rows` is zero or outside `pass_references`;
+  [stable.lyr](../../lyren/elaborate/stable.lyr) guards `lose_name` and `place_within` on
+  `place_count_at = 0` (and `place_reading_at` in `lose_name`); and
+  [groups.lyr](../../lyren/elaborate/groups.lyr) checks `braced b given` before
+  `word_code` in `detach_region`.
+
+Instructions of `next_groups` in millions as x86-64 code, counted by callgrind of valgrind
+3.19 on `ff08a2a66c` alone and with these changes on top. All outputs and exit codes match
+byte for byte:
+
+| Workload | Mode | Input, SHA-256 | Instructions | Change |
+| --- | --- | --- | ---: | ---: |
+| [flat physics engine](../../lyren/examples/realworld/physics/flat_native.lyr) | `W` | `0e50a7ba8740` | 21.32 → 14.86 | −30.3 % |
+| [encoding/json/numbers](../../tests/next/encoding/json/numbers.lyr) | `W` | `5afe80bef235` | 17.74 → 12.52 | −29.5 % |
+| [hash_maps/groups](../../tests/next/hash_maps/groups.lyr) | `W` | `f90cb796978f` | 7.42 → 5.17 | −30.4 % |
+| [havlak](awfy/havlak.lyr) | `W` | `aff99f1671ca` | 6.87 → 4.82 | −29.8 % |
+| [map/few](../../tests/next/map/few.lyr) | `W` | `b13541a17139` | 3.52 → 2.45 | −30.6 % |
+| [heaps/walks](../../tests/next/heaps/walks.lyr) | `W` | `fc28df7900ef` | 2.76 → 1.90 | −31.2 % |
+| [hello](../../tests/next/hello.lyr) (tiny control) | `W` | `ca150e07e7c4` | 0.208 → 0.197 | −5.2 % |
+| [flat physics engine](../../lyren/examples/realworld/physics/flat_native.lyr) | `I` | `9bbefc8c6d41` | 16.74 → 13.13 | −21.6 % |
+| [encoding/json/numbers](../../tests/next/encoding/json/numbers.lyr) | `I` | `abc7a4af21cf` | 14.02 → 11.41 | −18.7 % |
+| [hash_maps/groups](../../tests/next/hash_maps/groups.lyr) | `I` | `da4aa5bd8ccf` | 9.07 → 7.93 | −12.5 % |
+| [havlak](awfy/havlak.lyr) | `I` | `efd2cef96cae` | 4.96 → 3.96 | −20.1 % |
+| [map/few](../../tests/next/map/few.lyr) | `I` | `8d1d44d41bdf` | 4.93 → 4.39 | −10.9 % |
+| [heaps/walks](../../tests/next/heaps/walks.lyr) | `I` | `dc076de7358b` | 3.28 → 2.85 | −12.9 % |
+| [hello](../../tests/next/hello.lyr) (tiny control) | `I` | `8bad5ebffe4b` | 0.253 → 0.247 | −2.6 % |
+
+On the shared `lsp_check` (`C`) workloads, instructions are unchanged to slightly lower
+(−0.00 % to −0.03 % on the six real workloads, +0.03 % on `hello`, all outputs exact). The
+x86-64 `next_groups` binary grows from 163.5 KiB to 166.7 KiB (limit 192 KiB), `lsp_names`
+is 144.9 KiB (limit 192 KiB), and `lsp_check` grows by 80 bytes from 1,238.6 KiB to
+1,238.7 KiB (limit 1,280 KiB). Across all 13,073 tracked `.lyr` files that parse, both
+builds matched byte for byte in exit status and output across all 78,438 paired runs
+(`next_groups` `G`, `W`, `I`, `P` with 7,969 `W` passes, and `lsp_check` `C`, `W`: 0
+differences).

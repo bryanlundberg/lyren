@@ -300,27 +300,105 @@ let written_value : bytes -> u32 -> bool :=
 // which request K of the evaluator takes out of the tree that the generator
 // reads.
 let note_stages : bytes -> bytes -> u32 :=
-  | b e -> (
-    let _ := match has_code b syntax_node_base with
-      | true  -> store_word e code_stage stage_program
-      | false -> 0;
-    match has_stage b syntax_node_base with
-      | true  -> store_word e 28 1
-      | false -> 0
+  | b e -> scan_stages b e syntax_node_base (load_word b 20) false false
+
+// Scan the tree once for both code quotes/splices and comptime stage marks.
+let scan_stages : bytes -> bytes -> u32 -> u32 -> bool -> bool -> u32 :=
+  | b e node last coded staged -> match node < last with
+    | false -> 0
+    | true  -> match node_kind b node with
+      | 8 -> scan_stage_group b e node last coded staged
+      | _ -> scan_stages b e (node + 20) last coded staged
+
+let scan_stage_group : bytes -> bytes -> u32 -> u32 -> bool -> bool -> u32 :=
+  | b e node last coded staged -> (
+    let fact := node_fact b node;
+    let code := match coded with
+      | true  -> true
+      | false -> match fact - stage_unit < 2 with
+        | false -> false
+        | true  -> (
+          let _ := store_word e code_stage stage_program;
+          true
+        );
+    let stage := match staged with
+      | true  -> true
+      | false -> match stage_fact_marks fact with
+        | false -> false
+        | true  -> (
+          let _ := store_word e 28 1;
+          true
+        );
+    match code with
+      | true  -> match stage with
+        | true  -> 0
+        | false -> scan_stages b e (node + 20) last true false
+      | false -> scan_stages b e (node + 20) last false stage
   )
 
-// The unit of code and the code of a splice are both parentheses.
-let has_code : bytes -> u32 -> bool :=
-  | b node -> match true with
-    | _ when opposite (node < load_word b 20) -> false
-    | _ when node_kind b node = tree_group    ->
-      match node_fact b node - stage_unit < 2 with
-        | true  -> true
-        | false -> has_code b (node + 20)
-    | _                                       -> has_code b (node + 20)
+let stage_fact_marks : u32 -> bool :=
+  | fact -> match true with
+    | _ when fact = 0                -> false
+    | _ when fact = type_open        -> false
+    | _ when scope_widest - 1 < fact -> false
+    | _                              -> true
 
-let has_stage : bytes -> u32 -> bool :=
-  | b node -> match true with
-    | _ when opposite (node < load_word b 20) -> false
-    | _ when 0 < stage_mark b node            -> true
-    | _                                       -> has_stage b (node + 20)
+// Look up a name node's binding and declaration from one spelling read.
+let referent_name : bytes -> bytes -> u32 -> u32 :=
+  | b e node -> (
+    let at   := spelling b e node + 4;
+    let word := load_word b at;
+    match scope_floor e < word % 1024 with
+      | true  -> 0
+      | false -> match node_fact b node = name_linked with
+        | true  -> find_declaration b e node
+        | false -> referent_declared b e node at word
+  )
+
+let referent_declared : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b e node at word -> (
+    let asked := name_module b node * 2048 + 1;
+    let known := word / 1024 - asked;
+    match known < 1025 with
+      | true  -> known
+      | false -> find_declaration_miss b e node at word asked
+  )
+
+let member_found : bytes -> u32 -> u32 :=
+  | g found -> (
+    let root := load_word g 32;
+    match true with
+      | _ when opposite (load_word g 28 = pass_calls) -> 0
+      | _ when found = 0 -> 0
+      | _ when opposite (form_of g (found - 1) = form_function) -> 0
+      | _ when in_group g (found - 1) root -> found
+      | _                                  -> 0
+  )
+
+let walk_apply_node : bytes -> bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b e g node returned -> (
+    let head := first_child b node;
+    match node_kind b head with
+      | 26 -> match labels_field b e node with
+        | true  -> (
+          let _ := walk b e g (first_child b head);
+          walk b e g (next_sibling b head)
+        )
+        | false -> walk_apply b e g node returned
+      | _  -> match laid_type b e node with
+        | 0    -> walk_apply b e g node returned
+        | laid -> walk_children b e g laid
+  )
+
+let walk_apply_plain : bytes -> bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b e g node returned -> match stages_read e g with
+    | true  -> (
+      let name := alone b (first_child b (held_call b node));
+      match staged_call b e g name with
+        | 0      -> walk_call   b e g node name returned
+        | staged -> walk_staged b e g node name staged
+    )
+    | false -> match load_word g 28 = pass_calls with
+      | false -> walk_other_call b e g node
+      | true  ->
+        walk_call b e g node (alone b (first_child b (held_call b node))) returned

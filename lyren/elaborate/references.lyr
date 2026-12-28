@@ -52,23 +52,14 @@ let refer_to : bytes -> bytes -> u32 -> u32 -> u32 :=
 let referent : bytes -> bytes -> u32 -> u32 :=
   | b e node -> match node_kind b node = tree_name with
     | false -> 0
-    | true  -> match find_local b e node with
-      | 0 -> find_declaration b e node
-      | _ -> 0
+    | true  -> referent_name b e node
 
 // The function of the group whose calls are being read that a name
 // refers to, plus one, or zero.
 let member_named : bytes -> bytes -> bytes -> u32 -> u32 :=
-  | b e g node -> (
-    let found := referent b e node;
-    let root  := load_word g 32;
-    match true with
-      | _ when opposite (load_word g 28 = pass_calls) -> 0
-      | _ when found = 0 -> 0
-      | _ when opposite (form_of g (found - 1) = form_function) -> 0
-      | _ when in_group g (found - 1) root -> found
-      | _                                  -> 0
-  )
+  | b e g node -> match load_word g 28 = pass_calls with
+    | false -> 0
+    | true  -> member_found g (referent b e node)
 
 // Keep the first use of a member that keeps its group from being
 // certified, see termination.lyr.
@@ -82,7 +73,7 @@ let keep_failure : bytes -> u32 -> u32 :=
 let refer : bytes -> bytes -> bytes -> u32 -> u32 :=
   | b e g node -> (
     let found    := referent b e node;
-    let escaping := 0 < member_named b e g node;
+    let escaping := 0 < member_found g found;
     let pass     := load_word g 28;
     let _        := note_use b e g node;
     match true with
@@ -229,13 +220,7 @@ let walk_node : bytes -> bytes -> bytes -> u32 -> u32 :=
       | 6 when binds_names b node      -> walk_bound b e g node
       | 6 when node_detail b node = 10 -> walk_arrow b e g (first_child b node)
       | 6 when connects b node         -> walk_connected b e g node
-      | 7 when labels_field b e node  -> (
-        let query := first_child b node;
-        let _     := walk b e g (first_child b query);
-        walk b e g (next_sibling b query)
-      )
-      | 7 when 0 < laid_type b e node -> walk_children b e g (laid_type b e node)
-      | 7  -> walk_apply b e g node returned
+      | 7  -> walk_apply_node b e g node returned
       | 8  -> walk_group b e g node returned
       | 9  -> walk_components b e g (first_child b node)
       | 10 -> walk_sequence b e g (first_child b node) (binding_count e) returned
@@ -339,7 +324,6 @@ let walk_children : bytes -> bytes -> bytes -> u32 -> u32 :=
 let walk_apply : bytes -> bytes -> bytes -> u32 -> u32 -> u32 :=
   | b e g node returned -> (
     let head        := first_child b node;
-    let name        := alone b (first_child b (held_call b node));
     let constructor := match returned with
       | 0 -> 0
       | _ -> delaying_constructor b e g head;
@@ -348,13 +332,11 @@ let walk_apply : bytes -> bytes -> bytes -> u32 -> u32 -> u32 :=
       | _ when 0 < next_sibling b (next_sibling b head) -> false
       | _ when 0 < find_local b e head -> false
       | _                              -> referent b e head = 0;
-    let _      := detach_region b e head;
-    let staged := staged_call b e g name;
+    let _ := detach_region b e head;
     match constructor with
-      | 0 when delayed    -> walk_arrow b e g head
-      | 0 when 0 < staged -> walk_staged b e g node name staged
-      | 0                 -> walk_call   b e g node name returned
-      | _                 -> walk_constructed b e g (constructor - 1) head returned
+      | 0 when delayed -> walk_arrow b e g head
+      | 0              -> walk_apply_plain b e g node returned
+      | _              -> walk_constructed b e g (constructor - 1) head returned
   )
 
 // A call of a member of the group whose calls are read records its graph,
