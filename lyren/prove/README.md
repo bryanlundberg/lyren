@@ -83,7 +83,10 @@ end of the type, so it is not one more than `i` until a proof says that the sum 
   itself, and in `(0 ≤ j) ∧ (u32 j & 1 < 1)` it runs only if `j` is not below zero. So
   the facts at the question have to show that an operand of another type fits.
 - `x & y` is at most each operand, `x | y` is at least each one and at most their sum, and
-  `x ^ y` is at most their sum, for unsigned numbers.
+  `x ^ y` is at most their sum, for numbers that are not below zero. All three are not
+  below zero then. If only the mask `k` is proved not to be below zero, `x & k` still
+  lies between 0 and `k`. A numeral is a mask on either side, and another number only as
+  the right operand.
 
 That two values are not equal gives no order, so the search has no use for such a fact. It
 shows the same statement about the same two values, and nothing else.
@@ -126,8 +129,8 @@ one too. Inside a case it splits what the case says and one fact before it, so t
 numbers with two values each have four cases.
 
 An operation on the same two numbers is one step, however often a declaration writes it.
-Only a type without a sign has this, since `mod` and `rem` may differ below zero. Two
-numerals that divide give a numeral.
+`mod` and `rem` may differ below zero, so they are two operations for a type with a sign.
+Two numerals without a sign that divide give a numeral.
 
 ## Limits
 
