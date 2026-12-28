@@ -48,6 +48,10 @@ A step has a number and names earlier steps alone.
   The body of an attempt may stop early and that of a future may never run, so each is a
   block. The reader has one around every expression whose parts do not surely run in
   order and to their end, also around one that it does not know.
+- **The number of a match.** Behind a match that gives a number, one of its arms ran, and
+  the number is that of this arm. The reader writes this as one statement with `∨`, so
+  `xs[match n < 4 with | true -> n | false -> 3]` is a proof by [cases](#cases). What an
+  inner match gives is known in its own arm only.
 - **Questions.** Whether a number is below another one, fits a type or is not zero, and
   whether a statement holds: by what is known there, or by another statement alone.
 
@@ -124,6 +128,9 @@ A fact `a ∨ b` proves a goal that follows from `a` and also from `b`. When not
 shows the goal, the prover tries the latest two facts of this kind, and `¬ (a ∧ b)` is
 one too. Inside a case it splits what the case says and one fact before it, so two
 numbers with two values each have four cases.
+
+The statement about a match is tried only for a number that comes from that match, and
+takes none of the two. So a match elsewhere hides no other case.
 
 An operation on the same two numbers is one step, however often a declaration writes it.
 Only a type without a sign has this, since `mod` and `rem` may differ below zero. Two

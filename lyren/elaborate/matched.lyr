@@ -6,26 +6,36 @@ let env.core.num.(u32)
 let env.s0.mem.(bytes, slack)
 
 // The arms of a match run in order, so an arm runs only where the earlier ones did
-// not match.
+// not match. Behind the match, a number that it gives is that of the arm that ran.
 let read_match : bytes -> bytes -> bytes -> u32 -> u32 :=
   | b e p node -> (
     let subject := first_child b node;
     let step    := read_operand b e p subject;
-    let _       := steps.open_block p;
-    let kept    := keep_current e;
-    let first   := first_child b (next_sibling b subject);
-    let still   := keep_current e;
-    let _       := read_arms b e p first subject step kept still;
-    let _       := set_current e still;
-    let _       := drop_kept e still;
-    let _       := drop_kept e kept;
-    let _       := steps.close_block p;
-    some_value b e p node
+    let made    := some_value b e p node;
+    let number  := match gives_integer b e node with
+      | true  -> made
+      | false -> 0;
+    let _     := steps.open_block p;
+    let kept  := keep_current e;
+    let first := first_child b (next_sibling b subject);
+    let still := keep_current e;
+    let ran   := read_arms b e p first subject step kept still number;
+    let _     := set_current e still;
+    let _     := drop_kept e still;
+    let _     := drop_kept e kept;
+    let _     := steps.close_block p;
+    let _     := match ran with
+      | 0 -> 0
+      | _ -> steps.hold p ran;
+    made
   )
 
-// Each arm starts with what is kept, and still has what no arm so far has changed.
-let read_arms : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | b e p arm subject step kept still -> match arm with
+// Each arm starts with what is kept, and still has what no arm so far has changed. The
+// statement says which of these arms runs and that its value is the number, if there is
+// one. It is zero for a match that gives no number.
+let read_arms :
+  bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b e p arm subject step kept still number -> match arm with
     | 0 -> 0
     | _ -> (
       let _     := set_current e kept;
@@ -42,12 +52,23 @@ let read_arms : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u3
           let _       := steps.hold p holding;
           steps.add_both p fits holding
         );
-      let _ := read_value b e p (last_sibling b (first_child b arm));
-      let _ := steps.close_block p;
-      let _ := steps.fail p taken;
-      let _ := leave_case e told step;
-      let _ := keep_unchanged e still 0;
-      read_arms b e p (next_sibling b arm) subject step kept still
+      let value := read_value b e p (last_sibling b (first_child b arm));
+      let _     := steps.close_block p;
+      let _     := steps.fail p taken;
+      let _     := leave_case e told step;
+      let _     := keep_unchanged e still 0;
+      let later := read_arms b e p (next_sibling b arm) subject step kept still number;
+      match number with
+        | 0 -> 0
+        | _ -> (
+          let here := steps.compare p steps.equal number value |> both_told p taken;
+          match later with
+            | 0 -> here
+            | _ -> (
+              let others := steps.deny p taken |> steps.add_both p later;
+              steps.add_ways p here others number
+            )
+          )
     )
 
 // A pattern that opens a record in a place says what is in its fields. They are places
