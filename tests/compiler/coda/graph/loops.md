@@ -136,3 +136,19 @@ In `forty` the last pair has the same gap as an earlier pair,
 `(194 - 185) * x = (185 - 176) * x`. The table is already full.
 Changing the earlier multiplier 117 to 118 gives 41 distinct tests.
 Keep that loop scalar, as well as `independent` with 55 distinct tests.
+
+## Equal starts
+
+In [in_place](modules/in_place.coda) the two inputs of `together`
+start at the same address. The second load sees the first store.
+The last word of 17 rounds is 4, including the scalar tail.
+[The vector loop](modules/in_place_less.coda) needs no distance test.
+In `update` and `wide` the addresses come from separate arguments.
+Use the vector loop at equal starts but keep the scalar loop for
+distances of one word in either direction.
+
+With zeroed memory, `update 17 0 0` writes 7 over 1 before it reads
+the word back and adds 2. Moving the second address forward by four
+bytes carries each increment into the next round, so the last result
+is 19. Moving the first address forward instead lets the last round
+overwrite the result of the previous one with 1.

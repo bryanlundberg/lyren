@@ -154,9 +154,11 @@ most `4294967295 - i` rounds. Equality with the minimum still admits the loop.
   distance on the first turn holds on every turn. A switch can supply
   different inputs on two edges from one predecessor. Keep the original
   forms in that case. A gap of 1 through 15 bytes in the direction at risk
-  keeps the loop scalar.
-  Check both directions, including zero, if both orders are possible.
-  A gap of 16 needs no test.
+  keeps the loop scalar. Check both directions if both orders are possible.
+  At a gap of zero each pair touches the same word within a round and
+  disjoint words across rounds. The [writer](lanewise.lyr) emits stores
+  in order before the next load or the end of the round, so the same
+  lane still sees the last write. A gap of 16 also needs no test.
 
   Even a variable gap can miss the whole interval. Shift the distances
   at risk to start at zero with the same bias as the generated test.
@@ -166,10 +168,17 @@ most `4294967295 - i` rounds. Equality with the minimum still admits the loop.
   common base subtract the scales first. With no variable term the
   shifted gap itself gives both bounds.
 
-  For example, addresses `4*x` and `20*x` give a gap of `16*x`. After
-  subtracting 1, the least possible word is 15, so one order needs
-  no test. With both orders the gap can be zero and the test stays.
-  A gap of `16 + 32*(x-y)` misses even the interval from -15 to 15.
+  For example, addresses `4*x` and `20*x` give a gap of `16*x`. With
+  either bias the least possible word is 15. It clears the one-way
+  test. With both orders, 15 means equal starts and the next possible
+  word is at least 31. No test is needed in either case.
+
+  For both orders with a smaller minimum, allow equal starts in the
+  generated test only if 15 is possible. All the fixed low bits must
+  be ones, so the maximum must be 2^32 - 1. Conversely, a minimum
+  below 15 with all those bits set fixes at most three bits, and 15
+  has all three set. Thus a multiple of 8 needs the extra comparison.
+  A gap of `17 + 32*(x-y)` can give -15 but cannot give zero.
   Keeping only undecided pairs leaves room for more streams within
   the limits of 40 tests and 16 addresses.
 

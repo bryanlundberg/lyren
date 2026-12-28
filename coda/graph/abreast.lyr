@@ -80,11 +80,15 @@ let buckets       := streams + stream_size * most_streams
 
 // Two streams per test. The third cell holds the order in its low
 // two bits, eight bits of the hash and a six-bit link to an earlier test.
-let {pub} tests := width + 16
+let {pub} tests       := width + 16
 
-let test_size   := 6
+let test_size         := 6
 
-let most_tests  := 40
+let both_orders       := 2
+
+let {pub} allow_equal := 3
+
+let most_tests        := 40
 
 // The first place behind the tables.
 let {pub} table_end := tests + test_size * most_tests
@@ -440,7 +444,7 @@ let each_pair : bytes -> u32 -> u32 -> bool :=
       let there := is_before b x y;
       let back  := is_before b y x;
       let fine  := match true with
-        | _ when both there back -> asks b x y i k 2
+        | _ when both there back -> asks b x y i k both_orders
         | _ when there           -> asks b x y i k 0
         | _ when back            -> asks b y x k i 0
         | _                      -> true;
@@ -458,8 +462,8 @@ let is_before : bytes -> u32 -> u32 -> bool :=
     | first when first < cells.load b (y + 4) -> true
     | _ -> cells.load b (x + 2) < cells.load b (y + 8)
 
-// Shift the unsafe distances to [0, most] for both the proof and the
-// generated test. One order excludes 1..15, both orders exclude -15..15.
+// Shift 1..15 or -15..15 to [0, most]. Equal starts are safe even
+// with both orders. Each lane touches only its own word, in order.
 let {pub} window : u32 -> (u32, u32) :=
   | key -> match key % 4 with
     | 0 -> (4294967295, 14)
@@ -473,9 +477,21 @@ let asks : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> bool :=
     let (low, high) := affine.residues left right bias;
     match true with
       | _ when most < low      -> true
+      // A minimum of 15 leaves only equal starts inside the window.
+      // The next possible distance is at least 16 bytes away.
+      | _ when low = 15        -> true
       | _ when high < most + 1 -> false
-      | _ when cells.load b stream_count = 2 -> note_test b i k ways 0
-      | _ -> share_test b i k ways (affine.gap left right)
+      | _ -> (
+        // With both orders, equality means a shifted gap of 15.
+        // Below 15 the residue can reach it exactly when all fixed
+        // low bits are ones, so the maximum is the all-ones word.
+        let key := match both (ways = both_orders) (high = 4294967295) with
+          | true  -> allow_equal
+          | false -> ways;
+        match cells.load b stream_count with
+          | 2 -> note_test b i k key 0
+          | _ -> share_test b i k key (affine.gap left right)
+      )
   )
 
 let saved : bytes -> u32 -> (u32, u32, u32) :=
