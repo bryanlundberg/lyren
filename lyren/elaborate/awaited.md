@@ -24,7 +24,7 @@ No move and no loan goes back with it. If the input expects a declared sum,
 an option or a result, a local with a different known head is already a type
 error. For example, no choice of `a` makes a text fit `list a`, so the error
 points to the text even while `n` has no type. See
-[INF.APP.029–033 and 097–109](../.x/tests/inference/application/locals.lyr).
+[INF.APP.029–033 and 097–113](../.x/tests/inference/application/locals.lyr).
 
 Parentheses around a partial call keep its arguments together for this check.
 In `(apply pick) (u32 7)`, the last argument selects the `u32` input of
