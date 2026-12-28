@@ -135,21 +135,27 @@ let told_local : bytes -> u32 -> u32 :=
       | false -> 0
   )
 
-// The arguments of a call tell in two rounds, see told_result.
+// The arguments of a call tell in rounds, see told_result.
 let told_round := (
   | other_inputs
   | function_inputs
+  | named_functions
 )
 
 // The result of a call once its arguments have told the inputs that they go to. Two
 // unknowns meet nothing here, see meets_unknown. So, as chapter 42 resumes an argument
 // that waits once a later one has told, an argument for a function input tells after
 // the others: same : a -> a in map same rules meets rule -> b, since rules has told a
-// by then, and gives b as rule. Each argument still tells once.
+// by then, and gives b as rule. One function argument may wait for another after it,
+// as g for f in compose g f does, so a name among them tells once more at the end: in
+// compose same rule_of, same meets b -> c once rule_of has told b. A name reads no
+// argument of its own, and any other argument tells once, so the work stays that of
+// one walk for each round.
 let told_result : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
   | b e f argument depth -> (
     let _ := tell_round b e f argument depth other_inputs;
-    tell_round b e f argument depth function_inputs
+    let _ := tell_round b e f argument depth function_inputs;
+    tell_round b e f argument depth named_functions
   )
 
 // The arguments of one round tell. What the call gives follows the last argument.
@@ -161,7 +167,7 @@ let tell_round : bytes -> bytes -> u32 -> u32 -> u32 -> told_round -> u32 :=
       | _ when opposite (type_kind e t = type_arrow) -> 0
       | _ -> (
         let input := type_first e t;
-        let _     := match in_round e input round with
+        let _     := match in_round b e input argument round with
           | true  -> tell_input b e input argument depth
           | false -> false;
         tell_round b e (type_second e t) (next_sibling b argument) depth round
@@ -169,11 +175,15 @@ let tell_round : bytes -> bytes -> u32 -> u32 -> u32 -> told_round -> u32 :=
   )
 
 // The type that the callee writes for an input says whether it takes a function, and
-// no unknown that the first round solves does, so no argument tells twice.
-let in_round : bytes -> u32 -> told_round -> bool :=
-  | e input round -> match round with
-    | function_inputs -> type_kind e input = type_arrow
+// no unknown that the first round solves does, so no argument changes its round. The
+// last round takes the names among the arguments for function inputs again.
+let in_round : bytes -> bytes -> u32 -> u32 -> told_round -> bool :=
+  | b e input argument round -> match round with
     | other_inputs    -> opposite (type_kind e input = type_arrow)
+    | function_inputs -> type_kind e input = type_arrow
+    | named_functions -> match type_kind e input = type_arrow with
+      | true  -> node_kind b (unwrapped b argument) = tree_name
+      | false -> false
 
 // What an argument tells meets the input that it goes to. A clause value tells what it
 // gives, see tell_result.
