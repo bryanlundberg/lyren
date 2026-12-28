@@ -5,13 +5,15 @@
 // A program lists both without the dashes. After -- every argument is an operand, and
 // so is - alone. Letters do not combine: -ab is one option with the name ab.
 let env.core.(
+  array.(slice),
   effect.(fail),
   failure.(oom),
   mem.(alloc, ref),
+  num.(u32),
   option.(none, option, some),
-  text.(str, string),
+  text.(bytes, str, string),
 )
-let env.std.(list, list.(cons, list, nil), text)
+let env.std.(list, list.(cons, list, nil), result)
 
 // An option that a program knows. option is the name of another type, so this is flag.
 let {pub} flag := (
@@ -50,25 +52,42 @@ let stepped :
   ref (list flag) -> list str -> list item ->
     list item / alloc, fail oom, fail problem :=
   | _ nil done -> done
-  | options (cons (first, rest)) done -> match shape_of first with
-    | word        -> stepped options rest (cons (operand first, done))
-    | only_dashes -> list.fold kept done rest
-    | plain name -> (
+  | options (cons (first, rest)) done -> match dashes (str.bytes first) with
+    | 0 -> stepped options rest (cons (operand first, done))
+    | 2 when str.len first = 2 -> list.fold kept done rest
+    | start -> (
+      let end := equals_at start (str.bytes first);
+      // The dashes and the first equals sign are ASCII, so both cuts are valid.
+      let name := str.slice start end first |> result.or_value "";
       match use_of name options with
-        | not_listed   -> refused name unknown
+        | not_listed -> refused name unknown
+        | stands_alone when end < str.len first -> refused name extra_value
         | stands_alone -> stepped options rest (with_option name "" done)
-        | needs_value  -> (
-          match rest with
-            | nil                 -> refused name no_value
-            | cons (value, after) -> stepped options after (with_option name value done)
+        | needs_value when end < str.len first -> (
+          let value := str.slice (end + 1) (str.len first) first |> result.or_value "";
+          stepped options rest (with_option name value done)
         )
+        | needs_value -> match rest with
+          | nil                 -> refused name no_value
+          | cons (value, after) -> stepped options after (with_option name value done)
     )
-    | assigned (name, value) -> (
-      match use_of name options with
-        | not_listed   -> refused name unknown
-        | stands_alone -> refused name extra_value
-        | needs_value  -> stepped options rest (with_option name value done)
-    )
+
+// A dash alone is an operand. A third dash belongs to the name.
+let dashes : bytes -> u32 :=
+  | data when 1 < slice.len data ∧ (data[0] = 45) -> (
+    match data[1] with
+      | 45 -> 2
+      | _  -> 1
+  )
+  | _                                             -> 0
+
+let equals_at : u32 -> bytes -> u32 :=
+  | at data when at < slice.len data -> (
+    match data[at] with
+      | 61 -> at
+      | _  -> equals_at (at + 1) data
+  )
+  | at _ -> at
 
 let with_option : str -> str -> list item -> list item / alloc, fail oom :=
   | name value done -> cons (given (name, value), done)
@@ -80,28 +99,6 @@ let refused : str -> flaw -> list item / fail problem :=
 let kept : list item -> str -> list item / alloc, fail oom :=
   | done argument -> cons (operand argument, done)
 
-// How an argument is written.
-let shape := (
-  | word
-  | only_dashes
-  | plain    str
-  | assigned (str, str)
-)
-
-// A dash alone is a word, which often stands for the input.
-let shape_of : str -> shape :=
-  | argument when str.len argument < 2 -> word
-  | argument -> match (text.drop_start "--" argument, text.drop_start "-" argument) with
-    | (some body, _) when str.len body < 1 -> only_dashes
-    | (some body, _)    -> named body
-    | (none, some body) -> named body
-    | (none, none)      -> word
-
-let named : str -> shape :=
-  | body -> match text.cut "=" body with
-    | some (name, value) -> assigned (name, value)
-    | none               -> plain body
-
 let use := (
   | not_listed
   | stands_alone
@@ -110,9 +107,10 @@ let use := (
 
 let use_of : str -> ref (list flag) -> use :=
   | _ nil -> not_listed
-  | name (cons (switch  listed, _)) when listed = name -> stands_alone
-  | name (cons (setting listed, _)) when listed = name -> needs_value
-  | name (cons (_, later)) -> use_of name later
+  | name (cons (first, later)) -> match first with
+    | switch listed when listed = name  -> stands_alone
+    | setting listed when listed = name -> needs_value
+    | _                                 -> use_of name later
 
 // The value of the last option with a name, so that a later argument wins over an
 // earlier one. A switch has the empty text.
