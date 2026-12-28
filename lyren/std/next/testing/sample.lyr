@@ -185,16 +185,10 @@ let misses :
     let quiet : bool -> (
       () -> () / (missed, note, draw, e)
     ) -> bool / alloc, state r, e :=
-      | _ (missed _ k)   -> k true  ()
-      | found (note _ k) -> k found ()
-      | found (draw most one k) -> k found (
-        record (
-          match fresh with
-            | true  -> fresh_number most one seed
-            | false -> vector.len made |> planned most plan
-        ) made
-      )
-      | found _ -> found;
+      | _ (missed _ k)          -> k true  ()
+      | found (note _ k)        -> k found ()
+      | found (draw most one k) -> k found (answer most one fresh seed plan made)
+      | found _                 -> found;
     with (quiet false) (body ())
   )
 
@@ -381,41 +375,46 @@ let planned : u64 -> ref (vector u64) -> u32 -> u64 :=
     | n when n < most -> n
     | _               -> most
 
-// A full row keeps answering zero, as replay will beyond the recorded prefix.
-let record : u64 -> mut {r} (vector u64) -> u64 / alloc, state r :=
-  | n made -> match vector.push n made with
-    | ok _  -> n
-    | err _ -> 0
-
 let step : u64 := 0x9e3779b97f4a7c15
 
 // One in eight numbers is the first, the second, the last or the one before it, since
 // that is where a program goes wrong. Three in eight have any count of digits, and so
 // are often small, and the others are each as likely as any other. Few numbers need
 // none of this.
-// Even a draw with only one possible answer advances the seed once.
-let fresh_number : u64 -> u32 -> mut {r} u64 -> u64 / state r :=
-  | most one seed -> (
-    let next := seed + step;
-    seed := next;
-    match one with
-      | 0 -> (
-        let word := hash.mix next;
-        match word >> 61 with
-          | _ when most < 16 -> within most word
-          | 0                -> edge most (word & 3)
-          | n when n < 4 -> within most (hash.mix word >> (some_digits most word & 63))
-          | _ -> within most ((word & 0x1fffffffffffffff) | (hash.mix word << 61))
-      )
-      | 1 -> 0
-      | _ when most = 0 -> 0
-      | weight -> (
-        let word := hash.mix next;
-        match mod (u32 (word >> 32)) weight with
-          | 0               -> 0
-          | _ when most = 1 -> 1
-          | _               -> 1 + mod (hash.mix word) most
-      )
+// A fresh draw advances the seed once even when its answer must be zero.
+// Both paths record the answer or give zero if the row has no room for it.
+let answer :
+  u64 -> u32 -> bool -> mut {r} u64 -> ref (vector u64) -> mut {r} (vector u64) ->
+    u64 / alloc, state r :=
+  | most one fresh seed plan made -> (
+    let n := match fresh with
+      | false -> vector.len made |> planned most plan
+      | true  -> (
+        let next := seed + step;
+        seed := next;
+        match one with
+          | 0 -> (
+            let word := hash.mix next;
+            match word >> 61 with
+              | _ when most < 16 -> within most word
+              | 0                -> edge most (word & 3)
+              | n when n < 4 ->
+                within most (hash.mix word >> (some_digits most word & 63))
+              | _ -> within most ((word & 0x1fffffffffffffff) | (hash.mix word << 61))
+          )
+          | 1 -> 0
+          | _ when most = 0 -> 0
+          | weight -> (
+            let word := hash.mix next;
+            match mod (u32 (word >> 32)) weight with
+              | 0               -> 0
+              | _ when most = 1 -> 1
+              | _               -> 1 + mod (hash.mix word) most
+          )
+      );
+    match vector.push n made with
+      | ok _  -> n
+      | err _ -> 0
   )
 
 // How far to the right a word goes that keeps as many digits as a number up to this one
