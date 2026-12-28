@@ -552,6 +552,7 @@ For a wait while a lock is held, `waits_here`, `waits_given` and `waits_kept` na
 holder, by whether the declaration took a lock itself, was given the guard or neither,
 see [barred.lyr](barred.lyr).
 The `relock_` words give a lock that is locked again and what still holds it.
+`cell_copy`, `mutex_copy` and `rw_copy` give the type that a `get` would copy.
 
 For [regions](regions.md), `unclear_region` records which lifetime the checker
 cannot establish. For instance `unsupported region@33 local_arena` tells the
