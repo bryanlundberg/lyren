@@ -38,8 +38,10 @@ let open_imports : bytes -> u32 -> u32 -> u32 :=
       | no_import     -> 0
       | single_import -> open_imports b (next_sibling b node) header
       | nested_import first -> (
-        let path := first_child b (bound_pattern b node);
-        let _    := import_each b node path first;
+        let select := bound_pattern b node;
+        let path   := first_child b select;
+        let _      := spare_nodes b path select;
+        let _      := import_each b node path first;
         open_imports b node header
       )
 
@@ -127,15 +129,38 @@ let holds_modules : bytes -> u32 -> bool :=
     | _ when first_part b path 3 (packed 115 116 100 0) -> true
     | _ -> first_part b path 4 (packed 100 101 112 115)
 
+// The nodes that only held the list together become nodes of its imports, and the last
+// import takes the path itself. So a list needs as many nodes as the imports that it means.
+// Until then the path has the spare nodes as its siblings.
+let spare_nodes : bytes -> u32 -> u32 -> u32 :=
+  | b path select -> (
+    let group := next_sibling b path;
+    let inner := first_child b group;
+    match node_kind b inner = tree_tuple with
+      | true  -> (
+        let _ := store_word b (group + 16) inner;
+        store_word b (inner + 16) select
+      )
+      | false -> store_word b (group + 16) select
+  )
+
+let reuse_node : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b path kind detail start end -> match next_sibling b path with
+    | 0     -> new_node b kind detail start end
+    | spare -> (
+      let _ := store_word b (path + 16) (next_sibling b spare);
+      write_node b spare kind detail start end
+    )
+
 // The declaration takes the first element, and a new one behind it each of the others.
 let import_each : bytes -> u32 -> u32 -> u32 -> u32 :=
   | b declaration path element -> (
     let later := next_sibling b element;
     let _     := store_word b (element + 16) 0;
-    let _     := bind_import b declaration (import_of b path element);
+    let _     := bind_import b declaration (import_of b path later element);
     match later with
       | 0 -> 0
-      | _ -> import_each b (declared_again b declaration) path later
+      | _ -> import_each b (declared_again b path declaration) path later
   )
 
 let bind_import : bytes -> u32 -> u32 -> u32 :=
@@ -150,10 +175,10 @@ let bind_import : bytes -> u32 -> u32 -> u32 :=
   )
 
 // A declaration behind this one with the same scope, which binds nothing yet.
-let declared_again : bytes -> u32 -> u32 :=
-  | b declaration -> (
+let declared_again : bytes -> u32 -> u32 -> u32 :=
+  | b path declaration -> (
     let start := node_start b declaration;
-    let made  := new_node b tree_declaration 0 start (node_end b declaration);
+    let made  := reuse_node b path tree_declaration 0 start (node_end b declaration);
     let head  := first_child b declaration;
     let _     := link_after b made (next_sibling b declaration);
     let _     := link_after b declaration made;
@@ -162,39 +187,42 @@ let declared_again : bytes -> u32 -> u32 :=
       | false -> made
   )
 
-// The import that stands for an element behind a path.
-let import_of : bytes -> u32 -> u32 -> u32 :=
-  | b path element -> match true with
-    | _ when node_kind b element = tree_select     -> put_behind b path element
-    | _ when node_kind b element = tree_assignment -> list_behind b path element
-    | _ when holds_modules b path -> put_behind b path element
-    | _                           -> list_behind b path element
+// The import that stands for an element behind a path, with the element after it.
+let import_of : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b path later element -> match true with
+    | _ when node_kind b element = tree_select     -> put_behind b path later element
+    | _ when node_kind b element = tree_assignment -> list_behind b path later element
+    | _ when holds_modules b path -> put_behind b path later element
+    | _                           -> list_behind b path later element
 
 // The path a.b behind env.core is env.core.a.b. The names stay the nodes that they are.
-let put_behind : bytes -> u32 -> u32 -> u32 :=
-  | b path node -> match node_kind b node = tree_select with
-    | false -> select_from b path node
+let put_behind : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b path later node -> match node_kind b node = tree_select with
+    | false -> select_from b path later node
     | true  -> (
       let front  := first_child b node;
       let member := next_sibling b front;
       let _      := store_word b (front + 16) 0;
-      let whole  := put_behind b path front;
+      let whole  := put_behind b path later front;
       let _      := link_after b whole member;
       adopt b node whole
     )
 
-let list_behind : bytes -> u32 -> u32 -> u32 :=
-  | b path element -> (
+let list_behind : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b path later element -> (
     let start := node_start b element;
-    let group := new_node b tree_group 40 start (node_end b element);
-    select_from b path (adopt b group element)
+    let group := reuse_node b path tree_group 40 start (node_end b element);
+    select_from b path later (adopt b group element)
   )
 
-let select_from : bytes -> u32 -> u32 -> u32 :=
-  | b path member -> (
-    let front  := copy_tree b path;
-    let _      := link_after b front member;
-    let select := new_node b tree_select 46 (node_start b member) (node_end b member);
+let select_from : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b path later member -> (
+    let start  := node_start b member;
+    let select := reuse_node b path tree_select 46 start (node_end b member);
+    let front  := match later with
+      | 0 -> path
+      | _ -> copy_tree b path;
+    let _ := link_after b front member;
     adopt b select front
   )
 
