@@ -209,15 +209,17 @@ let takes_inputs : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> bool :=
   )
 
 // The type of a place for the function that node gave where nothing tells an arrow, as
-// for the first element of [inc, double]. An open function tells none.
+// for the first element of [inc, double]. A function that stays open only on plain
+// arrow inputs takes the stored type of each such input, so higher-order functions can
+// stand in an inferred array, match, tuple or option.
 let place_for : bytes -> bytes -> u32 -> u32 -> u32 :=
   | g b ty at -> (
-    let known := known_function g b ty at;
-    let code  := shape_code g known;
+    let known := stored_function g b (known_function g b ty at) at;
     match true with
       | _ when generation_failed g       -> 0
       | _ when opposite (chosen g known) -> lacking g lacking_instance at
       | _ -> (
+        let code  := shape_code g known;
         let row   := instance_row g (code - 1);
         let first := first_input g b code;
         let next  := input_after b first (supplied_count g known);
@@ -232,6 +234,50 @@ let place_for : bytes -> bytes -> u32 -> u32 -> u32 :=
         stored_type g (count + 1) at
       )
   )
+
+// Instantiate a resolved function whose remaining open inputs are plain arrows by
+// giving each such input the stored type of its arrow. Multi-clause overload sets and
+// polymorphic arrow inputs stay open.
+let stored_function : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | g b ty at -> match true with
+    | _ when generation_failed g -> 0
+    | _ when chosen g ty         -> ty
+    | _ when open_set g b ty     -> 0
+    | _ -> (
+      let code  := shape_code g ty;
+      let own   := filled_row g code ty at;
+      let first := first_input g b code;
+      let next  := input_after b first (supplied_count g ty);
+      match own with
+        | 0 -> 0
+        | _ -> match fill_stored_inputs g b own next at with
+          | false -> drop_row g own * 0
+          | true  -> settle_function g b ty own at
+    )
+
+let fill_stored_inputs : bytes -> bytes -> u32 -> u32 -> u32 -> bool :=
+  | g b own pattern at -> match true with
+    | _ when generation_failed g -> false
+    | _ when pattern = 0         -> true
+    | _ -> (
+      let written := input_written b pattern;
+      let arrow   := aliased_arrow g b written;
+      let filled  := match true with
+        | _ when arrow = 0 -> true
+        | _ when 0 < kept_type g b own (pattern + 1) -> true
+        | _ when binds_parameter b arrow             -> false
+        | _ -> (
+          let outer := enter_row g own;
+          let ty    := stored_arrow g b arrow lacking_expression;
+          let _     := enter_row g outer;
+          match generation_failed g with
+            | true  -> false
+            | false -> fill_row g (row_record own) (pattern + 1) ty at 0
+        );
+      match filled with
+        | false -> false
+        | true  -> fill_stored_inputs g b own (next_sibling b pattern) at
+    )
 
 let keep_inputs_of : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | g b row pattern count at -> match pattern with
