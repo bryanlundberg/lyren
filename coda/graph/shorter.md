@@ -9,7 +9,7 @@ one also if it finds nothing else in it.
 | Test | Becomes |
 | --- | --- |
 | A switch on `x = 0` or `x <> 0`, a word, with the one case 0 or 1 | A switch on x with the one case 0. The edges change sides where the comparison and the case say the opposite |
-| A switch on `t = 1` or `t <> 1`, where t is itself a comparison of words or floats, with the one case 0 or 1 | A switch on t with the one case 0, with the edges on the sides that they need |
+| A switch on `t = 1`, `t <> 1` or `t xor 1`, where t is itself a comparison of words or floats, with the one case 0 or 1 | A switch on t with the one case 0, with the edges on the sides that they need |
 | `x + n < k` in 64 bits, for a word x and literals n and k that a word can hold, where n is at most k | `x < k - n` in 32 bits |
 | `x / n < k` for words without a sign and literals n and k whose product is a word | `x < k * n` |
 
@@ -25,6 +25,7 @@ C0 writes the first for a `match` on a `bool`, and the [lifter](../lift/README.m
 second for the last byte of a word. The third asks whether so many frames still have
 room. A comparison in front of a switch needs no
 register then, and `ranges` learns something about x.
+[next_coda](../../lyren/coda/README.md) writes `x ≤ y` as `(y < x) xor 1`.
 
 S0 has no operator on bits. Its programs write the [first four](../../lyren/generate/bits.lyr)
 as sums and products, and the [lifter](../lift/README.md) knows the `and` and the

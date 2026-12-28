@@ -18,6 +18,18 @@ millions of instructions are the least of 5 runs of [Are We Fast Yet](awfy/READM
 
 The other ten differ by at most 0.15 percent, and all print the same as before.
 
+## Comparisons turned round · 2026-12-28
+
+`shorter` also looks through `t xor 1`, which [next_coda](../../lyren/coda/README.md) writes for
+`x ≤ y`. It does not take these programs with the text that they print, so here `main` gives the
+number. An Apple silicon Mac, one lowerer, the least of 5 runs, in millions of instructions:
+
+| Program | Before | After |
+| --- | ---: | ---: |
+| `sieve` | 1,288.8 | 1,188.6 |
+
+`bounce` and `nbody` have no such comparison in a loop and stay the same.
+
 ## Bits of floats on x86-64 · 2026-12-28
 
 The lowerer of `cc3ddd057` and the same with

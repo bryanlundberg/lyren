@@ -15,55 +15,73 @@ let env.package.graph.packed
 
 let equal := words.first_comparison
 
-// What a switch looks at: its operand, or the value that the operand compares with
-// zero. The place is the one where the code names that value. If the comparison and
-// the case say the opposite, the two edges change sides. A comparison that the operand
-// compares with one is such a value, too, and then everything is the other way round.
+// What a switch looks at: its operand, or the value that the operand asks about. The place
+// is the one where the code names that value. If the operand and the case say the
+// opposite, the two edges change sides.
 let {pub} subject := (
   | itself
   | compared u32
   | opposite u32
 )
 
-// The comparison gives 1 or 0, so the only case has one of these.
+// The operand gives 1 or 0, so the only case has one of these.
 let {pub} subject_of : bytes -> u32 -> subject :=
   | b at -> match cells.load b (at + 4) with
     | 1 -> (
       let test := cells.load b (at + 2) |> stand.resolve b |> pair_at b;
-      let x    := beside_zero b test;
-      match cells.load4 b (at + 6) with
-        | _ when x = 0 -> beside_one b test |> decided b at test
-        | 0 -> match says_zero b test with
-          | true  -> opposite x
-          | false -> compared x
-        | 1 -> match says_zero b test with
-          | true  -> compared x
-          | false -> opposite x
-        | _ -> itself
+      let one  := cells.load4 b (at + 6);
+      match question_of b test with
+        | no_question -> itself
+        | if_zero x   -> match one with
+          | 0 -> opposite x
+          | 1 -> compared x
+          | _ -> itself
+        | if_other x  -> match one with
+          | 0 -> compared x
+          | 1 -> opposite x
+          | _ -> itself
     )
     | _ -> itself
 
-let decided : bytes -> u32 -> u32 -> u32 -> subject :=
-  | b at test x -> match cells.load4 b (at + 6) with
-    | _ when x = 0 -> itself
-    | 0 -> match says_zero b test with
-      | true  -> compared x
-      | false -> opposite x
-    | 1 -> match says_zero b test with
-      | true  -> opposite x
-      | false -> compared x
-    | _ -> itself
+// When an operation gives 1 and not 0: if the value at a place is zero, or if it is any
+// other. A comparison with zero asks this. One with 1, and the exclusive or with 1, ask it
+// about a value that is itself 1 or 0.
+let question := (
+  | no_question
+  | if_zero  u32
+  | if_other u32
+)
 
-// The place of the other operand if a comparison is compared with one, or else 0.
-let beside_one : bytes -> u32 -> u32 :=
+// The type of a word of 32 bits is 0, so its operations have no more than their number.
+let question_of : bytes -> u32 -> question :=
   | b at -> match at with
-    | 0 -> 0
-    | _ when 1 < code.operation b at - equal -> 0
-    | _ when 0 < code.type b at              -> 0
-    | _ when is_one b (at + 4) -> match gives_bit b (at + 2) with
+    | 0 -> no_question
+    | _ -> match cells.load b at with
+      | 10 -> beside_one b at |> asks_zero
+      | 14 -> match beside_zero b at with
+        | 0 -> beside_one b at |> asks_other
+        | x -> if_zero x
+      | 15 -> match beside_zero b at with
+        | 0 -> beside_one b at |> asks_zero
+        | x -> if_other x
+      | _  -> no_question
+
+let asks_zero : u32 -> question :=
+  | 0 -> no_question
+  | x -> if_zero x
+
+let asks_other : u32 -> question :=
+  | 0 -> no_question
+  | x -> if_other x
+
+// The place of the other operand if the second one is 1 and this is itself 1 or 0, or
+// else 0.
+let beside_one : bytes -> u32 -> u32 :=
+  | b at -> match is_one b (at + 4) with
+    | false -> 0
+    | true  -> match gives_bit b (at + 2) with
       | true  -> at + 2
       | false -> 0
-    | _                        -> 0
 
 let is_one : bytes -> u32 -> bool :=
   | b place -> match small b place with
@@ -111,18 +129,13 @@ let {pub} gives_way : bytes -> u32 -> u32 -> bool :=
 let {pub} is_test : u32 -> bool :=
   | cell -> cell % 256 - equal < 4
 
-let says_zero : bytes -> u32 -> bool :=
-  | b at -> code.operation b at = equal
-
-// The place of the other operand if a word is compared with zero, or else 0.
+// The place of the other operand if one of them is zero, or else 0.
 let beside_zero : bytes -> u32 -> u32 :=
-  | b at -> match at with
-    | 0 -> 0
-    | _ when 1 < code.operation b at - equal -> 0
-    | _ when 0 < code.type b at              -> 0
-    | _ when is_zero b (at + 4)              -> at + 2
-    | _ when is_zero b (at + 2)              -> at + 4
-    | _                                      -> 0
+  | b at -> match is_zero b (at + 4) with
+    | true  -> at + 2
+    | false -> match is_zero b (at + 2) with
+      | true  -> at + 4
+      | false -> 0
 
 let is_zero : bytes -> u32 -> bool :=
   | b place -> (
