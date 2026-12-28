@@ -166,17 +166,41 @@ and a `fork` of a function without one is `unsupported sync`. Few places give an
   since the declaration does not show what a value holds there. Where a type parameter
   stands for the function, the argument of the type tells.
 
-Each argument is checked against arrows of its own, so one call says nothing of another
-one (EFF.TASK.851). A place or a cell that a function is lent may hold another function
-after the call, so there nobody can tell.
+One call says nothing of another one (EFF.TASK.851), and what a function meets in an
+array, in two arms or in the arguments of a generic function says nothing of it
+elsewhere. So an unknown takes arrows of its own for the functions that it stands for,
+and so does the result of a call.
+
+A callee may put another function into a place that it is lent. The end of the call
+then tells the worst answer of what the body writes there and of what all arguments
+keep. Only the call of a declared function by its name can tell that. After any other
+one, or if the place went into a prefix, nobody can tell. The same holds for two places
+of functions whose types have to agree both ways, since they may be one place.
 
 A function may send its input to a task. Then each argument has to cross, also as a part
-of a tuple. The verdict stands at the name of that function. Every argument leaves a
+of a tuple. The verdict stands at the name of that function. An argument leaves a
 link from the input to where it came from, since a function of a recursive group may
 turn out to send it later. Which input goes with a function or a future that was made
 here is not told apart, so all go that were captured, passed on or named. An input that
 only runs here stays free. The attacks named `task_` in
 [tests/soundness/ownership](../../tests/soundness/ownership) show both sides.
+
+A function that sends its input may itself go where a type parameter stands for that
+input, as `start` does in `apply start calm` for
+`apply : (a -> b / async) -> a -> b / async`. But it is `unsupported sync` as the
+argument for a written type like `(() -> u32) -> u32`, or in a field with one. Such a
+type does not say that the input is sent, so whoever calls the function there would not
+know what has to cross. So the same call is refused for
+`apply : ((() -> a) -> a / async) -> (() -> a) -> a / async`, although nothing is wrong
+with it.
+
+This has to be cheap, since a library calls functions with functions all the time. A
+declared function that is checked, with no recursive group open around the call, has
+told what becomes of its inputs. A call of it by its name makes no type for a function
+that it takes and leaves no link. [slots.lyr](slots.lyr) uses the arrow of the input
+itself while it checks the argument. Before that,
+[walks.lyr](../../tests/next/sorted_maps/walks.lyr) took 32,910 types and passed the
+limit. It takes 31,844 now, and 31,641 without any of these rules.
 
 A written `future t` does not tell what it keeps. So it never crosses, whatever a call
 gives for it, and each call that takes one may still await it here.

@@ -1,0 +1,158 @@
+// Places of functions that a call is lent, see slots.lyr. The callee may put another
+// function there. The end of the call then tells what may be in the place: whatever the
+// body writes and whatever an argument brought.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes)
+
+// Whether others may write what a value of this kind leads to: an exclusive loan, a
+// cell, a mutex, its guard and a lock.
+let written_elsewhere : u32 -> bool :=
+  | kind -> match kind with
+    | 9  -> true
+    | 15 -> true
+    | 68 -> true
+    | 69 -> true
+    | 77 -> true
+    | _  -> false
+
+let lends_functions : bytes -> u32 -> bool :=
+  | e callee -> (
+    let t := resolve e callee;
+    match true with
+      | _ when opposite (is_arrow e t) -> false
+      | _ when holds_place e (resolve e (type_first e t)) -> true
+      | _ -> lends_functions e (type_second e t)
+  )
+
+// Whether a value of this type leads to a place that a function may be written to.
+let holds_place : bytes -> u32 -> bool :=
+  | e t -> (
+    let kind := type_kind e t;
+    match true with
+      | _ when written_elsewhere kind     -> opposite (shows_none e t a_function)
+      | _ when kind = type_arrow          -> false
+      | _ when opposite (holds_part kind) -> false
+      | _ when type_first e t = 0         -> false
+      | _ when opposite (branch e 0)      -> true
+      | _ -> (
+        let first := holds_place e (resolve e (type_first e t));
+        let _     := ascend e 0;
+        match first with
+          | true  -> true
+          | false -> match holds_second kind with
+            | true  -> holds_place e (resolve e (type_second e t))
+            | false -> false
+      )
+  )
+
+// The argument is a place that a settled callee is lent. Where a name of this function
+// leads there, the end of the call tells what may be in it. Any other place cannot tell.
+let claim_place : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b e domain argument -> (
+    let lends := match true with
+      | _ when held_so e < call_brings     -> false
+      | _ when place_root b e argument = 0 -> false
+      | _                                  -> holds_place e (resolve e domain);
+    match lends with
+      | true  -> store_word e crossing_lends 1
+      | false -> store_word e crossing_lends 0
+  )
+
+// The local that a place is a part of, counted from one, or zero.
+let place_root : bytes -> bytes -> u32 -> u32 :=
+  | b e argument -> (
+    let place := projected_place b e (unwrapped b argument);
+    match node_kind b place = tree_name with
+      | true  -> find_local b e place
+      | false -> 0
+  )
+
+// What this argument brings to the places that the callee is lent: what it keeps, or
+// for such a place what is there and what the body writes.
+let bring_answer : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b e domain slots argument -> match held_so e / call_brings with
+    | 0 -> 0
+    | before -> (
+      let answer := match holds_place e (resolve e domain) with
+        | false -> answer_of e slots
+        | true  -> match place_root b e argument with
+          | 0    -> captures_untold
+          | root -> (
+            let held := answer_of e (binding_type e (root - 1));
+            worse_captures held (answer_of e domain)
+          );
+      let after := either_captures before answer;
+      hold_so e (held_so e % call_brings + after * call_brings)
+    )
+
+// A place of functions that the callee was lent may hold what any argument brought. A
+// prefix has yet to get the others.
+let settle_places : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b e callee argument -> (
+    let held := held_so e / call_brings;
+    match held with
+      | 0 -> 0
+      | _ when leaves_inputs b e callee argument ->
+        tell_places b e callee argument captures_untold
+      | 3 -> 0
+      | _ -> tell_places b e callee argument held
+  )
+
+let leaves_inputs : bytes -> bytes -> u32 -> u32 -> bool :=
+  | b e callee argument -> (
+    let t := resolve e callee;
+    match true with
+      | _ when opposite (is_arrow e t) -> false
+      | _ when argument = 0            -> true
+      | _ -> leaves_inputs b e (type_second e t) (next_sibling b argument)
+  )
+
+let tell_places : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b e callee argument answer -> (
+    let t := resolve e callee;
+    match true with
+      | _ when argument = 0            -> 0
+      | _ when opposite (is_arrow e t) -> 0
+      | _ -> (
+        let root := match holds_place e (resolve e (type_first e t)) with
+          | false -> 0
+          | true  -> place_root b e argument;
+        let _ := match root with
+          | 0 -> 0
+          | _ -> tell_place e (type_first e t) (binding_type e (root - 1)) answer;
+        tell_places b e (type_second e t) (next_sibling b argument) answer
+      )
+  )
+
+// Where a type parameter of the callee stands for the type of the place itself, each
+// value that may go there has told that type already.
+let tell_place : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | e domain place answer -> (
+    let lent  := resolve e (type_first e (resolve e domain));
+    let whole := resolve e place;
+    let part  := match type_kind e whole - type_ref < 2 with
+      | true  -> resolve e (type_first e whole)
+      | false -> whole;
+    match lent = part with
+      | true  -> 0
+      | false -> tell_within e whole answer
+  )
+
+let tell_within : bytes -> u32 -> u32 -> u32 :=
+  | e ty answer -> (
+    let t    := resolve e ty;
+    let kind := type_kind e t;
+    match true with
+      | _ when kind = type_arrow          -> tell_function e t answer
+      | _ when opposite (holds_part kind) -> 0
+      | _ when type_first e t = 0         -> 0
+      | _ when opposite (branch e 0)      -> 0
+      | _ -> (
+        let _ := tell_within e (type_first e t) answer;
+        let _ := ascend e 0;
+        match holds_second kind with
+          | true  -> tell_within e (type_second e t) answer
+          | false -> 0
+      )
+  )

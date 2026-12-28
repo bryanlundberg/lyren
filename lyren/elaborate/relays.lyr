@@ -7,22 +7,25 @@
 // task. The input of a function may get there in three ways: its own body forks it, it
 // is the argument of a function that sends its input, or a function or a future that
 // holds it goes. The callee may still be open, as in a recursive group, so each
-// argument leaves a link, which send_function follows.
+// argument leaves a link, which walk_links follows.
 let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
 let env.s0.mem.(bytes, get, put)
 
-// What stands in the second word of a link for a number of the first, see
-// crossing_links.
-let links_made := 16
+// Whatever this declaration makes, where a value may hold any of its inputs. Numbers
+// below this one are answers.
+let source_here := 16
 
 let link_sent : bytes -> u32 -> u32 -> u32 -> u32 :=
   | e goes along at ->
     store_word e crossing_links
       (new_type e (at * 256) goes along (load_word e crossing_links) at)
 
-let making_here : bytes -> u32 :=
-  | e -> load_word e elaborate_decl_now % raised_loan
+// The record that stands in links for whatever this declaration makes. It is no type.
+let made_here : bytes -> u32 :=
+  | e -> match load_word e crossing_made with
+    | 0 -> store_word e crossing_made (new_type e 0 0 0 0 nowhere)
+    | t -> t
 
 // The bit runs_told of an arrow and its note note_stays make the answer: the first
 // alone that it may cross, the second alone that it stays, and both that somebody who
@@ -95,6 +98,65 @@ let tell_declared : bytes -> bytes -> u32 -> u32 -> u32 :=
     | 12 -> tell_function e ty captures_cross
     | _  -> 0
 
+// What an unknown stands for may meet another function later, as in an array of both.
+// What that one keeps says nothing of the first one, so the unknown has arrows of its
+// own. A place that is lent or a cell stays the one that it is.
+let own_functions : bytes -> u32 -> u32 :=
+  | e ty -> match true with
+    | _ when compared_both_ways e    -> ty
+    | _ when free_of e ty a_function -> ty
+    | _ when opposite (branch e 0)   -> ty
+    | _                              -> ascend e (own_arrows e ty)
+
+// The same for a place that takes a value: what is written there later says nothing of
+// the value.
+let own_values : bytes -> u32 -> u32 :=
+  | e ty -> (
+    let around := load_word e crossing_taken;
+    let _      := store_word e crossing_taken 1;
+    let own    := own_functions e ty;
+    let _      := store_word e crossing_taken around;
+    own
+  )
+
+let own_arrows : bytes -> u32 -> u32 :=
+  | e ty -> (
+    let t    := resolve e ty;
+    let kind := type_kind e t;
+    match kind with
+      | 10 when opposite (runs_of e t = runs_again) -> t
+      | 10 -> (
+        let made := renoted e t (noted_word e t) (type_first e t) (type_second e t) 0;
+        let _    := copy_arrow_erasure e t made 0 0;
+        let _    := match load_word e crossing_taken with
+          | 1 -> drop_note e made note_sends
+          | _ -> match load_word e crossing_turned with
+            | 0 -> 0
+            | _ -> link_sent e t made 0;
+        made
+      )
+      | 7  -> rebuilt e t (noted_word e t) (own_functions e (type_first e t)) 0 0
+      | 44 -> (
+        let first  := own_functions e (type_first e t);
+        let second := match type_second e t with
+          | 0    -> 0
+          | rest -> own_functions e rest;
+        rebuilt e t (noted_word e t) first second 0
+      )
+      | _  -> t
+  )
+
+// The unknown takes the values of the type and not the other way round, so what else
+// becomes of these says nothing of it.
+let takes_values : bytes -> u32 -> u32 -> bool :=
+  | e unknown ty -> (
+    let around := load_word e crossing_taken;
+    let _      := store_word e crossing_taken 1;
+    let fits   := solves e unknown ty;
+    let _      := store_word e crossing_taken around;
+    fits
+  )
+
 // Every function in a type that has not told takes this answer. In the field, the
 // payload or the representation of a declared type it is captures_untold, for every
 // value.
@@ -148,21 +210,41 @@ let bound_as_input : bytes -> u32 -> bool :=
     | 1 -> true
     | _ -> counted_type e index = resolve e (binding_type e index)
 
+// What this declaration makes may hold the input. A body names one input many times, and
+// one link says it for all.
+let link_made : bytes -> u32 -> u32 :=
+  | e along -> (
+    let made := made_here e;
+    match linked_lately e (load_word e crossing_links) made along 8 with
+      | true  -> 0
+      | false -> link_sent e made along 0
+  )
+
+let linked_lately : bytes -> u32 -> u32 -> u32 -> u32 -> bool :=
+  | e link made along left -> match true with
+    | _ when link = 0 -> false
+    | _ when left = 0 -> false
+    | _ when opposite (type_first e link = made) ->
+      linked_lately e (type_effects e link) made along (left - 1)
+    | _ when type_second e link = along -> true
+    | _ -> linked_lately e (type_effects e link) made along (left - 1)
+
 // An input is used. Whoever calls the function answers for it once it goes to a task,
-// so here it may. Any use but as the head of a call may make it a part of something.
+// so here it may. Any use but as the head of a call may make it a part of something. A
+// type parameter shows in the type of that, unless a function captures the input.
 let tell_input : bytes -> u32 -> u32 -> u32 :=
   | e index at -> (
     let ty := binding_type e index;
     match true with
-      | _ when input_word e index = 0  -> 0
-      | _ when free_of e ty a_function -> 0
+      | _ when input_word e index = 0     -> 0
+      | _ when shows_none e ty a_function -> 0
       | _ -> (
         let _ := match bound_as_input e index with
           | true  -> tell_parts e ty captures_cross
           | false -> 0;
         match load_word e crossing_head = at + 1 with
           | true  -> 0
-          | false -> link_sent e (making_here e) ty 0
+          | false -> link_made e ty
       )
   )
 
@@ -171,7 +253,7 @@ let link_input : bytes -> u32 -> u32 :=
   | e index -> match true with
     | _ when input_word e index = 0 -> 0
     | _ when free_of e (binding_type e index) a_function -> 0
-    | _ -> link_sent e (making_here e) (binding_type e index) 0
+    | _ -> link_made e (binding_type e index)
 
 // A task captures a local. A function that was made here may hold any input.
 let send_binding : bytes -> u32 -> arrival -> u32 :=
@@ -189,9 +271,11 @@ let holds_function : bytes -> u32 -> bool :=
     | true  -> true
     | false -> holds_kind e ty type_future
 
+// A value of a type parameter of the function that is being checked holds no function
+// that the body knows of.
 let holds_neither : bytes -> u32 -> bool :=
-  | e ty -> match free_of e ty a_function with
-    | true  -> free_of e ty a_future
+  | e ty -> match shows_none e ty a_function with
+    | true  -> shows_none e ty a_future
     | false -> false
 
 let send_function : bytes -> u32 -> u32 :=
@@ -199,53 +283,122 @@ let send_function : bytes -> u32 -> u32 :=
     | true  -> 0
     | false -> (
       let _ := add_note e t note_sends;
-      follow_sent e (load_word e crossing_links) t
+      follow_links_sent e
     )
 
 // A function or a future that this declaration made goes to a task. Which inputs it
-// holds is not told apart, so all go that anything here may hold.
+// holds is not told apart, so all go that anything here may hold. What is made later is
+// not in it, so the note does not stay.
 let send_made : bytes -> u32 :=
-  | e -> follow_sent e (load_word e crossing_links) (making_here e)
+  | e -> (
+    let made := made_here e;
+    let _    := send_function e made;
+    match load_word e crossing_follows with
+      | 0 -> drop_note e made note_sends
+      | _ -> 0
+  )
 
-let follow_sent : bytes -> u32 -> u32 -> u32 :=
-  | e link goes -> match link with
-    | 0 -> 0
+// A walk over the links gives the note of what goes to what goes along, and the next one
+// starts while that is new. So a large group takes no frame for each of its functions
+// and no walk for each either. The word is one during a walk and two once it found more.
+let follow_links_sent : bytes -> u32 :=
+  | e -> match load_word e crossing_follows with
+    | 0 -> walk_links e
+    | _ -> store_word e crossing_follows 2
+
+let walk_links : bytes -> u32 :=
+  | e -> (
+    let first := load_word e crossing_links;
+    let _     := store_word e crossing_follows 1;
+    let _     := pass_links e first;
+    match load_word e crossing_follows with
+      | 2 when opposite (elaborate_failed e) -> walk_links e
+      | _ -> (
+        let _ := store_word e crossing_follows 0;
+        forget_made e first
+      )
+  )
+
+let pass_links : bytes -> u32 -> u32 :=
+  | e link -> match true with
+    | _ when link = 0 -> 0
     | _ when opposite (elaborate_step e 0) -> 0
     | _ -> (
-      let _ := match type_first e link = goes with
+      let _ := match has_note e (type_first e link) note_sends with
         | true  -> send_along e (type_second e link) (noted_word e link / 256)
         | false -> 0;
-      follow_sent e (type_effects e link) goes
+      pass_links e (type_effects e link)
     )
+
+let forget_made : bytes -> u32 -> u32 :=
+  | e link -> match link with
+    | 0 -> 0
+    | _ -> (
+      let _ := forget_note e (type_first  e link);
+      let _ := forget_note e (type_second e link);
+      forget_made e (type_effects e link)
+    )
+
+let forget_note : bytes -> u32 -> u32 :=
+  | e t -> match true with
+    | _ when t < elaborate_type_base -> 0
+    | _ when 0 < type_kind e t       -> 0
+    | _                              -> drop_note e t note_sends
 
 let send_along : bytes -> u32 -> u32 -> u32 :=
   | e along at -> match true with
-    | _ when along < links_made    -> refuse_captures e along at
-    | _ when opposite (branch e 0) -> 0
-    | _ when along < elaborate_type_base ->
-      ascend e (follow_sent e (load_word e crossing_links) (along - links_made))
-    | _ -> ascend e (mark_crossed e along for_itself passage_levels)
+    | _ when along = source_here         -> send_made e
+    | _ when along < source_here         -> refuse_captures e along at
+    | _ when has_note e along note_sends -> 0
+    | _ when type_kind e along = 0       -> send_function e along
+    | _ -> (
+      let _ := mark_crossed e along for_itself passage_levels;
+      refuse_told e along at
+    )
+
+// Something may have gone there before anybody sent it.
+let refuse_told : bytes -> u32 -> u32 -> u32 :=
+  | e along at -> (
+    let t := resolve e along;
+    match captures_of e t with
+      | _ when opposite (is_arrow e t) -> 0
+      | 1 -> refuse_captures e captures_stay   at
+      | 2 -> refuse_captures e captures_untold at
+      | _ -> 0
+  )
 
 let refuse_captures : bytes -> u32 -> u32 -> u32 :=
-  | e answer at -> match answer with
-    | 1 -> reject_rule e rule_ownership at
-    | _ -> unsupported e missing_sync at
+  | e answer at -> (
+    let place := match at with
+      | 0 -> nowhere
+      | _ -> at;
+    match answer with
+      | 1 -> reject_rule e rule_ownership place
+      | _ -> unsupported e missing_sync place
+  )
 
 // The left arrow stands for the right one from here on, or takes its values as an input
-// does. If they go to a task from there, they have to cross.
+// does. If they go to a task from there, they have to cross. Two places of functions
+// that agree both ways may be one, and then what is written to either is in both.
 let take_captures : bytes -> u32 -> u32 -> u32 :=
   | e left right -> (
     let flipped := load_word e crossing_turned = 1;
     let sends   := has_note e left note_sends;
     let answer  := captures_of e right;
     match true with
-      | _ when compares_shapes e -> 0
+      | _ when compares_shapes e    -> 0
+      | _ when compared_both_ways e -> match load_word e crossing_lends with
+        | 1 -> 0
+        | _ -> (
+          let _ := tell_function e left captures_untold;
+          tell_function e right captures_untold
+        )
       | _ when flipped -> match answer with
         | 0 when sends -> send_function e right
         | 0            -> link_sent e left right 0
         | 3 when sends -> send_function e right + send_made e
         | 3 -> (
-          let _ := link_sent e left (links_made + making_here e) 0;
+          let _ := link_sent e left (made_here e) 0;
           link_sent e left right 0
         )
         | _ when sends -> refuse_captures e answer nowhere
@@ -254,301 +407,27 @@ let take_captures : bytes -> u32 -> u32 -> u32 :=
         let _ := tell_function e left answer;
         match answer with
           | _ when opposite sends -> 0
+          | _ when load_word e crossing_slot = left -> 0
           | 3 -> send_function e right + send_made e
           | _ -> refuse_captures e answer nowhere
       )
   )
 
 // A use of a function that is still being checked may copy an input. What goes to a
-// task from the input then does from the copy.
+// task from the input then does from the copy. The arrows of the function itself go
+// nowhere from its body.
 let link_copy : bytes -> u32 -> u32 -> u32 :=
   | e t made -> match load_word e crossing_within with
     | 0 -> 0
-    | _ -> link_sent e t made 0
-
-// The type that an argument is checked against: the input's with an arrow of its own
-// for each function that the input takes, which has not told yet. So one call says
-// nothing of the next one. What a type parameter stands for has told already. The
-// callee may put another function where the argument lends a place or a cell, so there
-// nobody can tell.
-let slots_of : bytes -> u32 -> u32 -> u32 :=
-  | e ty answer -> (
-    let t    := resolve e ty;
-    let kind := type_kind e t;
-    let told := match kind with
-      | 9  -> captures_untold
-      | 15 -> captures_untold
-      | 68 -> captures_untold
-      | 69 -> captures_untold
-      | 77 -> captures_untold
-      | _  -> answer;
-    match true with
-      | _ when ty = 0            -> ty
-      | _ when opposite (t = ty) -> ty
-      | _ when opposite (holds_part kind) -> ty
-      | _ when type_first e t = 0         -> ty
-      | _ when kind = type_future         -> ty
-      | _ when kind = type_applied        -> ty
-      | _ when kind = type_polymorphic    -> ty
-      | _ when opposite (branch e 0)      -> ty
-      | _ -> (
-        let first := match kind with
-          | 10 -> type_first e t
-          | _  -> slots_of e (type_first e t) told;
-        let second := match holds_second kind with
-          | true  -> slots_of e (type_second e t) told
-          | false -> type_second e t;
-        let made := match kind with
-          | 10 -> open_slot e t second told
-          | _  -> rebuilt e t (noted_word e t) first second 0;
-        ascend e made
-      )
-  )
-
-// The callee that takes this input in place of its own.
-let with_input : bytes -> u32 -> u32 -> u32 :=
-  | e callee domain -> match domain = type_first e callee with
-    | true  -> callee
-    | false -> (
-      let given := type_second e callee;
-      let made  := renoted e callee (noted_word e callee) domain given 0;
-      let _     := copy_arrow_erasure e callee made 0 0;
-      made
-    )
-
-// The notes on the regions of an input name it by its type, see letter_regions.lyr. So
-// those since the note given are about the input itself and not about its slots.
-let name_input : bytes -> u32 -> u32 -> u32 -> u32 :=
-  | e slots domain since -> match slots = domain with
-    | true  -> 0
-    | false -> rename_notes e slots domain (load_word e elaborate_told) since
-
-let rename_notes : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | e slots domain note since -> match note with
-    | 0 -> 0
-    | _ when note = since -> 0
-    | _ when opposite (elaborate_step e 0) -> 0
-    | _ -> (
-      let _ := match type_first e note = slots with
-        | true  -> store_word e (note + 4) domain
-        | false -> 0;
-      rename_notes e slots domain (type_effects e note) since
-    )
-
-let open_slot : bytes -> u32 -> u32 -> u32 -> u32 :=
-  | e t result answer -> (
-    let made := renoted e t (noted_word e t) (type_first e t) result 0;
-    let _    := copy_arrow_erasure e t made 0 0;
-    let _    := drop_note e made note_sends;
-    let _    := set_captures e made answer;
-    made
-  )
-
-// What a call holds so far stands in the last byte of calls_taken: the answer for the
-// callee and its arguments, and more if the callee sends one that may not cross.
-let calls_held_so := calls_taken + 3
-
-let sends_staying := 4
-
-let sends_untold  := 8
-
-let call_known    := 16
-
-let start_holding : bytes -> u32 -> u32 :=
-  | e callee -> (
-    let known := load_word e crossing_known;
-    let _     := store_word e crossing_known 0;
-    let own   := match type_kind e callee with
-      | _ when known = 1 -> captures_cross
-      | 10               -> captures_of e callee
-      | _                -> captures_cross;
-    put (e, calls_held_so, own + known * call_known)
-  )
-
-// Such a call puts its arguments nowhere but where their types say, so it needs no
-// slots.
-let apply_operation : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | b e head callee argument input -> (
-    let _ := store_word e crossing_known 1;
-    apply_call b e head callee argument input
-  )
-
-let call_slots : bytes -> u32 -> u32 :=
-  | e domain -> match true with
-    | _ when get (e, calls_held_so) / call_known % 2 = 1 -> domain
-    | _ when free_of e domain a_function                 -> domain
-    | _                                                  -> slots_of e domain 0
-
-let hold_answer : bytes -> u32 -> u32 :=
-  | e answer -> (
-    let held := get (e, calls_held_so);
-    let kept := match held % 4 with
-      | 0 -> captures_untold
-      | n -> n;
-    put (e, calls_held_so, held - held % 4 + either_captures kept answer % 4)
-  )
-
-let answer_of : bytes -> u32 -> u32 :=
-  | e ty -> (
-    let written := load_word e crossing_changed;
-    let passed  := passage_of e ty for_itself 0 passage_levels;
-    let _       := store_word e crossing_changed written;
-    match passed with
-      | may_cross     -> captures_cross
-      | never_crosses -> captures_untold
-      | not_told      -> captures_untold
-  )
-
-// The argument has been checked against its slots. What the callee gives may hold it,
-// so if that may be a function or a future the call takes the answer of the argument.
-let settle_argument : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
-  | b e callee slots argument -> (
-    let domain := type_first  e callee;
-    let given  := type_second e callee;
-    let _      := match gives_none b e argument with
-      | true  -> tell_parts e slots captures_cross
-      | false -> 0;
-    let _ := match holds_neither e given with
+    | n -> match leads_to e (declaration_type e (n - 1)) t with
       | true  -> 0
-      | false -> hold_answer e (answer_of e slots);
-    match slots = domain with
-      | true  -> 0
-      | false -> (
-        let along := argument_source b e argument;
-        let sends := settle_slots e domain slots along (node_start b argument);
-        match sends with
-          | false -> 0
-          | true  -> send_along e along 0
-      )
-  )
+      | false -> link_sent e t made 0
 
-// The word none of the prelude, which holds no function.
-let gives_none : bytes -> bytes -> u32 -> bool :=
-  | b e argument -> prelude_head b e (unwrapped b argument) 2
-
-// An input goes to a task as a whole. Anything else may hold whatever is made here.
-let argument_source : bytes -> bytes -> u32 -> u32 :=
-  | b e argument -> (
-    let place := projected_place b e (unwrapped b argument);
-    let found := match node_kind b place = tree_name with
-      | true  -> find_local b e place
-      | false -> 0;
-    match found with
-      | 0 -> links_made + making_here e
-      | _ when opposite (bound_as_input e (found - 1)) -> links_made + making_here e
-      | _                                              -> binding_type e (found - 1)
-  )
-
-// Compare what each function of an argument told with what the callee does with it.
-let settle_slots : bytes -> u32 -> u32 -> u32 -> u32 -> bool :=
-  | e ty slots along at -> (
-    let t    := resolve e ty;
-    let kind := type_kind e t;
+let leads_to : bytes -> u32 -> u32 -> bool :=
+  | e ty arrow -> (
+    let t := resolve e ty;
     match true with
-      | _ when ty = slots            -> false
-      | _ when opposite (branch e 0) -> false
-      | _ -> (
-        let first := match kind with
-          | 10 -> settle_slot e t slots along at
-          | _  -> settle_slots e (type_first e t) (type_first e slots) along at;
-        let _ := ascend e 0;
-        match holds_second kind with
-          | false -> first
-          | true  -> (
-            let rest := type_second e slots;
-            match settle_slots e (type_second e t) rest along at with
-              | true  -> true
-              | false -> first
-          )
-      )
-  )
-
-let settle_slot : bytes -> u32 -> u32 -> u32 -> u32 -> bool :=
-  | e t slot along at -> (
-    let answer := either_captures 0 (captures_of e slot);
-    let _      := match runs_of e slot with
-      | 5 -> give_once e t at
-      | _ -> 0;
-    match has_note e t note_sends with
-      | false -> (
-        let _ := match answer with
-          | 3 -> link_sent e t along  0
-          | _ -> link_sent e t answer at;
-        false
-      )
-      | true  -> match answer with
-        | 3 -> true
-        | 1 -> refuse_later e sends_staying
-        | _ -> refuse_later e sends_untold
-  )
-
-// The function that is being checked gave its own input one that runs once. So no path
-// may call that input again, as call_again says of a later one.
-let give_once : bytes -> u32 -> u32 -> u32 :=
-  | e t at -> match runs_of e t with
-    | 4 -> set_runs e t runs_given
-    | 5 -> 0
-    | _ -> reject_because e reason_once 0 rule_ownership at
-
-let refuse_later : bytes -> u32 -> bool :=
-  | e flag -> (
-    let held := get (e, calls_held_so);
-    let _    := match held / flag % 2 with
-      | 0 -> put (e, calls_held_so, held + flag)
-      | _ -> 0;
-    false
-  )
-
-// The verdict stands at the name of the function that sends its input.
-let refuse_sent : bytes -> u32 -> u32 :=
-  | e at -> (
-    let held := get (e, calls_held_so);
-    match true with
-      | _ when held % call_known < sends_staying -> 0
-      | _ when held / sends_staying % 2 = 1      -> refuse_captures e captures_stay   at
-      | _                                        -> refuse_captures e captures_untold at
-  )
-
-// What a call gives may hold what the call was given and what the callee keeps, so no
-// function or future in it may cross unless all of that does.
-let tell_result : bytes -> bytes -> u32 -> u32 -> u32 :=
-  | b e head ty -> match true with
-    | _ when elaborate_failed e -> ty
-    | _ when holds_neither e ty -> ty
-    | _ -> (
-      let source := argument_source b e head;
-      let _      := match source < elaborate_type_base with
-        | true  -> 0
-        | false -> link_sent e (making_here e) source 0;
-      match get (e, calls_held_so) % 4 with
-        | 3 -> ty
-        | _ -> told_parts e ty captures_untold
-    )
-
-// The same type where every function and future takes the answer.
-let told_parts : bytes -> u32 -> u32 -> u32 :=
-  | e ty answer -> (
-    let t    := resolve e ty;
-    let kind := type_kind e t;
-    match true with
-      | _ when opposite (holds_part kind) -> ty
-      | _ when type_first e t = 0         -> ty
-      | _ when opposite (branch e 0)      -> ty
-      | _ when kind = type_arrow          -> ascend e (told_arrow e t answer)
-      | _ -> (
-        let first  := told_parts e (type_first e t) answer;
-        let second := match kind with
-          | 14 when type_second e t % 4 = captures_cross -> answer
-          | _ when holds_second kind -> told_parts e (type_second e t) answer
-          | _                        -> type_second e t;
-        ascend e (rebuilt e t (noted_word e t) first second 0)
-      )
-  )
-
-let told_arrow : bytes -> u32 -> u32 -> u32 :=
-  | e t answer -> (
-    let made := renoted e t (noted_word e t) (type_first e t) (type_second e t) 0;
-    let _    := copy_arrow_erasure e t made 0 0;
-    let _    := tell_function e made answer;
-    made
+      | _ when opposite (is_arrow e t) -> false
+      | _ when t = arrow               -> true
+      | _                              -> leads_to e (type_second e t) arrow
   )
