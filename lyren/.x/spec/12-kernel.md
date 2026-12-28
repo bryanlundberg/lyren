@@ -451,9 +451,10 @@ elim p c s (comp (t a) [f -> u] x)
   constructors are still composed input by input.
 - **Transport.** Along a line of parameters a constructor that is no path moves input by
   input. A point of a path and a box stay.
-- **Not here.** A family with an index has no such alternative (E38), and no alternative
-  ends in a path between paths or takes a path in its own sum (E38, E58). So pushouts and
-  truncations to propositions are in, and quotients to sets are not.
+- **Squares.** Only `flat {x y : T} {c d : x = y} : c = d` with these plain
+  implicit inputs and endpoints may take paths in T (E58). Indexed paths
+  remain invalid (E38). The [square rule](../../compiler/dependent/sums.md#set-quotients)
+  gives the method, its two dimensions and the face of each row.
 - **Kernel.** It derives l and r with the constructors before s alone. It computes the
   type of the method from the methods that it has checked before.
 

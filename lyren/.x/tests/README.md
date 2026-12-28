@@ -116,6 +116,7 @@ as covered. Cases from tests/cases keep their IDs and observations as
 | PRF.PAIR | [Dependent pairs](../spec/12-kernel.md#dependent-pairs) | [Pairs](evidence/pairs/dependent.lyr), [structures](evidence/pairs/structures.lyr) |
 | PRF.SUM | [Declared sums](../spec/12-kernel.md#declared-sums), [nested types](../spec/08-recursion.md#nested-types) | [Sums](evidence/sums/declared.lyr), [induction](evidence/sums/induction.lyr), [families](evidence/sums/families.lyr), [groups](evidence/sums/groups.lyr), [functions](evidence/sums/functions.lyr), [nested types](evidence/sums/nested.lyr) |
 | PRF.HIGHER | [Sums with paths](../spec/12-kernel.md#sums-with-paths) | [Circle, suspension, truncation](evidence/sums/higher.lyr) |
+| PRF.SQUARE | [Set quotients](../spec/12-kernel.md#sums-with-paths) | [Parallel paths and induction](evidence/sums/squares.lyr) |
 | PRF.UNIT | [Declarations and scope](../spec/02-language.md#declarations-and-scope) | [Order](evidence/units/order.lyr) |
 | PRF.MOD | [Discovery and scope](../spec/17-library.md#discovery-and-scope) | [Modules of proofs](evidence/units/modules.lyr) |
 | PRF.NUMBER | [Numbers](../spec/12-kernel.md#numbers) | [Laws](evidence/numbers/laws.lyr), [numbers in other terms](evidence/numbers/terms.lyr), [proofs of orders](evidence/numbers/orders.lyr), [lemmas](evidence/numbers/lemmas.lyr) and [executable programs](evidence/numbers/programs.lyr) |

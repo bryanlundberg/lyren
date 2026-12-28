@@ -516,7 +516,8 @@ The next filter has the
 [evidence of sums with paths](../../../lyren/compiler/dependent/tests/cases.higher.lyr),
 for the [rule of chapter 12](../../../lyren/.x/spec/12-kernel.md#sums-with-paths). Below
 9 the program maps a circle with a point next to it to its points, and loop to a path
-that stays at base. The other two copy a truncation.
+that stays at base. Cases 9 and 10 copy a truncation. Cases 11 to 13 copy
+a sum with a point and a square.
 
 | Byte | Evidence | Exit and stdout |
 | --- | --- | --- |
@@ -530,9 +531,12 @@ that stays at base. The other two copy a truncation.
 | 8 | Let the method stay at the other point | 1, E38@66 and LF |
 | 9 | The copy as it is | 0, K |
 | 10 | Let the method lead from the second hypothesis to the first | 1, E38@78 and LF |
+| 11 | The copy with a square as it is | 0, K |
+| 12 | Reverse the two paths in the method for the square | 1, E38@70 and LF |
+| 13 | Reverse the two paths in the result of the constructor | 1, E38@4 and LF |
 
-Without a premise of the kernel one of them gives K: 2 to 4 for the declaration and 8 and
-10 for the methods. The sources PRF.HIGHER.011 to 018 ask the same of both halves.
+Cases 2 to 4 and 13 check the declaration. Cases 8, 10 and 12 check the methods.
+The sources PRF.HIGHER.011 to 018 and PRF.SQUARE ask the same of both halves.
 
 The changes to [glued types](glued.md) and to the lines of types in them have a page of
 their own.

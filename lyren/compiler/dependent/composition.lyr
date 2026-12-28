@@ -14,7 +14,7 @@ let env.package.dependent.arena.(first, node, second, tag_of, third)
 let env.package.dependent.faces
 let env.package.dependent.faces.(atom, both, either, true_face)
 let env.package.dependent.glue
-let env.package.dependent.higher.(is_higher)
+let env.package.dependent.higher.(is_higher, square_row)
 let env.package.dependent.kernel_sums
 let env.package.dependent.kernel_sums.(arguments, head_of, indices, renewed)
 let env.package.dependent.kernel_sums.(declared_after, type_at, with_last)
@@ -22,7 +22,7 @@ let env.package.dependent.rows
 let env.package.dependent.substitution.(
   application_key, apply, compare_open, convertible, instance
 )
-let env.package.dependent.substitution.(point, project, subst)
+let env.package.dependent.substitution.(ends_of, point, project, subst)
 let env.package.dependent.terms.(carrier_at, fresh, primitive_type)
 let env.package.dependent.transport.(inputs, line_of, may_not_choose, moved)
 
@@ -123,7 +123,13 @@ let {super} side : bytes -> u32 -> u32 -> u32 -> u32 :=
   | b face value rest -> node b 61 0 face value rest
 
 let {super} at_place : bytes -> u32 -> u32 -> u32 :=
-  | b path j -> point b path 0 (atom b j 1)
+  | b path j -> match tag_of b path with
+    | 65 -> (
+      let ctor := first b path;
+      let ty   := type_at b (second b (head_of b ctor)) ctor;
+      point b path (ends_of b (first b ty)) (atom b j 1)
+    )
+    | _  -> point b path 0 (atom b j 1)
 
 let {super} tube_of : bytes -> u32 -> u32 -> u32 :=
   | b i sides -> node b 78 0 i 0 sides
@@ -139,17 +145,67 @@ let constant_face : bytes -> u32 -> u32 -> u32 :=
       either b here (constant_face b i (third b sides))
     )
 
-// The face where a path that is refl or given by its points is known to be constant.
+// One marks an unknown face, distinct from the empty face (zero) and
+// from all records. A row flat j can compute only with both faces known.
 let {super} face_of : bytes -> u32 -> u32 :=
   | b path -> match tag_of b path with
     | 64 -> second b path
-    | _  -> true_face b
+    | 36 -> true_face b
+    | 65 when square_row b path -> row_face b path
+    | _                         -> 1
+
+// On j = 0 use the face of c, and on j = 1 the face of d.
+let row_face : bytes -> u32 -> u32 :=
+  | b row -> (
+    let depth := arena.enter b;
+    let ends  := second b row;
+    let j     := third b row;
+    let face  := match true with
+      | _ when arena.failed b -> 1
+      | _ -> match face_of b (first b ends) with
+        | 1 -> 1
+        | f -> (
+          let g := match first b ends = second b ends with
+            | true  -> f
+            | false -> face_of b (second b ends);
+          match g with
+            | 1 -> 1
+            | _ -> (
+              let left  := both b (faces.dimension_face b j 0) f;
+              let right := both b (faces.dimension_face b j 1) g;
+              either b left right
+            )
+        );
+    arena.leave b face
+  )
 
 let {super} known_path : bytes -> u32 -> bool :=
   | b path -> match tag_of b path with
     | 64 -> true
     | 36 -> true
+    | 65 -> match face_of b path with
+      | 1 -> false
+      | _ -> true
     | _  -> false
+
+// For path induction the line at its last dimension must be the
+// original path. Compare a row with its points only at the exact face.
+let {super} same_row : bytes -> u32 -> u32 -> bool :=
+  | b x y -> match tag_of b x with
+    | 64 when tag_of b y = 65 -> matches_row b x y
+    | 65 when tag_of b y = 64 -> matches_row b y x
+    | _                       -> false
+
+let matches_row : bytes -> u32 -> u32 -> bool :=
+  | b points row -> match known_path b row with
+    | true  -> convertible b points (by_points b row)
+    | false -> false
+
+let {super} by_points : bytes -> u32 -> u32 :=
+  | b row -> (
+    let i := fresh b;
+    node b 64 0 i (face_of b row) (at_place b row i)
+  )
 
 let known_paths : bytes -> u32 -> bool :=
   | b sides -> match sides with

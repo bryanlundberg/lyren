@@ -32,7 +32,7 @@ section 9.1 of CCHM: a path together with a face where it is known to be constan
 `refl` is the constant path, so its face is true. The face of a clause `| i -> t` that
 a program writes is false.
 
-- No program writes a face. It grows only when `elim` moves a path, and where it
+- No program writes a face. A transport or a [square](#quotients) can supply one. Where it
   becomes true the path is `refl`. That can happen in a substitution, which knows no
   type. So `refl` keeps its point alone.
 - [Chapter 27](../../.x/spec/27-transport.md) wants the identity at a constant path.
@@ -145,9 +145,10 @@ of CCHM section 6 leave these choices:
 
 ## Quotients
 
-[Sums with paths](sums.md#sums-with-paths) are in, for the circle, suspensions, pushouts
-and truncations to propositions. A quotient that is a set needs an alternative that ends
-in a path between two paths, and inputs that are paths in the sum:
+[Sums with paths](sums.md#sums-with-paths) include the circle, suspensions, pushouts,
+truncations to propositions and [set quotients](sums.md#set-quotients).
+The [quotient example](../examples/dependent/quotient.lyr) uses a square whose
+inputs are paths in the sum:
 
 ```text
 let quotient :=
@@ -164,7 +165,7 @@ g            : ∀ {x y : a} -> ∀ (w : r x y) ->
 h            : ... -> path {| j -> path {| i -> p (flat j i)} k l} m n
 ```
 
-Until then the circle can take its place. In
+The circle also gives a library construction. In
 [quotient.lyr](../../../tests/dependent/theorems/quotient.lyr) each map of the circle into
 the quotient has a hub, and a path leads there from every point of the map. This makes it a
 set, and a map out of it computes on a class. So `hub` and `spoke` stand where `flat` is
@@ -189,11 +190,11 @@ above, and `elim` takes a method for each. The rules for `flat` are these:
 | --- | --- | --- |
 | 4. Quotient | Maps into a set that take related elements to one | A map that tells two related elements apart |
 
-This step has its cases, an example in the package and the rows of
-[kernel.jsonl](../../.x/tests/kernel.jsonl) and
-[transport.jsonl](../../.x/tests/transport.jsonl) that it decides. The kernel's
-[mutations](../../../tests/compiler/evidence/mutations.md)
-change every field of each new record. For each premise above, one of them must
-print K once that premise is taken out. The generator of damaged evidence for
-[#12](https://github.com/ubugeeei-prod/lyren/issues/12) learns the record in the
-same pull request.
+[PRF.SQUARE](../../.x/tests/evidence/sums/squares.lyr) checks this step.
+Both dimensions use ordinary path points (65) with their own ends (66).
+The kernel's [mutations](../../../tests/compiler/evidence/mutations.md)
+reverse the paths in the constructor and in the method independently.
+For each new record, change every field in the generator of damaged
+evidence for [#12](https://github.com/ubugeeei-prod/lyren/issues/12) in
+the same pull request. Each premise should have a mutation that prints
+K once that premise is removed.

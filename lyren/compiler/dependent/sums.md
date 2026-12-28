@@ -320,10 +320,46 @@ let into :
   around twice is a [box](paths.md#composition), and `reverse` takes it to a box again.
   [Every point of the circle has a loop](../examples/dependent/circle.lyr), which an
   induction with a motive about the point gives.
-- **What is missing.** Families with an index have no paths, and there are no paths
-  between paths. [The plan](cubical.md) has them for quotients.
+- **Set quotient.** An unindexed sum T can have a square
+  `flat {x y : T} {c d : x = y} : c = d`. Its method takes the results
+  at x and y and paths of results along c and d. For a map into a set,
+  the proof that parallel paths in the target are equal supplies this
+  method. See the [example](../examples/dependent/quotient.lyr) and the
+  [rule](../../.x/spec/12-kernel.md#sums-with-paths). Families with an
+  index still have no path constructors.
 - **Implementation.** [higher.lyr](higher.lyr) has the rules, and
-  [PRF.HIGHER](../../.x/tests/evidence/sums/higher.lyr) the cases.
+  [PRF.HIGHER](../../.x/tests/evidence/sums/higher.lyr) and
+  [PRF.SQUARE](../../.x/tests/evidence/sums/squares.lyr) the cases.
+
+### Set quotients
+
+After the parameters of an unindexed sum T, a square has exactly four
+implicit inputs with no written usage. The checker and kernel check the
+shape below, including the order of each pair of endpoints. The name
+`flat` is immaterial. Write `s` for the constructor at x, y, c and d.
+
+```text
+flat {x y : T} {c d : x = y} : c = d
+
+method : ∀ {x : T} (k : p x) {y : T} (l : p y)
+           {c : x = y} (m : path {| i -> p (c i)} k l)
+           {d : x = y} (n : path {| i -> p (d i)} k l) ->
+         path {| j -> path {| i -> p (s j i)} k l} m n
+```
+
+For the induction F with motive p, take k and l to be F x and F y, m to be
+`| i -> F (c i)` and n to be `| i -> F (d i)`. Then `F (s j i)` computes
+to the method at these arguments, applied to j and i. The four edges are
+`s 0 = c`, `s 1 = d`, `s j 0 = x` and `s j 1 = y` by conversion.
+
+If c and d have known faces f and g, the face of the row s j is
+`(j = 0 ∧ f) ∨ (j = 1 ∧ g)`. It converts to its points with that face.
+With an unknown face on either side, the row stays neutral and path
+induction waits. In particular `s 0` has the original face of c, which
+an explicit `| i -> c i` can lose.
+
+See the [quotient example](../examples/dependent/quotient.lyr)
+and [square cases](../../.x/tests/evidence/sums/squares.lyr).
 
 ## Equality as a family
 

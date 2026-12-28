@@ -15,7 +15,7 @@ let env.package.dependent.composition
 let env.package.dependent.faces.(atom)
 let env.package.dependent.kernel_sums
 let env.package.dependent.kernel_sums.(goal_at, head_of, induct, last_codomain)
-let env.package.dependent.substitution.(convertible, point)
+let env.package.dependent.substitution.(convertible, ends_of, point)
 let env.package.dependent.terms.(carrier_at, fresh)
 let env.package.dependent.transport.(line_of)
 
@@ -47,6 +47,47 @@ let {super} at_point : bytes -> u32 -> u32 -> u32 :=
     point b method (node b 66 0 left right 0) (third b target)
   )
 
+// A point of a constructor that is itself used as a path is a row of a
+// square. Keep its endpoints intact until the second dimension is given.
+let {super} square_row : bytes -> u32 -> bool :=
+  | b row -> match tag_of b row with
+    | 65 -> (
+      let item := head_of b (first b row);
+      match tag_of b item with
+        | 50 -> (
+          let result := last_codomain b (second b item);
+          match tag_of b result with
+            | 36 -> tag_of b (first b result) = 36
+            | _  -> false
+        )
+        | _  -> false
+    )
+    | _  -> false
+
+// At flat j i apply the method to both dimensions. Its horizontal ends
+// are the paths of results along c and d. Its vertical ends are the
+// results on x and y.
+let {super} at_square : bytes -> u32 -> u32 -> u32 :=
+  | b rule target -> (
+    let row    := first b target;
+    let paths  := second b row;
+    let ends   := second b target;
+    let m      := over_path b rule ends (first  b paths);
+    let n      := over_path b rule ends (second b paths);
+    let method := kernel_sums.method_result b rule (first b row);
+    let path   := point b method (node b 66 0 m n 0) (third b row);
+    let left   := induct b rule (first  b ends);
+    let right  := induct b rule (second b ends);
+    point b path (node b 66 0 left right 0) (third b target)
+  )
+
+let {super} over_path : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b rule ends path -> (
+    let i := fresh b;
+    let x := point b path ends (atom b i 1);
+    node b 64 0 i 0 (induct b rule x)
+  )
+
 // The induction at a box is the box of the values, over the points on the way to it.
 let {super} at_box : bytes -> u32 -> u32 -> u32 :=
   | b rule target -> (
@@ -63,6 +104,18 @@ let {super} at_box : bytes -> u32 -> u32 -> u32 :=
 // The type of the method for a constructor c whose result is the path type ty: a path
 // over the motive at c i, between the values at the ends of c.
 let {super} path_goal : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b rule ty value -> match tag_of b (first b ty) with
+    | 36 -> (
+      let j     := fresh b;
+      let row   := point b value (ends_of b ty) (atom b j 1);
+      let claim := over_points b rule (first b ty) row;
+      let m     := kernel_sums.hypothesis b (third b rule) (second b ty);
+      let n     := kernel_sums.hypothesis b (third b rule) (third  b ty);
+      node b 36 0 (line_of b j claim) m n
+    )
+    | _  -> over_points b rule ty value
+
+let over_points : bytes -> u32 -> u32 -> u32 -> u32 :=
   | b rule ty value -> (
     let i     := fresh b;
     let place := atom b i 1;
@@ -73,6 +126,56 @@ let {super} path_goal : bytes -> u32 -> u32 -> u32 -> u32 :=
     let right := induct b rule (third  b ty);
     node b 36 0 (line_of b i claim) left right
   )
+
+// Only the two path inputs of a square may mention the sum here. Inspect
+// the declaration before substitution, just as for other recursive inputs.
+let {super} path_input : bytes -> u32 -> u32 -> bool :=
+  | b motives ty -> 0 < kernel_sums.motive_for b motives (head_of b (first b ty))
+
+// The one higher shape admitted besides ordinary positive constructors:
+// {x y : t a} {c d : x = y} : c = d. Check the four binders and all six
+// endpoints. The name of the constructor plays no part.
+let {super} square : bytes -> u32 -> u32 -> bool :=
+  | b own x -> match implicit_of b x own with
+    | false -> false
+    | true  -> (
+      let y := third b x;
+      match implicit_of b y own with
+        | false -> false
+        | true  -> parallel b own x y (third b y)
+    )
+
+let implicit_of : bytes -> u32 -> u32 -> bool :=
+  | b input ty -> match plain_implicit b input with
+    | false -> false
+    | true  -> convertible b (second b input) ty
+
+let plain_implicit : bytes -> u32 -> bool :=
+  | b input -> match tag_of b input with
+    | 11 when arena.braces b (first b input) = 1 -> second b (first b input) = 0
+    | _                                          -> false
+
+let parallel : bytes -> u32 -> u32 -> u32 -> u32 -> bool :=
+  | b own x y c -> match path_binder b c own x y with
+    | false -> false
+    | true  -> (
+      let d := third b c;
+      match path_binder b d own x y with
+        | false -> false
+        | true  -> between b (third b d) (second b c) c d
+    )
+
+let path_binder : bytes -> u32 -> u32 -> u32 -> u32 -> bool :=
+  | b input own x y -> match plain_implicit b input with
+    | true  -> between b (second b input) own x y
+    | false -> false
+
+let between : bytes -> u32 -> u32 -> u32 -> u32 -> bool :=
+  | b path ty x y -> match tag_of b path with
+    | 36 when second b path = first b x -> match third b path = first b y with
+      | true  -> convertible b (first b path) ty
+      | false -> false
+    | _                                 -> false
 
 // The result l = r of a constructor must be a path in the sum t a. Its ends hold inputs
 // and constructors alone, and only those that precede it are known to the kernel. An
