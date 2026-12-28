@@ -34,17 +34,33 @@ body still determines which local names are in scope.
 A bare statement `x;` consumes and drops it
 instead. For a call of a declared function, a `ref` or `mut` input lends
 the argument and any other input consumes it. If there are several
-clauses, all must lend or all must take that input. `cell.set` lends the
-cell and consumes the contents. `.await` consumes its future. `ref e` lends
+clauses, all must lend or all must take that input, at its own position. Where some lend
+it and others take it, only a capture of an owner is refused. A number is copied then,
+and the call is unsupported when it runs if the first clause says `mut`, which asks
+the copy for a loan, or if the clause that runs writes the number. Where all lend it
+and one writes `mut` there and another does not, a number is unsupported 5, since
+whether the call writes cannot be told. A pattern below a signature writes no type and
+says nothing of either. `cell.set` lends
+the cell and consumes the contents. `.await` consumes its future. `ref e` lends
 `e` as a `ref` input does, so an owner stays with its place, and a number that
 it shows of a record with an owner is copied out, see
 [RUN.UNIT.380–386](../.x/tests/evaluation/units/futures.lyr). A written type spells
 its words too, so after `let (k : ref (arc t)) := e;` in a body a later `ref c` or
-`arc.view c` there is untold. A `ref` input copies such a number only where it is that
-of a declared function whose name no pattern of the body spells. For a function that
-the maker holds, one named `ref` too, or that a `let` of the body binds, the capture
-keeps a loan, so a run after the record has gone ends invalid 5 where a native program
-gives its value.
+`arc.view c` there is untold.
+
+A `ref` input copies such a number, as does an input that its clause never uses, and a
+`mut` input keeps the loan, whether the function is declared, held by the maker, partly
+applied too, or bound by a `let` of the body, under a second name too. A type letter
+takes the kind from such a function, also from one that a partial application was
+given, and from a loan that the maker holds in an input whose type a signature writes,
+see [RUN.UNIT.387–400](../.x/tests/evaluation/units/lent_numbers.lyr). Where the walk
+finds that the number is lent but not which of the two it is, as for a letter that
+takes it from an input whose pattern is written, as `(r : ref t)` or `(r : mut t)`,
+also below a signature, the use is unsupported 5. Where it finds no input at all, as
+for a name that an arm binds, it copies the number. A call in the same body that would
+write a field of it is then unsupported 3, as `h s.n` in `f s.n + h s.n` where an arm
+binds `h`.
+
 A write `p := e` or `p.x := e` lends the
 owner `p`, and so does a use of its part `p.x` that such an input lends. A part that is a
 number, a truth value or a text is copied, unless it goes to an input that may write it.

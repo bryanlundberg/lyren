@@ -141,7 +141,8 @@ let left_loans : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
 
 // The lending walk of values.lyr asks the same in the body at node, which did
 // not run yet, so the arguments show only what is written. The functions from
-// here on count as the walk does: 1 lends, 2 takes and 0 cannot be told.
+// here on count as the walk does: 1, use_reads and use_unsure lend, see captures.lyr,
+// 2 takes and 0 cannot be told.
 
 // How an input that the letter types takes its argument. The arguments from
 // argument on, for the inputs from input up to last, may show it as a loan.
@@ -153,10 +154,10 @@ let letter_use : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
       | _ when braced b input -> letter_use b v letter next last argument node
       | _ -> (
         let given := inside_parentheses b argument;
-        match shown_use b v letter (input_type b input) given node with
-          | 0 -> 0
-          | 1 -> 1
-          | _ -> letter_use b v letter next last (next_sibling b argument) node
+        let use   := shown_use b v letter (input_type b input) given node;
+        match use with
+          | 2 -> letter_use b v letter next last (next_sibling b argument) node
+          | _ -> use
       )
   )
 
@@ -165,7 +166,11 @@ let shown_use : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
     let k := letter_place b v letter ty 0;
     match true with
       | _ when 0 < k -> function_use b v argument (k - 1) node
-      | _ when spells_letter b letter ty -> loan_use b v argument node
+      // A loan that the maker holds is ref or mut where its binder has a type, as an
+      // input has that takes it from a signature.
+      | _ when spells_letter b letter ty -> match loan_use b v argument node with
+        | 1 -> lent_by b (binder_of b v argument)
+        | x -> x
       | _                                -> 2
   )
 
@@ -183,7 +188,7 @@ let function_use : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
       match use with
         | _ when writes_loan b (next_sibling b head)         -> 0
         | 2 when 0 < letter_written b v (input_type b input) -> 0
-        | _                                                  -> use
+        | _ -> lent_how b (declared_clause b v head) (k + given) use
     )
     | _ -> 0
 
@@ -200,12 +205,123 @@ let named_use : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
     let held  := held_value b v name;
     match true with
       | _ when bound_in_body b v name node -> 0
-      | _ when 0 < input           -> use_of b input
-      | _ when constructs b v name -> 2
-      | _ when held = 0            -> 0
-      | _ when lends_at b v held k -> 1
-      | _                          -> 2
+      | _ when 0 < input ->
+        lent_how b (declared_clause b v name) k (use_of b input)
+      | _ when constructs b v name     -> 2
+      | _ when held = 0                -> 0
+      | _ when clauses_part b v held k -> 0
+      | _ when lends_at b v held k     -> lent_by_value b v held k
+      | _                              -> 2
   )
+
+// Whether the clauses of a function value lend and take its k-th argument, so that the
+// clause that runs decides how it goes in.
+let clauses_part : bytes -> bytes -> u32 -> u32 -> bool :=
+  | b v value k -> match value_kind v value with
+    | 8  -> parts_at b (callee_clause b v value) k
+    | 11 -> parts_at b (callee_clause b v value) k
+    | 17 -> parts_at b (callee_clause b v value)
+      (supplied_len v (callee_supplied v value) 0 + k)
+    | _  -> false
+
+let parts_at : bytes -> u32 -> u32 -> bool :=
+  | b clause k -> match input_at b (first_input b clause) k = 0 with
+    | true  -> false
+    | false -> told_input b clause k = 0
+
+// How a function value takes what it lends as its k-th argument. Where a letter types
+// that input, it does as the function that the value was given for an input before
+// takes what the letter names there.
+let lent_by_value : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b v value k -> (
+    let clause   := callee_clause b v value;
+    let supplied := callee_supplied v value;
+    let given    := supplied_len v supplied 0;
+    let input    := told_input b clause (given + k);
+    match true with
+      | _ when input = 0 -> 0
+      | _ -> match letter_written b v (input_type b input) with
+        | 0      -> lent_at b clause (given + k)
+        | letter -> given_by b v letter (first_input b clause) supplied
+  )
+
+let given_by : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b v letter pattern supplied -> match true with
+    | _ when supplied = 0     -> use_unsure
+    | _ when braced b pattern ->
+      given_by b v letter (next_sibling b pattern) supplied
+    | _ -> (
+      let k     := letter_place b v letter (input_type b pattern) 0;
+      let value := value_first v supplied;
+      match true with
+        | _ when k = 0 ->
+          given_by b v letter (next_sibling b pattern) (value_second v supplied)
+        | _ when clauses_part b v value (k - 1) -> 0
+        | _ when lends_at b v value (k - 1)     -> lent_by_value b v value (k - 1)
+        | _                                     -> use_unsure
+    )
+
+// How the input at pattern takes what it lends. A mut input may write it, and a ref
+// input only reads, as one that the clause never uses does. A type that says neither,
+// as a letter does, leaves it unsure.
+let lent_by : bytes -> u32 -> u32 :=
+  | b input -> match true with
+    | _ when input_word b input = word_mut    -> 1
+    | _ when input_word b input = word_ref    -> use_reads
+    | _ when input_usage b input = used_never -> use_reads
+    | _                                       -> use_unsure
+
+// The input that says how the clauses from clause on take their k-th argument: the
+// first with a written type, as a pattern below a signature writes none, or else that
+// of the first clause. Zero where one of them lends it and another takes it.
+let told_input : bytes -> u32 -> u32 -> u32 :=
+  | b clause k -> (
+    let first := input_at b (first_input b clause) k;
+    told_from b (next_sibling b clause) k first
+  )
+
+let told_from : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b clause k told -> match clause with
+    | 0 -> told
+    | _ -> (
+      let input := input_at b (first_input b clause) k;
+      let rest  := next_sibling b clause;
+      match true with
+        | _ when told = 0               -> 0
+        | _ when input = 0              -> told_from b rest k told
+        | _ when input_type b input = 0 -> told_from b rest k told
+        | _ when input_type b told = 0  -> told_from b rest k input
+        | _ when use_of b input = use_of b told -> told_from b rest k told
+        | _                                     -> 0
+    )
+
+// How the function of these clauses takes what it lends at its k-th input, unless two
+// of them do not agree whether it may write.
+let lent_at : bytes -> u32 -> u32 -> u32 :=
+  | b clause k -> (
+    let use := lent_by b (told_input b clause k);
+    agreed_from b clause k use
+  )
+
+let agreed_from : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b clause k use -> match clause with
+    | 0 -> use
+    | _ -> (
+      let input   := input_at b (first_input b clause) k;
+      let differs := match true with
+        | _ when input_type b input = 0 -> false
+        | _ when use = 1                -> opposite (input_word b input = word_mut)
+        | _                             -> input_word b input = word_mut;
+      match differs with
+        | true  -> use_unsure
+        | false -> agreed_from b (next_sibling b clause) k use
+    )
+
+// The same for a use that may not lend at all.
+let lent_how : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b clause k use -> match use with
+    | 1 -> lent_at b clause k
+    | _ -> use
 
 // Whether an argument for an input that the letter types itself is a loan.
 // What a constructor makes is none.
