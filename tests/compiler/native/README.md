@@ -129,14 +129,22 @@ AVX2, which some suites ask for. The runner itself has no part in it, so give `s
 `reuse.lyr` a new number when a suite starts in another way. FILE grows with each new pass.
 Above 1 MiB it does not count any more, so keep its newest lines, as CI does.
 
+Some of these suites compile units with modules of the full dialect. The runner lowers these
+modules once, into `DIR/lowered`, and such a suite gets this S0 but not the parser, the
+checker and the writer that made it. Its key covers the S0. So a change of these tools runs
+the suite again only if it changes one of the texts, which are few. `full_modules` in
+`inputs.lyr` names the modules. A unit that takes in another one fails, as
+`.x/join.sh` then finds no tools: add the module to the list.
+
 Only the jobs of a pull request reuse passes, those of main. Main runs every suite. If one
 fails there whose key has a pass, the log says so: either it does not always pass or its
 key lacks something. Another line in FILE then takes back this pass until the suite passes
 again. A run again with debug logging reuses nothing.
 
 To add a suite, it must need only suite 0, and no other suite may need it. Put its number
-and the files that it reads into `inputs.lyr`. Compare what it prints with a run from
-before, since a suite that lists a directory passes with fewer files too.
+and the files that it reads into `inputs.lyr`. If a unit of it takes in a module of the
+full dialect, put the number into `takes_lowered` as well. Compare what it prints with a
+run from before, since a suite that lists a directory passes with fewer files too.
 
 ### Run one suite again
 
@@ -151,6 +159,9 @@ bash .x/join.sh tests/compiler/std/replay.lyr |
 chmod 700 "$BUILD/suite"
 "$BUILD/suite" "$LOWER0" "$DIR/suite-53"
 ```
+
+`DIR/suite-69/lowered` keeps the S0 of the modules of the full dialect, here for suite 69.
+After a change of one of them, start the runner again instead.
 
 A row with several files belongs to an older suite, which imports nothing. The
 runner leaves the list of them in `DIR/suite-7/.runner-source.files`, here for

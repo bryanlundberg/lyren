@@ -2,9 +2,10 @@
 //
 // The suites of inputs.lyr run in DIR/tree, which has only the files that they may
 // read. The key of a suite is the SHA-256 of what it can see: this tree, the tools of
-// suite 0, the parts of its source and the system. The file of results has a line for
-// each pass, its key and its suite. A failure leaves a line only if it takes back a pass.
-// The last line with a key counts.
+// suite 0, the parts of its source and the system. If it takes in a module of the full
+// dialect, it sees the S0 of these modules in DIR/lowered, and not the tools that wrote
+// it. The file of results has a line for each pass, its key and its suite. A failure
+// leaves a line only if it takes back a pass. The last line with a key counts.
 let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
 let env.s0.mem.(alloc, bytes, get, put, size)
@@ -24,7 +25,7 @@ let env.package.compiler.needs.(needs)
 let env.package.compiler.suites.(members)
 
 // The version of all this. Another one makes all keys new.
-let scheme : bytes := "lyren suites 2\n"
+let scheme : bytes := "lyren suites 3\n"
 
 // Call this once suite 0 has passed, since its tools are part of each key.
 let {super} settle : board -> u32 :=
@@ -57,7 +58,20 @@ let make_tree : u32 -> u32 :=
     let _ := copy (append_bytes (inputs.sources 0) "bind link lower");
     let _ := step (program_bytes "find") (path_args "tree -name *.md -delete" 0)
       "reuse.out";
-    copy inputs.documents
+    let _ := copy inputs.documents;
+    lower_modules 0
+  )
+
+// .x/join.sh keeps the S0 of each module in the directory of --lowered. The unit itself
+// is of no use here.
+let lower_modules : u32 -> u32 :=
+  | _ -> (
+    let _     := step (program_bytes "mkdir") (arg ("lowered", no_args)) "reuse.out";
+    let into  := ".x/join.sh --lowered ../lowered --tools ../fast ";
+    let words := append_bytes into (inputs.full_modules 0);
+    let shell := arg (program_bytes "bash", path_args words 0);
+    let args  := arg ("/usr/bin/env", arg ("-C", arg ("tree", shell)));
+    expect_exit (start args "reuse.out") 0 "lower the full modules, see reuse.err:"
   )
 
 // Keep the resolved path in one argument even when a directory has a space.
@@ -93,16 +107,10 @@ let {super} tree : u32 -> bytes :=
 let look_up : board -> bytes -> u32 :=
   | b results -> (
     let sums  := program_bytes "sha256sum";
-    let each  := arg (sums, path_args "{} +" 0);
-    let files := arg ("f",    arg ("-exec", each));
-    let find  := arg ("tree", arg ("-type", files));
-    let _     := step (program_bytes "find") find "tree.files";
-    let sort  := arg (program_bytes "sort", arg ("tree.files", no_args));
-    let pid   := start (arg ("LC_ALL=C", sort)) "tree.sums";
-    let _     := expect_exit pid 0 "sort tree.files";
+    let _     := sum_files sums "tree";
+    let _     := sum_files sums "lowered";
     let files := append_bytes "tree.sums " (inputs.basic_tools 0);
     let _     := step sums (path_args files 0) "tools.sums";
-    let _     := step sums (path_args (inputs.full_tools 0) 0) "full.sums";
     // A system without one of these files has no line for it.
     let pid := start (arg (sums, inputs.system 0)) "system.sums";
     let _   := wait_process pid;
@@ -112,9 +120,22 @@ let look_up : board -> bytes -> u32 :=
     let _     := wait_process pid;
     let host  := append_bytes (text "system.sums") (text "processor");
     let seen  := append_bytes scheme (append_bytes (text "tools.sums") host);
-    let names := key_files b seen (text "full.sums") 0;
+    let names := key_files b seen (text "lowered.sums") 0;
     let _     := step sums (path_args names 0) "keys";
     take b (text "keys") (lines_of results) 0 0
+  )
+
+// Write the SHA-256 of each file in the directory DIR/name to DIR/name.sums, by path.
+let sum_files : bytes -> bytes -> u32 :=
+  | sums name -> (
+    let list  := append_bytes name ".files";
+    let each  := arg (sums, path_args "{} +" 0);
+    let files := arg ("f",  arg ("-exec", each));
+    let find  := arg (name, arg ("-type", files));
+    let _     := step (program_bytes "find") find list;
+    let sort  := arg (program_bytes "sort", arg (list, no_args));
+    let pid   := start (arg ("LC_ALL=C", sort)) (append_bytes name ".sums");
+    expect_exit pid 0 (append_bytes "sort " list)
   )
 
 let text : bytes -> bytes :=
@@ -125,19 +146,19 @@ let text : bytes -> bytes :=
 
 // Write what the key of each suite stands for to a file of its own. Return their names.
 let key_files : board -> bytes -> bytes -> u32 -> bytes :=
-  | b seen full i -> match i = suites_of b with
+  | b seen lowered i -> match i = suites_of b with
     | true  -> ""
     | false -> match is_asked b i with
-      | false -> key_files b seen full (i + 1)
+      | false -> key_files b seen lowered (i + 1)
       | true  -> (
         let _    := require (only_tools (needs i)) "a suite with inputs has needs";
         let name := append_bytes "key." (digits i);
         let (_, parts) := members i;
-        let known := match inputs.lowers_full i with
-          | true  -> append_bytes seen full
+        let known := match inputs.takes_lowered i with
+          | true  -> append_bytes seen lowered
           | false -> seen;
         let _ := save (below name) (append_bytes known parts);
-        append_bytes (append_bytes name " ") (key_files b seen full (i + 1))
+        append_bytes (append_bytes name " ") (key_files b seen lowered (i + 1))
       )
 
 // Another need would leave files that are in no key.
