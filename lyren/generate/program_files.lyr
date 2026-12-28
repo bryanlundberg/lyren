@@ -11,18 +11,18 @@ let not_text := 84
 
 // The octets of a text as a name of the system, and whether they are one. The system
 // would end a name at a zero octet and take another file.
-let system_name : bytes -> u32 -> u32 -> (bool, bytes) :=
+let system_name : bytes -> (u32, u32) -> u32 -> (bool, bytes) :=
   | m text room -> (
-    let (start, length) := text_span m text;
+    let (start, length) := text;
     let named := count_zeros m start (start + length) 0 = 0;
     (named, copy_behind m start length (length + 1 + room))
   )
 
 // Two names in one region and where the second one starts.
-let system_names : bytes -> u32 -> u32 -> (bool, u32, bytes) :=
+let system_names : bytes -> (u32, u32) -> (u32, u32) -> (bool, u32, bytes) :=
   | m first second -> (
-    let (start, length)  := text_span m first;
-    let (after, further) := text_span m second;
+    let (start, length)  := first;
+    let (after, further) := second;
     let zeros := count_zeros m start (start + length)  0;
     let later := count_zeros m after (after + further) 0;
     let names := name_bytes m (length + further + 2);
@@ -47,57 +47,57 @@ let settled : u32 -> (u32, u32) :=
 
 let refused_name := 4294967274
 
-let host_make : bytes -> u32 -> u32 -> (u32, u32) :=
-  | m mode path -> (
-    let (named, name) := system_name m path 0;
+let host_make : bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | m mode path length -> (
+    let (named, name) := system_name m (path, length) 0;
     match named with
       | true  -> settled (host_make_folder (mode, name))
       | false -> settled refused_name
   )
 
-let host_mode : bytes -> u32 -> u32 -> (u32, u32) :=
-  | m mode path -> (
-    let (named, name) := system_name m path 0;
+let host_mode : bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | m mode path length -> (
+    let (named, name) := system_name m (path, length) 0;
     match named with
       | true  -> settled (host_set_mode (mode, name))
       | false -> settled refused_name
   )
 
-let host_drop_file : bytes -> u32 -> (u32, u32) :=
-  | m path -> (
-    let (named, name) := system_name m path 0;
+let host_drop_file : bytes -> u32 -> u32 -> (u32, u32) :=
+  | m path length -> (
+    let (named, name) := system_name m (path, length) 0;
     match named with
       | true  -> settled (host_remove_file name)
       | false -> settled refused_name
   )
 
-let host_drop_folder : bytes -> u32 -> (u32, u32) :=
-  | m path -> (
-    let (named, name) := system_name m path 0;
+let host_drop_folder : bytes -> u32 -> u32 -> (u32, u32) :=
+  | m path length -> (
+    let (named, name) := system_name m (path, length) 0;
     match named with
       | true  -> settled (host_remove_folder name)
       | false -> settled refused_name
   )
 
-let host_move : bytes -> u32 -> u32 -> (u32, u32) :=
-  | m from to -> (
-    let (named, second, names) := system_names m from to;
+let host_move : bytes -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | m from length to extent -> (
+    let (named, second, names) := system_names m (from, length) (to, extent);
     match named with
       | true  -> settled (host_rename (second, names))
       | false -> settled refused_name
   )
 
-let host_link_path : bytes -> u32 -> u32 -> (u32, u32) :=
-  | m from to -> (
-    let (named, second, names) := system_names m from to;
+let host_link_path : bytes -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | m from length to extent -> (
+    let (named, second, names) := system_names m (from, length) (to, extent);
     match named with
       | true  -> settled (host_link (second, names))
       | false -> settled refused_name
   )
 
-let host_point : bytes -> u32 -> u32 -> (u32, u32) :=
-  | m target path -> (
-    let (named, second, names) := system_names m target path;
+let host_point : bytes -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | m target length path extent -> (
+    let (named, second, names) := system_names m (target, length) (path, extent);
     match named with
       | true  -> settled (host_symlink (second, names))
       | false -> settled refused_name
@@ -109,9 +109,9 @@ let text_answer : bytes -> u32 -> u32 -> (u32, u32) :=
       | true  -> (0, text_over m (built_octets m length) length)
       | false -> (1, not_text)
 
-let host_text : bytes -> u32 -> (u32, u32) :=
-  | m path -> (
-    let file := open_named m path 0 0;
+let host_text : bytes -> u32 -> u32 -> (u32, u32) :=
+  | m path length -> (
+    let file := open_named m (path, length) 0 0;
     match host_failed file with
       | true  -> (1, 0 - file)
       | false -> read_as_text m file
@@ -129,18 +129,18 @@ let read_as_text : bytes -> u32 -> (u32, u32) :=
 
 // Most links hold a short path, and none more than 4,095 octets. One that fills the
 // room is read again with more, since nothing gives room for names back.
-let host_link_text : bytes -> u32 -> (u32, u32) :=
-  | m path -> (
-    let (count, second, name) := read_link m path 256;
+let host_link_text : bytes -> u32 -> u32 -> (u32, u32) :=
+  | m path length -> (
+    let (count, second, name) := read_link m (path, length) 256;
     match count with
       | 256 -> (
-        let (whole, start, longer) := read_link m path 4096;
+        let (whole, start, longer) := read_link m (path, length) 4096;
         link_answer m whole start longer
       )
       | _   -> link_answer m count second name
   )
 
-let read_link : bytes -> u32 -> u32 -> (u32, u32, bytes) :=
+let read_link : bytes -> (u32, u32) -> u32 -> (u32, u32, bytes) :=
   | m path room -> (
     let (named, name) := system_name m path room;
     let second := size name - room;
@@ -189,9 +189,10 @@ let name_length : bytes -> u32 -> u32 :=
 // What the system says about a file: its mode, the nanoseconds of its last change, its
 // size and the seconds of that change, each of the last two with the low word first.
 // follow is 1 for the file to which a link leads, and 0 for the link itself.
-let host_facts : bytes -> u32 -> u32 -> (u32, u32, u32, u32, u32, u32, u32) :=
-  | m follow path -> (
-    let (named, name) := system_name m path 144;
+let host_facts :
+  bytes -> u32 -> u32 -> u32 -> (u32, u32, u32, u32, u32, u32, u32) :=
+  | m follow path length -> (
+    let (named, name) := system_name m (path, length) 144;
     let second := size name - 144;
     let answer := match named with
       | true  -> match follow with
@@ -222,9 +223,9 @@ let given_facts : bytes -> u32 -> u32 -> u32 -> (u32, u32, u32, u32, u32, u32, u
 // What a folder holds, as one text: for each name a letter for its kind, the name and
 // a zero octet. The records of the system lie where the text grows, and each of them
 // is longer than its part of the text.
-let host_names : bytes -> u32 -> (u32, u32) :=
-  | m path -> (
-    let folder := open_named m path 0 0;
+let host_names : bytes -> u32 -> u32 -> (u32, u32) :=
+  | m path length -> (
+    let folder := open_named m (path, length) 0 0;
     match host_failed folder with
       | true  -> (1, 0 - folder)
       | false -> (
@@ -297,32 +298,29 @@ let kind_letter : u32 -> u32 :=
 
 // How a file is opened: 0 for a new one or in place of an old one, 1 to add to its
 // end and 2 for a new one alone.
-let host_save_bytes : bytes -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
-  | m how path start length -> match how with
-    | 0 -> save_octets m path 577  438 start length
-    | 1 -> save_octets m path 1089 438 start length
-    | 2 -> save_octets m path 193  438 start length
+let host_save_bytes : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | m how path length data count -> match how with
+    | 0 -> save_octets m (path, length) 577  438 data count
+    | 1 -> save_octets m (path, length) 1089 438 data count
+    | 2 -> save_octets m (path, length) 193  438 data count
     | _ -> settled refused_name
 
-let host_save_text : bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
-  | m how path text -> (
-    let (start, length) := text_span m text;
-    host_save_bytes m how path start length
-  )
+let host_save_text : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | m how path length text count -> host_save_bytes m how path length text count
 
 // Copy a file and its mode. The pieces lie behind the built texts for a while, so a
 // file of any size takes no room.
-let host_copy : bytes -> u32 -> u32 -> (u32, u32) :=
-  | m from to -> (
-    let (tag, facts, _, _, _, _, _) := host_facts m 1 from;
+let host_copy : bytes -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | m from length to extent -> (
+    let (tag, facts, _, _, _, _, _) := host_facts m 1 from length;
     match tag with
       | 0 -> (
         let mode := facts % 4096;
-        let file := open_named m from 0 0;
+        let file := open_named m (from, length) 0 0;
         match host_failed file with
           | true  -> (1, 0 - file)
           | false -> (
-            let (failed, cause) := copy_opened m file to mode;
+            let (failed, cause) := copy_opened m file (to, extent) mode;
             let _ := host_close file;
             (failed, cause)
           )
@@ -330,7 +328,7 @@ let host_copy : bytes -> u32 -> u32 -> (u32, u32) :=
       | _ -> (1, facts)
   )
 
-let copy_opened : bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
+let copy_opened : bytes -> u32 -> (u32, u32) -> u32 -> (u32, u32) :=
   | m file to mode -> (
     let target := open_named m to 577 mode;
     match host_failed target with
@@ -340,7 +338,10 @@ let copy_opened : bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
         let closed := host_close target;
         match tag with
           | 0 when host_failed closed -> (1, 0 - closed)
-          | 0 -> host_mode m mode to
+          | 0 -> (
+            let (path, length) := to;
+            host_mode m mode path length
+          )
           | _ -> (tag, cause)
       )
   )
