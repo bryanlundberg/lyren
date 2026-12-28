@@ -25,6 +25,7 @@ let main : () -> exit / alloc, fail oom, fs.read, fs.write, io :=
         built top;
         listed top;
         matched top;
+        recursive (below top "src");
         deep top;
         moved top;
         looked top;
@@ -99,6 +100,21 @@ let matched : ref string -> () / alloc, fail oom, fs.read, fs.write, io :=
     shown "*" (below src "absent")
   )
 
+// More than one split at ** can reach the same file. The link points back to src.
+let recursive : ref string -> () / alloc, fail oom, fs.read, fs.write, io :=
+  | src -> (
+    told "create_dir" (fs.create_dir (below src "net/net"));
+    told "write_text" (fs.write_text (below src "net/net/a.txt") "");
+    told "symlink_to" (fs.symlink_to ".." (below src "net/back"));
+    shown "**/*.txt"        src;
+    shown "net/**/a*.txt"   src;
+    shown "**/net/**/a.txt" src;
+    shown "**/**/a.txt"     src;
+    shown "net/**"     src;
+    shown "n**/*.txt"  src;
+    shown "**/missing" src
+  )
+
 // A search that keeps a call to entries for every level runs out of stack here.
 let deep : ref string -> () / alloc, fail oom, fs.read, fs.write, io :=
   | top -> (
@@ -107,14 +123,19 @@ let deep : ref string -> () / alloc, fail oom, fs.read, fs.write, io :=
     let pattern := "${names}end";
     let last    := below top (string.view pattern);
     told "deep directory" (fs.create_dir_all last);
-    match fs.glob (string.view pattern) top with
-      | err cause -> said (reason cause)
-      | ok paths  -> (
-        let found := text.join " " paths;
-        asked "deep match" (text.equal (string.view found) (string.view last))
-      );
+    finds_last "deep match" (string.view pattern) top last;
+    finds_last "deep recursive match" "d/**/end" top last;
     climbed (depth + 1) last
   )
+
+let finds_last :
+  ref string -> str -> ref string -> ref string -> () / alloc, fail oom, fs.read, io :=
+  | label pattern top last -> match fs.glob pattern top with
+    | err cause -> said (reason cause)
+    | ok paths  -> (
+      let found := text.join " " paths;
+      asked label (text.equal (string.view found) (string.view last))
+    )
 
 // Leave no directory open while removing the one below it.
 let climbed : u32 -> string -> () / fs.write, io :=
