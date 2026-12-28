@@ -165,24 +165,33 @@ from [palette.css](../../site/ui/palette.css), and [style.css](../dashboard/styl
 brings only the layout. Both are dark in either setting of the system. A print has dark
 ink on white paper.
 
-The overview answers three questions in order. Is main green? A snapshot cannot know,
-so the first button leads to the checks of its commit. What is in work? The open linked
-issues, those with the most cases, files, rules and areas first. What is next? The next
-step of each work area. The counts follow.
+The overview answers four questions in order. How far is it? The large ring shows the
+share of the claims that pass, with its number inside and the rest as the headline. A
+ring of the same form follows for each phase and each topic, the topic with the lowest
+share first, and one for the rules of the specification. Is main green? A snapshot cannot
+know, so the filled button leads to the checks of its commit. What is in work? The open
+linked issues, those with the most cases, files, rules and areas first. What is next? The
+next step of each work area.
+
+A ring starts at the top and goes with the clock. Its angle is the share, so rings can be
+compared with each other. No number rounds to 100% while a claim is pending, and the gap
+of a ring never gets too small to see. With **Compare** a line across each ring shows
+where the share stood in the earlier file.
 
 Shapes carry each state, so the page also reads without its colors:
 
 | State | Shape |
 | --- | --- |
-| Claims that pass | A solid string |
-| Pending claims | A string of dots |
-| Rule with evidence on both sides, on one side | A star, half a star |
-| Rule with models only, without evidence | A ring, a dot |
+| Claims that pass | A solid ring or string |
+| Pending claims | A gap in the ring or a row of dots |
+| Rule with evidence on both sides, on one side | A star, half a star. In the ring its full width, half of it |
+| Rule with models only, without evidence | A small ring, a dot |
 | Issue that is open, closed, unverified | A ring, a disk, a broken ring |
 
-In the picture on the overview each string is one file of cases, and each star on it is a
-pending claim. Point at a string to read its name, and click it to see its cases. The
-search on the page Cases does the same for the keyboard.
+Around the large ring each string is one file of cases, the files of a topic stand
+together, and each star on a string is a pending claim. Point at a string to read its
+name, and click it to see its cases. The search on the page Cases does the same for the
+keyboard.
 
 ## Verify
 

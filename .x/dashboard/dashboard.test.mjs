@@ -58,7 +58,8 @@ async function choose(page, action, value) {
 
 test('The offline dashboard drills down to the cases, rules and handoff', async t => {
   const page = await open(t, new URL('dashboard.html', work))
-  assert.equal(await page.locator('.phase:not(.labels)').count(), Object.keys(snapshot.phases).length)
+  assert.deepEqual(await page.locator('.medals').evaluateAll(all => all.map(m => m.children.length)),
+    [Object.keys(snapshot.phases).length, new Set(snapshot.shards.map(s => s.source.split('/')[0])).size])
   await page.getByText('Pending claims', {exact:true}).click()
   assert.match(await page.getByRole('status').innerText(), new RegExp('of ' + pending.length + ' cases'))
   await page.getByRole('searchbox').fill(pending[0].id)
@@ -89,7 +90,7 @@ test('The offline dashboard drills down to the cases, rules and handoff', async 
 test('The standalone viewer can open and compare files without any build tools', async t => {
   const page = await open(t, new URL('index.html', import.meta.url))
   await choose(page, 'open', snapshot)
-  await page.locator('.tiles').waitFor()
+  await page.locator('.wheel').waitFor()
   const base = structuredClone(snapshot)
   const c = base.shards.flatMap(s => s.cases).find(c => c.id === pending[0].id)
   const phase = Object.keys(c.claims).find(p => c.claims[p] === 'pending')
@@ -99,11 +100,13 @@ test('The standalone viewer can open and compare files without any build tools',
     counts.pending--
   }
   await choose(page, 'compare', base)
-  assert.equal(await page.locator('.tile:has(i.clock) .diff').innerText(), '+1')
+  assert.equal(await page.locator('.facts a:has(i.clock) .diff').innerText(), '+1')
+  assert.ok(await page.locator('.medal .was').count() > 0)
   await page.locator('[data-action=clear]').click()
+  assert.equal(await page.locator('.was').count(), 0)
   await choose(page, 'open', { ...snapshot, caseCount: 0 })
   await page.locator('[role=alert]:not(:empty)').waitFor()
-  assert.equal(await page.locator('.tiles').count(), 1)
+  assert.equal(await page.locator('.wheel').count(), 1)
   const unsafe = structuredClone(snapshot)
   unsafe.areas[0].next = '[bad](javascript:alert(1)) <img src=x onerror=alert(1)>'
   await choose(page, 'open', unsafe)
@@ -124,7 +127,7 @@ test('The served viewer picks up a new JSON file on reload', async t => {
       reads++
       return route.fulfill({ json: value })
     }
-    if (['index.html','style.css','snapshot.js','dashboard.js'].includes(path)) {
+    if (['index.html','style.css','snapshot.js','rings.js','dashboard.js'].includes(path)) {
       return route.fulfill({ path: '.x/dashboard/' + path })
     }
     return route.abort()
@@ -140,7 +143,7 @@ test('The served viewer picks up a new JSON file on reload', async t => {
   value = { ...snapshot, schemaVersion: 999 }
   await page.reload()
   await page.getByRole('alert').filter({hasText:'schemaVersion'}).waitFor()
-  assert.equal(await page.locator('.tiles').count(), 0)
+  assert.equal(await page.locator('.wheel').count(), 0)
 })
 
 async function watchPage(t) {
@@ -160,7 +163,7 @@ async function watchPage(t) {
       }
     })
   })
-  for (const name of ['snapshot.js', 'dashboard.js']) {
+  for (const name of ['snapshot.js', 'rings.js', 'dashboard.js']) {
     await page.addScriptTag({path:'.x/dashboard/' + name})
   }
   const reply = (status, value, stale = false) => {
@@ -400,7 +403,7 @@ test('The page has the colors and faces of the site and loads nothing', async t 
   const asked = []
   page.on('request', r => asked.push(r.url()))
   await page.goto(new URL('dashboard.html', work).href)
-  await page.locator('.tiles').waitFor()
+  await page.locator('.wheel').waitFor()
   await page.clock.fastForward(10000)
   assert.equal(await page.locator('#watch, [data-action=follow]').count(), 0)
   assert.deepEqual(asked.filter(x => !/^(data|blob):/.test(x)), [page.url()])
@@ -440,7 +443,8 @@ const faintest = () => {
     const text = texts.currentNode.data.trim()
     if (!text || node.closest('script, style, option, title, :disabled') ||
       !node.checkVisibility()) continue
-    const [a, b] = [light(getComputedStyle(node).color), light(ground(node))]
+    const { color, fill } = getComputedStyle(node)
+    const [a, b] = [light(node.closest('svg') ? fill : color), light(ground(node))]
     const ratio = Math.max(a, b) / Math.min(a, b)
     if (ratio < least[0]) least = [ratio, text]
   }
@@ -463,11 +467,11 @@ test('Every text has the contrast of WCAG AA on the screen and on paper', async 
 
 test('Shapes tell the states apart without their colors', async t => {
   const page = await open(t, new URL('dashboard.html', work))
-  const image = kind => page.locator('.key i.' + kind)
+  const image = kind => page.locator('.facts i.' + kind)
     .evaluate(node => getComputedStyle(node).backgroundImage)
   assert.equal(await image('check'), 'none')
   assert.match(await image('clock'), /radial-gradient/)
-  const dots = await page.locator('.fabric .open').evaluateAll(paths =>
+  const dots = await page.locator('.wheel .close').evaluateAll(paths =>
     paths.map(path => path.getAttribute('d')).join(''))
   assert.equal(dots.match(/M/g)?.length ?? 0, snapshot.claims.pending)
   const { both, one, model, none } = snapshot.ruleCounts
@@ -479,6 +483,36 @@ test('Shapes tell the states apart without their colors', async t => {
   assert.equal(await count('circle.none'), none)
 })
 
+test('A ring shows the share, and one pending claim keeps it open', async t => {
+  const page = await open(t, new URL('dashboard.html', work))
+  const { pass, pending: waiting } = snapshot.claims
+  const share = await page.locator('.wheel .share').textContent()
+  assert.ok(Math.abs(parseFloat(share) - 100 * pass / (pass + waiting)) <= .1)
+  const last = structuredClone(snapshot)
+  const claims = last.shards.flatMap(s => s.cases).map(c => c.claims)
+  for (const all of claims) for (const phase of Object.keys(all)) all[phase] = 'pass'
+  const left = claims.findIndex(all => all.check)
+  claims[left].check = 'pending'
+  for (const [phase, counts] of Object.entries(last.phases)) {
+    counts.pass += counts.pending - (phase === 'check')
+    counts.pending = Number(phase === 'check')
+  }
+  last.claims = { pass:pass + waiting - 1, pending:1 }
+  await choose(page, 'open', last)
+  await page.getByRole('heading', {name:'1 claim to go.'}).waitFor()
+  assert.equal(await page.locator('.wheel .share').textContent(), '99.9%')
+  const medal = name => page.locator('.medal').filter({hasText:name}).first()
+  assert.match(await medal('Type checking').innerText(), /1 to go/)
+  assert.match(await medal('Type checking').locator('text').textContent(), /^99\.9%$/)
+  assert.match(await medal('Native code').innerText(), /Complete/)
+  const gap = name => medal(name).locator('.done').evaluate(path => {
+    const [a, b] = [path.getPointAtLength(0), path.getPointAtLength(path.getTotalLength())]
+    return Math.hypot(a.x - b.x, a.y - b.y)
+  })
+  assert.ok(await gap('Type checking') > 2)
+  assert.ok(await gap('Native code') < .1)
+})
+
 test('The keyboard reaches the content and keeps its place on a new page', async t => {
   const page = await open(t, new URL('dashboard.html', work))
   const focus = () => page.evaluate(() => document.activeElement.textContent.trim())
@@ -488,7 +522,7 @@ test('The keyboard reaches the content and keeps its place on a new page', async
   await page.keyboard.press('Enter')
   assert.equal(await focus(), await page.locator('h1').innerText())
   await page.keyboard.press('Tab')
-  assert.match(await focus(), /See the checks/)
+  assert.match(await focus(), /Passing claims/)
   const ring = await page.evaluate(() => getComputedStyle(document.activeElement).outlineStyle)
   assert.equal(ring, 'solid')
   await page.getByRole('navigation').getByText('Rules').focus()
@@ -499,8 +533,8 @@ test('The keyboard reaches the content and keeps its place on a new page', async
 
 test('Nothing moves for a reader who asks for less motion', async t => {
   const page = await open(t, new URL('about:blank'))
-  const moving = () => page.evaluate(() => document.getAnimations().length)
-  for (const [reducedMotion, expected] of [['no-preference', 1], ['reduce', 0]]) {
+  const moving = () => page.evaluate(() => document.getAnimations().length > 0)
+  for (const [reducedMotion, expected] of [['no-preference', true], ['reduce', false]]) {
     await page.emulateMedia({reducedMotion})
     await page.goto(new URL('dashboard.html', work).href)
     assert.equal(await moving(), expected)
@@ -532,7 +566,7 @@ test('Long titles, a snapshot without cases and one without gaps fit a phone', a
     counts.pass += counts.pending
     counts.pending = 0
   }
-  for (const [value, title] of [[wordy, /claims pass/], [bare, /No claims/],
+  for (const [value, title] of [[wordy, /claims to go/], [bare, /No claims/],
     [whole, /Every claim passes/]]) {
     await page.setViewportSize({width:1360, height:850})
     await choose(page, 'open', value)
@@ -560,7 +594,7 @@ test('A server at the root of the repository finds the snapshot in .work', async
     return route.fulfill({ status:404, body:'' })
   })
   await page.goto('http://localhost/.x/dashboard/index.html')
-  await page.locator('.tiles').waitFor()
+  await page.locator('.wheel').waitFor()
   assert.equal(await page.evaluate(() => getComputedStyle(document.documentElement)
     .backgroundColor), 'rgb(12, 12, 17)')
 })

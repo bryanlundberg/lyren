@@ -2,7 +2,7 @@
 // all cross the same validation boundary. No source files or Git access needed.
 'use strict'
 
-const mark = '<i class="mark"></i>'
+const logo = '<i class="mark"></i>'
 const esc = v => String(v).replaceAll('&', '&amp;').replaceAll('<', '&lt;')
   .replaceAll('>', '&gt;').replaceAll('"', '&quot;').replaceAll("'", '&#39;')
 const url = (page, args) => '#' + page + (args ? '?' + new URLSearchParams(args) : '')
@@ -50,7 +50,7 @@ function render() {
   document.title = (page === 'overview' ? 'Progress' : pages[page]) + ' · Lyren'
   root.innerHTML = `
     <a class="skip" href="#${page}" data-action="skip">Skip to content</a>
-    <header class="mast wrap"><a href="#overview" class="word">${mark}Lyren</a>
+    <header class="mast wrap"><a href="#overview" class="word">${logo}Lyren</a>
     <nav aria-label="Primary">${nav}</nav><a class="revision" ${away}
     href="${repo}/commit/${data.revision}">${short(data)}</a></header>
     <main><section class="cover wrap">
@@ -58,7 +58,8 @@ function render() {
     ${page === 'overview' ? headline() : `<h1 tabindex="-1">${pages[page]}</h1>
     <div class="actions">${actions}</div>`}</section>
     <div class="wrap"><div role="alert"></div>
-    ${previous ? `<aside>Changes from ${date(previous)} · ${short(previous)}
+    ${previous ? `<aside>Changes from ${date(previous)} · ${short(previous)}.
+    A line across a ring shows its share there.
     <button data-action="clear">Clear comparison</button></aside>` : ''}
     <div id="view"></div></div></main>
     <footer><span>Counts reflect declared claims in the working tree.</span>
@@ -67,133 +68,35 @@ function render() {
     <a href="${repo}" ${away}>GitHub</a></footer>`
   if (page === 'overview') {
     $('#view').innerHTML = overview()
-    pluck($('.fabric'))
+    pluck($('.wheel'))
   } else explorer(page, new URLSearchParams(query))
 }
 
-// The first question is whether main is green, and a file cannot know. Say what the
-// counts are and lead to the commit where CI answers.
+// How far is it? The ring says it before any word does. The first question behind that
+// is whether main is green, and a file cannot know. Lead to the commit where CI answers.
 function headline() {
   const { pass, pending } = data.summary
-  const share = percent(pass, pass + pending)
   const title = !(pass + pending) ? 'No claims yet.' :
     !pending ? 'Every claim passes.' :
-    share === '100%' ? 'Almost every claim passes.' : share + ' of claims pass.'
-  return `<h1 tabindex="-1">${title}</h1><p class="lede">A claim is what a case expects
-    of one compiler phase. Is main green? Only a run can tell, so ask the checks
-    of <code>${short(data)}</code>.</p>
+    fmt(pending) + (pending > 1 ? ' claims to go.' : ' claim to go.')
+  const facts = [['check', 'pass', 'Passing claims', pass, previous?.summary.pass],
+    ['clock', 'pending', 'Pending claims', pending, previous?.summary.pending]]
+  return `<div class="says"><h1 tabindex="-1">${title}</h1>
+    <p class="lede">A claim is what a case expects of one compiler phase. Is main green?
+    Only a run can tell, so ask the checks of <code>${short(data)}</code>.</p>
+    <div class="facts">${facts.map(([type, status, name, value, base]) =>
+      `<a href="#cases?status=${status}"><i class="${type}"></i><span>${name}</span>
+      <b>${fmt(value)}${delta(value, base)}</b></a>`).join('')}
+      <a href="#cases"><i></i><span>Conformance cases</span>
+      <b>${fmt(data.caseCount)}${delta(data.caseCount, previous?.caseCount)}</b></a></div>
     <div class="actions"><a class="paper" ${away}
-    href="${repo}/commit/${data.revision}/checks">See the checks</a>${actions}</div>
-    ${fabric()}`
-}
-
-// Each file of cases is a string between the two edges of a ribbon that turns as it
-// goes away. The string is solid for the claims that pass, and each pending one is a
-// star.
-function strings() {
-  const files = data.shards
-  const [tilt, yaw, roll] = [.4, .5, -.46].map(a => [Math.cos(a), Math.sin(a)])
-  const turned = ([cos, sin], a, b) => [cos * a - sin * b, sin * a + cos * b]
-  const place = (across, turn) => {
-    const [deep, x] = turned(yaw, .9 * Math.sin(turn), across)
-    const [y, z] = turned(tilt, .9 * Math.cos(turn), deep)
-    return turned(roll, x, y).map(v => v * 1230 / (6 + z))
-  }
-  return files.map((file, i) => {
-    const along = files.length > 1 ? i / (files.length - 1) : .5
-    const turn = along * 4.6 + .4
-    const counts = empty()
-    for (const c of file.cases) for (const s of Object.values(c.claims)) counts[s]++
-    return { path: file.source, along, ...counts, from: place(along * 4.8 - 2.4, turn),
-      to: place(along * 3.4 - 1.9, turn + Math.PI) }
-  })
-}
-
-const at = ({ from, to }, t) =>
-  from.map((v, i) => (v + (to[i] - v) * t).toFixed(1)).join(' ')
-
-function fabric() {
-  let threads = '', wide = '', close = ''
-  for (const s of strings()) {
-    const solid = s.pass / total(s)
-    const ends = s.along < .5 ? ['--star', '--text', s.along * 200] :
-      ['--text', '--blue', s.along * 200 - 100]
-    if (s.pass) threads += `<path d="M${at(s, 0)}L${at(s, solid)}" style="stroke:
-      color-mix(in oklab,var(${ends[1]}) ${ends[2].toFixed()}%,var(${ends[0]}))"/>`
-    let stars = ''
-    for (let i = 0; i < s.pending; i++) {
-      stars += `M${at(s, solid + (1 - solid) * (i + .5) / s.pending)}h0`
-    }
-    // Stars that stand close together are smaller, so that they stay apart.
-    const length = Math.hypot(s.to[0] - s.from[0], s.to[1] - s.from[1])
-    if (length * (1 - solid) < 5 * s.pending) close += stars
-    else wide += stars
-  }
-  return `<div class="fabric" aria-hidden="true"><svg viewBox="-400 -230 860 430">
-    <g class="thread">${threads}</g><path class="open" d="${wide}"/>
-    <path class="open close" d="${close}"/>
-    <path class="picked" d=""/></svg><p class="eyebrow"></p></div>`
-}
-
-// Name the string under the pointer and lead to its cases. The search on the page
-// Cases does the same for the keyboard.
-function pluck(art) {
-  const caption = art.querySelector('p'), picked = art.querySelector('.picked')
-  const rows = strings(), svg = art.querySelector('svg')
-  let near = null
-  if (!rows.length) return
-  const rest = () => {
-    near = null
-    picked.setAttribute('d', '')
-    caption.innerHTML = `${fmt(rows.length)} files, one string each.
-      Each star is a pending claim.`
-  }
-  const distance = ({ from: [x, y], to }, p) => {
-    const dx = to[0] - x, dy = to[1] - y
-    const along = ((p.x - x) * dx + (p.y - y) * dy) / (dx * dx + dy * dy)
-    const t = Math.max(0, Math.min(1, along))
-    return Math.hypot(x + t * dx - p.x, y + t * dy - p.y)
-  }
-  art.onpointermove = event => {
-    const p = new DOMPoint(event.clientX, event.clientY)
-      .matrixTransform(svg.getScreenCTM().inverse())
-    const best = rows.reduce((a, b) => distance(b, p) < distance(a, p) ? b : a)
-    if (distance(best, p) > 6) return rest()
-    if (best === near) return
-    near = best
-    picked.setAttribute('d', `M${at(near, 0)}L${at(near, 1)}`)
-    caption.innerHTML = `<b>${esc(near.path)}</b><br>
-      ${near.pass} pass, ${near.pending} pending`
-  }
-  art.onpointerleave = rest
-  art.onclick = () => {
-    if (near) location.hash = url('cases', { q: near.path }).slice(1)
-  }
-  rest()
-}
-
-function tile(type, name, value, base, note, href) {
-  return `<a class="tile" href="${href}"><span class="label">${name}
-    <i class="${type}"></i></span>
-    <strong>${fmt(value)}${delta(value, base)}</strong><span>${note}</span></a>`
+    href="${repo}/commit/${data.revision}/checks">See the checks</a>${actions}</div></div>
+    ${wheel()}`
 }
 
 function overview() {
-  const { summary, groups, rules, caseCount } = data
-  const covered = groups.both + groups.one
-  const base = previous?.groups
-  const tiles = [
-    tile('clock', 'Pending claims', summary.pending, previous?.summary.pending,
-      `Across ${fmt(data.waiting)} cases`, '#cases?status=pending'),
-    tile('check', 'Passing claims', summary.pass, previous?.summary.pass,
-      `${percent(summary.pass, total(summary))} of ${fmt(total(summary))} claims`,
-      '#cases?status=pass'),
-    tile('cases', 'Conformance cases', caseCount, previous?.caseCount,
-      `${data.shards.length} files across ${data.topics.size} topics`, '#cases'),
-    tile('rules', 'Compiler evidence', covered, base && base.both + base.one,
-      `Of ${rules.length} specification rules`, '#rules?group=compiler')
-  ].join('')
-  return `<section class="tiles">${tiles}</section>
+  return `<div class="grid shares">${phaseRings()}${topicRings()}</div>
+    ${ruleSky()}
     <div class="grid ${data.tickets.size ? 'work' : ''}">
     ${data.tickets.size ? openWork() : ''}
     <section class="panel"><div class="panel-head"><h2>Next steps</h2>
@@ -201,8 +104,7 @@ function overview() {
       <div class="area-links">${data.areas.map((a, i) => `<a href="#areas?area=${i}">
       <b>${esc(plain(a.area))}</b>
       <span>${esc(plain(a.next).replaceAll('`', ''))}</span></a>`).join('')}
-      </div></section></div>
-    <div class="grid charts">${phaseStrings()}${topicStrings()}${ruleSky()}</div>`
+      </div></section></div>`
 }
 
 const collect = 'Run <code>./x progress --github</code> for titles and states.'
@@ -224,49 +126,28 @@ function openWork() {
     ${note && `<p class="note">${note}</p>`}</section>`
 }
 
-function phaseStrings() {
-  const rows = Object.entries(phases).map(([key, label]) => {
-    const counts = data.phases[key], share = percent(counts.pass, total(counts))
-    const base = previous?.phases[key]
-    return `<a class="phase" href="#cases?phase=${key}" title="Explore ${label} claims">
-      <span>${label}</span><span class="track ${total(counts) ? '' : 'empty'}">
-      <span style="width:${total(counts) ? share : 0}"></span></span>
-      <b>${share}</b><span>${fmt(counts.pass)}${delta(counts.pass, base?.pass)}</span>
-      <span>${fmt(counts.pending)}${delta(counts.pending, base?.pending)}</span></a>`
-  }).join('')
-  return `<section class="panel"><div class="panel-head"><h2>Claims by phase</h2>
-    <div class="key"><span class="dot"><i class="check"></i>Pass</span>
-    <span class="dot"><i class="clock"></i>Pending</span></div></div>
-    <div class="phase labels"><span>Phase</span><span></span><span>Rate</span>
-    <span>Pass</span><span>Pending</span></div>${rows}</section>`
+function phaseRings() {
+  const rings = Object.entries(phases).map(([key, label]) =>
+    medal(label, data.phases[key], previous?.phases[key], url('cases', { phase: key })))
+  return `<section class="panel"><div class="panel-head"><h2>By phase</h2>
+    ${link('cases', 'All cases')}</div>
+    <div class="medals">${rings.join('')}</div></section>`
 }
 
-function topicStrings() {
-  const topics = [...data.topics.values()].sort((a, b) => b.pending - a.pending)
-  const peak = topics[0]?.pending || 1
-  const rows = topics.map(t => `<a class="topic" href="${esc(url('cases', {
-    topic: t.key, status: 'pending'
-  }))}"><span>${t.key === 'abi' ? 'ABI' : esc(t.key)}</span><span class="track"
-    style="--share:${percent(t.pending, peak)}"></span><b>${fmt(t.pending)}
-    ${delta(t.pending, previous?.topics.get(t.key)?.pending)}</b></a>`).join('')
-  return `<section class="panel"><div class="panel-head"><h2>Pending by topic</h2>
-    ${link('cases','All pending',{status:'pending'})}</div>${rows}</section>`
+// The topic with the most left to do, for its size, comes first.
+function topicRings() {
+  const share = t => total(t) ? t.pass / total(t) : 1
+  const rings = [...data.topics.values()].sort((a, b) => share(a) - share(b))
+    .map(t => medal(esc(named(t.key)), t, previous?.topics.get(t.key),
+      url('cases', { topic: t.key, ...t.pending && { status: 'pending' } })))
+  return `<section class="panel"><div class="panel-head"><h2>By topic</h2>
+    ${link('cases', 'All pending', { status: 'pending' })}</div>
+    <div class="medals">${rings.join('')}</div></section>`
 }
-
-// A star has two sides, like a rule: what it accepts and what it rejects.
-const rays = 'M0-6Q.6-.6 5 0Q.6.6 0 6Q-.6.6-5 0Q-.6-.6 0-6Z'
-const glyphs = {
-  both: `<path d="${rays}"/>`,
-  one: `<path class="ray" d="${rays}"/><path d="M0-6V6Q-.6.6-5 0Q-.6-.6 0-6Z"/>`,
-  model: '<circle class="model" r="3"/>',
-  none: '<circle class="none" r="1.3"/>'
-}
-const star = key =>
-  `<svg class="star" viewBox="-7 -7 14 14" aria-hidden="true">${glyphs[key]}</svg>`
 
 function ruleSky() {
   const { rules, groups } = data
-  const wide = 30, high = Math.ceil(rules.length / wide)
+  const wide = 24, high = Math.ceil(rules.length / wide)
   const sky = rules.map((rule, i) => `<a tabindex="-1"
     href="${esc(url('rules', { q: rule.id }))}"
     transform="translate(${i % wide * 20 + 10} ${(i / wide | 0) * 20 + 10})">
@@ -278,13 +159,15 @@ function ruleSky() {
     <span class="dot">${star(key)}${label}</span>
     <b>${groups[key]}${delta(groups[key], previous?.groups[key])}</b>
     <small>${percent(groups[key], rules.length)}</small></a>`).join('')
-  return `<section class="panel evidence"><div class="panel-head"><h2>Rule evidence</h2>
+  return `<section class="panel evidence"><div class="panel-head">
+    <h2>Rules with evidence</h2>
     ${link('rules', 'All ' + rules.length + ' rules')}</div>
+    ${ruleRing()}
+    <div class="legend">${rows}<p class="hint">Compiler evidence counts acceptance and
+    rejection separately. Each star of the map is a rule of the specification, in
+    order.</p></div>
     <svg class="sky" viewBox="0 0 ${wide * 20} ${high * 20}"
-    aria-hidden="true">${sky}</svg>
-    <div class="legend">${rows}<p class="hint">Each rule of the specification has one
-    place, in order. Compiler evidence counts acceptance and rejection
-    separately.</p></div></section>`
+    aria-hidden="true">${sky}</svg></section>`
 }
 
 // The handoff contains inline links and code. Keep raw HTML inert and only
@@ -334,8 +217,7 @@ function issueRow(ticket) {
 }
 
 function explorer(page, params) {
-  const topics = [...data.topics.keys()].map(k =>
-    [k, k === 'abi' ? 'ABI' : k[0].toUpperCase() + k.slice(1)])
+  const topics = [...data.topics.keys()].map(k => [k, named(k)])
   const filters = {
     cases: select('phase', 'All phases', phases, params) +
       select('status', 'Any status', {pass:'Pass', pending:'Pending'}, params) +
@@ -470,7 +352,7 @@ function errorMessage(err) {
   if (!data) {
     const intro = watchLabel() ||
       'Open a snapshot created with <code>./x progress</code>.'
-    root.innerHTML = `<main class="wrap welcome">${mark}<h1>Lyren progress</h1>
+    root.innerHTML = `<main class="wrap welcome">${logo}<h1>Lyren progress</h1>
       <p class="lede">${intro}</p>
       <div class="actions">
       <button class="paper" data-action="open">Open JSON</button></div>

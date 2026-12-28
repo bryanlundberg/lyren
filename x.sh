@@ -49,7 +49,7 @@ dashboard() {
             echo '</script>'
         fi
         echo '<script>'
-        cat .x/dashboard/snapshot.js .x/dashboard/dashboard.js
+        cat .x/dashboard/snapshot.js .x/dashboard/rings.js .x/dashboard/dashboard.js
         echo '</script></body></html>'
     }
 }
