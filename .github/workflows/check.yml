@@ -167,19 +167,24 @@ jobs:
     runs-on: blacksmith-32vcpu-ubuntu-2404
     timeout-minutes: 5
     steps:
-      - {uses: actions/checkout@v7, with: {persist-credentials: false}}
-      - name: Install the emulator
+      # This needs nothing of the checkout, so it runs beside that and the first tools.
+      - name: Start to install the emulator
+        shell: bash
         run: |
-          # Only the package lists of Ubuntu, which name the emulator, and no translations.
-          sudo apt-get update -q -o Acquire::Languages=none \
-            -o Dir::Etc::sourcelist=/etc/apt/sources.list.d/ubuntu.sources \
-            -o Dir::Etc::sourceparts=- \
-            -o Acquire::IndexTargets::deb::DEP-11::DefaultEnabled=false \
-            -o Acquire::IndexTargets::deb::CNF::DefaultEnabled=false
-          sudo apt-get install -qy --no-install-recommends \
-            qemu-user-static qemu-system-arm
-          qemu-aarch64-static --version
-          qemu-system-arm --version
+          install() {
+            # Only the package lists of Ubuntu, which name the emulator, and no translations.
+            sudo apt-get update -q -o Acquire::Languages=none \
+              -o Dir::Etc::sourcelist=/etc/apt/sources.list.d/ubuntu.sources \
+              -o Dir::Etc::sourceparts=- \
+              -o Acquire::IndexTargets::deb::DEP-11::DefaultEnabled=false \
+              -o Acquire::IndexTargets::deb::CNF::DefaultEnabled=false &&
+              sudo apt-get install -qy --no-install-recommends \
+                qemu-user-static qemu-system-arm &&
+              qemu-aarch64-static --version && qemu-system-arm --version
+          }
+          (code=0; install || code=$?; echo "$code" > "$RUNNER_TEMP/emulator.code") \
+            > "$RUNNER_TEMP/emulator.log" 2>&1 &
+      - {uses: actions/checkout@v7, with: {persist-credentials: false}}
       # As in the job native.
       - {uses: actions/cache/restore@v5, with: {path: passes, key: 'processors-passes-${{ github.run_id }}-${{ github.run_attempt }}', restore-keys: processors-passes-}}
       - name: Run the suites of other processors
@@ -189,6 +194,9 @@ jobs:
           bash .x/first_stage.sh . && dir=$(mktemp -d)
           bash .x/join.sh tests/compiler/runner.lyr | ./bind | ./link > replay
           chmod 700 replay
+          # The list of installed packages is in the key of each suite, so it has to be whole.
+          until [ -s "$RUNNER_TEMP/emulator.code" ]; do sleep 0.1; done
+          cat "$RUNNER_TEMP/emulator.log" && [ "$(cat "$RUNNER_TEMP/emulator.code")" = 0 ]
           ./replay lyren/bootstrap/b0/native/linux0.static "$dir" --only "74 76 77 78 79 81 88" "$(nproc)" --results passes $MODE
       - {name: Keep the newest passes, if: "!cancelled() && github.event_name == 'push'", run: 'touch passes && tail -n 2000 passes > newest && mv newest passes'}
       - {if: "!cancelled() && github.event_name == 'push'", uses: actions/cache/save@v5, with: {path: passes, key: 'processors-passes-${{ github.run_id }}-${{ github.run_attempt }}'}}
