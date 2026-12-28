@@ -90,10 +90,8 @@ let number_of : bytes -> u32 -> u32 :=
 let is_outer : bytes -> u32 -> u32 -> bool :=
   | b h v -> misses (homes.block b v |> is_inside b h)
 
-let is_input : bytes -> u32 -> u32 -> bool :=
-  | b h v -> match stand.definition b v with
-    | 0 -> homes.block b v = h
-    | _ -> false
+let is_input : bytes -> u32 -> bool :=
+  | b v -> stand.definition b v = 0
 
 // Whether x is below a limit in block n, and what that demands. If it is not, the demands of
 // the loop are those from before.
@@ -122,7 +120,7 @@ let need : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> bool :=
     | _ when left = 0       -> false
     | _ when told_number b h n v most_above < limit -> true
     | _ when is_told b h n v limit -> true
-    | _ when is_input b h v        -> each_turn b h v limit (left - 1)
+    | _ when is_input b v          -> each_turn b h v limit (left - 1)
     | _ -> stand.definition b v |> made b h n limit (left - 1)
 
 let made : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> bool :=
@@ -313,14 +311,14 @@ let compares : bytes -> u32 -> bool -> answer :=
       | false -> apart (x, y, 1)
   )
 
-// An input of the first block is below the limit if that holds at the first turn, and for
-// what each turn gives to the next one. The last turn could be the first, so nothing that
-// follows from this may ask for another input.
+// An input of a block is below the limit if that holds for what each way into the block gives.
+// For the first block of a loop the last turn could be the first, so nothing that follows from
+// this may ask for another input.
 let each_turn : bytes -> u32 -> u32 -> u32 -> u32 -> bool :=
   | b h v limit left -> match cells.load b turning with
     | 0 -> (
       let _    := cells.store b turning 1;
-      let fits := rings.first_way b h |> over_ways b h v limit left;
+      let fits := homes.block b v |> rings.first_way b |> over_ways b h v limit left;
       let _    := cells.store b turning 0;
       fits
     )
@@ -351,17 +349,22 @@ let over_edges : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> bool 
     | 0 -> true
     | _ -> (
       let (following, rest) := code.next_edge b way count;
-      let fits := match cells.load b way = h with
+      let fits := match cells.load b way = homes.block b v with
         | false -> true
-        | true  -> handed b h n v limit left (handed_on b h way v);
+        | true  -> handed_on b way v |> handed b h n v limit left;
       match fits with
         | false -> false
         | true  -> over_edges b h n v limit left following rest
     )
 
-let handed_on : bytes -> u32 -> u32 -> u32 -> u32 :=
-  | b h way v -> cells.load b (way + 4 + 2 * (v - flow.first_value b h))
+// What an edge gives to an input of the block that it leads to.
+let handed_on : bytes -> u32 -> u32 -> u32 :=
+  | b way v -> (
+    let first := homes.block b v |> flow.first_value b;
+    cells.load b (way + 4 + 2 * (v - first))
+  )
 
+// Only the first block of the loop has ways in from outside.
 let handed : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> bool :=
   | b h n v limit left x -> match is_inside b h n with
     | true  -> match x = v with
@@ -377,9 +380,9 @@ let known : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
     | _ when is_outer b h v -> unknown
     | 0 -> unknown
     | _ -> match told_number b h n v most_above with
-      | k when k < unknown    -> k
-      | _ when is_input b h v -> least_turn b h v (left - 1)
-      | _                     -> stand.definition b v |> known_result b h n (left - 1)
+      | k when k < unknown  -> k
+      | _ when is_input b v -> least_turn b h v (left - 1)
+      | _                   -> stand.definition b v |> known_result b h n (left - 1)
 
 let known_result : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | b h n left d -> match d with
@@ -440,7 +443,7 @@ let least_turn : bytes -> u32 -> u32 -> u32 -> u32 :=
   | b h v left -> match cells.load b turning with
     | 0 -> (
       let _ := cells.store b turning 1;
-      let k := rings.first_way b h |> most_over b h v left 0;
+      let k := homes.block b v |> rings.first_way b |> most_over b h v left 0;
       let _ := cells.store b turning 0;
       k
     )
@@ -465,9 +468,9 @@ let most_handed : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 
     | 0 -> most
     | _ -> (
       let (following, rest) := code.next_edge b way count;
-      let k := match cells.load b way = h with
+      let k := match cells.load b way = homes.block b v with
         | false -> most
-        | true  -> match handed_on b h way v with
+        | true  -> match handed_on b way v with
           | x when x = v -> most
           | x            -> known b h n x left |> greater most;
       most_handed b h n v left k following rest

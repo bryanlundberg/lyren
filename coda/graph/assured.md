@@ -38,7 +38,7 @@ literal, and goes from p to what it is made of:
 | A literal | It is below |
 | One from outside of the loop | That is *demanded*, so a test asks for it |
 | One that a switch in the loop has compared with y | y is a literal that is low enough, which comes first since it demands nothing, or comes from outside and is below the limit itself |
-| An input of the first block | The first turn starts below, which is demanded, and each turn hands on a value that is below |
+| An input of a block | Each way into the block gives a value that is below. Where the loop starts, that is demanded |
 | `x + y`, and x is known to be at most k | x is, and y is below the limit less k |
 | `base + m * i`, and i is at most n | n is below the limit divided by m, and base below the limit less m * n |
 | `x * m` | x is below the limit divided by m, rounded up |
@@ -49,7 +49,7 @@ them wraps. A bound that wraps would say nothing about the address.
 
 A loop gets a copy if
 
-- one block leads to it, and no other loop is inside of it,
+- one block leads to it,
 - it has at most 64 bytes of code and 160 more for each check that goes, so a long loop with
   one check stays as it is,
 - there are at most twice as many demands as checks that go, and at most 16,
@@ -67,6 +67,18 @@ groups the edges by source. Both searches in [limits.lyr](limits.lyr) read the s
 once per source and check each matching case and the default. The `turned` cases in
 [passes.txt](../../tests/compiler/coda/graph/passes.txt) keep the check if either
 way passes the running sum in place of the bounded index.
+
+## Loops inside of the loop
+
+A loop with others inside is asked about before these, and gets a copy as a whole if
+
+- all of its checks go, those of the inner loops too,
+- and no loop inside of it has one inside itself.
+
+Then nobody asks in front of the inner loops any more, and there is one old and one new form
+of all of it. If a check stays, the inner loops may still get copies of their own. The pairs of
+an n-body program had 8 checks in each turn of the outer loop and 11 tests in front of the
+inner one. Now 9 tests stand in front of both.
 
 ## What a lowerer has to know
 
