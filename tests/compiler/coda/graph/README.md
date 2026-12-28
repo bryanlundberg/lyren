@@ -215,6 +215,8 @@ pair of blocks it looks for a way from the entry to the one without the other. I
 no code with [dominators.lyr](../../../../coda/graph/dominators.lyr) and the quick
 search in [flow.lyr](../../../../coda/graph/flow.lyr), and holds both to it. It also
 checks the exact order of a fork with a shared successor and an unreachable block.
+For a single block the entry must replace a stale sequence item, have order
+and weight one and name itself as parent.
 Reversing two edges puts the shared successor inside or outside another subtree in
 postorder. Both searches must put the subtree back together and give the same order in
 either case. In `two_entries` the walk sees the back edge from 3 to 2 before the edge
@@ -239,6 +241,9 @@ verifier refuses, and says so before it says that a module is unsupported.
 
 [operand_places.lyr](operand_places.lyr) checks every low byte at both type parities.
 [Lists](../../../../coda/graph/code.lyr) at offsets 2, 4 and 6 end at 6, 12 and 16.
+With 3 at offset 4 a jump has one edge and a switch has four. A jump's
+last edge ends at offset 12. The same table checks the first edge and count
+for owned memory and trees, including calls with one or two outcomes.
 A shuffle skips 16 bytes. The [lowerer](../../../../coda/machine/operands.lyr) passes
 literals, stops at endings and reads the reference of `call_ref` and `tail_ref` at
 offset 2. Both calls still read it when their list at offset 8 is empty.

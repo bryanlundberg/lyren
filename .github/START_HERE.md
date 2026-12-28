@@ -336,6 +336,11 @@ When the chain settles backwards, `inputs` visits the replacements
 in reverse order to shorten them before rewriting. The `r4094` case
 in [suite 52](../tests/compiler/coda/graph/passes.txt) uses every
 block the verifier allows and adds a single literal.
+A [one-block graph](../coda/graph/flow.lyr) has just the entry in its
+dominator tree. [Suite 3](../tests/compiler/coda/graph/README.md#operand-places)
+checks the lone entry after another graph, and the positions and counts of
+edges for jumps, switches and endings for owned memory and trees.
+
 The [general dominator search](../coda/graph/flow.lyr) keeps the depth-first
 tree and its postorder when every reachable edge starts in the subtree
 of its target's parent. The [graph tests](../tests/compiler/coda/graph/paths.lyr)
