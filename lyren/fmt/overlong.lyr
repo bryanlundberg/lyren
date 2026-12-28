@@ -24,7 +24,7 @@ let fmt_open_item : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | b item end level column -> (
     let first := first_token b item;
     let _     := match fmt_columns b < column + 2 with
-      | true  -> set_layout b first layout_line level
+      | true  -> fmt_break b first level
       | false -> 0;
     let _ := fmt_wrap b item;
     fmt_through b first end column
@@ -47,9 +47,10 @@ let fmt_long_slots : bytes -> u32 -> u32 -> u32 -> u32 :=
         let level  := fmt_level b (fmt_line_start b arrow);
         let layout := token_layout b tail;
         let indent := token_indent b tail;
-        let _      := set_layout b tail layout_line indent;
+        let _      := fmt_break b tail indent;
         let _      := fmt_slots b slot body tail;
         let _      := set_layout b tail layout indent;
+        let _      := fmt_forget b;
         let _      := store_word b fmt_fitting 0;
         let deeper := fmt_level b (fmt_line_start b arrow) - level;
         let _      := fmt_spend b ((after - arrow) * deeper);
@@ -138,14 +139,18 @@ let fmt_call : bytes -> u32 -> u32 :=
   | b node -> (
     let head  := first_child b node;
     let first := first_token b head;
-    let after := token_at b (node_end b node) 0 (token_count b);
-    match true with
-      | _ when opposite (fmt_too_wide b first)           -> 0
-      | _ when fmt_whole_width b (first + 1) after 0 = 0 -> 0
-      | _ -> (
-        let level := fmt_level b (fmt_line_start b first) + 1;
-        let _     := fmt_spend b (after - first);
-        fmt_fill_call b (next_sibling b head) level (fmt_columns b)
+    // Most calls fit, so only the others search for their last token.
+    match fmt_too_wide b first with
+      | false -> 0
+      | true  -> (
+        let after := token_at b (node_end b node) 0 (token_count b);
+        match fmt_whole_width b (first + 1) after 0 = 0 with
+          | true  -> 0
+          | false -> (
+            let level := fmt_level b (fmt_line_start b first) + 1;
+            let _     := fmt_spend b (after - first);
+            fmt_fill_call b (next_sibling b head) level (fmt_columns b)
+          )
       )
   )
 
@@ -163,7 +168,7 @@ let fmt_fill_call : bytes -> u32 -> u32 -> u32 -> u32 :=
       let reached := match fmt_columns b < ahead with
         | false -> ahead
         | true  -> (
-          let _ := set_layout b first layout_line level;
+          let _ := fmt_break b first level;
           match next with
             | 0 -> 0
             | _ -> fmt_through b first (first_token b next - 1) 0

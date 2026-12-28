@@ -127,6 +127,16 @@ than a quarter of them, while 5,000 groups of `(a)` on one line used to make
 each break measure most of the line again until the filter ran out of
 fuel and printed nothing.
 
+The steps count tokens, not what each costs in fuel. So
+[rows.lyr](rows.lyr) finds once per source whether a comment or the name
+`raw` makes a token start a line, and it looks for the last line that the
+layout itself starts no further back than it did before: in an expression
+with a comment on each line that line can be thousands of tokens back. A
+source near the token limit then takes up to about 15 billion units of fuel,
+all that the filter has, and the fuel grows with its length. Wide characters
+cost the most: 2,300 declarations of such names with a comment each, 123 KB,
+still run out of fuel.
+
 The decisions read only the tree, the tokens and the comments, never
 the whitespace of the source, so the result is still a fixed point and
 a line break inside a step still never changes it. The signs that a

@@ -1,0 +1,114 @@
+// Where the lines of the width pass in width.lyr start. The pass asks this about one
+// token many times, so what takes more than one read to find out is found once.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes, get, put)
+
+// A byte of each token row, which only the parser reads before this pass: 1 if the
+// token starts a line whatever its row says, since a comment precedes it or, as
+// syntax_write puts it, it is a string after the name raw. Comments and tokens stay
+// while the pass runs.
+let fmt_forced := 3
+
+// Behind the arena: the last row known to start a line, up to the token in the
+// second word.
+let fmt_row_at   : u32 := syntax_parse_size
+
+let fmt_row_upto : u32 := syntax_parse_size + 4
+
+let fmt_memory   : u32 := syntax_parse_size + 8
+
+// What the byte holds for token i, which is past the first.
+let fmt_forces : bytes -> u32 -> u32 :=
+  | b i -> match after_raw b i with
+    | true  -> 1
+    | false -> (
+      let end   := token_end b (i - 1);
+      let start := token_start b i;
+      // A comment takes two bytes, so most gaps need no search for one.
+      match start - end < 2 with
+        | true  -> 0
+        | false -> match holds_byte b end start 47 with
+          | true  -> 1
+          | false -> 0
+    )
+
+let fmt_mark : bytes -> u32 -> u32 -> u32 :=
+  | b i count -> match i < count with
+    | false -> 0
+    | true  -> (
+      let forced := match i with
+        | 0 -> 0
+        | _ -> fmt_forces b i;
+      let _ := put (b, token_row i + fmt_forced, forced);
+      fmt_mark b (i + 1) count
+    )
+
+// A kept token ends the line before it too, so a declaration that did not parse
+// never counts in the width of the one before it.
+let fmt_starts : bytes -> u32 -> bool :=
+  | b i -> (
+    let mode := token_layout b i;
+    match true with
+      | _ when starts_line mode   -> true
+      | _ when mode = layout_kept -> true
+      | _                         -> get (b, token_row i + fmt_forced) = 1
+  )
+
+let fmt_line_start : bytes -> u32 -> u32 :=
+  | b i -> match fmt_starts b i with
+    | true  -> i
+    | false -> fmt_line_start b (i - 1)
+
+let fmt_forget : bytes -> u32 :=
+  | b -> (
+    let _ := store_word b fmt_row_at 0;
+    store_word b fmt_row_upto 0
+  )
+
+// The last token from i down to stop that its row starts a line at, or else found.
+let fmt_row_back : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b i stop found -> match i = stop with
+    | true  -> found
+    | false -> match starts_line (token_layout b i) with
+      | true  -> i
+      | false -> fmt_row_back b (i - 1) stop found
+
+let fmt_remember : bytes -> u32 -> u32 -> u32 :=
+  | b row upto -> (
+    let _ := store_word b fmt_row_at   row;
+    let _ := store_word b fmt_row_upto upto;
+    row
+  )
+
+// The level of the last line that a row started at or before token i. Behind a
+// comment in a long expression that row can be thousands of tokens back, and the
+// pass asks for every line it measures, so it goes back only to where it was.
+let fmt_row_level : bytes -> u32 -> u32 :=
+  | b i -> (
+    let at   := load_word b fmt_row_at;
+    let upto := load_word b fmt_row_upto;
+    let row  := match true with
+      | _ when upto < i + 1 -> fmt_remember b (fmt_row_back b i upto at) i
+      | _ when at < i + 1   -> at
+      | _                   -> fmt_remember b (fmt_row_back b i 0 0) i;
+    token_indent b row
+  )
+
+// Start a line at token. The pass breaks lines only through here, so that
+// fmt_row_level still knows the last row.
+let fmt_break : bytes -> u32 -> u32 -> u32 :=
+  | b token level -> (
+    let _ := set_layout b token layout_line level;
+    match true with
+      | _ when load_word b fmt_row_upto < token -> 0
+      | _ when load_word b fmt_row_at < token   -> store_word b fmt_row_at token
+      | _                                       -> 0
+  )
+
+// The level of a line that token i starts. A token after a comment goes
+// one level past the last line a row started, as syntax_write puts it.
+let fmt_level : bytes -> u32 -> u32 :=
+  | b i -> match starts_line (token_layout b i) with
+    | true  -> token_indent b i
+    | false -> fmt_row_level b i + 1

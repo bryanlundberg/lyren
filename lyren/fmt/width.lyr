@@ -15,35 +15,6 @@ let fmt_columns : bytes -> u32 :=
 // Behind the source and its sentinel, where no parse writes.
 let fmt_page : u32 := 131136
 
-// A token starts a line when its row says so, a comment precedes it or,
-// as syntax_write puts it, it is a string after the name raw. A kept token
-// ends the line before it too, so a declaration that did not parse never
-// counts in the width of the one before it.
-let fmt_starts : bytes -> u32 -> bool :=
-  | b i -> match true with
-    | _ when starts_line (token_layout b i) -> true
-    | _ when token_layout b i = layout_kept -> true
-    | _ when after_raw b i -> true
-    | _                    -> holds_byte b (token_end b (i - 1)) (token_start b i) 47
-
-let fmt_line_start : bytes -> u32 -> u32 :=
-  | b i -> match fmt_starts b i with
-    | true  -> i
-    | false -> fmt_line_start b (i - 1)
-
-// The level of the last line that a row started at or before token i.
-let fmt_row_level : bytes -> u32 -> u32 :=
-  | b i -> match starts_line (token_layout b i) with
-    | true  -> token_indent b i
-    | false -> fmt_row_level b (i - 1)
-
-// The level of a line that token i starts. A token after a comment goes
-// one level past the last line a row started, as syntax_write puts it.
-let fmt_level : bytes -> u32 -> u32 :=
-  | b i -> match starts_line (token_layout b i) with
-    | true  -> token_indent b i
-    | false -> fmt_row_level b i + 1
-
 // The offset after the last line feed from i to end, or at if none.
 let fmt_resume : bytes -> u32 -> u32 -> u32 -> u32 :=
   | b i end at -> match i < end with
@@ -73,16 +44,22 @@ let fmt_column_after : bytes -> u32 -> u32 -> u32 :=
       | _ when end - start = 1      -> column + 1
       | _ when 0 < token_symbol b i -> column + 1
       | _ -> (
-        let resume  := fmt_resume b start end start;
-        let quotes  := lex_indent_end b resume;
-        let opening := lex_text_end b start end;
-        let limit   := fmt_columns b;
-        match true with
-          | _ when resume = start -> fmt_measure b start end column
-          | _ when limit < fmt_measure b start opening column -> limit + 1
-          | _ when lex_quotes_end b quotes = end ->
-            fmt_measure b quotes end (load_word b fmt_indent + 2)
-          | _                                    -> fmt_measure b resume end 0
+        // Only a string holds a line feed, so no other token is searched for one.
+        let resume := match token_kind b i = token_string with
+          | true  -> fmt_resume b start end start
+          | false -> start;
+        match resume = start with
+          | true  -> fmt_measure b start end column
+          | false -> (
+            let quotes  := lex_indent_end b resume;
+            let opening := lex_text_end b start end;
+            let limit   := fmt_columns b;
+            match true with
+              | _ when limit < fmt_measure b start opening column -> limit + 1
+              | _ when lex_quotes_end b quotes = end ->
+                fmt_measure b quotes end (load_word b fmt_indent + 2)
+              | _                                    -> fmt_measure b resume end 0
+          )
       )
   )
 
@@ -230,7 +207,7 @@ let fmt_items : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> bool -> u32 :=
           | _ when fmt_opens b item level -> fmt_open_item b item end level column
           | _ when fresh -> inline
           | _ -> (
-            let _ := set_layout b first layout_line level;
+            let _ := fmt_break b first level;
             fmt_through b first end 0
           );
         fmt_items b next stop tail level reached false
@@ -284,7 +261,7 @@ let fmt_drop_body : bytes -> u32 -> u32 -> u32 -> u32 :=
         let level := fmt_level b (fmt_line_start b arrow);
         let _     := fmt_shift b (first + 1) after;
         let _     := fmt_spend b (after - first);
-        set_layout b first layout_line (level + 1)
+        fmt_break b first (level + 1)
       )
   )
 
@@ -326,7 +303,7 @@ let fmt_lines : bytes -> u32 -> u32 -> u32 :=
   | b element level -> match element with
     | 0 -> 0
     | _ -> (
-      let _ := set_layout b (first_token b element) layout_line level;
+      let _ := fmt_break b (first_token b element) level;
       fmt_lines b (next_sibling b element) level
     )
 
@@ -360,7 +337,7 @@ let fmt_open : bytes -> u32 -> u32 :=
     let _ := match fmt_numbers b listed with
       | true  -> fmt_fill b listed close (level + 1) (fmt_columns b)
       | false -> fmt_lines b listed (level + 1);
-    set_layout b close layout_line level
+    fmt_break b close level
   )
 
 // Whether a group holds one number, as (-1) does.
@@ -416,7 +393,7 @@ let fmt_names : bytes -> u32 -> u32 :=
         let level := fmt_level b (fmt_line_start b open);
         let _     := fmt_spend b (close - open);
         let _     := fmt_fill b names close (level + 1) (fmt_columns b);
-        let _     := set_layout b close layout_line level;
+        let _     := fmt_break b close level;
         fmt_children b names
       )
   )
@@ -434,7 +411,9 @@ let fmt_fill : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
       let after := match next with
         | 0 -> close
         | _ -> first_token b next;
-      let _     := set_layout b first layout_space 0;
+      let _ := set_layout b first layout_space 0;
+      // A line start is gone, which fmt_row_level may remember.
+      let _     := fmt_forget b;
       let width := fmt_name_width b (first + 1) after (fmt_advance b first 0);
       let ahead := match fmt_starts b first with
         | true  -> fmt_columns b
@@ -442,7 +421,7 @@ let fmt_fill : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
       let reached := match fmt_columns b < ahead + width with
         | false -> ahead + width
         | true  -> (
-          let _ := set_layout b first layout_line level;
+          let _ := fmt_break b first level;
           level * 2 - 1 + width
         );
       fmt_fill b next close level reached
@@ -519,7 +498,7 @@ let fmt_steps_of : bytes -> u32 -> u32 -> u32 -> u32 :=
             | _ when fmt_quantified b right -> true
             | _ -> fmt_passes b start (fmt_step_end b right last);
           let _ := match breaks with
-            | true  -> set_layout b next layout_line level
+            | true  -> fmt_break b next level
             | false -> 0;
           fmt_steps_of b right level last
         )
@@ -570,7 +549,7 @@ let fmt_signature : bytes -> u32 -> u32 -> u32 :=
       | false -> 0
       | true  -> (
         let _ := fmt_spend b (last - first);
-        let _ := set_layout b first layout_line 1;
+        let _ := fmt_break b first 1;
         fmt_steps_of b kind 2 (start - 1)
       )
   )
@@ -597,7 +576,7 @@ let fmt_value : bytes -> u32 -> u32 :=
           | true  -> (
             let _ := fmt_spend b (after - start);
             let _ := fmt_shift b (start + 1) after;
-            let _ := set_layout b start layout_line 1;
+            let _ := fmt_break b start 1;
             fmt_steps_of b value 2 (after - 1)
           )
       )
