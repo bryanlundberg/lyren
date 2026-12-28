@@ -50,18 +50,47 @@ test('S0 source to B0 to wasm1 and standard output', async () => {
   assert.equal((await ask('run', example('uppercase'), 'Ωβabc')).output, 'ΩβABC')
 })
 
-test('each runnable lesson passes lint and produces the documented output', async () => {
+test('each lesson runs in its own dialect and produces the documented bytes', async () => {
+  const { lessonDialect } = await import('../public/playground/lessons.js')
   for (const name of ['hello', 'functions', 'guards', 'wrappers', 'streams', 'packets']) {
     const source = example(name)
     const input = load('examples/' + name + '.in').toString()
     const expected = fs.readFileSync(path.join(__dirname, '../guide/examples', name + '.out'), 'utf8')
-    const lint = await ask('lint', source)
-    assert.ok(lint.ok, name + ': ' + lint.error)
-    assert.equal(lint.total, 0, name)
-    const reply = await ask('run', source, input)
+    const dialect = lessonDialect(name)
+    if (dialect === 's0') {
+      const lint = await ask('lint', source)
+      assert.ok(lint.ok, name + ': ' + lint.error)
+      assert.equal(lint.total, 0, name)
+    } else {
+      assert.equal(input, '', name)
+      const check = await full('check', source)
+      assert.ok(check.ok, name + ': ' + check.error)
+    }
+    const reply = await ask('run', source, input, dialect)
     assert.ok(reply.ok, name + ': ' + reply.error)
     assert.equal(reply.output, expected, name)
+    assert.equal(reply.written, Buffer.byteLength(expected), name)
   }
+})
+
+test('lesson edits keep their dialect when opened in the Playground', async () => {
+  const { lessonDialect, programFragment } = await import('../public/playground/lessons.js')
+  for (const name of ['hello', 'functions']) {
+    const edit = name === 'hello' ? example(name).replace('"L"', '"M"')
+      : example(name).replace('signal true', 'signal false')
+    const link = new URLSearchParams(programFragment(lessonDialect(name), edit, '').slice(1))
+    assert.equal(link.get('dialect'), 'full')
+    const reply = await ask('run', link.get('code'), '', link.get('dialect'))
+    assert.ok(reply.ok, reply.error)
+    assert.equal(reply.output, name === 'hello' ? 'M\n' : '--\n')
+  }
+  const legacy = programFragment(lessonDialect('guards'), example('guards'), '7')
+  const link = new URLSearchParams(legacy.slice(1))
+  assert.equal(link.has('dialect'), false)
+  assert.equal(link.get('input'), '7')
+  const bad = await full('check', example('functions').replace('signal true', 'signal 1'))
+  assert.equal(bad.ok, false)
+  assert.equal(bad.diagnostics[0].code, 'N30')
 })
 
 test('fragments and compilation do not execute the program', async () => {

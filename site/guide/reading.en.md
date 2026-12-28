@@ -2,7 +2,7 @@
 
 Lyren is a functional language for systems programming. A function that reads the first two bytes of a packet, for example, starts with the condition that there are two. The compiler uses this condition to check that both reads are in range. If the condition is too weak, it reports an error at the read.
 
-To write your first program, start with [a byte in S0](/learn/hello/) or [the full tutorial](/learn/variants/). To look something up, open [Syntax and clauses](/learn/syntax/), the [Standard library map](/learn/library/) or the [Specification index](/learn/specification/).
+To write your first program, start with [your first line of output](/learn/hello/) or [the full tutorial](/learn/variants/). To look something up, open [Syntax and clauses](/learn/syntax/), the [Standard library map](/learn/library/) or the [Specification index](/learn/specification/).
 
 Repair a small program in the [repair workshop](/learn/repair-byte/) or start with a working sample in [Lyren by Example](/learn/ex-letter/). Both run in your browser.
 
@@ -30,38 +30,40 @@ Besides inputs and a result, the type of a function says two things. The first i
 
 ## Start with a small program {#first-program}
 
-The next example uses S0, the small language that runs in the browser. Start with a boolean and print a plus or a minus. One function chooses a number. Another operation sends a byte to the outside world.
+Start with [Functions and cases](/playground/?example=functions) in the full dialect. A function chooses a plus or a minus. Its caller prints the mark.
 
 ## Read one clause at a time {#input}
 
 ```lyren
-let env.core.(bool.(bool, false, true), num.(u32))
+let env.core.(bool.(bool, false, true), text.(string))
 
-let signal : bool -> u32 :=
+let signal : bool -> string :=
  // ^?
-  | true  -> 43
-  | false -> 45
+  | true  -> "+"
+  | false -> "-"
 ```
 
-The first two lines import the type `bool` with its values and the type `u32` from the modules that declare them.
+The import brings in the Boolean type and its two values, along with the type of a string.
 
-The next `let` binds the name on the left to the definition on the right. The type stands between them. `bool -> u32` says that `signal` takes a `bool` and produces a `u32`. Each `|` starts a clause, and the expression to the right of its arrow is the result.
+The next `let` names the function. Its type `bool -> string` says that it takes a Boolean and returns text. Each bar starts a clause. The expression after the arrow gives its result.
 
-The first `true` is a pattern. If the input matches, the result is 43. Trace `signal false` in your head. The first pattern fails, the second succeeds, and the entire expression has the value 45.
+The first `true` is a pattern. If it matches, the result is `"+"`. Trace `signal false` in your head. The first pattern fails, the second succeeds and the result is `"-"`.
 
-## Numbers and characters {#evaluation}
+## From a value to a visible mark {#evaluation}
 
 ```lyren
-let env.core.bool.(false)
-let env.s0.io.(write)
+let env.core.io.(print, println)
 
-let _ := write (signal false);
-write 10
+let main :=
+  | () -> (
+    print (signal true);
+    println (signal false)
+  )
 ```
 
-Replace the inner expression by 45. What remains is `write 45`. This is the point where a byte reaches standard output. In ASCII, byte 45 prints a minus sign. The following `write 10` ends the line.
+Read the last call from the inside out. Substituting the result of `signal false` gives `println "-"`. This call writes a minus and a newline.
 
-[Open the complete example](/playground/?example=functions). Place the caret on a call to `signal` and press F12 to visit its definition. Shift + F12 finds both calls as well. Replace `false` in the call with 45. Predict where Check will report a type error.
+[Open the complete example](/playground/?example=functions). Replace the argument `false` with `45`. Predict which call Check will reject.
 
 ## One syntax for three kinds of clause {#clauses}
 
@@ -81,21 +83,19 @@ The surrounding expression tells you what arrives. Extracting a value and resumi
 
 ## Trace the value and the output separately {#sequence}
 
-Read `main` in [Functions and cases](/learn/functions/#section-1) from top to bottom. After each line, note the value of the expression on the right and the bytes written so far. The first `write` returns 43 and the output holds `+`. The second returns 45 and the output now holds `+-`. The last returns 10 and adds a newline. Only that last value becomes the value of the whole group.
+Trace `main` in [Functions and cases](/learn/functions/#section-1). The first call of `signal` returns `"+"` without printing it. Then `print` writes the plus and returns `()`. After the second call of `signal`, `println` adds the minus and a newline and returns `()` too.
 
-The `_` in `let _ :=` discards the returned number. The byte is already on its way to standard output. Replace the first binding with `let _ := signal true;` and trace it again. The right side still gives 43, but nothing has written it. The first visible character is now `-`.
-
-Try dropping just `let _ :=` from the original first line. S0 expects a standalone step before a semicolon to give `()`. Since `write` returns a `u32`, this triggers [E64](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/.x/spec/s0/README.md#unit-and-sequences). Restore the binding to discard the number explicitly.
+Replace the first step with `let _ := signal true;`. The pattern `_` discards the text. Now the first visible character is `-`. Try `let _ := print (signal true);` instead. The output already includes the plus by the time you discard the result.
 
 ## Repair a call from the inside out {#argument}
 
-In the [earlier edit](#evaluation), `write (signal 45)` fails at the inner call. Read the arrows as two questions. Can `signal` accept 45? It requires a `bool` and the literal has type `u32`. Can `write` accept 45? Yes. Replacing the whole inner call with 45 gives a working program, but it always writes the same sign at that position.
+In the [earlier edit](#evaluation), `println (signal 45)` fails at the inner call. The argument of `signal` must be a Boolean. The argument of `println` must be text. Replacing the whole inner call with `"-"` works, but always prints the same sign.
 
-Keep the decision instead. Try `write (signal (45 < 43))`. The comparison takes two numbers and gives `false`, the matching clause gives 45 and the outer call prints `-`. Swap the operands of the comparison and it gives `true`. Now the same two functions produce `+`. Changing just the comparison tests whether the program still makes its choice.
+Try `println (signal (45 < 43))`. The comparison gives `false`, the matching clause gives `"-"` and the outer call prints it. Swap the numbers and the comparison gives `true`. Now the same functions produce `+`.
 
 ## Workshop — read the contract of a size label {#describe-labels}
 
-You need a short label for the size of a transfer. Sometimes you have the data and sometimes the sender has supplied only a length. Open [Clauses](/playground/?example=clauses) and find the definition of `describe`, a candidate for both jobs. The inputs in this example live in `main`. Leave standard input empty.
+You need a short label for the size of a transfer. Sometimes you have the data and sometimes the sender has supplied only a length. Open the S0 example [Clauses](/playground/?example=clauses) and find the definition of `describe`, a candidate for both jobs. The inputs in this example live in `main`. Leave standard input empty.
 
 Cover the final `0` in each call to `print` with your finger. It gives the position where printing starts. Inside the remaining parentheses, `describe ""` and `describe "lyren"` choose the labels. Run the example and expect `zero` on the first line and `some bytes` on the second. Both newlines come from the strings that `describe` returns.
 
@@ -131,7 +131,7 @@ Predict the fourth slot before scrolling. Starting at slot zero, add three strid
 
 ## Programs that you can run today {#dialects}
 
-The browser runs S0, the small dialect used to bootstrap the compiler. In the [tutorial](/learn/hello/), you will build up to a program that handles incomplete input.
+The [tutorial](/learn/hello/) starts with the full dialect in the browser. The lessons from [guards](/learn/guards/) onward use S0, the small dialect used to bootstrap the compiler, to read input one byte at a time.
 
 The following chapters use a [locally built driver](/learn/boot/). Explore slice bounds, effects and ownership in the full dialect. Then use the separate dependent checker to express the length of a vec in its type.
 

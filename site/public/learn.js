@@ -1,3 +1,4 @@
+import { lessonDialect, programFragment } from './playground/lessons.js'
 import { moduleFor, run } from './abi.js'
 import { connectCards } from './cards.js'
 import { createClient } from './client.js'
@@ -110,6 +111,7 @@ function example(article, signal) {
   const labels = {
     ...result.dataset, initial:button.textContent, edit:edit.dataset.error
   }
+  const dialect = lessonDialect(play.dataset.play)
   const slug = encodeURIComponent(play.dataset.play)
   const playground = controls.dataset.playground
   let phase = 'V', original, job
@@ -133,7 +135,7 @@ function example(article, signal) {
       const worker = owner.worker = new Worker('/playground/worker.js')
       worker.onerror = worker.onmessageerror = () => deliver(owner, 'w')
       worker.onmessage = ({data}) => deliver(owner, 'worker', data)
-      worker.postMessage({action:'run', source:code.value, input})
+      worker.postMessage({action:'run', source:code.value, input, dialect})
     } catch (error) { deliver(owner, 'f', error) }
   }
   function dispatch(event, data = {}) {
@@ -166,7 +168,8 @@ function example(article, signal) {
         case 'confirm': if (confirm(edit.dataset.discard)) dispatch('d'); break
         case 'open':
           original = stdin.value = data.input
-          inputLabel.hidden = code.hidden = false
+          inputLabel.hidden = dialect === 'full'
+          code.hidden = false
           edit.textContent = edit.dataset[key]
           sample.parentElement.hidden = true
           code.focus({preventScroll:true})
@@ -179,9 +182,7 @@ function example(article, signal) {
           break
         case 'example': location.assign(playground + '?example=' + slug); break
         case 'share':
-          location.assign(playground + '#' + new URLSearchParams({
-            code:code.value, input:stdin.value
-          }))
+          location.assign(playground + programFragment(dialect, code.value, stdin.value))
           break
         case 'hide': result.hidden = true; break
         case 'info':

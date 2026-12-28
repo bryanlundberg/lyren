@@ -92,6 +92,16 @@ The [Markdown dialect](../lyren/std/doc/README.md) includes runnable examples,
 expandable hints, answers and citations. Keep the example files in `guide/examples/` in sync.
 The site suite checks the printed program against its executable source.
 
+The first two lessons, `hello` and `functions`, run in the full dialect.
+Their URLs stay the same. [lessons.js](public/playground/lessons.js) chooses the
+dialect for both the reader and the Playground. Keep this choice when sharing
+an edit. The reader still runs the lessons that need standard input in S0.
+For [#4409](https://github.com/ubugeeei-prod/lyren/issues/4409), compare each
+port with its original output before changing the selection. After the site
+build, run `node --test --test-name-pattern=lesson site/tests/worker.cjs`.
+The [worker tests](tests/worker.cjs) compare the output with the original
+`.out` files and check that edits open in the right dialect.
+
 For a type note place `// ^?` on its own line with the caret under an
 identifier on the previous line. Use spaces and count UTF-8 bytes. See
 [functions](guide/functions.en.md). The [renderer](ui/examples.lyr) keeps type
@@ -163,7 +173,7 @@ profile and no copy stands in the repository. [_headers](public/_headers) allows
   See [how the program gets them](../lyren/playground/README.md#programs-of-the-full-dialect).
   The programs come from [std](guide/examples/std), and the
   [worker test](tests/worker.cjs) compares each one there with its transcript.
-- The examples and the tutorial in [S0](../lyren/playground/README.md) stay until the guide
+- The remaining examples and lessons in [S0](../lyren/playground/README.md) stay until the guide
   has none of them. For these the editor also shows types, B0, x86-64 and WebAssembly.
   A shared link says `dialect=full`, and one without it holds S0.
 - `symbols.lyr` builds a tolerant single-file index with approximate types

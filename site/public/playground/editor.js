@@ -1,3 +1,4 @@
+import {lessonDialect, programFragment} from './lessons.js'
 import {connect} from './insight.js'
 import {showBinary, hideBinary} from './binary.js'
 
@@ -258,9 +259,7 @@ $('shortcuts').onclick = () => $('help').showModal()
 // Keep source and input in a fragment. The origin receives neither in the URL. A link
 // without a dialect is from the time when the Playground had S0 alone.
 function fragment() {
-  const code = source.value
-  return '#' + new URLSearchParams(state.dialect === 's0' ? {code,input:stdin.value} :
-    {code,dialect:'full'})
+  return programFragment(state.dialect, source.value, stdin.value)
 }
 $('share').onclick = () => {
   $('url').value = location.origin + location.pathname + fragment()
@@ -301,7 +300,7 @@ function group(title, items) {
   for (const [key,name] of items) group.append(new Option(name,key))
   example.append(group)
 }
-const inFull = name => name.startsWith('full/') ||
+const inFull = name => name.startsWith('full/') || lessonDialect(name) === 'full' ||
   (name === 'shared' && params.get('dialect') === 'full')
 async function file(name) {
   const response = await fetch('/playground/examples/' + name)
@@ -358,7 +357,9 @@ group(t('Examples','サンプル'),Object.entries(examples))
 group(t('Examples in S0','S0 のサンプル'),Object.entries(examplesInS0))
 try {
   const items = await (await fetch('/playground/examples/index.json')).json()
-  group(t('Tutorial in S0','S0 のチュートリアル'),items.filter(i => i.section === 'tutorial').map(i => [i.slug,i[lang]]))
+  const lessons = items.filter(i => i.section === 'tutorial').map(i => [i.slug,i[lang]])
+  group(t('Tutorial','チュートリアル'), lessons.filter(([slug]) => inFull(slug)))
+  group(t('Tutorial in S0','S0 のチュートリアル'), lessons.filter(([slug]) => !inFull(slug)))
 } catch { notify(t('Tutorial unavailable.','チュートリアルを読み込めません．'),true) }
 if (params.has('code')) {
   example.append(new Option(t('Shared program','共有されたプログラム'),'shared'))
