@@ -428,8 +428,7 @@ let lower_call_args_inst :
           | true  -> lower_args_lr_inst b e f first_arg 0 fn fn_id 0 0 0 at
           | false -> (
             let (lfn, lidx) := coda_input_of_idx b e first_arg last fn 0;
-            let (ls, lc)    := lower_arg_inst b e f last lfn fn_id lidx;
-            let _ := dr_push_arg_temp e f lfn ls lc at;
+            let (ls, lc)    := lower_piped_arg b e f last lfn fn_id lidx at;
             let (es, ec)    := lower_args_lr_inst b e f first_arg last fn fn_id
               0 0 0 at;
             let out_s := ir_vlist_start f;
@@ -440,6 +439,15 @@ let lower_call_args_inst :
       );
     let _ := dr_disarm_inflight f mark;
     res
+  )
+
+// The last argument of a piped call runs first, and is in flight while all else runs.
+let lower_piped_arg :
+  bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | b e f arg fn fn_id idx at -> (
+    let (vs, vc) := lower_arg_inst b e f arg fn fn_id idx;
+    let _ := dr_push_arg_temp e f fn vs vc at;
+    (vs, vc)
   )
 
 let dr_push_arg_temp : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
@@ -467,10 +475,17 @@ let coda_input_of_idx : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> (u32, u32)
     | false -> coda_input_of_idx b e (coda_next_explicit b arg) wanted
       (resolve e (type_second e fn)) (idx + 1)
 
+// The arguments of a call from arg up to stop. Each is in flight while a later one runs, so
+// that a failure there drops it. The call behind takes all that went in flight from mark
+// on, and drops it itself from then, so this disarms it.
 let lower_args_lr :
-  bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
-  | b e f arg stop fn acc_s acc_c at ->
-    lower_args_lr_inst b e f (coda_explicit_from b arg) stop fn 0 0 acc_s acc_c at
+  bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | b e f arg stop fn mark at -> (
+    let first := coda_explicit_from b arg;
+    let res   := lower_args_lr_inst b e f first stop fn 0 0 0 0 at;
+    let _     := dr_disarm_inflight f mark;
+    res
+  )
 
 let lower_args_lr_inst :
   bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 ->

@@ -146,6 +146,10 @@ Suite 75 tests [`next_coda`](../../../../lyren/coda/README.md) end-to-end.
    the unused 32 and the marks to 13,589, so each part in front of the
    failing one ran and none behind it did. The array read, the cells and
    the recursive sum must not use the value that was never made.
+   [`over_moved_arguments`](closure_programs.txt) over-applies a function
+   that takes boxes, also piped and in tail position, and allocates three boxes
+   behind each call. A box that the caller drops once more would be handed out
+   twice. The result 12757693 holds the values of the five calls.
 2. Every row in [cases.txt](cases.txt) is checked in `//coda/graph:evaluate`, after
    `//coda/graph:optimize` (re-verified with `//coda/graph:verify`), after
    `//coda/graph:halves`, which writes it without an `i64` for processors of 32 bits,
@@ -169,8 +173,9 @@ Suite 75 tests [`next_coda`](../../../../lyren/coda/README.md) end-to-end.
    natively, and compared with `//coda/graph:evaluate`.
 4. Every program in [entry_programs.txt](entry_programs.txt),
    [text_programs.txt](text_programs.txt),
-   [frame_programs.txt](frame_programs.txt) and
-   [request_programs.txt](request_programs.txt) runs through
+   [frame_programs.txt](frame_programs.txt),
+   [request_programs.txt](request_programs.txt) and
+   [moved_programs.txt](moved_programs.txt) runs through
    `next_coda` Program mode (`P`), `//coda/graph:verify`, `//coda/graph:optimize` (`all`),
    `//coda/graph:verify`, `//coda/graph:compile_wasi`, and `//coda/targets:x64_linux`,
    executes natively, and compares exact stdout, stderr and exit status against the
@@ -186,7 +191,10 @@ Suite 75 tests [`next_coda`](../../../../lyren/coda/README.md) end-to-end.
    options, a push and one arm of a match. It then takes two boxes, which read the same
    number if one went back twice. Its run has 4,096 pages and cannot tell a lost box.
    With `P` and the byte 1, and 20,000 turns, one box lost in each turn would fill
-   the page. In
+   the page. `req_moved_arguments` hands boxes to closures, fields, the dispatcher,
+   partial applications and a call that fails, and checks three new boxes behind
+   each. Its turns run in one page too, where a box kept by the piped argument of a
+   call or by a tail call of a reference would end them. In
    `frame_loan_of_a_loan` an input `ref (mut a)` takes the exclusive loan itself, also through
    `|>` and a held function. In `text_static` a program logs, compares, reads and gives
    literals. `text_beside_frames` keeps two of them beside the slot of a provider, a

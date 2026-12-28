@@ -1,0 +1,162 @@
+=== req_moved_arguments
+// A call takes the arguments that move into it and drops them itself, so nothing else
+// may. Three new boxes behind each call read the same number if a box went back twice.
+// A box that is lost in each turn fills one page of memory in 20,000 turns.
+let open : box u32 -> u32 :=
+  | box n -> n
+
+let checked : u32 -> u32 / fail u32 :=
+  | n when n < 100 -> fail n
+  | n              -> n
+
+let one : box u32 -> u32 :=
+  | a -> open a
+
+let two : box u32 -> box u32 -> u32 :=
+  | a b -> open a * 10 + open b
+
+let failing : box u32 -> box u32 -> u32 / fail u32 :=
+  | a b -> checked (open a * 10 + open b)
+
+let last : u32 -> box u32 -> u32 :=
+  | a b -> a + open b
+
+let plus : u32 -> u32 :=
+  | n -> n + 1
+
+let ops := (
+  single : box u32 -> u32,
+  pair   : box u32 -> box u32 -> u32,
+  op     : u32 -> u32,
+)
+
+let fresh : u32 -> u32 / alloc, fail oom :=
+  | got -> (
+    let x := box 1;
+    let y := box 2;
+    let z := box 3;
+    let a := open x;
+    let b := open y;
+    match a * 100 + b * 10 + open z with
+      | 123 -> got
+      | _   -> 1000000
+  )
+
+let local : () -> u32 / alloc, fail oom :=
+  | () -> (
+    let f : box u32 -> u32 :=
+      | a -> open a;
+    f (box 1)
+  )
+
+let local_two : () -> u32 / alloc, fail oom :=
+  | () -> (
+    let f : box u32 -> box u32 -> u32 :=
+      | a b -> open a * 10 + open b;
+    let held := box 3;
+    f held (box 4)
+  )
+
+let piped : () -> u32 / alloc, fail oom :=
+  | () -> (
+    let f : box u32 -> box u32 -> u32 :=
+      | a b -> open a * 10 + open b;
+    let got := box 6 |> f (box 5);
+    got
+  )
+
+let tail : () -> u32 / alloc, fail oom :=
+  | () -> (
+    let f : box u32 -> box u32 -> u32 :=
+      | a b -> open a * 10 + open b;
+    box 8 |> f (box 7)
+  )
+
+let field : () -> u32 / alloc, fail oom :=
+  | () -> (
+    let t := ops (single := one, pair := two, op := plus,);
+    let a := fresh (t.single (box 1));
+    let b := fresh (box 3 |> t.pair (box 2));
+    a + b
+  )
+
+let field_tail : () -> u32 / alloc, fail oom :=
+  | () -> (
+    let t := ops (single := one, pair := two, op := plus,);
+    t.pair (box 4) (box 5)
+  )
+
+// The dispatcher calls a function that is kept in memory.
+let kept_in_array : () -> u32 / alloc, fail oom :=
+  | () -> (
+    let fs : array (box u32 -> u32) 1 := [one];
+    let got := fs[0] (box 9);
+    got
+  )
+
+let behind : () -> u32 / alloc, fail oom, fail u32 :=
+  | () -> (
+    let f : box u32 -> box u32 -> u32 :=
+      | a b -> open a * 10 + open b;
+    let got := f (box 1) (box 2);
+    checked got
+  )
+
+let partial : () -> u32 / alloc, fail oom :=
+  | () -> (
+    let g := two (box 1);
+    let h := box 3 |> two;
+    let a := fresh (g (box 2));
+    let b := fresh (h (box 4));
+    a + b
+  )
+
+// A call that fails has dropped its arguments itself.
+let apply : (box u32 -> box u32 -> u32 / fail u32) -> u32 / alloc, fail oom, fail u32 :=
+  | f -> (
+    let got := f (box 1) (box 2);
+    got
+  )
+
+// The piped argument runs first. A failure in front of the call drops it.
+let lost_to_closure : () -> u32 / alloc, fail oom, fail u32 :=
+  | () -> (
+    let f : u32 -> box u32 -> u32 :=
+      | a b -> a + open b;
+    box 1 |> f (checked 7)
+  )
+
+let lost_to_function : () -> u32 / alloc, fail oom, fail u32 :=
+  | () -> box 1 |> last (checked 8)
+
+// A reference in tail position comes back to drop what is left.
+let held : ref ops -> box u32 -> u32 :=
+  | t kept -> t.op 2
+
+let code : result u32 u32 -> u32 :=
+  | ok n  -> n
+  | err e -> e
+
+let turn : u32 -> u32 -> u32 / alloc, fail oom, diverge :=
+  | n sum -> match n with
+    | 0 -> sum
+    | _ -> (
+      let t := ops (single := one, pair := two, op := plus,);
+      let a := fresh (local      ());
+      let b := fresh (local_two  ());
+      let c := fresh (piped      ());
+      let d := fresh (tail       ());
+      let e := fresh (field      ());
+      let f := fresh (field_tail ());
+      let g := fresh (kept_in_array ());
+      let h := fresh (code (with (attempt u32) (behind ())));
+      let i := fresh (partial ());
+      let j := fresh (code (with (attempt u32) (apply failing)));
+      let k := fresh (code (with (attempt u32) (lost_to_closure  ())));
+      let l := fresh (code (with (attempt u32) (lost_to_function ())));
+      let m := fresh (held t (box 1));
+      turn (n - 1) (sum + a + b + c + d + e + f + g + h + i + j + k + l + m)
+    )
+
+let main : () -> u32 / alloc, fail oom, diverge :=
+  | () -> turn 30 0
