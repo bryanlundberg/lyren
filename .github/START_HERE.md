@@ -319,6 +319,10 @@ The [body](../coda/graph/wire_bodies.lyr) gets the cycle flag and
 instruction counts from its layout.
 [cycle_flags](../tests/compiler/coda/graph/modules/cycle_flags.json)
 checks a loop ahead of its exit and another outside the reachable blocks.
+The [writer](../coda/graph/wire.md#the-way-back) reuses function places
+without owned memory and finds block ends while gathering.
+[function_places](../tests/compiler/coda/graph/modules/function_places.json)
+checks the first definition after an import and two values on a default edge.
 The [dependent specializer](../lyren/compiler/dependent/specialize.md#executing-on-real-inputs)
 drops written zero inputs from calls to supplied operations. The S0 wrapper
 takes the remaining scalars in order.

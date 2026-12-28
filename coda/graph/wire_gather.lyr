@@ -28,6 +28,8 @@ let env.package.graph.roots
 
 let env.package.graph.signatures
 
+let env.package.graph.starts
+
 let env.package.graph.wire
 
 let env.package.graph.wire_entries
@@ -59,7 +61,7 @@ let {pub} module : bytes -> u32 -> u32 -> u32 :=
     let count := name_functions b at stop first - first;
     let _     := cells.store4 b wire_space.function_count count;
     let _     := wire_pool.add_origins b;
-    let _     := functions b 0 at stop;
+    let _     := functions b 0 count;
     let _     := foreign b imports.first;
     let _     := wire_pool.settle     b;
     let _     := wire_literals.settle b;
@@ -105,12 +107,16 @@ let name_functions : bytes -> u32 -> u32 -> u32 -> u32 :=
       let _    := set_field b own 0 k;
       let _    := set_field b own 1 type;
       let _    := set_field b own 6 at;
-      name_functions b (flow.survey b at) stop (k + 1)
+      // The places exclude imports. Ownership checks use the same space.
+      let next := match get (b, places.has_owned) with
+        | 0 -> starts.after b own
+        | _ -> flow.survey b at;
+      name_functions b next stop (k + 1)
     )
 
-let functions : bytes -> u32 -> u32 -> u32 -> u32 :=
-  | b k at stop -> match k with
-    | _ when k = cells.load4 b wire_space.function_count -> 0
+let functions : bytes -> u32 -> u32 -> u32 :=
+  | b k total -> match k with
+    | _ when k = total -> 0
     | _ -> (
       let _     := wire_marks.begin_function b;
       let _     := field b k 1 |> wire_entries.use b;
@@ -119,16 +125,17 @@ let functions : bytes -> u32 -> u32 -> u32 -> u32 :=
       let set   := cells.load b start |> names.needs b;
       let _     := note_needs b set 0;
       // Grants can ask about a literal before the walk reaches it.
-      let count := match owned_types.count b with
-        | 0 -> wire_layout.survey b start
-        | _ -> wire_layout.find   b start;
-      let _ := wire_grants.settle b count;
-      let (values, steps) := blocks b 0 count 0 0 0;
+      let _ := match owned_types.count b with
+        | 0 -> 0
+        | _ -> wire_layout.find b start |> wire_grants.settle b;
+      let list  := code.blocks b start;
+      let count := cells.load b list;
+      let (values, steps) := blocks b (list + 2) 0 count 0 0 0;
       let _ := set_field b k 4 values;
       let _ := set_field b k 5 steps;
       let _ := set_field b k 2 (wire_marks.flags b + needs_step * set);
       let _ := set_field b k 3 count;
-      functions b (k + 1) at stop
+      functions b (k + 1) total
     )
 
 // The features that a function needs stand above its flags until its signature is written.
@@ -234,22 +241,19 @@ let note_callee : bytes -> u32 -> u32 :=
 
 // Add up the values and the instructions too. The inputs of the entry are those of the
 // signature.
-let blocks : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
-  | b n count v w steps -> match n with
+let blocks : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | b list n count v w steps -> match n with
     | _ when n = count -> (w, steps)
     | _ -> (
-      let list  := flow.start b n;
       let first := code.after_list b list;
-      let last  := flow.ending b n;
       let _     := match n with
         | 0 -> 0
         | _ -> parameters b (list + 2) first;
       let given := cells.load b list;
       let _     := wire_layout.clear b v given;
-      let (next, more, used) :=
-        instructions b first last (v + given) (w + given) steps;
-      let _ := ending b last;
-      blocks b (n + 1) count next more used
+      let (last, next, more, used) :=
+        instructions b first (v + given) (w + given) steps;
+      blocks b (ending b last) (n + 1) count next more used
     )
 
 let parameters : bytes -> u32 -> u32 -> u32 :=
@@ -266,23 +270,24 @@ let parameters : bytes -> u32 -> u32 -> u32 :=
 
 // Values in the graph (v), values in the module (w) and instructions
 // in the module. Every operand names an earlier value of the graph,
-// so its entry tells us already whether it is a literal.
-let instructions : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> (u32, u32, u32) :=
-  | b at stop v w steps -> match at with
-    | _ when at = stop -> (v, w, steps)
-    | _ -> (
-      let (next, more) := code.step b at v;
-      match code.is_literal b at with
+// so its entry tells us already whether it is a literal. At the ending
+// code.step stays in place, so no earlier walk has to find it.
+let instructions : bytes -> u32 -> u32 -> u32 -> u32 -> (u32, u32, u32, u32) :=
+  | b at v w steps -> (
+    let (next, more) := code.step b at v;
+    match next with
+      | _ when next = at -> (at, v, w, steps)
+      | _ -> match code.is_literal b at with
         | true  -> (
           let _ := wire_layout.mark b v at;
-          instructions b next stop more w steps
+          instructions b next more w steps
         )
         | false -> (
           let _ := wire_layout.clear b v (more - v);
           let _ := evidence b at next;
           let (one, from, last) := code.operands b at;
           let _ := use_all b one from last;
-          instructions b next stop more (w + more - v) (steps + 1)
+          instructions b next more (w + more - v) (steps + 1)
         )
     )
 
@@ -422,6 +427,8 @@ let action : bytes -> u32 -> u32 :=
       | words.nothing    -> 0
   )
 
+// Return the place of the next block. If there are edges, the last one
+// ends the block even when a switch or an invoke has several cases.
 let ending : bytes -> u32 -> u32 :=
   | b at -> (
     let _ := match code.finish b at with
@@ -438,7 +445,9 @@ let ending : bytes -> u32 -> u32 :=
     let (one, from, last) := code.last_operands b at;
     let _ := use_all b one from last;
     let (edge, left) := code.first_edge b at;
-    edges b edge left
+    match left with
+      | 0 -> code.after_ending b at
+      | _ -> edges b edge left
   )
 
 // An ending for owned memory. What an edge hands on is not among its values.
@@ -480,7 +489,7 @@ let its_ending : bytes -> u32 -> u32 :=
 
 let edges : bytes -> u32 -> u32 -> u32 :=
   | b at left -> match left with
-    | 0 -> 0
+    | 0 -> at
     | _ -> (
       let _ := use_from b (at + 4) (code.after_edge b at);
       let (next, rest) := code.next_edge b at left;

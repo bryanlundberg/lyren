@@ -191,6 +191,18 @@ The writer uses the graph up: it leaves the number of each literal in its cells.
 the whole graph before the first byte goes out, so an answer from below stands alone. It
 does not verify. A tool calls it with a graph that check.lyr has accepted.
 
+The writer gives all functions their names and signatures before it
+sees a call. [The index](starts.lyr) from counting work or the last
+rewrite gives their places in code order. Its first row is the first
+definition, even with imports. The [ownership checks](owned_space.lyr)
+use the same space, so with owned memory the writer still finds the
+next function by walking its blocks.
+
+To gather uses, [one step](code.lyr) past an instruction gives both
+the next place and the next value number. At the ending the place
+stays put. The last edge, if any, ends the block. This walk can find
+each block as it goes, even when the order in the module will differ.
+
 While [gathering](wire_gather.lyr) the writer only needs to know which
 values are literals and where those literals stand. Each operand names
 an [earlier value](../.x/spec/instructions.md#1-rules-for-all-of-them).

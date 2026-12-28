@@ -104,6 +104,14 @@ The body and directory must agree. The runs start the sum at 1 and
 add the numbers down to zero. [most.txt](most.txt) checks a block
 of 65,535 charges and the refusal of the next charge.
 
+In [function_places](../graph/modules/function_places.json) an import
+takes number 0. The [index](../../../../coda/graph/starts.lyr) starts
+at `main`, which calls function 3 before 2. The two cases of the switch
+each pass one value, the default passes two. The next block starts
+right after that pair and has only a return. The text must come back
+byte for byte. [most.txt](most.txt) fills all 4,096 rows of the index
+and checks the refusal of one more function.
+
 In [literal_slots](../graph/modules/literal_slots.json) `seed` leaves
 eight literals that nobody uses. In the same places `main` has its input,
 both results of `pair`, two inputs of a block, a sum, the literal 3 and

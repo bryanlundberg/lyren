@@ -88,6 +88,7 @@ search without a bound spends the steps of `compile`.
 | [joins](modules/joins.json) | Two branches that meet, and a block that nothing reaches |
 | [late_parents](modules/late_parents.json) | Two dominators that [move together](../wire/README.md#the-way-back) behind an unreachable block |
 | [cycle_flags](modules/cycle_flags.json) | A loop that [moves ahead](../wire/README.md#the-way-back) of its exit and a loop that nothing reaches |
+| [function_places](modules/function_places.json) | After an import the first function [calls the third then the second](../wire/README.md#the-way-back) |
 | [literal_slots](modules/literal_slots.json) | A function that [reuses eight places](../wire/README.md#the-way-back) left by literals of another |
 | [crossing](modules/crossing.json) | A branch that joins the other one halfway |
 | [entries](modules/entries.json) | A loop with two entries |
