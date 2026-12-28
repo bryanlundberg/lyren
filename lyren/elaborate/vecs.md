@@ -235,6 +235,21 @@ The eight rows for next indices and inserted values belong to the current
 proof. A row made in a conditional arm cannot escape it. When the table fills,
 later insertions have to establish their bounds another way.
 
+[An exchange helper](vec_exchanges.lyr) can forward both arguments to
+the prelude `mem.swap` in one unguarded clause. Both [`trade x y`](../../tests/soundness/numbers/forwarded_swap_twin.lyr)
+and [`(trade x) y`](../../tests/soundness/numbers/grouped_swap_twin.lyr)
+then exchange the known lengths. A second swap in the body
+[breaks this rule](../../tests/soundness/numbers/forwarded_swap.lyr).
+
+Suppose a function makes a fresh `ys`, adds one nonempty vec through
+the checked helpers above and ends by swapping `xs[i]` with `ys[0]`.
+The swap still checks the literal index `i` against the input `xs`.
+On normal return, the caller knows that `xs[i]` exists and that
+[its length is positive](../../tests/soundness/numbers/returned_swap_twin.lyr).
+This says nothing about [a different slot](../../tests/soundness/numbers/returned_slot.lyr).
+Only names other than `ys` and numeral arguments may go to the builder,
+so none can insert an earlier element into `ys`.
+
 For a direct `vec.pop xs` on a local with a known length, the reader relates
 the fresh length to the old one. An empty vec stays empty and any other loses
 one element. Thus `1 < vec.len xs` proves [`xs[0]` after one pop](../../tests/soundness/numbers/length_after_pop_twin.lyr).

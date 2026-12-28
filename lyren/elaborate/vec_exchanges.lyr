@@ -1,0 +1,178 @@
+// Relate lengths through a helper only when its checked body establishes
+// the exchange. Read both arguments as usual before installing the result.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes)
+
+let swapped_lengths : bytes -> bytes -> u32 -> u32 -> resize :=
+  | b e left right -> match true with
+    | _ when opposite (growing_place b e left)  -> no_relation
+    | _ when opposite (growing_place b e right) -> no_relation
+    | _ -> exchange_lengths (left, known_length b e left, right, known_length b e right)
+
+// Both f x y and (f x) y supply exactly two ordinary arguments.
+let exchange_parts : bytes -> u32 -> (u32, u32, u32) :=
+  | b node -> (
+    let head  := first_child b node;
+    let first := next_sibling b head;
+    let inner := unwrapped b head;
+    match true with
+      | _ when opposite (node_kind b node = tree_apply) -> (0, 0, 0)
+      | _ when 0 < piped_input b node -> (0, 0, 0)
+      | _ when first = 0              -> (0, 0, 0)
+      | _ when in_braces b first      -> (0, 0, 0)
+      | _ -> match next_sibling b first with
+        | 0 -> match only_argument b inner with
+          | 0 -> (0, 0, 0)
+          | _ when 0 < piped_input b inner -> (0, 0, 0)
+          | arg when in_braces b arg       -> (0, 0, 0)
+          | arg -> (first_child b inner, arg, unwrapped b first)
+        | second when in_braces b second        -> (0, 0, 0)
+        | second when 0 < next_sibling b second -> (0, 0, 0)
+        | second -> (inner, unwrapped b first, unwrapped b second)
+  )
+
+let exchange_clause : bytes -> bytes -> u32 -> u32 :=
+  | b e head -> match node_kind b head with
+    | 1 when names_declaration (marked_meaning e head) ->
+      match only_clause b (declared_value e (marked_meaning e head)) with
+        | 0 -> 0
+        | clause when 0 < clause_guard b clause -> 0
+        | clause -> clause
+    | _                                                -> 0
+
+let prelude_swap : bytes -> bytes -> u32 -> bool :=
+  | b e head -> match node_kind b head = tree_select with
+    | false -> false
+    | true  -> (
+      let atom := first_child b head;
+      match true with
+        | _ when opposite (marked_meaning e atom = prelude_meaning) -> false
+        | _ when opposite (word_code b atom = word_mem)             -> false
+        | _ -> match exchange_member_of b atom with
+          | exchanges_contents -> true
+          | _                  -> false
+    )
+
+let forwards_swap : bytes -> bytes -> u32 -> bool :=
+  | b e clause -> (
+    let body   := unwrapped b (clause_body b clause);
+    let head   := first_child b body;
+    let inputs := first_child b (first_child b clause);
+    match true with
+      | _ when opposite (node_kind b body = tree_apply) -> false
+      | _ when 0 < piped_input b body           -> false
+      | _ when opposite (prelude_swap b e head) -> false
+      | _ -> forwards_both b e inputs (next_sibling b head)
+  )
+
+let helper_exchange : bytes -> bytes -> u32 -> resize :=
+  | b e node -> (
+    let (head, left, right) := exchange_parts b node;
+    match left with
+      | 0 -> no_relation
+      | _ -> match exchange_clause b e head with
+        | 0 -> no_relation
+        | clause when forwards_swap b e clause -> swapped_lengths b e left right
+        | clause -> match loose_binder b e right with
+          | 0 -> no_relation
+          | _ -> filling_clause b e clause right
+  )
+
+// A normal return from swapping xs[i] with a known nonempty ys[0]
+// establishes both bounds. The call still checks xs[i] in its own body.
+let filling_clause : bytes -> bytes -> u32 -> u32 -> resize :=
+  | b e clause target -> (
+    let body   := unwrapped b (clause_body b clause);
+    let first  := first_child b (first_child b clause);
+    let second := next_sibling b first;
+    match true with
+      | _ when opposite (node_kind b body = tree_sequence) -> no_relation
+      | _ when second = 0                -> no_relation
+      | _ when 0 < next_sibling b second -> no_relation
+      | _ -> match input_name b second with
+        | 0     -> no_relation
+        | input -> match filled_index b e input (first_child b body) with
+          | 0    -> no_relation
+          | slot -> filled_slot (target, slot)
+  )
+
+// Exactly three statements. The local starts empty and no argument of
+// the builder can push to it before the checked add.
+let filled_index : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b e input binding -> match node_with b binding tree_binding 0 with
+    | false -> 0
+    | true  -> (
+      let pattern := first_child b binding;
+      let local   := plain_name b pattern;
+      let add     := next_sibling b binding;
+      let swap    := next_sibling b add;
+      match true with
+        | _ when local = 0               -> 0
+        | _ when add = 0                 -> 0
+        | _ when swap = 0                -> 0
+        | _ when 0 < next_sibling b swap -> 0
+        | _ when opposite (adds_singleton b e add local) -> 0
+        | _ -> match starts_empty b e (lent_value b e (last_sibling b pattern)) with
+          | false -> 0
+          | true  -> swapped_index b e input local (unwrapped b swap)
+    )
+
+let adds_singleton : bytes -> bytes -> u32 -> u32 -> bool :=
+  | b e node local -> (
+    let (head, item, target) := exchange_parts b node;
+    match true with
+      | _ when item = 0 -> false
+      | _ when opposite (node_kind b target = tree_name) -> false
+      | _ when opposite (local_binder e target = local)  -> false
+      | _ when opposite (single_vec b e item)            -> false
+      | _ -> match growth_of b e head with
+        | push_or_fail ->
+          builder_inputs b e local (next_sibling b (first_child b item))
+        | _            -> false
+  )
+
+let builder_inputs : bytes -> bytes -> u32 -> u32 -> bool :=
+  | b e local arg -> match arg with
+    | 0 -> true
+    | _ when plain_count b arg -> builder_inputs b e local (next_sibling b arg)
+    | _ when opposite (node_kind b arg = tree_name) -> false
+    | _ when local_binder e arg = local             -> false
+    | _ -> builder_inputs b e local (next_sibling b arg)
+
+let swapped_index : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b e input local node -> (
+    let (head, left, right) := exchange_parts b node;
+    match true with
+      | _ when left = 0 -> 0
+      | _ when opposite (inner_vec b e left)  -> 0
+      | _ when opposite (inner_vec b e right) -> 0
+      | _ when opposite (swaps_pair b e head) -> 0
+      | _ when inner_owner b e left = input   ->
+        index_from_first b e local left right
+      | _ when inner_owner b e right = input  ->
+        index_from_first b e local right left
+      | _                                     -> 0
+  )
+
+let swaps_pair : bytes -> bytes -> u32 -> bool :=
+  | b e head -> match exchange_clause b e head with
+    | 0      -> prelude_swap b e head
+    | clause -> forwards_swap b e clause
+
+let index_from_first : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b e local dest source -> match true with
+    | _ when opposite (inner_owner b e source = local) -> 0
+    | _ when word_value b (place_index b source) = 0   -> place_index b dest
+    | _                                                -> 0
+
+// Record a fresh version after ordinary invalidation. The next index
+// and the lengths of all other elements are unknown.
+let note_filled : bytes -> bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b e p target slot -> (
+    let key   := read_sized b e p target |> steps.as_result p;
+    let index := word_value b slot;
+    let at    := steps.add_number p index length_form;
+    let _     := steps.hold p (steps.compare p steps.less at key);
+    save_insert e key index slot (one_item p)
+  )
