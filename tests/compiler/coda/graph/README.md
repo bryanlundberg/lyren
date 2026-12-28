@@ -59,6 +59,7 @@ on [written modules](written_modules.md) has their letters.
 | [room](modules/room.json) | What is left of the room for frames |
 | [sends](modules/sends.json) | Bytes for a stream from each end of the memory, behind waiting output and in the middle of units, and a run that ends with a status |
 | [flat](modules/flat.json) | Accesses of two and eight bytes, `copy` and `fill` at each end of the memory, over each other and between other actions |
+| [shared_accesses](modules/shared_accesses.json) | A separately read low half, two stores and a store behind a check, with an atomic load in another function |
 | [accesses](modules/accesses.json) | What `loads`, `pairs` and `dead` do with accesses of a word and of its halves, and beside each rule a function that differs in one address, one order or one limit, where they do nothing |
 | [loaded_sums](modules/loaded_sums.json) | A sum of a loaded word where a sum in the function before has a note of `share`. `dead` marks the load and changes nothing, and `share` must not take that mark for its own |
 | [data](modules/data.json) | Start data at both ends of the memory, two segments that touch, and the zeros around them |

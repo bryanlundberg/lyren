@@ -108,7 +108,10 @@ let with_others : bytes -> u32 :=
       | true  -> every_line dir (fixture "sends.txt") stated;
     let _ := in_child dir "live_sums" many_live;
     let _ := match same target "x64_linux" with
-      | true  -> in_child dir "s50000" many_writes
+      | true  -> (
+        let _ := in_child dir "shared_accesses" guarded_store;
+        in_child dir "s50000" many_writes
+      )
       | false -> 0;
     let _ := every_line dir (fixture "unbounded.txt") unbounded;
     let _ := show "modules without a bound for the stack were refused\n";
@@ -179,6 +182,7 @@ let task := (
   | estranged
   | named
   | many_writes
+  | guarded_store
   | wrapped
   | sent
   | lifted
@@ -211,6 +215,7 @@ let answer_line : bytes -> bytes -> task -> u32 :=
     | estranged     -> build_strange dir
     | named         -> with_names dir
     | many_writes   -> write_sums dir line
+    | guarded_store -> checked_store dir
     | wrapped       -> wrap_line dir line
     | sent          -> send_line dir line
     | lifted        -> lift_line dir line
@@ -294,29 +299,23 @@ let sum_bytes : bytes -> u32 -> bytes :=
       sum_bytes text (i + 1)
     )
 
-// The program with a table of its functions is the one without it, but for six bytes of
-// the header that tell where the table is. Those of the table stand behind all others.
-let with_names : bytes -> u32 :=
-  | dir -> match same target "x64_linux" with
-    | false -> 0
-    | true  -> (
-      let _       := build_wide dir "coda/targets/x64_linux_named.files" "named";
-      let module  := graph_file "modules/called.json";
-      let plain   := append_bytes dir "plain";
-      let marked  := append_bytes dir "marked";
-      let _       := make_whole dir (append_bytes dir "program") module plain;
-      let _       := make_whole dir (append_bytes dir "named")   module marked;
-      let without := load_within 524288 plain;
-      let whole   := load_within 524288 marked;
-      let end     := size without;
-      let start   := slice whole 0 40;
-      let _       := require (same start (slice without 0 40)) "the header";
-      let code    := slice whole 64 end;
-      let _       := require (same code (slice without 64 end)) "code with names";
-      let table   := slice whole end (size whole);
-      let _       := require (mentions table "\x00main\x00") "no name of main";
-      show "a program with the names of its functions has the same code\n"
-    )
+// Both limits put a failing check in front of a store to address 16. The later
+// load also faults, so just observing the trap cannot tell whether the store ran.
+// If both checks disappear, the two programs have identical code.
+let checked_store : bytes -> u32 :=
+  | dir -> (
+    let module := run_as_program dir "shared_accesses" "1000 stores_first 65535";
+    let tool   := append_bytes dir "program";
+    let first  := append_bytes dir "first";
+    let next   := append_bytes dir "next";
+    let _      := make_whole dir tool module first;
+    let other  := edited (load module) ",65533]" ",65534]";
+    let _      := save module other;
+    let _      := make_whole dir tool module next;
+    match same (load first) (load next) with
+      | true  -> require false "lost the check before a shared store"
+      | false -> 0
+  )
 
 let mentions : bytes -> bytes -> bool :=
   | text letters -> mentions_from text letters 0

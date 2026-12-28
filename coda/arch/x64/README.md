@@ -316,8 +316,10 @@ size of the memory. The access faults then, and a fault is a trap as well. Its a
 sum of s and D in 64 bits, which stays inside of the 4 GiB and 16 MiB where nothing is.
 
 [covers.lyr](covers.lyr) looks for the access among the next 12 instructions of the block, and
-four literals count as one. A store may stand between, since no byte of the memory counts after a trap. A call, a charge, an
-input, an output or an atomic form may not, since someone could see that it ran. The
+four literals count as one. Only in private memory may a store stand between the check
+and the fault. In a [shared module](../../.x/spec/host.md) the search stops at a store,
+since a second thread could see that it ran. A call, a charge, an input, an output or
+an atomic form always stops the search. The
 [lifter](../../lift/README.md#the-end-of-the-memory) puts the memory that a program of the
 full dialect works in at the end, so there a check of its size is such a check.
 

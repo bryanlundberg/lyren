@@ -72,6 +72,10 @@ answer, although it had taken the [request](README.md#size-of-a-request).
 
 ## Two halves in the memory
 
+The [host rules](../.x/spec/host.md) forbid extra loads and wider stores in library
+images and modules with an import, a thread or an atomic form. Both `pairs` and
+`gather` skip such modules, even if another function contains the only atomic form.
+
 A program that knows no words of 64 bits keeps such a word as two halves, and moves each on
 its own. `pairs` makes one access of the two:
 
@@ -236,7 +240,7 @@ and make longer blocks, and behind the last `loads` and `share`, after which mor
 are one value. The `ranges` in front of it decides the tests on words that `loads` has found.
 `gather` comes right behind, when one check stands for the bytes side by side.
 
-Both also run once in front of the later `embed`s. A function that reads a word byte by
+Both also run once in front of the later `expand`s. A function that reads a word byte by
 byte has eight loads and their checks before that, too many for `embed`, and one load
 after it.
 
