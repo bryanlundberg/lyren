@@ -158,3 +158,297 @@ let owned_capture := (
   ),
   execute := (status := pass, value := "7", native := pass),
 )
+
+// ref in a future lends its owner as a ref input does. Two futures borrow one handle,
+// which stays with main and ends once.
+let borrowed_handle := (
+  id := "RUN.UNIT.380",
+  source := raw """
+    let token := new u32
+
+    let drop : token -> () / log :=
+      | (token n) -> log "closed ${n}"
+
+    let value : ref token -> u32 :=
+      | (token n) -> n
+
+    let read : ref (rc token) -> u32 / log :=
+      | c -> (
+        log "read";
+        value (rc.view c)
+      )
+
+    let main :=
+      | () -> (
+        let c     := rc.new (token 7);
+        let first := future (read (ref c));
+        let other := future (read (ref c));
+        let n     := first.await + other.await;
+        log "after ${n}";
+        log "${read c}"
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (
+    status := pass,
+    trace := ("read", "read", "after 14", "read", "7", "closed 7"),
+    drops := ("drop", "main"),
+    destroys := ("token", "rc"),
+    native := pass,
+  ),
+)
+
+// The children of a race in a task borrow the handle. Cancelling the one that pauses
+// releases no handle.
+let borrowed_in_race := (
+  id := "RUN.UNIT.381",
+  source := raw """
+    let token := new u32
+
+    let drop : token -> () / log :=
+      | (token n) -> log "closed ${n}"
+
+    let value : ref token -> u32 :=
+      | (token n) -> n
+
+    let read : ref (arc token) -> u32 / log :=
+      | c -> (
+        log "read";
+        value (arc.view c)
+      )
+
+    let give_turn : () -> () / async
+
+    let main :=
+      | () -> (
+        let c := arc.new (token 8);
+        let n := with scope (
+          let job := fork (
+            future (
+              (
+                race (
+                  future (
+                    log "first";
+                    give_turn ();
+                    log "late";
+                    read (ref c)
+                  ),
+                  future (read (ref c)),
+                )
+              ).await
+            )
+          );
+          job.await
+        );
+        log "after ${n}"
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (
+    status := pass,
+    trace := ("first", "read", "after 8", "closed 8"),
+    drops := ("drop", "main"),
+    destroys := ("token", "arc"),
+    native := pass,
+  ),
+)
+
+// A sibling fails before the task that borrows the handle runs.
+let borrowed_beside_failure := (
+  id := "RUN.UNIT.382",
+  source := raw """
+    let token := new u32
+
+    let drop : token -> () / log :=
+      | (token n) -> log "closed ${n}"
+
+    let value : ref token -> u32 :=
+      | (token n) -> n
+
+    let read : ref (arc token) -> u32 / log :=
+      | c -> (
+        log "read";
+        value (arc.view c)
+      )
+
+    let refuse : u32 -> u32 / fail u32 :=
+      | n -> fail n
+
+    let main :=
+      | () -> match with attempt (
+        let c := arc.new (token 7);
+        with scope (
+          let one := fork (future (refuse 9));
+          let two := fork (future (read (ref c)));
+          one.await + two.await
+        )
+      ) with
+        | ok v  -> log "${v}"
+        | err _ -> log "caught"
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (
+    status := pass,
+    trace := ("closed 7", "caught"),
+    drops := ("drop", "main"),
+    destroys := ("token", "arc"),
+    native := pass,
+  ),
+)
+
+// A number that ref shows of a record with an owner is copied out, as for a ref input,
+// so the future may run after the record has gone.
+let copied_beside_owner := (
+  id := "RUN.UNIT.383",
+  source := raw """
+    let holder := new (
+      h : arc u32,
+      n : u32
+    )
+
+    let next : ref u32 -> u32 :=
+      | n -> n + 1
+
+    let main :=
+      | () -> (
+        let later := (
+          let s := holder (h := arc.new (u32 1), n := 7,);
+          future (next (ref s.n))
+        );
+        log "gone";
+        log "${later.await}"
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (
+    status := pass,
+    trace := ("gone", "8"),
+    drops := ("main", "main"),
+    destroys := ("holder", "arc"),
+    native := pass,
+  ),
+)
+
+// A pattern elsewhere in the body spells ref in a written type, which binds nothing.
+// The number is copied out all the same.
+let copied_past_typed_input := (
+  id := "RUN.UNIT.384",
+  source := raw """
+    let holder := new (
+      h : arc u32,
+      n : u32
+    )
+
+    let next : ref u32 -> u32 :=
+      | n -> n + 1
+
+    let main :=
+      | () -> (
+        let later := (
+          let s := holder (h := arc.new (u32 1), n := 7,);
+          future (
+            let g := (| (x : ref u32) -> x + 1);
+            next (ref s.n)
+          )
+        );
+        log "gone";
+        log "${later.await}"
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (
+    status := pass,
+    trace := ("gone", "8"),
+    drops := ("main", "main"),
+    destroys := ("holder", "arc"),
+    native := pass,
+  ),
+)
+
+// A local named ref whose scope has ended hides the prelude's ref no longer.
+let copied_past_ended_local := (
+  id := "RUN.UNIT.385",
+  source := raw """
+    let holder := new (
+      h : arc u32,
+      n : u32
+    )
+
+    let next : ref u32 -> u32 :=
+      | n -> n + 1
+
+    let main :=
+      | () -> (
+        let later := (
+          let s := holder (h := arc.new (u32 1), n := 7,);
+          future (
+            let a := (
+              let ref : u32 := 1;
+              ref
+            );
+            next (ref s.n) + a
+          )
+        );
+        log "gone";
+        log "${later.await}"
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (
+    status := pass,
+    trace := ("gone", "9"),
+    drops := ("main", "main"),
+    destroys := ("holder", "arc"),
+    native := pass,
+  ),
+)
+
+// A box behind the loan stays with its place too.
+let borrowed_box := (
+  id := "RUN.UNIT.386",
+  source := raw """
+    let seven : ref (box u32) -> u32 :=
+      | _ -> 7
+
+    let close : box u32 -> u32 :=
+      | _ -> 1
+
+    let main :=
+      | () -> (
+        let b     := box (u32 1);
+        let later := future (seven (ref b));
+        let n     := later.await;
+        n + close b
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (status := pass, value := "8", native := pass),
+)

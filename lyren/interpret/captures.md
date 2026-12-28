@@ -35,7 +35,16 @@ A bare statement `x;` consumes and drops it
 instead. For a call of a declared function, a `ref` or `mut` input lends
 the argument and any other input consumes it. If there are several
 clauses, all must lend or all must take that input. `cell.set` lends the
-cell and consumes the contents. `.await` consumes its future.
+cell and consumes the contents. `.await` consumes its future. `ref e` lends
+`e` as a `ref` input does, so an owner stays with its place, and a number that
+it shows of a record with an owner is copied out, see
+[RUN.UNIT.380–386](../.x/tests/evaluation/units/futures.lyr). A written type spells
+its words too, so after `let (k : ref (arc t)) := e;` in a body a later `ref c` or
+`arc.view c` there is untold. A `ref` input copies such a number only where it is that
+of a declared function whose name no pattern of the body spells. For a function that
+the maker holds, one named `ref` too, or that a `let` of the body binds, the capture
+keeps a loan, so a run after the record has gone ends invalid 5 where a native program
+gives its value.
 A write `p := e` or `p.x := e` lends the
 owner `p`, and so does a use of its part `p.x` that such an input lends. A part that is a
 number, a truth value or a text is copied, unless it goes to an input that may write it.

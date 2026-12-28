@@ -629,7 +629,7 @@ the observer, so lookup_cost's run took 0.28 s and its report 0.03 s on darwin-0
 
 ## Not yet
 
-Captures of an owner's resource or future that the walk cannot place,
+Captures of an owner's resource or future that [the walk](captures.md) cannot place,
 partial applications of a callee that owns its captures, captures of a
 view of a future, suspension itself, loans kept inside other values apart from
 [array loans, shared loans of owners and exclusive scalar loans](ownership.md)
