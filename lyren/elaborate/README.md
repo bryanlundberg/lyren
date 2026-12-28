@@ -525,7 +525,8 @@ of. The names are read where the comparison fails, while the signature's are in 
 see [apart.lyr](apart.lyr). They wait beside the reason, which the checker reads again,
 and they are told where the two types differ in regions alone, see
 [alike.lyr](alike.lyr), so none of it decides a verdict. No
-message advises to give two loans one region, since a caller may have two.
+message advises to give two loans one region, since a caller may have two. `packed_place`
+is for a field of a packed record that is lent and needs an alignment.
 
 A type without a spelling, or with one of more than 64 bytes, leaves its place empty.
 For an index `xs[i]` that nothing proves these are the types of `xs` and `i`, and behind
