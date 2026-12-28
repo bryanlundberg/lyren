@@ -1,0 +1,69 @@
+// What a proof knows of checked.add a b and checked.sub a b: whether they give a number,
+// and which one. matched.lyr reads the patterns some and none.
+let env.core.bool.(false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes)
+
+// Such a call is a pair of a statement, that there is a number, and the number itself.
+// Only a call for a type without a sign has it.
+let read_checked : bytes -> bytes -> bytes -> u32 -> u32 :=
+  | b e p node -> (
+    let head  := first_child b node;
+    let left  := next_sibling b head;
+    let right := match left with
+      | 0 -> 0
+      | _ -> next_sibling b left;
+    let form := match right with
+      | 0 -> 0
+      | _ when 0 < next_sibling b right -> 0
+      | _                               -> option_form b e node;
+    match checked_operator b e head with
+      | 43 when steps.has_no_sign form -> (
+        let first := read_value b e p left;
+        read_value b e p right |> checked_sum p form first
+      )
+      | 45 when steps.has_no_sign form -> (
+        let first := read_value b e p left;
+        read_value b e p right |> checked_difference p form first
+      )
+      | _                              -> read_generic b e p node
+  )
+
+// The form of the number that the option of a call may have.
+let option_form : bytes -> bytes -> u32 -> u32 :=
+  | b e node -> match marked_type b e node with
+    | 0  -> 0
+    | ty -> value_form e (type_first e ty)
+
+// 43 for checked.add, 45 for checked.sub and 0 for any head that the prover does not
+// know. A declaration or a local with the name checked is another one.
+let checked_operator : bytes -> bytes -> u32 -> u32 :=
+  | b e head -> match node_kind b head = tree_select with
+    | false -> 0
+    | true  -> (
+      let family := first_child b head;
+      match word_code b family = word_checked with
+        | false -> 0
+        | true  -> match marked_meaning e family = prelude_meaning with
+          | false -> 0
+          | true  -> bounded_operator b (next_sibling b family)
+    )
+
+// There is a sum k where b is at most k and a is k - b. The greatest number of a type
+// may be no numeral of a step, so this says it without one.
+let checked_sum : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | p form left right -> (
+    let made  := steps.add_free p form |> steps.as_result p;
+    let above := steps.compare p steps.atmost right made;
+    let there := steps.compute p steps.difference made right form
+      |> steps.compare p steps.equal left
+      |> steps.add_both p above;
+    steps.add_pair p there made
+  )
+
+// There is a difference where b is at most a.
+let checked_difference : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | p form left right -> (
+    let there := steps.compare p steps.atmost right left;
+    steps.compute p steps.difference left right form |> steps.add_pair p there
+  )

@@ -42,6 +42,10 @@ A step has a number and names earlier steps alone.
   an operation on two numbers. Each one is one value, so a place that a write can change
   is another step at each read.
 - **Statements.** `<`, `≤` and `=` between numbers, `∧`, `∨` and `¬`.
+- **Checked operations.** For numbers without a sign the reader writes `checked.sub a b`
+  as the statement `b ≤ a` and the number `a - b`, and `checked.add a b` as a number `k`
+  with `b ≤ k` and `a = k - b`. The pattern `some k` asks for the statement and names the
+  number, and `none` asks for the opposite. The result of any other one is unknown.
 - **Events.** A statement holds or fails from here on, or a block begins or ends. What a
   block learned ends with it. A guard holds in its arm, and each later arm knows that the
   earlier ones failed. The right operand of `∧` runs only where the left one holds.
