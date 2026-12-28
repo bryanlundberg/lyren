@@ -143,7 +143,8 @@ start with `lyren/syntax/arena.lyr`, [tree.lyr](tree.lyr) and the first six of t
 33. [arguments.lyr](arguments.lyr) reads the type arguments that braces write.
     [forwarding.lyr](forwarding.lyr) tells which letters may stand for a linear value.
 34. [binders.lyr](binders.lyr) binds the inputs of a clause, and
-    [awaited.lyr](awaited.lyr) one [whose type nothing tells](awaited.md).
+    [awaited.lyr](awaited.lyr) one [whose type nothing tells](awaited.md), which
+    may become a type parameter.
 35. [declarations.lyr](declarations.lyr) checks declarations, from `elaborate_unit` on,
     and [callees.lyr](callees.lyr) once more in
     [another order](limits.md#a-second-reading) if they nest too deep.

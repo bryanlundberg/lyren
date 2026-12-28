@@ -46,17 +46,22 @@ let keep_awaited : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
 
 // Whether a part of a type is not known yet.
 let has_gap : bytes -> u32 -> bool :=
-  | e ty -> (
+  | e ty -> gap_besides e ty 0
+
+// The same for the parts other than an unknown, which may be zero.
+let gap_besides : bytes -> u32 -> u32 -> bool :=
+  | e ty unknown -> (
     let t    := resolve e ty;
     let kind := type_kind e t;
     match true with
-      | _ when t = 0            -> false
-      | _ when kind = type_meta -> true
-      | _ when kind = 50        -> true
+      | _ when t = 0               -> false
+      | _ when t = unknown         -> false
+      | _ when kind = type_meta    -> true
+      | _ when kind = type_numeral -> true
       | _ when opposite (holds_part kind) -> false
       | _ when opposite (branch e 0)      -> false
-      | _ when ascended e (has_gap e (type_first e t)) -> true
-      | _ when holds_second kind -> has_gap e (type_second e t)
+      | _ when ascended e (gap_besides e (type_first e t) unknown) -> true
+      | _ when holds_second kind -> gap_besides e (type_second e t) unknown
       | _                        -> false
   )
 
@@ -167,16 +172,59 @@ let elaborate_awaiting : bytes -> bytes -> u32 -> u32 -> (u32, u32) :=
       | _ when 0 < written        -> true
       | _ when elaborate_failed e -> true
       | _                         -> unify e (declaration_type e index) found;
-    let _ := match true with
-      | _ when elaborate_failed e          -> 0
-      | _ when at < node_start b value + 1 -> 0
-      | _ when node_end b value < at       -> 0
-      | _ when 0 < load_word e untold_open -> 0
-      | _ when opposite (leaves_letter e (load_word e untold_type)) -> 0
-      | _ when clause_around b e name (name + 20) = first_child b (unwrapped b value) ->
-        refuse_untold e reason_free
-      | _ -> 0;
-    (kind, found)
+    let free := match true with
+      | _ when elaborate_failed e          -> false
+      | _ when at < node_start b value + 1 -> false
+      | _ when node_end b value < at       -> false
+      | _ when 0 < load_word e untold_open -> false
+      | _ when opposite (leaves_letter e (load_word e untold_type)) -> false
+      | _ -> clause_around b e name (name + 20) = first_child b (unwrapped b value);
+    match free with
+      | false -> (kind, found)
+      | true  -> generalized b e index (kind, found)
+  )
+
+// A signature-free function of one clause and one input that nothing tells, as
+// let same := | x -> x, takes any type there, and chapter 10 infers a -> a from its
+// body. So the unknown becomes a type parameter, as a letter in | (x : a) : a -> x
+// makes one, and each use gives it a type of its own. What the body asked of the
+// unknown goes to the parameter: | x -> (x, x) asks that it copies, see copied.lyr. An
+// input that a call borrows still waits for now, and so does one where another part of
+// the type is open.
+let generalized : bytes -> bytes -> u32 -> (u32, u32) -> (u32, u32) :=
+  | b e index checked -> (
+    let (_, found) := checked;
+    let name    := load_word e untold_name;
+    let unknown := resolve e (load_word e untold_type);
+    let general := match true with
+      | _ when opposite (lone_input b e index name)       -> false
+      | _ when 0 < load_word e untold_reads               -> false
+      | _ when opposite (type_kind e unknown = type_meta) -> false
+      | _ when gap_besides e found unknown                -> false
+      | _ -> unify e unknown (introduce e name sort_type (node_start b name));
+    match general with
+      | false -> refused_free e checked
+      | true  -> (
+        let _ := clear_words e untold_at (untold_checks + 4);
+        (function_kind e index, found)
+      )
+  )
+
+// Whether the declaration is one clause whose one input is the name.
+let lone_input : bytes -> bytes -> u32 -> u32 -> bool :=
+  | b e index name -> (
+    let clause   := first_child b (unwrapped b (declaration_value e index));
+    let patterns := first_child b clause;
+    match true with
+      | _ when 0 < next_sibling b clause                -> false
+      | _ when opposite (first_child b patterns = name) -> false
+      | _                                               -> next_sibling b name = 0
+  )
+
+let refused_free : bytes -> (u32, u32) -> (u32, u32) :=
+  | e checked -> (
+    let _ := refuse_untold e reason_free;
+    checked
   )
 
 // The type of a call that a function makes to itself while an input waits. Nothing of it

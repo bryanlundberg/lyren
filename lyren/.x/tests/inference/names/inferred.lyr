@@ -1,0 +1,267 @@
+// INF.NAME - 10, Which names can be omitted?: a signature-free function infers its
+// polymorphic type from the body, so each use may give it another type.
+
+// The identity without a signature, used at bool and at u32.
+let free_identity := (
+  id := "INF.NAME.053",
+  source := raw """
+    let same :=
+      | x -> x
+
+    let main :=
+      | () -> (same true, same (u32 3))
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (status := pass, value := "(true, 3)", native := pass),
+)
+
+// The input may go into a constructor.
+let free_wrap := (
+  id := "INF.NAME.054",
+  source := raw """
+    let wrap :=
+      | x -> some x
+
+    let main :=
+      | () -> (wrap true, wrap (u32 3))
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (status := pass, value := "(some true, some 3)", native := pass),
+)
+
+// The function keeps its effects at each type.
+let free_logs := (
+  id := "INF.NAME.055",
+  source := raw """
+    let noisy :=
+      | x -> (
+        log "x";
+        x
+      )
+
+    let main :=
+      | () -> (noisy true, noisy (u32 3))
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (status := pass, trace := ("x", "x"), native := pass),
+)
+
+// A function may stand for the letter, and the identity itself goes to a function that
+// takes it at bool and at u32.
+let free_functions := (
+  id := "INF.NAME.056",
+  source := raw """
+    let same :=
+      | x -> x
+
+    let apply : (a -> b) -> a -> b :=
+      | f x -> f x
+
+    let main :=
+      | () -> (
+        let step := same (| (n : u32) -> n + 1);
+        (step 4, apply same true, apply same (u32 3))
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (status := pass, value := "(5, true, 3)", native := pass),
+)
+
+// By chapter 21 a second use of the input asks the letter to copy, and bool and u32 do.
+let free_copies := (
+  id := "INF.NAME.057",
+  source := raw """
+    let twice :=
+      | x -> (x, x)
+
+    let main :=
+      | () -> (twice true, twice (u32 3))
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (status := pass, value := "((true, true), (3, 3))", native := pass),
+)
+
+// An input that the body never names is dropped, whatever its type.
+let free_drops := (
+  id := "INF.NAME.058",
+  source := raw """
+    let ignore :=
+      | x -> ()
+
+    let main :=
+      | () -> (ignore true, ignore (u32 3))
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (status := pass, value := "((), ())", native := pass),
+)
+
+// An owner moves through same to end, and ignore destroys the other one.
+let free_owners := (
+  id := "INF.NAME.059",
+  source := raw """
+    let first := new (box u32)
+
+    let end : first -> u32 :=
+      | _ -> 5
+
+    let same :=
+      | x -> x
+
+    let ignore :=
+      | x -> u32 1
+
+    let main : () -> u32 / alloc, fail oom :=
+      | () -> end (same (first (box 1))) + ignore (first (box 2))
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (
+    status := pass,
+    value := "6",
+    drops := ("end", "end", "ignore", "ignore",),
+    destroys := ("first", "box", "first", "box",),
+    native := pending,
+  ),
+)
+
+// A value that has to be consumed passes through it to the function that consumes it.
+let free_linear := (
+  id := "INF.NAME.060",
+  source := raw """
+    let same :=
+      | x -> x
+
+    let consume : linear u32 -> u32 :=
+      | (linear n) -> n + 1
+
+    let main :=
+      | () -> consume (same (linear (u32 3)))
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (status := pass, value := "4", native := pass),
+)
+
+// A use gives what it puts in, so same true is a bool.
+let free_operand := (
+  id := "INF.NAME.061",
+  source := raw """
+    let same :=
+      | x -> x
+
+    let main :=
+      | () -> same true + 1
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := operand_type,
+    at := (line := 5, text := "same true"),
+    message := "same true is a bool, and + takes numbers.",
+  ),
+)
+
+// The type that a use has to give tells its argument the same type.
+let free_result := (
+  id := "INF.NAME.062",
+  source := raw """
+    let same :=
+      | x -> x
+
+    let main : () -> u32 :=
+      | () -> same true
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := type_mismatch,
+    at := (line := 5, text := "true"),
+    message := "main gives a u32, so same takes one, but true is a bool.",
+  ),
+)
+
+// The letter of twice copies, so it stands for no owner.
+let free_copied_owner := (
+  id := "INF.NAME.063",
+  source := raw """
+    let first := new (box u32)
+
+    let twice :=
+      | x -> (x, x)
+
+    let main : () -> u32 / alloc, fail oom :=
+      | () -> (
+        let (a, b) := twice (first (box 1));
+        u32 2
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := copied_owner,
+    at := (line := 8, text := "(first (box 1))"),
+    message := "twice copies its input, and a first owns a box.",
+  ),
+)
+
+// Each input that nothing tells takes a letter of its own.
+let free_inputs := (
+  id := "INF.NAME.064",
+  source := raw """
+    let first :=
+      | x y -> x
+
+    let main :=
+      | () -> (first true (u32 3), first (u32 4) false)
+    """,
+  check := (status := pending, verdict := accept),
+  execute := (status := pending, value := "(true, 4)"),
+)
+
+// A local function without a signature is polymorphic in its scope as well.
+let free_local := (
+  id := "INF.NAME.065",
+  source := raw """
+    let main :=
+      | () -> (
+        let same :=
+          | x -> x;
+        (same true, same (u32 3))
+      )
+    """,
+  check := (status := pending, verdict := accept),
+  execute := (status := pending, value := "(true, 3)"),
+)

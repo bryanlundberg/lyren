@@ -29,6 +29,16 @@ only a suggestion. So no unit is accepted because of one, and `elaborate_whole` 
 sure of that behind the last declaration. The checks that the settling filter would make
 are dropped from the input on, since a type in them may be a suggestion too.
 
+One input waits for no type, though. A signature-free function of one clause and one
+input whose body tells nothing of its type, as `let same := | x -> x`, takes any type
+there, and [chapter 10](../.x/spec/10-elaboration.md#which-names-can-be-omitted) infers
+`a -> a` from the body. So the unknown becomes a type parameter, as the letter of
+`| (x : a) : a -> x` does, and each use instantiates it: `(same true, same (u32 3))` is
+`(true, 3)`. What the body asked of the unknown goes to the parameter: `| x -> (x, x)`
+copies, so by [copied.lyr](copied.lyr) no use may put an owner there. An input that a
+call borrows still needs a written type for now, and so do a second input and the input
+of a local function, see [INF.NAME.053–065](../.x/tests/inference/names/inferred.lyr).
+
 | Use of the input | Suggested type |
 | --- | --- |
 | Under a function, an operator or a pattern whose type is known | The type that is known there |
