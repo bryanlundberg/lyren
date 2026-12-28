@@ -104,6 +104,12 @@ the last byte of each 65,535-byte chunk.
 [Suite 9](../tests/compiler/workspace/build.lyr) keeps a slash across the
 last full chunk and another at EOF.
 
+An expected exclusive loan reaches a grouped call prefix and a local function
+with a written result parameter. Replay [MEM.PLACE.046 and 047](../lyren/.x/tests/ownership/places/temporaries.lyr)
+and [their controls](../lyren/.x/tests/ownership/places/call_results.lyr)
+after `./x boot --jobs 1`. Both give `(6, 6)` in the evaluator and on Apple silicon.
+An inferred local still needs a way to tell the generator which input lends.
+
 The [evaluator](../lyren/interpret/ownership.md) keeps an owner that a call
 lends into an option, a result or a letter, even when a local hides a
 prelude word. [RUN.UNIT.318–329](../lyren/.x/tests/evaluation/units/lent_owners.lyr)

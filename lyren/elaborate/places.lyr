@@ -48,9 +48,8 @@ let ask_mutable : bytes -> bytes -> u32 -> u32 -> u32 :=
   )
 
 // Chapter 21 never invents a place for a value, so a mut input takes none. A call may
-// still lend what its argument names, and nothing here follows that for the range
-// (id xs)[0..2] or where its head hides the type, as (pick x) 3. A call of fail gives
-// nothing at all.
+// still lend what its argument names, as in the range (id xs)[0..2]. A call of fail
+// gives nothing at all.
 let refuse_temporary : bytes -> bytes -> u32 -> u32 :=
   | b e node -> (
     let at    := node_start b node;
@@ -120,19 +119,41 @@ let lent_literal_type : bytes -> u32 -> u32 -> u32 :=
       )
   )
 
-// Whether node is a call whose callee gives a type that its arguments or its use tell.
-// A parameter in the type of a local is one of the function around the call, so no use
-// of the local chooses it.
+// Whether this call can choose a loan for its result parameter.
 let passes_letter : bytes -> bytes -> u32 -> bool :=
   | b e node -> match node_kind b node with
     | 7 -> (
-      let result := stated_result b e node;
-      match type_kind e (resolve e result) with
-        | _ when result = 0 -> false
-        | 42                -> named_local b e (first_child b node) = 0
-        | _                 -> false
+      let (_, chooses) := stated_call b e node 0;
+      chooses
     )
     | _ -> false
+
+// An expected loan must reach the prefix before it takes an argument. Count
+// the later inputs without evaluating them or inventing an arrow for the prefix.
+let lending_head : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b e head argument expected later -> (
+    let inner := unwrapped b head;
+    let count := match true with
+      | _ when expected = 0 -> 0
+      | _ when opposite (node_kind b inner = tree_apply) -> 0
+      | _ when braced b argument -> 0
+      | _ when opposite (type_kind e (resolve e expected) = type_mut) -> 0
+      | _ -> count_arguments b argument later;
+    let lend := match count with
+      | 0                -> false
+      | _ when 0 < later -> true
+      | _ -> (
+        let (_, chooses) := stated_call b e inner count;
+        chooses
+      );
+    match true with
+      | _ when opposite lend -> head_type b e head argument
+      | _ when opposite (descend_by e 6 (node_start b inner)) -> 0
+      | _ -> (
+        let ty := apply_toward b e inner expected count;
+        ascend_by e 6 ty |> mark_type e inner |> mark_type e head
+      )
+  )
 
 // Whether node is a call whose head does not state its result: an expression, a local
 // of an open type and a name with several functions. A type and a name of the prelude

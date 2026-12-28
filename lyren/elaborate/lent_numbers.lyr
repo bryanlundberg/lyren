@@ -61,21 +61,45 @@ let may_lend : bytes -> bytes -> u32 -> bool :=
     | _ when projects b node -> opposite (selects_range b node)
     | _                      -> 0 < lent_number b e node
 
-// The result that a callee of a name declares for all arguments of the call, or zero.
+// Read the signature before instantiation. Parentheses do not end the call's
+// choice of type arguments, but a name bound to a partial application does.
 let stated_result : bytes -> bytes -> u32 -> u32 :=
   | b e call -> (
-    let head     := first_child    b call;
-    let argument := first_argument b head;
-    let local    := named_local b e head;
-    let declared := match local with
-      | 0 when node_kind b head = tree_name -> find_declaration b e head
-      | _                                   -> 0;
-    match true with
-      | _ when 0 < local    -> left_result b e (binding_type e (local - 1)) argument
-      | _ when 0 < declared ->
-        left_result b e (declaration_type e (declared - 1)) argument
-      | _                   -> 0
+    let (result, _) := stated_call b e call 0;
+    result
   )
+
+let stated_call : bytes -> bytes -> u32 -> u32 -> (u32, bool) :=
+  | b e call later -> (
+    let head  := first_child b call;
+    let name  := unwrapped b head;
+    let count := count_arguments b (first_argument b head) later;
+    match node_kind b name with
+      | 7 -> stated_call b e name count
+      | 1 -> match find_local b e name with
+        | 0 -> match find_declaration b e name with
+          | 0 -> (0, false)
+          | n -> (
+            let result := after_inputs e (declaration_type e (n - 1)) count;
+            (result, type_kind e result = type_parameter)
+          )
+        | n -> local_result e (resolve e (binding_type e (n - 1))) count
+      | _ -> (0, false)
+  )
+
+// A rigid result cannot be chosen by this use. An open result without a
+// written local signature still leaves the loan unsupported.
+let local_result : bytes -> u32 -> u32 -> (u32, bool) :=
+  | e ty count -> match polymorphic e ty with
+    | false -> (after_inputs e ty count, false)
+    | true  -> (
+      let result := after_inputs e (type_first e ty) count;
+      match true with
+        | _ when result = 0                 -> (0, false)
+        | _ when result = type_effects e ty -> (result, true)
+        | _ when 0 < own_result e (type_second e ty) result -> (0, false)
+        | _                                                 -> (result, false)
+    )
 
 // The kind of the loan that a name holds of a number, or zero.
 let lent_number : bytes -> bytes -> u32 -> u32 :=

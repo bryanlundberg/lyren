@@ -516,6 +516,10 @@ let main : () -> (u32, bool) :=
   effect parameter of the local. Each use gives it an unknown of its own, as a use of a
   declaration does. A letter of the function around is the parameter of that function,
   so it is one type for all uses.
+- **Exclusive results.** Where the written result is a parameter of the local itself,
+  its use can choose an exclusive loan for that parameter. The third word of the
+  polymorphic type records that parameter. An inferred local or a polymorphic input
+  has no such record. See the [call results](../.x/tests/ownership/places/call_results.lyr).
 - **Clauses alone.** The value has to be clauses that stand right there. Whatever runs
   gives one value with one type: a call, one with too few arguments, a cell, a box, a
   block or a name. `let c : cell (option a) := cell none;` would take a number and give

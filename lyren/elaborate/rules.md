@@ -609,7 +609,11 @@ of a `mut` input, `ptr.from_mut x`, a range `mut xs[a..b]`, `xs[i] := e;` and th
   copy too, since a copy made earlier or later could otherwise see the write.
 - What lies behind an exclusive loan may be lent on. A new value has no place, so for
   a `mut` input it is an ownership error. With `id : a -> a` the loan goes inward, and
-  `set (id x) 7` lends `x`. So it does into a block and each arm of a match, whose loan
+  `set (id x) 7` lends `x`, also for a [local function](declarations.md#local-functions)
+  with that signature. With `pick : a -> b -> a`, `set ((pick x) 3) 7` lends `x` before
+  the first call takes it. [Grouping the prefix](../.x/spec/42-inference.md#inference-across-an-application)
+  leaves the choice of `a` open. Binding the prefix to a name ends that choice.
+  The loan also goes into a block and each arm of a match, whose loan
   may be of any arm's place. `let q : mut u32 := x;` lends `x` too, but no tuple does yet.
 - The value may be a number, a truth value, a text, a product, a record, a sum, an
   option, a result, a cell, a box, an atomic cell, an owner of a nominal type, an array,
