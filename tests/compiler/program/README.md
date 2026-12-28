@@ -112,6 +112,9 @@ Each of these changes makes the suite fail:
 - [count_submitted.lyr](count_submitted.lyr) gives a submitted task a turn
   before a local future wins a race or fails a join. Its log and the last
   release must precede publication with one worker and with a spare worker.
+- [mixed_scopes.lyr](mixed_scopes.lyr) joins a task that can leave with a
+  mixed race. The local scope must resume before the losing task gets a
+  second turn, with one worker and with two.
 - [count_join.lyr](count_join.lyr) checks that a sibling failure releases
   a held result, a suspended child and an unstarted child in input order.
   A weak upgrade of the held result must fail after the join closes.

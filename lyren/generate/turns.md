@@ -64,11 +64,11 @@ If a task fails, each frame that is left goes on with a failure that no `attempt
 catches, in the order of the forks. So it drops what it holds as after any other
 failure.
 
-[queues.lyr](queues.lyr) marks functions reachable from a fork. A scope
-in such a function can suspend its own queue. Its wait stops at the old
-tail so a task that just paused cannot take another turn ahead of an
-outer peer. The frame holds the scope and a suspended body, an awaited
-task or a request to finish the queue. The caller keeps the scope on
+[queues.lyr](queues.lyr) marks functions reachable from a fork or a local
+child of `join` or `race`. A scope in such a function can suspend its own
+queue. Its wait stops at the old tail so a task that just paused cannot take
+another turn ahead of an outer peer. The frame holds the scope and a suspended body,
+an awaited task or a request to finish the queue. The caller keeps the scope on
 its unwind stack until the wait ends. See the
 [nested scopes](../.x/tests/evaluation/units/task_turns.lyr).
 
@@ -170,6 +170,13 @@ See the [evaluator order](../interpret/ownership.md#turns-of-children).
 Cancelling the slot calls `task_cancel` once. A failure from a task still
 ends its original scope, while an attempt around the group can catch a
 local failure.
+
+When a local child opens a scope, that scope keeps its own queue. Waiting
+for a task, yielding in the body and draining the queue after the body
+returns can each give the next slot a turn. If the group cancels the child,
+its frame releases the suspended tasks and any held body result before
+the group returns. See [RUN.UNIT.502–506](../.x/tests/evaluation/units/futures.lyr)
+and the [worker case](../../tests/compiler/program/mixed_scopes.lyr).
 
 ### Nested groups
 
@@ -482,11 +489,8 @@ while assembling the group, earlier futures drop their captures. An outer
 handle that the next future would have taken stays with the caller. See
 [failure handlers](lowering.md).
 
-A pause is an unsupported `expression`
-
-- while the function has a handler of its own open, since its record nests in the machine,
-- in the code of a handler,
-- in a scope inside a local child of `join` or `race`.
+A pause is an unsupported `expression` in the code of a handler or while the
+function has a handler of its own open, since its record nests in the machine.
 
 A race of submitted tasks currently requires a single source scope.
 

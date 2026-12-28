@@ -450,3 +450,212 @@ let borrowed_box := (
   ),
   execute := (status := pass, value := "8", native := pass),
 )
+
+// Chapter 29. A local future with a scope of its own beside a submitted task.
+
+// The inner task yields to the submitted peer before the local child resumes.
+let await_in_child := (
+  id := "RUN.UNIT.502",
+  source := raw """
+    let give_turn : () -> () / async
+
+    let inner :=
+      | () -> with scope
+        let a := fork (
+          future (
+            log "inner";
+            give_turn ();
+            log "after";
+            u32 1
+          )
+        )
+        a.await
+
+    let main :=
+      | () -> with scope
+        let t := fork (
+          future (
+            log "peer";
+            give_turn ();
+            log "end";
+            u32 2
+          )
+        )
+        (join (future (inner ()), t)).await
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (
+    status := pass,
+    trace := ("inner", "peer", "after", "end"),
+    native := pass,
+    heap := "0",
+  ),
+)
+
+// The local scope body resumes in the second round and wins.
+let body_in_race := (
+  id := "RUN.UNIT.503",
+  law := "R022",
+  source := raw """
+    let give_turn : () -> () / async
+
+    let main :=
+      | () -> with scope
+        let t := fork (
+          future (
+            give_turn ();
+            give_turn ();
+            u32 2
+          )
+        )
+        let local := future (
+          with scope
+            give_turn ()
+            u32 3
+        )
+        (race (t, local)).await
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (
+    status := pass,
+    value := "3",
+    native := pass,
+    heap := "0",
+  ),
+)
+
+// Keep the body result while the local scope drains its own queue.
+let finish_in_child := (
+  id := "RUN.UNIT.504",
+  source := raw """
+    let give_turn : () -> () / async
+
+    let inner :=
+      | () -> with scope
+        let pending := fork (
+          future (
+            give_turn ();
+            give_turn ();
+            u32 1
+          )
+        )
+        (u32 4, u32 5, u32 6)
+
+    let main :=
+      | () -> with scope
+        let t := fork (
+          future (
+            give_turn ();
+            u32 2
+          )
+        )
+        (join (t, future (inner ()))).await
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (
+    status := pass,
+    value := "(2, (4, 5, 6))",
+    native := pass,
+    heap := "0",
+  ),
+)
+
+// Close the losing child's paused descendant before publishing the winner.
+let cancel_inner_task := (
+  id := "RUN.UNIT.505",
+  law := "R022",
+  source := raw """
+    let give_turn : () -> () / async
+
+    let token := new u32
+
+    let drop : token -> () / log :=
+      | (token n) -> log "closed ${n}"
+
+    let inner :=
+      | () -> with scope
+        let x       := arc.new (token 3)
+        let pending := fork (
+          future (
+            log "start";
+            give_turn ();
+            log "never";
+            x;
+            u32 1
+          )
+        )
+        pending.await
+
+    let main :=
+      | () -> with scope
+        let t := fork (
+          future (
+            log "winner";
+            u32 2
+          )
+        )
+        let n := (race (future (inner ()), t)).await
+        log "published ${n}"
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (
+    status := pass,
+    trace := ("start", "winner", "closed 3", "published 2"),
+    drops := ("drop", "inner"),
+    destroys := ("token", "arc"),
+    native := pass,
+    heap := "1",
+  ),
+)
+
+// A failed join drops the result that the local scope was holding.
+let cancel_held_result := (
+  id := "RUN.UNIT.506",
+  source := raw """
+    let give_turn : () -> () / async
+
+    let token := new u32
+
+    let drop : token -> () / log :=
+      | (token n) -> log "closed ${n}"
+
+    let refuse : u32 -> u32 / fail u32 :=
+      | n -> fail n
+
+    let inner :=
+      | () -> with scope
+        let pending := fork (
+          future (
+            log "pending";
+            give_turn ();
+            log "never"
+          )
+        )
+        arc.new (token 4)
+
+    let run :=
+      | () -> with attempt
+        with scope
+          let t := fork (
+            future (
+              log "fail";
+              refuse 7
+            )
+          )
+          (join (future (inner ()), t)).await
+
+    let main :=
+      | () -> match run () with
+        | ok _  -> log "ok"
+        | err _ -> log "caught"
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (
+    status := pass,
+    trace := ("pending", "fail", "closed 4", "caught"),
+    drops := ("drop", "inner"),
+    destroys := ("token", "arc"),
+    native := pass,
+    heap := "1",
+  ),
+)
