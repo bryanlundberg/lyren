@@ -1,0 +1,130 @@
+// Equality and order of texts of zero to 16 bytes, which a native program compares four
+// bytes at a time. Each part of the output counts the texts that it compared, and how
+// many of them hold a letter of two bytes and are longer than four. A place inside of
+// such a letter gives no text and does not count.
+let env.std.cmp.(equal, greater, less, ordering, texts, words)
+
+let main :=
+  | () ->
+    log (copies 0 0 0)
+    log (marked 0 0 0)
+    log (parts  0 0 0)
+    pairs 0 0 0 0
+
+// The same 16 bytes at 0 and at 17, so equal texts never share a place.
+let twice := "abcdéfghijéklm|abcdéfghijéklm"
+
+// Every part of the first copy equals the one of the second, whichever comes first.
+let copies : u32 -> u32 -> u32 -> string / alloc, fail oom, diverge :=
+  | 289 held wide -> "${held} copies, ${wide} wide"
+  | n held wide   -> (
+    let from := div n 17;
+    let to   := from + mod n 17;
+    match (to ≤ 16, str.slice from to twice, str.slice (from + 17) (to + 17) twice) with
+      | (true, ok x, ok y) -> (
+        match agree x y equal with
+          | true  -> copies (n + 1) (held + 1) (wide + one_if_wide x)
+          | false -> "wrong at [${x}] and its copy"
+      )
+      | _                  -> copies (n + 1) held wide
+  )
+
+// Two texts of up to 13 letters that differ in one of them at most, wherever it stands.
+// Each is built on its own, so two that are equal have places of their own, too.
+let marked : u32 -> u32 -> u32 -> string / alloc, fail oom, diverge :=
+  | 4225 held wide -> "${held} marked, ${wide} wide"
+  | n held wide    -> (
+    let size := mod (div n 25) 13 + 1;
+    let at   := div n 325;
+    let i    := mod (div n 5) 5;
+    let j    := mod n 5;
+    match at < size with
+      | false -> marked (n + 1) held wide
+      | true  -> (
+        let one   := "${between 0 at}${mark i}${between (at + 1) size}";
+        let other := "${between 0 at}${mark j}${between (at + 1) size}";
+        let x     := string.view one;
+        let y     := string.view other;
+        match agree x y (words i j) with
+          | true  -> marked (n + 1) (held + 1) (wide + one_if_wide x)
+          | false -> "wrong at [${x}] and [${y}]"
+      )
+  )
+
+// In the order of their bytes. Those of "C)" are those of "é" without the highest bit.
+let mark : u32 -> str :=
+  | 0 -> "#"
+  | 1 -> "C)"
+  | 2 -> "e"
+  | 3 -> "è"
+  | _ -> "é"
+
+let between : u32 -> u32 -> str :=
+  | from to -> match str.slice from to "abcdefghijklm" with
+    | ok s  -> s
+    | err _ -> "?"
+
+// Whether both operators and the order say the same, from either side.
+let agree : str -> str -> ordering -> bool :=
+  | x y order -> (
+    let same := (decide_bool (x = y), decide_bool (y = x));
+    match (order, texts x y, texts y x, same) with
+      | (less, less, greater, (false, false))    -> true
+      | (equal, equal, equal, (true, true))      -> true
+      | (greater, greater, less, (false, false)) -> true
+      | _                                        -> false
+  )
+
+let one_if_wide : str -> u32 :=
+  | s when str.len s ≤ 4 -> 0
+  | s -> match high_from 0 (str.bytes s) with
+    | true  -> 1
+    | false -> 0
+
+let high_from : u32 -> bytes -> bool :=
+  | i s when i < slice.len s -> (
+    match s[i] < 128 with
+      | true  -> high_from (i + 1) s
+      | false -> true
+  )
+  | _ _ -> false
+
+// The texts from five places on and up to nine bytes long. They agree for long, differ
+// first at each place of a word or end inside of one.
+let pool := "abéabéabcbaéz"
+
+let part : u32 -> option str :=
+  | n -> match str.slice (mod n 5) (mod n 5 + div n 5) pool with
+    | ok s  -> some s
+    | err _ -> none
+
+let parts : u32 -> u32 -> u32 -> string / alloc, fail oom, diverge :=
+  | 50 held wide -> "${held} parts, ${wide} wide"
+  | n held wide  -> match part n with
+    | some s -> parts (n + 1) (held + 1) (wide + one_if_wide s)
+    | none   -> parts (n + 1) held wide
+
+// Every pair of them has the order of its bytes, taken one after another.
+let pairs : u32 -> u32 -> u32 -> u32 -> string / alloc, fail oom, diverge :=
+  | 2500 below same above -> "${below} before, ${same} same, ${above} after"
+  | n below same above    -> match (part (div n 50), part (mod n 50)) with
+    | (some x, some y) -> (
+      let order := by_bytes 0 (str.bytes x) (str.bytes y);
+      match (agree x y order, order) with
+        | (false, _)      -> "wrong at [${x}] and [${y}]"
+        | (true, less)    -> pairs (n + 1) (below + 1) same above
+        | (true, equal)   -> pairs (n + 1) below (same + 1) above
+        | (true, greater) -> pairs (n + 1) below same (above + 1)
+    )
+    | _                -> pairs (n + 1) below same above
+
+let by_bytes : u32 -> bytes -> bytes -> ordering :=
+  | i x y when i < slice.len x ∧ i < slice.len y -> (
+    match (x[i] < y[i], y[i] < x[i]) with
+      | (true, _) -> less
+      | (_, true) -> greater
+      | _         -> by_bytes (i + 1) x y
+  )
+  | _ x y when slice.len x < slice.len y -> less
+  | _ x y when slice.len y < slice.len x -> greater
+  | _ _ _ -> equal

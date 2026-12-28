@@ -517,7 +517,8 @@ These laws hold for all total orders `o`, `p` and `r`, as the three of the modul
 The [orders](../../../tests/next/cmp/orders.lyr), the
 [laws](../../../tests/next/cmp/laws.lyr) and the
 [choices](../../../tests/next/cmp/choices.lyr) run on every pair or triple of twelve
-values as native programs.
+values as native programs. [lengths.lyr](../../../tests/next/cmp/lengths.lyr) orders
+texts of every length up to 16 bytes, in the evaluator and as a native program.
 
 ```text
 reversed (reversed o) = o
