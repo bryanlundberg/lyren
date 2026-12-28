@@ -128,8 +128,13 @@ The word is read where its last part is added:
 - Every byte load dominates that place, so it has run, and the memory has the same
   [state](#what-a-load-knows) there as at each of them. So the word cannot trap, and the
   memory has less than 65,536 pages, so that no address of it goes on at 0.
-- A byte load goes only if a check that dominates it says that it is inside of the memory.
-  Else it stays where it is. So no trap moves in front of an action or a charge.
+- A byte load goes if a check that dominates it says that it is inside of the memory.
+- It also goes if it stands in the block of the word, and what is between the two cannot
+  trap, but for loads, stores and checks, and is no other [action](README.md#actions),
+  charge or call. An address outside of the memory then traps at the word instead, and
+  [no run can tell](../.x/spec/semantics.md#joined-checks). next_coda writes no checks, so
+  its programs need this.
+- Any other byte load stays where it is. So no trap moves over an action or a charge.
 - Each part has one reader.
 
 A check that `ranges` has proved and taken away says nothing here, so such a load stays.

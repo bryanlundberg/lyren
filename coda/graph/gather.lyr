@@ -8,9 +8,12 @@
 //
 // The word is read where its last part is added. All byte loads dominate that place, so
 // they have run, and the memory is in the same state there as at each of them. So their
-// bytes are inside of the memory and the word cannot trap. A byte load only goes if a check
-// that dominates it says that it could not have trapped. Else it stays where it is, and
-// each trap stays in front of what it was in front of.
+// bytes are inside of the memory and the word cannot trap if they stay.
+//
+// A byte load goes if a check that dominates it says that it could not have trapped. It also
+// goes if no run can tell its place from that of the word: both stand in one block, with
+// nothing between them that a trap must not come behind. A run in which such a byte is
+// outside of the memory traps at the word. Any other byte load stays where it is.
 let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
 let env.s0.mem.(bytes, get, put)
@@ -27,6 +30,8 @@ let env.package.graph.code
 let env.package.graph.flow
 
 let env.package.graph.stand
+
+let env.package.graph.dead
 
 let env.package.graph.loads
 
@@ -72,11 +77,22 @@ let record_count := index + 2 * places.value_room
 
 // A record has the root of an address and its factor, the address of the byte in the lowest
 // place, which bytes the value holds, the state at their loads and the value with the
-// address of the lowest byte, or 0. Then a byte that says whether a byte load is surely
-// inside of the memory, and one with 1 for a word to read and 2 for a part of one.
-let records     := record_count + 4
+// address of the lowest byte, or 0. Then a byte that says whether a byte load may go, and
+// one with 1 for a word to read and 2 for a part of one.
+let records := record_count + 4
 
-let record_room := 8192
+// How many records there were at the last place that a trap must not cross. The byte loads
+// of later records stand in the same block behind it.
+let quiet_from := record_count + 2
+
+let stays      := 0
+
+let is_covered := 1
+
+// Only as long as the word is the one that was looked at then.
+let falls_with_word := 2
+
+let record_room     := 8192
 
 // The record of a value, or 0.
 let record : bytes -> u32 -> u32 :=
@@ -137,6 +153,7 @@ let walk : bytes -> u32 -> u32 -> u32 :=
       let last  := flow.ending b n;
       let state := loads.enter_state b n;
       let _     := scatter.forget b;
+      let _     := cells.load b record_count |> cells.store b quiet_from;
       let after := body b n (code.after_list b list) last v state;
       let _     := loads.leave_state b last after;
       walk b reached (k + 1)
@@ -150,8 +167,43 @@ let body : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
       let after := match loads.changes b at with
         | true  -> loads.new_state b
         | false -> state;
+      let _ := match is_quiet b at with
+        | true  -> 0
+        | false -> cells.load b record_count |> cells.store b quiet_from;
       body b n (code.after b at) stop (v + code.defined b at) after
     )
+
+// Whether no run can tell a trap in front of an instruction from one behind it. What the
+// memory holds after a trap is no part of a run, so a store may stand between the two.
+let is_quiet : bytes -> u32 -> bool :=
+  | b at -> match code.form b at with
+    | words.literal     -> true
+    | words.single      -> true
+    | words.referring   -> true
+    | words.testing     -> true
+    | words.on_vectors  -> true
+    | words.pair        -> cannot_trap b at
+    | words.on_floats   -> cannot_trap b at
+    | words.charging    -> false
+    | words.calling     -> false
+    | words.calling_ref -> false
+    | words.atomic      -> false
+    | words.spawning    -> false
+    | words.joining     -> false
+    | words.formless    -> false
+    | words.acting -> match code.operation b at |> words.action_of with
+      | words.input    -> false
+      | words.output   -> false
+      | words.sending  -> false
+      | words.stopping -> false
+      | words.copying  -> false
+      | words.filling  -> false
+      | _              -> true
+
+let cannot_trap : bytes -> u32 -> bool :=
+  | b at -> match dead.may_trap b at with
+    | true  -> false
+    | false -> true
 
 let look : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | b n at v state -> match code.operation b at with
@@ -200,7 +252,7 @@ let byte : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
     match row with
       | 0 -> 0
       | _ -> match is_inside b n from times there with
-        | true  -> put (b, row + 14, 1)
+        | true  -> put (b, row + 14, is_covered)
         | false -> 0
   )
 
@@ -217,7 +269,7 @@ let keep : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
         let _   := cells.store  b (row + 8)  mask;
         let _   := cells.store  b (row + 10) state;
         let _   := cells.store  b (row + 12) address;
-        let _   := cells.store  b (row + 14) 0;
+        let _   := cells.store  b (row + 14) stays;
         let _   := cells.store b (index + 2 * v) (n + 1);
         let _   := cells.store b record_count (n + 1);
         row
@@ -323,8 +375,21 @@ let below : bytes -> u32 -> u32 :=
       | 0 -> 0
       | _ -> (
         let _ := put (b, record b v + 15, 2);
+        let _ := settle_byte b v;
         stand.definition b v |> consume b
       )
+  )
+
+// Say of a byte load without a check whether it may go for the word that is looked at. A
+// word of 32 bits can become a part of one that stands behind a call, so this asks again.
+let settle_byte : bytes -> u32 -> u32 :=
+  | b v -> (
+    let row := record b v;
+    match get (b, row + 14) with
+      | 1 -> 0
+      | _ -> match cells.load b (index + 2 * v) - 1 < cells.load b quiet_from with
+        | true  -> put (b, row + 14, stays)
+        | false -> put (b, row + 14, falls_with_word)
   )
 
 // A shift by whole bytes. The count goes by the width.
@@ -507,7 +572,7 @@ let word_mark : bytes -> u32 -> u32 :=
     | 0   -> 0
     | row -> get (b, row + 15)
 
-// The parts of a word go, but for byte loads that could trap.
+// The parts of a word go, but for byte loads whose trap a run could miss.
 let drop_below : bytes -> u32 -> u32 :=
   | b at -> match code.operation b at with
     | 19 -> drop b (at + 2)

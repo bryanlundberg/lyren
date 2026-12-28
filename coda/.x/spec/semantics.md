@@ -205,6 +205,12 @@ it](host.md#2-instances).
 
 A check goes if a check of the same value dominates it.
 
+In the same way loads of bytes side by side may go for one load of the word that stands
+later in the block. The word is outside of the memory exactly if one of its bytes is. Between
+the first of these bytes and the word stands no call, no charge, no action other than
+`room`, a check, a load and a store, and nothing else that can trap. So the run traps for
+the same inputs, with the same output and the same units spent.
+
 ## Memory
 
 See [owned state edges and verifier obligations](ownership.md) for F2.
