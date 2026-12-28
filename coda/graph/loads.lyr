@@ -89,14 +89,38 @@ let {pub} function : bytes -> u32 -> u32 -> u32 -> u32 :=
     | false -> 0
     | true  -> (
       let _ := cells.clear b lists (lists + 2 * (literals + values));
-      let _ := cells.clear b rows (row count);
-      let _ := cells.store4 b states mixed;
       let _ := cells.store4 b height 0;
-      let _ := mark_loops b reached 0;
+      let _ := open_states b reached count;
       let _ := joined.begin b count;
       let _ := ask_all b reached 1;
       blocks b reached 0 0
     )
+
+// Number the states of the memory of a function from here on, for this pass or for
+// gather.lyr, which only wants the states: it keeps no facts and asks no block.
+let {pub} open_states : bytes -> u32 -> u32 -> u32 :=
+  | b reached count -> (
+    let _ := cells.clear b rows (row count);
+    let _ := cells.store4 b states mixed;
+    mark_loops b reached 0
+  )
+
+// The state of the memory at the start of block n, which all blocks above have left.
+let {pub} enter_state : bytes -> u32 -> u32 :=
+  | b n -> (
+    let given := row n |> cells.load b;
+    match given with
+      | 0 -> new_state b
+      | 1 -> new_state b
+      | _ -> given
+  )
+
+// Tell the blocks behind the one with this ending which state it brings.
+let {pub} leave_state : bytes -> u32 -> u32 -> u32 :=
+  | b last state -> (
+    let (way, left) := code.first_edge b last;
+    bring b state way left
+  )
 
 let find_access : bytes -> u32 -> u32 -> bool :=
   | b reached k -> match k with
@@ -116,7 +140,7 @@ let has_access : bytes -> u32 -> u32 -> bool :=
     | _ when code.operation b at = 34     -> true
     | _                                   -> has_access b (code.after b at) last
 
-let new_state : bytes -> u32 :=
+let {pub} new_state : bytes -> u32 :=
   | b -> (
     let state := cells.load4 b states + 1;
     let _     := cells.store4 b states state;
@@ -212,15 +236,11 @@ let blocks : bytes -> u32 -> u32 -> u32 -> u32 :=
       let count := match k with
         | 0 -> 0
         | _ -> row (flow.parent b n) + 4 |> cells.load b;
-      let given := row n |> cells.load b;
-      let state := match given with
-        | 0 -> new_state b
-        | 1 -> new_state b
-        | _ -> given;
-      let last := flow.ending b n;
-      let _    := forget b (cells.load4 b height) count;
-      let _    := read_all b;
-      let more := instructions b n (code.after_list b list) last v state count found;
+      let state := enter_state b n;
+      let last  := flow.ending b n;
+      let _     := forget b (cells.load4 b height) count;
+      let _     := read_all b;
+      let more  := instructions b n (code.after_list b list) last v state count found;
       blocks b reached (k + 1) more
     )
 
@@ -241,23 +261,32 @@ let behind : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
     let _ := cells.store b (row n + 2) state;
     let _ := cells.store b (row n + 4) count;
     let (way, left) := code.first_edge b last;
-    let _ := bring b n state way left;
+    let _ := tell_all b n state way left;
+    let _ := leave_state b last state;
     found
   )
 
-let bring : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+let tell_all : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | b n state way left -> match left with
     | 0 -> 0
     | _ -> (
       let (following, rest) := code.next_edge b way left;
-      let _     := cells.load b way |> tell b n state;
+      let _ := cells.load b way |> tell b n state;
+      tell_all b n state following rest
+    )
+
+let bring : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b state way left -> match left with
+    | 0 -> 0
+    | _ -> (
+      let (following, rest) := code.next_edge b way left;
       let place := cells.load b way |> row;
       let there := cells.load b place;
       let _     := match there with
         | 0 -> cells.store b place state
         | _ when there = state -> 0
         | _                    -> cells.store b place mixed;
-      bring b n state following rest
+      bring b state following rest
     )
 
 // Tell block t what its load reads if this block ends with that in the memory.
@@ -293,50 +322,61 @@ let other : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
     let _ := match effect b at % 2 with
       | 0 -> 0
       | _ -> read_all b;
-    match code.form b at with
-      | words.literal     -> instructions b n next last more state count found
-      | words.pair        -> instructions b n next last more state count found
-      | words.single      -> instructions b n next last more state count found
-      | words.charging    -> instructions b n next last more state count found
-      | words.on_vectors  -> instructions b n next last more state count found
-      | words.on_floats   -> instructions b n next last more state count found
-      | words.referring   -> instructions b n next last more state count found
-      | words.testing     -> instructions b n next last more state count found
-      | words.calling     -> changed b n next last more count found
-      | words.calling_ref -> changed b n next last more count found
-      | words.atomic      -> changed b n next last more count found
-      | words.spawning    -> changed b n next last more count found
-      | words.joining     -> changed b n next last more count found
-      | words.formless    -> changed b n next last more count found
-      | words.acting -> match code.operation b at |> words.action_of with
-        | words.load8     -> load b n at last v state count found byte8
-        | words.load32    -> load b n at last v state count found wide32
-        | words.store8    -> (
-          let after := new_state b;
-          instructions b n next last more after (on_store8 b at after count) found
-        )
-        | words.store32   -> (
-          let after := new_state b;
-          let gone  := overwrite b at;
-          let still := count - carried_from count |> carry b at state after count;
-          instructions b n next last more after (on_store32 b at after still)
-            (found + gone)
-        )
-        | words.input     -> instructions b n next last more state count found
-        | words.room_left -> instructions b n next last more state count found
-        | words.check     -> instructions b n next last more state count found
-        | words.output    -> instructions b n next last more state count found
-        | words.sending   -> instructions b n next last more state count found
-        | words.stopping  -> instructions b n next last more state count found
-        | words.load16    -> instructions b n next last more state count found
-        | words.load64    -> instructions b n next last more state count found
-        | words.load128   -> instructions b n next last more state count found
-        | words.store16   -> changed b n next last more count found
-        | words.store64   -> changed b n next last more count found
-        | words.store128  -> changed b n next last more count found
-        | words.copying   -> changed b n next last more count found
-        | words.filling   -> changed b n next last more count found
-    )
+    match code.operation b at with
+      | 27 -> load b n at last v state count found byte8
+      | 28 -> load b n at last v state count found wide32
+      | 33 -> (
+        let after := new_state b;
+        instructions b n next last more after (on_store8 b at after count) found
+      )
+      | 34 -> (
+        let after := new_state b;
+        let gone  := overwrite b at;
+        let still := count - carried_from count |> carry b at state after count;
+        instructions b n next last more after (on_store32 b at after still)
+          (found + gone)
+      )
+      | _  -> match changes b at with
+        | true  -> changed b n next last more count found
+        | false -> instructions b n next last more state count found
+  )
+
+// Whether the memory can have other bytes behind the instruction at a place.
+let {pub} changes : bytes -> u32 -> bool :=
+  | b at -> match code.form b at with
+    | words.literal     -> false
+    | words.pair        -> false
+    | words.single      -> false
+    | words.charging    -> false
+    | words.on_vectors  -> false
+    | words.on_floats   -> false
+    | words.referring   -> false
+    | words.testing     -> false
+    | words.calling     -> true
+    | words.calling_ref -> true
+    | words.atomic      -> true
+    | words.spawning    -> true
+    | words.joining     -> true
+    | words.formless    -> true
+    | words.acting -> match code.operation b at |> words.action_of with
+      | words.load8     -> false
+      | words.load16    -> false
+      | words.load32    -> false
+      | words.load64    -> false
+      | words.load128   -> false
+      | words.input     -> false
+      | words.room_left -> false
+      | words.check     -> false
+      | words.output    -> false
+      | words.sending   -> false
+      | words.stopping  -> false
+      | words.store8    -> true
+      | words.store16   -> true
+      | words.store32   -> true
+      | words.store64   -> true
+      | words.store128  -> true
+      | words.copying   -> true
+      | words.filling   -> true
 
 // Go on with a memory of which nothing is known.
 let changed : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=

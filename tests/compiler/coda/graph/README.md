@@ -1,9 +1,8 @@
 # Verifying, running, compiling and optimizing Wire v1
 
-[Suite 3](verify.lyr) gives the
-[verifier of Wire v1](../../../../coda/graph/README.md) one module for each line
-of [cases.txt](cases.txt) and compares the exact answer: silence and status 0,
-or one line and status 1.
+[Suite 3](verify.lyr) gives the [verifier of Wire v1](../../../../coda/graph/README.md)
+one module for each line of [cases.txt](cases.txt) and compares the exact answer: silence
+and status 0, or one line and status 1.
 
 ```text
 NAME | MODULE | EDIT | ANSWER
@@ -38,7 +37,10 @@ that a line of a table cannot hold. For the module `apart`, EDIT is the number o
 functions that [apart.lyr](apart.lyr) writes. Their loads take turns at many addresses,
 and a pass that looks for each one among the last accesses spends its budget before it has
 an answer. For the module `stretched`, [stretched.lyr](stretched.lyr) writes sums and
-bytes far behind the start of a function, at both sides of the most that a pass takes.
+bytes far behind the start of a function, at both sides of the most that a pass takes. It
+also writes a function with so many values that a pass with tables behind its room would
+change what `dead` knows about other functions, and `~ TEXT` asks for a module that still
+has TEXT.
 With a `q` before the number, each function has 4,095 divisions on one
 branch and 4,096 remainders on the other. All divisions, including one in
 the entry block, have the same hash. The first lookup must discard the
@@ -401,6 +403,7 @@ NAME | MODULE | EDIT | REQUEST | ANSWER
 | --- | --- |
 | `= MODULE` | Print the text of this module |
 | `! LINE` | Print the line and end with status 1 |
+| `~ TEXT` | Print a module that has this text |
 | `LINE; LINE` | Print these lines, a report |
 | `> LINE` | Print a report that ends with this line |
 | `< LINE` | Start the next request with this line and the opening brace of the module |
@@ -428,6 +431,7 @@ For the module `window`, [windows.lyr](windows.lyr) gives the edit to a generato
 | [windows](modules/windows.json), [windows_less](modules/windows_less.json) | Tests of items behind `x < n - 3`. Those stay that are past the window, that have another limit or that no test keeps from wrapping |
 | [checked](modules/checked.json), [checked_less](modules/checked_less.json) | A check goes behind an equal or a stronger one, and decides a switch. One that only some ways to it have passed stays, and so does one that always fails |
 | [actions](modules/actions.json), [actions_kept](modules/actions_kept.json) | A load that nobody reads stays, and so do two equal loads with a store between. A function with actions is written in the place of its call. A byte is below 256 |
+| [gathered](modules/gathered.json), [gathered_less](modules/gathered_less.json) | [Bytes that make a word](../../../../coda/graph/checks.md#bytes-that-make-a-word): words of 32 and 64 bits from bytes and halves, joined in any order, with and without checks, at the end of the memory, in a loop, behind a switch, around a `write` and charges. Beside them stand a store in between, a byte that is missing, double or in another place, a wrong shift, a signed byte or half, a byte that is read again and two bases. The rows also give it the largest memory and, from [stretched.lyr](stretched.lyr), more checks than it remembers |
 | [regrouped](modules/regrouped.json), [regrouped_shared](modules/regrouped_shared.json), [regrouped_again](modules/regrouped_again.json) | [Sums of an inner sum](../../../../coda/graph/shorter.md#sums-of-an-inner-sum): bytes and items side by side with and without one at the start, a root that a block above has, three and four terms, products and shifts, differences, 64 bits, large and small numbers, sums that wrap, shift counts of the width and more and equal shapes in both widths. Beside them an inner sum with a second reader and one from another block stay. A second `share` only merges literals |
 | [repeated](modules/repeated.json), [repeated_shared](modules/repeated_shared.json) | Equal values below each other are shared. Those of two sides, of another type and of calls are not |
 | [viewed](modules/viewed.json), [viewed_less](modules/viewed_less.json) | Words that a loop carries for [floats](../../../../coda/graph/shorter.md#floats-that-a-block-gets), one that is also read as a word, and two that stay words. `bits` and `from_bits` behind each other and of literals keep the bits of each NaN |
@@ -554,20 +558,19 @@ many. In Wire v2 each store names two constants, and 8,192 stores have as many a
 [function can have values](../../../../coda/graph/wire.md#the-way-back). So with 4,096 in
 each function `move` makes one of both, and with 4,097 it does so only for Wire v1.
 
-The suite also builds the optimizer with twelve mistakes. One makes `x - 0` give
-0, and the sweep has to notice it. The second counts new values wrongly. The
-verifier has to refuse that code, and the old code has to stay. The third takes
-inputs from functions but not from their calls, and then no function may change.
-Two are in `thread`. One takes the wrong way at a switch, which a run notices. The
-other lets an edge pass a value that is needed behind it, and the verifier refuses that.
-Three are in `frames`. One forgets what an `enter` in front of a question takes and one
-what the callers have taken, and runs notice both. One changes no function above 60
-bytes, and then no other one may change. The passes behind it have to do then what they do
-without it. One is in `once`, which moves a question
-although its first block has a value that is needed behind the loop, and the verifier
-refuses that. Runs notice the last three. In `loads` a loop starts with the memory in front
-of it, or a call leaves what was known about the memory as it was. In `checks` one check
-stands for two and asks only for its own.
+The suite also builds the optimizer with twelve mistakes. One makes `x - 0` give 0, and
+the sweep has to notice it. The second counts new values wrongly. The verifier has to
+refuse that code, and the old code has to stay. The third takes inputs from functions but
+not from their calls, and then no function may change. Two are in `thread`. One takes the
+wrong way at a switch, which a run notices. The other lets an edge pass a value that is
+needed behind it, and the verifier refuses that. Three are in `frames`. One forgets what
+an `enter` in front of a question takes and one what the callers have taken, and runs
+notice both. One changes no function above 60 bytes, and then no other one may change. The
+passes behind it have to do then what they do without it. One is in `once`, which moves a
+question although its first block has a value that is needed behind the loop, and the
+verifier refuses that. Runs notice the last three. In `loads` a loop starts with the
+memory in front of it, or a call leaves what was known about the memory as it was. In
+`checks` one check stands for two and asks only for its own.
 
 Two more have no mistake, but less work for a request. With one a small module shows that
 the [price](../../../../coda/graph/README.md#size-of-a-request) of new code counts the words

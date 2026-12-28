@@ -49,6 +49,8 @@ let env.package.graph.loads
 
 let env.package.graph.checks
 
+let env.package.graph.gather
+
 let env.package.graph.hoist
 
 let env.package.graph.thread
@@ -84,6 +86,7 @@ let {pub} pass := (
   | asking
   | forwarding
   | checking
+  | gathering
   | hoisting
   | threading
   | inlining
@@ -116,6 +119,7 @@ let {pub} cost : pass -> u32 :=
     | asking        -> 23
     | forwarding    -> 28
     | checking      -> 34
+    | gathering     -> 24
     | hoisting      -> 22
     | threading     -> 33
     | inlining      -> 28
@@ -161,6 +165,7 @@ let {pub} number_at : bytes -> u32 -> u32 :=
     | _ when text.is_word b at "halt"     -> 21
     | _ when text.is_word b at "seek"     -> 22
     | _ when text.is_word b at "bare"     -> 23
+    | _ when text.is_word b at "gather"   -> 24
     | _                                   -> text.stop "unknown pass"
 
 let {pub} numbered : u32 -> pass :=
@@ -188,6 +193,7 @@ let {pub} numbered : u32 -> pass :=
     | 20 -> giving
     | 21 -> halting
     | 22 -> seeking
+    | 24 -> gathering
     | _  -> lacking
 
 // What the passes behind `embed` may cost in the usual order. The dearest of those that
@@ -212,6 +218,7 @@ let {pub} prepare : bytes -> pass -> u32 -> u32 -> u32 :=
     | asking        -> level.choose b
     | forwarding    -> 0
     | checking      -> 0
+    | gathering     -> 0
     | hoisting      -> 0
     | threading     -> 0
     | inlining      -> inline.choose b (starts.count b)
@@ -246,6 +253,7 @@ let {pub} is_reading : pass -> bool :=
     | asking        -> true
     | forwarding    -> true
     | checking      -> true
+    | gathering     -> true
     | hoisting      -> true
     | threading     -> true
     | inlining      -> true
@@ -275,6 +283,7 @@ let {pub} is_local : pass -> bool :=
     | asking        -> true
     | forwarding    -> true
     | checking      -> true
+    | gathering     -> true
     | hoisting      -> true
     | threading     -> true
     | inlining      -> false
@@ -305,6 +314,7 @@ let {pub} can_follow : pass -> bool :=
     | asking        -> true
     | forwarding    -> true
     | checking      -> true
+    | gathering     -> true
     | hoisting      -> true
     | threading     -> true
     | inlining      -> false
@@ -323,14 +333,16 @@ let {pub} can_follow : pass -> bool :=
 // and `once` look at the whole module again, which only knows more by then.
 let {pub} may_stop : pass -> bool :=
   | it -> match it with
-    | inlining -> true
-    | moving   -> true
-    | cleaning -> true
-    | asking   -> true
-    | _        -> is_lasting it
+    | inlining  -> true
+    | moving    -> true
+    | cleaning  -> true
+    | asking    -> true
+    | gathering -> true
+    | _         -> is_lasting it
 
 // Whether a pass that found nothing in a function finds nothing again as long as the code
-// of that function stays. The others ask what the other functions do.
+// of that function stays. The others ask what the other functions do, and `gather` runs
+// only once, so idle.lyr has no place for it.
 let {pub} is_lasting : pass -> bool :=
   | it -> match it with
     | folding       -> true
@@ -345,6 +357,7 @@ let {pub} is_lasting : pass -> bool :=
     | asking        -> false
     | forwarding    -> true
     | checking      -> true
+    | gathering     -> false
     | hoisting      -> true
     | threading     -> true
     | inlining      -> false
@@ -373,6 +386,7 @@ let {pub} is_for_calls : pass -> bool :=
     | asking        -> false
     | forwarding    -> false
     | checking      -> false
+    | gathering     -> false
     | hoisting      -> false
     | threading     -> false
     | inlining      -> true
@@ -431,6 +445,7 @@ let number_of : pass -> u32 :=
     | asking        -> 9
     | forwarding    -> 10
     | checking      -> 11
+    | gathering     -> 24
     | hoisting      -> 12
     | threading     -> 13
     | inlining      -> 14
@@ -481,6 +496,7 @@ let {pub} keep_code : bytes -> pass -> u32 -> u32 :=
     | asking        -> 0
     | forwarding    -> 0
     | checking      -> 0
+    | gathering     -> 0
     | hoisting      -> 0
     | threading     -> 0
     | inlining      -> 0
@@ -513,6 +529,7 @@ let {pub} stays : bytes -> pass -> u32 -> bool :=
     | asking        -> true
     | forwarding    -> true
     | checking      -> true
+    | gathering     -> true
     | hoisting      -> true
     | threading     -> true
     | inlining      -> true
@@ -546,6 +563,7 @@ let {pub} find : bytes -> pass -> u32 -> u32 :=
       | asking        -> once.function b reached count
       | forwarding    -> loads.function b reached count values
       | checking      -> checks.function b reached count values
+      | gathering     -> gather.function b reached count values
       | hoisting      -> hoist.function b at reached count values
       | threading     -> thread.function b reached count values
       | inlining      -> inline.function b reached 0 0

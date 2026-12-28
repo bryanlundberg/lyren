@@ -100,11 +100,33 @@ And the numbers have to fit:
   wrap.
 - Nobody but the first check reads its comparison, since that gives another answer now.
 
+## Bytes that make a word
+
+A program that hashes or decodes often reads a word one byte after the other, as
+`load8 a or load8 (a + 1) shl 8 or ...`. [`gather`](gather.lyr) reads it with one `load32`
+or `load64`, since a word has its lowest byte first and an address needs no alignment.
+The bytes may be joined with `or`, `add` or `xor` in any order, moved with `shl` or
+multiplied by a power of two, and come from two halves of 32 bits.
+
+The word is read where its last part is added:
+
+- Every byte load dominates that place, so it has run, and the memory has the same
+  [state](#what-a-load-knows) there as at each of them. So the word cannot trap, and the
+  memory has less than 65,536 pages, so that no address of it goes on at 0.
+- A byte load goes only if a check that dominates it says that it is inside of the memory.
+  Else it stays where it is. So no trap moves in front of an action or a charge.
+- Each part has one reader.
+
+A check that `ranges` has proved and taken away says nothing here, so such a load stays.
+Every lowerer takes a load at any address. Linux on riscv64 may be slow at one that is not
+[aligned](../arch/riscv64/README.md).
+
 ## Order
 
 `checks` comes behind `frames`, `once` and the last `line`, which take charges out of the way
 and make longer blocks, and behind the last `loads` and `share`, after which more addresses
 are one value. The `ranges` in front of it decides the tests on words that `loads` has found.
+`gather` comes right behind, when one check stands for the bytes side by side.
 
 ## What it brings
 
@@ -119,6 +141,7 @@ foresees each of these checks, so the time gets hardly shorter.
 | --- | --- |
 | [loads.lyr](loads.lyr) | The states of the memory, and the facts of each block above those of its dominators |
 | [checks.lyr](checks.lyr) | Checks that are there already, and one for several |
+| [gather.lyr](gather.lyr) | Bytes that make a word, and one load for them |
 | [stand.lyr](stand.lyr) | Actions that go, and other numbers in comparisons |
 
 The modules `loads`, `reread` and `rechecked` of the

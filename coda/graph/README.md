@@ -388,10 +388,9 @@ edge to it leaves that `block`. A block with an edge from behind opens a
 `loop`. Every other block has one edge to it and stands in place of that
 edge. A block that no path reaches is left out.
 
-A module that the verifier refuses gets the same line here. A valid one can
-still be more than this compiler does. Then it prints one of these lines
-and ends with status 1. This is no verdict about the module, and the
-interpreter runs it.
+A module that the verifier refuses gets the same line here. A valid one can still be more
+than this compiler does. Then it prints one of these lines and ends with status 1. This is
+no verdict about the module, and the interpreter runs it.
 
 | Answer | Reason |
 | --- | --- |
@@ -440,6 +439,7 @@ did. With `some` it runs as many of them as [fit](#size-of-a-request).
 | `once` | Asks a question [in front of a loop](frames.md#a-question-asked-once) if its answer is the same in every round | [L7](../optimizations/loops.md) |
 | `loads` | Drops a store that the next one covers, makes an input of a load whose word every way in knows, and takes the word of an earlier `store32`, `load32` or `load8`, or of a `store8` that is surely a byte, [instead of a load](checks.md#what-a-load-knows) at the same address, if no store and no call can come between. `load16` and `load64` stay | [M6](../optimizations/memory.md) |
 | `checks` | Drops a check that is there already, and lets [one check stand for several](checks.md#one-check-for-two) of neighbouring addresses | K1 |
+| `gather` | Reads [a word that a program takes byte by byte](checks.md#bytes-that-make-a-word) with one load | |
 | `bare` | Answers each [`feature`](features.md#who-answers) with 0. As the only word of the line it stands for this pass and those of `all` | |
 | `hoist` | Moves loop-invariant pure, non-trapping computations (and loop-local constants that feed them) out of single-entry natural loops into a ready preheader block. Also recognizes [two integer reductions](reduction.md) | [L2, L5, L13](../optimizations/loops.md) |
 | `seek` | Lets a loop that looks for a byte ask for [eight of them at a time](reduction.md#a-byte-that-a-loop-looks-for). The loop has to read one byte of the memory a turn and do nothing else | [L13](../optimizations/loops.md) |
@@ -498,7 +498,7 @@ A program of C0 needs fewer of them. The line `all` stands for `some` with these
 ranges halt inputs inline share thread line embed uncalled fold share thread line embed inline uncalled loads given fold
 share ranges dead line embed uncalled thread line loads embed move uncalled inline move uncalled jumps move uncalled jumps
 inputs share ranges dead thread frames fold given once loads fold share dead embed uncalled thread line loads inputs fold
-share ranges checks line dead inputs fold dead hoist seek charges dead uncalled
+share ranges checks gather line dead inputs fold dead hoist seek charges dead uncalled
 ```
 
 `./x boot` and [`lyr build`](../arch/x64/README.md#programs-of-lyr-build) use it.
@@ -656,7 +656,7 @@ of `coda/graph` and its seven programs.
 | [pen.lyr](pen.lyr) | The space for new code |
 | [rewrite.lyr](rewrite.lyr), [numbering.lyr](numbering.lyr), [plain.lyr](plain.lyr), [graft.lyr](graft.lyr), [detours.lyr](detours.lyr) | The function written again with that, which blocks it still has and their numbers, the instructions that only get other numbers, a function in the place of a call to it, and the edges that pass blocks |
 | [shelf.lyr](shelf.lyr), [idle.lyr](idle.lyr) | When the first pass fits the budget and reads functions, keep the blocks found during verification as space allows. The blocks and the record of passes that found nothing last until the code changes. A pass that returns 0 must leave the tables of stand.lyr as `begin` made them |
-| [fold.lyr](fold.lyr), [ranges.lyr](ranges.lyr), [dead.lyr](dead.lyr), [share.lyr](share.lyr), [pure.lyr](pure.lyr), [inputs.lyr](inputs.lyr), [line.lyr](line.lyr), [arms.lyr](arms.lyr), [thread.lyr](thread.lyr), [charges.lyr](charges.lyr), [frames.lyr](frames.lyr), [once.lyr](once.lyr), [loads.lyr](loads.lyr), [checks.lyr](checks.lyr), [hoist.lyr](hoist.lyr), [seek.lyr](seek.lyr), [eight.lyr](eight.lyr) | The passes on one function, and the blocks that `seek` adds |
+| [fold.lyr](fold.lyr), [ranges.lyr](ranges.lyr), [dead.lyr](dead.lyr), [share.lyr](share.lyr), [pure.lyr](pure.lyr), [inputs.lyr](inputs.lyr), [line.lyr](line.lyr), [arms.lyr](arms.lyr), [thread.lyr](thread.lyr), [charges.lyr](charges.lyr), [frames.lyr](frames.lyr), [once.lyr](once.lyr), [loads.lyr](loads.lyr), [checks.lyr](checks.lyr), [gather.lyr](gather.lyr), [hoist.lyr](hoist.lyr), [seek.lyr](seek.lyr), [eight.lyr](eight.lyr) | The passes on one function, and the blocks that `seek` adds |
 | [summary.lyr](summary.lyr), [level.lyr](level.lyr), [demands.lyr](demands.lyr), [depth.lyr](depth.lyr), [questions.lyr](questions.lyr) | Whole-module function summaries: actions, traps and divergence, whether each function gives back its room, and [how much of it is left](frames.md#room-that-surely-is-there) when it starts |
 | [inline.lyr](inline.lyr), [embed.lyr](embed.lyr), [move.lyr](move.lyr), [given.lyr](given.lyr), [loop.lyr](loop.lyr), [halt.lyr](halt.lyr), [uncalled.lyr](uncalled.lyr) | The passes on calls |
 | [print.lyr](print.lyr), [print_types.lyr](print_types.lyr), [print_words.lyr](print_words.lyr), [passes.lyr](passes.lyr), [wanted.lyr](wanted.lyr), [portion.lyr](portion.lyr), [credit.lyr](credit.lyr), [written.lyr](written.lyr) | Cells as the text of a module, the words of the passes, the line in front of a module that asks for some of them, [how far the first one goes](groups.md#a-pass-in-several-requests), what small functions [cost less](reduction.md#request-size), and whether new code [fits the reader of Wire v2](wire.md#the-way-back) |
