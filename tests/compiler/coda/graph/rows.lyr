@@ -1,4 +1,4 @@
-// Turn the rows of numbers.json into a module of Wire v1 with the export
+// Turn the rows of numbers.json into the text of a module with the export
 // `main`. For the input 0 it computes every row and returns 0, or else the
 // number of the first row whose result differs. For the number of a row
 // that has to trap, it reaches the operation of that row, which must not
@@ -6,14 +6,14 @@
 //
 // The input is rows.txt and then the table. rows.txt has the parts of the
 // module: its start, a row with two inputs, one with a single input, one
-// that traps, and its end. Each part ends with %%, and a letter after %
+// that traps, and its end. Each part ends with $$, and a letter after $
 // stands for what differs between rows:
 //
 //   O  the operation          A  its first input    N  the row's number
-//   T  the type of its inputs B  its second input   S  its second block
-//   R  the type of its result C  its result         U  the block after it
+//   L  its first block        B  its second input   S  its second block
+//   C  its result                                   U  the block after it
 //
-// A digit counts values from the first one of the row.
+// A digit counts values from the first one of the row, which has two.
 let env.memory := 7
 
 let env.core.num.(u32)
@@ -27,6 +27,8 @@ let env.deps.coda.graph.words
 let env.deps.coda.graph.vocabulary
 
 let env.deps.coda.graph.text
+
+let env.deps.coda.graph.notation
 
 // What the letters stand for. A number takes four bytes and a word of the
 // module eight.
@@ -46,10 +48,13 @@ let right     := places.own + 32
 
 let wanted    := places.own + 40
 
+let spellings := places.own + 64
+
 let main : u32 -> u32 :=
   | _ -> (
     let b      := alloc places.extent;
     let _      := vocabulary.install b;
+    let _      := notation.install b spellings;
     let double := load b places.code;
     let single := load b double;
     let trap   := load b single;
@@ -59,7 +64,8 @@ let main : u32 -> u32 :=
     let _      := text.take b 91;
     let _      := fill b places.code;
     let _      := cells.store4 b first 1;
-    let _      := rows b double single trap 1;
+    let last   := rows b double single trap 1;
+    let _      := cells.store4 b number last;
     fill b end
   )
 
@@ -69,11 +75,11 @@ let load : bytes -> u32 -> u32 :=
     let x := read 0;
     let _ := put (b, at, x);
     match x with
-      | 37 -> (
+      | 36 -> (
         let y := read 0;
         let _ := put (b, at + 1, y);
         match y with
-          | 37 -> at + 2
+          | 36 -> at + 2
           | _  -> load b (at + 2)
       )
       | _  -> load b (at + 1)
@@ -81,15 +87,15 @@ let load : bytes -> u32 -> u32 :=
 
 let rows : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | b double single trap n -> (
-    let _     := cells.store4 b number n;
-    let count := match row b with
-      | two   -> (let _ := fill b double; 6)
-      | one   -> (let _ := fill b single; 5)
-      | traps -> (let _ := fill b trap;   6);
-    let _ := cells.load4 b first + count |> cells.store4 b first;
+    let _ := cells.store4 b number n;
+    let _ := match row b with
+      | two   -> fill b double
+      | one   -> fill b single
+      | traps -> fill b trap;
+    let _ := cells.load4 b first + 2 |> cells.store4 b first;
     match text.after_item b with
       | text.another  -> rows b double single trap (n + 1)
-      | text.finished -> 0
+      | text.finished -> n + 1
   )
 
 let shape := (
@@ -157,10 +163,10 @@ let fill : bytes -> u32 -> u32 :=
   | b at -> (
     let x := get (b, at);
     match x with
-      | 37 -> (
+      | 36 -> (
         let hole := get (b, at + 1);
         match hole with
-          | 37 -> 0
+          | 36 -> 0
           | _  -> (
             let _ := fill_hole b hole;
             fill b (at + 2)
@@ -174,27 +180,28 @@ let fill : bytes -> u32 -> u32 :=
 
 let fill_hole : bytes -> u32 -> u32 :=
   | b hole -> match hole with
-    | 65 -> show b type   left
-    | 66 -> show b type   right
-    | 67 -> show b result wanted
+    | 65 -> literal b type   left
+    | 66 -> literal b type   right
+    | 67 -> literal b result wanted
+    | 76 -> text.decimal (2 * cells.load4 b number - 1)
     | 78 -> cells.load4 b number |> text.decimal
-    | 79 -> cells.load4 b operation |> vocabulary.print b
-    | 82 -> cells.load4 b result    |> vocabulary.print b
+    | 79 -> cells.load4 b operation |> spell b
     | 83 -> text.decimal (2 * cells.load4 b number)
-    | 84 -> cells.load4 b type |> vocabulary.print b
     | 85 -> text.decimal (2 * cells.load4 b number + 1)
     | _  -> text.decimal (cells.load4 b first + hole - 48)
 
-let show : bytes -> u32 -> u32 -> u32 :=
-  | b type_at at -> (
-    let _ := cells.load4 b at |> signed;
-    match cells.load4 b type_at - words.i32 with
-      | 0 -> 0
-      | _ -> (
-        let _ := write 44;
-        cells.load4 b (at + 4) |> signed
-      )
-  )
+let literal : bytes -> u32 -> u32 -> u32 :=
+  | b type_at at -> match cells.load4 b type_at - words.i32 with
+    | 0 -> (
+      let _ := cells.load4 b at |> signed;
+      text.show ":i32"
+    )
+    | _ -> (
+      let _ := text.show "0x";
+      let _ := cells.load4 b (at + 4) |> hex_word 268435456;
+      let _ := cells.load4 b at |> hex_word 268435456;
+      text.show ":i64"
+    )
 
 let signed : u32 -> u32 :=
   | n -> match n with
@@ -202,4 +209,28 @@ let signed : u32 -> u32 :=
     | _ -> (
       let _ := write 45;
       text.decimal (0 - n)
+    )
+
+// The digits of a number in hex, from the one that counts so much on.
+let hex_word : u32 -> u32 -> u32 :=
+  | unit n -> match unit with
+    | 0 -> 0
+    | _ -> (
+      let _ := match n / unit % 16 with
+        | x when x < 10 -> write (48 + x)
+        | x             -> write (87 + x);
+      hex_word (unit / 16) n
+    )
+
+// The ASCII form of an operation.
+let spell : bytes -> u32 -> u32 :=
+  | b op ->
+    spelled b (spellings + notation.entry_size * (op + notation.ascii_words))
+
+let spelled : bytes -> u32 -> u32 :=
+  | b at -> match get (b, at) with
+    | 0 -> 0
+    | x -> (
+      let _ := write x;
+      spelled b (at + 1)
     )

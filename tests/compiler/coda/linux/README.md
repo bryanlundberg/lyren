@@ -86,8 +86,9 @@ ways back each. A lowerer that repeats the test of a loop at a way back also
 repeats the 112 moves of the way out. Then the code has no room, and the RISC-V
 lowerer runs out of fuel. So a test with more than
 [eight moves](../../../../coda/machine/README.md) behind it stays where it is.
-The final loop has 10,000 unused literals before its test. Wire v1 keeps them.
-Looking at all of them at each jump would take nine million visits.
+The final loop has 256 literals before its test, which hands them on to two blocks. No
+more can stand there in Wire v2. Looking at all of them at each jump would take 230,000
+visits.
 
 Two modules are about the [bound of the stack](../../../../coda/machine/README.md#the-bound-of-the-stack).
 [wide](../graph/modules/wide.coda) nests as many calls as its room admits, which take more
