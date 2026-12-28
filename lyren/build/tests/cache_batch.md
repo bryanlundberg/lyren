@@ -349,6 +349,22 @@ prefix must stop before a second slice. A NUL at position 64 must stop
 the scan at that byte. Neither probe uses curl or the transport replay's
 helper. Both the offline and loopback runs build this probe separately.
 
+The [origin probe](origin_trace.lyr) enters `inline_images` with a packet
+on stdin and uses the host hash command. Each `origin-*.bin` begins with
+the input record handle and the helper's framed index. Each return then
+gives five u32 values (slot offset, row, digest offset, store offset and
+width), the two 64-byte digests, the actual frame if any and a zero word.
+The [reader](inline_origins.lyr) builds the history from the output alone.
+It assigns digest labels by comparing all 64 bytes with hashes computed
+separately on each distinct input body.
+
+`origins_widths.lyr` covers two, three and four rows. `origins.lyr` checks
+two more four-row groups with two or zero matches. The middle two bodies
+are identical. Across all five groups, ten of the seventeen calls emit a
+frame. Changing a digest offset, provider label or frame byte or removing
+a history must give E37. A short or extended provider reply and a truncated
+last body must leave only the input handle, without even the index.
+
 The first 46 requests call operation 60 directly. They use the four bytes
 0, 1, 2, 3. Test every pair of widths from 0 through 4, one three-row
 split and all 16 subsets of mismatching digests for four rows. Four more
@@ -422,7 +438,7 @@ unit() {
   bash .x/join.sh tests/compiler/memory.lyr lyren/build/native/records.lyr \
     .x/{native_host,build_steps,workspace,coda_tools}.lyr \
     lyren/build/cache_selection.lyr lyren/build/tests/{copies,inline}.lyr \
-    lyren/build/tests/inline_{words,index,reads,selection,windows}.lyr |
+    lyren/build/tests/inline_{words,index,reads,selection,windows,origins}.lyr |
     "$work/bind" | "$work/link"
 }
 if [ "$(uname)" = Darwin ]; then
@@ -439,6 +455,7 @@ fi
 "$trial/test" "$work/workspace-tools" "$trial" "$platform"
 test "$(wc -c <"$trial/windows.bin")" -eq 45236
 grep '^let pair_15 ' "$trial"/{rr,rf,fr,ff}.lyr
+grep -h '^let seen_[0-4] ' "$trial"/origins{,_widths}.lyr
 grep '^let case_' "$trial"/frames/{frames,masks}.lyr
 tail -6 "$trial/frames/sizes.lyr"
 tail -34 "$trial/49/observed.lyr"
@@ -476,6 +493,9 @@ CGI
   test "$(cat "$server/httpd.pid")" = "$pid"
   "$trial/test" "$work/workspace-tools" "$server/work" darwin "$server/cgi"
   cmp "$trial/windows.bin" "$server/work/windows.bin"
+  for leaf in origin-{0..4}.bin origins{,_widths}.lyr; do
+    cmp "$trial/$leaf" "$server/work/$leaf"
+  done
   awk '$1 != "GET" || $2 != "/lyren-b0-v1/batch" || $3 != 200 {exit 1}
        END {if (NR != 518) exit 1}' "$server/requests.log"
 )

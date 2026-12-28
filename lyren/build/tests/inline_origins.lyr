@@ -1,0 +1,219 @@
+// Trace the real hash command, slot loads and checked_part in a private
+// copy of the HTTP helper. Start at inline_images, after transport.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes, get, size)
+
+let verify_origins : u32 -> u32 -> bool -> u32 -> u32 :=
+  | tools work darwin source -> (
+    let exe   := under work "origin";
+    let _     := link_helper tools darwin (origin_source work source) exe;
+    let cmd   := inline_command exe;
+    let hash  := hash_command darwin;
+    let a     := hash_sample work hash (origin_body 0);
+    let b     := hash_sample work hash (origin_body 1);
+    let c     := hash_sample work hash (origin_body 2);
+    let table := cat a b c;
+    let ctx   := origin_probe (cmd, work, table);
+    let two   := trace_group ctx "01"   "01"   0;
+    let three := trace_group ctx "011"  "021"  1;
+    let all   := trace_group ctx "0112" "0112" 2;
+    let some  := trace_group ctx "0112" "1012" 3;
+    let none  := trace_group ctx "0112" "1001" 4;
+    prove_origins (under tools "lyr") work (cat two three all) (append some none)
+  )
+
+let origin_probe := new (u32, u32, u32)
+
+let origin_source : u32 -> u32 -> u32 :=
+  | work source -> (
+    let leaf := "origin.lyr";
+    let path := under work leaf;
+    let _    := save path source;
+    let _    := edit work leaf "batch_index (arg 2) true" "origin_packet (copy_fd 0)";
+    let _    := edit work leaf "load_word slots (at * 4)" "origin_load slots (at * 4)";
+    let _    := edit work leaf "checked_part (slice"      "origin_call at k (slice";
+    let old  := "part_keys slots 0 rows 0";
+    let _    := edit work leaf old "part_keys slots 0 (origin_results rows) 0";
+    append (file path) (unit_text (literal "lyren/build/tests/origin_trace.lyr"))
+  )
+
+// Labels 0, 1 and 2 name independently hashed byte strings. The two
+// middle rows can share both bytes and digest at distinct positions.
+let origin_body : u32 -> u32 :=
+  | id -> match id with
+    | 0 -> literal "\x00"
+    | 1 -> literal "\x01\x02"
+    | _ -> literal "\xff"
+
+let origin_input := new (u32, u32, u32, u32)
+
+let trace_group : origin_probe -> bytes -> bytes -> u32 -> u32 :=
+  | ctx bodies claims id -> (
+    let origin_probe (cmd, work, table) := ctx;
+    let input := origin_rows table bodies claims 0;
+    let origin_input (rows, sizes, data, ..) := input;
+    let wire := cat (append (literal "B0I1") rows) sizes data;
+    let path := under work "packet";
+    let _    := save path wire;
+    let got  := must_run (append cmd (digits (size bodies))) path work;
+    let name := append (under work "origin-") (digits id);
+    let _    := save (append name (literal ".bin")) got;
+    let _    := match id with
+      | 2 -> reject_incomplete ctx path wire
+      | _ -> 0;
+    let n := length rows;
+    let _ := ensure (7 + n < length got) "Missing checked index.\n";
+    let _ := ensure (load_word (buffer got) 4 = n) "Wrong checked index size.\n";
+    let _ := ensure (same (slice got 8 (8 + n)) rows) "Changed checked index.\n";
+    origin_terms id input table (buffer got)
+  )
+
+let origin_rows : u32 -> bytes -> bytes -> u32 -> origin_input :=
+  | table bodies claims i -> match size bodies - i with
+    | 0 -> origin_input (0, 0, 0, literal "nil")
+    | _ -> (
+      let h    := get (bodies, i) - 48;
+      let d    := get (claims, i) - 48;
+      let part := origin_body h;
+      let key  := origin_digest table (i % 3);
+      let row  := append key (origin_digest table d);
+      let term := origin_entry part d h;
+      let tail := origin_rows table bodies claims (i + 1);
+      let origin_input (rows, sizes, data, xs) := tail;
+      origin_input (
+        append row rows,
+        append (frame_word (length part)) sizes,
+        append part data,
+        cons_term term xs
+      )
+    )
+
+let origin_digest : u32 -> u32 -> u32 :=
+  | table id -> slice table (64 * id) (64 * id + 64)
+
+let origin_entry : u32 -> u32 -> u32 -> u32 :=
+  | part d h -> (
+    let b    := buffer part;
+    let rest := sequence b 1 (length part);
+    let body := origin_pair (digits (get (b, 0))) rest;
+    let args := cat body (literal " ") (digits d);
+    match d = h with
+      | true  -> append (literal "verified ") args
+      | false -> (
+        let tag := match d < h with
+          | true  -> literal "lower "
+          | false -> literal "higher ";
+        let end := cat (literal " ") (digits h) (literal " refl");
+        cat tag args end
+      )
+  )
+
+let origin_pair : u32 -> u32 -> u32 :=
+  | x y -> cat (literal "(") (cat x (literal ", ") y) (literal ")")
+
+// Even the first checked_part call would leave a slot offset. Only
+// the input handle may remain after a malformed final result or body.
+let reject_incomplete : origin_probe -> u32 -> u32 -> u32 :=
+  | ctx path wire -> (
+    let origin_probe (cmd, work, _) := ctx;
+    let short := must_run (append cmd (literal "short")) path work;
+    let extra := must_run (append cmd (literal "extra")) path work;
+    let _     := ensure (length short = 4) "Accepted a short provider result.\n";
+    let _     := ensure (length extra = 4) "Accepted a trailing provider byte.\n";
+    let _     := save path (slice wire 0 (length wire - 1));
+    let bad   := must_run (append cmd (literal "4")) path work;
+    ensure (length bad = 4) "Accepted a truncated final body.\n"
+  )
+
+let origin_terms : u32 -> origin_input -> u32 -> bytes -> u32 :=
+  | id input table b -> (
+    let origin_input (rows, sizes, data, xs) := input;
+    let log  := origin_log table b (8 + length rows) (literal "nil");
+    let name := digits id;
+    let src  := cat (literal "\nlet source_") name (literal " : batch := ");
+    let seen := cat (literal "\n\nlet seen_") name (literal " : history := ");
+    let def  := cat src xs (append seen log);
+    let head := cat (literal "\n\nlet group_") name (literal " := certify_group ");
+    let base := digits (load_word b 0);
+    let k    := digits (length rows / 128);
+    let ns   := table_terms (buffer sizes) 0 (length sizes);
+    let args := cat (cat base (literal " ") k) (literal " (") ns;
+    let raw  := sequence (buffer data) 0 (length data);
+    let tail := cat (literal ") source_") name (literal " seen_");
+    let done := cat tail name (literal " refl refl refl refl refl refl\n");
+    cat def (append head args) (cat (literal ") (") raw done)
+  )
+
+// Consume stdout in order, prepending each completed event to the
+// history. No input mask or expected row number guides the decoding.
+let origin_log : u32 -> bytes -> u32 -> u32 -> u32 :=
+  | table b at seen -> match size b - at with
+    | 1 -> seen
+    | _ -> (
+      let _     := ensure (at + 152 < size b) "Short checked_part trace.\n";
+      let slot  := digits (load_word b at);
+      let row   := digits (load_word b (at + 4));
+      let k     := digits (load_word b (at + 8));
+      let base  := digits (load_word b (at + 12));
+      let n     := digits (load_word b (at + 16));
+      let range := origin_pair k (origin_pair base n);
+      let loc   := origin_pair (origin_pair row slot) range;
+      let key   := digits (origin_label table b (at + 20) 0);
+      let hash  := digits (origin_label table b (at + 84) 0);
+      let (outcome, next) := origin_frame table b (at + 148);
+      let event := origin_pair loc (origin_pair (origin_pair key hash) outcome);
+      origin_log table b next (cons_term event seen)
+    )
+
+let origin_label : u32 -> bytes -> u32 -> u32 -> u32 :=
+  | table b at id -> match id with
+    | 3 -> fail "Unknown digest in checked_part.\n"
+    | _ -> match equal_chunk (buffer table) (64 * id) b at 64 with
+      | true  -> id
+      | false -> origin_label table b at (id + 1)
+
+let origin_frame : u32 -> bytes -> u32 -> (u32, u32) :=
+  | table b at -> match load_word b at with
+    | 0 -> (literal "omitted", at + 4)
+    | n -> (
+      let _   := ensure (64 < n) "Empty checked frame.\n";
+      let _   := ensure (at + 8 < size b) "Missing frame terminator.\n";
+      let _   := ensure (n < size b - at - 8) "Short checked frame.\n";
+      let end := at + 4 + n;
+      let _   := ensure (load_word b end = 0) "Extra checked frame.\n";
+      let d   := digits (origin_label table b (at + 4) 0);
+      let xs  := sequence b (at + 68) end;
+      let row := origin_pair (digits n) (origin_pair d xs);
+      (append (literal "sent ") row, end + 4)
+    )
+
+// Split the five groups across two files to fit the checker arena.
+let prove_origins : u32 -> u32 -> u32 -> u32 -> u32 :=
+  | driver work widths mixed -> (
+    let nums   := file (literal "lyren/std/proof/numbers.lyr");
+    let words  := file (literal "lyren/std/proof/words.lyr");
+    let frames := file (literal "tests/dependent/cache_frames.lyr");
+    let spec   := file (literal "tests/dependent/cache_origins.lyr");
+    let model  := append (cat nums words frames) spec;
+    let _      := save (under work "origins_widths.lyr") (append model widths);
+    let _      := prints driver work "\tcheck\t--dependent\torigins_widths.lyr" "";
+    let unit   := append model mixed;
+    let path   := under work "origins.lyr";
+    let _      := save path unit;
+    let check  := "\tcheck\t--dependent\torigins.lyr";
+    let _      := prints driver work check "";
+    let _      := edit work "origins.lyr" "(448, (" "(320, (";
+    let _      := refuses driver work check "error[E37]";
+    let _      := save path unit;
+    let _      := edit work "origins.lyr" "((0, 1), omitted)" "((0, 0), omitted)";
+    let _      := refuses driver work check "error[E37]";
+    let _      := save path unit;
+    let _      := edit work "origins.lyr" "source_3 seen_3" "source_3 nil";
+    let _      := refuses driver work check "error[E37]";
+    let _      := save path unit;
+    let old    := "sent (65, (2, more (255,";
+    let _      := edit work "origins.lyr" old "sent (65, (2, more (254,";
+    let _      := refuses driver work check "error[E37]";
+    save path unit
+  )

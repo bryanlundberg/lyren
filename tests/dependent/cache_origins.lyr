@@ -1,0 +1,272 @@
+// After cache_frames.lyr. A row contains a nonempty source body, its
+// index digest and the provider result for that body. Identical digest
+// labels mean identical fields. Neither a missing result nor a claim
+// on its own supplies a row.
+let verdict :=
+  | (d h : nat) : type 0 -> (
+    | match_digest (d = h)
+    | mismatch     (d = h -> 1 ≤ 0)
+  )
+
+let entry := (body, (d : nat, (h : nat, verdict d h)))
+
+let batch := seq entry
+
+let verified :=
+  | (b : body) (d : nat) : entry -> (b, (d, (d, match_digest refl)))
+
+let different :=
+  | (b : body) (d h : nat) (no : d = h -> 1 ≤ 0) : entry -> (b, (d, (h, mismatch no)))
+
+let lower :=
+  | (b : body) (d h : nat) (lt : d < h) : entry ->
+    different b d h (| (e : d = h) -> lt + at_least e)
+
+let higher :=
+  | (b : body) (d h : nat) (lt : h < d) : entry ->
+    different b d h (| (e : d = h) -> lt + at_most e)
+
+let images :=
+  | (xs : batch) : frames ->
+    elim (| (ys : batch) -> frames) nil (
+      | (p : (entry, batch)) (bs : frames) -> more (p.0.0, bs)
+    ) xs
+
+let content :=
+  | (b : body) : stream -> more b
+
+let width :=
+  | (b : body) : nat -> length (content b)
+
+let output : type 0 := (
+  | omitted
+  | sent (nat, (nat, stream))
+)
+
+let emit :=
+  | (b : body) (d h : nat) (v : verdict d h) : output ->
+    elim (| (q : verdict d h) -> output) (
+      | (ok : d = h) -> sent (64 + width b, (d, content b))
+    ) (| (no : d = h -> 1 ≤ 0) -> omitted) v
+
+// Last event first. The first source row returns from stage_part
+// last, after the entire suffix has finished.
+let location := ((nat, nat), (nat, (nat, nat)))
+
+let event    := (location, ((nat, nat), output))
+
+let history  := seq event
+
+let position :=
+  | (i base n : nat) : location -> ((i, 4 * i), (128 * i + 64, (base, n)))
+
+let call :=
+  | (i base : nat) (e : entry) : event -> (
+    position i base (width e.0),
+    ((e.1.0, e.1.1.0), emit e.0 e.1.0 e.1.1.0 e.1.1.1)
+  )
+
+let unwind :=
+  | (xs : batch) : (nat -> nat -> history) ->
+    elim (| (ys : batch) -> nat -> nat -> history) (| (i base : nat) -> nil) (
+      | (p : (entry, batch)) (tail : nat -> nat -> history) (i base : nat) ->
+        more (call i base p.0, tail (i + 1) (base + width p.0.0))
+    ) xs
+
+// Check the result by inspecting what was sent. A successful result
+// identifies the same digest on both sides and the exact bytes. A
+// missing frame must rule out equality of the two labels.
+let exact_frame :=
+  | (bytes : stream) (d h : nat) (f : (nat, (nat, stream))) : type 0 -> (
+    f.0 = 64 + length bytes,
+    (f.1.0 = d, (f.1.0 = h, f.1.1 = bytes))
+  )
+
+let justified :=
+  | (bytes : stream) (d h : nat) (out : output) : type 0 ->
+    elim (| (o : output) -> type 0) (d = h -> 1 ≤ 0) (exact_frame bytes d h) out
+
+let sent_safe := opaque
+  | (b : body) (d h : nat) (ok : d = h)
+    : exact_frame (content b) d h (64 + width b, (d, content b)) -> (
+      refl,
+      (refl, (ok, refl))
+    )
+
+let emit_safe := opaque
+  | (b : body) (d h : nat) (v : verdict d h)
+    : justified (content b) d h (emit b d h v) ->
+      elim (
+        | (q : verdict d h) -> justified (content b) d h (emit b d h q)
+      ) (sent_safe b d h) (| (no : d = h -> 1 ≤ 0) -> no) v
+
+// A successful audit consumes exactly one trace event per row. Both
+// the row number and the body cursor advance even on a mismatch.
+let coverage := nat -> nat -> history -> type 0
+
+let original :=
+  | (b : body) (bs : frames) : type 0 ->
+    divide_at (width b) (payload (more (b, bs))) = (content b, payload bs)
+
+let backed :=
+  | (e : entry) (bs : frames) (out : output) : type 0 -> (
+    original e.0 bs,
+    justified (content e.0) e.1.0 e.1.1.0 out
+  )
+
+// Relate the natural offsets to the S0 expressions for a bounded group.
+let slot_exact := opaque
+  | (i : nat) (row : i < 4) : mul 32 i 4 = 4 * i ->
+    meaning (exact_mul 32 (itself i) (itself 4) (4 * row))
+
+let digest_offset :=
+  | (i : nat) : nat -> add 32 (mul 32 i 128) 64
+
+let digest_exact := opaque
+  | (i : nat) (row : i < 4) : digest_offset i = 128 * i + 64 ->
+    meaning (
+      exact_add 32 (
+        exact_mul 32 (itself i) (itself 128) (128 * row)
+      ) (itself 64) (128 * row)
+    )
+
+let native_position :=
+  | (i base n : nat) : location -> ((i, mul 32 i 4), (digest_offset i, (base, n)))
+
+let at_offsets :=
+  | (i slot k base n : nat) : location -> ((i, slot), (k, (base, n)))
+
+let placed := opaque
+  | (i base n : nat) (row : i < 4) : native_position i base n = position i base n -> (
+    | r -> at_offsets i (slot_exact i row r) (digest_exact i row r) base n
+  )
+
+// A bounded row uses the same offsets and lengths with wrapping
+// operations. The 8 MiB group cap also bounds every single body.
+let native_row :=
+  | (loc : location) (i base n : nat) : type 0 ->
+    i < 4 -> n ≤ 8388608 -> base + n < two 32 -> (
+      native_position i base n = loc,
+      (add 32 64 n = 64 + n, add 32 base n = base + n)
+    )
+
+let row_exact : ∀ (i base n : nat) -> native_row (position i base n) i base n := opaque
+  | i base n row size cap -> (
+    placed i base n row,
+    (wrap_same 32 (64 + n) size, wrap_same 32 (base + n) cap)
+  )
+
+let located :=
+  | (loc : location) (i base n : nat) : type 0 -> (
+    loc = position i base n,
+    native_row loc i base n
+  )
+
+let aligned :=
+  | (e : entry) (bs : frames) (i base : nat) (a : event) : type 0 -> (
+    located a.0 i base (width e.0),
+    (a.1.0 = (e.1.0, e.1.1.0), backed e bs a.1.1)
+  )
+
+let audit_step :=
+  | (e : entry) (bs : frames) (tail : coverage) (i base : nat) (log : history)
+    : type 0 ->
+      elim (| (seen : history) -> type 0) (1 ≤ 0) (
+        | (p : (event, history)) (prev : type 0) -> (
+          aligned e bs i base p.0,
+          tail (i + 1) (base + width e.0) p.1
+        )
+      ) log
+
+let audit :=
+  | (xs : batch) : coverage ->
+    elim (| (ys : batch) -> coverage) (| (i base : nat) (log : history) -> log = nil) (
+      | (p : (entry, batch)) (tail : coverage) -> audit_step p.0 (images p.1) tail
+    ) xs
+
+let backed_call := opaque
+  | (e : entry) (bs : frames) : backed e bs (emit e.0 e.1.0 e.1.1.0 e.1.1.1) -> (
+    split_join (content e.0) (payload bs),
+    emit_safe e.0 e.1.0 e.1.1.0 e.1.1.1
+  )
+
+let aligned_call := opaque
+  | (e : entry) (bs : frames) (i base : nat) : aligned e bs i base (call i base e) -> (
+    (refl, row_exact i base (width e.0)),
+    (refl, backed_call e bs)
+  )
+
+let safe_history :=
+  | (xs : batch) : type 0 -> ∀ (i base : nat) -> audit xs i base (unwind xs i base)
+
+let event_safe := opaque
+  | (e : entry) (xs : batch) (ih : safe_history xs) : safe_history (more (e, xs)) -> (
+    | i base -> (aligned_call e (images xs) i base, ih (i + 1) (base + width e.0))
+  )
+
+let done_history : safe_history nil := opaque
+  | i base -> refl
+
+let extend_history := opaque
+  | (p : (entry, batch)) (ih : safe_history p.1) : safe_history (more p) ->
+    event_safe p.0 p.1 ih
+
+// Keep the induction principle opaque so the checker does not unfold
+// both recursive functions while checking the motive.
+let by_rows := opaque
+  | (p : batch -> type 0) (end : p nil)
+    (extend : ∀ (xs : (entry, batch)) -> p xs.1 -> p (more xs)) (ys : batch) : p ys ->
+      elim p end extend ys
+
+let unwind_safe := opaque
+  | (xs : batch) : safe_history xs ->
+    by_rows safe_history done_history extend_history xs
+
+let first_body :=
+  | (h k : nat) : nat -> h + 4 + 4 + 132 * k
+
+let first_exact := opaque
+  | (h k : nat) (rows : k ≤ 4) (cap : first_body h k < two 32)
+    : add 32 (add 32 h 4) (header k) = first_body h k ->
+      meaning (
+        exact_add 32 (exact_add 32 (itself h) (itself 4) cap) (
+          passed (4 + 132 * k) 0 (header_size k rows) refl
+        ) cap
+      )
+
+let checked_log := opaque
+  | (xs : batch) (base src : nat) (log : history) (addr : src = base)
+    (run : unwind xs 0 base = log) : audit xs 0 src log ->
+      elim (| (seen : history) (p : unwind xs 0 base = seen) -> audit xs 0 src seen) (
+        elim (
+          | (n : nat) (p : base = n) -> audit xs 0 n (unwind xs 0 base)
+        ) (unwind_safe xs 0 base) (back addr)
+      ) run
+
+let complete :=
+  | (bs : frames) (ns data : stream) (k : nat) : type 0 -> (
+    length (sizes bs) = k,
+    unpack ns data = bs
+  )
+
+let all_rows := opaque
+  | (bs : frames) (ns data : stream) (k : nat) (count : length ns = k)
+    (ws : sizes bs = ns) (bytes : payload bs = data) : complete bs ns data k -> (
+      chained (measure length (sizes bs) ns ws) count,
+      decoded ns data (bs, (ws, bytes))
+    )
+
+let certify_group := opaque
+  | (h k : nat) (ns data : stream) (xs : batch) (log : history) (group : k ≤ 4)
+    (count : length ns = k) (cap : first_body h k + length data < two 32)
+    (ws : sizes (images xs) = ns) (bytes : payload (images xs) = data)
+    (run : unwind xs 0 (first_body h k) = log)
+    : (
+      complete (images xs) ns data k,
+      audit xs 0 (add 32 (add 32 h 4) (header k)) log
+    ) -> (
+      all_rows (images xs) ns data k count ws bytes,
+      checked_log xs (first_body h k) (
+        add 32 (add 32 h 4) (header k)
+      ) log (first_exact h k group cap) run
+    )

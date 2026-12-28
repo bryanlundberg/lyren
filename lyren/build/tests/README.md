@@ -312,6 +312,13 @@ The [read proof](../../../tests/dependent/cache_reads.lyr) checks the
 eight field ranges and relates the observed bytes to the original record.
 The transport replay uses a helper without these probes.
 
+[inline_origins.lyr](inline_origins.lyr) runs a separate helper with
+[probes](origin_trace.lyr) on the slot load and call to `checked_part`.
+The [origin proof](../../../tests/dependent/cache_origins.lyr) checks the
+whole history against the original widths, payload, claimed digests and
+independent hashes. It includes every omitted frame. The replay also checks
+that a failure at the last provider result suppresses the entire reply.
+
 Before the builds the test calls operation 60 directly. For 46 small
 packets it compares the entire output with an independently assembled
 index and checked frames. The [framing proof](../../../tests/dependent/cache_frames.lyr)

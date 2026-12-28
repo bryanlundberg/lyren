@@ -391,6 +391,19 @@ the only possible partition. A zero width, truncation or trailing data
 rules out all such partitions. Provided the cursor starts in range and
 the total fits a u32, `advance` and `in_bounds` show that the remaining
 length check in `stage_part` keeps the next offset exact and in range.
+
+The [origin proof](../../../../tests/dependent/cache_origins.lyr) starts
+with a digest claim and a provider result for every nonempty body.
+`certify_group` checks that these bodies give the unique partition and
+that the trace covers exactly those rows in reverse order. `unwind_safe`
+relates each call to the original byte range, slot and digest field.
+A frame contains the same digest on both sides and exactly those bytes.
+An omission requires unequal digests. Both cases advance the cursor.
+`native_row` states the corresponding u32 equations for a bounded row.
+The [probe](../../tests/origin_trace.lyr) observes the provider result
+after the slot load. Binding each file descriptor to its provider line
+in `part_keys` remains outside the proof.
+
 The replay compares native replies byte for byte. The model does not
 verify the S0 compiler, memory operations, transport or hash provider.
 
