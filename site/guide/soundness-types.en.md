@@ -46,12 +46,13 @@ Coverage asks whether there is an arm to take. Checking each result lets a calle
 
 The [effect rules](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/elaborate/effects.md) charge a call for the arrow it finishes applying. In this [partial application](https://github.com/ubugeeei-prod/lyren/blob/main/tests/soundness/effects/effect_of_partial_call_twin.lyr), count the arguments before the log can occur.
 
-```lyren
+```lyren full
 let env.core.(effect.(log), num.(u32))
+let env.std.io.(println)
 
 let late : u32 -> u32 -> u32 / log :=
   | n m -> (
-    log "late";
+    println "late";
     n + m
   )
 

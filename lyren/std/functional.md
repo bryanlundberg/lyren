@@ -430,7 +430,7 @@ and it already does what conduit, streaming, fs2 and ZIO streams are for.
 
 ```lyren full
 let env.core.effect.(fail, log)
-let env.std.(fs, host.(io_error))
+let env.std.(fs, host.(io_error), io.(println))
 
 let first_errors : fs.path -> () / fs.read, log, fail io_error :=
   | path ->
@@ -438,7 +438,7 @@ let first_errors : fs.path -> () / fs.read, log, fail io_error :=
       |> lines
       |> filter (starts_with "error")
       |> take 10
-      |> each log
+      |> each println
 ```
 
 The stream owns the file. It reads one line per pull, so memory stays

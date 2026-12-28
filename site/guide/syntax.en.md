@@ -30,17 +30,17 @@ The signature tells the checker to interpret `gold` as a case of `coin` and chec
 ## Application and sequence layout {#layout}
 
 ```lyren
-let env.core.effect.(log)
+let env.std.io.(println)
 
 let main :=
   | () ->
     let total := worth gold + worth silver * 3
-    log "a purse of ${total}"
-    log (spoken total)
+    println "a purse of ${total}"
+    println (spoken total)
     total
 ```
 
-Spaces apply a function to an argument. Read the sum as `(worth gold) + ((worth silver) * 3)`. The parentheses in `log (spoken total)` pass the result of one call to another. The two log calls run in order and the final expression supplies the value of the sequence.
+Spaces apply a function to an argument. Read the sum as `(worth gold) + ((worth silver) * 3)`. The parentheses in `println (spoken total)` pass the result of one call to another. The two lines appear in order and the final expression supplies the value of the sequence.
 
 A clause arrow or a definition sign at the end of a line can open a block. Align successive steps under the first. The [parser guide](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/syntax/README.md) shows the explicit spelling `(let x := 1; x + 1)`. A local binding needs a following step. End a block with the value you want its caller to receive.
 
@@ -61,11 +61,12 @@ Try moving the wildcard first. It would take even valid months. An earlier uncon
 ## Match arms and payloads {#match}
 
 ```lyren
-let env.core.(effect.(log), option.(none, some))
+let env.core.option.(none, some)
+let env.std.io.(println)
 
 let main :=
   | () ->
-    log "${in_some_month 9}"
+    println "${in_some_month 9}"
     match in_month 1 with
       | some n -> n
       | none   -> 0

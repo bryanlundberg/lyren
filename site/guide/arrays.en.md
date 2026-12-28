@@ -52,11 +52,12 @@ Compare the guarded call on 9. It keeps position 9 and gives `some 31` for Octob
 Complete the file by putting the entry point first. Trace each lookup independently.
 
 ```lyren
-let env.core.(effect.(log), option.(none, some))
+let env.core.option.(none, some)
+let env.std.io.(println)
 
 let main :=
   | () ->
-    log "${in_some_month 9}"
+    println "${in_some_month 9}"
     match in_month 1 with
       | some n -> n
       | none   -> 0

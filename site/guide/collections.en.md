@@ -39,14 +39,18 @@ let env.core.(
   mem.(ref),
   num.(u32),
 )
-let env.std.(iter.(filtering, mapping), list.(cons, fold, nil))
+let env.std.(
+  io.(println),
+  iter.(filtering, mapping),
+  list.(cons, fold, nil),
+)
 
 let keep : ref u32 -> bool :=
   | x -> x + 0 < 5
 
 let twice : u32 -> u32 / log :=
   | x ->
-    log "twice"
+    println "twice"
     2 * x
 
 let append : u32 -> u32 -> u32 :=

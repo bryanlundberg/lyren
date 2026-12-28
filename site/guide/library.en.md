@@ -26,7 +26,7 @@ let env.core.(
   result.(err, ok),
   text.(str),
 )
-let env.std.(parse, text)
+let env.std.(io.(println), parse, text)
 
 let main :=
   | () -> text.split "," told () "80, 8080, 80a, 65536,"
@@ -35,8 +35,8 @@ let told : () -> str -> () / log :=
   | _ part -> (
     let port := text.trim part;
     match parse.natural 65535 port with
-      | ok n     -> log "listen on ${n}"
-      | err what -> log "[${port}] ${parse.message what}"
+      | ok n     -> println "listen on ${n}"
+      | err what -> println "[${port}] ${parse.message what}"
   )
 ```
 

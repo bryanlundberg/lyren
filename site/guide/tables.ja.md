@@ -34,12 +34,12 @@ let env.core.(
   option.(none, some),
   text.(string),
 )
-let env.std.map
+let env.std.(io.(println), map)
 
 let asked : string -> ref (map string string) -> () / log :=
   | name book -> match map.get by_name name book with
-    | some phone -> log "${name} has ${string.view phone}"
-    | none       -> log "${name} has none"
+    | some phone -> println "${name} has ${string.view phone}"
+    | none       -> println "${name} has none"
 ```
 
 `map.get order key m` の戻り値は `option (ref v)` です．Leo の番号を借りて読む場合と，Bo の番号が見つからない場合を分けて扱えます．有無だけなら `map.contains order key m` が真偽値を返します．`map.look step start m` は比較順にキーを巡り，累積値，借用したキー，借用した値を各ステップに渡します．最初に登録したのは Mio でも，一覧の先頭は Ada です．

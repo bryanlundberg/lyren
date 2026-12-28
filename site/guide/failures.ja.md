@@ -47,7 +47,8 @@ let quarter : u32 -> u32 / fail string :=
 ファイルの先頭にプログラムの入り口を置きます．それぞれの `with attempt` の下で，一段右に寄った行を見てください．その行の計算全体が `attempt` の内側で動きます．
 
 ```lyren
-let env.core.effect.(attempt, log)
+let env.core.effect.(attempt)
+let env.std.io.(println)
 
 let main :=
   | () ->
@@ -55,8 +56,8 @@ let main :=
       quarter 12
     let six := with attempt
       quarter 6
-    log (told twelve)
-    log (told six)
+    println (told twelve)
+    println (told six)
 ```
 
 [結果の型に関する規則](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/elaborate/results.md)から，どちらの `with attempt` の式も型は `result u32 string` です．`told` に渡している 2 行の横に，`twelve` と `six` の値を書き出しましょう．最初は `ok 3`，次は `err "3 is odd"` です．ここまで来れば，呼び出し側ではどちらの結果もパターンで場合分けできます．
@@ -79,7 +80,7 @@ let told : result u32 string -> string :=
   | err cause -> cause
 ```
 
-`ok` の節は数に `n` という名前を付けて，文の中に埋め込みます．`err` の節は，すでに `halve` が作った文を取り出し，そのまま返します．どちらの経路でも `log` に渡す値は文字列です．計算に成功して答えが 0 になったときにも専用の文が得られるので，割り算の失敗と区別できます．
+`ok` の節は数に `n` という名前を付けて，文の中に埋め込みます．`err` の節は，すでに `halve` が作った文を取り出し，そのまま返します．どちらの経路でも `println` に渡す値は文字列です．計算に成功して答えが 0 になったときにも専用の文が得られるので，割り算の失敗と区別できます．
 
 ## 出力の中の 2 つの 3 を読み分ける {#output}
 

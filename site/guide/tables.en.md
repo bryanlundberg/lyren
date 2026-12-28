@@ -34,12 +34,12 @@ let env.core.(
   option.(none, some),
   text.(string),
 )
-let env.std.map
+let env.std.(io.(println), map)
 
 let asked : string -> ref (map string string) -> () / log :=
   | name book -> match map.get by_name name book with
-    | some phone -> log "${name} has ${string.view phone}"
-    | none       -> log "${name} has none"
+    | some phone -> println "${name} has ${string.view phone}"
+    | none       -> println "${name} has none"
 ```
 
 `map.get order key m` returns `option (ref v)`. The caller can read Leo's number through a loan and handle Bo's absence separately. Use `map.contains order key m` for a boolean answer. `map.look step start m` visits keys in comparator order, passing the accumulator, borrowed key and borrowed value to each step. The listing starts with Ada even though Mio went in first.

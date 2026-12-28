@@ -29,13 +29,13 @@ The full dialect treats this record as an owned value. `title` borrows the book 
 ## Follow the owner {#section-2}
 
 ```lyren
-let env.core.effect.(log)
+let env.std.io.(println)
 
 let main :=
   | () ->
     let novel := book (title := "Lyra", pages := 212)
-    log (title novel)
-    log (title novel)
+    println (title novel)
+    println (title novel)
     shred novel
 ```
 

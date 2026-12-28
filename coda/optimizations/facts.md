@@ -201,6 +201,7 @@ intervals choose 32-bit registers for indices and 8-bit lanes for vectors.
 
 ```lyren full
 let env.core.(effect.(log), num.(u32))
+let env.std.io.(println)
 
 let square : u32 -> u32 :=
   | n -> n * n
@@ -208,7 +209,7 @@ let square : u32 -> u32 :=
 let report : u32 -> u32 / log :=
   | n -> (
     let before := square n;
-    log "squared";
+    println "squared";
     before + square n
   )
 ```

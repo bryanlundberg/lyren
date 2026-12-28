@@ -6,16 +6,17 @@
 
 完全版の方言の [tasks.lyr](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/compiler/examples/next/tasks.lyr) を開きます．上半分を隠して，最後の宣言から読んでみましょう．
 
-```lyren
+```lyren full
 let env.core.(
   effect.(log),
   num.(u32),
   text.(string),
 )
+let env.std.io.(println)
 
 let work : string -> u32 -> u32 / log :=
   | name n ->
-    log "${name} works"
+    println "${name} works"
     n * n
 ```
 

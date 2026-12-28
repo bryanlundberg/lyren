@@ -30,17 +30,17 @@ let worth : coin -> u32 :=
 ## 関数適用と式の並べ方 {#layout}
 
 ```lyren
-let env.core.effect.(log)
+let env.std.io.(println)
 
 let main :=
   | () ->
     let total := worth gold + worth silver * 3
-    log "a purse of ${total}"
-    log (spoken total)
+    println "a purse of ${total}"
+    println (spoken total)
     total
 ```
 
-関数と引数を空白で区切って適用します．合計の式は `(worth gold) + ((worth silver) * 3)` と読めます．`log (spoken total)` の括弧は，内側の呼び出しの結果を外側に渡すためのものです．二つのログが上から順に出て，最後の式が列全体の値を決めます．
+関数と引数を空白で区切って適用します．合計の式は `(worth gold) + ((worth silver) * 3)` と読めます．`println (spoken total)` の括弧は，内側の呼び出しの結果を外側に渡すためのものです．二つの行が上から順に出て，最後の式が列全体の値を決めます．
 
 行末の節の矢印や定義の `:=` からブロックを始められます．続く手順の行頭を最初の手順に揃えます．[構文解析の解説](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/syntax/README.md) には，区切りを明示する `(let x := 1; x + 1)` という形もあります．局所束縛の後には次の手順が必要です．呼び出し元に渡す値でブロックを終えます．
 
@@ -61,11 +61,12 @@ let in_month : u32 -> option u8 :=
 ## match の分岐と中身の取り出し {#match}
 
 ```lyren
-let env.core.(effect.(log), option.(none, some))
+let env.core.option.(none, some)
+let env.std.io.(println)
 
 let main :=
   | () ->
-    log "${in_some_month 9}"
+    println "${in_some_month 9}"
     match in_month 1 with
       | some n -> n
       | none   -> 0

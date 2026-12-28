@@ -76,7 +76,7 @@ Now trace the lower pipeline. Nothing calls `grow` here, and the fallback is 7. 
 
 ## Check the sum and isolate a mistake {#sum}
 
-With the full toolchain ready, run `lyr exec lyren/compiler/examples/next/functions.lyr` at the repository root. The [transcript](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/compiler/examples/next/transcript.txt#L11-L13) shows `value 48`. There are no calls to `log`. The evaluator displays the sum returned by `main`.
+With the full toolchain ready, run `lyr exec lyren/compiler/examples/next/functions.lyr` at the repository root. The [transcript](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/compiler/examples/next/transcript.txt#L11-L13) shows `value 48`. There are no calls to `println`. The evaluator displays the sum returned by `main`.
 
 To see just one contribution, replace the last expression of your copy with `four` and then with `nothing`. A first answer of 50 suggests you added one before multiplying. A second answer of 71 suggests you transformed the fallback itself.
 

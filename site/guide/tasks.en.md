@@ -6,16 +6,17 @@ Compute two squares and add them. Keep a separate record of what each task print
 
 Open [tasks.lyr](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/compiler/examples/next/tasks.lyr) in the full dialect. Cover the top half and read the last declaration first.
 
-```lyren
+```lyren full
 let env.core.(
   effect.(log),
   num.(u32),
   text.(string),
 )
+let env.std.io.(println)
 
 let work : string -> u32 -> u32 / log :=
   | name n ->
-    log "${name} works"
+    println "${name} works"
     n * n
 ```
 

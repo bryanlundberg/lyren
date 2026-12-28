@@ -20,12 +20,12 @@ let env.module := env.demo.scale
 最後のモジュールには閉じる行がありません．検査器はここで `main` を探します．[uses.lyr](https://github.com/ubugeeei-prod/lyren/blob/main/tests/next/uses.lyr) では最初の宣言より前にインポートを書いています．
 
 ```lyren
-let env.core.effect.(log)
 let env.demo.scale.(double)
+let env.std.io.(println)
 
 let main :=
   | () -> (
-    log "twice";
+    println "twice";
     double 21
   )
 ```

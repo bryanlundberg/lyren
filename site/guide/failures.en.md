@@ -47,7 +47,8 @@ With 6, the first call gives 3. The outer call then fails on 3. With 5, the inne
 Put the entry point at the top. Look at the line below each `with attempt`, one step further right. That entire calculation runs inside the attempt.
 
 ```lyren
-let env.core.effect.(attempt, log)
+let env.core.effect.(attempt)
+let env.std.io.(println)
 
 let main :=
   | () ->
@@ -55,8 +56,8 @@ let main :=
       quarter 12
     let six := with attempt
       quarter 6
-    log (told twelve)
-    log (told six)
+    println (told twelve)
+    println (told six)
 ```
 
 The [rules for results](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/elaborate/results.md) give each attempt the type `result u32 string`. Write the values of `twelve` and `six` beside the two lines that pass them to `told`. The first is `ok 3`. The second is `err "3 is odd"`. Now the caller can inspect either outcome using ordinary patterns.
@@ -79,7 +80,7 @@ let told : result u32 string -> string :=
   | err cause -> cause
 ```
 
-The `ok` clause binds the number to `n` and inserts it into a sentence. The `err` clause takes the message already produced by `halve` and returns it unchanged. Both give `log` a string. A successful zero therefore has its own message and cannot be confused with a failed division.
+The `ok` clause binds the number to `n` and inserts it into a sentence. The `err` clause takes the message already produced by `halve` and returns it unchanged. Both give `println` a string. A successful zero therefore has its own message and cannot be confused with a failed division.
 
 ## Read the recorded output {#output}
 

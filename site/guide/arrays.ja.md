@@ -52,11 +52,12 @@ let in_some_month : u32 -> u8 :=
 先頭にプログラムの入り口を書き足して完成させます．日数を調べる 2 か所を別々に追ってください．
 
 ```lyren
-let env.core.(effect.(log), option.(none, some))
+let env.core.option.(none, some)
+let env.std.io.(println)
 
 let main :=
   | () ->
-    log "${in_some_month 9}"
+    println "${in_some_month 9}"
     match in_month 1 with
       | some n -> n
       | none   -> 0

@@ -37,15 +37,15 @@ Hé
 `full` の例から，処理の入り口を抜き出します．ここで呼ぶ `read` の定義は次の節で見ていきます．
 
 ```lyren full
-let env.core.(effect.(log), text.(str))
-let env.std.encoding.hex
+let env.core.text.(str)
+let env.std.(encoding.hex, io.(println))
 
 let main :=
   | () -> (
-    log (hex.encode hex.lower (str.bytes "Hé"));
-    log (read "48C3a9");
-    log (read "48c3a");
-    log (read "48 c3 a9")
+    println (hex.encode hex.lower (str.bytes "Hé"));
+    println (read "48C3a9");
+    println (read "48c3a");
+    println (read "48 c3 a9")
   )
 ```
 

@@ -422,7 +422,8 @@ the scopes, and EFF.FAIL.264 and 265 take tuples.
 both.
 
 ```lyren full
-let env.core.(effect.(attempt, fail, log), num.(u32))
+let env.core.(effect.(attempt, fail), num.(u32))
+let env.std.io.(println)
 
 let handle := new u32
 
@@ -435,7 +436,7 @@ let keep :=
   | (h : handle) : u32 ->
     with attempt
       risky (handle 2)
-      log "after"
+      println "after"
     3
 
 let main :=

@@ -21,7 +21,7 @@ lyr=$(cat .work/boot-path)
 "$lyr" exec tests/next/encoding/hex/read.lyr
 ```
 
-Compare the first four lines with the [recorded run](https://github.com/ubugeeei-prod/lyren/blob/main/tests/next/encoding/hex/transcript.txt). The evaluator and the native program log the same lines.
+Compare the first four lines with the [recorded run](https://github.com/ubugeeei-prod/lyren/blob/main/tests/next/encoding/hex/transcript.txt). The evaluator and the native program print the same lines.
 
 ```text
 48c3a9
@@ -37,15 +37,15 @@ The transcript ends this run with `value ()` and status zero. The last two messa
 Here is the entry point from the full example. The helper `read` appears below.
 
 ```lyren full
-let env.core.(effect.(log), text.(str))
-let env.std.encoding.hex
+let env.core.text.(str)
+let env.std.(encoding.hex, io.(println))
 
 let main :=
   | () -> (
-    log (hex.encode hex.lower (str.bytes "Hé"));
-    log (read "48C3a9");
-    log (read "48c3a");
-    log (read "48 c3 a9")
+    println (hex.encode hex.lower (str.bytes "Hé"));
+    println (read "48C3a9");
+    println (read "48c3a");
+    println (read "48 c3 a9")
   )
 ```
 

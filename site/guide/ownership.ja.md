@@ -29,13 +29,13 @@ let shred : book -> u32 :=
 ## 所有権が移るタイミング {#section-2}
 
 ```lyren
-let env.core.effect.(log)
+let env.std.io.(println)
 
 let main :=
   | () ->
     let novel := book (title := "Lyra", pages := 212)
-    log (title novel)
-    log (title novel)
+    println (title novel)
+    println (title novel)
     shred novel
 ```
 

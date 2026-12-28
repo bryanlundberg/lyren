@@ -31,18 +31,18 @@ whole header, then lend it just one byte.
 ```lyren full
 let env.core.(
   array.(array, slice),
-  effect.(log),
   mem.(ref),
   num.(u8, u16),
   option.(none, option, some),
   text.(string),
 )
+let env.std.io.(println)
 
 let main :=
   | () ->
     let packet : array u8 4 := [1, 44, 7, 9]
-    log (told packet[0..4])
-    log (told packet[0..1])
+    println (told packet[0..4])
+    println (told packet[0..1])
 
 let told : ref (slice u8) -> string :=
   | packet -> match length packet with
@@ -91,6 +91,7 @@ let env.core.(
   task.(fork, future, scope),
   text.(string),
 )
+let env.std.io.(println)
 
 let main :=
   | () -> with scope
@@ -100,7 +101,7 @@ let main :=
 
 let work : string -> u32 -> u32 / log :=
   | name n ->
-    log "${name} works"
+    println "${name} works"
     n * n
 ```
 
@@ -115,11 +116,8 @@ Whatever a function does besides giving a result stands behind the slash of its 
 Here it asks for a tax rate, and the caller answers:
 
 ```lyren full
-let env.core.(
-  arith.(div),
-  effect.(log),
-  num.(u32),
-)
+let env.core.(arith.(div), num.(u32))
+let env.std.io.(println)
 
 let main :=
   | () ->
@@ -127,8 +125,8 @@ let main :=
       total 200
     let germany := with taxed 19
       total 200
-    log "Japan:   ${japan}"
-    log "Germany: ${germany}"
+    println "Japan:   ${japan}"
+    println "Germany: ${germany}"
 
 let total : u32 -> u32 / rate :=
   | net -> net + div (net * rate ()) 100

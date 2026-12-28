@@ -46,12 +46,13 @@ let below : option u32 -> u32 :=
 
 [エフェクト規則](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/elaborate/effects.md) では対応する矢印の適用が完了した時点で効果が生じ得ます．[部分適用の例](https://github.com/ubugeeei-prod/lyren/blob/main/tests/soundness/effects/effect_of_partial_call_twin.lyr) を追います．
 
-```lyren
+```lyren full
 let env.core.(effect.(log), num.(u32))
+let env.std.io.(println)
 
 let late : u32 -> u32 -> u32 / log :=
   | n m -> (
-    log "late";
+    println "late";
     n + m
   )
 

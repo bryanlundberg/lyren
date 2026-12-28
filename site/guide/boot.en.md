@@ -38,9 +38,9 @@ The compiler is pre-alpha. Use the checkout’s own examples and driver together
 
 ## Account for every line {#transcript}
 
-Compare the [example](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/compiler/examples/next/frames.lyr) with its [recorded run](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/compiler/examples/next/transcript.txt#L44-L53). The first `log` receives `the frame has 300 bytes` because the first view includes both header bytes. The second receives `the packet is too short` because its view ends after one byte. Both calls use the same array. Typing extra input cannot change either message.
+Compare the [example](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/compiler/examples/next/frames.lyr) with its [recorded run](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/compiler/examples/next/transcript.txt#L44-L53). The first `println` receives `the frame has 300 bytes` because the first view includes both header bytes. The second receives `the packet is too short` because its view ends after one byte. Both calls use the same array. Typing extra input cannot change either message.
 
-The line `value ()` reports the unit result. There is no third `log`. The transcript puts `[0]` after that line to record the exit status. Leave it out when comparing output. Likewise, `Built` or `Reused` comes from the [build command](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/build/next.md#native-programs). Run `.work/next/frames` separately to capture just the program's output.
+The line `value ()` reports the unit result. There is no third `println`. The transcript puts `[0]` after that line to record the exit status. Leave it out when comparing output. Likewise, `Built` or `Reused` comes from the [build command](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/build/next.md#native-programs). Run `.work/next/frames` separately to capture just the program's output.
 
 ## Locate a failing stage {#diagnose}
 

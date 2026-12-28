@@ -20,12 +20,12 @@ Read the last line backwards. It closes the declarations above it under the path
 The final module has no closing header. This is where the checker looks for `main`. In [uses.lyr](https://github.com/ubugeeei-prod/lyren/blob/main/tests/next/uses.lyr) the import precedes the first declaration.
 
 ```lyren
-let env.core.effect.(log)
 let env.demo.scale.(double)
+let env.std.io.(println)
 
 let main :=
   | () -> (
-    log "twice";
+    println "twice";
     double 21
   )
 ```
