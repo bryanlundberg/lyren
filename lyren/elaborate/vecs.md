@@ -252,7 +252,14 @@ so none can insert an earlier element into `ys`.
 
 A wrapper for [`mem.replace`](../../tests/soundness/numbers/forwarded_replace_twin.lyr)
 may take the new value first or last. The inputs it forwards tell the
-reader which place receives the value. If a function binds the old value
+reader which place receives the value. For a literal slot, the
+[returned vec](../../tests/soundness/numbers/replace_result_twin.lyr)
+keeps the previous length when known and the new value is a name or
+`vec.empty_in p ()` with a named provider. A more general argument
+can [change that slot](../../tests/soundness/numbers/replace_result.lyr)
+before the exchange.
+
+If a function binds the old value
 from replacing a literal slot with a checked nonempty vec and returns
 `()`, the [same two bounds](../../tests/soundness/numbers/returned_replace_twin.lyr)
 hold on return. An [empty replacement](../../tests/soundness/numbers/returned_replace.lyr)
