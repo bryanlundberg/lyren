@@ -188,3 +188,5 @@ of a tie and the ends of the range. The
 and shows the error for a quotient without a rounding.
 
 Both modules work on [sizes of 128 bits](num/u128.lyr) between their steps.
+[divided.lyr](../../../tests/next/decimal/divided.lyr) has their division at the ends of
+its ways.

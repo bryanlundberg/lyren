@@ -5,9 +5,11 @@
 // A number here is a sign and a size, since the least i64 has no counterpart above
 // zero. Nothing owns, allocates or fails. The parts are for modules such as
 // env.std.num.rational and env.std.num.decimal. This is no arithmetic of long numbers.
-let env.core.arith.(div, mod)
+let env.core.arith.(div)
+let env.core.bool.(bool, false, true)
 let env.core.num.(i64, u32, u64, u128)
 let env.core.option.(none, option, some)
+let env.std.num.u64
 
 let {pub} sign := (
   | negative
@@ -55,24 +57,77 @@ let least_of : sign -> option i64 :=
   | positive -> none
 
 // The quotient and the rest of t by n, and zeros for an n of 0. What fits in 64 bits
-// takes one division. A longer one goes on bit by bit below its upper half.
+// takes one division of 64 bits. A longer one takes one for its upper half and two
+// for digits of 32 bits below it, which an n from 2^32 on has to guess, as Knuth shows.
 let {pub} divided : u64 -> u128 -> (u128, u64) :=
   | n t -> match n with
     | 0 -> (0, 0)
-    | k when t < 0x10000000000000000 -> (u128 (div (low t) k), mod (low t) k)
+    | k when t < 0x10000000000000000 -> (
+      let x := low t;
+      let q := div x k;
+      (u128 q, x - q * k)
+    )
     | k -> (
       let high := low (t >> 64);
-      let r    := u128 (mod high k);
-      divided_low 64 k (low t) r (u128 (div high k))
+      let top  := div high k;
+      let rest := high - top * k;
+      let (q, r) := match k < 0x100000000 with
+        | true  -> narrow rest (low t) k
+        | false -> broad rest (low t) k;
+      ((u128 top << 64) + u128 q, r)
     )
 
-let divided_low : u32 -> u64 -> u64 -> u128 -> u128 -> (u128, u64) :=
-  | k n bits_left r q -> match k with
-    | 0 -> (q, low r)
-    | _ -> match (r << 1) + u128 (bits_left >> 63) with
-      | m when u128 n ≤ m ->
-        divided_low (k - 1) n (bits_left << 1) (m - u128 n) ((q << 1) + 1)
-      | m -> divided_low (k - 1) n (bits_left << 1) m (q << 1)
+// rest * 2^64 + next divided by a k below 2^32, for a rest below k.
+let narrow : u64 -> u64 -> u64 -> (u64, u64) :=
+  | rest next k -> match k with
+    | 0 -> (0, 0)
+    | d -> (
+      let upper := (rest << 32) | (next >> 32);
+      let first := div upper d;
+      let lower := ((upper - first * d) << 32) | (next & 0xffffffff);
+      let q     := div lower d;
+      ((first << 32) | q, lower - q * d)
+    )
+
+// The same for a k from 2^32 on. Both move left until the highest bit of k is 1, so
+// that its upper half guesses each digit at most two too large.
+let broad : u64 -> u64 -> u64 -> (u64, u64) :=
+  | rest next k -> (
+    let s := u64.leading_zeros k & 63;
+    let v := k << s;
+    // In two steps, since s may be 0.
+    let top   := (rest << s) | ((next >> 1) >> (63 - s));
+    let moved := next << s;
+    let (first, left) := digit top (moved >> 32) v;
+    let (second, r) := digit left (moved & 0xffffffff) v;
+    ((first << 32) | second, r >> s)
+  )
+
+// The digit and the rest of top * 2^32 + next by a v of 64 bits, for a top below v.
+let digit : u64 -> u64 -> u64 -> (u64, u64) :=
+  | top next v -> match v >> 32 with
+    | 0     -> (0, 0)
+    | upper -> (
+      let guess := div top upper;
+      let q     := trimmed guess (top - guess * upper) next v;
+      (q, ((top << 32) | next) - q * v)
+    )
+
+// The digit for a guess q that leaves r of top above the upper half of v. The guess
+// is at most two too large, so two looks are enough.
+let trimmed : u64 -> u64 -> u64 -> u64 -> u64 :=
+  | q r next v -> match too_large q r next v with
+    | false -> q
+    | true  -> (
+      let more := r + (v >> 32);
+      match more < 0x100000000 ∧ too_large (q - 1) more next v with
+        | true  -> q - 2
+        | false -> q - 1
+    )
+
+// Whether q is not a digit, or the lower half of v takes more than is left.
+let too_large : u64 -> u64 -> u64 -> u64 -> bool :=
+  | q r next v -> 0x100000000 ≤ q ∨ ((r << 32) | next) < q * (v & 0xffffffff)
 
 // The lowest 64 bits.
 let {pub} low : u128 -> u64 :=
