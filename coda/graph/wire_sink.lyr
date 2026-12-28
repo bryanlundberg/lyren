@@ -36,38 +36,73 @@ let {pub} byte : bytes -> u32 -> u32 :=
       | false -> text.stop "unsupported size"
   )
 
+// Check the whole width before writing. The final word of a section may
+// end exactly at store_stop. In particular a triple cannot use a fourth byte.
 let {pub} fixed2 : bytes -> u32 -> u32 :=
   | b n -> (
-    let _ := byte b (n % 256);
-    byte b (n / 256)
+    let at := position b;
+    match at < wire_space.store_stop - 1 with
+      | true  -> (
+        let _ := cells.store b at n;
+        put4 (b, wire_space.end, at + 2)
+      )
+      | false -> text.stop "unsupported size"
+  )
+
+let fixed3 : bytes -> u32 -> u32 :=
+  | b n -> (
+    let at := position b;
+    match at < wire_space.store_stop - 2 with
+      | true  -> (
+        let _ := cells.store b at (n % 65536);
+        let _ := put (b, at + 2, n / 65536);
+        put4 (b, wire_space.end, at + 3)
+      )
+      | false -> text.stop "unsupported size"
   )
 
 let {pub} fixed4 : bytes -> u32 -> u32 :=
   | b n -> (
-    let _ := fixed2 b (n % 65536);
-    fixed2 b (n / 65536)
+    let at := position b;
+    match at < wire_space.store_stop - 3 with
+      | true  -> (
+        let _ := put4 (b, at, n);
+        put4 (b, wire_space.end, at + 4)
+      )
+      | false -> text.stop "unsupported size"
   )
 
-// An integer of up to 32 bits in its shortest form, see wire.lyr.
+// In k bytes the low k bits mark the width. The other 7k bits hold n.
+// Up to four bytes, 2^k * n + 2^(k - 1) fits in a word. For five, write
+// the low three bits of n with the mark, then the remaining 29 bits.
 let {pub} number : bytes -> u32 -> u32 :=
   | b n -> match n with
-    | _ when n < 128     -> byte b (2 * n + 1)
-    | _ when n < 16384   -> (
-      let _ := byte b (n % 64 * 4 + 2);
-      byte b (n / 64)
-    )
-    | _ when n < 2097152 -> (
-      let _ := byte b (n % 32 * 8 + 4);
-      fixed2 b (n / 32)
-    )
-    | _ when n < 268435456 -> (
-      let _ := byte b (n % 16 * 16 + 8);
-      let _ := fixed2 b (n / 16 % 65536);
-      byte b (n / 1048576)
-    )
+    | _ when n < 128       -> byte b (2 * n + 1)
+    | _ when n < 16384     -> fixed2 b (4 * n + 2)
+    | _ when n < 2097152   -> fixed3 b (8 * n + 4)
+    | _ when n < 268435456 -> fixed4 b (16 * n + 8)
     | _ -> (
       let _ := byte b (n % 8 * 32 + 16);
       fixed4 b (n / 8)
+    )
+
+// An opcode followed by two operand numbers. A short first operand
+// shares its store with the opcode and with the second if both fit.
+let {pub} pair : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b op x y -> match x < 128 with
+    | true  -> (
+      let first := op + 256 * (2 * x + 1);
+      match y < 128 with
+        | true  -> fixed3 b (first + 65536 * (2 * y + 1))
+        | false -> (
+          let _ := fixed2 b first;
+          number b y
+        )
+    )
+    | false -> (
+      let _ := byte b op;
+      let _ := number b x;
+      number b y
     )
 
 // How many bytes that takes.

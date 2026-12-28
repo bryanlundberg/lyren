@@ -234,6 +234,21 @@ leaves the slots free for types too. [Suite 85](../../tests/compiler/coda/wire/p
 checks the space and [suite 86](../../tests/compiler/coda/wire/README.md#the-way-back)
 puts the first of 65,536 constants last.
 
+The [sink](wire_sink.lyr) chooses the smallest width `k` from one to five
+bytes for which `n < 2^(7k)`. The low `k` bits of the encoding give its
+width. For one to four bytes, the little-endian word
+is `2^k * n + 2^(k-1)`. For five, the first byte takes three bits of
+`n` and the next four take the other 29. The sink checks room for each
+store. A three-byte store must work at the very end of the section.
+
+The [body](wire_bodies.lyr) reads two adjacent inputs as one word.
+It [numbers](wire_layout.lyr) each separately before testing their
+widths. A reference to a value counts back from the next value, while
+a literal names a constant. When each number is below 128, the opcode
+and both numbers take just three bytes. If only the first fits, it can
+still go with the opcode. [Suite 86](../../tests/compiler/coda/wire/sink.txt)
+checks each path at the end of the store.
+
 A module can be too large for its own reader. Each constant that an operand names becomes
 an instruction of the graph there, and 16,384 values are the most for a function. A pass
 shares literals and joins functions, so its new code can fit the graph and not the reader.

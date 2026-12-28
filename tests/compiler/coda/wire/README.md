@@ -78,6 +78,13 @@ v2 [cannot say](../../../../coda/graph/wire.md#the-way-back), and then a line sa
 | [kept.txt](kept.txt) | `NAME \| MODULE \| EDITS \| WITHOUT` | A module of builder.lyr that comes back from Wire v1 with the same bytes. WITHOUT is `-` or more edits, which take out what the graph does not keep |
 | [most.txt](most.txt) | `NAME \| WRITER \| REQUEST \| RESULT` | A module at a limit: `back`, `twice` for one that `optimize` does not take yet, or the refusal of `convert`. WRITER is [limits.lyr](../graph/limits.lyr) or [literals.lyr](literals.lyr) |
 
+[sink.lyr](sink.lyr) starts each write of [sink.txt](sink.txt) just before
+the end of the [store](../../../../coda/graph/wire_sink.lyr). A line gives
+the space left in bytes, zero and a number or an opcode and two operand
+numbers, then a bar and the expected hex bytes or `unsupported size`.
+Each width has a case that fits and one short by a byte. A byte in front
+of the write has to keep its value.
+
 A new module without a line in written.txt fails the suite, and so does a line with a weaker
 result than the one that holds. Most lines are `moved`: a literal of the text has several
 uses, none, or stands further up. [moved.lyr](moved.lyr) puts the literals in front of their

@@ -218,6 +218,10 @@ capture table to group candidates by arrow key.
 [`fn_candidates`](../tests/compiler/coda/next/closure_programs.txt) exercises
 collisions and partial applications added during the first pass.
 
+The [Wire v2 writer](../coda/graph/wire.md#the-way-back) packs short
+operand numbers with their opcode. [Suite 86](../tests/compiler/coda/wire/sink.txt)
+checks the bytes and the refusals at the end of the section store.
+
 The [Coda vocabulary](../coda/graph/vocabulary.lyr) gives each instruction
 the byte offset of its operands. Endings keep their last list in the
 same table. [Suite 3](../tests/compiler/coda/graph/README.md#operand-places)

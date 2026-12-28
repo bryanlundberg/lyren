@@ -136,40 +136,45 @@ let parameter : bytes -> u32 -> u32 -> u32 :=
       wire_entries.number b type |> wire_sink.number b
     )
 
+// Literals take no number here. Operations 1 through 17 all have two
+// inputs, one result and a wire byte fifteen above their operation.
 let instructions : bytes -> u32 -> u32 -> u32 -> u32 :=
   | b at stop next -> match at with
     | _ when at = stop -> next
-    | _ -> match code.is_literal b at with
-      | true  -> instructions b (code.after b at) stop next
-      | false -> (
-        let _ := instruction b at next;
+    | _ -> match code.operation b at with
+      | 0  -> instructions b (code.after_fixed b at) stop next
+      | 97 -> instructions b (code.after_fixed b at) stop next
+      | op when op - 1 < 17 -> (
+        let _ := pair b at (op + 15) next;
+        instructions b (at + 6) stop (next + 1)
+      )
+      | _ -> (
         let (behind, more) := code.step b at next;
+        let _ := instruction b at next behind;
         instructions b behind stop more
       )
 
-let instruction : bytes -> u32 -> u32 -> u32 :=
-  | b at next -> (
+let instruction : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b at next behind -> (
     let op := code.operation b at;
     match code.form b at with
       | words.literal -> 0
-      | words.pair    -> match op with
-        | 191 -> simple b at 42 next
-        | _   -> simple b at (op + 15) next
-      | words.single  -> simple b at (op + 15) next
+      | words.pair    -> pair b at 42 next
+      | words.single  -> simple b at behind (op + 15) next
       | words.acting  -> match op - 98 < 2 with
-        | true  -> on_vectors b at op next
-        | false -> simple b at (action_number op) next
+        | true  -> on_vectors b at op next behind
+        | false -> simple b at behind (action_number op) next
       | words.testing -> (
         let _ := prefixed b op;
         cells.load b (at + 2) |> wire_pool.write_feature b
       )
-      | words.joining -> simple b at (op + 63) next
+      | words.joining -> simple b at behind (op + 63) next
       | words.on_floats   -> (
         let _ := wire_sink.byte b (op + 2);
         let _ := match words.states_type op with
           | true  -> code.result_type b at |> wire_sink.byte b
           | false -> 0;
-        operands b (at + 2) (code.after b at) next
+        operands b (at + 2) behind next
       )
       | words.charging    -> (
         let _ := wire_sink.byte b (op + 82);
@@ -189,9 +194,9 @@ let instruction : bytes -> u32 -> u32 -> u32 :=
             let _ := wire_sink.byte b (op + 63);
             code.terms b at |> sink_terms.give b op
           );
-        operands b (at + 4) (code.after b at) next
+        operands b (at + 4) behind next
       )
-      | words.on_vectors -> on_vectors b at op next
+      | words.on_vectors -> on_vectors b at op next behind
       | words.formless   -> wire_deeds.instruction b at next
   )
 
@@ -202,8 +207,8 @@ let prefixed : bytes -> u32 -> u32 :=
     wire_numbers.of_operation op |> wire_sink.byte b
   )
 
-let on_vectors : bytes -> u32 -> u32 -> u32 -> u32 :=
-  | b at op next -> (
+let on_vectors : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b at op next behind -> (
     let _ := prefixed b op;
     let _ := match lanes.has_shape op with
       | true  -> code.shape b at |> wire_sink.byte b
@@ -213,7 +218,7 @@ let on_vectors : bytes -> u32 -> u32 -> u32 -> u32 :=
       | false -> 0;
     let first := code.first_vector b at;
     let _     := pairs b (at + 2) first;
-    operands b first (code.after b at) next
+    operands b first behind next
   )
 
 // Two bytes of a shuffle stand in one cell.
@@ -225,12 +230,24 @@ let pairs : bytes -> u32 -> u32 -> u32 :=
       pairs b (at + 2) stop
     )
 
-// An operation with nothing but its operands.
-let simple : bytes -> u32 -> u32 -> u32 -> u32 :=
+// Two adjacent input cells fit in one word. The only pair outside
+// operations 1 through 17 is mul_high_u, whose wire byte is 42.
+let pair : bytes -> u32 -> u32 -> u32 -> u32 :=
   | b at number next -> (
-    let _ := wire_sink.byte b number;
-    operands b (at + 2) (code.after b at) next
+    let inputs := cells.load4 b (at + 2);
+    let x      := wire_layout.operand b (inputs % 65536) next;
+    let y      := wire_layout.operand b (inputs / 65536) next;
+    wire_sink.pair b number x y
   )
+
+// An operation with nothing but its operands.
+let simple : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b at behind number next -> match behind - at with
+    | 6 -> pair b at number next
+    | _ -> (
+      let _ := wire_sink.byte b number;
+      operands b (at + 2) behind next
+    )
 
 // The number in the module of an operation on the memory or the streams.
 let action_number : u32 -> u32 :=
