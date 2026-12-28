@@ -197,7 +197,7 @@ let fuzz_native_room : bytes -> u32 -> [u32] -> fuzz_native_object :=
       let said := fuzz_native_number source 8 0;
       match fuzz_native_fits (buffer module) said with
         | true  -> fuzz_native_passes target (passes_for target) module
-        | false -> no_object (fuzz_moved (fuzz_native_asked texts))
+        | false -> fuzz_native_asked texts
     )
 
 // Whether the heap starts at said and the ballast still leaves its room there.
@@ -217,11 +217,16 @@ let has_constant : bytes -> u32 -> u32 -> bool :=
     | _                             -> has_constant module n (i + 1)
 
 // Where the heap of a module starts, which is asked of next_coda in JSON, since
-// only there does it stand in a place of its own, or 0.
-let fuzz_native_asked : [u32] -> u32 :=
+// only there does it stand in a place of its own.
+let fuzz_native_asked : [u32] -> fuzz_native_object :=
   | texts -> match ask "next_coda" "P" texts with
-    | stopped _       -> 0
-    | finished module -> fuzz_native_found module
+    | stopped verdict -> fuzz_native_without "next_coda" verdict
+    | finished module -> match fuzz_native_found module with
+      | 0     -> (
+        let line := literal "next_coda did not show where the heap starts.\n";
+        no_object (fuzz_broke (2, line))
+      )
+      | found -> no_object (fuzz_moved found)
 
 // The start of the heap in the JSON of a module: the number of the one block of
 // rt_req_alloc that has no input, has one constant and jumps. 0 if there is none.
@@ -232,7 +237,12 @@ let fuzz_native_found : u32 -> u32 :=
     let text := buffer module;
     let end  := length module;
     let at   := fuzz_native_seek text end "\"name\":\"rt_req_alloc\"" 0;
-    fuzz_native_constant module text end at
+    match at = end with
+      | true  -> 0
+      | false -> (
+        let stop := fuzz_native_seek text end "\"name\":\"" (at + 1);
+        fuzz_native_constant module text stop at
+      )
   )
 
 let fuzz_native_constant : u32 -> bytes -> u32 -> u32 -> u32 :=

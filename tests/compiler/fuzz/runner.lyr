@@ -192,22 +192,57 @@ let fuzz_both_answers : u32 -> u32 :=
     cat first next last
   )
 
-// One more literal moves the heap a little, and lyr fuzz fills what is left. A
-// literal of 2,048 bytes moves it past what the ballast can make up for, and
-// lyr fuzz says so and judges nothing.
+// A 128-byte literal crosses the 64-byte alignment of static texts and moves the
+// heap; lyr fuzz redraws for the new start so 36 boxes still fit and 50 still hit
+// oom. A 2,048-byte literal moves it past what the ballast can make up for, and lyr
+// fuzz refuses with a non-zero start and judges nothing.
 let fuzz_moved : u32 -> u32 :=
   | copy -> (
     let word  := literal "0123456789abcdef";
-    let _     := fuzz_stand_in copy (fuzz_longer word);
+    let small := fuzz_doubled word 3;
+    let _     := fuzz_stand_in copy (fuzz_longer_held small "36");
     let _     := fuzz_fits copy "lyr fuzz did not follow a moved heap.\n";
+    let _     := fuzz_stand_in copy (fuzz_longer_held small "50");
+    let _     := fuzz_moved_oom copy;
     let long  := fuzz_doubled word 7;
     let _     := fuzz_stand_in copy (fuzz_longer long);
     let code  := fuzz_lyr (under copy "lyr") "\tfuzz\tnative\t--seed\t7\t--runs\t3";
     let _     := ensure (code = 1) "lyr fuzz judged a heap that it cannot fill.\n";
     let told  := ", and the ballast of lyren/fuzz/program.lyr leaves ";
+    let zero  := "starts the heap of this program at 0,";
     let said  := stream 2;
     let found := fuzz_somewhere (buffer said) (length said) told 0;
+    let _     := match fuzz_somewhere (buffer said) (length said) zero 0 with
+      | true  -> fail "Moved-heap refusal reported address zero.\n"
+      | false -> 0;
     ensure found "lyr fuzz refused a moved heap in other words.\n"
+  )
+
+// With 50 boxes after a small heap move, lyr fuzz prints no tally, reports oom
+// on stderr, and saves a redrawn program whose // heap header moved past 38848.
+let fuzz_moved_oom : u32 -> u32 :=
+  | copy -> (
+    let oom   := fuzz_lyr (under copy "lyr") "\tfuzz\tnative\t--seed\t7\t--runs\t1";
+    let _     := ensure (oom = 1) "Moved heap kept too much free room.\n";
+    let _     := ensure (length (stream 1) = 0) "lyr fuzz printed a tally on oom.\n";
+    let err   := stream 2;
+    let ok    := fuzz_somewhere (buffer err) (length err) "main failed with oom\n" 0;
+    let _     := ensure ok "Moved-heap failure did not report oom.\n";
+    let saved := file (literal ".work/fuzz/native/7.lyr");
+    let hdr   := fuzz_somewhere (buffer saved) (length saved) "// heap " 0;
+    let _     := ensure hdr "Saved program lacks a // heap header.\n";
+    match fuzz_somewhere (buffer saved) (length saved) "// heap 38848\n" 0 with
+      | true  -> fail "Small-move test did not move the heap.\n"
+      | false -> 0
+  )
+
+// The generator in real_program with held boxes and an extra literal of `word`.
+let fuzz_longer_held : u32 -> bytes -> u32 :=
+  | word held -> (
+    let head := fuzz_holding held;
+    let decl := literal "printf '%s' 'let more : () -> () ";
+    let body := literal "/ log :=\n  | () -> log \"";
+    cat (append head decl) body (append word (literal "\"\n'\n"))
   )
 
 // The generator in real_program and one more declaration, with a literal that
