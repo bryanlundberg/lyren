@@ -33,8 +33,9 @@ function whose check has ended gives its result from what its arguments tell, so
 `map (| (id := _, level := l) -> l) (keep p rules)`, and so does a call of a local
 function without type parameters of its own, as `pick rules` for `pick := keep p`. A
 clause value among the arguments of such a call gives what its body makes by the name
-of a record, as `| (id := i, level := l) -> scored (...)` gives a `scored`, see
-[INF.APP.127–133, 139 and 140](../.x/tests/inference/application/calls.lyr). Only those
+of a record, as `| (id := i, level := l) -> scored (...)` gives a `scored`, and the
+name of such a function has its type, as `to_scored` in `map to_scored rules`, see
+[INF.APP.127–133 and 139–142](../.x/tests/inference/application/calls.lyr). Only those
 calls, constructors and type names are read, and the body no further, so no function
 is checked before its first use.
 No move and no loan goes back with it. If the input expects a declared sum,
