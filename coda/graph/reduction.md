@@ -1,4 +1,4 @@
-# Integer reductions in Wire v1
+# Integer reductions
 
 The [optimizer](README.md#optimize-a-module) recomputes the conditions from
 the checked graph. The verifier checks every new body. The [pass cases](../../tests/compiler/coda/graph/README.md#passes)

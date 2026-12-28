@@ -100,12 +100,12 @@ with POWER8 (Power ISA 2.07) `l{b,h,w,d}arx`/`st{b,h,w,d}cx.`, `lwsync` and `syn
 [streams.lyr](../../machine/streams.lyr) provides `read`, `write`, `send` and `stop`
 (with `send` validating `[address, address + count]` in 64-bit arithmetic before calling
 Linux `write` with `CR0.SO` error negation, and `stop` flushing buffered output before
-exiting with the low byte of its status). [bridges.lyr](bridges.lyr) binds `["linux",n]`
+exiting with the low byte of its status). [bridges.lyr](bridges.lyr) binds `linux n`
 system calls (number in r0, inputs in r3 to r8, result in r3 with `CR0.SO` error negation
 from `encoder.system_call`), [services.lyr](services.lyr) implements the four
-`["start",service]`
+`start`
 [services of the process](../../graph/imports.md#services-of-the-process), and
-[linked.lyr](linked.lyr) lowers `["c",symbol]` imports to PowerPC64 ELFv2 relocatable
+[linked.lyr](linked.lyr) lowers `c "symbol"` imports to PowerPC64 ELFv2 relocatable
 object files (`e_flags = 2`, global and local `main` entry points with `.TOC.`
 relocations, `R_PPC64_REL24` on `bl 0; nop`, 32-byte ELFv2 header with TOC save at
 `24(r1)`, C runtime stack switching, FPSCR save/restore with `mffs`/`mtfsf`, and ELFv2

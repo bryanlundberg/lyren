@@ -10,7 +10,7 @@ for 32 and 64, but some are still [open](#not-yet). The
 kernel accepts them. No build runs these files, and no pass reads them.
 
 A proof is about the numbers that [words.lyr](words.lyr) gives to an operation. That
-these are the ones of [Wire v1](../graph/README.md#instructions) is for a reader to
+these are the ones of [Coda](../graph/README.md#instructions) is for a reader to
 compare, against [number.lyr](../graph/number.lyr) for example. Whether a pass finds the
 operands and asks for every condition is the work of its tests.
 

@@ -54,7 +54,7 @@ as seen from outside:
 
 ```sh
 lyr build //coda/ownership:pair --profile release
-cat before.json after.cw | .work/release/coda+ownership/pair
+cat before.cw after.cw | .work/release/coda+ownership/pair
 ```
 
 A module of Wire v1 ends with its line, and one of Wire v2 with its last byte. Both can be in

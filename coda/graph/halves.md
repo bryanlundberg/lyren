@@ -1,6 +1,6 @@
 # Words of 32 bits
 
-[Wire v1](README.md) · [Processors](../arch/README.md)
+[Coda graphs](README.md) · [Processors](../arch/README.md)
 
 A processor with registers of 32 bits has no place for an `i64`. `//coda/graph:narrow` writes a
 module again without any: each `i64` becomes two `i32`, the low half and then the high
@@ -9,7 +9,7 @@ no case for them.
 
 ```sh
 lyr build //coda/graph:narrow --profile release
-"$P/narrow" < module.json > narrow.json
+"$P/narrow" < module.cw > narrow.cw
 ```
 
 The other targets do not use this tool and carry nothing of it.
@@ -60,7 +60,7 @@ them. [helpers.lyr](helpers.lyr) writes them.
 
 | Function | Contents |
 | --- | --- |
-| `product_i64` | Four products of 16 by 16 bits for the low halves, and two for the others. Wire v1 has no operation for the upper half of a product of words |
+| `product_i64` | Four products of 16 by 16 bits for the low halves, and two for the others. Coda has no operation for the upper half of a product of `i32` words |
 | `quotient_u64` | One division if both numbers have 32 bits, and else 64 turns that give one bit each. The result is the quotient and the remainder |
 | `quotient_i64` | The same for numbers with a sign |
 

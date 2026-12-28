@@ -1,16 +1,17 @@
 # Components
 
-[Coda](../README.md) · [Wire v1](../graph/README.md) · [WebAssembly](../graph/README.md#compile-a-module)
+[Coda](../README.md) · [Coda graphs](../graph/README.md) · [WebAssembly](../graph/README.md#compile-a-module)
 
 `//coda/component:compile_component` reads a world of
-[WIT](https://component-model.bytecodealliance.org/design/wit.html) and a module of Wire v1
+[WIT](https://component-model.bytecodealliance.org/design/wit.html) and a [module](../graph/README.md)
 and writes a component of the Component Model. It needs no adapter and no other tool. The
 world says what the host may call, so only that and what it reaches stays in the output.
 
 ```sh
 lyr build //coda/component:compile_component --profile release
+lyr build //coda/graph:coda_asm --profile release
 W=tests/compiler/coda/component/worlds M=tests/compiler/coda/graph/modules
-cat "$W/parts.wit" "$M/shown.json" |
+.work/release/coda+graph/coda_asm < "$M/shown.coda" | cat "$W/parts.wit" - |
     .work/release/coda+component/compile_component > .work/parts.wasm
 wasm-tools component wit .work/parts.wasm
 wasmtime run --invoke 'chosen(1, 5)' .work/parts.wasm
@@ -35,7 +36,7 @@ world sums {
 | Part | Meaning |
 | --- | --- |
 | `export NAME: func(...)` | The function `NAME` of the module, with `_` for each `-`. The module has to export it |
-| `import NAME: func(...)` | The import `["wasm","$root","NAME"]` of the module, with the `-` |
+| `import NAME: func(...)` | The import `wasm "$root" "NAME"` of the module, with the `-` |
 | `import wasi:cli/stdin@0.2.N`, `import wasi:cli/stdout@0.2.N` | What `read` and `write` use |
 | `export wasi:cli/run@0.2.N` | `main : () -> ()` of the module. It says that all went well unless it traps |
 

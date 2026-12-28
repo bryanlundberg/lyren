@@ -57,7 +57,7 @@ for inserting a check do not license assuming its success here. In particular,
 
 [Lines 740–762][cleanup] revisit the graph for opportunities exposed by
 inlining. A reachable trap still matters even when no value returns.
-[Wire v1 switches](../graph/README.md#endings) always have a default.
+[Coda switches](../graph/README.md#endings) always have a default.
 
 | Line | MIR site | Plan and precondition | Evidence or gap | Candidate test |
 | --- | --- | --- | --- | --- |

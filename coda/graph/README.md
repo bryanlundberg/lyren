@@ -51,121 +51,128 @@ A block comes after every block that dominates it. See the
 [run](#run-a-module), [compile](#compile-a-module) and
 [optimize](#optimize-a-module) this module.
 
-## Wire v1
-
-The tools still read Wire v1. The tables below use its JSON spellings.
-See the [text notation](../.x/spec/wire-v2-text.md#7-instructions-and-terminators)
-for the corresponding Wire v2 operations and the
-[extension profiles](../.x/spec/extensions.md) for the support each requires.
-
-Extensions to Wire v1 keep the version number and the meaning of existing
-modules. An older reader refuses `send`, `stop`, the
-[wide accesses](#actions), [floats](floats.md), [references](references.md), [atomic
-forms](atomics.md) and [threads](threads.md) with `P8`, a memory of more than 255 pages
-with `P9`, and [start data](data.md) and [imports](imports.md) with `P4`.
-
 ## Form
 
-Wire v1 uses JSON with one closed schema. Fields have a fixed order, as in
-[the original loop](../examples/sum.json), so a reader needs only one byte of
-lookahead. All of them have to be there. Only `memory`
-and `room` can be left out, by a module without [actions](#actions) that need them, and
-[`data`](data.md) and [`imports`](imports.md). Numbers are integers without fraction or exponent. Strings hold no
-escapes, since no name needs one.
+A module is `coda 2 {`, its declarations and `}`. The
+[text notation](../.x/spec/wire-v2-text.md) has all of its rules, and this part says what
+a module can do. Declarations stand in this order, each kind left out if there is none:
+
+```text
+coda 2 {
+  memory PAGES
+  room BYTES
+  type #0 := TYPE
+  data ADDRESS = x"BYTES"
+  imp @NAME = ORIGIN (INPUTS) → RESULTS !REACH
+  export @NAME
+  @NAME(%0: TYPE, ...) → RESULTS {
+  ^0:
+    ...
+  }
+}
+```
+
+`memory` and `room` are for the [actions](#actions) that need them. See [start
+data](data.md) for `data` and [imports](imports.md) for `imp`. A `type` line names a
+type that the module uses more than once, such as a [signature](references.md).
 
 - A name matches `^[a-z][a-z_0-9]{0,95}$`. Functions have distinct names.
   Exports are a nonempty list of distinct functions of the module.
-- A function has a list of result types and at least one block. Its inputs
-  are the inputs of block 0, which no edge may lead to. It can [need features](features.md).
-- A block has a list of input types, a list of instructions and an ending.
+- A function has a result type, several as in `→ (i32, i32)`, or none as in `→ ()`, and
+  at least one block. Its parameters are the inputs of block `^0`, which no edge may lead
+  to. It can [need features](features.md).
+- A block has a label with its inputs, as in `^1(%1: i32, %2: i32):`, its instructions
+  one to a line, and an ending.
 - A type is `i32` or `i64`, a word of 32 or 64 bits, a [float](floats.md), `f32` or `f64`,
-  or the signature of a [reference](references.md), `["fn",[inputs],[results]]`. No
-  instruction has a signed or an unsigned type. The operations that differ say which they
-  mean. Narrower numbers live in an `i32`.
+  a [vector](vectors.md), `v128`, or the signature of a [reference](references.md), such
+  as `fn(i32) → i32`. No instruction has a signed or an unsigned type. The operations
+  that differ say which they mean. Narrower numbers live in an `i32`.
 
 ### Values
 
 Values are numbered from zero through the whole function in the order of the text: the
-inputs of block 0, the results of its instructions one after the other, the inputs of
-block 1, and so on. A call defines as many values as its function has results. Some
-[actions](#actions) define none. Every other instruction defines one.
+parameters, the results of the instructions of block `^0` one after the other, the inputs
+of block `^1`, and so on. A call defines as many values as its function has results. Some
+[actions](#actions) define none. Every other instruction defines one. A name can stand in
+place of a number, as in [this loop](../../tests/compiler/coda/wire/text/names.coda). A
+number has to be the one that the value gets (T6).
 
-An operand is the number of an earlier value. The value also has to be visible: it
-belongs to the same block or to one that dominates it, which means that every path from
-block 0 passes through it. A block that no path reaches is checked like any other, and
-sees only its own values. So blocks stand behind those that dominate them, and an
-operand is known to be computed whenever it is used.
+An operand is an earlier value or a literal such as `7:i32` or `-1:i64`, which gets no
+number. A decimal literal is a signed number and a hexadecimal one such as `0xffffffff:i32`
+gives the bits. One out of the range of its type is T5. The value of an operand has to be
+visible: it belongs to the same block or to one that dominates it, which means that every
+path from block `^0` passes through it. A block that no path reaches is checked like any
+other, and sees only its own values. So blocks stand behind those that dominate them, and
+an operand is known to be computed whenever it is used.
 
 ### Instructions
 
+The text below writes `%r :=` for one result. Every operator also has a spelling in
+[ASCII](../.x/spec/wire-v2-text.md#4-canonical-unicode-symbols-and-ascii-input-aliases),
+such as `*` for `×`.
+
 | Instruction | Inputs | Result |
 | --- | --- | --- |
-| `["const","i32",n]` | | The word of n, from -2147483648 to 2147483647 |
-| `["const","i64",low,high]` | | The word with these halves, each written as for `i32` |
-| `["add",a,b]`, `sub`, `mul` | Two words of one type | The result modulo 2^32 or 2^64 |
-| `["mul_high_u",a,b]` | Two i64 | The upper 64 bits of the whole product, which has 128, of numbers without a sign |
-| `["div_u",a,b]`, `rem_u` | Two words of one type | Quotient and remainder of unsigned numbers |
-| `["div_s",a,b]`, `rem_s` | Two words of one type | The same for signed numbers, rounded toward zero |
-| `["and",a,b]`, `or`, `xor` | Two words of one type | The operation on each bit |
-| `["shl",a,b]`, `shr_u`, `shr_s` | Two words of one type | a shifted by b modulo the width. `shr_s` copies the sign bit |
-| `["eq",a,b]`, `ne`, `lt_u`, `lt_s` | Two words of one type | 1 or 0 as an `i32` |
-| `["wrap",a]` | An `i64` | Its low half as an `i32` |
-| `["extend_u",a]`, `extend_s` | An `i32` | The same unsigned or signed number as an `i64` |
-| `fadd`, `feq`, `to_s` and thirteen more, `splat`, `lane`, `vadd` and twenty-three more | | The operations on [floats](floats.md) and on [vectors](vectors.md) |
-| `["call",f,a...]` | The inputs of f, which can be an [import](imports.md) | The results of f |
-| `["ref",f]` | | A [reference](references.md) to the function f |
-| `["feature",name]` | | An `i32`, 1 if the processor has this [feature](features.md) |
-| `["call_ref",r,a...]` | A reference and the inputs of its function | The results of its function |
-
-An `i64` is written as two halves because a JSON reader that keeps
-numbers in doubles would round it.
+| `%r := a + b`, `-`, `×` | Two words of one type | The result modulo 2^32 or 2^64 |
+| `%r := a mul_high_u b` | Two i64 | The upper 64 bits of the whole product, which has 128, of numbers without a sign |
+| `%r := a ÷u b`, `remu` | Two words of one type | Quotient and remainder of unsigned numbers |
+| `%r := a ÷s b`, `rems` | Two words of one type | The same for signed numbers, rounded toward zero |
+| `%r := a & b`, `\|`, `⊕` | Two words of one type | And, or and exclusive or of each bit |
+| `%r := a ≪ b`, `≫u`, `≫s` | Two words of one type | a shifted by b modulo the width. `≫s` copies the sign bit |
+| `%r := a = b`, `≠`, `<u`, `<s` | Two words of one type | 1 or 0 as an `i32` |
+| `%r := wrap a` | An `i64` | Its low half as an `i32` |
+| `%r := zext a`, `sext` | An `i32` | The same unsigned or signed number as an `i64` |
+| `+.`, `=.`, `f2s.i32` and thirteen more, `splat`, `lane`, `vadd` and twenty-three more | | The operations on [floats](floats.md) and on [vectors](vectors.md) |
+| `%r := @f(a, ...)` | The inputs of f, which can be an [import](imports.md) | The results of f |
+| `%r := &@f` | | A [reference](references.md) to the function f |
+| `%r := cpu(x64.avx2)` | | An `i32`, 1 if the processor has this [feature](features.md) |
+| `%r := (%f)(a, ...)` | A reference and the inputs of its function | The results of its function |
 
 ### Actions
 
 An action reads or changes something beside the values. Its inputs and results are `i32`,
-except for the word of `load64` and `store64`. Addresses and counts are read without a sign.
+except for the word of `ld64` and `st64`. Addresses and counts are read without a sign.
 
 | Action | Inputs | Result and effect |
 | --- | --- | --- |
-| `["load8",a]` | An address | The byte there, from 0 to 255 |
-| `["load16",a]` | An address | The two bytes from there on as a number from 0 to 65535, the lowest one first |
-| `["load32",a]` | An address | The word of four bytes from there on, the lowest one first |
-| `["load64",a]` | An address | The `i64` of eight bytes from there on, the lowest one first |
-| `["store8",a,b]` | An address and a word | No result. Writes the low byte of b |
-| `["store16",a,b]` | An address and a word | No result. Writes the two low bytes of b, the lowest one first |
-| `["store32",a,b]` | An address and a word | No result. Writes the four bytes of b, the lowest one first |
-| `["store64",a,b]` | An address and an `i64` | No result. Writes the eight bytes of b, the lowest one first |
-| `["copy",a,b,n]` | Two addresses and a count | No result. Writes the n bytes from b on to a and behind it, as if all were read before the first is written |
-| `["fill",a,b,n]` | An address, a word and a count | No result. Writes the low byte of b n times from a on |
-| `["read"]` | | The next byte of the input, or -1 at its end |
-| `["write",a]` | A word | No result. Adds the low byte of a to the output |
-| `["send",s,a,n]` | The number of a stream, an address and a count | Gives the n bytes from the address on to the stream, behind all that `write` has added, and traps if one of them is outside of the memory. With a count of 0 the address can be the first one behind it. The result is how many of them the system took, or a number below 0 |
-| `["check",a]` | A word | No result. Traps if a is 0 |
-| `["spend",n]` | | No result. Takes n units from the budget of the run, from 0 to 2147483647 |
-| `["enter",n]` | | No result. Takes n bytes of the room for frames, and traps if fewer are left |
-| `["leave",n]` | | No result. Gives n bytes back |
-| `["room"]` | | How many bytes are left |
-| `["stop",a]` | A word | No result. Ends the run with the low byte of a as its status. A producer puts `trap` behind it |
-| `atomic_load`, `atomic_store`, `atomic_rmw`, `atomic_cas`, `fence`, `load128`, `store128` | | The [atomic forms](atomics.md), and the accesses to [vectors](vectors.md) |
-| `spawn`, `join` | | The start and the end of a [thread](threads.md) |
+| `%r := ld8 [a]` | An address | The byte there, from 0 to 255 |
+| `%r := ld16 [a]` | An address | The two bytes from there on as a number from 0 to 65535, the lowest one first |
+| `%r := ld32 [a]` | An address | The word of four bytes from there on, the lowest one first |
+| `%r := ld64 [a]` | An address | The `i64` of eight bytes from there on, the lowest one first |
+| `st8 [a], b` | An address and a word | No result. Writes the low byte of b |
+| `st16 [a], b` | An address and a word | No result. Writes the two low bytes of b, the lowest one first |
+| `st32 [a], b` | An address and a word | No result. Writes the four bytes of b, the lowest one first |
+| `st64 [a], b` | An address and an `i64` | No result. Writes the eight bytes of b, the lowest one first |
+| `mcpy [a], [b], n` | Two addresses and a count | No result. Writes the n bytes from b on to a and behind it, as if all were read before the first is written |
+| `mfill [a], b, n` | An address, a word and a count | No result. Writes the low byte of b n times from a on |
+| `%r := read` | | The next byte of the input, or -1 at its end |
+| `write a` | A word | No result. Adds the low byte of a to the output |
+| `%r := send s, [a], n` | The number of a stream, an address and a count | Gives the n bytes from the address on to the stream, behind all that `write` has added, and traps if one of them is outside of the memory. With a count of 0 the address can be the first one behind it. The result is how many of them the system took, or a number below 0 |
+| `chk a` | A word | No result. Traps if a is 0 |
+| `spend n` | | No result. Takes n units from the budget of the run, from 0 to 2147483647 |
+| `enter n` | | No result. Takes n bytes of the room for frames, and traps if fewer are left |
+| `leave n` | | No result. Gives n bytes back |
+| `%r := room` | | How many bytes are left |
+| `stop a` | A word | No result. Ends the run with the low byte of a as its status. A producer puts `⊥` behind it |
+| `ald`, `ast`, `armw`, `acas`, `fence`, `ld128`, `st128` | | The [atomic forms](atomics.md), and the accesses to [vectors](vectors.md) |
+| `spawn`, `join`, `wait`, `wake` | | The start, the end and the sleep of a [thread](threads.md) |
 
 Every [Linux](../system/README.md#linux) lowerer, [aarch64 macOS](../arch/aarch64/README.md)
 and the interpreter have `send` and `stop`. The [board](../arch/thumbv7m/README.md) lowerer
 and the compiler for WebAssembly refuse them as `unsupported instruction`. The
 interpreter, the [compilers for WebAssembly](#compile-a-module) and
-all [lowerers](../machine/README.md#ranges-of-the-memory) have `load16`, `load64`,
-`store16`, `store64`, `copy` and `fill`. A program for a board has no `i64`, and
-[narrow](halves.md) writes `load64` and `store64` with accesses of four bytes. The six
+all [lowerers](../machine/README.md#ranges-of-the-memory) have `ld16`, `ld64`,
+`st16`, `st64`, `mcpy` and `mfill`. A program for a board has no `i64`, and
+[narrow](halves.md) writes `ld64` and `st64` with accesses of four bytes. The six
 are the first part of the [profile F0](../.x/spec/extensions.md#f0).
 
-`copy` and `fill` trap if one of their bytes lies outside of the memory, and then they have
-written nothing. With a count of 0 an address can be the first one behind the memory, as
-for `send`.
+`mcpy` and `mfill` trap if one of their bytes lies outside of the memory, and then they
+have written nothing. With a count of 0 an address can be the first one behind the memory,
+as for `send`.
 
-A module that loads, stores, copies, fills or sends says how much memory it needs, in
-pages of 65,536 bytes. One with `enter`, `leave` or `room` says how many bytes of room
-its frames have together, from 1 to 2147483647. In Wire v1 the fields `memory`
-and `room` stand in this order behind the version.
+A module that loads, stores, copies, fills or sends says how much memory it needs, with
+`memory PAGES` in pages of 65,536 bytes. One with `enter`, `leave` or `room` says how many
+bytes of room its frames have together, with `room BYTES` from 1 to 2147483647.
 
 [Try a load and store](../examples/README.md#memory-bounds) at the last
 byte of two pages and at the first address outside them.
@@ -174,15 +181,15 @@ byte of two pages and at the first address outside them.
 
 | Ending | Effect |
 | --- | --- |
-| `["return",a...]` | Leave the function with its results |
-| `["jump",[block,a...]]` | Continue in the block with these inputs |
-| `["switch",a,[[n,block,a...]...],[block,a...]]` | Compare the `i32` a with each n and take that edge, or the last edge if none is equal |
-| `["tail",f,a...]` | Leave the function and call f in its place, which has the same results |
-| `["tail_ref",r,a...]` | The same through a [reference](references.md) r |
-| `["trap"]` | Stop the run |
+| `← a, ...` | Leave the function with its results |
+| `→ ^b(a, ...)` | Continue in block `^b` with these inputs |
+| `? a { n ↦ ^b(x), ..., _ ↦ ^c(y) }` | Compare the `i32` a with each n and take that edge, or the edge of `_` if none is equal |
+| `⇒ @f(a, ...)` | Leave the function and call f in its place, which has the same results |
+| `⇒ (%r)(a, ...)` | The same through a [reference](references.md) `%r` |
+| `⊥` | Trap, which stops the run |
 
 A switch has at least one case, and its cases ascend as signed numbers, so
-no two are equal. It always has the last edge, so there is no value
+no two are equal. It always has the edge of `_`, so there is no value
 without an edge. An unwanted value goes to a block that traps.
 
 ## Nothing is undefined
@@ -207,12 +214,12 @@ others and no ending that claims it is never reached. The rule also
 [lists](../optimizations/rule.md#what-coda-cannot-say) what has no encoding and why.
 
 So a pass may use only what the module shows or what a checked fact says, and otherwise
-it keeps the check. Facts will be lists beside `results` and `blocks` that name
-functions and values by their numbers, so instructions need no new form. A reader must
-be able to check a fact again. It refuses a field that it does not know (P4), and so
-does this one, since no kind of fact is defined yet.
+it keeps the check. Facts will name functions and values by their numbers, so
+instructions need no new form. A reader must be able to check a fact again. No kind of
+fact is defined yet, so the format has no place for one, and a reader refuses what it
+does not know.
 
-A guess, such as one from a profile, is a `switch` that tests it. One edge
+A guess, such as one from a profile, is a switch that tests it. One edge
 leads to the version for the guess and the other to the ordinary code.
 
 ## Refusals
@@ -229,23 +236,6 @@ Expect `D1@8`. Byte 8 is the first missing byte. Give the verifier the
 complete file again to see it succeed. [Wire v2 decoding errors](wire.md#answers)
 start with `D`. The [assembler](asm.md#answers) reports text errors with `T`.
 
-For Wire v1 the reader checks the JSON first and stops at the first fault.
-The number after `@` counts the bytes before the one at which it stands.
-
-| Code | Reason |
-| --- | --- |
-| P1 | Malformed input |
-| P2 | A string that is not a name |
-| P3 | A number outside the signed 32-bit range, or a charge or room of more than 2147483647 |
-| P4 | A missing, unknown or misplaced field, or another version |
-| P5 | A second function or export of one name, or at the end a name without a function |
-| P6 | More than 128 types or operands in one list |
-| P7 | A block or value number above 65,535 |
-| P8 | An unknown type, instruction, ending or [feature](features.md), or an empty list of start data, of imports or of needs |
-| P9 | A limit of the table below, or one for [signatures](references.md#limits) |
-| P10 | A segment of start data that begins before the end of the one before or leaves the memory |
-| P11 to P14 | A result, a length or a system call that an [import](imports.md#refusals) cannot have, and the number of a lane or a byte that no [vector](vectors.md#instructions) has |
-
 Then the graph is checked, one function after the other. A refusal such as `G2@sum.3.1`
 names the function, the block and the instruction, where the ending counts as the
 instruction after the last one. The offsets of the text play no part, so passes can
@@ -261,7 +251,7 @@ refusal is `G7@data`, and it comes first. [Imports](imports.md#refusals) and the
 | G4 | An edge leads to no block or to block 0 |
 | G5 | A case of a switch is not greater than the one before it |
 | G6 | A tail call to a function or a reference with other results, or to an import |
-| G7 | A load, a store, an [atomic form](atomics.md#refusals), a `copy`, a `fill` or a `send` in a module without memory, or `enter`, `leave` or `room` in one without room. Also start data without memory |
+| G7 | A load, a store, an [atomic form](atomics.md#refusals), an `mcpy`, an `mfill` or a `send` in a module without memory, or `enter`, `leave` or `room` in one without room. Also start data without memory |
 | G9 | More than 16,384 values, a block with more than 65,535 instructions, or a reference with one [signature](references.md#limits) too many |
 | G10 | A [reference](references.md#refusals) to an import, or in the inputs or results of an export |
 | G11 | An [order](atomics.md#orders) that an atomic form does not permit. This comes before a missing memory |
@@ -309,6 +299,10 @@ program of C0 that looks like this one. The [optimizer](#size-of-a-request) take
 it does more for each unit. A lowerer can take [several runs](../machine/README.md#several-runs),
 but each of them reads the whole module.
 
+## Wire v1
+
+The tools still read [Wire v1](wire-v1.md), a JSON form of the same modules.
+
 ## Run a module
 
 The [reference interpreter](run.lyr) defines what each instruction does. It
@@ -317,7 +311,7 @@ module, which it verifies first. Inputs are signed decimal numbers, and an
 `i64` is written as its low and its high half. Put program input immediately
 after the last byte of a `.cw` module, as in
 [reverse](../examples/README.md#program-input).
-Wire v1 needs a line break between the JSON and the program input.
+A module of Wire v1 needs a line break between the JSON and the program input.
 
 ```bash
 { echo '23 sum 5'; cat "$D/sum.cw"; } | "$P/evaluate"
@@ -328,12 +322,12 @@ The [loop above](#wire-v2) prints `return 15` with 23 units and
 `inconclusive fuel` with 22. Count one initial jump, six switches,
 five pairs of additions, five jumps back and one return. Each instruction
 or block ending costs one unit. The [constant operands](wire.md#the-graph-of-a-module)
-cost none. The equivalent Wire v1 run takes 29 because it executes a
-`const` for zero once and another for minus one five times.
+cost none.
 
 The budget of a module that [spends units](#actions) is 4,294,967,295. A smaller
 one stands behind the fuel, as in `100/40 main`. A [feature](features.md#who-answers) of the
-processor stands behind both, as in `100+x86_64.avx2 main`. What the module writes comes
+processor stands behind both, as in `100+x86_64.avx2 main`. A request spells it so, and
+not `x64.avx2` as a module does. What the module writes comes
 first in the output and ends with a line break. The answer follows, and then a
 line such as `spent 40` if the module has spent any units.
 
@@ -364,13 +358,13 @@ spent. A run has 3,000,000 steps less two for each unit of work for the module.
 | Transition | Steps |
 | --- | --- |
 | Most of them | 1 |
-| `and`, `or`, `xor` | 2 for `i32` and 3 for `i64`. The same in an [`atomic_rmw`](atomics.md) |
+| `&`, `\|`, `⊕` | 2 for `i32` and 3 for `i64`. The same in an [`armw`](atomics.md) |
 | A division of `i64` words | 9 |
 | An operation on floats | [1 to 8](floats.md#in-the-interpreter) |
 | An edge or a tail call | 1, and 1 for each value that it passes |
 | A call or a return | 1, and 1 for every two values. The same for a call through a [reference](references.md) |
 | `send` | 1, and 1 for each byte |
-| `copy`, `fill` | 1, and 1 for every 32 bytes, or a part of 32 |
+| `mcpy`, `mfill` | 1, and 1 for every 32 bytes, or a part of 32 |
 | A switch | As its edge, and 1 for every five cases, or a part of five, that it passes over after the first |
 
 ## Compile a module
@@ -398,11 +392,11 @@ Actions and charges add only the WebAssembly sections that a module needs:
 - A module with `memory` gets one memory whose minimum and maximum are its
   page count, exported as `memory` unless an export of the module already
   has that name. Each load and store emits the one of its width, such as
-  `i32.load16_u` or `i64.store`, with alignment 1. `copy` and `fill` emit
+  `i32.load16_u` or `i64.store`, with alignment 1. `mcpy` and `mfill` emit
   `memory.copy` and `memory.fill`, which check before they write.
 - [Start data](data.md) becomes a data section with an active segment for each of its
   own. An engine can have a limit for their number, such as 100,000.
-- `check` leads to an `unreachable` for the opposite of its test. The engine makes
+- `chk` leads to an `unreachable` for the opposite of its test. The engine makes
   [some of them itself](webassembly.md#checks-that-the-engine-makes).
 - `read` and `write` import `env.read: () -> i32` and `env.write: (i32) -> ()`
   only when used, shifting every defined function index in calls, tail calls
@@ -441,7 +435,7 @@ the interpreter says `inconclusive room`, an engine traps or stops at another de
 [wasi_main.lyr](wasi_main.lyr) (`//coda/graph:compile_wasi`) compiles a module
 with an exported `main : () -> ()` to a WASI Preview 1 command module. It
 exports `_start`, `memory` and the module's exports, imports `fd_read` and `fd_write` when
-used, and binds the F0 `["start", ...]` [services](imports.md#services-of-the-process), which
+used, and binds the F0 `start` [services](imports.md#services-of-the-process), which
 [need a page](webassembly.md#what-a-host-needs-in-the-memory) of their own. With the line
 `adapter` in front of the module an adapter can add 15 pages. It refuses `unsupported missing
 main`, `unsupported main signature` or `unsupported memory export`, and requires WASI Preview 1
@@ -451,7 +445,8 @@ needs no adapter.
 ## Optimize a module
 
 [optimize_main.lyr](optimize_main.lyr) verifies a module, runs passes over it and writes
-the result as a module, [in the format](wire.md#the-way-back) of its input. The first line
+the result as a module, [in the format](wire.md#the-way-back) of its input: `.cw` for
+`.cw`. The first line
 has the word `write` and then the passes in their order. With `report` it prints what they
 did. With `some` it runs as many of them as [fit](#size-of-a-request).
 
@@ -467,7 +462,7 @@ report reads `cells 45 45`. For a call that disappears, see
 
 | Pass | What it does | Rows of the [plan](../optimizations/values.md) |
 | --- | --- | --- |
-| `fold` | Computes operations on literals. Replaces one that always gives an input or the same number, such as `x * 1` or `x - x`. Cancels [offsets](../../tests/compiler/coda/graph/modules/offsets.coda) in `(x + y) - y` and `(x - y) + y` with either order of the addition, even when the word wraps. Takes away [halves](shorter.md#halves-of-a-word) of a word that meet again, and a [`bits` and a `from_bits`](shorter.md#floats-that-a-block-gets) that undo each other. A switch on a literal becomes a jump. Finds tests with a [shorter form](shorter.md) | S1, S2 |
+| `fold` | Computes operations on literals. Replaces one that always gives an input or the same number, such as `x × 1` or `x - x`. Cancels [offsets](../../tests/compiler/coda/graph/modules/offsets.coda) in `(x + y) - y` and `(x - y) + y` with either order of the addition, even when the word wraps. Takes away [halves](shorter.md#halves-of-a-word) of a word that meet again, and a [`bits` and an `fbits`](shorter.md#floats-that-a-block-gets) that undo each other. A switch on a literal becomes a jump. Finds tests with a [shorter form](shorter.md) | S1, S2 |
 | `dead` | Leaves out instructions, dead calls to proven pure and total functions, a `room` that nobody reads, and inputs of blocks that nothing needs | S5, I6 |
 | `share` | Reuses a value if it has the same operation and operands, its block dominates this one and it [fits in the frame](tails.md#values-kept-by-sharing). A [dominating quotient](reduction.md#quotient-and-remainder) can also give a remainder. Takes the number of [an inner sum](shorter.md#sums-of-an-inner-sum) outside, so that sums with one root share it. The order of the operands of `add` and the like does not matter. It compares at most three unequal pairs for each value of the function, so an equal value may stay in a function where many have one hash | S4 |
 | `pure` | Uses the results of an earlier call to the same proven pure and total function with equal operands when its block dominates this one | S4, I6 |
@@ -478,10 +473,10 @@ report reads `cells 45 45`. For a call that disappears, see
 | `charges` | Joins two `spend`, `enter` or `leave` charges of one kind in a block if their sum is at most 2147483647 and nothing between them forbids it, as the [charge rules](../.x/spec/semantics.md#charges) allow | K5 |
 | `frames` | Lets charges for room [wait](frames.md) until somebody can tell, and drops those that cancel out or surely find enough | K5 |
 | `once` | Asks a question [in front of a loop](frames.md#a-question-asked-once) if its answer is the same in every round | [L7](../optimizations/loops.md) |
-| `loads` | Drops a store that the next one covers, makes an input of a load whose word every way in knows, and takes the word of an earlier `store32`, `load32` or `load8`, or of a `store8` that is surely a byte, [instead of a load](checks.md#what-a-load-knows) at the same address, if no store and no call can come between. `load16` and `load64` stay | [M6](../optimizations/memory.md) |
+| `loads` | Drops a store that the next one covers, makes an input of a load whose word every way in knows, and takes the word of an earlier `st32`, `ld32` or `ld8`, or of an `st8` that is surely a byte, [instead of a load](checks.md#what-a-load-knows) at the same address, if no store and no call can come between. `ld16` and `ld64` stay | [M6](../optimizations/memory.md) |
 | `checks` | Drops a check that is there already, and lets [one check stand for several](checks.md#one-check-for-two) of neighbouring addresses. Takes a [load that nobody reads](checks.md#a-load-that-nobody-reads) if a check or an access in front of it shows that it cannot trap | K1 |
 | `gather` | Reads [a word that a program takes byte by byte](checks.md#bytes-that-make-a-word) with one load, and [writes one](checks.md#words-that-a-program-writes-byte-by-byte) with one store | |
-| `bare` | Answers each [`feature`](features.md#who-answers) with 0. As the only word of the line it stands for this pass and those of `all` | |
+| `bare` | Answers each [`cpu`](features.md#who-answers) with 0. As the only word of the line it stands for this pass and those of `all` | |
 | `hoist` | Moves loop-invariant pure, non-trapping computations (and loop-local constants that feed them) out of single-entry natural loops into a ready preheader block, and [the base of a scaled sum](reduction.md#a-base-that-a-loop-scales) with them, moves [a literal](assured.md#what-a-loop-demands) there that a block behind the loop reads too, and lets [a value that few ways read](reduction.md#a-value-that-few-ways-read) go down to them. Also recognizes [two integer reductions](reduction.md) | [L2, L3, L5, L13](../optimizations/loops.md) |
 | `ahead` | Asks once [in front of a loop](checks.md#checks-in-front-of-a-loop) whether the numbers of all its rounds stay below their limits, and then takes a copy of it without these tests | [L14](../optimizations/loops.md) |
 | `abreast`, `across` | Compute a loop over numbers side by side [in lanes](vectors.md#loops-in-lanes), or one [around others](vectors.md#loops-around-others), so two or four rounds at once. Only `all lanes` and `bare lanes` have them, since some lowerers have no vectors | [V1](../optimizations/loops.md) |
@@ -503,7 +498,7 @@ runs](../../tests/compiler/coda/graph/README.md#passes) finds that.
   earlier one if that did not trap.
 - A call stays when nobody reads its results unless [summary.lyr](summary.lyr)
   proves that its callee has no action, cannot trap and always terminates
-  (no reachable CFG cycle and no call-graph cycle via `call` or `tail`). `halt`
+  (no reachable CFG cycle and no call-graph cycle via a call or a `⇒`). `halt`
   also knows some that never come back.
 - Two dominated calls to the same proven pure and total function with equal
   operands can be shared by `pure`, including across actions and for calls
@@ -554,7 +549,7 @@ switches it changed. The last line has the cells before and after.
 | Answer | Exit | Meaning |
 | --- | --- | --- |
 | The module or the report | 0 | |
-| `P...`, `G...` | 1 | The [refusal](#refusals) of the module |
+| `D...`, `P...`, `G...` | 1 | The [refusal](#refusals) of the module |
 | `malformed request` | 1 | The line does not start with `write`, `some` or `report`, or with [`wide`](groups.md#a-wide-request) or [`memo`](memo.md) in front of one of them, or it asks for `write` or `report` behind `memo` |
 | `unknown pass` | 1 | A word names no pass |
 | `unsupported size` | 1 | The request is [too much](#size-of-a-request). A report can have lines before it |
@@ -579,12 +574,11 @@ longer. See the [credits for small functions](reduction.md#request-size).
 
 For a larger module write `some` in the place of `write`. The answer is the module if
 all passes fit. Else it is the request for the passes that are left, with the
-module behind it, and goes into the tool once more:
+module behind it, and goes into the tool once more. The first line of such an answer is
+a request such as the one below, and the bytes of the `.cw` module follow:
 
 ```text
 some loads given fold share ranges dead line embed uncalled thread line loads embed ...
-{"version":1,"exports":["main"],"functions":[
-...
 ```
 
 Most passes can [stop behind any function](groups.md#a-pass-in-several-requests).
@@ -611,7 +605,7 @@ These passes change how functions call each other.
 | `jumps`, `loop` | `jumps` replaces a [triangular sum](reduction.md#triangular-sum) with its closed form and other self tail calls with jumps. `loop` makes a jump where [that pays in WebAssembly](tails.md#loops) | [C9](../optimizations/values.md) |
 | `wholes` | Passes and returns [a word of 64 bits in one piece](wholes.md) where a function gets or gives its halves, and as an f64 where everybody wants a float | [I5](../optimizations/program.md) |
 | `answers` | Puts a number behind each call of a function [that always returns it](answers.md), if the function itself has to keep the result | [I3](../optimizations/program.md) |
-| `halt` | Ends a block with a `trap` behind a check of the literal 0 and behind a call to a function that never comes back | [C2](../optimizations/values.md), [I6](../optimizations/program.md) |
+| `halt` | Ends a block with a `⊥` behind a check of the literal 0 and behind a call to a function that never comes back | [C2](../optimizations/values.md), [I6](../optimizations/program.md) |
 | `unread` | Drops a result of a function if no call reads it, or if it is always the same number. Then each call gets a literal | [I3](../optimizations/program.md) |
 | `uncalled` | Leaves out the functions that no export reaches through calls and [references](references.md#in-the-passes) | [I7](../optimizations/program.md) |
 | `rank` | Puts the [functions with the most calls](webassembly.md#one-place-for-many-functions) in front if there are more than 120 | |

@@ -1,11 +1,12 @@
 # Wire v2 in the graph
 
-[Wire v1](README.md) · [Binary format](../.x/spec/wire-v2-binary.md) ·
+[Coda graphs](README.md) · [Binary format](../.x/spec/wire-v2-binary.md) ·
 [Records](../.x/spec/wire-v2-records.md) · [Suites 85 and 86](../../tests/compiler/coda/wire/README.md)
 
-Every tool that takes a module of [Wire v1](README.md) also takes a `.cw` module in the
-same place of its input. [reader.lyr](reader.lyr) looks at the first byte: 0x43 begins a
-module of Wire v2. These files then write the cells that a text of Wire v1 would give, and
+Every tool takes a `.cw` module. A tool that reads one also takes a module of
+[Wire v1](wire-v1.md) in the same place of its input. [reader.lyr](reader.lyr) looks at the
+first byte: 0x43 begins a module of Wire v2. These files then write the cells that a text
+of Wire v1 would give, and
 [check.lyr](check.lyr) decides about both. `optimize` and `narrow` answer in the format of
 their input, and `convert` [translates](#the-way-back) from one to the other.
 [`coda_dis`](dis.md) prints a module of either format as the text of Wire v2, and
@@ -156,10 +157,14 @@ compares this calculation with the [encoder](binary.lyr).
 
 ```sh
 lyr build //coda/graph:convert --profile release
+lyr build //coda/graph:coda_asm --profile release
 P=.work/release/coda+graph
-"$P/convert" < coda/examples/sum.json > sum.cw
-"$P/convert" < sum.cw
+"$P/coda_asm" < coda/examples/sum.coda > .work/sum.cw
+"$P/convert" < .work/sum.cw > .work/sum.json
+"$P/convert" < .work/sum.json | cmp - .work/sum.cw
 ```
+
+The second command writes Wire v1, and the last one is silent.
 
 `convert` verifies the module, so a refusal is the same line as that of `verify`. A module
 has one form in Wire v2. What comes from there comes back from Wire v1 with the same bytes,
@@ -271,8 +276,8 @@ it had. Else the request for the passes that are left would be refused.
 ## Answers
 
 A refusal is one line such as `D3@19`, with status 1. The number is the offset of the field
-that is wrong, or of the byte that is missing. What a module means is refused as in Wire v1,
-with a line such as `G1@main.0.0`. The format has the
+that is wrong, or of the byte that is missing. What a module means is refused by the
+[graph](README.md#refusals), with a line such as `G1@main.0.0`. The format has the
 [codes](../.x/spec/wire-v2-binary.md#10-limits-refusals-fuel-and-pass-obligations). It does
 not give a code to each fault, so the reader takes these:
 
@@ -312,9 +317,9 @@ These lines are no verdict about a module:
 | `unsupported profile` | The module has a [volatile access](owned.md#shared-grants). Also a module with [F4](roots.md) for each tool but `verify`, `evaluate` and `coda_dis`, and one with F2 in which the reader has found no fault, for each tool but [`verify`](owned.md), `evaluate`, `convert` and `coda_dis` |
 | `unsupported feature` | A feature with a right name that the graph does not have |
 | `unsupported export` | An export for C. The graph has no such form |
-| `unsupported import` | A service for the environment, or a name for WebAssembly with other characters than those of Wire v1 |
+| `unsupported import` | A service for the environment, or a name for WebAssembly with other characters than printable ASCII without `"` and `\` |
 | `unsupported names` | A letter outside of ASCII in a name of a value or block. The tools have no tables of Unicode |
-| `unsupported size` | More than 65,536 strings, constants of more than 512 KiB, 4,096 functions with the imports, signatures nested deeper than 16, or 128 KiB for their lists. Outcomes of more than about 3.8 KB. A function that is too large for Wire v1, a number of 2^31 or more in `spend`, `enter`, `leave` or a system call, and more than 4 MiB of names |
+| `unsupported size` | More than 65,536 strings, constants of more than 512 KiB, 4,096 functions with the imports, signatures nested deeper than 16, or 128 KiB for their lists. Outcomes of more than about 3.8 KB. A function that is too large for the graph, a number of 2^31 or more in `spend`, `enter`, `leave` or a system call, and more than 4 MiB of names |
 
 The writer has one of them. `unsupported size` stands for more than 65,536 constants, 2,048
 signatures, as many other types or 1 MiB of strings, for signatures nested deeper than 16 with that of the

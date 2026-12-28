@@ -10,9 +10,11 @@ interpreter of Coda, go through its passes and become a
 lyr build //coda/lift:lift --profile release
 lyr build //coda/graph:evaluate --profile release
 lyr build //coda/graph:verify --profile dev
+lyr build //coda/graph:coda_asm --profile release
 P=.work/release/coda
 "$P+lift/lift" < .work/dev/coda+graph/verify.b0 > verify.cw
-{ echo '600000/1000000000 main'; cat verify.cw coda/examples/sum.json; } \
+"$P+graph/coda_asm" < coda/examples/sum.coda > sum.cw
+{ echo '600000/1000000000 main'; cat verify.cw sum.cw; } \
   | "$P+graph/evaluate"
 ```
 
@@ -292,7 +294,7 @@ Three of them need no more than the module has or one call:
 | --- | --- |
 | 4, `process_exit` | `stop` |
 | 8, `host_write` | Two checks that the bytes are inside of the value, and `send` |
-| 15, `host_monotonic` | A call of `clock_gettime`, which the module [imports](../graph/imports.md) as `["linux",228]`, a `check` that it gave 0, and two `load32` |
+| 15, `host_monotonic` | A call of `clock_gettime`, which the module [imports](../graph/imports.md) as `linux 228`, a `check` that it gave 0, and two `load32` |
 
 The others do what the [process linker](../../lyren/compiler/backends/native/linux_files.lyr)
 writes in machine code. The number is the place in the table of LRPE, the longest one. An
@@ -347,7 +349,7 @@ for the machine. So it asks `mremap` to keep the first page as large as it is. T
 changes nothing and gives the address of the page. The lists stand behind the memory of the
 program, for which the module has 102 pages more: 5 for the arguments, which have at most
 32,768 octets, and 97 for the variables, of which Linux passes on no more than 6 MiB. The
-import says `"reach":"memory"`, since the system reads through the addresses. An
+import says `!memory`, since the system reads through the addresses. An
 `arg_is` alone needs two pages there, as Linux passes on no argument with more than
 131,072 octets. A page that no call uses costs nothing.
 
@@ -361,7 +363,7 @@ which reads one byte, unless there is an `R` in front of the image.
 `io_uring` reads and writes at addresses that the program puts into its memory. The first
 word of `host_ring` gives them. A program of Coda for Linux has its memory at a fixed place
 below 2 GiB, and an image has at most 1 GiB, so each address has one word, and the lifter
-checks that. These imports say `"reach":"memory"`, and so do `accept` and `fcntl`, which can
+checks that. These imports say `!memory`, and so do `accept` and `fcntl`, which can
 get an address too.
 
 ### Workers

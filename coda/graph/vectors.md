@@ -1,18 +1,29 @@
 # Vectors
 
-[Wire v1](README.md)
+[Coda graphs](README.md)
 
 The type `v128` has 128 bits. An operation says how it divides them into lanes. This is the
 part of the step [F5](../.x/spec/vectors.md) that the package has: the verifier, the
 interpreter, the passes, the [compilers for WebAssembly](#in-webassembly) and the lowerers
 for [x86-64 and aarch64](#on-x86-64-and-aarch64) know it. The [other lowerers](#the-other-tools) do not yet.
 
-```json
-{"version":1,"memory":1,"exports":["sum"],"functions":[
-  {"name":"sum","results":["f32"],"blocks":[
-    {"args":["i32","f32"],"body":[["load128",0],["splat","f32",1],["vmul","f32",2,3],["shuffle",[8,9,10,11,12,13,14,15,0,1,2,3,4,5,6,7],4,4],["vadd","f32",4,5],["lane","f32",0,6],["lane","f32",1,6],["fadd",7,8]],"end":["return",9]}
-  ]}
-]}
+```text
+coda 2 {
+  memory 1
+  export @sum
+  @sum(%0: i32, %1: f32) → f32 {
+  ^0:
+    %2 := ld128 [%0]
+    %3 := splat.f32 %1
+    %4 := vmul.f32 %2, %3
+    %5 := shuffle [8, 9, 10, 11, 12, 13, 14, 15, 0, 1, 2, 3, 4, 5, 6, 7], %4, %4
+    %6 := vadd.f32 %4, %5
+    %7 := lane.f32 %6[0]
+    %8 := lane.f32 %6[1]
+    %9 := %7 +. %8
+    ← %9
+  }
+}
 ```
 
 It multiplies the four numbers at an address by one factor and adds the products.
@@ -23,51 +34,51 @@ L is a shape. `v`, `w` and `m` have the type `v128`.
 
 | Shape | Lanes | A lane as one value |
 | --- | ---: | --- |
-| `"i8"`, `"i16"`, `"i32"` | 16, 8, 4 | An `i32`. Those of 8 and 16 bits come with zeros above them, and only their low bits count on the way in |
-| `"i64"` | 2 | An `i64` |
-| `"f32"`, `"f64"` | 4, 2 | An `f32` or an `f64` |
+| `i8`, `i16`, `i32` | 16, 8, 4 | An `i32`. Those of 8 and 16 bits come with zeros above them, and only their low bits count on the way in |
+| `i64` | 2 | An `i64` |
+| `f32`, `f64` | 4, 2 | An `f32` or an `f64` |
 
 Lane 0 has the lowest bits, and in memory the lowest address. A mask is a vector whose lanes
 have only ones or only zeros. It has no type of its own.
 
 | Instruction | Result | L |
 | --- | --- | --- |
-| `["const","v128",a,b,c,d]` | The vector with these 32 bits each, the lowest first | |
-| `["splat",L,a]` | a in every lane | All |
-| `["lane",L,k,v]` | Lane k as one value | All |
-| `["set_lane",L,k,v,a]` | v with a in lane k | All |
-| `["shuffle",[k...],v,w]` | Byte i is byte k of v and w, those of w behind those of v. There are sixteen k, from 0 to 31 | |
-| `["vadd",L,v,w]`, `vsub`, `vmul` | In each lane as `add` or `fadd` and so on | All |
-| `["vdiv",L,v,w]`, `["vsqrt",L,v]` | In each lane as `fdiv` or `fsqrt` | Floats |
-| `["vfmin",L,v,w]` | In each lane that of w if it is less than that of v, or else that of v | Floats |
-| `["vfmax",L,v,w]` | In each lane that of w if that of v is less than it, or else that of v | Floats |
-| `["vand",v,w]`, `vor`, `vxor` | The operation on each bit | |
-| `["vshl",L,v,b]`, `vshr_u`, `vshr_s` | All lanes shifted by the `i32` b modulo their width | Words |
-| `["veq",L,v,w]`, `vlt_u`, `vlt_s` | A mask, as `eq` and so on | Words |
-| `["vfeq",L,v,w]`, `vflt`, `vfle` | A mask, as `feq` and so on. A NaN gives zeros | Floats |
-| `["vselect",m,v,w]` | Each bit from v where m has a 1, else from w | |
-| `["vbits",L,v]` | An `i32` whose bit i is the highest one of lane i | All |
+| `v128(a, b, c, d)` | The vector with these 32 bits each, the lowest first. It is a literal | |
+| `splat.L a` | a in every lane | All |
+| `lane.L v[k]` | Lane k as one value | All |
+| `set_lane.L v[k], a` | v with a in lane k | All |
+| `shuffle [k, ...], v, w` | Byte i is byte k of v and w, those of w behind those of v. There are sixteen k, from 0 to 31 | |
+| `vadd.L v, w`, `vsub`, `vmul` | In each lane as `+` or `+.` and so on | All |
+| `vdiv.L v, w`, `vsqrt.L v` | In each lane as `÷.` or `√` | Floats |
+| `vfmin.L v, w` | In each lane that of w if it is less than that of v, or else that of v | Floats |
+| `vfmax.L v, w` | In each lane that of w if that of v is less than it, or else that of v | Floats |
+| `vand v, w`, `vor`, `vxor` | The operation on each bit | |
+| `vshl.L v, b`, `vshr_u`, `vshr_s` | All lanes shifted by the `i32` b modulo their width | Words |
+| `veq.L v, w`, `vlt_u`, `vlt_s` | A mask, as `=` and so on | Words |
+| `vfeq.L v, w`, `vflt`, `vfle` | A mask, as `=.` and so on. A NaN gives zeros | Floats |
+| `vselect m, v, w` | Each bit from v where m has a 1, else from w | |
+| `vbits.L v` | An `i32` whose bit i is the highest one of lane i | All |
 
 | Action | Inputs | Result and effect |
 | --- | --- | --- |
-| `["load128",a]` | An address | The vector of sixteen bytes from there on. Any address in the memory will do |
-| `["store128",a,v]` | An address and a vector | No result. Writes the sixteen bytes |
+| `%r := ld128 [a]` | An address | The vector of sixteen bytes from there on. Any address in the memory will do |
+| `st128 [a], v` | An address and a vector | No result. Writes the sixteen bytes |
 
 - Each lane has the bits that the [scalar form](README.md#instructions) gives, also those of a
   [NaN](floats.md#instructions). So all tools give the same answer.
 - `vfmin` and `vfmax` are a comparison and a choice, so they make no NaN. If one of the two is
   a NaN, or if they are 0 and -0, the lane is that of v with all its bits. The minimum of IEEE
   754 is another operation.
-- Only `load128` and `store128` can trap.
+- Only `ld128` and `st128` can trap.
 
 A function can take and give vectors, and so can a block and a
 [reference](references.md). An export cannot, and nor can an [import](imports.md), since
 JavaScript and a component have no value for one. A shape that an operation does not have is
-`P8`, and so is an import with a vector. The other refusals are
+T4, and so is an import with a vector. The other refusals are
 
 | Code | Reason |
 | --- | --- |
-| P14 | The number of a lane or a byte that no vector has |
+| T5 | The number of a lane or a byte that no vector has. In a `.cw` module it is D6, as is a shape |
 | G2 | A vector where a word is required, or the other way round |
 | G13 | An export with a vector among its inputs or results, as `G13@exports.NAME` |
 
@@ -81,7 +92,7 @@ operation apart into the scalar ones of [number.lyr](number.lyr) and
 
 | Transition | Steps |
 | --- | --- |
-| `const`, `load128`, `store128` | 1 |
+| `ld128`, `st128` | 1 |
 | `splat`, `lane`, `set_lane` | 2 |
 | `shuffle` | 5 |
 | `vand`, `vor`, `vxor` | 9 |
@@ -102,8 +113,8 @@ Only [`abreast`](#loops-in-lanes) and [`across`](#loops-around-others) make some
 
 ```text
 block 1 (i)      switch i < n               0: the way out, else block 2
-block 2 ()       x = load32 (from + 4 * i);  y = fmul c x
-                 store32 (to + 4 * i) y;     jump 1 (i + 1)
+block 2 ()       x = ld32 (from + 4 * i);  y = c ×. x
+                 st32 (to + 4 * i) y;     jump 1 (i + 1)
 ```
 
 [lanewise.lyr](lanewise.lyr) writes four new blocks behind those of the function. The old loop
@@ -119,16 +130,16 @@ most `4294967295 - i` rounds. Equality with the minimum still admits the loop.
 | First | Asks for at least 8 rounds, and one more for each two tests in the second |
 | Second | Asks whether the accesses stay apart, and puts what all rounds share into vectors |
 | Head | Asks whether a vector of rounds is left |
-| Turn | The block of the loop with `load128`, `vmul` and so on |
+| Turn | The block of the loop with `ld128`, `vmul` and so on |
 
 - The loop has two blocks, and the first one only counts, as for
   [`ahead`](checks.md#checks-in-front-of-a-loop), which comes before this pass and takes the
   tests out of the loop. Each input of the first block changes by a literal. So a sum over
   the rounds stays as it is: the order of the additions counts for floats.
-- All accesses are `load32` and `store32`, or all are `load64` and `store64`, and each address
-  goes on by just that width. Between them stand `fadd`, `fsub`, `fmul`, `fdiv`, `fsqrt`,
-  `bits` and `from_bits`, or on words `add`, `sub`, `mul`, `and`, `or` and `xor`, but no
-  `mul` of `i64`.
+- All accesses are `ld32` and `st32`, or all are `ld64` and `st64`, and each address
+  goes on by just that width. Between them stand `+.`, `-.`, `×.`, `÷.`, `√`,
+  `bits` and `fbits`, or on words `+`, `-`, `×`, `&`, `|` and `⊕`, but no
+  `×` of `i64`.
 - The new blocks skip scalar work in the header and body. An integer division or
   remainder in either block keeps the loop scalar, even if nobody uses its result.
 - With 65,536 pages an address can wrap from the last word to zero. The scalar
@@ -165,9 +176,9 @@ for such loops, as in a convolution:
 
 ```text
 for j below n    s = 0
-  for k below m  x = 0;  if j + k < room then x = load32 (from + 4 * (j + k))
+  for k below m  x = 0;  if j + k < room then x = ld32 (from + 4 * (j + k))
                  s = s + x * weight k
-                 if j < end then store32 (to + 4 * j) s
+                 if j < end then st32 (to + 4 * j) s
 ```
 
 [crosswise.lyr](crosswise.lyr) writes the blocks of the loop again behind those of the
@@ -178,7 +189,7 @@ each value is from lane to lane:
 | --- | --- | --- |
 | The same, as k and `weight k` | One number. A `splat` makes a vector where one is needed | Goes one way for all |
 | One that goes up by a literal, as j + k | The number of the first lane | Asks for the first lane and the last. If not both are below the limit, the old loop starts this round again |
-| A vector, as x and s | `load128`, `vadd` and so on | Chooses with `vselect`, if both ways only lead to one block |
+| A vector, as x and s | `ld128`, `vadd` and so on | Chooses with `vselect`, if both ways only lead to one block |
 
 - A round can start again because it has written nothing yet: behind a store only jumps lead
   to the end of the round.
@@ -192,8 +203,8 @@ each value is from lane to lane:
 
 If one loop of this shape is inside of another, only the inner one gets new blocks.
 
-A `check`, a call or any other action in the loop keeps it as it is. A program that comes
-through [lift](../lift/README.md) has a `check` in front of each access, and `ahead` takes
+A `chk`, a call or any other action in the loop keeps it as it is. A program that comes
+through [lift](../lift/README.md) has a `chk` in front of each access, and `ahead` takes
 those out only later. So this pass finds the loops of modules from next_coda, and `abreast`
 those of both.
 
@@ -216,12 +227,12 @@ Coda, and an operation on a vector costs as much as the comparison and the choic
 that put the NaN right. So [nans.lyr](nans.lyr) looks for where it matters, for WebAssembly
 and for x86-64. The bits of a NaN can be seen only by
 
-- a `store128` or a `bits`,
+- an `st128` or a `bits`,
 - a `return`, a call and what leaves for a reference or an import,
 - `vand`, `vor`, `vxor`, `vbits`, `vshl` and the others on words, unless the input is a mask,
 - a shuffle or a choice whose result reaches one of these.
 
-Arithmetic, a comparison and `to_s` see only that it is a NaN. A result that reaches none of
+Arithmetic, a comparison and `f2s` see only that it is a NaN. A result that reaches none of
 the above keeps what the engine made. One that does is put right where it is made, also if
 it gets there through moves or a block. The input of a block is put right before the use
 instead, so that a loop does not do it in each round. That needs a NaN that arithmetic has

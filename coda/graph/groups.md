@@ -15,10 +15,10 @@ In a large module a single pass can be too much for one
 gives each function the same code whichever others it goes over. So it can stop behind any
 of them, and a number says how many it has behind it:
 
+The answer starts with a line such as this one, and the bytes of the `.cw` module follow:
+
 ```text
 some 512 thread line loads checks gather dead line embed move uncalled inline move uncalled jumps move ...
-{"version":1,"exports":["main"],"functions":[
-...
 ```
 
 The next request goes on there, and at last the module is the one that a single request

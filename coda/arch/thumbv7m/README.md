@@ -111,7 +111,7 @@ There are branches of two bytes, which this directory does not use yet.
 [board](../../system/README.md#a-board). With the tools for this machine in `$P` and QEMU:
 
 ```sh
-"$P/narrow" < module.json | "$P/thumbv7m_board" > program.elf
+"$P/narrow" < module.cw | "$P/thumbv7m_board" > program.elf
 qemu-system-arm -M mps2-an385 -display none -kernel program.elf
 ```
 

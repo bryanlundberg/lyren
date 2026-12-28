@@ -2,7 +2,7 @@
 
 [Plan](../optimizations.md) · [Columns and codes](../optimizations.md#how-to-read-a-row) · [Facts](facts.md) · [Rule](rule.md)
 
-[Wire v1](../graph/README.md#actions) has one memory of bytes with loads and
+[Coda](../graph/README.md#actions) has one memory of bytes with loads and
 stores. [loads.lyr](../graph/loads.lyr) forwards stores to loads and leaves out
 [loads that ask again](../graph/checks.md) at exactly the same address (M6). Most other
 rows here wait for the state tokens of the

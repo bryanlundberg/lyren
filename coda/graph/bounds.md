@@ -1,6 +1,6 @@
 # Bounds of numbers
 
-[Wire v1](README.md#optimize-a-module)
+[Coda graphs](README.md#optimize-a-module)
 
 The pass `ranges` keeps the least and the greatest number of each value of 32
 bits, read without a sign. [bounds.lyr](bounds.lyr) says what an operation can

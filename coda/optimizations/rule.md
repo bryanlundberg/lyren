@@ -43,7 +43,7 @@ fail, and any load, may run early only with a proof.
 ## What every instruction does
 
 An instruction of Coda is a machine operation. It has one result or one trap
-for every input, and [Wire v1](../graph/README.md#instructions) says which.
+for every input, and [Coda graphs](../graph/README.md#instructions) says which.
 Lyren is stricter for some inputs: there the operation
 [fails](../../lyren/.x/spec/30-execution.md#operation-preconditions). That is a
 rule of the language and not of the instruction. So a lowering from Lyren
@@ -70,7 +70,7 @@ of the semantics. Lyren code reaches it only at the boundaries that
 | --- | --- | --- |
 | Any float operation | One result, one NaN pattern | [chapter 15](../../lyren/.x/spec/15-numeric.md#floating-semantics) |
 | Float to integer, not finite or out of range | The failure edge | chapter 15 |
-| Switch on something other than an `i32` | Does not verify | [Wire v1](../graph/README.md#endings) |
+| Switch on something other than an `i32` | Does not verify | [Endings](../graph/README.md#endings) |
 | Switch on a value without a case | The default. No default only if the type has no other value | F15 |
 | Load or store outside the memory of a module | Trap before anything changes | [semantics](../.x/spec/semantics.md#actions) |
 | Load of a byte of that memory that was never written | 0 | semantics |

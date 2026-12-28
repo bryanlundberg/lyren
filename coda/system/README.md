@@ -74,7 +74,7 @@ The module `linux` of a processor has the loop in `bring`, and macOS takes that 
 
 A program can call the [imports](../graph/imports.md) with these origins:
 
-| Target | `["linux",n]` | `["start",service]` | `["c",symbol]` |
+| Target | `linux n` | `start` service | `c "symbol"` |
 | --- | --- | --- | --- |
 | `x64_linux` | Yes | Yes, but not beside a symbol | [Yes](#functions-of-c) |
 | `aarch64_linux` | Yes | Yes, but not beside a symbol | [Yes](#functions-of-c) |
@@ -120,14 +120,14 @@ stdin gets only what is behind that. A system call that writes to a closed pipe 
 
 ## Functions of C
 
-An import `["c",symbol]` is a function that the linker finds. Coda writes an object file
+An import `c "symbol"` is a function that the linker finds. Coda writes an object file
 which needs that symbol, and names no library. Whoever links the program chooses what
 defines the symbol: another object file or a library. If nothing does, the linker says so and
 there is no program.
 
 ```bash
 lyr build //coda/targets:x64_linux --profile release
-.work/release/coda+targets/x64_linux < module.json > module.o
+.work/release/coda+targets/x64_linux < module.cw > module.o
 cc -no-pie module.o functions.c -o program
 ```
 
@@ -169,7 +169,7 @@ Some modules get no program:
 
 | Line | Reason |
 | --- | --- |
-| `unsupported import that can call back` | The reach is `"all"`. A program has no export that foreign code could call within its instance |
+| `unsupported import that can call back` | The reach is `!all`. A program has no export that foreign code could call within its instance |
 | `unsupported import of main` | The program defines this symbol itself |
 | `unsupported import of a service beside C` | On Linux, the module also imports a [service of the process](../graph/imports.md#services-of-the-process). Those read the arguments where the system leaves them, and the runtime of C promises no such place |
 | `unsupported import without a bound for its stack` | On Linux and macOS, the module has a `room`. Such a program only starts if its stack [cannot be full](../machine/README.md#the-bound-of-the-stack), and this import does not state its [`stack`](../graph/imports.md#the-stack-of-a-function-of-c) |
@@ -356,7 +356,7 @@ the bytes of a `send`, the answer is -1. Nothing turns a line feed into two byte
 
 ### Functions of Windows
 
-An import `["c",symbol]` is a function of a library that [library.lyr](windows/library.lyr)
+An import `c "symbol"` is a function of a library that [library.lyr](windows/library.lyr)
 knows. The table there says which library has it, since the module does not. So far a module can call
 `GetLastError`, `GetStdHandle`, `ReadFile` and `WriteFile`. The
 [bridge](../arch/x64/win64.lyr) tests the ranges and writes the output that waits

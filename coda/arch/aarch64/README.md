@@ -240,10 +240,10 @@ P=.work/dev/coda+targets
 cc "$P/exports.o" -o "$P/exports"
 ```
 
-Then lower a module and call it.
+Then lower a module and call it. [Try it](../../README.md#try-it) builds `coda_asm`.
 
 ```sh
-"$P/lower" < coda/examples/sum.json > "$P/sum.o"
+.work/dev/coda+graph/coda_asm < coda/examples/sum.coda | "$P/exports" > "$P/sum.o"
 cat > "$P/main.c" <<'END'
 #include <stdint.h>
 #include <stdio.h>
@@ -569,7 +569,7 @@ C0 stores a number as four bytes with a function `save`. When it compiles the
 checker of the next dialect, 128,603 bytes of source, a profile counts 418,813
 calls and a third of all instructions there.
 
-[save.json](../../examples/save.json) is this function in Wire v1, written by hand
+[save.coda](../../examples/save.coda) is this function, written by hand
 with every check of the source. Coda had no memory then, so it returns the four
 places and the four bytes. The lowerer makes 34 instructions of it, and the
 [passes](../../graph/README.md#optimize-a-module) change none of them.

@@ -11,8 +11,8 @@ for tool in lift:lift graph:optimize targets:x64_linux; do
   lyr build "//coda/$tool" --profile release
 done
 P=.work/release/coda
-"$P+lift/lift" < tool.b0 > tool.json
-{ echo all; cat tool.json; } | "$P+graph/optimize" | "$P+targets/x64_linux" > tool
+"$P+lift/lift" < tool.b0 > tool.cw
+{ echo all; cat tool.cw; } | "$P+graph/optimize" | "$P+targets/x64_linux" > tool
 chmod +x tool
 ```
 

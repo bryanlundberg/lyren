@@ -1,22 +1,30 @@
 # Start data
 
-[Wire v1](README.md)
+[Coda graphs](README.md)
 
-The memory starts with zeros. The field `data` behind `memory` and `room` gives some of its
-bytes another value, before anything runs. It is a list of segments. Each has an address and
-the bytes from there on, as two of the digits `0` to `9` and `a` to `f` for each byte. This
+The memory starts with zeros. A `data` line behind `memory` and `room` gives some of its
+bytes another value, before anything runs. Each such line is a segment. It has an address
+and the bytes from there on, as `x"..."` with two of the digits `0` to `9` and `a` to `f`
+for each byte, or as a [byte string](../.x/spec/wire-v2-text.md#3-literals) `b"..."`. This
 module starts with a text of six bytes and the number 65,281 in front of it.
 
-```json
-{"version":1,"memory":1,"data":[[0,"01ff"],[16,"68656c6c6f21"]],"exports":["first"],"functions":[
-  {"name":"first","results":["i32"],"blocks":[
-    {"args":[],"body":[["const","i32",16],["load8",0]],"end":["return",1]}
-  ]}
-]}
+```text
+coda 2 {
+  memory 1
+  data 0 = x"01ff"
+  data 16 = x"68656c6c6f21"
+  export @first
+  @first() → i32 {
+  ^0:
+    %0 := ld8 [16:i32]
+    ← %0
+  }
+}
 ```
 
-A segment starts at or behind the end of the one before, and ends inside of the memory. No
-list and no segment is empty. All together have at most 16,777,216 bytes. A store can change
+A segment starts at or behind the end of the one before (T10), and ends inside of the
+memory (T10). No segment is empty (T11). All together have at most 16,777,216 bytes. A store
+can change
 the bytes of a segment like any others, so no pass takes a load for a number because of
 them.
 

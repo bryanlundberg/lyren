@@ -1,6 +1,6 @@
 # Owned memory in the graph
 
-[Wire v1](README.md) · [Wire v2](wire.md#owned-memory) ·
+[Coda graphs](README.md) · [Wire v2](wire.md#owned-memory) ·
 [Suite 82](../../tests/compiler/coda/ownership/README.md)
 
 `verify` reads the [types](../.x/spec/types.md#31-grants-in-a-type) and the

@@ -9,7 +9,7 @@ the tables ([S, C, K](values.md), [M](memory.md), [L, V](loops.md),
 ## Steps
 
 Today Coda has a verifier, a reference interpreter and a Wasm compiler for
-[Wire v1](../graph/README.md), which has the blocks of step 3, 64-bit words and
+[Coda](../graph/README.md), which has the blocks of step 3, 64-bit words and
 tail calls. Of step 8 it has [loads and stores](../graph/README.md#actions) in
 one memory without owners, which the Wasm compiler does not know yet. The
 [passes](../graph/README.md#optimize-a-module) have the driver

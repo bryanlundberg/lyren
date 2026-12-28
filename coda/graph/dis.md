@@ -1,6 +1,6 @@
 # Printing the text of Wire v2
 
-[Wire v1](README.md) · [Reading Wire v2](wire.md) ·
+[Coda graphs](README.md) · [Reading Wire v2](wire.md) ·
 [Reading the text](asm.md) · [Text notation](../.x/spec/wire-v2-text.md)
 
 `coda_dis` reads a module from its input and prints it as `.coda`. It takes a `.cw` module

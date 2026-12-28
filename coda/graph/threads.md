@@ -1,6 +1,6 @@
 # Threads
 
-[Wire v1](README.md)
+[Coda graphs](README.md)
 
 `spawn` starts a thread that runs a function of the module, and `join` waits for its end.
 All threads of a run share the memory. Together with the [atomic forms](atomics.md) this is
@@ -9,15 +9,24 @@ the interpreter and the passes know both forms, and [`wait` and `wake`](#sleep) 
 Programs for [macOS on aarch64](#in-a-program-for-macos) start threads. No compiler and no other
 lowerer does yet.
 
-```json
-{"version":1,"memory":1,"exports":["main"],"functions":[
-  {"name":"put","results":[],"blocks":[
-    {"args":["i32","i32"],"body":[["store32",0,1]],"end":["return"]}
-  ]},
-  {"name":"main","results":["i32"],"blocks":[
-    {"args":["i32"],"body":[["const","i32",64],["spawn","put",1,0],["check",2],["join",2],["load32",1]],"end":["return",3]}
-  ]}
-]}
+```text
+coda 2 {
+  memory 1
+  export @main
+  @put(%0: i32, %1: i32) → () {
+  ^0:
+    st32 [%0], %1
+    ←
+  }
+  @main(%0: i32) → i32 {
+  ^0:
+    %1 := spawn @put(64:i32, %0)
+    chk %1
+    join %1
+    %2 := ld32 [64:i32]
+    ← %2
+  }
+}
 ```
 
 `main` lets another thread write its input to address 64, waits for it and reads the word.
@@ -27,8 +36,8 @@ With the input 7 it returns 7.
 
 | Form | Inputs | Result |
 | --- | --- | --- |
-| `["spawn",f,a...]` | The inputs of f | An `i32`, the handle of a new thread that runs f. It is 0 if the system started none, and then f has done nothing |
-| `["join",h]` | An `i32`, a handle | No result. Waits until the thread has returned from f |
+| `%h := spawn @f(a, ...)` | The inputs of f | An `i32`, the handle of a new thread that runs f. It is 0 if the system started none, and then f has done nothing |
+| `join h` | An `i32`, a handle | No result. Waits until the thread has returned from f |
 
 - f is a function of the module without results. It gives something back through the memory.
   Its inputs can have any type, also that of a [reference](references.md).
@@ -38,7 +47,6 @@ With the input 7 it returns 7.
 - Each handle can be joined once, by any thread. `join` traps for a number that is no handle,
   for 0 and for a handle that another `join` has taken, also if that one still waits.
 - Neither form needs `memory`.
-- An older tool refuses both with P8.
 
 ## Sleep
 
@@ -59,16 +67,16 @@ so it need not turn in a loop:
   are G7, and an input of another type is G2.
 - `wait` reads the word as a [relaxed](atomics.md#orders) atomic load does. A `wake` touches no byte.
 - To wake a thread orders nothing. The woken one has to learn from the memory what the other
-  thread did, as with an `atomic_load` that acquires. A 0 does not say that the word is
+  thread did, as with an `ald` that acquires. A 0 does not say that the word is
   another one now, so the program looks again.
 - Neither one starts a thread, so a module with them can have `spend`.
-- Wire v1 has no words for them, so they are P8 there. `convert` answers
+- [Wire v1](wire-v1.md) has no words for them, so `convert` answers
   `unsupported instruction` for a module with one, and so do the
   [other tools](#the-other-tools) that have no threads.
 
 The function `worker` in
 [waits.coda](../../tests/compiler/coda/wire/text/waits.coda) takes a lock with
-`atomic_cas`, sleeps while another thread has it, and gives it back with a store that
+`acas`, sleeps while another thread has it, and gives it back with a store that
 releases and a `wake`.
 
 ## The end of a run
@@ -96,7 +104,7 @@ releases and a `wake`.
 **Races.** Two accesses to one byte by different threads are a race if one of them writes and
 neither [happens before](../../lyren/.x/spec/22-memory.md) the other, unless both are atomic
 and cover the same bytes. Two atomic ones that share only some of their bytes count as a race
-as well. That holds for `copy`, `fill` and `send` with each of their bytes. The interpreter
+as well. That holds for `mcpy`, `mfill` and `send` with each of their bytes. The interpreter
 stops at a race. Compiled code will not look for one, but it stays inside of what the
 [page on hosts](../.x/spec/host.md#4-threads) says: each byte that a plain load gives was
 written there by some store or is that of the start. So a race is a fault of the producer and

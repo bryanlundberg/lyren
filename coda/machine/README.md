@@ -1,6 +1,6 @@
 # Machine code
 
-Coda lowers [Wire v1](../graph/README.md) to the instructions of a processor, one
+Coda lowers its [graphs](../graph/README.md) to the instructions of a processor, one
 function at a time. This directory has the part that is the same for all of them.
 It chooses where each value lives, and a witness checks the choice. It also puts
 the moves that happen at once into an order, and closes the branches.
@@ -208,7 +208,7 @@ it and compares what the witness says.
 ```sh
 lyr build //coda/targets:spots --profile release
 P=.work/release/coda+targets
-"$P/spots" < coda/examples/sum.json
+.work/release/coda+graph/coda_asm < coda/examples/sum.coda | "$P/spots"
 ```
 
 ```text
@@ -405,7 +405,7 @@ module gets no program if nothing shows a bound:
 | --- | --- |
 | `unsupported recursion without a charge` | A cycle of calls that are no tail calls holds nothing from the room, for example with `enter 0` |
 | `unsupported recursion with an uneven charge` | The calls form a cycle, and a function does not give back what it took before each return and tail call, gives back more, or takes different amounts on two ways to a block |
-| `unsupported import that can call back` | A function that `main` reaches calls an import with the reach `"all"`. Foreign code could call an export again and again, and nothing counts that |
+| `unsupported import that can call back` | A function that `main` reaches calls an import with the reach `!all`. Foreign code could call an export again and again, and nothing counts that |
 | `unsupported size of the stack` | There is a bound, and the system has no place for so many bytes |
 
 This needs the frames of all functions, so it is the last work of a lowerer and can take
@@ -415,7 +415,7 @@ one thing it took 52 % of that at most.
 A [thread](../graph/threads.md) starts with its whole room and an empty stack. So a `spawn` is no
 call here, and its function counts like `main`. All threads get the largest of these bounds.
 
-An [import](../system/README.md#imports) with the reach `"args"` or `"memory"` calls no
+An [import](../system/README.md#imports) with the reach `!args` or `!memory` calls no
 function of the module. It takes a few words for its inputs, and the system has a stack of
 its own. A [function of C](../system/README.md#functions-of-c) runs on another stack than the
 module, so the bound does not count it. Its import has to state

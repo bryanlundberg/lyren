@@ -1,6 +1,6 @@
 # Reading the text of Wire v2
 
-[Wire v1](README.md) · [Wire v2](wire.md) · [Printing the text](dis.md) ·
+[Coda graphs](README.md) · [Wire v2](wire.md) · [Printing the text](dis.md) ·
 [Text notation](../.x/spec/wire-v2-text.md)
 
 `coda_asm` reads a module as `.coda` from its input and writes it as a `.cw` module.

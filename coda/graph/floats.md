@@ -1,6 +1,6 @@
 # Floats
 
-[Wire v1](README.md)
+[Coda graphs](README.md)
 
 The types `f32` and `f64` are binary32 and binary64 of IEEE 754. A value of one is any
 pattern of 32 or 64 bits, every NaN included. This is the profile
@@ -8,52 +8,55 @@ pattern of 32 or 64 bits, every NaN included. This is the profile
 interpreter, the passes, the [compilers for WebAssembly](#in-webassembly) and the lowerers
 for all [processors](../arch/README.md) but the Cortex-M3 know floats.
 
-```json
-{"version":1,"exports":["mean"],"functions":[
-  {"name":"mean","results":["f64"],"blocks":[
-    {"args":["f64","f64"],"body":[["fadd",0,1],["const","f64",0,1073741824],["fdiv",2,3]],"end":["return",4]}
-  ]}
-]}
+```text
+coda 2 {
+  export @mean
+  @mean(%0: f64, %1: f64) → f64 {
+  ^0:
+    %2 := %0 +. %1
+    %3 := %2 ÷. 2.0:f64
+    ← %3
+  }
+}
 ```
 
 ## Instructions
 
 A type stands where `i32` and `i64` can: for inputs, results, blocks and literals, and at
-the boundary to [foreign code](imports.md). No text has a number with a fraction. A literal
-gives the bits, for `f64` as two halves, each written as for `i32`. So `[...,0,1073741824]`
-above is 2.
+the boundary to [foreign code](imports.md). A literal is a decimal number or `+inf` or
+`-inf` with the type behind it, as in `2.0:f64`, or gives the bits, as in
+`f32#0x7fc00001`. `coda_dis` prints the bits for every NaN and for every value that its
+decimal form would not give back.
 
 | Instruction | Inputs | Result |
 | --- | --- | --- |
-| `["const","f32",n]` | | The float with the bits of n |
-| `["const","f64",low,high]` | | The float with these halves |
-| `["fadd",a,b]`, `fsub`, `fmul`, `fdiv` | Two floats of one type | The exact result, rounded once |
-| `["fsqrt",a]` | A float | The exact root, rounded once |
-| `["feq",a,b]`, `flt`, `fle` | Two floats of one type | 1 or 0 as an `i32`, and 0 if one is a NaN |
-| `["bits",a]` | An `f32` or an `f64` | The same bits as an `i32` or an `i64` |
-| `["from_bits",a]` | An `i32` or an `i64` | The same bits as an `f32` or an `f64` |
-| `["from_u",F,a]`, `from_s` | A word | The nearest F to its unsigned or signed number. F is `"f32"` or `"f64"` |
-| `["widen",a]` | An `f32` | The same number as an `f64` |
-| `["narrow",a]` | An `f64` | The nearest `f32` |
-| `["to_u",T,a]`, `to_s` | A float | The number without its fraction as an unsigned or signed T, which is `"i32"` or `"i64"` |
+| `a +. b`, `-.`, `×.`, `÷.` | Two floats of one type | The exact result, rounded once |
+| `√ a` | A float | The exact root, rounded once |
+| `a =. b`, `<.`, `≤.` | Two floats of one type | 1 or 0 as an `i32`, and 0 if one is a NaN |
+| `bits a` | An `f32` or an `f64` | The same bits as an `i32` or an `i64` |
+| `fbits a` | An `i32` or an `i64` | The same bits as an `f32` or an `f64` |
+| `u2f.F a`, `s2f.F` | A word | The nearest F to its unsigned or signed number. F is `f32` or `f64` |
+| `widen a` | An `f32` | The same number as an `f64` |
+| `narrow a` | An `f64` | The nearest `f32` |
+| `f2u.T a`, `f2s.T` | A float | The number without its fraction as an unsigned or signed T, which is `i32` or `i64` |
 
 - The nearest float is the one that the exact result is closest to, and in a tie the one
   whose last bit is 0. What is too large becomes an infinity. Subnormal numbers are inputs
   and results like any other.
-- A NaN as the result of `fadd`, `fsub`, `fmul`, `fdiv`, `fsqrt`, `widen` or `narrow` has the
+- A NaN as the result of `+.`, `-.`, `×.`, `÷.`, `√`, `widen` or `narrow` has the
   bits `7fc00000` or `7ff8000000000000`, whatever NaN went in. Nothing else changes a NaN:
-  a literal, `bits`, `from_bits`, an edge, a call and a store keep each bit.
+  a literal, `bits`, `fbits`, an edge, a call and a store keep each bit.
 - 0 and -0 are equal, and a NaN equals nothing, not even itself. Two values are unequal
-  where `feq` gives 0.
-- `to_u` and `to_s` always round toward zero. They trap for a NaN, an infinity, or a
-  number that T cannot hold after rounding. So `to_u` gives 0 for -0.75 and traps for -1.
+  where `=.` gives 0.
+- `f2u` and `f2s` always round toward zero. They trap for a NaN, an infinity, or a
+  number that T cannot hold after rounding. So `f2u` gives 0 for -0.75 and traps for -1.
   The [front end](../.x/spec/extensions.md#f1) handles other rounding directions.
   No other operation on floats traps, even a division by 0.
 
-A `load` or a `store` moves words, so a float goes through `bits` and `from_bits`. `switch`,
-the other operations and every action take words too, and a float is a refusal `G2` there. So
-are two floats of different types. A type that an instruction cannot name is `P8`, as in
-`["from_u","i32",0]`. An older tool refuses all of this with `P8`.
+A load or a store moves words, so a float goes through `bits` and `fbits`. A switch, the
+other operations and every action take words too, and a float is a refusal `G2` there. So
+are two floats of different types. A type that an instruction cannot name is T4, as in
+`u2f.i32`.
 
 ## What is not there
 
@@ -70,10 +73,10 @@ transition, and so more [steps](README.md#run-a-module):
 
 | Transition | Steps |
 | --- | --- |
-| `fadd`, `fsub`, `fmul` | 2 |
-| `fdiv`, `fsqrt` | 8 |
-| `feq`, `flt`, `fle`, `from_u`, `from_s`, `widen`, `narrow`, `to_u`, `to_s` | 1 |
-| `bits`, `from_bits`, `const` | 1 |
+| `+.`, `-.`, `×.` | 2 |
+| `÷.`, `√` | 8 |
+| `=.`, `<.`, `≤.`, `u2f`, `s2f`, `widen`, `narrow`, `f2u`, `f2s` | 1 |
+| `bits`, `fbits` | 1 |
 
 ## In the passes
 
@@ -85,9 +88,9 @@ sum can round elsewhere.
 | --- | --- |
 | `fold` | [Doubles](#twice-a-float) by addition when one factor is exactly 2 |
 | `share` | Keeps the first of two operations with the same operands in the same order, and the same types |
-| `dead` | Drops an operation that nothing uses, but not `to_u` and `to_s`, which may trap |
-| `charges` | Joins no charges over a `to_u` or `to_s` |
-| `hoist` | Moves invariant float operations except `to_u` and `to_s` |
+| `dead` | Drops an operation that nothing uses, but not `f2u` and `f2s`, which may trap |
+| `charges` | Joins no charges over an `f2u` or `f2s` |
+| `hoist` | Moves invariant float operations except `f2u` and `f2s` |
 
 All others move or copy a float as they do a word.
 
@@ -122,7 +125,7 @@ move safely ([L2](../optimizations/loops.md), [#3829](https://github.com/ubugeee
 ## In WebAssembly
 
 `compile` and `compile_wasi` give each operation the instruction that does the same, such as
-`f32.add`, `f64.promote_f32` for `widen` and `i32.reinterpret_f32` for `bits`. `to_u` and `to_s`
+`f32.add`, `f64.promote_f32` for `widen` and `i32.reinterpret_f32` for `bits`. `f2u` and `f2s`
 become `trunc`, which traps for the same inputs. `trunc_sat` would give a number instead.
 
 An engine can choose the sign and the lower bits of a NaN that an operation makes. On x86-64
