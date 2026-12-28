@@ -126,53 +126,102 @@ let {pub} stored : bytes -> u32 -> u32 :=
 let slot : bytes -> u32 -> u32 :=
   | b i -> (image.operand b i - runtime.first_slot) / 4
 
-// A function returns what stands on the stack at its end. That is known once the calls
-// on some way to the end are. If a sweep finds nothing more, then every way to the end
-// of a function that is left calls one of these first. So none of them ever returns.
+// Each sweep visits functions in descending order. A second look can
+// change a result only after some call that could not return yet has
+// gained a result. If nobody is waiting for a new result, every way to
+// the end of a remaining function goes through another one of them.
 let settle : bytes -> u32 -> u32 :=
-  | b n -> match sweep b n settled with
-    | settled -> 0
-    | moving  -> settle b n
-    | stuck   -> lose b n
+  | b n -> match sweep b n 0 room.most_functions 0 n with
+    | 0 -> 0
+    | _ -> lose b n
 
 let lose : bytes -> u32 -> u32 :=
   | b n -> match n with
     | 0 -> 0
     | _ -> (
-      let _ := match results b (n - 1) with
-        | _ when results b (n - 1) = unknown -> set_results b (n - 1) lost
-        | _                                  -> 0;
+      let _ := match results b (n - 1) = unknown with
+        | true  -> set_results b (n - 1) lost
+        | false -> 0;
       lose b (n - 1)
     )
 
-// What a sweep over all functions has left: none without a result, some and
-// it found others, or some and it found nothing.
-let progress := (
-  | settled
-  | moving
-  | stuck
-)
+let earlier : u32 -> u32 -> u32 :=
+  | x y -> match x < y with
+    | true  -> x
+    | false -> y
 
-// Callees mostly stand behind their callers, so begin with the last.
-let sweep : bytes -> u32 -> progress -> progress :=
-  | b n so_far -> match n with
-    | 0 -> so_far
-    | _ when results b (n - 1) < unknown -> sweep b (n - 1) so_far
+let later : u32 -> u32 -> u32 :=
+  | x y -> match x < y with
+    | true  -> y
+    | false -> x
+
+// Until the body walks, the zeroed segment table has room for the
+// current caller followed by two bounds per function.
+let caller  := room.units
+
+let waiters := caller + 4
+
+// Keep the smallest interval [low, high) covering the callers that
+// reached n without knowing its result. A zero high means none yet.
+let wait : bytes -> u32 -> u32 :=
+  | b n -> (
+    let k    := cells.load4 b caller;
+    let row  := waiters + 4 * n;
+    let high := cells.load b (row + 2);
+    let low  := match high with
+      | 0 -> k
+      | _ -> earlier k (cells.load b row);
+    let _ := cells.store b row low;
+    let _ := cells.store b (row + 2) (later high (k + 1));
+    0
+  )
+
+// Visit [stop, n) now and [low, high) on the next sweep. Return the
+// number left without a result. The height includes one. A result must
+// fit in the shape byte below the two reserved values, lost and unknown.
+let sweep : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b n stop low high left -> match true with
+    | _ when n = stop -> match high with
+      | 0 -> left
+      | _ -> sweep b high low room.most_functions 0 left
+    | _ when results b (n - 1) < unknown -> sweep b (n - 1) stop low high left
     | _ -> (
-      let height := inputs b (n - 1) + 1 |> scan b (body b (n - 1)) (head b n - 1);
+      let k      := n - 1;
+      let _      := cells.store4 b caller k;
+      let last   := head b n - 1;
+      let height := inputs b k + 1 |> scan b (body b k) last;
       match height with
-        | 0 -> still so_far |> sweep b (n - 1)
+        | 0 -> sweep b k stop low high left
+        | _ when lost < height -> refusal.record b last
         | _ -> (
-          let _ := set_results b (n - 1) (height - 1);
-          sweep b (n - 1) moving
+          let _ := set_results b k (height - 1);
+          wake b k stop low high (left - 1)
         )
     )
 
-let still : progress -> progress :=
-  | so_far -> match so_far with
-    | settled -> stuck
-    | moving  -> moving
-    | stuck   -> stuck
+// Callers below k still have their turn in this sweep. Those above k
+// have to wait for the next one. This keeps the first refusal in order.
+// If the current interval is empty, resume at the last earlier caller
+// without scanning the gap. Solved callers in either interval cost a test.
+let wake : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b k stop low high left -> (
+    let row := waiters + 4 * k;
+    match cells.load b (row + 2) with
+      | 0    -> sweep b k stop low high left
+      | last -> (
+        let first := cells.load b row;
+        let next  := earlier stop first;
+        let from  := match k = stop with
+          | true  -> earlier k last
+          | false -> k;
+        match k + 1 < last with
+          | false -> sweep b from next low high left
+          | true  -> (
+            let start := earlier low (later (k + 1) first);
+            sweep b from next start (later high last) left
+          )
+      )
+  )
 
 // Follow the records from i to stop. before is the height of the stack plus
 // one, or 0 if no known way leads there. Return what it is at stop.
@@ -244,7 +293,9 @@ let routine : bytes -> u32 -> u32 -> u32 -> u32 :=
 let called : bytes -> u32 -> u32 -> u32 -> u32 :=
   | b i now to -> (
     let n := starting_at b i to;
-    change b i now (inputs b n) (results b n)
+    match change b i now (inputs b n) (results b n) with
+      | 0      -> wait b n
+      | height -> height
   )
 
 // A call needs its inputs even when the result is still unknown.

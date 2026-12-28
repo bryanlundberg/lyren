@@ -108,9 +108,25 @@ record bounds first. A call to a body still fails at the caller.
 | The two bytes at address 0 that count the free bytes for frames | A room of 64,512 bytes, with `enter N` and `leave N` for a frame of N bytes, and `room` where `slack ()` reads them |
 | The units that the records take | One `spend` for each segment, or nothing behind an `F` |
 
-No function of an image says how many words it gives back. The lifter follows its records
-to the end. If each way there calls a function for which that is not known either, none
-of these functions ever returns, and they have no results.
+No function of an image says how many words it gives back. The lifter follows
+its records to the end, starting with the last function. A call with an
+unknown result stops one path. The [sweep](functions.lyr) records the lowest
+and highest caller that reached such a call for each callee. It uses 4,001
+rows of the segment table before the measured walk initializes the counts.
+
+When a result becomes known, callers below the callee in number still have
+their turn in this sweep. Higher numbers go into the next sweep. A path can
+change only when one of the results it needs becomes known. The two ranges
+may include extra callers but preserve the descending order and the first
+refusal. A chain calling the preceding function now takes linear work for
+fixed size bodies. Widely separated callers can still span most functions.
+When no range remains, every path to a remaining return goes through an
+unresolved call. These functions never return.
+
+The result byte reserves 254 for a function that never returns and 255 for
+an unknown count. A return of 254 or more words gives `unsupported record`
+at the return. [C0 products](../../lyren/bootstrap/c0/core/README.md) have
+at most 62 words.
 
 A segment is a piece of code that runs as a whole unless it traps. It begins
 with a function or a block, behind a call and behind a byte that was read or

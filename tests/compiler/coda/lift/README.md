@@ -97,6 +97,19 @@ the call at 281 needs two words even while the result of `count` is
 unknown. In both cases a halt on the other path at 291 makes it clear
 whether the sweep caught the missing inputs at the first opportunity.
 
+In [waiting](programs/waiting.lyr), `shared` waits for `step`, which waits
+for `letter`. When `shared` can return, `middle` and `left` still have their
+turn. The next sweep visits `right`. The edits in `earlier_path` put halts
+after calls in both `middle` and `right`. The one at 340 must be found first.
+In `later_path` only 366 is a halt. Without the edits, `letter` wraps at 26,
+`step` and `shared` each add one to their input and the six writes give ABCDEF.
+
+In [byte_keys](programs/byte_keys.lyr) the first number is at 250.
+Ending the image with a return at 504, 505 or 506 leaves 254, 255 or
+256 words. The first two counts would collide with the two reserved
+[result bytes](../../../../coda/lift/functions.lyr). The third would
+overflow the byte. Each cut keeps the header and the complete return.
+
 A line of [pages.txt](pages.txt) puts a request in front of the image of a program. A
 number of pages that the [lifter](../../../../coda/lift/README.md) takes gives the module
 of the request without it, but for its `memory`, and the verifier accepts it. Any other
