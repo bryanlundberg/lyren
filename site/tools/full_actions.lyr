@@ -19,36 +19,12 @@ let env.std.text.copy.(slice, take)
 let env.std.text.find.(is_at)
 let env.site.tools.full_replies.(failed_with, formatted_as, lacks_imports, refused_with)
 let env.site.tools.full_replies.(reported_as, silent, unimported_as)
+let env.site.core.jobs.(step, start, joined, parsed, listed, grouped, checked, settled)
+let env.site.core.jobs.(doubted, staged, ran, placed, reported, formatted, imported)
+let env.site.core.jobs.(job, purpose, a_verdict, a_run, imports, plain, with_comptime)
+let env.site.core.jobs.(decode, resume, invalid, encode)
 
-// What the last tool did, or start before the first one.
-let step := (
-  | start
-  | joined
-  | parsed
-  | listed
-  | grouped
-  | checked
-  | settled
-  | doubted
-  | staged
-  | ran
-  | placed
-  | reported
-  | formatted
-  | imported
-)
-
-// What the page wants to have.
-let aim := (
-  | a_verdict
-  | a_run
-  | imports
-)
-
-// Whether the program has comptime expressions stands beside it.
-let job    := new (aim, bool)
-
-let no_job := job (a_verdict, false)
+let no_job := plain a_verdict
 
 let main :=
   | () -> (
@@ -59,34 +35,9 @@ let main :=
     let n      := get4 (header, 2);
     let kept   := get4 (header, 6);
     let rest   := remaining 0;
-    follow (step_of (code % 16)) (job_of code) failed n kept rest
-  )
-
-let step_of : u32 -> step :=
-  | 0  -> start
-  | 1  -> joined
-  | 2  -> parsed
-  | 3  -> grouped
-  | 4  -> checked
-  | 5  -> settled
-  | 6  -> doubted
-  | 7  -> listed
-  | 8  -> staged
-  | 9  -> ran
-  | 10 -> placed
-  | 11 -> reported
-  | 12 -> formatted
-  | 13 -> imported
-  | _  -> (let _ := write 256; start)
-
-// The byte of a frame has the step in four bits, then a bit for comptime, then the aim.
-let job_of : u32 -> job :=
-  | code -> (
-    let wanted := match code / 32 with
-      | 0 -> a_verdict
-      | 1 -> a_run
-      | _ -> imports;
-    job (wanted, code / 16 % 2 = 1)
+    match decode code with
+      | invalid             -> write 256
+      | resume (last, work) -> follow last work failed n kept rest
   )
 
 let receive : bytes -> u32 -> u32 :=
@@ -161,9 +112,9 @@ let clipped : u32 -> bytes -> bytes :=
 let begin : u32 -> bytes -> u32 :=
   | n name -> match true with
     | _ when 81919 < n          -> failed_with "Source limit is 81,919 bytes"
-    | _ when same name "run"    -> join_library (job (a_run, false)) n
+    | _ when same name "run"    -> join_library (plain a_run) n
     | _ when same name "check"  -> join_library no_job n
-    | _ when same name "fix"    -> join_library (job (imports, false)) n
+    | _ when same name "fix"    -> join_library (plain imports) n
     | _ when same name "format" -> lay_out "[\"source\"]"
     | _                         -> failed_with "Unknown action"
 
@@ -199,9 +150,8 @@ let list : job -> u32 -> u32 :=
 
 let behind_list : job -> u32 -> u32 -> bytes -> u32 :=
   | work n library rest -> (
-    let job (wanted, _) := work;
     let rows := take n rest;
-    match wanted with
+    match purpose work with
       | imports -> write_imports n library
       | _ -> match lacks_imports rows library with
         | false -> group work library
@@ -239,14 +189,18 @@ let group : job -> u32 -> u32 :=
   )
 
 let group_verdict : job -> bool -> u32 -> bytes -> u32 :=
-  | (job (wanted, _)) failed library line -> match failed with
+  | work failed library line -> match failed with
     | true  -> explain "v" "" "image" library
     | false -> match is_at "accepted" line 0 with
       | false -> explain "v" (clipped 255 line) "image" library
       | true  -> (
-        let _ := command "lsp_check" "C" "[\"image\"]" 4194304;
-        let _ := text ",\"save\":\"checked\"";
-        next checked (job (wanted, ends_in line " comptime\n")) library
+        let _           := command "lsp_check" "C" "[\"image\"]" 4194304;
+        let _           := text ",\"save\":\"checked\"";
+        let wanted      := purpose work;
+        let checked_job := match ends_in line " comptime\n" with
+          | true  -> with_comptime wanted
+          | false -> plain wanted;
+        next checked checked_job library
       )
 
 let ends_in : bytes -> bytes -> bool :=
@@ -271,20 +225,14 @@ let doubt : job -> u32 -> u32 :=
 
 // The comptime expressions run first, for a check as well.
 let evaluate : job -> u32 -> u32 :=
-  | work library -> (
-    let job (_, stages) := work;
-    match stages with
-      | false -> evaluate_program work library
-      | true  -> evaluator "S" staged work library
-  )
+  | work library -> match work with
+    | plain _         -> evaluate_program work library
+    | with_comptime _ -> evaluator "S" staged work library
 
 let evaluate_program : job -> u32 -> u32 :=
-  | work library -> (
-    let job (wanted, _) := work;
-    match wanted with
-      | a_run -> evaluator "P" ran work library
-      | _     -> silent ()
-  )
+  | work library -> match purpose work with
+    | a_run -> evaluator "P" ran work library
+    | _     -> silent ()
 
 // The observer reads the trace without its first byte.
 let evaluator : bytes -> step -> job -> u32 -> u32 :=
@@ -347,34 +295,8 @@ let command : bytes -> bytes -> bytes -> u32 -> u32 :=
 let next : step -> job -> u32 -> u32 :=
   | then work kept -> (
     let _ := text ",\"next\":";
-    let _ := decimal (number_of then + job_bits work);
+    let _ := decimal (encode then work);
     let _ := text ",\"keep\":";
     let _ := decimal kept;
     write 125
   )
-
-let number_of : step -> u32 :=
-  | start     -> 0
-  | joined    -> 1
-  | parsed    -> 2
-  | grouped   -> 3
-  | checked   -> 4
-  | settled   -> 5
-  | doubted   -> 6
-  | listed    -> 7
-  | staged    -> 8
-  | ran       -> 9
-  | placed    -> 10
-  | reported  -> 11
-  | formatted -> 12
-  | imported  -> 13
-
-let job_bits : job -> u32 :=
-  | (job (wanted, stages)) -> match stages with
-    | true  -> aim_bits wanted + 16
-    | false -> aim_bits wanted
-
-let aim_bits : aim -> u32 :=
-  | a_verdict -> 0
-  | a_run     -> 32
-  | imports   -> 64

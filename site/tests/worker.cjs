@@ -285,6 +285,37 @@ function invoke(name, input) {
   return Buffer.from(bytes)
 }
 
+test('full actions preserve run and check through comptime evaluation', () => {
+  function step(code, result = '') {
+    const header = Buffer.alloc(10)
+    header[0] = code
+    header.writeUInt32LE(Buffer.byteLength(result), 2)
+    header.writeUInt32LE(17, 6)
+    return JSON.parse(invoke('full_actions', Buffer.concat([header, Buffer.from(result)])))
+  }
+  const run = 32, comptime = 16
+  const grouped = 3, checked = 4, settled = 5, staged = 8, ran = 9
+  for (const aim of [0, run]) {
+    assert.equal(step(aim + grouped, 'accepted\n').next, aim + checked)
+    const check = step(aim + grouped, 'accepted comptime\n')
+    assert.equal(check.next, aim + comptime + checked)
+    assert.equal(step(check.next).next, aim + comptime + settled)
+    const stage = step(aim + comptime + settled)
+    assert.equal(stage.next, aim + comptime + staged)
+    assert.equal(stage.keep, 17)
+    assert.deepEqual(stage.head, [83]) // S
+    const after = step(stage.next, 'accepted\n')
+    if (aim === run) {
+      assert.equal(after.next, run + comptime + ran)
+      assert.deepEqual(after.head, [80]) // P
+    } else {
+      assert.equal(after.reply.ok, true)
+    }
+  }
+  assert.throws(() => step(14), WebAssembly.RuntimeError)
+  assert.throws(() => step(run + 15), WebAssembly.RuntimeError)
+})
+
 test('full diagnostics map byte offsets to UTF-16 across CRLF and astral text', () => {
   const source = 'é\r\n𠮷foo_2\n'
   const library = 17
