@@ -1,0 +1,123 @@
+// Where a program may stop for good: a call that fails, runs forever or requests an
+// operation whose handler does not come back. What stands behind it runs only if it did
+// come back, and that may be all that a claim there needs, as behind a check that fails
+// for a number out of range. So a proof behind it may succeed, but no value refutes it.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes)
+
+// The code of fail among the words of the prelude, which has no type.
+let word_leaves := 15
+
+// A failure counts one, since an attempt around it takes it, and any other way to stop
+// counts this much. There are fewer steps than this.
+let lasting_doubt := 65536
+
+let doubt_return : bytes -> bytes -> bytes -> u32 -> u32 :=
+  | b e p node -> match way_to_stop b e node with
+    | 0   -> 0
+    | way -> doubt p way
+
+// Hold something that no step says, so that the session does not say everything.
+let doubt : bytes -> u32 -> u32 :=
+  | p way -> (
+    let _ := steps.set_doubts p (steps.doubts p + way);
+    steps.add_unread p |> steps.hold p
+  )
+
+// What a block that ended doubts holds behind it too.
+let doubt_again : bytes -> u32 -> u32 :=
+  | p before -> match steps.doubts p with
+    | now when now = before -> 0
+    | now when now / lasting_doubt = before / lasting_doubt -> doubt p 1
+    | _                                                     -> doubt p lasting_doubt
+
+// The same behind the parts of a node. An attempt takes each failure in it.
+let doubt_behind : bytes -> bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b e p node before -> match takes_failures b e node with
+    | false -> doubt_again p before
+    | true  -> match steps.doubts p / lasting_doubt = before / lasting_doubt with
+      | true  -> steps.set_doubts p before
+      | false -> doubt p lasting_doubt
+
+// with attempt (...). One that names a type leaves the other failures alone. The checker
+// marks the name of a handler only if the program declares it.
+let takes_failures : bytes -> bytes -> u32 -> bool :=
+  | b e node -> match node_kind b node with
+    | 28 -> (
+      let handler := unwrapped b (first_child b node);
+      match marked_meaning e handler with
+        | 0 -> word_code b handler = word_attempt
+        | _ -> false
+    )
+    | _  -> false
+
+// How the program may stop at the node itself, once all of its parts came back, or zero.
+let way_to_stop : bytes -> bytes -> u32 -> u32 :=
+  | b e node -> match node_kind b node with
+    | 6  -> match operation_of (node_detail b node) with
+      | foreign    -> (
+        let stage := first_child b node |> next_sibling b;
+        way_within e (stated_type b e stage) 1 0
+      )
+      | connective -> 0
+      | shifting   -> 0
+      | arithmetic -> 0
+      | bitwise    -> 0
+      | ordering   -> 0
+      | equality   -> 0
+      | dividing   -> 0
+    | 7  -> way_of_call b e node (unwrapped b (first_child b node))
+    | 26 -> match stated_type b e (first_child b node) with
+      | 0  -> 0
+      | ty -> match type_kind e ty = type_future with
+        | true  -> lasting_doubt
+        | false -> 0
+    | 28 -> match takes_failures b e node with
+      | true  -> 0
+      | false -> lasting_doubt
+    | 31 -> 1
+    | _  -> 0
+
+let way_of_call : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b e node head -> match stated_type b e head with
+    | 0  -> match marked_meaning e head = prelude_meaning with
+      | false -> 0
+      | true  -> match word_code b head = word_leaves with
+        | true  -> 1
+        | false -> 0
+    | ty -> (
+      let given := next_sibling b (first_child b node) |> count_arguments b;
+      way_within e ty given 0
+    )
+
+let count_arguments : bytes -> u32 -> u32 :=
+  | b argument -> match argument with
+    | 0 -> 0
+    | _ -> count_arguments b (next_sibling b argument) + 1
+
+// How a function may stop once it has so many arguments, if not already as said.
+let way_within : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | e ty arguments way -> match true with
+    | _ when ty = 0              -> way
+    | _ when arguments = 0       -> way
+    | _ when way = lasting_doubt -> way
+    | _ -> (
+      let t := resolve e ty;
+      match type_kind e t = type_arrow with
+        | false -> way
+        | true  -> match way_with e (type_effects e t) with
+          | 0    -> way_within e (type_second e t) (arguments - 1) way
+          | more -> way_within e (type_second e t) (arguments - 1) more
+    )
+
+// A letter stands for effects that nothing here names.
+let way_with : bytes -> u32 -> u32 :=
+  | e word -> match true with
+    | _ when row_has word effect_diverge -> lasting_doubt
+    | _ when row_has word effect_async   -> lasting_doubt
+    | _ when row_has word effect_asks    -> lasting_doubt
+    | _ when holds_letter e word         -> lasting_doubt
+    | _ when holds_entry e word          -> lasting_doubt
+    | _ when row_has word effect_fail    -> 1
+    | _                                  -> 0
