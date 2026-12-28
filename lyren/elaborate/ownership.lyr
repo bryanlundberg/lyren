@@ -275,11 +275,12 @@ let use_loans : bytes -> u32 -> elements -> u32 -> u32 -> u32 :=
 // The type of a local, or that of what some of its elements are selected from.
 let use_local : bytes -> bytes -> u32 -> elements -> u32 -> u32 -> u32 :=
   | b e index part how at -> (
-    let _  := mark_runtime_use e index + note_use e index how at;
-    let _  := count_awaited e index + counted_capture b e index how at;
-    let _  := use_binding e index part how at + use_loans e index part how at;
+    let _ := mark_runtime_use e index + note_use e index how at + tell_input e index at;
+    let _ := count_awaited e index + counted_capture b e index how at;
+    let _ := use_binding e index part how at + use_loans e index part how at;
     let ty := renewable_type b e (index + 1) (moved_type b e (index + 1) how at) how at;
-    bring_type e (type_of_use e ty (used_place_type e ty how at) how at)
+    let used := type_of_use e ty (used_place_type e ty how at) how at;
+    bring_type e (copied_mutable e index used how)
   )
 
 // The code of the prelude word fail, which words.lyr spells. The evaluator
@@ -304,12 +305,12 @@ let apply_call : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
     let base   := loan_count e;
     let around := open_views e;
     let _      := store_word e region_callee callee;
-    let _      := start_calls b e head callee payload;
+    let links  := start_calls b e head callee payload;
     let _      := lend_message b e head callee payload;
     let (given, lent) := match input with
       | 0 -> apply_supplied b e head callee payload 0 0
       | _ -> apply_input b e head callee payload input;
-    let made := end_calls e given;
+    let made := end_calls e (tell_result b e head callee payload input given links);
     let _    := counted_effect b e made (node_start b head);
     let _    := start_call b e head payload input base;
     let _    := end_loans e lent (keeping e callee made);
@@ -333,12 +334,12 @@ let apply_all : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
   | b e head callee argument -> (
     let base   := loan_count e;
     let around := open_views e;
-    let _      := start_calls b e head callee argument;
+    let links  := start_calls b e head callee argument;
     let (result, lent) := apply_supplied b e head callee argument 0 0;
     let _ := start_loans e base;
     let _ := end_loans e lent result;
     let _ := close_views e around;
-    end_calls e result
+    end_calls e (tell_result b e head callee argument 0 result links)
   )
 
 // Apply a callee to the arguments up to stop, or to all of them for zero.
@@ -391,7 +392,7 @@ let apply_argument : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
       | 11 -> unsupported e missing_expression (node_start b head)
       | 12 -> apply_candidate b e head f argument |> mark_chosen e head
       | 10 when blocks_choice b e head f argument stop -> 0
-      | 10 when pass_told b e f argument -> applied_arrow b e f argument head
+      | 10 when pass_told b e head f argument -> applied_arrow b e f argument head
       | 10 when node_start b argument < node_start b head ->
         reject_rule e rule_type (node_start b head)
       | _ when node_start b argument < node_start b head  ->
@@ -429,7 +430,7 @@ let lend_input : bytes -> bytes -> u32 -> u32 -> u32 -> bool :=
       | _ when opposite (is_region region) -> 0
       | _ when region_bound e region       -> 0
       | _ -> solve e region (lent_state b e argument lent);
-    let fits := fits_loan b e loan lent argument base;
+    let fits := fits_lent b e loan lent argument base;
     let _    := match how with
       | _ when opposite fits       -> note_lent e loan lent
       | _ when how = use_exclusive -> ask_mutable b e argument lent
@@ -567,8 +568,8 @@ let apply_input : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
       | _ when elaborate_failed e -> 0
       | _ when opposite (type_kind e arrow = type_arrow) ->
         unsupported e missing_expression at
-      | _ when pass_piped b e arrow input -> 0
-      | _                                 -> reject_rule e rule_type at;
+      | _ when pass_piped b e head arrow input -> 0
+      | _                                      -> reject_rule e rule_type at;
     let kept := load_word e calls_kept;
     let lent := end_argument b e arrow input 0 number base;
     let _    := match find_local b e head with

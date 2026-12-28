@@ -152,7 +152,10 @@ start with `lyren/syntax/arena.lyr`, [tree.lyr](tree.lyr) and the first six of t
 30. [forms.lyr](forms.lyr) reads the type that a tree denotes, and
     [holes.lyr](holes.lyr) refuses a lone `_` in the place of a value.
 31. [calls.lyr](calls.lyr), [limits.lyr](limits.lyr) and [alone.lyr](alone.lyr) tell
-    [how often a function may run](calls.md).
+    [how often a function may run](calls.md). [relays.lyr](relays.lyr),
+    [slots.lyr](slots.lyr) and [lent_places.lyr](lent_places.lyr) check which
+    functions may [cross to a task](sharing.md#functions) and
+    [what a use writes](sharing.md#what-a-use-leaves-behind).
 32. [kinds.lyr](kinds.lyr) binds the type parameters that braces name, and
     [polymorphic.lyr](polymorphic.lyr) reads the types of
     [polymorphic inputs](declarations.md#polymorphic-inputs), from which
@@ -457,6 +460,8 @@ it that stays if that is not the whole, and the name that the task captures. Eac
 missing, and `?` stands for a type too long to show. `kept_arc` and `kept_weak` say
 that an arc or a weak arc in the place of that part would cross. They are asked for
 behind the verdict, by walks that leave no trace on it, see [stays.lyr](stays.lyr).
+`kept_unknown` gives the same type and name on `unsupported sync`. `sends_input` gives
+the place and input types where a function [sends its own input](sharing.md#functions).
 
 For an order that an atomic operation may not have, `order` gives what takes it, the
 success order of a failed comparison and the orders that fit. These are asked of the

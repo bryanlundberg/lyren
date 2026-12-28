@@ -85,7 +85,7 @@ as covered. Cases from tests/cases keep their IDs and observations as
 | RUN.PTR | [Addresses and access authority](../spec/23-provenance.md), [raw access model](../spec/18-interfaces.md#raw-access-model) | [Pointers](evaluation/units/pointers.lyr), [to parts](evaluation/units/pointer_parts.lyr) |
 | EFF.STATE | [Effects and handlers](../spec/21-resources.md#effects-and-handlers) | [Regions](effects/state/regions.lyr), [reads](effects/state/reads.lyr) |
 | EFF.STAGE | [Stages](../spec/09-types.md#stages), [typed quotations](../spec/40-reflection.md#typed-quotations) | [Values](effects/staging/values.lyr), [composed ones](effects/staging/composed.lyr), [phases](effects/staging/phases.lyr), [expansions](effects/staging/expansions.lyr), [typed code](effects/staging/code.lyr), legacy [comptime](effects/staging/comptime.lyr), [quotation](effects/staging/quotation.lyr), [conversion](effects/staging/conversion.lyr), [initialization](effects/staging/initialization.lyr), [types that the checker tells](effects/staging/told_types.lyr) |
-| EFF.TASK | [Sharing and asynchronous work](../spec/21-resources.md#sharing-and-asynchronous-work), [commitment](../spec/29-concurrency.md#commitment), [scope arbitration](../spec/29-concurrency.md#scope-arbitration) | [Forks](effects/tasks/forks.lyr), [what they share](effects/tasks/sharing.lyr), [many generic calls](effects/tasks/generic.lyr), legacy [tasks](effects/tasks/tasks.lyr) |
+| EFF.TASK | [Sharing and asynchronous work](../spec/21-resources.md#sharing-and-asynchronous-work), [commitment](../spec/29-concurrency.md#commitment), [scope arbitration](../spec/29-concurrency.md#scope-arbitration) | [Forks](effects/tasks/forks.lyr), [places](effects/tasks/places.lyr), [what they share](effects/tasks/sharing.lyr), [many generic calls](effects/tasks/generic.lyr), legacy [tasks](effects/tasks/tasks.lyr) |
 | EFF.HANDLE | [Effects and handlers](../spec/21-resources.md#effects-and-handlers), [operations of a program](../spec/28-computation.md#operations-of-a-program), [handler values](../spec/28-computation.md#handler-values), [handlers by clauses](../spec/28-computation.md#handlers-by-clauses) | [Values](effects/handlers/values.lyr), [requests](effects/handlers/requests.lyr), [promises](effects/handlers/promises.lyr), [meetings](effects/handlers/meetings.lyr), [leaving](effects/handlers/leaving.lyr), [exits](effects/handlers/exits.lyr), [after](effects/handlers/after.lyr), [answers](effects/handlers/answers.lyr), [loans](effects/handlers/lent.lyr), [entries with parameters](effects/handlers/entries.lyr), [operations of the host](effects/handlers/host.lyr), [callers](effects/handlers/callers.lyr), legacy [operations](effects/handlers/operations.lyr), [resumption](effects/handlers/resumption.lyr) |
 | TYP.ARITH | [Numeric conversions](../spec/15-numeric.md#shifts-and-numeric-conversions) | [Conversions](types/arithmetic/conversions.lyr), [integers to floats](types/arithmetic/integer_floats.lyr), [runtime](types/arithmetic/runtime.lyr), [storage](types/arithmetic/storage.lyr), [widths](types/arithmetic/widths.lyr) |
 | TYP.CONV | [Propositions and equality](../spec/09-types.md#propositions-and-equality), [binding visibility](../spec/18-interfaces.md#binding-visibility), [effects and handlers](../spec/21-resources.md#effects-and-handlers) | Legacy [conversion](types/conversion/conversion.lyr) |
@@ -346,11 +346,11 @@ fails shows its exit status, never a verdict.
   the destination, as `unsupported_conversion` in TYP.ARITH.019 and 021 observes.
   An input that does not fit the written signature is
   `type` at that input, as INF.NAME.031 and INF.PAT.028 observe, and `missing_awaitable`
-  is type at the `.await` of a value that is no future, as INF.PROJ.011 observes. A race
-  without a child is `type` at the call and one whose children give different types at
-  the child that differs, so `empty_race` and `race_domain` are type, as EFF.BATCH.252
-  and 256 observe. A postfix `?` after a value that is no result is `type` at the
-  operand, so `expected_result` is type, as EFF.FAIL.015 and INF.PIPE.015 observe. A
+  is type at the `.await` of no future (INF.PROJ.011), and `missing_receiver` at one of
+  no value (INF.PIPE.020). A race without a child is `type` at the call and one whose
+  children give different types at the child that differs, so `empty_race` and
+  `race_domain` are type (EFF.BATCH.252, 256). A postfix `?` after a value that is no
+  result is `type` there, so `expected_result` is type (EFF.FAIL.015, INF.PIPE.015). A
   function without the inputs or the result that another function asks of it is `type`
   at it, so `expected_product`, `expected_arrow` and `expected_pair` are type, as
   INF.OP.009, 010 and 012 observe. A

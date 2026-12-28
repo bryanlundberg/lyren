@@ -151,6 +151,133 @@ nothing about the next one (MEM.SHARE.278). A function that also takes a future 
 that one, as `second (future ())` or a local name of a generic function does. Its result
 stays with its inputs, and what one call meets counts for all (MEM.SHARE.280-282).
 
+### Functions
+
+A verdict of `rejected` needs a proof that this very value reaches a task. The checker has
+one where a task captures the function itself, or where the function is the argument for
+an input that goes for sure. Often it only knows that something goes that the declaration
+made, as a closure over one of its inputs or a part of a tuple. Then nothing tells the
+inputs apart, and the verdict is `unsupported sync`. So a walk that is too coarse never
+turns a right program into a wrong one.
+
+The type of a function does not show what it captured or what a prefix was given. So a
+function may cross only where the checker knows that it may, and
+[kept_answers.lyr](kept_answers.lyr) keeps that beside the arrow. An arrow starts
+without an answer, and a `fork` of a function without one is `unsupported sync`. Few
+places give an answer:
+
+- A clause value tells what it captured. A declared function and an operation of the
+  prelude keep nothing.
+- An input may cross, since the callers answer for it once the function sends it.
+- Another name, a written type and several arms take the worst answer of what goes
+  there.
+- What a call gives takes the worst answer of the callee and of all arguments, in each
+  part and in each future. The body may drop an argument, but its type does not say so.
+  So `add r` for an `rc`, a `slice (cell u32)` or a `ptr u32` stays, and for a `box u32`
+  it can cross ([EFF.TASK.852](../.x/tests/effects/tasks/forks.lyr)).
+- A function in a field of a record, in a payload of a sum or behind `new` never tells,
+  since the declaration does not show what a value holds there. Where a type parameter
+  stands for the function, the argument of the type tells.
+
+One call says nothing of another one (EFF.TASK.851), and what a function meets in an
+array, in two arms or in the arguments of a generic function says nothing of it
+elsewhere. So an unknown takes arrows of its own for the functions that it stands for,
+and so does the result of a call.
+
+Two uses of one value have arrows of their own, also inside of an array, an option, a
+result, a box, a tuple or a declared type. A copy of an input or of a place has a link from
+the first arrow. Whoever asks what an arrow holds gets the worst answer of the arrow and
+of all its copies from `captures_of`, since a call may have written through one of them.
+[kept_answers.lyr](kept_answers.lyr) alone reads the notes.
+
+A function that read a `mut` place holds the place. Its answer goes along with that of the
+place, also after a write through a pointer from before, which
+[chapter 23](../.x/spec/23-provenance.md) forbids while the function lives. A future has no
+arrow, so a named one keeps the answer that it had. A body that runs later may also run
+again. If it starts a task and lends such a place behind a read, the next run may send
+what this one wrote, so that is `unsupported sync`. In a straight line a write behind the
+end of the task is fine.
+
+Two records of a declared type with a parameter have to agree both ways, since the
+parameter may stand behind a loan in it. So a record with a function that meets another
+one in a call or in two arms may be `unsupported sync` although nothing is wrong with it.
+
+A callee may put another function into a place that it is lent. The end of the call
+then tells the worst answer of what the body writes there and of what all arguments
+keep. Only the call of a declared function by its name can tell that. After any other
+one, if the place went into a prefix, or if the call gives something that leads to a place
+of functions, nobody can tell. The same holds for two places of functions whose types
+have to agree both ways, since they may be one place.
+
+A declared function that is a value, or that another call takes, has a type of its own
+there if a function is in it. So neither the order of the declarations nor another use
+decides what a call of it may do.
+
+A function may send its input to a task. Then each argument has to cross, also as a part
+of a tuple. The verdict stands at the name of that function. An argument leaves a
+link from the input to where it came from, since a function of a recursive group may
+turn out to send it later. Which input goes with a function or a future that was made
+here is not told apart, so all go perhaps that were captured, passed on or named. An
+input that only runs here stays free. The attacks named `task_` in
+[tests/soundness/ownership](../../tests/soundness/ownership) show both sides.
+
+A function that sends its input may itself go where a type parameter stands for that
+input, as `start` does in `apply start calm` for
+`apply : (a -> b / async) -> a -> b / async`. But it is `unsupported sync` as the
+argument for a written type like `(() -> u32) -> u32`, or in a field with one. Such a
+type does not say that the input is sent, so whoever calls the function there would not
+know what has to cross. So the same call is refused for
+`apply : ((() -> a) -> a / async) -> (() -> a) -> a / async`, although nothing is wrong
+with it. A type that says so could lift this.
+
+This has to be cheap, since a library calls functions with functions all the time. A
+declared function that is checked, with no recursive group open around the call, has
+told what becomes of its inputs. A call of it by its name makes no type for a function
+that it takes and leaves no link. An argument may be the first to use a function whose
+check is still running. From there on the call leaves links again.
+[slots.lyr](slots.lyr) uses the arrow of the input itself while it checks the argument.
+Before that, these rules cost
+[walks.lyr](../../tests/next/sorted_maps/walks.lyr) 1,285 types, and it passed the
+[limit](limits.md). They cost it 203 now.
+
+A written `future t` does not tell what it keeps. So it never crosses, whatever a call
+gives for it, and each call that takes one may still await it here.
+
+### What a use leaves behind
+
+These rules keep some words in the [arena](arena.lyr) and notes on the arrows of a type. A
+word that outlives the use that it is about decides about an unrelated one. So whatever
+writes a word also puts it back, and each has its resting value, zero, between two
+declarations. The check of a declaration may begin in the middle of an argument.
+`start_links` then empties five of the words, and `end_links` puts them back.
+
+| Word | Written by | Put back by |
+| --- | --- | --- |
+| `crossing_turned` | `inputs_agree` | itself, behind the comparison |
+| `crossing_within` | `proven_use` | itself, behind the use |
+| `crossing_head` | `use_of_head`, `claim_name` | `end_claims` and `apply_candidate` empty it, `end_links` |
+| `crossing_known` | `apply_operation` | `start_holding`, at once |
+| `crossing_slot` | `open_slots` | `close_slots`, `end_links` |
+| `crossing_made` | `made_here` | `end_links` |
+| `crossing_follows` | `follow_links_sent`, `walk_links` | `walk_links`, also after a verdict |
+| `crossing_taken` | `own_values`, `own_snapshot`, `takes_values` | itself |
+| `crossing_lends` | `claim_place`, `fits_lent` | `end_claims`, `fits_lent`, `end_links` |
+| `calls_held_so` | `start_holding`, `hold_answer`, `bring_answer`, `construct` | `close_input`, `apply_candidate`, `construct`, `end_links` |
+
+`crossing_links` is the exception. It has the links of the whole unit, since a member of a
+recursive group may send its input later. Only `elaborate_reset` empties it.
+[resting.lyr](../../tests/compiler/judgments/resting.lyr) looks at all the others behind
+each declaration. `crossing_open`, `crossing_count` and `crossing_changed` are of the
+[bodies that run later](crossing.lyr), which put them back at their end.
+
+The checker keeps the capture and send states of an arrow above the low bit of the
+[vec walk](vecs.lyr) byte for its type. The arrow itself needs the bits of its first
+word for arena ownership, input usage and overlapping calls. A use may not
+write them on the type of a checked declaration. Either the arrow is a slot, whose states
+`close_slots` puts back, or the use has a copy from `apart_inside`. A copy takes a link from
+its arrow where that one may still turn out to be sent, see `may_send_later`. An arrow that
+is copied without one loses the answer.
+
 ## Suspension
 
 An effect that may suspend checks the live bindings of the current body.

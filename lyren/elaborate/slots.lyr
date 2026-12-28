@@ -1,0 +1,642 @@
+// The arguments of a call and what a function there keeps, see relays.lyr. An argument
+// is checked against slots, so that one call says nothing of the next one. The end of the
+// call tells what its result may hold.
+//
+// A program calls declared functions most of all. So those make no type for that, and
+// record no link, once nothing can change any more what becomes of their inputs.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes, get, put)
+
+// The type that an argument is checked against: the input's with an arrow of its own
+// for each function that the input takes, which has not told yet. So one call says
+// nothing of the next one. What a type parameter stands for has told already. The
+// callee may put another function where the argument lends a place or a cell, so there
+// nobody can tell.
+let slots_of : bytes -> u32 -> u32 -> u32 :=
+  | e ty answer -> (
+    let t    := resolve e ty;
+    let kind := type_kind e t;
+    let told := match written_elsewhere kind with
+      | true  -> captures_untold
+      | false -> answer;
+    match true with
+      | _ when ty = 0            -> ty
+      | _ when opposite (t = ty) -> ty
+      | _ when opposite (holds_part kind) -> ty
+      | _ when type_first e t = 0         -> ty
+      | _ when kind = type_future         -> ty
+      | _ when kind = type_applied        -> ty
+      | _ when kind = type_polymorphic    -> ty
+      | _ when opposite (branch e 0)      -> ty
+      | _ -> (
+        let first := match kind with
+          | 10 -> apart_inside e (type_first e t) (later_link e)
+          | _  -> slots_of e (type_first e t) told;
+        let second := match holds_second kind with
+          | true  -> slots_of e (type_second e t) told
+          | false -> type_second e t;
+        let made := match kind with
+          | 10 -> open_slot e t first second told
+          | _  -> rebuilt e t (noted_word e t) first second 0;
+        ascend e made
+      )
+  )
+
+// The callee that takes this input in place of its own.
+let with_input : bytes -> u32 -> u32 -> u32 :=
+  | e callee domain -> match domain = type_first e callee with
+    | true  -> callee
+    | false -> (
+      let given := type_second e callee;
+      let made  := renoted e callee (noted_word e callee) domain given 0;
+      let _     := copy_arrow_erasure e callee made 0 0;
+      made
+    )
+
+// The notes on the regions of an input name it by its type, see letter_regions.lyr. So
+// those since the note given are about the input itself and not about its slots.
+let name_input : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | e slots domain since -> match slots = domain with
+    | true  -> 0
+    | false -> rename_notes e slots domain (load_word e elaborate_told) since
+
+let rename_notes : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | e slots domain note since -> match note with
+    | 0 -> 0
+    | _ when note = since -> 0
+    | _ when opposite (elaborate_step e 0) -> 0
+    | _ -> (
+      let _ := match type_first e note = slots with
+        | true  -> store_word e (note + 4) domain
+        | false -> 0;
+      rename_notes e slots domain (type_effects e note) since
+    )
+
+let open_slot : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | e t input result answer -> (
+    let made := renoted e t (noted_word e t) input result 0;
+    let _    := copy_arrow_erasure e t made 0 0;
+    let _    := set_sent     e made 0;
+    let _    := set_captures e made answer;
+    made
+  )
+
+// What a call holds so far stands in the last byte of calls_taken: the answer for the
+// callee and its arguments, and more if the callee sends one that may not cross.
+let calls_held_so := calls_taken + 3
+
+// What a call holds before an argument that has calls of its own, and again behind it.
+let held_so : bytes -> u32 :=
+  | e -> get (e, calls_held_so)
+
+let hold_so : bytes -> u32 -> u32 :=
+  | e held -> put (e, calls_held_so, held)
+
+let call_known := 16
+
+// The callee has told which of its inputs it sends, see tells_sends.
+let call_settled := 32
+
+// Above that stands the answer for all that a settled callee may put in a place of
+// functions that it is lent, or zero without one, see settle_places.
+let call_brings := 64
+
+// Whether the head names a declared function that has been checked, and no group around
+// it is open. Then no later use can send its inputs, and its type is that of no value
+// here. While a declaration is open that a use has reached, any other one that is
+// checked may depend on it.
+let tells_sends : bytes -> bytes -> u32 -> bool :=
+  | b e head -> (
+    let named := declared_head b e head;
+    match true with
+      | _ when named = 0          -> false
+      | _ when 0 < load_word e 76 -> false
+      | _ when opposite (declaration_state e (named - 1) = 2) -> false
+      | _ -> node_kind b (declaration_value e (named - 1)) = tree_clauses
+  )
+
+let start_holding : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b e head callee -> (
+    let known := load_word e crossing_known;
+    let _     := store_word e crossing_known 0;
+    let own   := match type_kind e callee with
+      | _ when known = 1 -> captures_cross
+      | 10               -> captures_of e callee
+      | _                -> captures_cross;
+    let settled := match tells_sends b e head with
+      | true  -> call_settled
+      | false -> 0;
+    let brings := match settled with
+      | 0 -> 0
+      | _ -> match lends_functions e callee with
+        | true  -> captures_cross * call_brings
+        | false -> 0;
+    put (e, calls_held_so, own + known * call_known + settled + brings)
+  )
+
+// Such a call puts its arguments nowhere but where their types say, so it needs no
+// slots.
+let apply_operation : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b e head callee argument input -> (
+    let _ := store_word e crossing_known 1;
+    apply_call b e head callee argument input
+  )
+
+let is_settled : bytes -> bool :=
+  | e -> get (e, calls_held_so) / call_settled % 2 = 1
+
+// Whether a function in the types of this call may still turn out to send its input: the
+// callee is not settled, or an argument has reached a declaration whose check is
+// running.
+let may_send_later : bytes -> bool :=
+  | e -> match is_settled e with
+    | true  -> 0 < load_word e 76
+    | false -> true
+
+let later_link : bytes -> left_link :=
+  | e -> match may_send_later e with
+    | true  -> leaves_sent
+    | false -> leaves_none
+
+let slot_apart := 4294967295
+
+let is_known : bytes -> bool :=
+  | e -> get (e, calls_held_so) / call_known % 2 = 1
+
+// A name that is the whole argument is about to be used. The end of the call tells
+// whether anything may hold it from then on, see tell_result. An operation of the
+// prelude puts it where a type says so, and nobody asks again.
+let claim_name : bytes -> bytes -> u32 -> u32 :=
+  | b e argument -> (
+    let name := unwrapped b argument;
+    match true with
+      | _ when is_known e -> 0
+      | _ when node_kind b name = tree_name ->
+        store_word e crossing_head (node_start b name + 1)
+      | _                                   -> 0
+  )
+
+// Whether only this call sees the input: the callee is settled, or this use of a
+// function that is still being checked has made the arrow. That one stands behind all of
+// a written type.
+let sees_alone : bytes -> bytes -> u32 -> u32 -> bool :=
+  | b e head domain -> (
+    let declared := declared_head b e head;
+    match true with
+      | _ when is_settled e -> true
+      | _ when declared = 0 -> false
+      | _ when declaration_signature b (declaration_name e (declared - 1)) = 0 -> false
+      | _ -> resolve e (declaration_type e (declared - 1)) < domain
+  )
+
+// The declaration that the head of a call names, counted from one, or zero.
+let declared_head : bytes -> bytes -> u32 -> u32 :=
+  | b e head -> (
+    let name  := unwrapped b head;
+    let names := match head with
+      | 0 -> false
+      | _ -> node_kind b name = tree_name;
+    match names with
+      | false -> 0
+      | true  -> match find_local b e name with
+        | 0 -> find_declaration b e name
+        | _ -> 0
+  )
+
+// Nobody else sees the input of a settled callee, so an arrow there is its own slot
+// while the argument is checked. Then each arrow in it tells again what it did before,
+// so nothing of this use stays on the declaration. The second number holds that and the
+// slot around this one. It is slot_apart for any other slot.
+// An input that a function hands to its own next call says nothing new.
+let open_slots : bytes -> bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | b e head callee argument -> (
+    let domain := type_first  e callee;
+    let given  := type_second e callee;
+    match true with
+      | _ when is_known e -> (domain, slot_apart)
+      | _ when free_of e domain a_function           -> (domain, slot_apart)
+      | _ when argument_source b e argument = domain -> (domain, slot_apart)
+      | _ when opposite (is_arrow e domain)     ->
+        (slots_of e domain 0, slot_apart)
+      | _ when opposite (holds_neither e given) ->
+        (slots_of e domain 0, slot_apart)
+      | _ when opposite (sees_alone b e head domain) ->
+        (slots_of e domain 0, slot_apart)
+      | _ when kept_arrows < arrows_in e domain ->
+        (slots_of e domain 0, slot_apart)
+      | _ -> (
+        let around := slot_number (load_word e crossing_slot) * slot_step
+          + states_of e domain 0;
+        let _ := set_captures e domain 0;
+        let _ := store_word e crossing_slot domain;
+        (domain, around)
+      )
+  )
+
+// Four bits for each arrow leave room for four beside the number of a type.
+let kept_arrows := 4
+
+let slot_step   := 65536
+
+let slot_number : u32 -> u32 :=
+  | t -> match t with
+    | 0 -> 0
+    | _ -> (t - elaborate_type_base) / 16 + 1
+
+let slot_numbered : u32 -> u32 :=
+  | n -> match n with
+    | 0 -> 0
+    | _ -> elaborate_type_base + (n - 1) * 16
+
+let arrows_in : bytes -> u32 -> u32 :=
+  | e ty -> (
+    let (first, second, own) := noted_parts e ty;
+    match own with
+      | _ when opposite (branch e 0) -> kept_arrows + 1
+      | 2 -> ascend e 0
+      | _ -> (
+        let count := own + arrows_in e first;
+        let _     := ascend e 0;
+        match second with
+          | 0 -> count
+          | _ -> count + arrows_in e second
+      )
+  )
+
+// The parts of a type that may hold arrows, and whether it is one, or two where the walk
+// ends. An unknown belongs to one use, and what it stands for may change until the walk
+// comes again.
+let noted_parts : bytes -> u32 -> (u32, u32, u32) :=
+  | e ty -> (
+    let t      := resolve e ty;
+    let kind   := type_kind e t;
+    let second := match holds_second kind with
+      | true  -> type_second e t
+      | false -> 0;
+    match true with
+      | _ when ty = 0            -> (0, 0, 2)
+      | _ when opposite (t = ty) -> (0, 0, 2)
+      | _ when opposite (holds_part kind) -> (0, 0, 2)
+      | _ when type_first e t = 0         -> (0, 0, 2)
+      | _ when kind = type_arrow          -> (type_first e t, type_second e t, 1)
+      | _                                 -> (type_first e t, second, 0)
+  )
+
+// The same for the candidate that an argument chose, or zero without one.
+let chosen_slots : bytes -> bytes -> u32 -> u32 -> (u32, u32) :=
+  | b e arrow argument -> match arrow with
+    | 0 -> (0, slot_apart)
+    | _ -> (
+      let _ := hold_answer e (captures_of e arrow);
+      open_slots b e 0 arrow argument
+    )
+
+let close_slots : bytes -> u32 -> u32 -> u32 :=
+  | e slots around -> match around = slot_apart with
+    | true  -> 0
+    | false -> (
+      let _ := put_states e slots (around % slot_step);
+      store_word e crossing_slot (slot_numbered (around / slot_step))
+    )
+
+let hold_answer : bytes -> u32 -> u32 :=
+  | e answer -> (
+    let held := get (e, calls_held_so);
+    let kept := match held % 4 with
+      | 0 -> captures_untold
+      | n -> n;
+    put (e, calls_held_so, held - held % 4 + either_captures kept answer % 4)
+  )
+
+let answer_of : bytes -> u32 -> u32 :=
+  | e ty -> (
+    let written := load_word e crossing_changed;
+    let passed  := passage_of e ty for_itself 0 passage_levels;
+    let _       := store_word e crossing_changed written;
+    match passed with
+      | may_cross     -> captures_cross
+      | never_crosses -> captures_untold
+      | not_told      -> captures_untold
+  )
+
+let hold_slot_argument : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b e head domain slots place -> (
+    let _ := match true with
+      | _ when slots = domain  -> 0
+      | _ when place = nowhere -> 0
+      | _                      -> mark_slot_reads e slots (node_start b head);
+    hold_answer e (answer_of e slots)
+  )
+
+// The argument has been checked against its slots. What the callee gives may hold it,
+// so if that may be a function or a future the call takes the answer of the argument.
+let settle_argument :
+  bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b e head callee slots argument around place -> (
+    let domain := type_first  e callee;
+    let given  := type_second e callee;
+    let _      := match gives_none b e argument with
+      | true  -> tell_parts e slots captures_cross
+      | false -> 0;
+    let _ := match holds_neither e given with
+      | true  -> 0
+      | false -> hold_slot_argument b e head domain slots place;
+    let at    := node_start b argument;
+    let along := argument_source b e argument;
+    let _     := bring_answer b e domain slots argument;
+    let _     := refuse_sender b e slots argument;
+    let sends := match true with
+      | _ when opposite (around = slot_apart) ->
+        settle_slot e slots slots along at place
+      | _ when slots = domain -> 0
+      | _                     -> settle_slots e domain slots along at place;
+    let _ := close_slots e slots around;
+    match sends with
+      | 0 -> 0
+      | _ -> send_type e along 0 sends
+  )
+
+// A field of a record is declared, so its type takes a function as an input does.
+let fits_field : bytes -> bytes -> u32 -> u32 -> bool :=
+  | b e value ty -> (
+    let slots  := slots_of e ty captures_untold;
+    let around := open_input e slots;
+    let _      := store_word e calls_domain (load_word e calls_domain + of_field);
+    let fits   := check_against b e value slots use_consume;
+    let _      := close_input e around;
+    let _      := refuse_sender b e slots value;
+    fits
+  )
+
+// The type of an input or a field does not say that a function there sends its own
+// input. So nobody who calls it from there would know what has to cross. The type
+// parameter of a function stands for the type of the argument, which says it.
+let refuse_sender : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b e slots argument -> (
+    let at    := node_start b argument;
+    let later := match tells_sends b e argument with
+      | true  -> 0
+      | false -> at + 1;
+    match true with
+      | _ when elaborate_failed e         -> 0
+      | _ when gives_sender e slots later -> refuse_sends e slots at
+      | _                                 -> 0
+  )
+
+let gives_sender : bytes -> u32 -> u32 -> bool :=
+  | e ty later -> (
+    let t    := resolve e ty;
+    let kind := type_kind e t;
+    match true with
+      | _ when ty = 0            -> false
+      | _ when opposite (t = ty) -> false
+      | _ when opposite (holds_part kind) -> false
+      | _ when type_first e t = 0         -> false
+      | _ when opposite (branch e 0)      -> true
+      | _ -> (
+        let first := match kind with
+          | 10 -> sends_within e (type_first e t) later
+          | _  -> gives_sender e (type_first e t) later;
+        let _ := ascend e 0;
+        match first with
+          | true  -> true
+          | false -> match holds_second kind with
+            | true  -> gives_sender e (type_second e t) later
+            | false -> false
+      )
+  )
+
+// A function that is still being checked may send its input later. The offset of the
+// argument, counted from one, is zero for one that has told.
+let sends_within : bytes -> u32 -> u32 -> bool :=
+  | e ty later -> (
+    let t    := resolve e ty;
+    let kind := type_kind e t;
+    match kind with
+      | _ when ty = 0            -> false
+      | _ when opposite (t = ty) -> false
+      | _ when opposite (holds_part kind) -> false
+      | _ when type_first e t = 0         -> false
+      | 10 when 0 < sent_level e t        -> true
+      | _ when opposite (branch e 0)      -> true
+      | _ -> (
+        let _ := match kind with
+          | 10 when 0 < later -> link_sent e t captures_untold (later - 1)
+          | _                 -> 0;
+        let first := sends_within e (type_first e t) later;
+        let _     := ascend e 0;
+        match first with
+          | true  -> true
+          | false -> match holds_second kind with
+            | true  -> sends_within e (type_second e t) later
+            | false -> false
+      )
+  )
+
+// The word none of the prelude, which holds no function.
+let gives_none : bytes -> bytes -> u32 -> bool :=
+  | b e argument -> prelude_head b e (unwrapped b argument) 2
+
+// An input goes to a task as a whole. Anything else may hold whatever is made here.
+let argument_source : bytes -> bytes -> u32 -> u32 :=
+  | b e argument -> (
+    let place := projected_place b e (unwrapped b argument);
+    let found := match node_kind b place = tree_name with
+      | true  -> find_local b e place
+      | false -> 0;
+    match found with
+      | 0 -> source_here
+      | _ when opposite (bound_as_input e (found - 1)) -> source_here
+      | _                                              -> binding_type e (found - 1)
+  )
+
+// Compare what each function of an argument told with what the callee does with it.
+let settle_slots : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | e ty slots along at place -> (
+    let t    := resolve e ty;
+    let kind := type_kind e t;
+    match true with
+      | _ when ty = slots            -> 0
+      | _ when opposite (branch e 0) -> 0
+      | _ -> (
+        let first := match kind with
+          | 10 -> settle_slot e t slots along at place
+          | _  -> settle_slots e (type_first e t) (type_first e slots) along at place;
+        let _ := ascend e 0;
+        match holds_second kind with
+          | false -> first
+          | true  -> (
+            let rest := type_second e slots;
+            newer first (settle_slots e (type_second e t) rest along at place)
+          )
+      )
+  )
+
+let settle_slot : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | e t slot along at place -> (
+    let answer := either_captures 0 (captures_of e slot);
+    let _      := match runs_of e slot with
+      | 5 -> give_once e t at
+      | _ -> 0;
+    let level := sent_level e t;
+    match level with
+      | 0 -> (
+        let _ := match answer with
+          | _ when opposite (may_send_later e) -> 0
+          | 3 -> link_sent e t (made_or_input e along) 0
+          | _ -> link_sent e t answer at;
+        0
+      )
+      | _ -> match answer with
+        | 3 -> level
+        | _ when place = nowhere -> 0
+        | _ -> (
+          let _ := refuse_function e answer slot place level;
+          0
+        )
+  )
+
+let made_or_input : bytes -> u32 -> u32 :=
+  | e along -> match along = source_here with
+    | true  -> made_here e
+    | false -> along
+
+// The function that is being checked gave its own input one that runs once. So no path
+// may call that input again, as call_again says of a later one.
+let give_once : bytes -> u32 -> u32 -> u32 :=
+  | e t at -> match runs_of e t with
+    | 4 -> set_runs e t runs_given
+    | 5 -> 0
+    | _ -> reject_because e reason_once 0 rule_ownership at
+
+// The verdict on an argument that may not go stands at the name of the function that
+// sends its input. One that does not fit has another verdict.
+let sent_at : bytes -> u32 -> bool -> u32 :=
+  | b head fits -> match fits with
+    | true  -> node_start b head
+    | false -> nowhere
+
+// What a call gives may hold what the call was given and what the callee keeps, so no
+// function or future in it may cross unless all of that does. Nothing asks after a
+// verdict. The arguments of a crafted tree may then even stand in a ring.
+let tell_result : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b e head callee argument input ty links -> match elaborate_failed e with
+    | true  -> ty
+    | false -> (
+      let free := holds_neither e ty;
+      let _    := match free with
+        | true  -> 0
+        | false -> link_source b e head;
+      let runs := match free with
+        | true  -> only_runs e callee
+        | false -> false;
+      let _ := match runs with
+        | true  -> 0
+        | false -> link_passed b e argument + link_source b e input;
+      let _   := settle_places b e callee argument ty;
+      let tag := node_start b head + 1;
+      match free with
+        | true  -> ty
+        | false -> match get (e, calls_held_so) % 4 with
+          | 3 when is_settled e -> carry_reads e callee links tag (told_parts e ty 0)
+          | 3 -> carry_reads e callee links tag ty
+          | _ -> told_parts e ty captures_untold
+    )
+
+// Whether the callee can only run the functions that it is given. A place, a raw pointer
+// or another function might keep one of them.
+let only_runs : bytes -> u32 -> bool :=
+  | e callee -> (
+    let t := resolve e callee;
+    match type_kind e t with
+      | 10 when runs_input e (resolve e (type_first e t)) ->
+        only_runs e (type_second e t)
+      | 10 -> false
+      | 12 -> false
+      | _  -> true
+  )
+
+let runs_input : bytes -> u32 -> bool :=
+  | e domain -> match true with
+    | _ when is_arrow e domain      -> holds_neither e (type_first e domain)
+    | _ when holds_neither e domain -> answer_of e domain = captures_cross
+    | _                             -> false
+
+let link_passed : bytes -> bytes -> u32 -> u32 :=
+  | b e argument -> match argument with
+    | 0 -> 0
+    | _ -> (
+      let _ := link_source b e argument;
+      link_passed b e (next_sibling b argument)
+    )
+
+let link_source : bytes -> bytes -> u32 -> u32 :=
+  | b e node -> match function_source b e node with
+    | 0      -> 0
+    | source -> link_made e source
+
+// The type of the input of this function that the node names, or zero. The input may be
+// a function or hold one.
+let function_source : bytes -> bytes -> u32 -> u32 :=
+  | b e node -> match node with
+    | 0 -> 0
+    | _ -> (
+      let source := argument_source b e node;
+      match true with
+        | _ when source < elaborate_type_base -> 0
+        | _ when free_of e source a_function  -> 0
+        | _                                   -> source
+    )
+
+// The same type where every function and future takes the answer. What becomes of the
+// result of one call says nothing of the next one, so a function there has an arrow of
+// its own, also for zero, which leaves the answers as they are. A place in the result may
+// be one that the call was lent. A type parameter then stands for its type in both.
+// Otherwise nobody can tell what is there.
+let told_parts : bytes -> u32 -> u32 -> u32 :=
+  | e ty answer -> (
+    let t    := resolve e ty;
+    let kind := type_kind e t;
+    match true with
+      | _ when opposite (holds_part kind) -> ty
+      | _ when type_first e t = 0         -> ty
+      | _ when opposite (branch e 0)      -> ty
+      | _ when written_elsewhere kind -> match is_settled e with
+        | true  -> ascend e (doubt_inside e (apart_inside e ty (later_link e)))
+        | false -> ascend e ty
+      | _ when kind = type_arrow -> ascend e (told_arrow e t answer)
+      | _ -> (
+        let first  := told_parts e (type_first e t) answer;
+        let second := match kind with
+          | 14 when answer = 0 -> type_second e t
+          | 14 when type_second e t % 4 = captures_cross -> answer
+          | _ when holds_second kind -> told_parts e (type_second e t) answer
+          | _                        -> type_second e t;
+        ascend e (rebuilt e t (noted_word e t) first second 0)
+      )
+  )
+
+let doubt_inside : bytes -> u32 -> u32 :=
+  | e ty -> (
+    let (first, second, own) := noted_parts e ty;
+    let _ := match own with
+      | 1 -> tell_function e ty captures_untold
+      | _ -> 0;
+    let _ := match own with
+      | 0 when branch e 0 -> doubt_inside e first + doubt_inside e second + ascend e 0
+      | _                 -> 0;
+    ty
+  )
+
+let told_arrow : bytes -> u32 -> u32 -> u32 :=
+  | e t answer -> (
+    let made := apart_arrow e t (later_link e);
+    let _    := match is_settled e with
+      | true  -> set_sent e made 0
+      | false -> 0;
+    let _ := match answer with
+      | 0 -> 0
+      | _ -> tell_function e made answer;
+    made
+  )

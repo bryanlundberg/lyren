@@ -141,6 +141,28 @@ let retain : bytes -> bytes -> u32 -> u32 :=
     captured_type b e made word at
   )
 
+let future_applied : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b e head argument at -> match word_code b head = word_future with
+    | true  -> future_type b e argument at
+    | false -> refuse_applied b e head at
+
+// future t in a type. No chapter says how a type names the effects of a future, so this
+// one has none. Nor does it tell what the future retains, so no task may take one, see
+// captures_written.
+let future_type : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b e argument at -> match true with
+    | _ when argument = 0                -> unsupported e missing_type_form at
+    | _ when 0 < next_sibling b argument -> unsupported e missing_type_form at
+    | _ -> new_type e type_future (type_of_tree b e argument) captures_written 0 at
+
+// The left future is the expected one, whose type may not say that somebody has to
+// await the right one.
+let futures_agree : bytes -> u32 -> u32 -> bool :=
+  | e left right -> match true with
+    | _ when opposite (has_duty e right) -> effects_agree e left right
+    | _ when has_duty e left             -> effects_agree e left right
+    | _                                  -> 0 < unsupported e missing_generic nowhere
+
 // The future of a scope over the product given, or a task where a child is one.
 // The input of either word is a product, also of one future. Only join takes
 // unit, since a race has to have a winner.
@@ -156,7 +178,7 @@ let scope_of : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
       | _ when elaborate_failed e -> 0
       | 44 when joins             -> join_scope b e head first given at
       | 44           -> race_scope b e head first given at
-      | 4 when joins -> new_type e type_future given 0 0 at
+      | 4 when joins -> new_type e type_future given captures_cross 0 at
       | 4            -> reject_rule e rule_type (node_start b head)
       | 11           -> unsupported e missing_expression at
       | _            -> reject_rule e rule_type at
@@ -164,7 +186,7 @@ let scope_of : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
 
 let join_scope : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | b e head first given at -> (
-    let made := join_results b e first given 0 0 0 0 at;
+    let made := join_results b e first given 0 0 captures_cross 0 at;
     let duty := match has_duty e given with
       | true  -> true
       | false -> has_duty e (type_first e made);
@@ -183,7 +205,7 @@ let join_scope : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
 
 let race_scope : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | b e head first given at -> (
-    let made  := race_result b e first given 0 0 0 at;
+    let made  := race_result b e first given 0 captures_cross 0 at;
     let loses := 0 < type_second e given;
     match true with
       | _ when elaborate_failed e -> 0
@@ -259,6 +281,20 @@ let race_result : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u3
           | 0 -> 0
           | _ -> race_result b e (later_element b element) rest common more all at
       )
+
+// A node that is no value here. .await stands with no receiver, which chapter 02 gives
+// no meaning.
+let refuse_node : bytes -> bytes -> u32 -> u32 :=
+  | b e node -> (
+    let at     := node_start b node;
+    let prefix := match node_kind b node = tree_prefix with
+      | true  -> node_detail b node
+      | false -> 0;
+    match prefix with
+      | 46 when text_is b (first_child b node) 5 (packed 97 119 97 105) 116 ->
+        reject_rule e rule_type at
+      | _ -> unsupported e missing_expression at
+  )
 
 // Whether a call only makes a future: future e retains e, and join and race do
 // not run the futures that their input makes or names. fork gives its scope one

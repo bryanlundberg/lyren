@@ -75,6 +75,9 @@ both fields copy. An owner supplied by
 held in [a fixed field](../../tests/soundness/ownership/held_record_field.lyr)
 limits it to one call.
 
+What a function keeps can also hold it on its worker. That goes the same ways as this
+number, see [functions at a task boundary](sharing.md#functions).
+
 ## Overlapping calls
 
 A function that has a place alone may be called again only when nothing of the call

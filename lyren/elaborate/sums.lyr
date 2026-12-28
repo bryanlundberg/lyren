@@ -352,21 +352,24 @@ let shape_asked : bytes -> u32 -> u32 -> bool -> u32 :=
       )
   )
 
-// The type of a payload. One that itself holds a loan or a cell is not read
+// The type of a payload. One that itself holds a loan, a cell or a future is not read
 // here: a sum's own argument shows what it holds, and a payload would need
 // to show it too.
 let payload_of_tree : bytes -> bytes -> u32 -> u32 -> u32 :=
   | b e index node -> (
     let ty := type_of_tree b e node;
     let at := node_start b node;
+    let _  := tell_parts e ty captures_untold;
     let _  := match true with
       | _ when elaborate_failed e           -> 0
       | _ when holds_loan e ty              -> unsupported e missing_type_form at
       | _ when holds_kind e ty type_cell    -> unsupported e missing_type_form at
       | _ when holds_kind e ty type_mutex   -> unsupported e missing_type_form at
       | _ when holds_kind e ty type_rw_lock -> unsupported e missing_type_form at
-      | _ when holds_stepped e ty           -> unsupported e missing_type_form at
-      | _ when has_duty e ty                -> unsupported e missing_generic   at
+      | _ when holds_kind e ty type_future ->
+        unsupported e missing_type_form (node_start b (unwrapped b node))
+      | _ when holds_stepped e ty -> unsupported e missing_type_form at
+      | _ when has_duty e ty      -> unsupported e missing_generic   at
       | _ -> match shape_asked e ty index false with
         | 2 -> raise_shape e index sum_open at
         | _ -> 0;
@@ -494,7 +497,7 @@ let family_type : bytes -> bytes -> u32 -> u32 -> u32 :=
     ty
   )
 
-// A field that holds a loan or a cell is not read, as in the payload of a sum.
+// A field that holds a loan, a cell or a future is not read, as in a payload of a sum.
 let closed_fields : bytes -> bytes -> u32 -> u32 :=
   | b e field -> match field with
     | 0 -> 0
@@ -507,6 +510,7 @@ let closed_fields : bytes -> bytes -> u32 -> u32 :=
         | _ when holds_kind e ty type_cell    -> unsupported e missing_type_form at
         | _ when holds_kind e ty type_mutex   -> unsupported e missing_type_form at
         | _ when holds_kind e ty type_rw_lock -> unsupported e missing_type_form at
+        | _ when holds_kind e ty type_future  -> unsupported e missing_type_form at
         | _ when holds_stepped e ty           -> unsupported e missing_type_form at
         | _                                   -> closed_fields b e (next_field e field)
     )
@@ -554,7 +558,7 @@ let constructor_value : bytes -> bytes -> u32 -> u32 -> u32 :=
       | _ when elaborate_failed e -> 0
       | _ when opposite carries   -> used_type e ty at
       | _ when open               -> unsupported e missing_recursion at
-      | _                         -> used_type e ty at
+      | _                         -> used_type e ty at |> captured_nothing e
   )
 
 // The constructor of a recursive sum requests storage, though nothing at its use
@@ -654,9 +658,3 @@ let agree_both : bytes -> agreement -> bool :=
     | agrees_both  -> true
     | agrees_once  -> 0 < unsupported e missing_effect_set nowhere
     | agrees_never -> false
-
-// A use that needs a copy of a value that does not copy. Which verdict that
-// is depends on the payloads of every sum in its type, which the settling
-// filter walks, see settle.lyr.
-let uncopied : bytes -> u32 -> u32 -> u32 :=
-  | e ty at -> elaborate_fail e verdict_uncopied ty at

@@ -1,0 +1,622 @@
+// EFF.TASK - chapter 29, Scope arbitration, and chapter 21, Sharing and asynchronous
+// work: a function that a callee puts into a place goes to a task if it keeps nothing
+// that stays. The attacks with the names below in tests/soundness/ownership differ only
+// in what the function keeps. The evaluator has no pointer to a place of a function.
+
+// task_place_put: the callee gets the function and the place.
+let put_into_place := (
+  id := "EFF.TASK.853",
+  source := raw """
+    let look : ref (cell u32) -> u32 :=
+      | _ -> u32 1
+
+    let put : mut (() -> u32) -> (() -> u32) -> () :=
+      | to g -> with unsafe
+        ptr.write (ptr.from_mut to) g
+
+    let main :=
+      | () -> (
+        let c := cell (u32 1);
+        let f := mut (| () -> u32 1);
+        put f (| () -> u32 2);
+        with scope
+          let t := fork (future (f ()))
+          t.await
+      )
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+)
+
+// task_place_filled: the callee makes the function from a number.
+let made_in_place := (
+  id := "EFF.TASK.854",
+  source := raw """
+    let fill : u32 -> mut (() -> u32) -> () :=
+      | x to -> with unsafe
+        ptr.write (ptr.from_mut to) (
+          | () -> (
+            let _ := x;
+            u32 2
+          )
+        )
+
+    let main :=
+      | () -> (
+        let n := u32 1;
+        let x := n + 1;
+        let f := mut (| () -> u32 1);
+        fill x f;
+        with scope
+          let t := fork (future (f ()))
+          t.await
+      )
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+)
+
+// task_place_filled_alone: the callee makes the function from a number of its own.
+let made_from_own := (
+  id := "EFF.TASK.855",
+  source := raw """
+    let fill : mut (() -> u32) -> () :=
+      | to -> (
+        let n := u32 1;
+        let x := n + 1;
+        with unsafe
+          ptr.write (ptr.from_mut to) (
+            | () -> (
+              let _ := x;
+              u32 2
+            )
+          )
+      )
+
+    let main :=
+      | () -> (
+        let f := mut (| () -> u32 1);
+        fill f;
+        with scope
+          let t := fork (future (f ()))
+          t.await
+      )
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+)
+
+// task_place_put_letter: a type parameter stands for the function.
+let put_by_generic := (
+  id := "EFF.TASK.856",
+  source := raw """
+    let look : ref (cell u32) -> u32 :=
+      | _ -> u32 1
+
+    let put : mut a -> a -> () :=
+      | to g -> with unsafe
+        ptr.write (ptr.from_mut to) g
+
+    let main :=
+      | () -> (
+        let c := cell (u32 1);
+        let f := mut (| () -> u32 1);
+        put f (| () -> u32 2);
+        with scope
+          let t := fork (future (f ()))
+          t.await
+      )
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+)
+
+// task_place_put_late: the type parameter stood for another function first.
+let put_behind_another := (
+  id := "EFF.TASK.857",
+  source := raw """
+    let look : ref (cell u32) -> u32 :=
+      | _ -> u32 1
+
+    let calm : () -> u32 :=
+      | () -> u32 5
+
+    let put : a -> mut a -> a -> () :=
+      | _ to g -> with unsafe
+        ptr.write (ptr.from_mut to) g
+
+    let main :=
+      | () -> (
+        let c := cell (u32 1);
+        let f := mut (| () -> u32 1);
+        put calm f (| () -> u32 2);
+        with scope
+          let t := fork (future (f ()))
+          t.await
+      )
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+)
+
+// task_place_given_back: a loan that a callee gives back leads to the place.
+let put_through_given_loan := (
+  id := "EFF.TASK.858",
+  source := raw """
+    let look : ref (cell u32) -> u32 :=
+      | _ -> u32 1
+
+    let same : ref (cell u32) -> mut a -> mut a :=
+      | _ to -> to
+
+    let main :=
+      | () -> (
+        let c := cell (u32 1);
+        let f := mut (| () -> u32 1);
+        with unsafe
+          ptr.write (ptr.from_mut (same c f)) (| () -> u32 2);
+        with scope
+          let t := fork (future (f ()))
+          t.await
+      )
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+)
+
+// task_overload_called: the argument that chooses the clause is a call of its own, and
+// what that call holds says nothing of the future.
+let overload_of_call := (
+  id := "EFF.TASK.859",
+  source := raw """
+    let pick :=
+      | (n : u32)       -> future n
+      | (g : () -> u32) -> future (g ())
+
+    let main :=
+      | () -> (
+        let n := u32 2;
+        let x := ptr.from_ref n;
+        let f :=
+          | () -> (
+            let _ := x;
+            u32 2
+          );
+        let made := pick (f ());
+        with scope
+          let t := fork made
+          t.await
+      )
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+)
+
+// task_place_copied: what a pointer writes into the copy says nothing of the function
+// that the place started as.
+let copied_before_write := (
+  id := "EFF.TASK.860",
+  source := raw """
+    let look : ref (cell u32) -> u32 :=
+      | _ -> u32 1
+
+    let main :=
+      | () -> (
+        let c    := cell (u32 1);
+        let calm :=
+          | () -> u32 5;
+        let f := mut calm;
+        with unsafe
+          ptr.write (ptr.from_mut f) (| () -> look c);
+        with scope
+          let t := fork (future (calm ()))
+          t.await
+      )
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+)
+
+// task_place_given_as_pointer: the pointer that the call gives leads to another place.
+let pointer_to_other_place := (
+  id := "EFF.TASK.861",
+  source := raw """
+    let look : ref (cell u32) -> u32 :=
+      | _ -> u32 1
+
+    let leak :=
+      | (to : mut (() -> u32)) -> ptr.from_mut to
+
+    let main :=
+      | () -> (
+        let c  := cell (u32 1);
+        let f  := mut (| () -> u32 1);
+        let g  := mut (| () -> u32 1);
+        let at := leak g;
+        with unsafe
+          ptr.write at (| () -> look c);
+        with scope
+          let t := fork (future (f ()))
+          t.await
+      )
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+)
+
+// task_places_joined_after_call: the place that the call was lent goes, which neither
+// pointer leads to.
+let third_place_beside_joined := (
+  id := "EFF.TASK.862",
+  source := raw """
+    let look : ref (cell u32) -> u32 :=
+      | _ -> u32 1
+
+    let keep : (() -> u32) -> mut (() -> u32) -> () :=
+      | _ _ -> ()
+
+    let main :=
+      | () -> (
+        let c  := cell (u32 1);
+        let f  := mut (| () -> u32 1);
+        let h  := mut (| () -> u32 1);
+        let k  := mut (| () -> u32 1);
+        let to := ptr.from_mut f;
+        let th := ptr.from_mut h;
+        keep (| () -> u32 3) k;
+        let at := match false with
+          | true  -> to
+          | false -> th;
+        with unsafe
+          ptr.write at (| () -> look c);
+        with scope
+          let t := fork (future (k ()))
+          t.await
+      )
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+)
+
+// task_writer_as_value: another use of the function that writes is a value, and that
+// tells nothing of this one.
+let writer_as_other_value := (
+  id := "EFF.TASK.863",
+  source := raw """
+    let put : mut (() -> u32) -> (() -> u32) -> () :=
+      | to g -> with unsafe
+        ptr.write (ptr.from_mut to) g
+
+    let last : a -> a -> a :=
+      | _ g -> g
+
+    let other :=
+      | () -> (
+        let h := last put put;
+        let f := mut (| () -> u32 1);
+        h f (| () -> u32 3)
+      )
+
+    let main :=
+      | () -> (
+        let f := mut (| () -> u32 1);
+        other ();
+        put f (| () -> u32 2);
+        with scope
+          let t := fork (future (f ()))
+          t.await
+      )
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+)
+
+// task_place_applied_captured: what the prefix writes keeps nothing.
+let calm_through_callback := (
+  id := "EFF.TASK.864",
+  source := raw """
+    let set : mut a -> a -> () :=
+      | to g -> with unsafe
+        ptr.write (ptr.from_mut to) g
+
+    let apply : (a -> b / e) -> a -> b / e :=
+      | h x -> h x
+
+    let main :=
+      | () -> (
+        let f := mut (| () -> u32 3);
+        apply (set f) (| () -> u32 2);
+        let h :=
+          | () -> f ();
+        with scope
+          let t := fork (future (h ()))
+          t.await
+      )
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+)
+
+// Check the two calls locally so the exclusive loan ends before the next call.
+let calm_in_each_run := (
+  id := "EFF.TASK.865",
+  source := raw """
+    let start : (() -> u32) -> u32 / async :=
+      | g -> with scope
+        let t := fork (future (g ()))
+        t.await
+
+    let put : mut (() -> u32) -> (() -> u32) -> () :=
+      | to g -> with unsafe
+        ptr.write (ptr.from_mut to) g
+
+    let main :=
+      | () -> (
+        let f   := mut (| () -> u32 3);
+        let run :=
+          | () -> (
+            let r := start f;
+            put f (| () -> u32 2);
+            r
+          );
+        let _ := run ();
+        run ()
+      )
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+)
+
+// task_place_read_before_pointer: what the pointer writes keeps nothing.
+let calm_through_old_pointer := (
+  id := "EFF.TASK.866",
+  source := raw """
+    let main :=
+      | () -> (
+        let f  := mut (| () -> u32 3);
+        let at := ptr.from_mut f;
+        let h  :=
+          | () -> f ();
+        with unsafe
+          ptr.write at (| () -> u32 2);
+        with scope
+          let t := fork (future (h ()))
+          t.await
+      )
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+)
+
+// task_place_assigned: the task has ended before the place gets the function, which then
+// runs here.
+let assigned_behind_task := (
+  id := "EFF.TASK.867",
+  source := raw """
+    let main :=
+      | () -> (
+        let n := u32 1;
+        let x := ptr.from_ref n;
+        let f := mut (| () -> u32 3);
+        let m := with scope
+          let t := fork (future (f ()))
+          t.await;
+        f := (
+          | () -> (
+            let _ := x;
+            u32 2
+          )
+        );
+        m + f ()
+      )
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+)
+
+// task_pointer_sends_again: writing a capture-free closure through a pointer alias
+// inside a repeating body is accepted.
+let calm_pointer_in_each_run := (
+  id := "EFF.TASK.868",
+  source := raw """
+    let start : (() -> u32) -> u32 / async :=
+      | g -> with scope
+        let t := fork (future (g ()))
+        t.await
+
+    let twice : (() -> u32 / e) -> u32 / e :=
+      | k -> (
+        let _ := k ();
+        k ()
+      )
+
+    let main :=
+      | () -> (
+        let f := mut (| () -> u32 3);
+        let p := ptr.from_mut f;
+        twice (
+          | () -> (
+            let r := start f;
+            with unsafe
+              ptr.write p (| () -> u32 2);
+            r
+          )
+        )
+      )
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+)
+
+// task_pointer_written_later: writing a capture-free closure through a pointer alias
+// between calls to an async closure is accepted.
+let calm_pointer_written_later := (
+  id := "EFF.TASK.869",
+  source := raw """
+    let start : (() -> u32) -> u32 / async :=
+      | g -> with scope
+        let t := fork (future (g ()))
+        t.await
+
+    let main :=
+      | () -> (
+        let f := mut (| () -> u32 3);
+        let p := ptr.from_mut f;
+        let k :=
+          | () -> start f;
+        let _ := k ();
+        with unsafe
+          ptr.write p (| () -> u32 2);
+        k ()
+      )
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+)
+
+// task_pointer_product_written_later: writing a capture-free product through a pointer
+// alias between calls to an async closure is accepted.
+let calm_pointer_product_written_later := (
+  id := "EFF.TASK.870",
+  source := raw """
+    let start : (() -> u32) -> u32 / async :=
+      | g -> with scope
+        let t := fork (future (g ()))
+        t.await
+
+    let main :=
+      | () -> (
+        let f := mut (fun := (| () -> u32 3), x := u32 1);
+        let p := ptr.from_mut f;
+        let k :=
+          | () -> start f.fun;
+        let _ := k ();
+        with unsafe
+          ptr.write p (fun := (| () -> u32 2), x := u32 1);
+        k ()
+      )
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+)
+
+// task_pointer_wrapped_reader: writing a capture-free closure through a pointer alias
+// when a reader closure is wrapped in a tuple is accepted.
+let calm_pointer_wrapped_reader := (
+  id := "EFF.TASK.871",
+  source := raw """
+    let start : (() -> u32) -> u32 / async :=
+      | g -> with scope
+        let t := fork (future (g ()))
+        t.await
+
+    let main :=
+      | () -> (
+        let f    := mut (| () -> u32 3);
+        let p    := ptr.from_mut f;
+        let pair := (
+          | () -> f (),
+          u32 0
+        );
+        let k :=
+          | () -> (
+            let (h, _) := pair;
+            start h
+          );
+        let _ := k ();
+        with unsafe
+          ptr.write p (| () -> u32 2);
+        k ()
+      )
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+)
+
+// task_pointer_partial_closure: monomorphic function-returning calls and partial
+// application of a multi-argument closure remain accepted without an unsafe write.
+let calm_reader_through_monomorphic := (
+  id := "EFF.TASK.872",
+  source := raw """
+    let start : (() -> u32) -> u32 / async :=
+      | g -> with scope
+        let t := fork (future (g ()))
+        t.await
+
+    let look : ref (cell u32) -> u32 :=
+      | _ -> u32 1
+
+    let id_fn : (() -> u32) -> (() -> u32) :=
+      | g -> g
+
+    let keep : (() -> u32) -> u32 -> (() -> u32) :=
+      | g _ -> g
+
+    let first : ((() -> u32), u32) -> (() -> u32) :=
+      | (g, _) -> g
+
+    let main :=
+      | () -> (
+        let f  := mut (| () -> u32 3);
+        let p  := ptr.from_mut f;
+        let k1 :=
+          | () -> f ();
+        let h1    := id_fn k1;
+        let h2    := keep k1 (u32 0);
+        let h3    := first (k1, u32 0);
+        let curry :=
+          | (_ : u32) () -> f ();
+        let h4 := curry (u32 0);
+        with unsafe
+          ptr.write p (| () -> u32 2);
+        let c  := cell (u32 1);
+        let f2 := mut (| () -> u32 3);
+        let p2 := ptr.from_mut f2;
+        let k2 :=
+          | () -> f2 ();
+        let h5 := id_fn (
+          let _ := id_fn k2;
+          | () -> u32 8
+        );
+        with unsafe
+          ptr.write p2 (| () -> look c);
+        start h1 + start h2 + start h3 + start h4 + start h5
+      )
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+)
+
+// Sending or copying a mutable local of the current body by value before a later write
+// keeps the copied function independent of what is written to the place afterward.
+let applied_and_copied_before_write := (
+  id := "EFF.TASK.873",
+  source := raw """
+    let start : (() -> u32) -> u32 / async :=
+      | g -> with scope
+        let t := fork (future (g ()))
+        t.await
+
+    let apply : (a -> b / e) -> a -> b / e :=
+      | h x -> h x
+
+    let here : (() -> u32) -> u32 / async :=
+      | g -> g ()
+
+    let main :=
+      | () -> (
+        let n       := u32 2;
+        let x       := ptr.from_ref n;
+        let staying :=
+          | () -> (
+            let _ := x;
+            u32 2
+          );
+        let f1 := mut (| () -> u32 3);
+        let m1 := apply start f1;
+        f1 := staying;
+        let f2 := mut (| () -> u32 3);
+        let h2 := f2;
+        f2 := staying;
+        let m2 := with scope
+          let t := fork (future (h2 ()))
+          t.await;
+        let r  := mut (fun := (| () -> u32 3), v := u32 1);
+        let h3 := r.fun;
+        r.fun := staying;
+        let m3 := with scope
+          let t := fork (future (h3 ()))
+          t.await;
+        let s1 := mut here;
+        let j1 := s1;
+        s1 := start;
+        let m4 := j1 staying;
+        let rs := mut (fun := here, v := u32 1);
+        let j2 := rs.fun;
+        rs.fun := start;
+        let m5 := j2 staying;
+        m1 + f1 () + m2 + f2 () + m3 + r.fun () + m4 + m5
+      )
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+)
