@@ -481,3 +481,108 @@ let beside_owned := (
   ),
   execute := (status := pass, value := "4", native := pass),
 )
+
+// The tuple owns one box and holds a loan of the other, so it drops only its own.
+let loan_beside_owner := (
+  id := "MEM.BORROW.601",
+  source := raw """
+    let same : ref (box u32) -> ref (box u32) :=
+      | b -> b
+
+    let look : ref (box u32) -> u32 :=
+      | (box n) -> n
+
+    let count : ref (box u32) -> u32 / alloc, fail oom :=
+      | b -> (
+        let q := (box 3, same b);
+        match q with
+          | (own, lent) -> look own * 10 + look lent
+      )
+
+    let main :=
+      | () -> (
+        let b := box 4;
+        (count b, count b, look b)
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (
+    status := pass,
+    value := "(34, 34, 4)",
+    drops := ("count", "count", "main"),
+    destroys := ("box", "box", "box"),
+    native := pass,
+  ),
+)
+
+// A record holds a loan and a number, and a function gives it back to the owner's scope.
+let record_of_loan := (
+  id := "MEM.BORROW.602",
+  source := raw """
+    let seen := (
+      lent : ref (box u32),
+      n    : u32
+    )
+
+    let look : ref (box u32) -> u32 :=
+      | (box n) -> n
+
+    let see : ref (box u32) -> u32 -> seen :=
+      | b n -> seen (lent := b, n := n)
+
+    let main :=
+      | () -> (
+        let b := box 4;
+        let s := see b 7;
+        look s.lent * 10 + s.n
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (
+    status := pass,
+    value := "47",
+    drops := ("main",),
+    destroys := ("box",),
+    native := pass,
+  ),
+)
+
+// The tuple still holds the loan of b where shut would take b.
+let owner_leaves_loan := (
+  id := "MEM.BORROW.603",
+  source := raw """
+    let same : ref (box u32) -> ref (box u32) :=
+      | b -> b
+
+    let look : ref (box u32) -> u32 :=
+      | (box n) -> n
+
+    let shut : box u32 -> u32 :=
+      | (box n) -> n
+
+    let main :=
+      | () -> (
+        let b := box 4;
+        let q := (same b, 1);
+        let n := shut b;
+        match q with
+          | (l, k) -> look l + k + n
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := overlapping_loans,
+    at := (line := 14, text := "b;"),
+    message := "The match reads q, whose loan of b this ends.",
+  ),
+)

@@ -103,7 +103,7 @@ the same values.
 | holding_lent | A field and a loan of a record in a vec are read. | `heap-1 r-[2]`, then `value (true, false, 3)` |
 | holding_walked | A loan of a tuple is taken apart, and a write follows the walk. | `heap 3`, then `value (430, 400)` |
 | holding_bounds | An index past the end gives no loan. | `heap-1 r-[1]`, then `value (err bounds, ok 1)` |
-| holding_kept | A name for a part of a lent element goes into a tuple. | unsupported expression at `b` |
+| holding_kept | A name for a part of a lent element goes into a tuple, which holds a loan of it. | `heap-1 r-[1]`, then `value 10` |
 
 The checker accepts these but holding_lent, holding_walked and holding_kept, whose field
 or pattern behind `xs[i]` is an unsupported `expression` there. The evaluator gives the

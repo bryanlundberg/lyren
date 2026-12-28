@@ -23,6 +23,10 @@ let main :=
 - The type tells that it moves: `owner_mark` stands in the code of the type if a part
   owns something, also deep inside. `printable` is false for it, so whatever only takes
   values that copy keeps refusing it.
+- A part may be a shared loan of an owner, as `l : ref (box u32)` in `(l, n)`. It is the
+  words that an input of this type has, and nothing drops it. A loan of an array is
+  unsupported there. [lent_kept](../../tests/compiler/placement/values/lent_kept.lyr)
+  shows loans beside owners.
 
 ## Who drops it
 

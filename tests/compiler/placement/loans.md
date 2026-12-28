@@ -32,6 +32,7 @@ evaluator say of them.
 | lent_imported | An import from `env.core.mem` does not make the unit one that writes through a loan. | `value 3` |
 | lent_sum | Loans of declared sums with a box, by themselves and in a part. | `heap-9 heap-1 heap-5 heap-4`, then `value 1328` |
 | lent_generic | The loan of a record with type parameters, opened by a pattern. | `heap-5 heap-1`, then `value 24` |
+| lent_kept | A tuple, a record and an option hold loans of a box, a sum and a vec beside owners and numbers, also where a later step fails. | Each owner once, those that `main` lends last, then `value ((5, 15, 124), (0, 18, 5, 135, 12), 4)` |
 | lent_returned | A function gives the loan of a tuple back. | `heap+1 heap-1`, then `value 3` |
 | lent_behind | A tuple made for a loan behind an owned argument. | unsupported expression at its first `box` |
 | lent_boxes_element | An element of a new array behind an array of boxes that the callee owns. | unsupported expression at the new array |
