@@ -1,0 +1,113 @@
+// Chapter 17 expands a selection into ordinary bindings. Only paths of names can
+// precede a list, so copying a path never repeats the evaluation of a receiver.
+// Imports rooted at env keep their own rules in nested.lyr and link.lyr.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes, put)
+
+let open_selections : bytes -> u32 -> u32 -> u32 :=
+  | b node last -> match true with
+    | _ when node = last     -> 0
+    | _ when syntax_failed b -> 0
+    | _ -> (
+      let first := first_child b node;
+      let _     := match node_kind b node with
+        | 18 -> open_declaration b node (bound_pattern b node)
+        | 22 when next_sibling b first = 0 ->
+          open_selection b node (first_child b first)
+        | _                                -> 0;
+      open_selections b (node + 20) last
+    )
+
+let open_declaration : bytes -> u32 -> u32 -> u32 :=
+  | b node select -> match true with
+    | _ when opposite (selects_fields b select) -> 0
+    | _ when env_path b (first_child b select)  -> 0
+    | _                                         -> open_selection b node select
+
+// The list and its dot are no longer needed. Their child slots hold the
+// heads of the two lists while we collect the fields.
+let open_selection : bytes -> u32 -> u32 -> u32 :=
+  | b node select -> (
+    let path   := first_child b select;
+    let group  := next_sibling b path;
+    let first  := first_listed b select;
+    let _      := link_after b path 0;
+    let _      := field_pairs b path first (select + 12) (group + 12);
+    let names  := first_child b select;
+    let values := first_child b group;
+    let _      := store_word b (select + 12) 0;
+    let _      := store_word b (group  + 12) 0;
+    match node_kind b node with
+      | _ when syntax_failed b -> 0
+      | 18 -> field_declarations b node names values
+      | _ when next_sibling b names = 0 -> field_binding b node names values
+      | _ when tight b 4 (node_start b node) ->
+        syntax_fail b failed_nodes (node_start b node)
+      | _ -> field_binding b node (one_input b names) (one_input b values)
+  )
+
+// Append the leaves to parallel lists of binders and projections. A plain field
+// needs two nodes at the same span, one for each role.
+let field_pairs : bytes -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | b path item names values -> match item with
+    | 0 -> (names, values)
+    | _ when syntax_failed b -> (names, values)
+    | _ -> (
+      let later := next_sibling b item;
+      let _     := link_after b item 0;
+      let (next_name, next_value) := match node_kind b item with
+        | 26 -> (
+          let whole := put_behind b path later item;
+          let front := first_child b whole;
+          match first_listed b whole with
+            | 0 -> field_pair b names values (copy_tree b (next_sibling b front)) whole
+            | inner -> (
+              let _ := link_after b front 0;
+              field_pairs b front inner names values
+            )
+        )
+        | _  -> (
+          let field := selected_name b item;
+          let name  := match field = item with
+            | true  -> copy_tree b field
+            | false -> bound_name b item;
+          let value := select_from b path later field;
+          field_pair b names values name value
+        );
+      field_pairs b path later next_name next_value
+    )
+
+let field_pair : bytes -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | b names values name value -> (
+    let _ := store_word b names  name;
+    let _ := store_word b values value;
+    let _ := link_after b name 0;
+    (name + 16, value + 16)
+  )
+
+let field_declarations : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b node name value -> match syntax_failed b with
+    | true  -> 0
+    | false -> (
+      let next  := next_sibling b name;
+      let later := next_sibling b value;
+      let _     := link_after b name  value;
+      let _     := link_after b value 0;
+      let _     := bind_import b node name;
+      match next with
+        | 0 -> 0
+        | _ -> field_declarations b (declared_again b value node) next later
+    )
+
+// All fields see the same receiver, even in let ops.(ops := a, b).
+let field_binding : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b node pattern value -> (
+    let patterns := first_child b node;
+    let _        := match node_kind b pattern = tree_group with
+      | true  -> put (b, first_child b pattern + 3, selection_names)
+      | false -> 0;
+    let _ := adopt b patterns pattern;
+    let _ := link_after b patterns value;
+    adopt b node patterns
+  )
