@@ -59,7 +59,7 @@ let grid : twice pair u32 := ((1, 2), (3, 4))
 検査器は `five` を受け付けますが，`grid` は受け付けません．
 
 ```text
-small.lyr:15:18  error[E37] Argument type mismatch. Expected type 0, found type 1.
+small.lyr:17:18  error[E37] Argument type mismatch. Expected type 0, found type 1.
   | let grid : twice pair u32 := ((1, 2), (3, 4))
   |                  ^
   = help: Check the argument against the domain after substituting earlier inputs.

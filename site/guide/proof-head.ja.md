@@ -65,7 +65,7 @@ let first : u32 := head nothing
 ```
 
 ```text
-nothing.lyr:35:25  error[E37] Argument type mismatch. Expected vec u32 (n + 1), found vec u32 0.
+nothing.lyr:37:25  error[E37] Argument type mismatch. Expected vec u32 (n + 1), found vec u32 0.
   | let first : u32 := head nothing
   |                         ^
   = help: Check the argument against the domain after substituting earlier inputs.
@@ -115,7 +115,7 @@ let calendar : vec (u32, u32) 2 := zip days months
 ```
 
 ```text
-uneven.lyr:48:45  error[E37] Argument type mismatch. Expected vec u32 2, found vec u32 1.
+uneven.lyr:50:45  error[E37] Argument type mismatch. Expected vec u32 2, found vec u32 1.
   | let calendar : vec (u32, u32) 2 := zip days months
   |                                             ^
   = help: Check the argument against the domain after substituting earlier inputs.

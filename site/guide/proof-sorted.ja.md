@@ -37,7 +37,7 @@ let times : sorted 0 := cons (12, refl, cons (9, refl, nil))
 ```
 
 ```text
-unsorted.lyr:11:50  error[E37] Argument type mismatch. Expected (12 ≤ 9), found (12 ≤ 12).
+unsorted.lyr:13:50  error[E37] Argument type mismatch. Expected (12 ≤ 9), found (12 ≤ 12).
   | let times : sorted 0 := cons (12, refl, cons (9, refl, nil))
   |                                                  ^
   = help: Check the argument against the domain after substituting earlier inputs.
@@ -111,7 +111,7 @@ let insert : ∀ {low : nat} -> sorted low -> ∀ (x : nat) -> low ≤ x -> sort
 ```
 
 ```text
-swapped.lyr:40:55  error[E37] Argument type mismatch. Expected (y.0 ≤ x), found (x ≤ y.0).
+swapped.lyr:42:55  error[E37] Argument type mismatch. Expected (y.0 ≤ x), found (x ≤ y.0).
   |             | (a : x ≤ y.0) -> cons (y.0, y.1.0, rest a)
   |                                                       ^
   = help: Check the argument against the domain after substituting earlier inputs.

@@ -48,7 +48,7 @@ let seven : even := (7, (3, refl))
 ```
 
 ```text
-seven.lyr:8:29  error[E37] Argument type mismatch. Expected (7 = 6), found (7 = 7).
+seven.lyr:10:29  error[E37] Argument type mismatch. Expected (7 = 6), found (7 = 7).
   | let seven : even := (7, (3, refl))
   |                             ^
   = help: Check the argument against the domain after substituting earlier inputs.

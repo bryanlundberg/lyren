@@ -51,7 +51,7 @@ let trivial : loop = still base := refl
 ```
 
 ```text
-trivial.lyr:18:36  error[E38] Declared result mismatch. Expected (loop = | i -> base), found (loop = loop).
+trivial.lyr:17:36  error[E38] Declared result mismatch. Expected (loop = | i -> base), found (loop = loop).
   | let trivial : loop = still base := refl
   |                                    ^
   = help: Check the body against its result type. The universe of type u is type (u + 1).

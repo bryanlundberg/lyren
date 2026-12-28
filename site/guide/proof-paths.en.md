@@ -52,7 +52,7 @@ let grow : ∀ {m n : nat} -> m = n -> m + 2 = n + 2 :=
 ```
 
 ```text
-ends.lyr:13:7  error[E38] Declared result mismatch. Expected ((m + 2) = (n + 2)), found ((m + 1) = (n + 1)).
+ends.lyr:12:7  error[E38] Declared result mismatch. Expected ((m + 2) = (n + 2)), found ((m + 1) = (n + 1)).
   |   | h i -> h i + 1
   |       ^
   = help: Check the body against its result type. The universe of type u is type (u + 1).

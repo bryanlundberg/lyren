@@ -55,7 +55,7 @@ let april : u32 := at days 3 refl
 ```
 
 ```text
-beyond.lyr:25:30  error[E37] Argument type mismatch. Expected (4 ≤ 3), found (4 ≤ 4).
+beyond.lyr:27:30  error[E37] Argument type mismatch. Expected (4 ≤ 3), found (4 ≤ 4).
   | let april : u32 := at days 3 refl
   |                              ^
   = help: Check the argument against the domain after substituting earlier inputs.
@@ -75,7 +75,7 @@ let second : ∀ {a : type 0} {n : nat} -> vec a (n + 1) -> a :=
 ```
 
 ```text
-single.lyr:24:19  error[E37] Argument type mismatch. Expected (2 ≤ (n + 1)), found (2 ≤ 2).
+single.lyr:26:19  error[E37] Argument type mismatch. Expected (2 ≤ (n + 1)), found (2 ≤ 2).
   |   | xs -> at xs 1 refl
   |                   ^
   = help: Check the argument against the domain after substituting earlier inputs.

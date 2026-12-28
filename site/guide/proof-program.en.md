@@ -76,7 +76,7 @@ let main :=
 ```
 
 ```text
-open.lyr:16:38  warning[N31] Nothing proves that this value meets the condition of its type
+open.lyr:18:38  warning[N31] Nothing proves that this value meets the condition of its type
   |   | coins people -> some (each coins people)
   |                                      ^
 ```
@@ -89,7 +89,7 @@ let main :=
 ```
 
 ```text
-nobody.lyr:13:30  error[N30] This value does not meet the condition of its type
+nobody.lyr:15:30  error[N30] This value does not meet the condition of its type
   |   | () -> println "${each 12 0} each"
   |                              ^
 ```

@@ -62,7 +62,7 @@ let day : vec u32 4 := append morning evening
 ```
 
 ```text
-short.lyr:24:24  error[E38] Declared result mismatch. Expected vec u32 4, found vec u32 3.
+short.lyr:26:24  error[E38] Declared result mismatch. Expected vec u32 4, found vec u32 3.
   | let day : vec u32 4 := append morning evening
   |                        ^
   = help: Check the body against its result type. The universe of type u is type (u + 1).
@@ -84,7 +84,7 @@ let append :
 ```
 
 ```text
-lost.lyr:17:7  error[E37] Argument type mismatch. Expected ∀ {k : nat} -> (a, vec a k) -> vec a (k + n) -> vec a (k + n + 1), found ∀ {k : nat} -> ∀ (x : (a, vec a k)) -> ∀ (rest : vec a (k + n)) -> vec a (k + n).
+lost.lyr:19:7  error[E37] Argument type mismatch. Expected ∀ {k : nat} -> (a, vec a k) -> vec a (k + n) -> vec a (k + n + 1), found ∀ {k : nat} -> ∀ (x : (a, vec a k)) -> ∀ (rest : vec a (k + n)) -> vec a (k + n).
   |       | {k : nat} (x : (a, vec a k)) (rest : vec a (k + n)) -> rest
   |       ^
   = help: Check the argument against the domain after substituting earlier inputs.

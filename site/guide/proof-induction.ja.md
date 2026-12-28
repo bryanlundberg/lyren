@@ -41,7 +41,7 @@ let hundred : sum 100 = 5000 := refl
 ```
 
 ```text
-guess.lyr:8:33  error[E38] Declared result mismatch. Expected (5050 = 5000), found (5050 = 5050).
+guess.lyr:7:33  error[E38] Declared result mismatch. Expected (5050 = 5000), found (5050 = 5050).
   | let hundred : sum 100 = 5000 := refl
   |                                 ^
   = help: Check the body against its result type. The universe of type u is type (u + 1).

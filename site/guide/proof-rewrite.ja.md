@@ -46,7 +46,7 @@ let resized : ∀ {m n : nat} -> m = n -> ∀ {a : type 0} -> vec a m -> vec a n
 ```
 
 ```text
-direct.lyr:12:13  error[E38] Declared result mismatch. Expected vec a n, found vec a m.
+direct.lyr:14:13  error[E38] Declared result mismatch. Expected vec a n, found vec a m.
   |   | h xs -> xs
   |             ^
   = help: Check the body against its result type. The universe of type u is type (u + 1).
@@ -77,7 +77,7 @@ let back : ∀ {m n : nat} -> m = n -> ∀ {a : type 0} -> vec a n -> vec a m :=
 ```
 
 ```text
-against.lyr:23:23  error[E37] Argument type mismatch. Expected vec a m, found vec a n.
+against.lyr:25:23  error[E37] Argument type mismatch. Expected vec a m, found vec a n.
   |   | h xs -> resized h xs
   |                       ^
   = help: Check the argument against the domain after substituting earlier inputs.

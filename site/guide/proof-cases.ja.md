@@ -57,7 +57,7 @@ let round : ∀ (x : light) -> next (next (next x)) = x :=
 ```
 
 ```text
-stuck.lyr:18:59  error[E37] Argument type mismatch. Expected (amber = red), found (amber = amber).
+stuck.lyr:17:59  error[E37] Argument type mismatch. Expected (amber = red), found (amber = amber).
   |   | x -> elim (| (x : light) -> next (next (next x)) = x) refl refl refl x
   |                                                           ^
   = help: Check the argument against the domain after substituting earlier inputs.
