@@ -101,9 +101,16 @@ let is_whole : bytes -> u32 -> bool :=
 
 let emit_whole_load : bytes -> bytes -> u32 -> holder -> u32 -> u32 -> u32 :=
   | g b ty whole start place -> (
+    let _ := emit_wide_at g b ty whole start place 2 0;
+    emit_byte g 59
+  )
+
+let emit_wide_at :
+  bytes -> bytes -> u32 -> holder -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | g b ty whole start place width i -> (
     let _ := emit_text g "wide_at m (word_spot ";
-    let _ := emit_word_spot g b ty whole start place 2 0;
-    emit_text g ");"
+    let _ := emit_word_spot g b ty whole start place width i;
+    emit_byte g 41
   )
 
 let emit_whole_store : bytes -> bytes -> u32 -> holder -> u32 -> u32 -> u32 -> u32 :=
@@ -244,6 +251,56 @@ let vector_reader : bytes -> u32 -> bytes :=
         | true  -> "vector_half_signed m "
         | false -> "vector_half m "
   )
+
+// A product of two-word numbers lies in the buffer in field order. None of
+// its parts owns storage. Allow room for the binding and the tuple around
+// the loads on top of the margin for reads_in_place.
+let has_wide_fields : bytes -> u32 -> bool :=
+  | g ty -> match true with
+    | _ when opposite (is_product ty) -> false
+    | _ when generate_level_limit < levels_taken g + 6 -> false
+    | _                                                -> wide_parts g ty 0
+
+let wide_parts : bytes -> u32 -> u32 -> bool :=
+  | g ty i -> match true with
+    | _ when i = part_count g ty           -> true
+    | _ when is_whole g (part_type g ty i) -> wide_parts g ty (i + 1)
+    | _                                    -> false
+
+// A single binding takes the same slots as a flat list of words. Each
+// pair after the first adds two flat words, one here and one in emit_fresh.
+let read_wide_product : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | g b vector place width at -> (
+    let first := load_word g 36 + 1;
+    let _     := emit_on_line g 0 "let ";
+    let _     := bind_pairs g (width / 2) 0 at;
+    let _     := emit_text g " := ";
+    let _     := load_pairs g b vector place (width / 2) 0;
+    let _     := emit_byte g 59;
+    first
+  )
+
+let bind_pairs : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | g count i at -> match i = count with
+    | true  -> end_list g count
+    | false -> (
+      let _ := emit_comma g count i;
+      let _ := match i with
+        | 0 -> 0
+        | _ -> note_flat g 1;
+      let _ := emit_fresh g 2 0 at;
+      bind_pairs g count (i + 1) at
+    )
+
+let load_pairs : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | g b vector place count i -> match i = count with
+    | true  -> end_list g count
+    | false -> (
+      let _ := emit_comma g count i;
+      let _ := emit_wide_at g b type_word (of_vector vector) 0 place
+        (count * 2) (i * 2);
+      load_pairs g b vector place count (i + 1)
+    )
 
 let read_vector : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | g b vector place width i -> match i = width with

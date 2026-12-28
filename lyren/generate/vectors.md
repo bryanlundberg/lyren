@@ -77,6 +77,11 @@ value (2, 2, 7, 11)
   (0, e)`, where e [loads](arrays.md#loads-and-stores) an element of one word at once.
   At the last levels of a function and in a test one call does all of this, also for a
   proved index.
+  For a record or tuple of two-word numbers, [elements.lyr](elements.lyr) can
+  read each field with one `wide_at` after the same index check. The stride
+  counts all the words of the element. Each field starts eight bytes after
+  the previous one, low word first. [placed_vectors.lyr](../../tests/compiler/program/placed_vectors.lyr)
+  keeps a copy across a write to the second element and reads at the length.
   The loan of a tuple, a record, an option or a result with owners is a copy of the
   words in its block or in the buffer, see [their loans](owners.md#loans).
   One that owns nothing but arrays is lent only where a loan is expected or a field or an
