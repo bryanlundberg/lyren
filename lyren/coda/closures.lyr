@@ -115,44 +115,12 @@ let lower_lambda : bytes -> bytes -> bytes -> u32 -> u32 -> (u32, u32) :=
 let lower_defunc_lambda : bytes -> bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
   | e f tag row at -> match load_word f (row + 24) with
     | 0 -> ir_vlist_one e f (emit_const32 e f (tag * 2 + 1) at) at
-    | _ -> (
-      let cs     := load_half f (row + 16);
-      let cc     := load_half f (row + 18);
-      let pbytes := cl_caps_bytes e f cs 0 cc 0 at;
-      let addr   := cl_alloc_env e f (4 + pbytes) at;
-      match elaborate_failed e with
-        | true  -> (0, 0)
-        | false -> (
-          let _ := emit_store32 e f addr (emit_const32 e f tag at) at;
-          let _ := cl_store_caps e f cs 0 cc addr 4 at;
-          ir_vlist_one e f addr at
-        )
-    )
+    | _ -> ir_vlist_one e f (cl_make_env e f tag 4 at) at
 
 let lower_p2_lambda : bytes -> bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
   | e f tag row at -> match load_word f (row + 24) with
     | 0 -> p2_make_pair e f (cl_fn_base + tag) (emit_const32 e f 0 at) at
-    | _ -> (
-      let cs     := load_half f (row + 16);
-      let cc     := load_half f (row + 18);
-      let pbytes := cl_caps_bytes e f cs 0 cc 0 at;
-      let addr   := cl_alloc_env e f pbytes at;
-      match elaborate_failed e with
-        | true  -> (0, 0)
-        | false -> (
-          let _ := cl_store_caps e f cs 0 cc addr 0 at;
-          p2_make_pair e f (cl_fn_base + tag) addr at
-        )
-    )
-
-// Room for the environment of a closure: in the frame if the closure cannot outlive it.
-let cl_alloc_env : bytes -> bytes -> u32 -> u32 -> u32 :=
-  | e f nbytes at -> match true with
-    | _ when elaborate_failed e              -> 0
-    | _ when heap_bytes - heap_base < nbytes -> unsupported e missing_memory at
-    | _ -> match fr_fn_closure_escapes f with
-      | true  -> heap_alloc e f (heap_min_bytes nbytes) at
-      | false -> fr_alloc_slot e f (heap_min_bytes nbytes) 8 at
+    | _ -> p2_make_pair e f (cl_fn_base + tag) (cl_make_env e f tag 0 at) at
 
 let cl_register_lambda : bytes -> bytes -> bytes -> u32 -> u32 -> u32 :=
   | b e f lam at -> cl_register_lambda_ex b e f lam false at
@@ -195,10 +163,10 @@ let cl_add_lambda :
             let last := cl_arrow_after e eff_ty (arity - 1);
             let cc   := cl_collect_caps b e f (clause, last)
               (clause_body b clause) cs 0 at;
-            let _       := store_word f cl_cap_count_off (cs + cc);
-            let pbytes  := cl_caps_bytes e f cs 0 cc 0 at;
-            let has_env := match pbytes with
-              | 0 -> 0
+            let _ := store_word f cl_cap_count_off (cs + cc);
+            let (room, _) := cl_caps_room e f cs 0 cc 4 4 at;
+            let has_env := match room with
+              | 4 -> 0
               | _ -> 1;
             let fbit := match allow_fail with
               | true  -> 1
@@ -423,9 +391,9 @@ let cl_register_partial :
         let t_env := match is_decl with
           | true  -> 0
           | false -> load_word f (cl_entry_row target_id + 24);
-        let abytes  := cl_arrow_bytes e f orig_ty supplied_k at;
-        let has_env := match t_env + abytes with
-          | 0 -> 0
+        let (room, _) := cl_args_room e orig_ty supplied_k 4 4 at;
+        let has_env := match t_env + room with
+          | 4 -> 0
           | _ -> 1;
         match elaborate_failed e with
           | true  -> 0
@@ -441,52 +409,21 @@ let cl_emit_partial_val :
     match load_word f (cl_entry_row pa_tag + 24) with
     | 0 -> emit_const32 e f (pa_tag * 2 + 1) at
     | _ -> (
-      let ebytes := match has_opt with
-        | true  -> 4
-        | false -> 0;
-      let abytes := cl_arrow_bytes e f orig_ty supplied_k at;
-      let addr   := cl_alloc_env e f (4 + ebytes + abytes) at;
+      let off0 := match has_opt with
+        | true  -> 8
+        | false -> 4;
+      let (room, align) := cl_args_room e orig_ty supplied_k off0 4 at;
+      let addr := cl_alloc_env e f room align at;
       match elaborate_failed e with
         | true  -> 0
         | false -> (
-          let _    := emit_store32 e f addr (emit_const32 e f pa_tag at) at;
-          let off0 := match has_opt with
-            | true  -> (
-              let _ := emit_store32 e f (heap_addr_at e f addr 4 at) opt_env at;
-              8
-            )
-            | false -> 4;
+          let _ := emit_store32 e f addr (emit_const32 e f pa_tag at) at;
+          let _ := match has_opt with
+            | true  -> emit_store32 e f (heap_addr_at e f addr 4 at) opt_env at
+            | false -> 0;
           let _ := cl_store_arrows e f orig_ty supplied_k addr off0 args_vs at;
           addr
         )
-    )
-
-let cl_store_arrows : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | e f ty k addr off vs at -> match true with
-    | _ when elaborate_failed e -> off
-    | _ when k = 0              -> off
-    | _ -> (
-      let arrow  := resolve e ty;
-      let dom    := type_first e arrow;
-      let cnt    := coda_flat_count e f dom at;
-      let nbytes := heap_type_bytes e f dom at;
-      let _      := heap_store_value e f dom addr off vs at;
-      cl_store_arrows e f (type_second e arrow) (k - 1) addr (off + nbytes)
-        (vs + cnt) at
-    )
-
-let cl_arrow_bytes : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
-  | e f ty k at -> cl_arrow_bytes_from e f ty k 0 at
-
-let cl_arrow_bytes_from : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | e f ty k acc at -> match true with
-    | _ when elaborate_failed e -> 0
-    | _ when k = 0              -> acc
-    | _ -> (
-      let arrow := resolve e ty;
-      let own   := heap_type_bytes e f (type_first e arrow) at;
-      let next  := cl_add_bytes e acc own at;
-      cl_arrow_bytes_from e f (type_second e arrow) (k - 1) next at
     )
 
 // Register or look up a dispatch entry for (call_ty, arity).

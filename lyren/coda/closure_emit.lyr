@@ -56,19 +56,7 @@ let lower_lambda_env : bytes -> bytes -> bytes -> u32 -> u32 -> (u32, u32) :=
         let row := cl_entry_row tag;
         match load_word f (row + 24) with
           | 0 -> ir_vlist_one e f (emit_const32 e f 0 at) at
-          | _ -> (
-            let cs     := load_half f (row + 16);
-            let cc     := load_half f (row + 18);
-            let pbytes := cl_caps_bytes e f cs 0 cc 0 at;
-            let addr   := cl_alloc_env e f (4 + pbytes) at;
-            match elaborate_failed e with
-              | true  -> (0, 0)
-              | false -> (
-                let _ := emit_store32 e f addr (emit_const32 e f tag at) at;
-                let _ := cl_store_caps e f cs 0 cc addr 4 at;
-                ir_vlist_one e f addr at
-              )
-          )
+          | _ -> ir_vlist_one e f (cl_make_env e f tag 4 at) at
       )
   )
 
@@ -205,12 +193,13 @@ let cl_load_caps : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u
       let row    := cl_cap_row (cs + i);
       let binder := load_word f row;
       let ty     := load_word f (row + 4);
-      let (vs, vc) := match type_kind e (resolve e ty) = 15 with
+      let (start, next) := cl_place e (cl_cap_layout e ty at) off at;
+      let (vs, vc) := match type_kind e (resolve e ty) = type_cell with
         | true  -> ir_vlist_one e f
-          (emit_load32 e f (heap_addr_at e f env_ptr off at) at) at
-        | false -> heap_load_value e f ty env_ptr off at;
+          (emit_load32 e f (heap_addr_at e f env_ptr start at) at) at
+        | false -> heap_load_value e f ty env_ptr start at;
       let _ := ir_bind_node f binder vs vc;
-      cl_load_caps e f cs (i + 1) cc env_ptr (off + cl_cap_bytes e f ty at) at
+      cl_load_caps e f cs (i + 1) cc env_ptr next at
     )
 
 // Phase 3: emit every partial-application wrapper `cl_<tag>`.
@@ -301,10 +290,10 @@ let cl_load_arrows :
       | _ -> (
         let arrow := resolve e ty;
         let dom   := type_first e arrow;
-        let (ps, pc) := heap_load_value e f dom env_ptr off at;
-        let ms     := ir_collect_part e f acc_s acc_c ps pc at;
-        let nbytes := heap_type_bytes e f dom at;
-        cl_load_arrows e f (type_second e arrow) (k - 1) env_ptr (off + nbytes)
+        let (start, next) := cl_place e (cl_arg_layout e dom at) off at;
+        let (ps, pc) := heap_load_value e f dom env_ptr start at;
+        let ms := ir_collect_part e f acc_s acc_c ps pc at;
+        cl_load_arrows e f (type_second e arrow) (k - 1) env_ptr next
           ms (acc_c + pc) at
       )
 

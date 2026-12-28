@@ -76,47 +76,6 @@ let cl_add_cap :
       )
   )
 
-let cl_caps_bytes : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | e f cs i cc acc at -> match true with
-    | _ when elaborate_failed e -> 0
-    | _ when opposite (i < cc)  -> acc
-    | _ -> (
-      let ty   := load_word f (cl_cap_row (cs + i) + 4);
-      let next := cl_add_bytes e acc (cl_cap_bytes e f ty at) at;
-      cl_caps_bytes e f cs (i + 1) cc next at
-    )
-
-let cl_store_caps : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | e f cs i cc addr off at -> match true with
-    | _ when elaborate_failed e -> off
-    | _ when opposite (i < cc)  -> off
-    | _ -> (
-      let row    := cl_cap_row (cs + i);
-      let binder := load_word f row;
-      let ty     := load_word f (row + 4);
-      let (vs, _) := lower_local_read e f binder ty at;
-      let _ := match type_kind e (resolve e ty) = 15 with
-        | true  -> emit_store32 e f (heap_addr_at e f addr off at)
-          (ir_vlist_at f vs) at
-        | false -> heap_store_value e f ty addr off vs at;
-      cl_store_caps e f cs (i + 1) cc addr (off + cl_cap_bytes e f ty at) at
-    )
-
-let cl_cap_bytes : bytes -> bytes -> u32 -> u32 -> u32 :=
-  | e f ty at -> match type_kind e (resolve e ty) = 15 with
-    | true  -> 4
-    | false -> heap_type_bytes e f ty at
-
-// Bound running closure and partial-application environment byte totals against
-// `heap_bytes - heap_base` (`== fr_max_bytes`) before adding so huge aligned
-// layouts never wrap `u32` back to 0.
-let cl_add_bytes : bytes -> u32 -> u32 -> u32 -> u32 :=
-  | e acc add at -> match true with
-    | _ when elaborate_failed e                 -> 0
-    | _ when heap_bytes - heap_base < add       -> unsupported e missing_memory at
-    | _ when heap_bytes - heap_base - add < acc -> unsupported e missing_memory at
-    | _                                         -> acc + add
-
 // next_coda loads one checked tree into a fresh arena. The first 65,520 bytes
 // after the source sentinel are free here. The checker uses this space for
 // unsettled terms. In read_literal, at most 70,688 bytes above digits_base
@@ -173,3 +132,117 @@ let cl_takes_copy : bytes -> bytes -> u32 -> bool :=
       | _ when 0 < names_of effects -> false
       | _ -> opposite (fr_ty_carries_borrow e f (type_second e last) 0)
   )
+
+// Make the environment of a lambda. Its captures begin at `start`, behind the tag if
+// there is one.
+let cl_make_env : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | e f tag start at -> (
+    let row := cl_entry_row tag;
+    let cs  := load_half f (row + 16);
+    let cc  := load_half f (row + 18);
+    let (room, align) := cl_caps_room e f cs 0 cc start 4 at;
+    let addr := cl_alloc_env e f room align at;
+    let _    := match true with
+      | _ when elaborate_failed e -> 0
+      | _ when start = 0          -> 0
+      | _                         -> emit_store32 e f addr (emit_const32 e f tag at) at;
+    let _ := cl_store_caps e f cs 0 cc addr start at;
+    addr
+  )
+
+// The end of the captures from `off` on, and the largest alignment among them.
+let cl_caps_room :
+  bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | e f cs i cc off align at -> match true with
+    | _ when elaborate_failed e -> (off, align)
+    | _ when opposite (i < cc)  -> (off, align)
+    | _ -> (
+      let ty := load_word f (cl_cap_row (cs + i) + 4);
+      let (size, own) := cl_cap_layout e ty at;
+      let (_, next)   := cl_place e (size, own) off at;
+      cl_caps_room e f cs (i + 1) cc next (larger align own) at
+    )
+
+let cl_store_caps : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | e f cs i cc addr off at -> match true with
+    | _ when elaborate_failed e -> off
+    | _ when opposite (i < cc)  -> off
+    | _ -> (
+      let row    := cl_cap_row (cs + i);
+      let binder := load_word f row;
+      let ty     := load_word f (row + 4);
+      let (start, next) := cl_place e (cl_cap_layout e ty at) off at;
+      let (vs, _) := lower_local_read e f binder ty at;
+      let _ := match type_kind e (resolve e ty) = type_cell with
+        | true  -> emit_store32 e f (heap_addr_at e f addr start at)
+          (ir_vlist_at f vs) at
+        | false -> heap_store_value e f ty addr start vs at;
+      cl_store_caps e f cs (i + 1) cc addr next at
+    )
+
+let cl_cap_layout : bytes -> u32 -> u32 -> (u32, u32) :=
+  | e ty at -> match type_kind e (resolve e ty) = type_cell with
+    | true  -> (4, 4)
+    | false -> cl_arg_layout e ty at
+
+// As cl_caps_room, for the first `k` inputs of an arrow, which a partial application
+// holds.
+let cl_args_room : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | e ty k off align at -> match true with
+    | _ when elaborate_failed e -> (off, align)
+    | _ when k = 0              -> (off, align)
+    | _ -> (
+      let arrow := resolve e ty;
+      let (size, own) := cl_arg_layout e (type_first e arrow) at;
+      let (_, next)   := cl_place e (size, own) off at;
+      cl_args_room e (type_second e arrow) (k - 1) next (larger align own) at
+    )
+
+let cl_store_arrows : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | e f ty k addr off vs at -> match true with
+    | _ when elaborate_failed e -> off
+    | _ when k = 0              -> off
+    | _ -> (
+      let arrow := resolve e ty;
+      let dom   := type_first e arrow;
+      let cnt   := coda_flat_count e f dom at;
+      let (start, next) := cl_place e (cl_arg_layout e dom at) off at;
+      let _ := heap_store_value e f dom addr start vs at;
+      cl_store_arrows e f (type_second e arrow) (k - 1) addr next (vs + cnt) at
+    )
+
+let cl_arg_layout : bytes -> u32 -> u32 -> (u32, u32) :=
+  | e ty at -> (
+    let (whole, _) := coda_type_layout e ty at;
+    let layout (size, align, _, _, _, _) := whole;
+    (size, align)
+  )
+
+// Where a part of an environment starts and ends behind `off`. A loaded array is its
+// address there, so it needs its alignment. As long as size, alignment and `off` are
+// within fr_max_bytes, no sum here wraps.
+let cl_place : bytes -> (u32, u32) -> u32 -> u32 -> (u32, u32) :=
+  | e (size, align) off at -> (
+    let start := round_up off align;
+    match true with
+      | _ when elaborate_failed e   -> (off, off)
+      | _ when fr_max_bytes < align -> (unsupported e missing_memory at, off)
+      | _ when size = 0             -> (off, off)
+      | _ when fr_max_bytes < size  -> (unsupported e missing_memory at, off)
+      | _ when fr_max_bytes < start + size -> (unsupported e missing_memory at, off)
+      | _                                  -> (start, start + size)
+  )
+
+// Room for the environment of a closure: in the frame if the closure cannot outlive it.
+// The bump heap gives multiples of 4, so a larger alignment takes some room more there.
+let cl_alloc_env : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | e f nbytes align at -> match true with
+    | _ when elaborate_failed e -> 0
+    | _ when opposite (fr_fn_closure_escapes f) ->
+      fr_alloc_slot e f (heap_min_bytes nbytes) (larger 8 align) at
+    | _ when align = 4 -> heap_alloc e f nbytes at
+    | _ -> (
+      let raw  := heap_alloc e f (nbytes + align - 4) at;
+      let past := emit_binary e f op_add raw (emit_const32 e f (align - 4) at) at;
+      emit_binary e f op_and past (emit_const32 e f (0 - align) at) at
+    )

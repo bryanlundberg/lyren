@@ -125,6 +125,10 @@ Suite 75 tests [`next_coda`](../../../../lyren/coda/README.md) end-to-end.
    [P2 scan](../../../../lyren/coda/ref_plan.lyr) has already visited both
    declarations outside memory. Revisiting them for the array lets the
    first handler add 7 to 5.
+   [`closure_aligned`](ref_programs.txt) puts one byte in front of each
+   array that a lambda or a partial application holds. Its results are the
+   same at any address, so [the replay](replay.lyr) requires that no
+   address lies 1 or 5 bytes behind another.
    In [`ref_domains`](ref_programs.txt), the bounds 2, 256 and 510 start
    in bucket 4. The functions stored in arrays return 7 and 19. The third
    returns 5. The result 71905 encodes each value in a separate pair
