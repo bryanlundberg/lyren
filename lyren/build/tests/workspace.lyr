@@ -244,16 +244,18 @@ let suite_command : u32 -> u32 -> u32 -> u32 :=
   )
 
 // The document suite takes a third of the time that all others need, and none of them
-// reads what it writes. So it runs beside them, in a copy of the tools, since each suite
-// writes its programs there.
-let documents_command : u32 -> u32 -> u32 :=
-  | work tools -> (
-    let own       := under work "document-tools";
+// reads what it writes. So its two halves run beside each other and beside the others,
+// each in a copy of the tools, since each suite writes its programs there.
+let documents_command : u32 -> u32 -> bytes -> u32 :=
+  | work tools half -> (
+    let own       := append (under work "document-tools-") (literal half);
     let _         := system_call "cp\t-R\t" (cat tools (literal "\t") own);
     let folder    := "tests/compiler/document/";
-    let documents := source_names folder "shards linked generated lowered literals";
+    let shards    := "shards lanes linked generated lowered literals";
+    let documents := source_names folder shards;
     let runner    := literal ".x/evidence.lyr\ttests/compiler/document/runner.lyr";
-    suite_command work own (append documents runner)
+    let command   := suite_command work own (append documents runner);
+    cat command (literal "\t") (literal half)
   )
 
 let run_suite : u32 -> u32 -> bytes -> u32 :=
@@ -343,22 +345,24 @@ let program_suites : u32 -> u32 -> u32 :=
     let _ := cli_suite work tools "join.lyr";
     let _ := cli_suite work tools "records.lyr";
 
-    let coda := "coda/built.lyr\t";
-    let _    := compiler_suite work tools coda "program/replay.lyr";
-    let _    := compiler_suite work tools coda "files/lifted.lyr";
-    let _    := compiler_suite work tools coda "workers/lifted.lyr";
-
     let scans  := source_names "tests/compiler/fmt/" "controls variants corpus";
     let judged := append scans (literal "tests/compiler/fmt/runner.lyr");
     let _      := suite_program work tools judged;
 
-    let _ := run_suite work tools "tests/compiler/fuzz/runner.lyr";
     let _ := cli_suite work tools "coda.lyr";
     let _ := run_suite work tools "tests/compiler/binder/input.lyr";
     let _ := run_suite work tools "tests/compiler/binder/library.lyr";
     let _ := run_suite work tools "tests/compiler/lowering/replay.lyr";
     let _ := mac_suite work tools;
     run_suite work tools "tests/compiler/workspace/large.lyr"
+  )
+
+let coda_suites : u32 -> u32 -> u32 :=
+  | work tools -> (
+    let coda := "coda/built.lyr\t";
+    let _    := compiler_suite work tools coda "program/replay.lyr";
+    let _    := compiler_suite work tools coda "files/lifted.lyr";
+    compiler_suite work tools coda "workers/lifted.lyr"
   )
 
 let package_suites : u32 -> u32 -> u32 :=
@@ -380,23 +384,19 @@ let package_suites : u32 -> u32 -> u32 :=
     cli_suite work tools "stale.lyr"
   )
 
-let main : u32 -> u32 :=
-  | _ -> (
-    let _    := initialize_driver 0;
-    let work := arg 1;
-    let (tools, driver) := build_tools work traced;
-    let _         := checkout_check driver tools;
-    let _         := assert_cli driver 0 "test\t//editor:overloads" 0 "\n";
-    let documents := documents_command work tools;
-    let nothing   := io_result (host_open (0, 0, "/dev/null\x00"));
-    let beside    := begin_child (arguments documents 0) nothing;
-
+// The first check needs a checkout that nobody has built in.
+let boot_suites : u32 -> u32 -> u32 -> u32 :=
+  | work tools driver -> (
+    let _ := checkout_check driver tools;
+    let _ := assert_cli driver 0 "test\t//editor:overloads" 0 "\n";
     let _ := boot_messages work;
     let _ := boot_suite work tools;
+    let _ := profile_suite driver;
+    path_suite driver work
+  )
 
-    let _   := program_suites work tools;
-    let _   := profile_suite driver;
-    let _   := path_suite driver work;
+let command_suites : u32 -> u32 -> u32 -> u32 :=
+  | work tools driver -> (
     let _   := package_suites work tools;
     let _   := filter_suite tools;
     let dir := under work "cli-fixtures";
@@ -412,6 +412,47 @@ let main : u32 -> u32 :=
     let _   := cache_suite driver dir tools;
     let _   := lint_cache driver dir;
     let _   := diagnostics_suite driver work;
-    let _   := out (checked_output documents (end_child beside));
+    run_suite work tools "tests/compiler/fuzz/runner.lyr"
+  )
+
+// Without a second argument all groups run, one after the other, and the documents beside
+// them. With the name of a group only this one runs. CI gives each group a checkout of its
+// own, since they share the directory .work of it.
+let main : u32 -> u32 :=
+  | _ -> (
+    let _     := initialize_driver 0;
+    let work  := arg 1;
+    let group := arg 2;
+    let (tools, driver) := build_tools work traced;
+    let _ := match true with
+      | _ when group = 0            -> with_documents work tools driver
+      | _ when is group "boots"     -> boot_suites work tools driver
+      | _ when is group "programs"  -> program_suites work tools
+      | _ when is group "coda"      -> coda_suites work tools
+      | _ when is group "commands"  -> command_suites work tools driver
+      | _ when is group "documents" -> with_documents work tools 0
+      | _ -> fail "Expected boots, programs, coda, commands or documents.\n";
     out (literal "Native workspace CLI passed.\n")
   )
+
+// Run the document suite, and beside it all groups if there is a driver for them.
+let with_documents : u32 -> u32 -> u32 -> u32 :=
+  | work tools driver -> (
+    let cases   := documents_command work tools "cases";
+    let syntax  := documents_command work tools "syntax";
+    let running := begin_child (arguments cases  0) (nothing 0);
+    let beside  := begin_child (arguments syntax 0) (nothing 0);
+    let _       := match driver with
+      | 0 -> 0
+      | _ -> (
+        let _ := boot_suites work tools driver;
+        let _ := program_suites work tools;
+        let _ := coda_suites work tools;
+        command_suites work tools driver
+      );
+    let _ := out (checked_output syntax (end_child beside));
+    out (checked_output cases (end_child running))
+  )
+
+let nothing : u32 -> u32 :=
+  | _ -> io_result (host_open (0, 0, "/dev/null\x00"))

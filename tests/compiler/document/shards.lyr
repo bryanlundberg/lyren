@@ -401,63 +401,6 @@ let conformance_dependent : u32 -> u32 -> u32 -> u32 -> u32 :=
       )
   )
 
-// Check and list every shard from the line at at up to the NUL with request T, replay
-// it, see shard_apart, and append each list to lists.
-let conformance_shards :
-  u32 -> u32 -> (u32, u32, u32, u32, u32, u32) -> u32 -> (u32, bytes) -> u32 -> u32 ->
-    u32 :=
-  | tools cases checkers replay shards at lists -> (
-    let (list, text) := shards;
-    match get (text, at) with
-      | 0 -> lists
-      | _ -> (
-        let shard  := shard_path list text at;
-        let listed := conformance_cases cases (literal "T") shard;
-        let _      := out listed;
-        let _      := shard_apart tools cases checkers replay shard;
-        let next   := line_end text at + 1;
-        conformance_shards tools cases checkers replay shards next (append lists listed)
-      )
-  )
-
-// Each case takes a part of the arena and of the record file, so every shard has a
-// process and a file of its own.
-let shard_apart : u32 -> u32 -> (u32, u32, u32, u32, u32, u32) -> u32 -> u32 -> u32 :=
-  | tools cases checkers replay shard -> (
-    let pid := io_result (host_fork 0);
-    match pid with
-      | 0 -> (
-        let (parse, groups, check, evaluate, generate, dependent) := checkers;
-        let _ := own_records [
-          tools, cases, parse, groups, check, evaluate, generate, dependent, replay,
-          shard
-        ];
-        let _ := conformance_shard tools cases checkers replay shard;
-        process_exit 0
-      )
-      | _ -> ensure (io_result (host_wait pid) = 0) "A shard failed.\n"
-  )
-
-// Go on with a new record file that has these records alone, each at its old offset, so
-// the handles stay. A fork shares the file of its parent, and what the programs of all
-// shards take there passes 2 GiB, where a handle ends.
-let own_records : [u32] -> u32 :=
-  | kept -> (
-    let fd := io_result (host_memfd "records\x00");
-    let _  := copy_records fd kept;
-    use_records fd
-  )
-
-let copy_records : u32 -> [u32] -> u32 :=
-  | fd kept -> match kept with
-    | [] -> 0
-    | [record, ..rest] -> (
-      let n := length record + 4;
-      let _ := position_fd fd record;
-      let _ := transfer (data_fd 0) record fd record n;
-      copy_records fd rest
-    )
-
 // Replay what request R writes for a shard, and pair its cases with what the checkers
 // of the next dialect, the evaluator and the dependent checker observe.
 let conformance_shard :
@@ -590,7 +533,7 @@ let law_refused : u32 -> bytes -> u32 :=
 // and contexts. Give the reader of case data, which the corpora also use.
 let conformance_suite : u32 -> u32 :=
   | tools -> (
-    let cases    := conformance_program tools (reader_files 0) "case-check" "pairs.lyr";
+    let cases    := case_reader tools;
     let _        := preview_controls cases;
     let _        := law_refused cases "r096";
     let _        := law_refused cases "R09a";
@@ -615,8 +558,10 @@ let conformance_suite : u32 -> u32 :=
     let shards  := (list, buffer list);
     let _       := check_order (buffer list) 0;
     let start   := literal "U";
-    let _       := fresh_counts tools;
-    let lists   := conformance_shards tools cases checkers replay shards 0 start;
+    let _       := make_lanes tools 0;
+    let running := alloc (12 * lane_count);
+    let lists   :=
+      conformance_shards tools cases checkers replay shards running (0, 0) start;
     let _       := enough_agreed tools;
     let unique  := run_filter cases lists;
     let _       := out unique;
@@ -628,6 +573,9 @@ let conformance_suite : u32 -> u32 :=
     let _       := finish_suite tools texts;
     cases
   )
+
+let case_reader : u32 -> u32 :=
+  | tools -> conformance_program tools (reader_files 0) "case-check" "pairs.lyr"
 
 // How many rules a stage ran on both sides, on one or on none, as coverage.lyr of .x
 // counts them from the lists of all shards and the pinned listings of six suites. The

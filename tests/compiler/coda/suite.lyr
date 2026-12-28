@@ -3,6 +3,9 @@
 //
 // Each suite has a type `task`, whose values say what a line is for, and a
 // function `answer_line`, which does it.
+//
+// The suites that take longest divide their rows among processes, see lanes.lyr. Each of
+// these goes over all tables but answers only its own rows.
 let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
 let env.s0.mem.(bytes, get, size)
@@ -10,25 +13,44 @@ let env.s0.mem.(bytes, get, size)
 let every_line : bytes -> bytes -> task -> u32 :=
   | dir path use -> (
     let lines := load_within 65536 path;
-    line_from dir lines use 0 0
+    line_from dir lines use 0 0 0
   )
 
-// Return the number of lines.
-let line_from : bytes -> bytes -> task -> u32 -> u32 -> u32 :=
-  | dir lines use start count -> match start with
+// Return the number of lines that this process has answered.
+let line_from : bytes -> bytes -> task -> u32 -> u32 -> u32 -> u32 :=
+  | dir lines use start row count -> match start with
     | _ when start < size lines -> (
-      let stop := find lines 10 start;
-      let _    := in_child dir (slice lines start stop) use;
-      line_from dir lines use (stop + 1) (count + 1)
+      let stop  := find lines 10 start;
+      let added := once dir row (slice lines start stop) use;
+      line_from dir lines use (stop + 1) (row + 1) (count + added)
     )
     | _                         -> count
 
+// Answer a case if its number is one of this process. Return how many cases that were.
+let once : bytes -> u32 -> bytes -> task -> u32 :=
+  | dir row line use -> match is_mine row with
+    | false -> 0
+    | true  -> (
+      let _ := in_child dir line use;
+      1
+    )
+
+// A lane has its number and that of all lanes as the arguments behind the usual ones.
+let is_mine : u32 -> bool :=
+  | row -> match argc 0 with
+    | 5 -> row % number_from (path_arg 4) 0 0 = number_from (path_arg 3) 0 0
+    | _ -> true
+
 let every_seed : bytes -> bytes -> task -> u32 -> u32 -> u32 :=
-  | dir kind use seed last -> match seed with
-    | _ when last < seed -> 0
+  | dir kind use seed last -> seeds_from dir kind use (seed, last) 0
+
+// Answer the seeds from the first to the last and return how many were cases of this process.
+let seeds_from : bytes -> bytes -> task -> (u32, u32) -> u32 -> u32 :=
+  | dir kind use (seed, last) count -> match seed with
+    | _ when last < seed -> count
     | _ -> (
-      let _ := in_child dir (append_bytes kind (digits seed)) use;
-      every_seed dir kind use (seed + 1) last
+      let added := once dir seed (append_bytes kind (digits seed)) use;
+      seeds_from dir kind use (seed + 1, last) (count + added)
     )
 
 // Memory is never given back, so every line and the preparation have a

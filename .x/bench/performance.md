@@ -93,8 +93,8 @@ covers seven verified launches after one warmup, including pipes and startup,
 excluding compilation. Zig was unavailable. Linking, optimization and
 Lyren's instruction budget differ across tools. One loop cannot rank languages.
 
-The [workflow](../../.github/workflows/resources.yml) archives `index.md` and raw
-samples in `lyren-resources-<run>-<attempt>` for 30 days.
+The [workflow](../../.github/workflows/resources.yml) archives `index.md` and raw samples for
+30 days in `lyren-resources-<run>-<attempt>` and, of the corpus, `lyren-coverage-…`.
 [Resource guards](../resources.lyr) cover compiler RSS, tool and example
 sizes and allocated storage including four example profiles. The
 [comparison driver](../compare.lyr) records verified native timings and RSS.

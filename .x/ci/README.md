@@ -18,6 +18,20 @@ here the tests of the command line:
 "$(cat .work/boot-path)" exec --dialect full --native .x/ci/program.lyr -- cli
 ```
 
+## Keep a run short
+
+All jobs run at the same time, so the slowest one decides how long a run takes. The aim is
+a minute. Each job has a machine with 32 processors, and a step that does one thing after
+the other leaves 31 of them idle. So the long ones do several things at a time:
+
+| Job | What runs at the same time |
+| --- | --- |
+| `bootstrap` | The groups of [workspace.lyr](../../lyren/build/tests/workspace.lyr), each in a checkout of its own, and in `documents` eight [shards](../../tests/compiler/document/README.md) |
+| `native`, `processors` | The suites, and in the longest ones several [lanes](../../tests/compiler/coda/README.md#lanes) of rows |
+| `check` | The tasks of `ci`. The tests of the command line are two of them |
+| `components` | The test of the watcher, which waits most of its time, beside the other steps |
+| `report`, `coverage` | The [measurements](../../.github/workflows/resources.yml), only on main. Those of time have a machine for themselves |
+
 ## Renew the history
 
 [fetch.lyr](fetch.lyr) saves the logs of these jobs from the last 50 completed runs, of

@@ -6,6 +6,7 @@ on:
   workflow_dispatch:
 permissions: {contents: read}
 jobs:
+  # Each job writes the summary with its own steps, and names those of the other one.
   report:
     runs-on: blacksmith-32vcpu-ubuntu-2404
     timeout-minutes: 30
@@ -43,10 +44,6 @@ jobs:
         id: verify
         if: "!cancelled() && steps.driver.outcome == 'success'"
         run: probes verify "$WORK"
-      - name: Measure corpus matches and skips
-        id: corpus
-        if: "!cancelled() && steps.driver.outcome == 'success'"
-        run: probes corpus "$WORK"
       - name: Check compiler cache and resource budgets
         id: resources
         if: "!cancelled() && steps.pack.outcome == 'success'"
@@ -63,16 +60,6 @@ jobs:
         id: timing
         if: "!cancelled() && steps.pack.outcome == 'success' && github.event_name != 'push'"
         run: probes timing
-      - name: Open the pages of the book in a browser
-        id: pages
-        if: "!cancelled() && steps.driver.outcome == 'success'"
-        run: |
-          seed=lyren/bootstrap/b0/native/linux0.static
-          ln -s "$WORK"/{bind,link,lower} . && dir=$(mktemp -d)
-          bash .x/join.sh tests/compiler/runner.lyr | ./bind | ./link > "$WORK/replay"
-          chmod 700 "$WORK/replay"
-          "$WORK/replay" "$seed" "$dir" --only 61 "$(nproc)" "$(command -v google-chrome)"
-          cp "$dir/browser/pages.md" reports/
       - name: Collect the progress snapshot
         id: progress
         if: "!cancelled() && steps.driver.outcome == 'success'"
@@ -91,9 +78,9 @@ jobs:
         run: |
           if test -x "$WORK/probes"; then
             "$WORK/probes" summary "$GITHUB_SHA" \
-              ${{ steps.pack.outcome }} ${{ steps.verify.outcome }} ${{ steps.corpus.outcome }} \
+              ${{ steps.pack.outcome }} ${{ steps.verify.outcome }} elsewhere \
               ${{ steps.resources.outcome }} ${{ steps.native.outcome }} ${{ steps.smoke.outcome }} \
-              ${{ steps.timing.outcome }} ${{ steps.pages.outcome }} >> "$GITHUB_STEP_SUMMARY"
+              ${{ steps.timing.outcome }} elsewhere >> "$GITHUB_STEP_SUMMARY"
           else
             echo 'Report driver build failed. See the job log.' | tee reports/index.md >> "$GITHUB_STEP_SUMMARY"
           fi
@@ -102,6 +89,68 @@ jobs:
         if: always()
         with:
           name: lyren-resources-${{ github.run_id }}-${{ github.run_attempt }}
+          path: reports/
+          retention-days: 30
+          if-no-files-found: error
+  coverage:
+    runs-on: blacksmith-32vcpu-ubuntu-2404
+    timeout-minutes: 30
+    defaults: {run: {shell: bash}}
+    env: {LC_ALL: C}
+    steps:
+      - uses: actions/checkout@v7
+        with: {persist-credentials: false}
+      - name: Boot and build the report driver
+        id: driver
+        run: |
+          mkdir reports
+          ./x boot
+          work=$(dirname "$(cat .work/boot-path)")
+          echo "$work" >> "$GITHUB_PATH"
+          echo "WORK=$work" >> "$GITHUB_ENV"
+          bash .x/join.sh lyren/build/native/records.lyr .x/{native_host,report,evidence,corpus,replay,standalone,compare,resources,probes}.lyr | "$work/bind" | "$work/link" > "$work/probes"
+          chmod 700 "$work/probes"
+          if ! test -x /usr/bin/time || ! command -v jq || ! command -v hyperfine; then
+            sudo apt-get update
+            sudo apt-get install -y time jq hyperfine
+          fi
+          "$work/probes" host
+      - name: Name the packed filters for the corpus
+        run: |
+          cd "$WORK"
+          ln -s workspace-tools/lsp_parse   next-parse
+          ln -s workspace-tools/next_groups next-groups
+          ln -s workspace-tools/lsp_check   next-check
+          ln -s workspace-tools/lsp_settle  next-settle
+      - name: Measure corpus matches and skips
+        id: corpus
+        if: "!cancelled() && steps.driver.outcome == 'success'"
+        run: probes corpus "$WORK"
+      - name: Open the pages of the book in a browser
+        id: pages
+        if: "!cancelled() && steps.driver.outcome == 'success'"
+        run: |
+          seed=lyren/bootstrap/b0/native/linux0.static
+          ln -s "$WORK"/{bind,link,lower} . && dir=$(mktemp -d)
+          bash .x/join.sh tests/compiler/runner.lyr | ./bind | ./link > "$WORK/replay"
+          chmod 700 "$WORK/replay"
+          "$WORK/replay" "$seed" "$dir" --only 61 "$(nproc)" "$(command -v google-chrome)"
+          cp "$dir/browser/pages.md" reports/
+      - name: Publish measurements and step outcomes
+        if: always()
+        run: |
+          if test -x "$WORK/probes"; then
+            "$WORK/probes" summary "$GITHUB_SHA" \
+              elsewhere elsewhere ${{ steps.corpus.outcome }} elsewhere elsewhere elsewhere elsewhere \
+              ${{ steps.pages.outcome }} >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo 'Report driver build failed. See the job log.' | tee reports/index.md >> "$GITHUB_STEP_SUMMARY"
+          fi
+      - name: Archive reports, raw samples and diagnostics
+        uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: lyren-coverage-${{ github.run_id }}-${{ github.run_attempt }}
           path: reports/
           retention-days: 30
           if-no-files-found: error

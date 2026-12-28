@@ -1,0 +1,64 @@
+// The rows of one suite in several processes at a time, for the suites that start whole
+// programs. One of them answers up to 3,100 rows, and with one after the other a machine
+// with many processors is no faster than a small one.
+//
+// The suite builds its tools once. Then it starts itself for each lane with the number of
+// the lane and that of all lanes behind its own arguments. A lane has a copy of the
+// directory, goes over all tables and answers the rows that is_mine of suite.lyr gives it.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes, size)
+
+// Whether this process is a lane, whose tools are there.
+let is_lane : u32 -> bool :=
+  | _ -> argc 0 = 5
+
+let has_arguments : u32 -> bool :=
+  | _ -> match argc 0 with
+    | 3 -> true
+    | n -> n = 5
+
+// Start the lanes below this number. The first one starts last and ends first, so what they
+// wrote comes in their order.
+let in_lanes : bytes -> u32 -> u32 -> u32 :=
+  | dir lane count -> match lane with
+    | 0 -> 0
+    | _ -> (
+      let own := append_bytes (slice dir 0 (size dir - 1)) "-lane-"
+        |> before_digits (lane - 1);
+      let pid := start_lane dir own (lane - 1) count;
+      let _   := in_lanes dir (lane - 1) count;
+      end_lane own pid
+    )
+
+let before_digits : u32 -> bytes -> bytes :=
+  | n text -> append_bytes text (digits n)
+
+let start_lane : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | dir own lane count -> (
+    let copied := arg ("cp", arg ("-R", arg (dir, arg (own, no_args))));
+    let copy   := arg ("/usr/bin/env", arg ("PATH=/usr/bin:/bin", copied));
+    let output := append_bytes own ".out";
+    let error  := lane_errors own;
+    let made   := checked (spawn copy "/dev/null" output error false) "cp";
+    let _      := expect_exit made 0 "the copy for a lane";
+    let place  := arg (digits lane, arg (digits count, no_args));
+    let args   := arg (path_arg 0, arg (path_arg 1, arg (own, place)));
+    checked (spawn args "/dev/null" output error false) "a lane"
+  )
+
+let lane_errors : bytes -> bytes :=
+  | own -> append_bytes own ".err"
+
+// What a lane wrote says which case failed, so it comes before the end.
+let end_lane : bytes -> u32 -> u32 :=
+  | own pid -> (
+    let ended := wait_process pid;
+    let _     := lane_errors own |> load |> show;
+    match ended with
+      | failed n   -> unexpected own " errno "  n
+      | signaled n -> unexpected own " signal " n
+      | exited n   -> match n with
+        | 0 -> 0
+        | _ -> unexpected own " exit " n
+  )

@@ -9,7 +9,10 @@ the [next-dialect syntax tests](../syntax/), those of literals with
 [conformance shards](../../../lyren/.x/tests/).
 [generated.lyr](generated.lyr) compiles and runs the programs that the generator writes
 for them. Each shard has a process of its own, since each case takes a part of the
-arena, and a full arena ends a program with exit 1 and no message. The suite fails if a
+arena, and a full arena ends a program with exit 1 and no message. Eight of them run at a
+time, each with a copy of the tools, and [lanes.lyr](lanes.lyr) prints what they write in
+the order of the list. An argument says which half of the suite runs, `cases` for the shards
+or `syntax` for the rest. The suite fails if a
 file of cases stands in no list of shards.
 
 The unit of a case is its source behind the modules of [the

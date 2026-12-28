@@ -1,0 +1,127 @@
+// Several shards of the conformance corpus at a time. Each has a process, a record file and
+// streams of its own, and what it writes comes out in the order of the list. shards.lyr
+// comes first and calls it, so the result types are written.
+let env.core.num.(u32)
+let env.s0.mem.(bytes, get)
+
+// The two halves of the documents run at the same time, on 32 processors in CI.
+let lane_count := 8
+
+// A shard writes its programs and counts beside the tools, so each lane has a copy.
+let lane_tools : u32 -> u32 -> u32 :=
+  | tools lane -> cat tools (literal "-") (digits lane)
+
+let make_lanes : u32 -> u32 -> u32 :=
+  | tools lane -> match lane_count - lane with
+    | 0 -> 0
+    | _ -> (
+      let own := lane_tools tools lane;
+      let _   := system_call "cp\t-R\t" (cat tools (literal "\t") own);
+      let _   := fresh_counts own;
+      make_lanes tools (lane + 1)
+    )
+
+// Replay the shards from the line at at of the list, whose number is n, and append their
+// lists of cases to lists. A lane is free when the shard that had it before has ended.
+let conformance_shards :
+  u32 -> u32 -> (u32, u32, u32, u32, u32, u32) -> u32 -> (u32, bytes) -> bytes ->
+    (u32, u32) -> u32 -> u32 :=
+  | tools cases checkers replay shards running (at, n) lists -> (
+    let (list, text) := shards;
+    match get (text, at) with
+      | 0 -> (
+        let _ := end_shards running n (n + lane_count);
+        lists
+      )
+      | _ -> (
+        let shard  := shard_path list text at;
+        let listed := conformance_cases cases (literal "T") shard;
+        let _      := end_shards running n (n + 1);
+        let own    := lane_tools tools (n % lane_count);
+        let _      := begin_shard own cases checkers replay (shard, listed) running n;
+        let next   := (line_end text at + 1, n + 1);
+        append lists listed
+          |> conformance_shards tools cases checkers replay shards running next
+      )
+  )
+
+// Wait for the shards that have the lanes of the numbers from n to end, the oldest first.
+let end_shards : bytes -> u32 -> u32 -> u32 :=
+  | running n end -> match end - n with
+    | 0 -> 0
+    | _ -> (
+      let place := 12 * (n % lane_count);
+      let pid   := load_word running place;
+      let _     := match pid with
+        | 0 -> 0
+        | _ -> (
+          let dst  := load_word running (place + 4);
+          let err  := load_word running (place + 8);
+          let _    := store_word running place 0;
+          let code := end_child (pid, dst, err);
+          let _    := out (stream 1);
+          let _    := log (stream 2);
+          ensure (code = 0) "A shard failed.\n"
+        );
+      end_shards running (n + 1) end
+    )
+
+// Each case takes a part of the arena and of the record file, so every shard has a
+// process and a file of its own. The records go there before the fork, since both
+// processes have one position in the old file.
+let begin_shard :
+  u32 -> u32 -> (u32, u32, u32, u32, u32, u32) -> u32 -> (u32, u32) -> bytes -> u32 ->
+    u32 :=
+  | tools cases checkers replay (shard, listed) running n -> (
+    let (parse, groups, check, evaluate, generate, dependent) := checkers;
+    let records := own_records [
+      tools, cases, parse, groups, check, evaluate, generate, dependent, replay, shard,
+      listed
+    ];
+    let (pid, dst, err) := fork_child 0;
+    match pid with
+      | 0 -> (
+        let _ := redirect dst 1;
+        let _ := redirect err 2;
+        let _ := use_records records;
+        let _ := out listed;
+        let _ := conformance_shard tools cases checkers replay shard;
+        process_exit 0
+      )
+      | _ -> (
+        let _     := io_result (host_close records);
+        let place := 12 * (n % lane_count);
+        let _     := store_word running place pid;
+        let _     := store_word running (place + 4) dst;
+        store_word running (place + 8) err
+      )
+  )
+
+// A new record file that has these records alone, each at its old offset, so the handles
+// stay. In one file, what the programs of all shards take passes 2 GiB, where a handle
+// ends.
+let own_records : [u32] -> u32 :=
+  | kept -> (
+    let fd := io_result (host_memfd "records\x00");
+    let _  := copy_records fd kept;
+    fd
+  )
+
+let copy_records : u32 -> [u32] -> u32 :=
+  | fd kept -> match kept with
+    | [] -> 0
+    | [record, ..rest] -> (
+      let n := length record + 4;
+      let _ := position_fd fd record;
+      let _ := transfer (data_fd 0) record fd record n;
+      copy_records fd rest
+    )
+
+// How many bytes the files of one name have in all lanes from this one on.
+let lanes_length : u32 -> bytes -> u32 -> u32 -> u32 :=
+  | tools name lane n -> match lane_count - lane with
+    | 0 -> n
+    | _ -> (
+      let more := length (file (under (lane_tools tools lane) name));
+      lanes_length tools name (lane + 1) (n + more)
+    )

@@ -8,6 +8,8 @@ permissions: {contents: read}
 concurrency:
   group: checks-${{ github.event.pull_request.number || github.run_id }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+# A run should take about a minute, so what a job does runs at the same time on its 32
+# processors, see .x/ci/README.md.
 jobs:
   bootstrap:
     runs-on: blacksmith-32vcpu-ubuntu-2404
@@ -19,7 +21,23 @@ jobs:
           work="$RUNNER_TEMP" api="lyren/build/native/records.lyr .x/native_host.lyr"
           bash .x/first_stage.sh "$work"
           bash .x/join.sh $api .x/{build_steps,workspace}.lyr lyren/build/tests/{diagnostics,cache,contracts,filter_io,workspace}.lyr | "$work/bind" | "$work/link" > "$work/fixtures"
-          chmod 700 "$work/fixtures" && "$work/fixtures" "$work"
+          chmod 700 "$work/fixtures"
+          # The groups of lyren/build/tests/workspace.lyr, each in a checkout of its own.
+          groups="boots programs coda commands documents"
+          for group in $groups; do
+            (
+              mkdir "$work/$group" && cp -a "$work"/{c0,lower,filter,bind,link,fixtures} "$work/$group"
+              cp -a . "$work/$group/checkout" && cd "$work/$group/checkout"
+              code=0 && "$work/$group/fixtures" "$work/$group" "$group" > ../log 2>&1 || code=$?
+              echo "$SECONDS" > ../seconds && echo "$code" > ../code
+            ) &
+          done
+          wait && failed=0
+          for group in $groups; do
+            echo "::group::$group, $(cat "$work/$group/seconds") s" && cat "$work/$group/log" && echo "::endgroup::"
+            [ "$(cat "$work/$group/code")" = 0 ] || { echo "::error::The group $group failed"; failed=1; }
+          done
+          exit "$failed"
   check:
     runs-on: blacksmith-32vcpu-ubuntu-2404
     timeout-minutes: 8
@@ -88,7 +106,12 @@ jobs:
       - {uses: actions/checkout@v7, with: {persist-credentials: false}}
       - name: Install the emulator
         run: |
-          sudo apt-get update -q
+          # Only the package lists of Ubuntu, which name the emulator, and no translations.
+          sudo apt-get update -q -o Acquire::Languages=none \
+            -o Dir::Etc::sourcelist=/etc/apt/sources.list.d/ubuntu.sources \
+            -o Dir::Etc::sourceparts=- \
+            -o Acquire::IndexTargets::deb::DEP-11::DefaultEnabled=false \
+            -o Acquire::IndexTargets::deb::CNF::DefaultEnabled=false
           sudo apt-get install -qy --no-install-recommends \
             qemu-user-static qemu-system-arm
           qemu-aarch64-static --version
@@ -118,12 +141,17 @@ jobs:
     timeout-minutes: 15
     steps:
       - {uses: actions/checkout@v7, with: {persist-credentials: false}}
-      - run: bash site/build.sh
       - uses: actions/setup-node@v4
         with: {node-version: 24}
-      - run: node --test site/tests/*.cjs site/tests/*.mjs
       - run: ./x boot
-      - run: node --test .x/dashboard/watch.test.mjs
+      # It waits most of its time, so it runs beside the next steps in a checkout of its own.
+      - name: Start the test of the watcher
+        shell: bash
+        run: |
+          cp -a . "$RUNNER_TEMP/watcher" && cd "$RUNNER_TEMP/watcher"
+          (code=0; node --test .x/dashboard/watch.test.mjs || code=$?; echo "$code" > ../watcher.code) > ../watcher.log 2>&1 &
+      - run: bash site/build.sh
+      - run: node --test site/tests/*.cjs site/tests/*.mjs
       - run: node --test tests/compiler/wasm/poll/poll.test.mjs
       - run: '"$(cat .work/boot-path)" check --dependent .x/nightly/flow/laws.lyr'
       - run: '"$(cat .work/boot-path)" exec --native tests/experiments/run/main.lyr'
@@ -147,6 +175,11 @@ jobs:
             .work/nightly/bind | .work/nightly/link > .work/nightly/publish
           chmod 700 .work/nightly/publish
           .work/nightly/publish --check "$GITHUB_SHA"
+      - name: Wait for the test of the watcher
+        timeout-minutes: 3
+        run: |
+          until [ -s "$RUNNER_TEMP/watcher.code" ]; do sleep 0.2; done
+          cat "$RUNNER_TEMP/watcher.log" && exit "$(cat "$RUNNER_TEMP/watcher.code")"
 
   nightly:
     needs: [bootstrap, check, slot, native, processors, main-on-a-mac, report, differential, components]
