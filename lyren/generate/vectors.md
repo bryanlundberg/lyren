@@ -149,11 +149,18 @@ value (2, 2, 7, 11)
   [sum](sums.md). A pop and a refused push read the words again and end the block. The
   vector drops its elements, the last one first, then its buffer. One whose elements are
   vectors ends each of them like this, which goes as deep as the type does.
-- **Rows of texts.** One with 8 words at most whose only owners are texts needs no block.
-  It lies in the buffer with its own words, so a read saves the way to a block. A write
-  ends the texts of the words that it replaces. An option counts, but not a result, whose
-  tag tells which of its words are texts. `text_layout` in
-  [vector_sizes.lyr](vector_sizes.lyr) decides it and gives the bits of these words.
+- **Rows of texts and inline boxed items.** A row with 8 words at most whose only
+  owners are texts needs no block. It lies in the buffer with its own words, so a read
+  saves the way to a block. A write ends the texts of the words that it replaces. An
+  option counts, but not a result, whose tag tells which of its words are texts.
+  `text_layout` in [vector_sizes.lyr](vector_sizes.lyr) decides it and gives the bits
+  of these words. A two-word [`boxed_item`](arrays.md#values) (`option (box t)` or a
+  `boxed_pair` such as `(u32, box u32)` or a record `(n : u32, b : box u32)`) also lies
+  inline in the buffer as two words, matching `array` storage, with `owns` set to `6`.
+  Word 1 holds the box slot (or `0` for `none`). `vector_cut`, discarded `vector.pop`,
+  discarded refused pushes, and writes call `slot_drop_opt`, which skips `0`. Products
+  whose box is not in word 1, such as `(box u32, u32)` or `(box u32, box u32)`, remain
+  vector-only `has_block` rows (matching `arrays.md`).
 - **No storage.** A type with one value at most, as `()`, `fin 1` or a record of these,
   takes no storage, so its first push gives the capacity 4294967295 and asks for nothing. [vector_sizes.lyr](vector_sizes.lyr) tells which
   these are and gives their one value, whose tags need not be 0, to a read or a pop.
@@ -177,8 +184,10 @@ value (2, 2, 7, 11)
 ## Runtime
 
 A vector is a block of five words beside the [arrays](arrays.md#runtime): the block of
-its buffer or 0, its length, its capacity, its provider, and what an element owns, which
-is 256 times its words and the bits of its texts for a row of texts. The
+its buffer or 0, its length, its capacity, its provider, and what an element owns: `0`
+(nothing), `1` (slot), `2` (cell), `3` (block), `4` (text), `5` (vector), `6` (two-word
+inline `boxed_item` with its box slot in word 1, zero when absent), or from `256` on,
+`256` times its words plus the bits of its texts for a row of texts. The
 elements lie one after another in the buffer, [as in an
 array](arrays.md#elements-of-less-than-a-word).
 
@@ -207,14 +216,14 @@ local provider is a fault while a vector that it serves lives, see
 ## Not yet
 
 - A view or a range of the element layouts whose `vector` storage differs from that of
-  an `array`: `option (box t)`, `boxed_pair` two-word tuples/records such as
-  `(u32, box u32)` (arrays store them inline in two words while vectors keep them in a
-  block), `owns_texts > 8`, `result` with `string`, records containing arrays
+  an `array`: `owns_texts > 8`, `result` with `string`, records containing arrays
   (`lies_flat`), and zero-storage types with words such as `fin 1`, plus vector-only
   `has_block` rows that contain an `array`. Non-conflicting owned elements (`box t`,
-  `vector t`, `cell t`, owned sums in a slot, and vector-only `has_block` rows without
-  arrays such as `option (entry k (box v))`, `(u32, u32, box u32)`, and `(box t, u32)`)
-  work as `slice` and `mut (slice a)`. `vector.append` remains copyable-only.
+  two-word inline `boxed_item` such as `option (box t)` and `boxed_pair` `(u32, box
+  u32)`, `vector t`, `cell t`, owned sums in a slot, and vector-only `has_block` rows
+  without arrays such as `option (entry k (box v))`, `(u32, u32, box u32)`, `(box t,
+  u32)`, and `(box t, box t)`) work as `slice` and `mut (slice a)`. `vector.append`
+  remains copyable-only.
 - A range in the [pipeline of Coda](../coda/README.md) that starts from the solved unit.
 - An element that is an array, a loan or a function, and a vector in a cell.
 - A write in an element of an element of an element, as `xs[i][j][k] := e;`, and a range

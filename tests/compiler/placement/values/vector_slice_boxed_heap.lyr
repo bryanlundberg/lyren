@@ -1,0 +1,91 @@
+// Heap-style sift/swap over mut (slice ...) for inline two-word (u32, box u32) and
+// option (box u32).
+let r := arena 40
+
+let read_box : ref (box u32) -> u32 :=
+  | (box n) -> n
+
+let pair_key : ref (u32, box u32) -> u32 :=
+  | (n, _) -> n
+
+let pair_val : ref (u32, box u32) -> u32 :=
+  | (_, b) -> read_box b
+
+let before_pair : ref (u32, box u32) -> ref (u32, box u32) -> bool :=
+  | a b -> pair_key a < pair_key b
+
+let sift_pair : mut (slice (u32, box u32)) -> u32 -> () / state, diverge :=
+  | s i when 2 * i + 1 < slice.len s -> (
+    let l     := 2 * i + 1;
+    let right := 2 * i + 2;
+    let c     := match right < slice.len s with
+      | true  -> (
+        match before_pair s[right] s[l] with
+          | true  -> right
+          | false -> l
+      )
+      | false -> l;
+    match before_pair s[c] s[i] with
+      | true  -> (
+        mem.swap s[i] s[c];
+        sift_pair s c
+      )
+      | false -> ()
+  )
+  | _ _ -> ()
+
+let read_opt : ref (option (box u32)) -> u32 :=
+  | none         -> 0
+  | some (box n) -> n
+
+let is_none : ref (option (box u32)) -> bool :=
+  | none   -> true
+  | some _ -> false
+
+let before_opt : ref (option (box u32)) -> ref (option (box u32)) -> bool :=
+  | a b -> match is_none a with
+    | true  -> (
+      match is_none b with
+        | true  -> false
+        | false -> true
+    )
+    | false -> match is_none b with
+      | true  -> false
+      | false -> read_opt a < read_opt b
+
+let sift_opt : mut (slice (option (box u32))) -> u32 -> () / state, diverge :=
+  | s i when 2 * i + 1 < slice.len s -> (
+    let l     := 2 * i + 1;
+    let right := 2 * i + 2;
+    let c     := match right < slice.len s with
+      | true  -> (
+        match before_opt s[right] s[l] with
+          | true  -> right
+          | false -> l
+      )
+      | false -> l;
+    match before_opt s[c] s[i] with
+      | true  -> (
+        mem.swap s[i] s[c];
+        sift_opt s c
+      )
+      | false -> ()
+  )
+  | _ _ -> ()
+
+let main :=
+  | () -> (
+    let hp : vector (u32, box u32) := mut (vector.empty_in r ());
+    vector.push (30, with (alloc r) (box 3)) hp;
+    vector.push (10, with (alloc r) (box 1)) hp;
+    vector.push (20, with (alloc r) (box 2)) hp;
+    let sp := mut hp[0..vector.len hp];
+    sift_pair sp 0;
+    let ho : vector (option (box u32)) := mut (vector.empty_in r ());
+    vector.push (some (with (alloc r) (box 9))) ho;
+    vector.push none ho;
+    vector.push (some (with (alloc r) (box 4))) ho;
+    let so := mut ho[0..vector.len ho];
+    sift_opt so 0;
+    (pair_key sp[0], pair_val sp[0], read_opt so[0], read_opt so[1], read_opt so[2])
+  )

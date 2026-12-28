@@ -153,15 +153,16 @@ let main :=
   `s[1]` [reads](#loads-and-stores) the element with the place `v2 + 1` of the block
   `v1`. Making one copies no element. It passes and returns as other values of three
   words do, and it copies. `ref (slice t n)` is the same value.
-  For non-conflicting owned [vector](vectors.md) elements (`box t`, `vector t`,
+  For non-conflicting owned [vector](vectors.md) elements (`box t`, two-word inline
+  `boxed_item` such as `option (box t)` and `boxed_pair` `(u32, box u32)`, `vector t`,
   `cell t`, owned sums in a slot, and vector-only `has_block` rows), the vector buffer
-  has stride 1 word per element; for vector-only `has_block` rows (`slice_has_block`),
-  reads, writes, exchanges and loans dereference the 1-word `kept_row` handle. The
-  layout-conflicting vector types (`option (box t)`, `boxed_pair` two-word tuples or
-  records such as `(u32, box u32)`, `owns_texts > 8`, `result` with `string`,
-  `lies_flat`, and zero-storage types with words such as `fin 1`) plus vector-only
-  `has_block` rows containing an `array` stay rejected on `vector.view` and vector
-  ranges until vector storage is unified.
+  matches the array or slice layout directly (`owns = 6`, stride 2 words, box slot in
+  word 1 for two-word `boxed_item`; stride 1 word per element for the others); for
+  vector-only `has_block` rows (`slice_has_block`), reads, writes, exchanges and loans
+  dereference the 1-word `kept_row` handle. The layout-conflicting vector types
+  (`owns_texts > 8`, `result` with `string`, `lies_flat`, and zero-storage types with
+  words such as `fin 1`) plus vector-only `has_block` rows containing an `array` stay
+  rejected on `vector.view` and vector ranges until vector storage is unified.
 - **Parts.** `p.xs[a..b]`, `g[i][a..b]` and `cs[i].xs[a..b]` select from the array in its
   place, so an index on the way runs once, before `a` and `b`.
 - **Lifetime.** A slice owns nothing, so no drop goes with it. The checker proves that

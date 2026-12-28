@@ -1,0 +1,94 @@
+// Inline two-word option (box u32) through vector and slice operations:
+// push (some/none), discarded/kept OOM push, pop (kept/matched/discarded/empty),
+// swap_remove via mem.swap + pop, truncate, vector.view, mut xs[a..b], writes,
+// mem.swap (distinct and self), mem.replace, ref/mut element calls, slice.get.
+let r     := arena 40
+
+let small := arena 1
+
+let read_opt : ref (option (box u32)) -> u32 :=
+  | none         -> 0
+  | some (box n) -> n
+
+let bump_opt : mut (option (box u32)) -> () / alloc, state, fail oom :=
+  | x -> (
+    let v := read_opt x;
+    x := some (with (alloc r) (box (v + 100)));
+  )
+
+let swap_remove :
+  u32 -> mut (vector (option (box u32))) -> option (option (box u32)) / state :=
+  | i xs when i < vector.len xs -> (
+    let last := vector.len xs - 1;
+    let s    := mut xs[0..vector.len xs];
+    mem.swap s[i] s[last];
+    vector.pop xs
+  )
+  | _ _ -> none
+
+let main :=
+  | () -> (
+    let xs : vector (option (box u32)) := mut (vector.empty_in r ());
+    let e0 := match vector.pop xs with
+      | some _ -> 1
+      | none   -> 0;
+    vector.push none xs;
+    vector.push (some (with (alloc r) (box 10))) xs;
+    vector.push none xs;
+    vector.push (some (with (alloc r) (box 20))) xs;
+    let s := mut xs[0..vector.len xs];
+    mem.swap s[0] s[1];
+    mem.swap s[2] s[2];
+    let old0 := mem.replace s[0] (some (with (alloc r) (box 30)));
+    let old1 := mem.replace s[1] none;
+    s[2] := some (with (alloc r) (box 40));
+    s[3] := none;
+    let g0 := match slice.get 0 s with
+      | some x -> read_opt x
+      | none   -> 0;
+    let g3 := match slice.get 3 s with
+      | some x -> read_opt x
+      | none   -> 99;
+    let g9 := match slice.get 9 s with
+      | some _ -> 1
+      | none   -> 0;
+    let r0 := read_opt s[0];
+    let r1 := read_opt s[1];
+    bump_opt xs[1];
+    let popped := match vector.pop xs with
+      | some x -> read_opt x
+      | none   -> 99;
+    let rem := match swap_remove 0 xs with
+      | some x -> read_opt x
+      | none   -> 99;
+    vector.pop xs;
+    let v  := vector.view xs;
+    let v0 := read_opt v[0];
+    vector.truncate 0 xs;
+    let ys : vector (option (box u32)) := mut (vector.empty_in small ());
+    vector.push (some (with (alloc r) (box 5))) ys;
+    let kept_oom := match vector.push (some (with (alloc r) (box 6))) ys with
+      | ok _          -> 0
+      | err (none, _) -> 1
+      | err (some (box n), _) -> n;
+    let none_oom := match vector.push none ys with
+      | ok _            -> 0
+      | err (none, _)   -> 7
+      | err (some _, _) -> 8;
+    vector.push (some (with (alloc r) (box 9))) ys;
+    (
+      e0,
+      read_opt old0,
+      read_opt old1,
+      g0,
+      g3,
+      g9,
+      r0,
+      r1,
+      popped,
+      rem,
+      v0,
+      kept_oom,
+      none_oom
+    )
+  )

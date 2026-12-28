@@ -12,17 +12,33 @@ let stored_words : bytes -> u32 -> u32 :=
     | _ when takes_nothing g ty -> 0
     | _                         -> words_of ty
 
+// Whether an element is a two-word boxed_item (option (box t) or boxed_pair),
+// stored inline as two words with its box slot in word 1 (zero when absent).
+let inline_boxed : bytes -> u32 -> bool :=
+  | g ty -> match in_block ty with
+    | true  -> boxed_item g ty
+    | false -> false
+
+// The owns word that vector_counted records for a multi-word element: 6 for a
+// two-word inline boxed_item, or its text_layout otherwise.
+let owns_code : bytes -> u32 -> u32 :=
+  | g element -> match inline_boxed g element with
+    | true  -> 6
+    | false -> text_layout g element
+
 // Whether an element takes the word of a block of its own, see stage_owner. One that
-// owns only texts has its words in the buffer, as one that copies has.
+// owns only texts or is a two-word boxed_item has its words in the buffer, as one that
+// copies has.
 let has_block : bytes -> u32 -> bool :=
   | g ty -> match in_block ty with
-    | true  -> text_layout g ty = 0
+    | true  -> match inline_boxed g ty with
+      | true  -> false
+      | false -> text_layout g ty = 0
     | false -> false
 
 // Whether vector storage differs from array storage or holds an unsupported layout for
-// slices. Conflicting types are option (box t), boxed_pair two-word tuples/records such
-// as (u32, box u32), owns_texts > 8, result with string, and lies_flat (all having
-// array_accepts && has_block), zero-storage types with non-zero value words (e.g.
+// slices. Conflicting types are owns_texts > 8, result with string, and lies_flat (all
+// having array_accepts && has_block), zero-storage types with non-zero value words (e.g.
 // fin 1), and vector-only has_block rows that contain an array.
 let vector_array_conflict : bytes -> u32 -> bool :=
   | g element -> match true with
@@ -270,13 +286,14 @@ let free_refused : bytes -> u32 -> u32 -> u32 -> u32 :=
     emit_byte g 59
   )
 
-// How the vector drops the element: not at all, as a slot, a cell, a block or a text, or
-// the texts among its words, see text_layout.
+// How the vector drops the element: not at all, as a slot, a cell, a block, a text,
+// a vector, a two-word boxed_item (6), or the texts among its words, see text_layout.
 let emit_kind : bytes -> u32 -> u32 :=
   | g element -> match true with
     | _ when opposite (owned element) -> emit_text g " 0 "
     | _ when is_cell element          -> emit_text g " 2 "
     | _ when has_block g element      -> emit_text g " 3 "
+    | _ when inline_boxed g element   -> emit_text g " 6 "
     | _ when in_block element -> (
       let _ := emit_byte g 32;
       let _ := emit_decimal g (text_layout g element);
