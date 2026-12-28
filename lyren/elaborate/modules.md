@@ -33,10 +33,15 @@ let main :=
   a dot the module wins over a local of its name, as in S0, and after it a
   local of the name `or_one` hides nothing. A pattern selects a constructor
   the same way, as in `| shapes.line n -> n`.
-- A qualified type never adds a [parameter](declarations.md). A missing
-  module gives a scope error at the path and a missing member of an imported
-  module at the member, even for a single letter. With no binding of `env`,
-  a full path such as `env.core.num.u32` selects the word of its module.
+- A qualified name never adds a [parameter](declarations.md). A missing
+  module gives a scope error at the path and a missing member at the member,
+  even for a [single letter](../.x/tests/inference/names/signatures.lyr).
+- A full path such as `env.core.num.u32` selects the word of its module
+  where `env` is free. A module binding hides it throughout that module.
+  A clause input hides it in later inputs and the body, a named domain
+  in the result and a local binding in the rest of its sequence.
+  [Field labels](../.x/tests/library/modules/core_imports.lyr) bind nothing.
+  Other unlinked `env` paths in types remain unsupported.
 - `let env.path.(local := name)` imports `name` and calls it `local`, so two
   modules may give one name. Types, constructors and prelude words take a new
   name the same way. An element of a list is either of the two forms, or

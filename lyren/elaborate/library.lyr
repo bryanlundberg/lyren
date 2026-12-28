@@ -147,30 +147,48 @@ let library_member : bytes -> u32 -> u32 -> u32 :=
       prelude_word b member
     )
 
-// Skip linking in a unit without env or imports. A binding of env anywhere
-// in the unit leaves its selections alone.
-let free_env : bytes -> u32 -> u32 -> u32 -> bool :=
-  | b node names uses -> match node < load_word b 20 with
-    | false -> match names with
-      | 0 -> false
-      | _ -> names = uses
-    | true  -> (
-      let next := node + 20;
-      match true with
-        | _ when names_env b node   -> free_env b next (names + 1) uses
-        | _ when selects_env b node -> free_env b next names (uses + 1)
-        | _                         -> free_env b next names uses
-    )
+// Only a module binding hides env throughout the module. Imports have
+// already entered the table when this walks the declarations.
+let free_env : bytes -> u32 -> u32 -> bool :=
+  | b node header -> match node with
+    | _ when node = header -> true
+    | _ when names_env b (bound_pattern b node) -> false
+    | _ -> free_env b (next_sibling b node) header
 
 let names_env : bytes -> u32 -> bool :=
   | b node -> match node_kind b node = tree_name with
     | true  -> node_fact b node = prelude_env
     | false -> false
 
-let selects_env : bytes -> u32 -> bool :=
-  | b node -> match node_kind b node = tree_select with
-    | true  -> names_env b (first_child b node)
-    | false -> false
+// Only the binding part of a pattern counts. A label, a type and the
+// owner of a selection introduce no local.
+let binds_env : bytes -> u32 -> bool :=
+  | b pattern -> (
+    let first := first_child b pattern;
+    match node_kind b pattern with
+      | 1  -> node_fact b pattern = prelude_env
+      | 8  -> binds_env b first
+      | 9  -> patterns_bind_env b first
+      | 11 -> binds_env b first
+      | 14 -> patterns_bind_env b first
+      | 21 -> binds_env b first
+      | 25 -> binds_env b (next_sibling b first)
+      | 7  -> patterns_bind_env b (next_sibling b first)
+      | _  -> false
+  )
+
+let patterns_bind_env : bytes -> u32 -> bool :=
+  | b pattern -> match pattern with
+    | 0 -> false
+    | _ when binds_env b pattern -> true
+    | _                          -> patterns_bind_env b (next_sibling b pattern)
+
+let domain_binds_env : bytes -> u32 -> bool :=
+  | b domain -> match in_braces b domain with
+    | true  -> binds_env b domain
+    | false -> match node_kind b (input_place b domain) with
+      | 11 -> names_env b (written_name b domain)
+      | _  -> false
 
 // Only env.target and the declared core words have direct paths here.
 let direct_module : bytes -> bytes -> u32 -> u32 :=

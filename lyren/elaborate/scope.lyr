@@ -105,14 +105,9 @@ let declare_name : bytes -> bytes -> u32 -> u32 -> u32 :=
       | _                -> add_declaration e name value bucket at
   )
 
-let unresolved : bytes -> u32 -> bool :=
-  | b name -> name_module b name = module_unresolved
-
 // Whether a node is a name that no module gives.
 let ungiven : bytes -> u32 -> bool :=
-  | b node -> match node_kind b node = tree_name with
-    | true  -> unresolved b node
-    | false -> false
+  | b node -> node_with b node tree_name module_unresolved
 
 // The first name of an import list that no module gives or that the module
 // already has, or zero. An element local := exported writes two names.
@@ -130,22 +125,6 @@ let first_unresolved : bytes -> u32 -> u32 :=
 
 let selects : bytes -> u32 -> bool :=
   | b node -> node_kind b node = tree_select
-
-// The linker leaves a missing module as a path and marks a missing member
-// of an imported module as an unresolved name. A projection on a value
-// has no type rule here.
-let unknown_type_path : bytes -> bytes -> u32 -> u32 :=
-  | b e node -> (
-    let owner := first_child b node;
-    let at    := node_start b node;
-    match node_kind b node with
-      | 26 when node_kind b (next_sibling b owner) = tree_name ->
-        unknown_type_path b e owner
-      | 1 when unresolved b node -> reject_because e reason_unknown 0 rule_scope at
-      | 1 when find_local b e node + find_declaration b e node = 0 ->
-        reject_because e reason_unknown 0 rule_scope at
-      | _ -> unsupported e missing_type_form at
-  )
 
 // Whether a node reads a part in the place of a value, as p.name and p[i] do.
 // What an await gives, as f.await with member word 21, is a new value and no
@@ -358,13 +337,34 @@ let find_local : bytes -> bytes -> u32 -> u32 :=
         | false -> 0
     )
 
+let unshadowed_head : bytes -> bytes -> u32 -> bool :=
+  | b e head -> match find_local b e head with
+    | 0 -> find_declaration b e head = 0
+    | _ -> false
+
+// The linker leaves a missing module as a path and marks a missing member
+// of an imported module as an unresolved name. Projections on values and
+// env paths outside the linked subset have no type rule here.
+let unknown_type_path : bytes -> bytes -> u32 -> u32 :=
+  | b e node -> (
+    let owner := first_child b node;
+    let at    := node_start b node;
+    match node_kind b node with
+      | 26 when node_kind b (next_sibling b owner) = tree_name ->
+        unknown_type_path b e owner
+      | 1 when unresolved b node -> reject_because e reason_unknown 0 rule_scope at
+      | 1 when node_fact b node = word_env    -> unsupported e missing_type_form at
+      | 1 when node_fact b node = name_linked -> unsupported e missing_type_form at
+      | 1 when unshadowed_head b e node ->
+        reject_because e reason_unknown 0 rule_scope at
+      | _                               -> unsupported e missing_type_form at
+  )
+
 // Whether a call or a pattern uses the prelude's linear.
 let linear_head : bytes -> bytes -> u32 -> bool :=
   | b e head -> match linear_word b head with
     | false -> false
-    | true  -> match find_local b e head with
-      | 0 -> find_declaration b e head = 0
-      | _ -> false
+    | true  -> unshadowed_head b e head
 
 // Whether a head is the prelude's own word, not a local or a declaration
 // of the same name.
@@ -386,11 +386,6 @@ let prelude_head : bytes -> bytes -> u32 -> u32 -> bool :=
           | _ when known < 1025                -> known = 0
           | _ -> find_declaration_miss b e head at data asked = 0
       )
-
-let unshadowed_head : bytes -> bytes -> u32 -> bool :=
-  | b e head -> match find_local b e head with
-    | 0 -> find_declaration b e head = 0
-    | _ -> false
 
 // Whether the body of a declaration is foreign of the prelude. Its name is hidden by a
 // declaration of the unit as any other one.
@@ -457,9 +452,12 @@ let elaborate_numeral := 83616
 let push_binding : bytes -> bytes -> u32 -> u32 -> u32 :=
   | b e name ty -> (
     let index := binding_count e;
-    match index < elaborate_binding_limit with
-      | false -> exhausted e limit_bindings (node_start b name)
-      | true  -> (
+    match true with
+      | _ when ungiven b name ->
+        reject_because e reason_unknown 0 rule_scope (node_start b name)
+      | _ when opposite (index < elaborate_binding_limit) ->
+        exhausted e limit_bindings (node_start b name)
+      | _ -> (
         let row := binding_row index;
         let _   := store_word e row name;
         let _   := store_word e (row + 4)  ty;

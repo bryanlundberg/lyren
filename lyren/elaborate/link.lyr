@@ -82,6 +82,9 @@ let imported_as : bytes -> bytes -> u32 -> entry_sort -> u32 :=
 // the module that it names, or zero for a declaration, which the name tells.
 let add_import : bytes -> bytes -> u32 -> u32 -> u32 :=
   | b l name number -> (
+    let _ := match spells_short b name 3 (packed 101 110 118 0) with
+      | true  -> store_word l 12 0
+      | false -> 0;
     let entry := load_word l 4;
     let head  := name_slot b name import_head_base;
     let _     := store_word l entry name;
@@ -248,16 +251,56 @@ let link_imports : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
       )
   )
 
-// Give the names below a node and its later siblings their modules.
+// The patterns of a clause bind in its body. A local let binds only
+// in the rest of its sequence, and a named domain in the codomain.
 let link_tree : bytes -> bytes -> u32 -> u32 -> u32 :=
   | b l node number -> match node with
     | 0 -> 0
     | _ -> (
-      let _ := match node_kind b node with
-        | 1  -> link_name b l node number
-        | 26 -> link_selection b l node number
-        | _  -> link_tree b l (first_child b node) number;
-      link_tree b l (next_sibling b node) number
+      let _     := link_one b l node number;
+      let later := next_sibling b node;
+      match node_kind b node with
+        | 22 when binds_env b (first_child b node) -> link_hidden b l later number
+        | _                                        -> link_tree   b l later number
+    )
+
+let link_one : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b l node number -> (
+    let first := first_child b node;
+    match node_kind b node with
+      | 1  -> link_name b l node number
+      | 26 -> link_selection b l node number
+      | 13 -> link_inputs b l (first_child b first) (next_sibling b first) number
+      | 6 when node_detail b node = 10 -> match domain_binds_env b first with
+        | false -> link_tree b l first number
+        | true  -> (
+          let _ := link_one b l first number;
+          link_hidden b l (next_sibling b first) number
+        )
+      | _                              -> link_tree b l first number
+  )
+
+let link_inputs : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b l input rest number -> match input with
+    | 0 -> link_tree b l rest number
+    | _ -> (
+      let _     := link_one b l input number;
+      let later := next_sibling b input;
+      match binds_env b input with
+        | false -> link_inputs b l later rest number
+        | true  -> (
+          let _ := link_hidden b l later number;
+          link_hidden b l rest number
+        )
+    )
+
+let link_hidden : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b l node number -> match load_word l 12 with
+    | 0 -> link_tree b l node number
+    | _ -> (
+      let _ := store_word l 12 0;
+      let _ := link_tree b l node number;
+      store_word l 12 1
     )
 
 let link_name : bytes -> bytes -> u32 -> u32 -> u32 :=
@@ -337,11 +380,13 @@ let become_name : bytes -> u32 -> u32 -> u32 -> u32 :=
     let _ := put (b, select + 2, node_height b member);
     match given with
       | 0 -> (
-        let _ := match spells_effect b select with
-          | true  -> 0
-          | false -> store_word b (select + 4) (node_start b member);
         let _ := store_word b (select + 12) 0;
-        set_module b select module_unresolved
+        match spells_effect b select with
+          | true  -> set_module b select module_builtin
+          | false -> (
+            let _ := store_word b (select + 4) (node_start b member);
+            set_module b select module_unresolved
+          )
       )
       | _ -> link_to b select given
   )
@@ -401,9 +446,13 @@ let link_modules : bytes -> bytes -> u32 -> u32 :=
 let link_module : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
   | b l node header number -> (
     let _    := clear_imports l import_head_base;
+    let _    := store_word l 12 1;
     let body := link_imports b l node header number;
-    let _    := enter_primitives b l body header;
-    let _    := store_word l audience_cell audience_self;
+    let _    := match free_env b body header with
+      | true  -> 0
+      | false -> store_word l 12 0;
+    let _ := enter_primitives b l body header;
+    let _ := store_word l audience_cell audience_self;
     link_body b l body header number
   )
 
@@ -461,14 +510,11 @@ let link_unit : bytes -> u32 -> u32 :=
         let l     := alloc link_table_size;
         let _     := store_word l 0 module_row_base;
         let _     := store_word l 8 export_base;
-        let _     := match free_env b syntax_node_base 0 0 with
-          | true  -> store_word l 12 1
-          | false -> 0;
-        let last := enter_modules b l first module_first;
-        let _    := open_modules b l module_row_base last;
-        let _    := export_modules b l module_row_base;
-        let _    := link_modules b l module_row_base;
-        let _    := link_open    b l last;
+        let last  := enter_modules b l first module_first;
+        let _     := open_modules b l module_row_base last;
+        let _     := export_modules b l module_row_base;
+        let _     := link_modules b l module_row_base;
+        let _     := link_open    b l last;
         drop_linked b (root + 12) first
       )
   )
