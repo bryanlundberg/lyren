@@ -23,7 +23,7 @@ line of the unit. The [driver_inputs function](../../../../.x/workspace.lyr)
 lists the full source order. The main groups after the record store are
 relative to `lyren/build/`.
 
-1. `native/paths.lyr`
+1. `native/environment.lyr`, `native/system.lyr`, `native/paths.lyr`
 2. `native/tools/argv.lyr`, `native/tools/digest.lyr`, `native/tools/fields.lyr`,
    `native/tools/bridge.lyr`
 3. `native/linux.lyr`, `native/workspace_host.lyr`
@@ -75,9 +75,9 @@ generator with empty input and save its 771-byte stdout as mode 0700.
 
 For `lyr-tools`, use `tool_source` to combine the common prefix,
 `lyren/std/text/utf8.lyr`, the generated checker binding, `argv.lyr`, `digest.lyr`,
-`policy.lyr`, `query.lyr`, `output.lyr`, `command.lyr`, `checker.lyr`, `http.lyr`,
-`store.lyr`, `module.lyr`, the driver's `native/paths.lyr`, `select.lyr`,
-`project.lyr`, `lock.lyr` and `main.lyr` in order.
+`policy.lyr`, `query.lyr`, `output.lyr`, `command.lyr`,
+`checker.lyr`, `http.lyr`, `store.lyr`, `module.lyr`, the driver's `native/paths.lyr`,
+`select.lyr`, `project.lyr`, `lock.lyr` and `main.lyr` in order.
 
 The builder hard-links `check` as `lyr-check` and embeds the final
 executable's SHA-256 digest in `lyr-tools`. For an S0 check the driver
@@ -86,7 +86,9 @@ or other write bit. The helper then hashes the
 executable and checks its exit status and streams. The checker runs
 with an empty environment. A configuration or dependent check does not need
 that executable. On Darwin the builder selects `darwin.lyr` in place
-of `query.lyr`. One generator, whose entry is `darwin_shim.lyr`, writes the
+of `query.lyr`. Both the driver and helper use the host's checker hash
+command for batches. The stdin reply width selects its labeled file option.
+One generator, whose entry is `darwin_shim.lyr`, writes the
 Mach-O shim from `darwin_sys.lyr` and [the loader](../../native_darwin.md#programs-in-memory)
 `lyr-run` from `darwin_run.lyr`.
 
