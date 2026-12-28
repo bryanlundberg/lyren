@@ -346,10 +346,9 @@ that comes in with it.
   would have none of them. That is also why a loan or a function in a cell needs no
   further check: nothing in this fragment takes one out. The exception is a cell that
   a local of the computation names whose contents' loans can all be texts: that cell
-  takes on what `cell.set` puts in, and what `cell.get` copies out keeps it, as does
-  what `cell.replace c x` gives back where `x` holds no loan of anybody (`keeps_texts`
-  in [cells.lyr](cells.lyr),
-  [MEM.BORROW.610–615](../.x/tests/ownership/borrows/cell_texts.lyr)).
+  takes on what `cell.set` and `cell.replace c x` put in, and what `cell.get` copies
+  out or the replace gives back keeps it (`text_holder` in [cells.lyr](cells.lyr),
+  [MEM.BORROW.610–617](../.x/tests/ownership/borrows/cell_texts.lyr)).
   Behind a type parameter `a` of a `cell a` that is up to whoever uses the function: `a`
   gets the [note](loanless.lyr) that it holds no loan, and
   [a use that puts one there](../../tests/soundness/ownership/cell_of_letter_keeps_loan.lyr)

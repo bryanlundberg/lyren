@@ -38,6 +38,7 @@ let cell_call : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
     let swaps    := swaps_cell b head;
     let contents := fresh_meta e at;
     let callee   := reading_type e contents swaps at;
+    let base     := loan_count e;
     let inputs   := match swaps with
       | true  -> 2
       | false -> 1;
@@ -51,9 +52,11 @@ let cell_call : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
     let result := match elaborate_failed e with
       | true  -> 0
       | false -> apply_call b e head callee argument (earlier_input b e node);
-    let _ := match keeps_texts b e argument contents swaps with
-      | true  -> 0
-      | false -> check_contents e contents swaps at;
+    let holder := text_holder b e argument contents swaps;
+    let _      := match holder with
+      | 0            -> check_contents e contents swaps at
+      | _ when swaps -> take_rows e base (loan_count e) (holder, 2) at
+      | _            -> 0;
     let _ := forbid_step e contents at;
     result
   )
@@ -72,24 +75,19 @@ let reading_type : bytes -> u32 -> bool -> u32 -> u32 :=
       )
   )
 
-// A cell that a local of the computation names took on the loans that cell.set put
-// into it, see store_one_row, and what cell.get copies out holds them by the type of
-// the read, as an element that vec.pop gives does. Contents whose loans can all be
-// texts read so. What cell.replace gives back holds them the same way, but its new
-// value would put in a loan that no row of the cell tells, so that value has to hold
-// no loan of anybody, see unowned.lyr.
-let keeps_texts : bytes -> bytes -> u32 -> u32 -> bool -> bool :=
+// The binding, counted from one, of a cell that a local of the computation names and
+// whose contents' loans can all be texts, or zero. That cell took on the loans that
+// cell.set put into it, see store_one_row, and what cell.get copies out holds them by
+// the type of the read, as an element that vec.pop gives does. What cell.replace gives
+// back holds them the same way, and the cell takes on the loans of the new value, the
+// second argument, as a vec takes on what push puts in, see vec_loans.lyr.
+let text_holder : bytes -> bytes -> u32 -> u32 -> bool -> u32 :=
   | b e argument contents swaps -> match true with
-    | _ when elaborate_failed e -> false
-    | _ when opposite (free_of e contents a_place) -> false
-    | _ when swaps -> (
-      let value := unwrapped b (next_sibling b argument);
-      match holds_no_owner b e value with
-        | true  -> 0 < own_vec b e argument contents
-        | false -> false
-    )
-    | _ when opposite (copyable e contents) -> false
-    | _                                     -> 0 < own_vec b e argument contents
+    | _ when elaborate_failed e -> 0
+    | _ when opposite (free_of e contents a_place) -> 0
+    | _ when swaps -> own_vec b e argument contents
+    | _ when opposite (copyable e contents) -> 0
+    | _                                     -> own_vec b e argument contents
 
 // A copy of an owner would leave two. No name takes on the loan of a value that went
 // into the cell after the name was bound, and a function may hold one, so contents that
