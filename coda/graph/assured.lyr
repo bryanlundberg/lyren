@@ -41,14 +41,17 @@ let env.package.graph.limits.(holds, is_cell, is_inside, is_literal, misses, num
 // function is written in place of a call at the same time, so there is room.
 let {pub} ways := stand.grafted
 
-// One byte for each block that starts a loop: whether another loop is inside of it, and
-// whether a block behind the loop reads a value from it.
+// One byte for each block that starts a loop: how many loops are inside of each other in it,
+// and whether a block behind the loop reads a value from it.
 let nested  := limits.stop
 
 let leaking := nested + places.block_room
 
+// Two bytes for each of them: the stamp of the loop around it, or 0.
+let around := leaking + places.block_room
+
 // Two bytes for the first block of each loop that gets a copy.
-let {pub} rows       := leaking + places.block_room
+let {pub} rows       := around + 2 * places.block_room
 
 let row_room         := 32
 
@@ -59,7 +62,7 @@ let {pub} block_sum := loop_count + 2
 
 // What is known about the loop at hand: how many of its checks go, the blocks, the bytes of
 // the code and the values, whether it ends at another block than the first, and whether the
-// first one does something that a run could tell.
+// first one does something that a run could tell, and whether one of its checks stays.
 let gone_count   := loop_count + 4
 
 let blocks_there := loop_count + 6
@@ -72,8 +75,10 @@ let ends_late    := loop_count + 16
 
 let acts_first   := loop_count + 18
 
+let one_stays    := loop_count + 20
+
 // The places of the checks that go, in four bytes each.
-let gone      := loop_count + 20
+let gone      := loop_count + 24
 
 let most_gone := 64
 
@@ -92,6 +97,7 @@ let {pub} function : bytes -> u32 -> u32 -> u32 -> u32 :=
         let _     := cells.clear b ways (ways + 2 * count);
         let _     := gather_all b reached 0;
         let _     := leaks b reached 0;
+        let _     := rings.forget b count;
         let _     := cells.store b block_sum 0;
         let found := each_loop b reached 0 0 count values;
         let _     := cells.store b loop_count found;
@@ -114,13 +120,31 @@ let gather_all : bytes -> u32 -> u32 -> u32 :=
       let _ := match rings.is_header b h with
         | false -> 0
         | true  -> (
-          let _ := match rings.stamp_of b h with
-            | 0     -> 0
-            | outer -> put (b, nested + (outer - 1), 1);
+          let outer := rings.stamp_of b h;
+          let _     := cells.store b (around + 2 * h) outer;
+          let _     := deepen b outer;
           rings.members b h (h + 1)
         );
       gather_all b reached (k + 1)
     )
+
+// The loop with this stamp has another one inside, and so the loop around it has two.
+let deepen : bytes -> u32 -> u32 :=
+  | b outer -> match outer with
+    | 0 -> 0
+    | _ -> (
+      let _ := match get (b, nested + (outer - 1)) with
+        | 0 -> put (b, nested + (outer - 1), 1)
+        | _ -> 0;
+      match loop_around b outer with
+        | 0    -> 0
+        | next -> put (b, nested + (next - 1), 2)
+    )
+
+let loop_around : bytes -> u32 -> u32 :=
+  | b stamp -> match stamp with
+    | 0 -> 0
+    | _ -> cells.load b (around + 2 * (stamp - 1))
 
 // Mark the loops with values that are read behind them.
 let leaks : bytes -> u32 -> u32 -> u32 :=
@@ -174,12 +198,22 @@ let read_all : bytes -> u32 -> u32 -> u32 -> u32 :=
 let read_one : bytes -> u32 -> u32 -> u32 :=
   | b n v -> (
     let stamp := homes.block b v |> rings.stamp_of b;
-    match stamp with
-      | 0 -> 0
-      | _ when stamp = rings.stamp_of b n -> 0
-      | _                                 -> put (b, leaking + (stamp - 1), 1)
+    let here  := rings.stamp_of b n;
+    let _     := read_from b here stamp;
+    loop_around b stamp |> read_from b here
   )
 
+// A block of the loop `here` reads a value from the loop `stamp`, or from one inside of it. If
+// `here` is not inside of that too, the value leaves it. Three loops in each other get no copy
+// as a whole, so nobody has to look further.
+let read_from : bytes -> u32 -> u32 -> u32 :=
+  | b here stamp -> match stamp with
+    | 0 -> 0
+    | _ when stamp = here               -> 0
+    | _ when stamp = loop_around b here -> 0
+    | _                                 -> put (b, leaking + (stamp - 1), 1)
+
+// A loop comes before those inside of it. If it gets a copy as a whole, they need none.
 let each_loop : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | b reached k found blocks values -> match k with
     | _ when k = reached      -> found
@@ -215,13 +249,24 @@ let take : bytes -> u32 -> u32 -> u32 -> u32 :=
     cells.load b block_sum + new_blocks b |> cells.store b block_sum
   )
 
-// Only a loop without another one inside gets a copy, and only if one block leads to it.
+// Only one block may lead to the loop.
 let can_start : bytes -> u32 -> bool :=
   | b h -> match rings.is_header b h with
     | false -> false
-    | true  -> match get (b, nested + h) with
-      | 0 -> 0 < rings.way_in b h
-      | _ -> false
+    | true  -> match rings.stamp_of b h |> has_copy b with
+      | true  -> false
+      | false -> (
+        let _ := rings.members b h (h + 1);
+        match get (b, nested + h) < 2 with
+          | true  -> 0 < rings.way_in b h
+          | false -> false
+      )
+
+// Whether the loop with this stamp gets a copy.
+let has_copy : bytes -> u32 -> bool :=
+  | b stamp -> match stamp with
+    | 0 -> false
+    | _ -> 0 < cells.load b (ways + 2 * (stamp - 1))
 
 // A block for each demand, one that leads to each of the two loops, and the copy.
 let {pub} tests_of : bytes -> u32 :=
@@ -250,8 +295,15 @@ let {pub} looks : bytes -> u32 -> bool :=
       | _ when asked = 0 -> false
       | _ when few_bytes + for_a_check * count < cells.load4 b bytes_there -> false
       | _ when 2 * count < asked -> false
+      | _ when is_partly b h     -> false
       | _                        -> leaves b h
   )
+
+// Whether a loop with others inside would keep a check. Then these may do better alone.
+let is_partly : bytes -> u32 -> bool :=
+  | b h -> match get (b, nested + h) with
+    | 0 -> false
+    | _ -> 0 < cells.load b one_stays
 
 // The number of a block in the order of flow.lyr. Those that it dominates come behind it.
 let {pub} first_of : bytes -> u32 -> u32 :=
@@ -306,7 +358,13 @@ let instructions : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
     | _ when at = last -> 0
     | _ -> (
       let _ := match code.operation b at with
-        | 31 -> check b h n at
+        | 31 -> match goes b h n at with
+          | false -> cells.store b one_stays 1
+          | true  -> (
+            let count := cells.load b gone_count;
+            let _     := cells.store4 b (gone + 4 * count) at;
+            cells.store b gone_count (count + 1)
+          )
         | _  -> 0;
       let _ := match n with
         | _ when misses (n = h) -> 0
@@ -339,20 +397,14 @@ let is_silent : bytes -> u32 -> bool :=
       | words.formless    -> false
 
 // A check of `x < limit` goes if x stays below the limit in each turn.
-let check : bytes -> u32 -> u32 -> u32 -> u32 :=
+let goes : bytes -> u32 -> u32 -> u32 -> bool :=
   | b h n at -> (
-    let d     := cells.load b (at + 2) |> stand.definition b;
-    let count := cells.load b gone_count;
-    match count with
-      | _ when count = most_gone             -> 0
-      | _ when misses (is_cell b d 16)       -> 0
-      | _ when misses (is_literal b (d + 4)) -> 0
-      | _ -> match number_at b (d + 4) |> holds b h n (cells.load b (d + 2)) with
-        | false -> 0
-        | true  -> (
-          let _ := cells.store4 b (gone + 4 * count) at;
-          cells.store b gone_count (count + 1)
-        )
+    let d := cells.load b (at + 2) |> stand.definition b;
+    match cells.load b gone_count with
+      | count when count = most_gone         -> false
+      | _ when misses (is_cell b d 16)       -> false
+      | _ when misses (is_literal b (d + 4)) -> false
+      | _ -> number_at b (d + 4) |> holds b h n (cells.load b (d + 2))
   )
 
 // Whether the check at a place is one of those that go.
