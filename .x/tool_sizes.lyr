@@ -1,24 +1,19 @@
-// The bytes that each native tool of the package may take. A tool above its
-// limit ends a boot on Linux with a line that names it, so nobody ships a larger
-// one unnoticed. Raise the limit in the change that needs the room, and say
-// there what the bytes are for. Without Coda the tools have about twice the size, so
-// such a boot only names those above their limits.
+// The bytes that each native tool of the package may take. A boot names a tool above
+// its limit and goes on, so two changes that meet on main stop nobody's boot. The job
+// `check` fails then, see .github/workflows/check.yml, so nobody ships a larger one
+// unnoticed. Raise the limit in the change that needs the room, and say there what the
+// bytes are for. Without Coda the tools have about twice the size.
 let env.core.bool.(false, true)
 let env.core.num.(u32)
 let env.s0.mem.(bytes)
 
 // Write a row for each tool beside the directory: its bytes, its limit and its
 // name. CI and the resource report show them.
-let tool_sizes : u32 -> lowering -> u32 :=
-  | dir way -> (
+let tool_sizes : u32 -> u32 :=
+  | dir -> (
     let names := executables dir;
-    let (rows, grown) := size_rows dir names 0 (literal "") 0 limits;
-    let _ := save (append dir (literal ".sizes.tsv")) rows;
-    match way with
-      | by_link -> 0
-      | by_coda -> match grown with
-        | 0 -> 0
-        | _ -> process_exit 1
+    let rows  := size_rows dir names 0 (literal "") limits;
+    save (append dir (literal ".sizes.tsv")) rows
   )
 
 // Comparing S0 library bodies in lyren/build/body_keys.lyr brings lyr to
@@ -297,27 +292,26 @@ let executables : u32 -> u32 :=
     run_filter (literal "LC_ALL=C\tsort") (must_run search 0 0)
   )
 
-// Walk the names and the table together. Answer the rows and the number of the
-// tools above their limits.
-let size_rows : u32 -> u32 -> u32 -> u32 -> u32 -> [(bytes, u32)] -> (u32, u32) :=
-  | dir names i rows grown rest -> (
+// Walk the names and the table together. Answer the rows.
+let size_rows : u32 -> u32 -> u32 -> u32 -> [(bytes, u32)] -> u32 :=
+  | dir names i rows rest -> (
     let end  := line_end (buffer names) i;
     let name := slice names i end;
     match rest with
       | [] -> match i with
-        | _ when i = length names -> (rows, grown)
-        | _                       -> (rows, unlisted name "")
+        | _ when i = length names -> rows
+        | _                       -> unlisted name ""
       | [(tool, kib), ..others] -> match is name tool with
-        | false -> (rows, unlisted name tool)
+        | false -> unlisted name tool
         | true  -> (
           let count := length (file (join dir name));
           let limit := kib * 1024;
           let sizes := cat (digits count) (literal "\t") (digits limit);
           let row   := cat sizes (literal "\t") (append name (lf 0));
-          let above := match count with
-            | _ when limit < count -> report_growth name count limit
-            | _                    -> 0;
-          size_rows dir names (end + 1) (append rows row) (grown + above) others
+          let _     := match limit < count with
+            | true  -> report_growth name count limit
+            | false -> 0;
+          size_rows dir names (end + 1) (append rows row) others
         )
   )
 
@@ -334,6 +328,5 @@ let report_growth : u32 -> u32 -> u32 -> u32 :=
   | name count limit -> (
     let now  := cat name (literal " has ") (digits count);
     let most := append (literal " bytes. Its limit is ") (digits limit);
-    let _    := log (cat now most (literal ", see .x/tool_sizes.lyr.\n"));
-    1
+    log (cat now most (literal ", see .x/tool_sizes.lyr.\n"))
   )
