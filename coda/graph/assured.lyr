@@ -41,6 +41,9 @@ let env.package.graph.limits.(holds, is_cell, is_inside, is_literal, misses, num
 // function is written in place of a call at the same time, so there is room.
 let {pub} ways := stand.grafted
 
+// Stop at the same depth when counting loops and when following their values.
+let levels := 3
+
 // One byte for each block that starts a loop: how many loops are inside of each other in it,
 // and whether a block behind the loop reads a value from it.
 let nested  := limits.stop
@@ -122,24 +125,23 @@ let gather_all : bytes -> u32 -> u32 -> u32 :=
         | true  -> (
           let outer := rings.stamp_of b h;
           let _     := cells.store b (around + 2 * h) outer;
-          let _     := deepen b outer;
+          let _     := deepen b outer 1;
           rings.members b h (h + 1)
         );
       gather_all b reached (k + 1)
     )
 
-// The loop with this stamp has another one inside, and so the loop around it has two.
-let deepen : bytes -> u32 -> u32 :=
-  | b outer -> match outer with
+// A new header adds a level to the loops around it, up to the first depth we refuse.
+let deepen : bytes -> u32 -> u32 -> u32 :=
+  | b outer depth -> match outer with
     | 0 -> 0
-    | _ -> (
-      let _ := match get (b, nested + (outer - 1)) with
-        | 0 -> put (b, nested + (outer - 1), 1)
-        | _ -> 0;
-      match loop_around b outer with
-        | 0    -> 0
-        | next -> put (b, nested + (next - 1), 2)
+    | _ when get (b, nested + (outer - 1)) < depth -> (
+      let _ := put (b, nested + (outer - 1), depth);
+      match depth with
+        | _ when depth = levels -> 0
+        | _                     -> deepen b (loop_around b outer) (depth + 1)
     )
+    | _                                            -> 0
 
 let loop_around : bytes -> u32 -> u32 :=
   | b stamp -> match stamp with
@@ -198,20 +200,27 @@ let read_all : bytes -> u32 -> u32 -> u32 -> u32 :=
 let read_one : bytes -> u32 -> u32 -> u32 :=
   | b n v -> (
     let stamp := homes.block b v |> rings.stamp_of b;
-    let here  := rings.stamp_of b n;
-    let _     := read_from b here stamp;
-    loop_around b stamp |> read_from b here
+    read_from b (rings.stamp_of b n) stamp levels
   )
 
-// A block of the loop `here` reads a value from the loop `stamp`, or from one inside of it. If
-// `here` is not inside of that too, the value leaves it. Three loops in each other get no copy
-// as a whole, so nobody has to look further.
-let read_from : bytes -> u32 -> u32 -> u32 :=
-  | b here stamp -> match stamp with
-    | 0 -> 0
-    | _ when stamp = here               -> 0
-    | _ when stamp = loop_around b here -> 0
-    | _                                 -> put (b, leaking + (stamp - 1), 1)
+// A value leaves each loop around its definition up to the first one that
+// also contains the reader. Larger nests never get a copy as a whole.
+let read_from : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b here stamp left -> match stamp with
+    | 0               -> 0
+    | _ when left = 0 -> 0
+    | _ when encloses b stamp here levels -> 0
+    | _ -> (
+      let _ := put (b, leaking + (stamp - 1), 1);
+      read_from b here (loop_around b stamp) (left - 1)
+    )
+
+let encloses : bytes -> u32 -> u32 -> u32 -> bool :=
+  | b stamp here left -> match here with
+    | 0 -> false
+    | _ when here = stamp -> true
+    | _ when left = 1     -> false
+    | _                   -> encloses b stamp (loop_around b here) (left - 1)
 
 // A loop comes before those inside of it. If it gets a copy as a whole, they need none.
 let each_loop : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
@@ -257,7 +266,7 @@ let can_start : bytes -> u32 -> bool :=
       | true  -> false
       | false -> (
         let _ := rings.members b h (h + 1);
-        match get (b, nested + h) < 2 with
+        match get (b, nested + h) < levels with
           | true  -> 0 < rings.way_in b h
           | false -> false
       )

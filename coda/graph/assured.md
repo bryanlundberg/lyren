@@ -70,15 +70,19 @@ way passes the running sum in place of the bounded index.
 
 ## Loops inside of the loop
 
-A loop with others inside is asked about before these, and gets a copy as a whole if
+Look at the outer loop first. It can get a copy with up to two more levels of loops
+inside it, if all checks go, including those in the inner loops. A fourth level rules
+out the whole copy. The inner loops can still get copies of their own, just as when a
+check stays. A block in a copy never gets another copy.
 
-- all of its checks go, those of the inner loops too,
-- and no loop inside of it has one inside itself.
+A value from the innermost loop can be read behind all three. Mark each loop that
+the value leaves, up to the first loop that also contains the reader. Walk as many
+levels from both blocks as a copy can contain. This also lets a block in the innermost
+loop read an index of the outermost one without making it look as if the index left.
 
-Then nobody asks in front of the inner loops any more, and there is one old and one new form
-of all of it. If a check stays, the inner loops may still get copies of their own. The pairs of
-an n-body program had 8 checks in each turn of the outer loop and 11 tests in front of the
-inner one. Now 9 tests stand in front of both.
+In an n-body program, each time step visits pairs of bodies in two loops, then updates
+their positions in a third. The tests for the pairs used to run once per step. A single
+copy of the loop over time steps now puts the tests before the first step.
 
 ## What a lowerer has to know
 
