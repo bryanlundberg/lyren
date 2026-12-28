@@ -23,8 +23,11 @@ overload sets. The [other rules](rules.md) hold inside them.
   than the signature has. Of several clauses the signature chooses those whose first
   input has the head that it accepts, as of an overload set, and says nothing about the
   others. Without a signature a name alone is unsupported `binder`, unless a function
-  states a [polymorphic type](#polymorphic-inputs) for it, and so is a pattern. The
-  check still goes on, see [what the uses and the other clauses tell](awaited.md).
+  states a [polymorphic type](#polymorphic-inputs) for it, and so is a pattern that
+  writes no type. The check still goes on, see
+  [what the uses and the other clauses tell](awaited.md). A pattern with its type, as
+  in `| ((x := n, y := m) : point) -> n`, takes the input apart as an arm does, see
+  clauses by pattern below.
 - **Clause values without a type.** A name alone also takes its type from a
   function type that the checker knows and no signature writes beside it, as
   in `twice (| x -> x + 1)` for `twice : (u32 -> u32) -> u32`, in a field of a
@@ -59,7 +62,12 @@ overload sets. The [other rules](rules.md) hold inside them.
   coverage error at its bar, as chapter 4 says. Any other clause that the checker finds
   to take no value is unsupported `pattern`, as such an arm is. The clauses of a local
   and of what a clause returns have the same rules where a signature gives them a type,
-  and so do those that a call passes.
+  and so do those that a call passes. Without a signature a lone clause is such a match
+  too where each pattern writes a type that is no product, so `| ((x := n, y := m) :
+  point) -> n` is `| m : point -> match m with | (x := n, y := m) -> n`, the
+  [cases](../.x/tests/types/products/patterns.lyr) observe it, and `| ((some x) : option
+  u32) -> x` takes no `none`. An input takes a product apart itself, see
+  [products](products.md), so its clause stays as it is.
 - **Names in one group.** `| (x y : u32) -> x - y` has two inputs, as
   [chapter 4](../.x/spec/04-typed-clauses.md#one-application-rule) says: each
   name of the group, `_` included, is an input of the written type. The
