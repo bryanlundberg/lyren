@@ -9,7 +9,7 @@ let verify_index : probe -> u32 -> u32 -> u32 -> u32 :=
     let spec  := file (literal "tests/dependent/cache_index.lyr");
     let trial := make_sample p "\x01\x01\x01\x01" 0 0 0;
     let sample (rows := rows, ..) := trial;
-    let _        := bad_requests p;
+    let _        := verify_prefixes p driver dir (append model spec);
     let _        := plain_cases p rows;
     let _        := field_edges p trial rows 0;
     let tags     := tag_cases p trial rows 0;
@@ -28,24 +28,48 @@ let verify_index : probe -> u32 -> u32 -> u32 -> u32 :=
     save path unit
   )
 
-// Reject incomplete, undersized and oversized lists before any GET.
-// Check bad syntax separately at otherwise accepted sizes.
-let bad_requests : probe -> u32 :=
-  | p -> (
+// Give the prefix judgments their own checker arena. With the tag
+// and alphabet cases in the same unit the older checker hits E39.
+let verify_prefixes : probe -> u32 -> u32 -> u32 -> u32 :=
+  | p driver dir model -> (
     let probe (keys := keys, ..) := p;
-    let _ := unsent p 0;
-    let _ := unsent p (slice keys 0 64);
-    let _ := unsent p (slice keys 0 127);
-    let _ := unsent p (slice keys 0 129);
-    let _ := unsent p (slice keys 0 191);
-    let _ := unsent p (slice keys 0 193);
-    let _ := unsent p (slice keys 0 255);
-    let _ := unsent p (append keys (literal "0"));
-    let _ := unsent p (append keys (slice keys 0 64));
-    let _ := unsent p (replace_at (slice keys 0 128) 0  65);
-    let _ := unsent p (replace_at (slice keys 0 192) 64 0);
-    unsent p (replace_at keys 255 255)
+    let _     := unsent p (replace_at (slice keys 0 128) 0  65);
+    let _     := unsent p (replace_at (slice keys 0 192) 64 0);
+    let _     := unsent p (replace_at keys 255 255);
+    let data  := bad_lengths p (append keys (slice keys 0 64)) 0;
+    let path  := under dir "prefixes.lyr";
+    let unit  := append model data;
+    let _     := save path unit;
+    let check := "\tcheck\t--dependent\tprefixes.lyr";
+    let _     := prints driver dir check "";
+    let _     := edit dir "prefixes.lyr" "partial_field 129 2" "partial_field 128 2";
+    let _     := refuses driver dir check "error[E37]";
+    save path unit
   )
+
+// Every prefix through five actions. The frame tests already require
+// a GET at the three complete lengths. Inside the guard, rule out
+// every possible partition of each rejected prefix into fields.
+let bad_lengths : probe -> u32 -> u32 -> u32 :=
+  | p keys n -> match n with
+    | 321 -> 0
+    | 128 -> bad_lengths p keys 129
+    | 192 -> bad_lengths p keys 193
+    | 256 -> bad_lengths p keys 257
+    | _   -> (
+      let data := slice keys 0 n;
+      let _    := unsent p data;
+      let rest := bad_lengths p keys (n + 1);
+      match n with
+        | _ when n < 128 -> rest
+        | _ when 256 < n -> rest
+        | _ -> (
+          let x    := digits (length_only data);
+          let name := cat (literal "\nlet prefix_") x (literal " := partial_field ");
+          let law  := cat x (literal " ") (digits (n / 64));
+          cat name law (append (literal " refl refl\n") rest)
+        )
+    )
 
 let unsent : probe -> u32 -> u32 :=
   | p keys -> (

@@ -338,7 +338,9 @@ subtraction tests with the ASCII ranges for digits and lowercase a through f.
 For an index of 128 bytes per row, `index_fields` gives two checked fields
 per row and the alphabet of every byte. Conversely, `index_complete` splits
 any such ASCII stream into checked fields that concatenate to the original
-bytes. The replay tests how the native slices implement this split.
+bytes. `no_partial_scan` rules out any length strictly between two
+successive field boundaries. The replay tests how the native slices
+implement this split.
 
 The [framing model](../../../../tests/dependent/cache_frames.lyr) uses
 the request count and index length. For up to four rows, `header_size`

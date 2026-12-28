@@ -346,8 +346,14 @@ Three two-row packets carry matching bodies totaling one byte below
 Only the first two may return frames. The checker must reject raising
 the accepted boundary by one byte.
 
-Before the next GET, 12 malformed key lists must produce neither a URL
-nor output. The next 293 requests check the index. Try 12 ordinary or
+Before the next GET, 321 malformed key lists must produce neither a URL
+nor output. Try every length from 0 through 320 except the three allowed
+lengths. At each allowed length try a bad byte. For the 126 incomplete
+lists within the count guard, `frames/prefixes.lyr` must rule out all
+splits into 64-byte fields. The checker must reject the same claim for
+128 bytes.
+
+The next 293 requests check the index. Try 12 ordinary or
 oversized replies, corrupt each end of all eight fields (16 packets),
 then try the exact tag and change each tag byte to 0 or 255 (9 packets).
 Finally, try every byte value once, moving through the 256 action bytes

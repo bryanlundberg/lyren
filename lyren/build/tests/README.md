@@ -313,8 +313,9 @@ reads each width as four bytes and again with the native word load.
 The proof must account for both readings. Another 51 packets exercise
 the size guard, including every short inline header and the 8 MiB limit.
 
-[inline_index.lyr](inline_index.lyr) checks that 12 malformed key lists
-produce no request. It then exercises ordinary replies, the boundaries
+[inline_index.lyr](inline_index.lyr) tries every key list length from
+0 through 320 bytes. Only 128, 192 and 256 may reach the transport,
+and only with valid fields. It then exercises ordinary replies, the boundaries
 of each index field, the four tag positions and all 256 byte values in
 action fields. The native reply selects which claim the checker must
 verify against the [index model](../../../tests/dependent/cache_index.lyr).
