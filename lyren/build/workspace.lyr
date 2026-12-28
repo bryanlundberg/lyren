@@ -6,6 +6,18 @@ let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
 let env.s0.mem.(alloc, bytes, get, size)
 
+// A full-dialect row already prepared while checking an existing key, kept by its
+// row offset in the plan so a cache miss does not build its unit a second time.
+let prepared_module := new (u32, bytes, u32)
+
+// A full-dialect row in the cache-key source record, with its already-built unit
+// and joined source so a miss lowers it without repeating unit discovery or cutting.
+let full_row := new (u32, u32, bytes, u32, u32, u32)
+
+// Capture once. A label can validate its test image against all these rows
+// without reopening a file or relying on the comparison of consumer bodies.
+let product_snapshot := new (u32, [full_row], u32, u32, [u32])
+
 let expanded_suite : bytes := "<expanded suite>"
 
 let test_failure : bytes := "Test failed."
@@ -21,7 +33,7 @@ let suite_in_s0 : u32 -> u32 -> u32 -> u32 :=
     let (unit, trusted) := prepared_suite (analyze suite_tool path input);
     let expanded := literal expanded_suite;
     match plan with
-      | 0 -> tested_suite path input (c0_unit expanded unit) (file_unit (unit, trusted))
+      | 0 -> tested_suite path input (c0_unit expanded unit) (unit, trusted)
       | _ -> (
         let output := join dir (append (literal ".work/") plan);
         let _      := publish_code output (native_code unit expanded);
@@ -220,8 +232,8 @@ let build_in_s0 : product_use -> planning -> u32 -> u32 -> u32 -> u32 -> u32 :=
       | _ -> its_bytes;
     match unchanged_product path planned plan b mode reach with
       | no_product prepared -> (
-        let (image, _) := build_changed path planned source plan target reach prepared;
-        image
+        let snapshot := capture_product planned plan prepared;
+        build_changed path dir source plan target reach snapshot
       )
       | product_of (n, image) -> (
         let _ := checked_wasm dir source mode image flags;
@@ -244,37 +256,14 @@ let checked_wasm : u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
     | 0 -> 0
     | _ -> validate_wasm dir source mode image flags
 
-// A full-dialect row already prepared while checking an existing key, kept by its
-// row offset in the plan so a cache miss does not build its unit a second time.
-let prepared_module := new (u32, bytes, u32)
-
-// A full-dialect row in the cache-key source record, with its already-built unit
-// and joined source so a miss lowers it without repeating unit discovery or cutting.
-let full_row := new (u32, u32, bytes, u32, u32, u32)
-
 let build_changed :
-  u32 -> planning -> u32 -> u32 -> u32 -> product_use -> [prepared_module] -> (u32, u32) :=
-  | path planned source plan target use prepared -> (
-    let planning (dir := dir, ..) := planned;
+  u32 -> u32 -> u32 -> u32 -> u32 -> product_use -> product_snapshot -> u32 :=
+  | path dir source plan target use snapshot -> (
+    let product_snapshot (data, full, linker, keys, input) := snapshot;
     let b     := buffer plan;
     let mode  := get (b, 0);
     let first := line_end b 0 + 1;
     let kind  := unit_kind_of b;
-    let (selector, linker, keys) := unit_tools plan b mode kind;
-    let (data, full, last) :=
-      sources_prepared b first planned selector for_cache_key prepared;
-    // Keep the complete plan, framed sources and tool identities. Only
-    // linked S0 consumers can try a second lookup after a library edit.
-    let input := match mode with
-      | 68 -> []
-      | _ when is_component mode -> []
-      | _ -> (
-        let has_full := match full with
-          | []       -> false
-          | [_, .._] -> true;
-        let fixed := fixed_fields plan linker mode kind has_full;
-        product_inputs keys data last (full_spans full) fixed
-      );
     let (local, previous) := match input with
       | []       -> (0, 0)
       | [_, .._] -> kept_product path input keys;
@@ -318,7 +307,7 @@ let build_changed :
         | 0 -> made
         | _ -> reused;
     let _ := report_build path (length image) state;
-    (image, s0_snapshot full data)
+    image
   )
 
 let build_uncached :
@@ -512,11 +501,6 @@ let second_letter : bytes -> unit_kind :=
   | plan -> match get (plan, 1) with
     | 84 -> native_suite
     | _  -> plain_unit
-
-let s0_snapshot : [full_row] -> u32 -> u32 :=
-  | full data -> match full with
-    | []       -> data
-    | [_, .._] -> 0
 
 // The last source is the S0 consumer. Keep its length and the ranges of
 // the full-dialect rows so they can stand in separate fields of the key.

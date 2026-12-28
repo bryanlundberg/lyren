@@ -110,7 +110,7 @@ the CLI diagnostic renderer for human or JSON output.
 
 | Operation | Effect |
 | --- | --- |
-| 26 | Read only LYREN_HOME, PATH or LYREN_TEST_CASE from procfs. |
+| 26 | Read LYREN_HOME, PATH, LYREN_TEST_CASE or LYREN_VERIFY_TEST_CACHE. |
 | 27 | Check the packaged checker or its directory without following links. |
 | 28 | Compare a canonical path with the actual driver. |
 | 31 | List the usable releases of the tool store in byte order. |

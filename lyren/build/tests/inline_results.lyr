@@ -2,15 +2,67 @@
 // products. Only the cache directory travels between them.
 let env.core.bool.(false, true)
 let env.core.num.(u32)
-let env.s0.mem.(bytes, size)
+let env.s0.mem.(alloc, bytes, put, size)
 
 let verify_products : u32 -> u32 -> bool -> u32 :=
   | tools work darwin -> (
     let driver := under tools "lyr";
     let _      := result_proof driver work;
+    let _      := check_call_marks 0;
     let _      := check_results driver work;
+    let _      := disputed_report tools work darwin;
     verify_windows tools work darwin
   )
+
+// A call, an internal jump and a tail jump across three functions.
+// The final call closes a cycle. Supply the marks directly so an error
+// in the traversal cannot also determine what these cases exercise.
+let check_call_marks : u32 -> u32 :=
+  | _ -> (
+    let b     := alloc 48;
+    let graph := suite_graph (b, 8, 0, 1, 8);
+    let _     := put (b, 13, 14);
+    let _     := store_word b 14 4;
+    let _     := put (b, 18, 12);
+    let _     := store_word b 19 3;
+    let _     := put (b, 23, 15);
+    let _     := put (b, 28, 12);
+    let _     := store_word b 29 6;
+    let _     := put (b, 33, 15);
+    let _     := put (b, 38, 14);
+    let _     := store_word b 39 1;
+    let _     := put (b, 43, 15);
+    let _     := put (b, 1,  3);
+    let _     := put (b, 4,  2);
+    let _     := put (b, 6,  2);
+    let _     := ensure (covers_suite graph 1) "Rejected a closed cycle.\n";
+    let _     := omit_mark graph b 1;
+    let _     := omit_mark graph b 4;
+    let _     := omit_mark graph b 6;
+    let _     := put (b, 28, 13);
+    let _     := omit_mark graph b 6;
+    let _     := put (b, 5, 1);
+    let _     := store_word b 14 5;
+    let _     := refuse_marks graph;
+    let _     := store_word b 14 4294967295;
+    let _     := refuse_marks graph;
+    let _     := store_word b 14 0;
+    let _     := ensure (covers_suite graph 1) "Rejected a runtime call.\n";
+    let _     := put (b, 43, 0);
+    refuse_marks graph
+  )
+
+let omit_mark : suite_graph -> bytes -> u32 -> u32 :=
+  | graph b pc -> (
+    let _ := put (b, pc, 0);
+    let _ := refuse_marks graph;
+    put (b, pc, 1)
+  )
+
+let refuse_marks : suite_graph -> u32 :=
+  | graph -> match covers_suite graph 1 with
+    | true  -> fail "Accepted an incomplete live set.\n"
+    | false -> 0
 
 // A different input and a reader of hidden state each lack a premise.
 let result_proof : u32 -> u32 -> u32 :=
@@ -21,6 +73,7 @@ let result_proof : u32 -> u32 -> u32 :=
     let args  := "\tcheck\t--dependent\tresults.lyr";
     let _     := save path model;
     let _     := prints driver work args "";
+    let _     := check_plan_proof driver work model;
     let _     := edit work leaf "(same : y = x)" "(same : x = x)";
     let _     := refuses driver work args "error[E37]";
     let _     := save path model;
@@ -37,7 +90,87 @@ let result_proof : u32 -> u32 -> u32 :=
     refuses driver work args "error[E37]"
   )
 
+// Remove a premise, a target or a witness. The whole plan must no longer
+// check, even if every remaining result happens to agree.
+let check_plan_proof : u32 -> u32 -> u32 -> u32 :=
+  | driver work model -> (
+    let _ := reject_plan driver work model "live u -> edge u v -> live v"
+      "live u -> edge u v -> live u" "error[E37]";
+    let _ := reject_plan driver work model "clean r.0 = clean j"
+      "clean r.0 = clean r.0" "error[E37]";
+    let _ := reject_plan driver work model "args j = args r.0"
+      "args r.0 = args r.0" "error[E37]";
+    let _ := reject_plan driver work model ") xs ->\n      visit_sound"
+      ") done ->\n      visit_sound" "error[E38]";
+    let _ := reject_plan driver work model "  (refl, refl)\n)\n\nlet check_outputs"
+      "  refl\n)\n\nlet check_outputs" "error[E38]";
+    let _ := reject_plan driver work model "reuse (2, (7, 42))"
+      "reuse (1, (7, 42))" "error[E38]";
+    reject_plan driver work model "reuse (2, (7, 42))" "reuse (2, (7, 41))" "error[E37]"
+  )
+
+let reject_plan : u32 -> u32 -> u32 -> bytes -> bytes -> bytes -> u32 :=
+  | driver work model before after reason -> (
+    let leaf := "plan.lyr";
+    let _    := save (under work leaf) model;
+    let _    := edit work leaf before after;
+    refuses driver work "\tcheck\t--dependent\tplan.lyr" reason
+  )
+
 let success_report := "ok should double\nok wraps\n2 passed\n"
+
+// Model a faulty producer, not a damaged transfer. Use the system digest
+// tool and an independent encoding to bind the wrong stdout to the right
+// request. Only execution can expose this disagreement.
+let disputed_report : u32 -> u32 -> bool -> u32 :=
+  | tools work darwin -> (
+    let dir    := result_workspace work "audit";
+    let store  := under work "disputed";
+    let _      := system_call "mkdir\t" store;
+    let driver := under tools "lyr";
+    let writer := cat driver (literal "\t--write-shared-cache\t") store;
+    let reader := cat driver (literal "\t--shared-cache\t") store;
+    let args   := "\ttest\t//app:spec";
+    let _      := prints writer dir args success_report;
+    let names  := must_run (literal "ls\t-A") 0 store;
+    let i      := text_at (buffer names) "report-" 0;
+    let _      := ensure (i < length names) "Missing audit report.\n";
+    let path   := join store (slice names i (line_end (buffer names) i));
+    let image  := file (under dir ".work/dev/app/spec.b0");
+    let wrong  := literal "obsolete success\n";
+    let data   := under work "audit.data";
+    let _      := save data (audit_bytes tools darwin image wrong);
+    let digest := must_run (literal (hash_command darwin)) data 0;
+    let entry  := append (slice digest 0 64) wrong;
+    let _      := save path entry;
+    let audit  := literal "/usr/bin/env\tLYREN_VERIFY_TEST_CACHE=1\t";
+    let reason := "Cached test result disagrees with execution.";
+    let _      := refuses (append audit reader) dir args reason;
+    let _      := ensure (same entry (file path)) "Reader changed a disputed row.\n";
+    let _      := refuses (append audit writer) dir args reason;
+    let _      := ensure (length (file path) = 0) "Writer left a disputed row.\n";
+    let _      := executed writer dir args;
+    restored_report reader dir args
+  )
+
+let audit_bytes : u32 -> bool -> u32 -> u32 -> u32 :=
+  | tools darwin image wrong -> (
+    let host := match darwin with
+      | true  -> [file (under tools "darwin_arm64.id"), file (under tools "lyr-run.id")]
+      | false -> [file (under tools "filter.id")];
+    let fields := [
+      file (under tools "lyr.id"), file (under tools "lyr-tools.id"),
+      literal "//app:spec", image, literal "", file (under tools "suite_key.id"),
+      file (under tools "suite.id"), file (under tools "interfaces.id"),
+      file (under tools "c0_wide.id"), ..host
+    ];
+    audit_fields (literal "lyren-s0-test-v3\x00") fields wrong
+  )
+
+let audit_fields : u32 -> [u32] -> u32 -> u32 :=
+  | data fields wrong -> match fields with
+    | []        -> append data wrong
+    | [x, ..xs] -> audit_fields (cat data (frame_word (length x)) x) xs wrong
 
 let check_results : u32 -> u32 -> u32 :=
   | driver work -> (
@@ -49,10 +182,39 @@ let check_results : u32 -> u32 -> u32 :=
     let b      := result_workspace work "consumer";
     let _      := compare_modules writer reader a b;
     let _      := compare_reports driver writer reader a b;
-    let args   := "\ttest\t//app:spec";
-    let _      := prints writer a args success_report;
-    let _      := library_results reader b args;
+    let audit  := append (literal "/usr/bin/env\tLYREN_VERIFY_TEST_CACHE=1\t") writer;
+    let (shown, err) := answered audit a "\ttest\tpure.lyr" 0;
+    let _    := ensure (is shown success_report) "Audit changed the test report.\n";
+    let _    := reports err "Verified  test result";
+    let _    := no_replay err "Restored  test result";
+    let args := "\ttest\t//app:spec";
+    let _    := prints writer a args success_report;
+    let _    := stale_product reader (result_workspace work "stale") args;
+    let _    := library_results reader b args;
     swapped_reports store reader a
+  )
+
+// Model a broken incremental decision. The local key names today's inputs
+// but retains yesterday's product and its stamp. The old report is intact.
+let stale_product : u32 -> u32 -> bytes -> u32 :=
+  | reader dir args -> (
+    let _    := restored_report reader dir args;
+    let path := ".work/dev/app/spec.b0";
+    let old  := file (under dir path);
+    let _    := edit dir "shared/constant.lyr" "n + 1" "n + 2";
+    let _    := edit dir ".work/dev/app/spec.b0.key" "n + 1" "n + 2";
+    let (shown, err) := answered reader dir args 1;
+    let _ := reports shown "expected 42, actual 43";
+    let _ := no_replay err "Restored  test result";
+    let _ := match same old (file (under dir path)) with
+      | true  -> fail "Stale test image.\n"
+      | false -> 0;
+    // A restored first target must not hide a failing second target.
+    let both := "\ttest\tpure.lyr\t//app:spec\t--jobs\t2";
+    let (all, _) := answered reader dir both 1;
+    let _ := reports all "== pure.lyr\nRestored  test result\nok should double";
+    let _ := reports all "expected 42, actual 43";
+    reports all "targets: 1 passed, 1 failed"
   )
 
 // The suite sees answer through a re-export. Adding lines to an unused

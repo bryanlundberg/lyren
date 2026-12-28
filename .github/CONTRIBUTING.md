@@ -120,7 +120,9 @@ on the runner. Leave the Actions variable `LYREN_B0_STICKY_KEY` unset for a norm
 2. Set `LYREN_B0_STICKY_KEY` to a fresh suffix in the repository's Actions
    variables. Keep it stable across commits. A successful push to `main`
    seeds the disk with newly built images and eligible reports. Pull requests read a clone
-   with `--shared-cache` and discard it at job end.
+   with `--shared-cache` and discard it at job end. Main and debug reruns
+   [verify each report hit](../lyren/build/shared_results.md#checking-reuse)
+   by execution. The weekly Linux checks start without the shared disk.
 3. Compare `Built`, `Restored` and `Reused` in **Run the checks**.
    A missing mount falls back to `lyr ci`. Include mount and save time
    when comparing jobs. Monitor disk usage in Blacksmith. The local cache

@@ -14,9 +14,21 @@ let test_product : planning -> u32 -> u32 -> u32 -> u32 -> u32 :=
       | 84 when 0 < result_directory 0 -> (
         // Certification needs the actual input, including every library.
         // Take it from the build snapshot, never by reopening a source.
-        let path := artifact (dir, target, dev, output_mode mode);
-        let (image, input) := build_changed path planned source plan target its_bytes [];
-        tested_suite target input image label_rows
+        let path     := artifact (dir, target, dev, output_mode mode);
+        let snapshot := capture_product planned plan [];
+        let product_snapshot (data, full, linker, _, input) := snapshot;
+        match full with
+          | [] -> (
+            let b      := buffer plan;
+            let linked := match linker with
+              | 0 -> data
+              | _ -> link_units linker data dir b (line_end b 0 + 2);
+            checked_label path target data linked input
+          )
+          | [_, .._] -> (
+            let image := build_changed path dir source plan target its_bytes snapshot;
+            plain_test image (chosen_cases 0)
+          )
       )
       | _ -> (
         let image := build_for its_bytes planned source plan target dev;
@@ -33,10 +45,26 @@ let result_directory : u32 -> u32 :=
     | in_memory -> shared_directory 0
     | in_file   -> 0
 
-let suite_material := (
-  | file_unit (u32, (u32, u32))
-  | label_rows
-)
+// Compile the captured label once, even on a hit. A stale image could
+// still have a valid report of its own. Never look up that report or run
+// that image. A matching local product only saves a write.
+let checked_label : u32 -> u32 -> u32 -> u32 -> [u32] -> u32 :=
+  | path target data linked input -> (
+    let (unit, span) := prepared_suite (analyze suite_tool target linked);
+    let image := c0_unit (literal expanded_suite) unit;
+    let (prior, _) := kept_product path input 0;
+    let state := match same prior image with
+      | true  -> reused
+      | false -> (
+        let _ := publish_product path 84 image input;
+        let _ := match report_writer 0 with
+          | false -> 0
+          | true  -> share_built (shared_lookup 84 target input path its_bytes) image;
+        made
+      );
+    let _ := report_build path (length image) state;
+    tested_suite target data image (unit, span)
+  )
 
 // The source witnesses purity on publication. Only the reachable program
 // and the runner inputs determine which executions can share that proof.
@@ -45,7 +73,7 @@ let report_key := new (u32, u32, u32)
 let plain_test : u32 -> u32 -> u32 :=
   | image cases -> (let _ := test_output image cases; 0)
 
-let tested_suite : u32 -> u32 -> u32 -> suite_material -> u32 :=
+let tested_suite : u32 -> u32 -> u32 -> (u32, (u32, u32)) -> u32 :=
   | target input image source -> (
     let cases := chosen_cases 0;
     match result_directory 0 with
@@ -62,8 +90,38 @@ let tested_suite : u32 -> u32 -> u32 -> suite_material -> u32 :=
           | _             -> 0;
         match hit with
           | 0 -> fresh_report path key source input
-          | _ -> (let _ := note "Restored  test result\n"; out hit)
+          | _ -> use_report path key hit
       )
+  )
+
+// In an audit the cached success is a prediction. Show only what ran.
+// A writer can retire a disputed slot, but a reader never changes it.
+let use_report : u32 -> report_key -> u32 -> u32 :=
+  | path (report_key (_, image, cases)) hit ->
+    match is (read_env (literal "LYREN_VERIFY_TEST_CACHE")) "1" with
+      | false -> (let _ := note "Restored  test result\n"; out hit)
+      | true  -> (
+        let result := run_image image cases;
+        let _      := out (result % 2147483648);
+        let agrees := match end_of result with
+          | stopped _       -> false
+          | finished actual -> same actual hit;
+        match agrees with
+          | true  -> note "Verified  test result\n"
+          | false -> (
+            let _ := match report_writer 0 with
+              | true  -> install_shared path (literal "")
+              | false -> 0;
+            fail "Cached test result disagrees with execution.\n"
+          )
+      )
+
+let report_writer : u32 -> bool :=
+  | _ -> (
+    let (_, access) := cache_options 0;
+    match access with
+      | use_shared (_, writer) -> writer
+      | _                      -> false
   )
 
 // C0's shake has already followed calls and tail calls from main. Each
@@ -131,32 +189,26 @@ let report_request : report_key -> u32 :=
 
 // Run first. Time is only an admission policy, never evidence of purity.
 // Keep cheap tests off disk and pay for analysis only on a slow success.
-let fresh_report : u32 -> report_key -> suite_material -> u32 -> u32 :=
+let fresh_report : u32 -> report_key -> (u32, (u32, u32)) -> u32 -> u32 :=
   | path key source input -> (
     let report_key (_, image, cases) := key;
-    let (_, access) := cache_options 0;
-    let publish := match access with
-      | use_shared (_, writer) -> writer
-      | _                      -> false;
-    match publish with
+    match report_writer 0 with
       | true  -> (
         let start  := milliseconds 0;
         let report := test_output image cases;
         match milliseconds 0 - start with
           | ms when ms < 12 -> 0
-          | _ when certified_suite source input image ->
+          | _ when certified_suite source input ->
             share_product (disk_slot path) (report_request key) report
-          | _                                         -> 0
+          | _                                   -> 0
       )
       | false -> plain_test image cases
   )
 
-let certified_suite : suite_material -> u32 -> u32 -> bool :=
-  | source input image -> match outside_runner (buffer input) 0 "main" "suite_" with
+let certified_suite : (u32, (u32, u32)) -> u32 -> bool :=
+  | source input -> match outside_runner (buffer input) 0 "main" "suite_" with
     | false -> false
-    | true  -> match source with
-      | file_unit pair -> pure_unit pair
-      | label_rows     -> certified_label input image
+    | true  -> pure_unit source
 
 // User code must not name the runner or its entry point. Keep this
 // check even for dead helpers. C0 resolves the remaining calls, including
@@ -173,27 +225,6 @@ let spelling : bytes -> u32 -> bytes -> bool :=
   | b i name -> match size b < i + size name with
     | true  -> false
     | false -> equal_chunk b i name 0 (size name)
-
-// Even on a local or shared B0 hit, reconstruct a label from its captured
-// rows and check the image before attributing a proof to it.
-let certified_label : u32 -> u32 -> bool :=
-  | input image -> match record_byte input 0 with
-    | 84 -> match end_of (try_image (tool interfaces_tool) input) with
-      | stopped _       -> false
-      | finished linked -> pure_label linked image
-    | _  -> pure_label input image
-
-let pure_label : u32 -> u32 -> bool :=
-  | input image -> match end_of (try_image (tool suite_tool) input) with
-    | stopped _ -> false
-    | finished lowered -> (
-      let (unit, trusted) := prepared_suite lowered;
-      match end_of (try_image (tool "c0_wide") unit) with
-        | finished built -> match same built image with
-          | true  -> pure_unit (unit, trusted)
-          | false -> false
-        | stopped _ -> false
-    )
 
 let pure_unit : (u32, (u32, u32)) -> bool :=
   | (unit, (first, n)) -> (

@@ -70,6 +70,38 @@ image byte, and the saved stdout. This excludes v2 reports. A collision in the
 filename, a different tool or a misplaced entry can cost a fresh run.
 Writers can replace that slot. All writers must be trusted.
 
+## Checking reuse
+
+[The test command](../cli/test_command.lyr) enumerates the requested targets
+before looking up any reports. Each target needs an execution or a verified
+report. A missing slot always means execution. A cached first target cannot
+remove another target from the plan.
+
+For a directory-backed S0 label test, the driver captures the planned
+rows once, links the whole snapshot and compiles the current suite, just
+as it compiles a file suite. It does this even if the incremental build
+would accept an earlier product. An obsolete image could have a valid
+passing report of its own. The local image can save a write when its bytes
+match. A reader skips the shared B0 lookup. Ordinary builds retain their
+incremental path. This trades some warm label build time for a check that
+is independent of the decision about unused library bodies.
+
+Set `LYREN_VERIFY_TEST_CACHE=1` to execute even on a report hit. The command
+shows the actual output once and prints `Verified  test result` on agreement.
+If the run fails or stdout differs, the command fails. A writer attempts to
+replace the disputed entry with an empty slot. Readers leave the store alone.
+On Blacksmith, a failed job may discard the whole disk snapshot. Rotate the
+key or disable reuse if a bad entry persists.
+
+```sh
+LYREN_VERIFY_TEST_CACHE=1 lyr --shared-cache "$store" test "$suite"
+```
+
+The [Linux job](../../.github/workflows/check.yml) audits reports on main
+and on debug reruns. The weekly check runs without the shared cache in
+a fresh checkout. These checks cover S0 reports. They do not certify
+other build products or the selection of native processor suites.
+
 ### Local cost check
 
 On an Apple M5 with the macOS arm64 boot driver, copy the
@@ -108,8 +140,14 @@ The user's memory line lies outside this span.
 functions containing stream operations, mutable byte access, allocation
 or stack observation. It disables leaf copying and follows calls and tail
 calls from `main` with [C0's reachability pass](../bootstrap/c0/core/emit.lyr).
-It answers `P` only if all marked functions are unreachable. Even an untaken
-arm counts. An effect in a value or overload without a single function entry
+A [separate scan](../compiler/suite_closure.lyr) checks the root mark and
+every call and outgoing branch in marked functions before publication.
+It reads the unpruned instructions, determines function boundaries by
+Return and never consults the worklist or its computed lengths. It accepts
+extra marked functions only if those also pass the closure and effect checks.
+The filter answers `P` only if no live function contains a suspect primitive
+outside the trusted runtime. Even an untaken arm counts. An effect in a
+value or overload without a single function entry
 prevents publication. Review the filter alongside
 [primitive dispatch](../bootstrap/c0/core/expressions.lyr) when adding a primitive.
 
@@ -123,13 +161,20 @@ by composition, permits an unused definition to lack a purity proof, proves
 replay for equal inputs and preserves the current writer when reusing a
 module. `image_replay` transports the result and unchanged state across
 different sources given equal compiled images and equal runner inputs.
-It assumes a complete classification of callees,
+`covers_calls` proves that root membership and closure under outgoing edges
+cover every finite call path, including paths through cycles. `plan_sound`
+proves equality of the ordered reports for an arbitrary proposal with
+evidence for each requested job. The model assumes a complete initial list,
+correct clean compilation and decoding of edges, primitive classification,
 the runner contract and the
 [key and payload correspondence](shared_cache.md#what-a-cache-hit-must-establish).
 It does not verify C0 or the filter. The [native replay](tests/inline_results.lyr)
 checks two workspaces, edits across a library boundary, a function spanning
 two read windows, swapped entries, live and dead effects, stack observation,
-changed inputs and rejected proof premises.
+changed inputs and rejected proof premises. It also removes live marks,
+pairs a current key with an obsolete B0, and uses the system digest tool
+to bind incorrect stdout to a real request. An omitted target in the
+original enumeration remains outside the theorem.
 
 ```sh
 lyr check --dependent tests/dependent/cache_results.lyr

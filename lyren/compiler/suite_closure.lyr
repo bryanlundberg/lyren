@@ -1,0 +1,72 @@
+// Check the proposed live set independently of C0's worklist. The arena
+// gives the instruction and mark offsets, the end of the trusted runtime
+// and the instruction count from analyze. Only the presence of a mark
+// matters. Neither a recorded body length nor a queued edge is evidence.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes, get)
+
+let suite_graph := new (bytes, u32, u32, u32, u32)
+
+let covers_suite : suite_graph -> u32 -> bool :=
+  | graph root -> (
+    let suite_graph (_, _, _, base, _) := graph;
+    match marked_entry graph root with
+      | false -> false
+      | true  -> check_bodies graph base base
+  )
+
+// Find each body's sole Return in the original instruction stream. Even
+// an unmarked body must end before the next marked one can be checked.
+let check_bodies : suite_graph -> u32 -> u32 -> bool :=
+  | graph first pc -> (
+    let suite_graph (b, code, marks, _, count) := graph;
+    match pc with
+      | _ when pc = count -> first = count
+      | _ -> match get (b, code + pc * 5) with
+        | 15 -> match get (b, marks + first) with
+          | 0 -> check_bodies graph (pc + 1) (pc + 1)
+          | _ when body_closed graph first pc first ->
+            check_bodies graph (pc + 1) (pc + 1)
+          | _                                       -> false
+        | _  -> check_bodies graph first (pc + 1)
+  )
+
+// A Jump or Zero inside this body stays in the live set. Treat every
+// branch that leaves it as a call, without recognizing tail-call idioms.
+let body_closed : suite_graph -> u32 -> u32 -> u32 -> bool :=
+  | graph first last pc -> (
+    let suite_graph (b, code, _, base, _) := graph;
+    let at := code + pc * 5;
+    match pc with
+      | _ when pc = last -> true
+      | _ -> match get (b, at) with
+        | op when op - 12 < 3 -> (
+          let dst   := branch_operand b (at + 1);
+          let valid := match dst with
+            | _ when dst < base -> true
+            | _ when op = 14    -> marked_entry graph dst
+            | _ when dst - first < last - first + 1 -> true
+            | _                                     -> marked_entry graph dst;
+          match valid with
+            | false -> false
+            | true  -> body_closed graph first last (pc + 1)
+        )
+        | _                   -> body_closed graph first last (pc + 1)
+  )
+
+let marked_entry : suite_graph -> u32 -> bool :=
+  | (suite_graph (b, code, marks, base, count)) pc -> match true with
+    | _ when pc < base  -> false
+    | _ when pc < count -> match get (b, marks + pc) with
+      | 0                -> false
+      | _ when pc = base -> true
+      | _                -> get (b, code + (pc - 1) * 5) = 15
+    | _                 -> false
+
+let branch_operand : bytes -> u32 -> u32 :=
+  | b i -> (
+    let lo := get (b, i) + get (b, i + 1) * 256;
+    let hi := get (b, i + 2) + get (b, i + 3) * 256;
+    lo + hi * 65536
+  )

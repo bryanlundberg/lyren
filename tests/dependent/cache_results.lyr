@@ -138,3 +138,172 @@ let lower := opaque
   | (compile write : nat -> nat) (x y module : nat) (made : compile x = module)
     (same : y = x) : write (compile y) = write module ->
       mapped write (chain (mapped compile same) made)
+
+// The live set is a candidate. It must contain the root and be closed
+// under every edge of the current code, including calls in tail position.
+// An arbitrary finite path may visit the same function many times.
+let route : type 0 := (
+  | start
+  | extend (route, nat)
+)
+
+let endpoint :=
+  | (root : nat) (p : route) : nat ->
+    elim (| (q : route) -> nat) root (| (r : (route, nat)) (n : nat) -> r.1) p
+
+let follows :=
+  | (root : nat) (edge : nat -> nat -> type 0) (p : route) : type 0 ->
+    elim (| (q : route) -> type 0) (0 = 0) (
+      | (r : (route, nat)) (earlier : type 0) -> (earlier, edge (endpoint root r.0) r.1)
+    ) p
+
+let covers_calls := opaque
+  | (root : nat) (edge : nat -> nat -> type 0) (live : nat -> type 0)
+    (entry : live root) (keep : ∀ (u v : nat) -> live u -> edge u v -> live v)
+    (p : route) : (follows root edge p -> live (endpoint root p)) ->
+      elim (
+        | (q : route) -> follows root edge q -> live (endpoint root q)
+      ) (| (h : 0 = 0) -> entry) (
+        | (r : (route, nat)) (ih : follows root edge r.0 -> live (endpoint root r.0))
+          (h : follows root edge (extend r)) ->
+            keep (endpoint root r.0) r.1 (ih h.0) h.1
+      ) p
+
+// The clean build and complete job list are defined independently of the delta.
+// Job ids index immutable snapshots, so an old source can have a distinct id.
+// Source id, previous state and successful report.
+let record := (nat, (nat, nat))
+
+let choice : type 0 := (
+  | execute
+  | reuse record
+)
+
+let answer :=
+  | (fresh : nat) (c : choice) : nat ->
+    elim (| (q : choice) -> nat) fresh (| (r : record) -> r.1.1) c
+
+let allowed :=
+  | (clean args : nat -> nat) (program : nat -> code) (ok : nat -> nat) (j : nat)
+    (c : choice) : type 0 ->
+      elim (| (q : choice) -> type 0) (0 = 0) (
+        | (r : record) -> (
+          closed (program (clean r.0)),
+          (
+            success (meaning (program (clean r.0))) ok (args r.0) r.1.0 r.1.1,
+            (args j = args r.0, clean r.0 = clean j)
+          )
+        )
+      ) c
+
+let plain :=
+  | (clean args : nat -> nat) (program : nat -> code) (initial : nat -> nat) (j : nat)
+    : nat -> (meaning (program (clean j)) (args j) (initial j)).0
+
+let one_job := opaque
+  | (clean args : nat -> nat) (program : nat -> code) (ok initial : nat -> nat)
+    (j : nat) (c : choice)
+    : (
+      allowed clean args program ok j c -> plain clean args program initial j
+        = answer (plain clean args program initial j) c
+    ) ->
+      elim (
+        | (q : choice) ->
+          allowed clean args program ok j q -> plain clean args program initial j
+            = answer (plain clean args program initial j) q
+      ) (| (h : 0 = 0) -> refl) (
+        | (r : record) (h : allowed clean args program ok j (reuse r)) ->
+          (
+            image_replay clean program r.0 j h.0 ok (args r.0) (args j) r.1.0 (
+              initial j
+            ) r.1.1 h.1.0 h.1.1.0 h.1.1.1
+          ).0
+      ) c
+
+let jobs : type 0 := (
+  | done
+  | next (nat, jobs)
+)
+
+let visit :=
+  | (f : nat -> nat) (xs : jobs) : jobs ->
+    elim (| (ys : jobs) -> jobs) done (
+      | (p : (nat, jobs)) (tail : jobs) -> next (f p.0, tail)
+    ) xs
+
+let all_jobs :=
+  | (need : nat -> type 0) (xs : jobs) : type 0 ->
+    elim (| (ys : jobs) -> type 0) (0 = 0) (
+      | (p : (nat, jobs)) (tail : type 0) -> (need p.0, tail)
+    ) xs
+
+let visit_sound := opaque
+  | (need : nat -> type 0) (f g : nat -> nat)
+    (justified : ∀ (j : nat) -> need j -> f j = g j) (xs : jobs)
+    : (all_jobs need xs -> visit f xs = visit g xs) ->
+      elim (
+        | (ys : jobs) -> all_jobs need ys -> visit f ys = visit g ys
+      ) (| (h : 0 = 0) -> refl) (
+        | (p : (nat, jobs)) (ih : all_jobs need p.1 -> visit f p.1 = visit g p.1)
+          (h : (need p.0, all_jobs need p.1)) ->
+            | i -> next (justified p.0 h.0 i, ih h.1 i)
+      ) xs
+
+// The proposal pick can be arbitrary. A hit with no evidence must turn
+// into execute before constructing cert. The caller supplies the same
+// complete list to both sides, independent of which slots were found.
+let plan_sound := opaque
+  | (clean args : nat -> nat) (program : nat -> code) (ok initial : nat -> nat)
+    (pick : nat -> choice) (xs : jobs)
+    (cert : all_jobs (| (j : nat) -> allowed clean args program ok j (pick j)) xs)
+    : visit (
+      plain clean args program initial
+    ) xs = visit (
+      | (j : nat) -> answer (plain clean args program initial j) (pick j)
+    ) xs ->
+      visit_sound (
+        | (j : nat) -> allowed clean args program ok j (pick j)
+      ) (plain clean args program initial) (
+        | (j : nat) -> answer (plain clean args program initial j) (pick j)
+      ) (| (j : nat) -> one_job clean args program ok initial j (pick j)) xs cert
+
+// Jobs 0 and 1 must both be accounted for. Job 0 can reuse old job 2.
+// The other job sees its caller's state and has to execute.
+let image_for :=
+  | (j : nat) : nat ->
+    elim (| (n : nat) -> nat) 0 (
+      | (k r : nat) -> elim (| (n : nat) -> nat) 1 (| (i s : nat) -> 0) k
+    ) j
+
+let as_code :=
+  | (i : nat) : code ->
+    elim (| (n : nat) -> code) (local (| (x : nat) -> x)) (
+      | (n : nat) (c : code) -> external read_state
+    ) i
+
+let choose :=
+  | (j : nat) : choice ->
+    elim (| (n : nat) -> choice) (reuse (2, (7, 42))) (
+      | (n : nat) (c : choice) -> execute
+    ) j
+
+let arguments :=
+  | (j : nat) : nat -> 42
+
+let accept :=
+  | (x : nat) : nat -> 1
+
+let current :=
+  | (j : nat) : nat -> 19
+
+let requested : jobs := next (0, next (1, done))
+
+let example := plan_sound image_for arguments as_code accept current choose requested (
+  (refl, ((refl, refl), (refl, refl))),
+  (refl, refl)
+)
+
+let check_outputs :
+  visit (plain image_for arguments as_code current) requested
+    = next (42, next (19, done)) :=
+  refl
