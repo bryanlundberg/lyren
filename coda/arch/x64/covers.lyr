@@ -37,8 +37,9 @@ let env.package.arch.layout
 
 let env.package.arch.distances
 
-// So many instructions behind a check are looked at.
-let most_looks := 12
+// So far a check looks for its access. An instruction takes four steps and a literal one:
+// a module of Wire v2 has a literal for each use, so many of them can stand on the way.
+let most_steps := 48
 
 // distances.lyr has been here, so the accesses have their operands and the values their
 // definitions. Without a memory there is none. Return how many comparisons are gone.
@@ -141,7 +142,7 @@ let check : bytes -> u32 -> u32 -> u32 -> u32 :=
       | true  -> (
         let limit := cells.load b (from + 4);
         let s     := cells.load b (from + 2);
-        match is_covered b next stop s (constants.low b limit) most_looks with
+        match is_covered b next stop s (constants.low b limit) most_steps with
           | true  -> (
             let _ := cells.store b (at + 2) limit;
             match readers c |> cells.load b with
@@ -168,6 +169,11 @@ let is_positive : bytes -> u32 -> bool :=
     | false -> false
     | true  -> 0 < constants.low b v
 
+let sooner : u32 -> u32 :=
+  | left -> match left < 4 with
+    | true  -> 0
+    | false -> left - 4
+
 // Whether an access from here on faults if s is n or more.
 let is_covered : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> bool :=
   | b at stop s n left -> match left with
@@ -175,10 +181,10 @@ let is_covered : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> bool :=
     | _ when at = stop -> false
     | _ -> match code.form b at with
       | words.literal   -> is_covered b (code.after b at) stop s n (left - 1)
-      | words.pair      -> is_covered b (code.after b at) stop s n (left - 1)
-      | words.single    -> is_covered b (code.after b at) stop s n (left - 1)
-      | words.testing   -> is_covered b (code.after b at) stop s n (left - 1)
-      | words.on_floats -> is_covered b (code.after b at) stop s n (left - 1)
+      | words.pair      -> is_covered b (code.after b at) stop s n (sooner left)
+      | words.single    -> is_covered b (code.after b at) stop s n (sooner left)
+      | words.testing   -> is_covered b (code.after b at) stop s n (sooner left)
+      | words.on_floats -> is_covered b (code.after b at) stop s n (sooner left)
       | words.acting     -> match code.operation b at |> words.action_of with
         | words.load8     -> accessed b at stop s n left widths.one
         | words.store8    -> accessed b at stop s n left widths.one
@@ -188,8 +194,8 @@ let is_covered : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> bool :=
         | words.store32   -> accessed b at stop s n left widths.four
         | words.load64    -> accessed b at stop s n left widths.eight
         | words.store64   -> accessed b at stop s n left widths.eight
-        | words.check     -> is_covered b (code.after b at) stop s n (left - 1)
-        | words.room_left -> is_covered b (code.after b at) stop s n (left - 1)
+        | words.check     -> is_covered b (code.after b at) stop s n (sooner left)
+        | words.room_left -> is_covered b (code.after b at) stop s n (sooner left)
         | words.load128   -> false
         | words.store128  -> false
         | words.input     -> false
@@ -212,7 +218,7 @@ let accessed : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> widths.width -> bool 
   | b at stop s n left many ->
     match faults b at s n many with
       | true  -> true
-      | false -> is_covered b (code.after b at) stop s n (left - 1)
+      | false -> is_covered b (code.after b at) stop s n (sooner left)
 
 let faults : bytes -> u32 -> u32 -> u32 -> widths.width -> bool :=
   | b at s n many ->

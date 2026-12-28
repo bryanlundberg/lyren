@@ -315,8 +315,8 @@ every s from L on. For four bytes at the distance D that is so if `L + D + 4` is
 size of the memory. The access faults then, and a fault is a trap as well. Its address is the
 sum of s and D in 64 bits, which stays inside of the 4 GiB and 16 MiB where nothing is.
 
-[covers.lyr](covers.lyr) looks for the access among the next 12 instructions of the block. A
-store may stand between, since no byte of the memory counts after a trap. A call, a charge, an
+[covers.lyr](covers.lyr) looks for the access among the next 12 instructions of the block, and
+four literals count as one. A store may stand between, since no byte of the memory counts after a trap. A call, a charge, an
 input, an output or an atomic form may not, since someone could see that it ran. The
 [lifter](../../lift/README.md#the-end-of-the-memory) puts the memory that a program of the
 full dialect works in at the end, so there a check of its size is such a check.
