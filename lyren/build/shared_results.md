@@ -12,7 +12,7 @@ Neither the HTTP endpoints nor their batch protocol accept these entries.
 | --- | --- | --- |
 | `lyren-lift-v1` | lift identity, lift request, image, optimizer identity, passes | Complete optimized Coda module |
 | `lyren-optimize-v1` | optimizer identity, passes, input module | Complete optimized Coda module |
-| `lyren-s0-test-v2` | target, captured unit, B0 image, case filter, `suite_key`, `suite`, `interfaces`, `c0_wide`, runner identities | Successful suite stdout |
+| `lyren-s0-test-v3` | target, B0 image, case filter, `suite_key`, `suite`, `interfaces`, `c0_wide`, runner identities | Successful suite stdout |
 
 For an [optimized profile](optimize.lyr) the hit skips lifting and optimization.
 For a [full-dialect program](../cli/improved.lyr) the lookup follows module
@@ -41,28 +41,52 @@ least 12 ms tries to certify it. This experimental threshold avoids paying
 for analysis and hashing on short runs. Scheduling and output delays can
 change admission. A timeout, trap or failed assertion never earns a slot.
 
-Coda modules use the [B0 directory format](shared_cache.md#action-key-and-directory-format).
-Reports use `report-` followed by the 16 hex digits of `cache_key` over the
-target, input and filter. A missing file costs no SHA-256 process. The first
+## Reuse after a source edit
+
+C0 checks the entire source, then
+[keeps reachable functions](../bootstrap/c0/core/emit.lyr).
+The report key uses the resulting image. An edit to an unused helper can
+change the build key while leaving the report key intact. This also works
+through re-exports and recursive call graphs. An invalid unused body still
+fails during compilation. Moving an assertion can change its encoded line
+number, in which case the reader conservatively runs the suite again.
+
+Coda modules use the
+[B0 directory format](shared_cache.md#action-key-and-directory-format).
+Reports use `report-` followed by a 16-digit hex hint. Starting with the B0
+header, `report_hint` folds the function hashes in image order and appends
+the target and filter. Each function starts with the pair `(1, 1)`.
+The [two polynomials](native/workspace_host.lyr) take one opcode and one
+operand per instruction. Return closes a function. Both words then feed
+the running hash. The runtime and any final segment also contribute.
+An inlined callee contributes to its caller. No hash process runs for a
+missing candidate.
+
+The hint only selects a file. It cannot establish equality. The first
 64 bytes of a report file are the lowercase hex SHA-256 of the **complete
 framed request** followed by stdout. The remaining bytes are that stdout.
-Readers recompute the digest before using a report. A collision in the
+Readers recompute the digest over the current request, including every
+image byte, and the saved stdout. This excludes v2 reports. A collision in the
 filename, a different tool or a misplaced entry can cost a fresh run.
 Writers can replace that slot. All writers must be trusted.
 
 ### Local cost check
 
-On an Apple M5 with the macOS arm64 boot driver, copy each input to a
-private test directory. Warm the driver once without sharing, run one
-writer with an empty slot, then alternate the order of the plain and
-read-only commands over 11 pairs. Compare stdout and check stderr for
-each hit. Times below include startup and compilation. The 12 ms gate
-measures only the part after compilation.
+On an Apple M5 with the macOS arm64 boot driver, copy the
+[small suite](../../tests/example-suite.lyr) and the
+[recursive suite](tests/recursive.lyr) to a private directory as `tiny.lyr`
+and `suite.lyr`. Warm each once without sharing, then run a writer with
+an empty slot (15.19 ms and 96.46 ms respectively). Leave the store alone.
+Apply each edit independently to `suite.lyr`. Alternate the order of the
+plain and read-only commands over 11 pairs per row. Compare stdout and
+check stderr for each hit. Median wall times include startup and compilation.
 
-| S0 input | Writer, once | Plain median | Reader median | Hits |
+| S0 input | Plain | Reader | Reader min–max | Hits |
 | --- | ---: | ---: | ---: | ---: |
-| [Small suite](../../tests/example-suite.lyr) | 16.61 ms | 16.38 ms | 16.73 ms | 0/11 |
-| [Recursive suite](tests/recursive.lyr) | 105.25 ms | 109.62 ms | 21.06 ms | 11/11 |
+| Small | 15.40 ms | 15.01 ms | 14.69–15.69 ms | 0/11 |
+| Recursive, unchanged | 90.48 ms | 15.95 ms | 15.46–16.90 ms | 11/11 |
+| Unused `write x` changed to `write (x + 3)` | 88.67 ms | 15.82 ms | 15.13–16.55 ms | 11/11 |
+| Live `x + x` changed to `x * 2` | 91.42 ms | 90.53 ms | 87.57–99.82 ms | 0/11 |
 
 The reader still builds the image. The short suite shows the cost of a
 miss. Both passes of `lyr ci check --jobs 4` passed 546 cases locally
@@ -71,9 +95,10 @@ saving for compute-heavy suites, with no measured saving for this CI task.
 
 ## Which functions matter
 
-Plain S0 file and label suites run in B0. File checks use the exact expanded
-unit fed to C0. Label checks reconstruct it from the captured rows and require
-the same compiled image, including after a local hit. The driver excludes
+Publication covers plain S0 file and label suites run in B0. File checks
+use the exact expanded unit fed to C0. Label checks reconstruct it from
+the captured rows and require the same compiled image, including after a
+local hit. The writer excludes
 `main` and `suite_` anywhere in user input to keep runner calls private.
 This can reject a comment or title. It sends the offset and byte count of
 the trusted runtime as two little-endian words before the expanded source.
@@ -85,23 +110,26 @@ or stack observation. It disables leaf copying and follows calls and tail
 calls from `main` with [C0's reachability pass](../bootstrap/c0/core/emit.lyr).
 It answers `P` only if all marked functions are unreachable. Even an untaken
 arm counts. An effect in a value or overload without a single function entry
-prevents reuse. Review the filter alongside [primitive dispatch](../bootstrap/c0/core/expressions.lyr)
-when adding a primitive.
+prevents publication. Review the filter alongside
+[primitive dispatch](../bootstrap/c0/core/expressions.lyr) when adding a primitive.
 
-The saved value is the whole report for the selected cases. Editing an
-unused function still changes the request. Mixed label targets, snapshots
-over 1 MiB, binaries, native suites, `--linked`, instrumentation and mutation
-runs execute normally. External tools inherit no cache option.
+The saved value is the whole report for the selected cases. Mixed label
+targets, snapshots over 1 MiB, binaries, native suites, `--linked`,
+instrumentation and mutation runs execute normally. External tools
+inherit no cache option.
 
 The [dependent model](../../tests/dependent/cache_results.lyr) derives purity
 by composition, permits an unused definition to lack a purity proof, proves
 replay for equal inputs and preserves the current writer when reusing a
-module. It assumes a complete classification of callees,
+module. `image_replay` transports the result and unchanged state across
+different sources given equal compiled images and equal runner inputs.
+It assumes a complete classification of callees,
 the runner contract and the
 [key and payload correspondence](shared_cache.md#what-a-cache-hit-must-establish).
 It does not verify C0 or the filter. The [native replay](tests/inline_results.lyr)
-checks two workspaces, swapped entries, live and dead effects, stack
-observation, changed inputs and rejected proof premises.
+checks two workspaces, edits across a library boundary, a function spanning
+two read windows, swapped entries, live and dead effects, stack observation,
+changed inputs and rejected proof premises.
 
 ```sh
 lyr check --dependent tests/dependent/cache_results.lyr

@@ -24,7 +24,11 @@ let result_proof : u32 -> u32 -> u32 :=
     let _     := edit work leaf "(same : y = x)" "(same : x = x)";
     let _     := refuses driver work args "error[E37]";
     let _     := save path model;
-    let _     := edit work leaf "unused (local f, external read_state)"
+    let _     := edit work leaf "image : compile src = compile dst"
+      "image : compile src = compile src";
+    let _ := refuses driver work args "error[E38]";
+    let _ := save path model;
+    let _ := edit work leaf "unused (local f, external read_state)"
       "sequence (local f, external read_state)";
     let _   := refuses driver work args "error[E38]";
     let bad := "let bad := | (s : nat) : s = s + 1 -> observed (leaf (|";
@@ -47,10 +51,34 @@ let check_results : u32 -> u32 -> u32 :=
     let _      := compare_reports driver writer reader a b;
     let args   := "\ttest\t//app:spec";
     let _      := prints writer a args success_report;
-    let (shown, hit) := answered reader b args 0;
-    let _ := ensure (is shown success_report) "The cached label report changed.\n";
-    let _ := reports hit "Restored  test result";
+    let _      := library_results reader b args;
     swapped_reports store reader a
+  )
+
+// The suite sees answer through a re-export. Adding lines to an unused
+// library body leaves its image alone. Editing a transitive callee must
+// expose the new failure, even with a passing report in the directory.
+let library_results : u32 -> u32 -> bytes -> u32 :=
+  | reader dir args -> (
+    let lib   := "shared/constant.lyr";
+    let _     := restored_report reader dir args;
+    let image := file (under dir ".work/dev/app/spec.b0");
+    let _     := ensure (32769 < length image) "Expected two instruction windows.\n";
+    let _     := edit dir lib "n * 3735928559" "(\n    let k := 2;\n    n * k\n  )";
+    let _     := restored_report reader dir args;
+    let _     := ensure (same image (file (under dir ".work/dev/app/spec.b0")))
+      "The unused library edit changed the image.\n";
+    let _ := edit dir lib "n + 1" "n + 2";
+    let (shown, err) := answered reader dir args 1;
+    let _ := reports shown "expected 42, actual 43";
+    no_replay err "Restored  test result"
+  )
+
+let restored_report : u32 -> u32 -> bytes -> u32 :=
+  | reader dir args -> (
+    let (shown, hit) := answered reader dir args 0;
+    let _ := ensure (is shown success_report) "The cached report changed.\n";
+    reports hit "Restored  test result"
   )
 
 // Put two intact reports with identical stdout in the wrong slots.
@@ -84,9 +112,17 @@ let compare_reports : u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
     let test := "\ttest\tpure.lyr";
     let want := success_report;
     let _    := prints writer a test want;
-    let (report, err) := answered reader b test 0;
-    let _        := ensure (is report want) "The cached report changed.\n";
-    let _        := reports err "Restored  test result";
+    let _    := restored_report reader b test;
+    let _    := edit b "pure.lyr" "write x" "write (x + 3)";
+    let _    := restored_report reader b test;
+    // The compiler still checks a dead body before the lookup.
+    let _ := edit b "pure.lyr" "write (x + 3)" "missing x";
+    let _ := refuses reader b test "error[E19]";
+    let _ := edit b "pure.lyr" "missing x" "write (x + 3)";
+    // The new implementation still passes, but its live instructions differ.
+    let _        := edit b "pure.lyr" "x + x" "x * 2";
+    let _        := executed reader b test;
+    let _        := edit b "pure.lyr" "x * 2" "x + x";
     let _        := prints driver b test want;
     let filtered := literal "/usr/bin/env\tLYREN_TEST_CASE=wraps\t";
     let selected := append filtered reader;
@@ -112,14 +148,33 @@ let result_workspace : u32 -> bytes -> u32 :=
     let add := "b0),\nprofile (name:=\"fast\",backend:=x64_linux (),optimize:=true)";
     let _   := edit dir ".config.lyr" "let env.std.build.(b0,"
       "let env.core.bool.(true)\nlet env.std.build.(x64_linux, b0,";
-    let _   := edit dir ".config.lyr" "b0)" add;
-    let _   := edit dir "app/.config.lyr" "binary, external" "suite, binary, external";
-    let _   := edit dir "app/.config.lyr" "[run]" "[run, suite (name := \"spec\")]";
-    let src := file (literal "lyren/build/tests/recursive.lyr");
-    let _   := save (under dir "pure.lyr")     src;
-    let _   := save (under dir "app/spec.lyr") src;
+    let _ := edit dir ".config.lyr" "b0)" add;
+    let _ := edit dir "app/.config.lyr" "binary, external" "suite, binary, external";
+    let targets := "[run, suite (name := \"spec\", deps := [facade])]";
+    let _       := edit dir "app/.config.lyr" "[run]" targets;
+    let src     := file (literal "lyren/build/tests/recursive.lyr");
+    let _       := save (under dir "pure.lyr") src;
+    let _       := save (under dir "app/spec.lyr") (large_steps src);
+    let _       := edit dir "app/spec.lyr" "let via"
+      "let env.deps.shared.facade.(answer)\n\nlet via";
+    let _ := edit dir "app/spec.lyr" "| it \"wraps\""
+      "  | expect (answer 0) to_be 42\n\n  | it \"wraps\"";
     dir
   )
+
+// Stretch the generated suite_step across the 32 KiB record window.
+let large_steps : u32 -> u32 :=
+  | src -> (
+    let at    := text_at (buffer src) "  | it \"wraps\"" 0;
+    let row   := literal "    | expect (double 2) to_be 4\n";
+    let steps := more_steps row 8;
+    cat (slice src 0 at) steps (slice src at (length src))
+  )
+
+let more_steps : u32 -> u32 -> u32 :=
+  | rows n -> match n with
+    | 0 -> rows
+    | _ -> more_steps (append rows rows) (n - 1)
 
 let compare_modules : u32 -> u32 -> u32 -> u32 -> u32 :=
   | writer reader a b -> (
@@ -162,7 +217,8 @@ let effectful_result : u32 -> u32 -> u32 -> u32 :=
     let args := "\ttest\tpure.lyr";
     let (expected, _) := answered writer dir args 0;
     let (got, err)    := answered reader dir args 0;
-    let _   := reports got "A";
+    // The earlier edit is now reachable, so the write emits 65 + 3.
+    let _   := reports got "Dok should double";
     let _   := ensure (same got expected) "Changed output of a test with I/O.\n";
     let _   := no_replay err "Restored  test result";
     let mem := "let env.s0.mem.(slack)\nlet env.s0.io";

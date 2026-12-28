@@ -12,7 +12,7 @@ let test_product : planning -> u32 -> u32 -> u32 -> u32 -> u32 :=
     let dev  := literal "dev";
     match mode with
       | 84 when 0 < result_directory 0 -> (
-        // Even a local hit needs the actual input, including every library.
+        // Certification needs the actual input, including every library.
         // Take it from the build snapshot, never by reopening a source.
         let path := artifact (dir, target, dev, output_mode mode);
         let (image, input) := build_changed path planned source plan target its_bytes [];
@@ -38,7 +38,9 @@ let suite_material := (
   | label_rows
 )
 
-let report_key := new (u32, u32, u32, u32)
+// The source witnesses purity on publication. Only the reachable program
+// and the runner inputs determine which executions can share that proof.
+let report_key := new (u32, u32, u32)
 
 let plain_test : u32 -> u32 -> u32 :=
   | image cases -> (let _ := test_output image cases; 0)
@@ -51,37 +53,87 @@ let tested_suite : u32 -> u32 -> u32 -> suite_material -> u32 :=
       | _ when input = 0 -> plain_test image cases
       | _ when 1048576 < length input -> plain_test image cases
       | store -> (
-        let key  := report_key (target, input, image, cases);
-        let hint := cache_key target input cases;
+        let key  := report_key (target, image, cases);
+        let hint := report_hint key;
         let path := cat store (literal "/report-") hint;
         let data := read_slot (buffer path) (image_limit + 64);
         let hit  := match length data with
           | n when 64 < n -> verified_image (report_request key) data
           | _             -> 0;
         match hit with
-          | 0 -> fresh_report path key source
+          | 0 -> fresh_report path key source input
           | _ -> (let _ := note "Restored  test result\n"; out hit)
       )
   )
+
+// C0's shake has already followed calls and tail calls from main. Each
+// retained function ends at its sole Return. Fold their stamps in image
+// order, including the runtime, call operands and any copied leaf code.
+// Cycles need no recursive hashing. Keep only two stamps across windows.
+let body_stamps := new ((u32, u32), (u32, u32))
+
+let report_hint : report_key -> u32 :=
+  | (report_key (target, image, cases)) -> (
+    let n := length_only image;
+    match n with
+      | _ when n < 4           -> cache_key target image cases
+      | _ when 0 < (n - 4) % 5 -> cache_key target image cases
+      | _ -> (
+        let at     := window_at (image + 4) 16 4;
+        let header := load_word (scratch 0) at;
+        let first  := body_stamps (hash_length (header, (1, 1)), (1, 1));
+        let sum    := stamp_bodies (image + 8) (n - 4) first;
+        literal (key_bytes sum target cases)
+      )
+  )
+
+// Read whole five-byte instructions, including when one body spans many
+// windows of the record store. Bind the final segment even if empty.
+let stamp_bodies : u32 -> u32 -> body_stamps -> (u32, u32) :=
+  | at n state -> match n with
+    | 0 -> finish_stamp state
+    | _ -> (
+      let k    := chunk (n, 32765);
+      let i    := window_at at 16 k;
+      let next := stamp_code (scratch 0) i (i + k) state;
+      stamp_bodies (at + k) (n - k) next
+    )
+
+let stamp_code : bytes -> u32 -> u32 -> body_stamps -> body_stamps :=
+  | b i end state -> match i with
+    | _ when i = end -> state
+    | _ -> (
+      let body_stamps (prior, current) := state;
+      let op   := get (b, i);
+      let arg  := load_word b (i + 1);
+      let body := hash_length (arg, hash_length (op, current));
+      let next := body_stamps (prior, body);
+      match op with
+        | 15 -> stamp_code b (i + 5) end (body_stamps (finish_stamp next, (1, 1)))
+        | _  -> stamp_code b (i + 5) end next
+    )
+
+let finish_stamp : body_stamps -> (u32, u32) :=
+  | (body_stamps (prior, (x, y))) -> hash_length (y, hash_length (x, prior))
 
 // The short filename is only a hint. Bind the full framed request and
 // stdout together in one SHA-256 operation. A collision costs a miss.
 // An empty slot never needs a digest or a compiler pass on a reader.
 let report_request : report_key -> u32 :=
-  | (report_key (target, input, image, cases)) -> (
+  | (report_key (target, image, cases)) -> (
     let tools := [
       tool "suite_key", tool suite_tool, tool interfaces_tool, tool "c0_wide",
       ..runner_tools 0
     ];
-    let fields := own_tools [target, input, image, cases, ..tools];
-    with_fields (literal "lyren-s0-test-v2\x00") fields
+    let fields := own_tools [target, image, cases, ..tools];
+    with_fields (literal "lyren-s0-test-v3\x00") fields
   )
 
 // Run first. Time is only an admission policy, never evidence of purity.
 // Keep cheap tests off disk and pay for analysis only on a slow success.
-let fresh_report : u32 -> report_key -> suite_material -> u32 :=
-  | path key source -> (
-    let report_key (_, input, image, cases) := key;
+let fresh_report : u32 -> report_key -> suite_material -> u32 -> u32 :=
+  | path key source input -> (
+    let report_key (_, image, cases) := key;
     let (_, access) := cache_options 0;
     let publish := match access with
       | use_shared (_, writer) -> writer
