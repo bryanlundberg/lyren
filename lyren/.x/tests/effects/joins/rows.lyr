@@ -123,7 +123,7 @@ let same_input := (
     checker := next,
     verdict := accept,
   ),
-  execute := (status := pass, trace := ("x",), native := pending),
+  execute := (status := pass, trace := ("x",), native := pass),
 )
 
 // The written row admits both arms, and neither has to have it.
@@ -262,4 +262,279 @@ let reordered_without_log := (
     at := (line := 20, text := ": () -> result u8 u8"),
     message := "Handling failure leaves the logging effect of the other arm.",
   ),
+)
+
+// Dynamic index into an inferred array of higher-order functions with pure and
+// logging callbacks.
+let same_input_dynamic := (
+  id := "EFF.JOIN.069",
+  source := raw """
+    let calm : u8 -> u8 :=
+      | x -> x + 10
+
+    let loud : u8 -> u8 / log :=
+      | x -> (
+        log "x";
+        x + 20
+      )
+
+    let a : (u8 -> u8 / log) -> u8 :=
+      | _ -> 2
+
+    let b : (u8 -> u8 / log) -> u8 / log :=
+      | f -> f 1
+
+    let run_at : fin 2 -> (u8 -> u8 / log) -> u8 / log :=
+      | i cb -> (
+        let fs := [a, b];
+        fs[i] cb
+      )
+
+    let main : () -> (u8, u8, u8, u8) / log :=
+      | () -> (run_at 0 calm, run_at 0 loud, run_at 1 calm, run_at 1 loud)
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (status := pass, value := "(2, 2, 11, 21)", native := pass),
+)
+
+// Even calling the pure element with a pure callback charges the joined row.
+let same_input_pure_rejected := (
+  id := "EFF.JOIN.070",
+  source := raw """
+    let calm : u8 -> u8 :=
+      | x -> x + 10
+
+    let a : (u8 -> u8 / log) -> u8 :=
+      | _ -> 2
+
+    let b : (u8 -> u8 / log) -> u8 / log :=
+      | f -> f 1
+
+    let main : () -> u8 :=
+      | () -> (
+        let fs := [a, b];
+        fs[0] calm
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := effect,
+    at := (line := 10, text := ": () -> u8"),
+    message := "The joined higher-order array element logs.",
+  ),
+)
+
+// Match arms join higher-order functions with widened effect rows.
+let same_input_match := (
+  id := "EFF.JOIN.071",
+  source := raw """
+    let loud : u8 -> u8 / log :=
+      | x -> (
+        log "x";
+        x
+      )
+
+    let a : (u8 -> u8 / log) -> u8 :=
+      | _ -> 2
+
+    let b : (u8 -> u8 / log) -> u8 / log :=
+      | f -> f 1
+
+    let pick :=
+      | (flag : bool) -> match flag with
+        | true  -> a
+        | false -> b
+
+    let main : () -> (u8, u8) / log :=
+      | () -> (pick true loud, pick false loud)
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (status := pass, value := "(2, 1)", native := pass),
+)
+
+// Failing higher-order array elements unwind defer cleanup in order.
+let same_input_fail_cleanup := (
+  id := "EFF.JOIN.072",
+  source := raw """
+    let boom : u8 -> u8 / fail u32 :=
+      | x -> fail (u32 x + 100)
+
+    let calm : u8 -> u8 :=
+      | x -> x + 5
+
+    let a : (u8 -> u8 / fail u32) -> u8 :=
+      | _ -> 2
+
+    let b : (u8 -> u8 / fail u32) -> u8 / log, fail u32 :=
+      | f -> (
+        let _ := with defer
+          log "inner";
+        f 7
+      )
+
+    let run_at : fin 2 -> (u8 -> u8 / fail u32) -> result u8 u32 / log :=
+      | i cb -> (
+        let fs := [a, b];
+        with attempt
+          let _ := with defer
+            log "outer"
+          fs[i] cb
+      )
+
+    let main : () -> (result u8 u32, result u8 u32, result u8 u32) / log :=
+      | () -> (run_at 0 boom, run_at 1 calm, run_at 1 boom)
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (
+    status := pass,
+    trace := ("outer", "inner", "outer", "inner", "outer"),
+    native := pass,
+  ),
+)
+
+// Unhandled failure in a joined higher-order array is rejected even at index 0.
+let same_input_fail_unhandled := (
+  id := "EFF.JOIN.073",
+  source := raw """
+    let boom : u8 -> u8 / fail u32 :=
+      | x -> fail (u32 x + 100)
+
+    let a : (u8 -> u8 / fail u32) -> u8 :=
+      | _ -> 2
+
+    let b : (u8 -> u8 / fail u32) -> u8 / fail u32 :=
+      | f -> f 7
+
+    let main : () -> u8 :=
+      | () -> (
+        let fs := [a, b];
+        fs[0] boom
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := effect,
+    at := (line := 10, text := ": () -> u8"),
+    message := "The joined higher-order array element can fail.",
+  ),
+)
+
+// Owning arguments passed to joined higher-order array elements drop cleanly.
+let same_input_owned_arg := (
+  id := "EFF.JOIN.074",
+  source := raw """
+    let read_box : box u32 -> u32 / log :=
+      | x -> (
+        log "box";
+        match x with
+          | box n -> n + 1
+      )
+
+    let drop_box : box u32 -> u32 :=
+      | _ -> 9
+
+    let a : (box u32 -> u32 / log) -> box u32 -> u32 :=
+      | _ _ -> 2
+
+    let b : (box u32 -> u32 / log) -> box u32 -> u32 / log :=
+      | f x -> f x
+
+    let main : () -> (u32, u32, u32) / log, alloc, fail oom :=
+      | () -> (
+        let fs := [a, b];
+        (fs[0] read_box (box 10), fs[1] drop_box (box 20), fs[1] read_box (box 30))
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (
+    status := pass,
+    value := "(2, 9, 31)",
+    drops := ("a", "drop_box", "read_box"),
+    destroys := ("box", "box", "box"),
+    native := pass,
+    heap := "3",
+  ),
+)
+
+// A callback capturing more than three words fits the widened place when passed to fs[i].
+let same_input_captured_callback := (
+  id := "EFF.JOIN.075",
+  source := raw """
+    let a : (u8 -> u8 / log) -> u8 :=
+      | _ -> 2
+
+    let b : (u8 -> u8 / log) -> u8 / log :=
+      | f -> f 1
+
+    let main : () -> u8 / log :=
+      | () -> (
+        let c1 : u8 := 1;
+        let c2 : u8 := 2;
+        let c3 : u8 := 3;
+        let c4 : u8 := 4;
+        let fs := [a, b];
+        fs[1] (
+          | x -> (
+            log "cap";
+            x + c1 + c2 + c3 + c4
+          )
+        )
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (status := pass, value := "11", native := pass),
+)
+
+// Higher-order functions with widened effect rows work in an inferred tuple.
+let same_input_tuple := (
+  id := "EFF.JOIN.076",
+  source := raw """
+    let loud : u8 -> u8 / log :=
+      | x -> (
+        log "x";
+        x
+      )
+
+    let a : (u8 -> u8 / log) -> u8 :=
+      | _ -> 2
+
+    let b : (u8 -> u8 / log) -> u8 / log :=
+      | f -> f 1
+
+    let main : () -> (u8, u8) / log :=
+      | () -> (
+        let (f, g) := (a, b);
+        (f loud, g loud)
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (status := pass, value := "(2, 1)", native := pass),
 )
