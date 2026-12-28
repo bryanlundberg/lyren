@@ -19,10 +19,10 @@ let main : u32 -> u32 :=
     let b       := alloc syntax_parse_size;
     let out     := alloc 4096;
     let cases   := holes_cases b out 0;
-    let _       := check_require "holes" (cases = 30) "expected 30 cases";
+    let _       := check_require "holes" (cases = 34) "expected 34 cases";
     let layouts := holes_layouts b out 0;
     let _       := check_require "holes" (layouts = 2) "expected 2 layouts";
-    check_put "holes: 30 cases, 2 layouts at a fixed point\n"
+    check_put "holes: 34 cases, 2 layouts at a fixed point\n"
   )
 
 let holes_cases : bytes -> bytes -> u32 -> u32 :=
@@ -151,6 +151,43 @@ let holes_malformed_case : u32 -> (bytes, bytes, parse_status, bytes) :=
       "block_malformed",
       "let s := \"\"\"\n  a ${\"b\xff\"} c\n  \"\"\"\nlet g := 2", recovers, check_join
         "(unit (let s (app (error \"\"\"\n  a ${\"b\xff) (error \"} c\n  \"\"\")))"
+        " (let g 2))"
+    )
+    | _  -> holes_failed_case i
+
+// A literal in a hole that fails ends an error token right after it, as a
+// malformed byte does, and the hole reads on, so the literal around it still
+// ends at its own closing line or quote: a multiline string short of its
+// closing indentation, also after raw and in a hole of an ordinary string,
+// and a run of three quotes on one line. The lexer before this rule ended the
+// outer literal where the inner one failed, and the closing line of an outer
+// multiline string then opened a string that swallowed let g := 2.
+let holes_failed_case : u32 -> (bytes, bytes, parse_status, bytes) :=
+  | i -> match i with
+    | 30 -> (
+      "block_indent",
+      "let s := \"\"\"\n  ${f \"\"\"\n x\n    \"\"\"}\n  \"\"\"\nlet g := 2", recovers,
+      check_join (check_join
+        "(unit (let s (app (error \"\"\"\n  ${f \"\"\"\n x\n    \"\"\")"
+        " (error }\n  \"\"\")))") " (let g 2))"
+    )
+    | 31 -> (
+      "block_raw",
+      "let s := \"\"\"\n  ${raw \"\"\"\n x\n    \"\"\"}\n  \"\"\"\nlet g := 2",
+      recovers, check_join (check_join
+        "(unit (let s (app (error \"\"\"\n  ${raw \"\"\"\n x\n    \"\"\")"
+        " (error }\n  \"\"\")))") " (let g 2))"
+    )
+    | 32 -> (
+      "block_run", "let s := \"\"\"\n  a ${f \"\"\"x\"\"\"} b\n  \"\"\"\nlet g := 2",
+      recovers, check_join (check_join
+        "(unit (let s (app (error \"\"\"\n  a ${f \"\"\") (error x\"\"\")"
+        " (error } b\n  \"\"\")))") " (let g 2))"
+    )
+    | 33 -> (
+      "line_indent", "let s := \"${f \"\"\"\n x\n    \"\"\"}\"\nlet g := 2", recovers,
+      check_join
+        "(unit (let s (app (error \"${f \"\"\"\n x\n    \"\"\") (error }\")))"
         " (let g 2))"
     )
     | _  -> ("", "", recovers, "")

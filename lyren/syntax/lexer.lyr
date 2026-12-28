@@ -287,9 +287,7 @@ let lex_hole : bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
           lex_hole b (lex_comment_end b i n) n nested
         | 34 -> (
           let (kind, end) := lex_quote b i n cooked;
-          match kind with
-            | 4 -> (token_error, end)
-            | _ -> lex_hole b end n nested
+          lex_hole b (lex_embedded b kind end) n nested
         )
         | 39 -> (
           let (_, end) := lex_char b (i + 1) n;
@@ -297,14 +295,25 @@ let lex_hole : bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
         )
         | _ when lex_letter c     -> (
           let (kind, end) := lex_word b i (lex_name_end b (i + 1)) n;
-          match kind with
-            | 4 -> (token_error, end)
-            | _ -> lex_hole b end n nested
+          lex_hole b (lex_embedded b kind end) n nested
         )
         | _ when lex_line_break c -> (hole_open, i)
         | _ when 127 < c -> lex_hole b (lex_scalar_end b i) n nested
         | _              -> lex_hole b (i + 1) n nested
     )
+
+// Where a hole reads on after an embedded literal that ends at end. One that
+// failed, such as a multiline string short of its closing indentation, ends an
+// error token from register 36 right after it, as a malformed byte does, so the
+// hole and the literal around it still end where their own delimiters say and
+// the declaration after them keeps its tree.
+let lex_embedded : bytes -> u32 -> u32 -> u32 :=
+  | b kind end -> match kind with
+    | 4 -> (
+      let _ := add_token b token_error (load_word b 36) end;
+      store_word b 36 end
+    )
+    | _ -> end
 
 let lex_quotes_end : bytes -> u32 -> u32 :=
   | b i -> match source_byte b i with

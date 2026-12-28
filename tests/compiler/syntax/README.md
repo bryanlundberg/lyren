@@ -290,7 +290,7 @@ clauses on lines of their own, the guard `0<x<10` spaces its chain, and
 
 ## Holes
 
-[holes.lyr](holes.lyr) pins 30 located trees written from rule 17 of the
+[holes.lyr](holes.lyr) pins 34 located trees written from rule 17 of the
 [syntax library](../../../lyren/syntax/README.md), in a process of its
 own. The rule cases come from [lyren/.x/tests](../../../lyren/.x/tests/): R220 renders
 `(+ 1 2)` in a hole, R212 a pipeline, R221 nests a literal with a hole of
@@ -313,8 +313,12 @@ at the line break in such a hole, after LF and after CRLF: the string is
 an error in the hole, `(app f (error "b))` before `(missing close@23)`.
 Two more hide the closing brace behind a line comment, after `x` and
 right after `${`, and recover the same way with the comment as trivia.
-The last puts `ff` in a string in such a hole: the literal is two error
-tokens that end at its closing line, and `(let g 2)` follows.
+One puts `ff` in a string in such a hole: the literal is two error
+tokens that end at its closing line, and `(let g 2)` follows. The last four
+put a literal that fails into a hole: a multiline string short of its
+closing indentation, also after `raw` and in a hole of an ordinary string,
+and a run of three quotes on one line. Each ends an error token right
+after it, the hole reads on, and `(let g 2)` follows.
 The lexer before these rules made each literal an error token up to its
 open hole or string, the comment's end or the `ff`, and its closing run
 opened a string that swallowed `let g := 2`. None of them may be laid
@@ -325,7 +329,7 @@ around it.
 Copies of the library that read strings as leaves, laid out a clause list in a hole
 or let a match in a hole break its group each failed one of these checks. The
 runner compares the summary line with [holes.out](holes.out),
-`holes: 30 cases, 2 layouts at a fixed point`. The step budget and
+`holes: 34 cases, 2 layouts at a fixed point`. The step budget and
 the token limit of holes run with the other [limits](#limits) in their own process.
 
 [edits.lyr](edits.lyr) follows `syntax_edit` at the tree level, without the
