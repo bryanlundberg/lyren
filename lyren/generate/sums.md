@@ -91,10 +91,11 @@ let assoc :=
   runs. Before that, a part whose type shows before it runs, a numeral, a text literal,
   `true`, `false`, a local, a conversion, a field of a local, a full call of a function
   without type parameters, whose callee is typed before its arguments run, or a tuple of
-  these, as `(two (), 3)`, tells the parameter that its written type is. The call still
-  runs once, where it stands. One that tells its type only once it runs, as a call of
-  `same : a -> a` in `node (leaf, (same (u32 2), 3), leaf)`, leaves the first `leaf` to
-  guess, which is unsupported `instance` there.
+  these, as `(two (), 3)`, tells the parameter that its written type is, and `some` of
+  one, as `some "x"`, the `v` of a written `option v`. The call still runs once, where
+  it stands. One that tells its type only once it runs, as a call of `same : a -> a` in
+  `node (leaf, (same (u32 2), 3), leaf)`, leaves the first `leaf` to guess, which is
+  unsupported `instance` there.
 - An argument that carries nothing takes, in the same way, what the arguments behind it
   tell before it runs, as `none` in `get none "seven"` for `get : option a -> a -> a`.
   What only a later argument tells otherwise is unsupported `instance`:
