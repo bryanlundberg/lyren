@@ -24,6 +24,7 @@ until the [measurements](optimizations/order.md#measurements) exist.
 | [Program](optimizations/program.md) | Inlining, summaries, profiles, modules |
 | [Machine](optimizations/machine.md) | Selection, registers, frames, layout of code |
 | [JIT](optimizations/jit.md) | Techniques that depend on running code, and their form here |
+| [Rust MIR](optimizations/rust.md) | Rust 1.98.1 pass sites, their conditions and test ideas, and the handoff to LLVM for full LTO |
 
 ## Where Coda stands
 
