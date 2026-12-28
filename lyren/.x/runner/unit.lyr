@@ -1,0 +1,109 @@
+// The unit of a case that imports the library: what lyr exec makes of a program with
+// the same source. records.lyr comes first, then links.lyr, named.lyr and joined.lyr of
+// the driver, which find the imports and leave out what nothing names.
+//
+// The program reads the source and writes the modules of the library that it asks for,
+// each behind its own imports, and then the source. A module that the source closes
+// itself needs no file, and one without a file stays missing, for the parse filter to say
+// so. So the bytes in front of the source are those of the unit without it.
+let env.memory := 5
+
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(alloc, bytes, get, size)
+
+let main : u32 -> u32 :=
+  | _ -> (
+    let _ := initialize_driver 0;
+    out (case_unit (read_fd 0))
+  )
+
+// As in unit.lyr, a row of the table has the path, the source and what closes the module
+// of a file, and a row without a path ends it.
+let case_unit : u32 -> u32 :=
+  | source -> (
+    let none := literal "";
+    let (asked, known) := links_of (buffer source) 0 none none;
+    let table := alloc (12 * (most_modules + 2));
+    let (n, _) := library_rows table 0 (buffer asked) 0 known;
+    let _     := unit_row table n (literal "case.lyr") source none;
+    let unit  := joined_source table;
+    let whole := slice unit (length unit - length source) (length unit);
+    let _     := io_ensure (same whole source) "The unit changes the case.\n";
+    unit
+  )
+
+let most_modules := 300
+
+let library_rows : bytes -> u32 -> bytes -> u32 -> u32 -> (u32, u32) :=
+  | table n lines i known -> match get (lines, i) with
+    | 0 -> (n, known)
+    | _ -> (
+      let end := line_end lines i;
+      let row := match has_line (buffer known) 0 lines i (end - i) with
+        | true  -> (n, known)
+        | false -> library_row table n (record_bytes lines i end) known;
+      let (more, met) := row;
+      library_rows table more lines (end + 1) met
+    )
+
+let library_row : bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | table n module known -> (
+    let met  := cat known module (lf 0);
+    let path := library_file module;
+    match path with
+      | 0 -> (n, met)
+      | _ -> (
+        let source := file path;
+        let none   := literal "";
+        let (asked, own)   := links_of (buffer source) 0 none none;
+        let lines := buffer (in_own_package asked (literal "std"));
+        let (more, others) := library_rows table n lines 0 met;
+        let _ := io_ensure (more < most_modules) "A case asks for too many modules.\n";
+        let close := match length own with
+          | 0 -> header_of module
+          | _ -> none;
+        let _ := unit_row table more path source close;
+        (more + 1, others)
+      )
+  )
+
+let unit_row : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | table n path source close -> (
+    let _ := store_word table (12 * n) path;
+    let _ := store_word table (12 * n + 4) source;
+    store_word table (12 * n + 8) close
+  )
+
+// The file of a module of env.std in the full dialect, by its path or with the name of
+// its directory, or 0.
+let library_file : u32 -> u32 :=
+  | module -> match equal_chunk (buffer module) 0 "std." 0 4 with
+    | false -> 0
+    | true  -> (
+      let leaf   := slashed (buffer (slice module 4 (length module))) 0 (literal "");
+      let suffix := literal ".lyr";
+      let place  := append (literal "lyren/std/next/") leaf;
+      let path   := append place suffix;
+      let nested := cat place (literal "/") (append (basename leaf) suffix);
+      match file_exists path with
+        | true  -> path
+        | false -> match file_exists nested with
+          | true  -> nested
+          | false -> 0
+    )
+
+let slashed : bytes -> u32 -> u32 -> u32 :=
+  | b i path -> (
+    let end  := name_end b i;
+    let more := append path (record_bytes b i end);
+    match get (b, end) with
+      | 0 -> more
+      | _ -> slashed b (end + 1) (append more (literal "/"))
+  )
+
+let name_end : bytes -> u32 -> u32 :=
+  | b i -> match get (b, i) with
+    | 0  -> i
+    | 46 -> i
+    | _  -> name_end b (i + 1)

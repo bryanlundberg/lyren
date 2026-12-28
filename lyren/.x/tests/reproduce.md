@@ -46,22 +46,13 @@ bash .x/join.sh "$d"/{dialect,arena,syntax,terms,faces,substitution,arithmetic}.
   "$d"/{kernel_{glue,ends,uses,calls},calls,uses,numbers,paths,univalence,modules,pairs}.lyr \
   "$d"/{sums,groups,written_rows,check,signatures,declarations,facts,display{_rows,},specialize,executable}.lyr |
   "$work/c0_wide" | "$work/lower" > "$work/dependent"
-chmod 700 "$work"/{cases,replay,matrix,collect,generate,dependent}
+# This one reads files, so the binder and the linker of the boot make it.
+bash .x/join.sh lyren/build/native/records.lyr lyren/cli/{links,named,joined}.lyr \
+  lyren/.x/runner/unit.lyr | "$t/../bind" > "$work/unit.image"
+"$t/../link" < "$work/unit.image" > "$work/library"
+chmod 700 "$work"/{cases,replay,matrix,collect,generate,dependent,library}
 "$work/matrix"
 printf U > "$work/lists"
-# Put the modules of the library that a file imports in front of the unit.
-link() {
-  local module file
-  local import='^let (\{[^}]*\} )?env\.std\.([a-z0-9_.]*[a-z0-9_]).*'
-  for module in $(sed -nE "s/$import/\\2/p" "$1"); do
-    file=lyren/std/next/${module//.//}.lyr
-    test -f "$file" || continue
-    if grep -qxF "let env.module := env.std.$module" "$work/unit"; then continue; fi
-    { cat "$file"; echo; cat "$work/unit"; } > "$work/joined"
-    mv "$work/joined" "$work/unit"
-    link "$file"
-  done
-}
 # An offset counts from the start of the unit. The pairing reads those of the source.
 placed='match($0, /@[0-9]+$/) && n {
   at = substr($0, RSTART + 1)
@@ -80,8 +71,8 @@ while read -r leaf <&3; do
     # A zero octet stands between the source and the recorded run of a case.
     head -z -n 1 "$work/given" | tr -d '\0' > "$work/source"
     tail -z -n +2 "$work/given" > "$work/record"
-    cp "$work/source" "$work/unit"
-    link "$work/source"
+    # What the source imports of the library comes in front of it.
+    "$work/library" < "$work/source" > "$work/unit"
     start=$(($(wc -c < "$work/unit") - $(wc -c < "$work/source")))
     : > "$work/lines"
     printf I | cat - "$work/unit" | "$t/lsp_parse" > "$work/image"
