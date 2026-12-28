@@ -17,7 +17,9 @@ the pages of a request and with the imports of a process. Four programs of
 [looks.lyr](../../darwin/looks.lyr), [only.lyr](../../darwin/only.lyr) and the programs of
 [alone](../../darwin/alone) those for macOS. [streams.lyr](../linux/bound/streams.lyr) has
 those for Windows, and one with other imports is refused. A refusal has to stand alone, with
-no part of a module before it.
+no part of a module before it. Copies of the first function of
+[turns.lyr](programs/turns.lyr) fill the table. The module with 4,040 functions
+in its image must verify. One more function must give `unsupported size`.
 
 ## Tables
 

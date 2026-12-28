@@ -191,7 +191,7 @@ failure comes first.
 No function of an image says how many words it gives back. The lifter follows
 its records to the end, starting with the last function. A call with an
 unknown result stops one path. The [sweep](functions.lyr) records the lowest
-and highest caller that reached such a call for each callee. It uses 4,001
+and highest caller that reached such a call for each callee. It uses 4,041
 rows of the segment table before the measured walk initializes the counts.
 
 When a result becomes known, callers below the callee in number still have
@@ -541,7 +541,7 @@ to them:
 | `malformed image` | The letters in front stand in another order, the number behind `P` is not from 1 to 65536 or has no line feed, the header is wrong, a record is cut off or unknown, or a branch leaves the image |
 | `unsupported import N` | The program calls import N of the table of LRPE, for which the lifter has no blocks for [macOS](#on-macos) or [Windows](#on-windows). A worker of LRP5 has the number from 41 on that it has in LRPE. This is the first line |
 | `unsupported record N` | C0 does not write record N there, or the lifter does not follow it, such as the 1,025th word of a function on the stack, or the 129th where two ways meet. For N = 0 the first 246 records are not the ones that it knows |
-| `unsupported size` | More than 557,056 records, which C0 never writes, or 4,000 functions, or a function with more than 4,000 joins, 4,095 blocks, 16,000 segments or 60,000 values. Also a table of more than 48 imports |
+| `unsupported size` | More than 557,056 records, which C0 never writes, or 4,040 functions, or a function with more than 4,000 joins, 4,095 blocks, 16,000 segments or 60,000 values. Also a table of more than 48 imports |
 
 Each of these is the last line, and the tool ends with status 1. No part of a module
 stands before it.
