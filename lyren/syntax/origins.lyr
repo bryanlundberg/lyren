@@ -1,0 +1,267 @@
+// Where the text of a string literal comes from, after lyren/syntax/text.lyr
+// and lyren/syntax/fragments.lyr. Chapter 14 retains source spans through
+// decoding, R225, so each byte that a fragment writes leads back to the piece
+// of source that wrote it: a scalar written as it is, an escape, or a line
+// break that a multiline string keeps. The other pieces write nothing: the
+// opening quotes with raw before them or the line break after a run, the
+// closing indentation at the start of a line, the spaces of a blank line, the
+// framing line break and the closing quote or line.
+//
+// The pieces of a fragment follow one another without a gap from its start
+// to its stop, so the piece that wrote a byte holds its own first source
+// byte, and that place leads back to the byte. Each query walks the whole
+// fragment by the rules of the decoder, one step per piece, recurs only into
+// itself and allocates nothing. So a fragment that fails anywhere has no
+// pieces, as it has no text, and its failure is the one of syntax_fragment.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes)
+
+// The source from at to next, which writes count bytes of the text from first
+// on, none for a piece that writes nothing. A wrapper costs no instruction of
+// its own, while a sum with a payload of several words would take an arena
+// record for each answer, which the program keeps until it ends.
+let literal_piece := new (at : u32, next : u32, first : u32, count : u32)
+
+// The reason of an answer that names no piece: a byte past the text or a
+// source byte outside the fragment. The others are those of fragments.lyr.
+let origin_beyond := 7
+
+// What a walk looks for: the piece that wrote a byte of the text, counted
+// from the first byte of the fragment, or the piece that holds a source byte.
+let origin_query := (
+  | text_offset   u32
+  | source_offset u32
+)
+
+// The piece that wrote byte k of the text of the fragment from from to stop of
+// the string token from start to end, with the bounds of syntax_fragment.
+// Return fragment_decoded and the piece, origin_beyond and the empty piece at
+// stop after the whole text when no piece wrote k, or why the fragment fails,
+// as syntax_fragment says, and the empty piece where it fails.
+let syntax_origin : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> (u32, literal_piece) :=
+  | b start end from stop k -> origin_walk b start end from stop (text_offset k)
+
+// The piece of the same fragment that holds the source byte at p, answered in
+// the same way.
+let syntax_piece : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> (u32, literal_piece) :=
+  | b start end from stop p -> origin_walk b start end from stop (source_offset p)
+
+// Walk the fragment as syntax_fragment decodes it: an ordinary string inside
+// its quotes, a multiline string by its lines. Bounds that leave the literal
+// fail as they do there.
+let origin_walk :
+  bytes -> u32 -> u32 -> u32 -> u32 -> origin_query -> (u32, literal_piece) :=
+  | b start end from stop query -> (
+    let (mode, quote) := match source_byte b start with
+      | 114 -> (contents_raw, contents_after_prefix b (start + 3))
+      | _   -> (contents_textual, start);
+    let width := contents_run b quote - quote;
+    match width with
+      | _ when from < start          -> (fragment_bounds, origin_empty from 0)
+      | _ when stop < from           -> (fragment_bounds, origin_empty from 0)
+      | _ when end < stop            -> (fragment_bounds, origin_empty from 0)
+      | _ when source_length b < end -> (fragment_bounds, origin_empty from 0)
+      | _ when width < 3 -> origin_quoted b start end quote from stop mode query
+      | _                -> origin_block b start end quote width from stop mode query
+  )
+
+// The piece from at to at, which holds no byte, with the text from first on.
+let origin_empty : u32 -> u32 -> literal_piece :=
+  | at first -> literal_piece (at := at, next := at, first := first, count := 0)
+
+// The pieces of an ordinary string: its opening quote with raw and the spaces
+// before it, the scalars and escapes inside, and its closing quote.
+let origin_quoted :
+  bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> origin_query ->
+    (u32, literal_piece) :=
+  | b start end quote from stop mode query -> (
+    let at := match from with
+      | _ when from = start -> quote + 1
+      | _                   -> from;
+    let until := match stop with
+      | _ when stop = end -> end - 1
+      | _                 -> stop;
+    let opening := origin_seen query (origin_beyond, origin_empty 0 0) from at 0 0;
+    let (reason, failed, length, found) := origin_text b at until mode query 0 opening;
+    origin_answer query found reason failed until stop length
+  )
+
+// The piece from at to next, which writes count bytes of the text from first
+// on, when it is the one sought, else what the walk found before: origin_beyond
+// until a piece answers. An empty piece holds no source byte, and one that
+// writes nothing no byte of the text.
+let origin_seen :
+  origin_query -> (u32, literal_piece) -> u32 -> u32 -> u32 -> u32 ->
+    (u32, literal_piece) :=
+  | query found at next first count -> (
+    let held := match query with
+      | text_offset k   -> k - first < count
+      | source_offset p -> p - at < next - at;
+    match held with
+      | true  -> (
+        fragment_decoded,
+        literal_piece (at := at, next := next, first := first, count := count)
+      )
+      | false -> found
+  )
+
+// The scalars and escapes from i up to until, which write the text from
+// length on. Return why the text stopped and where, its length then and what
+// the walk found.
+let origin_text :
+  bytes -> u32 -> u32 -> u32 -> origin_query -> u32 -> (u32, literal_piece) ->
+    (u32, u32, u32, (u32, literal_piece)) :=
+  | b i until mode query length found -> match i with
+    | _ when i < until -> (
+      let (next, count) := origin_scalar b i mode;
+      match next with
+        | 0 -> (origin_failure b i, i, length, found)
+        | _ -> (
+          let seen := origin_seen query found i next length count;
+          origin_text b next until mode query (length + count) seen
+        )
+    )
+    | _                -> (fragment_decoded, i, length, found)
+
+// The piece of text at i, a scalar as it is or an escape, with the offset
+// after it and how many bytes it writes, or zeros where the text fails: at a
+// byte outside valid UTF-8, an escape that text rejects or a hole. These are
+// the choices of contents_scan in text.lyr, one piece at a time.
+let origin_scalar : bytes -> u32 -> u32 -> (u32, u32) :=
+  | b i mode -> match source_byte b i with
+    | c when 127 < c -> (
+      let next := contents_sequence_end b i;
+      match next with
+        | _ when next = i -> (0, 0)
+        | _               -> (next, next - i)
+    )
+    | _ when mode = contents_raw          -> (i + 1, 1)
+    | 36 when source_byte b (i + 1) = 123 -> (0, 0)
+    | 92 -> origin_escape b i
+    | _  -> (i + 1, 1)
+
+// An escape writes the byte that it names, or its scalar as UTF-8, as
+// contents_escape reads it.
+let origin_escape : bytes -> u32 -> (u32, u32) :=
+  | b i -> (
+    let e := source_byte b (i + 1);
+    match e with
+      | _ when contents_simple e < 256 -> (i + 2, 1)
+      | 117 when source_byte b (i + 2) = 123 -> (
+        let (next, scalar) := contents_hex b (i + 3) 0 0;
+        match next with
+          | 0 -> (0, 0)
+          | _ -> (next, origin_width scalar)
+      )
+      | _                                    -> (0, 0)
+  )
+
+// The bytes that contents_scalar writes for a scalar.
+let origin_width : u32 -> u32 :=
+  | x -> match true with
+    | _ when x < 128   -> 1
+    | _ when x < 2048  -> 2
+    | _ when x < 65536 -> 3
+    | _                -> 4
+
+// Why the text fails at i, told by its first byte as fragment_text tells it.
+let origin_failure : bytes -> u32 -> u32 :=
+  | b i -> match source_byte b i with
+    | 36 -> fragment_hole
+    | 92 -> fragment_escape
+    | _  -> fragment_malformed
+
+// The answer after the last piece of text, at until. The piece from there to
+// stop writes nothing: the closing quote or line, or nothing before a hole.
+let origin_answer :
+  origin_query -> (u32, literal_piece) -> u32 -> u32 -> u32 -> u32 -> u32 ->
+    (u32, literal_piece) :=
+  | query found reason failed until stop length -> match reason with
+    | _ when reason = fragment_decoded -> (
+      let (seen, piece) := origin_seen query found until stop length 0;
+      match seen with
+        | _ when seen = fragment_decoded -> (seen, piece)
+        | _                              -> (origin_beyond, origin_empty stop length)
+    )
+    | _                                -> (reason, origin_empty failed 0)
+
+// The pieces of a multiline string: its opening run with the line break after
+// it, its lines, each with the closing indentation first and its line break
+// last, and its closing line.
+let origin_block :
+  bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> origin_query ->
+    (u32, literal_piece) :=
+  | b start end quote width from stop mode query -> (
+    let opening := quote + width;
+    let body    := match source_byte b opening with
+      | 13 -> opening + 2
+      | _  -> opening + 1;
+    let run   := end - width;
+    let close := contents_close b run;
+    let (at, place) := match from with
+      | _ when from = start -> (body, at_line_start)
+      | _                   -> (from, after_hole);
+    let until := match stop with
+      | _ when stop = end -> close
+      | _                 -> stop;
+    let opened := origin_seen query (origin_beyond, origin_empty 0 0) from at 0 0;
+    let (reason, failed, length, found) :=
+      origin_lines b at until close (run - close) mode place query 0 opened;
+    origin_answer query found reason failed until stop length
+  )
+
+// The lines from at up to stop, the start of a hole or the closing line at
+// close, whose indentation is width bytes. A line that starts here writes
+// nothing for the closing indentation, which it must start with, and a blank
+// line nothing for its spaces. Its line break writes its own bytes, CR and LF
+// or LF alone, unless it is the framing one before the closing line.
+let origin_lines :
+  bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> line_place -> origin_query -> u32 ->
+    (u32, literal_piece) -> (u32, u32, u32, (u32, literal_piece)) :=
+  | b at stop close width mode place query length found -> match at with
+    | _ when at < stop -> (
+      let lf   := fragment_break b at stop;
+      let last := match lf with
+        | _ when lf = stop -> stop
+        | _                -> contents_stop b at lf;
+      let text := origin_line_text b at last lf stop close width place;
+      match text with
+        | 0 -> (fragment_indent, at, length, found)
+        | _ -> (
+          let lead := origin_seen query found at text length 0;
+          let (reason, failed, written, seen) :=
+            origin_text b text last mode query length lead;
+          match reason with
+            | 0 when lf = stop -> (fragment_decoded, stop, written, seen)
+            | 0 -> (
+              let next  := lf + 1;
+              let kept  := origin_kept lf close (next - last);
+              let ended := origin_seen query seen last next written kept;
+              let total := written + kept;
+              origin_lines b next stop close width mode at_line_start query total ended
+            )
+            | _ -> (reason, failed, written, seen)
+        )
+    )
+    | _                -> (fragment_decoded, at, length, found)
+
+// Where the text of the line from at starts: right there after a hole, past
+// the closing indentation at the start of a line, or at last, where the text
+// of a blank line ends. Zero for a line short of the closing indentation.
+let origin_line_text :
+  bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> line_place -> u32 :=
+  | b at last lf stop close width place -> match place with
+    | after_hole    -> at
+    | at_line_start -> match at with
+      | _ when fragment_blank b at last lf stop   -> last
+      | _ when contents_prefixed b at close width -> at + width
+      | _                                         -> 0
+
+// The bytes that the line break from its text to the line feed at lf writes:
+// all of them, unless it ends the last content line before the closing line
+// at close, as contents_break decides.
+let origin_kept : u32 -> u32 -> u32 -> u32 :=
+  | lf close spelled -> match lf with
+    | _ when lf + 1 < close -> spelled
+    | _                     -> 0

@@ -1,0 +1,541 @@
+// The origins of the text of string literals from lyren/syntax/origins.lyr.
+// Each case was written from the literal rules of lyren/.x/spec/03-syntax.md
+// and chapter 14 before the walk ran: a source, the literal in it, one of its
+// fragments, the pieces of that fragment in order and its text. A piece is
+// its span and the bytes that it writes, so 2-8/1 is the escape of R225's
+// "a\u{41}", which writes one byte of the text. The program asks for the
+// piece at every source byte of the fragment and for the origin of every
+// byte of its text, which must give the listed pieces, and nothing past
+// them. Drawn literals then check the walk against the decoder: the pieces
+// of each fragment follow one another, the text of each written alone is
+// what syntax_fragment writes there, and a fragment that fails gives the
+// reason and the offset of syntax_fragment.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.io.(write)
+let env.s0.mem.(alloc, bytes, get, put, size)
+
+let main : u32 -> u32 :=
+  | _ -> (
+    let b        := alloc syntax_parse_size;
+    let out      := alloc 32776;
+    let alone    := alloc 64;
+    let cases    := origins_cases b out 0;
+    let _        := check_require "origins" (cases = 17) "expected 17 cases";
+    let refusals := origins_refusals b out 0;
+    let _        := check_require "origins" (refusals = 8) "expected 8 refusals";
+    let (literals, pieces, refused) := origins_drawn b out alone 500 3 0 0 0;
+    let _ := origins_long b;
+    let _ := check_put "origins: 17 cases, 8 refusals, ";
+    let _ := check_count literals;
+    let _ := check_put " drawn literals with ";
+    let _ := check_count pieces;
+    let _ := check_put " pieces and ";
+    let _ := check_count refused;
+    check_put " refused fragments, 10000 scalars and 3000 lines\n"
+  )
+
+let origins_cases : bytes -> bytes -> u32 -> u32 :=
+  | b out i -> (
+    let (id, source, depth, fragment, listed, text) := origins_case i;
+    match size id with
+      | 0 -> i
+      | _ -> (
+        let root    := syntax_parse_text b source;
+        let _       := check_require id (syntax_complete b) "recovered";
+        let literal := origins_literal b (first_child b root) depth;
+        let _       := check_require id (node_kind b literal = tree_string) "no string";
+        let start   := node_start b literal;
+        let end     := node_end   b literal;
+        let hole    := first_child b literal;
+        let (from, stop) := origins_bounds b literal start hole fragment;
+        let _ := reset_output out;
+        let (reason, _) := syntax_fragment b out start end from stop;
+        let _ := check_require id (reason = fragment_decoded) "the fragment fails";
+        let _ := check_require id (check_holds out text (size text)) "the text differs";
+        let (last, length) := origins_listed b id start end from stop listed 0 from 0;
+        let _ := check_require id (last = stop) "the pieces end before the fragment";
+        let _ := check_require id (length = size text) "the pieces write too much";
+        let _ := origins_past b id start end from stop length;
+        origins_cases b out (i + 1)
+      )
+  )
+
+// A literal written from the rules: its id, its source, how many holes deep it
+// stands, which fragment, the pieces of that fragment and its text.
+let origins_case : u32 -> (bytes, bytes, u32, u32, bytes, bytes) :=
+  | i -> match i with
+    | 0 -> ("R225", "\"a\\u{41}\"", 0, 0, "0-1/0 1-2/1 2-8/1 8-9/0", "aA")
+    | 1 -> (
+      "scalars", "\"\xc3\xa9\\u{1F600}\\u{20AC}\"", 0, 0,
+      "0-1/0 1-3/2 3-12/4 12-20/3 20-21/0", "\xc3\xa9\xf0\x9f\x98\x80\xe2\x82\xac"
+    )
+    | 2 -> (
+      "escapes", "\"\\t\\\\\\\"\\$\"", 0, 0, "0-1/0 1-3/1 3-5/1 5-7/1 7-9/1 9-10/0",
+      "\t\\\"$"
+    )
+    | 3 -> (
+      "R214", "raw \"\\n${x}\"", 0, 0,
+      "0-5/0 5-6/1 6-7/1 7-8/1 8-9/1 9-10/1 10-11/1 11-12/0", "\\n${x}"
+    )
+    | 4 -> ("R216", "\"\"", 0, 0, "0-1/0 1-2/0", "")
+    | _ -> origins_block_case i
+
+// Multiline strings: the opening run with its line break, the closing
+// indentation at the start of each line, the spaces of a blank line, the
+// framing line break and the closing line write nothing, while CR and LF of an
+// inner line break write themselves. A longer run lets three quotes be text,
+// and a raw string keeps its backslash.
+let origins_block_case : u32 -> (bytes, bytes, u32, u32, bytes, bytes) :=
+  | i -> match i with
+    | 5 -> (
+      "R215", "\"\"\"\n  a\n    b\n  \"\"\"", 0, 0,
+      "0-4/0 4-6/0 6-7/1 7-8/1 8-10/0 10-11/1 11-12/1 12-13/1 13-14/0 14-19/0",
+      "a\n  b"
+    )
+    | 6 -> (
+      "crlf", "\"\"\"\r\n  a\r\n\r\n  b\r\n  \"\"\"", 0, 0,
+      "0-5/0 5-7/0 7-8/1 8-10/2 10-12/2 12-14/0 14-15/1 15-17/0 17-22/0",
+      "a\r\n\r\nb"
+    )
+    | 7 -> (
+      "blank", "\"\"\"\n  a\n   \n  b\n  \"\"\"", 0, 0,
+      "0-4/0 4-6/0 6-7/1 7-8/1 8-11/0 11-12/1 12-14/0 14-15/1 15-16/0 16-21/0",
+      "a\n\nb"
+    )
+    | 8 -> (
+      "R218", "\"\"\"\"\n  a\"\"\"b\n  \"\"\"\"", 0, 0,
+      "0-5/0 5-7/0 7-8/1 8-9/1 9-10/1 10-11/1 11-12/1 12-13/0 13-19/0", "a\"\"\"b"
+    )
+    | 9 -> (
+      "raw_block", "raw \"\"\"\n  x\\y\n  \"\"\"", 0, 0,
+      "0-8/0 8-10/0 10-11/1 11-12/1 12-13/1 13-14/0 14-19/0", "x\\y"
+    )
+    | _ -> origins_holes_case i
+
+// Fragments between holes: the four of a title, where the text after a hole
+// goes on with its line, the empty one between two holes, and both sides of a
+// hole that holds a multiline string, whose own fragment the case reads one
+// hole deep.
+let origins_holes_case : u32 -> (bytes, bytes, u32, u32, bytes, bytes) :=
+  | i -> (
+    let title    := "\"\"\"\n  ${id}: ${name}\n    law ${law}\n  \"\"\"";
+    let embedded := "\"a${\"\"\"\n  b\n  \"\"\"}c\"";
+    match i with
+      | 10 -> ("title_0", title, 0, 0, "0-4/0 4-6/0",     "")
+      | 11 -> ("title_1", title, 0, 1, "11-12/1 12-13/1", ": ")
+      | 12 -> (
+        "title_2", title, 0, 2,
+        "20-21/1 21-23/0 23-24/1 24-25/1 25-26/1 26-27/1 27-28/1 28-29/1", "\n  law "
+      )
+      | 13 -> ("title_3", title, 0, 3, "35-36/0 36-41/0", "")
+      | 14 -> ("adjacent", "\"${a}${b}\"", 0, 1, "", "")
+      | 15 -> ("outer", embedded, 0, 1, "18-19/1 19-20/0", "c")
+      | 16 -> ("inner", embedded, 1, 0, "4-8/0 8-10/0 10-11/1 11-12/0 12-17/0", "b")
+      | _  -> ("", "", 0, 0, "", "")
+  )
+
+// The literal depth holes below this one, each the expression of the first
+// hole of the one above.
+let origins_literal : bytes -> u32 -> u32 -> u32 :=
+  | b literal depth -> match depth with
+    | 0 -> literal
+    | _ -> origins_literal b (first_child b (first_child b literal)) (depth - 1)
+
+// The bounds of a fragment: from the start of the literal or the end of the
+// hole before it to the start of the next hole or the end of the literal.
+let origins_bounds : bytes -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | b literal from hole fragment -> match hole with
+    | 0 -> (from, node_end b literal)
+    | _ -> match fragment with
+      | 0 -> (from, node_start b hole)
+      | _ -> (
+        let next := next_sibling b hole;
+        origins_bounds b literal (node_end b hole) next (fragment - 1)
+      )
+
+// Check the pieces listed from i of the list on, the first of them from at
+// and with its text from first on. Return where the last one ends and how
+// long the text is.
+let origins_listed :
+  bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> bytes -> u32 -> u32 -> u32 ->
+    (u32, u32) :=
+  | b id start end from stop listed i at first -> match i with
+    | _ when i < size listed -> (
+      let (low, dash)   := origins_number listed i 0;
+      let (high, slash) := origins_number listed (dash + 1) 0;
+      let (count, gap)  := origins_number listed (slash + 1) 0;
+      let _      := check_require id (low = at) "a gap before a piece";
+      let places := origins_places b start end from stop low high first count low;
+      let _      := check_require id places "a source byte leads elsewhere";
+      let led    := origins_bytes b start end from stop low high first count first;
+      let _      := check_require id led "a byte of the text leads elsewhere";
+      origins_listed b id start end from stop listed (gap + 1) high (first + count)
+    )
+    | _                      -> (at, first)
+
+let origins_number : bytes -> u32 -> u32 -> (u32, u32) :=
+  | text i value -> match i with
+    | _ when i = size text -> (value, i)
+    | _ when get (text, i) - 48 < 10 ->
+      origins_number text (i + 1) (value * 10 + get (text, i) - 48)
+    | _                              -> (value, i)
+
+// Whether each source byte from p up to high leads to the piece from low to
+// high, which writes count bytes from first on.
+let origins_places :
+  bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> bool :=
+  | b start end from stop low high first count p -> match p with
+    | _ when p < high -> (
+      let found := syntax_piece b start end from stop p;
+      match origins_is found low high first count with
+        | true  -> origins_places b start end from stop low high first count (p + 1)
+        | false -> false
+    )
+    | _               -> true
+
+// Whether each byte of the text from k on that the same piece writes leads
+// back to it.
+let origins_bytes :
+  bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> bool :=
+  | b start end from stop low high first count k -> match k with
+    | _ when k < first + count -> (
+      let found := syntax_origin b start end from stop k;
+      match origins_is found low high first count with
+        | true  -> origins_bytes b start end from stop low high first count (k + 1)
+        | false -> false
+    )
+    | _                        -> true
+
+// Whether an answer names the piece from low to high that writes count bytes
+// from first on.
+let origins_is : (u32, literal_piece) -> u32 -> u32 -> u32 -> u32 -> bool :=
+  | (reason, literal_piece (at := at, next := next, first := written, count := length))
+    low high first count -> match true with
+    | _ when opposite (reason = fragment_decoded) -> false
+    | _ when opposite (at = low)        -> false
+    | _ when opposite (next = high)     -> false
+    | _ when opposite (written = first) -> false
+    | _                                 -> length = count
+
+// Past the pieces nothing answers: neither the byte after the text nor the
+// source byte at the stop or the one before the start.
+let origins_past : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b id start end from stop length -> (
+    let after  := syntax_origin b start end from stop length;
+    let _      := check_require id (origins_beyond after length) "a byte past the text";
+    let ending := syntax_piece b start end from stop stop;
+    let _      := check_require id (origins_beyond ending length) "the source at stop";
+    let before := syntax_piece b start end from stop (from - 1);
+    check_require id (origins_beyond before length) "the source before the start"
+  )
+
+// Whether an answer names no piece, after a text of length bytes.
+let origins_beyond : (u32, literal_piece) -> u32 -> bool :=
+  | (reason, literal_piece (first := total, ..)) length -> match reason with
+    | _ when reason = origin_beyond -> total = length
+    | _                             -> false
+
+let origins_refusals : bytes -> bytes -> u32 -> u32 :=
+  | b out i -> (
+    let (id, source, from, stop, past, failure, place) := origins_refusal i;
+    match size id with
+      | 0 -> i
+      | _ -> (
+        let _   := syntax_parse_text b source;
+        let end := size source + past;
+        let _   := reset_output out;
+        let (reason, at) := syntax_fragment b out 0 end from stop;
+        let _ := check_require id (reason = failure) "the decoder gives another reason";
+        let _ := check_require id (at     = place)   "the decoder fails elsewhere";
+        let by_text  := syntax_origin b 0 end from stop 0;
+        let _        := check_require id (origins_refuses by_text reason at) "text";
+        let by_place := syntax_piece b 0 end from stop from;
+        let _        := check_require id (origins_refuses by_place reason at) "place";
+        origins_refusals b out (i + 1)
+      )
+  )
+
+// Fragments that the decoder refuses, with their bounds given by hand: an
+// escape after a hole, \x41 before one and a surrogate after one in a
+// multiline string, a stray ff after a hole and a line short of the closing
+// indentation, which the lexer ends early, a hole inside the bounds and bounds
+// that run backwards or past the literal. Neither query finds a piece.
+let origins_refusal : u32 -> (bytes, bytes, u32, u32, u32, u32, u32) :=
+  | i -> match i with
+    | 0 -> ("late_escape", "\"${x}\\q\"",    5, 8, 0, fragment_escape, 5)
+    | 1 -> ("byte_escape", "\"a\\x41${x}\"", 0, 6, 0, fragment_escape, 2)
+    | 2 -> (
+      "surrogate", "\"\"\"\n  ${x} \\u{d800}\n  \"\"\"", 10, 25, 0, fragment_escape, 11
+    )
+    | 3 -> ("malformed", "\"${x}a\xffb\"", 5, 9, 0, fragment_malformed, 6)
+    | 4 -> ("indent", "\"\"\"\n  ${x}\n a\n  \"\"\"", 10, 19, 0, fragment_indent, 11)
+    | 5 -> ("hole",      "\"a${x}b\"", 0, 8, 0, fragment_hole,   2)
+    | 6 -> ("backwards", "\"a${x}b\"", 6, 5, 0, fragment_bounds, 6)
+    | 7 -> ("past",      "\"ab\"",     0, 5, 1, fragment_bounds, 0)
+    | _ -> ("", "", 0, 0, 0, 0, 0)
+
+// Whether an answer fails for the reason and at the place of the decoder.
+let origins_refuses : (u32, literal_piece) -> u32 -> u32 -> bool :=
+  | (why, literal_piece (at := place, next := past, ..)) reason at -> match true with
+    | _ when opposite (why = reason) -> false
+    | _ when opposite (place = at)   -> false
+    | _                              -> past = at
+
+// Draw literals in turn, ordinary, raw and multiline, and check each fragment
+// against the decoder. Return the literals that parse, the pieces of the
+// fragments that decode and the fragments that the decoder refuses.
+let origins_drawn :
+  bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> (u32, u32, u32) :=
+  | b out alone rounds state literals pieces refused -> match rounds with
+    | 0 -> (literals, pieces, refused)
+    | _ -> (
+      let (length, after) := origins_draw b state;
+      let literal := first_child b (syntax_parse b length);
+      let checked := match literal with
+        | _ when opposite (syntax_complete b) -> false
+        | _                                   -> node_kind b literal = tree_string;
+      let (counted, failed) := match checked with
+        | true  -> origins_each b out alone literal
+        | false -> (0, 0);
+      let parsed := match checked with
+        | true  -> literals + 1
+        | false -> literals;
+      let total := pieces + counted;
+      origins_drawn b out alone (rounds - 1) after parsed total (refused + failed)
+    )
+
+let origins_each : bytes -> bytes -> bytes -> u32 -> (u32, u32) :=
+  | b out alone literal -> (
+    let first := first_child b literal;
+    origins_fragments b out alone literal (node_start b literal) first 0 0
+  )
+
+// The fragment from from up to hole, or to the end of the literal once hole
+// is zero, then the rest. Return the pieces and the refused fragments.
+let origins_fragments :
+  bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | b out alone literal from hole pieces refused -> (
+    let stop := match hole with
+      | 0 -> node_end   b literal
+      | _ -> node_start b hole;
+    let (counted, failed) := origins_fragment b out alone literal from stop;
+    let total  := pieces + counted;
+    let turned := refused + failed;
+    match hole with
+      | 0 -> (total, turned)
+      | _ -> origins_fragments b out alone literal (node_end b hole)
+        (next_sibling b hole) total turned
+  )
+
+// A fragment that decodes has pieces that tile it. One that fails has
+// none: both queries give the reason and the offset of the decoder.
+let origins_fragment : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | b out alone literal from stop -> (
+    let start := node_start b literal;
+    let end   := node_end   b literal;
+    let _     := reset_output out;
+    let (reason, at) := syntax_fragment b out start end from stop;
+    match reason with
+      | 0 -> (origins_tiles b out alone start end from stop from 0 0, 0)
+      | _ -> (
+        let by_text  := syntax_origin b start end from stop 0;
+        let by_place := syntax_piece  b start end from stop from;
+        let _ := origins_drawn_require b (origins_refuses by_text  reason at) "text";
+        let _ := origins_drawn_require b (origins_refuses by_place reason at) "place";
+        (0, 1)
+      )
+  )
+
+// The pieces from p up to stop follow one another, the first with the text
+// from first on, which out holds, and the last ends the text. Return how
+// many pieces there are.
+let origins_tiles :
+  bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b out alone start end from stop p first count -> match p with
+    | _ when p < stop -> (
+      let (reason, piece) := syntax_piece b start end from stop p;
+      let literal_piece (at := at, next := next, first := written, count := length) :=
+        piece;
+      let _    := origins_drawn_require b (reason = fragment_decoded) "no piece";
+      let _    := origins_drawn_require b (at = p) "a piece starts before its place";
+      let _    := origins_drawn_require b (written = first) "the text skips a byte";
+      let _    := origins_drawn_require b (p < next) "an empty piece";
+      let held :=
+        origins_alone b out alone start end from stop at next written length;
+      let _ := origins_drawn_require b held "a piece writes other bytes";
+      origins_tiles b out alone start end from stop next (first + length) (count + 1)
+    )
+    | _ -> (
+      let total := output_length out;
+      let _     := origins_drawn_require b (first = total) "the text ends early";
+      let past  := syntax_origin b start end from stop total;
+      let _     := origins_drawn_require b (origins_beyond past total) "a byte past";
+      count
+    )
+
+// What a piece writes, contents_scan of text.lyr writes for it alone, and the
+// fragment holds those bytes where the piece says. Each of them, and each
+// source byte of the piece, leads back to it.
+let origins_alone :
+  bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 ->
+    bool :=
+  | b out alone start end from stop at next written length -> (
+    let mode := match source_byte b start with
+      | 114 -> contents_raw
+      | _   -> contents_textual;
+    let _       := reset_output alone;
+    let scanned := match length with
+      | 0 -> next
+      | _ -> contents_scan b alone at at next mode;
+    let held   := output_start + written;
+    let places := origins_places b start end from stop at next written length at;
+    let led    := origins_bytes  b start end from stop at next written length written;
+    match true with
+      | _ when opposite (scanned = next)               -> false
+      | _ when opposite (output_length alone = length) -> false
+      | _ when output_length out < written + length    -> false
+      | _ when opposite places -> false
+      | _ when opposite led    -> false
+      | _ -> check_bytes out alone held output_start (held + length)
+  )
+
+let origins_drawn_require : bytes -> bool -> bytes -> u32 :=
+  | b ok what -> match ok with
+    | true  -> 0
+    | false -> origins_drawn_fail b what
+
+let origins_drawn_fail : bytes -> bytes -> u32 :=
+  | b what -> (
+    let _ := check_span b syntax_source_base (syntax_source_base + source_length b);
+    let _ := write 10;
+    check_fail "drawn" what
+  )
+
+// Write a drawn literal into the source: ordinary, raw or multiline by the
+// state, with up to nine pieces or three lines under a closing line of two
+// spaces. Return its length and the next state.
+let origins_draw : bytes -> u32 -> (u32, u32) :=
+  | b state -> (
+    let mode := state % 3;
+    let next := origins_next state;
+    match mode with
+      | 2 -> (
+        let opened := place_text b "\"\"\"\n" 0;
+        let (at, after) := origins_draw_lines b (1 + state / 3 % 3) opened next;
+        (place_text b "  \"\"\"" at, after)
+      )
+      | _ -> (
+        let opening := match mode with
+          | 1 -> "raw \""
+          | _ -> "\"";
+        let opened := place_text b opening 0;
+        let (at, after) := origins_draw_pieces b mode (state / 3 % 10) opened next;
+        (place_text b "\"" at, after)
+      )
+  )
+
+// One line in four is blank, up to three spaces alone. The others hold the
+// two of the closing line and up to two more, then up to four pieces. One
+// line break in four is CRLF.
+let origins_draw_lines : bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | b count at state -> match count with
+    | 0 -> (at, state)
+    | _ -> (
+      let blank  := state % 4 = 0;
+      let spaces := match blank with
+        | true  -> state / 4 % 4
+        | false -> 2 + state / 4 % 3;
+      let lead := origins_spaces b at spaces;
+      let next := origins_next state;
+      let (ahead, after) := match blank with
+        | true  -> (lead, next)
+        | false -> origins_draw_pieces b 2 (1 + state / 16 % 4) lead next;
+      let eol := match state / 64 % 4 with
+        | 0 -> "\r\n"
+        | _ -> "\n";
+      origins_draw_lines b (count - 1) (place_text b eol ahead) after
+    )
+
+let origins_spaces : bytes -> u32 -> u32 -> u32 :=
+  | b at count -> match count with
+    | 0 -> at
+    | _ -> origins_spaces b (place_text b " " at) (count - 1)
+
+let origins_draw_pieces : bytes -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | b mode count at state -> match count with
+    | 0 -> (at, state)
+    | _ -> (
+      let piece := origins_drawn_piece state mode;
+      let ahead := place_text b (origins_spelling piece) at;
+      origins_draw_pieces b mode (count - 1) ahead (origins_next state)
+    )
+
+let origins_next : u32 -> u32 :=
+  | state -> (state * 75 + 74) % 65537
+
+// One piece in eight is an escape that text rejects and one in eight a hole.
+// A raw string, which an escaped quote would close, takes a in its place.
+let origins_drawn_piece : u32 -> u32 -> u32 :=
+  | state mode -> (
+    let piece := match state % 8 with
+      | 0 -> 17 + state / 8 % 3
+      | 1 -> 15 + state / 8 % 2
+      | _ -> state / 8 % 15;
+    match mode with
+      | 1 when piece = 6 -> 0
+      | _                -> piece
+  )
+
+let origins_spelling : u32 -> bytes :=
+  | i -> match i with
+    | 0  -> "a"
+    | 1  -> "Z9"
+    | 2  -> " "
+    | 3  -> "\\n"
+    | 4  -> "\\t"
+    | 5  -> "\\\\"
+    | 6  -> "\\\""
+    | 7  -> "\\$"
+    | 8  -> "\\u{e9}"
+    | 9  -> "\xc3\xa9"
+    | 10 -> "e\xcc\x81"
+    | 11 -> "$"
+    | 12 -> "\\u{1F600}"
+    | 13 -> "\\u{3042}"
+    | 14 -> "\xe3\x81\x82"
+    | 15 -> "${x}"
+    | 16 -> "${f {a}}"
+    | 17 -> "\\q"
+    | 18 -> "\\x41"
+    | _  -> "\\u{d800}"
+
+// Long fragments in constant call depth: the last of 10,000 U+00E9 after a
+// hole, and the last line of 3,000 in a multiline string after one, whose
+// final line break is framing.
+let origins_long : bytes -> u32 :=
+  | b -> (
+    let opened  := place_text b "\"${x}" 0;
+    let filled  := origins_repeat b "\xc3\xa9" opened 10000;
+    let end     := place_text b "\"" filled;
+    let _       := syntax_parse b end;
+    let _       := check_require "scalars" (syntax_complete b) "recovered";
+    let last    := syntax_origin b 0 end 5 end 19999;
+    let _       := check_require "scalars" (origins_is last 20003 20005 19998 2) "last";
+    let quote   := syntax_piece b 0 end 5 end 20005;
+    let _       := check_require "scalars" (origins_is quote 20005 20006 20000 0) "end";
+    let head    := place_text b "\"\"\"\n  ${x}\n" 0;
+    let lines   := origins_repeat b "  \xc3\xa9\xc3\xa9\n" head 3000;
+    let closing := place_text b "  \"\"\"" lines;
+    let _       := syntax_parse b closing;
+    let _       := check_require "lines" (syntax_complete b) "recovered";
+    let scalar  := syntax_origin b 0 closing 10 closing 14999;
+    let _       := check_require "lines" (origins_is scalar 21008 21010 14998 2) "last";
+    let framing := syntax_piece b 0 closing 10 closing 21010;
+    check_require "lines" (origins_is framing 21010 21011 15000 0) "framing"
+  )
+
+let origins_repeat : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b text at count -> match count with
+    | 0 -> at
+    | _ -> origins_repeat b text (place_text b text at) (count - 1)

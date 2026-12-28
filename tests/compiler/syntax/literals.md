@@ -1,14 +1,16 @@
 # Literal tests
 
-Two programs of the [syntax tests](README.md) read string literals that
+Three programs of the [syntax tests](README.md) read string literals that
 the parser lexed. [contents.lyr](contents.lyr) checks
 [text.lyr](../../../lyren/syntax/text.lyr), which reads the contents of a
-literal without holes, and [fragments.lyr](fragments.lyr) checks
+literal without holes, [fragments.lyr](fragments.lyr) checks
 [the fragments](../../../lyren/syntax/literals.md#fragments) of
-lyren/syntax/fragments.lyr, the text between the holes of a literal. The
-[document runner](../document/runner.lyr) builds both from the parser, the
-output buffer and [checks.lyr](checks.lyr), without the layout or the
-observation.
+lyren/syntax/fragments.lyr, the text between the holes of a literal, and
+[origins.lyr](origins.lyr) checks [the origins](../../../lyren/syntax/literals.md#origins)
+of lyren/syntax/origins.lyr, the piece of source behind each byte of that
+text. The [document runner](../document/runner.lyr) builds them from the
+parser, the output buffer and [checks.lyr](checks.lyr), without the layout or
+the observation.
 
 ## Contents
 
@@ -164,6 +166,59 @@ the summary with [fragments.out](fragments.out):
 
 ```text
 fragments: 23 cases, 5 alone, 1 full, 1000 drawn, 752 rendered and 248 rejected, 755 without holes as text.lyr reads them, 2000 holes, 10000 scalars and 3000 lines
+```
+
+## Origins
+
+[origins.lyr](origins.lyr) asks lyren/syntax/origins.lyr for the piece at every
+source byte of a fragment and for the origin of every byte of its text. Each of
+its 17 cases was written from the literal rules of the
+[source profile](../../../lyren/.x/spec/03-syntax.md) and
+[chapter 14](../../../lyren/.x/spec/14-data.md#quotation-and-interpolation)
+before the walk ran, as the pieces of one fragment in order. A piece is its
+span and the bytes that it writes, so R225's `"a\u{41}"` is `0-1/0 1-2/1 2-8/1
+8-9/0`: the quote, `a`, the escape and the closing quote. The program also
+requires the text that syntax_fragment writes, and that nothing answers past
+the pieces, neither the byte after the text nor the source at the stop or
+before the start.
+
+- R225, scalars of two, four and three bytes from U+00E9 written out,
+  `\u{1F600}` and `\u{20AC}`, every simple escape, R214's raw `\n${x}`, whose
+  six bytes each write themselves, and R216's empty string.
+- Multiline strings: R215, whose closing indentation writes nothing on each
+  line while the relative indentation writes itself, CRLF lines with a blank
+  one, whose line breaks write two bytes each, a blank line of three spaces,
+  R218's four quotes around `a"""b` and a raw multiline string.
+- The four fragments of a rule title, where the text after a hole goes on with
+  its line and its line break writes itself, the empty fragment between two
+  holes, and both sides of a hole that holds a multiline string, whose own
+  fragment the case reads one hole deep.
+
+Eight fragments that the decoder refuses, with their bounds given by hand, must
+give the reason and the offset of syntax_fragment to both queries: an escape
+after a hole, `\x41` before one, a surrogate after one in a multiline string, a
+stray `ff` and a line short of the closing indentation, which the lexer ends
+early, a hole inside the bounds and bounds that run backwards or past the
+literal.
+
+A ZX81 generator then draws 500 literals, ordinary, raw and multiline in turn,
+from the pieces of the fragments program and four more, `\u{1F600}`,
+`\u{3042}`, U+3042 written out and a surrogate escape, which text rejects, and
+it checks every fragment against the decoder: the pieces follow one another
+from its start to its stop, each piece written alone by contents_scan of
+text.lyr gives the bytes that syntax_fragment wrote where the piece says, each
+of those bytes and each source byte of the piece leads back to it, and a
+fragment that fails gives the reason and the offset of the decoder. Last, the
+last scalar of 10,000 U+00E9 after a hole and that of the last of 3,000 lines
+answer in constant call depth, and the framing line break after it writes
+nothing. On Apple silicon the program takes 0.05 s. Copies of origins.lyr that
+kept the framing line break, counted three bytes of UTF-8 as four, kept the
+closing indentation or hid a failure behind origin_beyond fail `R215`,
+`scalars`, `R215` and `late_escape`. The runner compares the summary with
+[origins.out](origins.out):
+
+```text
+origins: 17 cases, 8 refusals, 500 drawn literals with 4490 pieces and 135 refused fragments, 10000 scalars and 3000 lines
 ```
 
 ## Characters

@@ -1,12 +1,14 @@
-# Literal contents, fragments and characters
+# Literal contents, fragments, origins and characters
 
-Two files of the [syntax library](README.md) read the text of a literal from
+Three files of the [syntax library](README.md) read the text of a literal from
 its token span. [text.lyr](text.lyr) reads the contents of a string literal
-without holes and the scalar of a [character literal](#characters), and
+without holes and the scalar of a [character literal](#characters),
 [fragments.lyr](fragments.lyr), after text.lyr, the text between the holes of
-a string. Neither needs more than [arena.lyr](arena.lyr), so a unit that holds
-a tree image but no parser can append them.
-[The literal tests](../../tests/compiler/syntax/literals.md) check both.
+a string, and [origins.lyr](origins.lyr), after fragments.lyr, the
+[piece of source](#origins) that wrote each byte of that text. None needs more
+than [arena.lyr](arena.lyr), so a unit that holds a tree image but no parser
+can append them. [The literal tests](../../tests/compiler/syntax/literals.md)
+check all three.
 
 ## Contents
 
@@ -106,6 +108,50 @@ The [reference evaluator](../interpret/) and the [generator](../generate/)
 decode fragments. The [next-dialect checker](../elaborate/) types each hole and
 checks the escapes between the holes itself, so `"${1}\q"` is a literal
 error at its backslash there too.
+
+## Origins
+
+[Chapter 14](../.x/spec/14-data.md#quotation-and-interpolation) retains source
+spans through decoding, and R225 recovers the original tokens after it.
+[origins.lyr](origins.lyr) says which piece of the source of a fragment wrote
+a byte of its text, and which piece holds a byte of that source. A piece is a
+scalar written as it is, an escape, or a line break that a multiline string
+keeps, each of which writes its bytes, or source that writes nothing: the
+opening quotes with `raw` before them or the line break after a run, the
+closing indentation at the start of a line, the spaces of a blank line, the
+framing line break and the closing quote or line. The pieces of a fragment
+follow one another without a gap from its start to its stop.
+
+`syntax_origin b start end from stop k` answers for byte `k` of the text of the
+fragment and `syntax_piece b start end from stop p` for the source byte at `p`,
+both with the bounds of `syntax_fragment`. Each gives a reason and a
+`literal_piece`: the span from `at` to `next`, the offset `first` in the text of
+the first byte that the piece writes and the `count` of those bytes.
+
+| Reason | Piece |
+| --- | --- |
+| `fragment_decoded` | the piece that holds the byte or the place |
+| `origin_beyond` | none does: the empty piece at `stop`, with the length of the text as `first` |
+| a reason of `syntax_fragment` | the fragment fails: the empty piece where it fails |
+
+So R225's `"a\u{41}"` writes `aA`, and its byte 1 comes from the escape from 2
+to 8, which writes one byte from offset 1 on. Each source byte of the escape
+leads back to that piece, and the quote at 0 is a piece that writes nothing. In
+R215's multiline string, which reads `a`, LF, two spaces and `b`, the two spaces
+before `a` write nothing as the closing indentation, the line feed after `a`
+writes byte 1, and the two spaces after the indentation of the next line write
+bytes 2 and 3.
+
+- Offsets in the text count from the first byte of the fragment. A literal
+  without holes has one fragment, so there they are offsets of its contents.
+- Each query walks the whole fragment by the rules of the decoder, one step
+  per piece, and recurs only into itself, so a fragment of 10,000 U+00E9 or of
+  3,000 lines answers in constant call depth. A fragment that fails anywhere
+  has no pieces, as it has no text, and gives the reason and offset of
+  `syntax_fragment`, also for a place before the failure.
+- An answer allocates nothing. A sum with a payload of several words would
+  take an arena record for each answer, which an S0 program keeps until it
+  ends, so the piece is a wrapper of four words and the reason a number.
 
 ## Characters
 

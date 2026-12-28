@@ -36,13 +36,13 @@ Join sources in this order with [join.sh](../../.x/join.sh). Append
 
 A unit that prints no tree can leave out observe.lyr, about 7 KB.
 
-[text.lyr](text.lyr) reads the [contents](#literal-contents) of a string
-literal, [fragments.lyr](fragments.lyr), after text.lyr, the text between its
-holes, [integers.lyr](integers.lyr) the integer that a numeral names,
-[numerals.lyr](numerals.lyr), after integers.lyr, its
-[IEEE bits](numerals.md#ieee-bits), and [decimal.lyr](decimal.lyr), after both, its
-coefficient in a fixed decimal form. Each needs only arena.lyr, so a unit
-that holds a tree image but no parser can append it too.
+[text.lyr](text.lyr) reads the [contents](#literal-contents) of a string literal,
+[fragments.lyr](fragments.lyr), after text.lyr, the text between its holes,
+[origins.lyr](origins.lyr), after fragments.lyr, the source of each byte of that text,
+[integers.lyr](integers.lyr) the integer that a numeral names, [numerals.lyr](numerals.lyr),
+after integers.lyr, its [IEEE bits](numerals.md#ieee-bits), and [decimal.lyr](decimal.lyr),
+after both, its coefficient in a fixed decimal form. Each needs only arena.lyr, so a
+unit that holds a tree image but no parser can append it too.
 
 The filter reads a request byte, then the source, on standard input.
 Request `T` prints `parsed` or `recovered`, then the tree. Request `F`
@@ -617,9 +617,9 @@ reaches the token limit near 104 KB.
 
 ## Literal contents
 
-[literals.md](literals.md) describes how a character literal lexes, how [text.lyr](text.lyr)
-decodes the contents of a string literal and the scalar of a character literal, and how
-[fragments.lyr](fragments.lyr) decodes the text around holes, with the reason and offset of a failure.
+[literals.md](literals.md) describes how a character literal lexes, how [text.lyr](text.lyr) reads the
+contents of a string literal and the scalar of a character, and how [fragments.lyr](fragments.lyr) and
+[origins.lyr](origins.lyr) read the text around holes and the source of each of its bytes, or why not.
 
 ## Numeral values
 
@@ -633,9 +633,9 @@ Declared precedence graphs and ranges with `..` are missing, and only
 the editor's hover asks this library for IEEE bits. The evaluator
 [rounds numerals itself](../interpret/floats.md). The tree keeps a string with
 lines or the raw prefix as one leaf, and a string with holes as one
-token with a child per hole. The editor's hover reads the contents of a
-literal and the scalar of a character, and the evaluator and the generator
-read its fragments. The next-dialect checker types each hole and checks
+token with a child per hole. The editor's hover reads the contents of a literal and the
+scalar of a character, the evaluator and the generator read its fragments, and no tool
+asks for the origins of its text yet. The next-dialect checker types each hole and checks
 the escapes between the holes itself. No checker has the type `char` yet, so a
 character literal stops there as `unsupported expression`. The [recursion
 groups](../elaborate/recursion.md) check the result that a constructor
