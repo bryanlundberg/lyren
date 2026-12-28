@@ -1,0 +1,128 @@
+// The 651 powers of five of env.std.num.lemire, rebuilt with whole numbers of any
+// length as the fast_float library defines them: the highest 128 bits of 5^q from 0
+// on, and below it those of 2^b / 5^-q and one more, for a b that gives 128 bits or
+// more. A line tells how many powers differ.
+let env.std.cmp
+let env.std.num.big
+let env.std.num.big.(big)
+let env.std.num.lemire
+
+let main :=
+  | () -> (
+    let one  := big.of 1;
+    let down := big.of 1;
+    log "powers from 0 to 308: ${from_zero 0 one down} wrong";
+    log "powers from -1 to -342: ${below_zero 1 (big.of 5) (big.of 8)} wrong";
+    u32 0
+  )
+
+// p is 5^q, and past 128 bits d is the power of two that takes it down to them.
+let from_zero :
+  i64 -> big -> big -> u32 / alloc, fail oom, fail zero_divisor, diverge :=
+  | q p d -> match q with
+    | _ when 308 < q -> 0
+    | _ -> (
+      let d    := fitted p d;
+      let top  := power 127;
+      let made := match big.order p top with
+        | cmp.less -> raised p
+        | _ -> (
+          let cut := p |> big.cut d;
+          cut.whole
+        );
+      let five := big.of 5;
+      differs made q + from_zero (q + 1) (p |> big.times five) d
+    )
+
+// The least power of two from d on that brings p below 2^128.
+let fitted : ref big -> big -> big / alloc, fail oom, fail zero_divisor, diverge :=
+  | p d -> (
+    let high  := power 128;
+    let bound := high |> big.times d;
+    match big.order p bound with
+      | cmp.less -> d
+      | _ -> (
+        let two := big.of 2;
+        fitted p (d |> big.times two)
+      )
+  )
+
+// A number below 2^127 times the power of two that brings it from there on.
+let raised : ref big -> big / alloc, fail oom, fail zero_divisor, diverge :=
+  | p -> (
+    let top := power 127;
+    match big.order p top with
+      | cmp.less -> (
+        let two  := big.of 2;
+        let more := p |> big.times two;
+        raised more
+      )
+      | _        -> big.copy p
+  )
+
+// p is 5^n and t the least power of two above it. Down to 5^-27 the quotient has 128
+// bits by itself, and further on it has more and is halved down to them.
+let below_zero :
+  i64 -> big -> big -> u32 / alloc, fail oom, fail zero_divisor, diverge :=
+  | n p t -> match n with
+    | _ when 342 < n -> 0
+    | _ -> (
+      let top  := power 127;
+      let more := match n ≤ 27 with
+        | true  -> t |> big.times top
+        | false -> (
+          let square := t |> big.times t;
+          let all    := power 128;
+          square |> big.times all
+        );
+      let made   := more |> big.cut p;
+      let one    := big.of 1;
+      let made   := halved (made.whole |> big.plus one);
+      let five   := big.of 5;
+      let next   := p |> big.times five;
+      let larger := above next t;
+      differs made (0 - n) + below_zero (n + 1) next larger
+    )
+
+let halved : big -> big / alloc, fail oom, fail zero_divisor, diverge :=
+  | c -> (
+    let high := power 128;
+    match big.order c high with
+      | cmp.less -> c
+      | _ -> (
+        let two := big.of 2;
+        let cut := c |> big.cut two;
+        halved cut.whole
+      )
+  )
+
+// The least power of two from t on above p.
+let above : ref big -> big -> big / alloc, fail oom, fail zero_divisor, diverge :=
+  | p t -> match big.order p t with
+    | cmp.less -> t
+    | _ -> (
+      let two := big.of 2;
+      above p (t |> big.times two)
+    )
+
+let power : u32 -> big / alloc, fail oom :=
+  | n -> (
+    let two := big.of 2;
+    big.power n two
+  )
+
+// 1 where the module has another number for q.
+let differs : ref big -> i64 -> u32 / alloc, fail oom :=
+  | want q -> (
+    let found := lemire.power_of_five q;
+    let upper := big.of_u64 (u64 (found >> 64));
+    let lower := big.of_u64 (u64 (found & 0xffffffffffffffff));
+    let half  := power 64;
+    let made  :=
+      upper
+        |> big.times half
+        |> big.plus lower;
+    match big.order made want with
+      | cmp.equal -> 0
+      | _         -> 1
+  )

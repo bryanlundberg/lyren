@@ -1,0 +1,211 @@
+// env.std.num.lemire: the f64 nearest to w * 10^q for a whole number w of 64 bits.
+// f64.parse reads up to 19 digits of a text into such a w.
+//
+// Where w has at most 53 bits and an f64 holds 10^q or 10^-q, one product or quotient
+// is all that rounds, after William Clinger, "How to Read Floating Point Numbers
+// Accurately", 1990. Else it multiplies w by the upper 128 bits of 5^q, after Michael
+// Eisel and Daniel Lemire: Lemire, "Number Parsing at a Gigabyte per Second", 2021.
+// Noble Mushtak and Lemire proved in "Fast Number Parsing Without Fallback", 2022, that
+// the product is then always enough to round by.
+//
+// The powers are those that the proof is about, which the table of the fast_float
+// library has. 651 of them would be 1,302 words, and an array is filled by code, so this
+// module keeps every 27th and two bits for each power that say by how much the product
+// with a power of five falls short. Only those that texts need most are ready.
+// tests/next/floats/float_table.lyr rebuilds all 651 with whole numbers of any length.
+let env.core.arith.(bits, div, mod)
+let env.core.array.(array)
+let env.core.bool.(false, true)
+let env.core.num.(f64, i64, u32, u64, u128)
+
+// The f64 nearest to w * 10^q, and the even one of two that are as near.
+let {pub} nearest : u64 -> i64 -> f64 :=
+  | w q -> match w with
+    | _ when w ≤ 0x20000000000000 ∧ -22 ≤ q ∧ q ≤ 22 -> short w (u32 ((q + 22) & 63))
+    | 0               -> 0
+    | _ when q < -342 -> 0
+    | _ when 308 < q  -> 1e999
+    | _               -> multiplied w (u32 ((q + 351) & 1023))
+
+// Here at is q + 22: one quotient below 22 and one product from there on.
+let short : u64 -> u32 -> f64 :=
+  | w at -> match at with
+    | _ when at < 22 -> (
+      let i := 22 - at;
+      match i with
+        | _ when i < 23 -> exactly w / tens[i]
+        | _             -> 0
+    )
+    | _ -> (
+      let i := at - 22;
+      match i with
+        | _ when i < 23 -> exactly w * tens[i]
+        | _             -> 0
+    )
+
+// A w of at most 53 bits as a number: below 2^52 it stands in the low bits of
+// 2^52 + w, and from there on in those of 2^53.
+let exactly : u64 -> f64 :=
+  | w when w < 0x10000000000000 -> bits.f64 (w + 0x4330000000000000) - 0x1p52
+  | w -> bits.f64 (w + 0x4320000000000000)
+
+// Here at is q + 351, and w has its highest 1 moved to the top. A second product with
+// the lower half of the power is only needed where the bits that decide are all 1.
+let multiplied : u64 -> u32 -> f64 :=
+  | w at -> (
+    let top   := highest w;
+    let m     := u128 (w << ((63 - top) & 63));
+    let five  := power_at at;
+    let first := m * (five >> 64);
+    let made  := match first >> 64 & 511 with
+      | 511 -> first + (m * (five & 0xffffffffffffffff) >> 64)
+      | _   -> first;
+    rounded at (tens_bits at + u32 (u64 (made >> 127) & 1) + top) made
+  )
+
+// The place of the highest 1 of a w above 0, from the exponent of an f64 that holds
+// the upper bits of w exactly. This takes fewer steps than u64.leading_zeros.
+let highest : u64 -> u32 :=
+  | w when w < 0x10000000000000 -> u32 (bits.u64 (exactly w) >> 52 & 2047) - 1023
+  | w -> u32 (bits.u64 (exactly (w >> 12)) >> 52 & 2047) - 1011
+
+// The product has 127 or 128 bits, and the f64 takes the highest 54 of them: one more
+// than it keeps, to round by. e is the field of the exponent plus 144. A number below
+// the normal ones keeps fewer bits.
+let rounded : u32 -> u32 -> u128 -> f64 :=
+  | at e made -> (
+    let high := u64 (made >> 64);
+    let by   := u32 (high >> 63) + 9;
+    let kept := high >> (by & 63);
+    match e with
+      | _ when e ≤ 81  -> 0
+      | _ when e ≤ 144 -> (
+        let few := kept >> ((145 - e) & 63);
+        bits.f64 ((few + (few & 1)) >> 1)
+      )
+      | _ -> (
+        // Halfway between two numbers the even one wins. w * 10^q can only be exactly
+        // halfway for a q from -4 to 23, which is an at from 347 to 374.
+        let even := match kept & 3 with
+          | 1
+            when u64 (made & 0xffffffffffffffff) ≤ 1
+              ∧ 347 ≤ at
+              ∧ at ≤ 374
+              ∧ (kept << (by & 63) = high) -> kept - 1
+          | _ -> kept;
+        // The highest bit of the digits counts into the exponent, also where rounding
+        // up takes them to 2^53.
+        match (u64 (e - 145 & 4095) << 52) + ((even + (even & 1)) >> 1) with
+          | word when word < 0x7ff0000000000000 -> bits.f64 word
+          | _                                   -> 1e999
+      )
+  )
+
+// floor(q * log2 10) + 1167 for an at of q + 351.
+let tens_bits : u32 -> u32 :=
+  | at -> (at * 217706 + 65706) >> 16
+
+// The upper 128 bits of 5^q for a q from -342 to 308, rounded down from 0 on and up
+// below it, and 0 for any other q. The highest of them is 1.
+let {pub} power_of_five : i64 -> u128 :=
+  | q when -342 ≤ q ∧ q ≤ 308 -> power_at (u32 ((q + 351) & 1023))
+  | _                         -> 0
+
+// The power for an at of q + 351. A q from -27 to 0, as of most texts with a point and
+// more digits than an f64 holds, has its power ready. Every other one is every 27th
+// times a power of five, and two bits of correction.
+let power_at : u32 -> u128 :=
+  | at -> (
+    let i := at - 324;
+    match i with
+      | _ when i < 28 -> (u128 near_uppers[i] << 64) + u128 near_lowers[i]
+      | _             -> rebuilt at
+  )
+
+let rebuilt : u32 -> u128 :=
+  | at -> (
+    let i  := div at 27;
+    let by := mod at 27;
+    match i with
+      | _ when i < 25 ∧ by < 27 -> (
+        let five  := u128 fives[by];
+        let low   := u128 lowers[i] * five;
+        let high  := u128 uppers[i] * five + (low >> 64);
+        let down  := tens_bits at - tens_bits (at - by) - by;
+        let upper := high << ((64 - down) & 127);
+        upper + u128 (u64 (low & 0xffffffffffffffff) >> (down & 63)) + u128 (spare at)
+      )
+      | _                       -> 0
+  )
+
+let spare : u32 -> u64 :=
+  | at -> match at >> 5 with
+    | j when j < 21 -> spares[j] >> ((at & 31) * 2) & 3
+    | _             -> 0
+
+// 10^0 to 10^22, all that an f64 holds exactly.
+let tens : array f64 23 := [
+  1, 1e1, 1e2, 1e3, 1e4, 1e5, 1e6, 1e7, 1e8, 1e9, 1e10, 1e11, 1e12, 1e13, 1e14, 1e15,
+  1e16, 1e17, 1e18, 1e19, 1e20, 1e21, 1e22
+]
+
+// The upper and the lower halves of 5^q in 128 bits for each 27th q from -351 on,
+// rounded down.
+let uppers : array u64 25 := [
+  0x8049a4ac0c5811ae, 0xcf42894a5dce35ea, 0xa76c582338ed2621, 0x873e4f75e2224e68,
+  0xda7f5bf590966848, 0xb080392cc4349dec, 0x8e938662882af53e, 0xe65829b3046b0afa,
+  0xba121a4650e4ddeb, 0x964e858c91ba2655, 0xf2d56790ab41c2a2, 0xc428d05aa4751e4c,
+  0x9e74d1b791e07e48, 0x8000000000000000, 0xcecb8f27f4200f3a, 0xa70c3c40a64e6c51,
+  0x86f0ac99b4e8dafd, 0xda01ee641a708de9, 0xb01ae745b101e9e4, 0x8e41ade9fbebc27d,
+  0xe5d3ef282a242e81, 0xb9a74a0637ce2ee1, 0x95f83d0a1fb69cd9, 0xf24a01a73cf2dccf,
+  0xc3b8358109e84f07,
+]
+
+let lowers : array u64 25 := [
+  0x205b896d777d6278, 0x52064cac828675b9, 0xaf2af2b80af6f24e, 0x5a7744a6e804a291,
+  0xaf39a475506a899e, 0xbd8d794d96aacfb3, 0x547eb47b7282ee9c, 0xcb4a5a3112a5112,
+  0x92f34d62616ce413, 0x3a6a07f8d510f86f, 0xfae27299423fb9c3, 0xaa97e14c3c26b886,
+  0x775ea264cf55347d, 0, 0, 0x999090b65f67d924, 0x69a028bb3ded71a3, 0xe80e6f4820cc9495,
+  0x5ec05dcff72e7f8f, 0x14588f13be847307, 0x8f1668c8a86da5fa, 0x6d953e2bd7173692,
+  0x4abdaf101564f98e, 0xbc633b39673c8cec, 0xa862f80ec4700c8,
+]
+
+// Two bits for each q from -351 on: by how much the product of the nearest 27th power
+// below and a power of five falls short of the power.
+let spares : array u64 21 := [
+  0x11555555440000, 0x1051414005404, 0x5565115040140005, 0x50151151045a5595,
+  0x5456594955550415, 0x111041500144105, 0x401000550041, 0x55a5550000000000,
+  0x1410045965545, 0x5104541455500040, 0x26a6996a9baa6955, 0, 0, 0x9695556400000000,
+  0x5555551554165a65, 0x5554515154454140, 0x5040004404000041, 0x1411155151555455,
+  0x550511054, 0x10010000000040, 0,
+]
+
+let fives : array u64 27 := [
+  1, 5, 25, 125, 625, 3125, 15625, 78125, 390625, 1953125, 9765625, 48828125, 244140625,
+  1220703125, 6103515625, 30517578125, 152587890625, 762939453125, 3814697265625,
+  19073486328125, 95367431640625, 476837158203125, 2384185791015625, 11920928955078125,
+  59604644775390625, 298023223876953125, 1490116119384765625,
+]
+
+// The upper and the lower halves of 5^q in 128 bits for each q from -27 to 0.
+let near_uppers : array u64 28 := [
+  0x9e74d1b791e07e48, 0xc612062576589dda, 0xf79687aed3eec551, 0x9abe14cd44753b52,
+  0xc16d9a0095928a27, 0xf1c90080baf72cb1, 0x971da05074da7bee, 0xbce5086492111aea,
+  0xec1e4a7db69561a5, 0x9392ee8e921d5d07, 0xb877aa3236a4b449, 0xe69594bec44de15b,
+  0x901d7cf73ab0acd9, 0xb424dc35095cd80f, 0xe12e13424bb40e13, 0x8cbccc096f5088cb,
+  0xafebff0bcb24aafe, 0xdbe6fecebdedd5be, 0x89705f4136b4a597, 0xabcc77118461cefc,
+  0xd6bf94d5e57a42bc, 0x8637bd05af6c69b5, 0xa7c5ac471b478423, 0xd1b71758e219652b,
+  0x83126e978d4fdf3b, 0xa3d70a3d70a3d70a, 0xcccccccccccccccc, 0x8000000000000000,
+]
+
+let near_lowers : array u64 28 := [
+  0x775ea264cf55347e, 0x95364afe032a819e, 0x3a83ddbd83f52205, 0xc4926a9672793543,
+  0x75b7053c0f178294, 0x5324c68b12dd6339, 0xd3f6fc16ebca5e04, 0x88f4bb1ca6bcf585,
+  0x2b31e9e3d06c32e6, 0x3aff322e62439fd0, 0x9befeb9fad487c3, 0x4c2ebe687989a9b4,
+  0xf9d37014bf60a11, 0x538484c19ef38c95, 0x2865a5f206b06fba, 0xf93f87b7442e45d4,
+  0xf78f69a51539d749, 0xb573440e5a884d1c, 0x31680a88f8953031, 0xfdc20d2b36ba7c3e,
+  0x3d32907604691b4d, 0xa63f9a49c2c1b110, 0xfcf80dc33721d54, 0xd3c36113404ea4a9,
+  0x645a1cac083126ea, 0x3d70a3d70a3d70a4, 0xcccccccccccccccd, 0x0,
+]
+
+let env.module := env.std.num.lemire
