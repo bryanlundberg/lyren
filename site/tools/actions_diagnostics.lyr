@@ -5,6 +5,7 @@ let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
 let env.s0.io.(write)
 let env.s0.mem.(alloc, bytes, size)
+let env.site.core.messages
 let env.site.core.reports
 let env.site.core.requests
 let env.std.cmp.(same)
@@ -13,8 +14,6 @@ let env.std.io.print.(text, part, decimal)
 let env.std.encoding.json
 let env.std.encoding.json.strings
 let env.std.text.copy.(concat, slice)
-let env.std.text.find.(is_slice)
-let env.std.text.scan.(line_end, next_line, until)
 
 let {pub} warnings : bytes -> u32 :=
   | lines -> (
@@ -109,7 +108,7 @@ let finish : requests.batch -> u32 -> bytes -> bytes -> json.document -> u32 :=
             let _ := text "{\"reply\":{\"ok\":true,\"output\":\"\",\"diagnostics\":[],";
             text "\"fragment\":true}}"
           )
-          | requests.report_problem  -> problem doc lines first (lookup code table 0)
+          | requests.report_problem  -> problem doc lines first (lookup code table)
           | requests.invalid_count   -> write 256
       )
       | false -> unrecognized ()
@@ -141,7 +140,7 @@ let code_of : json.document -> u32 -> bytes :=
 
 let issues : json.document -> bytes -> bytes -> u32 -> u32 -> u32 :=
   | doc table lines at end -> (
-    let _    := issue doc lines at (lookup (code_of doc at) table 0);
+    let _    := issue doc lines at (lookup (code_of doc at) table);
     let next := json.after doc at;
     match next with
       | _ when next = end -> text "]}}"
@@ -158,20 +157,8 @@ let issue : json.document -> bytes -> u32 -> bytes -> u32 :=
     write 125
   )
 
-let lookup : bytes -> bytes -> u32 -> bytes :=
-  | code table at -> match true with
-    | _ when at = size table -> code
-    | _ -> (
-      let end := line_end table at;
-      let tab := until 9 table at;
-      match true with
-        | _ when end < tab + 1 -> lookup code table (next_line table at)
-        | _ when is_slice code table at tab -> (
-          let hint := until 9 table (tab + 1);
-          match true with
-            | _ when hint = tab + 1 -> code
-            | _ when end < hint + 1 -> code
-            | _ -> concat [slice (tab + 1) hint table, ". ", slice (hint + 1) end table]
-        )
-        | _                                 -> lookup code table (next_line table at)
-    )
+let lookup : bytes -> bytes -> bytes :=
+  | code table -> match messages.lookup code table with
+    | messages.use_code -> code
+    | messages.fields (start, tab, stop) ->
+      concat [slice start tab table, ". ", slice (tab + 1) stop table]
