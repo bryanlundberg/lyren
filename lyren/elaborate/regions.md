@@ -67,12 +67,16 @@ that leaves the local arena:
   scope installs it, and [chapter 28](../.x/spec/28-computation.md#handler-values)
   rejects a handler that outlives what its environment lends. The reason is
   `handler`, as in [EFF.HANDLE.161](../.x/tests/effects/handlers/values.lyr).
-  A handler in a product or an option, as `(alloc a, 1)`, is still unsupported.
+  The same holds for a component of a product and for what an option holds, to
+  any depth, as `(alloc a, 1)` and `some (alloc a)` in
+  [EFF.HANDLE.249–251](../.x/tests/effects/handlers/held.lyr), see `lending_kind`
+  in [storage.lyr](storage.lyr). A handler that a clause value captured is still
+  unsupported.
 - A sequence gives the provider of such an arena, which copies and names it, also
-  through another local or from an arm. The reason is `provider`, as in
-  [MEM.ALLOC.582](../.x/tests/ownership/allocation/providers.lyr). So does what a
-  call gives back for such a provider, itself as `same a` or a handler of it as
-  `make a`, since the call brings the provider of its argument.
+  in a pair, through another local or from an arm. The reason is `provider`, as
+  in [MEM.ALLOC.582 and 746](../.x/tests/ownership/allocation/providers.lyr). So
+  does what a call gives back for such a provider, itself as `same a` or a handler
+  of it as `make a`, since the call brings the provider of its argument.
 - `cell.set` or `cell.replace` moves the box into a cell bound before the arena or behind an
   input's loan, also from a clause value that captured the box. The box may
   come from one arm of a match, or from a pattern that takes it out of a

@@ -1,5 +1,6 @@
-// Scopes of a handler alloc p, chapter 25. The scope supplies the storage that
-// its body requests, and regions.lyr tells which arena served a box.
+// Scopes of a handler alloc p, chapter 25, and the providers and handlers that a
+// value keeps. The scope supplies the storage that its body requests, and regions.lyr
+// tells which arena served a box.
 let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
 let env.s0.mem.(bytes)
@@ -32,6 +33,43 @@ let mark_handler : bytes -> u32 -> u32 :=
     let _ := store_word e (made + 8) given;
     ty
   )
+
+// Why a value that lends a local arena may not leave it: it keeps a provider of that
+// arena or a handler alloc p of one.
+let lent_reason : bytes -> u32 -> u32 -> u32 :=
+  | e ty word -> (
+    let t    := resolve e ty;
+    let kind := match lending_kind e t word with
+      | 0     -> type_kind e t
+      | found -> found;
+    match kind with
+      | 31 -> reason_provider
+      | _  -> reason_handler
+  )
+
+// The kind of the provider or the handler of the arena of word that a value of the
+// type t keeps, or zero: t itself, a component of a product or what an option holds,
+// to any depth. Chapter 28 rejects a handler that outlives what its environment
+// lends, also one that no scope installs, wherever the value keeps it.
+let lending_kind : bytes -> u32 -> u32 -> u32 :=
+  | e t word -> match type_kind e t with
+    | 31 when lent_arena e t = word -> 31
+    | 32 when lent_arena e t = word -> 32
+    | 7 when branch e 0             -> ascend e (lending_payload   e t word)
+    | 44 when branch e 0            -> ascend e (lending_component e t word)
+    | _                             -> 0
+
+let lending_payload : bytes -> u32 -> u32 -> u32 :=
+  | e option word -> lending_kind e (resolve e (type_first e option)) word
+
+let lending_component : bytes -> u32 -> u32 -> u32 :=
+  | e product word -> match true with
+    | _ when product = 0 -> 0
+    | _ when opposite (type_kind e product = type_product) -> 0
+    | _ when opposite (elaborate_step e 0)                 -> 0
+    | _ -> match lending_kind e (resolve e (type_first e product)) word with
+      | 0    -> lending_component e (type_second e product) word
+      | kind -> kind
 
 // The body's effects are those of the enclosing computation, except that box
 // marks its type with the region of a local arena or of an input. A scope
