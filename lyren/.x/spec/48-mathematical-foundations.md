@@ -228,6 +228,17 @@ Write `let {name : claim} := value` to register a checked witness. The
 scope of its name governs its use as evidence. Importing the name adds
 no candidate. An ordinary definition requires an explicit reference.
 
+For a dependent proof rule, skip the leading implicit binders of its
+written claim. If the conclusion applies a family, allow registration in
+the module defining that family or the one defining the nominal head of
+its first explicit argument. A declared sum or an opaque type supplies
+such a head. An alias preserves its origin. A variable, a built-in type,
+a structural type or a later argument grants no such right. This check
+precedes insertion in the search list. A path, pair, order or explicit
+function written directly as the claim needs no family owner. See
+[PRF.MOD.042–065](../tests/evidence/units/owners.lyr). The full dialect's
+[canonical dictionaries](18-interfaces.md) have their own ownership rule.
+
 Infer leading implicit parameters from the required conclusion. A tie
 at either stage needs an explicit argument, even if only one rule has
 solvable premises. For a unique registration, solve its premises by the

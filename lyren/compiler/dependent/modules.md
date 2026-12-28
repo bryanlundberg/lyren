@@ -61,6 +61,28 @@ second copy. A local registration and a visible one from another module
 have equal priority. Two declarations with the same spelling in different
 modules count separately. See [PRF.MOD.017–041](../../.x/tests/evidence/units/registered.lyr).
 
+### Who may register a proof
+
+For `let {witness : holds token} := ...`, the module defining `holds`
+and the one declaring the sum or opaque type `token` may register the
+proof. With `holds (box token)` the type owner is the module of `box`.
+For `holds u32` or a rule for every `a`, only the family owner qualifies.
+In a third module, take the braces off the declaration and pass
+`{h := witness}` at the call. See the [paired examples](../../.x/tests/evidence/units/owners.lyr)
+and the [library diagnostic](../../../tests/dependent/library/foreign.lyr).
+
+[The check](evidence.lyr) reads the application written after any
+implicit binders. A transparent family can have reduced to an ordinary
+function type by then. Each name in the application still points to its
+checked value. An import, qualification or direct alias leaves that
+value in the defining module. The end of the last checked module
+separates its values from the current ones, even across
+[requests](requests.md). A violation points to the registered name (E68).
+
+This is a rule for written family applications. It does not recover a
+family from a structurally equal claim, change conversion or settle ties
+between two permitted witnesses.
+
 ## Checked once
 
 `lyr check` proves the modules one after the other, each behind those that it stands
