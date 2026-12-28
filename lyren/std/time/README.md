@@ -237,7 +237,13 @@ days of some spans. [unread.lyr](../../../tests/next/time/unread.lyr) holds text
 are no date. [walk.lyr](../../../tests/next/time/walk.lyr) goes through 400 years in
 steps of 17 days and compares one number for all of them. The
 [suite](spec.lyr) has the cases of the calendar of the bootstrap library, which counted
-days in a `u32` and so had no day before 1970. The
+days in a `u32` and so had no day before 1970. It also has the days of years before
+1000 and before 0, of a year behind a sign, of years a million million years away and
+of the first and the last day of the type, with the numbers of a formula in Python that
+agrees with `datetime` from the year 1 to 9999. `lyr test --mutate //std/time:spec`
+leaves 19 changes of the calendar, none of which changes an answer: the fast and the
+slow way to count give the same day, both sides of 1970 are one formula, three guards
+repeat a test of the caller, and a year of 19 digits has no day in the type. The
 [transcript](../../../tests/next/time/transcript.txt) runs them as native programs, and
 two of them also in the reference evaluator, whose room is too small for the others.
 Then it shows the error for a number in the place of a date. The `time` task of the
