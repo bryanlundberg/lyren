@@ -17,167 +17,6 @@ let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
 let env.s0.mem.(alloc, bytes, get, put)
 
-let numeral_pow2 : u32 -> u32 :=
-  | k -> match k with
-    | 0 -> 1
-    | _ -> 2 * numeral_pow2 (k - 1)
-
-// 10^k for k up to 6, the largest power whose product with a byte and a
-// carry stays within u32.
-let numeral_ten : u32 -> u32 :=
-  | k -> match k with
-    | 0 -> 1
-    | _ -> 10 * numeral_ten (k - 1)
-
-let lesser : u32 -> u32 -> u32 :=
-  | m n -> match m with
-    | _ when m < n -> m
-    | _            -> n
-
-let greater : u32 -> u32 -> u32 :=
-  | m n -> match m with
-    | _ when m < n -> n
-    | _            -> m
-
-// What m has more than n, or zero.
-let excess : u32 -> u32 -> u32 :=
-  | m n -> match m with
-    | _ when n < m -> m - n
-    | _            -> 0
-
-let numeral_clear : bytes -> u32 -> u32 -> u32 :=
-  | x i top -> match i with
-    | _ when i < top -> (
-      let _ := put (x, i, 0);
-      numeral_clear x (i + 1) top
-    )
-    | _              -> i
-
-// x := x * m + carry. Return the carry left past the top byte.
-let numeral_scale : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | x i m carry top -> match i with
-    | _ when i < top -> (
-      let v := get (x, i) * m + carry;
-      let _ := put (x, i, v % 256);
-      numeral_scale x (i + 1) m (v / 256) top
-    )
-    | _              -> carry
-
-let numeral_byte_length : u32 -> u32 -> u32 :=
-  | v count -> match v with
-    | 0 -> count
-    | _ -> numeral_byte_length (v / 2) (count + 1)
-
-// The number of bits up to the highest one set.
-let numeral_length : bytes -> u32 -> u32 :=
-  | x i -> match i with
-    | 0 -> 0
-    | _ -> (
-      let v := get (x, i - 1);
-      match v with
-        | 0 -> numeral_length x (i - 1)
-        | _ -> (i - 1) * 8 + numeral_byte_length v 0
-    )
-
-// Set bit j, which must be clear.
-let numeral_set : bytes -> u32 -> u32 :=
-  | x j -> (
-    let v := get (x, j / 8);
-    put (x, j / 8, v + numeral_pow2 (j % 8))
-  )
-
-// Clear bit j, which must be set.
-let numeral_unset : bytes -> u32 -> u32 :=
-  | x j -> (
-    let v := get (x, j / 8);
-    put (x, j / 8, v - numeral_pow2 (j % 8))
-  )
-
-// Whether bit j, which must be set, is the only one in x. It clears it.
-let numeral_single : bytes -> u32 -> u32 -> bool :=
-  | x j top -> (
-    let _ := numeral_unset x j;
-    numeral_length x top = 0
-  )
-
-// The value of c as a digit in radix 10 or 16, or radix for another byte.
-let numeral_figure : u32 -> u32 -> u32 :=
-  | c radix -> match true with
-    | _ when c - 48 < 10 -> c - 48
-    | _ when radix = 10  -> radix
-    | _ when c - 97 < 6  -> c - 87
-    | _ when c - 65 < 6  -> c - 55
-    | _                  -> radix
-
-// The value of the decimal digits from i, and where they stop. Past a
-// million it stays as it is, so it never wraps: a source has 131,071 bytes,
-// whose digits an exponent that large always outweighs.
-let numeral_digits : bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
-  | b i end value -> match i with
-    | _ when i < end -> (
-      let digit := source_byte b i - 48;
-      match digit with
-        | _ when 9 < digit       -> (i, value)
-        | _ when 1000000 < value -> numeral_digits b (i + 1) end value
-        | _                      -> numeral_digits b (i + 1) end (value * 10 + digit)
-    )
-    | _              -> (i, value)
-
-// The sign of a numeral, which a zero keeps as well.
-let numeral_sign := (
-  | positive
-  | negative
-)
-
-// The sign of the numeral at start, and where the rest of it starts.
-let numeral_sign_at : bytes -> u32 -> (numeral_sign, u32) :=
-  | b start -> match source_byte b start with
-    | 45 -> (negative, start + 1)
-    | _  -> (positive, start)
-
-// The radix of the numeral from start to end, and where its digits start:
-// after 0x in radix 16.
-let numeral_radix : bytes -> u32 -> u32 -> (u32, u32) :=
-  | b start end -> match source_byte b start with
-    | 48 when start + 2 < end -> match source_byte b (start + 1) with
-      | 120 -> (16, start + 2)
-      | _   -> (10, start)
-    | _                       -> (10, start)
-
-// An exponent at i after e or E, or in radix 16 after p or P. Return where
-// it stops and how many places it moves the value up and down. Without
-// one, return i itself and no move.
-let numeral_exponent : bytes -> u32 -> u32 -> u32 -> (u32, u32, u32) :=
-  | b i end radix -> (
-    let mark := match radix with
-      | 16 -> 112
-      | _  -> 101;
-    let c := source_byte b i;
-    match c with
-      | _ when c = mark      -> numeral_moves b i end
-      | _ when c = mark - 32 -> numeral_moves b i end
-      | _                    -> (i, 0, 0)
-  )
-
-// The exponent whose mark is at i: an optional sign and at least one
-// decimal digit.
-let numeral_moves : bytes -> u32 -> u32 -> (u32, u32, u32) :=
-  | b i end -> (
-    let next := i + 1;
-    let sign := match next with
-      | _ when next < end -> source_byte b next
-      | _                 -> 0;
-    let first := match sign with
-      | 43 -> i + 2
-      | 45 -> i + 2
-      | _  -> next;
-    let (stop, value) := numeral_digits b first end 0;
-    match sign with
-      | _ when stop = first -> (i,    0,     0)
-      | 45 -> (stop, 0,     value)
-      | _  -> (stop, value, 0)
-  )
-
 // What a numeral is: an integer whose bits are counted, at most 65535, a
 // larger one, a value with a fraction, or no numeral that this file reads.
 // They also answer whether an integer is in the range of a type.
@@ -198,123 +37,69 @@ let numeral_most_tens   := 77
 // Any larger integer is out of range up to this width and undecided past it.
 let numeral_sure_width := 256
 
-// The bytes that hold any integer of k decimal digits, as 10^k < 2^(10k / 3).
-let numeral_digit_bytes : u32 -> u32 :=
-  | k -> k * 5 / 12 + 2
+// The sign of a numeral, which a zero keeps as well.
+let numeral_sign := (
+  | positive
+  | negative
+)
+
+// Whether a fixed integer holds negative values, by two's complement.
+let signedness := (
+  | signed
+  | unsigned
+)
 
 // A buffer for the integer of any numeral.
 let numeral_buffer : u32 -> bytes :=
   | _ -> alloc (numeral_digit_bytes numeral_most_digits)
 
-// Where the digits from i in radix 10 or 16 stop, and their one point, or
-// point itself when they have none.
-let numeral_extent : bytes -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
-  | b i end radix point -> (
-    let c := source_byte b i;
-    match true with
-      | _ when i = end -> (i, point)
-      | _ when numeral_figure c radix < radix ->
-        numeral_extent b (i + 1) end radix point
-      | _ when point < end -> (i, point)
-      | _ when c = 46      -> numeral_extent b (i + 1) end radix i
-      | _                  -> (i, point)
+// The bytes that hold any integer of k decimal digits, as 10^k < 2^(10k / 3).
+let numeral_digit_bytes : u32 -> u32 :=
+  | k -> k * 5 / 12 + 2
+
+// Whether the numeral from start to end names an integer that a fixed
+// integer of width bits holds, signed by two's complement or unsigned, as
+// lyren/.x/spec/14-data.md checks a literal: its sign counts before the
+// range, so -128 is in range at a signed width of 8 and 128 is not, and no
+// value is ever truncated. A width outside 1 to 65535, a malformed numeral
+// or an integer past the bounds above at a width past 256 is numeral_unread,
+// which decides nothing. Only bits are counted, so a width of 65535 needs no
+// power of two as wide.
+let numeral_integer : bytes -> bytes -> u32 -> u32 -> u32 -> signedness -> u32 :=
+  | b x start end width form -> (
+    let (sign, first) := numeral_sign_at b start;
+    let (found, bits, single) := numeral_size b x first end;
+    let most := match form with
+      | signed   -> signed_most sign width single
+      | unsigned -> unsigned_most sign width;
+    match found with
+      | _ when 65534 < width - 1          -> numeral_unread
+      | 0 when most < bits                -> numeral_out_of_range
+      | 1 when numeral_sure_width < width -> numeral_unread
+      | _                                 -> found
   )
 
-// The first digit from i to stop that is not zero, or stop.
-let numeral_leading : bytes -> u32 -> u32 -> u32 :=
-  | b i stop -> match i with
-    | _ when i < stop -> match source_byte b i with
-      | 46 -> numeral_leading b (i + 1) stop
-      | 48 -> numeral_leading b (i + 1) stop
-      | _  -> i
-    | _               -> stop
+// The sign of the numeral at start, and where the rest of it starts.
+let numeral_sign_at : bytes -> u32 -> (numeral_sign, u32) :=
+  | b start -> match source_byte b start with
+    | 45 -> (negative, start + 1)
+    | _  -> (positive, start)
 
-// The offset after the last digit before stop that is not zero, which
-// there must be.
-let numeral_trailing : bytes -> u32 -> u32 :=
-  | b stop -> match source_byte b (stop - 1) with
-    | 46 -> numeral_trailing b (stop - 1)
-    | 48 -> numeral_trailing b (stop - 1)
-    | _  -> stop
+// The most bits of an integer that a signed width holds. The lowest value
+// is a power of two, whose single bit takes the place of the sign.
+let signed_most : numeral_sign -> u32 -> bool -> u32 :=
+  | sign width single -> match sign with
+    | positive -> width - 1
+    | negative -> match width with
+      | _ when single -> width
+      | _             -> width - 1
 
-// How many digits the source holds from one offset to another.
-let numeral_count : u32 -> u32 -> u32 -> u32 :=
-  | from to point -> match true with
-    | _ when point < from -> to - from
-    | _ when point < to   -> to - from - 1
-    | _                   -> to - from
-
-// x := x followed by the decimal digits from i to stop, six at a time.
-// part holds the count digits read since the last step and digits how many
-// x has with them.
-let numeral_gather : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | b x i stop part count digits -> match true with
-    | _ when count = 6 -> (
-      let _ := numeral_scale x 0 1000000 part (numeral_digit_bytes digits);
-      numeral_gather b x i stop 0 0 digits
-    )
-    | _ when i = stop  ->
-      numeral_scale x 0 (numeral_ten count) part (numeral_digit_bytes digits)
-    | _ -> (
-      let digit := source_byte b i - 48;
-      match digit with
-        | _ when digit < 10 -> (
-          let next := part * 10 + digit;
-          numeral_gather b x (i + 1) stop next (count + 1) (digits + 1)
-        )
-        | _                 -> numeral_gather b x (i + 1) stop part count digits
-    )
-
-// 5^k for k up to 10, the largest power whose product with a byte and a
-// carry stays within u32.
-let numeral_five : u32 -> u32 :=
-  | k -> match k with
-    | 0 -> 1
-    | _ -> 5 * numeral_five (k - 1)
-
-// x := x * 5^k, ten at a time, for an x of so many bytes, and the bytes
-// that hold it then, as 5^k < 2^(7k / 3).
-let numeral_raise : bytes -> u32 -> u32 -> u32 :=
-  | x k top -> match k with
-    | 0 -> top
-    | _ -> (
-      let chunk := lesser k 10;
-      let more  := top + (chunk * 7 + 23) / 24;
-      let _     := numeral_clear x top more;
-      let _     := numeral_scale x 0 (numeral_five chunk) 0 more;
-      numeral_raise x (k - chunk) more
-    )
-
-// The size of the integer that the decimal digits from first to last spell,
-// count of them, times 10^tens: the power of five is multiplied up and the
-// power of two only adds its bits.
-let numeral_decimal_size :
-  bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> (u32, u32, bool) :=
-  | b x first last count tens -> (
-    let digits := count + tens;
-    let top    := numeral_digit_bytes count;
-    match true with
-      | _ when numeral_most_tens < tens     -> (numeral_out_of_range, 0, false)
-      | _ when numeral_most_digits < digits -> (numeral_out_of_range, 0, false)
-      | _ -> (
-        let _      := numeral_clear x 0 top;
-        let _      := numeral_gather b x first last 0 0 0;
-        let raised := numeral_raise x tens top;
-        let bits   := numeral_length x raised;
-        numeral_sized (bits + tens) (numeral_single x (bits - 1) raised)
-      )
-  )
-
-let numeral_sized : u32 -> bool -> (u32, u32, bool) :=
-  | bits single -> match bits with
-    | _ when 65535 < bits -> (numeral_out_of_range, 0, false)
-    | _                   -> (numeral_in_range, bits, single)
-
-// The zero bits below the lowest one of a hex digit, which is not zero.
-let numeral_low_zeros : u32 -> u32 :=
-  | digit -> match digit % 2 with
-    | 0 -> 1 + numeral_low_zeros (digit / 2)
-    | _ -> 0
+// The most bits of an integer that an unsigned width holds: zero may have
+// a minus.
+let unsigned_most : numeral_sign -> u32 -> u32 :=
+  | sign width -> match sign with
+    | positive -> width
+    | negative -> 0
 
 // The size of the numeral from start to end, which has no sign, working in
 // the integer x: what it is, and for an integer in range its bits up to the
@@ -352,46 +137,261 @@ let numeral_size : bytes -> bytes -> u32 -> u32 -> (u32, u32, bool) :=
       )
   )
 
-// Whether a fixed integer holds negative values, by two's complement.
-let signedness := (
-  | signed
-  | unsigned
-)
+// The radix of the numeral from start to end, and where its digits start:
+// after 0x in radix 16.
+let numeral_radix : bytes -> u32 -> u32 -> (u32, u32) :=
+  | b start end -> match source_byte b start with
+    | 48 when start + 2 < end -> match source_byte b (start + 1) with
+      | 120 -> (16, start + 2)
+      | _   -> (10, start)
+    | _                       -> (10, start)
 
-// Whether the numeral from start to end names an integer that a fixed
-// integer of width bits holds, signed by two's complement or unsigned, as
-// lyren/.x/spec/14-data.md checks a literal: its sign counts before the
-// range, so -128 is in range at a signed width of 8 and 128 is not, and no
-// value is ever truncated. A width outside 1 to 65535, a malformed numeral
-// or an integer past the bounds above at a width past 256 is numeral_unread,
-// which decides nothing. Only bits are counted, so a width of 65535 needs no
-// power of two as wide.
-let numeral_integer : bytes -> bytes -> u32 -> u32 -> u32 -> signedness -> u32 :=
-  | b x start end width form -> (
-    let (sign, first) := numeral_sign_at b start;
-    let (found, bits, single) := numeral_size b x first end;
-    let most := match form with
-      | signed   -> signed_most sign width single
-      | unsigned -> unsigned_most sign width;
-    match found with
-      | _ when 65534 < width - 1          -> numeral_unread
-      | 0 when most < bits                -> numeral_out_of_range
-      | 1 when numeral_sure_width < width -> numeral_unread
-      | _                                 -> found
+// Where the digits from i in radix 10 or 16 stop, and their one point, or
+// point itself when they have none.
+let numeral_extent : bytes -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | b i end radix point -> (
+    let c := source_byte b i;
+    match true with
+      | _ when i = end -> (i, point)
+      | _ when numeral_figure c radix < radix ->
+        numeral_extent b (i + 1) end radix point
+      | _ when point < end -> (i, point)
+      | _ when c = 46      -> numeral_extent b (i + 1) end radix i
+      | _                  -> (i, point)
   )
 
-// The most bits of an integer that a signed width holds. The lowest value
-// is a power of two, whose single bit takes the place of the sign.
-let signed_most : numeral_sign -> u32 -> bool -> u32 :=
-  | sign width single -> match sign with
-    | positive -> width - 1
-    | negative -> match width with
-      | _ when single -> width
-      | _             -> width - 1
+// The value of c as a digit in radix 10 or 16, or radix for another byte.
+let numeral_figure : u32 -> u32 -> u32 :=
+  | c radix -> match true with
+    | _ when c - 48 < 10 -> c - 48
+    | _ when radix = 10  -> radix
+    | _ when c - 97 < 6  -> c - 87
+    | _ when c - 65 < 6  -> c - 55
+    | _                  -> radix
 
-// The most bits of an integer that an unsigned width holds: zero may have
-// a minus.
-let unsigned_most : numeral_sign -> u32 -> u32 :=
-  | sign width -> match sign with
-    | positive -> width
-    | negative -> 0
+// An exponent at i after e or E, or in radix 16 after p or P. Return where
+// it stops and how many places it moves the value up and down. Without
+// one, return i itself and no move.
+let numeral_exponent : bytes -> u32 -> u32 -> u32 -> (u32, u32, u32) :=
+  | b i end radix -> (
+    let mark := match radix with
+      | 16 -> 112
+      | _  -> 101;
+    let c := source_byte b i;
+    match c with
+      | _ when c = mark      -> numeral_moves b i end
+      | _ when c = mark - 32 -> numeral_moves b i end
+      | _                    -> (i, 0, 0)
+  )
+
+// The exponent whose mark is at i: an optional sign and at least one
+// decimal digit.
+let numeral_moves : bytes -> u32 -> u32 -> (u32, u32, u32) :=
+  | b i end -> (
+    let next := i + 1;
+    let sign := match next with
+      | _ when next < end -> source_byte b next
+      | _                 -> 0;
+    let first := match sign with
+      | 43 -> i + 2
+      | 45 -> i + 2
+      | _  -> next;
+    let (stop, value) := numeral_digits b first end 0;
+    match sign with
+      | _ when stop = first -> (i,    0,     0)
+      | 45 -> (stop, 0,     value)
+      | _  -> (stop, value, 0)
+  )
+
+// The value of the decimal digits from i, and where they stop. Past a
+// million it stays as it is, so it never wraps: a source has 131,071 bytes,
+// whose digits an exponent that large always outweighs.
+let numeral_digits : bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | b i end value -> match i with
+    | _ when i < end -> (
+      let digit := source_byte b i - 48;
+      match digit with
+        | _ when 9 < digit       -> (i, value)
+        | _ when 1000000 < value -> numeral_digits b (i + 1) end value
+        | _                      -> numeral_digits b (i + 1) end (value * 10 + digit)
+    )
+    | _              -> (i, value)
+
+// The first digit from i to stop that is not zero, or stop.
+let numeral_leading : bytes -> u32 -> u32 -> u32 :=
+  | b i stop -> match i with
+    | _ when i < stop -> match source_byte b i with
+      | 46 -> numeral_leading b (i + 1) stop
+      | 48 -> numeral_leading b (i + 1) stop
+      | _  -> i
+    | _               -> stop
+
+// What m has more than n, or zero.
+let excess : u32 -> u32 -> u32 :=
+  | m n -> match m with
+    | _ when n < m -> m - n
+    | _            -> 0
+
+// How many digits the source holds from one offset to another.
+let numeral_count : u32 -> u32 -> u32 -> u32 :=
+  | from to point -> match true with
+    | _ when point < from -> to - from
+    | _ when point < to   -> to - from - 1
+    | _                   -> to - from
+
+// The offset after the last digit before stop that is not zero, which
+// there must be.
+let numeral_trailing : bytes -> u32 -> u32 :=
+  | b stop -> match source_byte b (stop - 1) with
+    | 46 -> numeral_trailing b (stop - 1)
+    | 48 -> numeral_trailing b (stop - 1)
+    | _  -> stop
+
+// The zero bits below the lowest one of a hex digit, which is not zero.
+let numeral_low_zeros : u32 -> u32 :=
+  | digit -> match digit % 2 with
+    | 0 -> 1 + numeral_low_zeros (digit / 2)
+    | _ -> 0
+
+let numeral_byte_length : u32 -> u32 -> u32 :=
+  | v count -> match v with
+    | 0 -> count
+    | _ -> numeral_byte_length (v / 2) (count + 1)
+
+let numeral_sized : u32 -> bool -> (u32, u32, bool) :=
+  | bits single -> match bits with
+    | _ when 65535 < bits -> (numeral_out_of_range, 0, false)
+    | _                   -> (numeral_in_range, bits, single)
+
+// The size of the integer that the decimal digits from first to last spell,
+// count of them, times 10^tens: the power of five is multiplied up and the
+// power of two only adds its bits.
+let numeral_decimal_size :
+  bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> (u32, u32, bool) :=
+  | b x first last count tens -> (
+    let digits := count + tens;
+    let top    := numeral_digit_bytes count;
+    match true with
+      | _ when numeral_most_tens < tens     -> (numeral_out_of_range, 0, false)
+      | _ when numeral_most_digits < digits -> (numeral_out_of_range, 0, false)
+      | _ -> (
+        let _      := numeral_clear x 0 top;
+        let _      := numeral_gather b x first last 0 0 0;
+        let raised := numeral_raise x tens top;
+        let bits   := numeral_length x raised;
+        numeral_sized (bits + tens) (numeral_single x (bits - 1) raised)
+      )
+  )
+
+let numeral_clear : bytes -> u32 -> u32 -> u32 :=
+  | x i top -> match i with
+    | _ when i < top -> (
+      let _ := put (x, i, 0);
+      numeral_clear x (i + 1) top
+    )
+    | _              -> i
+
+// x := x followed by the decimal digits from i to stop, six at a time.
+// part holds the count digits read since the last step and digits how many
+// x has with them.
+let numeral_gather : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b x i stop part count digits -> match true with
+    | _ when count = 6 -> (
+      let _ := numeral_scale x 0 1000000 part (numeral_digit_bytes digits);
+      numeral_gather b x i stop 0 0 digits
+    )
+    | _ when i = stop  ->
+      numeral_scale x 0 (numeral_ten count) part (numeral_digit_bytes digits)
+    | _ -> (
+      let digit := source_byte b i - 48;
+      match digit with
+        | _ when digit < 10 -> (
+          let next := part * 10 + digit;
+          numeral_gather b x (i + 1) stop next (count + 1) (digits + 1)
+        )
+        | _                 -> numeral_gather b x (i + 1) stop part count digits
+    )
+
+// x := x * m + carry. Return the carry left past the top byte.
+let numeral_scale : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | x i m carry top -> match i with
+    | _ when i < top -> (
+      let v := get (x, i) * m + carry;
+      let _ := put (x, i, v % 256);
+      numeral_scale x (i + 1) m (v / 256) top
+    )
+    | _              -> carry
+
+// 10^k for k up to 6, the largest power whose product with a byte and a
+// carry stays within u32.
+let numeral_ten : u32 -> u32 :=
+  | k -> match k with
+    | 0 -> 1
+    | _ -> 10 * numeral_ten (k - 1)
+
+// x := x * 5^k, ten at a time, for an x of so many bytes, and the bytes
+// that hold it then, as 5^k < 2^(7k / 3).
+let numeral_raise : bytes -> u32 -> u32 -> u32 :=
+  | x k top -> match k with
+    | 0 -> top
+    | _ -> (
+      let chunk := lesser k 10;
+      let more  := top + (chunk * 7 + 23) / 24;
+      let _     := numeral_clear x top more;
+      let _     := numeral_scale x 0 (numeral_five chunk) 0 more;
+      numeral_raise x (k - chunk) more
+    )
+
+let lesser : u32 -> u32 -> u32 :=
+  | m n -> match m with
+    | _ when m < n -> m
+    | _            -> n
+
+let greater : u32 -> u32 -> u32 :=
+  | m n -> match m with
+    | _ when m < n -> n
+    | _            -> m
+
+// 5^k for k up to 10, the largest power whose product with a byte and a
+// carry stays within u32.
+let numeral_five : u32 -> u32 :=
+  | k -> match k with
+    | 0 -> 1
+    | _ -> 5 * numeral_five (k - 1)
+
+// The number of bits up to the highest one set.
+let numeral_length : bytes -> u32 -> u32 :=
+  | x i -> match i with
+    | 0 -> 0
+    | _ -> (
+      let v := get (x, i - 1);
+      match v with
+        | 0 -> numeral_length x (i - 1)
+        | _ -> (i - 1) * 8 + numeral_byte_length v 0
+    )
+
+// Whether bit j, which must be set, is the only one in x. It clears it.
+let numeral_single : bytes -> u32 -> u32 -> bool :=
+  | x j top -> (
+    let _ := numeral_unset x j;
+    numeral_length x top = 0
+  )
+
+// Set bit j, which must be clear.
+let numeral_set : bytes -> u32 -> u32 :=
+  | x j -> (
+    let v := get (x, j / 8);
+    put (x, j / 8, v + numeral_pow2 (j % 8))
+  )
+
+// Clear bit j, which must be set.
+let numeral_unset : bytes -> u32 -> u32 :=
+  | x j -> (
+    let v := get (x, j / 8);
+    put (x, j / 8, v - numeral_pow2 (j % 8))
+  )
+
+let numeral_pow2 : u32 -> u32 :=
+  | k -> match k with
+    | 0 -> 1
+    | _ -> 2 * numeral_pow2 (k - 1)
