@@ -23,6 +23,15 @@ checked, so `n` is a `u32` in `map (| n -> n + bonus) lengths` for `lengths : li
 No move and no loan goes back with it, as
 [INF.APP.029–033](../.x/tests/inference/application/locals.lyr) show.
 
+Parentheses around a partial call keep its arguments together for this check.
+In `(apply pick) (u32 7)`, the last argument selects the `u32` input of
+`pick`. A binding ends the choice. In `let bad := apply pick`, the input
+is ambiguous even if every call of `bad` supplies a `u32`. An expected arrow
+can supply that input at the binding, as
+[INF.APP.011 and 012](../.x/tests/inference/application/constraints.lyr) show.
+The [grouped calls](../.x/tests/inference/application/shapes.lyr) also check the
+order of captures and moves across more than one pair of parentheses.
+
 Before suggesting a type, the checker looks for a contradiction in the clause. A call
 that passes the input to itself, as `x x`, is a type error at that call: all uses share
 one type there, and the type of `x` would contain itself. A signature or a whole-function

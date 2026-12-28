@@ -2,6 +2,104 @@ let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
 let env.s0.mem.(bytes)
 
+// A parenthesised prefix of a known function shares its instantiation with
+// the rest of the call (chapter 42). Give the ordinary callback checks one
+// argument list. Restore the links even on rejection, since later walks and
+// the marks of the editor still refer to the original expressions.
+let synth_apply : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b e node expected -> (
+    let head   := first_child b node;
+    let joined := match node_kind b head = tree_group with
+      | true  -> check_prefixes b e node expected
+      | false -> 0;
+    match true with
+      | _ when 0 < joined         -> joined
+      | _ when elaborate_failed e -> 0
+      | _                         -> apply_toward b e node expected 0
+  )
+
+let check_prefixes : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b e node expected -> (
+    let head   := first_child b node;
+    let prefix := unwrapped b head;
+    let more   := next_sibling b head;
+    match true with
+      | _ when opposite (node_with b prefix tree_apply 0) -> 0
+      | _ when 0 < node_fact b prefix -> 0
+      | _ when more = 0               -> 0
+      | _ when braced b more          -> 0
+      | _ when opposite (branch e (node_start b prefix)) -> 0
+      | _ -> ascend e (join_prefix b e node prefix expected)
+  )
+
+let join_prefix : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b e node prefix expected -> (
+    let head  := first_child b node;
+    let first := first_child b prefix;
+    match prefix_end b e first with
+      | 0    -> 0
+      | last -> (
+        let _      := store_word b (last + 16) (next_sibling b head);
+        let _      := store_word b (node + 12) first;
+        let result := match node_kind b first with
+          | 8 -> check_prefixes b e node expected
+          | 1 when asks_last b e node -> check_spine    b e node expected
+          | _                         -> 0;
+        let _ := store_word b (node + 12) head;
+        let _ := store_word b (last + 16) 0;
+        let _ := match result with
+          | 0 -> 0
+          | _ -> after_arguments b e (noted_type e first) (first_argument b first)
+            |> mark_type e prefix |> mark_type e head;
+        result
+      )
+  )
+
+let prefix_end : bytes -> bytes -> u32 -> u32 :=
+  | b e node -> match next_sibling b node with
+    | _ when node = 0 -> 0
+    | 0               -> node
+    | _ when opposite (elaborate_step e (node_start b node)) -> 0
+    | next -> prefix_end b e next
+
+// asks_last found the declaration. A saturated call may return a function
+// of its own, whose arguments do not belong to that declaration.
+let check_spine : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b e node expected -> (
+    let head     := first_child b node;
+    let declared := find_declaration b e head;
+    let value    := unwrapped b (declaration_value e (declared - 1));
+    let patterns := first_child b (first_child b value);
+    let inputs   := explicit_from b (first_child b patterns);
+    let given    := first_argument b head;
+    match count_arguments b inputs 0 < count_arguments b given 0 with
+      | true  -> 0
+      | false -> apply_toward b e node expected 0
+  )
+
+// The last argument of a call that is no pipeline, if its type comes first, or zero.
+// Only locals on both sides would tell in which order the two are checked, as for a
+// pipeline, see earlier_input. An image may link the arguments into a ring, which
+// asks_last leaves where the type of the function ends, so it comes first.
+// A grouped prefix can start before the name at its head. Scan back to the call.
+let data_first : bytes -> bytes -> u32 -> u32 :=
+  | b e call -> match true with
+    | _ when opposite (node_kind b call = tree_apply) -> 0
+    | _ when opposite (asks_last b e call)            -> 0
+    | _ -> (
+      let head := first_child b call;
+      let last := last_sibling b head;
+      match true with
+        | _ when nameless b e last (node_start b last) -> last
+        | _ when nameless b e (sibling_before b head last) (node_start b call) -> last
+        | _                                                                    -> 0
+    )
+
+let sibling_before : bytes -> u32 -> u32 -> u32 :=
+  | b node last -> match next_sibling b node = last with
+    | true  -> node
+    | false -> sibling_before b (next_sibling b node) last
+
 // Whether the last argument of a call is checked first, since a clause value before it
 // asks for a type or for a constructor.
 let asks_last : bytes -> bytes -> u32 -> bool :=
@@ -149,6 +247,7 @@ let blocks_choice : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> bool :=
       | true  -> resolve e (type_first e wanted)
       | false -> 0;
     match true with
+      | _ when partial_choice b e f argument name open -> true
       | _ when open = 0 -> false
       | _ when opposite (is_open e open)               -> false
       | _ when opposite (node_kind b name = tree_name) -> false
@@ -193,6 +292,20 @@ let told_later : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> bool :=
       | _ when holds e (type_first e t) open -> true
       | _ -> told_later b e (type_second e t) (next_sibling b argument) stop open
   )
+
+// In a partial application an unknown callback domain can still occur in
+// the remaining inputs. Only a supplied argument or an expected arrow can
+// settle it here. A later use of a binding cannot make that choice.
+let partial_choice : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> bool :=
+  | b e f argument name domain -> match true with
+    | _ when domain = 0 -> false
+    | _ when opposite (type_kind e domain = type_meta)   -> false
+    | _ when 0 < next_sibling b argument                 -> false
+    | _ when opposite (node_kind b name = tree_name)     -> false
+    | _ when opposite (is_arrow e (type_second e f))     -> false
+    | _ when opposite (holds e (type_second e f) domain) -> false
+    | _ when named_set b e name = 0 -> false
+    | _ -> reject_rule e rule_ambiguous (node_start b name) = 0
 
 // Whether an input of a clause has the letter as its type and does not write one. The
 // parts of a product that takes it apart write theirs or not.
