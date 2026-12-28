@@ -180,8 +180,9 @@ Suite 75 tests [`next_coda`](../../../../lyren/coda/README.md) end-to-end.
    [text_programs.txt](text_programs.txt),
    [frame_programs.txt](frame_programs.txt),
    [request_programs.txt](request_programs.txt),
-   [moved_programs.txt](moved_programs.txt) and
-   [provider_programs.txt](provider_programs.txt) runs through
+   [moved_programs.txt](moved_programs.txt),
+   [provider_programs.txt](provider_programs.txt) and
+   [counter_programs.txt](counter_programs.txt) runs through
    `next_coda` Program mode (`P`), `//coda/graph:verify`, `//coda/graph:optimize` (`all`),
    `//coda/graph:verify`, `//coda/graph:compile_wasi`, and `//coda/targets:x64_linux`,
    executes natively, and compares exact stdout, stderr and exit status against the
@@ -228,6 +229,14 @@ Suite 75 tests [`next_coda`](../../../../lyren/coda/README.md) end-to-end.
    that a dropped box or a failed `box.init` has spent, and `prov_owned` drops a box behind
    the scope that served it beside a vector with a provider of its own. A constant in
    `prov_constant` counts for all of its scopes, and `prov_to_main` ends with `oom`.
+   [counter_programs.txt](counter_programs.txt) counts in arenas whose counter is not
+   in the frame of a function that has ended: passed down in `counter_passed_down`, given
+   back from an input in `counter_given_back`, given by a function for a constant in
+   `counter_constant`, and made and kept in `counter_kept`. Each fills its arena after
+   another call has taken the stack. The `counter_` rows of [refusals.txt](refusals.txt)
+   give the counter of their own frame instead, in each form that the checker takes, also
+   from a constant that holds it in an array or makes a second one. Before the refusal they
+   were accepted, and a vector or a scope then counted in that other call's frame.
    [frames.lyr](frames.lyr) runs 10,000,000 tail calls that pass an
    array and 1,000,000 that make a cell and an array, each in 64 bytes of room, and
    1,000,000 tail calls of a generic function over an array in 192. It gives a program one

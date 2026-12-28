@@ -52,11 +52,18 @@ program with such a scope does a `box` read the word. Other modules are as befor
 
 ## What is refused
 
-- Such a body in a library or a world, whose recursive sums lie in the bump heap and
-  would charge nobody.
-- In a program with such a scope, a function, a closure or a constructor clause whose
-  result holds a provider. The counter of `arena n` lies in the frame of the function
-  that makes it, so the result is the address of a frame that has ended.
+Such a body in a library or a world, whose recursive sums lie in the bump heap and would
+charge nobody.
 
-A program without such a scope still takes a provider from a function, and a vector made
-with it counts in the ended frame. It can answer otherwise than `lyr exec`.
+## Where a counter lies
+
+A provider is the address of its counter. The counter of `arena n` is a slot in the
+frame of the function that makes it, and only the first `arena` of a constant of type
+`provider` has a slot of its own. So a function that makes a counter in its frame, and
+whose result or failure can hold a provider or a function, is refused as
+`unsupported memory` at the `arena`, in every mode and with or without a scope. That
+takes in a constant with a second `arena` and one that holds providers in an array. What
+a function gives from an input or a constant is still there.
+
+The checker refuses the other ways out: writes through a `mut` input or a cell, a vector
+that leaves its arena, and a returned closure that names a local one.
