@@ -319,6 +319,17 @@ whole history against the original widths, payload, claimed digests and
 independent hashes. It includes every omitted frame. The replay also checks
 that a failure at the last provider result suppresses the entire reply.
 
+[inline_provider.lyr](inline_provider.lyr) repeats the four-hit packet
+with a [trace](provider_trace.lyr) of the shared hash command and parser.
+It checks each descriptor label against the command argument and each
+stored digest against both the corresponding input line and an independent
+hash. The [provider proof](../../../tests/dependent/cache_provider.lyr)
+checks the slot offsets, decimal names and final cursor. The entire
+remaining output must match the previous origin run. Two identical bodies
+still require different labels. Interchanging their lines must suppress
+the whole reply. A synthetic run of `part_keys` also tests all prefixes
+and all single NUL substitutions in a reply with variable-width names.
+
 Before the builds the test calls operation 60 directly. For 46 small
 packets it compares the entire output with an independently assembled
 index and checked frames. The [framing proof](../../../tests/dependent/cache_frames.lyr)

@@ -401,8 +401,25 @@ A frame contains the same digest on both sides and exactly those bytes.
 An omission requires unequal digests. Both cases advance the cursor.
 `native_row` states the corresponding u32 equations for a bounded row.
 The [probe](../../tests/origin_trace.lyr) observes the provider result
-after the slot load. Binding each file descriptor to its provider line
-in `part_keys` remains outside the proof.
+after the slot load.
+
+The [provider proof](../../../../tests/dependent/cache_provider.lyr)
+starts at the ordered arguments to the shared hash command. Each slot
+requires a checked 64-byte field followed by the exact suffix
+` */dev/fd/<decimal>\n`. For any list of fields and descriptors,
+`parse_sound` reconstructs the entire reply from successful reads.
+`parse_complete` accepts that concatenation. This depends on the
+remaining length check before each read and exact EOF after the last.
+`provider_end` relates the final cursor of the assignments to the
+length of the accepted bytes. A rejected parser can already have
+overwritten some slots. Only success lets `split_images` send the index
+and `stage_part` read back the slots.
+
+The [native probe](../../tests/provider_trace.lyr) records the actual
+arguments, labels, reads and writes. The model assumes faithful slot
+operations, a decimal renderer and a provider that hashes the file it
+names. It does not establish what bytes the inherited descriptors expose
+or cover the separate `parallel_parts` path.
 
 The replay compares native replies byte for byte. The model does not
 verify the S0 compiler, memory operations, transport or hash provider.

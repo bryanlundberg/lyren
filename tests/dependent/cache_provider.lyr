@@ -1,0 +1,327 @@
+// After cache_frames.lyr and cache_index.lyr. An input to named_digest
+// is the unread suffix of the provider reply. Check a complete digest,
+// then the entire expected file label including its LF. A short read
+// must never use the default bytes of divide_at.
+let rebuild :=
+  | (p : (stream, stream)) : stream -> join p.0 p.1
+
+let no_padding :=
+  | (n : nat) (xs : stream) : type 0 -> n ≤ length xs -> rebuild (divide_at n xs) = xs
+
+let short_read : ∀ (n : nat) -> no_padding (n + 1) nil := opaque
+  | n bad -> elim (| (q : n + 1 ≤ 0) -> rebuild (divide_at (n + 1) nil) = nil) bad
+
+let no_padding_step := opaque
+  | (n : nat) (ih : ∀ (xs : stream) -> no_padding n xs) (xs : stream)
+    : no_padding (n + 1) xs ->
+      elim (no_padding (n + 1)) (short_read n) (
+        | (p : body) (prev : no_padding (n + 1) p.1) (ok : n + 1 ≤ length (more p)) ->
+          same_head p.0 (ih p.1 ok)
+      ) xs
+
+let read_back := opaque
+  | (n : nat) : (∀ (xs : stream) -> no_padding n xs) ->
+    elim (
+      | (m : nat) -> ∀ (xs : stream) -> no_padding m xs
+    ) (| (xs : stream) (ok : 0 ≤ length xs) -> refl) no_padding_step n
+
+let accepts := stream -> type 0
+
+let pieces  := (stream, stream)
+
+let read_piece :=
+  | (want xs : stream) : pieces -> divide_at (length want) xs
+
+let consume :=
+  | (want : stream) (rest : accepts) (xs : stream) : type 0 -> (
+    length want ≤ length xs,
+    ((read_piece want xs).0 = want, rest (read_piece want xs).1)
+  )
+
+let describes :=
+  | (check : accepts) (wire : stream) : type 0 ->
+    ∀ (xs : stream) -> check xs -> xs = wire
+
+let continue_read := opaque
+  | (want : stream) (rest : accepts) (wire : stream) (ih : describes rest wire)
+    (xs : stream) (ok : consume want rest xs)
+    : rebuild (read_piece want xs) = join want wire -> (
+      | r -> join (ok.1.0 r) (ih (read_piece want xs).1 ok.1.1 r)
+    )
+
+let consume_sound :
+  ∀ (want : stream) (rest : accepts) (wire : stream) ->
+    describes rest wire -> describes (consume want rest) (join want wire) := opaque
+      | want rest wire ih xs ok ->
+        elim (
+          | (ys : stream) (e : rebuild (read_piece want xs) = ys) -> ys = join want wire
+        ) (continue_read want rest wire ih xs ok) (read_back (length want) xs ok.0)
+
+let take_rest := opaque
+  | (want : stream) (rest : accepts) (wire : stream) (ok : rest wire)
+    (p : (stream, stream)) (e : p = (want, wire)) : (p.0 = want, rest p.1) -> (
+      (| r -> (e r).0),
+      elim (| (q : pieces) (h : p = q) -> rest q.1 -> rest p.1) (| a -> a) e ok
+    )
+
+let intact := opaque
+  | (want : stream) (rest : accepts) (wire : stream) (ok : rest wire)
+    : consume want rest (join want wire) -> (
+      at_least (joined_length want wire),
+      take_rest want rest wire ok (
+        divide_at (length want) (join want wire)
+      ) (split_join want wire)
+    )
+
+// A line pairs the descriptor staged in one slot with the digest
+// returned to it. field supplies the exact width and all digit checks.
+// render is the host's decimal representation, checked in the replay.
+let renderer := nat -> stream
+
+let pair :=
+  | (a b : nat) : stream -> more (a, more (b, nil))
+
+let directory : stream := join (pair 47 100) (pair 101 118)
+
+let file_stem : stream := join (pair 47 102) (pair 100 47)
+
+let label_prefix := join (pair 32 42) (join directory file_stem)
+
+let line_feed : stream := more (10, nil)
+
+let file_label :=
+  | (ds : stream) : stream -> join label_prefix (join ds line_feed)
+
+let label :=
+  | (render : renderer) (fd : nat) : stream -> file_label (render fd)
+
+let line     := (nat, field)
+
+let requests := seq line
+
+// Consecutive reads alternate between a field and the expected
+// descriptor suffix. No search for a delimiter or a later label.
+let fragments := seq stream
+
+let reads :=
+  | (render : renderer) (rs : requests) : fragments ->
+    elim (| (qs : requests) -> fragments) nil (
+      | (p : (line, requests)) (tail : fragments) ->
+        more (p.0.1.0, more (label render p.0.0, tail))
+    ) rs
+
+let wire :=
+  | (fs : fragments) : stream ->
+    elim (| (gs : fragments) -> stream) nil (
+      | (p : (stream, fragments)) (tail : stream) -> join p.0 tail
+    ) fs
+
+let parse :=
+  | (fs : fragments) : accepts ->
+    elim (| (gs : fragments) -> accepts) (| (xs : stream) -> xs = nil) (
+      | (p : (stream, fragments)) (tail : accepts) -> consume p.0 tail
+    ) fs
+
+// Exact EOF is part of the base case. In particular no evidence
+// about the first few slots alone suffices to accept a group.
+let parse_sound := opaque
+  | (fs : fragments) : describes (parse fs) (wire fs) ->
+    elim (
+      | (gs : fragments) -> describes (parse gs) (wire gs)
+    ) (| (xs : stream) (end : xs = nil) -> end) (
+      | (p : (stream, fragments)) (ih : describes (parse p.1) (wire p.1)) ->
+        consume_sound p.0 (parse p.1) (wire p.1) ih
+    ) fs
+
+let parse_complete := opaque
+  | (fs : fragments) : parse fs (wire fs) ->
+    elim (| (gs : fragments) -> parse gs (wire gs)) refl (
+      | (p : (stream, fragments)) (ih : parse p.1 (wire p.1)) ->
+        intact p.0 (parse p.1) (wire p.1) ih
+    ) fs
+
+let accepted_size := opaque
+  | (fs : fragments) (xs : stream) (ok : parse fs xs) : length xs = length (wire fs) ->
+    measure length xs (wire fs) (parse_sound fs xs ok)
+
+let reject_suffix := opaque
+  | (fs : fragments) (extra : body) (ok : parse fs (join (wire fs) (more extra)))
+    : 1 ≤ 0 ->
+      at_least (joined_length (wire fs) (more extra))
+        + at_most (accepted_size fs (join (wire fs) (more extra)) ok)
+
+// The fixed suffix bytes are " */dev/fd/" and LF. All intervening
+// bytes come from the rendering of the descriptor read at this slot.
+let label_size := opaque
+  | (render : renderer) (fd : nat)
+    : length (label render fd) = 11 + length (render fd) ->
+      extended (joined_length (render fd) line_feed) 10
+
+// Keep descriptor number, printed width and digest identity separate.
+// The replay compares the original fields byte for byte before using
+// an identity. Equal digests can belong to different descriptors.
+let item     := (nat, (nat, nat))
+
+let items    := seq item
+
+let identify := stream -> nat
+
+let describe :=
+  | (render : renderer) (id : identify) (l : line) : item -> (
+    l.0,
+    (length (render l.0), id l.1.0)
+  )
+
+let plan :=
+  | (render : renderer) (id : identify) (rs : requests) : items ->
+    elim (| (qs : requests) -> items) nil (
+      | (p : (line, requests)) (tail : items) -> more (describe render id p.0, tail)
+    ) rs
+
+let span :=
+  | (is : items) : nat ->
+    elim (| (js : items) -> nat) 0 (
+      | (p : (item, items)) (tail : nat) -> 75 + p.0.1.0 + tail
+    ) is
+
+let line_size := opaque
+  | (key suffix tail : stream) (n m : nat) (width : length key = 64)
+    (tag : length suffix = 11 + n) (last : length tail = m)
+    : length (join key (join suffix tail)) = 75 + n + m ->
+      chained (joined_length key (join suffix tail)) (
+        joined width (chained (joined_length suffix tail) (joined tag last))
+      )
+
+let exact_span :=
+  | (render : renderer) (id : identify) (rs : requests) : type 0 ->
+    length (wire (reads render rs)) = span (plan render id rs)
+
+let by_request := opaque
+  | (p : requests -> type 0) (end : p nil)
+    (extend : ∀ (xs : (line, requests)) -> p xs.1 -> p (more xs)) (rs : requests)
+    : p rs -> elim p end extend rs
+
+let span_correct := opaque
+  | (render : renderer) (id : identify) (rs : requests) : exact_span render id rs ->
+    by_request (exact_span render id) refl (
+      | (p : (line, requests)) (ih : exact_span render id p.1) ->
+        line_size p.0.1.0 (label render p.0.0) (
+          wire (reads render p.1)
+        ) (length (render p.0.0)) (
+          span (plan render id p.1)
+        ) p.0.1.1.0 (label_size render p.0.0) ih
+    ) rs
+
+// A record gives the loaded slot offset and descriptor, input cursor
+// and next cursor, then the written offset and digest identity. The
+// final check observes the byte lengths of the table and reply.
+let record := ((nat, nat), ((nat, nat), (nat, nat)))
+
+let trace : type 0 := (
+  | finished (nat, nat)
+  | stored   (record, trace)
+)
+
+let assignment :=
+  | (at pos : nat) (x : item) : record -> (
+    (at, x.0),
+    ((pos, pos + 75 + x.1.0), (at, x.1.1))
+  )
+
+let assign :=
+  | (is : items) : (nat -> nat -> trace) ->
+    elim (| (js : items) -> nat -> nat -> trace) (
+      | (at pos : nat) -> finished (at, pos)
+    ) (
+      | (p : (item, items)) (tail : nat -> nat -> trace) (at pos : nat) ->
+        stored (assignment at pos p.0, tail (at + 4) (pos + 75 + p.0.1.0))
+    ) is
+
+let final_cursor :=
+  | (log : trace) : nat ->
+    elim (| (t : trace) -> nat) (| (p : (nat, nat)) -> p.1) (
+      | (p : (record, trace)) (end : nat) -> end
+    ) log
+
+let through :=
+  | (is : items) : type 0 ->
+    ∀ (at pos : nat) -> final_cursor (assign is at pos) = pos + span is
+
+let through_all := opaque
+  | (is : items) : through is ->
+    elim through (| (at pos : nat) -> refl) (
+      | (p : (item, items)) (ih : through p.1) (at pos : nat) ->
+        ih (at + 4) (pos + 75 + p.0.1.0)
+    ) is
+
+let completed := opaque
+  | (is : items) (log : trace) (same : assign is 0 0 = log)
+    : final_cursor log = span is ->
+      elim (
+        | (t : trace) (e : assign is 0 0 = t) -> final_cursor t = span is
+      ) (through_all is 0 0) same
+
+let provider_end := opaque
+  | (render : renderer) (id : identify) (rs : requests) (xs : stream)
+    (ok : parse (reads render rs) xs) (log : trace)
+    (run : assign (plan render id rs) 0 0 = log) : final_cursor log = length xs ->
+      agreed (completed (plan render id rs) log run) (
+        chained (accepted_size (reads render rs) xs ok) (span_correct render id rs)
+      )
+
+let observed := opaque
+  | (is : items) (log : trace) (n : nat) (run : assign is 0 0 = log)
+    (end : final_cursor log = n) : span is = n ->
+      chained (back (completed is log run)) end
+
+// For at most four inline rows and at most ten decimal digits per
+// descriptor, named_digest advances by at most 85, without wrapping.
+let native_next := opaque
+  | (i pos n : nat) (row : i < 4) (cursor : pos ≤ 85 * i) (digits : n ≤ 10)
+    : add 32 (add 32 pos 64) (11 + n) = pos + 75 + n ->
+      meaning (
+        exact_add 32 (
+          exact_add 32 (itself pos) (itself 64) (cursor + 85 * row)
+        ) (itself (11 + n)) (digits + cursor + 85 * row)
+      )
+
+let next_slot := opaque
+  | (k i : nat) (count : k ≤ 4) (row : i < k)
+    : (add 32 (4 * i) 4 = 4 * (i + 1), 4 * i + 3 < 4 * k) -> (
+      wrap_same 32 (4 * i + 4) (4 * row + 4 * count),
+      4 * row
+    )
+
+// In the replay the rendered digits also carry their numeric value.
+// Check each raw file label against its punctuation and LF and
+// reconstruct its descriptor from left to right.
+let digit_value := (d : nat, d < 10)
+
+let figures     := seq digit_value
+
+let printed :=
+  | (ds : figures) : stream ->
+    elim (| (es : figures) -> stream) nil (
+      | (p : (digit_value, figures)) (tail : stream) -> more (48 + p.0.0, tail)
+    ) ds
+
+let decimal_value :=
+  | (ds : figures) : (nat -> nat) ->
+    elim (| (es : figures) -> nat -> nat) (| (x : nat) -> x) (
+      | (p : (digit_value, figures)) (tail : nat -> nat) (x : nat) ->
+        tail (10 * x + p.0.0)
+    ) ds
+
+let proved_width := opaque
+  | (ds raw : stream) (bytes : file_label ds = raw) : length raw = 11 + length ds ->
+    chained (
+      back (measure length (file_label ds) raw bytes)
+    ) (extended (joined_length ds line_feed) 10)
+
+let observed_label := opaque
+  | (fd : nat) (ds : figures) (raw : stream) (value : decimal_value ds 0 = fd)
+    (bytes : file_label (printed ds) = raw)
+    : (decimal_value ds 0 = fd, length raw = 11 + length (printed ds)) -> (
+      value,
+      proved_width (printed ds) raw bytes
+    )

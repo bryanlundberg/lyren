@@ -1,0 +1,97 @@
+// Only the provider run records these events. The original origin
+// run and the malformed cases keep their usual output.
+let env.core.bool.(false, true)
+let env.core.num.(u32)
+let env.s0.mem.(alloc, bytes, get, put, size)
+
+let provider_arg : u32 -> u32 -> u32 :=
+  | args fd -> (
+    let _ := provider_word fd;
+    hash_arg args fd
+  )
+
+let provider_word : u32 -> u32 :=
+  | n -> match arg_is (2, "provider") with
+    | true  -> origin_word n
+    | false -> 0
+
+let provider_read : bytes -> u32 -> u32 :=
+  | slots at -> (
+    let _ := provider_word at;
+    load_word slots at
+  )
+
+let provider_named : u32 -> u32 -> u32 -> (u32, u32) :=
+  | rows i fd -> (
+    let (key, next) := named_digest rows i fd;
+    let _ := provider_word fd;
+    let _ := provider_word i;
+    let _ := provider_word next;
+    let _ := provider_word key;
+    (key, next)
+  )
+
+let provider_store : bytes -> u32 -> u32 -> u32 :=
+  | slots at key -> (
+    let _ := store_word slots at key;
+    match arg_is (2, "provider") with
+      | false -> 0
+      | true  -> (
+        let _ := origin_word at;
+        let _ := origin_word key;
+        out key
+      )
+  )
+
+let provider_end : bytes -> u32 -> u32 -> bool -> bool :=
+  | slots at pos ok -> (
+    let _ := provider_word (size slots);
+    let _ := provider_word at;
+    let _ := provider_word pos;
+    ok
+  )
+
+// Swap only the two equal digests' lines. Their /dev/fd labels differ.
+let swap_labels : u32 -> u32 :=
+  | rows -> (
+    let b      := buffer rows;
+    let x      := line_end b 0 + 1;
+    let y      := line_end b x + 1;
+    let z      := line_end b y + 1;
+    let middle := append (slice rows y z) (slice rows x y);
+    cat (slice rows 0 x) middle (slice rows z (length rows))
+  )
+
+let provider_sweep : u32 -> u32 :=
+  | rows -> (
+    let _ := provider_case rows;
+    let _ := provider_case (append rows (lf 0));
+    damage_rows (buffer rows) 0 (length rows)
+  )
+
+// Synthetic descriptors exercise the transition to multi-digit names.
+// Refill every slot because a rejected call can write a valid prefix.
+let provider_case : u32 -> u32 :=
+  | rows -> (
+    let slots := alloc 16;
+    let _     := store_word slots 0  1;
+    let _     := store_word slots 4  10;
+    let _     := store_word slots 8  100;
+    let _     := store_word slots 12 1000000000;
+    match part_keys slots 0 rows 0 with
+      | true  -> origin_word 1
+      | false -> origin_word 0
+  )
+
+// Every proper prefix and one NUL substitution at every position.
+let damage_rows : bytes -> u32 -> u32 -> u32 :=
+  | b i end -> match end - i with
+    | 0 -> 0
+    | _ -> (
+      let _ := provider_case (record_bytes b 0 i);
+      let x := get (b, i);
+      let _ := put (b, i, 0);
+      let _ := provider_case (record_bytes b 0 end);
+      let _ := put (b, i, x);
+      damage_rows b (i + 1) end
+    )

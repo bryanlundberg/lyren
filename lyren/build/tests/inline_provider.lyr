@@ -1,0 +1,205 @@
+// The origin helper can also report the argument order, provider stdout,
+// slot reads, named_digest returns, slot writes and end-of-input check.
+let env.core.bool.(false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes, get, size)
+
+let watch_provider : u32 -> bytes -> u32 :=
+  | work leaf -> (
+    let _    := edit work leaf "hash_arg args dst" "provider_arg args dst";
+    let old  := "named_digest rows i (load_word slots at)";
+    let new  := "provider_named rows i (provider_read slots at)";
+    let _    := edit work leaf old new;
+    let tail := "store_word slots at key;\n          part_keys";
+    let next := "provider_store slots at key;\n          part_keys";
+    let _    := edit work leaf tail next;
+    let end  := "0 -> provider_end slots at i (i = length rows)";
+    let _    := edit work leaf "0 -> i = length rows" end;
+    unit_text (literal "lyren/build/tests/provider_trace.lyr")
+  )
+
+let verify_provider : u32 -> origin_probe -> u32 :=
+  | driver ctx -> (
+    let origin_probe (cmd, work, table) := ctx;
+    let input := origin_rows table "0112" "0112" 0;
+    let origin_input (rows, sizes, data, _) := input;
+    let path  := under work "provider.in";
+    let _     := save path (cat (append (literal "B0I1") rows) sizes data);
+    let got   := must_run (append cmd (literal "provider")) path work;
+    let _     := save (under work "provider.bin") got;
+    let _     := ensure (24 < length got) "Missing provider reply.\n";
+    let b     := buffer got;
+    let n     := load_word b 20;
+    let _     := ensure (n < 341) "Oversized four-file reply.\n";
+    let _     := check_origin_output work got (24 + n + 4 * 92 + 12);
+    let terms := provider_terms b table n;
+    let _     := prove_provider driver work terms;
+    check_provider_rejections ctx
+  )
+
+// All the events above must precede the framed index. Reuse the
+// entire checked_part history already accepted by certify_group.
+let check_origin_output : u32 -> u32 -> u32 -> u32 :=
+  | work got at -> (
+    let expected := file (under work "origin-2.bin");
+    let _        := ensure (at < length got) "Missing output after provider check.\n";
+    let reply    := append (slice got 0 4) (slice got at (length got));
+    ensure (same reply expected) "Provider trace changed the inline result.\n"
+  )
+
+let provider_terms : bytes -> u32 -> u32 -> u32 :=
+  | b table n -> (
+    let first    := 24 + n;
+    let last     := first + 4 * 92;
+    let _        := ensure (load_word b last = 16) "Wrong slot table length.\n";
+    let expected := provider_items b 0;
+    let events   := provider_events b table first 0;
+    let plan     := cat (literal "\nlet staged : items := ") expected (lf 0);
+    let log      := cat (literal "\nlet calls : trace := ")  events   (lf 0);
+    let proof    := literal "\nlet result := observed staged calls ";
+    let group    := cat plan log (cat proof (digits n) (literal " refl refl\n"));
+    append group (label_terms b first 0)
+  )
+
+// Derive the expected descriptor order from the arguments passed to
+// hash_arg, independently of the contents of the descriptor slots.
+let provider_items : bytes -> u32 -> u32 :=
+  | b i -> match i with
+    | 4 -> literal "nil"
+    | _ -> (
+      let fd    := load_word b (4 + i * 4);
+      let id    := get ("\x00\x01\x01\x02", i);
+      let width := length (digits fd);
+      let info  := origin_pair (digits width) (digits id);
+      cons_term (origin_pair (digits fd) info) (provider_items b (i + 1))
+    )
+
+let provider_events : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b table at i -> match i with
+    | 4 -> append (literal "finished ") (word_pair b (at + 4))
+    | _ -> (
+      let _       := check_provider_line b at;
+      let fd      := word_pair b at;
+      let cursors := word_pair b (at + 8);
+      let dst     := digits (load_word b (at + 20));
+      let id      := digits (origin_label table b (at + 28) 0);
+      let ranges  := origin_pair cursors (origin_pair dst id);
+      let event   := origin_pair fd ranges;
+      let tail    := provider_events b table (at + 92) (i + 1);
+      append (literal "stored ") (origin_pair event tail)
+    )
+
+let word_pair : bytes -> u32 -> u32 :=
+  | b at -> origin_pair (digits (load_word b at)) (digits (load_word b (at + 4)))
+
+// A changed descriptor, wrong cursor or wrong slot must fail even
+// if two files have identical bytes. Check handles as well as contents.
+let check_provider_line : bytes -> u32 -> u32 :=
+  | b at -> (
+    let fd    := load_word b (at + 4);
+    let pos   := load_word b (at + 8);
+    let next  := load_word b (at + 12);
+    let key   := load_word b (at + 16);
+    let _     := ensure (0 < key) "No provider key.\n";
+    let _     := ensure (load_word b (at + 24) = key) "Wrong key handle.\n";
+    let _     := ensure (next < load_word b 20 + 1) "Read past the provider reply.\n";
+    let _     := ensure (pos < next) "Provider cursor did not advance.\n";
+    let _     := ensure (75 < next - pos) "Missing descriptor digits.\n";
+    let start := 24 + pos;
+    let end   := 24 + next;
+    let _     := ensure (equal_chunk b start b (at + 28) 64) "Wrong provider bytes.\n";
+    let _     := ensure (equal_chunk b (start + 64) " */dev/fd/" 0 10) "Wrong label.\n";
+    let _     := ensure (get (b, end - 1) = 10) "Missing provider LF.\n";
+    check_decimal b (start + 74) (end - 1) fd
+  )
+
+// Read from the right, without calling the driver's decimal printer.
+let check_decimal : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b start end fd -> (
+    let _ := ensure (start < end) "Truncated descriptor.\n";
+    let _ := ensure (get (b, end - 1) = 48 + fd % 10) "Wrong descriptor digit.\n";
+    match fd < 10 with
+      | true  -> ensure (start + 1 = end) "Extra descriptor digits.\n"
+      | false -> check_decimal b start (end - 1) (fd / 10)
+  )
+
+// Reconstruct the decimal value in the proof from left to right.
+// Compare it to the argument descriptor, not the observed slot.
+let label_terms : bytes -> u32 -> u32 -> u32 :=
+  | b at i -> match i with
+    | 4 -> 0
+    | _ -> (
+      let fd    := digits (load_word b (4 + i * 4));
+      let start := 24 + load_word b (at + 8) + 64;
+      let end   := 24 + load_word b (at + 12);
+      let ds    := decimal_terms b (start + 10) (end - 1);
+      let raw   := sequence b start end;
+      let call  := literal " := observed_label ";
+      let name  := cat (literal "\nlet label_") (digits i) call;
+      let args  := cat fd (literal " (") ds;
+      let rest  := cat (literal ") (") raw (literal ") refl refl\n");
+      append (cat name args rest) (label_terms b (at + 92) (i + 1))
+    )
+
+let decimal_terms : bytes -> u32 -> u32 -> u32 :=
+  | b at end -> match end - at with
+    | 0 -> literal "nil"
+    | _ -> (
+      let d := origin_pair (digits (get (b, at) - 48)) (literal "refl");
+      cons_term d (decimal_terms b (at + 1) end)
+    )
+
+let prove_provider : u32 -> u32 -> u32 -> u32 :=
+  | driver work terms -> (
+    let nums   := file (literal "lyren/std/proof/numbers.lyr");
+    let words  := file (literal "lyren/std/proof/words.lyr");
+    let frames := file (literal "tests/dependent/cache_frames.lyr");
+    let index  := file (literal "tests/dependent/cache_index.lyr");
+    let spec   := file (literal "tests/dependent/cache_provider.lyr");
+    let unit   := append (cat nums words frames) (cat index spec terms);
+    let path   := under work "provider.lyr";
+    let _      := save path unit;
+    let check  := "\tcheck\t--dependent\tprovider.lyr";
+    let _      := prints driver work check "";
+    let _      := edit work "provider.lyr" "stored (((4, " "stored (((8, ";
+    let _      := refuses driver work check "error[E37]";
+    let _      := save path unit;
+    let _      := edit work "provider.lyr" ", (4, 1))" ", (8, 1))";
+    let _      := refuses driver work check "error[E37]";
+    let _      := save path unit;
+    let _      := edit work "provider.lyr" "finished (16, " "finished (12, ";
+    let _      := refuses driver work check "error[E37]";
+    let _      := save path unit;
+    let _      := edit work "provider.lyr" "more (32, more (42," "more (32, more (43,";
+    let _      := refuses driver work check "error[E37]";
+    save path unit
+  )
+
+// The four fixed decimal names give a 316-byte reply. Only the
+// unaltered input may succeed, even when all digest bytes agree.
+let check_provider_rejections : origin_probe -> u32 :=
+  | ctx -> (
+    let origin_probe (cmd, work, table) := ctx;
+    let key    := origin_digest table 0;
+    let one    := append key (literal " */dev/fd/1\n");
+    let two    := append key (literal " */dev/fd/10\n");
+    let three  := append key (literal " */dev/fd/100\n");
+    let four   := append key (literal " */dev/fd/1000000000\n");
+    let input  := cat one two (append three four);
+    let path   := under work "labels";
+    let _      := save path input;
+    let result := must_run (append cmd (literal "sweep")) path work;
+    let _      := save (under work "labels.bin") result;
+    let _ := ensure (length result = 4 * (2 + 2 * length input)) "Missing cases.\n";
+    let b := buffer result;
+    let _ := ensure (load_word b 0 = 1) "Rejected valid descriptor labels.\n";
+    check_failures b 4
+  )
+
+let check_failures : bytes -> u32 -> u32 :=
+  | b at -> match size b - at with
+    | 1 -> 0
+    | _ -> (
+      let _ := ensure (load_word b at = 0) "Accepted malformed provider output.\n";
+      check_failures b (at + 4)
+    )

@@ -362,8 +362,17 @@ separately on each distinct input body.
 two more four-row groups with two or zero matches. The middle two bodies
 are identical. Across all five groups, ten of the seventeen calls emit a
 frame. Changing a digest offset, provider label or frame byte or removing
-a history must give E37. A short or extended provider reply and a truncated
-last body must leave only the input handle, without even the index.
+a history must give E37. A short or extended provider reply, swapped middle
+lines or a truncated last body must leave only the handle, without the index.
+
+In [the provider run](inline_provider.lyr), `provider.bin` inserts four
+argument descriptors, the length and bytes of stdout and four 92-byte
+events before the index. Each event records read offset, descriptor,
+cursor, next cursor, returned handle, write offset, stored handle and
+64 digest bytes. Three final words give slot table size, final slot
+offset and input cursor. `provider.lyr` checks these assignments and
+the raw labels. `labels.bin` has one success followed by 633 refusals
+for an extra LF, every short prefix and every single NUL substitution.
 
 The first 46 requests call operation 60 directly. They use the four bytes
 0, 1, 2, 3. Test every pair of widths from 0 through 4, one three-row
@@ -438,7 +447,7 @@ unit() {
   bash .x/join.sh tests/compiler/memory.lyr lyren/build/native/records.lyr \
     .x/{native_host,build_steps,workspace,coda_tools}.lyr \
     lyren/build/cache_selection.lyr lyren/build/tests/{copies,inline}.lyr \
-    lyren/build/tests/inline_{words,index,reads,selection,windows,origins}.lyr |
+    lyren/build/tests/inline_{words,index,reads,selection,windows,origins,provider}.lyr |
     "$work/bind" | "$work/link"
 }
 if [ "$(uname)" = Darwin ]; then
@@ -456,6 +465,7 @@ fi
 test "$(wc -c <"$trial/windows.bin")" -eq 45236
 grep '^let pair_15 ' "$trial"/{rr,rf,fr,ff}.lyr
 grep -h '^let seen_[0-4] ' "$trial"/origins{,_widths}.lyr
+grep '^let calls ' "$trial/provider.lyr"
 grep '^let case_' "$trial"/frames/{frames,masks}.lyr
 tail -6 "$trial/frames/sizes.lyr"
 tail -34 "$trial/49/observed.lyr"
@@ -493,7 +503,7 @@ CGI
   test "$(cat "$server/httpd.pid")" = "$pid"
   "$trial/test" "$work/workspace-tools" "$server/work" darwin "$server/cgi"
   cmp "$trial/windows.bin" "$server/work/windows.bin"
-  for leaf in origin-{0..4}.bin origins{,_widths}.lyr; do
+  for leaf in origin-{0..4}.bin origins{,_widths}.lyr provider.{bin,lyr} labels.bin; do
     cmp "$trial/$leaf" "$server/work/$leaf"
   done
   awk '$1 != "GET" || $2 != "/lyren-b0-v1/batch" || $3 != 200 {exit 1}
