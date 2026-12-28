@@ -103,3 +103,78 @@ let meet_local : bytes -> bytes -> u32 -> u32 -> u32 :=
 // The local, as its index plus one, has the type ty from here on.
 let retype_local : bytes -> u32 -> u32 -> u32 :=
   | g local ty -> store_word g (local_record (local - 1) + 4) ty
+
+// A clause that holds the loan of a vector whose elements nothing told yet, and passes
+// it to an input that writes them with a word of the prelude, as push_one xs with
+// mut (vector u8), tells the owner its elements where the clause is made. The clause
+// is lowered after its maker, which may read them right after it.
+let tell_held : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | g b clause name index -> (
+    let held  := unplaced (local_type g index);
+    let start := node_start b clause;
+    let told  := match true with
+      | _ when opposite (is_vector held) -> 0
+      | _ when 0 < vector_element g held -> 0
+      | _ -> told_in g b clause name start (node_end b clause) (nodes_at b start);
+    match told with
+      | 0 -> 0
+      | _ -> meet_vector g b name (vector_type g told (node_start b name))
+  )
+
+// The element that a call between start and stop tells, from node back through the
+// nodes of the declaration, or zero.
+let told_in : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | g b clause name start stop node -> match true with
+    | _ when node = 0 -> 0
+    | _ when opposite (lies_within b node start stop) ->
+      told_in g b clause name start stop (node_before b node)
+    | _ when opposite (node_kind b node = tree_apply) ->
+      told_in g b clause name start stop (node_before b node)
+    | _ -> match told_by_call g b clause name node with
+      | 0       -> told_in g b clause name start stop (node_before b node)
+      | element -> element
+
+// The element that the callee's input writes where the call passes name, or zero.
+let told_by_call : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | g b clause name call -> (
+    let head     := first_child b call;
+    let declared := match node_kind b head = tree_name with
+      | true  -> find_declared g b head
+      | false -> 0;
+    let callee := match declared with
+      | 0 -> 0
+      | _ -> sole_clause g b (declared - 1);
+    let after := next_sibling b head;
+    match callee with
+      | 0 -> 0
+      | _ -> written_element g b clause name (first_input_of b callee) after
+  )
+
+let first_input_of : bytes -> u32 -> u32 :=
+  | b clause -> first_child b (first_child b clause)
+
+let written_element : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | g b clause name input argument -> (
+    let place := unwrapped b argument;
+    match true with
+      | _ when input = 0    -> 0
+      | _ when argument = 0 -> 0
+      | _ when opposite (same_spelling b place name) ->
+        written_element g b clause name (next_sibling b input) (next_sibling b argument)
+      | _ when rebound_in b clause place -> 0
+      | _                                -> prelude_element g b (input_written b input)
+  )
+
+// The element of a written vector type or of a loan of one, if a word of the prelude
+// names it, or zero.
+let prelude_element : bytes -> bytes -> u32 -> u32 :=
+  | g b written -> match written with
+    | 0 -> 0
+    | _ -> (
+      let element := vector_inner g b (without_loan g b written);
+      match true with
+        | _ when element = 0               -> 0
+        | _ when 0 < number_word b element -> number_word b element
+        | _ when bool_word b element       -> type_bool
+        | _                                -> text_type b element
+    )

@@ -42,7 +42,10 @@ value (2, 2, 7, 11)
   vector, since its function fills the input again or hands it on. A clause that holds
   the loan of such a vector learns them from a call or a push inside it, if they copy,
   as in MEM.ALLOC.293 and 581 of
-  [callbacks.lyr](../.x/tests/ownership/allocation/callbacks.lyr). The owner outside
+  [callbacks.lyr](../.x/tests/ownership/allocation/callbacks.lyr). If the call passes
+  the vector to an input that writes the elements with a word of the prelude, as
+  `mut (vector u8)`, the owner outside learns them where the clause is made, so a read
+  of an element after that runs, as in MEM.ALLOC.589. Otherwise the owner outside
   keeps its type, and a read of an element there is unsupported. Elements with owners
   told only there are unsupported, since the owner would not drop them. See
   [open_vectors.lyr](open_vectors.lyr).
