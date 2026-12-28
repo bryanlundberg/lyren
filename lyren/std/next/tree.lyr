@@ -37,7 +37,7 @@ let {pub} empty : () -> tree a :=
 let {pub} insert :
   (ref a -> ref a -> ordering / e) -> a -> tree a -> tree a / e, alloc, fail oom :=
   | order x t -> (
-    let (next, _) := added order x t;
+    let (next, _, _) := added order x t keep replace;
     next
   )
 
@@ -182,69 +182,89 @@ let {pub} look : (b -> ref a -> b / e) -> b -> ref (tree a) -> b / e :=
   )
   | _ so_far _ -> so_far
 
-// Returns (tree, grew): true when the subtree height increased by one.
-let added :
-  (ref a -> ref a -> ordering / e) -> a -> tree a ->
-    (tree a, bool) / e, alloc, fail oom :=
-  | order x (item (y, sides)) -> (
+let keep : a -> (a, ()) :=
+  | x -> (x, ())
+
+let replace : a -> a -> (a, ()) :=
+  | x _ -> (x, ())
+
+// To keep the tree in order, the item from start x must compare equal to x,
+// and the one from edit x y to y. Only insertion can change the height.
+// Carry the caller's result back up with the rebuilt subtree.
+let {super} added :
+  (ref a -> ref a -> ordering / e) -> a -> tree a -> (a -> (a, b) / e) ->
+    (a -> a -> (a, b) / e) -> (tree a, bool, b) / e, alloc, fail oom :=
+  | order x (item (y, sides)) start edit -> (
     match order x y with
-      | equal   -> (item (x, sides), false)
-      | less    -> added_before order x sides y
-      | greater -> added_behind order x sides y
+      | equal   -> (
+        let (new, result) := edit x y;
+        (item (new, sides), false, result)
+      )
+      | less    -> added_before order x sides start edit y
+      | greater -> added_behind order x sides start edit y
   )
-  | _ x _ -> (item (x, tip), true)
+  | _ x _ start _ -> (
+    let (new, result) := start x;
+    (item (new, tip), true, result)
+  )
 
 let added_before :
-  (ref a -> ref a -> ordering / e) -> a -> tree a -> a ->
-    (tree a, bool) / e, alloc, fail oom :=
-  | order x (left (l, r)) y  -> (
-    let (l, grew) := added order x l;
+  (ref a -> ref a -> ordering / e) -> a -> tree a -> (a -> (a, b) / e) ->
+    (a -> a -> (a, b) / e) -> a -> (tree a, bool, b) / e, alloc, fail oom :=
+  | order x (left (l, r)) start edit y  -> (
+    let (l, grew, result) := added order x l start edit;
     match grew with
-      | false -> (node_l l y r, false)
+      | false -> (node_l l y r, false, result)
       | true  -> (
         let (t, _) := fix_left l y r;
-        (t, false)
+        (t, false, result)
       )
   )
-  | order x (even (l, r)) y  -> (
-    let (l, grew) := added order x l;
+  | order x (even (l, r)) start edit y  -> (
+    let (l, grew, result) := added order x l start edit;
     match grew with
-      | false -> (node_e l y r, false)
-      | true  -> (node_l l y r, true)
+      | false -> (node_e l y r, false, result)
+      | true  -> (node_l l y r, true,  result)
   )
-  | order x (right (l, r)) y -> (
-    let (l, grew) := added order x l;
+  | order x (right (l, r)) start edit y -> (
+    let (l, grew, result) := added order x l start edit;
     match grew with
-      | false -> (node_r l y r, false)
-      | true  -> (node_e l y r, false)
+      | false -> (node_r l y r, false, result)
+      | true  -> (node_e l y r, false, result)
   )
-  | _ x _ y -> (node_l (item (x, tip)) y tip, true)
+  | _ x _ start _ y -> (
+    let (new, result) := start x;
+    (node_l (item (new, tip)) y tip, true, result)
+  )
 
 let added_behind :
-  (ref a -> ref a -> ordering / e) -> a -> tree a -> a ->
-    (tree a, bool) / e, alloc, fail oom :=
-  | order x (left (l, r)) y  -> (
-    let (r, grew) := added order x r;
+  (ref a -> ref a -> ordering / e) -> a -> tree a -> (a -> (a, b) / e) ->
+    (a -> a -> (a, b) / e) -> a -> (tree a, bool, b) / e, alloc, fail oom :=
+  | order x (left (l, r)) start edit y  -> (
+    let (r, grew, result) := added order x r start edit;
     match grew with
-      | false -> (node_l l y r, false)
-      | true  -> (node_e l y r, false)
+      | false -> (node_l l y r, false, result)
+      | true  -> (node_e l y r, false, result)
   )
-  | order x (even (l, r)) y  -> (
-    let (r, grew) := added order x r;
+  | order x (even (l, r)) start edit y  -> (
+    let (r, grew, result) := added order x r start edit;
     match grew with
-      | false -> (node_e l y r, false)
-      | true  -> (node_r l y r, true)
+      | false -> (node_e l y r, false, result)
+      | true  -> (node_r l y r, true,  result)
   )
-  | order x (right (l, r)) y -> (
-    let (r, grew) := added order x r;
+  | order x (right (l, r)) start edit y -> (
+    let (r, grew, result) := added order x r start edit;
     match grew with
-      | false -> (node_r l y r, false)
+      | false -> (node_r l y r, false, result)
       | true  -> (
         let (t, _) := fix_right l y r;
-        (t, false)
+        (t, false, result)
       )
   )
-  | _ x _ y -> (node_r tip y (item (x, tip)), true)
+  | _ x _ start _ y -> (
+    let (new, result) := start x;
+    (node_r tip y (item (new, tip)), true, result)
+  )
 
 // Returns (found, shrank): true when the subtree height decreased by one.
 let without :

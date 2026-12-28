@@ -5,8 +5,9 @@
 `env.std.map` holds values under keys, and `env.std.set` holds items that are there
 once. Both keep the order that the program gives, so each run looks at them in the same
 order. Both are [trees](tree.md): `insert`, `remove`, `get` and `contains` look at a few
-entries alone, at most nine of 100 on one way down. An `insert` into a map goes down
-twice.
+entries alone, at most nine of 100 on one way down. `map.insert`, `map.put` and
+`map.update` each go down once. A key already there keeps its place. Only a new
+key can make a side higher.
 
 ```text
 $ cat phones.lyr
@@ -84,8 +85,12 @@ value ()
 - An order that finds two keys equal makes one key of them. The key that the map has
   stays, as [chapter 43](../../.x/spec/43-operations.md#storage-text-and-services) asks,
   and only its value changes. `remove` gives that key back.
-- One map has one order. A map does not know which function that is, so a program that
-  uses two orders gets a map that finds some of its entries and not others.
+- One map has one [order](cmp.lyr). A map does not know which function that is,
+  so a program that uses two orders gets a map that finds some of its entries and
+  not others. Which comparisons run depends on the shape of the tree.
+- `update` calls `act` once after the search. A
+  [trace](../../../tests/next/map/single_pass.lyr) shows the comparisons, the
+  value that reaches `act` and where a failure stops the operation.
 - `insert`, `put`, `update` and `remove` use the map up and give the next one, and nothing
   is copied. A
   program that asks the [old map](../../../tests/next/map/moved.lyr) is rejected.

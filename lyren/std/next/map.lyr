@@ -36,10 +36,14 @@ let {pub} change :=
 let {pub} insert :
   (ref k -> ref k -> ordering / e) -> k -> v -> map k v ->
     change k v / e, alloc, fail oom :=
-  | order key value (entries t) -> match tree.take (at order key) t with
-    | tree.absent rest -> added (filed order key value rest)
-    | tree.taken (under (resident, before), rest) ->
-      replaced (before, filed order resident value rest)
+  | order key value (entries t) -> (
+    let (next, _, old) := tree.added (by_key order) (
+      under (key, value)
+    ) t fresh change_value;
+    match old with
+      | none        -> added (entries next)
+      | some before -> replaced (before, entries next)
+  )
 
 // insert for a program that does not ask what stood there.
 let {pub} put :
@@ -53,10 +57,12 @@ let {pub} put :
 let {pub} update :
   (ref k -> ref k -> ordering / e) -> (v -> v / e) -> v -> k -> map k v ->
     map k v / e, alloc, fail oom :=
-  | order act start key (entries t) -> match tree.take (at order key) t with
-    | tree.absent rest -> filed order key (act start) rest
-    | tree.taken (under (resident, before), rest) ->
-      filed order resident (act before) rest
+  | order act start key (entries t) -> (
+    let (next, _, _) := tree.added (by_key order) (
+      under (key, start)
+    ) t (apply_to act) (apply_old act);
+    entries next
+  )
 
 // What remove makes: the map as it was, or the entry and the map without it.
 let {pub} removal :=
@@ -95,14 +101,22 @@ let {pub} look : (b -> ref k -> ref v -> b / e) -> b -> ref (map k v) -> b / e :
     tree.look seen start t
   )
 
-let filed :
-  (ref k -> ref k -> ordering / e) -> k -> v -> tree (entry k v) ->
-    map k v / e, alloc, fail oom :=
-  | order key value t -> (
-    let by_key :=
-      | (x y : ref (entry k v)) -> order (key_of x) (key_of y);
-    entries (tree.insert by_key (under (key, value)) t)
-  )
+let by_key :
+  (ref k -> ref k -> ordering / e) -> ref (entry k v) -> ref (entry k v) ->
+    ordering / e :=
+  | order x y -> order (key_of x) (key_of y)
+
+let fresh : entry k v -> (entry k v, option v) :=
+  | x -> (x, none)
+
+let change_value : entry k v -> entry k v -> (entry k v, option v) :=
+  | (under (_, value)) (under (resident, old)) -> (under (resident, value), some old)
+
+let apply_to : (v -> v / e) -> entry k v -> (entry k v, ()) / e :=
+  | act (under (key, value)) -> (under (key, act value), ())
+
+let apply_old : (v -> v / e) -> entry k v -> entry k v -> (entry k v, ()) / e :=
+  | act _ old -> apply_to act old
 
 // Where a key lies as seen from an entry.
 let at : (ref k -> ref k -> ordering / e) -> ref k -> ref (entry k v) -> ordering / e :=
