@@ -129,12 +129,16 @@ AVX2, which some suites ask for. The runner itself has no part in it, so give `s
 `reuse.lyr` a new number when a suite starts in another way. FILE grows with each new pass.
 Above 1 MiB it does not count any more, so keep its newest lines, as CI does.
 
-Some of these suites compile units with modules of the full dialect. The runner lowers these
-modules once, into `DIR/lowered`, and such a suite gets this S0 but not the parser, the
+Only when a selected suite needs modules of the full dialect does the runner lower
+them once into `DIR/lowered`. Such a suite gets this S0 but not the parser, the
 checker and the writer that made it. Its key covers the S0. So a change of these tools runs
 the suite again only if it changes one of the texts, which are few. `full_modules` in
 `inputs.lyr` names the modules. A unit that takes in another one fails, as
 `.x/join.sh` then finds no tools: add the module to the list.
+
+The native job runs [reuse tests](../reuse_tests.lyr) with suite 2 alone and together
+with suite 52. Changing the writer keeps both passes until its S0 changes. Then only
+suite 52 loses its pass.
 
 Only the jobs of a pull request reuse passes, those of main. Main runs every suite. If one
 fails there whose key has a pass, the log says so: either it does not always pass or its

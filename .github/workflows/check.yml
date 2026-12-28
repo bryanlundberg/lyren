@@ -94,6 +94,30 @@ jobs:
           bash .x/join.sh "$t/runner.lyr" | ./bind | ./link > replay
           chmod 700 replay && ./replay "$seed" "$dir" --all "$(nproc)" --results passes $MODE
           sed '/^[[:space:]]*\/\//d' "$c"/{layout,lexer,modules,image,signatures,expressions,variants,emit,clauses}.lyr | env -i -C "$(mktemp -d)" "$dir/fast/lyr-check"
+          # Probe reuse with two writers of the same S0, then one that changes it.
+          probe=$(mktemp -d)
+          bash .x/join.sh "$t/reuse_tests.lyr" | ./bind | ./link > "$probe/test"
+          chmod 700 "$probe/test"
+          for mode in plain first same changed; do
+            run="$probe/$mode"
+            mkdir -p "$run/fast"
+            if [[ $mode != plain ]]; then
+              ln -s "$dir"/fast/{lsp_parse,next_groups,lsp_check,lsp_settle} "$run/fast/"
+              value=1
+              if [[ $mode == changed ]]; then value=2; fi
+              printf '#!/bin/sh\n# %s\ncat >/dev/null\necho "let n := %s"\n' \
+                "$mode" "$value" > "$run/fast/next_module"
+              chmod 700 "$run/fast/next_module"
+            fi
+            "$probe/test" "$mode" "$run" "$probe/passes"
+          done
+          test ! -e "$probe/plain/lowered"
+          # A suite without the writer cannot silently add an unlisted module.
+          cd "$probe/changed/tree"
+          cp lyren/std/num/words/{hex,extra}.lyr
+          if env -i bash .x/join.sh --lowered ../lowered --tools ../empty \
+              lyren/std/num/words/extra.lyr 2>missing.log; then exit 1; fi
+          grep -q 'no next_module tools' missing.log
       # The newest lines are enough. A suite that lost its line runs and gets a new one.
       - {name: Keep the newest passes, if: "!cancelled() && github.event_name == 'push'", run: 'touch passes && tail -n 2000 passes > newest && mv newest passes'}
       - {if: "!cancelled() && github.event_name == 'push'", uses: actions/cache/save@v5, with: {path: passes, key: 'native-passes-${{ github.run_id }}-${{ github.run_attempt }}'}}
