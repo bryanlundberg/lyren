@@ -110,6 +110,9 @@ and one left reserved at the end is a fault too.
   comes back is in the list of its size, and the next text of this size takes it. The last
   room of all goes back to the free space behind it. So a text can take almost twice its
   bytes, and a room never serves a text of another size.
+- **Copies.** A literal that is only a text in a hole, as `"${part}"`, takes its room first
+  and gets the bytes once, by `text_of`. Any other literal with holes is written behind all
+  rooms, since nobody knows its length before, and moves to a free room of its size.
 - **Records.** A free record has 4,294,967,295 as its length. The table takes no more
   records than the most texts that lived at once.
 - **Growth.** `"${made}…"` at the last use of `made` keeps the room and the record of `made`

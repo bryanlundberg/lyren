@@ -1,0 +1,120 @@
+// A literal that is nothing but a text in a hole gives a string of its own. A native
+// program copies its bytes straight into a room of 16 bytes or of a power of two times
+// that, whole words at a time. So each length up to 66 is copied from five places on,
+// into new rooms and into those of texts that ended, and no copy may touch another one.
+let env.std.vector
+
+let desk := arena 4194304
+
+let main :=
+  | () -> (
+    let kept : vector string := mut (vector.empty_in desk ());
+    let data : vector u8     := mut (vector.empty_in desk ());
+    log "new rooms: ${filled 0 kept}, ${right 0 0 kept} right";
+    log "used rooms: ${changed 0 kept}, ${right 0 0 kept} right";
+    log (octets 0 0 data);
+    log (own  "a text that is longer than a room");
+    log (own  "é");
+    log (own  "");
+    log (more "ab")
+  )
+
+// 130 letters without a pattern that a wrong place could hide in.
+let letters :=
+  "qwertzuiopasdfghjklyxcvbnmQWERTZUIOPASDFGHJKLYXCVBNM0123456789+-aZbYcXdWeVfUgThSiRjQkPlOmNnMoLpKqJrIsHtGuFvEwDxCyBzA9z8y7x6w5v4u3t2s1r0q"
+
+let part : u32 -> u32 -> str :=
+  | from size -> match str.slice from (from + size) letters with
+    | ok s  -> s
+    | err _ -> "?"
+
+let copies := 335
+
+// The part that copy n has in a round, which is another one in each round.
+let wanted : u32 -> u32 -> str :=
+  | round n -> part (mod n 5 + round * 7) (div n 5)
+
+let filled : u32 -> mut (vector string) -> u32 / alloc, fail oom, state, diverge :=
+  | n kept when n < copies -> (
+    vector.push "${wanted 0 n}" kept;
+    filled (n + 1) kept
+  )
+  | n _ -> n
+
+// Every third text gives its room back before the next one of the same size comes. The
+// text of the loop ends in each turn, so its room goes from one to the next.
+let changed : u32 -> mut (vector string) -> u32 / alloc, fail oom, state, diverge :=
+  | n kept when n < vector.len kept -> (
+    let passing := "${wanted 2 n}";
+    match mod n 3 with
+      | 0 -> (
+        put "" n kept;
+        put "${wanted 1 n}" n kept
+      )
+      | _ -> ();
+    match decide_bool (string.view passing = wanted 2 n) with
+      | true  -> changed (n + 1) kept
+      | false -> n
+  )
+  | n _ -> n
+
+let put : string -> u32 -> mut (vector string) -> () / state :=
+  | made n kept when n < vector.len kept -> (
+    mem.replace kept[n] made;
+  )
+  | _ _ _ -> ()
+
+// How many copies are the part of one of both rounds that belongs there.
+let right : u32 -> u32 -> ref (vector string) -> u32 / diverge :=
+  | n held kept when n < vector.len kept -> (
+    let have := string.view kept[n];
+    let new  := decide_bool (have = wanted 1 n) ∧ decide_bool (mod n 3 = 0);
+    match decide_bool (have = wanted 0 n) ∨ new with
+      | true  -> right (n + 1) (held + 1) kept
+      | false -> right (n + 1) held kept
+  )
+  | _ held _ -> held
+
+// The bytes of a vector that grows by one each time, so the copy ends where they do.
+let octets :
+  u32 -> u32 -> mut (vector u8) -> string / alloc, fail oom, state, diverge :=
+  | 67 held _   -> "vector: ${held} right"
+  | n held data -> (
+    let same := match str.from_utf8 (vector.view data) with
+      | err _ -> 0
+      | ok s  -> (
+        let made := "${s}";
+        match decide_bool (string.view made = part 0 n) with
+          | true  -> 1
+          | false -> 0
+      );
+    push_letter n data;
+    octets (n + 1) (held + same) data
+  )
+
+let push_letter : u32 -> mut (vector u8) -> () / alloc, fail oom, state, diverge :=
+  | n data -> match str.get n letters with
+    | some c -> (
+      vector.push c data;
+    )
+    | none   -> ()
+
+// A copy of a string is no loan of it: the first one grows and the second one stays.
+let own : str -> string / alloc, fail oom :=
+  | s -> (
+    let first  := "${s}";
+    let second := "${first}";
+    let third  := "${string.view second}";
+    let longer := "${first}, and more";
+    "[${longer}] [${second}] [${third}]"
+  )
+
+// A literal with anything beside the hole is no copy.
+let more : str -> string / alloc, fail oom :=
+  | s -> (
+    let before := "-${s}";
+    let behind := "${s}.";
+    let twice  := "${s}${s}";
+    let truth  := "${decide_bool (s = "ab")}";
+    "[${before}] [${behind}] [${twice}] [${truth}]"
+  )

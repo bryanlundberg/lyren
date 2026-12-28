@@ -174,10 +174,11 @@ let text_value : bytes -> bytes -> u32 -> (u32, u32) :=
 // chapter 14 asks. The values come first, left to right, and each waits on the
 // unwind stack as two dead entries, its type and its operand. Then text_open starts
 // the string, a step for each fragment and each value adds to it in source order and
-// text_close ends it, so nothing else builds in between. A literal that starts with
-// a text in a hole starts with text_extend, which copies nothing if that text is the
-// newest one, so a loop that adds to the end of a text does not copy it each time. A
-// hole of another type, and a fragment without text, are unsupported.
+// text_close ends it, so nothing else builds in between. A literal that is only a text in
+// a hole is a copy by text_of instead. One that starts with a text in a hole starts with
+// text_extend, which copies nothing if that text is the newest one, so a loop that adds to
+// the end of a text does not copy it each time. A hole of another type, and a fragment
+// without text, are unsupported.
 let lower_holes : bytes -> bytes -> u32 -> (u32, u32) :=
   | g b node -> (
     let first := first_child b node;
@@ -189,29 +190,62 @@ let lower_holes : bytes -> bytes -> u32 -> (u32, u32) :=
     let grows := match node_start b first = at + 1 with
       | true  -> unwind_action g (entry + 1) = unwind_text
       | false -> false;
-    let _ := match generation_failed g with
-      | true  -> 0
-      | false -> match grows with
-        | true  -> (
-          let _ := emit_put g "text_extend m " at;
-          let _ := emit_operand g b (unwind_operand g (entry + 1));
-          let _ := emit_byte g 59;
-          let _ := forget_entry g (entry + 1);
-          put_fragments g b node (next_sibling b first) (entry + 2)
-        )
-        | false -> (
-          let _ := emit_put g "text_open m;" at;
-          put_fragments g b node first entry
-        );
+    let copies := match grows with
+      | true  -> false
+      | false -> copies_text g b node entry;
+    let _ := match true with
+      | _ when generation_failed g -> 0
+      | _ when copies              -> 0
+      | _ when grows -> (
+        let _ := emit_put g "text_extend m " at;
+        let _ := emit_operand g b (unwind_operand g (entry + 1));
+        let _ := emit_byte g 59;
+        let _ := forget_entry g (entry + 1);
+        put_fragments g b node (next_sibling b first) (entry + 2)
+      )
+      | _ -> (
+        let _ := emit_put g "text_open m;" at;
+        put_fragments g b node first entry
+      );
     match generation_failed g with
       | true  -> (0, 0)
       | false -> (
         let value := fresh_variable g at;
         let _     := emit_binding g value;
-        let _     := emit_text    g "text_close m";
-        let _     := end_with g base;
+        let _     := match copies with
+          | true  -> emit_copy g b entry
+          | false -> emit_text g "text_close m";
+        let _ := end_with g base;
         (type_string, value)
       )
+  )
+
+// Whether a literal is a text in a hole and nothing else, so that its string is a copy.
+let copies_text : bytes -> bytes -> u32 -> u32 -> bool :=
+  | g b node entry -> (
+    let hole := first_child b node;
+    match true with
+      | _ when generation_failed g      -> false
+      | _ when 0 < next_sibling b hole  -> false
+      | _ when 0 < fragment_size g hole -> false
+      | _ when 0 < fragment_size g node -> false
+      | _                               -> is_text (unwind_operand g entry)
+  )
+
+// How many bytes the fragment under a node has. One without a record has its error from
+// put_fragments.
+let fragment_size : bytes -> u32 -> u32 :=
+  | g node -> match text_record g node with
+    | 0      -> 1
+    | record -> load_word g (record + 8)
+
+let emit_copy : bytes -> bytes -> u32 -> u32 :=
+  | g b entry -> (
+    let ty := unwind_operand g entry;
+    let _  := match ty = type_str with
+      | true  -> emit_text g "text_of m"
+      | false -> emit_text g "text_again m";
+    emit_values g b (unwind_operand g (entry + 1)) (words_of ty)
   )
 
 // The type and the value of each hole from hole on, on the unwind stack. A text that
