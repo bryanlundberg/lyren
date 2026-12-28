@@ -111,7 +111,7 @@ let two : vec u32 (succ (succ zero)) := append u32 (succ zero) one one
   mention the sum (E58) nor live above its universe (E38).
 - **Constructors.** They take the parameters as implicit inputs, then those
   that the alternative binds in braces, then the payload. The type expected
-  of the whole call [fixes them](README.md#implicit-inputs), or else the type
+  of the whole call [fixes them](implicits.md), or else the type
   of the payload. If neither does, write `nil {a := u32}`.
 - **Induction.** The motive takes the indices before the element. The
   parameters are those of the motive's domain. A method takes the inputs of

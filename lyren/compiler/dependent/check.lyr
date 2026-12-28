@@ -4,8 +4,8 @@ let env.s0.mem.(bytes)
 let env.package.dependent.arena
 let env.package.dependent.arena.(at_pos, first, node, reject_at, second, tag_of, third)
 let env.package.dependent.calls
+let env.package.dependent.implicits
 let env.package.dependent.kernel.(distinct_heads)
-let env.package.dependent.kernel_sums.(head_of)
 let env.package.dependent.kernel_uses.(enter_binding, enter_levels, switch_scope)
 let env.package.dependent.kernel_uses.(
   require_visit, verify_scope, verify_written, visit_argument, visit_children
@@ -70,7 +70,8 @@ let {super} placed : bytes -> u32 -> u32 -> u32 -> u32 :=
           | 90 -> reject_at b 36 term
           | 91 -> reject_at b 36 term
           | 70 -> numbers.sealed b got expected
-          | _ when terms.implicit_input b ty -> instantiated b env term got expected
+          | _ when terms.implicit_input b ty ->
+            implicits.instantiated b env term got expected
           | _                                -> got
       )
   )
@@ -195,8 +196,8 @@ let call : bytes -> u32 -> u32 -> u32 -> u32 -> bool -> u32 :=
         )
       | _ when tag_of b arg = 20 -> match first b arg with
         | 0 -> reject_at b 36 arg
-        | _ -> named_call b env fn arg
-      | _ when terms.implicit_input b ty -> implicit_call b env fn arg expected
+        | _ -> implicits.with_name b env fn arg
+      | _ when terms.implicit_input b ty -> implicits.positional b env fn arg expected
       | _ -> calls.supplied b env fn (argument b env fn arg) more;
     let _ := visit_argument b ty arg false;
     written_rows.refuse_call b head result
@@ -241,7 +242,7 @@ let {super} applied : bytes -> u32 -> u32 -> u32 -> u32 :=
 // Positional arguments fill explicit inputs only. A named argument
 // {x := v} fills the next input if it is implicit and named x. Its label
 // records the domain of that input as its fact.
-let argument : bytes -> u32 -> u32 -> u32 -> u32 :=
+let {super} argument : bytes -> u32 -> u32 -> u32 -> u32 :=
   | b env fn arg -> (
     let ty    := second b fn;
     let key   := first b ty;
@@ -290,112 +291,6 @@ let {super} mismatch : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
     let want := arena.store32 b 36 expected;
     let got  := arena.store32 b 40 actual;
     arena.reject b code (at_pos b term)
-  )
-
-// A named argument {x := v} may skip an implicit level u when x is the
-// next input, also implicit, with the domain type u. Infer v once at that
-// input's multiplier, fill u with the level of v's type, then x with v.
-let named_call : bytes -> u32 -> u32 -> u32 -> u32 :=
-  | b env fn arg -> (
-    let ty       := second b fn;
-    let next     := terms.implicit_pair b ty;
-    let label    := first b arg;
-    let skipping := match same_name b (third b (first b next)) label with
-      | true  -> terms.level_of b (second b next) = first b ty
-      | false -> false;
-    match skipping with
-      | false -> applied b env fn (argument b env fn arg)
-      | true  -> (
-        let m      := uses.multiplier b (first b next);
-        let entry  := infer_at b env (second b arg) m;
-        let rank   := terms.rank_in b (second b entry);
-        let filled := match rank with
-          | 0 -> reject_at b 36 arg
-          | _ -> applied b env fn rank;
-
-        let domain := second b (second b filled);
-
-        let fact := terms.remember b label domain;
-        applied b env filled (fits b (second b arg) entry domain 37)
-      )
-  )
-
-// A positional argument fills the first explicit input. The type wanted of
-// a constructor's call fixes its implicit inputs, so its payload checks
-// against a known domain.
-let implicit_call : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | b env fn arg expected -> (
-    let wanted := match tag_of b (head_of b (first b fn)) with
-      | 50 -> expected
-      | _  -> 0;
-    let filled := match wanted with
-      | 0 -> 0
-      | _ -> implicit_inputs b env fn arg 0 wanted;
-    match filled with
-      | 0 -> inferred_call b env fn arg wanted
-      | _ -> applied b env filled (argument b env filled arg)
-  )
-
-// Fill the implicit inputs before an explicit one from the type wanted of
-// the call or the type actual of its argument arg, so each use instantiates
-// the schema afresh. A level needs no check, a type must inhabit its domain.
-// Each value becomes an ordinary argument, which the kernel rechecks, and
-// demands its locals as a written one would once all inputs have a value. Zero
-// if an input has no solution.
-let implicit_inputs : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | b env fn arg actual wanted -> (
-    let ty := second b fn;
-    match true with
-      | _ when arena.failed b -> 0
-      | _ when terms.implicit_input b ty -> (
-        let found := terms.solution b env (first b ty) (third b ty) actual wanted;
-
-        let value := match tag_of b ty with
-          | 17 -> found
-          | _  -> inhabits b env arg found (second b ty);
-        let filled := match value with
-          | 0 -> 0
-          | _ -> implicit_inputs b env (applied b env fn value) arg actual wanted;
-
-        let used := match filled with
-          | 0 -> 0
-          | _ -> uses.spend_at b (uses.multiplier b (first b ty)) env value;
-        filled
-      )
-      | _                                -> fn
-  )
-
-// A type that fills an implicit input must inhabit its domain (E37). An
-// endpoint inhabits the carrier of the path type it was read off, which
-// the check of the argument itself compares with the filled domain.
-let inhabits : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | b env arg value domain -> (
-    let rank := terms.sort_of b env value;
-    match tag_of b domain with
-      | 3 when 0 < rank -> (
-        let plain := terms.published b value;
-        fits b arg (typed b plain (universe b rank)) domain 37
-      )
-      | 3 -> 0
-      | _ -> value
-  )
-
-// Infer the argument once at the multiplier of its input, since inference
-// records each occurrence, then fill the implicit inputs before it and
-// check it against the filled domain (E37). An implicit input that nothing
-// determines rejects it (E36).
-let inferred_call : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | b env fn arg wanted -> (
-    let explicit := terms.explicit_after b (second b fn);
-    match explicit with
-      | 0 -> reject_at b 36 arg
-      | _ -> (
-        let entry  := infer_at b env arg (uses.multiplier b (first b explicit));
-        let filled := implicit_inputs b env fn arg (second b entry) wanted;
-        match filled with
-          | 0 -> calls.unfilled b env fn arg (second b entry) wanted
-          | _ -> applied b env filled (fits b arg entry (second b (second b filled)) 37)
-      )
   )
 
 // A function or pair type says how its elements move along a path between types. So it
@@ -646,21 +541,3 @@ let shared_zero : bytes -> u32 -> u32 -> u32 :=
     | true  -> match arena.zero_inferred b right with
       | true  -> 0
       | false -> arena.mark_braces b left (arena.braces b left)
-
-// A function with implicit inputs, used where an explicit function type
-// is expected, is instantiated as an argument of that type's domain would
-// instantiate it. A value that has implicit inputs alone takes them from
-// the expected type itself. Without such a type both keep their schema.
-let instantiated : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | b env term entry expected -> (
-    let alone  := terms.explicit_after b (second b entry) = 0;
-    let filled := match tag_of b expected with
-      | 0 -> 0
-      | _ when terms.implicit_input b expected -> 0
-      | _ when alone -> implicit_inputs b env entry term 0 expected
-      | 11           -> implicit_inputs b env entry term (second b expected) 0
-      | _            -> 0;
-    match filled with
-      | 0 -> entry
-      | _ -> filled
-  )

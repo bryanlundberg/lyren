@@ -126,5 +126,5 @@ The checker reads `days` first and finds that `n` is 2. The second list then has
 :::sources
 [head.lyr](https://github.com/ubugeeei-prod/lyren/blob/main/site/guide/examples/proofs/head.lyr) ·
 [zip.lyr](https://github.com/ubugeeei-prod/lyren/blob/main/site/guide/examples/proofs/zip.lyr) ·
-[Implicit inputs](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/compiler/dependent/README.md#implicit-inputs)
+[Implicit inputs](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/compiler/dependent/implicits.md)
 :::

@@ -40,7 +40,7 @@ running it and writes one line of JSON. The line is wrapped here.
   stays with its name, as in `n @ 0`. An inner binder with the same
   spelling marks the outer one with `✝`, since source can no longer name it.
   Inside a signature the list leaves out the levels inserted for its
-  [eligible names](README.md#implicit-inputs), which only the checked type shows.
+  [eligible names](implicits.md#levels-without-a-binder), which only the checked type shows.
 - `goal` is the expected type. A call head or an annotation that the
   checker synthesizes has none. At a binder it is the function type that
   the clause must still have from that binder on, as before an

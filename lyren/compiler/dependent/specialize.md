@@ -156,7 +156,8 @@ t=tests/dependent/specialize
 core=("$d"/{arena,syntax,terms,faces,substitution,arithmetic}.lyr
   "$d"/{monomials,products,composition,transport,glue,rows,kernel{,_paths,_sums}}.lyr
   "$d"/{higher,kernel_{glue,ends,uses,calls},calls,uses,numbers,paths,univalence}.lyr
-  "$d"/{modules,pairs,sums,groups,written_rows,check,signatures,declarations,facts,specialize}.lyr)
+  "$d"/{modules,pairs,sums,groups,written_rows,check,implicits}.lyr
+  "$d"/{signatures,declarations,facts,specialize}.lyr)
 bash .x/join.sh "${core[@]}" "$d/specialize_main.lyr" > "$work/stage.lyr"
 bash .x/join.sh "${core[@]}" "$d/tests/function_entry.lyr" > "$work/function.lyr"
 bash .x/join.sh "${core[@]}" "$d/tests/rejections.lyr" > "$work/rejections.lyr"

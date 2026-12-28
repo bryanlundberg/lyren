@@ -44,7 +44,7 @@ The checked definition receives the operations as parameters, since the
 fragment has no primitives, effects or sealed modules. A definition that
 declares a weaker operation type of its own escapes the tables. Cells hold
 u32. Evidence stays explicit, since no other argument would fix an
-[implicit one](../../compiler/dependent/README.md#implicit-inputs). Only
+[implicit one](../../compiler/dependent/implicits.md). Only
 order legality is checked. Executions, races, progress and target support
 are not. See the
 [memory rows](../../../tests/compiler/evidence/README.md#memory-rows).

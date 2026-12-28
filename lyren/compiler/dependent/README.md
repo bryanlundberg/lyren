@@ -55,6 +55,7 @@ unit by hand, give its files in this order to [join.sh](../../../.x/join.sh).
    then [sums.lyr](sums.lyr) declares [sums](sums.md) and types induction.
    [groups.lyr](groups.lyr) gives the order in which declarations are checked.
 8. [check.lyr](check.lyr), behind `written_rows.lyr`, selects clauses and checks terms.
+   [implicits.lyr](implicits.lyr) fills the implicit inputs of a call.
 9. [signatures.lyr](signatures.lyr) types a declaration, by its signature if it has one.
 10. [declarations.lyr](declarations.lyr) reads all declarations of a unit, checks each
    after those that it uses, then submits all to the kernel, with both overload arms.
@@ -287,7 +288,7 @@ opens no block, and outside of blocks a line break means nothing.
   E38 stands at the body if it does not. Where a path is expected, a name is
   [a dimension](paths.md#points-of-a-path). A name that has no explicit input is an
   error (E36). Without an arrow the names start [a sum](sums.md).
-- A clause passes over each [implicit input](#implicit-inputs) that it does not bind.
+- A clause passes over each [implicit input](implicits.md) that it does not bind.
   The names of these inputs stay in scope, unless the clause uses them for other
   inputs. The body must meet their [usage](#usage-annotations) too, or E49 names the
   next input that the clause has.
@@ -397,93 +398,10 @@ A sum, a level or two clauses behind `opaque` give E31 at the body.
 
 ## Implicit inputs
 
-Braces mark an implicit input, a level or a type, as in the
-[motivating example](../../.x/spec/11-levels.md) of universe schemas:
-
-```lyren
-let env.core.num.(nat)
-let env.core.universe.(level, type)
-
-let id : ∀ {u : level} {a : type u} -> a -> a :=
-  | x -> x
-
-let small  := id nat
-
-let larger := id (type 0)
-```
-
-A positional argument fills the first explicit input. The checker infers that argument
-once, at that input's multiplier, and reads each implicit input before it off the
-argument's type. If the explicit domain is the implicit `a`, then `a` is that type. If
-the domain is `type u`, then `u` is the level of that type. A function type is read
-through its domain, then through a codomain that is the same at every input, so `(f : a
--> b)` fixes both. A domain `path x y` fixes its carrier and both endpoints. A domain
-`vec a n` is read against another call of `vec` argument by argument, so it fixes `a`
-and `n`, and so is `succ n` against `succ zero`. A level `u` in the domain of an
-implicit `{a : type u}` is the sort of `a`'s value: one above the level of a universe,
-zero for a primitive type, the level that a type variable or an applied family has, as
-`v` for `t : type v`, and for a function type the maximum of both sides, its input bound
-to its domain. So `small` fixes `a` as `type 0` and `u` as 1, and `larger` fixes `a` as
-`type 1` and `u` as 2. Each use instantiates the schema afresh.
-
-A filled type must inhabit its domain (E37). The argument is then checked against the
-filled domain (E37). An implicit input that no rule determines is never guessed: the
-argument reports E36. If the type of the argument's own input names it, the message has
-both types, as `Expected vec u32 (m + n), found vec u32 2`. Two numbers that no value can
-make equal are E37 instead, as `n + 1` and 0 in
-`Expected vec u32 (n + 1), found vec u32 0`. The filled values become ordinary arguments of the call, so the
-kernel rechecks them with the call's other inputs. A level can no longer be passed
-positionally to an implicit `{u : level}`. Write `(u : level)` for that.
-
-A first-class use of such a function where an explicit function type is expected, as in
-`let on_nat : ∀ (x : nat) -> nat := id` or as an argument, reads its implicit inputs off
-that type's domain in the same way. Without an expected function type it keeps its
-schema. Conversely, a clause checked against an implicit input that it does not bind
-takes the input from the expected type under the signature's name, so `let pick : ∀ {a :
-type 0} -> ∀ (x : a) -> a := | (x : a) -> x` checks. The leading level binders of a
-signature form a schema, as those of a clause do, so the chapter's `id` can be declared
-as `∀ {u : level} -> ∀ {a : type u} -> ∀ (x : a) -> a` with the clause `| (x : a) -> x`.
-Schemas convert binder by binder.
-
-The expected type comes first for a constructor of a [declared sum](sums.md).
-In `let xs : vec nat (succ zero) := cons (1, nil)` it fixes `a` and `n`, so
-the payload checks against `(nat, vec nat zero)`, the numeral as a `nat` and
-`nil` at `vec nat zero`. Any value whose inputs are all implicit, such as
-`nil`, takes them from the type that is expected of it.
-
-[Eligible signature names](../../.x/spec/10-elaboration.md#which-names-can-be-omitted)
-abbreviate level binders. While a declaration's signature checks, a one-letter name `a`
-to `z` in a level that no local or declaration of the unit binds becomes a level
-parameter at its first occurrence, so `∀ {a : type u} -> ∀ (x : a) -> a` declares the
-same schema as `∀ {u : level} -> ∀ {a : type u} -> ∀ (x : a) -> a`. Such names become
-implicit level binders after the written leading ones, in the order of their first
-occurrence, and later occurrences share them. A binder of the signature reserves its
-name, so a level inserted for that name, even in the binder's own domain, was a forward
-reference (E32 there). A longer name stays unbound, a known binding of another kind is
-not reinterpreted (E34) and an inserted level cannot also be a type (E34). The word
-`levels` of the arena holds the chain of inserted levels, which ends at 1, and zero
-there means no signature.
-
-The typed inputs of a clause are a handwritten signature too, so a declaration given by
-one clause inserts the levels of its inputs in the same way: `let pick := | {a : type u}
-(x : a) : a -> x` has the interface `∀ {u : level} -> ∀ {a : type u} -> ∀ (x : a) -> a`,
-and its value takes `u` as a leading implicit level. The chain is paused while the
-clause's body checks, since a body is no signature, so `| (n : u32) -> type v` still
-reports E32 at `v`. The levels that the inputs inserted are locals of the result and the
-body, as in `| {a : type u} (x : a) : type u -> a`. The scope of a call begins with
-them, since the type of an input can name one. A typed result, a pair of clauses and a
-clause inside an expression insert no levels yet, and neither does a free type name such
-as `a` in `a -> a`. Bare `type` without a level, generalization and constraints between
-unknown levels are not supported.
-
-A [named argument](../../.x/spec/10-elaboration.md#binding-update-and-equality) such as
-`keep {u := 2} 3` or `id {u := 1} {a := type 0} nat` fills the next input instead. That
-input must be implicit and carry the same name, else E36. A level is read as written,
-and a type is checked against the input's domain (E37). The label's fact is that domain.
-A named argument may also skip one implicit level `u` when the named input follows it
-and has the domain `type u`: in `id {a := nat} 42`, `u` is the level of `nat`'s type and
-`nat` then fills `a`. A named argument only follows a function, so `{a := u32}` alone is
-a syntax error (E31).
+Braces mark an implicit input, a level or a type, as in `∀ {u : level} {a : type u} -> a
+-> a`. A call reads them off the types of its arguments or off the type that it has to
+give. [implicits.md](implicits.md) has the rules, the names that a signature can leave
+out and named arguments.
 
 ## Usage annotations
 
@@ -523,7 +441,7 @@ let shared :=
   stand in for `∀ (v @ 0 : nat) -> u32`.
 - A positional argument fills only explicit inputs. No argument type
   determines an implicit usage parameter, so a call through one reports
-  E36, see [implicit inputs](#implicit-inputs). Clauses split only at an
+  E36, see [implicit inputs](implicits.md). Clauses split only at an
   explicit input whose shared prefix agrees in usage and braces (E41).
 - After its body checks, an unannotated clause input without runtime demand is inferred
   as zero, for implicit inputs too. Bit 1 of byte two of its key records that. A call
