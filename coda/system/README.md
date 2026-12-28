@@ -27,6 +27,9 @@ built.
 | | `main` | Write what runs first, and return its place and the one after the code |
 | `bridges` | `must_bind` | Refuse a module with an import that the target cannot call. Linux and macOS also have `all`, which writes the code for the [imports](#imports) |
 | `object` | `program` | Print the file |
+| `threads` | `must_fit` | Refuse a module with [threads](../graph/threads.md) that the system cannot start |
+| | `spawn`, `join` | Write a call of the routine that starts a thread or waits for one |
+| | `open_streams`, `guard_streams` | What the streams of [aarch64](../arch/aarch64/README.md#memory-and-streams) need around their routines |
 
 A system asks the processor in turn. `arch/x64/linux.lyr` is what Linux has to know about
 x86-64, and `arch/aarch64/macos.lyr` is the same for macOS and aarch64.
