@@ -61,9 +61,14 @@ nowhere else. The site and the dashboard are dark in both settings of the system
 | Text on a light plate | ink | #121824 |
 
 Use upright Bodoni Moda for the wordmark, English display type
-and the cover line. IBM Plex Sans and the platform Japanese face carry the
-article text. DM Mono keeps the gutter, code and assembly addresses aligned.
-The font licenses live alongside the binaries in [fonts](public/fonts/).
+and the cover line. IBM Plex Sans carries the text, and IBM Plex Sans JP carries it in
+Japanese, so both languages have one design. DM Mono keeps the gutter, code and assembly
+addresses aligned. The font licenses live alongside the binaries in [fonts](public/fonts/).
+
+Name a Japanese face for each piece of Japanese text. A stack that ends in `serif` alone
+leaves the choice to the browser, which takes a Mincho. Japanese headings have the face of
+the text in Medium, proportional kana (`palt`) and line breaks between phrases. They have
+no negative letter spacing. [fonts.md](fonts.md) says how the files are made.
 
 The guide keeps the reading column at or below 720 px. Move chapter
 navigation above the article on narrow screens. Keep 24 px line spacing in
