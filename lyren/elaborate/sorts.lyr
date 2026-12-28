@@ -10,7 +10,7 @@ let env.core.num.(u32)
 let env.s0.mem.(bytes)
 
 // The type a signature writes, or zero without one and for the sort of a type.
-// A function may introduce any letter, and a value type letters alone.
+// signature_mode tells which parameters it may introduce.
 let written_type : bytes -> bytes -> u32 -> u32 :=
   | b e index -> (
     let name      := declaration_name e index;
@@ -20,27 +20,28 @@ let written_type : bytes -> bytes -> u32 -> u32 :=
       | _ when 0 < named_entries b name -> true
       | _ when 0 < declared_sort b name -> true
       | _                               -> false;
-    let general := makes_function b e name (declaration_value e index);
-    let _       := match general with
-      | true  -> store_word e 124 1
-      | false -> store_word e 124 3;
-    let ty := match given with
+    let mode := signature_mode b e name (declaration_value e index);
+    let _    := store_word e 124 mode;
+    let ty   := match given with
       | true  -> 0
       | false -> type_of_tree b e (signature_binders b e (first_child b signature));
     let _ := store_word e 124 0;
-    match general with
-      | true  -> open_function e ty
-      | false -> open_value    e ty
+    match mode with
+      | 3 -> open_value    e ty
+      | _ -> open_function e ty
   )
 
-// Whether a declaration makes a function and does not evaluate to one: it has clauses,
-// names a word of the prelude, or its body is foreign for one target or several.
-let makes_function : bytes -> bytes -> u32 -> u32 -> bool :=
+// What a signature may introduce, as word 124 of arena.lyr holds it. Clauses and a word
+// of the prelude take any parameter, and a value type letters alone. By chapter 35 a
+// foreign function has no generics, so it takes no binder in braces either. An effect
+// letter gets through, since external.lyr rejects it at the row of a callback.
+let signature_mode : bytes -> bytes -> u32 -> u32 -> u32 :=
   | b e name value -> match true with
-    | _ when node_kind b value = tree_clauses -> true
-    | _ when foreign_body b e value           -> true
-    | _ when foreign_match b e value          -> true
-    | _                                       -> declares_primitive b name
+    | _ when node_kind b value = tree_clauses -> 1
+    | _ when declares_primitive b name        -> 1
+    | _ when foreign_body b e value           -> 4
+    | _ when foreign_match b e value          -> 4
+    | _                                       -> 3
 
 // A declaration is evaluated once. Instantiating its type must not give
 // two types to a shared place or let an outstanding loan or duty escape.

@@ -25,7 +25,8 @@ bash .x/join.sh "$c"/{layout_wide,lexer,modules,image,signatures,expressions}.ly
 chmod 700 "$work/c0_wide"
 common=(lyren/syntax/{memory.lyr,parser.files,output.lyr,observe.lyr})
 helpers=(tests/compiler/syntax/{checks,trees}.lyr)
-bash .x/join.sh lyren/syntax/{memory.lyr,lexer.files,output.lyr,characters.lyr,text.lyr} \
+bash .x/join.sh \
+  lyren/syntax/{memory.lyr,lexer.files,output.lyr,characters.lyr,text.lyr} \
   tests/compiler/syntax/checks.lyr \
   lyren/.x/runner/{summary,ir,claims,cases,lists,runs,aliases,previews,pairs}.lyr |
   "$work/c0_wide" | "$work/lower" > "$work/cases"

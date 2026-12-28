@@ -71,7 +71,9 @@ unsupported for a record, which no single register holds. A second one of the sa
 that symbol must lower to the same signature.
 
 The signature is all that is known of the function. Without one the body is a type
-error, and so is a signature of no function. The inputs and the result need a place
+error, and so is a signature of no function. A
+[binder in braces](declarations.md#higher-kinds), as `{a : type}` or `{n : nat}`, is
+unsupported, since C has no generics. The inputs and the result need a place
 in a C signature. A signature with a raw pointer among its inputs, also in a field of
 a `layout c` record, must name `unsafe`, an effect error at the signature otherwise.
 A row that names `log`, another effect of the host or an operation of the program is an
