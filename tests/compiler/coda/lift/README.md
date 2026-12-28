@@ -82,12 +82,20 @@ imports in front, with a number and the first record for two of them. `front` wr
 byte in front, such as the 77 that asks for a module for macOS. The image of
 [meets.lyr](programs/meets.lyr) is too much as it is, so its line changes nothing.
 
-Two lines distinguish the entries in the [record table](../../../../coda/lift/room.lyr).
+Three lines distinguish entries in the [record table](../../../../coda/lift/room.lyr).
 In `call_to_height` the sweep of `count` in [turns](programs/turns.lyr)
 has marked record 291 with a stack height before the call at 254 looks for
-a function there. In `branch_to_head` the jump at 292 in [arms](programs/arms.lyr)
+a function there. In `call_to_loop` the call targets record 265, where
+the jump back to 266 has left its mark. Only 264 starts `count`.
+In `branch_to_head` the jump at 292 in [arms](programs/arms.lyr)
 targets record 246. The first function and the first join both have number
 zero. Reading one as the other would accept the jump.
+
+In `turns` the test at 280 leaves one word. In `empty_unless` the drop
+at 281 takes it, so a second test at 282 has no condition. In `short_call`
+the call at 281 needs two words even while the result of `count` is
+unknown. In both cases a halt on the other path at 291 makes it clear
+whether the sweep caught the missing inputs at the first opportunity.
 
 A line of [pages.txt](pages.txt) puts a request in front of the image of a program. A
 number of pages that the [lifter](../../../../coda/lift/README.md) takes gives the module

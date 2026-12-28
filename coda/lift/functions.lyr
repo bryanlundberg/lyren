@@ -78,7 +78,7 @@ let list : bytes -> u32 -> u32 -> u32 -> u32 :=
         let _ := takes_frame b i;
         let _ := cells.store b (room.ways + 2 * i) (room.head_tag + n);
         let _ := body b n |> stored b |> put_shape b n;
-        find_return b stop (i + 2) + 1 |> list b stop (n + 1)
+        find_return b stop (i + 2) (i + 2) + 1 |> list b stop (n + 1)
       )
   )
 
@@ -92,11 +92,21 @@ let takes_frame : bytes -> u32 -> u32 :=
         | false -> refusal.record b i
     | _                                                      -> refusal.record b i
 
-let find_return : bytes -> u32 -> u32 -> u32 :=
-  | b stop i -> match image.code_at b i with
+// Both walks need to know whether to open a block for a jump back to
+// the first record of the body. The two records that take the frame
+// cannot be such a jump. Keep the answer at the second of them.
+let find_return : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b stop first i -> match image.code_at b i with
     | _ when i = stop -> refusal.record b (i - 1)
     | 15              -> i
-    | _               -> find_return b stop (i + 1)
+    | 12 when image.operand b i = first -> (
+      let _ := cells.store b (room.ways + 2 * (first - 1)) room.loop_tag;
+      find_return b stop first (i + 1)
+    )
+    | _                                 -> find_return b stop first (i + 1)
+
+let {pub} calls_itself : bytes -> u32 -> bool :=
+  | b n -> cells.load b (room.ways + 2 * (head b n + 1)) = room.loop_tag
 
 let put_shape : bytes -> u32 -> u32 -> u32 :=
   | b n words -> (
@@ -180,70 +190,72 @@ let scan : bytes -> u32 -> u32 -> u32 -> u32 :=
 
 // The height behind record i, or 0 if the code does not go on there or if
 // nothing is known about the function that it calls.
+//
+// Use the opcodes of lyren/bootstrap/b0/README.md directly. Only the
+// body walk needs image.nth to tell the binary operations (5 to 11)
+// apart. They all take two words and give one here.
 let pass : bytes -> u32 -> u32 -> u32 -> u32 :=
-  | b i stop now -> (
-    let (takes, gives) := image.nth b i |> effect b i;
-    let left := match takes with
-      | _ when takes < now -> now - takes
-      | _                  -> refusal.record b i;
-    match image.code_at b i with
-      | _ when gives = unknown                -> 0
-      | _ when room.most_words < left + gives -> refusal.record b i
-      | 12 when hands_over b i -> (
-        let _ := cells.store b (room.ways + 2 * stop) (left + gives);
-        0
-      )
-      | 12 -> (
-        let _ := mark b i stop left;
-        0
-      )
-      | 13 -> (
-        let _ := mark b i stop left;
-        left
-      )
-      | _  -> left + gives
-  )
+  | b i stop now -> match image.code_at b i with
+    | 0  -> refusal.record b i
+    | 1  -> change b i now 0 1
+    | 2  -> change b i now 1 0
+    | 3  -> change b i now 1 2
+    | 4  -> change b i now 2 2
+    | 12 -> (
+      let to := image.operand b i;
+      let _  := match hands_over b i with
+        | true  -> match called b i now to with
+          | 0      -> 0
+          | height -> cells.store b (room.ways + 2 * stop) height
+        | false -> mark b i stop to now;
+      0
+    )
+    | 13 -> (
+      let left := change b i now 1 0;
+      let _    := mark b i stop (image.operand b i) left;
+      left
+    )
+    | 14 -> routine b i now (image.operand b i)
+    | 15 -> now
+    | 16 -> change b i now 1 1
+    | 17 -> change b i now 2 0
+    | 18 -> change b i now 0 1
+    | 19 -> change b i now 1 0
+    | _  -> change b i now 2 1
 
 // Note the height at the target of a branch, if that is further on in the
 // function.
-let mark : bytes -> u32 -> u32 -> u32 -> u32 :=
-  | b i stop height -> (
-    let to := image.operand b i;
-    match to with
-      | _ when to - i - 1 < stop - i -> cells.store b (room.ways + 2 * to) height
-      | _                            -> 0
+let mark : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b i stop to height -> match to - i - 1 < stop - i with
+    | true  -> cells.store b (room.ways + 2 * to) height
+    | false -> 0
+
+let routine : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b i now to -> match runtime.routine_at to with
+    | runtime.store_slot -> change b i now 2 0
+    | runtime.load_slot  -> change b i now 1 1
+    | runtime.load_word  -> change b i now 1 1
+    | runtime.move       -> change b i now 1 0
+    | runtime.address    -> change b i now 3 1
+    | runtime.write_word -> change b i now 2 1
+    | runtime.allocate   -> change b i now 1 2
+    | runtime.function   -> called b i now to
+
+let called : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b i now to -> (
+    let n := starting_at b i to;
+    change b i now (inputs b n) (results b n)
   )
 
-// The words that a record takes from the stack and leaves there.
-let effect : bytes -> u32 -> image.record -> (u32, u32) :=
-  | b i r -> match r with
-    | image.halt      -> (refusal.record b i, 0)
-    | image.number _  -> (0, 1)
-    | image.drop      -> (1, 0)
-    | image.copy      -> (1, 2)
-    | image.swap      -> (2, 2)
-    | image.compute _ -> (2, 1)
-    | image.jump    to -> match hands_over b i with
-      | true  -> starting_at b i to |> shape b
-      | false -> (0, 0)
-    | image.unless _   -> (1, 0)
-    | image.call   to  -> match runtime.routine_at to with
-      | runtime.store_slot -> (2, 0)
-      | runtime.load_slot  -> (1, 1)
-      | runtime.load_word  -> (1, 1)
-      | runtime.move       -> (1, 0)
-      | runtime.address    -> (3, 1)
-      | runtime.write_word -> (2, 1)
-      | runtime.allocate   -> (1, 2)
-      | runtime.function   -> starting_at b i to |> shape b
-    | image.back   -> (0, 0)
-    | image.load   -> (1, 1)
-    | image.store  -> (2, 0)
-    | image.input  -> (0, 1)
-    | image.output -> (1, 0)
-
-let shape : bytes -> u32 -> (u32, u32) :=
-  | b n -> (inputs b n, results b n)
+// A call needs its inputs even when the result is still unknown.
+// The stack has now - 1 words, so it must be that takes < now.
+let change : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b i now takes gives -> match takes < now with
+    | false -> refusal.record b i
+    | true  -> match gives with
+      | _ when gives = unknown -> 0
+      | _ when room.most_words < now - takes + gives -> refusal.record b i
+      | _                                            -> now - takes + gives
 
 // Whether a jump calls another function. It stands behind the end of the frame,
 // so that function returns to the caller of this one. A frame begins with a

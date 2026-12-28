@@ -73,13 +73,19 @@ depend on its type. The functions of the program follow. The module has a
 function `main` for the entry, `alloc` for the routine that takes memory, and
 `fN` for the function whose first record is N.
 
-The [record table](room.lyr) starts at zero. Its two bytes per record hold
-one of three disjoint ranges. [Finding the functions](functions.lyr) puts
-the function number at each head and a stack height at each branch target
-in the body. [Joins](joins.lyr) can then replace heights as they appear.
-The head lies outside both walks. A call now takes one lookup at its target
-even while the result counts are still changing. The image reader checks
-the record bounds first. A call to a body still fails at the caller.
+The [record table](room.lyr) starts at zero and has two bytes per record.
+[Finding the functions](functions.lyr) puts the function number at each
+head. Looking for the return also finds any jump back to the start of
+the body. A mark at the second frame record then tells both walks to open
+a loop. Neither walk needs to search the body again for that jump.
+
+The sweep for result counts reads each [B0 opcode](../../lyren/bootstrap/b0/)
+for its effect on the height of the stack. A call looks up its target once
+and needs its inputs even before the sweep knows its results. The sweep
+records stack heights at forward branch targets. [Joins](joins.lyr) can
+replace those heights. Both start after the two frame records, and the
+four kinds of entry have disjoint numbers. The image reader checks the
+record bounds first. A call to a body still fails at the caller.
 
 | In the image | In the module |
 | --- | --- |
