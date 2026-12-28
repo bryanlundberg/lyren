@@ -189,8 +189,8 @@ A constant of another type, as a record with an array, is made again at each loa
 | `()` | zero words |
 | `u1`..`u32`, `fin n` | `i32`, zero-extended in high bits |
 | `i1`..`i32` | `i32`, sign-extended in high bits |
-| `u33`..`u64` | `i64`, zero-extended in high bits |
-| `i33`..`i64` | `i64`, sign-extended in high bits |
+| `u33`..`u64`, `i33`..`i64` | `i64`, zero-extended or sign-extended in high bits |
+| `u65`..`u128`, `i65`..`i128` | Two `i64`, the low one first, and the high one extended in the same way. `+`, `-`, `*` (with `mul_high_u`), bits, shifts, comparisons, numerals, patterns and conversions to and from other integers. Division, printing, a hole of a text, a conversion from or to a float and `checked` arithmetic refuse with `unsupported expression@<offset>` |
 | `f32`, `f64` (strict `float 32`, `float 64`; literals, `+`, `-`, `*`, `/`, `<`, `>`, `<=`, `>=`, `ieee.equal`, `bits.equal`, `bits.{u32,u64,f32,f64}`) | Coda [F1](../../coda/graph/floats.md) `f32` and `f64` (`const`, `fadd`/`fsub`/`fmul`/`fdiv`, `feq`/`flt`/`fle`, `bits`/`from_bits`); flat-memory loads/stores round-trip through `bits`/`from_bits`; Program mode formats finite, subnormal, `-0`, `inf`, `-inf`, and `nan` values matching `lyr exec`. `float 16`, `float 128`, `fast f32`/`fast f64`, and `fma` refuse cleanly |
 | `simd t n` for the integers of 8 to 64 bits, `f32` and `f64`, masks, all operations but `simd.count_true` | As many `v128` as the lanes fill, with the [vector forms](../../coda/graph/vectors.md) of Coda, see [below](#vectors-of-lanes) |
 | Flat tuples and labeled products `(a, b)`, `(x := a, y := b)` | Concatenated words (multiple inputs/results) |
@@ -458,14 +458,14 @@ Static literals need no `rt_str_alloc` or runtime stores. A
 18. [err_rt.lyr](err_rt.lyr) emits on-demand `rt_err_*` helpers for
     Program-mode stderr formatting via `send` (stream 2). [aside.lyr](aside.lyr) lowers
     `debug` and gives the printers for stdout a twin that writes there.
-19. [numerals.lyr](numerals.lyr) parses 64-bit integer literals and dispatches float literals.
+19. [numerals.lyr](numerals.lyr) parses 64-bit integer literals and dispatches float literals and those of [longs.lyr](longs.lyr).
 20. [floats.lyr](floats.lyr) lowers strict `f32`/`f64` literals (rounding once via [literals.lyr](../interpret/literals.lyr)), arithmetic, ordering, `ieee.equal`/`bits.equal`, `bits.*`, and conversions to F1 instructions.
 21. [lane_ops.lyr](lane_ops.lyr) holds the vector forms as rows of the builder,
     [lanes.lyr](lanes.lyr) lowers operations on [vectors and masks](#vectors-of-lanes), and
     [lane_moves.lyr](lane_moves.lyr) loads, stores and shuffles. [features.lyr](features.lyr)
     lowers the [tests for a processor](#features-of-the-processor).
 22. [ops.lyr](ops.lyr) lowers arithmetic, bitwise, shift (with guards), division,
-    comparison, logical and checked conversion operations.
+    comparison, logical and checked conversion operations. [longs.lyr](longs.lyr) does so for integers of 65 to 128 bits.
 23. [bounded.lyr](bounded.lyr) lowers `checked`/`overflowing`/`saturating` arithmetic
     and plain-literal `log "..."`.
 24. [adts.lyr](adts.lyr) lowers zero fillers, options, results, sums, records

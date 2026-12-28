@@ -202,8 +202,9 @@ Suite 75 tests [`next_coda`](../../../../lyren/coda/README.md) end-to-end.
    [payload_programs.txt](payload_programs.txt),
    [payload_path_programs.txt](payload_path_programs.txt),
    [vec_programs.txt](vec_programs.txt),
-   [clause_programs.txt](clause_programs.txt) and
-   [exchange_programs.txt](exchange_programs.txt) runs through
+   [clause_programs.txt](clause_programs.txt),
+   [exchange_programs.txt](exchange_programs.txt) and
+   [long_programs.txt](long_programs.txt) runs through
    `next_coda` Program mode (`P`), `//coda/graph:verify`, `//coda/graph:optimize` (`all`),
    `//coda/graph:verify`, `//coda/graph:compile_wasi`, and `//coda/targets:x64_linux`,
    executes natively, and compares exact stdout, stderr and exit status against the
@@ -294,6 +295,11 @@ Suite 75 tests [`next_coda`](../../../../lyren/coda/README.md) end-to-end.
    recursion if they are none. `clause_swapped` gave 176 for 173 while a name meant the
    copy in the subject. `clause_owners` replaces boxes behind a loan, also in 20,000
    turns in one page, and `clause_copies` writes to copies beside what is lent.
+   [long_programs.txt](long_programs.txt) has integers of 65 to 128 bits. A carry, a borrow
+   and a product cross the two words, `long_shifts` moves by every count from 0 to 127,
+   and `long_widths` wraps at 65 and 100 bits. `long_conversions` goes both ways between
+   each kind of width, in range and one past it, and `long_places`, `long_patterns` and
+   `long_functions` hold such numbers wherever a value can be.
    [exchange_programs.txt](exchange_programs.txt) holds `mem.replace` and `mem.swap`: each
    kind of place in `exchange_places`, the old array beside a write to its place in
    `exchange_arrays`, the order of the inputs and one that fails in `exchange_order`, and
@@ -357,7 +363,7 @@ Suite 75 tests [`next_coda`](../../../../lyren/coda/README.md) end-to-end.
    [partial_refusals.txt](partial_refusals.txt), which has some of partial
    applications, and in [counter_refusals.txt](counter_refusals.txt) is accepted by
    `lsp_settle` and refused cleanly by `next_coda` with exit 1 and the expected
-   verdict and source offset. In `callback_width` the last input is a `u128`. It is a
+   verdict and source offset. In `callback_width` the last input is a `u200`. It is a
    leaf for [frame planning](../../../../lyren/coda/ref_plan.lyr) but too
    wide for [lowering](../../../../lyren/coda/types.lyr). Skipping that
    check moves the diagnostic from the lambda to the declaration of `read`.

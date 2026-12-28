@@ -1,0 +1,280 @@
+=== long_products
+// The whole product of two u64, as a hash and the decimal text of a float need it, and
+// products whose operands have high words of their own.
+let halves : u128 -> (u64, u64) / fail out_of_range :=
+  | n -> (u64 (n & 0xffffffffffffffff), u64 (n >> 64))
+
+let whole : u64 -> u64 -> (u64, u64) / fail out_of_range :=
+  | a b -> halves (u128 a * u128 b)
+
+let main : () -> ((u64, u64), (u64, u64), (u64, u64), (u64, u64), (u64, u64)) /
+  fail out_of_range :=
+  | () -> (
+    let big : u128 := 0x123456789abcdef0fedcba9876543210;
+    (whole 0xffffffffffffffff 0xffffffffffffffff,
+      whole 0x2d358dccaa6c78a5 0x8bb84b93962eacc9, whole 0 7,
+      halves (big * 0xf0000000000000000000000000000003), halves (big * big))
+  )
+
+=== long_sums
+// A carry and a borrow cross the words, and both ends wrap.
+let halves : u128 -> (u64, u64) / fail out_of_range :=
+  | n -> (u64 (n & 0xffffffffffffffff), u64 (n >> 64))
+
+let main : () -> ((u64, u64), (u64, u64), (u64, u64), (u64, u64), (u64, u64), (u64, u64)) /
+  fail out_of_range :=
+  | () -> (
+    let one : u128 := 1;
+    let low : u128 := 0xffffffffffffffff;
+    let top : u128 := 340282366920938463463374607431768211455;
+    (halves (low + one), halves (low + one - one), halves (top + one), halves (0 - one),
+      halves (~low), halves ((top ^ low) | 5))
+  )
+
+=== long_shifts
+// Each count that is written, and each that comes from the program, at the ends and
+// around the border between the words.
+let folded : u128 -> u64 / fail out_of_range :=
+  | n -> u64 (n & 0xffffffffffffffff) * 31 + u64 (n >> 64)
+
+let moved : u128 -> u32 -> u64 -> u64 / diverge, fail out_of_range, fail invalid_shift :=
+  | n i sum when i < 128 ->
+    moved n (i + 1) (sum * 1099511628211 + folded (n << i) + folded (n >> i) * 3)
+  | _ _ sum -> sum
+
+let main : () -> (u64, u64, u64, u64, u64, u64, u64, u64, u64) /
+  diverge, fail out_of_range, fail invalid_shift :=
+  | () -> (
+    let n : u128 := 0x8123456789abcdef0fedcba987654321;
+    (moved n 0 7, folded (n << 0), folded (n << 1), folded (n << 63), folded (n << 64),
+      folded (n << 127), folded (n >> 63), folded (n >> 65), folded (n >> 127))
+  )
+
+=== long_shift_fails
+let moved : u128 -> u32 -> u128 / fail invalid_shift :=
+  | n k -> n << k
+
+let main : () -> (bool, bool) :=
+  | () -> (
+    let a := match with (attempt invalid_shift) (moved 1 128) with
+      | ok _  -> false
+      | err _ -> true;
+    let b := match with (attempt invalid_shift) (moved 1 127) with
+      | ok n  -> decide_bool (n = 0x80000000000000000000000000000000)
+      | err _ -> false;
+    (a, b)
+  )
+
+=== long_order
+// The high words decide, the low ones without a sign where those are the same.
+let told : u128 -> u128 -> u32 :=
+  | a b -> (
+    let less := match a < b with
+      | true  -> 1
+      | false -> 0;
+    let most := match a ≤ b with
+      | true  -> 2
+      | false -> 0;
+    let more := match b < a with
+      | true  -> 4
+      | false -> 0;
+    let same := match 0 with
+      | _ when a = b -> 8
+      | _            -> 0;
+    less + most + more + same
+  )
+
+let signed : i128 -> i128 -> u32 :=
+  | a b when a < b         -> 1
+  | a b when a = b         -> 2
+  | _ _                    -> 3
+
+let main : () -> (u32, u32, u32, u32, u32, u32, u32, u32) :=
+  | () -> (
+    let low : u128 := 0xffffffffffffffff;
+    let two : u128 := 0x10000000000000000;
+    let top : u128 := 0x80000000000000000000000000000000;
+    (told low two, told two low, told top two, told top top, told (two + 1) (two + low),
+      signed (-1) 0, signed (-1) (-1), signed 18446744073709551616 (-18446744073709551616))
+  )
+
+=== long_widths
+// Integers between 64 and 128 bits wrap at their own width and keep their sign.
+let same_u : u100 -> u100 -> bool :=
+  | a b -> decide_bool (a = b)
+
+let same_i : i65 -> i65 -> bool :=
+  | a b -> decide_bool (a = b)
+
+let below : i65 -> i65 -> bool :=
+  | a b -> match a < b with
+    | true  -> true
+    | false -> false
+
+let main : () -> (bool, bool, bool, bool, bool, bool, bool) :=
+  | () -> (
+    let top : u100 := 0xfffffffffffffffffffffffff;
+    let least : i65 := -18446744073709551616;
+    let most : i65 := 18446744073709551615;
+    (same_u (top + 1) 0, same_u (top * top) 1, same_u (~top) 0,
+      same_u (top << 99) 0x8000000000000000000000000, same_i (least - 1) most,
+      same_i (most + 1) least, below least most)
+  )
+
+=== long_conversions
+// Both ways between each kind of width, in range and out of it.
+let bits : result a out_of_range -> u32 -> u32 :=
+  | r n -> match r with
+    | ok _  -> 0
+    | err _ -> n
+
+let to_u64 : u128 -> u64 / fail out_of_range :=
+  | n -> u64 n
+
+let to_i8 : i128 -> i8 / fail out_of_range :=
+  | n -> i8 n
+
+let to_i128 : u128 -> i128 / fail out_of_range :=
+  | n -> i128 n
+
+let to_u128 : i32 -> u128 / fail out_of_range :=
+  | n -> u128 n
+
+let to_u70 : i128 -> u70 / fail out_of_range :=
+  | n -> u70 n
+
+let to_i70 : u64 -> i70 :=
+  | n -> i70 n
+
+let main :
+  () -> ((u32, u32, u32, u32, u32), (u32, u32, u32, u32, u32), u64, i8, bool, bool) /
+    fail out_of_range :=
+  | () -> (
+    let two : u128 := 0x10000000000000000;
+    let half : u128 := 0x80000000000000000000000000000000;
+    let fits := (
+      bits (with (attempt out_of_range) (to_u64 (two - 1))) 1,
+      bits (with (attempt out_of_range) (to_i8 (-128))) 2,
+      bits (with (attempt out_of_range) (to_i128 (half - 1))) 3,
+      bits (with (attempt out_of_range) (to_u128 7)) 4,
+      bits (with (attempt out_of_range) (to_u70 1180591620717411303423)) 5
+    );
+    let not := (
+      bits (with (attempt out_of_range) (to_u64 two)) 1,
+      bits (with (attempt out_of_range) (to_i8 (-129))) 2,
+      bits (with (attempt out_of_range) (to_i128 half)) 3,
+      bits (with (attempt out_of_range) (to_u128 (-7))) 4,
+      bits (with (attempt out_of_range) (to_u70 1180591620717411303424)) 5
+    );
+    (fits, not, to_u64 (two - 9), to_i8 (-5),
+      decide_bool (to_i70 0xffffffffffffffff = 18446744073709551615),
+      decide_bool (i128 (i64 (-3)) = -3))
+  )
+
+=== long_places
+// A field, an element, a cell, a payload, a failure and a pattern hold both words.
+let row := (tag : u8, wide : u128, end : u8,)
+
+let chosen : u128 -> u32 :=
+  | 0                       -> 1
+  | 18446744073709551616    -> 2
+  | 18446744073709551617    -> 3
+  | n when n < 100          -> 4
+  | _                       -> 5
+
+let failing : u128 -> u128 / fail u128 :=
+  | n -> fail (n + 1)
+
+let low : u128 -> u64 / fail out_of_range :=
+  | n -> u64 (n & 0xffffffffffffffff) + u64 (n >> 64)
+
+let main : () -> ((u32, u32, u32, u32, u32), u64, u64, u64, u64, u64, u32) /
+  alloc, state, fail oom, fail bounds, fail out_of_range :=
+  | () -> (
+    let two : u128 := 0x10000000000000000;
+    let codes := (chosen 0, chosen two, chosen (two + 1), chosen 7, chosen (two * 9));
+    let r := mut (row (tag := 1, wide := two, end := 255));
+    r.wide := r.wide * 5 + 3;
+    let xs : array u128 3 := mut [1, two, 3];
+    xs[1] := xs[1] + xs[2];
+    let c := cell (two + 4);
+    let v := cell.replace c 9;
+    let b := box (two + 5);
+    let box held := b;
+    let desk := arena 4;
+    let ws : vec u128 := mut (vec.empty_in desk ());
+    let _ := vec.push (two * 7) ws;
+    let _ := vec.push 8 ws;
+    let w := match vec.pop ws with
+      | some n -> n + ws[0]
+      | none   -> 0;
+    let f := match with (attempt u128) (failing two) with
+      | ok n  -> n
+      | err n -> n * 2;
+    (codes, low r.wide, low xs[1], low (v + cell.get c), low (held + w), low f,
+      u32 r.tag + u32 r.end)
+  )
+
+=== long_patterns
+// Numerals of two words inside of other patterns, as an input of several clauses, in a
+// tuple, below zero and at a width that is no power of two.
+let of_pair : u128 -> i128 -> u32 :=
+  | 0 0                                          -> 1
+  | 0xffffffffffffffffffffffffffffffff (-1)      -> 2
+  | 18446744073709551616 n when n < 0            -> 3
+  | _ (-18446744073709551616)                    -> 4
+  | _ _                                          -> 5
+
+let of_option : option u100 -> u32 :=
+  | some 1267650600228229401496703205375 -> 1
+  | some 7                               -> 2
+  | some _                               -> 3
+  | none                                 -> 4
+
+let main : () -> ((u32, u32, u32, u32, u32), (u32, u32, u32, u32), bool) :=
+  | () -> (
+    let two : u128 := 18446744073709551616;
+    let top : u128 := 0 - 1;
+    let few : u100 := 0 - 1;
+    let codes := (of_pair 0 0, of_pair top (-1), of_pair two (-5),
+      of_pair two (-18446744073709551616), of_pair two 0);
+    let others := (of_option (some few), of_option (some 7), of_option (some 8),
+      of_option none);
+    let (a, b) := (two * 3, top);
+    (codes, others, decide_bool (a + b = 55340232221128654847))
+  )
+
+=== long_functions
+// Function values take, hold and give both words, through a reference, an environment and
+// a partial application. A tail call hands them on in every turn.
+let applied : (u128 -> u32 -> u128) -> u128 -> u128 :=
+  | f n -> f n 3
+
+let kept : (u128 -> bool) -> option u128 -> u32 :=
+  | f (some n) when f n -> 1
+  | _ (some _)          -> 2
+  | _ none              -> 3
+
+let folded : u32 -> i100 -> u128 -> u128 / diverge :=
+  | 0 _ sum -> sum
+  | n step sum when step < 0 -> folded (n - 1) (step * -3) (sum * 5 + 1)
+  | n step sum -> folded (n - 1) (step * -3) (sum ^ 0xffffffffffffffffffff)
+
+let scaled : u128 -> u128 -> u32 -> u128 :=
+  | a b n -> a * b + u128 n
+
+let part : u128 -> bool -> u64 / fail out_of_range :=
+  | n true  -> u64 (n >> 64)
+  | n false -> u64 (n & 0xffffffffffffffff)
+
+let main : () -> (u64, u64, u64, u64, u64, u64, (u32, u32, u32)) /
+  diverge, fail out_of_range :=
+  | () -> (
+    let two : u128 := 0x10000000000000003;
+    let a := applied (scaled two) (two + 9);
+    let b := applied (| n k -> n * two - u128 k) 0xfedcba98765432100123456789abcdef;
+    let c := folded 50 1 two;
+    let codes := (kept (| n -> decide_bool (n = two)) (some two),
+      kept (| n -> decide_bool (n = two)) (some 3), kept (| _ -> true) none);
+    (part a true, part a false, part b true, part b false, part c true, part c false, codes)
+  )

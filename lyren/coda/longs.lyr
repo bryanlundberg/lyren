@@ -1,0 +1,456 @@
+// Integers of 65 to 128 bits are two words of 64, the low one first.
+//
+// The type gives a width and whether it has a sign, see integer_form of the checker, so
+// i100 and u128 take the same code. Above the width, the high word has zeros or copies of
+// the sign, as every other integer has in its word. Every operation gives that again.
+//
+// The passes of Coda drop what a high word of zero adds. So a product of two u64 in a u128
+// is one `mul` and one `mul_high_u`, and nothing here looks for such operands.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes)
+
+// Whether a type is an integer of any width that has a form here.
+let coda_has_width : bytes -> u32 -> bool :=
+  | e t -> match coda_is_int e t with
+    | true  -> true
+    | false -> coda_is_long e t
+
+// A division, a text and a range check of an operation such as checked.add need more
+// than these two words. What does not ask here refuses them, as coda_is_int does.
+let coda_is_long : bytes -> u32 -> bool :=
+  | e t -> (
+    let form := integer_form e t;
+    match form < integer_exact with
+      | false -> false
+      | true  -> form % integer_signed - 65 < 64
+  )
+
+let coda_int_words : bytes -> u32 -> u32 :=
+  | e t -> match coda_is_long e t with
+    | true  -> 2
+    | false -> 1
+
+// The operators whose result has the type of both operands, by the operation for one
+// word: a sum, a difference, a product or the bits of both.
+let lower_long_binary :
+  bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | b e f left right op ty at -> (
+    let (x, y) := lower_long_pair b e f left right at;
+    match ir_goes_on e f with
+      | false -> (0, 0)
+      | true  -> (
+        let raw := match op with
+          | 3 -> long_sum     e f x y at
+          | 4 -> long_rest    e f x y at
+          | 5 -> long_product e f x y at
+          | _ -> long_bits e f op x y at;
+        long_list e f (long_cut e f raw ty at) at
+      )
+  )
+
+let long_list : bytes -> bytes -> (u32, u32) -> u32 -> (u32, u32) :=
+  | e f (low, high) at -> (
+    let start := ir_vlist_push e f low  at;
+    let _     := ir_vlist_push e f high at;
+    (start, 2)
+  )
+
+let lower_long_pair :
+  bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> ((u32, u32), (u32, u32)) :=
+  | b e f left right at -> (
+    let x := lower_long b e f left at;
+    (x, lower_long b e f right at)
+  )
+
+// Lower an operand of two words, as lower_scalar does one of a single word.
+let lower_long : bytes -> bytes -> bytes -> u32 -> u32 -> (u32, u32) :=
+  | b e f node at -> (
+    let (vs, vc) := lower_lent b e f node false;
+    match true with
+      | _ when opposite (ir_goes_on e f) -> (0, 0)
+      | _ when vc = 2 -> (ir_vlist_at f vs, ir_vlist_at f (vs + 1))
+      | _             -> (unsupported e missing_expression at, 0)
+  )
+
+let long_sum : bytes -> bytes -> (u32, u32) -> (u32, u32) -> u32 -> (u32, u32) :=
+  | e f (xl, xh) (yl, yh) at -> (
+    let low   := emit_binary e f op_add xl yl at;
+    let carry := emit_binary e f op_lt_u low yl at |> emit_long_bit e f at;
+    let high  := emit_binary e f op_add xh yh at;
+    (low, emit_binary e f op_add high carry at)
+  )
+
+let long_rest : bytes -> bytes -> (u32, u32) -> (u32, u32) -> u32 -> (u32, u32) :=
+  | e f (xl, xh) (yl, yh) at -> (
+    let low    := emit_binary e f op_sub xl yl at;
+    let borrow := emit_binary e f op_lt_u xl yl at |> emit_long_bit e f at;
+    let high   := emit_binary e f op_sub xh yh at;
+    (low, emit_binary e f op_sub high borrow at)
+  )
+
+let long_product : bytes -> bytes -> (u32, u32) -> (u32, u32) -> u32 -> (u32, u32) :=
+  | e f (xl, xh) (yl, yh) at -> (
+    let low   := emit_binary e f op_mul      xl   yl    at;
+    let above := emit_binary e f op_mul_high xl   yl    at;
+    let left  := emit_binary e f op_mul      xl   yh    at;
+    let right := emit_binary e f op_mul      xh   yl    at;
+    let cross := emit_binary e f op_add      left right at;
+    (low, emit_binary e f op_add above cross at)
+  )
+
+let long_bits :
+  bytes -> bytes -> u32 -> (u32, u32) -> (u32, u32) -> u32 ->
+    (u32, u32) :=
+  | e f op (xl, xh) (yl, yh) at -> (
+    let low := emit_binary e f op xl yl at;
+    (low, emit_binary e f op xh yh at)
+  )
+
+let emit_long_bit : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | e f at bit -> emit_unary e f op_extend_u bit at
+
+// Give the high word its zeros or copies of the sign above the width again.
+let long_cut : bytes -> bytes -> (u32, u32) -> u32 -> u32 -> (u32, u32) :=
+  | e f (low, high) ty at -> (
+    let above := 128 - coda_int_width e (resolve e ty);
+    match above with
+      | 0 -> (low, high)
+      | _ -> (
+        let count := emit_const64 e f above 0 at;
+        let up    := emit_binary e f op_shl high count at;
+        let op    := match coda_int_signed e (resolve e ty) with
+          | true  -> op_shr_s
+          | false -> op_shr_u;
+        (low, emit_binary e f op up count at)
+      )
+  )
+
+let lower_long_not : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | b e f operand ty at -> (
+    let x := lower_long b e f operand at;
+    match ir_goes_on e f with
+      | false -> (0, 0)
+      | true  -> (
+        let ones := emit_all_ones e f true at;
+        let raw  := long_bits e f op_xor x (ones, ones) at;
+        long_list e f (long_cut e f raw ty at) at
+      )
+  )
+
+// Modes as in lower_order. The high words decide unless they are the same.
+let lower_long_order :
+  bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | b e f left right ty mode at -> (
+    let (x, y) := lower_long_pair b e f left right at;
+    match ir_goes_on e f with
+      | false -> (0, 0)
+      | true  -> (
+        let res := match mode with
+          | 0 -> long_below e f x y ty at
+          | 1 -> long_below e f y x ty at
+          | 2 -> emit_bool_not e f (long_below e f y x ty at) at
+          | _ -> emit_bool_not e f (long_below e f x y ty at) at;
+        ir_vlist_one e f res at
+      )
+  )
+
+let long_below : bytes -> bytes -> (u32, u32) -> (u32, u32) -> u32 -> u32 -> u32 :=
+  | e f (xl, xh) (yl, yh) ty at -> (
+    let op := match coda_int_signed e ty with
+      | true  -> op_lt_s
+      | false -> op_lt_u;
+    let above := emit_binary e f op      xh yh at;
+    let same  := emit_binary e f op_eq   xh yh at;
+    let below := emit_binary e f op_lt_u xl yl at;
+    emit_binary e f op_or above (emit_binary e f op_and same below at) at
+  )
+
+let lower_long_equal : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | b e f left right at -> (
+    let (x, y) := lower_long_pair b e f left right at;
+    match ir_goes_on e f with
+      | false -> (0, 0)
+      | true  -> ir_vlist_one e f (long_same e f x y at) at
+  )
+
+let long_same : bytes -> bytes -> (u32, u32) -> (u32, u32) -> u32 -> u32 :=
+  | e f (xl, xh) (yl, yh) at -> (
+    let low := emit_binary e f op_eq xl yl at;
+    emit_binary e f op_and low (emit_binary e f op_eq xh yh at) at
+  )
+
+// How far a shift moves. A count from the program is below the width by now.
+let long_count := (
+  | known_count u32
+  | given_count u32
+)
+
+let lower_long_shift :
+  bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> bool -> u32 -> (u32, u32) :=
+  | b e f left right ty is_left at -> (
+    let x     := lower_long b e f left at;
+    let width := coda_int_width e ty;
+    let whole := unwrapped b right;
+    let count := match numeral_node b whole with
+      | true  -> known_count (long_known_count b e whole width at)
+      | false -> given_count (lower_dynamic_shift_count b e f right width true at);
+    match ir_goes_on e f with
+      | false -> (0, 0)
+      | true  -> (
+        let raw := match is_left with
+          | true  -> long_up   e f x count at
+          | false -> long_down e f x count at;
+        long_list e f (long_cut e f raw ty at) at
+      )
+  )
+
+let long_known_count : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b e numeral width at -> (
+    let (ok, low, high) := coda_parse_numeral b numeral;
+    match true with
+      | _ when opposite ok            -> unsupported e missing_expression at
+      | _ when 0 < high               -> unsupported e missing_expression at
+      | _ when opposite (low < width) -> unsupported e missing_expression at
+      | _                             -> low
+  )
+
+let long_up : bytes -> bytes -> (u32, u32) -> long_count -> u32 -> (u32, u32) :=
+  | e f (low, high) count at -> match count with
+    | known_count n -> match true with
+      | _ when n = 0  -> (low, high)
+      | _ when 63 < n -> (
+        let none := emit_zero e f true at;
+        (none, long_moved e f op_shl low (n - 64) at)
+      )
+      | _ -> (
+        let up   := long_moved e f op_shl high n at;
+        let over := long_moved e f op_shr_u low (64 - n) at;
+        (long_moved e f op_shl low n at, emit_binary e f op_or up over at)
+      )
+    | given_count n -> (
+      let (near, over) := long_split e f low high op_shl op_shr_u n at;
+      let far := emit_long_far e f n at;
+      long_choose e f near over far at
+    )
+
+let long_down : bytes -> bytes -> (u32, u32) -> long_count -> u32 -> (u32, u32) :=
+  | e f (low, high) count at -> match count with
+    | known_count n -> match true with
+      | _ when n = 0  -> (low, high)
+      | _ when 63 < n -> (
+        let near := long_moved e f op_shr_u high (n - 64) at;
+        (near, emit_zero e f true at)
+      )
+      | _ -> (
+        let down := long_moved e f op_shr_u low n at;
+        let over := long_moved e f op_shl high (64 - n) at;
+        (emit_binary e f op_or down over at, long_moved e f op_shr_u high n at)
+      )
+    | given_count n -> (
+      let (near, over) := long_split e f high low op_shr_u op_shl n at;
+      let far := emit_long_far e f n at;
+      let (last, first) := long_choose e f near over far at;
+      (first, last)
+    )
+
+let long_moved : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | e f op word n at -> match n with
+    | 0 -> word
+    | _ -> emit_binary e f op word (emit_const64 e f n 0 at) at
+
+// Move the word `from` by n and what leaves it into the word `into`. Coda takes a count
+// modulo 64, so the way back by 64 - n is one step and then 63 - n, also for an n of 0.
+let long_split :
+  bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | e f from into op back n at -> (
+    let near := emit_binary e f op from n at;
+    let step := emit_binary e f back   from (emit_const64 e f 1  0 at) at;
+    let rest := emit_binary e f op_xor n    (emit_const64 e f 63 0 at) at;
+    let left := emit_binary e f back step rest at;
+    let own  := emit_binary e f op   into n    at;
+    (near, emit_binary e f op_or own left at)
+  )
+
+// Ones if a count takes a whole word, and else zeros.
+let emit_long_far : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | e f n at -> (
+    let bit := emit_binary e f op_shr_u n (emit_const64 e f 6 0 at) at;
+    emit_binary e f op_sub (emit_zero e f true at) bit at
+  )
+
+// The first word is what stays where the bits come from, and the second one where they
+// go. A whole word further, the first is empty and the second has all of it.
+let long_choose : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | e f near over far at -> (
+    let here := emit_binary e f op_xor far (emit_all_ones e f true at) at;
+    let held := emit_binary e f op_and near here at;
+    let kept := emit_binary e f op_and over here at;
+    let gone := emit_binary e f op_and near far  at;
+    (held, emit_binary e f op_or gone kept at)
+  )
+
+// A conversion to or from an integer of two words. Both ways go through 128 bits. The
+// result is in range if its own 128 bits are those of the value, and if a sign that only
+// one of the types has does not stand there.
+let lower_long_convert :
+  bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | b e f src_ty dst_ty argument at -> (
+    let whole := match coda_is_long e src_ty with
+      | true  -> lower_long b e f argument at
+      | false -> (
+        let v := lower_scalar b e f argument at;
+        match ir_goes_on e f with
+          | false -> (0, 0)
+          | true  -> long_extend e f v src_ty at
+      );
+    match ir_goes_on e f with
+      | false -> (0, 0)
+      | true  -> long_convert e f whole src_ty dst_ty at
+  )
+
+let long_extend : bytes -> bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | e f v ty at -> (
+    let signed := coda_int_signed e ty;
+    let low    := match coda_is_wide e ty with
+      | true  -> v
+      | false -> match signed with
+        | true  -> emit_unary e f op_extend_s v at
+        | false -> emit_unary e f op_extend_u v at;
+    match signed with
+      | true  -> (low, long_moved e f op_shr_s low 63 at)
+      | false -> (low, emit_zero e f true at)
+  )
+
+let long_convert : bytes -> bytes -> (u32, u32) -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | e f whole src_ty dst_ty at -> (
+    let (low, high) := whole;
+    let is_long := coda_is_long e dst_ty;
+    let (first, second) := match is_long with
+      | true  -> long_cut e f whole dst_ty at
+      | false -> (
+        let word := match coda_is_wide e dst_ty with
+          | true  -> low
+          | false -> emit_unary e f op_wrap low at;
+        (emit_normalize e f word dst_ty at, 0)
+      );
+    let _ := match true with
+      | _ when coda_int_fits_static e src_ty dst_ty -> 0
+      | _ when opposite (eff_has_handler e f (fixed_failure failure_out_of_range)) -> 0
+      | _ -> (
+        let back := match is_long with
+          | true  -> (first, second)
+          | false -> long_extend e f first dst_ty at;
+        let same := long_same e f whole back at;
+        let ok   := match coda_int_signed e src_ty with
+          | true  -> long_no_sign e f same high (coda_int_signed e dst_ty) at
+          | false -> long_no_sign e f same high
+            (opposite (coda_int_signed e dst_ty)) at;
+        eff_guard_failure e f ok (fixed_failure failure_out_of_range) at
+      );
+    match is_long with
+      | true  -> long_list e f (first, second) at
+      | false -> ir_vlist_one e f first at
+  )
+
+// Where only one type has a sign, the highest bit has to be zero.
+let long_no_sign : bytes -> bytes -> u32 -> u32 -> bool -> u32 -> u32 :=
+  | e f same high alike at -> match alike with
+    | true  -> same
+    | false -> (
+      let sign := emit_binary e f op_lt_s high (emit_zero e f true at) at;
+      emit_binary e f op_and same (emit_bool_not e f sign at) at
+    )
+
+// A numeral at a type of two words. One that takes more than 64 bits has four parts of
+// 32 bits, the lowest first.
+let lower_long_numeral : bytes -> bytes -> bytes -> u32 -> u32 -> (u32, u32) :=
+  | b e f node at -> (
+    let negative := node_kind b node = tree_prefix;
+    let number   := unsigned_number b node;
+    let start    := node_start b number;
+    let stop     := node_end   b number;
+    let (from, base) := long_number_base b start stop;
+    match number_size b number < 129 with
+      | false -> (unsupported e missing_expression at, 0)
+      | true  -> (
+        let (low, high) := long_number b from stop base (0, 0) (0, 0);
+        let (l, h)      := match negative with
+          | false -> (low, high)
+          | true  -> long_negated low high;
+        let (l0, l1) := l;
+        let (h0, h1) := h;
+        let first := emit_const64 e f l0 l1 at;
+        long_list e f (first, emit_const64 e f h0 h1 at) at
+      )
+  )
+
+let long_number_base : bytes -> u32 -> u32 -> (u32, u32) :=
+  | b start stop -> match start + 2 < stop with
+    | false -> (start, 10)
+    | true  -> match source_byte b start = 48 with
+      | false -> (start, 10)
+      | true  -> match source_byte b (start + 1) with
+        | 120 -> (start + 2, 16)
+        | 88  -> (start + 2, 16)
+        | 98  -> (start + 2, 2)
+        | 66  -> (start + 2, 2)
+        | 111 -> (start + 2, 8)
+        | 79  -> (start + 2, 8)
+        | _   -> (start, 10)
+
+let long_number :
+  bytes -> u32 -> u32 -> u32 -> (u32, u32) -> (u32, u32) -> ((u32, u32), (u32, u32)) :=
+  | b i stop base low high -> match i < stop with
+    | false -> (low, high)
+    | true  -> match source_byte b i with
+      | 95 -> long_number b (i + 1) stop base low high
+      | c  -> (
+        let (l0, l1) := low;
+        let (h0, h1) := high;
+        let (a, up0) := long_times l0 base (hex_value c);
+        let (b1, up1) := long_times l1 base up0;
+        let (c0, up2) := long_times h0 base up1;
+        let (d, _)    := long_times h1 base up2;
+        long_number b (i + 1) stop base (a, b1) (c0, d)
+      )
+
+// part * base + more, as its low 32 bits and what is above them.
+let long_times : u32 -> u32 -> u32 -> (u32, u32) :=
+  | part base more -> (
+    let t0 := part % 65536 * base + more % 65536;
+    let t1 := part / 65536 * base + more / 65536 + t0 / 65536;
+    (t0 % 65536 + t1 % 65536 * 65536, t1 / 65536)
+  )
+
+let long_negated : (u32, u32) -> (u32, u32) -> ((u32, u32), (u32, u32)) :=
+  | (l0, l1) (h0, h1) -> (
+    let low  := coda_negate64 l0 l1;
+    let none := match l0 with
+      | 0 -> l1 = 0
+      | _ -> false;
+    match none with
+      | true  -> (low, coda_negate64 h0 h1)
+      | false -> (low, (0 - h0 - 1, 0 - h1 - 1))
+  )
+
+// Whether a pattern is a numeral at a type of two words.
+let long_numeral : bytes -> bytes -> u32 -> u32 -> bool :=
+  | b e head t -> match numeral_node b head with
+    | false -> false
+    | true  -> coda_is_long e t
+
+// A local numeral at its second width, whose number fits both, see lower_number_use.
+let long_number_use : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | e f vs own ty at -> match coda_is_long e own with
+    | false -> long_list e f (long_extend e f (ir_vlist_at f vs) own at) at
+    | true  -> (
+      let (low, high) := long_at f vs;
+      match true with
+        | _ when coda_is_long e ty -> long_list e f (low, high) at
+        | _ when coda_is_wide e ty -> ir_vlist_one e f low at
+        | _ -> ir_vlist_one e f (emit_unary e f op_wrap low at) at
+    )
+
+let long_at : bytes -> u32 -> (u32, u32) :=
+  | f vs -> (ir_vlist_at f vs, ir_vlist_at f (vs + 1))
