@@ -1,0 +1,79 @@
+// Check the disjunction of Cwkm as a result type. Returning m in the first arm
+// isolates the counterexample when returning n leaves the question open.
+let env.core.(
+  arith.(div, mod),
+  bool.(false, true),
+  mem.(ref),
+  num.(u32),
+  text.(str, string),
+)
+let env.std.text
+let env.replays.(replayed)
+let env.tools.(diagnostics, keep, place, say, stop)
+
+let main :=
+  | () -> (
+    let rows := replayed "S";
+    let (total, proved, rejected) := text.lines searched (0, 0, 0) (string.view rows);
+    let gaps := total - proved;
+    let left := gaps - rejected;
+    say "search on ${total} triples: ${proved} proved, ${gaps} open";
+    say "full refinements: ${proved} accepted, ${rejected} rejected, ${left} open";
+    say "counterexamples at x = m: ${gaps} rejected"
+  )
+
+let searched :=
+  | (counts : (u32, u32, u32)) (answer : str) -> (
+    let (i, proved, rejected) := counts;
+    let w := div i 64;
+    let k := mod (div i 8) 8;
+    let m := mod i 8;
+    match (k ≤ w * m, answer) with
+      | (true, "00") -> (
+        check w k m "n" "K";
+        (i + 1, proved + 1, rejected)
+      )
+      | (false, "9") -> (
+        // Only w = m = 0 makes the condition false throughout the first arm.
+        let more := match (w, m) with
+          | (0, 0) -> (
+            check w k m "n" "N30";
+            1
+          )
+          | _ -> (
+            check w k m "n" "N31";
+            0
+          );
+        check w k m "${m}" "N30";
+        (i + 1, proved, rejected + more)
+      )
+      | _            -> stop "Unexpected search ${answer} for ${w} ${k} ${m}"
+  )
+
+let check :=
+  | (w : u32) (k : u32) (m : u32) (value : ref string) (expected : str) -> (
+    let path := place "C${w}${k}${m}-${value}.lyr";
+    keep path """
+      let env.core.(num.(u32), proof.(refine))
+
+      let kept := refine u32 (| x -> (x < ${m}) ∨ (${k} ≤ ${w} * x))
+
+      let enter : u32 -> kept :=
+        | n when n < 100 -> ${value}
+        | _              -> 9
+
+      let main : () -> u32 :=
+        | () -> enter ${m}
+      """;
+    expect path expected
+  )
+
+let expect :=
+  | (path : ref string) (expected : str) -> (
+    let ended := diagnostics "--dialect full" path;
+    match (expected, ended.status, string.view ended.text) with
+      | ("K", 0, "") -> ()
+      | ("N30", 1, msg) when text.has ":6:23  error[N30]"   msg -> ()
+      | ("N31", 2, msg) when text.has ":6:23  warning[N31]" msg -> ()
+      | _ -> stop "${path} expected ${expected}, got ${ended.status} ${ended.text}"
+  )

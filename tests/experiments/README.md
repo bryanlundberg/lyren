@@ -447,3 +447,26 @@ For those, the separate check at `x = m` supplies the counterexamples.
 Mode Q sends explicit weights through both replays and the kernel adapter,
 including zero, a weight too small, a weight too large and a gap at the boundary.
 The [Lyren prover](../../lyren/prove/README.md) still requests version 9.
+
+### Checking the same boundary in a result type
+
+For each row of S, [refinements.lyr](run/refinements.lyr) checks a full
+dialect program whose result must satisfy `x < m` or `k ≤ w*x`. It returns
+the input n when `n < 100` and 9 otherwise. Both results keep the product
+within `u32`. The first arm includes m, and 9 exceeds every m in the grid.
+So the same bound `k ≤ w*m` decides all 512 programs.
+
+| First arm | Programs | Expected result of `lyr check --dialect full` |
+| --- | ---: | --- |
+| Always meets the condition | 366 | Success |
+| Always violates it (`w = m = 0` and `k > 0`) | 7 | Error N30 |
+| Meets it for some inputs and violates it for others | 139 | Warning N31 |
+
+In the last group, m fails, but 0 works when `m > 0` and 7 works otherwise.
+The checker leaves the first arm [open](../../lyren/prove/README.md#answers).
+Of these 139 programs, 90 return a valid 9 in the other arm. In the remaining
+49, `w = 0` and 9 fails too. The first diagnostic still points to n.
+
+For every one of the 146 gaps the runner replaces just the first return
+value with m. This time the checker must report N30 at that value. Compare
+`C252-n.lyr` and `C252-2.lyr` in `.work/experiments` after running `-- 4078`.
