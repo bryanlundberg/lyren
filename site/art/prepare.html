@@ -1,0 +1,133 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Lyren cover materials</title>
+<canvas width="1200" height="630"></canvas>
+<script type="module">
+import { buildGrid, createSky } from '../public/strings.js'
+
+// Offline artwork preparation only. Keep browser APIs out of the site build.
+const canvas = document.querySelector('canvas')
+const ctx = canvas.getContext('2d', { willReadFrequently: true })
+const palette = await (await fetch('../ui/palette.css')).text()
+const color = token => palette.match(new RegExp('--' + token + ': (#[a-f0-9]+)'))[1]
+
+async function font(name, file) {
+  const face = new FontFace(name, 'url(../public/fonts/' + file + ')')
+  document.fonts.add(await face.load())
+}
+await font('Display', 'BodoniModa_400Regular.ttf')
+await font('Mono', 'DMMono_400Regular.ttf')
+await font('Kana', 'LyrenSansJP-Medium-kana.woff2')
+await font('Common', 'LyrenSansJP-Medium-common.woff2')
+
+const sky = document.createElement('canvas')
+sky.width = 1200
+sky.height = 630
+ctx.save()
+ctx.translate(158, -34)
+createSky(ctx, 1200, 630, sky, null, buildGrid(false))([1,1,0,1], 0, 0, 0)
+ctx.restore()
+const night = color('night')
+const fade = ctx.createLinearGradient(0, 0, 1200, 0)
+fade.addColorStop(0, night)
+fade.addColorStop(.49, night + 'fb')
+fade.addColorStop(.70, night + 'a0')
+fade.addColorStop(.86, night + '00')
+ctx.fillStyle = fade
+ctx.fillRect(0, 0, 1200, 630)
+const mark = new Image()
+mark.src = '../public/assets/mark.svg'
+await mark.decode()
+ctx.drawImage(mark, 75, 65, 54, 54)
+ctx.fillStyle = color('paper')
+ctx.font = '54px Display'
+ctx.fillText('Lyren', 145, 110)
+ctx.font = '24px Mono'
+ctx.fillStyle = color('star')
+ctx.fillText('lyren.cc', 81, 551)
+ctx.fillRect(223, 543, 128, 1)
+ctx.fill(new Path2D('M363 531 Q364 542 375 543 Q364 544 363 555 Q362 544 351 543 Q362 542 363 531'))
+
+// Four ramps for paper, violet, gold and the warm threads. The first 16
+// entries also describe the ink of the movable type at 16 coverage levels.
+const colors = []
+const rgb = hex => hex.slice(1).match(/../g).map(x => parseInt(x, 16))
+function ramp(from, to, count) {
+  for (let i = 0; i < count; i++) {
+    colors.push(from.map((v, j) => Math.round(v + (to[j] - v) * i / (count - 1))))
+  }
+}
+ramp(rgb(night), rgb(color('paper')), 16)
+for (const middle of ['#9384bc', color('star'), '#dec9bf', '#a4a1ad']) {
+  ramp(rgb(night), rgb(middle), 48)
+  ramp(rgb(middle), [255,255,255], 12)
+}
+const pixels = ctx.getImageData(0, 0, 1200, 630).data
+const plate = colors.flat()
+const cache = new Map()
+for (let i = 0; i < pixels.length; i += 4) {
+  if (i % 4800 === 0) plate.push(0) // PNG row filter
+  const r = pixels[i], g = pixels[i+1], b = pixels[i+2]
+  const key = r * 65536 + g * 256 + b
+  if (!cache.has(key)) {
+    let best = Infinity, index
+    colors.forEach(([x,y,z], j) => {
+      const distance = (x-r)**2 + (y-g)**2 + (z-b)**2
+      if (distance < best) { best = distance; index = j }
+    })
+    cache.set(key, index)
+  }
+  plate.push(cache.get(key))
+}
+
+function offer(name, data) {
+  const link = document.createElement('a')
+  link.download = name
+  link.textContent = name
+  const blob = new Blob([new Uint8Array(data)])
+  link.href = URL.createObjectURL(blob)
+  document.body.append(' ', link)
+}
+offer('sky.bin', plate)
+
+// Common has an exact range list. Keep one mask for each scalar, including
+// Latin in both display type and the Japanese text face. No system fonts.
+const css = await (await fetch('../public/fonts/japanese.css')).text()
+const ranges = css.split('Medium-common.woff2')[1].split('unicode-range:')[1].split(';')[0]
+const masks = []
+function glyph(face, code, size) {
+  const char = String.fromCodePoint(code)
+  ctx.clearRect(0, 0, 112, 112)
+  ctx.font = size + 'px ' + face
+  ctx.fillStyle = 'white'
+  ctx.fillText(char, 10, 84)
+  const advance = Math.round(ctx.measureText(char).width)
+  const data = ctx.getImageData(0, 0, 112, 112).data
+  const runs = []
+  for (let i = 3; i < data.length;) {
+    const alpha = data[i] >> 4
+    let n = 0
+    while (n < 16 && i < data.length && data[i] >> 4 === alpha) {
+      i += 4
+      n++
+    }
+    runs.push((n - 1) * 16 + alpha)
+  }
+  masks.push(Number(face !== 'Display'), code & 255, code >> 8, advance,
+    runs.length & 255, runs.length >> 8, ...runs)
+}
+for (let c = 32; c <= 126; c++) {
+  glyph('Display', c, 80)
+  glyph('Kana', c, 64)
+}
+for (const [a,b] of [[0x3041,0x3093],[0x30a1,0x30f6]]) {
+  for (let c = a; c <= b; c++) glyph('Kana', c, 64)
+}
+for (const c of '、。「」『』【】・ー，．！？（）') glyph('Kana', c.codePointAt(0), 64)
+for (const range of ranges.matchAll(/U\+([A-F0-9]+)(?:-([A-F0-9]+))?/g)) {
+  for (let c = parseInt(range[1], 16); c <= parseInt(range[2] || range[1], 16); c++) {
+    glyph('Common', c, 64)
+  }
+}
+offer('type.bin', masks)
+</script>

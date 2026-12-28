@@ -3,11 +3,12 @@
 One five-point constellation identifies the project at three scales. Keep
 the short diagonal that joins Vega to the quadrilateral and the open sky
 around the mark. Use [the vector](public/assets/mark.svg) for navigation
-and [the cover](public/assets/strings.jpg) for social previews.
-The site builder publishes a versioned copy under `/content/`. Keep the
-previous image URL available for cached cards. Both JPEGs allow cross-origin
-embedding in `public/_headers`. Keep other assets same-origin, except
-the avatars on the [page of the contributors](README.md#add-a-contributor).
+and the same mark on [social previews](README.md#social-previews).
+Keep the previous [JPEG](public/assets/strings.jpg) and its versioned copy
+under `/content/` available for cached cards. Both JPEGs and the PNGs in
+`/og/` allow cross-origin embedding in [the headers](public/_headers).
+Keep other assets same-origin, except the avatars on the
+[page of the contributors](README.md#add-a-contributor).
 
 ## Drawing the cover
 

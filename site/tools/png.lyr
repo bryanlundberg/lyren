@@ -1,0 +1,82 @@
+// An indexed 1200 by 630 plate, with the filter byte of each row already in
+// place. Store 42 complete rows per DEFLATE block, below the 65535 byte limit.
+let env.core.num.(u32)
+let env.s0.mem.(alloc, bytes, get, put, size)
+let env.deps.goals.crc.(prepare, prefix)
+let env.deps.driver.native.host.(copy_into)
+let env.site.tools.ssg_io.(drain)
+
+let {pub} stride     := 1201
+
+let {pub} palette    := 768
+
+let rows             := 42 * stride
+
+let {pub} plate_size := palette + 630 * stride
+
+let {pub} png : bytes -> u32 :=
+  | plate -> (
+    let tables := prepare 0;
+    let colors := alloc (4 + palette);
+    let _      := copy_into colors 0 "PLTE" 0;
+    let _      := copy plate 0 colors 4 palette;
+    let image  := alloc (6 + 15 * (5 + rows) + 4);
+    let _      := copy_into image 0 "IDAT\x78\x01" 0;
+    let _      := blocks plate palette image 6;
+    let _      := big image (size image - 4) (adler plate palette 1 0);
+    let _      := send "\x89PNG\x0d\x0a\x1a\x0a";
+    let _ := chunk tables "IHDR\x00\x00\x04\xb0\x00\x00\x02\x76\x08\x03\x00\x00\x00";
+    let _ := chunk tables colors;
+    let _ := chunk tables image;
+    chunk tables "IEND"
+  )
+
+let blocks : bytes -> u32 -> bytes -> u32 -> u32 :=
+  | plate at out i -> (
+    let final := at + rows = plate_size;
+    let _     := put (out, i + 1, rows % 256);
+    let _     := put (out, i + 2, rows / 256);
+    let _     := put (out, i + 3, 255 - rows % 256);
+    let _     := put (out, i + 4, 255 - rows / 256);
+    let _     := copy plate at out (i + 5) rows;
+    match final with
+      | true  -> put (out, i, 1)
+      | false -> blocks plate (at + rows) out (i + 5 + rows)
+  )
+
+let copy : bytes -> u32 -> bytes -> u32 -> u32 -> u32 :=
+  | src at dst i left -> match left with
+    | 0 -> i
+    | _ -> (
+      let _ := put (dst, i, get (src, at));
+      copy src (at + 1) dst (i + 1) (left - 1)
+    )
+
+let adler : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | plate i a b -> match i = plate_size with
+    | true  -> b * 65536 + a
+    | false -> (
+      let next := (a + get (plate, i)) % 65521;
+      adler plate (i + 1) next ((b + next) % 65521)
+    )
+
+let big : bytes -> u32 -> u32 -> u32 :=
+  | b at n -> (
+    let _ := put (b, at, n / 16777216);
+    let _ := put (b, at + 1, n / 65536 % 256);
+    let _ := put (b, at + 2, n / 256   % 256);
+    put (b, at + 3, n % 256)
+  )
+
+let chunk : (bytes, bytes) -> bytes -> u32 :=
+  | tables data -> (
+    let word := alloc 4;
+    let _    := big word 0 (size data - 4);
+    let _    := send word;
+    let _    := send data;
+    let _    := big word 0 (prefix tables data (size data));
+    send word
+  )
+
+let send : bytes -> u32 :=
+  | data -> drain 1 data 0 (size data) "PNG"

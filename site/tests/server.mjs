@@ -88,7 +88,12 @@ test('Worker routes only known pages, honors version boundaries and falls back t
   assert.equal(await (await visit('/learn/unknown/')).text(),'static')
   env.VERSION.id='v2'
   env.CONTENT = {get: async () => new TextEncoder().encode('# Replacement\n\nUpdated').buffer}
-  assert.match(await (await visit(path)).text(),/<h1>Replacement<\/h1>/)
+  const changed = await (await visit(path)).text()
+  assert.match(changed, /<h1>Replacement<\/h1>/)
+  assert.match(changed, /property="og:title" content="Replacement · Lyren"/)
+  const images = html => html.match(/<meta (?:property="og:|name="twitter:)image[^>]+>/g)
+  const built = file('public/ja/learn/hello/index.html').toString()
+  assert.deepEqual(images(changed), images(built))
   env.VERSION.id='v3'
   env.CONTENT.get = async () => new ArrayBuffer(32769)
   assert.equal(await (await visit(path)).text(),'static')

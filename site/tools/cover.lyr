@@ -1,0 +1,213 @@
+// The language byte followed by the plain UTF-8 title. Run once per page so
+// the plate and the type are released before the next chapter is rendered.
+let env.memory := 8
+
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(alloc, bytes, get, get4, put, put4, size)
+let env.deps.driver.native.host.(transfer)
+let env.site.tools.ssg_io.(load, stop_build)
+let env.site.tools.png.(palette, plate_size, png, stride)
+let env.std.text.utf8.(utf8_advance)
+
+let width := 720
+
+let main :=
+  | () -> (
+    let input := alloc 258;
+    let end   := transfer true 0 input 0;
+    let _     := match end with
+      | _ when end < 2   -> stop_build "missing cover title" ""
+      | _ when 257 < end -> stop_build "long cover title"    ""
+      | _                -> 0;
+    let title := alloc (end - 1);
+    let _     := read_title input title 0;
+    let _     := match nonblank title 0 with
+      | true  -> 0
+      | false -> stop_build "blank cover title" "";
+    let plate := alloc plate_size;
+    let _     := match load "site/art/sky.bin" plate = plate_size with
+      | true  -> 0
+      | false -> stop_build "incomplete plate" "";
+    let masks := alloc 2097152;
+    let limit := load "site/art/type.bin" masks;
+    let face  := get (input, 0);
+    let text  := alloc (size title * 4);
+    let count := shape masks limit face title 0 text 0;
+    let plan  := alloc ((count + 1) * 8);
+    let _     := wrap masks text count plan count;
+    let lines := get4 (plan, 0) / 1000000;
+    let step  := match face with
+      | 0 -> 98
+      | _ -> 88;
+    let _ := match lines with
+      | _ when 3 < lines -> stop_build "cover title does not fit" title
+      | _ -> draw plate masks text count plan step 0 (263 - (lines - 1) * step / 2);
+    png plate
+  )
+
+let nonblank : bytes -> u32 -> bool :=
+  | title i -> match i = size title with
+    | true  -> false
+    | false -> match get (title, i) with
+      | 32 -> nonblank title (i + 1)
+      | _  -> true
+
+let read_title : bytes -> bytes -> u32 -> u32 :=
+  | input title i -> match i = size title with
+    | true  -> 0
+    | false -> (
+      let _ := put (title, i, get (input, i + 1));
+      read_title input title (i + 1)
+    )
+
+// Each record has face, scalar (two bytes), advance, length (two bytes),
+// then coverage runs in a 112 by 112 cell. Never substitute another face.
+let half : bytes -> u32 -> u32 :=
+  | data i -> get (data, i) + get (data, i + 1) * 256
+
+let lookup : bytes -> u32 -> u32 -> u32 -> u32 -> bytes -> u32 :=
+  | masks limit i face code title -> match i with
+    | _ when limit < i + 6 -> stop_build "missing cover glyph" title
+    | _ when face = get (masks, i) -> match half masks (i + 1) = code with
+      | true  -> i
+      | false -> lookup masks limit (i + 6 + half masks (i + 4)) face code title
+    | _ -> lookup masks limit (i + 6 + half masks (i + 4)) face code title
+
+let shape : bytes -> u32 -> u32 -> bytes -> u32 -> bytes -> u32 -> u32 :=
+  | masks limit face title at text i -> match at = size title with
+    | true  -> i
+    | false -> (
+      let next := utf8_advance title at;
+      let a    := get (title, at);
+      let code := match next - at with
+        | 1 -> a
+        | 2 -> a % 32 * 64 + get (title, at + 1) % 64
+        | 3 -> a % 16 * 4096 + get (title, at + 1) % 64 * 64 + get (title, at + 2) % 64
+        | _ -> stop_build "unsupported cover character" title;
+      let offset := lookup masks limit 0 face code title;
+      let _      := put4 (text, 4 * i, offset);
+      shape masks limit face title next text (i + 1)
+    )
+
+let scalar : bytes -> bytes -> u32 -> u32 :=
+  | masks text i -> half masks (get4 (text, i * 4) + 1)
+
+let advance : bytes -> bytes -> u32 -> u32 :=
+  | masks text i -> get (masks, get4 (text, i * 4) + 3)
+
+// The plan holds the cost and next start of the best suffix at every glyph.
+// A line costs a million plus squared unused width, so a short last line
+// competes with earlier breaks. Prefer phrase boundaries in Japanese.
+let wrap : bytes -> bytes -> u32 -> bytes -> u32 -> u32 :=
+  | masks text count plan end -> match end with
+    | 0 -> 0
+    | _ -> (
+      let i := end - 1;
+      let _ := put4 (plan, i * 8, 4000000);
+      let _ := breaks masks text count plan i i 0;
+      wrap masks text count plan i
+    )
+
+let breaks : bytes -> bytes -> u32 -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | masks text count plan start i used -> (
+    let c    := scalar masks text i;
+    let more := used + advance masks text i;
+    let next := i + 1;
+    match more with
+      | _ when next = count -> match more < width + 1 with
+        | true  -> consider plan start next more 0
+        | false -> 0
+      | _ when c = 32 -> (
+        let _ := consider plan start next used 0;
+        match width < more with
+          | true  -> 0
+          | false -> breaks masks text count plan start next more
+      )
+      | _ when width < more -> 0
+      | _ -> (
+        let after := scalar masks text next;
+        let _     := match penalty c after with
+          | 0 -> 0
+          | n -> consider plan start next more n;
+        breaks masks text count plan start next more
+      )
+  )
+
+let consider : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | plan start next used extra -> (
+    let slack := width - used;
+    let cost  := 1000000 + slack * slack / 4 + extra + get4 (plan, next * 8);
+    match cost < get4 (plan, start * 8) with
+      | false -> 0
+      | true  -> (
+        let _ := put4 (plan, start * 8, cost);
+        put4 (plan, start * 8 + 4, next)
+      )
+  )
+
+let penalty : u32 -> u32 -> u32 :=
+  | before after -> match after with
+    | _ when before < 128 -> 0
+    | _ when after < 128  -> 0
+    | _ when member before [12300, 12302, 12304, 65288] -> 0
+    | _ when member after [
+      12289, 12290, 12301, 12303, 12305, 65289, 65292, 65294, 65281, 65311,
+      12539, 12540, 12353, 12355, 12357, 12359, 12361, 12387, 12419, 12421,
+      12423, 12449, 12451, 12453, 12455, 12457, 12483, 12515, 12517, 12519,
+    ] -> 0
+    | _ when particle after  -> 45000
+    | _ when particle before -> 1
+    | _                      -> 18000
+
+// Break after a comma or a particle such as no, ni, wo or to.
+let particle : u32 -> bool :=
+  | c -> member c [65292, 12289, 12398, 12395, 12434, 12392, 12391, 12364, 12399]
+
+let member : u32 -> [u32] -> bool :=
+  | c values -> match values with
+    | [] -> false
+    | [x, ..rest] -> match x = c with
+      | true  -> true
+      | false -> member c rest
+
+let draw : bytes -> bytes -> bytes -> u32 -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | plate masks text count plan step start y -> match start = count with
+    | true  -> 0
+    | false -> (
+      let next := get4 (plan, start * 8 + 4);
+      let _    := line plate masks text start next 80 y;
+      draw plate masks text count plan step next (y + step)
+    )
+
+let line : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | plate masks text i end x y -> match i = end with
+    | true  -> 0
+    | false -> (
+      let pos := get4 (text, 4 * i);
+      let at  := palette + y * stride + 1 + x - 10;
+      let _   := paint plate at masks (pos + 6) (pos + 6 + half masks (pos + 4)) 0;
+      line plate masks text (i + 1) end (x + advance masks text i) y
+    )
+
+let paint : bytes -> u32 -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | plate at masks i end pixel -> match i = end with
+    | true  -> match pixel with
+      | 12544 -> 0
+      | _     -> stop_build "bad glyph size" ""
+    | false -> (
+      let run  := get (masks, i);
+      let next := pixel + run / 16 + 1;
+      let _    := match run % 16 with
+        | 0 -> 0
+        | a -> ink plate at pixel next a;
+      paint plate at masks (i + 1) end next
+    )
+
+let ink : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | plate at pixel end alpha -> match pixel = end with
+    | true  -> 0
+    | false -> (
+      let _ := put (plate, at + pixel / 112 * stride + pixel % 112, alpha);
+      ink plate at (pixel + 1) end alpha
+    )

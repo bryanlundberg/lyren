@@ -27,12 +27,42 @@ to stop after preparing the native tools and site driver.
 The build runs [resolver tests](tests/resolution.lyr), [macro tests](tests/macros.lyr), [client protocol
 tests](tests/protocol.lyr), [rendering and cache frame tests](tests/frames.lyr)
 and [asset checks](tests/assets.lyr). The [markup linter](../lyren/std/doc/markup.md)
-checks all 30 rendered pages. Run `node --test site/tests/*.cjs site/tests/*.mjs` for the browser
+checks every rendered page. Run `node --test site/tests/*.cjs site/tests/*.mjs` for the browser
 adapters, Worker and Wasm tests. Use Node 22.14+ with the built-in `node:sqlite` module.
 The [dataset](tests/dataset.lyr) and
 [infrastructure](tests/infra.lyr) suites run inside the native build.
 [Their driver](tests/probes.lyr) compares native results and interpreted
 Wasm, including malformed inputs and traps.
+
+## Social previews
+
+Each call to [page](tools/ssg.lyr) feeds the localized heading to the
+[cover renderer](tools/cover.lyr) and the [HTML shell](ui/shell.lyr).
+The shell publishes absolute Open Graph and Twitter URLs in the initial
+HTML. The [filename](ui/preview.lyr) includes the edition, route and a
+32-bit fingerprint of the plain title. Change the design version there
+when changing the artwork, masks or layout. Only versioned cards under
+`/og/` get the new immutable cache rule. Keep the two previous JPEG URLs.
+
+A Worker regeneration can change the live heading from KV. Its image and
+image alt still describe the published edition. Update the matching
+[catalog title](ui/titles.lyr) and Markdown together and rebuild to
+change the art. Static and regenerated HTML for the same source must
+agree byte for byte. The [server tests](tests/server.mjs) cover the 12
+Worker chapters per language and a KV edit.
+
+After the build run `node --test site/tests/preview.mjs site/tests/server.mjs`.
+The [preview tests](tests/preview.mjs) compare every canonical route with
+its own tags, PNG checksums, palette, dimensions and title ink. The 88
+chapters plus four other pages in each edition give 184 cards. To inspect
+the extremes, open the files for `ja-learn-proof-index` and
+`en-learn-proof-circle` under `site/public/og/`.
+
+The native renderer fits up to three lines using measured advances. It
+keeps Latin words together and prefers breaks after Japanese particles.
+A missing character or a title that does not fit stops the build. See
+[the artwork recipe](art/README.md) for extending coverage. No font
+installation, browser or remote image service runs in the build.
 
 ## Test the SQL plans
 
