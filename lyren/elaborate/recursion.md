@@ -201,6 +201,8 @@ let sum :=
 [annotated.lyr](annotated.lyr) also recognises guarded clauses with one input
 of the same named type and written results, where the clauses omit their rows.
 The group filter uses the input types for the same descent checks as a signature.
+A coinductive result asks for [productivity](../.x/tests/types/recursion/guards.lyr)
+whether the signature or the clause supplies it.
 A loop without a proof of descent is rejected for `termination` unless the clause
 writes `/ diverge`. Limits of the descent check still give `unsupported` or `limit`.
 
