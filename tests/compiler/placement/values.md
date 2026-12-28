@@ -328,7 +328,7 @@ The [value programs](README.md#value-programs), output, checks and evaluation.
 | generic_braces | A call of one of them. | unsupported expression at `same` |
 | generic_deep | Thirteen nested calls. | `value 1` |
 | generic_lent | `greet (same "hey")` for a `str` input, which tells the instance. | `value "hey"` |
-| generic_none | `unwrap none true`, an option of a bool. | unsupported instance at `true` |
+| generic_none | `unwrap none true`, an option of a bool that the later argument tells. | `value true` |
 | generic_result | A parameter that no argument gives a type. | unsupported instance at `a` |
 | generic_field | `tree a` at a bool. | `heap+1 heap-1`, then `value 1` |
 | generic_turn | A call of `turn` with its inputs' types exchanged, inside `turn`. | unsupported recursion at `turn` |

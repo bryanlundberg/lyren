@@ -601,9 +601,9 @@ where the checker found none, as in `empty () |> size`. A function that only pas
 entry on, as `u32 -> () / say s` does, has an instance for each type that its uses give
 `s`. A `none` at the start of a pipeline has the checker's type too. In
 `let x := keep none` it is an option of a `u32`, so a later use of `x` as another option
-is unsupported `instance`. So is an argument that does not fit what earlier ones gave,
-as `true` in `unwrap none true`: the checker may know the type from what surrounds the
-call, so the generator does not reject it. A function whose body is
+is unsupported `instance`. An argument `none` takes what the later ones whose types show
+tell, as `true` in `unwrap none true`. One that tells only as it runs, as `some "y"` in
+`pick none (some "y") "w"`, is unsupported `instance`. A function whose body is
 [foreign](../elaborate/bindings.md#foreign-functions) is unsupported `expression` where
 a program names it, since no call of foreign code is lowered yet. Whoever lowers one
 keeps [rule 7](../.x/spec/35-abi.md#foreign-functions): it leaves the mark of

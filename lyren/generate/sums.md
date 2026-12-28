@@ -95,7 +95,9 @@ let assoc :=
   runs once, where it stands. One that tells its type only once it runs, as a call of
   `same : a -> a` in `node (leaf, (same (u32 2), 3), leaf)`, leaves the first `leaf` to
   guess, which is unsupported `instance` there.
-- What only a later argument tells is unsupported `instance`:
+- An argument that carries nothing takes, in the same way, what the arguments behind it
+  tell before it runs, as `none` in `get none "seven"` for `get : option a -> a -> a`.
+  What only a later argument tells otherwise is unsupported `instance`:
   `or_else (left true) (u16 5)` for `or_else : either a b -> b -> b`.
 - A type parameter that no field names takes no room, but two instances that differ in
   it are two types.
