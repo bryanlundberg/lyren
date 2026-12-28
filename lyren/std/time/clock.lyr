@@ -1,19 +1,19 @@
 // env.std.time.clock: what a clock shows, without a date or a time zone.
 // Only show builds a text. All other operations work on numbers and borrowed data.
 let env.core.(
-  arith.(div, mod),
-  array.(slice),
+  arith.(mod),
+  array.(array, slice),
   bool.(false, true),
-  mem.(ref),
-  num.(i64, u8, u32),
+  mem.(mut, ref, stack),
+  num.(i64, u8, u32, u64, u128),
   option.(none, option, some),
   proof.(refine),
   result.(err, ok, result),
   text.(bytes, str, string),
 )
-let env.std.(cmp, result.(from_option), time, time.calendar)
+let env.std.(cmp, time, time.calendar)
 
-// Keep the factors visible to the prover, also in wrapped below.
+// Keep the factors visible to the prover, also in the functions below.
 let {pub} within_day := refine i64 (| n -> (0 ≤ n) ∧ (n < 86400 * 1000000000))
 
 // Nanoseconds since midnight. Even a record literal must fit in one day.
@@ -21,21 +21,27 @@ let {pub} reading := (nanoseconds : within_day,)
 
 // The last input counts nanoseconds within the second.
 let {pub} at : u32 -> u32 -> u32 -> u32 -> option reading :=
-  | hour minute second part -> match time.clock hour minute second with
-    | some passed when part < 1000000000 ->
-      some (wrapped (passed.nanoseconds + i64 part))
-    | _                                  -> none
+  | h m s n when h < 24 ∧ m < 60 ∧ s < 60 ∧ n < 1000000000 -> (
+    let passed := i64 (h * 3600 + m * 60 + s);
+    some (reading (nanoseconds := passed * 1000000000 + i64 n,))
+  )
+  | _ _ _ _ -> none
 
+// Each quotient is a product with 2^k / d rounded up, exact for all n here:
+// 0x89705f4136b4a598 * 10^9 - 2^93 = 807006208 and 807006208 * 86400 * 10^9 < 2^93,
+// 0x88888889 * 60 - 2^37 = 28 and 28 * 86400 < 2^37,
+// 1093 * 60 - 2^16 = 44 and 44 * 1440 < 2^16.
 let {pub} parts : ref reading -> (u32, u32, u32, u32) :=
   | t -> (
-    let seconds := div t.nanoseconds 1000000000;
-    let minutes := div seconds 60;
-    let hours   := div minutes 60;
+    let n       := u64 t.nanoseconds;
+    let past    := u64 ((u128 n * 0x89705f4136b4a598) >> 93 & 0xffffffff);
+    let minutes := u32 ((past * 0x88888889) >> 37 & 0xffffffff);
+    let hours   := (minutes * 1093) >> 16;
     (
-      u32 hours,
-      u32 (minutes - hours   * 60),
-      u32 (seconds - minutes * 60),
-      u32 (mod t.nanoseconds 1000000000)
+      hours,
+      minutes - hours * 60,
+      u32 (past & 0xffffffff) - minutes * 60,
+      u32 ((n - past * 1000000000) & 0xffffffff)
     )
   )
 
@@ -48,17 +54,26 @@ let {pub} order : ref reading -> ref reading -> cmp.ordering :=
 // Reduce the duration first. The sum and difference then fit even at either end
 // of i64, and subtraction never has to negate the least i64.
 let {pub} later : ref time.duration -> ref reading -> reading :=
-  | by t -> wrapped (t.nanoseconds + mod by.nanoseconds 86400000000000)
+  | by t -> match t.nanoseconds + since_midnight by.nanoseconds with
+    | n when n < 86400 * 1000000000 -> reading (nanoseconds := n,)
+    | n -> reading (nanoseconds := n - 86400 * 1000000000,)
 
 let {pub} earlier : ref time.duration -> ref reading -> reading :=
-  | by t -> wrapped (t.nanoseconds - mod by.nanoseconds 86400000000000)
+  | by t -> match t.nanoseconds - since_midnight by.nanoseconds with
+    | n when 0 ≤ n -> reading (nanoseconds := n,)
+    | n            -> reading (nanoseconds := n + 86400 * 1000000000,)
 
-let wrapped : i64 -> reading :=
-  | n -> reading (nanoseconds := mod n (86400 * 1000000000),)
+// mod n (86400 * 10^9). A remainder without a sign takes one division and no
+// correction. Below 0 count back from the last nanosecond of a day, since -1 - n fits
+// for the least i64 too.
+let since_midnight : i64 -> within_day :=
+  | n when 0 ≤ n ∧ n < 86400 * 1000000000 -> n
+  | n when 0 ≤ n -> i64 (mod (u64 n) (86400 * 1000000000))
+  | n -> 86400 * 1000000000 - 1 - i64 (mod (u64 (-1 - n)) (86400 * 1000000000))
 
 // Discard the date, including for times before 1970.
 let {pub} of_local : ref time.local -> reading :=
-  | l -> wrapped l.nanoseconds
+  | l -> reading (nanoseconds := since_midnight l.nanoseconds,)
 
 // Put the reading on a date, if the result fits in a local time.
 let {pub} on : ref calendar.date -> ref reading -> option time.local :=
@@ -66,57 +81,130 @@ let {pub} on : ref calendar.date -> ref reading -> option time.local :=
 
 // Use the same groups of three fractional digits as time.show.
 let {pub} show : ref reading -> string :=
-  | t -> match parts t with
-    | (hour, minute, second, part) -> (
-      let h    := time.zero      (i64 hour);
-      let m    := time.zero      (i64 minute);
-      let s    := time.zero      (i64 second);
-      let tail := time.part_text (i64 part);
-      "${h}${hour}:${m}${minute}:${s}${second}${tail}"
-    )
+  | t -> (
+    let (hour, minute, second, part) := parts t;
+    let row := mut (stack.array u8 18);
+    row[0] := tens hour;
+    row[1] := ones hour;
+    row[2] := 58;
+    row[3] := tens minute;
+    row[4] := ones minute;
+    row[5] := 58;
+    row[6] := tens second;
+    row[7] := ones second;
+    match part with
+      | 0 -> "${shown row[0..8]}"
+      | _ -> (
+        // 1125899907 * 10^6 - 2^50 = 157376 and 1073742 * 1000 - 2^30 = 176.
+        let millis := u32 ((u64 part * 1125899907) >> 50 & 1023);
+        let rest   := part - millis * 1000000;
+        let micros := u32 ((u64 rest * 1073742) >> 30 & 1023);
+        let nanos  := rest - micros * 1000;
+        row[8] := 46;
+        row[9] := hundreds millis;
+        row[10] := tens (below_hundred millis);
+        row[11] := ones (below_hundred millis);
+        match rest with
+          | 0 -> "${shown row[0..12]}"
+          | _ -> (
+            row[12] := hundreds micros;
+            row[13] := tens (below_hundred micros);
+            row[14] := ones (below_hundred micros);
+            match nanos with
+              | 0 -> "${shown row[0..15]}"
+              | _ -> (
+                row[15] := hundreds nanos;
+                row[16] := tens (below_hundred nanos);
+                row[17] := ones (below_hundred nanos);
+                "${shown row[0..18]}"
+              )
+          )
+      )
+  )
+
+// The digits are ASCII, so the other arm never runs.
+let shown : bytes -> str :=
+  | data -> match str.from_utf8 data with
+    | ok text -> text
+    | err _   -> ""
+
+// 41 * 100 - 2^12 = 4, exact below 1024, and 205 * 10 - 2^11 = 2, exact below 1024.
+let hundreds : u32 -> u8 :=
+  | n -> 48 + u8 ((n * 41) >> 12 & 15)
+
+let below_hundred : u32 -> u32 :=
+  | n -> n - ((n * 41) >> 12) * 100
+
+let tens : u32 -> u8 :=
+  | n -> 48 + u8 ((n * 205) >> 11 & 15)
+
+let ones : u32 -> u8 :=
+  | n -> (
+    let ten := (n * 205) >> 11;
+    48 + u8 ((n - ten * 10) & 15)
+  )
 
 // HH:MM or HH:MM:SS with an optional fraction of a second. No date or offset.
+// The colons are byte 58 and the point is byte 46.
 let {pub} read : str -> result reading time.problem :=
-  | text -> (
-    let data := str.bytes text;
-    match fields data with
-      | none -> err time.malformed
-      | some (h, m, s) -> match fraction data with
-        | ok n      -> at h m s n |> from_option time.no_such_time
-        | err cause -> err cause
+  | text -> read_in (str.bytes text)
+
+let read_in : bytes -> result reading time.problem :=
+  | data when 4 < slice.len data ∧ (data[2] = 58) -> (
+    let a := data[0] - 48;
+    let b := data[1] - 48;
+    let c := data[3] - 48;
+    let d := data[4] - 48;
+    match a < 10 ∧ b < 10 ∧ c < 10 ∧ d < 10 with
+      | true  -> after_minute (u32 a * 10 + u32 b) (u32 c * 10 + u32 d) data
+      | false -> err time.malformed
   )
+  | _                                             -> err time.malformed
 
-// The colons are byte 58. A missing pair of seconds means zero.
-let fields : bytes -> option (u32, u32, u32) :=
-  | data when (4 < slice.len data) ∧ (data[2] = 58) -> (
-    match (pair data[0] data[1], pair data[3] data[4], seconds_in data) with
-      | (some h, some m, some s) -> some (h, m, s)
-      | _                        -> none
+let after_minute : u32 -> u32 -> bytes -> result reading time.problem :=
+  | hour minute data when slice.len data = 5 -> on_clock (passed hour minute 0) 0
+  | hour minute data when 7 < slice.len data ∧ (data[5] = 58) -> (
+    let e := data[6] - 48;
+    let f := data[7] - 48;
+    match e < 10 ∧ f < 10 with
+      | true  -> after_second (passed hour minute (u32 e * 10 + u32 f)) data
+      | false -> err time.malformed
   )
-  | _                                               -> none
+  | _ _ _ -> err time.malformed
 
-let pair : u8 -> u8 -> option u32 :=
-  | a b when (a - 48 < 10) ∧ (b - 48 < 10) -> some (u32 (a - 48) * 10 + u32 (b - 48))
-  | _ _ -> none
+// The seconds since midnight, or a whole day for a time that no clock shows. What is
+// wrong with the form of a text comes before that.
+let passed : u32 -> u32 -> u32 -> u32 :=
+  | h m s when h < 24 ∧ m < 60 ∧ s < 60 -> h * 3600 + m * 60 + s
+  | _ _ _ -> 86400
 
-let seconds_in : bytes -> option u32 :=
-  | data when slice.len data = 5 -> some 0
-  | data when (7 < slice.len data) ∧ (data[5] = 58) -> pair data[6] data[7]
-  | _                                               -> none
-
-// A point (46) must have at least one digit after it.
-let fraction : bytes -> result u32 time.problem :=
-  | data when slice.len data ≤ 8 -> ok 0
-  | data when (9 < slice.len data) ∧ (data[8] = 46) -> digits 9 0 data
-  | _                                               -> err time.malformed
+// A point must have at least one digit after it.
+let after_second : u32 -> bytes -> result reading time.problem :=
+  | past data when slice.len data = 8 -> on_clock past 0
+  | past data when 9 < slice.len data ∧ (data[8] = 46) -> digits past 9 0 data
+  | _ _ -> err time.malformed
 
 // Fractional digits occupy bytes 9 to 17. Pad missing places on the right.
-let digits : u32 -> u32 -> bytes -> result u32 time.problem :=
-  | i n data when i < slice.len data -> (
+let digits : u32 -> u32 -> u32 -> bytes -> result reading time.problem :=
+  | past i n data when i < slice.len data -> (
     let digit := data[i] - 48;
     match digit < 10 with
       | false            -> err time.malformed
       | true when i = 18 -> err time.unfit
-      | true             -> digits (i + 1) (n * 10 + u32 digit) data
+      | true             -> digits past (i + 1) (n * 10 + u32 digit) data
   )
-  | i n _ -> ok (n * time.power (18 - i))
+  | past i n _ -> on_clock past (n * scale i)
+
+let on_clock : u32 -> u32 -> result reading time.problem :=
+  | past part when past < 86400 ∧ part < 1000000000 ->
+    ok (reading (nanoseconds := i64 past * 1000000000 + i64 part,))
+  | _ _ -> err time.no_such_time
+
+// What the last digit before the place i counts, from 10 on.
+let scale : u32 -> u32 :=
+  | i when 9 < i ∧ i < 19 -> scales[i - 10]
+  | _                     -> 0
+
+let scales : array u32 9 := [
+  100000000, 10000000, 1000000, 100000, 10000, 1000, 100, 10, 1,
+]
