@@ -8,7 +8,7 @@
 // nearest with ties to even. The functions of numbers, as floor and sqrt, are in
 // env.std.math.
 
-let env.core.arith.(bits, ieee)
+let env.core.arith.(bits, ieee, quot)
 let env.core.array.(array, slice)
 let env.core.bool.(bool, false, true)
 let env.core.num.(f32, f64, i32, i64, u8, u32, u64)
@@ -129,20 +129,19 @@ let place : f64 -> option u64 :=
     | _ when x ≥ 0 -> some (0x8000000000000000 + (bits.u64 x & 0x7fffffffffffffff))
     | _            -> none
 
-// The number nearest to n. Up to 2^53 it is n itself.
+// The number nearest to n. Up to 2^53 it is n itself. Each half of n stands in the low
+// bits of a power of two: the low one in those of 2^52, and the high one with 2^31 more
+// in those of 2^84. The difference is exact, so only the sum rounds.
 let {pub} of_i64 : i64 -> f64 :=
   | n -> (
-    let low  := u64 (n & 0xffffffff);
-    let high := u64 (n & 0x7fffffffffffffff) >> 32;
-    let sign := match n with
-      | _ when n < 0 -> f64 0x1p63
-      | _            -> 0;
-    of_word high * 0x1p32 - sign + of_word low
+    // A conversion to u64 must fit. Clearing the low bits makes the quotient
+    // exact even for negative n, without a signed right shift.
+    let top  := quot (n & (-0x100000000)) 0x100000000;
+    let u    := (u64 (top & 0xffffffff) << 32) | u64 (n & 0xffffffff);
+    let low  := bits.f64 ((u & 0xffffffff) + 0x4330000000000000);
+    let high := bits.f64 ((u >> 32) ^ 0x4530000080000000);
+    high - 0x1.00000801p84 + low
   )
-
-// A word below 2^52 as a number: it stands in the low bits of 2^52 + n.
-let of_word : u64 -> f64 :=
-  | n -> bits.f64 (n + 0x4330000000000000) - 0x1p52
 
 // The i64 that x is, or none for a fraction, a number that no i64 holds, an
 // infinite one and a NaN. Round x first to get the i64 beside it, as in
@@ -181,6 +180,10 @@ let {pub} of_f32 : f32 -> f64 :=
       | _ when n = 0x7f800000 -> bits.f64 (sign + 0x7ff0000000000000)
       | _                     -> bits.f64 0x7ff8000000000000
   )
+
+// A word below 2^52 as a number: it stands in the low bits of 2^52 + n.
+let of_word : u64 -> f64 :=
+  | n -> bits.f64 (n + 0x4330000000000000) - 0x1p52
 
 // The f32 nearest to x. It is infinite past the greatest f32.
 let {pub} to_f32 : f64 -> f32 :=

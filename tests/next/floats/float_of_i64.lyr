@@ -1,0 +1,156 @@
+// Compare the bits of f64.of_i64 with a rounding by whole numbers and with a
+// conversion that scales the two halves separately. Return the counts and digests
+// directly so that the test needs no strings on the heap.
+let env.std.num.f64
+
+let main :=
+  | () -> (
+    listed 0 none_yet,
+    powers 0 none_yet,
+    ties 1 none_yet,
+    drawn 500 0x9e3779b97f4a7c15 none_yet,
+  )
+
+// How many numbers were right, how many there were, and the digest.
+let tally := (
+  right  : u32,
+  all    : u32,
+  digest : u64
+)
+
+let none_yet : tally := tally (right := 0, all := 0, digest := 0)
+
+let examples : array i64 20 := [
+  0, 1, -1, -9223372036854775808, -9223372036854775807, 9223372036854775807,
+  9223372036854775806, 9007199254740991, 9007199254740992, 9007199254740993,
+  9007199254740994, 9007199254740995, -9007199254740991, -9007199254740992,
+  -9007199254740993, -9007199254740994, -9007199254740995, 9223372036854775295,
+  9223372036854775296, -9223372036854775296,
+]
+
+let listed : u32 -> tally -> tally / diverge :=
+  | i t when i < 20 -> listed (i + 1) (seen examples[i] t)
+  | _ t             -> t
+
+let seen : i64 -> tally -> tally :=
+  | n t ->
+    tally (
+      right  := t.right + one_if (is_right n),
+      all    := t.all + 1,
+      digest := t.digest * 0x100000001b3 + bits.u64 (f64.of_i64 n),
+    )
+
+// A number and the one with the other sign.
+let both : i64 -> tally -> tally :=
+  | n t ->
+    t
+      |> seen n
+      |> seen (0 - n)
+
+let one_if : bool -> u32 :=
+  | true  -> 1
+  | false -> 0
+
+let is_right : i64 -> bool :=
+  | n -> (
+    let made := bits.u64 (f64.of_i64 n);
+    decide_bool (made = rounded n) ∧ decide_bool (made = bits.u64 (scaled n))
+  )
+
+let power : u32 -> i64 :=
+  | k -> i64 (u64 1 << (k & 63) & 0x7fffffffffffffff)
+
+// A number between its neighbors.
+let around : i64 -> tally -> tally :=
+  | n t ->
+    t
+      |> both (n - 1)
+      |> both n
+      |> both (n + 1)
+
+// Every power of two that an i64 holds and what stands beside it.
+let powers : u32 -> tally -> tally / diverge :=
+  | k t when k < 63 -> (
+    let n := power k;
+    powers (k + 1) (around n t)
+  )
+  | _ t -> t
+
+// Numbers that lose their last s bits. They lie at the half of a step and at its start,
+// or one beside, behind 53 bits that are even, odd, or all ones, where the sum carries
+// into the exponent.
+let ties : u32 -> tally -> tally / diverge :=
+  | s t when s < 11 -> (
+    let t :=
+      t
+        |> tie s 0x10000000000000
+        |> tie s 0x10000000000001
+        |> tie s 0x18000000000000
+        |> tie s 0x18000000000001
+        |> tie s 0x1ffffffffffffe
+        |> tie s 0x1fffffffffffff;
+    ties (s + 1) t
+  )
+  | _ t -> t
+
+let tie : u32 -> i64 -> tally -> tally :=
+  | s kept t when 0 < s ∧ s < 11 -> (
+    let n := kept * power s;
+    t
+      |> around n
+      |> around (n + power (s - 1))
+  )
+  | _ _ t -> t
+
+// Drawn numbers of every length.
+let drawn : u32 -> u64 -> tally -> tally / diverge :=
+  | 0 _ t    -> t
+  | n seed t -> (
+    let next := seed * 6364136223846793005 + 1442695040888963407;
+    let size := n & 63;
+    drawn (n - 1) next (both (i64 (next >> size >> 1 & 0x7fffffffffffffff)) t)
+  )
+
+// The bits of the f64 nearest to n, of two the one with an even end.
+let rounded : i64 -> u64 :=
+  | 0            -> 0
+  | n when n < 0 -> 0x8000000000000000 + nearest (u64 (0 - (n + 1)) + 1)
+  | n            -> nearest (u64 n)
+
+let nearest : u64 -> u64 :=
+  | m -> (
+    let top  := top_bit 63 m;
+    let kept := match top < 53 with
+      | true  -> m << (52 - top & 63)
+      | false -> (
+        let s    := top - 52 & 63;
+        let q    := m >> s;
+        let lost := m - (q << s);
+        let half := u64 1 << (s - 1 & 63);
+        match lost with
+          | _ when half < lost -> q + 1
+          | _ when lost = half -> q + (q & 1)
+          | _                  -> q
+      );
+    // All ones and one more carry into the exponent.
+    (u64 (top + 1022) << 52) + kept
+  )
+
+let top_bit : u32 -> u64 -> u32 :=
+  | 0 _ -> 0
+  | k m -> match m >> (k & 63) with
+    | 0 -> top_bit (k - 1) m
+    | _ -> k
+
+let scaled : i64 -> f64 :=
+  | n -> (
+    let low  := u64 (n & 0xffffffff);
+    let high := u64 (n & 0x7fffffffffffffff) >> 32;
+    let sign := match n with
+      | _ when n < 0 -> f64 0x1p63
+      | _            -> 0;
+    of_word high * 0x1p32 - sign + of_word low
+  )
+
+let of_word : u64 -> f64 :=
+  | n -> bits.f64 (n + 0x4330000000000000) - 0x1p52

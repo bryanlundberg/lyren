@@ -52,6 +52,9 @@ the [scales, steps and conversions](../../../tests/next/floats/float_moves.lyr),
 against Python's `math` module, and the [laws](../../../tests/next/floats/float_laws.lyr) on
 2,000 numbers each. [shown_many.lyr](../../../tests/next/floats/shown_many.lyr) writes
 150,000 numbers with the digits that Node gives them.
+[float_of_i64.lyr](../../../tests/next/floats/float_of_i64.lyr) checks numbers near
+powers of two and halfway between consecutive floats. Two other conversions and
+Python's `float` give the same bits for all 2,118 inputs.
 
 Three more try `f64.parse`. [float_parse.lyr](../../../tests/next/floats/float_parse.lyr)
 reads a text for each way to a number, and Python's `float` gives the same bits.
