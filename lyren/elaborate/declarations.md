@@ -164,8 +164,9 @@ overload sets. The [other rules](rules.md) hold inside them.
   checked against a type meets it first, so `same 255` in the body of `| () : u8 -> same
   255` is an octet and `same 256` a type error there. Using a moved value of a
   parameter's type again asks that the [parameter copies](#copies-of-a-type-parameter).
-  A lone clause may rename signature parameters one to one. Under `a -> a`,
-  `| (x : b) : b -> x` gives `b` the meaning of `a` before checking the body.
+  A clause may rename signature parameters one to one. Under `a -> a`,
+  `| (x : b) : b -> x` gives `b` the meaning of `a` before checking the body. No
+  other clause sees that `b`, so each can choose its own names.
   New letters in overloads, a body, a clause value, a record field or a nominal
   representation stay unsupported `generic`. See [local functions](#local-functions).
   Chapter 10 reserves later names, so the first `a` in `(x : a) (a : u32)` is a scope error.
