@@ -2,7 +2,7 @@
 
 These [pass tests](README.md#passes) check the
 [scalar evolution](../../../../coda/graph/bounds.md#scalar-evolution)
-of loop inputs. Compare the rewritten modules in [passes.txt](passes.txt),
+of loop inputs. Compare the rewritten modules in [bounds.txt](bounds.txt),
 the results and traps in [actions.txt](actions.txt) and the Wasm instruction
 counts in [steps.txt](steps.txt).
 
