@@ -188,8 +188,9 @@ Suite 75 tests [`next_coda`](../../../../lyren/coda/README.md) end-to-end.
    [frame_programs.txt](frame_programs.txt),
    [request_programs.txt](request_programs.txt),
    [moved_programs.txt](moved_programs.txt),
-   [provider_programs.txt](provider_programs.txt) and
-   [counter_programs.txt](counter_programs.txt) runs through
+   [provider_programs.txt](provider_programs.txt),
+   [counter_programs.txt](counter_programs.txt) and
+   [payload_programs.txt](payload_programs.txt) runs through
    `next_coda` Program mode (`P`), `//coda/graph:verify`, `//coda/graph:optimize` (`all`),
    `//coda/graph:verify`, `//coda/graph:compile_wasi`, and `//coda/targets:x64_linux`,
    executes natively, and compares exact stdout, stderr and exit status against the
@@ -253,6 +254,13 @@ Suite 75 tests [`next_coda`](../../../../lyren/coda/README.md) end-to-end.
    form that the checker takes, also from a constant that holds it in an array or makes
    a second one, or only what an input holds. Before the refusal they were accepted, and
    those that give their own counter then counted in another call's frame.
+   [payload_programs.txt](payload_programs.txt) catches failures whose payload lies in the
+   frame of the function that fails: each form that holds an array or a vector, and a
+   `cell`, through several frames, tail calls, generic instances, lambdas and loops. Each
+   takes the stack with another call before it reads. All but `payload_in_result`, the
+   control, gave another answer before the payload was copied to the caller, as
+   `fail_payload_left_the_frame` of [failure_programs.txt](failure_programs.txt) did in a
+   library.
    [frames.lyr](frames.lyr) runs 10,000,000 tail calls that pass an
    array and 1,000,000 that make a cell and an array, each in 64 bytes of room, and
    1,000,000 tail calls of a generic function over an array in 192. It gives a program one

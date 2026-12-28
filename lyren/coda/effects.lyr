@@ -6,6 +6,8 @@
 //   - Inputs:  flattened words of A (unchanged)
 //   - Results: (i32 tag, <the shared columns of columns.lyr>)
 //     where tag 0 = ok (payload B), tag 1..k = E_1..E_k in canonical order.
+//   - What B or an E_i holds in the frame, as the elements of an array, is copied into
+//     room of the caller, whose address is one more input. See fr_room_bytes_align.
 //
 // `result B E` as data keeps its present code (1 = ok, 0 = err).
 //
@@ -102,7 +104,7 @@ let eff_has_handler : bytes -> bytes -> u32 -> bool :=
 // Lower a direct call to a declared function or constant, preserving Wire v1
 // tail calls when caller and callee share failure rows and no local frame place
 // is borrowed by the callee, copying owned in-memory inputs, and passing a
-// destination pointer when the return type holds frame storage.
+// destination pointer when the result or a failure holds frame storage.
 let eff_call_direct :
   bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 ->
     bool -> u32 -> bool -> u32 -> (u32, u32) :=
@@ -133,15 +135,16 @@ let eff_call_direct :
             let _  := ir_vlist_push_range e f p_s p_c at;
             (ns, 1 + p_c)
           );
-        let (f_s, f_c) := eff_attach_out_ptr e f e_s e_c ty can_tail at;
+        let (f_s, f_c) := eff_attach_out_ptr e f e_s e_c ty mc can_tail at;
         eff_emit_direct_call e f index f_s f_c ty mc can_tail tail at
       )
   )
 
+// The row of the callee stands in eff_call_row_base.
 let eff_attach_out_ptr :
-  bytes -> bytes -> u32 -> u32 -> u32 -> bool -> u32 -> (u32, u32) :=
-  | e f args_s args_c ty actual_tail at -> (
-    let (out_b, out_a) := fr_out_bytes_align e ty at;
+  bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> bool -> u32 -> (u32, u32) :=
+  | e f args_s args_c ty mc actual_tail at -> (
+    let (out_b, out_a) := fr_room_bytes_align e f ty eff_call_row_base mc at;
     match out_b with
       | 0 -> (args_s, args_c)
       | _ -> (
@@ -453,7 +456,7 @@ let eff_deliver_error : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32
       | _ -> store_word f (row + 12) (eff_set_reached flags);
     let _ := dr_emit_drops_keep e f (dr_get_eff_mark f idx) at;
     match true with
-      | _ when target = 0    -> eff_return_fail e f err_ty evs at
+      | _ when target = 0    -> eff_return_fail e f err_ty evs evc at
       | _ when flags % 2 = 1 -> ir_end_jump f target 0 0
       | _ -> (
         let (ivs, ivc) := match flags / 4 % 2 = 1 with
@@ -464,15 +467,21 @@ let eff_deliver_error : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32
       )
   )
 
-let eff_return_fail : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
-  | e f err_ty evs at -> (
+// Return a failure to the caller. Its frame is left like that of a result, so whatever
+// the payload holds in this one goes into the room of the caller first.
+let eff_return_fail : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | e f err_ty evs evc at -> (
     let tag_n := eff_find_fn_tag e f err_ty 0 (load_word f eff_fn_meta_base);
     let cs    := load_word f (eff_fn_meta_base + 8);
     let cn    := load_word f (eff_fn_meta_base + 12);
+    let (held, _) := match fr_has_out_vid f with
+      | false -> (evs, 0)
+      | true  ->
+        fr_materialize_into e f err_ty evs evc (fr_fn_out_vid f) 0 false false at;
     let tag   := emit_const32 e f tag_n at;
     let out_s := ir_vlist_start f;
     let _     := ir_vlist_push e f tag at;
-    let pc    := eff_pack_cols e f err_ty evs cs cn at;
+    let pc    := eff_pack_cols e f err_ty held cs cn at;
     ir_end_return f out_s (1 + pc)
   )
 

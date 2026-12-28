@@ -240,6 +240,34 @@ let fr_out_bytes_align : bytes -> u32 -> u32 -> (u32, u32) :=
       | _ -> (round_up b a, a)
   )
 
+// The room that a function takes from its caller: what its result or one of its
+// failures holds in the frame is copied there before the frame is left. A call gives
+// only one of them, so they share it.
+let fr_signature_room :
+  bytes -> bytes -> bytes -> u32 -> u32 -> bool -> u32 -> (u32, u32) :=
+  | b e f res_ty eff_word may_fail at -> (
+    let count := match may_fail with
+      | true  -> eff_collect_row b e f eff_word eff_tmp_row_base at
+      | false -> 0;
+    fr_room_bytes_align e f res_ty eff_tmp_row_base count at
+  )
+
+let fr_room_bytes_align : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | e f res_ty row_base count at -> (
+    let (room, align) := fr_out_bytes_align e res_ty at;
+    fr_row_bytes_align e f row_base 0 count room align at
+  )
+
+let fr_row_bytes_align :
+  bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | e f row_base i count room align at -> match i < count with
+    | false -> (room, align)
+    | true  -> (
+      let (more, its) := fr_out_bytes_align e (load_word f (row_base + i * 4)) at;
+      fr_row_bytes_align e f row_base (i + 1) count (larger room more)
+        (larger align its) at
+    )
+
 // Total owned-input frame bytes (multiple of 8) across `k` arrow parameters.
 let fr_params_in_bytes : bytes -> u32 -> u32 -> u32 -> u32 :=
   | e ty k at -> (
