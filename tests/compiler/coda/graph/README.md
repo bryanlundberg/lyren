@@ -217,6 +217,13 @@ case supplies a value from a sibling block and must give G1.
 what the verifier refuses, and says so before it says that a module is
 unsupported.
 
+## Operand places
+
+[operand_places.lyr](operand_places.lyr) checks both [walks](../../../../coda/graph/code.lyr)
+for every opcode and both type parities. It checks both bounds independently of
+the length table. Lists at offsets 2, 4 and 6 end at 6, 12 and 16. A `call_ref`
+also reads its reference at 2. Only the ending walk reads an ending's last list.
+
 ## Runs
 
 [Suite 51](runs.lyr) reads [runs.txt](runs.txt). Each line is
