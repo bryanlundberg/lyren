@@ -229,7 +229,8 @@ name. The filter says whether its group is total or diverges.
   from the written signature or the clause, also through an alias. The facts come from clauses
   and arms that took or refused a numeral, `true` or `false`, from a guard that
   holds or fails and from the left side of `∧` and `∨`. They compare an input with a
-  numeral in decimal digits or with another input. A local keeps the size of a
+  numeral in decimal digits or with another input. A number above another input is above
+  0 only in a type without a sign. A local keeps the size of a
   step that it names, as `m` in `let m := n - 1;`. A step up to a bound and one
   down are two relations, and a call of each in a row relates nothing, so a loop
   that goes up and down is not certified.
