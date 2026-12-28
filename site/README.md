@@ -107,17 +107,20 @@ declaration there without a row in this file has a card without Japanese, and th
 [frame test](tests/frames.lyr) stops the build. See
 [the look of a card](DESIGN.md#cards). Without JavaScript the type alone is shown.
 The [catalog](ui/catalog.lyr) assigns 0 through 11 to the [Worker chapters](guide/index.json)
-and 12 through 65 to the [static workshops and reference](guide/static.json).
-The Worker passes these additional routes to the asset binding. All 66 chapters
+and the rest to the [static workshops, reference and proofs](guide/static.json).
+The Worker passes these additional routes to the asset binding. All chapters
 share [titles](ui/titles.lyr), search, navigation and the two locale routes.
 For chapters 0–30, bit 5 selects Japanese. Commands 64 and 65 search the catalog.
-Chapters 31–65 use byte pairs starting at 128, English first. The build combines
+Later chapters use byte pairs starting at 128, English first. The build combines
 the two catalogs for the Playground. Entries tagged tutorial have matching
 source and input files in both language editions. An entry tagged program shows a
 project of the full dialect, which the Playground cannot run yet. The
 [page test](../tests/next/guide/pages.lyr) compares it with that project and with what
-the project printed.
-When adding a topic, update the chapter search terms and [frame tests](tests/frames.lyr).
+the project printed. The pages about dependent types, from 66 on, show programs of
+[proofs](guide/examples/proofs). [Another test](../tests/next/guide/proofs.lyr) compares
+them with these files and with the transcript of their answers.
+When adding a topic, raise `page_count`, then update the chapter search terms and the
+[frame tests](tests/frames.lyr).
 
 ## Implementation
 
