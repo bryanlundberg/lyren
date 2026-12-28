@@ -120,10 +120,17 @@ asks for some differences, and a comparison should know them:
   [1,900 calls](../../../lyren/build/next.md#native-programs) can wait for one another here.
 - The vecs of `sieve` and `storage` get their items by `vec.append`: 40 at a time in
   `sieve`, and in `storage` all of a leaf at once. The original asks for the whole array.
-  `permute`, `queens` and `towers` have arrays of the lengths that the original gives them.
+  `permute`, `queens`, `towers` and `nbody` have arrays of the lengths that the original
+  gives them.
+- The functions of `permute`, `queens` and `towers` ask for
+  [proofs](../../../lyren/elaborate/propositions.md) that their numbers are below these
+  lengths, as in `{h @ 0 : c < 8}`. The checker finds them at each call, so no such access
+  has a check when the program runs. In `sieve` and `nbody` the comparison that ends a loop
+  is the proof for the access behind it. `sieve` counts places for that and not numbers. An
+  access in Go or in safe Rust has a check unless their compilers find the same.
 - `json` appends a part of its text to a string at once, as the original does.
-- `sieve`, `bounce`, `queens` and `nbody` lend their arrays as slices for the whole run, and
-  `json` lends its text. An array of C++ or a slice of Rust says the same: nothing in the run
+- `sieve` and `bounce` lend their arrays as slices for the whole run, and `json` lends its
+  text. An array of C++ or a slice of Rust says the same: nothing in the run
   makes it longer or puts it elsewhere. A slice is an address and a length in registers. Those
   of a vec are in the memory, and each store into an item could have changed them.
 - `json` reads its text from the standard input before it starts. As a literal in the
