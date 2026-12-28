@@ -71,7 +71,7 @@ Each of these modules is a file of [std/core](../../std/core/), as `env.core.num
 | Module | Words |
 | --- | --- |
 | `env.core.arith` | `div`, `mod`, `quot`, `rem`, `fma`, `fast`, `checked`, `overflowing`, `saturating`, `ieee`, `bits` |
-| `env.core.array` | `array`, `slice`, `vector` |
+| `env.core.array` | `array`, `slice`, `vec` |
 | `env.core.bool` | `bool`, `true`, `false`, `decide_bool` |
 | `env.core.effect` | `log`, `state`, `fail`, `diverge`, `attempt` |
 | `env.core.failure` | `oom`, `zero_divisor`, `bounds`, `invalid_shift`, `out_of_range` |
@@ -136,7 +136,7 @@ With the usual `even` and `square`, consume 2 through 6 and produce 4, 16 and 36
 
 `|>` evaluates the left input once before evaluating the stage and supplies it last. Thus `acquire () |> select (config ())` acquires before configuring. Pipelines bind below arithmetic and above sequencing. Lazy stages pull only on demand. `take` must not fetch an extra item after reaching its limit. `filter` may advance without producing anything. `map` transforms only emitted items. `zip` stops at the shorter side. `fold` threads its accumulator in traversal order. Short-circuit terminals stop pulling on a decisive result. Release the unconsumed state on every exit.
 
-`collect` consumes once into a vector with the default allocator. Use `collect_in arena` to select storage, `collect_as target` to call `target.from_iter` for a set or custom sink, and `fill_into` or a bounded fold for caller-owned storage. Expected return type alone does not silently switch sinks. Expose capacity exhaustion and allocation effects. Known sources and stages should lower to a loop with no mandatory intermediate list, boxing or indirect calls.
+`collect` consumes once into a vec with the default allocator. Use `collect_in arena` to select storage, `collect_as target` to call `target.from_iter` for a set or custom sink, and `fill_into` or a bounded fold for caller-owned storage. Expected return type alone does not silently switch sinks. Expose capacity exhaustion and allocation effects. Known sources and stages should lower to a loop with no mandatory intermediate list, boxing or indirect calls.
 
 ## Other services
 

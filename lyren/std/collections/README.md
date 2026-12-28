@@ -1,11 +1,11 @@
 # Collections
 
-Vectors, slices, deques, maps and sets of words. This package is
+Vecs, slices, deques, maps and sets of words. This package is
 `//std/collections`.
 
 | Library | Holds |
 | --- | --- |
-| `storage` | Vectors of fixed capacity and slices |
+| `storage` | Vecs of fixed capacity and slices |
 | `deque` | A ring that grows and shrinks at both ends |
 | `ordered` | Maps and sets in key order |
 | `hashed` | A map with an explicit hash, which returns the results of `ordered` |
@@ -18,22 +18,22 @@ Name each library whose functions or results a target uses, as in
 
 ## Fixed storage
 
-[storage.lyr](storage.lyr) implements the vector and slice operations of
+[storage.lyr](storage.lyr) implements the vec and slice operations of
 [43-operations.md](../../.x/spec/43-operations.md#storage-text-and-services)
-for words in a caller's region. Nothing in it allocates, and no vector
+for words in a caller's region. Nothing in it allocates, and no vec
 grows.
 
 | Operation | Contract | Result |
 | --- | --- | --- |
-| `vector_in region` | an empty vector: the length word, then size / 4 - 1 item slots | `vector_ready`, `region_too_small` below four bytes |
-| `try_push x v` | vector.try_push with fixed capacity | `pushed`, or `vector_full x` with the region unchanged |
-| `pop v` | vector.pop | `popped x`, `vector_empty` |
-| `slice_of region`, `vector_items v` | every whole word of a region, the items of a vector | `word_slice` |
+| `vec_in region` | an empty vec: the length word, then size / 4 - 1 item slots | `vec_ready`, `region_too_small` below four bytes |
+| `try_push x v` | vec.try_push with fixed capacity | `pushed`, or `vec_full x` with the region unchanged |
+| `pop v` | vec.pop | `popped x`, `vec_empty` |
+| `slice_of region`, `vec_items v` | every whole word of a region, the items of a vec | `word_slice` |
 | `slice_get i s` | slice.get | `found_item x`, `index_outside` |
 | `split_at i s` | slice.split_at: the first i items and the rest, sharing the region | `split_into (prefix, suffix)`, `split_refused` past the end |
 
-A vector is its region: pushing and popping write the length word, so
-every copy of the vector sees the change, as a `mut vector` would. A
+A vec is its region: pushing and popping write the length word, so
+every copy of the vec sees the change, as a `mut vec` would. A
 slice is a start and a count over a region and copies nothing. S0
 cannot enforce exclusive access, so the disjointness of a split's prefix
 and suffix is a property of their ranges only. The

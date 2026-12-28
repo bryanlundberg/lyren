@@ -1,0 +1,54 @@
+// Turn packed bytes between two sentinels. Neither the start of the turn nor
+// the boundary between its parts has to be aligned to a word.
+let env.core.array.(vec)
+let env.core.effect.(diverge, fail, log, state)
+let env.core.failure.(oom)
+let env.core.mem.(alloc, arena, mut, ref)
+let env.core.num.(u8, u32)
+let env.std.vec
+
+let r := arena 50000
+
+let main :=
+  | () -> (
+    let short  := tried 1   4   + tried 3   8   + tried 201 4   + tried 202 8;
+    let words  := tried 4   4   + tried 16  8   + tried 204 1   + tried 204 8;
+    let ends   := tried 1   5   + tried 11  7   + tried 2   9   + tried 27  12;
+    let pairs  := tried 3   15  + tried 23  16  + tried 16  17  + tried 17  16;
+    let shifts := tried 1   17  + tried 17  1   + tried 2   21  + tried 21  2;
+    let left   := tried 4   17  + tried 5   30  + tried 8   35  + tried 9   51;
+    let saved  := tried 199 17  + tried 17  199 + tried 200 199 + tried 199 200;
+    let edges  := tried 199 403 + tried 200 403 + tried 201 403 + tried 403 200;
+    let blocks := tried 399 399 + tried 400 400 + tried 401 401 + tried 605 403;
+    let small  := short + words + ends + pairs + left;
+    log "wrong bytes: ${small} ${shifts + saved + edges} ${blocks}"
+  )
+
+let octet : u32 -> u8 :=
+  | i -> u8 ((i * 37 + (i >> 8)) & 255)
+
+let tried : u32 -> u32 -> u32 / alloc, fail oom, state, diverge :=
+  | left right -> (
+    let xs := mut (vec.empty_in r ());
+    vec.grow (left + right + 2) octet xs;
+    vec.turn 1 (1 + left) (1 + left + right) xs;
+    match vec.len xs with
+      | n when n = left + right + 2 -> wrong xs left right 0 0
+      | _                           -> 1
+  )
+
+// A left rotation takes the byte at offset i from offset i + left, wrapping
+// once within the rotated range. Both sentinels stay put.
+let wrong : ref (vec u8) -> u32 -> u32 -> u32 -> u32 -> u32 / diverge :=
+  | xs left right i n when i < vec.len xs -> (
+    let source := match i with
+      | 0                -> 0
+      | _ when i ≤ right -> i + left
+      | _ when i ≤ left + right -> i - right
+      | _                       -> i;
+    let more := match xs[i] with
+      | x when x = octet source -> 0
+      | _                       -> 1;
+    wrong xs left right (i + 1) (n + more)
+  )
+  | _ _ _ _ n -> n

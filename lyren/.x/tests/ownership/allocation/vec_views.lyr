@@ -1,0 +1,195 @@
+// MEM.ALLOC - 43 and 21, all elements of a vec as a slice
+
+let grown_under_view := (
+  id := "MEM.ALLOC.176",
+  source := raw """
+    let main :=
+      | (xs : mut (vec u32)) -> (
+        let v := vec.view xs;
+        vec.push 7 xs;
+        slice.len v
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := overlapping_loans,
+    at := (line := 4, text := "push 7 xs"),
+    message := "v still uses its loan, and a push may move the elements.",
+  ),
+)
+
+let popped_under_view := (
+  id := "MEM.ALLOC.177",
+  source := raw """
+    let main :=
+      | (xs : mut (vec u32)) -> (
+        let v := vec.view xs;
+        vec.pop xs;
+        slice.len v
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := overlapping_loans,
+    at := (line := 4, text := "pop xs"),
+    message := "v still uses its loan of the last element.",
+  ),
+)
+
+let grown_under_call := (
+  id := "MEM.ALLOC.178",
+  source := raw """
+    let all : ref (vec u32) -> slice u32 :=
+      | xs -> vec.view xs
+
+    let main :=
+      | (xs : mut (vec u32)) -> (
+        let v := all xs;
+        vec.push 7 xs;
+        slice.len v
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := overlapping_loans,
+    at := (line := 7, text := "push 7 xs"),
+    message := "The slice that all gives keeps the loan of its input.",
+  ),
+)
+
+let moved_under_view := (
+  id := "MEM.ALLOC.179",
+  source := raw """
+    let main :=
+      | (xs : vec u32) -> (
+        let v  := vec.view xs;
+        let ys := xs;
+        slice.len v
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := overlapping_loans,
+    at := (line := 4, text := "xs;"),
+    message := "v still uses its loan of the vec.",
+  ),
+)
+
+let view_left_scope := (
+  id := "MEM.ALLOC.180",
+  source := raw """
+    let r := arena 9
+
+    let leak :=
+      | () -> (
+        let xs : vec u8 := vec.empty_in r ();
+        vec.view xs
+      )
+
+    let main :=
+      | () -> slice.len (leak ())
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := escaping_loan,
+    at := (line := 6, text := "vec.view xs"),
+    message := "xs ends with leak, and the view borrows it.",
+  ),
+)
+
+let view_of_slice := (
+  id := "MEM.ALLOC.181",
+  source := raw """
+    let main :=
+      | (xs : ref (vec u32)) (ys : slice u8) -> slice.len (vec.view ys)
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := type_mismatch,
+    at := (line := 2, text := "ys)"),
+    message := "ys is a slice and no vec.",
+  ),
+)
+
+let octets_under_push := (
+  id := "MEM.ALLOC.186",
+  source := raw """
+    let r := arena 15
+
+    let count : bytes -> u32 :=
+      | b -> slice.len b
+
+    let main :=
+      | () -> (
+        let xs : vec u8 := mut (vec.empty_in r ());
+        vec.push 1 xs;
+        let seen : bytes := vec.view xs;
+        vec.push 2 xs;
+        count seen
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := overlapping_loans,
+    at := (line := 11, text := "push 2 xs"),
+    message := "seen is the address of the octets, which a push may move.",
+  ),
+)
+
+let octets_under_write := (
+  id := "MEM.ALLOC.187",
+  source := raw """
+    let main :=
+      | () -> (
+        let xs   : array u8 3 := mut [1, 2, 3];
+        let seen : bytes      := xs[0..2];
+        xs[0] := 9;
+        seen[0]
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := overlapping_loans,
+    at := (line := 5, text := "xs[0] := 9"),
+    message := "seen reads the octets of xs where they lie.",
+  ),
+)
+
+let text_under_write := (
+  id := "MEM.ALLOC.188",
+  source := raw """
+    let main :=
+      | () -> (
+        let xs : array u8 3 := mut [97, 98, 99];
+        let text := str.from_utf8 xs[0..3];
+        xs[0] := 122;
+        match text with
+          | ok s  -> "${s}"
+          | err _ -> "bad"
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := overlapping_loans,
+    at := (line := 5, text := "xs[0] := 122"),
+    message := "The text lies where the octets of xs do.",
+  ),
+)

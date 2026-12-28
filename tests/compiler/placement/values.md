@@ -658,7 +658,7 @@ other four open programs unsupported. Its verdict and run of enum_array are enum
 The programs of [functions that call each other](cycles.md), of
 [results and failures](results.md), of [slices](slices.md), of [output](output.md), of
 [wide integers](integers.md), of [atomic cells](atomics.md), of [writes](writes.md), of [storage](storage.md), of
-[vectors](vectors.md), of [futures and tasks](futures.md), of [pointers](pointers.md), of
+[vecs](vecs.md), of [futures and tasks](futures.md), of [pointers](pointers.md), of
 [sums that copy](variants.md), of [sums with type parameters](applied.md), of
 [functions in places](stored.md), of [wide values](wide.md), of [long runs of
 bindings](runs.md), of [polymorphic inputs](polymorphic.md), of [guards](guards.md), of

@@ -1,0 +1,256 @@
+// MEM.ALLOC - 43 and 25, elements that move in a vec, to another one and out of one
+
+let turn_viewed := (
+  id := "MEM.ALLOC.311",
+  source := raw """
+    let main :=
+      | (xs : mut (vec u32)) -> (
+        let part := vec.view xs;
+        vec.turn 0 1 2 xs;
+        slice.len part
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := overlapping_loans,
+    at := (line := 4, text := "xs;"),
+    message := "The view still lends the elements that move.",
+  ),
+)
+
+let turn_shared := (
+  id := "MEM.ALLOC.312",
+  source := raw """
+    let main :=
+      | (xs : ref (vec u32)) -> (
+        vec.turn 0 1 2 xs;
+        3
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := type_mismatch,
+    at := (line := 3, text := "xs;"),
+    message := "A shared loan of a vec moves nothing.",
+  ),
+)
+
+let turn_pure := (
+  id := "MEM.ALLOC.313",
+  source := raw """
+    let first : mut (vec u32) -> u32 :=
+      | xs -> (
+        vec.turn 0 1 2 xs;
+        3
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := effect,
+    at := (line := 1, text := ": mut (vec u32)"),
+    message := "Moving elements is a write.",
+  ),
+)
+
+let pour_itself := (
+  id := "MEM.ALLOC.314",
+  source := raw """
+    let main :=
+      | (xs : mut (vec u32)) -> (
+        vec.pour 0 xs xs;
+        3
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := overlapping_loans,
+    at := (line := 3, text := "xs;"),
+    message := "One vec is lent twice at a time.",
+  ),
+)
+
+let pour_viewed := (
+  id := "MEM.ALLOC.315",
+  source := raw """
+    let main :=
+      | (ys : mut (vec u32)) (xs : mut (vec u32)) -> (
+        let part := vec.view ys;
+        vec.pour 0 ys xs;
+        slice.len part
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := overlapping_loans,
+    at := (line := 4, text := "ys xs;"),
+    message := "The view still lends the elements that go.",
+  ),
+)
+
+let pour_behind_a_view := (
+  id := "MEM.ALLOC.316",
+  source := raw """
+    let main :=
+      | (ys : mut (vec u32)) (xs : mut (vec u32)) -> (
+        let part := vec.view xs;
+        vec.pour 0 ys xs;
+        slice.len part
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := overlapping_loans,
+    at := (line := 4, text := "xs;"),
+    message := "Growth may move the elements that the view still lends.",
+  ),
+)
+
+let pour_shared := (
+  id := "MEM.ALLOC.317",
+  source := raw """
+    let main :=
+      | (ys : ref (vec u32)) (xs : mut (vec u32)) -> (
+        vec.pour 0 ys xs;
+        3
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := type_mismatch,
+    at := (line := 3, text := "ys xs;"),
+    message := "A shared loan of a vec gives no element away.",
+  ),
+)
+
+let pour_other_type := (
+  id := "MEM.ALLOC.318",
+  source := raw """
+    let main :=
+      | (ys : mut (vec u8)) (xs : mut (vec u32)) -> (
+        vec.pour 0 ys xs;
+        3
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := type_mismatch,
+    at := (line := 3, text := "xs;"),
+    message := "Both vecs have elements of one type.",
+  ),
+)
+
+let pour_pure := (
+  id := "MEM.ALLOC.319",
+  source := raw """
+    let both : mut (vec u32) -> mut (vec u32) -> u32 / state :=
+      | ys xs -> (
+        vec.pour 0 ys xs;
+        3
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := effect,
+    at := (line := 1, text := ": mut (vec u32) -> mut"),
+    message := "Growth may ask the provider for slots.",
+  ),
+)
+
+// An element of any type may hold a loan, but not one of the vec that gave it back:
+// nobody who says what the element is can name that one.
+let popped_goes_back := (
+  id := "MEM.ALLOC.320",
+  source := raw """
+    let last_first : mut (vec a) -> u32 / alloc, state :=
+      | xs -> match vec.pop xs with
+        | none   -> 0
+        | some x -> (
+          vec.push x xs;
+          vec.len xs
+        )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+)
+
+let refused_goes_back := (
+  id := "MEM.ALLOC.321",
+  source := raw """
+    let either : a -> mut (vec a) -> mut (vec a) -> u32 / alloc, state :=
+      | x xs ys -> match vec.push x xs with
+        | ok _ -> vec.len xs
+        | err (x, _) -> (
+          vec.push x ys;
+          vec.len xs
+        )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+)
+
+// The view lends the elements of a vec that left the other one.
+let popped_vec_viewed := (
+  id := "MEM.ALLOC.322",
+  source := raw """
+    let main :=
+      | (xs : mut (vec (vec u32))) -> match vec.pop xs with
+        | none    -> 0
+        | some ys -> (
+          let part := vec.view ys;
+          vec.truncate 0 xs;
+          slice.len part
+        )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+)
+
+let popped_vec_changed := (
+  id := "MEM.ALLOC.323",
+  source := raw """
+    let main :=
+      | (xs : mut (vec (vec u32))) -> match vec.pop xs with
+        | none    -> 0
+        | some ys -> (
+          let zs   := mut ys;
+          let part := vec.view zs;
+          vec.pop zs;
+          slice.len part
+        )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := overlapping_loans,
+    at := (line := 7, text := "zs;"),
+    message := "The vec that came out has loans of its own.",
+  ),
+)

@@ -1,0 +1,247 @@
+// RUN.STORE - 43, the elements of a slice behind those of a vec
+
+// One request asks for all three slots, and the arena has no other.
+let exact_room := (
+  id := "RUN.STORE.071",
+  source := raw """
+    let r := arena 3
+
+    let main :=
+      | () -> (
+        let xs   := mut (vec.empty_in r ());
+        let few  := [u8 3, 4, 5];
+        let done := vec.append few[0..3] xs;
+        (done, xs[0], xs[2], vec.len xs, vec.capacity xs)
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (
+    status := pass,
+    value := "(ok (), 3, 5, 3, 3)",
+    drops := ("main",),
+    destroys := ("vec",),
+    native := pass,
+  ),
+)
+
+// The second request is for twice the slots, and the third part needs none.
+let at_least_double := (
+  id := "RUN.STORE.072",
+  source := raw """
+    let r := arena 9
+
+    let main :=
+      | () -> (
+        let xs  := mut (vec.empty_in r ());
+        let few := [u8 3, 4, 5];
+        vec.append few[0..3] xs;
+        vec.append few[1..2] xs;
+        vec.append few[0..2] xs;
+        (xs[3], xs[4], xs[5], vec.len xs, vec.capacity xs)
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (
+    status := pass,
+    value := "(4, 3, 4, 6, 6)",
+    drops := ("main",),
+    destroys := ("vec",),
+    native := pass,
+  ),
+)
+
+// No part of a slice stays where the arena has no room for all of it.
+let refused_whole := (
+  id := "RUN.STORE.073",
+  source := raw """
+    let r := arena 4
+
+    let main :=
+      | () -> (
+        let xs  := mut (vec.empty_in r ());
+        let few := [u8 3, 4, 5];
+        vec.append few[0..3] xs;
+        let told := match vec.append few[0..2] xs with
+          | ok _  -> 0
+          | err _ -> 1;
+        (told, vec.len xs, vec.capacity xs, xs[2])
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (
+    status := pass,
+    value := "(1, 3, 3, 5)",
+    drops := ("main",),
+    destroys := ("vec",),
+    native := pass,
+  ),
+)
+
+// An empty slice asks for nothing.
+let nothing_added := (
+  id := "RUN.STORE.074",
+  source := raw """
+    let r := arena 0
+
+    let main :=
+      | () -> (
+        let xs  := mut (vec.empty_in r ());
+        let few := [u8 3, 4, 5];
+        let none : vec u8 := mut (vec.empty_in r ());
+        let done := vec.append few[1..1] xs;
+        let next := vec.append (vec.view none) xs;
+        (done, next, vec.len xs, vec.capacity xs)
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (
+    status := pass,
+    value := "(ok (), ok (), 0, 0)",
+    drops := ("main", "main",),
+    destroys := ("vec", "vec",),
+    native := pass,
+  ),
+)
+
+// Elements without a size take no slot.
+let sizeless := (
+  id := "RUN.STORE.075",
+  source := raw """
+    let r := arena 0
+
+    let main :=
+      | () -> (
+        let xs   := mut (vec.empty_in r ());
+        let few  := [(), (), ()];
+        let done := vec.append few[0..3] xs;
+        (done, vec.len xs, vec.capacity xs)
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (
+    status := pass,
+    value := "(ok (), 3, 4294967295)",
+    drops := ("main",),
+    destroys := ("vec",),
+    native := pass,
+  ),
+)
+
+// The bytes of a text and the elements of another vec, which keeps its own.
+let text_and_vec := (
+  id := "RUN.STORE.076",
+  source := raw """
+    let r := arena 21
+
+    let main :=
+      | () -> (
+        let xs := mut (vec.empty_in r ());
+        let ys := mut (vec.empty_in r ());
+        vec.append (str.bytes "Hé") xs;
+        vec.push 33 xs;
+        vec.append (vec.view xs) ys;
+        vec.append (vec.view xs) ys;
+        xs[0] := 74;
+        match str.from_utf8 (vec.view ys) with
+          | ok text -> "${text}"
+          | err _   -> "none"
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (
+    status := pass,
+    value := "\"Hé!Hé!\"",
+    drops := ("main", "main",),
+    destroys := ("vec", "vec",),
+    native := pass,
+  ),
+)
+
+// A type parameter whose values copy.
+let any_element := (
+  id := "RUN.STORE.077",
+  source := raw """
+    let r := arena 20
+
+    let twice : slice a -> mut (vec a) -> () / alloc, state :=
+      | part xs -> (
+        vec.append part xs;
+        vec.append part xs;
+      )
+
+    let main :=
+      | () -> (
+        let pairs := mut (vec.empty_in r ());
+        let few : array (u8, u64) 2 := [(1, 4294967299), (2, 5)];
+        twice few[0..2] pairs;
+        let words      := mut (vec.empty_in r ());
+        let some_words := [some (u16 7), none];
+        twice some_words[0..2] words;
+        (pairs[2], words[2], vec.len words)
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (
+    status := pass,
+    value := "((1, 4294967299), some 7, 4)",
+    drops := ("main", "main",),
+    destroys := ("vec", "vec",),
+    native := pass,
+  ),
+)
+
+// The bytes of a vec that has asked for no slot are a text.
+let empty_text := (
+  id := "RUN.STORE.078",
+  source := raw """
+    let r := arena 0
+
+    let main :=
+      | () -> (
+        let none : vec u8 := mut (vec.empty_in r ());
+        match str.from_utf8 (vec.view none) with
+          | ok text -> str.len text
+          | err n   -> 100 + n
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (
+    status := pass,
+    value := "0",
+    drops := ("main",),
+    destroys := ("vec",),
+    native := pass,
+  ),
+)

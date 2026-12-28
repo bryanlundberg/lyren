@@ -376,7 +376,7 @@ Tono asks the library for sets of slots. Its three measured questions take 1, 2 
 percent fewer instructions than before. In the evaluator of `lyr exec` the same sum
 made no difference that a clock could see, so its loop stays.
 
-## Elements of arrays and vectors · 2026-12-25
+## Elements of arrays and vecs · 2026-12-25
 
 The machine of the boots on Linux above. A program from the generator [loads and stores
 an element](../../lyren/generate/arrays.md#loads-and-stores) in place, where it called a
@@ -392,13 +392,13 @@ without the element. Times are the shortest of 40 runs, and both revisions took 
 | `u32` of a `ref (array u32 8)` | 16.3 | 10.5 | 262.0 M | 172.0 M |
 | `u8` of a slice | 22.6 | 11.8 | 354.0 M | 186.0 M |
 | `u32` of a slice | 17.4 | 12.3 | 282.0 M | 188.0 M |
-| `u8` of a vector, with the check of its index | 49.1 | 14.4 | 790.0 M | 292.0 M |
-| `u32` of a vector, with the check of its index | 49.0 | 15.9 | 726.0 M | 300.0 M |
+| `u8` of a vec, with the check of its index | 49.1 | 14.4 | 790.0 M | 292.0 M |
+| `u32` of a vec, with the check of its index | 49.0 | 15.9 | 726.0 M | 300.0 M |
 | A write of a `u8` to an array | 25.3 | 10.0 | 330.0 M | 156.0 M |
 | A write of a `u32` to an array | 16.7 | 10.7 | 254.0 M | 154.0 M |
 
 984 programs of the tests that go through the generator take 38.7 MB together where they
-took 39.0 MB. Each of them behaves as before. A program that reads vectors of six types
+took 39.0 MB. Each of them behaves as before. A program that reads vecs of six types
 grew by 6 percent. Nothing changed for `lyr exec`, and Coda has loads of its own.
 
 ## Slots and blocks · 2026-12-25
@@ -438,7 +438,7 @@ turns. They include the start of the process.
 | `turn 50000000`, a loop on `u32` | 145.1 | 62.7 | 2,250.0 M | 400.0 M | 28,035 | 9,017 |
 | 2,000 lists of 100 cells, built and summed | 10.9 | 2.7 | 183.4 M | 45.4 M | 39,491 | 13,017 |
 | A tree of 16,383 nodes, folded 40 times | 28.6 | 7.6 | 471.0 M | 90.4 M | 43,971 | 14,820 |
-| [kept](../../tests/compiler/program/kept.lyr), blocks behind lists, boxes and vectors | 116.9 | 26.4 | 1,790.3 M | 465.0 M | 53,379 | 20,414 |
+| [kept](../../tests/compiler/program/kept.lyr), blocks behind lists, boxes and vecs | 116.9 | 26.4 | 1,790.3 M | 465.0 M | 53,379 | 20,414 |
 | [lent](../../tests/compiler/program/lent.lyr), 100,000 loans of an element | 9.7 | 1.7 | 152.0 M | 27.4 M | 40,323 | 13,934 |
 | [packed](../../tests/compiler/program/packed.lyr), 2,097,152 octets read ten times | 200.7 | 47.2 | | | 37,699 | 12,608 |
 
@@ -562,7 +562,7 @@ the median:
 
 What is left stands in the words. One has five letters on the average, so no eight bytes
 help, and each goes through a call for its first letter, one for its end, one for the part
-of the vector and one that sees that it is UTF-8. Rust asks the last of a whole line.
+of the vec and one that sees that it is UTF-8. Rust asks the last of a whole line.
 
 ## Searches with an expression — 2026-12-27
 
@@ -585,7 +585,7 @@ turn and in brackets the median:
    state that they start with anew and then looked for it in the table. Now the table has
    those behind its first row. The groups of `(\d{4})-(\d\d)-(\d\d)` have one way only, so
    no machine has to come back from the end for them.
-2. **Elements that stay.** A `regex` holds its parts in a vector of one element, and a call
+2. **Elements that stay.** A `regex` holds its parts in a vec of one element, and a call
    that takes `mut x.inside[0]` got a copy of its 21 words and gave them back. The
    [generator](../../lyren/generate/arrays.md) lends the places of the words in the block
    now. Such a call can also be the last one of a function, and a callee that pauses is no

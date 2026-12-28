@@ -491,7 +491,7 @@ of 7 runs or more, in milliseconds:
 | Change | Program | Before | After |
 | --- | --- | ---: | ---: |
 | `crc32` divides four bytes in a step | `sums` | 214 | 140 |
-| [`vector.truncate`](../../lyren/elaborate/vectors.md) is one step and no loop of `pop` | `letters` | 360 | 243 |
+| [`vec.truncate`](../../lyren/elaborate/vecs.md) is one step and no loop of `pop` | `letters` | 360 | 243 |
 | The [check of UTF-8](../../lyren/generate/runtime_utf8.lyr) takes 16 octets of ASCII at once | `letters` | 211 | 182 |
 | A shift by a number that is no literal is [one instruction](../../coda/lift/README.md) | `documents` | 361 | 343 |
 | [`f64.parse`](../../lyren/std/next/parse.md#the-numbers-of-a-type) reads a short number with one product or quotient | `documents` | 339 | 306 |
@@ -554,10 +554,10 @@ shortest of 7 runs in turn, in milliseconds:
 | `x ^ (x << 13)`, `x ^ (x >> 7)`, `x ^ (x << 17)` | 267 | 173 |
 | A turn of all bits by a number that changes | 389 | 114 |
 | The least of a row of `u64` that the loop makes | 75 | 58 |
-| `xs[i] := xs[i] + c` on a vector of 1,000 `u64` | 120 | 80 |
+| `xs[i] := xs[i] + c` on a vec of 1,000 `u64` | 120 | 80 |
 | `ys[i] := ys[i] + k * xs[i] + c` with a carry | 1,086 | 490 |
 
-The two new [programs](std/README.md) need ranges such as `xs[a..b]` of a vector, which
+The two new [programs](std/README.md) need ranges such as `xs[a..b]` of a vec, which
 no compiler before could build. They are compared with the first version of the library
 that ran:
 
@@ -576,12 +576,12 @@ few steps of the way:
   instruction and took the word apart behind it, which cost more than the sum of two
   halves before. A loop is only faster since its word stays whole from one turn to the
   next.
-- **Zeros in a row.** A vector of zeros is filled from an array of 32 zeros on the stack
-  with [`vector.append`](../../lyren/elaborate/vectors.md), and no longer with a push
+- **Zeros in a row.** A vec of zeros is filled from an array of 32 zeros on the stack
+  with [`vec.append`](../../lyren/elaborate/vecs.md), and no longer with a push
   for each digit.
 - **Shifts of a row.** What goes from a digit into the next one is `x >> 1 >> (63 - n)`,
   so nothing has to ask whether the count is 64.
-- **Calls at an end.** A loop that owns a vector or a box is a
+- **Calls at an end.** A loop that owns a vec or a box is a
   [jump](../../lyren/generate/lowering.md) now, where it kept a frame for each turn and
   stopped with a full stack after some 100,000 of them.
 

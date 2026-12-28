@@ -70,13 +70,13 @@ let access_of : bytes -> bytes -> u32 -> place_access :=
       | 0 -> 0
       | _ -> local_type g (local - 1);
     match true with
-      | _ when is_storage ty   -> match is_vector (owned_in ty) with
+      | _ when is_storage ty -> match is_vec (owned_in ty) with
         | true  -> writable_place
         | false -> unstated_place
-      | _ when is_array ty     -> writable_place
-      | _ when is_vector ty    -> writable_place
-      | _ when is_exclusive ty -> writable_place
-      | _ when is_slice ty     -> shared_loan
+      | _ when is_array ty   -> writable_place
+      | _ when is_vec ty     -> writable_place
+      | _ when is_exclusive ty        -> writable_place
+      | _ when is_slice ty            -> shared_loan
       | _ when is_loan ty             -> shared_loan
       | _ when selects_range b place  -> access_of g b (first_child b place)
       | _ when inside_array g b place -> holder_access g b place
@@ -132,7 +132,7 @@ let lend_range : bytes -> bytes -> u32 -> u32 -> (u32, u32) :=
 let lend_whole : bytes -> bytes -> u32 -> u32 -> (u32, u32) :=
   | g b argument expected -> (
     let _ := match is_loan expected with
-      | true  -> meet_vector g b argument (lent_inside expected)
+      | true  -> meet_vec g b argument (lent_inside expected)
       | false -> 0;
     let changed := match true with
       | _ when opposite (is_exclusive expected) -> false
@@ -198,7 +198,7 @@ let lower_lent : bytes -> bytes -> u32 -> u32 -> (u32, u32) :=
         | _                     -> (field, first)
     )
     | _ when is_storage expected -> (
-      let _ := meet_vector g b argument (owned_in expected);
+      let _ := meet_vec g b argument (owned_in expected);
       lend_place g b argument
     )
     | _ when opposite (is_exclusive expected)       -> lower g b argument
@@ -257,7 +257,7 @@ let write_named : bytes -> bytes -> u32 -> u32 -> (u32, u32) :=
 // Whether a write names a field of an element, as xs[i].y does. The places of its words
 // lie in the block of the element, see name_element. The index runs and is checked first.
 // An array in a field of a local is left to write_item_part, since e may put another block
-// there. That of a vector in a field stays while e runs, which the checker proves.
+// there. That of a vec in a field stays while e runs, which the checker proves.
 let writes_part : bytes -> bytes -> u32 -> u32 -> bool :=
   | g b node target -> match node_with b node tree_assignment role_update with
       | false -> false
@@ -265,12 +265,12 @@ let writes_part : bytes -> bytes -> u32 -> u32 -> bool :=
         | false -> false
         | true  -> stays_during g b (rooted b target)
 
-// Whether a path of fields leads into an element of a vector, or of an array that a local
+// Whether a path of fields leads into an element of a vec, or of an array that a local
 // holds or lends itself.
 let stays_during : bytes -> bytes -> u32 -> bool :=
   | g b element -> match true with
-    | _ when opposite (selects_element b element)     -> false
-    | _ when names_vector g b (first_child b element) -> true
+    | _ when opposite (selects_element b element)  -> false
+    | _ when names_vec g b (first_child b element) -> true
     | _ -> node_kind b (outer_array b element) = tree_name
 
 // x := e; and p.y := e; of a value each of whose words has a record in the table of the
@@ -293,10 +293,10 @@ let write_local : bytes -> bytes -> u32 -> u32 -> (u32, u32) :=
         let first := owned_in ty;
         let _     := expect g b written first;
         let (found, operand) := lower g b written;
-        let _    := meet_vector g b target found;
+        let _    := meet_vec g b target found;
         let held := match opposite (first = found) with
           | false -> first
-          | true  -> unnamed_vector g first found;
+          | true  -> unnamed_vec g first found;
         match true with
           | _ when generation_failed g -> (0, 0)
           | _ when checked_type g b written found held = 0 -> (0, 0)
@@ -312,13 +312,13 @@ let write_local : bytes -> bytes -> u32 -> u32 -> (u32, u32) :=
       )
   )
 
-// The type that a write gives a vector whose elements nothing told before.
-let unnamed_vector : bytes -> u32 -> u32 -> u32 :=
-  | g first found -> match is_vector first with
+// The type that a write gives a vec whose elements nothing told before.
+let unnamed_vec : bytes -> u32 -> u32 -> u32 :=
+  | g first found -> match is_vec first with
     | false -> first
-    | true  -> match vector_element g first = 0 with
+    | true  -> match vec_element g first = 0 with
       | false -> first
-      | true  -> match is_vector found with
+      | true  -> match is_vec found with
         | true  -> found
         | false -> first
 
@@ -359,13 +359,13 @@ let lower_element_write : bytes -> bytes -> u32 -> (u32, u32) :=
       | shared_loan    -> failed_pair (refuse g violated_type start)
       | writable_place -> match fixed with
         | true  -> failed_pair (refuse g violated_ownership start)
-        | false -> match names_vector g b operand with
-          | true  -> write_vector  g b node operand index at
+        | false -> match names_vec g b operand with
+          | true  -> write_vec     g b node operand index at
           | false -> write_element g b node operand index at
   )
 
 // xs[i] := e; for an array. e may put another array into a field of a local, whose block
-// is found again after it. An element of a vector and its arrays stay while e runs, which
+// is found again after it. An element of a vec and its arrays stay while e runs, which
 // the checker proves, so the block found before e serves.
 let write_element : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
   | g b node operand index at -> (
@@ -458,7 +458,7 @@ let check_slice_mask : bytes -> u32 -> u32 -> u32 -> u32 :=
       | _                                            -> refuse g violated_region at
   )
 
-// Replace a vector-only has_block element in a slice: stage the new kept_row block
+// Replace a vec-only has_block element in a slice: stage the new kept_row block
 // before touching the slot so failure leaves the old element intact, swap in the
 // 1-word handle (stride 1), then drop the old element and its shell via end_row.
 let write_row_element :

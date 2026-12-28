@@ -116,7 +116,7 @@ Apply this rule uniformly at every use, including generic bodies.
 
 | Operation | Condition on the evaluated operands | Failure if unresolved |
 | --- | --- | --- |
-| Array, slice or vector range `xs[a..b]` | 0 <= a <= b <= current initialized length | `fail bounds` |
+| Array, slice or vec range `xs[a..b]` | 0 <= a <= b <= current initialized length | `fail bounds` |
 | Array or slice place `xs[i]` | Nonnegative index below current initialized length | `fail bounds` |
 | [Integer division and remainder](16-division.md), exact rational division | Divisor is nonzero | `fail zero_divisor` |
 | Fixed-width shift | Count is nonnegative and strictly below the bit width | `fail invalid_shift` |

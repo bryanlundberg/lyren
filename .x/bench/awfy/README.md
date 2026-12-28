@@ -100,14 +100,14 @@ native code and Node 26.12.1. C++ and Zig check no bounds this way, and the othe
 The structure of a program and the order of its arithmetic are those of the original. Lyren
 asks for some differences, and a comparison should know them:
 
-- Objects that name each other are rows of a vector, and a name is a place in it. No item
-  of a vector could hold another vector when these programs came here, so the lists of a
-  program share one vector of words.
+- Objects that name each other are rows of a vec, and a name is a place in it. No item
+  of a vec could hold another vec when these programs came here, so the lists of a
+  program share one vec of words.
 - Havlak and CD keep one finder and one radar and empty them, where the original makes new
   ones each time.
 - Havlak numbers its blocks with a path of its own, where the original calls itself. About
   [1,900 calls](../../../lyren/build/next.md#native-programs) can wait for one another here.
-- The vectors of `sieve`, `permute` and the like grow by `vector.push`, where the original
+- The vecs of `sieve`, `permute` and the like grow by `vec.push`, where the original
   asks for the whole array at once.
 - `json` reads its text from the standard input before it starts. As a literal in the
   source it is longer than what Coda takes, `G9` in

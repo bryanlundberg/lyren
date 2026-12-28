@@ -171,9 +171,9 @@ Suite 75 tests [`next_coda`](../../../../lyren/coda/README.md) end-to-end.
    `//coda/graph:halves`, which does not support floats, references, or atomic forms.
    The rows of [lane_cases.txt](lane_cases.txt), whose programs compute with
    [vectors](../../../../lyren/elaborate/lanes.md), run in the interpreter, before and after
-   `//coda/graph:optimize`, and as native programs for x86-64. The engine knows no vectors, so
+   `//coda/graph:optimize`, and as native programs for x86-64. The engine knows no vecs, so
    [lane_tests.lyr](../../../../.x/lane_tests.lyr) runs each program as a component in Wasmtime
-   and compares its `main`. `lane_wide` has vectors of 256 and 512 bits. `lane_features` asks for
+   and compares its `main`. `lane_wide` has vecs of 256 and 512 bits. `lane_features` asks for
    [AVX2](../../../../lyren/coda/README.md#features-of-the-processor) and gives the same on both ways.
    `lane_scan` finds where the plain part of a JSON string ends, 16 bytes at a time from a
    running place of a slice. Its rows put an end into the first and the last lane, the second
@@ -198,7 +198,7 @@ Suite 75 tests [`next_coda`](../../../../lyren/coda/README.md) end-to-end.
    entries lowered through the F0 `["start", "exit"]` import, uncaught
    prelude/user failures (`main failed with ...\n` via `send` on stream 2 and
    `stop 1`, which WebAssembly lacks), layouts, and frames with cells, arrays, `mut`
-   places and closures, and boxes, vectors and providers with their drops: at the end of a
+   places and closures, and boxes, vecs and providers with their drops: at the end of a
    scope, by a new value, by a move in one arm only and by a failure.
    In [request_programs.txt](request_programs.txt) `default_order` logs the order of
    written values and defaults, and `req_default_drops` fails between two defaults.
@@ -221,7 +221,7 @@ Suite 75 tests [`next_coda`](../../../../lyren/coda/README.md) end-to-end.
    `frame_loan_of_a_loan` an input `ref (mut a)` takes the exclusive loan itself, also through
    `|>` and a held function. In `text_static` a program logs, compares, reads and gives
    literals. `text_beside_frames` keeps two of them beside the slot of a provider, a
-   vector, a box and frames. With frames at 4800 as without texts, it traps in a memory of
+   vec, a box and frames. With frames at 4800 as without texts, it traps in a memory of
    one page. `text_scan` is a scanner of JSON strings that loads blocks of 16 from
    `str.bytes`, with an end in the first and the last lane of a block and behind it.
    The default of a field in `text_default` is the only text there. Beside it
@@ -236,7 +236,7 @@ Suite 75 tests [`next_coda`](../../../../lyren/coda/README.md) end-to-end.
    `prov_order` logs what runs before a request is refused, also before that of an outer
    box, and `prov_spent` asks for a slot that a dropped box or a failed `box.init` has
    spent, or a failed `box` has not. `prov_owned` drops a box behind the scope that served
-   it beside a vector with a provider of its own. A constant in `prov_constant` counts for
+   it beside a vec with a provider of its own. A constant in `prov_constant` counts for
    all of its scopes, and `prov_to_main` ends with `oom`. `prov_values` calls lambdas and
    partial applications on the other side of a scope than they were made on, `prov_generic`
    boxes in instances, `prov_recursion` calls itself from the body and `prov_deep_unreached`
@@ -255,7 +255,7 @@ Suite 75 tests [`next_coda`](../../../../lyren/coda/README.md) end-to-end.
    a second one, or only what an input holds. Before the refusal they were accepted, and
    those that give their own counter then counted in another call's frame.
    [payload_programs.txt](payload_programs.txt) catches failures whose payload lies in the
-   frame of the function that fails: each form that holds an array or a vector, and a
+   frame of the function that fails: each form that holds an array or a vec, and a
    `cell`, through several frames, tail calls, generic instances, lambdas and loops. Each
    takes the stack with another call before it reads. All but `payload_in_result`, the
    control, gave another answer before the payload was copied to the caller, as
@@ -265,7 +265,7 @@ Suite 75 tests [`next_coda`](../../../../lyren/coda/README.md) end-to-end.
    [frames.lyr](frames.lyr) runs 10,000,000 tail calls that pass an
    array and 1,000,000 that make a cell and an array, each in 64 bytes of room, and
    1,000,000 tail calls of a generic function over an array in 192. It gives a program one
-   or two pages of memory, makes and drops 50,000 vectors of 64 elements and 100,000
+   or two pages of memory, makes and drops 50,000 vecs of 64 elements and 100,000
    boxes there, catches `fail oom`, and sees a push give its element back. With a `next_coda`
    whose `rt_req_free` keeps no block, the same program ends with `main failed with oom`.
    In [`forward_frames`](memory_programs.txt) four cells are live at once.

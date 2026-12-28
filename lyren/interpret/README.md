@@ -112,9 +112,9 @@ these files in this order.
     [mutexes.lyr](mutexes.lyr) those on a mutex and its guard, and
     [counts.lyr](counts.lyr) those on [strong and weak
     handles](../elaborate/sharing.md#strong-and-weak-handles).
-32. [vectors.lyr](vectors.lyr) runs [growable vectors](storage.md#vectors),
+32. [vecs.lyr](vecs.lyr) runs [growable vecs](storage.md#vecs),
     [appends.lyr](appends.lyr) puts a slice behind one,
-    [vector_turns.lyr](vector_turns.lyr) moves elements within one and to another, and
+    [vec_turns.lyr](vec_turns.lyr) moves elements within one and to another, and
     [general.lyr](general.lyr) runs the general `len`. [features.lyr](features.lyr) answers a
     test for a [feature of the processor](../elaborate/features.md) with `none`.
 33. [stages.lyr](stages.lyr) evaluates the `comptime` expressions before
@@ -247,8 +247,8 @@ when it prints `other` instead are on [a page of their own](texts.md).
 ## Storage
 
 `box e`, `box.init e`, `arena n` and the scope `with (alloc p) (e)` run as
-[boxes, arenas and vectors](storage.md) describes: the order of a request, the
-failure `oom`, the drops, what ends with an arena and how a `vector t` grows.
+[boxes, arenas and vecs](storage.md) describes: the order of a request, the
+failure `oom`, the drops, what ends with an arena and how a `vec t` grows.
 
 ## Pointers
 
@@ -596,7 +596,7 @@ each 40 bytes behind the first 8 MiB. With
 suite 22% of the fuel is left when the run has ended, and
 [fuel.lyr](../../tests/compiler/execution/fuel.lyr) fails there once it is less than 3%.
 With [trace_budget](../../tests/compiler/execution/cases/trace_budget.lyr), whose trace
-has 10 MB, about 17% is left. A step of a unit whose vectors and records own much takes
+has 10 MB, about 17% is left. A step of a unit whose vecs and records own much takes
 up to 36,300, which leaves 3%. To read the largest unit can take more than that. On
 darwin-01 the steps take about a second of user time.
 

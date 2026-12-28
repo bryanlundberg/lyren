@@ -86,7 +86,7 @@ their own lowerer, since suite 69 gives `run` and `optimize` the same inputs. Su
 Outside of these suites, the [workspace fixture](../../../lyren/build/tests/coda.lyr)
 builds the tools as a package, and the
 [WASI checks](../../../.x/wasi_tests.lyr) run compiled code in Wasmtime, also all that has
-[vectors](../../../.x/lane_tests.lyr). The
+[vecs](../../../.x/lane_tests.lyr). The
 [filters of the compiler](../../../lyren/build/tests/coda_tools.lyr) go through
 the lifter, the passes and the lowerer, and some of them run in the interpreter.
 [polynomial.lyr](polynomial.lyr) writes the module that calls it, byte by byte.

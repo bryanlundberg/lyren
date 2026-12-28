@@ -33,17 +33,17 @@ The [trusted base](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/compil
 
 ## Ask when a bound was true {#bounds}
 
-In [proved_index_then_cut](https://github.com/ubugeeei-prod/lyren/blob/main/tests/soundness/code/proved_index_then_cut.lyr), the vector holds 1 and 2 and the index is 1. The first arm wins because 1 is less than 2.
+In [proved_index_then_cut](https://github.com/ubugeeei-prod/lyren/blob/main/tests/soundness/code/proved_index_then_cut.lyr), the vec holds 1 and 2 and the index is 1. The first arm wins because 1 is less than 2.
 
 ```lyren
-let env.core.array.(vector)
+let env.core.array.(vec)
 let env.core.effect.(fail, state)
 let env.core.failure.(bounds)
 let env.core.mem.(mut)
 let env.core.num.(u32)
 
-let f : mut (vector u32) -> u32 -> u32 / state, fail bounds :=
-  | xs i when i < vector.len xs -> (
+let f : mut (vec u32) -> u32 -> u32 / state, fail bounds :=
+  | xs i when i < vec.len xs -> (
     let _ := cut xs;
     xs[i]
   )
@@ -52,7 +52,7 @@ let f : mut (vector u32) -> u32 -> u32 / state, fail bounds :=
 
 `cut` pops twice and returns 7. The length is now zero. The guard has already selected the arm, so there is no return to 77. The read requests `fail bounds` and the caller's `with attempt` catches it. The expected end is `value err bounds`. In [the twin](https://github.com/ubugeeei-prod/lyren/blob/main/tests/soundness/code/proved_index_then_cut_twin.lyr) the read saves 2 before the call, then adds 7, giving `value ok 9`.
 
-The checker [forgets length facts](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/elaborate/sized.lyr) when a mutable vector escapes the uses known to preserve its length. The [generated read](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/generate/vectors.md) compares the index with the current length when it lacks a proof. The [ownership rules](/learn/soundness-memory/) help explain why changing a distinct exclusively borrowed vector need not invalidate this bound.
+The checker [forgets length facts](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/elaborate/sized.lyr) when a mutable vec escapes the uses known to preserve its length. The [generated read](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/generate/vecs.md) compares the index with the current length when it lacks a proof. The [ownership rules](/learn/soundness-memory/) help explain why changing a distinct exclusively borrowed vec need not invalidate this bound.
 
 ## Read the comparison precisely {#comparison}
 

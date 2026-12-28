@@ -8,13 +8,13 @@ caller.
 | Function | Type | What it does |
 | --- | --- | --- |
 | `argument i` | `option string / io` | The argument `i` of the program, from zero |
-| `read_input_into most data` | `result u32 io_error / alloc, fail oom, io, state` | Puts the next bytes of the standard input, at most `most` or 65,536, behind those of `data`, a `mut (vector u8)`. The answer is how many came, and 0 is the end. The vector first makes room for `most` more bytes, or for 65,536 if that is less. If its provider refuses that, the function fails with `oom` and has taken nothing |
-| `gather_input data` | `result () io_error / io, state, alloc, fail oom, diverge` | Puts the rest of the standard input into a `mut (vector u8)`, behind what it holds |
+| `read_input_into most data` | `result u32 io_error / alloc, fail oom, io, state` | Puts the next bytes of the standard input, at most `most` or 65,536, behind those of `data`, a `mut (vec u8)`. The answer is how many came, and 0 is the end. The vec first makes room for `most` more bytes, or for 65,536 if that is less. If its provider refuses that, the function fails with `oom` and has taken nothing |
+| `gather_input data` | `result () io_error / io, state, alloc, fail oom, diverge` | Puts the rest of the standard input into a `mut (vec u8)`, behind what it holds |
 | `write_output data`, `write_error data` | `result () io_error / io` | Writes bytes to the output or to the error stream |
 | `print text`, `print_error text` | `result () io_error / io` | The same for a text, without a line break of its own |
 | `variable name` | `result (option string) io_error / process` | A variable of the environment, or `none` if it is not set. It runs `printenv` |
 | `now ()` | `u64 / clock` | Nanoseconds of a clock that never goes back, for the difference of two times |
-| `random_bytes_into n data` | `result () io_error / alloc, fail oom, random, state` | Puts `n` bytes that nobody can guess behind those of `data`, a `mut (vector u8)` |
+| `random_bytes_into n data` | `result () io_error / alloc, fail oom, random, state` | Puts `n` bytes that nobody can guess behind those of `data`, a `mut (vec u8)` |
 | `reason cause` | `string` | What to say about an `io_error` |
 
 An `io_error` is `missing`, `denied`, `taken`, `directory`, `no_directory`, `occupied`,
@@ -37,8 +37,8 @@ $ echo $?
 [languages.lyr](../../../.x/languages/languages.lyr) reads all its input with
 `gather_input` before it looks at the first record.
 
-What a program reads goes behind the bytes of a vector that it owns, so the memory ends
-with the vector, or serves the next piece if the program clears it.
+What a program reads goes behind the bytes of a vec that it owns, so the memory ends
+with the vec, or serves the next piece if the program clears it.
 [gathered.lyr](../../../tests/next/host/gathered.lyr) shows each way.
 [`env.std.text.scan`](scan.md) cuts the input into lines or words while it comes.
 

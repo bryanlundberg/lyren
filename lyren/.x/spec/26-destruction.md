@@ -556,7 +556,7 @@ This is a static obligation unless a provider requires runtime tracking.
    below. A failed reservation creates no release duty.
 2. A move transfers the relevant obligation once. No copy of an address transfers it.
    Moving a handle need not move the payload. Reject a relocation of pinned storage or
-   invalidation of a live loan, including vector growth that may relocate and arena
+   invalidation of a live loan, including vec growth that may relocate and arena
    reset. End every affected safe loan before invalidating storage. Stale raw pointers
    stay invalid even when a later allocation reuses the numeric address.
 3. On ordinary cleanup destroy live payloads before returning storage through the

@@ -181,8 +181,8 @@ start with `lyren/syntax/arena.lyr`, [tree.lyr](tree.lyr) and the first six of t
     [pointers.lyr](pointers.lyr) types the operations on [raw pointers](pointers.md).
     [mutexes.lyr](mutexes.lyr) checks [mutexes](mutexes.md) and their guards.
     [Sharing](sharing.md) covers counted owners, worker transfer and guards across waits.
-44. [vectors.lyr](vectors.lyr) checks the operations on a
-    [vector](vectors.md) and what an element may hold. [general.lyr](general.lyr) checks
+44. [vecs.lyr](vecs.lyr) checks the operations on a
+    [vec](vecs.md) and what an element may hold. [general.lyr](general.lyr) checks
     the [general `len`](slices.md#general-length) and [features.lyr](features.lyr) the
     [features of the processor](features.md). [cells.lyr](cells.lyr) checks `cell.get` and `cell.replace`,
     [exchanges.lyr](exchanges.lyr) [`mem.replace` and `mem.swap`](updates.md#replacing-and-swapping), and
@@ -194,7 +194,7 @@ start with `lyren/syntax/arena.lyr`, [tree.lyr](tree.lyr) and the first six of t
 45. [regions.lyr](regions.lyr), [storage.lyr](storage.lyr),
     [writes.lyr](writes.lyr), [arenas.lyr](arenas.lyr), [owners.lyr](owners.lyr),
     [product_regions.lyr](product_regions.lyr)
-    and [raises.lyr](raises.lyr), in this order, reject a box or a vector that
+    and [raises.lyr](raises.lyr), in this order, reject a box or a vec that
     outlives its [arena](regions.md). The last one also checks `.await`.
 46. [constants.lyr](constants.lyr) checks `comptime e`, and
     [indices.lyr](indices.lyr) computes the index of a type, binds
@@ -213,8 +213,8 @@ The settling filter begins with [reading.lyr](reading.lyr), which imports the
 files of the filter are in one module with it. [asking.lyr](asking.lyr) asks for the
 proofs of a unit and gives it the verdict `internal` if they are in doubt.
 [declared.lyr](declared.lyr) reads the name of a constant for it.
-[measured.lyr](measured.lyr) follows the lengths of slices, vectors and texts,
-[sized.lyr](sized.lyr) that of a vector which may change,
+[measured.lyr](measured.lyr) follows the lengths of slices, vecs and texts,
+[sized.lyr](sized.lyr) that of a vec which may change,
 [field_lengths.lyr](field_lengths.lyr) those that a field holds and
 [field_writes.lyr](field_writes.lyr) which of them a write can change,
 [predicates.lyr](predicates.lyr) what a refinement tells of a value,
@@ -408,7 +408,7 @@ and [declarations.md](declarations.md) what it asks of signatures, clauses,
 type parameters, sums, records and overload sets. [Results](results.md),
 [products](products.md), [arrays](arrays.md), [slices](slices.md),
 [indexes](indices.md), [written usages](usages.md), [proofs as inputs](propositions.md),
-[vectors](vectors.md), [arenas](regions.md), [atomic cells](atomics.md), [mutexes](mutexes.md),
+[vecs](vecs.md), [arenas](regions.md), [atomic cells](atomics.md), [mutexes](mutexes.md),
 [raw pointers](pointers.md), [named operators](operators.md) and
 [values at build time](stages.md) have rules of their own.
 

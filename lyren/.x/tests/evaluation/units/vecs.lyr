@@ -1,0 +1,575 @@
+// RUN.STORE - 43 and 25, growable vecs
+
+// An empty vec holds no slot and asks for none, so an arena without room
+// serves it.
+let empty := (
+  id := "RUN.STORE.015",
+  source := raw """
+    let r := arena 0
+
+    let main :=
+      | () -> (
+        let xs : vec u32 := mut (vec.empty_in r ());
+        vec.len xs + vec.capacity xs
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (
+    status := pass,
+    value := "0",
+    drops := ("main",),
+    destroys := ("vec",),
+    native := pass,
+  ),
+)
+
+// A full vec doubles, so the capacities after pushes 1, 2, 3 and 5 are 1,
+// 2, 4 and 8.
+let capacities := (
+  id := "RUN.STORE.016",
+  source := raw """
+    let r := arena 15
+
+    let fill :=
+      | (xs : mut (vec u32)) -> (
+        vec.push 10 xs;
+        let a := vec.capacity xs;
+        vec.push 20 xs;
+        let b := vec.capacity xs;
+        vec.push 30 xs;
+        let c := vec.capacity xs;
+        vec.push 40 xs;
+        vec.push 50 xs;
+        a * 1000 + b * 100 + c * 10 + vec.capacity xs
+      )
+
+    let main :=
+      | () -> (
+        let xs := mut (vec.empty_in r ());
+        fill xs
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (
+    status := pass,
+    value := "1248",
+    native := pass,
+  ),
+)
+
+// Three reallocations keep each element at its index.
+let growth_keeps := (
+  id := "RUN.STORE.017",
+  source := raw """
+    let r := arena 15
+
+    let main :=
+      | () -> (
+        let xs : vec u32 := mut (vec.empty_in r ());
+        vec.push 1 xs;
+        vec.push 2 xs;
+        vec.push 3 xs;
+        vec.push 4 xs;
+        vec.push 5 xs;
+        xs[0] + xs[1] * 10 + xs[2] * 100 + xs[3] * 1000 + xs[4] * 10000
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (
+    status := pass,
+    value := "54321",
+    native := pass,
+  ),
+)
+
+// The slots of 1, 2 and 4 elements take 7 of an arena, which gives none back.
+// The third growth finds 6.
+let growth_spends := (
+  id := "RUN.STORE.018",
+  source := raw """
+    let r := arena 6
+
+    let main :=
+      | () -> (
+        let xs : vec u32 := mut (vec.empty_in r ());
+        vec.push 1 xs;
+        vec.push 2 xs;
+        vec.push 3 xs;
+        vec.len xs * 10 + vec.capacity xs
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (
+    status := pass,
+    value := "22",
+    native := pass,
+  ),
+)
+
+// A refused push gives back the element and leaves the vec as it was. The arena has
+// one slot, so the length stays 1.
+let refused := (
+  id := "RUN.STORE.019",
+  law := "R186",
+  source := raw """
+    let r := arena 1
+
+    let main :=
+      | () -> (
+        let xs : vec u32 := mut (vec.empty_in r ());
+        vec.push 7 xs;
+        let back := match vec.push 9 xs with
+          | ok _       -> 0
+          | err (x, _) -> x;
+        back * 1000 + xs[0] * 100 + vec.len xs * 10 + vec.capacity xs
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (
+    status := pass,
+    value := "9711",
+    native := pass,
+  ),
+)
+
+// The element that comes back has an owner in the arm, which drops it before
+// the vec ends.
+let refused_owner := (
+  id := "RUN.STORE.020",
+  source := raw """
+    let handle := new u32
+
+    let r      := arena 0
+
+    let main :=
+      | () -> (
+        let xs : vec handle := mut (vec.empty_in r ());
+        match vec.push (handle 1) xs with
+          | ok _       -> 0
+          | err (h, _) -> 1
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (
+    status := pass,
+    value := "1",
+    drops := ("main", "main",),
+    destroys := ("handle", "vec",),
+    native := pass,
+  ),
+)
+
+let refused_cause := (
+  id := "RUN.STORE.021",
+  source := raw """
+    let r := arena 0
+
+    let main :=
+      | () -> (
+        let xs := mut (vec.empty_in r ());
+        vec.push (u32 9) xs
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (
+    status := pass,
+    value := "err (9, oom)",
+    native := pass,
+  ),
+)
+
+// A scope selects no other provider for a vec that exists. That of the
+// scope has room, and the push is refused.
+let fixed_provider := (
+  id := "RUN.STORE.022",
+  source := raw """
+    let r := arena 1
+
+    let s := arena 9
+
+    let main :=
+      | () -> (
+        let xs : vec u32 := mut (vec.empty_in r ());
+        vec.push 7 xs;
+        with (alloc s) (
+          vec.push 8 xs;
+          ()
+        );
+        vec.len xs * 10 + vec.capacity xs
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (
+    status := pass,
+    value := "11",
+    native := pass,
+  ),
+)
+
+// A vec destroys its elements from the last to the first and then returns
+// its storage.
+let release_order := (
+  id := "RUN.STORE.023",
+  source := raw """
+    let first  := new u32
+
+    let second := new u32
+
+    let either := (
+      | left  first
+      | right second
+    )
+
+    let r := arena 9
+
+    let main :=
+      | () -> (
+        let xs := mut (vec.empty_in r ());
+        vec.push (left  (first  1)) xs;
+        vec.push (right (second 2)) xs;
+        3
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (
+    status := pass,
+    value := "3",
+    drops := ("main", "main", "main",),
+    destroys := ("second", "first", "vec",),
+    native := pass,
+  ),
+)
+
+// A call that takes the vec drops it.
+let moved_vec := (
+  id := "RUN.STORE.024",
+  source := raw """
+    let r := arena 9
+
+    let count :=
+      | (xs : vec u32) -> vec.len xs
+
+    let main :=
+      | () -> (
+        let xs : vec u32 := mut (vec.empty_in r ());
+        vec.push 7 xs;
+        count xs
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (
+    status := pass,
+    value := "1",
+    drops := ("count",),
+    destroys := ("vec",),
+    native := pass,
+  ),
+)
+
+let store := (
+  id := "RUN.STORE.025",
+  source := raw """
+    let r := arena 9
+
+    let main :=
+      | () -> (
+        let xs : vec u32 := mut (vec.empty_in r ());
+        vec.push 7 xs;
+        vec.push 9 xs;
+        xs[0] := xs[1] * 3 + 1;
+        xs[0] * 10 + xs[1]
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (
+    status := pass,
+    value := "289",
+    native := pass,
+  ),
+)
+
+// A store destroys the old element once.
+let store_drops := (
+  id := "RUN.STORE.026",
+  source := raw """
+    let handle := new u32
+
+    let r      := arena 9
+
+    let main :=
+      | () -> (
+        let xs : vec handle := mut (vec.empty_in r ());
+        vec.push (handle 1) xs;
+        xs[0] := handle 2;
+        3
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (
+    status := pass,
+    value := "3",
+    drops := ("main", "main", "main",),
+    destroys := ("handle", "handle", "vec",),
+    native := pass,
+  ),
+)
+
+// The index and its check come before the right side.
+let store_order := (
+  id := "RUN.STORE.027",
+  source := raw """
+    let r := arena 9
+
+    let main :=
+      | () -> (
+        let xs : vec u32 := mut (vec.empty_in r ());
+        vec.push 7 xs;
+        with attempt (
+          xs[
+            (
+              log "index";
+              1
+            )
+          ] := (
+            log "value";
+            8
+          );
+          log "stored"
+        );
+        xs[0]
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (
+    status := pass,
+    trace := ("index",),
+  ),
+)
+
+// A right side that fails leaves the old element.
+let store_failing := (
+  id := "RUN.STORE.028",
+  source := raw """
+    let r := arena 9
+
+    let main :=
+      | () -> (
+        let xs : vec u32 := mut (vec.empty_in r ());
+        vec.push 7 xs;
+        with attempt (
+          xs[0] := fail (u32 1);
+          ()
+        );
+        xs[0]
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (
+    status := pass,
+    value := "7",
+    native := pass,
+  ),
+)
+
+// The length is the bound, not the capacity: 4 slots hold 3 elements.
+let read_past := (
+  id := "RUN.STORE.029",
+  source := raw """
+    let r := arena 9
+
+    let main :=
+      | () -> (
+        let xs : vec u32 := mut (vec.empty_in r ());
+        vec.push 1 xs;
+        vec.push 2 xs;
+        vec.push 3 xs;
+        with attempt (
+          log "before";
+          xs[3];
+          log "after"
+        );
+        vec.capacity xs
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (
+    status := pass,
+    trace := ("before",),
+  ),
+)
+
+// An element keeps the scalar that the vec holds: 250 + 10 wraps to 4.
+let read_width := (
+  id := "RUN.STORE.030",
+  source := raw """
+    let r := arena 9
+
+    let main :=
+      | () -> (
+        let xs : vec u8 := mut (vec.empty_in r ());
+        vec.push 250 xs;
+        xs[0] + 10
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (
+    status := pass,
+    value := "4",
+    native := pass,
+  ),
+)
+
+// A lent element stays in the vec, which drops it.
+let lend_element := (
+  id := "RUN.STORE.031",
+  source := raw """
+    let handle := new u32
+
+    let peek :=
+      | (h : ref handle) -> 3
+
+    let r := arena 9
+
+    let main :=
+      | () -> (
+        let xs : vec handle := mut (vec.empty_in r ());
+        vec.push (handle 1) xs;
+        peek xs[0]
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (
+    status := pass,
+    value := "3",
+    drops := ("main", "main",),
+    destroys := ("handle", "vec",),
+    native := pass,
+  ),
+)
+
+let element_field := (
+  id := "RUN.STORE.032",
+  source := raw """
+    let size := (width : u32 := 3,)
+
+    let r    := arena 9
+
+    let main :=
+      | () -> (
+        let xs : vec size := mut (vec.empty_in r ());
+        vec.push (size (width := 5,)) xs;
+        xs[0].width
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (
+    status := pass,
+    value := "5",
+    drops := ("main",),
+    destroys := ("vec",),
+    native := pass,
+  ),
+)
+
+// The vec is lent only once the element is made, and both of its owners
+// end it.
+let failing_element := (
+  id := "RUN.STORE.033",
+  source := raw """
+    let r := arena 9
+
+    let main :=
+      | () -> (
+        let xs : vec u32 := mut (vec.empty_in r ());
+        with attempt (
+          vec.push (fail (u32 5)) xs;
+          ()
+        );
+        vec.len xs
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (
+    status := pass,
+    value := "0",
+    drops := ("main",),
+    destroys := ("vec",),
+    native := pass,
+  ),
+)

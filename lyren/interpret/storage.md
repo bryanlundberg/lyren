@@ -1,4 +1,4 @@
-# Boxes, arenas and vectors
+# Boxes, arenas and vecs
 
 How the [reference evaluator](README.md) runs the storage forms that the
 [checker](../elaborate/rules.md) types, as
@@ -59,7 +59,7 @@ entries 0 body - drops main,main,main,main destroys second,box,first,box value 3
 - **Recursive sums.** A constructor with a payload of a recursive sum requests one slot
   after its payload ran, so `node (leaf 1, leaf 2)` takes three. Sums that hold each
   other are recursive too. Any other sum holds its payload in line, and so does one that
-  leads back to itself only in a box or a vector, as `cons (u32, box list)`. A node is no
+  leads back to itself only in a box or a vec, as `cons (u32, box list)`. A node is no
   resource, so its slot shows only when an arena runs out.
 - **Regions.** An arena ends with the first place that holds the value it
   was made for: a local, an input of a function or of a constructor clause,
@@ -78,56 +78,56 @@ A box is a level of a value, and a value has at most 16, as
 [ownership at run time](README.md#ownership-at-run-time) counts them. The
 17th box around another ends the run with `limit 7`.
 
-## Vectors
+## Vecs
 
-[vectors.lyr](vectors.lyr) runs the part of
+[vecs.lyr](vecs.lyr) runs the part of
 [collection storage](../.x/spec/43-operations.md#collection-storage) that the
-[checker](../elaborate/vectors.md) reads. The RUN.STORE cases of
-[vectors](../.x/tests/evaluation/units/vectors.lyr) and of
-[their parts](../.x/tests/evaluation/units/vector_parts.lyr) and of a
-[pop](../.x/tests/evaluation/units/vector_pops.lyr), a
-[truncate](../.x/tests/evaluation/units/vector_truncates.lyr), a
-[turn and a pour](../.x/tests/evaluation/units/vector_turns.lyr), a
-[view](../.x/tests/evaluation/units/vector_views.lyr) and an
-[append](../.x/tests/evaluation/units/vector_appends.lyr) observe it.
+[checker](../elaborate/vecs.md) reads. The RUN.STORE cases of
+[vecs](../.x/tests/evaluation/units/vecs.lyr) and of
+[their parts](../.x/tests/evaluation/units/vec_parts.lyr) and of a
+[pop](../.x/tests/evaluation/units/vec_pops.lyr), a
+[truncate](../.x/tests/evaluation/units/vec_truncates.lyr), a
+[turn and a pour](../.x/tests/evaluation/units/vec_turns.lyr), a
+[view](../.x/tests/evaluation/units/vec_views.lyr) and an
+[append](../.x/tests/evaluation/units/vec_appends.lyr) observe it.
 
-- **Construction.** `vector.empty_in r ()` requests no slot. The vector keeps
+- **Construction.** `vec.empty_in r ()` requests no slot. The vec keeps
   `r`, and each later request goes there, also inside `with (alloc q) (e)` and
-  in a function that is only lent the vector.
-- **Growth.** A push into a full vector of capacity c asks `r` for a new buffer
+  in a function that is only lent the vec.
+- **Growth.** A push into a full vec of capacity c asks `r` for a new buffer
   of max(1, 2c) slots, so five pushes ask for 1, 2, 4 and 8. The arena counts
   all 15, since it takes no buffer back. The elements then move in order, and a
   move destroys nothing.
-- **Appending.** `vector.append part xs`, in [appends.lyr](appends.lyr), runs the slice
+- **Appending.** `vec.append part xs`, in [appends.lyr](appends.lyr), runs the slice
   first. Where n + k elements need more than c slots it asks `r` once, for
   max(n + k, 2c). Then it copies the elements in order. A refusal gives `err oom` and
-  leaves the vector as it was.
+  leaves the vec as it was.
 - **Elements without size.** `()` and a record of such fields take no bytes. A
-  vector of them grows once to the greatest capacity, 4294967295, and requests
+  vec of them grows once to the greatest capacity, 4294967295, and requests
   nothing, so it works in `arena 0` too. Where no type tells the size of the
   elements the push is `unsupported 1`.
 - **Refusal.** A push that `r` cannot serve gives `err (x, oom)` with the
   element that it was given. Length, capacity and elements stay as they were,
   nothing raises `fail`, and the heap never serves the request.
-- **Removal.** `vector.pop xs` moves the last element out as `some x`, or gives `none`.
-  `vector.truncate n xs` runs n first and drops the elements behind the first n, the last
+- **Removal.** `vec.pop xs` moves the last element out as `some x`, or gives `none`.
+  `vec.truncate n xs` runs n first and drops the elements behind the first n, the last
   one first. The capacity stays, so the next push asks `r` for nothing.
-- **Moving.** `vector.turn from middle to xs` and `vector.pour n ys xs`, in
-  [vector_turns.lyr](vector_turns.lyr), run their numbers first. A turn reverses both
+- **Moving.** `vec.turn from middle to xs` and `vec.pour n ys xs`, in
+  [vec_turns.lyr](vec_turns.lyr), run their numbers first. A turn reverses both
   parts and then all of it, a step for each trade. A pour asks for the slots of all
   elements at once and moves them one after another. Neither drops anything.
-- **Views.** `vector.view xs` and `xs[a..b]` are slices of the elements where they lie.
+- **Views.** `vec.view xs` and `xs[a..b]` are slices of the elements where they lie.
   They copy and drop nothing, and a range that nothing proves raises `bounds` first.
 - **Access.** `xs[i]` compares the index with the length and raises the failure
   `bounds` when it is past the end. `xs[i] := e;` runs the index and this check
   first, then `e`, then stores, and drops the old element last. `xs[i].y := e;` does the
   same with a field of an element.
-- **Loans.** An element, or a field of one, stays in the vector while a call
+- **Loans.** An element, or a field of one, stays in the vec while a call
   borrows it, also as the input of a pipeline whose stage fails first. A `mut` input
   writes it there, and `mem.swap` and `mem.replace` do. The index is checked before.
-- **Release.** Dropping a vector destroys its elements from the last to the
-  first, as an array's, and then the vector.
-- **Regions.** The arena counts a vector from its construction until its drop, so
+- **Release.** Dropping a vec destroys its elements from the last to the
+  first, as an array's, and then the vec.
+- **Regions.** The arena counts a vec from its construction until its drop, so
   one that its arena leaves behind ends as `invalid 5`, as a box does.
 
 ## Not yet

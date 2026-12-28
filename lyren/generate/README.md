@@ -93,7 +93,7 @@ These files follow.
 | | [perhaps.lyr](perhaps.lyr) keeps what one arm moves and another one leaves for the code after the match. |
 | | [taken.lyr](taken.lyr) finds the owners that clauses take and lowers the unit again. [one_of.lyr](one_of.lyr) does so for a match whose arms give [different functions](stored.md#arms-that-give-different-functions). |
 | | [moves.lyr](moves.lyr) tells where an array moves and copies it anywhere else. |
-| | [value_copies.lyr](value_copies.lyr) does the same for an option, a tuple, a result, a record or a sum with an array in it, also for a name that a pattern binds in an element of a vector. |
+| | [value_copies.lyr](value_copies.lyr) does the same for an option, a tuple, a result, a record or a sum with an array in it, also for a name that a pattern binds in an element of a vec. |
 | | [patterns.lyr](patterns.lyr) checks the patterns of a bool, an option, a result, a product or a sum and binds an arm's names. |
 | | [decisions.lyr](decisions.lyr) decides between arms that look inside a payload. |
 | | [comparisons.lyr](comparisons.lyr) lowers `<`, `>`, `<=` and `>=` of integers, `&&`, `\|\|` and `!` and `decide_bool` of an equality. |
@@ -114,12 +114,12 @@ These files follow.
 | | [atomics.lyr](atomics.lyr) lowers `atomic.new`, the operations on an atomic cell and `atomic.fence` for one thread. |
 | [lock_types.lyr](lock_types.lyr) pairs mutex and guard types with their payload. | [mutexes.lyr](mutexes.lyr) lowers acquisition, guard release and poisoning for [local](counts.md#local-mutexes) and [shared](counts.md#shared-mutexes) mutexes. |
 | | [host.lyr](host.lyr) calls the [operations of the host](../elaborate/host.md), which [host_words.lyr](../elaborate/host_words.lyr) lists, and finds the `exit` of a `main`. [requests.lyr](requests.lyr) does so for [those of the program](../elaborate/handlers.md#in-native-code) and finds their handlers, [leaving.lyr](leaving.lyr) for one that never comes back, and [settled.lyr](settled.lyr) for what a clause does after the rest. |
-| | [elements.lyr](elements.lyr) says how many bytes an element takes in a block and writes its [load and its store](arrays.md#loads-and-stores), also behind the check of an index of a vector. |
+| | [elements.lyr](elements.lyr) says how many bytes an element takes in a block and writes its [load and its store](arrays.md#loads-and-stores), also behind the check of an index of a vec. |
 | | [places.lyr](places.lyr) has the types of places, [fillers.lyr](fillers.lyr) finds the declarations that write a whole input, also through a function value that lacks an argument, [keepers.lyr](keepers.lyr) those that leave the arrays of a lent record [where they are](owners.md#arrays-in-lent-records), and [pointers.lyr](pointers.lyr) lowers the members of `ptr` and keeps the locals that they or `x := e;` write. [last_calls.lyr](last_calls.lyr) ends what a function owns before its last call. |
 | | [exchanges.lyr](exchanges.lyr) lowers `mem.replace x e` and `mem.swap x y` of elements that hold words, and of locals, inputs and fields that may also [own something](owners.md#places). |
 | | [lent_elements.lyr](lent_elements.lyr) lends `xs[i]` and `xs[i].y` to a `mut` input, and [lent_rows.lyr](lent_rows.lyr) an `xs[i]` that is an array. [small_places.lyr](small_places.lyr) has the places of elements of one or two bytes. |
 | | [arrays.lyr](arrays.lyr) lowers `[x, y]` and `xs[i]` and writes the helper that prints an [array](arrays.md). [nested.lyr](nested.lyr) does so for [arrays of arrays](arrays.md#inner-arrays), [flat_elements.lyr](flat_elements.lyr) for [records with arrays as elements](arrays.md#records-with-arrays-as-elements), and [shown_arrays.lyr](shown_arrays.lyr) prints a tuple with arrays. [debug.lyr](debug.lyr) writes one helper for each type that [`debug`](lowering.md) shows. |
-| | [slices.lyr](slices.lyr) lowers `xs[a..b]`, [octets.lyr](octets.lyr) `bytes`, `slice.len` and `slice.get`, [general.lyr](general.lyr) the general `len` and [vectors.lyr](vectors.lyr) what a program does with a [vector](vectors.md), [open_vectors.lyr](open_vectors.lyr) types one whose elements a later call tells, [appends.lyr](appends.lyr) puts a slice behind one, and [vector_turns.lyr](vector_turns.lyr) moves elements within one and to another. |
+| | [slices.lyr](slices.lyr) lowers `xs[a..b]`, [octets.lyr](octets.lyr) `bytes`, `slice.len` and `slice.get`, [general.lyr](general.lyr) the general `len` and [vecs.lyr](vecs.lyr) what a program does with a [vec](vecs.md), [open_vecs.lyr](open_vecs.lyr) types one whose elements a later call tells, [appends.lyr](appends.lyr) puts a slice behind one, and [vec_turns.lyr](vec_turns.lyr) moves elements within one and to another. |
 | | [writes.lyr](writes.lyr) lowers `x := e;`, `xs[i] := e;` and `mut xs[a..b]`, [whole_arrays.lyr](whole_arrays.lyr) does so for `a := e;` of a [whole array](arrays.md#whole-arrays), [storage.lyr](storage.lyr) lowers `stack.array t n` and [tables.lyr](tables.lyr) makes constant tables, whose options, results and sums [choices.lyr](choices.lyr) writes. |
 | | [texts.lyr](texts.lyr) lowers the operations of `str` and `string.view` and literals with holes. |
 | | [evidence.lyr](evidence.lyr) proves an index by the guards around it. |
@@ -149,7 +149,7 @@ program of a test. Join [runtime.lyr](runtime.lyr),
 [runtime_texts.lyr](runtime_texts.lyr), [runtime_integers.lyr](runtime_integers.lyr),
 [runtime_quotients.lyr](runtime_quotients.lyr), [runtime_utf8.lyr](runtime_utf8.lyr),
 [runtime_elements.lyr](runtime_elements.lyr),
-[runtime_vectors.lyr](runtime_vectors.lyr), [runtime_turns.lyr](runtime_turns.lyr),
+[runtime_vecs.lyr](runtime_vecs.lyr), [runtime_turns.lyr](runtime_turns.lyr),
 [runtime_counts.lyr](runtime_counts.lyr), [runtime_events.lyr](runtime_events.lyr) and
 the program with one LF between them and compile the result with C0. If the first line
 of the program says `with floats`, also join the files of [floats.files](floats.files)
@@ -370,7 +370,7 @@ lie among the words. An option, a result or a sum in line that owns something co
 one, and so does a provider. The types `array t n`, `slice t` and `fin n`, the literal
 `[x, y]`, the index `xs[i]` and the range `xs[a..b]` have [a page of their
 own](arrays.md), and so have [`result t e`, `ok x`, `err x`, `fail e` and
-`x?`](results.md) and [`vector t`](vectors.md).
+`x?`](results.md) and [`vec t`](vecs.md).
 
 The parts of a tuple type, `(t, u)` or `(t,)`, and the fields of a record, as `let point
 := (x : u32, y : u32)`, are numbers, `bool`, `()`, `str`, `string`, options, results,
@@ -390,8 +390,8 @@ missing there, and so is `mut (a -> b)` for a function that holds anything.
 A letter that no declaration names, as `a` in `(x : a)`, is a type parameter in the
 inputs, the result and the signature of a function with one clause. It stands for a
 number type, `bool`, `str`, `string`, unit, `provider`, an option, a tuple, a record, a
-sum, a box, a cell, a [vector](vectors.md), a `ref string`, a `ref (box t)`, a `ref
-(vector t)`, a `mut (array t n)` or a `mut (vector t)`, which the function can only
+sum, a box, a cell, a [vec](vecs.md), a `ref string`, a `ref (box t)`, a `ref
+(vec t)`, a `mut (array t n)` or a `mut (vec t)`, which the function can only
 move, as the argument tells. In `option a` it stands for what an option may hold. The
 parts of a tuple may name several, as in `(a, b) -> (b, a)`.
 `cell a` needs an `a` that an earlier argument gave its type, as in `(x : a) (c : ref
@@ -477,7 +477,7 @@ the width, `a < b`, `a > b`, `a <= b` and `a >= b` of two numbers of one type,
 cell](../elaborate/atomics.md#operations), the [operations on a
 mutex](../elaborate/mutexes.md#operations), `mem.replace x e` and `mem.swap x y` of
 words, also where a call gives the place, of arrays, of options and results with owners
-and of elements of a vector with owners, `cell.get c` of a word, a record of numbers or
+and of elements of a vec with owners, `cell.get c` of a word, a record of numbers or
 an [array](arrays.md#values) whose elements own no storage, `box e`, `box.init e`, the
 handler `alloc p` for any provider expression `p`, the handler `attempt`, a scope `with
 h (e)` for any handler expression `h`, `alloc.in p e`, a parenthesized expression or a
@@ -627,7 +627,7 @@ a `c` that is no name, a guard that calls a function with a cell of its own, a l
 that a loan of an owner made for the call would give its type, a pointer to an owner,
 explicit region annotations, a direct initializer that names its destination,
 pinning, cancellation outside the [supported cleanup cases](turns.md#children-that-pause)
-and what [arrays](arrays.md), [vectors](vectors.md#not-yet), [results](results.md#what-is-missing) and
+and what [arrays](arrays.md), [vecs](vecs.md#not-yet), [results](results.md#what-is-missing) and
 [owners in them](holders.md#not-yet) lack are missing, and so are a [long block](parts.md) as a value that moves an owner from outside,
 a `none` whose type only a later arm or argument tells, a report of a value other than a
 number, a bool, unit, text or an option, a result, a product, an array or a sum of

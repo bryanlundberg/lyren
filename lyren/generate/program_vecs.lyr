@@ -1,0 +1,105 @@
+// The buffers of the vecs in a program for a user. runtime_vecs.lyr has what a
+// test shares with it, and runtime_events.lyr has these buffers for a test.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes)
+
+// Whether a provider grants count slots at once, for the buffer of a vec. The heap
+// does not count, and an arena gets none back.
+let grant_room : bytes -> u32 -> u32 -> bool :=
+  | m handle count -> (
+    let provider := provider_number m handle;
+    let record   := provider_record provider;
+    let capacity := word_at m record;
+    match true with
+      | _ when provider = 0     -> true
+      | _ when capacity < count -> false
+      | _ -> (
+        let _ := set_word m record (capacity - count);
+        true
+      )
+  )
+
+let give_room : bytes -> u32 -> u32 -> u32 :=
+  | _ _ _ -> 0
+
+// The words of a vec take a block of eight, see block_size. The last three of them
+// are its first buffer, so a vec with up to 12 bytes needs no other block. The next
+// buffer has room for 32 bytes. So the first elements move once at most while the
+// capacity goes from 1 to 2, 4 and 8. The provider counts only what the vec asked
+// for.
+let buffer_new : bytes -> u32 -> u32 -> u32 :=
+  | m vec extent -> match true with
+    | _ when extent < 13 -> vec + 5
+    | _ when extent < 33 -> bytes_sized m extent 3
+    | _                  -> bytes_new m extent
+
+// The buffer that a vec goes on with if it needs no other block for so many bytes,
+// or zero. A block of more than 32 bytes has no more room than for its elements, whose
+// number doubles. The first words of the buffer have elements.
+let buffer_kept : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | m vec block extent words -> match true with
+    | _ when block = 0 -> 0
+    | _ when block = vec + 5 -> match extent < 13 with
+      | true  -> block
+      | false -> 0
+    | _ when extent < 33     -> block
+    | _ when block + word_at m 56 = machine_block_top ->
+      buffer_stretched m block extent words
+    | _                                               -> 0
+
+// The block that lies below all others takes the words below it too, so no smaller
+// buffer stays behind that would serve nobody. The elements move down, each onto what
+// was free or has moved already. A free block of the new size goes first. Otherwise
+// vecs that grow and end in turn would take new words each time, and a program could
+// need more of them than without this function.
+let buffer_stretched : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | m block extent words -> (
+    let power := bytes_power extent;
+    let more  := power_of power 1 - power_of (word_at m (block * 4 - 4)) 1;
+    match (built_capacity m - word_at m 28) / 4 < more with
+      | true  -> 0
+      | false -> match word_at m (power * 4 + machine_block_base) with
+        | 0 -> (
+          let new := block - more;
+          let _   := set_word m 56 (word_at m 56 + more);
+          let _   := copy_words m (block * 4) (new * 4) words;
+          let _   := set_word m (new * 4 - 4) power;
+          new
+        )
+        | _ -> 0
+  )
+
+let buffer_drop : bytes -> u32 -> u32 -> u32 :=
+  | m vec block -> match block = vec + 5 with
+    | true  -> 0
+    | false -> block_drop m block
+
+// The push of an element of 64 bits, as vec_push in runtime_vecs.lyr.
+let vec_push_wide : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | m vec low high -> (
+    let buffer   := vec_buffer   m vec;
+    let length   := vec_length   m vec;
+    let capacity := vec_capacity m vec;
+    match length < capacity with
+      | true  -> (
+        let _ := wide_put m (word_spot (length * 2) buffer) low high;
+        let _ := vec_counted m vec 0 length;
+        0
+      )
+      | false -> vec_push_widened m vec 0 8 low high
+  )
+
+// The pop of one: the tag of the option, as from vec_pop, and the two halves.
+let vec_pop_wide : bytes -> u32 -> (u32, u32, u32) :=
+  | m vec -> (
+    let buffer := vec_buffer m vec;
+    let length := vec_length m vec;
+    match length with
+      | 0 -> (0, 0, 0)
+      | _ -> (
+        let (low, high) := wide_at m (word_spot (length * 2 - 2) buffer);
+        let _ := set_word m (block_start m vec + 4) (length - 1);
+        (2, low, high)
+      )
+  )

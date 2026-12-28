@@ -50,7 +50,7 @@ value ()
 ```
 
 A `scanner` holds what has come and nobody has taken yet. Each function takes another one,
-`more`, that puts the next bytes behind those of a vector:
+`more`, that puts the next bytes behind those of a vec:
 
 | `more` | Where the bytes come from |
 | --- | --- |
@@ -108,7 +108,7 @@ let total :
   one, a last line without a `\n` and the first line of that file are one line. So give
   each file a scanner of its own.
 - **Memory.** A read asks for the room of 65,536 bytes behind what is left of the last
-  line. With short lines the provider needs 196,608 bytes, since the vector grows once and
+  line. With short lines the provider needs 196,608 bytes, since the vec grows once and
   has both buffers meanwhile. With a long one it needs less than three times its length
   and 65,536 bytes. If the provider refuses, the call fails with `oom`. No other limit
   holds for a line, where a `Scanner` of Go stops at 64 KiB unless it is told more.

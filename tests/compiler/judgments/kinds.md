@@ -7,7 +7,7 @@ say why.
 
 | Case | Next to | Shows |
 | --- | --- | --- |
-| [kind_copy](cases/kind_copy.lyr) | sum_copy | `f` may stand for `vector`, so a value of type `f a` never copies: its second use is unsupported. |
+| [kind_copy](cases/kind_copy.lyr) | sum_copy | `f` may stand for `vec`, so a value of type `f a` never copies: its second use is unsupported. |
 | [kind_open](cases/kind_open.lyr) | unsolved_guard | No input of `three` names its parameter, so no use tells it: unsupported, and nothing is chosen for it. |
 | [kind_order](cases/kind_order.lyr) | kind_open | Arguments in braces follow the order of the binders. Another order is unsupported, since no chapter says that it works. |
 | [kind_row](cases/kind_row.lyr) | unsolved_twice | No use has told the constructor of an input of `k`, and each use of `k` still has effects of its own: a pure one, then one that logs. |

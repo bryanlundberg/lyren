@@ -1,0 +1,89 @@
+// A letter stands for a vec, for a loan of one and for what it holds. An empty vec
+// gets its elements from another argument, from the result or from the function beside it.
+// An option has the loan of one.
+let env.core.array.(vec)
+let env.core.effect.(diverge, fail, log, state)
+let env.core.failure.(oom)
+let env.core.mem.(alloc, arena, mut, provider, ref)
+let env.core.num.(u32, u64)
+let env.core.option.(none, option, some)
+let env.core.result.(err, ok)
+
+let r := arena 200
+
+let add : a -> mut (vec a) -> () / alloc, fail oom, state :=
+  | x xs -> match vec.push x xs with
+    | ok _  -> ()
+    | err _ -> fail (oom ())
+
+let wrap : provider -> a -> vec a / alloc, fail oom, state :=
+  | p x -> (
+    let xs := mut (vec.empty_in p ());
+    add x xs;
+    xs
+  )
+
+let one_of : u64 -> vec u64 / alloc, fail oom, state :=
+  | n -> wrap r n
+
+let fresh : provider -> mut (vec (vec a)) -> () / alloc, fail oom, state :=
+  | p xs -> add (vec.empty_in p ()) xs
+
+let grow :
+  u32 -> (u32 -> a / e) -> mut (vec a) -> () / alloc, fail oom, state, diverge, e :=
+  | 0 _ _     -> ()
+  | n make xs -> (
+    add (make n) xs;
+    grow (n - 1) make xs
+  )
+
+let on_each : (mut a -> () / e) -> mut (vec a) -> u32 -> () / state, diverge, e :=
+  | act xs i when i < vec.len xs -> (
+    act xs[i];
+    on_each act xs (i + 1)
+  )
+  | _ _ _ -> ()
+
+let longer : (a -> u32) -> a -> a -> a :=
+  | f x y when f x < f y -> y
+  | _ x _                -> x
+
+let len : ref (vec a) -> u32 :=
+  | xs -> vec.len xs
+
+let at : u32 -> ref {s} (vec a) -> option (ref {s} a) :=
+  | i xs when i < vec.len xs -> some (ref xs[i])
+  | _ _ -> none
+
+let len_at : u32 -> ref (vec (vec a)) -> u32 :=
+  | i xs -> match at i xs with
+    | some x -> vec.len x
+    | none   -> 77
+
+let taken : a -> mut (vec a) -> a / state :=
+  | other xs -> match vec.pop xs with
+    | some x -> x
+    | none   -> other
+
+let nine : mut (vec u32) -> () / alloc, fail oom, state :=
+  | xs -> add 9 xs
+
+let main :=
+  | () -> (
+    let rows := mut (vec.empty_in r ());
+    add (wrap r (u32 4)) rows;
+    add (vec.empty_in r ()) rows;
+    fresh r rows;
+    grow 2 (| _ -> vec.empty_in r ()) rows;
+    on_each nine rows 0;
+    let sizes := (vec.len rows, len rows[0], len rows[4], rows[0][1]);
+    let found := (len_at 0 rows, len_at 5 rows);
+    let best  := len (longer len rows[1] rows[0]);
+    let last  := taken (vec.empty_in r ()) rows;
+    let two   := wrap r (one_of 5);
+    let deep  := mut (wrap r two);
+    add (wrap r (one_of 6)) deep;
+    let depth := (vec.len deep, len deep[0], len deep[1][0], deep[1][0][0]);
+    log "ends";
+    (sizes, found, best, len last, depth)
+  )

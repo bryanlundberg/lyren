@@ -182,8 +182,8 @@ always does so, and many containers do not allow io_uring, and a Linux before 6.
 rings of this kind. So do not read a pipe with a name this way if another task starts
 its writer later: where the driver reads at once, the program would wait forever.
 
-The octets for `pour_file` go to the vector once the task goes on. So a task that is given
-up before leaves the vector as it was.
+The octets for `pour_file` go to the vec once the task goes on. So a task that is given
+up before leaves the vec as it was.
 
 If the request is given up, the driver asks the system to stop and does not wait for it.
 The place for the pieces stays taken until the system has answered.
@@ -216,9 +216,9 @@ with the request.
 `tell_peer` writes when it is submitted, since a text can move until later. If there is
 no room, its answer is 0 as soon as there is some, and the library writes again.
 
-`pour_peer` has a vector on loan while the task waits. The driver makes room in it at the
+`pour_peer` has a vec on loan while the task waits. The driver makes room in it at the
 turn of the task and lets the system write there, so what comes is not copied and none of it
-stays. A vector that grows copies the bytes that it had.
+stays. A vec that grows copies the bytes that it had.
 A recorded run makes the room when the task asks, and puts the bytes there once it goes on.
 
 This way waits alike with `epoll` and `poll`. A driver that hands accept, read and write
@@ -333,7 +333,7 @@ What such a task said to another program cannot be said again. So it never runs 
 time, and these rules hold for it alone:
 
 - It stays if it names a [declared arena](../.x/spec/25-placement.md), itself or through
-  another function, if it captures a vector or if the scope lies in a `with (alloc r)`. An
+  another function, if it captures a vec or if the scope lies in a `with (alloc r)`. An
   arena around it could count what it asks for only at home.
 - If a table of its worker is full, or its texts have no room in the caller, the program
   ends with status 3 and says what is full, as with one worker.

@@ -37,10 +37,10 @@ backup: absent.txt: there is no such file
 
 | Function | Effect | What it does |
 | --- | --- | --- |
-| `read_into path data` | `fs.read` and those of `vector.append` | Puts all bytes of a file behind those of `data`, a `mut (vector u8)`, and gives their number. If its provider has no room for all of them, it fails with `oom` |
+| `read_into path data` | `fs.read` and those of `vec.append` | Puts all bytes of a file behind those of `data`, a `mut (vec u8)`, and gives their number. If its provider has no room for all of them, it fails with `oom` |
 | `read_to_string path` | `fs.read` | The text of a file, or `no_text` if it is no UTF-8 |
 | `open path body` | `fs.read` and those of `body` | Opens a file, lends it to `body` and closes it again, see [below](#a-file-piece-by-piece) |
-| `read_from file most data` | `fs.read` and those of `vector.append` | Puts the next bytes of an open file, at most `most` or 65,536, behind those of `data`, and gives their number. 0 is the end |
+| `read_from file most data` | `fs.read` and those of `vec.append` | Puts the next bytes of an open file, at most `most` or 65,536, behind those of `data`, and gives their number. 0 is the end |
 | `write path data`, `write_text path text` | `fs.write` | The bytes or the text become the whole file |
 | `append path data`, `append_text path text` | `fs.write` | They go to the end of the file, which is new if there is none |
 | `create_new path data`, `create_new_text path text` | `fs.write` | They become a new file, or `taken` if something stands there |
@@ -93,7 +93,7 @@ it only reads, which is an effect error.
 bytes:
 
 ```lyren
-let env.core.array.(vector)
+let env.core.array.(vec)
 let env.core.effect.(diverge, fail, state)
 let env.core.failure.(oom)
 let env.core.mem.(alloc, arena, mut, ref)
@@ -103,7 +103,7 @@ let env.core.text.(string)
 let env.std.checksum.crc32
 let env.std.fs
 let env.std.host.(io_error)
-let env.std.vector
+let env.std.vec
 
 // The checksum of a file of any size.
 let sum_of :
@@ -114,19 +114,19 @@ let summed :
   ref fs.handle -> result u32 io_error / alloc, fail oom, fs.read, state, diverge :=
   | file -> (
     let desk := arena 65536;
-    let data := mut (vector.empty_in desk ());
+    let data := mut (vec.empty_in desk ());
     each_part crc32.start file data
   )
 
 let each_part :
-  u32 -> ref fs.handle -> mut (vector u8) ->
+  u32 -> ref fs.handle -> mut (vec u8) ->
     result u32 io_error / alloc, fail oom, fs.read, state, diverge :=
   | sum file data -> match fs.read_from file 65536 data with
     | err cause -> err cause
     | ok 0      -> ok sum
     | ok _ -> (
-      let next := crc32.add (vector.view data) sum;
-      vector.truncate 0 data;
+      let next := crc32.add (vec.view data) sum;
+      vec.truncate 0 data;
       each_part next file data
     )
 ```
@@ -152,7 +152,7 @@ at once.
 - `symlink_to` is `std::os::unix::fs::symlink`. The name `symlink` belongs to the kind.
 - The order of `read_dir` is that of the system, as in Rust. A name that is no UTF-8
   makes it fail with `no_text`.
-- `read_into` takes the place of `fs::read`. The bytes end with their vector, and a
+- `read_into` takes the place of `fs::read`. The bytes end with their vec, and a
   program that clears it reads the next file into the same memory. `copy` takes no memory
   for a file, so it can copy one of any size.
 - Neither system locks a tree. Another program can change it between two calls.

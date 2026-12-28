@@ -21,7 +21,7 @@ let find : i64 -> string -> statement / alloc, fail oom :=
 let main :=
   | () -> with attempt (
     let found := find 36 "' or 'a' = 'a";
-    (found.text, vector.len found.values)
+    (found.text, vec.len found.values)
   )
 $ lyr exec find.lyr
 value ok ("select id from people where age = ? and name = ?", 2)

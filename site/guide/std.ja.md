@@ -105,12 +105,12 @@ let packed := match hex.decode digits with
 
 ## 練習問題　途中まで読めたバイト列 {#exercise}
 
-`full` に戻ります．ベクターにはすでに 1 バイト `0a` が入っています．もう 1 バイト入る余裕があるところへ，`hex.into` で `0b0` を追記します．失敗の位置はいくつでしょうか．その後で `hex.encode hex.lower (vector.view xs)` を呼ぶと何が得られますか．
+`full` に戻ります．ベクターにはすでに 1 バイト `0a` が入っています．もう 1 バイト入る余裕があるところへ，`hex.into` で `0b0` を追記します．失敗の位置はいくつでしょうか．その後で `hex.encode hex.lower (vec.view xs)` を呼ぶと何が得られますか．
 
 ## 解答　読み終えた組を数える {#solution}
 
 最初の 2 桁で `0b` が加わります．最後の 0 と対になる桁が必要なのは，今回の入力の位置 3 です．ベクターには 2 バイトが残り，出力は `0a0b` になります．入力を直して先頭から同じベクターに追記すると，空きがあれば `0b` が重複します．
 
-[cases.lyr](https://github.com/ubugeeei-prod/lyren/blob/main/tests/next/encoding/hex/cases.lyr) の `vectors` を読むか，`"$lyr" exec tests/next/encoding/hex/cases.lyr` で確かめてください．[読み取りの仕様](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/std/next/encoding.md)には失敗後に残る変更が書かれています．全体を読めたときだけ結果を使いたい場合は，新しいベクターに読み込んで成功時にだけ採用します．
+[cases.lyr](https://github.com/ubugeeei-prod/lyren/blob/main/tests/next/encoding/hex/cases.lyr) の `vecs` を読むか，`"$lyr" exec tests/next/encoding/hex/cases.lyr` で確かめてください．[読み取りの仕様](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/std/next/encoding.md)には失敗後に残る変更が書かれています．全体を読めたときだけ結果を使いたい場合は，新しいベクターに読み込んで成功時にだけ採用します．
 
 次の [CSV と表の整形](/ja/learn/std-data/) では S0 で行全体を扱います．ほかの `full` のモジュールは[標準ライブラリ案内](/ja/learn/library/)から探せます．

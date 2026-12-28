@@ -89,7 +89,7 @@ trimmer.
   that a test catches.
 - **Facts and writes** (own.17). A write forgets the facts of the places that it
   can touch, and no others.
-- **Containers and sharing** (own.12, own.15). Arrays and vectors own their
+- **Containers and sharing** (own.12, own.15). Arrays and vecs own their
   elements. `mutex`, `arc` and `rc` follow the table of
   [chapter 21](spec/21-resources.md#sharing-and-asynchronous-work).
 - **The rest of the standard library.**
@@ -129,7 +129,7 @@ Each imports only what stands above it.
 | 8 | The places and cells of Coda | A type for each kind of row, `fin rows` |
 | 9 | `num/arithmetic`, `division`, `encoding/json`, `flags`, `checksum` | `/ fail e` in place of marks |
 | 10 | The host module, `fs`, `io` | Rows, owners with a destructor |
-| 11 | `collections` | Vectors that own |
+| 11 | `collections` | Vecs that own |
 | 12 | `lint`, `docs`, `fmt`, `document`, `fuzz` | Records of buffers, lent field by field |
 | 13 | `cli`, `build`, `lsp`, Coda | Tasks, locks, handlers |
 | 14 | The filters, the writer, the prover, Tono | All of it |
@@ -178,7 +178,7 @@ Each can be turned around. Write the reason here if you do.
 - Host operations are declarations without a value. Rows are lists, and brackets
   group them. Plain handlers come before those that wait.
 - The length of a slice is `slice.len xs : u32`, as chapter 43 names that of a
-  vector. For texts the names of [chapter 14](spec/14-data.md) stay.
+  vec. For texts the names of [chapter 14](spec/14-data.md) stay.
 - The difference of two `nat` stays unsupported, and allocation stays visible in
   a signature.
 - A state machine in the next dialect is a function for each state, since a call in

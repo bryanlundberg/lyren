@@ -81,25 +81,25 @@ expressions need cleanup of that partially initialized prefix.
 [RUN.UNIT.343–349](../.x/tests/evaluation/units/owned_collections.lyr)
 cover the order among other owners, loans, failure and the effect row.
 
-## Vector elements
+## Vec elements
 
-[owned_vectors.lyr](owned_vectors.lyr) starts at a local initialized by
-`mut (vector.empty_in r ())`. It bounds the number of live elements by
+[owned_vecs.lyr](owned_vecs.lyr) starts at a local initialized by
+`mut (vec.empty_in r ())`. It bounds the number of live elements by
 counting straight-line pushes of fresh owners of a direct `new u32` type.
 It accepts measurements and discarded pops, and refuses to plan if any
-other expression names the vector. In particular a pop that escapes,
+other expression names the vec. In particular a pop that escapes,
 truncation, a transfer to another binding and growth in a loop still
 need a different plan.
 
 Every push whose result is discarded becomes a match. Only its error
 arm calls the declared destructor on the returned element. A discarded
 pop calls it on `some`. One more such pop per possible push runs at scope
-exit. Popping an empty vector yields `none`, so an early failure, a
+exit. Popping an empty vec yields `none`, so an early failure, a
 refused push or a previous pop cannot cause a double drop. Reallocation
 transfers existing elements without running any of those calls. The
-vector binding releases the buffer last.
+vec binding releases the buffer last.
 
-The [member names](../syntax/vector_members.lyr) are shared by the parser,
+The [member names](../syntax/vec_members.lyr) are shared by the parser,
 checker, evaluator and generator. The checker verifies that every marked
 call still resolves to the prelude and that every drop names the declared
 destructor. [RUN.UNIT.350–357](../.x/tests/evaluation/units/owned_collections.lyr)

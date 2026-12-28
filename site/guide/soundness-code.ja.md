@@ -36,14 +36,14 @@ let _ := bump xs 1000;
 [proved_index_then_cut](https://github.com/ubugeeei-prod/lyren/blob/main/tests/soundness/code/proved_index_then_cut.lyr) ではベクタの要素は 1 と 2，添字は 1 です．1 は長さの 2 より小さいので最初の枝に入ります．
 
 ```lyren
-let env.core.array.(vector)
+let env.core.array.(vec)
 let env.core.effect.(fail, state)
 let env.core.failure.(bounds)
 let env.core.mem.(mut)
 let env.core.num.(u32)
 
-let f : mut (vector u32) -> u32 -> u32 / state, fail bounds :=
-  | xs i when i < vector.len xs -> (
+let f : mut (vec u32) -> u32 -> u32 / state, fail bounds :=
+  | xs i when i < vec.len xs -> (
     let _ := cut xs;
     xs[i]
   )
@@ -52,7 +52,7 @@ let f : mut (vector u32) -> u32 -> u32 / state, fail bounds :=
 
 `cut` は末尾の要素を 2 回取り出して 7 を返します．長さはもうゼロです．枝は選択済みなので 77 を返す枝に戻ることはありません．読み取りが `fail bounds` を要求し，呼び出し側の `with attempt` が捕捉します．期待する結果は `value err bounds` です．[対の例](https://github.com/ubugeeei-prod/lyren/blob/main/tests/soundness/code/proved_index_then_cut_twin.lyr) は呼び出し前に 2 を読み取って保存し，7 を足すので `value ok 9` になります．
 
-可変ベクタが長さを保つと分かっている使い方を外れると，検査器は[長さの情報を破棄](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/elaborate/sized.lyr) します．証明がなければ[生成された読み取り処理](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/generate/vectors.md) が現在の長さと添字を比較します．排他的に借用した別のベクタを変更してもこの境界が保たれる理由は，[所有権とメモリ安全性](/ja/learn/soundness-memory/) で扱った借用の規則から分かります．
+可変ベクタが長さを保つと分かっている使い方を外れると，検査器は[長さの情報を破棄](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/elaborate/sized.lyr) します．証明がなければ[生成された読み取り処理](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/generate/vecs.md) が現在の長さと添字を比較します．排他的に借用した別のベクタを変更してもこの境界が保たれる理由は，[所有権とメモリ安全性](/ja/learn/soundness-memory/) で扱った借用の規則から分かります．
 
 ## 比較器が見る範囲 {#comparison}
 

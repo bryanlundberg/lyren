@@ -20,7 +20,7 @@ check the codomain. Double negation does not repair a negative occurrence.
 Reject recursive occurrences in opaque or unknown type constructors unless
 the parameter has a checked strict-positivity summary. Ordinary covariance
 does not establish that summary. Verify summaries at the defining origin.
-The prelude gives one to the parameter of `option`, `box` and `vector`, to both
+The prelude gives one to the parameter of `option`, `box` and `vec`, to both
 parameters of `result` and to the element type of `array`, whose values own
 what they hold of it, and to that of `future` and `lazy`, whose values
 compute it. `ref`, `mut`, `cell` and the pointer types have none.
@@ -97,7 +97,7 @@ on any path that may invalidate it. At a join retain only common facts.
   an exclusive escape that may rebuild it, kills that relation. Passing
   the part to this recursive call checks descent before transferring
   the loan. Reusing it after an earlier such call needs fresh evidence.
-* A vector or slice length is stable through shared or exclusive access
+* A vec or slice length is stable through shared or exclusive access
   when the same path reaches the next entry and no operation may change
   that length. Element writes and writes to disjoint fields preserve it.
   Replacement, push, pop, swap of the owner or an unknown exclusive call

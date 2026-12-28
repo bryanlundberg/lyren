@@ -46,7 +46,7 @@ A name for the value is counted as `x` is, or a `let` would undo the promise:
 
 An operator, a text, a conversion and an input that is used once itself take the
 value over, so their result is not counted. An input without a usage takes over a box,
-a vector and a value of a `new` type, since none of them ever copies. These are
+a vec and a value of a `new` type, since none of them ever copies. These are
 unsupported:
 
 - An input without a usage for any other value, `expression` at the call, as its

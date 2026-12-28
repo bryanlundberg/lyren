@@ -215,12 +215,12 @@ to the executable modules remains a separate refinement obligation.
 
 ## Items in place
 
-These operations of `env.std.vector` change the items of a vector, and only `grow`,
+These operations of `env.std.vec` change the items of a vec, and only `grow`,
 `insert`, `split_off` and `extend` ask for storage. `xs` is the row of items, `xs ++ ys` one row behind the other, o an order and f a
 test. The items that `retain` leaves out are dropped, and every other one is still there
 once. `chunks n xs` and `runs s xs` are the slices that `look_chunks n` and `look_runs s`
 give, one behind the other, `join` puts the items of such a row into one, and g is a
-function of a place. A law with an arrow says what two vectors hold after the call.
+function of a place. A law with an arrow says what two vecs hold after the call.
 
 ```text
 reverse (reverse xs) = xs
@@ -245,16 +245,16 @@ split_off n xs zs -> xs and zs, if n is larger than len xs
 extend xs zs -> [] and zs ++ xs
 ```
 
-Any other place that the vector does not have changes nothing. An order that contradicts
+Any other place that the vec does not have changes nothing. An order that contradicts
 itself gives some permutation, and the call still ends.
 
 A `grow` that is refused storage for one of its items, or whose g fails, ends with that
-failure. After a refusal the vector is xs again. An `insert` that is refused storage gives
-x back, a `split_off` or an `extend` fails, and each vector is what it was.
+failure. After a refusal the vec is xs again. An `insert` that is refused storage gives
+x back, a `split_off` or an `extend` fails, and each vec is what it was.
 
-A [program](../../../tests/next/vectors/laws.lyr) runs these laws on each length up to 40,
-[another one](../../../tests/next/vectors/parts.lyr) those of slices and of `grow`, and
-[a third one](../../../tests/next/vectors/moves.lyr) those of `insert` and what stands below
+A [program](../../../tests/next/vecs/laws.lyr) runs these laws on each length up to 40,
+[another one](../../../tests/next/vecs/parts.lyr) those of slices and of `grow`, and
+[a third one](../../../tests/next/vecs/moves.lyr) those of `insert` and what stands below
 it at each place of each length up to 24.
 None of them has a proof yet.
 
@@ -262,7 +262,7 @@ None of them has a proof yet.
 
 `env.std.hash_map` changes a map m in place. `get k m` is the value under the key k, j is a
 key that is not the same as k, f is a test of a key and its value, and g a change of a value
-that may read its key. `push k x m` is for a map whose values are vectors. Two maps are equal
+that may read its key. `push k x m` is for a map whose values are vecs. Two maps are equal
 here if they have the same keys with the same values, in whatever order.
 
 ```text
@@ -338,7 +338,7 @@ gives until it gives none, x is an item and f a function of one. Two rows are eq
 o finds none before the other at any place.
 
 ```text
-drain (of_vector o xs) = sort o xs
+drain (of_vec o xs) = sort o xs
 drain (push o x h) = sort o (items h ++ [x])
 first h = the first of drain h, or none
 push_pop o x h = the item that pop o gives behind push o x h, and the same heap is left
@@ -547,7 +547,7 @@ add y (of x) = of (x ++ y)
 ```
 
 In `env.std.encoding.base64` f is a form and x a row of bytes. `into` puts bytes behind
-those of a vector, and `items` is what the vector has.
+those of a vec, and `items` is what the vec has.
 
 ```text
 items (into f xs (encode f x)) = items xs ++ x

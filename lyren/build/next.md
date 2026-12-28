@@ -139,7 +139,7 @@ does not need of the library:
 - of an imported module, each declaration with a type that nothing names.
   The words that count are those of the program's own files and of each declaration that
   stays. Any of them names a declaration of its own file. It names one of another module
-  behind a dot, as in `vector.len`, or if an import of its file lists it, see
+  behind a dot, as in `vec.len`, or if an import of its file lists it, see
   [cli/named.lyr](../cli/named.lyr)
 - of an import in such a module, each name that nothing in the module uses, or nothing in
   the unit if the import is public

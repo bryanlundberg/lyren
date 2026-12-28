@@ -1,0 +1,244 @@
+// MEM.ALLOC - 21 and 43, the loan of a part of a vec
+
+// A push may move the elements that a part lends.
+let grown_under_range := (
+  id := "MEM.ALLOC.279",
+  source := raw """
+    let main :=
+      | (xs : mut (vec u32)) -> (
+        let part := xs[0..vec.len xs];
+        vec.push 7 xs;
+        slice.len part
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := overlapping_loans,
+    at := (line := 4, text := "push 7 xs"),
+    message := "part still uses its loan, and a push may move the elements.",
+  ),
+)
+
+// The same for the elements that go.
+let cut_under_range := (
+  id := "MEM.ALLOC.280",
+  source := raw """
+    let main :=
+      | (xs : mut (vec u32)) -> (
+        let part := xs[0..vec.len xs];
+        vec.truncate 0 xs;
+        slice.len part
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := overlapping_loans,
+    at := (line := 4, text := "truncate 0 xs"),
+    message := "part still uses its loan of the elements.",
+  ),
+)
+
+// Behind its last use the part lends nothing.
+let grown_behind_range := (
+  id := "MEM.ALLOC.281",
+  source := raw """
+    let main :=
+      | (xs : mut (vec u32)) -> (
+        let part := xs[0..vec.len xs];
+        let n    := slice.len part;
+        vec.push 7 xs;
+        n
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+)
+
+// An exclusive part excludes each other use of its elements.
+let read_under_exclusive := (
+  id := "MEM.ALLOC.282",
+  source := raw """
+    let main :=
+      | (xs : mut (vec u32)) -> (
+        let part := mut xs[0..vec.len xs];
+        let n    := slice.len xs[0..vec.len xs];
+        n + slice.len part
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := overlapping_loans,
+    at := (line := 4, text := "xs[0..vec.len xs]"),
+    message := "part holds the elements exclusively.",
+  ),
+)
+
+// Shared parts may overlap.
+let shared_twice := (
+  id := "MEM.ALLOC.283",
+  source := raw """
+    let main :=
+      | (xs : ref (vec u32)) -> (
+        let part := xs[0..vec.len xs];
+        let n    := slice.len xs[0..vec.len xs];
+        n + slice.len part
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+)
+
+// A pure result names no failure, and nothing shows that the vec has two elements.
+let unproven_end := (
+  id := "MEM.ALLOC.284",
+  source := raw """
+    let first : ref (vec u32) -> u32 :=
+      | xs -> slice.len xs[0..2]
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := effect,
+    at := (line := 2, text := "2"),
+    message := "Nothing shows that the range ends within the elements.",
+  ),
+)
+
+// Both guards together show it: the start lies before the end and the end in the
+// vec.
+let proven_ends := (
+  id := "MEM.ALLOC.285",
+  source := raw """
+    let part : u32 -> u32 -> ref (vec u32) -> u32 :=
+      | a b xs when a ≤ b ∧ b ≤ vec.len xs -> slice.len xs[a..b]
+      | _ _ _ -> 0
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+)
+
+// The end lies in the vec, but the start may lie behind it.
+let unproven_order := (
+  id := "MEM.ALLOC.286",
+  source := raw """
+    let part : u32 -> u32 -> ref (vec u32) -> u32 :=
+      | a b xs when b ≤ vec.len xs -> slice.len xs[a..b]
+      | _ _ _ -> 0
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := effect,
+    at := (line := 2, text := "a..b"),
+    message := "Nothing shows that the range starts before its end.",
+  ),
+)
+
+// A vec may be shorter after a pop, so the guard shows nothing anymore.
+let forgotten_end := (
+  id := "MEM.ALLOC.287",
+  source := raw """
+    let part : u32 -> mut (vec u32) -> u32 / state :=
+      | n xs when n ≤ vec.len xs -> (
+        vec.pop xs;
+        slice.len xs[0..n]
+      )
+      | _ _ -> 0
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := effect,
+    at := (line := 4, text := "n]"),
+    message := "The vec may have lost an element since the guard.",
+  ),
+)
+
+// A shared part gives no place to write to.
+let written_shared := (
+  id := "MEM.ALLOC.288",
+  source := raw """
+    let set : ref (vec u32) -> () / fail bounds :=
+      | xs -> (
+        let part := xs[0..1];
+        part[0] := 7;
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := type_mismatch,
+    at := (line := 4, text := "part[0]"),
+    message := "The part lends its elements for reading alone.",
+  ),
+)
+
+// Behind a shared loan no part is exclusive.
+let exclusive_of_shared := (
+  id := "MEM.ALLOC.289",
+  source := raw """
+    let main :=
+      | (xs : ref (vec u32)) -> (
+        let part := mut xs[0..vec.len xs];
+        slice.len part
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := type_mismatch,
+    at := (line := 3, text := "xs[0..vec.len xs]"),
+    message := "xs is lent for reading alone.",
+  ),
+)
+
+// The elements end with the vec that the function owns.
+let outlives_owner := (
+  id := "MEM.ALLOC.290",
+  source := raw """
+    let part : vec u32 -> slice u32 :=
+      | xs -> xs[0..vec.len xs]
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := escaping_loan,
+    at := (line := 2, text := "xs[0..vec.len xs]"),
+    message := "xs ends with part, and the slice borrows it.",
+  ),
+)
+
+// A part of a vec that the caller lends may go back.
+let lent_back := (
+  id := "MEM.ALLOC.291",
+  source := raw """
+    let part : ref (vec u32) -> slice u32 :=
+      | xs -> xs[0..vec.len xs]
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+)

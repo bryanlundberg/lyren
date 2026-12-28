@@ -43,7 +43,7 @@ value ()
 ```
 
 A map does not know its order. Each function that looks for a key takes the order first, as
-[`sort`](vector.md) does, and one map has one of them. Keys that come `equal` are the same
+[`sort`](vec.md) does, and one map has one of them. Keys that come `equal` are the same
 key. `order`, `m` and `s` are the order, the map and the set.
 
 | Function | Answer |
@@ -64,7 +64,7 @@ key. `order`, `m` and `s` are the order, the map and the set.
 | `empty_in r` | A new map, whose storage comes from the provider `r` |
 | `insert order key value m` | The value stands under the key. Gives the one that stood there, or `none` |
 | `update order act start key m` | `act` changes the value under the key where it lies. A new key gets `start` first |
-| `push order p key item m` | The item goes behind the others in the vector under the key. A new key gets a vector from the provider `p` with this item in it |
+| `push order p key item m` | The item goes behind the others in the vec under the key. A new key gets a vec from the provider `p` with this item in it |
 | `change act m` | `act` changes each value where it lies and has a loan of its key, the least key first |
 | `remove order key m` | Gives the `entry` with the key and the value, or `none` |
 | `pop_first m`, `pop_last m` | Takes the entry with the least or the greatest key out and gives it, or `none` |
@@ -94,10 +94,10 @@ item in place of the entry. Its `insert` tells whether the item is new.
 - **Refused storage.** `insert`, `update` and `push` fail with `oom` where the provider
   refuses. The [map has what it had](../../../tests/next/sorted_maps/refused.lyr), and the
   new key and value are gone.
-- **What a key and a value may be.** Anything that a [vector](../../elaborate/vectors.md)
+- **What a key and a value may be.** Anything that a [vec](../../elaborate/vecs.md)
   takes from a generic function, such as
   [texts and boxes](../../../tests/next/sorted_maps/owned.lyr) or
-  [vectors](../../../tests/next/sorted_maps/groups.lyr).
+  [vecs](../../../tests/next/sorted_maps/groups.lyr).
 
 ## Storage
 
@@ -108,7 +108,7 @@ and then scans in front of that or behind it (so the order of comparisons can di
 and the eighth slot may be compared twice). A million keys have at most seven levels,
 where the [tree](tree.md) of one entry a node has twenty and more.
 
-A node is no value of its own. Its number leads to sixteen slots of one vector and to as
+A node is no value of its own. Its number leads to sixteen slots of one vec and to as
 many places for its children in a second one. A split takes a node from the end of both or
 one that went out of use, and nothing gives storage back before the map ends. An insert that
 needs new nodes has all of them before it moves the first entry.

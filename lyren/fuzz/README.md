@@ -138,7 +138,7 @@ digits and traps without a word on any source.
 ## Not yet
 
 - Shrinking a failing source of the filters.
-- Programs of `native` with providers, vectors, generics, several modules or
+- Programs of `native` with providers, vecs, generics, several modules or
   workers, and closures that capture an owner.
 - Mutating sources by coverage.
 - Targets for C0 and the S0 dialect, whose grammar the pieces do not

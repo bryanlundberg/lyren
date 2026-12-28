@@ -35,7 +35,7 @@ value ()
 | Function | Answer |
 | --- | --- |
 | `u16_at order at data`, `u32_at`, `u64_at` | The number in the two, four or eight bytes from an offset on, or `none` where the bytes end first |
-| `put_u16 order n xs`, `put_u32`, `put_u64` | Puts the bytes of a number behind those that a vector has, or fails with `no_room` |
+| `put_u16 order n xs`, `put_u32`, `put_u64` | Puts the bytes of a number behind those that a vec has, or fails with `no_room` |
 
 - `little` keeps the lowest byte first, as x86-64, Arm64 and WebAssembly do. `big` keeps
   the highest one first, as network protocols do.
@@ -43,7 +43,7 @@ value ()
   as well, since the guard takes the width from the length and adds to the offset only
   after that.
 - A writer puts one byte at a time. What it put before the room ended stays in the
-  vector, so truncate the vector to drop a number that is there in part.
+  vec, so truncate the vec to drop a number that is there in part.
 
 ```text
 u32_at order 0 (the bytes that put_u32 order n puts) = some n
@@ -96,7 +96,7 @@ value ()
 | --- | --- |
 | `encode letters data` | The text of some bytes, with `lower` or `upper` letters |
 | `text source` | The text whose bytes `source` spells |
-| `into xs source` | Puts the bytes behind those of the vector `xs` |
+| `into xs source` | Puts the bytes behind those of the vec `xs` |
 | `fold step made source` | What `step` makes of the bytes, one after another |
 | `byte_at at source` | The byte whose two digits stand at an offset |
 | `digit letters n` | The digit of the lowest four bits of `n` |
@@ -110,16 +110,16 @@ and what is wrong there:
 | `unfinished` | It ends behind the first digit of a byte |
 | `stray` | Something else stands in the place of a digit |
 | `no_text` | `text` alone: the bytes are no UTF-8. The digits of the first wrong byte stand at `at` |
-| `no_room` | `into` alone: the provider of the vector gives no more room |
+| `no_room` | `into` alone: the provider of the vec gives no more room |
 
 - Digits count in either case. A blank, a line end, a `:` between two bytes and a `0x`
   in front do not belong to the format, so a program takes them off itself, with
   `text.replace` or `text.drop_start "0x"`.
-- Bytes that are no text go into a vector of the caller, whose arena says how much a
-  stranger may send. `vector.view xs` lends them as `bytes`, which `fs.write` takes.
+- Bytes that are no text go into a vec of the caller, whose arena says how much a
+  stranger may send. `vec.view xs` lends them as `bytes`, which `fs.write` takes.
   `bytes` own nothing, so no function here can give new ones back.
 - `fold` stops at the first problem. The steps before it have run, and `into` leaves
-  their bytes in the vector.
+  their bytes in the vec.
 - `digit` and `byte_at` are for formats that hide a byte in a text, as `%2F` or `\x2f`.
 
 ```text
@@ -178,7 +178,7 @@ value ()
 | `encode form data` | The text of some bytes |
 | `add form data page` | Puts it into a [builder](builder.md) |
 | `text form source` | The text whose bytes `source` spells |
-| `into form xs source` | Puts the bytes behind those of the vector `xs` |
+| `into form xs source` | Puts the bytes behind those of the vec `xs` |
 | `message` | What a problem is in words |
 
 `text` and `into` fail with a `problem`, which has the offset `at` and what is wrong
@@ -190,12 +190,12 @@ there:
 | `unfinished` | It ends within a group |
 | `loose_bits` | The last sign of the text has bits that no byte takes. An encoder leaves them 0 |
 | `no_text` | `text` alone: the bytes are no UTF-8, from the one that starts in the sign at `at` on |
-| `no_room` | `into` alone: the provider of the vector gives no more room |
+| `no_room` | `into` alone: the provider of the vec gives no more room |
 
 - Each row of bytes has one text in each form, so two texts that differ mean different
   bytes. That is why `loose_bits` and missing fillers are problems.
 - A line end is a `stray`. A mail breaks its lines after 76 signs, so join them first.
-- `into` puts up to 768 bytes into the vector at once and leaves there what came before
+- `into` puts up to 768 bytes into the vec at once and leaves there what came before
   the problem.
 
 ```text
@@ -215,7 +215,7 @@ stores eight together so native code can share address checks. The tests put
 a bad sign at each of the 16 positions with more input behind it. When a
 block has a bad sign, [cases.lyr](../../../tests/next/encoding/base64/cases.lyr)
 checks that the reader tries to append the complete groups before reporting
-the sign, even when the vector has no room for those groups. The
+the sign, even when the vec has no room for those groups. The
 [transcript](../../../tests/next/encoding/base64/transcript.txt) runs them.
 
 ## Blocks with a label
@@ -243,9 +243,9 @@ let main :=
 let read : str -> string / alloc :=
   | body -> (
     let room := arena 64;
-    let xs : vector u8 := mut (vector.empty_in room ());
+    let xs : vec u8 := mut (vec.empty_in room ());
     match with (attempt base64.problem) (pem.into xs body) with
-      | ok _  -> hex.encode hex.lower (vector.view xs)
+      | ok _  -> hex.encode hex.lower (vec.view xs)
       | err _ -> "no Base64"
   )
 $ lyr exec page.lyr
@@ -259,7 +259,7 @@ value ()
 | `encode label data` | The text of one block |
 | `add label data page` | Puts a block behind what a builder has |
 | `find text` | `some (label, lines, rest)` for the first whole block, or `none` |
-| `into xs lines` | Puts the bytes of the lines of a block behind those that a vector has, or fails with the problem of `base64` |
+| `into xs lines` | Puts the bytes of the lines of a block behind those that a vec has, or fails with the problem of `base64` |
 
 - `find` passes what stands before a block, as the notes that people put around a
   certificate. It passes a start without its end too, and a start or an end that is
@@ -380,7 +380,7 @@ café & tea/2
 | Function | Type | Answer |
 | --- | --- | --- |
 | `encode t` | `str -> string` | The text for a URL, with capitals in the digits |
-| `into xs t` | `mut {r} (vector u8) -> str -> () / alloc, state r, fail hex.problem` | Puts the bytes that `t` stands for behind those of `xs` |
+| `into xs t` | `mut {r} (vec u8) -> str -> () / alloc, state r, fail hex.problem` | Puts the bytes that `t` stands for behind those of `xs` |
 | `text t` | `str -> string / alloc, fail hex.problem` | The text that `t` stands for |
 
 - A problem is the one of `hex`, and `hex.message` says it in words. Its offset is

@@ -1,4 +1,4 @@
-// env.std.table: items that a hash finds, in one vector, see hash_map.md. A map is a
+// env.std.table: items that a hash finds, in one vec, see hash_map.md. A map is a
 // table of entries and a set one of its items.
 //
 // The rows stand one behind the other, so a walk over them has an order that no hash
@@ -10,7 +10,7 @@
 //
 // The caller gives the hash of an item and tells which item it means, since a table
 // of entries looks at the key alone. Items that are alike must have one hash.
-let env.core.array.(slice, vector)
+let env.core.array.(slice, vec)
 let env.core.bool.(bool, false, true)
 let env.core.effect.(diverge, fail, state)
 let env.core.failure.(oom)
@@ -18,19 +18,19 @@ let env.core.mem.(alloc, mut, provider, ref, stack)
 let env.core.num.(u32, u64)
 let env.core.option.(none, option, some)
 let env.core.result.(err, ok)
-let env.std.vector
+let env.std.vec
 
 let {pub} table :=
-  | a -> (rows : vector (row a), slots : vector u64,)
+  | a -> (rows : vec (row a), slots : vec u64,)
 
 let {pub} row :=
   | a -> (mark : u32, item : a,)
 
 let {pub} empty_in : provider -> table a :=
-  | p -> table (rows := vector.empty_in p (), slots := vector.empty_in p ())
+  | p -> table (rows := vec.empty_in p (), slots := vec.empty_in p ())
 
 let {pub} size : ref (table a) -> u32 :=
-  | t -> vector.len t.rows
+  | t -> vec.len t.rows
 
 // What a mark needs of a hash: 32 bits, each of which depends on all of its low ones, as
 // the slot is the low end of the mark. A number can be its own hash then.
@@ -45,7 +45,7 @@ let {pub} place := (
 
 let {pub} seek : (ref a -> bool / e) -> u32 -> ref (table a) -> place / diverge, e :=
   | wanted mark t -> (
-    let slots := vector.view t.slots;
+    let slots := vec.view t.slots;
     sought wanted (u64 mark) t slots (mark & (slice.len slots - 1))
   )
 
@@ -72,7 +72,7 @@ let row_in : u64 -> u32 :=
   | entry -> u32 (entry & 0x7fffffff) - 1
 
 let holds : (ref a -> bool / e) -> u32 -> ref (table a) -> bool / e :=
-  | wanted n t when n < vector.len t.rows -> wanted t.rows[n].item
+  | wanted n t when n < vec.len t.rows -> wanted t.rows[n].item
   | _ _ _ -> false
 
 let {pub} find :
@@ -82,7 +82,7 @@ let {pub} find :
     | nowhere   -> none
 
 let {pub} item_at : u32 -> ref {t} (table a) -> option (ref {t} a) :=
-  | n t when n < vector.len t.rows -> some t.rows[n].item
+  | n t when n < vec.len t.rows -> some t.rows[n].item
   | _ _ -> none
 
 let {pub} has : (ref a -> bool / e) -> u32 -> ref (table a) -> bool / diverge, e :=
@@ -95,7 +95,7 @@ let {pub} look : (b -> ref a -> b / e) -> b -> ref (table a) -> b / diverge, e :
   | step start t -> looked step start t 0
 
 let looked : (b -> ref a -> b / e) -> b -> ref (table a) -> u32 -> b / diverge, e :=
-  | step so_far t n when n < vector.len t.rows ->
+  | step so_far t n when n < vec.len t.rows ->
     looked step (step so_far t.rows[n].item) t (n + 1)
   | _ so_far _ _ -> so_far
 
@@ -104,16 +104,16 @@ let looked : (b -> ref a -> b / e) -> b -> ref (table a) -> u32 -> b / diverge, 
 let {pub} add : u32 -> a -> mut (table a) -> () / alloc, fail oom, state, diverge :=
   | mark x t -> (
     reserve 1 t;
-    match vector.push (row (mark := mark, item := x)) t.rows with
-      | ok _  -> file mark (vector.len t.rows) t.slots
+    match vec.push (row (mark := mark, item := x)) t.rows with
+      | ok _  -> file mark (vec.len t.rows) t.slots
       | err _ -> fail (oom ())
   )
 
 // Make the slots for n more items now, so none of the next n calls of add moves them.
 let {pub} reserve : u32 -> mut (table a) -> () / alloc, fail oom, state, diverge :=
   | n t -> (
-    let slots := vector.len t.slots;
-    let taken := vector.len t.rows;
+    let slots := vec.len t.slots;
+    let taken := vec.len t.rows;
     match 0 with
       | _ when n ≤ slots - (slots >> 2) - taken -> ()
       | _ when most_rows - taken < n            -> fail (oom ())
@@ -136,42 +136,42 @@ let wide_for : u32 -> u32 -> u32 / diverge :=
 // The lengths are powers of two. Append at most one doubling at a time so even a
 // large reserve makes the same requests of the provider as single pushes.
 let widen :
-  u32 -> u32 -> slice u64 -> mut (vector u64) -> () / alloc, fail oom, state, diverge :=
-  | before after zeros slots when vector.len slots < after -> (
-    let width := match vector.len slots with
+  u32 -> u32 -> slice u64 -> mut (vec u64) -> () / alloc, fail oom, state, diverge :=
+  | before after zeros slots when vec.len slots < after -> (
+    let width := match vec.len slots with
       | 0 -> 1
       | n -> n;
     let part := match width with
       | n when n < slice.len zeros -> zeros[0..n]
       | _                          -> zeros;
-    match vector.append part slots with
+    match vec.append part slots with
       | ok _  -> widen before after zeros slots
       | err _ -> (
-        vector.truncate before slots;
+        vec.truncate before slots;
         fail (oom ())
       )
   )
   | _ _ _ _ -> ()
 
-let wipe : u32 -> mut (vector u64) -> () / state, diverge :=
+let wipe : u32 -> mut (vec u64) -> () / state, diverge :=
   | 0 _ -> ()
-  | n slots when n - 1 < vector.len slots -> (
+  | n slots when n - 1 < vec.len slots -> (
     slots[n - 1] := 0;
     wipe (n - 1) slots
   )
   | _ _ -> ()
 
 let file_from : u32 -> mut (table a) -> () / state, diverge :=
-  | n t when n < vector.len t.rows -> (
+  | n t when n < vec.len t.rows -> (
     file t.rows[n].mark (n + 1) t.slots;
     file_from (n + 1) t
   )
   | _ _ -> ()
 
-let file : u32 -> u32 -> mut (vector u64) -> () / state, diverge :=
+let file : u32 -> u32 -> mut (vec u64) -> () / state, diverge :=
   | mark number slots -> (
-    let slot := mark & (vector.len slots - 1);
-    filed ((u64 mark << 32) + u64 number) (mut slots[0..vector.len slots]) slot
+    let slot := mark & (vec.len slots - 1);
+    filed ((u64 mark << 32) + u64 number) (mut slots[0..vec.len slots]) slot
   )
 
 let filed : u64 -> mut (slice u64) -> u32 -> () / state, diverge :=
@@ -192,9 +192,9 @@ let {pub} take :
     | nowhere -> none
     | at (n, slot) -> (
       renumber n t;
-      let mask := vector.len t.slots - 1;
+      let mask := vec.len t.slots - 1;
       close t.slots mask slot (slot + 1 & mask);
-      match vector.swap_remove n t.rows with
+      match vec.swap_remove n t.rows with
         | some (row (mark := _, item := x)) -> some x
         | none -> none
     )
@@ -202,17 +202,17 @@ let {pub} take :
 // The slot of the last row tells of row n from now on.
 let renumber : u32 -> mut (table a) -> () / state, diverge :=
   | n t -> (
-    let last := vector.len t.rows  - 1;
-    let mask := vector.len t.slots - 1;
+    let last := vec.len t.rows  - 1;
+    let mask := vec.len t.slots - 1;
     renumbered last n t mask (mark_at last t & mask)
   )
 
 let mark_at : u32 -> ref (table a) -> u32 :=
-  | n t when n < vector.len t.rows -> t.rows[n].mark
+  | n t when n < vec.len t.rows -> t.rows[n].mark
   | _ _ -> 0
 
 let renumbered : u32 -> u32 -> mut (table a) -> u32 -> u32 -> () / state, diverge :=
-  | last n t mask slot when slot < vector.len t.slots -> (
+  | last n t mask slot when slot < vec.len t.slots -> (
     let entry := t.slots[slot];
     match 0 with
       | _ when row_in entry = last -> (
@@ -224,8 +224,8 @@ let renumbered : u32 -> u32 -> mut (table a) -> u32 -> u32 -> () / state, diverg
 
 // Free the slot at gap. An entry behind it that a search would not find past a free
 // slot moves into the gap and leaves its own.
-let close : mut (vector u64) -> u32 -> u32 -> u32 -> () / state, diverge :=
-  | slots mask gap slot when slot < vector.len slots ∧ gap < vector.len slots -> (
+let close : mut (vec u64) -> u32 -> u32 -> u32 -> () / state, diverge :=
+  | slots mask gap slot when slot < vec.len slots ∧ gap < vec.len slots -> (
     let entry := slots[slot];
     let away  := slot - u32 (entry >> 32) & mask;
     match 0 with
@@ -246,7 +246,7 @@ let {pub} retain : (ref a -> bool / e) -> mut (table a) -> () / state, diverge, 
   | test t -> (
     test_rows test t 0 0;
     keep_rows t 0 0 0;
-    wipe (vector.len t.slots) t.slots;
+    wipe (vec.len t.slots) t.slots;
     file_from 0 t
   )
 
@@ -256,7 +256,7 @@ let passed : u64 := 0x80000000
 
 let test_rows :
   (ref a -> bool / e) -> mut (table a) -> u32 -> u32 -> () / state, diverge, e :=
-  | test t slot i when slot < vector.len t.slots -> (
+  | test t slot i when slot < vec.len t.slots -> (
     let entry := t.slots[slot];
     match entry with
       | 0 -> test_rows test t (slot + 1) i
@@ -269,7 +269,7 @@ let test_rows :
   | _ _ _ _ -> ()
 
 let record_answer : bool -> u32 -> mut (table a) -> () / state :=
-  | answer slot t when slot < vector.len t.slots -> (
+  | answer slot t when slot < vec.len t.slots -> (
     let entry := t.slots[slot] & 0xffffffff7fffffff;
     t.slots[slot] := match answer with
       | true  -> entry + passed
@@ -278,23 +278,23 @@ let record_answer : bool -> u32 -> mut (table a) -> () / state :=
   | _ _ _ -> ()
 
 let keep_rows : mut (table a) -> u32 -> u32 -> u32 -> () / state, diverge :=
-  | t slot i n when slot < vector.len t.slots -> (
+  | t slot i n when slot < vec.len t.slots -> (
     let entry := t.slots[slot];
     match entry with
       | 0 -> keep_rows t (slot + 1) i n
       | _ when entry & passed = 0 -> keep_rows t (slot + 1) (i + 1) n
       | _ -> (
-        vector.swap n i t.rows;
+        vec.swap n i t.rows;
         keep_rows t (slot + 1) (i + 1) (n + 1)
       )
   )
-  | t _ _ n -> vector.truncate n t.rows
+  | t _ _ n -> vec.truncate n t.rows
 
 // Drop every item. The slots stay for the next ones.
 let {pub} clear : mut (table a) -> () / state, diverge :=
   | t -> (
-    vector.truncate 0 t.rows;
-    wipe (vector.len t.slots) t.slots
+    vec.truncate 0 t.rows;
+    wipe (vec.len t.slots) t.slots
   )
 
 let env.module := env.std.table

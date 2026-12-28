@@ -38,7 +38,7 @@ array in a field has no name of its own, so `p.xs := e;` gives the field a copy 
 `e` in `g[i][j] := e;`, `p.xs[i] := e;` or `p.xs[i].y := e;` may write `g` or `p`, which
 gives it other arrays. So the way to the element is walked once for the indices and once
 more after `e`, see [array_paths.lyr](array_paths.lyr). The checker lets no `e` change a
-vector in a field, and the write drops the old element there.
+vec in a field, and the write drops the old element there.
 
 ## Exchanges
 
@@ -47,9 +47,9 @@ then write as above, also where an input lends an element or a field. Where a ca
 the place, as in `mem.swap (row xs 0) n`, they write the record that its loan names. They
 may move an owner. The copy has the same resource, and the place has another one from
 then on, so each drops once. `x := e;` does the same where either value is an owner, and
-drops the copy after the write. A vector and a cell are such owners as a box is. A field
+drops the copy after the write. A vec and a cell are such owners as a box is. A field
 may own something only before or only after the write. All this goes for `v[i]` and
-`v[i].y` in a vector, too, and `x := e;` also for `v[i].ys[j]`. Unsupported are a whole
+`v[i].y` in a vec, too, and `x := e;` also for `v[i].ys[j]`. Unsupported are a whole
 array behind such a call for the first two, and all three in a unit that names pointers.
 A `ref` input that takes the loan of an owner from a call only views it, and the owner
 stays with its place.

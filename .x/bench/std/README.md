@@ -3,7 +3,7 @@
 [Benchmarks](../README.md)
 
 Each program here makes its input itself, does its work with
-[env.std.vector](../../../lyren/std/next/vector.md),
+[env.std.vec](../../../lyren/std/next/vec.md),
 [env.std.hash_map](../../../lyren/std/next/hash_map.md),
 [env.std.text.builder](../../../lyren/std/next/builder.md),
 [env.std.sorted_map](../../../lyren/std/next/sorted_map.md),
@@ -38,7 +38,7 @@ its line only says that all of them passed.
 | `powers` | 3^200,000 as a decimal text and back, then 24 powers of a number of 2,048 bits, each divided by a third number | `power`, `shown`, `parse`, `power_in` | `math/big` | | `bigint` |
 | `samples` | 1,000,000 rows of up to 20 numbers that a test draws and turns round twice, then 1,000,000 pairs of numbers | `sample.each`, `sample.fill`, `sample.draw` | `testing/quick` | | `quickcheck` |
 | `groups` | 3,000,000 numbers under 200,000 keys, each group in order, then the one in its middle | `hash_map.push`, `change`, `look`, `sort_unstable` | `map` of slices, `slices.SortFunc` | `HashMap` of `Vec` | `HashMap` of `Array` |
-| `roads` | 1,000,000 places with 6,000,000 neighbors, then all of them in the order of their distance from the first | `vector` of vectors, `grow`, `push` | slices of slices | `Vec` of `Vec` | `Array` of `Array` |
+| `roads` | 1,000,000 places with 6,000,000 neighbors, then all of them in the order of their distance from the first | `vec` of vecs, `grow`, `push` | slices of slices | `Vec` of `Vec` | `Array` of `Array` |
 | `reads` | The 1,500,000 lines of `lines` in a file, its lines four times and its words once | `scan.lines`, `scan.word`, `fs.open` | `bufio.Scanner` | `BufReader`, `read_line`, `split_ascii_whitespace` | |
 | `spans` | 2,000,000 counts of 500,000 numbers in a map in order, every third key out, 1,000,000 looks for the next key, 200,000 sums between two keys, then the first 100,000 keys out | `update`, `remove`, `first_from`, `look_between`, `pop_first`, `look` | | `BTreeMap` | `sorted_map` |
 | `shelf` | 2,000 records in order, 1,000,000 times one more in its place and one out from anywhere, and every 1,000 times half of them to another row and back | `bound`, `insert`, `remove`, `split_off`, `extend` | `slices.BinarySearchFunc`, `Insert`, `Delete`, `append` | `partition_point`, `insert`, `remove`, `drain`, `extend` | `binary_search_by`, `insert`, `remove`, `drain`, `append` |
@@ -76,7 +76,7 @@ of that language has nothing to compare. The latest table comes from `go build` 
 
 [core.md](../../../lyren/std/core.md#speed) has that table.
 The reports tell what changed it for
-[vectors](../containers.md#a-vector-in-place--2026-12-26), for
+[vecs](../containers.md#a-vec-in-place--2026-12-26), for
 [maps](../containers.md#a-map-in-place--2026-12-26) and
 [their keys](../containers.md#a-row-of-texts-in-place--2026-12-26), for
 [texts](../containers.md#a-text-that-grows--2026-12-26), for
@@ -85,7 +85,7 @@ The reports tell what changed it for
 [checksums and encodings](../optimizer.md#data-for-others--2026-12-26), for
 [long numbers](../optimizer.md#words-of-64-bits--2026-12-27), for
 [tests](../performance.md#tests-that-draw-values--2026-12-27), for
-[vectors of vectors](../containers.md#vectors-in-a-vector--2026-12-27), for
+[vecs of vecs](../containers.md#vecs-in-a-vec--2026-12-27), for
 [files](../performance.md#a-file-by-lines--2026-12-27), for
 [maps in order](../containers.md#a-map-in-order-in-place--2026-12-27), for
 [items that move](../containers.md#items-that-move--2026-12-27) and for

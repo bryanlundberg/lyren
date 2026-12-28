@@ -36,7 +36,7 @@ decide first.
 | `stddef.h` | 7.21 | [`mem`](surface.md#memory) |
 | `stdint.h` | 7.22 | [`num`](surface.md#numbers) |
 | `stdio.h` | 7.23 | [`text.builder`](surface.md#text), [`text.scan`](surface.md#text), [`fmt`](surface.md#text), [`parse`](surface.md#text), [`io`](surface.md#input-output-files-and-paths), [`fs`](surface.md#input-output-files-and-paths), [`process.command`](surface.md#processes-and-the-system) |
-| `stdlib.h` | 7.24 | [`parse`](surface.md#text), [`num`](surface.md#numbers), [`random`](surface.md#numbers), [`slice`](surface.md#collections-iteration-and-sorting), [`slice.sort`](surface.md#collections-iteration-and-sorting), [`vector`](surface.md#collections-iteration-and-sorting), [`mem`](surface.md#memory), [`fs`](surface.md#input-output-files-and-paths), [`fs.path`](surface.md#input-output-files-and-paths), [`terminal`](surface.md#input-output-files-and-paths), [`process`](surface.md#processes-and-the-system), [`process.command`](surface.md#processes-and-the-system), [`flags`](surface.md#processes-and-the-system), [`encoding.base64`](surface.md#encodings), [`encoding.charset`](surface.md#encodings), [`crypto.seal`](surface.md#cryptography) |
+| `stdlib.h` | 7.24 | [`parse`](surface.md#text), [`num`](surface.md#numbers), [`random`](surface.md#numbers), [`slice`](surface.md#collections-iteration-and-sorting), [`slice.sort`](surface.md#collections-iteration-and-sorting), [`vec`](surface.md#collections-iteration-and-sorting), [`mem`](surface.md#memory), [`fs`](surface.md#input-output-files-and-paths), [`fs.path`](surface.md#input-output-files-and-paths), [`terminal`](surface.md#input-output-files-and-paths), [`process`](surface.md#processes-and-the-system), [`process.command`](surface.md#processes-and-the-system), [`flags`](surface.md#processes-and-the-system), [`encoding.base64`](surface.md#encodings), [`encoding.charset`](surface.md#encodings), [`crypto.seal`](surface.md#cryptography) |
 | `stdnoreturn.h` | 7.25 | [replaced](surface.md#replaced-shapes) |
 | `string.h` | 7.26 | [`text`](surface.md#text), [`text.builder`](surface.md#text), [`bytes`](surface.md#text), [`text.scan`](surface.md#text), [`mem`](surface.md#memory) |
 | `tgmath.h` | 7.27 | [`math`](surface.md#numbers) |
@@ -131,7 +131,7 @@ Annex K go where the function without the suffix goes.
 | `stdio.h` | `*lockfile` | `sync`, a lock that owns the writer |
 | `stdio.h` | `ctermid` | `terminal` |
 | `stdio.h` | `tmpnam` | [replaced](surface.md#replaced-shapes) |
-| `stdlib.h` | `malloc`, `calloc`, `realloc*`, `free*`, `aligned_alloc`, `posix_memalign`, `memalignment` | `mem`, `vector` |
+| `stdlib.h` | `malloc`, `calloc`, `realloc*`, `free*`, `aligned_alloc`, `posix_memalign`, `memalignment` | `mem`, `vec` |
 | `stdlib.h` | `ato*`, `strto*` | `parse` |
 | `stdlib.h` | `strfrom*` | `fmt` |
 | `stdlib.h` | `qsort*` | `slice.sort` |

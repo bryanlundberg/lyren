@@ -70,7 +70,7 @@ need the same hash. The other way round a clash costs time and nothing else. `ha
 | `empty_in r` | A new map, whose storage comes from the provider `r` |
 | `insert hash same key value m` | The value stands under the key. Gives the one that stood there, or `none` |
 | `update hash same act start key m` | `act` changes the value under the key where it lies. A new key gets `start` first |
-| `push hash same p key item m` | The item goes behind the others in the vector under the key. A new key gets a vector from the provider `p` with this item in it |
+| `push hash same p key item m` | The item goes behind the others in the vec under the key. A new key gets a vec from the provider `p` with this item in it |
 | `change act m` | `act` changes each value where it lies and has a loan of its key |
 | `remove hash same key m` | Gives the `entry` with the key and the value, or `none` |
 | `retain test m` | The entries stay whose key and value pass |
@@ -81,7 +81,7 @@ need the same hash. The other way round a clash costs time and nothing else. `ha
 
 ```text
 let move :
-  string -> string -> mut (hash_map string (vector string)) ->
+  string -> string -> mut (hash_map string (vec string)) ->
     () / alloc, fail oom, state, diverge :=
   | name town towns -> hash_map.push hash_of same r town name towns
 ```
@@ -95,7 +95,7 @@ its `remove` gives the item back.
 
 - **Order.** `look` and `retain` take the keys in the order in which they came, and no hash
   decides it. `remove` puts the last entry in the place of the one that goes, as
-  [`swap_remove`](vector.md) does. So the same steps give the same order on every machine
+  [`swap_remove`](vec.md) does. So the same steps give the same order on every machine
   and in every run.
 - **Hashes.** The low bits of a hash need not be good: the map mixes all of them. A number
   may be its own hash, and [`hash.text`](hash.md) is one for texts. Anyone who knows the
@@ -107,16 +107,16 @@ its `remove` gives the item back.
   a [new text](../../../tests/next/hash_maps/literal.lyr). The map cannot change
   [while it is in use](../../../tests/next/hash_maps/kept.lyr), and a map behind a `ref`
   [cannot change at all](../../../tests/next/hash_maps/shared.lyr).
-- **Storage.** The entries stand one behind the other in a vector, with 32 bits of the hash
-  beside each. A second vector has the slots, 8 bytes for each, a power of two of them, of
+- **Storage.** The entries stand one behind the other in a vec, with 32 bits of the hash
+  beside each. A second vec has the slots, 8 bytes for each, a power of two of them, of
   which a quarter or more stays free. Both grow to twice their size. Nothing gives storage
   back before the map ends.
 - **Refused storage.** `insert`, `update`, `push` and `reserve` fail with `oom` where the provider
   refuses. The [map has what it had](../../../tests/next/hash_maps/refused.lyr), and the new
   key and value are gone. A key gets a group only together with
   [its first item](../../../tests/next/hash_maps/groups_refused.lyr).
-- **What a value may be.** Anything that a [vector](../../elaborate/vectors.md) takes from a
-  generic function: numbers, texts, boxes, records, vectors and
+- **What a value may be.** Anything that a [vec](../../elaborate/vecs.md) takes from a
+  generic function: numbers, texts, boxes, records, vecs and
   [other maps](../../../tests/next/hash_maps/nested.lyr). The storage of a value has to
   last as long as the map, so `push` takes no provider of an arena that
   [ends before it](../../../tests/next/hash_maps/groups_short.lyr).

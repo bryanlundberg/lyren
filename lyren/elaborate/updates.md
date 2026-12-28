@@ -43,16 +43,16 @@ error, and one of any other name an ownership error.
   name each of them. So `f xs[i].y` lends one field of an element, `f p.xs[i]` an
   element of a field and `f xs[0][i]` one of an element. `xs[i].x` and `xs[j].y` are
   never the same place, and `xs[i].y` may lie in `xs[1]`. What stands behind a second
-  index is not told apart. An element of a [vector](vectors.md) is lent likewise.
+  index is not told apart. An element of a [vec](vecs.md) is lent likewise.
   No type tells the length of one in a field, so there the numerals below 4096 have places
   of their own, and `f p.xs[4096]` is unsupported.
 - `xs[i].y := e;` writes a field of an element, where `f xs[i].y` could take it. The index
-  runs before `e`, as in `xs[i] := e;`. In a vector the field is lent until the write is
+  runs before `e`, as in `xs[i] := e;`. In a vec the field is lent until the write is
   done, so `e` may read `xs` and may not push to it, take an element out or write the
   same field. `e` may exchange elements and parts of them, also the same field, as in
   `xs[i].y := mem.replace xs[i].y e;`, since that changes no length and moves no element.
   An exchange of `xs` itself, and one in a function value, is an ownership error there.
-- `v[i].ys[j] := e;` writes one element of an array in an element of a vector `v` and
+- `v[i].ys[j] := e;` writes one element of an array in an element of a vec `v` and
   lends that place in the same way. Behind two indices `e` may exchange nothing of `v`,
   which is an ownership error, as it might replace `ys`. `v[i].g[j][k] := e;` is
   unsupported `region`, since the checker does not tell places behind three indices
@@ -197,7 +197,7 @@ let take : mut (option (box u32)) -> option (box u32) / state :=
   `¬(i = j)`, or nothing for `xs[i]` and `xs[i + 1]` below the end. The two loans count
   as one of the whole array until the call ends, so a loan of any element meets them.
   Without a proof the call is unsupported, and it is an ownership error where the prover
-  shows that they are equal. So it is for the elements of a vector, for
+  shows that they are equal. So it is for the elements of a vec, for
   `mem.swap ps[i].x ps[j].x` and for any two [paths](paths.lyr) that differ in one index
   alone. No other function takes two such elements yet.
 - The new contents may not lie in an arena that ends before the place, also where a
@@ -210,7 +210,7 @@ let take : mut (option (box u32)) -> option (box u32) / state :=
   it holds no loan and no function, and that it holds none of the other contents above.
   The notes go to each use of `take`, also through other functions, and a use with such a
   type is unsupported `region`. It may stand for the elements too, so a function of type
-  `u32 -> u32 -> mut (vector a) -> () / state` may do `mem.swap xs[i] xs[j]`.
+  `u32 -> u32 -> mut (vec a) -> () / state` may do `mem.swap xs[i] xs[j]`.
 - Unsupported are an owner in a field, either name without both arguments, and
   `mem.take`, whose signature has the effect of making the default.
 

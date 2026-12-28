@@ -80,8 +80,8 @@ Each case changes one thing next to a scenario row.
 | [closures_deep](cases/closures_deep.lyr) | closures_within | With six clause values they need the second reading too. |
 | [sums_deep](cases/sums_deep.lyr) | nesting_deep | So do five whose calls stand eight sums deep. |
 | [records_deep](cases/records_deep.lyr) | nesting_deep | So do four whose calls stand five records deep. |
-| [pushes_deep](cases/pushes_deep.lyr) | nesting | So do eight, seven of them in a sum in the element of a `vector.push`. The second reading finds that such a call is unsupported. |
-| [lengths_deep](cases/lengths_deep.lyr) | nesting | Six, five of them below the length of two vectors, need the second reading and are accepted. |
+| [pushes_deep](cases/pushes_deep.lyr) | nesting | So do eight, seven of them in a sum in the element of a `vec.push`. The second reading finds that such a call is unsupported. |
+| [lengths_deep](cases/lengths_deep.lyr) | nesting | Six, five of them below the length of two vecs, need the second reading and are accepted. |
 | [pure_closure](cases/pure_closure.lyr) | hidden | A pure clause handed to `apply` keeps the guard pure and runs. |
 | [impure_argument](cases/impure_argument.lyr) | poly | A logging predicate cannot stand where an input expects a pure one. |
 | [bound_variable](cases/bound_variable.lyr) | open | An effect variable does not fit a declared `log` bound. |

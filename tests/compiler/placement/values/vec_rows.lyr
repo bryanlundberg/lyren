@@ -1,0 +1,103 @@
+// Rows that own texts and nothing else lie in the buffer word by word, so the machine of
+// a test, which has 256 texts, stops soon if an element keeps one or ends one twice.
+let env.core.array.(slice, vec)
+let env.core.effect.(diverge, fail, state)
+let env.core.mem.(alloc, arena, mem, mut, ref)
+let env.core.num.(u32)
+let env.core.option.(none, option, some)
+let env.core.result.(err, ok)
+let env.core.text.(str, string)
+
+let row := (
+  name : string,
+  age  : u32,
+  note : option string,
+)
+
+let size : ref string -> u32 :=
+  | t -> str.len (string.view t)
+
+let noted : ref (option string) -> u32 :=
+  | none   -> 0
+  | some t -> size t
+
+let made : u32 -> row :=
+  | n -> row (name := "g${n}", age := n, note := some "of ${n}")
+
+let rename : u32 -> mut string -> () / state :=
+  | n t -> (
+    t := "new${n}";
+  )
+
+let older : mut row -> () / state :=
+  | x -> (
+    x.name := "old";
+    x.age := x.age + 1;
+  )
+
+// The arena serves the capacities 1 and 2, so the third row comes back.
+let turn : u32 -> mut (vec row) -> u32 / alloc, state, diverge, fail :=
+  | n xs -> (
+    vec.push (made n) xs;
+    vec.push (made n) xs;
+    vec.push (made n) xs;
+    let back := match vec.push (made n) xs with
+      | ok _       -> 0
+      | err (x, _) -> size x.name;
+    rename n xs[0].name;
+    older xs[1];
+    mem.swap xs[0] xs[1];
+    xs[0].note := none;
+    xs[0].note := some "tea ${n}";
+    let old  := mem.replace xs[1] (made (n + 1));
+    let part := mem.replace xs[1].name "x${n}";
+    let read := size xs[1].name + size xs[1].name + noted xs[0].note + xs[0].age;
+    let last := match vec.pop xs with
+      | none   -> 0
+      | some x -> size x.name + noted x.note;
+    xs[0] := made n;
+    let seen := ages (vec.view xs) 0 0;
+    vec.pop xs;
+    let sizes := back + size old.name * 10 + size part * 100;
+    sizes + read * 1000 + last * 100000 + seen * 1000000
+  )
+
+let ages : ref (slice row) -> u32 -> u32 -> u32 / diverge :=
+  | xs i sum when i < slice.len xs -> ages xs (i + 1) (sum + xs[i].age)
+  | _ _ sum -> sum
+
+let turns : u32 -> u32 -> mut (vec row) -> u32 / alloc, state, diverge, fail :=
+  | 0 sum _  -> sum
+  | n sum xs -> (
+    let more := turn n xs;
+    turns (n - 1) (sum + more) xs
+  )
+
+// Each vec of 100 rows holds 200 texts and ends them before the next one begins.
+let crowd : u32 -> u32 / alloc, state, diverge, fail :=
+  | n -> (
+    let r  := arena 255;
+    let xs := mut (vec.empty_in r ());
+    fill n xs;
+    vec.len xs
+  )
+
+let fill : u32 -> mut (vec row) -> () / alloc, state, diverge, fail :=
+  | 0 _  -> ()
+  | n xs -> (
+    vec.push (made n) xs;
+    fill (n - 1) xs
+  )
+
+let main :=
+  | () -> (
+    let crowds := crowd 100 + crowd 100 + crowd 100;
+    let r      := arena 3;
+    let xs     := mut (vec.empty_in r ());
+    let one    := turn 5 xs;
+    let many   := turns 300 0 xs;
+    vec.push (made 6) xs;
+    vec.push (made 7) xs;
+    let last := size xs[0].name + size xs[1].name;
+    (one, many, last, crowds)
+  )

@@ -17,7 +17,7 @@ let first_or : u32 -> option (box u32) -> box u32 / alloc, fail oom :=
 
 - **Value.** The words are those of any other option or result: a tag, what it carries
   and zeros. Making one asks for no storage. It may carry a sum in a slot, a box, a
-  cell, an array, a vector, or a tuple, a record, an option or a result that holds
+  cell, an array, a vec, or a tuple, a record, an option or a result that holds
   some of these, in 40 words at most.
 - **Owner.** Such a value moves as a box does. One entry of the unwind stack stands for
   all of it. While a constructor's words wait, as in `some (box 1)`, the entry of the
@@ -41,13 +41,13 @@ let first_or : u32 -> option (box u32) -> box u32 / alloc, fail oom :=
   keeps the scalar’s place behind its tag. A literal pattern reads that place, and a
   name binds it so a write reaches the caller. An exclusive loan of an owner in an
   option, and a loan of an owner in a result or a product, are unsupported.
-- **Vectors.** `vector.pop xs` of an element that owns something gives `some` with the
-  element, which the vector has forgotten. `vector.push x xs` gives `err (x, oom)` with
+- **Vecs.** `vec.pop xs` of an element that owns something gives `some` with the
+  element, which the vec has forgotten. `vec.push x xs` gives `err (x, oom)` with
   the element where the provider refuses.
 - **Cells.** `cell e` keeps such a value, or a tuple or a record with owners, in a block
-  as a vector keeps its elements. The block is storage of the machine and no request to
+  as a vec keeps its elements. The block is storage of the machine and no request to
   a provider. `cell.set` drops the old value there, and `cell.replace` gives it back.
-- **Boxes.** `box e` keeps such a value, a tuple, a record, an array, a cell or a vector
+- **Boxes.** `box e` keeps such a value, a tuple, a record, an array, a cell or a vec
   as a field of a [sum](sums.md) does: more than two words, or a value that is no slot and owns
   something, lie in a block that the slot names. The box is one request, as chapter 25
   asks, and its drop drops what the block holds.
@@ -88,7 +88,7 @@ let take : mut (option (box u32)) -> option (box u32) / state :=
   whose body moves the local takes the value when it is made.
 
 An option in a field of a [product in a place](owners.md#places) is replaced and lent in
-the same way. So is one in an element of a [vector](vectors.md), as `mem.replace
+the same way. So is one in an element of a [vec](vecs.md), as `mem.replace
 xs[i].o none`.
 
 ## Not yet

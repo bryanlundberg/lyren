@@ -174,9 +174,9 @@ count at its third pull, and a take of two from a long span. fold:
 appending digits gives 132 for 3, 2 and 123 for 2, 3, a subtraction
 below zero fails at item 2, an empty region keeps the initial 10, and
 4294967295 is the last total that fits before the next step fails.
-push: a pop makes room for the next push, popping an empty vector
+push: a pop makes room for the next push, popping an empty vec
 reports it, a 4-byte region has capacity zero and returns its first
-item, and a 3-byte one holds no vector. split: indices 0 and 1, index 4
+item, and a 3-byte one holds no vec. split: indices 0 and 1, index 4
 refused, a suffix split again from its own start, a get inside and past
 it, and an empty slice split at 0. zip: an empty left ends without
 polling right, an overflow on the left stops before right, and two

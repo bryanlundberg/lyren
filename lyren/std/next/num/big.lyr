@@ -5,7 +5,7 @@
 // parts. Each function makes new numbers and changes none. All of them lend their
 // inputs.
 let env.core.arith.(div, saturating)
-let env.core.array.(slice, vector)
+let env.core.array.(slice, vec)
 let env.core.bool.(bool, decide_bool, false, true)
 let env.core.effect.(fail)
 let env.core.failure.(oom, zero_divisor)
@@ -24,7 +24,7 @@ let env.std.num.u128.(joined, negative, positive, sign, size, turned)
 
 let {pub} big := (
   side   : sign,
-  digits : vector u64,
+  digits : vec u64,
 )
 
 let {pub} of : i64 -> big / alloc, fail oom :=
@@ -35,16 +35,16 @@ let {pub} of_u64 : u64 -> big / alloc, fail oom :=
   | n -> big (side := positive, digits := limbs.single n)
 
 let {pub} copy : ref big -> big / alloc, fail oom :=
-  | x -> signed x.side (limbs.copied (vector.view x.digits))
+  | x -> signed x.side (limbs.copied (vec.view x.digits))
 
 // A 0 is never negative.
-let signed : sign -> vector u64 -> big :=
-  | side digits -> match vector.len digits with
+let signed : sign -> vec u64 -> big :=
+  | side digits -> match vec.len digits with
     | 0 -> big (side := positive, digits := digits)
     | _ -> big (side := side,     digits := digits)
 
 let {pub} is_zero : ref big -> bool :=
-  | x -> decide_bool (vector.len x.digits = 0)
+  | x -> decide_bool (vec.len x.digits = 0)
 
 // What x is to y.
 let {pub} order : ref big -> ref big -> cmp.ordering :=
@@ -55,15 +55,15 @@ let {pub} order : ref big -> ref big -> cmp.ordering :=
     | (negative, positive) -> cmp.less
 
 let sizes : ref big -> ref big -> cmp.ordering :=
-  | x y -> limbs.order (vector.view x.digits) (vector.view y.digits)
+  | x y -> limbs.order (vec.view x.digits) (vec.view y.digits)
 
 // 0 - x.
 let {pub} negated : ref big -> big / alloc, fail oom :=
-  | x -> signed (turned x.side) (limbs.copied (vector.view x.digits))
+  | x -> signed (turned x.side) (limbs.copied (vec.view x.digits))
 
 // x without its sign.
 let {pub} absolute : ref big -> big / alloc, fail oom :=
-  | x -> signed positive (limbs.copied (vector.view x.digits))
+  | x -> signed positive (limbs.copied (vec.view x.digits))
 
 let {pub} plus : ref big -> ref big -> big / alloc, fail oom :=
   | y x -> added y.side y x
@@ -74,8 +74,8 @@ let {pub} less : ref big -> ref big -> big / alloc, fail oom :=
 // x + y, where side takes the place of the sign of y.
 let added : sign -> ref big -> ref big -> big / alloc, fail oom :=
   | side y x -> (
-    let xs := vector.view x.digits;
-    let ys := vector.view y.digits;
+    let xs := vec.view x.digits;
+    let ys := vec.view y.digits;
     match (joined side x.side, limbs.order xs ys) with
       | (positive, _) -> signed side (limbs.plus ys xs)
       | (_, cmp.less) -> signed side (limbs.less xs ys)
@@ -84,8 +84,7 @@ let added : sign -> ref big -> ref big -> big / alloc, fail oom :=
 
 let {pub} times : ref big -> ref big -> big / alloc, fail oom :=
   | y x ->
-    limbs.times (vector.view y.digits) (vector.view x.digits)
-      |> signed (joined y.side x.side)
+    limbs.times (vec.view y.digits) (vec.view x.digits) |> signed (joined y.side x.side)
 
 // Both parts of a division: x = whole * y + rest.
 let {pub} division := (
@@ -110,7 +109,7 @@ let {pub} cut : ref big -> ref big -> division / alloc, fail oom, fail zero_divi
   | y x -> match is_zero y with
     | true  -> fail (zero_divisor ())
     | false -> (
-      let made := limbs.over (vector.view y.digits) (vector.view x.digits);
+      let made := limbs.over (vec.view y.digits) (vec.view x.digits);
       division (
         whole := signed (joined y.side x.side) made.whole,
         rest  := signed x.side made.rest
@@ -122,7 +121,7 @@ let {pub} power : u32 -> ref big -> big / alloc, fail oom :=
   | 0 _ -> of 1
   | n x -> (
     let half   := power (n >> 1) x;
-    let square := signed positive (limbs.square (vector.view half.digits));
+    let square := signed positive (limbs.square (vec.view half.digits));
     match n & 1 with
       | 0 -> square
       | _ -> square |> times x
@@ -136,11 +135,11 @@ let {pub} power_in :
     | (negative, _)    -> none
     | (positive, true) -> fail (zero_divisor ())
     | _ -> (
-      let count := vector.view n.digits;
+      let count := vec.view n.digits;
       let side  := match limbs.digit 0 count & 1 with
         | 0 -> positive
         | _ -> x.side;
-      let size  := raised_in (vector.view m.digits) count (vector.view x.digits);
+      let size  := raised_in (vec.view m.digits) count (vec.view x.digits);
       let split := signed side size |> over m;
       some split.rest
     )
@@ -150,18 +149,18 @@ let shelf := arena 4294967295
 
 // The bits of n are taken in groups. Each group costs as many squares as it has bits,
 // but only one product, with the power of x in the table that its bits name.
-let raised_in : slice u64 -> slice u64 -> slice u64 -> vector u64 / alloc, fail oom :=
+let raised_in : slice u64 -> slice u64 -> slice u64 -> vec u64 / alloc, fail oom :=
   | m n x -> (
     let (k, count) := groups (limbs.width n) (slice.len m);
     let one   := limbs.single 1;
-    let start := (vector.view one) |> rest_in m;
+    let start := (vec.view one) |> rest_in m;
     let first := x |> rest_in m;
     match k with
-      | 1 -> by_bits count m n (vector.view first) start
+      | 1 -> by_bits count m n (vec.view first) start
       | _ -> (
-        let table := mut (vector.empty_in shelf ());
-        limbs.keep (limbs.copied (vector.view first)) table;
-        add_powers ((u32 1 << (k & 7)) - 2) m (vector.view first) table;
+        let table := mut (vec.empty_in shelf ());
+        limbs.keep (limbs.copied (vec.view first)) table;
+        add_powers ((u32 1 << (k & 7)) - 2) m (vec.view first) table;
         by_groups count k m n table start
       )
   )
@@ -187,7 +186,7 @@ let fitting : u32 -> u32 -> u32 :=
   | k size when 1 < k ∧ u32 65536 >> (k & 31) < size -> fitting (k - 1) size
   | k _ -> k
 
-let rest_in : slice u64 -> slice u64 -> vector u64 / alloc, fail oom :=
+let rest_in : slice u64 -> slice u64 -> vec u64 / alloc, fail oom :=
   | m x -> (
     let made := x |> limbs.over m;
     made.rest
@@ -195,87 +194,85 @@ let rest_in : slice u64 -> slice u64 -> vector u64 / alloc, fail oom :=
 
 // A one-bit window uses the reduced base directly without building a table.
 let by_bits :
-  u32 -> slice u64 -> slice u64 -> slice u64 -> vector u64 ->
-    vector u64 / alloc, fail oom :=
+  u32 -> slice u64 -> slice u64 -> slice u64 -> vec u64 -> vec u64 / alloc, fail oom :=
   | 0 _ _ _ made -> made
   | n m count base made ->
     by_bits (n - 1) m count base (made |> with_bit (n - 1) m count base)
 
 let with_bit :
-  u32 -> slice u64 -> slice u64 -> slice u64 -> vector u64 ->
-    vector u64 / alloc, fail oom :=
+  u32 -> slice u64 -> slice u64 -> slice u64 -> vec u64 -> vec u64 / alloc, fail oom :=
   | n m count base made -> (
     let up := squared_in 1 m made;
     match limbs.bits n count & 1 with
       | 0 -> up
       | _ -> (
-        let more := vector.view up |> limbs.times base;
-        vector.view more |> rest_in m
+        let more := vec.view up |> limbs.times base;
+        vec.view more |> rest_in m
       )
   )
 
 // Put n more powers of x behind the last one. None has more digits than it needs.
 let add_powers :
-  u32 -> slice u64 -> slice u64 -> mut {r} (vector (vector u64)) ->
+  u32 -> slice u64 -> slice u64 -> mut {r} (vec (vec u64)) ->
     () / alloc, fail oom, state r :=
-  | n m x table when 0 < n ∧ 0 < vector.len table -> (
-    let more := vector.view table[vector.len table - 1] |> limbs.times x;
-    limbs.keep (vector.view more |> rest_in m) table;
+  | n m x table when 0 < n ∧ 0 < vec.len table -> (
+    let more := vec.view table[vec.len table - 1] |> limbs.times x;
+    limbs.keep (vec.view more |> rest_in m) table;
     add_powers (n - 1) m x table
   )
   | _ _ _ _ -> ()
 
 // The n lowest groups, where made is what the higher ones gave.
 let by_groups :
-  u32 -> u32 -> slice u64 -> slice u64 -> ref (vector (vector u64)) -> vector u64 ->
-    vector u64 / alloc, fail oom :=
+  u32 -> u32 -> slice u64 -> slice u64 -> ref (vec (vec u64)) -> vec u64 ->
+    vec u64 / alloc, fail oom :=
   | 0 _ _ _ _ made -> made
   | n k m count table made ->
     by_groups (n - 1) k m count table (made |> with_group (n - 1) k m count table)
 
 let with_group :
-  u32 -> u32 -> slice u64 -> slice u64 -> ref (vector (vector u64)) -> vector u64 ->
-    vector u64 / alloc, fail oom :=
+  u32 -> u32 -> slice u64 -> slice u64 -> ref (vec (vec u64)) -> vec u64 ->
+    vec u64 / alloc, fail oom :=
   | n k m count table made -> (
     let up := squared_in k m made;
     match u32 (limbs.bits (n * k) count & 63) & (u32 1 << (k & 7)) - 1 with
-      | i when 0 < i ∧ i - 1 < vector.len table -> (
-        let more := vector.view up |> limbs.times (vector.view table[i - 1]);
-        vector.view more |> rest_in m
+      | i when 0 < i ∧ i - 1 < vec.len table -> (
+        let more := vec.view up |> limbs.times (vec.view table[i - 1]);
+        vec.view more |> rest_in m
       )
-      | _                                       -> up
+      | _                                    -> up
   )
 
-let squared_in : u32 -> slice u64 -> vector u64 -> vector u64 / alloc, fail oom :=
+let squared_in : u32 -> slice u64 -> vec u64 -> vec u64 / alloc, fail oom :=
   | 0 _ x -> x
   | n m x -> (
-    let square := limbs.square (vector.view x);
-    squared_in (n - 1) m (vector.view square |> rest_in m)
+    let square := limbs.square (vec.view x);
+    squared_in (n - 1) m (vec.view square |> rest_in m)
   )
 
 // The greatest number that divides both. That of 0 and 0 is 0.
 let {pub} gcd : ref big -> ref big -> big / alloc, fail oom :=
-  | y x -> signed positive (limbs.gcd (vector.view y.digits) (vector.view x.digits))
+  | y x -> signed positive (limbs.gcd (vec.view y.digits) (vec.view x.digits))
 
 // The greatest r with r * r at most x, or none below 0.
 let {pub} root : ref big -> option big / alloc, fail oom :=
   | x -> match x.side with
     | negative -> none
-    | positive -> some (signed positive (limbs.root (vector.view x.digits)))
+    | positive -> some (signed positive (limbs.root (vec.view x.digits)))
 
 // How many bits x needs without its sign. 0 needs none.
 let {pub} width : ref big -> u32 :=
-  | x -> limbs.width (vector.view x.digits)
+  | x -> limbs.width (vec.view x.digits)
 
 // x * 2^n.
 let {pub} doubled : u32 -> ref big -> big / alloc, fail oom :=
-  | n x -> signed x.side (limbs.raised n (vector.view x.digits))
+  | n x -> signed x.side (limbs.raised n (vec.view x.digits))
 
 // x / 2^n rounded down, as over does.
 let {pub} halved : u32 -> ref big -> big / alloc, fail oom :=
   | n x -> (
-    let made := signed x.side (limbs.lowered n (vector.view x.digits));
-    match (x.side, limbs.has_below n (vector.view x.digits)) with
+    let made := signed x.side (limbs.lowered n (vec.view x.digits));
+    match (x.side, limbs.has_below n (vec.view x.digits)) with
       | (negative, true) -> (
         let one := of 1;
         made |> less one
@@ -285,20 +282,20 @@ let {pub} halved : u32 -> ref big -> big / alloc, fail oom :=
 
 // The same number in 64 bits, if it has room there.
 let {pub} to_i64 : ref big -> option i64 :=
-  | x -> match vector.len x.digits < 2 with
-    | true  -> u128.signed x.side (u128 (limbs.digit 0 (vector.view x.digits)))
+  | x -> match vec.len x.digits < 2 with
+    | true  -> u128.signed x.side (u128 (limbs.digit 0 (vec.view x.digits)))
     | false -> none
 
 let {pub} to_u64 : ref big -> option u64 :=
-  | x -> match (x.side, vector.len x.digits < 2) with
-    | (positive, true) -> some (limbs.digit 0 (vector.view x.digits))
+  | x -> match (x.side, vec.len x.digits < 2) with
+    | (positive, true) -> some (limbs.digit 0 (vec.view x.digits))
     | _                -> none
 
 // The nearest f64, which is infinite past the greatest one.
 let {pub} near : ref big -> f64 :=
   | x -> match x.side with
-    | positive -> near_size (vector.view x.digits)
-    | negative -> 0 - near_size (vector.view x.digits)
+    | positive -> near_size (vec.view x.digits)
+    | negative -> 0 - near_size (vec.view x.digits)
 
 // The highest 63 bits decide with one more, which says whether any other bit is 1.
 let near_size : slice u64 -> f64 :=
@@ -323,7 +320,7 @@ let {pub} parse_in : base -> str -> result big problem / alloc, fail oom :=
     | some 43 -> parsed positive (numerals.read base 1 text)
     | _       -> parsed positive (numerals.read base 0 text)
 
-let parsed : sign -> result (vector u64) problem -> result big problem :=
+let parsed : sign -> result (vec u64) problem -> result big problem :=
   | side (ok digits) -> ok (signed side digits)
   | _ (err what)     -> err what
 
@@ -332,7 +329,7 @@ let {pub} shown : ref big -> string / alloc, fail oom :=
 
 let {pub} shown_in : base -> ref big -> string / alloc, fail oom :=
   | base x -> (
-    let size := numerals.shown base (vector.view x.digits);
+    let size := numerals.shown base (vec.view x.digits);
     match x.side with
       | positive -> size
       | negative -> "-${size}"

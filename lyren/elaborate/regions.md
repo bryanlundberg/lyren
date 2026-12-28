@@ -1,13 +1,13 @@
 # Storage regions in the next-dialect checker
 
 What the [checker](README.md) asks of arenas, beside the
-[other rules](rules.md). A box or a [vector](vectors.md) may not outlive the
+[other rules](rules.md). A box or a [vec](vecs.md) may not outlive the
 arena that serves it, as
 [regions and checking](../.x/spec/25-placement.md#regions-and-checking)
-asks. Most rules apply to both boxes and vectors. These files follow an
+asks. Most rules apply to both boxes and vecs. These files follow an
 arena through the values that keep it.
 
-- [regions.lyr](regions.lyr) records in the type of a box or a vector the
+- [regions.lyr](regions.lyr) records in the type of a box or a vec the
   region that serves it, and in that of a provider where its arena ends.
 - [arenas.lyr](arenas.lyr) tells which arena a value of any other type may
   keep. The type of a function, a future, a record or a sum notes it beside
@@ -69,7 +69,7 @@ that leaves the local arena:
 - `cell.set` or `cell.replace` moves the box into a cell bound before the arena or behind an
   input's loan, also from a clause value that captured the box. The box may
   come from one arm of a match, or from a pattern that takes it out of a
-  record or a sum. `mem.replace` into such a place is unsupported. So do `vector.push` and `xs[i] := e;` with an older vector.
+  record or a sum. `mem.replace` into such a place is unsupported. So do `vec.push` and `xs[i] := e;` with an older vec.
 - `fail` raises a box of an arena made after its `attempt` began, or of one
   made in this function if no `attempt` in it handles the failure.
 - The box comes from a function that owns the arena or was given it, as `f`
@@ -77,34 +77,34 @@ that leaves the local arena:
 - The arena is that of a scope whose provider a call made, as in
   `with (alloc (mk ())) (…)`, or a field of a record that has no other field
   to keep one.
-- `vector.empty_in (arena n) ()` takes an arena that ends with the call.
+- `vec.empty_in (arena n) ()` takes an arena that ends with the call.
 - A call gives a type parameter one type, and a parameter that stands for `box`
   one region. So `pick old new` for `pick : f a -> f a -> f a` gives a box of the
   arena that ends first, see [higher kinds](declarations.md#higher-kinds).
 
 ## A write that surely escapes
 
-The type of a record, or of a vector that a write filled, does not name the region of
+The type of a record, or of a vec that a write filled, does not name the region of
 what it holds. A write of one into an older place is rejected if two things hold:
 
-- The value is built around a new box or a new vector of the arena, in tuples, records
+- The value is built around a new box or a new vec of the arena, in tuples, records
   and constructors. A name stands for the value of its `let`, or for what the last write
   put there in the same run of steps. A note in the type of a local proves nothing, as
   the local may have changed since. So `cell.set c xs` is rejected after
-  `vector.push (with (alloc s) (box 1)) xs;`, see
-  [MEM.ALLOC.151](../.x/tests/ownership/allocation/vector_regions.lyr).
+  `vec.push (with (alloc s) (box 1)) xs;`, see
+  [MEM.ALLOC.151](../.x/tests/ownership/allocation/vec_regions.lyr).
 - The place still holds it when the arena ends. An arena that a local owns ends with the
   scope of the local, so a use of the place behind that comes too late, see
-  [MEM.ALLOC.220](../.x/tests/ownership/allocation/vector_fields.lyr). The scope may only
-  lend the arena to `alloc` or to a new vector.
+  [MEM.ALLOC.220](../.x/tests/ownership/allocation/vec_fields.lyr). The scope may only
+  lend the arena to `alloc` or to a new vec.
 
 Both ask that the place, or the local, has one name. If anything else keeps a loan of
 it, or if a function value or a future captured it, a write may go through that. Then the
 write is unsupported, also where the type of the box alone names the arena, see
 [the correct programs](../../tests/compiler/judgments/regions.md).
 
-The proof speaks of every run in which the write takes place. A `vector.push` that the
-arena of the vector refuses gives the box back, so such a run is no escape, but the
+The proof speaks of every run in which the write takes place. A `vec.push` that the
+arena of the vec refuses gives the box back, so such a run is no escape, but the
 program is rejected for the others.
 
 ## Boxes returned in a product
@@ -290,7 +290,7 @@ unsupported `region`, also in some correct programs:
   `some r` and `some s`. A value of that type may be another provider than the type says,
   so no call takes it.
 - A match gives one of two functions that keep different arenas.
-- `cell.replace` gives a box or a vector back. It may lie in any arena that serves the
+- `cell.replace` gives a box or a vec back. It may lie in any arena that serves the
   cell or the new contents.
 - A call that may write, in a scope of a local arena or with a value that
   keeps one, may store a box in an older cell that it is lent or, unless it
@@ -305,9 +305,9 @@ unsupported `region`, also in some correct programs:
 - A callback whose effects a letter names, as `f : u32 -> box u32 / e`, may
   request and write. So a call of it counts as both.
 - A function that such a call takes may write, too, once the call has run it. It counts
-  if it may have captured an older cell or vector and may get storage from the call. That
+  if it may have captured an older cell or vec and may get storage from the call. That
   is so where the arena serves the call, or where an input of the function has room for a
-  box, a vector or a function, or its result leads to a cell. A declared function
+  box, a vec or a function, or its result leads to a cell. A declared function
   captured nothing, and a clause value captured what it names. What a name or a future
   captured is not known.
 - The provider around a [scope of tasks](rules.md) serves the tasks, so what
@@ -325,7 +325,7 @@ unsupported `region`, also in some correct programs:
 - A clause of a constructor, a field initializer or a recursive function
   makes an arena, or a function that makes one goes where a function type is
   expected that does not say so.
-- An arena, or a value that keeps one, goes into an older cell or vector.
+- An arena, or a value that keeps one, goes into an older cell or vec.
 - A match binds a new arena and its arms request storage and give it on. No
   chapter says when such an arena ends. The evaluator ends it with the match.
 - A task that nobody awaits may use an arena that ends in the body of its scope,

@@ -234,7 +234,7 @@ The programs beside the scenarios of the [replay](README.md).
 | [sum_input_mutual](cases/sum_input_mutual.lyr) | sum_input | So does an input that is reached through an answer of another sum. |
 | [sum_input_apart](cases/sum_input_apart.lyr) | sum_input_mutual | The same pair whose function takes a number: accepted. |
 | [sum_input_boxed](cases/sum_input_boxed.lyr) | sum_input | A box around the function does not hide its input, also beside a function that only gives the sum: unsupported. |
-| [sum_input_vector](cases/sum_input_vector.lyr) | sum_input_boxed | Neither does a vector around a function whose second input is the sum. |
+| [sum_input_vec](cases/sum_input_vec.lyr) | sum_input_boxed | Neither does a vec around a function whose second input is the sum. |
 | [sum_answer_boxed](cases/sum_answer_boxed.lyr) | sum_input_boxed | The function in the box gives the sum: accepted. |
 | [sum_input_record](cases/sum_input_record.lyr) | sum_input | Neither does a record that the unit declares: unsupported. |
 | [sum_input_argument](cases/sum_input_argument.lyr) | sum_input | The sum is the argument of another one that takes its parameter: unsupported. |
@@ -312,7 +312,7 @@ The programs beside the scenarios of the [replay](README.md).
 | [octet_later](cases/octet_later.lyr) | octet_other | What a future compares holds inside it alone. |
 | [octet_written](cases/octet_written.lyr) | octet_end | `i < slice.len b` holds for an exclusive slice, too, as long as nothing writes to the loan. |
 | [octet_lent](cases/octet_lent.lyr) | octet_written | Another function had the loan since the guard and may have replaced the slice, so its length proves nothing: an effect error at the index. |
-| [vector_below](cases/vector_below.lyr) | taken | An index of -2 ** 64 ends the read with `bounds`. Before: its lowest 64 bits, which are zero, read the first element. |
+| [vec_below](cases/vec_below.lyr) | taken | An index of -2 ** 64 ends the read with `bounds`. Before: its lowest 64 bits, which are zero, read the first element. |
 | [repeated_nonassoc](cases/repeated_nonassoc.lyr) | judgments_bad_add | `1 ⊗ 2 ⊗ 3` for a group marked `nonassoc`: an operator error at the second sign, also with a scope in front of the group. |
 | [scoped_associativity](cases/scoped_associativity.lyr) | repeated_nonassoc | `let {self} nonassoc := left` gives the word another meaning, so the unit is valid. It is unsupported and no error of the operators. |
 | [bound_associativity](cases/bound_associativity.lyr) | scoped_associativity | A top-level pattern does the same. |

@@ -30,7 +30,7 @@ If `main` gives an `exit` as [chapter 30](../.x/spec/30-execution.md#program-ent
 has it, the program prints no value. The entry ends with
 `machine_exit m outcome result` then, and the status is the one that `main` says.
 
-Join [program.lyr](program.lyr), [program_vectors.lyr](program_vectors.lyr),
+Join [program.lyr](program.lyr), [program_vecs.lyr](program_vecs.lyr),
 [program_host.lyr](program_host.lyr),
 [program_loop.lyr](program_loop.lyr), [program_ring.lyr](program_ring.lyr),
 [program_net.lyr](program_net.lyr),
@@ -40,7 +40,7 @@ Join [program.lyr](program.lyr), [program_vectors.lyr](program_vectors.lyr),
 `socket_process.lyr` and `tree_process.lyr` of the
 [native backends](../compiler/backends/native/), runtime.lyr,
 runtime_texts.lyr, runtime_integers.lyr, runtime_quotients.lyr, runtime_elements.lyr,
-runtime_vectors.lyr, runtime_turns.lyr, [runtime_counts.lyr](runtime_counts.lyr),
+runtime_vecs.lyr, runtime_turns.lyr, [runtime_counts.lyr](runtime_counts.lyr),
 runtime_utf8.lyr,
 the files of [floats.files](floats.files) if the first
 line of the program says `with floats`, those of [workers.files](workers.files) if it
@@ -102,7 +102,7 @@ them, so a task needs about 0.01 milliseconds more to start for each MiB that th
 | Room for texts and blocks | 9 MB | 158 MB | 636 MB |
 
 Each program has 256 providers. The bytes of the texts take their room from one end and
-from the other the blocks of [arrays](arrays.md), of [vectors](vectors.md#runtime), of
+from the other the blocks of [arrays](arrays.md), of [vecs](vecs.md#runtime), of
 [handlers](../elaborate/handlers.md#in-native-code) and of fields that do not fit in a
 slot. So each of the two may take what the other leaves. A full table is a limit, but a
 heap without slots is `oom`, which an `attempt` handles.
@@ -120,7 +120,7 @@ A program that comes [through Coda](#through-coda) runs as long as it likes. One
 `link` makes has the fuel of B0, five billion instructions for each MiB. After 1,280
 billion a program with 256 MiB says `Out of fuel` and has status 1. These are the
 instructions of a stack machine that reads a word from its bytes, so a loop through a
-vector can take them in some seconds.
+vec can take them in some seconds.
 
 ## Operations of the host
 
@@ -131,8 +131,8 @@ behind the built texts, and the program gets a record of it.
 What it writes is written from there without a copy, so `cat` moves each byte once.
 The room of a text comes [back](runtime.md#room-of-texts) with the end of its owner.
 `pour_file`, `pour_input`, `pour_open`, `pour_random` and `pour_peer` let
-the system write to the room of a vector, so nothing stays. Only while that is full, the
-next 64 KiB of a file go behind the built texts first, and from there to the vector.
+the system write to the room of a vec, so nothing stays. Only while that is full, the
+next 64 KiB of a file go behind the built texts first, and from there to the vec.
 
 The system reads a path and the words of a
 command from bytes of their own, for which 355,000 bytes are left. Each call takes

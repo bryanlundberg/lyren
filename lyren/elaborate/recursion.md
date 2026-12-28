@@ -111,7 +111,7 @@ positively.
   parameter at the type's own declaration: `list a` with `cons (a, list
   a)` keeps it, while `test a` with `check (a -> bool)` and an alias
   family `| a -> (a -> bool)` do not. The prelude's `option`,
-  `result`, `array`, `box`, `vector`, `future` and `lazy` keep theirs, as
+  `result`, `array`, `box`, `vec`, `future` and `lazy` keep theirs, as
   [chapter 08](../.x/spec/08-recursion.md#inductive-declarations) lists,
   so `node (array tree 2)` is a field of `tree` and `array (tree -> u8) 2`
   is none. `ref`, `mut`, `cell`, a declaration that is no
@@ -252,9 +252,9 @@ name. The filter says whether its group is total or diverges.
 - **Bounds that are inputs.** `i + 1` with `i < n` counts if the group has one
   function and each of its calls passes `n` on in its place. So does `i + 1` with
   `i < slice.len xs` or `i < str.len xs` for an input `xs` of the type `str`, `bytes`,
-  `slice t` or a `ref` to one, and with `i < vector.len xs` for a `ref (vector t)`. The
-  loan may name its region, as in `ref {r} (vector t)`. A
-  field behind a loan counts too, as in `i < vector.len p.xs`, and behind `mut` a length
+  `slice t` or a `ref` to one, and with `i < vec.len xs` for a `ref (vec t)`. The
+  loan may name its region, as in `ref {r} (vec t)`. A
+  field behind a loan counts too, as in `i < vec.len p.xs`, and behind `mut` a length
   is a bound [while nothing may change it](#behind-an-exclusive-loan). Where another call changes
   `n`, or two functions share the loop, the group is unsupported `recursion` and not
   rejected, and so is one with a numeral that is below 0, needs more than 32 bits

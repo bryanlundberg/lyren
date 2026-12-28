@@ -31,7 +31,7 @@ unsupported, detail 6, at the declaration of the operation:
 ```text
 $ lyr exec --host short.run cat.lyr
 cat.lyr:1:5  warning[N35] Not evaluated yet: unsupported operation of the host
-  | let pour_file : ref string -> mut (vector u8) -> result u32 u32 / alloc, fs.read, state
+  | let pour_file : ref string -> mut (vec u8) -> result u32 u32 / alloc, fs.read, state
   |     ^
   = help: Run it natively or on a recorded run, with --native or --host RECORD.
 ```

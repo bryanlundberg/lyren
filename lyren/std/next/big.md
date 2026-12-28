@@ -55,7 +55,7 @@ F5 = 641 * 6700417 + 0
 value ()
 ```
 
-A `big` is a sign and a vector of digits of 64 bits, the lowest one first. The last
+A `big` is a sign and a vec of digits of 64 bits, the lowest one first. The last
 digit is above 0 and 0 is positive, so equal numbers have equal parts. A `big` owns its
 digits and moves. Each function lends its inputs, changes none of them and makes a new
 number, so `let` can name what a step gives and the next steps can read it more than
@@ -110,7 +110,7 @@ n and m are the digits of 64 bits of the two inputs, the longer one first.
 The digits lie in [limbs.lyr](num/limbs.lyr), the loops over them in
 [rows.lyr](num/rows.lyr) and their texts in [numerals.lyr](num/numerals.lyr). All rows
 of digits come from one arena, which can
-[give no digit twice](../../elaborate/vectors.md). A number that ends hands its memory
+[give no digit twice](../../elaborate/vecs.md). A number that ends hands its memory
 back, but a program that made 4,294,967,295 digits in all, 34 GB of them, gets `oom` for
 the next one. Texts and the lists of powers below have arenas of their own.
 [Two programs](../../../.x/bench/std/README.md) measure long numbers beside Go and

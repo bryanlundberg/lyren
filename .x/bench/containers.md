@@ -38,11 +38,11 @@ One more was tried and left out: Coda forgets at the start of each block which w
 loaded. A pass that kept them along blocks with one way in saved less than 1 percent of the
 instructions of `sort` and nothing in the maps.
 
-## A vector in place · 2026-12-26
+## A vec in place · 2026-12-26
 
 The [programs of the library probe](std/README.md) on a virtual machine with Linux x86-64
 and four processors. Both columns run the same sources of
-[env.std.vector](../../lyren/std/next/vector.lyr). The compiler before the change is the
+[env.std.vec](../../lyren/std/next/vec.lyr). The compiler before the change is the
 one of `6306c1f5` with the two rules of the checker that these sources need, and both
 programs come out of the lifter without charges. Times are the shortest of 9 runs in turn
 and in brackets the median, with the start of the process.
@@ -61,7 +61,7 @@ Three changes make the difference, in the order of what they save:
    comparison made one. This alone halves the time of a sort.
 2. Coda [threads jumps](../../coda/graph/README.md) through a block that only asks again
    for the 0 or 1 which the way to it settles, as behind each comparison.
-3. An index that the checker proved [reads at once](../../lyren/generate/vectors.md).
+3. An index that the checker proved [reads at once](../../lyren/generate/vecs.md).
 
 With charges, as `lyr build` made its programs until now, `sort`, `search` and `sweep`
 took 5 to 8 percent longer. `stable` showed no difference beyond the noise. A program of
@@ -92,10 +92,10 @@ at other addresses than before.
 
 Four changes make the difference for `lines`:
 
-1. [`vector.append`](../../lyren/generate/vectors.md) asks for the slots of a whole slice
+1. [`vec.append`](../../lyren/generate/vecs.md) asks for the slots of a whole slice
    at once and copies its bytes in one go.
 2. Coda turns the loop of the runtime that copies bytes or words into
-   [one `copy`](../../coda/lift/README.md). That also serves texts with holes and vectors
+   [one `copy`](../../coda/lift/README.md). That also serves texts with holes and vecs
    that grow. A text of 23 MB made by `"${made}..."` took 44 ms instead of 54.
 3. A `u64` divided by a number of 16 bits or less takes [two divisions of
    words](../../lyren/generate/runtime_integers.lyr) for each word of the quotient, and
@@ -108,10 +108,10 @@ Four changes make the difference for `lines`:
 ## A row of texts in place — 2026-12-26
 
 Since `c8410fb7` a `string` owns its text, so a record with one owns something, and a
-vector kept each such element in a block of its own. The entry of a map with texts as
+vec kept each such element in a block of its own. The entry of a map with texts as
 keys is one. `valgrind` counted one more load for each look of `names`, which missed the
 second cache in 1.2 million of 3 million looks. An element whose only owners are texts now
-lies in [the buffer](../../lyren/generate/vectors.md) again.
+lies in [the buffer](../../lyren/generate/vecs.md) again.
 
 Linux x86-64, 9 runs in turn, the lowest time and in brackets the median, against
 `b347db2d`. `rows` is not in the repository. It sorts 300,000 records of a text and two
@@ -128,18 +128,18 @@ the same number of instructions to within 30. `search` took 9 percent longer and
 6, `sort` and `sweep` 2 and 4. The likely reason is that their code stands at other
 addresses.
 
-## Vectors in a vector · 2026-12-27
+## Vecs in a vec · 2026-12-27
 
 The machine and the way to measure are those of the [library probe](std/README.md).
 `groups` puts 3,000,000 numbers under 200,000 keys with
 [`hash_map.push`](../../lyren/std/next/hash_map.md), and `roads` gives 1,000,000 places a
-vector each and pushes 6,000,000 neighbors into them. The shortest of 7 runs in turn, all
+vec each and pushes 6,000,000 neighbors into them. The shortest of 7 runs in turn, all
 in one session, and the instructions that `valgrind` counts:
 
 | | `groups` (ms) | Instructions | `roads` (ms) | Instructions |
 | --- | ---: | ---: | ---: | ---: |
 | As the elements first ran | 694 | 2.22 billion | 1,431 | 2.10 billion |
-| With the first buffer in the vector | 599 | 2.16 billion | 1,160 | 1.82 billion |
+| With the first buffer in the vec | 599 | 2.16 billion | 1,160 | 1.82 billion |
 | Go, `append` to a slice in a map or a slice | 440 | | 563 | |
 | Rust, `Vec` in a `HashMap` or a `Vec` | 290 | | 593 | |
 | MoonBit, `Array` in a `HashMap` or an `Array` | 434 | | 793 | |
@@ -147,21 +147,21 @@ in one session, and the instructions that `valgrind` counts:
 Other work kept the machine busy then. In a quieter hour `roads` went from 1,191 to 975
 ms and `groups` from 545 to 513.
 
-A vector is a [block](../../lyren/generate/vectors.md#runtime) of five words, for which
-the runtime takes eight, and a second block had the elements. A vector that grows to six
+A vec is a [block](../../lyren/generate/vecs.md#runtime) of five words, for which
+the runtime takes eight, and a second block had the elements. A vec that grows to six
 of them took four such blocks, for 1, 2, 4 and 8. Now the three free words are the first
-buffer, and the next one has room for eight. So that vector takes two blocks and copies
+buffer, and the next one has room for eight. So that vec takes two blocks and copies
 its elements once. The provider still counts the slots of each capacity.
 
-What is left is one more way to the memory. A vector in a vector is the number of its
+What is left is one more way to the memory. A vec in a vec is the number of its
 block, so a push reads that number, the length in the block and the place of the buffer,
-one after another. The other three keep length and address in the outer vector. Elements
-of three words would do the same here, but then a loan of an inner vector would be a
+one after another. The other three keep length and address in the outer vec. Elements
+of three words would do the same here, but then a loan of an inner vec would be a
 place in a buffer that may move.
 
 ## A map in order in place · 2026-12-27
 
-[`env.std.sorted_map`](../../lyren/std/next/sorted_map.md) is a B-tree in three vectors.
+[`env.std.sorted_map`](../../lyren/std/next/sorted_map.md) is a B-tree in three vecs.
 The parts of [`spans`](std/README.md) in milliseconds, the shortest of 5 runs or more on
 the machine of the library probe:
 
@@ -183,7 +183,7 @@ With a walk over all keys at the end that is 959 ms in place of 1,379, and 536 f
 2. **Children beside the slots.** The children of a node were a row that the node named by
    a number, as only inner nodes have any. A search read the node for that number on each
    level. Now the child in front of the item at a slot has the same place in a second
-   vector. This takes 64 bytes more for each leaf and saves a load that waits for another.
+   vec. This takes 64 bytes more for each leaf and saves a load that waits for another.
 
 On the last of these layouts the first change alone takes 6 percent of the instructions,
 a fifth of the time of the removals and a third of that of the first keys, and the program
@@ -191,7 +191,7 @@ has 42 KB in place of 57.
 
 The checker asked for a new guard after each `nodes[i].count := n;`, although a write of a
 number in an element changes no length.
-[It keeps the guard](../../lyren/elaborate/vectors.md#proofs-about-a-length) now, as it did
+[It keeps the guard](../../lyren/elaborate/vecs.md#proofs-about-a-length) now, as it did
 for `nodes[i] := x;`.
 
 What is left is the loop that compares the key with one item after the other. See
@@ -206,7 +206,7 @@ record or down by one. In milliseconds, the shortest of 9 runs:
 | | `shelf` |
 | --- | ---: |
 | `insert` and `remove` that let neighbors trade places, one after another | 3,990 |
-| With `vector.turn` of the prelude, whose runtime moves four bytes a turn | 3,030 |
+| With `vec.turn` of the prelude, whose runtime moves four bytes a turn | 3,030 |
 | With one `copy` of Coda for each such loop, also for one that goes backward | 2,720 |
 | With lines of 32 bytes in that `copy` | 326 |
 | Go | 307 |
@@ -214,7 +214,7 @@ record or down by one. In milliseconds, the shortest of 9 runs:
 | MoonBit | 2,060 |
 
 1. **A turn.** A library can only let two items trade places, so an item that goes to the
-   front of 1,000 others made 1,000 trades with a check for each. `vector.turn` lets
+   front of 1,000 others made 1,000 trades with a check for each. `vec.turn` lets
    [two parts trade places](../../lyren/.x/spec/43-operations.md#one-interface-explicit-storage)
    at once. `rotate`, `insert`, `remove` and the merges of `sort` use it.
 2. **Copies that go backward.** The [lifter](../../coda/lift/README.md) knew a loop that
@@ -227,7 +227,7 @@ record or down by one. In milliseconds, the shortest of 9 runs:
    [take 155](../../coda/arch/x64/README.md#wide-accesses-and-ranges) wherever it stands.
 
 `split_off` and `extend` first moved one item after another, 1,000 ms for 100,000 times 1,000
-records there and back. `vector.pour` asks for the slots once and copies one block. That takes
+records there and back. `vec.pour` asks for the slots once and copies one block. That takes
 13 ms, and Rust takes 15.
 
 The other programs moved less. `stable` went from 232 ms to 188 and `letters` from 196 to 172,

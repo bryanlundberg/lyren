@@ -1,0 +1,82 @@
+// Vecs as the items of a vec: they are made in place, put in order by what they
+// hold, taken out and dropped. A grow that finds no storage leaves what was there.
+let env.std.cmp
+let env.std.cmp.(by, words)
+let env.std.vec
+
+let r := arena 1000
+
+let q := arena 20
+
+let main :=
+  | () -> (
+    let rows := mut (vec.empty_in r ());
+    vec.grow 5 (| (i : u32) -> counted (rem (i * 3) 5)) rows;
+    log "made${shown rows}";
+    vec.sort (words |> by (| (row : ref (vec u32)) -> vec.len row)) rows;
+    log "sorted${shown rows}";
+    vec.retain (| (row : ref (vec u32)) -> 0 < vec.len row) rows;
+    vec.swap 0 1 rows;
+    log "filled${shown rows}";
+    vec.look_chunks 3 (
+      | (_ : ()) (part : slice u32) -> log "${slice.len part} items"
+    ) () rows[3];
+    let gone := vec.remove 1 rows;
+    log "without one of ${size gone}${shown rows}";
+    vec.grow 2 (| _ -> vec.empty_in r ()) rows;
+    log "grown${shown rows}";
+    full ();
+    half ()
+  )
+
+let counted : u32 -> vec u32 / alloc, fail oom, state, diverge :=
+  | n -> (
+    let row := mut (vec.empty_in r ());
+    vec.grow n (| (i : u32) -> i + n) row;
+    row
+  )
+
+let shown : ref (vec (vec u32)) -> string / diverge :=
+  | rows ->
+    vec.look (
+      | (line : string) (row : ref (vec u32)) -> "${line} [${items row}]"
+    ) "" rows
+
+let items : ref (vec u32) -> string / diverge :=
+  | row -> vec.look joined "" row
+
+let joined : string -> ref u32 -> string :=
+  | line x when 0 < str.len (string.view line) -> "${line} ${x}"
+  | _ x -> "${x}"
+
+let size : option (vec u32) -> u32 :=
+  | some row -> vec.len row
+  | none     -> 0
+
+// The arena has 20 slots, which serve the capacities 1, 2, 4 and 8.
+let full : () -> () / log, alloc, state, diverge :=
+  | () -> (
+    let row := mut (vec.empty_in q ());
+    let six := with (attempt oom) (vec.grow 6 (| (i : u32) -> i) row);
+    log "six ${told six}: ${items row}";
+    let nine := with (attempt oom) (vec.grow 9 (| (i : u32) -> i) row);
+    log "nine more ${told nine}: ${items row}"
+  )
+
+// What make gave before it failed stays.
+let half : () -> () / log, alloc, fail oom, state, diverge :=
+  | () -> (
+    let row := mut (vec.empty_in r ());
+    let end := with (attempt string) (vec.grow 5 below_three row);
+    match end with
+      | ok _     -> log "five"
+      | err text -> log "${text}: ${items row}"
+  )
+
+let below_three : u32 -> u32 / fail string :=
+  | i when i < 3 -> i
+  | i            -> fail "no ${i}"
+
+let told : result () oom -> string :=
+  | ok _  -> "made"
+  | err _ -> "refused"

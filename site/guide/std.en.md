@@ -105,12 +105,12 @@ The empty fallback is convenient for fixed sample data. For user input, keep the
 
 ## Exercise — keep a valid prefix {#exercise}
 
-Back in the full dialect, a vector already holds the byte `0a`. Append the digits `0b0` with `hex.into`. There is room for another byte. Which offset will the error report? What will `hex.encode hex.lower (vector.view xs)` show afterwards?
+Back in the full dialect, a vec already holds the byte `0a`. Append the digits `0b0` with `hex.into`. There is room for another byte. Which offset will the error report? What will `hex.encode hex.lower (vec.view xs)` show afterwards?
 
 ## Solution — count completed pairs {#solution}
 
-The first pair adds `0b`. The last zero needs a digit at offset 3 of the new input. The vector now holds two bytes, so encoding it gives `0a0b`. If there is room, retrying the entire corrected input on this same vector will append a second copy of `0b`.
+The first pair adds `0b`. The last zero needs a digit at offset 3 of the new input. The vec now holds two bytes, so encoding it gives `0a0b`. If there is room, retrying the entire corrected input on this same vec will append a second copy of `0b`.
 
-Check the `vectors` function in [cases.lyr](https://github.com/ubugeeei-prod/lyren/blob/main/tests/next/encoding/hex/cases.lyr) or run `"$lyr" exec tests/next/encoding/hex/cases.lyr`. The [reader contract](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/std/next/encoding.md) explains which changes survive a failure. If the caller needs all or nothing, decode into a fresh vector and use it only on success.
+Check the `vecs` function in [cases.lyr](https://github.com/ubugeeei-prod/lyren/blob/main/tests/next/encoding/hex/cases.lyr) or run `"$lyr" exec tests/next/encoding/hex/cases.lyr`. The [reader contract](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/std/next/encoding.md) explains which changes survive a failure. If the caller needs all or nothing, decode into a fresh vec and use it only on success.
 
 Continue with [CSV and text tables](/learn/std-data/) to handle whole rows in S0. The [standard library map](/learn/library/) covers more full-dialect modules.

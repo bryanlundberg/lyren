@@ -43,7 +43,7 @@ memory is at the start.
 
 `box e` runs `e` first, so a refused request drops the value. `box.init e` asks first
 and skips `e`. The slot stays spent when `e` then fails, and a drop gives no slot back,
-as [chapter 25](../.x/spec/25-placement.md) lets an arena do. A vector asks the provider
+as [chapter 25](../.x/spec/25-placement.md) lets an arena do. A vec asks the provider
 that it was made with and never the word.
 
 A `box` may be lowered before the scope that serves it. So
@@ -66,7 +66,7 @@ takes in a constant with a second `arena` and one that holds providers in an arr
 
 What a function gives from an input or a constant is still there. Only the types are
 asked, though, so a function that makes a counter for itself and passes on a `cell`, a
-`ref`, a `mut`, a slice or a vector of providers is refused as well. A sum that names
+`ref`, a `mut`, a slice or a vec of providers is refused as well. A sum that names
 itself holds what its constructors hold, so a list of numbers holds no provider. The
 walk goes 12 types deep, counting the fields of a record or the components of a product
 as one, and takes what lies deeper to hold a provider. Small groups of sums that name
@@ -74,10 +74,10 @@ one another meet that limit too, since each `option`, `box` or product on the wa
 level. A chain of five through `option (box …)` is one case of many. A result and
 failures with more than 256 declared types between them are refused too.
 
-The checker refuses the other ways out: a vector that leaves its arena, a returned
+The checker refuses the other ways out: a vec that leaves its arena, a returned
 closure that names a local one, and a write of `arena n` into a place of the caller, as
 in `slot := arena n`, `mem.replace slot (some (arena n))`, `cell.set c (some (arena n))`
-and `vector.push (arena n) xs`. Only the checker stops these writes, since no result or
+and `vec.push (arena n) xs`. Only the checker stops these writes, since no result or
 failure shows them, and it calls three of the four `unsupported` rather than rejected.
 Once it takes one of them, the lowering has to refuse it too. The `arena_*_caller`
 attacks on [ownership](../../tests/soundness/ownership) fail on that day.

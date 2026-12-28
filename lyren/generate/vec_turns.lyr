@@ -1,0 +1,141 @@
+// vec.turn from middle to xs, chapter 43: the elements from middle up to to come before
+// those from from up to middle. The bytes of both parts trade places in the buffer, see
+// vec_turn in runtime_turns.lyr, so it does not matter what an element owns.
+//
+// It runs the three places and then lends xs.
+let env.core.bool.(false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes)
+
+let turn_vec : bytes -> bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | g b node first at -> (
+    let second  := next_sibling b first;
+    let third   := next_sibling b second;
+    let target  := next_sibling b third;
+    let ordered := match true with
+      | _ when opposite (runs_in_order g b node first target)  -> false
+      | _ when opposite (runs_in_order g b node second target) -> false
+      | _ -> runs_in_order g b node third target;
+    let _ := match ordered with
+      | true  -> 0
+      | false -> refused_turn g at;
+    let (one, from)   := lower_place g b first;
+    let (two, middle) := lower_place g b second;
+    let (three, to)   := lower_place g b third;
+    match true with
+      | _ when generation_failed g -> (0, 0)
+      | _ when one = type_never    -> (type_never, 0)
+      | _ when two = type_never    -> (type_never, 0)
+      | _ when three = type_never  -> (type_never, 0)
+      | _ -> (
+        let known := named_element g b target;
+        let (found, vec) := lend_changing g b target known;
+        let element := match generation_failed g with
+          | true  -> 0
+          | false -> vec_element g (unlent found);
+        match true with
+          | _ when generation_failed g -> (0, 0)
+          | _ when element = 0         -> not_lowered g at
+          | _ -> (
+            let _ := note_effect g;
+            let _ := reserve_wildcard g at;
+            let _ := emit_on_line g 0 "let _ := vec_turn m ";
+            let _ := emit_variable g vec;
+            let _ := emit_byte     g 32;
+            let _ := emit_decimal g (stored_bytes g element);
+            let _ := emit_byte g 32;
+            let _ := emit_operand g b from;
+            let _ := emit_byte g 32;
+            let _ := emit_operand g b middle;
+            let _ := emit_byte g 32;
+            let _ := emit_operand g b to;
+            let _ := emit_byte g 59;
+            let _ := end_vec g found vec at;
+            (type_unit, 0)
+          )
+      )
+  )
+
+let refused_turn : bytes -> u32 -> u32 :=
+  | g at -> (
+    let _ := not_lowered g at;
+    0
+  )
+
+let lower_place : bytes -> bytes -> u32 -> (u32, u32) :=
+  | g b node -> match generation_failed g with
+    | true  -> (0, 0)
+    | false -> (
+      let _ := expect g b node type_word;
+      let (ty, place) := lower g b node;
+      let _ := match true with
+        | _ when generation_failed g -> 0
+        | _ when ty = type_never     -> 0
+        | _                          -> checked_type g b node ty type_word;
+      (ty, place)
+    )
+
+// How many bytes of the buffer one element takes.
+let stored_bytes : bytes -> u32 -> u32 :=
+  | g element -> match packed_bytes g element with
+    | 0 -> stored_words g element * 4
+    | _ -> packed_bytes g element
+
+// vec.pour n ys xs runs n and lends ys and then xs. The bytes of the elements behind the
+// first n move to the end of xs at once, see vec_pour. The result is ok () or err oom,
+// and its tag tells which.
+let pour_vec : bytes -> bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | g b node first at -> (
+    let unused  := discarded_node g = node;
+    let source  := next_sibling b first;
+    let target  := next_sibling b source;
+    let ordered := match runs_in_order g b node first target with
+      | true  -> runs_in_order g b node source target
+      | false -> false;
+    let _ := match ordered with
+      | true  -> 0
+      | false -> refused_turn g at;
+    let (one, from) := lower_place g b first;
+    match true with
+      | _ when generation_failed g -> (0, 0)
+      | _ when one = type_never    -> (type_never, 0)
+      | _ -> (
+        let known := named_element g b source;
+        let meant := match known with
+          | 0 -> named_element g b target
+          | _ -> known;
+        let _ := meet_vec g b source (vec_type g meant at);
+        let _ := meet_vec g b target (vec_type g meant at);
+        let (left,  ys) := lend_changing g b source meant;
+        let (right, xs) := match generation_failed g with
+          | true  -> (0, 0)
+          | false -> lend_changing g b target meant;
+        let element := match generation_failed g with
+          | true  -> 0
+          | false -> vec_element g (unlent left);
+        match true with
+          | _ when generation_failed g -> (0, 0)
+          | _ when element = 0         -> not_lowered g at
+          | _ -> (
+            let _   := note_effect g;
+            let _   := note_first g 72 at;
+            let tag := fresh_variable g at;
+            let _   := emit_binding  g tag;
+            let _   := emit_text     g "vec_pour m ";
+            let _   := emit_variable g ys;
+            let _   := emit_byte     g 32;
+            let _   := emit_decimal g (stored_bytes g element);
+            let _   := emit_byte g 32;
+            let _   := emit_operand g b from;
+            let _   := emit_byte     g 32;
+            let _   := emit_variable g xs;
+            let _   := emit_byte     g 59;
+            let _   := end_vec g left  ys at;
+            let _   := end_vec g right xs at;
+            match unused with
+              | true  -> (type_unit, 0)
+              | false ->
+                (outcome_type g type_unit type_oom lacking_expression at, tag)
+          )
+      )
+  )

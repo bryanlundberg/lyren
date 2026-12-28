@@ -77,7 +77,7 @@ value ()
   `string.view`.
 
 `add` copies the bytes in one go, through
-[`vector.append`](../../elaborate/vectors.md), and the room at least doubles when it is
+[`vec.append`](../../elaborate/vecs.md), and the room at least doubles when it is
 full. So the moves to a larger room copy less than twice the final text, all together.
 `truncate` and `clear` write a new length alone. `view` and `text` read the text once to
 see that it is UTF-8, about 0.1 ms for a million bytes of ASCII and 1 ms for one of

@@ -80,8 +80,8 @@ A `match` or a `let` pattern on an element leaves it where it is, so it lends th
 or copies an element that owns nothing.
 An element `p.x[i].y` is such a part, and the walk reads its indices too. The first
 element where the clause is made tells for all, so nothing is told of an empty array or
-vector. `vector.push` consumes what it adds and lends the vector, and the other operations
-on a vector lend it.
+vec. `vec.push` consumes what it adds and lends the vec, and the other operations
+on a vec lend it.
 Any other use of a part leaves the use untold. That callee
 must be the one the body calls at run time: no local or capture of the
 maker, no input of the clause value and no pattern of the body before that use
@@ -95,7 +95,7 @@ Any other argument that may show the loan, as `view r` in
 `(| () -> left (view r) h)`, a loan that the call writes in braces and a
 name that a pattern of the body binds leave the use untold. A name that the checker
 [marks as lent](ownership.md), for reading or for writing, needs none of that, as `xs` in
-`(| () -> vector.push 6 (id xs))`. The walk goes past
+`(| () -> vec.push 6 (id xs))`. The walk goes past
 a local of the body, as `n` in `(| () -> (let n := size h; n + 1))`,
 unless its name is a declaration's or `cell`. A local with the owner's name hides it from
 the next statement of its scope on. It goes past any
@@ -122,7 +122,7 @@ from uses of the place, so such a clause value is unsupported 5.
   name for a loan of an element counts like the owner, since both end together. An element of
   an array counts if every index is a numeral, and the element that it names tells whether
   it owns something, since `none` may stand beside a `some` with a box. With any other
-  index, and for an element of a vector, the capture keeps the view, as the checker has it. That copy is the
+  index, and for an element of a vec, the capture keeps the view, as the checker has it. That copy is the
   copy that chapter 28 asks for where a borrowed capture would escape.
   A slice and a loan of a whole array keep their view in any case. Neither owns what it
   shows, and the records of the elements stay after the array has gone, so a run gives

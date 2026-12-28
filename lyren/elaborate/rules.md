@@ -101,7 +101,7 @@ have the rules for [guards and patterns](guards.md) and for
   `x` of type `t`, [counted like `x @ 1`](usages.md#an-input-that-is-used-once).
   Unsupported are duties in fields, sums, captures or partial applications, nested
   duties, pauses with a duty, other matches or projections, a duty from `main`, a loan
-  for `ref t` and `linear` of a loan, function, letter or value holding a box or vector.
+  for `ref t` and `linear` of a loan, function, letter or value holding a box or vec.
   `e` cannot see the new binding, so `let x := x;` names an unknown `x`
   unless an outer one exists. `let n : u8 := 3;` checks the value against
   the written type first, so `256` there is a type error at the numeral.
@@ -270,7 +270,7 @@ have the rules for [guards and patterns](guards.md) and for
   by [chapter 15](../.x/spec/15-numeric.md#floating-semantics) `x * y + z` is rounded
   once. One operand has to show the type: `fma 2.0 3.0 z` takes that of `z`. Three
   numerals are unsupported, whatever the call is checked against, and so are integers,
-  vectors, a call without exactly three operands and `fma` as a value. A local or a
+  vecs, a call without exactly three operands and `fma` as a value. A local or a
   declaration may take the name. In `z |> fma x y` the input is `z`. The
   [evaluator](../interpret/floats.md#operators) runs every format.
 - **Comparisons of floating numbers.** `ieee.equal x y` and `bits.equal x y`
@@ -449,12 +449,12 @@ have the rules for [guards and patterns](guards.md) and for
   [slice.at](slices.md#an-element-that-is-there) takes a `fin n`, and `slice.split_at`
   is missing. The [general `len`](slices.md#general-length) counts a slice and any other
   value that has a length. A local or declaration named `slice` hides the word.
-- **Storage.** `box t` and `vector t` own what they hold and never copy, so
+- **Storage.** `box t` and `vec t` own what they hold and never copy, so
   a second consuming use of a place is an ownership error. `box e` and
   `box.init e` give a box of the payload's type and add the `alloc` and
   `fail` effects, so a pure signature does not admit them. Here the
   direct initializer `box.init` has the same type as `box`. A
-  [vector](vectors.md) grows instead. `arena n` makes a `provider` from a `u32`
+  [vec](vecs.md) grows instead. `arena n` makes a `provider` from a `u32`
   capacity, and `alloc p` makes a handler from a provider. A `with` scope
   of that handler checks its body as it is, as
   [construction in place](../.x/spec/25-placement.md) asks. So an argument
@@ -463,7 +463,7 @@ have the rules for [guards and patterns](guards.md) and for
   MEM.OWN.024 shows. `attempt` consumes what its body gives instead. The
   [placement replay](../../tests/compiler/placement/README.md) owns those
   rules in the generator.
-- **Storage regions.** No box or vector may outlive the arena that serves it.
+- **Storage regions.** No box or vec may outlive the arena that serves it.
   [Storage regions](regions.md) says which ways out are rejected, which are
   unsupported and which are still open.
 - **Pointers.** `ptr t` is a raw pointer that only reads and `ptr_mut t` one that also
@@ -488,7 +488,7 @@ have the rules for [guards and patterns](guards.md) and for
   use of `p` or `p.name` is an ownership error until a write gives the field back. A loan
   of another field stays, and one of `p` or `p.name` ends. A
   move out of a capture or in a guard is unsupported. Out of `xs[0].name` it is an
-  ownership error, see [vectors](vectors.md), and out of a loan where a type needs the
+  ownership error, see [vecs](vecs.md), and out of a loan where a type needs the
   owner, see [taken.lyr](taken.lyr). A field for a `mut` input lends its own place, see
   [updates](updates.md).
 - **Fields as loans.** Where the type needed is a `ref t`, as for the result of
@@ -613,7 +613,7 @@ of a `mut` input, `ptr.from_mut x`, a range `mut xs[a..b]`, `xs[i] := e;` and th
   may be of any arm's place. `let q : mut u32 := x;` lends `x` too, but no tuple does yet.
 - The value may be a number, a truth value, a text, a product, a record, a sum, an
   option, a result, a cell, a box, an atomic cell, an owner of a nominal type, an array,
-  a vector or a [function](updates.md#functions-in-a-place), and its type may be
+  a vec or a [function](updates.md#functions-in-a-place), and its type may be
   [told later](updates.md#types-told-later). It may hold no loan, which a write could store.
 - Unsupported are a place for a future, a task, a provider or a value of a type
   parameter, and `mut p.0`. `ptr.write` through `ptr.from_mut x` changes a number or

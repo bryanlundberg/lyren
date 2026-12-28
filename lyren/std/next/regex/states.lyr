@@ -8,7 +8,7 @@
 //
 // An edge asks for the byte on each side, so a machine looks at the edges between two
 // bytes when it takes the second one. A match shows itself one byte late for that.
-let env.core.array.(slice, vector)
+let env.core.array.(slice, vec)
 let env.core.bool.(bool, decide_bool, false, true)
 let env.core.effect.(diverge, fail, state)
 let env.core.failure.(oom)
@@ -26,7 +26,7 @@ let env.std.regex.code.(
 let env.std.regex.tree.(
   edge, line_end, line_start, no_word_edge, text_end, text_start, word_edge
 )
-let env.std.vector
+let env.std.vec
 
 // The states of both machines one after another. rows has an entry for each class of
 // bytes and then the place where the state stands in sets, and a state goes by the place
@@ -34,8 +34,8 @@ let env.std.vector
 // state is none. Behind its row are the states with which a machine can start, as far as
 // they are known. turns counts how often the table has started anew.
 let {pub} table := (
-  rows  : vector u32,
-  sets  : vector u32,
+  rows  : vec u32,
+  sets  : vec u32,
   known : hash_map u64 u32,
   turns : u32
 )
@@ -45,10 +45,10 @@ let {pub} table := (
 let {pub} machine := (
   code  : code,
   table : table,
-  marks : vector u32,
+  marks : vec u32,
   time  : u32,
-  todo  : vector u32,
-  next  : vector u32
+  todo  : vec u32,
+  next  : vec u32
 )
 
 // An entry is the next state. matched is added if a match ends in front of the byte, or
@@ -74,41 +74,41 @@ let most : u32 := 65536
 
 let {pub} machine_in : provider -> code -> machine / alloc, fail oom, state, diverge :=
   | p c -> (
-    let steps := vector.len c.steps;
+    let steps := vec.len c.steps;
     let t     := mut (
       table (
-        rows  := vector.empty_in p (),
-        sets  := vector.empty_in p (),
+        rows  := vec.empty_in p (),
+        sets  := vec.empty_in p (),
         known := hash_map.empty_in p,
         turns := 0
       )
     );
     clear c.width t;
-    let marks := mut (vector.empty_in p ());
-    vector.grow (2 * steps) (| (_ : u32) -> 0) marks;
+    let marks := mut (vec.empty_in p ());
+    vec.grow (2 * steps) (| (_ : u32) -> 0) marks;
     machine (
       code  := c,
       table := t,
       marks := marks,
       time  := 0,
-      todo  := vector.empty_in p (),
-      next  := vector.empty_in p ()
+      todo  := vec.empty_in p (),
+      next  := vec.empty_in p ()
     )
   )
 
 // Forget all states but the first one.
 let clear : u32 -> mut table -> () / alloc, fail oom, state, diverge :=
   | width t -> (
-    vector.truncate 0 t.rows;
-    vector.truncate 0 t.sets;
+    vec.truncate 0 t.rows;
+    vec.truncate 0 t.sets;
     hash_map.clear t.known;
     t.turns := t.turns + 1;
-    vector.grow (width + 1) (| (_ : u32) -> finished) t.rows;
-    vector.grow starts (| (_ : u32) -> unknown) t.rows
+    vec.grow (width + 1) (| (_ : u32) -> finished) t.rows;
+    vec.grow starts (| (_ : u32) -> unknown) t.rows
   )
 
-let {pub} push : u32 -> mut (vector u32) -> () / alloc, fail oom, state :=
-  | x xs -> match vector.push x xs with
+let {pub} push : u32 -> mut (vec u32) -> () / alloc, fail oom, state :=
+  | x xs -> match vec.push x xs with
     | ok _  -> ()
     | err _ -> fail (oom ())
 
@@ -142,7 +142,7 @@ let begin_forward :
       | false -> 2 * before;
     match row_entry (m.code.width + 1 + head) m.table with
       | 0xffffffff -> (
-        vector.truncate 0 m.next;
+        vec.truncate 0 m.next;
         push head m.next;
         match later with
           | true  -> ()
@@ -163,8 +163,8 @@ let started : u32 -> mut machine -> u32 / alloc, fail oom, state, diverge :=
 let forward :
   u32 -> u32 -> u32 -> bytes -> mut machine -> u32 / alloc, fail oom, state, diverge :=
   | here at last data m -> (
-    let (here, at, last) := glide (vector.view m.code.bytes) (
-      vector.view m.table.rows
+    let (here, at, last) := glide (vec.view m.code.bytes) (
+      vec.view m.table.rows
     ) data here at last;
     match here with
       | 0 -> last
@@ -224,11 +224,11 @@ let step_forward : u32 -> u32 -> mut machine -> u32 / alloc, fail oom, state, di
     | next -> next
 
 let row_entry : u32 -> ref table -> u32 :=
-  | place t when place < vector.len t.rows -> t.rows[place]
+  | place t when place < vec.len t.rows -> t.rows[place]
   | _ _ -> unknown
 
 let keep_entry : u32 -> u32 -> mut table -> () / state :=
-  | place next t when place < vector.len t.rows -> (
+  | place next t when place < vec.len t.rows -> (
     t.rows[place] := next;
     ()
   )
@@ -240,7 +240,7 @@ let made_forward : u32 -> u32 -> mut machine -> u32 / alloc, fail oom, state, di
     let stop  := from + word_at (from - 1) m.table.sets;
     let head  := word_at from m.table.sets;
     let sides := (head >> 1, kind_of class m.code);
-    vector.truncate 0 m.next;
+    vec.truncate 0 m.next;
     push (2 * kind_of class m.code) m.next;
     tick m;
     let found := match try_all (from + 1) stop sides class m with
@@ -249,14 +249,14 @@ let made_forward : u32 -> u32 -> mut machine -> u32 / alloc, fail oom, state, di
         | 0 -> false
         | _ -> (
           put_word 0 (2 * kind_of class m.code + 1) m.next;
-          vector.truncate 0 m.todo;
+          vec.truncate 0 m.todo;
           push m.code.entry m.todo;
           try_ways sides class m
         );
     match found with
       | true  -> put_word 0 (2 * kind_of class m.code) m.next
       | false -> ();
-    let next := match (vector.len m.next, word_at 0 m.next & 1) with
+    let next := match (vec.len m.next, word_at 0 m.next & 1) with
       | (1, 0) -> 0
       | _      -> in_table m.code.width true m.next m.table;
     match (found, next) with
@@ -269,12 +269,12 @@ let made_forward : u32 -> u32 -> mut machine -> u32 / alloc, fail oom, state, di
 let set_of : u32 -> u32 -> ref table -> u32 :=
   | here width t -> word_at (here + width) t.rows + 1
 
-let word_at : u32 -> ref (vector u32) -> u32 :=
-  | n xs when n < vector.len xs -> xs[n]
+let word_at : u32 -> ref (vec u32) -> u32 :=
+  | n xs when n < vec.len xs -> xs[n]
   | _ _ -> 0
 
-let put_word : u32 -> u32 -> mut (vector u32) -> () / state :=
-  | n x xs when n < vector.len xs -> (
+let put_word : u32 -> u32 -> mut (vec u32) -> () / state :=
+  | n x xs when n < vec.len xs -> (
     xs[n] := x;
     ()
   )
@@ -286,7 +286,7 @@ let try_all :
   u32 -> u32 -> (u32, u32) -> u32 -> mut machine ->
     bool / alloc, fail oom, state, diverge :=
   | n stop sides class m when n < stop -> (
-    vector.truncate 0 m.todo;
+    vec.truncate 0 m.todo;
     push (word_at n m.table.sets) m.todo;
     match try_ways sides class m with
       | true  -> true
@@ -298,7 +298,7 @@ let try_all :
 // that take a byte. One that takes this class leads into the next state.
 let try_ways :
   (u32, u32) -> u32 -> mut machine -> bool / alloc, fail oom, state, diverge :=
-  | sides class m -> match vector.pop m.todo with
+  | sides class m -> match vec.pop m.todo with
     | none   -> false
     | some n -> match is_new n m with
       | false -> try_ways sides class m
@@ -336,8 +336,8 @@ let {pub} tick : mut machine -> () / state, diverge :=
       | _ -> ()
   )
 
-let unmark : u32 -> mut (vector u32) -> () / state, diverge :=
-  | n marks when n < vector.len marks -> (
+let unmark : u32 -> mut (vec u32) -> () / state, diverge :=
+  | n marks when n < vec.len marks -> (
     marks[n] := 0;
     unmark (n + 1) marks
   )
@@ -345,7 +345,7 @@ let unmark : u32 -> mut (vector u32) -> () / state, diverge :=
 
 // Whether this walk has not been here before.
 let {pub} is_new : u32 -> mut machine -> bool / state :=
-  | n m when n < vector.len m.marks -> (
+  | n m when n < vec.len m.marks -> (
     match m.marks[n] with
       | time when time = m.time -> false
       | _ -> (
@@ -358,7 +358,7 @@ let {pub} is_new : u32 -> mut machine -> bool / state :=
 // The step behind one that takes this class is part of the next state.
 let lead_to : u32 -> u32 -> u32 -> mut machine -> () / alloc, fail oom, state :=
   | bytes next class m when accepts bytes class m.code -> (
-    match is_new (next + vector.len m.code.steps) m with
+    match is_new (next + vec.len m.code.steps) m with
       | true  -> push next m.next
       | false -> ()
   )
@@ -388,8 +388,7 @@ let {pub} holds : edge -> (u32, u32) -> bool :=
 // The state that next stands for, which is a new one if the table has none like it. A
 // full table starts anew if it may.
 let in_table :
-  u32 -> bool -> ref (vector u32) -> mut table ->
-    u32 / alloc, fail oom, state, diverge :=
+  u32 -> bool -> ref (vec u32) -> mut table -> u32 / alloc, fail oom, state, diverge :=
   | width may next t -> (
     let mark := hashed 0 hash.start next;
     match place_of width mark next t with
@@ -397,11 +396,11 @@ let in_table :
         match may ∧ is_full t with
           | true  -> clear width t
           | false -> ();
-        let place := vector.len t.rows;
-        vector.grow width (| (_ : u32) -> unknown) t.rows;
-        push (vector.len t.sets) t.rows;
-        push (vector.len next) t.sets;
-        match vector.append (vector.view next) t.sets with
+        let place := vec.len t.rows;
+        vec.grow width (| (_ : u32) -> unknown) t.rows;
+        push (vec.len t.sets) t.rows;
+        push (vec.len next) t.sets;
+        match vec.append (vec.view next) t.sets with
           | ok _  -> ()
           | err _ -> fail (oom ());
         let _ := hash_map.insert itself same mark place t.known;
@@ -411,12 +410,12 @@ let in_table :
   )
 
 let is_full : ref table -> bool :=
-  | t when most < vector.len t.rows     -> true
-  | t when 4 * most < vector.len t.sets -> true
-  | _                                   -> false
+  | t when most < vec.len t.rows     -> true
+  | t when 4 * most < vec.len t.sets -> true
+  | _                                -> false
 
 // The place of the row that has this set, or 0.
-let place_of : u32 -> u64 -> ref (vector u32) -> ref table -> u32 / diverge :=
+let place_of : u32 -> u64 -> ref (vec u32) -> ref table -> u32 / diverge :=
   | width mark next t -> match hash_map.get itself same mark t.known with
     | none -> 0
     | some found -> (
@@ -426,9 +425,8 @@ let place_of : u32 -> u64 -> ref (vector u32) -> ref table -> u32 / diverge :=
         | false -> 0
     )
 
-let hashed : u32 -> u64 -> ref (vector u32) -> u64 / diverge :=
-  | n so_far xs when n < vector.len xs ->
-    hashed (n + 1) (hash.join (u64 xs[n]) so_far) xs
+let hashed : u32 -> u64 -> ref (vec u32) -> u64 / diverge :=
+  | n so_far xs when n < vec.len xs -> hashed (n + 1) (hash.join (u64 xs[n]) so_far) xs
   | _ so_far _ -> so_far
 
 let itself : ref u64 -> u64 :=
@@ -437,13 +435,13 @@ let itself : ref u64 -> u64 :=
 let same : ref u64 -> ref u64 -> bool :=
   | x y -> decide_bool (x = y)
 
-let is_like : u32 -> ref (vector u32) -> ref (vector u32) -> bool / diverge :=
+let is_like : u32 -> ref (vec u32) -> ref (vec u32) -> bool / diverge :=
   | from next sets -> match word_at (from - 1) sets with
-    | size when size = vector.len next -> is_equal 0 from next sets
-    | _                                -> false
+    | size when size = vec.len next -> is_equal 0 from next sets
+    | _                             -> false
 
-let is_equal : u32 -> u32 -> ref (vector u32) -> ref (vector u32) -> bool / diverge :=
-  | n from next sets when n < vector.len next -> (
+let is_equal : u32 -> u32 -> ref (vec u32) -> ref (vec u32) -> bool / diverge :=
+  | n from next sets when n < vec.len next -> (
     match word_at (from + n) sets with
       | x when x = next[n] -> is_equal (n + 1) from next sets
       | _                  -> false
@@ -476,17 +474,17 @@ let {pub} begin_back :
 
 let nobody : u32 -> mut machine -> () / alloc, fail oom, state, diverge :=
   | after m -> (
-    vector.truncate 0 m.next;
+    vec.truncate 0 m.next;
     push (behind + after) m.next;
-    vector.grow ((vector.len m.code.steps + 31) >> 5) (| (_ : u32) -> 0) m.next
+    vec.grow ((vec.len m.code.steps + 31) >> 5) (| (_ : u32) -> 0) m.next
   )
 
 let backward :
   u32 -> u32 -> u32 -> u32 -> bytes -> mut machine ->
     u32 / alloc, fail oom, state, diverge :=
   | low here at best data m -> (
-    let (here, at, best) := glide_back (vector.view m.code.bytes) (
-      vector.view m.table.rows
+    let (here, at, best) := glide_back (vec.view m.code.bytes) (
+      vec.view m.table.rows
     ) data low here at best;
     match here with
       | 0 -> best
@@ -537,7 +535,7 @@ let made_back :
     let sides  := (before, word_at from m.table.sets - behind);
     nobody before m;
     tick m;
-    vector.truncate 0 m.todo;
+    vec.truncate 0 m.todo;
     members (from + 1) 0 m;
     let found := back_ways false sides class m;
     let next  := match is_empty 1 m.next with
@@ -551,7 +549,7 @@ let made_back :
 
 // Every step in the set of a state is something to do.
 let members : u32 -> u32 -> mut machine -> () / alloc, fail oom, state, diverge :=
-  | from n m when n < vector.len m.code.steps -> (
+  | from n m when n < vec.len m.code.steps -> (
     let word := word_at (from + (n >> 5)) m.table.sets;
     match (word >> (n & 31)) & 1 with
       | 0 -> ()
@@ -567,8 +565,8 @@ let todo_once : u32 -> mut machine -> () / alloc, fail oom, state :=
     | true  -> push n m.todo
     | false -> ()
 
-let is_empty : u32 -> ref (vector u32) -> bool / diverge :=
-  | n xs when n < vector.len xs -> (
+let is_empty : u32 -> ref (vec u32) -> bool / diverge :=
+  | n xs when n < vec.len xs -> (
     match xs[n] with
       | 0 -> is_empty (n + 1) xs
       | _ -> false
@@ -580,7 +578,7 @@ let is_empty : u32 -> ref (vector u32) -> bool / diverge :=
 // among those that were here.
 let back_ways :
   bool -> (u32, u32) -> u32 -> mut machine -> bool / alloc, fail oom, state, diverge :=
-  | found sides class m -> match vector.pop m.todo with
+  | found sides class m -> match vec.pop m.todo with
     | none   -> found
     | some n -> (
       let from := into_at n m.code;
@@ -612,7 +610,7 @@ let sources :
   )
   | _ _ _ _ _ -> ()
 
-let put_bit : u32 -> mut (vector u32) -> () / state :=
+let put_bit : u32 -> mut (vec u32) -> () / state :=
   | n xs -> (
     let one : u32 := 1;
     let place := 1 + (n >> 5);

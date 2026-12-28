@@ -33,7 +33,7 @@ This run gives `value 7`. With `let y := x;` before the write it stops as
   gets the same record, so an ended pointer never becomes valid again. Reading
   a place by value copies the number, so a write reaches no copy made before.
 - **Parts.** A local, an input and a name in a pattern may also hold a record, a tuple,
-  an option, an array or a vector. In a unit with pointers such a value has records of
+  an option, an array or a vec. In a unit with pointers such a value has records of
   its own all the way down. A pointer to a field, an element or the whole names the
   local and the steps from there, as `rows`, 1, `left` for `q.rows[1].left`. The indices
   run when the pointer is made, and one past the length fails as `xs[i]` does. Two
@@ -84,7 +84,7 @@ misaligned or of storage without a value.
 
 Unsupported are the address of a place that holds no single number or truth value, and a
 move of its pointer by anything but zero. So is each access of a register, since nothing
-gives a program one. Unsupported are a pointer to a value with an owner in it, as a box or a vector, to a
+gives a program one. Unsupported are a pointer to a value with an owner in it, as a box or a vec, to a
 text, a sum with a payload or a failure, to a top-level value, to a part of what an input
 only lends, and to a name that a clause value captured. So are a slice of an array while
 a pointer names something in it, `mem.replace` and `mem.swap`, and a captured place that

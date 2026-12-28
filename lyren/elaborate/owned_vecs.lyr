@@ -1,0 +1,200 @@
+// For a fresh local vec, count the pushes that can reach it.
+// No other operation may transfer an element. One pop per push is
+// enough at scope exit, even after an early failure or a refused push.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes, put)
+
+let plan_vec : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b binding local name owner -> (
+    let source := local_source b binding;
+    let head   := first_child b source;
+    match true with
+      | _ when opposite (denoted_word b head = 10) -> 0
+      | _ when lone_hole b local               -> 0
+      | _ when opposite (scalar_owner b owner) -> 0
+      | _ -> (
+        let empty := input_place b (next_sibling b head);
+        let label := vec_label b empty;
+        let at    := node_start b binding;
+        match action_of b label = create_vec with
+          | true  -> (
+            let first := next_sibling b binding;
+            let count := vec_steps b first local owner 0 0;
+            match true with
+              | _ when count = 0 -> 0
+              // Up to 17 nodes for the push match, 18 for its pop.
+              | _ when tight b (5 + count * 35) at -> 0
+              | _ -> (
+                let _     := put (b, empty + 3, cleanup_vec);
+                let calls := protect_steps b first local name 0;
+                schedule_elements b binding calls
+              )
+          )
+          | false -> 0
+      )
+  )
+
+let vec_label : bytes -> u32 -> u32 :=
+  | b node -> match node_kind b node with
+    | 7 when node_detail b node = 0 -> (
+      let head := first_child b node;
+      let base := first_child b head;
+      match true with
+        | _ when opposite (node_kind b head = tree_select) -> 0
+        | _ when opposite (node_kind b base = tree_name)   -> 0
+        | _ when opposite (denoted_word b base = 46)       -> 0
+        | _                                                -> next_sibling b base
+    )
+    | _                             -> 0
+
+let create_vec    := 1
+
+let add_to_vec    := 2
+
+let take_from_vec := 3
+
+let read_vec      := 4
+
+let action_of : bytes -> u32 -> u32 :=
+  | b label -> match member_of b label with
+    | makes_empty    -> create_vec
+    | gives_length   -> read_vec
+    | gives_capacity -> read_vec
+    | pushes         -> add_to_vec
+    | pops           -> take_from_vec
+    | appends        -> 0
+    | cuts           -> 0
+    | trades_parts   -> 0
+    | moves_parts    -> 0
+    | gives_view     -> 0
+    | no_member      -> 0
+
+// Keep an operation only when its vec argument is this binding.
+// Everything else, including a move to another name, must leave it alone.
+let vec_step : bytes -> u32 -> u32 -> u32 :=
+  | b node local -> (
+    let action := action_of b (vec_label b node);
+    let arg    := next_sibling b (first_child b node);
+    match true with
+      | _ when action = 0          -> 0
+      | _ when action = create_vec -> 0
+      | _ when arg = 0             -> 0
+      | _ -> (
+        let target := match action = add_to_vec with
+          | true  -> next_sibling b arg
+          | false -> arg;
+        match true with
+          | _ when opposite (same_owner b target local) -> 0
+          | _ when 0 < next_sibling b target            -> 0
+          | _                                           -> action
+      )
+  )
+
+let mentions_vec : bytes -> u32 -> u32 -> bool :=
+  | b node local -> match node with
+    | 0 -> false
+    | _ when same_owner b node local -> true
+    | _ when mentions_vec b (first_child b node) local -> true
+    | _ -> mentions_vec b (next_sibling b node) local
+
+// A discarded result may be replaced by a match returning unit.
+// Never rewrite the value that leaves the scope.
+let vec_steps : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b node local owner added taken -> match node with
+    | 0 when added = 0 -> 0
+    | 0                -> added + taken
+    | _ -> (
+      let next   := next_sibling b node;
+      let action := vec_step b node local;
+      match action with
+        | 0 when same_owner b node local -> 0
+        | 0 when mentions_vec b (first_child b node) local -> 0
+        | 0 -> vec_steps b next local owner added taken
+        | _ when action = read_vec -> vec_steps b next local owner added taken
+        | _ when next = 0          -> 0
+        | _ when action = take_from_vec ->
+          vec_steps b next local owner added (taken + 1)
+        | _ -> (
+          let arg   := next_sibling b (first_child b node);
+          let value := construction b arg owner;
+          match true with
+            | _ when value = 0 -> 0
+            | _ when mentions_vec b (first_child b value) local -> 0
+            | _ -> vec_steps b next local owner (added + 1) taken
+        )
+    )
+
+// Turn each unused push into a match that consumes its refused element,
+// and each unused pop into a match that consumes the removed element.
+// The second match for each push belongs to the deferred sequence.
+let protect_steps : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b node local name work -> match node with
+    | 0 -> work
+    | _ -> (
+      let action := vec_step b node local;
+      let next   := next_sibling b node;
+      let rest   := match action with
+        | 0 -> work
+        | _ -> (
+          let _ := put (b, node + 3, cleanup_vec);
+          match action with
+            | _ when action = take_from_vec -> (
+              let _ := close_result b node (copy_node b node) name false;
+              work
+            )
+            | _ when action = add_to_vec    -> (
+              let call := copy_node b node;
+              let arg  := next_sibling b (first_child b call);
+              let _    := put (b, input_place b arg + 3, cleanup_value);
+              let _    := close_result b node call name true;
+              let pop  := take_last b call local name;
+              let _    := store_word b (pop + 16) work;
+              pop
+            )
+            | _                             -> work
+        );
+      protect_steps b next local name rest
+    )
+
+let take_last : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b call local name -> (
+    let at     := node_start b call;
+    let end    := node_end   b call;
+    let family := copy_node b (first_child b (first_child b call));
+    let _      := store_word b (family + 16) (new_word b cleanup_vec at);
+    let head   := new_node b tree_select 46 at end;
+    let _      := hold b head family;
+    let _      := store_word b (head + 16) (copy_node b local);
+    let pop    := new_node b tree_apply 0 at end;
+    let _      := put (b, pop + 3, cleanup_vec);
+    let node   := new_node b tree_match 0 at end;
+    close_result b node (hold b pop head) name false
+  )
+
+// match push with | err (f, reason) -> drop f | ok done -> ()
+// match pop  with | some f -> drop f | none -> ()
+// As for written matches, check_arms requires strictly increasing starts.
+let close_result : bytes -> u32 -> u32 -> u32 -> bool -> u32 :=
+  | b node call name push -> (
+    let at    := node_start b node;
+    let end   := node_end   b node;
+    let item  := kept_name b node 0;
+    let drop  := drop_call b name (copy_node b item) at end;
+    let unit  := new_node b tree_group 40 at end;
+    let taken := match push with
+      | false -> transfer_arm b 1 item drop at
+      | true  -> (
+        let _ := store_word b (item + 16) (kept_name b node 1);
+        transfer_arm b word_err (grouped b tree_tuple item) drop at
+      );
+    let other := match push with
+      | false -> transfer_arm b 2 0 unit (at + 1)
+      | true  -> transfer_arm b word_ok (kept_name b node 1) unit (at + 1);
+    let _    := store_word b (taken + 16) other;
+    let arms := new_node b tree_clauses 0 at end;
+    let _    := store_word b (call + 16) (hold b arms taken);
+    let _    := put (b, node, tree_match);
+    let _    := put (b, node + 3, 0);
+    hold b node call
+  )

@@ -79,7 +79,7 @@ skips empty slots. See [runtime_elements.lyr](runtime_elements.lyr) and the
   21](../.x/spec/21-resources.md#copying)), and no write to one copy shows in the other.
   A use by value takes the block itself if it is the last use: the result of the
   function, or where nothing else in the function names the array but elements read or
-  written before, and parts such as `xs[a..b]` that `vector.append` took, which keeps a
+  written before, and parts such as `xs[a..b]` that `vec.append` took, which keeps a
   copy of them. An element or a part in the same call as the use counts as a name, as the
   call may lend it. Other uses of copying elements make a block with `block_copy`.
   An array of boxes moves as a whole. A mutable local retains its empty block for
@@ -121,7 +121,7 @@ skips empty slots. See [runtime_elements.lyr](runtime_elements.lyr) and the
   captured or got as inputs, so `f ()` for `let f := | () -> size t;` keeps `t` until it
   is back, see RUN.UNIT.408–410 of
   [functions.lyr](../.x/tests/evaluation/units/functions.lyr). The [program of a
-  user](program.md) tells no event, so a box, a [vector](vectors.md) and an option, a
+  user](program.md) tells no event, so a box, a [vec](vecs.md) and an option, a
   result, a tuple or a record of these end before the call there, too. A declared sum
   does not, since it may hold itself.
 - **Loans.** An input `ref (array t n)` takes the same word as the array itself.
@@ -141,7 +141,7 @@ skips empty slots. See [runtime_elements.lyr](runtime_elements.lyr) and the
 ## Slices
 
 `xs[a..b]` lends the elements from `a` up to but without `b` of an array or a
-[vector](vectors.md) that a local or an input holds, or of another slice:
+[vec](vecs.md) that a local or an input holds, or of another slice:
 
 ```lyren
 let env.core.array.(array, slice)
@@ -165,16 +165,16 @@ let main :=
   `s[1]` [reads](#loads-and-stores) the element with the place `v2 + 1` of the block
   `v1`. Making one copies no element. It passes and returns as other values of three
   words do, and it copies. `ref (slice t n)` is the same value.
-  For non-conflicting owned [vector](vectors.md) elements (`box t`, two-word inline
-  `boxed_item` such as `option (box t)` and `boxed_pair` `(u32, box u32)`, `vector t`,
-  `cell t`, owned sums in a slot, and vector-only `has_block` rows), the vector buffer
+  For non-conflicting owned [vec](vecs.md) elements (`box t`, two-word inline
+  `boxed_item` such as `option (box t)` and `boxed_pair` `(u32, box u32)`, `vec t`,
+  `cell t`, owned sums in a slot, and vec-only `has_block` rows), the vec buffer
   matches the array or slice layout directly (`owns = 6`, stride 2 words, box slot in
   word 1 for two-word `boxed_item`; stride 1 word per element for the others); for
-  vector-only `has_block` rows (`slice_has_block`), reads, writes, exchanges and loans
-  dereference the 1-word `kept_row` handle. The layout-conflicting vector types
+  vec-only `has_block` rows (`slice_has_block`), reads, writes, exchanges and loans
+  dereference the 1-word `kept_row` handle. The layout-conflicting vec types
   (`owns_texts > 8`, `result` with `string`, `lies_flat`, and zero-storage types with
-  words such as `fin 1`) plus vector-only `has_block` rows containing an `array` stay
-  rejected on `vector.view` and vector ranges until vector storage is unified.
+  words such as `fin 1`) plus vec-only `has_block` rows containing an `array` stay
+  rejected on `vec.view` and vec ranges until vec storage is unified.
 - **Parts.** `p.xs[a..b]`, `g[i][a..b]` and `cs[i].xs[a..b]` select from the array in its
   place, so an index on the way runs once, before `a` and `b`.
 - **Lifetime.** A slice owns nothing, so no drop goes with it. The checker proves that
@@ -244,7 +244,7 @@ The elements of an array may be arrays. They lie flat in the block of the outer 
 A record or a tuple with arrays in it, as in `array crate 2` with `crate := (tag : u8,
 cells : array u32 3)`, is a flat element too. The bytes of `cells` lie in the block of
 the outer array, each part at a multiple of its step. In a local, an argument and a
-[vector](vectors.md) the record keeps a block for each array, and
+[vec](vecs.md) the record keeps a block for each array, and
 [flat_elements.lyr](flat_elements.lyr) goes from one to the other.
 
 - **Reads.** `cs[i].cells[j]` names the place of the first inner element and reads one
@@ -326,7 +326,7 @@ let main :=
 
 - **Order.** `i` runs, then `e`, and the write comes last, as one `let _ :=` for
   all words of the element. `i` is proved or checked as that of a read, before `e`
-  runs. For owned elements (boxes, vectors, cells, slot sums, `string`, `text_layout`
+  runs. For owned elements (boxes, vecs, cells, slot sums, `string`, `text_layout`
   rows, and `slice_has_block` rows), a write drops the old element after storing the new
   one (`end_row` for `slice_has_block`, after staging the new row first).
 - **Places.** `xs` is a local that `let xs := mut e;` bound to an array, or an
@@ -343,7 +343,7 @@ let main :=
   of an array there is still unsupported `input`. A type parameter may stand for an
   exclusive loan of an array, as in `id xs` with `id : a -> a`, and the loan that it
   returns still writes the owner, see RUN.UNIT.304 and 377 there. A clause that has
-  `id xs` in it passes on the loan of `xs` that it holds, and so it does for a vector, a
+  `id xs` in it passes on the loan of `xs` that it holds, and so it does for a vec, a
   record and a text, see RUN.UNIT.411–414. One for a shared loan is still unsupported
   `instance`.
 - **One element.** A `mut` input gets the places of the words of `xs[i]`, or of those of
@@ -401,7 +401,7 @@ let main :=
 [Chapter 24](../.x/spec/24-layout.md) gives `u8`, `i8` and `bool` one byte, `u16` and
 `i16` two and a `fin n` as many as cover `n` codes. So an element of one of these types
 takes one or two bytes of its block, also in a slice, a table, `stack.array` and a
-[vector](vectors.md). Any other element takes the words of its value.
+[vec](vecs.md). Any other element takes the words of its value.
 
 - **One form.** A place and a length count elements whatever they take, so slices, loans
   and proofs of an index know nothing of this. Only [the load and the
@@ -456,14 +456,14 @@ the load:
 
 ### Bytes of an element
 
-The bytes that an array and a vector took at 26414f566, and those that chapter 24 gives.
+The bytes that an array and a vec took at 26414f566, and those that chapter 24 gives.
 `mem.size_of` agrees with the chapter where it has an answer: for numbers, `fin`, `bool`,
 sums of names and options of these.
 
 | Element | Chapter 24 | Here |
 | --- | ---: | ---: |
 | `bool`, `u8`, `u16`, `u32`, `f32`, `u64`, `fin 200`, `fin 60000` | 1, 1, 2, 4, 4, 8, 1, 2 | the same |
-| `fin 1` | 0 | 1 in an array, 0 in a vector |
+| `fin 1` | 0 | 1 in an array, 0 in a vec |
 | `fin 70000` | 3 | 4 |
 | `option bool`, `option (fin 254)`, `option u8`, `option (fin 256)`, `option (fin 70000)`, `option i16`, `option u32` | 1, 1, 2, 2, 3, 4, 8 | 8 |
 | `option (option bool)`, `option (option (fin 254))`, `option (option u32)` | 1, 1, 8 | 12 |

@@ -32,7 +32,7 @@ copy gives exit 1. A usage error gives exit 2.
 
 ## Watch a borrowed slice become a decision
 
-1. [main.lyr](main.lyr) fills a vector in a local arena until byte 10,240.
+1. [main.lyr](main.lyr) fills a vec in a local arena until byte 10,240.
    A short read can be followed by another read. A second arena, local to
    one call of `discard`, lets the reader check the remaining length without
    retaining the whole floppy. The extra read must reach EOF. No file
@@ -44,7 +44,7 @@ copy gives exit 1. A usage error gives exit 2.
 3. The sum `slot` distinguishes unused, damaged and saved sectors.
    `choose` compares generations, giving A a tie. Its answer holds only a
    slot, generation and length. It cannot keep the input buffer alive.
-   The reader takes the selected bytes from the still-live vector.
+   The reader takes the selected bytes from the still-live vec.
 4. Replace B with the mixed sector from the [two-boot demo](../volume.md).
    The report should mark B damaged and select A. Compare the extracted
    `draft` with the characters the guest actually paints after reboot.

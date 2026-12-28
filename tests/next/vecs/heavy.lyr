@@ -1,0 +1,146 @@
+// Items that own something in vecs that are long enough for sort to join runs: 700
+// guests with a name and a box, and 600 rows of numbers. Each line tells whether the
+// order holds and whether every item is still there once.
+let env.core.array.(vec)
+let env.core.bool.(bool, false, true)
+let env.core.effect.(diverge, fail, log, state)
+let env.core.failure.(oom)
+let env.core.mem.(alloc, arena, box, mut, ref)
+let env.core.num.(u32)
+let env.core.text.(string)
+let env.std.cmp.(ordering, texts, words)
+let env.std.vec
+let env.std.vec.(found, gap)
+
+let r     := arena 4000000
+
+let guest := (
+  name : string,
+  seat : box u32,
+  came : u32,
+)
+
+let main :=
+  | () -> (
+    let xs := mut (vec.empty_in r ());
+    come 700 0 1 xs;
+    let all := sum_of xs;
+    vec.sort by_seat xs;
+    told "by seat" (vec.is_sorted by_seat_and_arrival xs) all xs;
+    vec.sort_unstable by_arrival xs;
+    told "by arrival" (vec.is_sorted by_arrival xs) all xs;
+    vec.sort by_name xs;
+    told "by name" (vec.is_sorted by_name xs) all xs;
+    vec.reverse xs;
+    vec.rotate 123 xs;
+    vec.sort_unstable by_seat xs;
+    told "by seat, others in any order" (vec.is_sorted by_seat xs) all xs;
+    vec.retain (| (g : ref guest) -> 0 < rem g.came 3) xs;
+    vec.sort_unstable by_arrival xs;
+    vec.sort by_seat xs;
+    told "two of three" (vec.is_sorted by_seat_and_arrival xs) (sum_of xs) xs;
+    log "seat 7 ${place_of 7 xs}, seat 40 ${place_of 40 xs}";
+    vec.dedup same_seat xs;
+    told "one for each seat" (vec.is_sorted by_seat_and_arrival xs) (sum_of xs) xs;
+    rows ()
+  )
+
+let come :
+  u32 -> u32 -> u32 -> mut (vec guest) -> () / alloc, state, fail oom, diverge :=
+  | n i seed xs when i < n -> (
+    let seat := with (alloc r) (box (rem (seed >> 9) 40));
+    vec.push (guest (name := "guest ${seed >> 20}", seat := seat, came := i)) xs;
+    come n (i + 1) (seed * 1664525 + 1013904223) xs
+  )
+  | _ _ _ _ -> ()
+
+let told : string -> bool -> u32 -> ref (vec guest) -> () / log, diverge :=
+  | title sorted all xs -> (
+    let left := sum_of xs;
+    match (sorted, decide_bool (left = all)) with
+      | (true, true)  -> log "${title}: ${vec.len xs} in order"
+      | (true, false) -> log "${title}: ${vec.len xs} in order, but not the same"
+      | _             -> log "${title}: ${vec.len xs} in no order"
+  )
+
+let sum_of : ref (vec guest) -> u32 / diverge :=
+  | xs -> vec.look weighed 0 xs
+
+let weighed : u32 -> ref guest -> u32 :=
+  | sum g -> sum + number g.seat * 65537 + g.came * 257 + str.len (string.view g.name)
+
+let number : ref (box u32) -> u32 :=
+  | (box n) -> n
+
+// Where the first guest of a seat stands among those that are in the order of their
+// seats.
+let place_of : u32 -> ref (vec guest) -> string / alloc, fail oom, diverge :=
+  | seat xs -> (
+    let probe := guest (name := "", seat := with (alloc r) (box seat), came := 0);
+    match vec.search by_seat probe xs with
+      | found at -> "at ${at}"
+      | gap at   -> "belongs at ${at}"
+  )
+
+let by_seat : ref guest -> ref guest -> ordering :=
+  | x y -> words (number x.seat) (number y.seat)
+
+let by_arrival : ref guest -> ref guest -> ordering :=
+  | x y -> words x.came y.came
+
+let by_name : ref guest -> ref guest -> ordering :=
+  | x y -> texts (string.view x.name) (string.view y.name)
+
+let by_seat_and_arrival : ref guest -> ref guest -> ordering :=
+  | x y when number x.seat < number y.seat -> words 0 1
+  | x y when number y.seat < number x.seat -> words 1 0
+  | x y -> words x.came y.came
+
+let same_seat : ref guest -> ref guest -> bool :=
+  | x y when number x.seat = number y.seat -> true
+  | _ _ -> false
+
+// Each row begins with the place where it was made, so rows of one length keep their
+// order only if those numbers rise.
+let rows : () -> () / log, alloc, fail oom, state, diverge :=
+  | () -> (
+    let rows := mut (vec.empty_in r ());
+    vec.grow 600 (| (i : u32) -> counted i (1 + rem (i * 7) 9)) rows;
+    let all := vec.look sized 0 rows;
+    vec.sort by_size rows;
+    let steady := vec.is_sorted by_size_and_first rows;
+    vec.sort_unstable by_first rows;
+    let first := vec.is_sorted by_first rows;
+    vec.retain (| (row : ref (vec u32)) -> 4 < vec.len row) rows;
+    vec.sort by_size rows;
+    let again := vec.is_sorted by_size_and_first rows;
+    let left  := vec.look sized 0 rows;
+    match (steady, first, again) with
+      | (true, true, true) -> log "rows: ${vec.len rows} in order, ${left} of ${all}"
+      | _                  -> log "rows: in no order"
+  )
+
+let counted : u32 -> u32 -> vec u32 / alloc, fail oom, state, diverge :=
+  | first n -> (
+    let row := mut (vec.empty_in r ());
+    vec.grow n (| (i : u32) -> first + i) row;
+    row
+  )
+
+let sized : u32 -> ref (vec u32) -> u32 :=
+  | sum row -> sum + vec.len row
+
+let first_of : ref (vec u32) -> u32 :=
+  | row when 0 < vec.len row -> row[0]
+  | _                        -> 0
+
+let by_size : ref (vec u32) -> ref (vec u32) -> ordering :=
+  | x y -> words (vec.len x) (vec.len y)
+
+let by_first : ref (vec u32) -> ref (vec u32) -> ordering :=
+  | x y -> words (first_of x) (first_of y)
+
+let by_size_and_first : ref (vec u32) -> ref (vec u32) -> ordering :=
+  | x y when vec.len x < vec.len y -> words 0 1
+  | x y when vec.len y < vec.len x -> words 1 0
+  | x y -> words (first_of x) (first_of y)

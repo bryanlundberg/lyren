@@ -59,7 +59,7 @@ Each of these changes makes the suite fail:
   does not know the function that joins bits. Teach it the new one.
 - A load that forgets the sign, a store that keeps the upper bits of its word or puts a
   half in one byte, a wrong place of the first word of a block or a check that takes the
-  length for an index: placed or placed_vectors print another number.
+  length for an index: placed or placed_vecs print another number.
 - Loads in place at every level, or up to two levels later: C0 refuses levels, whose
   program nests too deep.
 - A factor of a divisor that is one off or lacks its last bit: divisors prints other sums.
@@ -133,7 +133,7 @@ Each of these changes makes the suite fail:
   `main failed with oom`.
 - A drop that calls itself for each field: deep prints nothing and ends with
   status 1. Only deep notices it.
-- A last call that keeps the frame since the function owns a vector or a box: last_calls
+- A last call that keeps the frame since the function owns a vec or a box: last_calls
   ends with status 3 and a full call stack.
 - A pass of Coda that takes a count that nobody knows for a number: moved_halves prints
   1608028106 and 1 in its third line.
@@ -159,7 +159,7 @@ Each of these changes makes the suite fail:
 - A table that takes no space: constants gives another prime.
 - Built texts that start where the tables lie: constants gives another prime.
 - A worker that serves requests for the arena of its caller: spread gives another count
-  for the next vector.
+  for the next vec.
 - A text of a worker that keeps its key, or octets that the caller does not take: spread_texts
   prints another text. If it leaves a file open, `again` runs out of descriptors.
 - A worker with a loop that keeps its queue, or a caller that keeps a pipe for it:
@@ -170,7 +170,7 @@ Each of these changes makes the suite fail:
   array-space error but times out joining the idle worker instead of exiting with 3.
 - A task with connections that starts again at home when its worker is full: full_beside
   waits for a second caller.
-- A task that leaves although it writes to a vector around it: spread counts the tasks
+- A task that leaves although it writes to a vec around it: spread counts the tasks
   that may leave.
 - A task that leaves although a call of it writes to a place around it or waits: at_home
   prints other numbers and counts more tasks.

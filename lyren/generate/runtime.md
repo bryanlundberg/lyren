@@ -6,8 +6,8 @@ and the providers of a machine and prints a value,
 [runtime_quotients.lyr](runtime_quotients.lyr), which divides numbers of 128 bits,
 [runtime_elements.lyr](runtime_elements.lyr) for [elements of less than a
 word](arrays.md#elements-of-less-than-a-word),
-[runtime_vectors.lyr](runtime_vectors.lyr) and [runtime_turns.lyr](runtime_turns.lyr) for
-[vectors](vectors.md),
+[runtime_vecs.lyr](runtime_vecs.lyr) and [runtime_turns.lyr](runtime_turns.lyr) for
+[vecs](vecs.md),
 [runtime_counts.lyr](runtime_counts.lyr) for [counted owners](counts.md), and
 [runtime_utf8.lyr](runtime_utf8.lyr), which finds where octets stop being UTF-8. It
 passes 16 octets at a time while all of them are below 128.
@@ -62,7 +62,7 @@ too many bytes is a fault, `fault: text space full`. The program of a user, whic
 1,024 records, and its drop gives the record back. One cell more at the same
 time is a fault: `fault: cell space full`.
 [Arrays](arrays.md#runtime) have a space of their own, too, in which the buffers of
-[vectors](vectors.md#runtime) lie.
+[vecs](vecs.md#runtime) lie.
 Dropping a node reports it, gives back the blocks of its fields and drops
 the fields right to left. A
 constructor without a payload stores
@@ -107,7 +107,7 @@ and one left reserved at the end is a fault too.
 
 - **Owner.** A `string` owns its text. Its entry on the unwind stack is `text_drop`, so
   whatever ends another owner ends a text too: a scope, a failure, a write over it, a
-  cell or a vector around it. No event tells of it. The text of a literal stays.
+  cell or a vec around it. No event tells of it. The text of a literal stays.
 - **Rooms.** A text takes a room of 16 bytes or of a power of two times that. A room that
   comes back is in the list of its size, and the next text of this size takes it. The last
   room of all goes back to the free space behind it. So a text can take almost twice its
@@ -135,4 +135,4 @@ Some of them end late or only with the program:
   dropping the whole array still leaves them),
 - a text made for `string.view` alone.
 
-No operation of the host gives `bytes`. One that reads them puts them in a vector.
+No operation of the host gives `bytes`. One that reads them puts them in a vec.

@@ -1,0 +1,170 @@
+// MEM.ALLOC - 30, Indexing, and 43, Collection storage: the index of a vec lies
+// below its current length. One that is known to lie past it is rejected, and one that
+// nothing decides is checked as the program runs.
+
+// The length refutes the index.
+let index_length := (
+  id := "MEM.ALLOC.156",
+  source := raw """
+    let main :=
+      | (xs : ref (vec u32)) -> xs[vec.len xs]
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := type_mismatch,
+    at := (line := 2, text := "xs[vec.len xs]"),
+    message := "No element stands at the length.",
+  ),
+)
+
+// No capacity is below the length, chapter 43, so it refutes the index too.
+let index_capacity := (
+  id := "MEM.ALLOC.157",
+  source := raw """
+    let main :=
+      | (xs : ref (vec u32)) -> xs[xs |> vec.capacity]
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := type_mismatch,
+    at := (line := 2, text := "xs[xs |> vec.capacity]"),
+    message := "No element stands at the capacity.",
+  ),
+)
+
+let write_length := (
+  id := "MEM.ALLOC.158",
+  source := raw """
+    let main :=
+      | (xs : mut (vec u32)) -> (
+        xs[(vec.len xs)] := 7;
+        3
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := type_mismatch,
+    at := (line := 3, text := "xs[(vec.len xs)] := 7"),
+    message := "No element stands at the length.",
+  ),
+)
+
+// The length of another vec decides nothing, and neither does one less than
+// the length, which an empty vec has not. So both checks run.
+let other_length := (
+  id := "MEM.ALLOC.159",
+  source := raw """
+    let r := arena 99
+
+    let main :=
+      | () -> (
+        let xs : vec u32 := mut (vec.empty_in r ());
+        let ys : vec u32 := mut (vec.empty_in r ());
+        vec.push 5 xs;
+        vec.push 6 xs;
+        vec.push 7 xs;
+        vec.push 8 ys;
+        xs[vec.len ys] * 10 + xs[vec.len xs - 1]
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (status := pass, value := "67", native := pass),
+)
+
+// No local holds these two vecs, so neither length is compared, and nothing says
+// that the index is past the end.
+let held_elsewhere := (
+  id := "MEM.ALLOC.160",
+  source := raw """
+    let pick : ref {r} (vec u32) -> ref {r} (vec u32) -> ref {r} (vec u32) :=
+      | a _ -> a
+
+    let main :=
+      | (a : ref (vec u32)) (b : ref (vec u32)) -> (pick a b)[vec.len (pick b a)]
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+)
+
+let pure_pick := (
+  id := "MEM.ALLOC.305",
+  source := raw """
+    let pick : ref {r} (vec u32) -> ref {r} (vec u32) -> ref {r} (vec u32) :=
+      | a _ -> a
+
+    let main :=
+      | (a : ref (vec u32)) (b : ref (vec u32)) : u32 -> (pick a b)[vec.len (pick b a)]
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := effect,
+    at := (line := 5, text := "vec.len (pick b a)"),
+    message := "The result annotation leaves out fail bounds.",
+  ),
+)
+
+// The last two calls fail at the length, first on a singleton and then on an
+// empty vec. Both owners leave scope before the handler.
+let checked_pick := (
+  id := "MEM.ALLOC.306",
+  source := raw """
+    let r := arena 12
+
+    let pick : ref {r} (vec u32) -> ref {r} (vec u32) -> ref {r} (vec u32) :=
+      | a _ -> a
+
+    let read :=
+      | (a : ref (vec u32)) (b : ref (vec u32)) -> (pick a b)[vec.len (pick b a)]
+
+    let run :=
+      | (i : u32) -> (
+        let xs : vec u32 := mut (vec.empty_in r ());
+        let ys : vec u32 := mut (vec.empty_in r ());
+        vec.push 5 xs;
+        vec.push 6 xs;
+        vec.push 7 ys;
+        match i with
+          | 0 -> read xs ys
+          | 1 -> read ys ys
+          | _ -> (
+            vec.pop ys;
+            read ys ys
+          )
+      )
+
+    let tried :=
+      | (i : u32) -> match with attempt (run i) with
+        | ok n  -> n
+        | err _ -> 77
+
+    let main :=
+      | () -> (tried 0, tried 1, tried 2)
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (
+    status := pass,
+    value := "(6, 77, 77)",
+    drops := ("run", "run", "run", "run", "run", "run"),
+    destroys := ("vec", "vec", "vec", "vec", "vec", "vec"),
+    native := pass,
+  ),
+)

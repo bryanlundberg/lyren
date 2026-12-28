@@ -20,7 +20,7 @@ code.
 | The right operand runs before the left one | CVE-2023-40015 | `operators_in_order` |
 | Named arguments run or land in the order of the call | SOL-2026-6 | `fields_in_order` |
 | An operand is dropped because the result does not need it | CVE-2025-47285, CVE-2025-47774, SOL-2023-1 | `product_with_zero_runs` |
-| The place of an assignment is found before its value changes the container | CVE-2025-27105 | The container is lent while its place is in use: `vector_pops_in_value`. An operand that was read before is a copy: `popped_behind_its_element` |
+| The place of an assignment is found before its value changes the container | CVE-2025-27105 | The container is lent while its place is in use: `vec_pops_in_value`. An operand that was read before is a copy: `popped_behind_its_element` |
 | A write is removed because a later call may end the program | SOL-2022-7 | `written_before_failure` |
 | A write is removed because one path writes again | SOL-2020-1 | `written_in_one_arm` |
 
@@ -31,7 +31,7 @@ code.
 | The frame of a call lies where a literal is being built | CVE-2021-41121, GHSA-2r3x-4mrv-mcxf, GHSA-22wc-c9wj-6q2v | `calls_in_array` |
 | Source and target of an assignment share parts | CVE-2023-31146, SOL-2026-8 | `pair_from_itself`, `tree_replaced_by_part` |
 | Two functions that call each other keep locals in one fixed place | SOL-2026-2, SOL-2026-4 | `recursion_keeps_locals` |
-| What an array held before shows when it grows again | SOL-2020-10, SOL-2020-11, SOL-2022-5 | `vector_shrinks_and_grows` |
+| What an array held before shows when it grows again | SOL-2020-10, SOL-2020-11, SOL-2022-5 | `vec_shrinks_and_grows` |
 | A pattern that skips a part counts its words wrongly | SOL-2020-4 | `parts_left_out` |
 | Two arms give arrays of other lengths under one type | GHSA-cw3h-xwxq-8cx2 | A slice brings its length: `slices_of_two_lengths` |
 

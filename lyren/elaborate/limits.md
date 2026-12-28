@@ -6,7 +6,7 @@ What stops the [checker](README.md) with a limit, and what a check costs.
 | --- | --- |
 | `declarations` | 1,024 in 1,024 name buckets |
 | `bindings` | 512 in scope, and 512 distinct numerals in a match |
-| `types` | 32,768 records of 16 bytes. A use of a function copies the parts of its type that name a type parameter or an effect variable. The imports of `vector`, `deque`, `heap` and `hash_map` together make 17,574 |
+| `types` | 32,768 records of 16 bytes. A use of a function copies the parts of its type that name a type parameter or an effect variable. The imports of `vec`, `deque`, `heap` and `hash_map` together make 17,574 |
 | `steps` | 400,000 in each filter. A step through a [layout](layouts.md#layout-queries) takes eight of them |
 | `depth` | room for 24 more calls in a filter, and 48 levels of a type or a parameter summary |
 | `snapshots` | 4,096 bytes of moved states for match arms |
@@ -151,7 +151,7 @@ Four changes in December 2026 made a check shorter. They change no answer, excep
 unit which just ended with `limit steps` can fit now.
 
 - The rows of the spellings above.
-- The question whether the type of a function [names a vector](vectors.lyr) walked into
+- The question whether the type of a function [names a vec](vecs.lyr) walked into
   the same types at each use. A walk that finds none, no unknown and no sum that is still
   being read now marks what it met, and no later walk looks into it.
 - The [end of a declaration](numerals.lyr) takes up to eight types in one step to find

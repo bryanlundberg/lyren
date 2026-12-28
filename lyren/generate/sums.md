@@ -28,11 +28,11 @@ let list := (
 | `hue`, whose constructors all have no payload | One word, the number of the constructor. | yes |
 | `shape`, whose payloads all copy | A tag and the words of the payload. | yes |
 | `list`, which names itself | The handle of a slot, which the provider gives. | no |
-| `chain`, as `( \| last \| link (u32, box chain) )`, which names itself in a box or a vector only | The handle of a slot that nobody asks for. | no |
+| `chain`, as `( \| last \| link (u32, box chain) )`, which names itself in a box or a vec only | The handle of a slot that nobody asks for. | no |
 | `held`, as `( \| none_yet \| one (box u32) )`, and any other sum that holds an owner | The handle of a slot that nobody asks for. | no |
 
 [Chapter 25](../.x/spec/25-placement.md) asks for a handle only where a sum names
-itself outside a box and a vector, and the checker counts `alloc` and `fail` for the
+itself outside a box and a vec, and the checker counts `alloc` and `fail` for the
 constructors of such a sum alone. So `cons (dot, nil)` requests a slot, and `circle 3`
 requests nothing, also under `no_alloc`. In a sum like `held` or `chain` the box is the
 only request of `one (box 1)`, and the constructor asks for nothing. The program still keeps the value in
@@ -44,7 +44,7 @@ with a limit there and not with `oom`.
 A field is a type parameter, a declared sum, applied or not, an arrow, whose
 [functions](stored.md) copy, or what a part of a tuple may be, as in
 `( | dot point | named string | bits (bool, u8) )`. So a field may own a box, a cell, an
-array, a vector, or a tuple, a record, an option or a result with [owners](holders.md).
+array, a vec, or a tuple, a record, an option or a result with [owners](holders.md).
 
 ## Type parameters
 
@@ -146,7 +146,7 @@ let order :=
 
 A slot has two payload words. The fields of a constructor take them one after the
 other, and where they need more, a field of several words lies in a block of its own.
-So does a field that owns something but no slot, as a cell, a vector or a tuple of two
+So does a field that owns something but no slot, as a cell, a vec or a tuple of two
 boxes. Both fields may come from one value, as in `node p` for a pair `p`, whose words lie
 in a row. The first word of that block is the number of its type, and `drop_row`, which the
 program writes, matches on it and drops what the other words tell of.

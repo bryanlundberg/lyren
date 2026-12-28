@@ -11,7 +11,7 @@ knows, as `4`, `size` or `2 * size + 1`. A literal checked against the type must
 checked against `t`. Without one they share the type of the first, which an
 [open numeral](rules.md) takes from another element or from a use: `[3, u8 4]`
 holds octets, and so does `[3, 4]` where `xs[0]` is an octet. Elements must
-copy, or be a box, a vector, a cell, a text, or an option, a result, a record, a tuple, a
+copy, or be a box, a vec, a cell, a text, or an option, a result, a record, a tuple, a
 sum or an array of such parts. If they do not copy, the array moves. `all[0].name` reads
 such an element in place, and `let e := all[0]` is unsupported, since it would leave a
 hole. So is `match all[0] with` for a pattern that takes a part which only moves. Elements
@@ -25,7 +25,7 @@ value is a copy of that row, and `f g[1][0]` lends one element of it to a `mut` 
 an exclusive use of these elements of `g`. `p.xs[1] := e;` does the same for an array that
 a field holds, in a record in a record or an array, too. Each step has to be a part of
 what the local holds or lends. An element that is a loan leads out of it, so such a write
-is unsupported, and so is one behind a vector, a slice of a row and a field that has a
+is unsupported, and so is one behind a vec, a slice of a row and a field that has a
 refinement. `f g[1]` and `f p.xs` lend a whole array to a `mut` input, and `mem.replace`
 and `mem.swap` take one.
 

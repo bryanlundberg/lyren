@@ -1,0 +1,432 @@
+// Growable vecs in a generated program, for a test and for a user. A vec is a
+// block of the machine, see block_new, whose five words are
+//
+//   0   the block of its elements, or zero before the first growth
+//   1   how many elements it has
+//   2   its capacity
+//   3   the provider that empty_in fixed
+//   4   what an element owns: nothing, a slot, a cell, a block, a text, a vec,
+//       a two-word boxed_item (6), or, from 256 on, the texts among its words, see
+//       text_layout in vec_sizes.lyr
+//
+// The elements stand one after another, as in an array. The runtime of a test and that
+// of a user each say how a provider grants the slots, see grant_room.
+let env.core.bool.(false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes, get4)
+
+let vec_new : bytes -> u32 -> u32 :=
+  | m provider -> (
+    let vec := block_new m 5;
+    let _   := block_put m vec 0 0;
+    let _   := block_put m vec 1 0;
+    let _   := block_put m vec 2 0;
+    let _   := block_put m vec 3 provider;
+    let _   := block_put m vec 4 0;
+    let _   := vec_opened m provider;
+    vec
+  )
+
+// Make room for one more element of size bytes. The answer is the tag of the result
+// that a push gives: 0 for ok and 1 for a provider that refused, which leaves the
+// vec as it was.
+let vec_room : bytes -> u32 -> u32 -> u32 :=
+  | m vec extent -> match vec_length m vec < vec_capacity m vec with
+    | true  -> 0
+    | false -> vec_widen m vec extent
+
+// Room behind a full buffer. An element without size asks for nothing, so the first
+// one takes the greatest capacity.
+let vec_widen : bytes -> u32 -> u32 -> u32 :=
+  | m vec extent -> (
+    let capacity := vec_capacity m vec;
+    match true with
+      | _ when 0 < extent   -> match capacity with
+        | 0 -> grow_vec m vec extent 1
+        | _ -> grow_vec m vec extent (capacity * 2)
+      | _ when capacity = 0 -> (
+        let _ := block_put m vec 2 4294967295;
+        0
+      )
+      | _                   -> 1
+  )
+
+// The first words of a vec. Their offsets are sums of bytes, which Coda joins with the
+// place of the block. It would keep the sum of a block and an index before it multiplies.
+let vec_buffer : bytes -> u32 -> u32 :=
+  | m vec -> word_at m (block_start m vec)
+
+let vec_length : bytes -> u32 -> u32 :=
+  | m vec -> word_at m (block_start m vec + 4)
+
+let vec_capacity : bytes -> u32 -> u32 :=
+  | m vec -> word_at m (block_start m vec + 8)
+
+// Make room for count more elements with one request. The answer is as for one.
+let vec_reserve : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | m vec extent count -> (
+    let length   := vec_length   m vec;
+    let capacity := vec_capacity m vec;
+    let need     := length + count;
+    match capacity - length < count with
+      | false -> 0
+      | true  -> match true with
+        | _ when need < length -> 1
+        | _ when extent = 0    -> (
+          let _ := block_put m vec 2 4294967295;
+          0
+        )
+        | _ when need < capacity * 2 -> grow_vec m vec extent (capacity * 2)
+        | _                          -> grow_vec m vec extent need
+  )
+
+// Copy count elements of extent bytes, which stand one after another from an address
+// on, behind those of a vec. A provider that refuses leaves the vec as it was.
+let vec_append : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | m vec extent from count -> match vec_reserve m vec extent count with
+      | 0 -> (
+        let length := vec_length m vec;
+        let whole  := count * extent;
+        let start  := part_start m (vec_buffer m vec) (length * extent) whole;
+        let _      := copy_octets m from start whole;
+        let _      := block_put m vec 1 (length + count);
+        0
+      )
+      | _ -> 1
+
+// The answer of a test to pour_file, see driver_file of test_host.lyr. The octets go to
+// the vec only once the task goes on, so one that is given up before leaves it as it
+// was.
+let vec_finish : bytes -> u32 -> (u32, u32, u32) :=
+  | m request -> (
+    let first  := block_word m request 8;
+    let length := block_word m request 9;
+    match block_word m request 7 with
+      | 1 -> (1, first, 0)
+      | _ -> match vec_append m (block_word m request 10) 1 first length with
+        | 0 -> (0, length, 0)
+        | _ -> (1, 12,     0)
+  )
+
+// Where so many bytes lie from an offset of a block on. The view of a vec that has
+// asked for no slot, or needs none, has no block and no bytes.
+let part_start : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | m block offset count -> match count with
+    | 0 -> 0
+    | _ -> block_start m block + offset
+
+// The provider grants the new buffer before the old one goes, so a refusal changes
+// nothing. All blocks together have 1 GiB at most, and so have the elements that a slice
+// lends, so the bytes of twice a buffer fit a word. The elements stay where they are if
+// their block has room for all that the provider granted, see buffer_kept.
+let grow_vec : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | m vec extent count -> (
+    let provider := block_word m vec 3;
+    match grant_room m provider count with
+      | false -> 1
+      | true  -> (
+        let _ := move_buffer m vec extent count;
+        let _ := block_put m vec 2 count;
+        0
+      )
+  )
+
+// The elements move in order and none of them is dropped.
+let move_buffer : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | m vec extent count -> (
+    let words := (vec_length m vec * extent + 3) / 4;
+    let old   := block_word m vec 0;
+    match buffer_kept m vec old (count * extent) words with
+      | 0   -> (
+        let new := buffer_new m vec (count * extent);
+        let _   := match words with
+          | 0 -> 0
+          | _ -> copy_words m (block_start m old) (block_start m new) words;
+        let _ := end_buffer m vec;
+        block_put m vec 0 new
+      )
+      | new -> block_put m vec 0 new
+  )
+
+let end_buffer : bytes -> u32 -> u32 :=
+  | m vec -> (
+    let old := block_word m vec 0;
+    match old with
+      | 0 -> 0
+      | _ -> (
+        let _ := give_room m (block_word m vec 3) (vec_capacity m vec);
+        buffer_drop m vec old
+      )
+  )
+
+// The vec of so many elements has one more, whose words are all there. owns is the
+// last word of the vec. vec_new writes 0 there, and the type of the elements
+// never changes, so only owners have something to say.
+let vec_counted : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | m vec owns length -> (
+    let _ := match owns with
+      | 0 -> 0
+      | _ -> block_put m vec 4 owns;
+    set_word m (block_start m vec + 4) (length + 1)
+  )
+
+// An element of one word. The first words of the vec are read once and from the
+// first one up, so one check of the address serves them all. Every push leaves a full
+// vec to vec_push_widened by its last call, and so needs no frame of its own.
+let vec_push : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | m vec owns word -> (
+    let buffer   := vec_buffer   m vec;
+    let length   := vec_length   m vec;
+    let capacity := vec_capacity m vec;
+    match length < capacity with
+      | true  -> (
+        let _ := block_put m buffer length word;
+        let _ := vec_counted m vec owns length;
+        0
+      )
+      | false -> vec_push_widened m vec owns 4 word 0
+  )
+
+// The same for an element of one byte. Those of two bytes and those without size are
+// rare, and their pushes stay short.
+let vec_push_octet : bytes -> u32 -> u32 -> u32 :=
+  | m vec word -> (
+    let buffer   := vec_buffer   m vec;
+    let length   := vec_length   m vec;
+    let capacity := vec_capacity m vec;
+    match length < capacity with
+      | true  -> (
+        let _ := octet_put m buffer length word;
+        let _ := vec_counted m vec 0 length;
+        0
+      )
+      | false -> vec_push_widened m vec 0 1 word 0
+  )
+
+// Push an element of 1, 4 or 8 bytes behind a full buffer, whose block may change.
+let vec_push_widened : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | m vec owns extent low high -> match vec_widen m vec extent with
+    | 0 -> (
+      let length := vec_length m vec;
+      let buffer := vec_buffer m vec;
+      let _      := match extent with
+        | 1 -> octet_put m buffer length low
+        | 4 -> block_put m buffer length low
+        | _ -> (
+          let _ := block_put m buffer (length * 2) low;
+          block_put m buffer (length * 2 + 1) high
+        );
+      let _ := vec_counted m vec owns length;
+      0
+    )
+    | _ -> 1
+
+let vec_push_half : bytes -> u32 -> u32 -> u32 :=
+  | m vec word -> match vec_room m vec 2 with
+    | 0 -> (
+      let length := vec_length m vec;
+      let _      := half_put m (vec_buffer m vec) length word;
+      let _      := vec_counted m vec 0 length;
+      0
+    )
+    | _ -> 1
+
+let vec_count : bytes -> u32 -> u32 :=
+  | m vec -> match vec_room m vec 0 with
+    | 0 -> (
+      let _ := vec_counted m vec 0 (vec_length m vec);
+      0
+    )
+    | _ -> 1
+
+// Take the last element away. The answer is the tag of the option that a pop gives, 2
+// for some and 0 for none, and vec_last then reads word i of the element.
+let vec_pop : bytes -> u32 -> u32 :=
+  | m vec -> match vec_length m vec with
+    | 0 -> 0
+    | _ -> (
+      let _ := block_put m vec 1 (vec_length m vec - 1);
+      2
+    )
+
+let vec_last : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | m vec width i -> vec_word m vec (vec_length m vec * width + i)
+
+// The index of an element that is there, or the failure bounds.
+let vec_index : bytes -> u32 -> u32 -> (u32, u32) :=
+  | m vec index -> match index < vec_length m vec with
+      | true  -> (0, index)
+      | false -> (noted_failure m 771, 0)
+
+let vec_get : bytes -> u32 -> u32 -> (u32, u32) :=
+  | m vec index -> match index < vec_length m vec with
+      | true  -> (0, vec_word m vec index)
+      | false -> (noted_failure m 771, 0)
+
+let vec_octet : bytes -> u32 -> u32 -> (u32, u32) :=
+  | m vec index -> match index < vec_length m vec with
+      | true  -> (0, octet_word m (vec_buffer m vec) index)
+      | false -> (noted_failure m 771, 0)
+
+let vec_octet_signed : bytes -> u32 -> u32 -> (u32, u32) :=
+  | m vec index -> match index < vec_length m vec with
+      | true  -> (0, octet_signed m (vec_buffer m vec) index)
+      | false -> (noted_failure m 771, 0)
+
+let vec_half : bytes -> u32 -> u32 -> (u32, u32) :=
+  | m vec index -> match index < vec_length m vec with
+      | true  -> (0, half_word m (vec_buffer m vec) index)
+      | false -> (noted_failure m 771, 0)
+
+let vec_half_signed : bytes -> u32 -> u32 -> (u32, u32) :=
+  | m vec index -> match index < vec_length m vec with
+      | true  -> (0, half_signed m (vec_buffer m vec) index)
+      | false -> (noted_failure m 771, 0)
+
+let vec_word : bytes -> u32 -> u32 -> u32 :=
+  | m vec place -> block_word m (block_word m vec 0) place
+
+let vec_set : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | m vec place word -> block_put m (block_word m vec 0) place word
+
+// Put an owned element in the place of another one, which it gives.
+let vec_swap : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | m vec place word -> (
+    let old := vec_word m vec place;
+    let _   := vec_set m vec place word;
+    old
+  )
+
+// Drop the elements, the last one first, then the buffer and the vec. A place whose
+// vec moved away holds none, see vacate_place in pointers.lyr.
+let vec_drop : bytes -> u32 -> u32 :=
+  | m vec -> match immediate vec with
+    | true  -> 0
+    | false -> (
+      let _ := vec_cut m vec 0;
+      let _ := end_buffer m vec;
+      let _ := vec_closed m (block_word m vec 3);
+      block_drop m vec
+    )
+
+// Drop the elements behind the first n, the last one first. The slots stay.
+let vec_cut : bytes -> u32 -> u32 -> u32 :=
+  | m vec n -> (
+    let length := vec_length m vec;
+    let owns   := block_word m vec 4;
+    match n < length with
+      | false -> 0
+      | true  -> (
+        let _ := match owns with
+          | 0                 -> 0
+          | 6                 -> drop_boxed m vec n length
+          | _ when owns < 256 -> drop_elements m vec owns n length
+          | _                 -> drop_layouts  m vec owns n length;
+        block_put m vec 1 n
+      )
+  )
+
+// Drop two-word inline boxed_item elements from the end down to stop.
+let drop_boxed : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | m vec stop left -> match left with
+    | _ when left = stop -> 0
+    | _ -> (
+      let _ := slot_drop_opt m (vec_word m vec ((left - 1) * 2 + 1));
+      drop_boxed m vec stop (left - 1)
+    )
+
+// Drop a box slot if non-zero (word 1 of option (box t) is zero when none).
+let slot_drop_opt : bytes -> u32 -> u32 :=
+  | m slot -> match slot with
+    | 0 -> 0
+    | _ -> slot_drop m slot
+
+let drop_elements : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | m vec owns stop left -> match left with
+    | _ when left = stop -> 0
+    | _ -> (
+      let element := vec_word m vec (left - 1);
+      let _       := match owns with
+        | 1 -> slot_drop m element
+        | 2 -> end_cell m element
+        | 4 -> text_drop m element
+        | 5 -> vec_drop m element
+        | _ -> end_row m element;
+      drop_elements m vec owns stop (left - 1)
+    )
+
+let drop_layouts : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | m vec layout stop left -> match left with
+    | _ when left = stop -> 0
+    | _ -> (
+      let first := (left - 1) * (layout / 256);
+      let _     := drop_texts m vec first (layout % 256);
+      drop_layouts m vec layout stop (left - 1)
+    )
+
+let drop_texts : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | m vec place bits -> match bits with
+    | 0 -> 0
+    | _ -> (
+      let _ := match bits % 2 with
+        | 0 -> 0
+        | _ -> text_drop m (vec_word m vec place);
+      drop_texts m vec (place + 1) (bits / 2)
+    )
+
+// A vec may drop a cell even in a program without the helpers of cells.lyr.
+let end_cell : bytes -> u32 -> u32 :=
+  | m cell -> (
+    let record   := cell * 4 - 4;
+    let state    := word_at m record;
+    let contents := word_at m (record + 4);
+    let _        := set_word m record 0;
+    let _        := set_word m (record + 4) (word_at m 40);
+    let _        := set_word m 40 cell;
+    drop_cell_contents m state contents
+  )
+
+// Also called by cell_replace on a write or a drop. An array is a plain block,
+// with no row number before its elements.
+let drop_cell_contents : bytes -> u32 -> u32 -> u32 :=
+  | m state contents -> match state with
+    | 0 -> machine_fault m "use of a cell that is not live"
+    | 1 -> 0
+    | 2 -> slot_drop m contents
+    | 4 -> text_drop m contents
+    | 5 -> block_drop m contents
+    | _ -> end_row m contents
+
+// Drop the blocks that the payload words of a slot name, the second one first, see
+// layout_of in applied.lyr.
+let drop_blocks : bytes -> u32 -> u32 -> u32 :=
+  | m slot layout -> (
+    let _ := drop_block m slot (layout / 64) 8;
+    drop_block m slot (layout / 16) 4
+  )
+
+// The block of a field, if it lies in one: 1 for words that copy and 3 for owners,
+// which the program drops.
+let drop_block : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | m slot bits at -> match bits % 4 with
+    | 0 -> 0
+    | 1 -> block_drop m (get4 (m, slot + at))
+    | _ -> end_row m (get4 (m, slot + at))
+
+// Drop a block of owners, whose first word is the number of their type.
+let end_row : bytes -> u32 -> u32 :=
+  | m block -> (
+    let _ := drop_row m block;
+    block_drop m block
+  )
+
+// The blocks of a slot whose fields a match took.
+let free_blocks : bytes -> u32 -> u32 -> u32 :=
+  | m slot layout -> (
+    let _ := match layout / 64 % 2 with
+      | 0 -> 0
+      | _ -> block_drop m (word_at m (slot + 8));
+    match layout / 16 % 2 with
+      | 0 -> 0
+      | _ -> block_drop m (word_at m (slot + 4))
+  )

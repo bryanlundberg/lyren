@@ -2,18 +2,18 @@ let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
 let env.s0.mem.(bytes)
 
-// vector.pop xs gives the last element of a vector as an option. The vector forgets it
+// vec.pop xs gives the last element of a vec as an option. The vec forgets it
 // first, so exactly one of them holds the element. Its slot stays for the next push.
 let pop_element : bytes -> bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
   | g b node target at -> (
     let unused  := discarded_node g = node;
     let element := named_element g b target;
-    let (found, vector) := match element with
-      | 0 -> lend_vector g b target
+    let (found, vec) := match element with
+      | 0 -> lend_vec g b target
       | _ -> lend_changing g b target element;
     let held := match generation_failed g with
       | true  -> 0
-      | false -> vector_element g (unlent found);
+      | false -> vec_element g (unlent found);
     let owns := owned_count held;
     match true with
       | _ when generation_failed g -> (0, 0)
@@ -25,16 +25,16 @@ let pop_element : bytes -> bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
           | false -> 0
           | true  -> reserve_wildcard g at;
         let taken := match ends with
-          | false -> take_words g b held vector unused at
-          | true  -> end_last g held vector;
-        let _ := end_vector g found vector at;
+          | false -> take_words g b held vec unused at
+          | true  -> end_last g held vec;
+        let _ := end_vec g found vec at;
         taken
       )
   )
 
-// vector.truncate n xs runs n and then lends xs. The vector knows what its elements
+// vec.truncate n xs runs n and then lends xs. The vec knows what its elements
 // own, so the runtime ends those behind the first n, and none where they own nothing.
-let cut_vector : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
+let cut_vec : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
   | g b node written target at -> (
     let _ := expect g b written type_word;
     let (ty, count) := match runs_in_order g b node written target with
@@ -48,18 +48,18 @@ let cut_vector : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
       | _ when generation_failed g -> (0, 0)
       | _ when ty = type_never     -> (type_never, 0)
       | _ -> (
-        let (found, vector) := lend_changing g b target (named_element g b target);
+        let (found, vec) := lend_changing g b target (named_element g b target);
         match generation_failed g with
           | true  -> (0, 0)
           | false -> (
             let _ := note_effect g;
             let _ := reserve_wildcard g at;
-            let _ := emit_on_line g 0 "let _ := vector_cut m ";
-            let _ := emit_variable g vector;
+            let _ := emit_on_line g 0 "let _ := vec_cut m ";
+            let _ := emit_variable g vec;
             let _ := emit_byte     g 32;
             let _ := emit_operand g b count;
             let _ := emit_byte g 59;
-            let _ := end_vector g found vector at;
+            let _ := end_vec g found vec at;
             (type_unit, 0)
           )
       )
@@ -67,19 +67,19 @@ let cut_vector : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
 
 // The option has the words of the block of an element with owners, which ends.
 let free_taken : bytes -> u32 -> u32 -> u32 -> u32 :=
-  | g vector tag at -> (
+  | g vec tag at -> (
     let _ := reserve_wildcard g at;
     let _ := emit_on_line g 0 "let _ := match ";
     let _ := emit_variable g tag;
-    let _ := emit_text     g " with | 0 -> 0 | _ -> block_drop m (vector_last m ";
-    let _ := emit_variable g vector;
+    let _ := emit_text     g " with | 0 -> 0 | _ -> block_drop m (vec_last m ";
+    let _ := emit_variable g vec;
     emit_text g " 1 0);"
   )
 
 // The tag of an option and then the words of the element, which are zeros in none. The
 // words of the slot stay as they are until the next push.
 let take_words : bytes -> bytes -> u32 -> u32 -> bool -> u32 -> (u32, u32) :=
-  | g b element vector unused at -> (
+  | g b element vec unused at -> (
     let width := stored_words g element;
     let whole := lent_away unused (is_whole g element);
     let tag   := match whole with
@@ -90,26 +90,26 @@ let take_words : bytes -> bytes -> u32 -> u32 -> bool -> u32 -> (u32, u32) :=
         tag
       );
     let _ := match whole with
-      | true  -> emit_text g "vector_pop_wide m "
-      | false -> emit_text g "vector_pop m ";
-    let _ := emit_variable g vector;
+      | true  -> emit_text g "vec_pop_wide m "
+      | false -> emit_text g "vec_pop m ";
+    let _ := emit_variable g vec;
     let _ := emit_byte     g 59;
     match unused with
       | true  -> (type_unit, 0)
       | false -> (
         let _ := match whole with
           | true  -> 0
-          | false -> emit_taken g element vector tag width 0 at;
+          | false -> emit_taken g element vec tag width 0 at;
         let _ := match has_block g element with
           | false -> 0
-          | true  -> free_taken g vector tag at;
-        let _ := set_region g tag (reached_by g element (region_of g vector));
+          | true  -> free_taken g vec tag at;
+        let _ := set_region g tag (reached_by g element (region_of g vec));
         (option_type g element lacking_expression at, tag)
       )
   )
 
 let emit_taken : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | g element vector tag width i at -> match i = words_of element with
+  | g element vec tag width i at -> match i = words_of element with
       | true  -> 0
       | false -> (
         let _ := emit_binding g (fresh_variable g at);
@@ -119,22 +119,22 @@ let emit_taken : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
         let _ := match true with
           | _ when has_block g element -> (
             let _ := emit_text g "block_word m (";
-            let _ := emit_last g element vector 1 0;
+            let _ := emit_last g element vec 1 0;
             let _ := emit_text g ") ";
             emit_decimal g (i + 1)
           )
-          | _ when i < width -> emit_last g element vector width i
+          | _ when i < width -> emit_last g element vec width i
           | _                -> emit_decimal g (sole_word g element i);
         let _ := emit_byte g 59;
-        emit_taken g element vector tag width (i + 1) at
+        emit_taken g element vec tag width (i + 1) at
       )
 
 // Word i of the element behind the last one.
 let emit_last : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | g ty vector width i -> match packed_bytes g ty with
+  | g ty vec width i -> match packed_bytes g ty with
     | 0 -> (
-      let _ := emit_text     g "vector_last m ";
-      let _ := emit_variable g vector;
+      let _ := emit_text     g "vec_last m ";
+      let _ := emit_variable g vec;
       let _ := emit_byte     g 32;
       let _ := emit_decimal  g width;
       let _ := emit_byte     g 32;
@@ -142,42 +142,42 @@ let emit_last : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
     )
     | _ -> (
       let _ := emit_reading  g ty;
-      let _ := emit_text     g "(vector_buffer m ";
-      let _ := emit_variable g vector;
-      let _ := emit_text     g ") (vector_length m ";
-      let _ := emit_variable g vector;
+      let _ := emit_text     g "(vec_buffer m ";
+      let _ := emit_variable g vec;
+      let _ := emit_text     g ") (vec_length m ";
+      let _ := emit_variable g vec;
       emit_byte g 41
     )
 
 // A discarded element that owns storage goes at once.
 let end_last : bytes -> u32 -> u32 -> (u32, u32) :=
-  | g element vector -> (
-    let _    := emit_on_line g 0 "let _ := match vector_pop m ";
-    let _    := emit_variable g vector;
+  | g element vec -> (
+    let _    := emit_on_line g 0 "let _ := match vec_pop m ";
+    let _    := emit_variable g vec;
     let _    := emit_text     g " with";
     let _    := emit_on_line g 2 "| 0 -> 0";
     let _    := emit_on_line g 2 "| _ -> ";
     let laid := text_layout g element;
     let _    := match true with
-      | _ when inline_boxed g element -> emit_last_boxed_end g vector
-      | _ when laid = 0               -> emit_last_end g element vector 1 0
-      | _ -> end_last_texts g element vector (laid / 256) (laid % 256) 0;
+      | _ when inline_boxed g element -> emit_last_boxed_end g vec
+      | _ when laid = 0               -> emit_last_end g element vec 1 0
+      | _ -> end_last_texts g element vec (laid / 256) (laid % 256) 0;
     let _ := emit_byte g 59;
     (type_unit, 0)
   )
 
 let emit_last_boxed_end : bytes -> u32 -> u32 :=
-  | g vector -> (
-    let _ := emit_text     g "slot_drop_opt m (vector_last m ";
-    let _ := emit_variable g vector;
+  | g vec -> (
+    let _ := emit_text     g "slot_drop_opt m (vec_last m ";
+    let _ := emit_variable g vec;
     emit_text g " 2 1)"
   )
 
 let emit_last_end : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | g element vector width i -> (
+  | g element vec width i -> (
     let _ := emit_end_of   g element;
-    let _ := emit_text     g "(vector_last m ";
-    let _ := emit_variable g vector;
+    let _ := emit_text     g "(vec_last m ";
+    let _ := emit_variable g vec;
     let _ := emit_byte     g 32;
     let _ := emit_decimal  g width;
     let _ := emit_byte     g 32;
@@ -186,76 +186,76 @@ let emit_last_end : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
   )
 
 let end_last_texts : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | g element vector width bits i -> match bits with
+  | g element vec width bits i -> match bits with
     | 0 -> emit_byte g 48
     | _ -> (
       let _ := match bits % 2 with
         | 0 -> 0
         | _ -> (
-          let _ := emit_last_end g element vector width i;
+          let _ := emit_last_end g element vec width i;
           emit_text g " + "
         );
-      end_last_texts g element vector width (bits / 2) (i + 1)
+      end_last_texts g element vec width (bits / 2) (i + 1)
     )
 
-// vector.view xs is a slice of all elements: the block of the buffer, the place 0 and
-// the length, see slices.lyr. The checker lets nothing change the vector meanwhile. A
-// slice reads every element whose layout matches vector storage (see lies_whole).
-let view_vector : bytes -> bytes -> u32 -> u32 -> (u32, u32) :=
+// vec.view xs is a slice of all elements: the block of the buffer, the place 0 and
+// the length, see slices.lyr. The checker lets nothing change the vec meanwhile. A
+// slice reads every element whose layout matches vec storage (see lies_whole).
+let view_vec : bytes -> bytes -> u32 -> u32 -> (u32, u32) :=
   | g b target at -> (
-    let (found, vector) := lend_local g b target;
+    let (found, vec) := lend_local g b target;
     let ty      := unlent found;
-    let element := match is_vector ty with
-      | true  -> vector_element g ty
+    let element := match is_vec ty with
+      | true  -> vec_element g ty
       | false -> 0;
     let whole := lies_whole g element;
     match true with
       | _ when generation_failed g -> (0, 0)
-      | _ when is_vector found     -> view_owned g b target vector element whole at
+      | _ when is_vec found        -> view_owned g b target vec element whole at
       | _ when opposite whole      -> not_lowered g at
-      | _                          -> emit_view g vector element at
+      | _                          -> emit_view g vec element at
   )
 
-// Whether a vector buffer holds an element of this type with the same layout as a
-// slice. Non-conflicting owned types (box, two-word boxed_item, vector, cell, in_slot
-// sums, and vector-only has_block rows) are accepted; conflicting layouts (owns_texts
+// Whether a vec buffer holds an element of this type with the same layout as a
+// slice. Non-conflicting owned types (box, two-word boxed_item, vec, cell, in_slot
+// sums, and vec-only has_block rows) are accepted; conflicting layouts (owns_texts
 // > 8, result with string, lies_flat, and zero-storage types with words such as fin 1)
-// stay rejected until vector storage is unified.
+// stay rejected until vec storage is unified.
 let lies_whole : bytes -> u32 -> bool :=
   | g element -> match true with
     | _ when element = 0 -> false
-    | _ when opposite (vector_contents element) -> false
-    | _ -> opposite (vector_array_conflict g element)
+    | _ when opposite (vec_contents element) -> false
+    | _                                      -> opposite (vec_array_conflict g element)
 
-// xs[a..b] and mut xs[a..b] of a vector are the range of its view. The checker takes
-// only a vector that a name holds or lends.
-let range_vector : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
-  | g b node range found vector at -> (
-    let element := vector_element g (unlent found);
+// xs[a..b] and mut xs[a..b] of a vec are the range of its view. The checker takes
+// only a vec that a name holds or lends.
+let range_vec : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | g b node range found vec at -> (
+    let element := vec_element g (unlent found);
     match true with
       | _ when generation_failed g  -> (0, 0)
       | _ when lies_whole g element -> (
-        let (slice, place) := emit_view g vector element at;
+        let (slice, place) := emit_view g vec element at;
         lower_range g b node range slice place at
       )
       | _                           -> not_lowered g at
   )
 
-// A vector that the call made would end before the slice.
+// A vec that the call made would end before the slice.
 let view_owned : bytes -> bytes -> u32 -> u32 -> u32 -> bool -> u32 -> (u32, u32) :=
-  | g b target vector element whole at -> match owned_vector g b target with
+  | g b target vec element whole at -> match owned_vec g b target with
       | _ when opposite whole -> not_lowered g at
       | 0 -> not_lowered g at
-      | _ -> emit_view g vector element at
+      | _ -> emit_view g vec element at
 
 let emit_view : bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
-  | g vector element at -> (
+  | g vec element at -> (
     let value := begin_words g 3 at;
-    let _     := emit_text     g "(vector_buffer m ";
-    let _     := emit_variable g vector;
-    let _     := emit_text     g ", 0, vector_length m ";
-    let _     := emit_variable g vector;
+    let _     := emit_text     g "(vec_buffer m ";
+    let _     := emit_variable g vec;
+    let _     := emit_text     g ", 0, vec_length m ";
+    let _     := emit_variable g vec;
     let _     := emit_text     g ");";
-    let _     := set_region g value (region_of g vector);
+    let _     := set_region g value (region_of g vec);
     (slice_type g element 0 at, value)
   )

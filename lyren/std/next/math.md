@@ -164,7 +164,7 @@ program has no record that holds one.
 ## Matrices
 
 `env.std.num.matrix` holds a table of `f64` whose numbers of rows and columns are known
-only when the program runs. Its items lie row by row in a vector.
+only when the program runs. Its items lie row by row in a vec.
 
 ```text
 $ cat turn.lyr

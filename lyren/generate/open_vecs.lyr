@@ -1,0 +1,180 @@
+// A vec whose elements nothing told yet, as the one of vec.empty_in r (), takes
+// its type from the first call or element that tells it.
+let env.core.bool.(false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes)
+
+// A local of such a vec gets the type of the vec that a call takes, or of the one
+// that its first element makes it. So does the loan of one that a clause holds, if
+// those elements copy: the owner outside keeps its type, and its drop has no element to
+// drop. Elements with owners there are not lowered yet.
+let meet_vec : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | g b node ty -> match node_kind b (unwrapped b node) = tree_apply with
+    | true  -> meet_through g b (unwrapped b node) ty
+    | false -> meet_local g b node ty
+
+// A call whose function gives back the type of one of its inputs, as id : a -> a does,
+// gives a vec of the type of that argument. So the vec meets the argument too, as
+// vec.push (u8 5) (id xs) meets xs in MEM.PLACE.031.
+let meet_through : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | g b call ty -> (
+    let head     := first_child b call;
+    let declared := match node_kind b head = tree_name with
+      | true  -> find_declared g b head
+      | false -> 0;
+    let clause := match declared with
+      | 0 -> 0
+      | _ -> sole_clause g b (declared - 1);
+    match clause with
+      | 0 -> 0
+      | _ -> match letter_argument g b clause (next_sibling b head) with
+        | 0        -> 0
+        | argument -> meet_vec g b argument ty
+  )
+
+// The one clause of a declared function, generic or not, or zero.
+let sole_clause : bytes -> bytes -> u32 -> u32 :=
+  | g b index -> (
+    let value := declared_value g index;
+    let kind  := declared_kind  g index;
+    let first := match value - syntax_node_base < syntax_node_limit * 20 with
+      | true  -> first_child b value
+      | false -> 0;
+    match true with
+      | _ when first = 0 -> 0
+      | _ when opposite (node_kind b value = tree_clauses) -> 0
+      | _ when 0 < next_sibling b first -> 0
+      | _ when kind = kind_function     -> first
+      | _ when kind = kind_template     -> first
+      | _                               -> 0
+  )
+
+// The argument whose input the clause types with the letter of its result, or zero.
+let letter_argument : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | g b clause argument -> (
+    let patterns := first_child b clause;
+    let slot     := next_sibling b patterns;
+    let result   := match node_kind b slot = tree_result with
+      | true  -> unwrapped b (first_child b slot)
+      | false -> 0;
+    match true with
+      | _ when result = 0 -> 0
+      | _ when opposite (free_letter g b result) -> 0
+      | _ -> argument_of b result (first_child b patterns) argument
+  )
+
+let argument_of : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b letter input argument -> match true with
+    | _ when input = 0    -> 0
+    | _ when argument = 0 -> 0
+    | _ when same_letter b letter (input_type b input) -> argument
+    | _ -> argument_of b letter (next_sibling b input) (next_sibling b argument)
+
+let same_letter : bytes -> u32 -> u32 -> bool :=
+  | b letter written -> match written with
+    | 0 -> false
+    | _ -> same_spelling b letter (unwrapped b written)
+
+let meet_local : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | g b node ty -> (
+    let place := unwrapped b node;
+    let local := match node_kind b place = tree_name with
+      | true  -> find_local g b place
+      | false -> 0;
+    let found := match local with
+      | 0 -> 0
+      | _ -> local_type g (local - 1);
+    let made := match true with
+      | _ when is_storage found -> place_of_type ty
+      | _ when is_loan found    -> found - unlent found + ty
+      | _                       -> ty;
+    let open := match true with
+      | _ when opposite (is_vec ty)               -> false
+      | _ when opposite (is_vec (unplaced found)) -> false
+      | _                                         -> vec_element g (unplaced found) = 0;
+    match true with
+      | _ when opposite open                -> 0
+      | _ when opposite (is_loan found)     -> retype_local g local made
+      | _ when vec_element g ty = 0         -> 0
+      | _ when printable (vec_element g ty) -> retype_local g local made
+      | _ -> lacking g lacking_expression (node_start b node)
+  )
+
+// The local, as its index plus one, has the type ty from here on.
+let retype_local : bytes -> u32 -> u32 -> u32 :=
+  | g local ty -> store_word g (local_record (local - 1) + 4) ty
+
+// A clause that holds the loan of a vec whose elements nothing told yet, and passes
+// it to an input that writes them with a word of the prelude, as push_one xs with
+// mut (vec u8), tells the owner its elements where the clause is made. The clause
+// is lowered after its maker, which may read them right after it.
+let tell_held : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | g b clause name index -> (
+    let held  := unplaced (local_type g index);
+    let start := node_start b clause;
+    let told  := match true with
+      | _ when opposite (is_vec held) -> 0
+      | _ when 0 < vec_element g held -> 0
+      | _ -> told_in g b clause name start (node_end b clause) (nodes_at b start);
+    match told with
+      | 0 -> 0
+      | _ -> meet_vec g b name (vec_type g told (node_start b name))
+  )
+
+// The element that a call between start and stop tells, from node back through the
+// nodes of the declaration, or zero.
+let told_in : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | g b clause name start stop node -> match true with
+    | _ when node = 0 -> 0
+    | _ when opposite (lies_within b node start stop) ->
+      told_in g b clause name start stop (node_before b node)
+    | _ when opposite (node_kind b node = tree_apply) ->
+      told_in g b clause name start stop (node_before b node)
+    | _ -> match told_by_call g b clause name node with
+      | 0       -> told_in g b clause name start stop (node_before b node)
+      | element -> element
+
+// The element that the callee's input writes where the call passes name, or zero.
+let told_by_call : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | g b clause name call -> (
+    let head     := first_child b call;
+    let declared := match node_kind b head = tree_name with
+      | true  -> find_declared g b head
+      | false -> 0;
+    let callee := match declared with
+      | 0 -> 0
+      | _ -> sole_clause g b (declared - 1);
+    let after := next_sibling b head;
+    match callee with
+      | 0 -> 0
+      | _ -> written_element g b clause name (first_input_of b callee) after
+  )
+
+let first_input_of : bytes -> u32 -> u32 :=
+  | b clause -> first_child b (first_child b clause)
+
+let written_element : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | g b clause name input argument -> (
+    let place := unwrapped b argument;
+    match true with
+      | _ when input = 0    -> 0
+      | _ when argument = 0 -> 0
+      | _ when opposite (same_spelling b place name) ->
+        written_element g b clause name (next_sibling b input) (next_sibling b argument)
+      | _ when rebound_in b clause place -> 0
+      | _                                -> prelude_element g b (input_written b input)
+  )
+
+// The element of a written vec type or of a loan of one, if a word of the prelude
+// names it, or zero.
+let prelude_element : bytes -> bytes -> u32 -> u32 :=
+  | g b written -> match written with
+    | 0 -> 0
+    | _ -> (
+      let element := vec_inner g b (without_loan g b written);
+      match true with
+        | _ when element = 0               -> 0
+        | _ when 0 < number_word b element -> number_word b element
+        | _ when bool_word b element       -> type_bool
+        | _                                -> text_type b element
+    )

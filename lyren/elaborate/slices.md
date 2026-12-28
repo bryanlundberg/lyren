@@ -4,7 +4,7 @@ What the [checker](README.md) asks of slices, beside the rules of
 [arrays](arrays.md). [slices.lyr](slices.lyr) checks their types and the
 ranges that make them, and [loans.lyr](loans.lyr) keeps what they borrow.
 
-`xs[a..b]` borrows the elements of an array, a slice or a vector from `a` up to `b`,
+`xs[a..b]` borrows the elements of an array, a slice or a vec from `a` up to `b`,
 without `b`, by [chapter
 21](../.x/spec/21-resources.md#places-bits-and-raw-memory). It copies none.
 With two numeral bounds its type is `slice t n` for their difference `n`, so
@@ -16,12 +16,12 @@ input `mut (slice t)` takes `xs[a..b]` exclusively without the word, as any
 `mut` input does, but no slice that a name holds for reading. `bytes` is another
 name for `slice u8`.
 
-A vector has to be a local or an input, as for [`vector.view`](vectors.md), and no
-field. While something uses the range, the vector cannot grow, shrink, move or end, and
-`mut xs[a..b]` leaves no other use of it. The length of the vector is not in its type,
+A vec has to be a local or an input, as for [`vec.view`](vecs.md), and no
+field. While something uses the range, the vec cannot grow, shrink, move or end, and
+`mut xs[a..b]` leaves no other use of it. The length of the vec is not in its type,
 so each bound but 0 needs a proof or a check, also a numeral.
-[MEM.ALLOC](../.x/tests/ownership/allocation/vector_ranges.lyr) and
-[RUN.STORE](../.x/tests/evaluation/units/vector_ranges.lyr) show both.
+[MEM.ALLOC](../.x/tests/ownership/allocation/vec_ranges.lyr) and
+[RUN.STORE](../.x/tests/evaluation/units/vec_ranges.lyr) show both.
 
 A range past the length or one that runs backwards is a type error. Any other one
 needs a proof that `b` is at most the length and `a` at most `b`. Without one it gets one
@@ -58,7 +58,7 @@ have one length, `xs[a..b]` has the length `b - a`, and `str.len s` is a length 
 place that it leaves open is unsupported, at the index or at the bound. So is one in
 a declared constant, which needs a name in the function. The length of an exclusive
 slice is one until its name stands anywhere but in `slice.len xs`, `xs[i]` and
-`xs[i] := e;`, as that of a [vector](vectors.md#proofs-about-a-length) is, since a
+`xs[i] := e;`, as that of a [vec](vecs.md#proofs-about-a-length) is, since a
 function that takes it may put another slice there.
 [TYP.SLICE](../.x/tests/types/slice/lengths.lyr) runs what is proved, and the [judgment
 replay](../../tests/compiler/judgments/adjacent.md) has what is not.
@@ -91,7 +91,7 @@ length holds, as [chapter 18](../.x/spec/18-interfaces.md#one-operation-one-name
 | --- | --- |
 | `slice t`, `bytes` | that of `slice.len` |
 | `array t n` | `n` |
-| `vector t` | that of `vector.len` |
+| `vec t` | that of `vec.len` |
 | `str`, `string` | its bytes, as `str.len` counts them |
 
 - `len` has the type `ref t -> u32`. The type that `t` gets from the argument chooses, and
@@ -170,7 +170,7 @@ Each of these is unsupported.
   `slice t` input reports it at once, and so does the end of an inner call, so an
   overlap that only shows later stays unsupported.
 - A slice where a result states a `ref` of one.
-- A range of an array in an element of a vector, of one behind a loan in a field, of one
+- A range of an array in an element of a vec, of one behind a loan in a field, of one
   in a packed record, of a text or of an array without a name,
   `slice.split_at` and `xs[a..b] := e`.
 - A slice of a local that a call puts into a cell, as `cell.set c ys[0..2]`,

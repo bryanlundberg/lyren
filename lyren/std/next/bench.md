@@ -9,27 +9,27 @@ nanosecond to some seconds. Is a change worth it, and which of two ways is short
 $ cat hashes.lyr
 let env.std.hash
 let env.std.testing.bench
-let env.std.vector
+let env.std.vec
 
 let main :=
   | () -> (
     let r  := arena 1000;
-    let xs := mut (vector.empty_in r ());
+    let xs := mut (vec.empty_in r ());
     fill 0 xs;
     bench.run "mix a number" (| n -> hash.mix (u64 n));
     bench.run "sum of 1000" (| n -> sum 0 (u64 n) xs);
     bench.run "text of a number" width
   )
 
-let fill : u32 -> mut (vector u64) -> () / alloc, state, diverge :=
+let fill : u32 -> mut (vec u64) -> () / alloc, state, diverge :=
   | n xs when n < 1000 -> (
-    vector.push (u64 n) xs;
+    vec.push (u64 n) xs;
     fill (n + 1) xs
   )
   | _ _ -> ()
 
-let sum : u32 -> u64 -> ref (vector u64) -> u64 / diverge :=
-  | i total xs when i < vector.len xs -> sum (i + 1) (total + xs[i]) xs
+let sum : u32 -> u64 -> ref (vec u64) -> u64 / diverge :=
+  | i total xs when i < vec.len xs -> sum (i + 1) (total + xs[i]) xs
   | _ total _ -> total
 
 let width : u32 -> u64 :=

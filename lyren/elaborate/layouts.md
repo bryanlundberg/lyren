@@ -23,7 +23,7 @@ one or whether a C record may hold an array, so these are unsupported there,
 and so is a type parameter.
 
 A field of `layout packed t` holds nothing that an arena serves and nothing that hides
-what it holds: a box, a counted handle, a vector, a cell, a lock, a function, a future
+what it holds: a box, a counted handle, a vec, a cell, a lock, a function, a future
 and a sum with such a payload are `unsupported type` at the field. A value notes its arena
 in its type, and a type with a layout has no room for that note, so the box would leave
 its arena unseen. Numbers, truth values, texts, loans, slices, raw pointers, sums of

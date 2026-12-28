@@ -442,7 +442,7 @@ Each case changes one thing next to a row or another case.
 | [ptr_part_array](cases/ptr_part_array.lyr) | ptr_other_element | `xs := e;` writes each element, so it ends `p`: `invalid 9`. |
 | [ptr_other_element](cases/ptr_other_element.lyr) | ptr_part_array | A write of `xs[2]` leaves `p` to `xs[1]` alone. |
 | [ptr_part_moved](cases/ptr_part_moved.lyr) | ptr_part_array | `v` moves with its elements, so `p` names none any more: `invalid 9`. |
-| [ptr_part_pushed](cases/ptr_part_pushed.lyr) | ptr_part_moved | A push may grow the vector and move its elements: `invalid 9`. |
+| [ptr_part_pushed](cases/ptr_part_pushed.lyr) | ptr_part_moved | A push may grow the vec and move its elements: `invalid 9`. |
 | [ptr_part_record](cases/ptr_part_record.lyr) | ptr_part_array | `p := e;` writes the field too: `invalid 9`. |
 | [ptr_part_lent](cases/ptr_part_lent.lyr) | ptr_part_record | The `mut` loan of the record takes its field along: `invalid 9`. |
 | [ptr_part_ended](cases/ptr_part_ended.lyr) | ptr_part_array | The array ends with its group: `invalid 8`. |
@@ -459,7 +459,7 @@ Each case changes one thing next to a row or another case.
 | [ptr_odd_width](cases/ptr_odd_width.lyr) | ptr_live_input | The address of a `u58` is `unsupported 2`, since the evaluator has no size for one. |
 | [ptr_ended_origin](cases/ptr_ended_origin.lyr) | ptr_ended_input | An address and the pointer that it came from revive no place that has ended: `invalid 8`. |
 | [ptr_register](cases/ptr_register.lyr) | ptr_live_input | Nothing gives a program the register of a device yet: `unsupported 2`. |
-| [slice_owner](cases/slice_owner.lyr) | sequence_complete | The option lends an element with a box in it, so the vector alone drops each box. The run ended as `invalid 2` where the option held the element itself. |
+| [slice_owner](cases/slice_owner.lyr) | sequence_complete | The option lends an element with a box in it, so the vec alone drops each box. The run ended as `invalid 2` where the option held the element itself. |
 
 ## Controls
 

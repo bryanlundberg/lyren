@@ -30,12 +30,12 @@ at its colon, as [EFF.HOST.002](../.x/tests/effects/host/operations.lyr) shows.
 | `run_program` | `u32 -> ref string -> result u32 u32 / process` | Runs a program to its end and gives its status |
 | `run_command` | `u32 -> u32 -> ref string -> result (u32, string) u32 / process` | Runs a program as `run_program` does. In the first input 1 passes the environment on, 2 more takes what the program writes to its output, which is empty otherwise, and other flags select input and output files, see [below](#how-a-program-starts) |
 | `take_time` | `() -> (u32, u32) / clock` | Seconds and nanoseconds of a clock that never goes back |
-| `pour_file` | `ref string -> mut (vector u8) -> result u32 u32 / alloc, fs.read, state` | How many bytes a file has, which lie behind those of the vector then |
-| `pour_input` | `u32 -> mut (vector u8) -> result u32 u32 / alloc, io, state` | The same for the next bytes of the standard input, at most as many as the first input says and at most 65,536. 0 is the end |
+| `pour_file` | `ref string -> mut (vec u8) -> result u32 u32 / alloc, fs.read, state` | How many bytes a file has, which lie behind those of the vec then |
+| `pour_input` | `u32 -> mut (vec u8) -> result u32 u32 / alloc, io, state` | The same for the next bytes of the standard input, at most as many as the first input says and at most 65,536. 0 is the end |
 | `open_file` | `ref string -> result u32 u32 / fs.read` | Opens a file to read it, and gives the number that stands for it |
-| `pour_open` | `u32 -> u32 -> mut (vector u8) -> result u32 u32 / alloc, fs.read, state` | As `pour_input`, for the open file with the first number |
+| `pour_open` | `u32 -> u32 -> mut (vec u8) -> result u32 u32 / alloc, fs.read, state` | As `pour_input`, for the open file with the first number |
 | `close_file` | `u32 -> result () u32 / fs.read` | Closes the file, and the number may stand for another one later |
-| `pour_random` | `u32 -> mut (vector u8) -> result u32 u32 / alloc, random, state` | The same for as many bytes that nobody can guess as the first input says |
+| `pour_random` | `u32 -> mut (vec u8) -> result u32 u32 / alloc, random, state` | The same for as many bytes that nobody can guess as the first input says |
 | `take_text` | `ref string -> result string u32 / fs.read` | The text of a file, or `err 84` if it is no UTF-8 |
 | `take_facts` | `u32 -> ref string -> result (u32, u32, u32, u32, u32, u32) u32 / fs.read` | The mode, the nanoseconds of the last change, the size and the seconds of that change. The last two are two words each, the low one first. A first input of 1 goes along a link and 0 does not |
 | `take_names` | `ref string -> result string u32 / fs.read` | What a directory holds: for each name a letter for its kind, the name and a NUL. The letters are `f`, `d`, `l` for a link, `o` for anything else and `?` if the file system does not say |
@@ -55,7 +55,7 @@ at its colon, as [EFF.HOST.002](../.x/tests/effects/host/operations.lyr) shows.
 | `give_turn` | `() -> () / async` | The other tasks of the scope run before the caller goes on, see [turns](../interpret/ownership.md#turns-of-tasks) |
 | `pass_time` | `u32 -> u32 -> () / async` | The caller goes on once so many seconds and nanoseconds have passed, and the other tasks run until then, see [times](../generate/turns.md#tasks-that-wait-for-the-host) |
 | `run_command` | `u32 -> u32 -> ref string -> result (u32, string) u32 / async, process` | The same as above, and the other tasks run until the program ends, see [programs](../generate/turns.md#programs-beside-the-tasks) |
-| `pour_file` | `ref string -> mut (vector u8) -> result u32 u32 / alloc, async, fs.read, state` | The same as above, and the other tasks run until the file is read, see [files](../generate/turns.md#files-beside-the-tasks) |
+| `pour_file` | `ref string -> mut (vec u8) -> result u32 u32 / alloc, async, fs.read, state` | The same as above, and the other tasks run until the file is read, see [files](../generate/turns.md#files-beside-the-tasks) |
 | `take_text` | `ref string -> result string u32 / async, fs.read` | The same for the text of a file |
 | `open_port`, `read_port`, `drop_peer`, `pair_peers`, `take_peer`, `call_peer`, `pour_peer`, `tell_peer` | See [connections](#connections) | Connections over TCP |
 
@@ -64,10 +64,10 @@ at its colon, as [EFF.HOST.002](../.x/tests/effects/host/operations.lyr) shows.
   must have the type and the effect of the table, one of the two for
   `run_command`, `pour_file` and `take_text`. So a program may declare an operation
   itself, but it cannot say that reading a file does something less.
-- `pour_file`, `pour_input`, `pour_open` and `pour_random` change the vector as
-  `vector.append` would.
+- `pour_file`, `pour_input`, `pour_open` and `pour_random` change the vec as
+  `vec.append` would.
   `err 12` says that its provider has no room for all of a file or for all that the
-  program wants, and then none of the input is taken. After any `err` the vector has the
+  program wants, and then none of the input is taken. After any `err` the vec has the
   bytes that it had. A recorded run has the bytes, as in
   `pour_input 9 = ok (bytes "hey")`.
 - Nothing closes a file that `open_file` opened but `close_file` and the end of the
@@ -122,7 +122,7 @@ A port and a connection are numbers, which the system gives. A program should us
 | `pair_peers` | `() -> result (u32, u32) u32 / net` | Two connected ends within this program, for tasks on different workers. A program should use [`env.std.channel`](../std/next/channel.md) |
 | `take_peer` | `u32 -> result u32 u32 / async, net` | The next caller of a listener |
 | `call_peer` | `ref string -> u32 -> result u32 u32 / async, net` | A connection to an address and a port |
-| `pour_peer` | `u32 -> u32 -> mut (vector u8) -> result u32 u32 / alloc, async, net, state` | How many bytes came, at most 65,536, which lie behind those of the vector then. 0 is the end, or that none were wanted. `err 12` says that the vector got no room for as many more as the second input says, or for 65,536 if that is less, and then none is taken. A task that is given up while it waits leaves the bytes of the vector as they were, but the room that it asked for stays with the vector. A recorded run has the bytes, as in `pour_peer 5 9 = ok (bytes "hey")` |
+| `pour_peer` | `u32 -> u32 -> mut (vec u8) -> result u32 u32 / alloc, async, net, state` | How many bytes came, at most 65,536, which lie behind those of the vec then. 0 is the end, or that none were wanted. `err 12` says that the vec got no room for as many more as the second input says, or for 65,536 if that is less, and then none is taken. A task that is given up while it waits leaves the bytes of the vec as they were, but the room that it asked for stays with the vec. A recorded run has the bytes, as in `pour_peer 5 9 = ok (bytes "hey")` |
 | `tell_peer` | `u32 -> bytes -> result u32 u32 / async, net` | How many of the bytes the system took. 0 means that there was no room and now there is |
 
 An address has the form `127.0.0.1`. Another text is `err 22`, and so is a port above

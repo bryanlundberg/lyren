@@ -414,7 +414,7 @@ operation adds that failure effect. The prelude has [operations on a
 | slice.get | index, ref slice[A] | option (ref A) |
 | slice.at | fin N, ref slice[A,N] | ref A |
 | slice.split_at | fin (N+1), mut slice[A,N] | disjoint mutable prefix and suffix |
-| [vector operations](#collection-storage) | fixed or growable owner | see storage contracts |
+| [vec operations](#collection-storage) | fixed or growable owner | see storage contracts |
 | deque.pop_front | mut deque[A] | option A |
 | map.get | ref K, ref map[K,V] | option (ref V) |
 | map.insert | K, V, mut map[K,V] | result (option V) (K,V,capacity_error) |
@@ -436,7 +436,7 @@ operation adds that failure effect. The prelude has [operations on a
 Insert retains the resident key on replacement and returns the previous value. Release
 the redundant input key. On capacity failure return both inputs, leaving the container
 unchanged. Require lawful equality and equal-key hash consistency for hashed
-collections. No implicit IEEE NaN key policy. A fixed-capacity small vector never spills
+collections. No implicit IEEE NaN key policy. A fixed-capacity small vec never spills
 unless its chosen provider contract permits growth. No implicit entropy or allocator.
 See [text operations](14-data.md#text-operations) for boundary evidence, error priority,
 normalization, comparison and borrowed traversal. A failed send transfers nothing.
@@ -447,16 +447,16 @@ independence. Decision evidence must produce one of the two checked alternatives
 
 ## Collection storage
 
-A vector owns a prefix of live values and the right to use the remaining slots. Capacity
+A vec owns a prefix of live values and the right to use the remaining slots. Capacity
 measures slots. Length counts live, published values. An exclusive writer can
 temporarily own a second, unpublished prefix. Storage policy changes where slots come
 from. It leaves element ownership, iteration order and the meaning of insertion alone.
 
 ```lyren
-let env.core.array.(vector)
+let env.core.array.(vec)
 let env.core.mem.(mut)
 let env.core.num.(u8)
-let env.std.vector.(fixed, try_push, push, reserve, spare, put, finish)
+let env.std.vec.(fixed, try_push, push, reserve, spare, put, finish)
 
 let bounded :=
   | () -> (
@@ -465,7 +465,7 @@ let bounded :=
   )
 
 let append_pair :=
-  | (xs : mut (vector u8)) (a b : u8) -> (
+  | (xs : mut (vec u8)) (a b : u8) -> (
     let _    := (reserve 2 xs)?;
     let tail := mut (spare xs);
     put a tail;
@@ -475,23 +475,23 @@ let append_pair :=
 ```
 
 The first example returns the insertion result. The second changes the
-caller's vector. There is one fallible reserve before either write.
+caller's vec. There is one fallible reserve before either write.
 The two successful writes follow from the same lower bound on free space.
 No unchecked operation, length assignment or user proof is needed.
 
 ### One interface, explicit storage
 
-Use ordinary imports. The following operations live under `env.std.vector`.
-The non-growing subset is available under `env.core.vector` and the
-provider extension under `env.alloc.vector` even without standard services.
+Use ordinary imports. The following operations live under `env.std.vec`.
+The non-growing subset is available under `env.core.vec` and the
+provider extension under `env.alloc.vec` even without standard services.
 These paths share operation identities. C ranges over owners with checked
-vector evidence for element A. G additionally supports growth. A fixed
+vec evidence for element A. G additionally supports growth. A fixed
 owner cannot acquire growth from an ambient allocation handler.
 
 | Operation | Inputs | Output |
 | --- | --- | --- |
 | fixed | A, static extent N, unit | empty inline owner of N slots |
-| empty_in | provider R, unit | empty growable vector in R |
+| empty_in | provider R, unit | empty growable vec in R |
 | len, capacity | ref C | index |
 | view | ref C | shared slice of the published prefix |
 | try_push | A, mut C | result unit A |
@@ -531,7 +531,7 @@ items of ys behind the first n and moves them, in order, to the end of xs, or no
 
 ### Reserve and relocation
 
-For a growable contiguous vector let n be length, c capacity, k additional slots and s
+For a growable contiguous vec let n be length, c capacity, k additional slots and s
 the aligned array stride. Validate alignment, element layout and target object limits
 first. Let M be the largest representable index whose array layout is permitted,
 including byte and pointer-offset limits. For zero stride M is the index limit. Maintain
@@ -542,7 +542,7 @@ including byte and pointer-offset limits. For zero stride M is the index limit. 
 2. For zero stride set capacity to M on growth. Keep distinct logical
    slots, moves, loans and destructor counts. Empty and zero-byte views
    require a live aligned origin under [provenance](23-provenance.md).
-3. Otherwise the default vector requests exactly s times `max(n + k, min(M, 2 * c))`
+3. Otherwise the default vec requests exactly s times `max(n + k, min(M, 2 * c))`
    bytes at the element alignment. Compute doubling with saturation at M. The requested
    slot count becomes the visible capacity even if the provider rounds up. No implicit
    retry, provider change or hidden fallback to a smaller request.

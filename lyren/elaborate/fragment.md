@@ -25,7 +25,7 @@ used that way.
 | `let describe := \| (m : meters) -> 1 \| (s : seconds) -> true` | An overload set: one candidate per head of the first input, selected by it. |
 | `let v : t := e` | A value, also where `e` is `(x := 1, y := 2)`, which declares a record without `: t`, see [products](products.md). Top-level initialization has no effect. |
 | `let env.std.default.(default)` | Imports `default`, which no module of the unit has to declare. |
-| `let env.std.sized.(len)` | Imports the [general `len`](slices.md#general-length) of slices, arrays, vectors and texts. |
+| `let env.std.sized.(len)` | Imports the [general `len`](slices.md#general-length) of slices, arrays, vecs and texts. |
 | `let env.std.cpu`, `let env.std.cpu.(avx2, has)` | Import the test for a [feature of the processor](features.md). |
 | `let env.module := env.std.option` | Closes the module of the declarations before it, see [modules](modules.md). |
 | `let env.std.option.(some, map)`, `let env.std.option` | Import names of a closed module, or the module itself for `option.map`. |
@@ -38,7 +38,7 @@ used that way.
 A type is `bool`, an integer type, a floating type, `str`, `string`, `bytes`,
 `()`, a [product](products.md) `(t, u)` or `(t,)`, a nominal type, `option t`,
 `result t e`, `(t | e)`, `never`, which has no value, `ref t`, `mut t`, `cell t`,
-`atomic t`, `array t n`, `slice t`, `slice t n`, `box t`, `vector t`, `ptr t`,
+`atomic t`, `array t n`, `slice t`, `slice t n`, `box t`, `vec t`, `ptr t`,
 `ptr_mut t`, a declared sum with its argument, `provider`, `fin n`,
 `layout packed t`, `layout c t` or `layout (align n) t` for a record `t` or a
 function `a -> b`. `ref {r} t` and `mut {r} t` name the region of a loan, which

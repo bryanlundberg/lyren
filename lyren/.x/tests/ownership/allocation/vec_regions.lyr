@@ -1,0 +1,502 @@
+// MEM.ALLOC - 43, 21 and 25, writes through loans and arenas of vecs
+
+// The arena ends with the call that gets it.
+let inner_arena := (
+  id := "MEM.ALLOC.131",
+  source := raw """
+    let main :=
+      | () -> (
+        let xs : vec u32 := mut (vec.empty_in (arena 3) ());
+        3
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := region,
+    at := (line := 3, text := "(arena 3)"),
+    message := "The arena ends before the vec.",
+  ),
+)
+
+// A write moves the vec out of the region of its provider.
+let escaping_cell := (
+  id := "MEM.ALLOC.132",
+  source := raw """
+    let main :=
+      | (c : ref (cell (vec u32))) -> (
+        let s := arena 3;
+        cell.set c (vec.empty_in s ());
+        3
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := region,
+    at := (line := 4, text := "vec.empty_in s"),
+    message := "The cell of the caller keeps a vec of the local arena.",
+  ),
+)
+
+// A write through a loan updates storage of the caller, which chapter 21
+// calls the effect state.
+let loaned_write := (
+  id := "MEM.ALLOC.133",
+  source := raw """
+    let put : mut (vec u8) -> () / fail :=
+      | xs -> (
+        xs[0] := 9;
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := effect,
+    at := (line := 1, text := "put : mut (vec u8) -> () / fail"),
+    message := "put changes an element of its caller's vec.",
+  ),
+)
+
+let loaned_state := (
+  id := "MEM.ALLOC.134",
+  source := raw """
+    let put : mut (vec u8) -> () / state, fail :=
+      | xs -> (
+        xs[0] := 9;
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+)
+
+// No one else observes a write to a vec of the function itself.
+let local_write := (
+  id := "MEM.ALLOC.135",
+  source := raw """
+    let r := arena 9
+
+    let last : u8 -> u8 / alloc, fail :=
+      | n -> (
+        let xs : vec u8 := mut (vec.empty_in r ());
+        vec.push 1 xs;
+        xs[0] := n;
+        xs[0]
+      )
+
+    let main :=
+      | () -> last 7
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (status := pass, value := "7", native := pass),
+)
+
+// A cell made after the arena is dropped before it.
+let newer_cell := (
+  id := "MEM.ALLOC.136",
+  source := raw """
+    let r := arena 9
+
+    let main :=
+      | () -> (
+        let s := arena 3;
+        let c := cell (vec.empty_in r ());
+        let xs : vec u32 := mut (vec.empty_in s ());
+        vec.push 1 xs;
+        cell.set c xs;
+        3
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (status := pass, value := "3"),
+)
+
+// The result of make lies in the region of the argument for its provider.
+let called_cell := (
+  id := "MEM.ALLOC.137",
+  source := raw """
+    let make : provider -> vec u32 :=
+      | p -> vec.empty_in p ()
+
+    let main :=
+      | (c : ref (cell (vec u32))) -> (
+        let s := arena 3;
+        cell.set c (make s);
+        3
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := region,
+    at := (line := 7, text := "make s"),
+    message := "The cell keeps a vec of the arena s.",
+  ),
+)
+
+let called_arena := (
+  id := "MEM.ALLOC.138",
+  source := raw """
+    let make : provider -> vec u32 :=
+      | p -> vec.empty_in p ()
+
+    let main :=
+      | () -> (
+        let xs := make (arena 3);
+        3
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := region,
+    at := (line := 6, text := "make (arena 3)"),
+    message := "The arena ends with the call.",
+  ),
+)
+
+// A record owns the arena made in one of its fields.
+let field_provider := (
+  id := "MEM.ALLOC.139",
+  source := raw """
+    let store := (
+      p : provider,
+      n : u32
+    )
+
+    let main :=
+      | (c : ref (cell (vec u32))) -> (
+        let s := store (p := arena 3, n := 1);
+        cell.set c (vec.empty_in s.p ());
+        3
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := region,
+    at := (line := 9, text := "vec.empty_in s.p"),
+    message := "The arena ends with the record s.",
+  ),
+)
+
+// A failure drops what this function owns, so the arena ends before the payload.
+let raised_vec := (
+  id := "MEM.ALLOC.140",
+  source := raw """
+    let main :=
+      | () -> (
+        let s := arena 3;
+        let xs : vec u32 := vec.empty_in s ();
+        let n  : u32     := fail xs;
+        n
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := region,
+    at := (line := 4, text := "vec.empty_in s"),
+    message := "The failure ends s.",
+  ),
+)
+
+let captured_provider := (
+  id := "MEM.ALLOC.141",
+  source := raw """
+    let main :=
+      | (c : ref (cell (vec u32))) -> (
+        let s := arena 3;
+        let f :=
+          | (n : u32) -> vec.empty_in s ();
+        cell.set c (f 1);
+        3
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := region,
+    at := (line := 5, text := "vec.empty_in s"),
+    message := "f keeps the arena s.",
+  ),
+)
+
+// A push moves its element into the vec, as cell.set moves a value into a
+// cell. This vec is dropped before the arena.
+let local_box := (
+  id := "MEM.ALLOC.142",
+  source := raw """
+    let r := arena 9
+
+    let main :=
+      | () -> (
+        let s := arena 3;
+        let xs : vec (box u32) := mut (vec.empty_in s ());
+        vec.push (with (alloc s) (box 1)) xs;
+        3
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (status := pass, value := "3", native := pass),
+)
+
+let older_vec := (
+  id := "MEM.ALLOC.143",
+  source := raw """
+    let r := arena 9
+
+    let main :=
+      | () -> (
+        let xs : vec (box u32) := mut (vec.empty_in r ());
+        let s := arena 3;
+        vec.push (with (alloc s) (box 1)) xs;
+        3
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := region,
+    at := (line := 7, text := "with (alloc s)"),
+    message := "The vec outlives the arena of its element.",
+  ),
+)
+
+let heap_box := (
+  id := "MEM.ALLOC.144",
+  source := raw """
+    let r := arena 9
+
+    let main :=
+      | () -> (
+        let xs : vec (box u32) := mut (vec.empty_in r ());
+        vec.push (box 1) xs;
+        3
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+)
+
+// The type of put does not say that the cell keeps storage of p.
+let input_cell := (
+  id := "MEM.ALLOC.145",
+  source := raw """
+    let put :=
+      | (p : provider) (c : ref (cell (vec u32))) -> cell.set c (vec.empty_in p ())
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+)
+
+let scope_push := (
+  id := "MEM.ALLOC.148",
+  source := raw """
+    let r := arena 9
+
+    let main :=
+      | () -> (
+        let out : vec (box u32) := mut (vec.empty_in r ());
+        with (alloc (arena 1)) (
+          vec.push (box (u32 3)) out;
+          ()
+        );
+        3
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := region,
+    at := (line := 6, text := "with (alloc (arena 1))"),
+    message := "out outlives the arena of the box.",
+  ),
+)
+
+let scope_write := (
+  id := "MEM.ALLOC.149",
+  source := raw """
+    let r := arena 9
+
+    let main :=
+      | () -> (
+        let out : vec (box u32) := mut (vec.empty_in r ());
+        vec.push (box (u32 3)) out;
+        with (alloc (arena 1)) (
+          out[0] := box (u32 4);
+          ()
+        );
+        3
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := region,
+    at := (line := 7, text := "with (alloc (arena 1))"),
+    message := "out outlives the arena of the box.",
+  ),
+)
+
+// The type of fill does not say that the vec keeps what it requests.
+let filled_vec := (
+  id := "MEM.ALLOC.150",
+  source := raw """
+    let r := arena 9
+
+    let fill :=
+      | (xs : mut (vec (box u32))) -> (
+        vec.push (box 1) xs;
+        ()
+      )
+
+    let main :=
+      | () -> (
+        let xs : vec (box u32) := mut (vec.empty_in r ());
+        with (alloc (arena 1)) (fill xs);
+        3
+      )
+    """,
+  check := (
+    status := pending,
+    verdict := reject,
+    rule := region,
+    at := (line := 12, text := "with (alloc (arena 1))"),
+    message := "fill requests its box from the arena of the scope.",
+  ),
+)
+
+// The type of a vec tells its own region, and not that of its elements. The last write
+// before the move does.
+let moved_vec := (
+  id := "MEM.ALLOC.151",
+  source := raw """
+    let r := arena 9
+
+    let main :=
+      | () -> (
+        let c := cell (vec.empty_in r ());
+        let s := arena 3;
+        let xs : vec (box u32) := mut (vec.empty_in r ());
+        vec.push (with (alloc s) (box 1)) xs;
+        cell.set c xs;
+        3
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := region,
+    at := (line := 8, text := "with (alloc s)"),
+    message := "The cell keeps a box of the arena s.",
+  ),
+)
+
+// The type of out does not name the region of the vec in a record, but the field of
+// this record does.
+let record_vec := (
+  id := "MEM.ALLOC.152",
+  source := raw """
+    let hold := (xs : vec u32,)
+
+    let r    := arena 9
+
+    let main :=
+      | () -> (
+        let out : vec hold := mut (vec.empty_in r ());
+        (
+          let s := arena 3;
+          vec.push (hold (xs := vec.empty_in s (),)) out;
+          ()
+        );
+        3
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := region,
+    at := (line := 10, text := "vec.empty_in s"),
+    message := "out outlives the arena of its element.",
+  ),
+)
+
+let payload_vec := (
+  id := "MEM.ALLOC.153",
+  source := raw """
+    let kids := (
+      | full (vec u32)
+      | nothing
+    )
+
+    let r := arena 9
+
+    let main :=
+      | () -> (
+        let out : vec kids := mut (vec.empty_in r ());
+        vec.push (full (vec.empty_in r ())) out;
+        3
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (status := pass, value := "3", native := pass),
+)
+
+let cell_vec := (
+  id := "MEM.ALLOC.154",
+  source := raw """
+    let r := arena 9
+
+    let main :=
+      | () -> (
+        let out : vec (cell (vec u32)) := mut (vec.empty_in r ());
+        vec.push (cell (vec.empty_in r ())) out;
+        3
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (status := pass, value := "3"),
+)

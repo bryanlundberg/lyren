@@ -83,9 +83,9 @@ For [#3949](https://github.com/ubugeeei-prod/lyren/issues/3949), `linear_matrix`
 On `08072f579` a record with a second field of type `box u32` was accepted.
 Request `W` must now give `unsupported region` at `v` with reason `linear_arena`,
 as it does for the box alone. The [checker rule](../../../lyren/elaborate/rules.md)
-also excludes a vector.
+also excludes a vec.
 
-Suite 45 tries `u32`, `box u32` and `vector u32` directly and in 17 containers.
+Suite 45 tries `u32`, `box u32` and `vec u32` directly and in 17 containers.
 The number alone must pass wherever the container itself is allowed. An outer
 box always owns storage. A clause capturing the input reaches the earlier
 `unsupported generic` check for loans. The recursive sum puts its self-reference

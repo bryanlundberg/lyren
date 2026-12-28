@@ -115,7 +115,7 @@ overload sets. The [other rules](rules.md) hold inside them.
   when `tree` has `node forest` and `forest` has `more (tree, forest)`. The outermost
   check of the group finds its sums once it has read all payloads.
 
-  A box, a vector or a function breaks the cycle. If the only path back goes through
+  A box, a vec or a function breaks the cycle. If the only path back goes through
   one, as in `cons (u32, box list)`, the sum stays inline. Only the box requests storage.
   Constructing a payload is `unsupported recursion` if the sum recurs through a record
   with type parameters or a function [takes it](sum_inputs.lyr).
@@ -356,7 +356,7 @@ let lift : {f : type -> type} -> ((a -> b) -> f a -> f b) -> (a -> b) -> f a -> 
   and against `result t e` it makes `f` the constructor `result t`. Every other
   occurrence of `f` then has to agree, so two arguments that propose different
   constructors are a type error in either order. The constructor is an `option`, `result
-  t`, `cell`, `box`, `vector`, `ptr`, `ptr_mut` or a sum with a parameter. A `bool`, a
+  t`, `cell`, `box`, `vec`, `ptr`, `ptr_mut` or a sum with a parameter. A `bool`, a
   nominal type, a function or an array, which ends with its length, has no last argument
   of that kind, so such an argument is a type error: the checker never invents a
   constant function. It says unsupported `generic` where the chapter leaves the answer

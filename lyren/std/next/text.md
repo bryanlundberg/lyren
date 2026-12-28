@@ -359,7 +359,7 @@ let env.std.text.terminated
 
 let bytes_for_c : str -> result u32 u32 / alloc, fail oom :=
   | text -> match terminated.of text with
-    | ok t     -> ok (vector.len t.octets)
+    | ok t     -> ok (vec.len t.octets)
     | err zero -> err zero
 
 let main :=

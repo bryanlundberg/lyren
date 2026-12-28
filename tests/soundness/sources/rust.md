@@ -68,11 +68,11 @@ yet to consume the guard.
 
 | Mechanism | There | Here |
 | --- | --- | --- |
-| A value that was never mutable is lent exclusively | #46023, #69114 | Was a hole for all types but arrays and vectors. Refused since `places.lyr`: `place_of_*`, `place_captured`, `place_in_future`, `place_by_pointer`, `exclusive_loan_*`, `declared_pair_lent` |
-| An exclusive loan is read after another one began | #38899, #39465, #51117, #53142 | Refused: `exclusive_loan_read_later`, `vector_grows_under_loan` |
+| A value that was never mutable is lent exclusively | #46023, #69114 | Was a hole for all types but arrays and vecs. Refused since `places.lyr`: `place_of_*`, `place_captured`, `place_in_future`, `place_by_pointer`, `exclusive_loan_*`, `declared_pair_lent` |
+| An exclusive loan is read after another one began | #38899, #39465, #51117, #53142 | Refused: `exclusive_loan_read_later`, `vec_grows_under_loan` |
 | A call reads or moves its receiver in a later argument | #56254, #160598, #164163, #166316 | The loan of the receiver starts with the call. Reading is accepted, moving and keeping a loan is refused: `argument_reads_receiver`, `argument_moves_receiver`, `argument_keeps_loan_of_receiver` |
 | A closure or a generic function hides a loan | #53432, #164337, #164421, #164546 | Refused: `loan_through_closure_call`, `loan_through_generic`, `loan_in_given_function` |
-| The index of a place is no use of it | #154676, #160525, #161852 | Refused: `index_changes_array`, `vector_grows_in_index`, `vector_grows_in_value` |
+| The index of a place is no use of it | #154676, #160525, #161852 | Refused: `index_changes_array`, `vec_grows_in_index`, `vec_grows_in_value` |
 | Code that never runs is not checked | #160669, #164420 | Every arm is checked: `local_lent_in_dead_arm` |
 | A loan is written to a place that lives longer | #29053, #40288 | An element that holds a loan is unsupported: `loan_written_to_array`, `place_of_loan` |
 | A reference to a packed field is not aligned | #27060, #82523, #99838, #115396 | Lending such a field is unsupported, and reading copies it: `packed_field_lent`, `packed_field_given` |

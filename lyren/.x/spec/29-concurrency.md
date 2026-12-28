@@ -154,7 +154,7 @@ A consumed handle cannot be polled, submitted or used in another slot.
 * Include the effects of all reachable polls, construction, losing paths
   and mandatory cleanup in their actual phases. Await carries async even
   when optimized to immediate delivery. A fixed product uses no implicit
-  vector. Charge retained slots, registration, scheduling and any explicit
+  vec. Charge retained slots, registration, scheduling and any explicit
   overflow storage under the [resource contract](31-cost.md).
 
 ```lyren

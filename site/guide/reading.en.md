@@ -26,7 +26,7 @@ That proof says the bytes exist. It says nothing about their order. Decode 1 fol
 
 Now suppose the rest of the packet has yet to arrive. Should the parser leave the buffer with the caller and return, or ask for more input halfway through? Two functions that return the same number can fit very different situations. [Loans](/learn/ownership/) tell us who can keep using a value. [Effects](/learn/effects/) tell us what a computation may ask of its surroundings.
 
-Eventually we want the same parser to promise that the payload it returns has precisely the length it decoded. You can explore the mathematics of that promise today in [Dependent types](/learn/types/). For now a separate checker verifies equations about vector lengths.
+Eventually we want the same parser to promise that the payload it returns has precisely the length it decoded. You can explore the mathematics of that promise today in [Dependent types](/learn/types/). For now a separate checker verifies equations about vec lengths.
 
 ## Start with a small program {#first-program}
 
@@ -135,7 +135,7 @@ Predict the fourth slot before scrolling. Starting at slot zero, add three strid
 
 The browser runs S0, the small dialect used to bootstrap the compiler. In the [tutorial](/learn/hello/), you will build up to a program that handles incomplete input.
 
-The following chapters use a [locally built driver](/learn/boot/). Explore slice bounds, effects and ownership in the full dialect. Then use the separate dependent checker to express the length of a vector in its type.
+The following chapters use a [locally built driver](/learn/boot/). Explore slice bounds, effects and ownership in the full dialect. Then use the separate dependent checker to express the length of a vec in its type.
 
 ## Choose a chapter by task {#map}
 

@@ -76,5 +76,5 @@ of the 1,500 programs are accepted that the model refuses. The later holes count
 - The evaluator does not run a function or a future that calls a partial application
   with an owner. The suite counts such programs as accepted and not run.
 - Accepted programs run in the evaluator only and not natively.
-- Records, arrays, slices, vectors, boxes, arenas, handlers, `join`, `race` and calls of
+- Records, arrays, slices, vecs, boxes, arenas, handlers, `join`, `race` and calls of
   functions that the program declares itself do not occur.

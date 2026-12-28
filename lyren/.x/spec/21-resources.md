@@ -273,7 +273,7 @@ asks for it.
 | Function | Copies if each [capture](28-computation.md#functions) does |
 | Value of a type declared with `new` | Moves, whatever it holds |
 | Sum represented by an implicit owning handle | Moves, since it owns its payload storage |
-| Exclusive loan, `box`, `vector`, `string`, `cell`, future, linear value | Moves |
+| Exclusive loan, `box`, `vec`, `string`, `cell`, future, linear value | Moves |
 | Value of a type parameter | Copies where the type that a use puts there does |
 
 ```lyren

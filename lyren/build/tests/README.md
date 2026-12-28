@@ -278,7 +278,7 @@ the [CLI driver](../../../.x/cli_tests.lyr) uses the same order of two projectio
 to write a function on pairs and its dependent counterpart. Both permutations
 pass the double reversal law. Only the swap proves the exact equation
 `reverse a (x, y) = (y, x)`. The [client](check/reverse.lyr) compares both
-orders with `vector.reverse` on all four pairs of bits, in the evaluator and
+orders with `vec.reverse` on all four pairs of bits, in the evaluator and
 in native code. This checks the correspondence for two items only.
 
 The repair check starts with identity. Its first differing row is `01 01 10`

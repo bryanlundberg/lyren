@@ -1,0 +1,293 @@
+// RUN.STORE - 43 and 23, parts of elements and elements without size
+
+// A lent field of an element stays in the vec too.
+let lend_field := (
+  id := "RUN.STORE.034",
+  source := raw """
+    let pack := (
+      left  : box u32,
+      right : u32,
+    )
+
+    let r := arena 9
+
+    let read : ref (box u32) -> u32 :=
+      | h -> 3
+
+    let main :=
+      | () -> (
+        let xs : vec pack := mut (vec.empty_in r ());
+        vec.push (pack (left := box 1, right := 2)) xs;
+        read xs[0].left
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (
+    status := pass,
+    value := "3",
+    drops := ("main", "main", "main",),
+    destroys := ("pack", "box", "vec",),
+    native := pass,
+  ),
+)
+
+// The write drops the old handle, and the vec the new one.
+let set_field := (
+  id := "RUN.STORE.035",
+  source := raw """
+    let handle := new u32
+
+    let pack   := (
+      left  : cell handle,
+      right : u32,
+    )
+
+    let r := arena 9
+
+    let main :=
+      | () -> (
+        let xs : vec pack := mut (vec.empty_in r ());
+        vec.push (pack (left := cell (handle 1), right := 2)) xs;
+        cell.set xs[0].left (handle 3);
+        xs[0].right
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (
+    status := pass,
+    value := "2",
+    drops := ("main", "main", "main", "main",),
+    destroys := ("handle", "pack", "handle", "vec",),
+    native := pass,
+  ),
+)
+
+let keep_field := (
+  id := "RUN.STORE.036",
+  source := raw """
+    let pack := (
+      left  : box u32,
+      right : u32,
+    )
+
+    let r := arena 9
+
+    let same : ref (box u32) -> ref (box u32) :=
+      | h -> h
+
+    let read : ref (box u32) -> u32 :=
+      | h -> 3
+
+    let main :=
+      | () -> (
+        let xs : vec pack := mut (vec.empty_in r ());
+        vec.push (pack (left := box 1, right := 2)) xs;
+        let kept := same xs[0].left;
+        read kept
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (
+    status := pass,
+    value := "3",
+    drops := ("main", "main", "main",),
+    destroys := ("pack", "box", "vec",),
+    native := pass,
+  ),
+)
+
+// The element waits for its stage as a loan, so a stage that fails leaves it.
+let failing_stage := (
+  id := "RUN.STORE.037",
+  source := raw """
+    let r := arena 9
+
+    let read : u32 -> ref (box u32) -> u32 :=
+      | n h -> n
+
+    let bad :=
+      | (n : u32) : u32 -> (
+        fail (u32 3);
+        n
+      )
+
+    let main :=
+      | () -> (
+        let xs : vec (box u32) := mut (vec.empty_in r ());
+        vec.push (box 1) xs;
+        with attempt (xs[0] |> read (bad 4));
+        vec.len xs
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (
+    status := pass,
+    value := "1",
+    drops := ("main", "main",),
+    destroys := ("box", "vec",),
+    native := pass,
+  ),
+)
+
+// Elements without size take no slot of the provider, chapter 43.
+let no_storage := (
+  id := "RUN.STORE.038",
+  source := raw """
+    let r := arena 0
+
+    let main :=
+      | () -> (
+        let xs : vec () := mut (vec.empty_in r ());
+        vec.push () xs;
+        vec.push () xs;
+        let refused : u32 := match vec.push () xs with
+          | ok _       -> 0
+          | err (_, _) -> 1;
+        vec.len xs * 10 + refused
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (status := pass, value := "30", native := pass),
+)
+
+// A record of such parts takes none either, and no more does fin 1. A fin 2 takes
+// a byte, so the one slot of the arena holds a single element of ys.
+let one_storage := (
+  id := "RUN.STORE.039",
+  source := raw """
+    let mark := (
+      a : (),
+      b : (),
+    )
+
+    let r := arena 1
+
+    let main :=
+      | () -> (
+        let xs : vec mark    := mut (vec.empty_in r ());
+        let zs : vec (fin 1) := mut (vec.empty_in r ());
+        let ys : vec (fin 2) := mut (vec.empty_in r ());
+        vec.push (mark (a := (), b := ())) xs;
+        vec.push 0 zs;
+        vec.push 0 zs;
+        vec.push 0 ys;
+        vec.push 1 ys;
+        vec.len xs * 100 + vec.len zs * 10 + vec.len ys
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (status := pass, value := "121", native := pass),
+)
+
+let boxed_numeral := (
+  id := "RUN.STORE.040",
+  source := raw """
+    let r := arena 9
+
+    let main :=
+      | () -> (
+        let xs : vec (box u8) := mut (vec.empty_in r ());
+        vec.push (box 1) xs;
+        xs[0] := box 2;
+        vec.len xs
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (
+    status := pass,
+    value := "1",
+    drops := ("main", "main", "main",),
+    destroys := ("box", "box", "vec",),
+    native := pass,
+  ),
+)
+
+let cell_element := (
+  id := "RUN.STORE.050",
+  source := raw """
+    let r := arena 9
+
+    let main :=
+      | () -> (
+        let xs : vec (cell u8) := mut (vec.empty_in r ());
+        vec.push (cell 1) xs;
+        cell.set xs[0] 7;
+        vec.len xs
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (status := pass, value := "1", native := pass),
+)
+
+// The option lends the element, so only the vec drops the box, and once.
+let lent_in_an_option := (
+  id := "RUN.STORE.084",
+  source := raw """
+    let r   := arena 9
+
+    let row := (
+      kept : box u32,
+      n    : u32,
+    )
+
+    let first : ref (vec row) -> option (ref row) :=
+      | xs when 0 < vec.len xs -> some xs[0]
+      | _                      -> none
+
+    let count : option (ref row) -> u32 :=
+      | none   -> 0
+      | some x -> x.n
+
+    let main :=
+      | () -> (
+        let xs : vec row := mut (vec.empty_in r ());
+        let none := count (first xs);
+        vec.push (row (kept := box 1, n := 7)) xs;
+        (none, count (first xs), count (some xs[0]))
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (
+    status := pass,
+    value := "(0, 7, 7)",
+    drops := ("main", "main", "main",),
+    destroys := ("row", "box", "vec",),
+    native := pass,
+  ),
+)

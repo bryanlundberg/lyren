@@ -374,7 +374,7 @@ its value. Status 1 means it failed and already dropped what it held.
   holds for `str` and `string` once a parameter took `string`, since the text may be a
   literal, which the checker lends as a `str`. In `ref a` the letter stands for what a
   copied loan lends, so `ref a -> ref a -> bool` takes a function of two `ref point`. A
-  `ref string`, `ref (box t)` or `ref (vector t)` gives `a` its type, and `pick x y`
+  `ref string`, `ref (box t)` or `ref (vec t)` gives `a` its type, and `pick x y`
   reads the letter from its arguments, see `gives_letter_loan`. A loan of another owner
   gives none: it holds no region here, so two that the checker tells apart in `(x : a)
   (y : a)` would pass as one type. For `mut a` the [place](pointers.lyr) that the
@@ -415,7 +415,7 @@ its value. Status 1 means it failed and already dropped what it held.
   [copied_parts.lyr](copied_parts.lyr). Each path that it spells is one of its 8 values.
   An element that is no number, bool, text, option or tuple without an owner is
   unsupported `expression`. A clause that writes an element holds the loan and reads the
-  others through it. So does one that reads an element of a vector or a box in an element.
+  others through it. So does one that reads an element of a vec or a box in an element.
 - **Arrows.** A function meets an arrow where one is written: at an input, a result or a
   binding. It is typed there, whether anything calls it or not, and the two tell each
   other what their type parameters stand for. In `pick greet "hey" "you"` with `pick :

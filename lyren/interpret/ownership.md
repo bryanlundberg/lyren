@@ -216,7 +216,7 @@ before moves asked for pending loans this run completed with `value 8`.
 binds the box, and [lent_parts.lyr](lent_parts.lyr) keeps an entry that says in which
 array it lies. Whoever ends the temporary drops the whole array, and so each box once:
 the frame of `peek`, also when it fails, the caller when a later argument fails, or an
-operation such as `vector.len` once it has its number. The part may lie deeper, as in
+operation such as `vec.len` once it has its number. The part may lie deeper, as in
 `[[box 1], [box 2]][1][0]` or `(made ()).right`, and the entry has the outermost value.
 [RUN.UNIT.358–366](../.x/tests/evaluation/units/lent_parts.lyr) run these.
 
@@ -226,7 +226,7 @@ operation such as `vector.len` once it has its number. The part may lie deeper, 
 - A partial application owns the whole of an owner that it was lent. Its call takes it,
   and an uncalled one drops it at its own end. Of a part that owns nothing it keeps the
   copy, and the whole ends where the partial application is made.
-- `vector.view` and `vector.append` of a vector in such an array are unsupported 3.
+- `vec.view` and `vec.append` of a vec in such an array are unsupported 3.
 
 ## Turns of tasks
 
@@ -271,8 +271,8 @@ that give their turns without an end keep the clock where it is.
 
 A `run_command`, `pour_file` or `take_text` with `async` in its row takes the answer of the
 recorded run and then pauses as `pass_time 0 0` does, see
-[EFF.HOST.051](../.x/tests/effects/host/waits.lyr). The bytes of a file go to the vector
-once the task goes on, so a task that is given up before leaves the vector as it was.
+[EFF.HOST.051](../.x/tests/effects/host/waits.lyr). The bytes of a file go to the vec
+once the task goes on, so a task that is given up before leaves the vec as it was.
 
 ### Turns of children
 

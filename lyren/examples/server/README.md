@@ -107,7 +107,7 @@ the revision. A rejected request keeps the previous text and tag.
    for CRLF CRLF it revisits only the last three bytes of the previous read.
    Once [request.lyr](request.lyr) has parsed the head, the next read asks
    only for the missing body bytes. A phase keeps offsets and owned strings
-   so growing the vector cannot invalidate a retained slice.
+   so growing the vec cannot invalidate a retained slice.
 3. The listener owns a [book](notes.lyr) with a cell for each note. Its accept
    callback borrows the book. After a complete request, the note handler takes
    the old page, checks the representation and revision, and restores or replaces

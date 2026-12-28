@@ -33,7 +33,7 @@ evaluator say of them.
 | stored_partial | A call of a local function with three of its four arguments, where the function holds three locals. | `value 76547` |
 | stored_words | The function holds a tuple, a text and numbers of 64 bits. | `log abc`, `log 9000000000 8000000000`, then `value 75321` |
 | stored_views | A function holds a `str`, a `bytes` and a byte literal, two words each. | `value ("abc", bytes "ab", bytes "cde", 4)` |
-| stored_takes | Functions there take an option, a pair and a vector that own something. One hands a box on. | Each of the three boxes and the vector once, then `value (1, 2, 1)` |
+| stored_takes | Functions there take an option, a pair and a vec that own something. One hands a box on. | Each of the three boxes and the vec once, then `value (1, 2, 1)` |
 | stored_typed | The function holds an input, a record, an option and what a call gave. | `value 5000000131` |
 | lacking_record, lacking_record_later | A generic record that another one holds has a function that takes the loan of a pair with an owner. The one that lacks something comes first, then last. | unsupported field at the input |
 | lacking_sum, lacking_sum_later | The same for a generic sum with a function that takes a cell. | unsupported field at the input |

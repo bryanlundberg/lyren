@@ -1,0 +1,342 @@
+// Frame-allocated headers and power-of-two requested buffers for growable
+// vecs and arena providers in next_coda.
+//
+// Representations:
+//   - vec t:     1 i32 pointer to 16-byte header [buf_ptr, len, cap, prov_ptr]
+//                   (in frame storage, or inline inside its owning box/cell/array)
+//   - provider:     1 i32 pointer to 4-byte cell [remaining_slots] (in frame
+//                   storage for locals, or fixed header slot for top-level const)
+//   - alloc_error:  0 words
+let env.core.bool.(false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes)
+
+// Lower `arena n`: allocate a 4-byte remaining-slots cell `[n]` in the frame
+// (or in the fixed constant-provider slot when lowering a top-level constant).
+let lower_arena_new : bytes -> bytes -> bytes -> u32 -> u32 -> (u32, u32) :=
+  | b e f arg at -> match true with
+    | _ when arg = 0                -> (unsupported e missing_expression at, 0)
+    | _ when 0 < next_sibling b arg -> (unsupported e missing_expression at, 0)
+    | _ -> (
+      let cap := lower_scalar b e f arg at;
+      match true with
+        | _ when elaborate_failed e            -> (0, 0)
+        | _ when ir_blk_ended f (ir_cur_blk f) -> (0, 0)
+        | _ -> (
+          let dst  := fr_take_arena_dst f;
+          let addr := match dst with
+            | 0 -> coda_frame_counter e f at
+            | _ -> emit_const32 e f dst at;
+          let _ := emit_store32 e f addr cap at;
+          ir_vlist_one e f addr at
+        )
+    )
+
+// Lower `vec.empty_in`, `vec.len`, `vec.capacity`, `vec.view`,
+// `vec.pop`, and `vec.push`.
+let lower_vec_op :
+  bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | b e f node head arg at -> (
+    let label := next_sibling b (first_child b head);
+    match member_of b label with
+      | makes_empty    -> lower_vec_empty   b e f node arg at
+      | gives_length   -> lower_vec_measure b e f arg  4   at
+      | gives_capacity -> lower_vec_measure b e f arg  8   at
+      | gives_view     -> lower_vec_view b e f arg at
+      | pops           -> lower_vec_pop  b e f arg at
+      | cuts           -> (unsupported e missing_expression at, 0)
+      | trades_parts   -> (unsupported e missing_expression at, 0)
+      | moves_parts    -> (unsupported e missing_expression at, 0)
+      | pushes         -> lower_vec_push b e f node arg at
+      | appends        -> (unsupported e missing_expression at, 0)
+      | no_member      -> (unsupported e missing_expression at, 0)
+  )
+
+let lower_vec_empty : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | b e f node prov_arg at -> (
+    let unit_arg := match prov_arg with
+      | 0 -> 0
+      | _ -> next_sibling b prov_arg;
+    match true with
+      | _ when unit_arg = 0                -> (unsupported e missing_expression at, 0)
+      | _ when 0 < next_sibling b unit_arg -> (unsupported e missing_expression at, 0)
+      | _ -> (
+        let prov := match node_detail b node = call_piped with
+          | true  -> (
+            let _ := lower_expr b e f unit_arg false;
+            lower_scalar b e f prov_arg at
+          )
+          | false -> (
+            let p := lower_scalar b e f prov_arg at;
+            let _ := lower_expr   b e f unit_arg false;
+            p
+          );
+        match true with
+          | _ when elaborate_failed e            -> (0, 0)
+          | _ when ir_blk_ended f (ir_cur_blk f) -> (0, 0)
+          | _ -> (
+            let hdr := fr_alloc_slot e f 16 4 at;
+            let z   := emit_const32 e f 0 at;
+            let _   := emit_store32 e f hdr z at;
+            let _   := emit_store32 e f (heap_addr_at e f hdr 4  at) z    at;
+            let _   := emit_store32 e f (heap_addr_at e f hdr 8  at) z    at;
+            let _   := emit_store32 e f (heap_addr_at e f hdr 12 at) prov at;
+            ir_vlist_one e f hdr at
+          )
+      )
+  )
+
+let lower_vec_measure : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | b e f arg off at -> match true with
+    | _ when arg = 0                -> (unsupported e missing_expression at, 0)
+    | _ when 0 < next_sibling b arg -> (unsupported e missing_expression at, 0)
+    | _ -> (
+      let vptr := lower_scalar b e f arg at;
+      match ir_goes_on e f with
+        | false -> (0, 0)
+        | true  -> ir_vlist_one e f (emit_load32 e f (heap_addr_at e f vptr off at) at)
+          at
+    )
+
+let lower_vec_view : bytes -> bytes -> bytes -> u32 -> u32 -> (u32, u32) :=
+  | b e f arg at -> match true with
+    | _ when arg = 0                -> (unsupported e missing_expression at, 0)
+    | _ when 0 < next_sibling b arg -> (unsupported e missing_expression at, 0)
+    | _ -> (
+      let vptr := lower_scalar b e f arg at;
+      match ir_goes_on e f with
+        | false -> (0, 0)
+        | true  -> (
+          let buf := emit_load32 e f vptr at;
+          let len := emit_load32 e f (heap_addr_at e f vptr 4 at) at;
+          coda_two_i32 e f buf len at
+        )
+    )
+
+let lower_vec_pop : bytes -> bytes -> bytes -> u32 -> u32 -> (u32, u32) :=
+  | b e f arg at -> (
+    let vt := match arg with
+      | 0 -> 0
+      | _ -> coda_unloan e (coda_node_type b e arg);
+    match true with
+      | _ when arg = 0                -> (unsupported e missing_expression at, 0)
+      | _ when 0 < next_sibling b arg -> (unsupported e missing_expression at, 0)
+      | _ when opposite (type_kind e vt = type_vec) ->
+        (unsupported e missing_type_form at, 0)
+      | _ -> (
+        let elem := resolve e (type_first e vt);
+        let vptr := lower_scalar b e f arg at;
+        match ir_goes_on e f with
+          | false -> (0, 0)
+          | true  -> lower_vec_pop_ir e f vptr elem at
+      )
+  )
+
+let lower_vec_pop_ir : bytes -> bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | e f vptr elem at -> (
+    let j_at     := load_word f ir_atype_count_off;
+    let _        := ir_push_atype e f coda_i32 at;
+    let ec       := coda_flatten_type e f elem at;
+    let join_blk := ir_new_block e f j_at (1 + ec) at;
+    let none_blk := ir_new_block e f 0 0 at;
+    let some_blk := ir_new_block e f 0 0 at;
+    let len_p    := heap_addr_at e f vptr 4 at;
+    let len      := emit_load32 e f len_p at;
+    let cstart   := ir_case_start f;
+    let _        := ir_push_case e f 0 none_blk 0 0 at;
+    let _        := ir_end_switch f len cstart 1 some_blk 0 0;
+    let _        := coda_emit_none_jump e f none_blk join_blk elem ec at;
+    let _        := ir_enter_block f some_blk;
+    let nlen     := emit_binary e f op_sub len (emit_const32 e f 1 at) at;
+    let _        := emit_store32 e f len_p nlen at;
+    let buf      := emit_load32 e f vptr at;
+    let addr     := coda_elem_addr e f buf nlen (heap_type_bytes e f elem at) at;
+    let (evs, _) := coda_layout_load e f elem addr 0 true at;
+    let _ := coda_emit_tagged_jump e f 1 evs ec join_blk at;
+    coda_finish_join e f join_blk (1 + ec) at
+  )
+
+// Lower `vec.push e xs : result () (t, alloc_error)`.
+let lower_vec_push : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | b e f node val_arg at -> (
+    let vec_arg := match val_arg with
+      | 0 -> 0
+      | _ -> next_sibling b val_arg;
+    let vt := match vec_arg with
+      | 0 -> 0
+      | _ -> coda_unloan e (coda_node_type b e vec_arg);
+    match true with
+      | _ when vec_arg = 0                -> (unsupported e missing_expression at, 0)
+      | _ when 0 < next_sibling b vec_arg -> (unsupported e missing_expression at, 0)
+      | _ when opposite (type_kind e vt = type_vec) ->
+        (unsupported e missing_type_form at, 0)
+      | _ when own_never_ends e f vt at -> (unsupported e missing_memory at, 0)
+      | _ -> lower_vec_push_eval b e f node val_arg vec_arg
+        (resolve e (type_first e vt)) at
+  )
+
+let lower_vec_push_eval :
+  bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | b e f node val_arg vec_arg elem at -> (
+    let (evs, ec, vptr) := match node_detail b node = call_piped with
+      | true  -> (
+        let vp := lower_scalar b e f vec_arg at;
+        let (vs, vc) := lower_expr b e f val_arg false;
+        (vs, vc, vp)
+      )
+      | false -> (
+        let (vs, vc) := lower_expr b e f val_arg false;
+        let slot := dr_push_val e f elem 0 vs vc at;
+        let vp   := lower_scalar b e f vec_arg at;
+        let _    := dr_disarm_entry f slot;
+        (vs, vc, vp)
+      );
+    match true with
+      | _ when elaborate_failed e            -> (0, 0)
+      | _ when ir_blk_ended f (ir_cur_blk f) -> (0, 0)
+      | _ -> (
+        let stride := heap_type_bytes e f elem at;
+        match stride with
+          | 0 -> lower_vec_push_zst e f vptr elem ec at
+          | _ -> match coda_count_values e elem at < 2 with
+            | true  -> (unsupported e missing_type_form at, 0)
+            | false -> lower_vec_push_grow e f vptr elem evs ec stride
+              (coda_layout_align e elem at) at
+      )
+  )
+
+// Zero-sized elements take no provider slots (matching chapter 43).
+let lower_vec_push_zst : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | e f vptr elem ec at -> (
+    let len_p := heap_addr_at e f vptr 4 at;
+    let cap_p := heap_addr_at e f vptr 8 at;
+    let len   := emit_load32 e f len_p at;
+    let nlen  := emit_binary e f op_add len (emit_const32 e f 1 at) at;
+    let _     := emit_store32 e f len_p nlen at;
+    let _     := emit_store32 e f cap_p (emit_const32 e f 4294967295 at) at;
+    let out   := ir_vlist_start f;
+    let _     := ir_vlist_push e f (emit_const32 e f 1 at) at;
+    let _     := coda_push_zero_words e f elem at;
+    (out, 1 + ec)
+  )
+
+let lower_vec_push_grow :
+  bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | e f vptr elem evs ec stride al at -> (
+    let j_at     := load_word f ir_atype_count_off;
+    let _        := ir_push_atype e f coda_i32 at;
+    let _        := coda_flatten_type e f elem at;
+    let join_blk := ir_new_block e f j_at (1 + ec) at;
+    let s_at     := load_word f ir_atype_count_off;
+    let _        := ir_push_atype e f coda_i32 at;
+    let str_blk  := ir_new_block e f s_at 1 at;
+    let room_blk := ir_new_block e f 0    0 at;
+    let grow_blk := ir_new_block e f 0    0 at;
+    let len_p    := heap_addr_at e f vptr 4 at;
+    let len      := emit_load32 e f len_p at;
+    let cap      := emit_load32 e f (heap_addr_at e f vptr 8 at) at;
+    let fits_cap := emit_binary e f op_lt_u len cap at;
+    let cs0      := ir_case_start f;
+    let _        := ir_push_case e f 0 grow_blk 0 0 at;
+    let _        := ir_end_switch f fits_cap cs0 1 room_blk 0 0;
+    let _        := ir_enter_block f room_blk;
+    let cur_buf  := emit_load32 e f vptr at;
+    let _        := ir_end_jump f str_blk (ir_vlist_push e f cur_buf at) 1;
+    let _        := lower_vec_alloc_copy e f grow_blk str_blk join_blk
+      vptr len cap evs ec stride al at;
+    lower_vec_store_slot e f str_blk join_blk vptr len_p len elem evs ec stride at
+  )
+
+// Grow a full vec: check capacity & provider budget, request new buffer
+// BEFORE touching provider or freeing old buffer, roll back cleanly on OOM,
+// copy existing bytes with `copy`, and free old buffer via `rt_req_free`.
+let lower_vec_alloc_copy :
+  bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 ->
+    u32 -> u32 -> u32 :=
+  | e f grow_blk str_blk join_blk vptr len cap evs ec stride al at -> (
+    let ref_blk  := ir_new_block e f 0 0 at;
+    let bud_blk  := ir_new_block e f 0 0 at;
+    let alc_blk  := ir_new_block e f 0 0 at;
+    let move_blk := ir_new_block e f 0 0 at;
+    let copy_blk := ir_new_block e f 0 0 at;
+    let upd_blk  := ir_new_block e f 0 0 at;
+    let _        := ir_enter_block f grow_blk;
+    let ok_dbl   := emit_binary e f op_lt_u cap (emit_const32 e f 2147483648 at) at;
+    let _        := ir_end_test e f ok_dbl bud_blk 0 0 ref_blk 0 0;
+    let _        := ir_enter_block f bud_blk;
+    let is_z     := emit_binary e f op_eq cap (emit_const32 e f 0 at) at;
+    let new_cap  := emit_binary e f op_or (emit_binary e f op_add cap cap at) is_z at;
+    let prov_p   := emit_load32 e f (heap_addr_at e f vptr 12 at) at;
+    let left     := emit_load32 e f prov_p at;
+    let no_room  := emit_binary e f op_lt_u left new_cap at;
+    let _        := ir_end_test e f no_room ref_blk 0 0 alc_blk 0 0;
+    let _        := ir_enter_block f alc_blk;
+    let new_buf  := req_emit_alloc_dyn e f new_cap stride al at;
+    let cs1      := ir_case_start f;
+    let _        := ir_push_case e f 0 ref_blk 0 0 at;
+    let _        := ir_end_switch f new_buf cs1 1 move_blk 0 0;
+    let _        := ir_enter_block f ref_blk;
+    let _        := coda_emit_tagged_jump e f 0 evs ec join_blk at;
+    let _        := ir_enter_block f move_blk;
+    let _        := emit_store32 e f prov_p (emit_binary e f op_sub left new_cap at) at;
+    let old_buf  := emit_load32 e f vptr at;
+    let cs2      := ir_case_start f;
+    let _        := ir_push_case e f 0 upd_blk 0 0 at;
+    let _        := ir_end_switch f cap cs2 1 copy_blk 0 0;
+    let _        := ir_enter_block f copy_blk;
+    let cpy_len  := emit_binary e f op_mul len (emit_const32 e f stride at) at;
+    let _        := emit_copy e f new_buf old_buf cpy_len at;
+    let _        := req_emit_free_dyn e f old_buf cap stride al at;
+    let _        := ir_end_jump f upd_blk 0 0;
+    let _        := ir_enter_block f upd_blk;
+    let _        := emit_store32 e f vptr new_buf at;
+    let _        := emit_store32 e f (heap_addr_at e f vptr 8 at) new_cap at;
+    ir_end_jump f str_blk (ir_vlist_push e f new_buf at) 1
+  )
+
+let lower_vec_store_slot :
+  bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 ->
+    u32 -> (u32, u32) :=
+  | e f str_blk join_blk vptr len_p len elem evs ec stride at -> (
+    let _        := ir_enter_block     f str_blk;
+    let buf      := ir_blk_args_vstart f str_blk;
+    let slot     := coda_elem_addr e f buf len stride at;
+    let _        := heap_store_value e f elem slot 0 evs at;
+    let next_len := emit_binary e f op_add len (emit_const32 e f 1 at) at;
+    let _        := emit_store32 e f len_p next_len at;
+    let ok_vs    := ir_vlist_start f;
+    let _        := ir_vlist_push e f (emit_const32 e f 1 at) at;
+    let _        := coda_push_zero_words e f elem at;
+    let _        := ir_end_jump f join_blk ok_vs (1 + ec);
+    coda_finish_join e f join_blk (1 + ec) at
+  )
+
+// Lower general `len xs` (word_len = 90) for arrays, slices, vecs, and texts.
+let lower_general_len : bytes -> bytes -> bytes -> u32 -> u32 -> (u32, u32) :=
+  | b e f arg at -> match true with
+    | _ when arg = 0                -> (unsupported e missing_expression at, 0)
+    | _ when 0 < next_sibling b arg -> (unsupported e missing_expression at, 0)
+    | _ -> (
+      let ty := coda_unloan e (coda_node_type b e arg);
+      match type_kind e ty with
+        | 3  -> lower_text_count b e f arg at
+        | 18 -> lower_text_count b e f arg at
+        | 28 -> lower_slice_len  b e f arg at
+        | 30 -> lower_vec_measure b e f arg 4 at
+        | 46 when closed_index (index_of e ty) -> (
+          let _ := lower_lent b e f arg false;
+          match ir_goes_on e f with
+            | false -> (0, 0)
+            | true  -> ir_vlist_one e f (emit_const32 e f (index_of e ty) at) at
+        )
+        | _ -> (unsupported e missing_type_form at, 0)
+    )
+
+// The number of bytes, which stands in front of them.
+let lower_text_count : bytes -> bytes -> bytes -> u32 -> u32 -> (u32, u32) :=
+  | b e f arg at -> (
+    let s := lower_scalar b e f arg at;
+    match ir_goes_on e f with
+      | false -> (0, 0)
+      | true  -> ir_vlist_one e f (emit_load32 e f s at) at
+  )

@@ -1,7 +1,7 @@
 # Products that own something
 
 How the [generator](README.md) keeps a tuple or a record with a part that owns a slot, a
-block or a vector, and who drops it. [owners.lyr](owners.lyr) has the code.
+block or a vec, and who drops it. [owners.lyr](owners.lyr) has the code.
 
 ```lyren
 let env.core.mem.(box)
@@ -90,7 +90,7 @@ before the caller drops what it lent. Where the callee binds the owner to `_` an
 drop is that of one slot, the caller keeps it and passes `immediate_base`, as in
 `lr_read m immediate_base v6`. So [RUN.UNIT.368](../.x/tests/evaluation/units/lent_parts.lyr)
 prints `heap+3 heap+1 heap+2 heap-2 heap-1 heap-3 heap+4 heap-4`. Unsupported are an owner
-there that the callee names, a vector, a record with owners or an array of boxes or of
+there that the callee names, a vec, a record with owners or an array of boxes or of
 records with a box in its place, also as a part of a tuple, and any such owner in front of
 a whole value made for the loan or an element of a new array. An array of words may stand
 there, since nobody sees its drop.
@@ -103,7 +103,7 @@ number of the word of the machine where it lies. That of a cell is the word with
 contents, so one load reads either of them, and `cell_set` alone tells them apart. A write
 goes to the part itself and nothing is copied back. An array is a block that stays where
 it is, so a name for one is the word of the part, as the exclusive loan `f p.xs` is, and
-needs no place. The same holds for a vector in a unit that writes no local. Unsupported is
+needs no place. The same holds for a vec in a unit that writes no local. Unsupported is
 such a name for a part that is a slice or a function.
 
 To read `p.x` of a place asks for the records of `x` alone, see `held_field`, and a call
@@ -153,7 +153,7 @@ let main :=
   `| b -> (b := box 8;)` does, it is a place, and so is each local box of the unit that a
   call takes. The same holds for `mem.replace b e` and `mem.swap a b`, and for a
   declaration that hands an input on to such a one, over any number of calls.
-  An arrow such as `mut (vector u8) -> u32` has the word alone, so a function that takes
+  An arrow such as `mut (vec u8) -> u32` has the word alone, so a function that takes
   a place is no value of it, which is unsupported. An input `mut n` of a number is a place
   in every function, so `at := u32 at + 1;` changes nothing for the other inputs, see
   [written_numbers](../../tests/compiler/program/written_numbers.lyr). It does if a guard
@@ -168,10 +168,10 @@ let main :=
   call gives a function to another one, as `until (put 5) xs`, it takes places if that one
   does. A function that the unit names as a value elsewhere always does. See
   [fillers.lyr](fillers.lyr).
-- A vector and a cell have such a place too, whose record holds the word that names them.
-  `x := e;` puts another vector there, while `vector.push` and `cell.set` change the one
+- A vec and a cell have such a place too, whose record holds the word that names them.
+  `x := e;` puts another vec there, while `vec.push` and `cell.set` change the one
   that is there and make no place of its local. After a move the record holds
-  `immediate_base`, so `vector_drop` and `cell_drop` pass over that word. The helper for a
+  `immediate_base`, so `vec_drop` and `cell_drop` pass over that word. The helper for a
   cell has the test only in a program that moves a cell out of such a place.
 - A name that passes such a loan on, as `b` in `let j := b;`, gives the records of the
   place, and `j` gets no entry of its own. The checker tells which names these are, see
@@ -243,7 +243,7 @@ keeps its other fields until its body ends, even on its last use. In
 leaves the buffer in place. Request `V` with the checker's solutions gives
 `log closed` before `heap-1` for the moved file and `heap-2` for the buffer.
 
-This holds for a field that is a box, a sum, a cell, a vector or a product of these. An
+This holds for a field that is a box, a sum, a cell, a vec or a product of these. An
 array of boxes moves into a block of its own, and the one of the field stays there
 without a box, as for a [mutable local](arrays.md), so `p.x := e;` may fill it. A
 function or another array of an owner takes the whole of `p` along instead, as it does

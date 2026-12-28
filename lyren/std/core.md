@@ -15,7 +15,7 @@ Read on 2026-12-26: the standard library of go1.27.5, `core`, `alloc` and `std` 
 
 | Step | Module | Go | Rust | MoonBit | Why it stands there | State |
 | ---: | --- | --- | --- | --- | --- | --- |
-| 1 | [`vector`](next/vector.md): search, sort, retain, remove | `slices`, `sort` | `slice`, `Vec` | `array` | Every program keeps items in a row, and the steps below are built on one | done |
+| 1 | [`vec`](next/vec.md): search, sort, retain, remove | `slices`, `sort` | `slice`, `Vec` | `array` | Every program keeps items in a row, and the steps below are built on one | done |
 | 2 | [`hash_map` and `hash_set`](next/hash_map.md) that change in place | `map` | `HashMap`, `HashSet` | `hashmap`, `hashset` | The [map](next/map.md) is a tree, so each look takes a walk of comparisons and each change new nodes | done |
 | 3 | [`text.builder`](next/builder.md) | `strings.Builder`, `bytes.Buffer` | `String` | `StringBuilder`, `buffer` | A text of many parts copies the first ones again and again | done |
 | 4 | [`heap`](next/heap.md) | `container/heap` | `BinaryHeap` | `priority_queue` | Schedulers and searches for the shortest way need the least item over and over | done |
@@ -23,10 +23,10 @@ Read on 2026-12-26: the standard library of go1.27.5, `core`, `alloc` and `std` 
 | 6 | [`checksum`](next/checksum.md), [`encoding.base64`](next/encoding.md#base64), [`encoding.csv`](next/csv.md), [`encoding.json`](next/json.md) | `encoding/...`, `hash/crc32` | none | `encoding/...`, `json` | Programs trade data with others | done |
 | 7 | [`num.big`](next/big.md) | `math/big` | none | `bigint` | [Exact numbers](next/exact.md) stop at 128 bits | done |
 | 8 | [`testing.sample`](next/sample.md), [`testing.bench`](next/bench.md) | `testing/quick`, `testing.B` | none | `quickcheck`, `bench` | The programs that measure the steps above keep their own clocks | done |
-| 9 | Groups: a vector or a map of vectors, [`hash_map.push` and `change`](next/hash_map.md), [`look_chunks`, `look_runs` and `grow`](next/vector.md) | `slices.Chunk`, `slices.Grow` | `Entry`, `chunks`, `chunk_by` | `chunks`, `chunk_by`, `makei` of `array` | The neighbors of a place, the rows under a key and the cells of a row are lists in a list | done |
+| 9 | Groups: a vec or a map of vecs, [`hash_map.push` and `change`](next/hash_map.md), [`look_chunks`, `look_runs` and `grow`](next/vec.md) | `slices.Chunk`, `slices.Grow` | `Entry`, `chunks`, `chunk_by` | `chunks`, `chunk_by`, `makei` of `array` | The neighbors of a place, the rows under a key and the cells of a row are lists in a list | done |
 | 10 | [`text.scan`](next/scan.md): the lines and words of a file and of the standard input, one after another, and [`fs.open`](next/fs.md#a-file-piece-by-piece) | `bufio.Scanner` | `BufRead::lines` | `lexbuf`, `async/io` | Most programs read their data by lines, and one that read a file went without the passes of Coda | done |
 | 11 | [`sorted_map` and `sorted_set`](next/sorted_map.md): a map in the order of its keys that changes in place, with the next key and all between two | none | `BTreeMap`, `BTreeSet` | `sorted_map`, `sorted_set` | `hash_map` has no order, and the [map](next/map.md) that has one makes new nodes for each change | done |
-| 12 | [`vector`](next/vector.md): `insert`, `split_off`, `extend` for items that move | `slices.Insert` | `Vec` | `insert`, `drain` of `array` | The rest of step 1 | done |
+| 12 | [`vec`](next/vec.md): `insert`, `split_off`, `extend` for items that move | `slices.Insert` | `Vec` | `insert`, `drain` of `array` | The rest of step 1 | done |
 | 13 | [`regex`](next/regex.md) | `regexp` | none | `Regex` in `string` | A search that `find` and `matches` of a [text](next/text.md) cannot say. The [library in S0](regex/README.md) shows the contract | done |
 | 14 | `net.url` | `net/url` | none | `net/url` | The [parts of a text with %](next/encoding.md#texts-inside-of-a-url) are here, the address around them is not | next |
 | 15 | `compress.deflate` | `compress/gzip` | none | `compress/gzip` | Files and answers of servers come packed, and the [checksums](next/checksum.md) of both formats are here | open |
@@ -97,7 +97,7 @@ in brackets the median, in milliseconds.
 | `powers`: 3^200,000 as a decimal text and back, then 24 powers of numbers of 2,048 bits, divided by a third one | 169.5 (172.0) | 29.2 (31.0) | | 56.4 (57.4) |
 | `samples`: 1,000,000 rows of up to 20 numbers that a test draws, then 1,000,000 pairs | 527.8 (530.7) | 596.9 (606.8) | | 413.3 (419.8) |
 | `groups`: 3,000,000 numbers under 200,000 keys, each group in order | 461.7 (491.0) | 358.4 (364.4) | 227.2 (230.0) | 334.5 (344.1) |
-| `roads`: 1,000,000 places with 6,000,000 neighbors in vectors of their own, and a walk to all of them | 910.9 (956.8) | 458.6 (515.8) | 494.9 (540.7) | 638.3 (686.4) |
+| `roads`: 1,000,000 places with 6,000,000 neighbors in vecs of their own, and a walk to all of them | 910.9 (956.8) | 458.6 (515.8) | 494.9 (540.7) | 638.3 (686.4) |
 | `reads`: a file of 1,500,000 lines, written, then read four times by lines and once by words | 530.0 (534.5) | 634.6 (710.5) | 324.6 (328.5) | |
 | `spans`: 2,000,000 counts of 500,000 numbers in a map in order, then removals, 1,000,000 next keys, 200,000 sums between two keys and the first 100,000 keys out | 964.0 (1,019.7) | | 513.8 (520.5) | 3,255.4 (3,347.7) |
 | `shelf`: 2,000 records in order, 1,000,000 times one in and one out, and every 1,000 times half of them to another row and back | 323.8 (326.2) | 304.9 (306.9) | 115.5 (116.4) | 1,922.2 (2,040.0) |
@@ -111,7 +111,7 @@ a shared machine, but those of `digits` and `powers`, which ran again after a la
 memory or the processor.
 
 Before step 1 the first four took 1,409, 2,153, 2,297 and 276 ms. The reports on
-[step 1](../../.x/bench/containers.md#a-vector-in-place--2026-12-26),
+[step 1](../../.x/bench/containers.md#a-vec-in-place--2026-12-26),
 [step 2](../../.x/bench/containers.md#a-map-in-place--2026-12-26),
 [step 3](../../.x/bench/containers.md#a-text-that-grows--2026-12-26),
 [step 4](../../.x/bench/optimizer.md#the-first-of-many--2026-12-26),
@@ -119,7 +119,7 @@ Before step 1 the first four took 1,409, 2,153, 2,297 and 276 ms. The reports on
 [step 6](../../.x/bench/optimizer.md#data-for-others--2026-12-26),
 [step 7](../../.x/bench/optimizer.md#words-of-64-bits--2026-12-27),
 [step 8](../../.x/bench/performance.md#tests-that-draw-values--2026-12-27),
-[step 9](../../.x/bench/containers.md#vectors-in-a-vector--2026-12-27),
+[step 9](../../.x/bench/containers.md#vecs-in-a-vec--2026-12-27),
 [step 10](../../.x/bench/performance.md#a-file-by-lines--2026-12-27),
 [step 11](../../.x/bench/containers.md#a-map-in-order-in-place--2026-12-27),
 [step 12](../../.x/bench/containers.md#items-that-move--2026-12-27) and
@@ -131,14 +131,14 @@ What is left, in the order of what it costs:
 - Coda has no instruction for the upper 64 bits of a product, which each of its
   processors of 64 bits has. So the product of two digits of a long number is made of
   four products of 32 bits. `powers` takes six times as long as Go.
-- A vector is the number of a block, which has its length and leads to its items. So
+- A vec is the number of a block, which has its length and leads to its items. So
   `xs[i][j]` reads the number, the block and the item, one after another, where the other
   three have the length and the place of the inner row in the outer one. `roads` takes
   twice the time of Go, most of it for the memory.
 - A search in a node of `sorted_map` reads for each item where the slots lie and how
   many there are, since Coda moves no load out of a loop. Rust has both in registers.
   Child links are passed as a slice, but native code has no slice of items that own a
-  box or a vector. The table has the time of `spans` from before a search began at the
+  box or a vec. The table has the time of `spans` from before a search began at the
   eighth slot of a node.
 - Each access to the memory compares the address with its end, and a function asks whether
   the stack has room unless that [is sure](../../coda/graph/frames.md#room-that-surely-is-there).
@@ -167,27 +167,27 @@ What is left, in the order of what it costs:
 
 ## What the language lacks
 
-- **A name for `alloc_error`.** `vector.push` gives an element back with its cause when
-  storage is refused, and no type in a program can say that. So `vector.insert` gives back
+- **A name for `alloc_error`.** `vec.push` gives an element back with its cause when
+  storage is refused, and no type in a program can say that. So `vec.insert` gives back
   the item alone, and the maps of step 2 drop what does not fit and fail with `oom`.
-- **More of a vector in a vector.** Since step 9 an item may be a vector or have one in
+- **More of a vec in a vec.** Since step 9 an item may be a vec or have one in
   it. `xs[i][j][k] := e;` and a range `xs[i][a..b]` are not checked yet, and no guard
   proves the `j` of `xs[i][j]`. A function that takes `xs[i]` does all three. No
-  [slice](../elaborate/slices.md) holds vectors, so `look_chunks` cannot cut a row of rows.
+  [slice](../elaborate/slices.md) holds vecs, so `look_chunks` cannot cut a row of rows.
 - **More loans in a value.** An `option` holds a shared loan of a box, but no run has one
   that holds a `mut` loan, nor a `result` with a loan of a box. `deque` has `replace` and
   no `update`. A pattern such as `some (x : mut a)` could give it one now.
-- **A row of loans.** `vector.push line all` for a line of a scanner is an unsupported
+- **A row of loans.** `vec.push line all` for a line of a scanner is an unsupported
   region. A program that keeps lines makes a text of each.
 - **A value that closes itself.** A file is on loan to a function while it is open, since
   no [destructor](../.x/spec/26-destruction.md) of a program runs yet. If the function fails
   in a way that `fs.open` does not know, nothing closes the file.
 - **A part of a field.** `p.xs[a..b]` is not checked yet, as a range takes a name in
-  front. A `let` for `vector.view p.xs` gives it one.
-- **A row of its own.** A generic function that makes an arena and a vector in it cannot
-  give that vector on to another generic function, which is an `unsupported region`. So
-  [json](next/encoding/json.lyr) makes the vector where the type of its items is known.
-- **`none` for the evaluator.** A generic function that pushes `none` into an empty vector
+  front. A `let` for `vec.view p.xs` gives it one.
+- **A row of its own.** A generic function that makes an arena and a vec in it cannot
+  give that vec on to another generic function, which is an `unsupported region`. So
+  [json](next/encoding/json.lyr) makes the vec where the type of its items is known.
+- **`none` for the evaluator.** A generic function that pushes `none` into an empty vec
   gives the evaluator no size for the slot if the program names `attempt`. It answers
   "Not evaluated yet", and [btree_edit](next/btree_edit.lyr) puts the first item in at once.
 - **A constructor as a function.** `f 3` with `round` for `f`, a constructor with a payload,
@@ -205,7 +205,7 @@ What is left, in the order of what it costs:
   names it. A record with labels takes a name.
 - **A wide record behind a `mut`.** A function gets the number of a place for each of its
   words, and all names of a function together have room for 57. So a `regex` holds its parts
-  in a vector of one item, which is one word.
+  in a vec of one item, which is one word.
 - **A deeper stack.** The frames of all calls [share 64,512
   bytes](../generate/program.md). A reader that calls itself for each level takes some
   hundred of them, so `regex` stops at 64 groups in one another and `json` at 128 levels.

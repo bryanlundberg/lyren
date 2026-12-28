@@ -5,7 +5,7 @@
 `env.std.deque` keeps items in a row that takes and gives them at the front and at the back.
 None of the four asks how many items there are, so it serves for jobs that wait, for the
 last steps that a program can undo and for a window that moves over a long input. The
-[vector](vector.md) has one such end, and the [heap](heap.md) gives the least item first.
+[vec](vec.md) has one such end, and the [heap](heap.md) gives the least item first.
 
 ```text
 $ cat history.lyr
@@ -92,16 +92,16 @@ place, so `at 0 d` is the first one.
 - **Boxes.** An item may be a text, a box or a record with either, and each leaves the
   deque [once](../../../tests/next/deques/owned.lyr). `at`, `first` and `last` lend a box
   [where it lies](../../../tests/next/deques/lent.lyr).
-- **Storage.** The slots stand in one vector, which grows to twice its size when all are
+- **Storage.** The slots stand in one vec, which grows to twice its size when all are
   taken. No other change asks for storage, and nothing gives it back before the deque ends,
   not even `clear`.
 - **Refused storage.** A push fails with `oom` where the provider refuses. The deque
   [has what it had](../../../tests/next/deques/refused.lyr), and the new item is gone.
 
-[deque.lyr](deque.lyr) lets the row go round in the vector. It knows the slot of the first
+[deque.lyr](deque.lyr) lets the row go round in the vec. It knows the slot of the first
 item and how many there are, and behind the last slot the row goes on at the first one. The
 number of slots is a power of two, so a mask finds the slot of an item and nothing divides.
-When the vector grows, the row broke off somewhere, and the shorter of its two parts moves.
+When the vec grows, the row broke off somewhere, and the shorter of its two parts moves.
 A slot is an `option`, so an item can leave it without another one in its place. For a
 number that makes the slot twice as large.
 

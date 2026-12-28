@@ -71,7 +71,7 @@ evaluator where it says *eval* and the code generator where it says *gen*.
 | `dictionaries` | Generic records whose fields are operations, as an order or an equality for `a` | `unsupported binder` | [#72](https://github.com/ubugeeei-prod/lyren/issues/72) |
 | `failure` | Failures of several types in one computation, as `fail oom, fail closed`. Results, `fail` and `?` in generated code. | `unsupported effects`, gen `unsupported name` | [#11](https://github.com/ubugeeei-prod/lyren/issues/11) |
 | `integers` | A division by a computed number or by one that only a guard keeps from zero, and shifts by a count that is no numeral. In generated code every width but 8, 16, 32 and 64. | `div a (b + 1)` and `a << n` are `unsupported expression`, gen `unsupported name` for `u128` | [#64](https://github.com/ubugeeei-prod/lyren/issues/64), [#16](https://github.com/ubugeeei-prod/lyren/issues/16) |
-| `storage` | An index of an array that only a guard or a check keeps in bounds, and any way to make a slice. [Arrays](../elaborate/arrays.md), byte literals and [vectors](../elaborate/vectors.md) in generated code. | `xs[i]` with a `u32` is `unsupported expression`, gen `unsupported name` at `array` and at `bytes` | [#70](https://github.com/ubugeeei-prod/lyren/issues/70) |
+| `storage` | An index of an array that only a guard or a check keeps in bounds, and any way to make a slice. [Arrays](../elaborate/arrays.md), byte literals and [vecs](../elaborate/vecs.md) in generated code. | `xs[i]` with a `u32` is `unsupported expression`, gen `unsupported name` at `array` and at `bytes` | [#70](https://github.com/ubugeeei-prod/lyren/issues/70) |
 | `views` | A result that keeps the loan of its input, as a slice of a text does | [11 of 30 cases](../.x/tests/inference/views/) pass | [#3294](https://github.com/ubugeeei-prod/lyren/issues/3294) |
 | `destructors` | Values that release or close something, and values that must be closed | listed as [not yet](../elaborate/README.md#not-yet) | [#70](https://github.com/ubugeeei-prod/lyren/issues/70) |
 | `floats` | Conversions between floating numbers and integers, and a floating number in a text hole. In generated code, which runs the [operators and orders](../generate/lowering.md) of `f32` and `f64`, also `float 16` and a floating number in an option or a field. | `"${x}"` is `unsupported expression`, gen `unsupported input` at `float 16` | [#71](https://github.com/ubugeeei-prod/lyren/issues/71) |
@@ -142,8 +142,8 @@ A function on a type of numbers belongs into the module of that type, as
 | --- | --- | --- | --- | --- | --- |
 | `iter` | Go `iter` | Library: [traversals of words](iter/README.md) | `parameters`, `dictionaries`, `closures`, `storage` | caller's | large |
 | `slice` | `bsearch` of `stdlib.h`, `lfind` of `search.h`, Go `slices` | Library: [word slices](collections/README.md#fixed-storage) | `storage`, `views`, `closures` | none | medium |
-| `slice.sort` | `qsort` of `stdlib.h`, Go `sort`, `slices` | Next dialect: [`sort` and `sort_unstable`](next/vector.md) of a vector. Library: [sorted words](collections/README.md#words-in-order) | `storage`, `dictionaries` | caller's | medium |
-| `vector` | `realloc` of `stdlib.h`, Go `append` | Next dialect: [`search`, `sort`, `retain`, `remove` and twenty-four more](next/vector.md). Library: [fixed word vector](collections/README.md#fixed-storage) | `parameters`, `storage`, `views`. Growth also needs `destructors`, `failure`. | alloc for growth | large |
+| `slice.sort` | `qsort` of `stdlib.h`, Go `sort`, `slices` | Next dialect: [`sort` and `sort_unstable`](next/vec.md) of a vec. Library: [sorted words](collections/README.md#words-in-order) | `storage`, `dictionaries` | caller's | medium |
+| `vec` | `realloc` of `stdlib.h`, Go `append` | Next dialect: [`search`, `sort`, `retain`, `remove` and twenty-four more](next/vec.md). Library: [fixed word vec](collections/README.md#fixed-storage) | `parameters`, `storage`, `views`. Growth also needs `destructors`, `failure`. | alloc for growth | large |
 | `deque` | Go `container/ring` | Next dialect: [pushes and pops at both ends, `at`, `rotate` and nine more](next/deque.md). Library: [word ring](collections/README.md#fixed-storage) | `storage`, `views` | alloc for growth | medium |
 | `heap` | Go `container/heap` | Next dialect: [`push`, `pop`, `push_pop`, `update` and six more](next/heap.md) | `storage`, `dictionaries` | alloc for growth | small |
 | `list` | `insque` of `search.h`, Go `container/list` | Next dialect: [`build`, `fold`, `look`, `map`, `sort` and fourteen more](next/list.md) | `storage`, `destructors` | alloc | medium |
@@ -397,7 +397,7 @@ features in bold have landed. `base` is in progress.
 | 1 | `option` without callbacks, the order of `u32` in `cmp` | **`base`** | A program imports `option` and prints a value, compiled to native code |
 | 2 | `result`, `error` for one type | **`parameters`**, then **`failure`** for `?` | A function returns `result u32 u8` and its caller passes the error on |
 | 3 | `map` and `and_then` of `option` and `result`, `function` | **`closures`** | `option.map` runs natively and calls its function once |
-| 4 | `slice`, fixed `vector`, then growing `vector` with the reserve and release of `mem` | **`storage`**, **`views`**, **`integers`**, then **`destructors`** | The two examples of [chapter 43](../.x/spec/43-operations.md#collection-storage) run |
+| 4 | `slice`, fixed `vec`, then growing `vec` with the reserve and release of `mem` | **`storage`**, **`views`**, **`integers`**, then **`destructors`** | The two examples of [chapter 43](../.x/spec/43-operations.md#collection-storage) run |
 | 5 | `bytes`, `text`, `text.utf8`, `text.ascii`, `text.builder` | nothing new | The byte length and the slices of the example in [chapter 14](../.x/spec/14-data.md#text-operations) |
 | 6 | `iter`, `cmp`, `default`, `hash`, all of `error`, then `fold`, `focus`, `algebra`, `path` | **`dictionaries`**, then **`effects`** for `focus` and **`proofs`** for the laws | A pipeline as in [chapter 43](../.x/spec/43-operations.md#one-traversal-protocol) collects eight names |
 | 7 | `slice.sort`, `deque`, `heap`, `list`, `map`, `set`, `intern`, `rc` | nothing new | The S0 cases of each container pass for two item types |
@@ -413,7 +413,7 @@ features in bold have landed. `base` is in progress.
 | 17 | `simd`, `inspect`, `syntax`, `ffi.library` | **`lanes`** for `simd`, an answer to questions 12 and 14 | A sum over lanes equals the sum over items |
 
 - **What the three `base` features do not cover.** `option` can start with
-  them. `result` also needs `failure`, and `vector`, `text` and `iter`
+  them. `result` also needs `failure`, and `vec`, `text` and `iter`
   need `storage`, `views` and `dictionaries`. So the features of steps 2 to
   6 are the critical path of the library.
 - Steps 7, 8, 9 and 11 are many small modules that do not touch each other,
@@ -441,10 +441,10 @@ assume until there is an answer.
 
 | # | Question | Where it shows | Assumed here |
 | --- | --- | --- | --- |
-| 1 | Which paths are final? Chapters name `default`, `function`, `iter`, `io`, `random`, `slice`, `vector`, `deque`, `map`, `set`, `text`, `mem`, `net`, `sync`, `simd`, `math`, `proof`, `option`, `result`, `num`, `ptr`, `reflect`, `syntax`, and the index of chapter 20 adds `cmp`, `error`, `fmt`, `hash`, `process`, `os`, `task`. None names the others. | [17](../.x/spec/17-library.md#discovery-and-scope), [20](../.x/spec/20-std-crosswalk.md), [43](../.x/spec/43-operations.md) | the names in the tables |
+| 1 | Which paths are final? Chapters name `default`, `function`, `iter`, `io`, `random`, `slice`, `vec`, `deque`, `map`, `set`, `text`, `mem`, `net`, `sync`, `simd`, `math`, `proof`, `option`, `result`, `num`, `ptr`, `reflect`, `syntax`, and the index of chapter 20 adds `cmp`, `error`, `fmt`, `hash`, `process`, `os`, `task`. None names the others. | [17](../.x/spec/17-library.md#discovery-and-scope), [20](../.x/spec/20-std-crosswalk.md), [43](../.x/spec/43-operations.md) | the names in the tables |
 | 2 | What is the module for file paths? `path` is already the type of equality proofs in `env.core`, and `env.std` re-exports it. | [17](../.x/spec/17-library.md#discovery-and-scope) | `fs.path` |
 | 3 | Is text one module or two? Chapters 14 and 43 say `text`, the index says `str` and `string`. | [14](../.x/spec/14-data.md#text-operations), [20](../.x/spec/20-std-crosswalk.md) | `text` |
-| 4 | Is the growing array `vector` or `vec`? Chapters 19 and 43 and the checker write `vector`, the design book writes `vec`. | [19](../.x/spec/19-services.md#required-operation-contracts), [43](../.x/spec/43-operations.md#collection-storage), [checker](../elaborate/fragment.md), [design book](../.x/book/language-design.html) | `vector` |
+| 4 | Is the growing array `vector` or `vec`? | [19](../.x/spec/19-services.md#required-operation-contracts), [43](../.x/spec/43-operations.md#collection-storage), [checker](../elaborate/vecs.md) | Decided: `vec` everywhere. A vector is one of mathematics or the lanes of a processor |
 | 5 | Is `map` hashed or sorted, or do both exist under two names? How does a hashed map resist chosen keys when entropy is never implicit? | [43](../.x/spec/43-operations.md#storage-text-and-services) | one `map` with an explicit policy |
 | 6 | Do tests import `env.test` or a module of `env.std`? The runner has `env.test` for S0, chapter 19 makes `env.std` the root. | [tests](../test/README.md), [19](../.x/spec/19-services.md) | [`env.std.testing`](next/testing.md) in the full dialect |
 | 7 | What are the names of the host effects? The checker knows `io`, `fs.read`, `fs.write`, `process`, `clock`, `random` and `sync`. Nothing names network, environment or thread. | [21](../.x/spec/21-resources.md#effects-and-handlers) | `fs`, `net`, `clock`, `process`, `thread`, `host` |

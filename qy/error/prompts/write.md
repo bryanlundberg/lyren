@@ -76,7 +76,7 @@ tasks for the next cases, since the tasks decide which mistakes come up.
 1. Fractions as a record that is always reduced. Log 1/6 + 3/10 as "7/15".
 2. Log the words of "one two three" in reverse order, and whether "Never odd or even" is
    a palindrome if case and spaces do not count.
-3. Insertion sort that changes an array or a vector of numbers in place. Log the numbers
+3. Insertion sort that changes an array or a vec of numbers in place. Log the numbers
    before and after.
 4. A function that logs each step of the Collatz sequence from 6 until it reaches 1 and
    returns how many steps it took. Log that number as well.

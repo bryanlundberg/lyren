@@ -20,7 +20,7 @@ evaluator say of them.
 | owned_question | `x?` gives the list of `ok`, and a raised `err` drops the list beside it. | `value (err 7, ok 64)` |
 | owned_popped | Pops of lists: one is read, two stay in their locals, and one finds none. | `value (3, 0, 0)` |
 | owned_pushed | A refused push gives the list back to a match and to a local. | `r![2]` twice, then `value (2, 1)` |
-| owned_kinds | An option holds a vector or a cell. | `r-[1]`, `heap-6 heap-7 heap-5`, then `value (1, 2)` |
+| owned_kinds | An option holds a vec or a cell. | `r-[1]`, `heap-6 heap-7 heap-5`, then `value (1, 2)` |
 | owned_record | A record has an option of a box as a field. | `heap-4`, then `value 3` |
 | owned_region | The option outlives the arena of its box. | rejected region at the arena |
 | owned_field | A sum that holds itself has a field of such a type. | `heap-N heap-3`, then `value 1` |
@@ -48,12 +48,12 @@ show the boxes alone.
 | owning_tuple | The fields are a tuple of boxes and an option of a box. | Each of the eight boxes once, then `value (1, 2)` |
 | owning_chain | A sum holds itself inside an option. | `heap-N heap-3 heap-2 heap-1`, then `value 3` |
 | owning_refused | An arena refuses a box while a tuple and a call hold two others. | `r!2`, then `value (1, 2)` |
-| owning_generic | A sum with parameters holds a vector, and then a tuple with a text. | `value (1, 3)` |
-| owning_lent | A loan reads the number beside a vector twice. | `value 10` |
-| owning_shown | A loan of the sum lends its vector. | `value 5` |
-| owning_view | A pattern on a loan looks into a tuple, an array and an option of a vector. | `value 109` |
+| owning_generic | A sum with parameters holds a vec, and then a tuple with a text. | `value (1, 3)` |
+| owning_lent | A loan reads the number beside a vec twice. | `value 10` |
+| owning_shown | A loan of the sum lends its vec. | `value 5` |
+| owning_view | A pattern on a loan looks into a tuple, an array and an option of a vec. | `value 109` |
 | owning_attempt | Of two attempts around an arena of one slot the first has room for its box, since the sum itself takes none. | `r+1 r-1 r!2`, then `value (1, 3)` |
-| owning_kinds | One constructor holds a cell, the other a vector and a box. | `r-[2] heap-2 heap-1`, then `value 12` |
+| owning_kinds | One constructor holds a cell, the other a vec and a box. | `r-[2] heap-2 heap-1`, then `value 12` |
 | owning_cell | An arm takes the cell out and writes it. | `heap-1 heap-2`, then `value 4` |
 | owning_order | An arm names one part. It drops before those without a name. | `heap-1 heap-N heap-2` in the first match, then `value 1` |
 | owning_arena | A sum of words fits an arena without a slot, and one that holds a box an arena of one. | `one+5 one-5`, then `value 3` |
@@ -87,7 +87,7 @@ the explicit values first, and a failure drops what is there in the reverse orde
 The checker accepts these but filled_region, unsupported `region`. The evaluator gives
 the same values.
 
-## Elements of vectors
+## Elements of vecs
 
 | Program | Shows | Observed |
 | --- | --- | --- |
@@ -95,11 +95,11 @@ the same values.
 | holding_popped | Three pops of records: one is kept, one matched and one discarded. | `heap-1`, at the end `heap-3 r-[4]`, then `value (2, 0, 0)` |
 | holding_written | Three writes of an option. Each drops the one that stood there. | `heap-1`, `heap-2`, at the end `heap-3 r-[2]`, then `value 2` |
 | holding_nested | A pop moves two boxes out of a result with an option. | `heap-2 heap-1 r-[2]`, then `value 1` |
-| holding_failed | A write past the end fails, and the vector keeps its element. | `r![2] heap-1 heap-2 r-[1]`, then `value (ok 3, err bounds, 1)` |
+| holding_failed | A write past the end fails, and the vec keeps its element. | `r![2] heap-1 heap-2 r-[1]`, then `value (ok 3, err bounds, 1)` |
 | holding_cells | An element holds a cell and a box, and a pop takes the cell out. | `heap-2 heap-1 r-[2]`, then `value 2` |
 | holding_generic | A function with a type parameter pushes tuples. | `heap-2 heap-1 r-[2]`, then `value 3` |
-| holding_read | A function takes a loan of an option in a vector. | `heap-1 r-[1]`, then `value 1` |
-| holding_lent | A field and a loan of a record in a vector are read. | `heap-1 r-[2]`, then `value (true, false, 3)` |
+| holding_read | A function takes a loan of an option in a vec. | `heap-1 r-[1]`, then `value 1` |
+| holding_lent | A field and a loan of a record in a vec are read. | `heap-1 r-[2]`, then `value (true, false, 3)` |
 | holding_walked | A loan of a tuple is taken apart, and a write follows the walk. | `heap 3`, then `value (430, 400)` |
 | holding_bounds | An index past the end gives no loan. | `heap-1 r-[1]`, then `value (err bounds, ok 1)` |
 | holding_kept | A name for a part of a lent element goes into a tuple. | unsupported expression at `b` |
@@ -119,7 +119,7 @@ same values and drops as many values.
 | crate_result | A write drops the box of `ok`, an exchange gives an `err` with another back. | `heap-1` before `heap+3`, then `heap-2 heap-3` and `value 7` |
 | crate_record | A function gives the cell of a record back. | `heap-3`, then `value 3` |
 | crate_lent | A function takes the option out through a loan, twice. | `heap-1` once, then `value (true, false)` |
-| crate_vector | A vector of such cells, one written and one popped. | `heap-1` once, then `value 1` |
+| crate_vec | A vec of such cells, one written and one popped. | `heap-1` once, then `value 1` |
 | crate_full | A write whose box is refused leaves the old option there. | `r+1 r!2 r-1`, then `value (err oom, 1)` |
 | crate_moved | An option is read after it moved into a cell. | rejected ownership at `x` |
 | crate_kept | Old contents leave the scope of the arena that serves them. | rejected region at `a` |
@@ -138,15 +138,15 @@ crate_kept and crate_longer are unsupported `region` there.
 | Program | Shows | Observed |
 | --- | --- | --- |
 | crated_boxes | Boxes of a tuple, of options and of three numbers. | Ten requests, each dropped once, then `value 7` |
-| crated_owners | Boxes of two and of three owners, alone and in a vector, a cell and a sum. | Each of `heap-1` to `heap-13` once, `heap 19`, then `value 15` |
+| crated_owners | Boxes of two and of three owners, alone and in a vec, a cell and a sum. | Each of `heap-1` to `heap-13` once, `heap 19`, then `value 15` |
 | crated_refused | An arena of two slots has no room for the box around two boxes. | `r!N r-2 r-1`, then `value 0` |
-| crated_vector | A vector of boxes of tuples goes into a box. | `heap-1` before `r-[1]`, then `value 8` |
+| crated_vec | A vec of boxes of tuples goes into a box. | `heap-1` before `r-[1]`, then `value 8` |
 | crated_fields | A field of a tree, and a function with a type parameter. | `heap 8`, then `value 9` |
 | crated_contents | A cell of such a box, and `box.init` around one. | `heap 7`, then `value 3` |
 | crated_moved | A tuple is read after it moved into a box. | rejected ownership at `x` |
 | crated_escape | A box of an option leaves the scope of the arena that serves the option. | rejected region at `a` |
 | crated_array | Boxes of an array, of two arrays and of a cell. | `heap-N` for the one that no pattern opens, then `value (11, 17, 8)` |
-| crated_opened | A vector of pairs comes out of a box. | `r-[1]`, then `value 78` |
+| crated_opened | A vec of pairs comes out of a box. | `r-[1]`, then `value 78` |
 | opened_crates | `box p` opens boxes of tuples, options and a sum, by a sequence and in clauses. | `heap 10`, then `value (13, 7, 8)` |
 | opened_lent | The same through a loan, twice for each box. | `heap 4`, then `value (24, 6)` |
 | opened_guards | Guards on boxes of a number, a tuple and an option, and on two boxes. | Each box dropped once, `heap 13`, then `value ((1, 77, 9), 123, 910, 3, 12)` |
@@ -172,10 +172,10 @@ rejects for ownership, and crated_escape, which is unsupported `region` there.
 | exchanged_held | Function values replace, lend and take the local around them. | `heap-1 heap-2`, then `value 814` |
 | exchanged_rounds | 5,000 places in turn, where the table has room for 1,024 records. | `value 5000` |
 | exchanged_letters | Functions with a type parameter for the contents exchange options of boxes, elements and fields of elements. | `heap-1 heap-2`, then `value (7, 7, 0, 4563, 142)` |
-| exchanged_elements | The same for an element of a vector and one of an array in a record. | `slots+[1] slots-[1]`, then `value (4, 9, 2, 8, 3)` |
-| exchanged_owners | Whole elements of a vector change places, one gives its old value back, and two change their boxes. | `heap-4`, then the vector drops `heap-9 heap-2`, then `value (34, 7, 2, 1, 9)` |
-| exchanged_owners_field | The same for a vector that a field of a record holds, in a callee. | `heap-4`, then `heap-2 heap-9` with the vector, then `value (4, 9, 2)` |
-| exchanged_owners_options | An option in an element gives its box away, and another element gets it. | `heap-5`, then `heap-2` with the vector, then `value (0, 5, 0, 2)` |
+| exchanged_elements | The same for an element of a vec and one of an array in a record. | `slots+[1] slots-[1]`, then `value (4, 9, 2, 8, 3)` |
+| exchanged_owners | Whole elements of a vec change places, one gives its old value back, and two change their boxes. | `heap-4`, then the vec drops `heap-9 heap-2`, then `value (34, 7, 2, 1, 9)` |
+| exchanged_owners_field | The same for a vec that a field of a record holds, in a callee. | `heap-4`, then `heap-2 heap-9` with the vec, then `value (4, 9, 2)` |
+| exchanged_owners_options | An option in an element gives its box away, and another element gets it. | `heap-5`, then `heap-2` with the vec, then `value (0, 5, 0, 2)` |
 | exchanged_owners_fails | The index of the last exchange is past the end, so its new box is not made. | `heap-4 heap-2 heap-6`, then `fail bounds` |
 | lent_results | Functions give a loan of a pair, an option and an array back, also as `ref a`. | `heap-2 heap-1`, then `value (4, 7, 0, 9)` |
 | exchanged_field | The option is a field of a record. | `heap-1` once, then `value 2` |
@@ -210,11 +210,11 @@ gives the same values and the same failure, and 2 for exchanged_field.
 | handed_refused | An arena refuses the box behind a call that handed the place on. | `r!4`, then `r-3` and `fail oom` |
 | handed_value | A function value that only reads takes a place, as another function writes one. | `heap-1` in the writer, then `value 4` |
 | handed_exchange | `mem.replace` and `mem.swap` of inputs. | Nothing drops before the end, then `value (1, 2, 6)` |
-| contents_vector | Three vectors of boxes pass through one place, two of them after a move. | `r+[1]` and `r-[1]` three times each |
+| contents_vec | Three vecs of boxes pass through one place, two of them after a move. | `r+[1]` and `r-[1]` three times each |
 | contents_cell | A cell with a box moves away and a function fills the place. | Four boxes, each once, then `value 5` |
-| contents_record | A record with a cell, a vector and a box moves, and no arm fills the place. | Three boxes and one buffer, each once |
-| contents_arm | One arm moves a vector and a cell, and another one writes both. | `heap-8`, then `heap-1` and its buffer |
-| contents_exchange | `mem.swap` and `mem.replace` of vectors. | Three vectors, each once, then `value (2, 2, 3, 7)` |
+| contents_record | A record with a cell, a vec and a box moves, and no arm fills the place. | Three boxes and one buffer, each once |
+| contents_arm | One arm moves a vec and a cell, and another one writes both. | `heap-8`, then `heap-1` and its buffer |
+| contents_exchange | `mem.swap` and `mem.replace` of vecs. | Three vecs, each once, then `value (2, 2, 3, 7)` |
 
 The checker and the evaluator give the same values and the same failure.
 

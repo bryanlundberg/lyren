@@ -62,7 +62,7 @@ An input may name `s` further inside its type. With
 the region where the source builds the value, see [inner_regions.lyr](inner_regions.lyr):
 through `some`, `none`, `ok`, `err` and products down to names, and from there in the type
 of the name. That type has to name the region in an option, a result, a product, an array,
-a vector or a box. For any other argument, as the result of a call or a `match` written
+a vec or a box. For any other argument, as the result of a call or a `match` written
 there, the region is not known, and a body that needs it is `unsupported region`.
 
 A call may also give a function that takes further loans of `s`. With
@@ -106,7 +106,7 @@ A function for loans of any region is also one for loans of `r`. So `last`, `pic
 input asks for it, if `x` is a loan of `r`. A type letter may stand for `ref {r} t` as
 well, as in `ap (pick x) x` with `ap : (a -> b) -> a -> b`. Two things keep their region.
 One that only the result names may be that of a call whose arguments did not agree. And
-what a cell, a vector or an exclusive loan holds stays as it is, also in the result of a
+what a cell, a vec or an exclusive loan holds stays as it is, also in the result of a
 closure: another name of that place would still offer the function for any region.
 
 The same functions may go through a type letter that stands for `ref {z} t -> ref {z} t`.

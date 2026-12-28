@@ -1,0 +1,255 @@
+# Vecs in generated programs
+
+How a program holds the vecs of
+[collection storage](../.x/spec/43-operations.md#collection-storage).
+[vecs.lyr](vecs.lyr) lowers what the checker reads of them, see
+[its page](../elaborate/vecs.md), and
+[runtime_vecs.lyr](runtime_vecs.lyr) is their runtime.
+
+```lyren
+let env.core.array.(vec)
+let env.core.effect.(state)
+let env.core.mem.(alloc, arena, mut)
+let env.core.num.(u8)
+
+let r := arena 15
+
+let fill : mut (vec u8) -> u8 -> () / alloc, state :=
+  | xs n -> (
+    vec.push n xs;
+    vec.push (n + 10) xs;
+  )
+
+let main :=
+  | () -> (
+    let xs := mut (vec.empty_in r ());
+    fill xs 1;
+    xs[0] := 7;
+    (vec.len xs, vec.capacity xs, xs[0], xs[1])
+  )
+```
+
+The program of a test prints this:
+
+```text
+r+[1]
+r+[2]
+r-[1]
+r-[2]
+heap 0
+success
+value (2, 2, 7, 11)
+```
+
+- **Making one.** `vec.empty_in r ()` requests nothing and keeps `r`, which serves
+  each buffer, whatever `alloc p` is around the push. A written type, a call or the
+  first element tells what the elements are. So does a call that takes the place of the
+  vec, since its function fills the input again or hands it on. A clause that holds
+  the loan of such a vec learns them from a call or a push inside it, if they copy,
+  as in MEM.ALLOC.293 and 581 of
+  [callbacks.lyr](../.x/tests/ownership/allocation/callbacks.lyr). If the call passes
+  the vec to an input that writes the elements with a word of the prelude, as
+  `mut (vec u8)`, the owner outside learns them where the clause is made, so a read
+  of an element after that runs, as in MEM.ALLOC.589. Otherwise the owner outside
+  keeps its type, and a read of an element there is unsupported. Elements with owners
+  told only there are unsupported, since the owner would not drop them. See
+  [open_vecs.lyr](open_vecs.lyr).
+- **Through a type parameter.** `id xs` with `id : a -> a` lends the vec of a local
+  for `a := mut (vec t)`, and a push through what it gives grows that vec, see
+  RUN.UNIT.379 of [passed_places.lyr](../.x/tests/evaluation/units/passed_places.lyr).
+  Since `id` gives the type of its input back, the push tells `xs` its elements too,
+  as in MEM.PLACE.031 of
+  [temporaries.lyr](../.x/tests/ownership/places/temporaries.lyr), whose only push goes
+  through `id xs`: a function of one clause whose result is a letter that one input
+  writes, see `meet_through` in [open_vecs.lyr](open_vecs.lyr).
+- **Growing.** A push takes the element, then lends the vec. A full vec of the
+  capacity c asks its provider for 2c slots at once, and an empty one for 1. The new
+  buffer is there before the old one goes, so a refused push changes nothing. An arena
+  gets no slot back. An arena of 7 slots therefore serves the capacities 1, 2 and 4.
+- **Appending.** `vec.append part xs`, in [appends.lyr](appends.lyr), runs the slice
+  and then lends the vec. The elements copy and lie in a slice as they do in a buffer,
+  so `vec_append` asks once for `max(n + k, 2c)` slots and copies all their bytes in
+  one go. Coda has [one instruction](../../coda/lift/README.md) for that. An empty slice
+  asks for nothing. The answer is `ok ()` or `err oom`, and after a refusal nothing has
+  changed. What a slice cannot hold in this way is unsupported, as an element with
+  owners.
+- **A refusal.** A push gives `ok ()`, or `err (e, oom)` with the element again.
+  A match, `?` and a report read it, and discarded it drops an element that owns
+  something. The provider is the only one that refuses here.
+- **Reading.** `xs[i]` copies an element that copies and lends any other one where it
+  stands. An index may be of any integer type. One that the checker
+  [proved](../elaborate/vecs.md#proofs-about-a-length) reads at once. For any other
+  one the program compares i with the length and fails with `bounds`, which `with
+  attempt (xs[i])` gives as `err bounds`.
+  The step is `match v3 < vec_length m v1 with | false -> bounds_failed m | true ->
+  (0, e)`, where e [loads](arrays.md#loads-and-stores) an element of one word at once.
+  At the last levels of a function and in a test one call does all of this, also for a
+  proved index.
+  For a record or tuple of two-word numbers, [elements.lyr](elements.lyr) can
+  read each field with one `wide_at` after the same index check. The stride
+  counts all the words of the element. Each field starts eight bytes after
+  the previous one, low word first. [placed_vecs.lyr](../../tests/compiler/program/placed_vecs.lyr)
+  keeps a copy across a write to the second element and reads at the length.
+  The loan of a tuple, a record, an option or a result with owners is a copy of the
+  words in its block or in the buffer, see [their loans](owners.md#loans).
+  One that owns nothing but arrays is lent only where a loan is expected or a field or an
+  index reads on. Anywhere else it copies with its arrays, so a later write to `xs[i]`
+  does not reach the copy, see `element_value`.
+  A pattern takes an element with other owners apart where it is. A name for an array in
+  it, or for a part that owns nothing but arrays, gets a copy too, which goes with the
+  arm or the sequence, see `copy_names`. A guard and the names for other parts cost
+  nothing, and `_` neither. A field behind a loan is taken apart in the same way.
+- **Taking.** `vec.pop xs`, in [pops.lyr](pops.lyr), gives the last element as an
+  option. The vec forgets it first, and its slot serves the next push.
+  `vec.truncate n xs`, also there, runs n and then lends the vec. The block of a
+  vec says what its elements own, so `vec_cut` drops those behind the first n, the
+  last one first, and only writes the length where they own nothing. The end of a vec
+  is a cut to 0.
+- **Moving.** `vec.turn` and `vec.pour`, in [vec_turns.lyr](vec_turns.lyr), run
+  their numbers in order and then lend the vecs. No type of an element matters to
+  [the runtime](runtime_turns.lyr), which moves bytes. When the right part of a
+  `turn` has 4 to 16 bytes, the runtime saves its ends in locals and shifts the
+  left part backwards from the end. Otherwise it sets aside the shorter part.
+  A left part of 4 to 8 bytes fits in two locals. Other parts use the 200 bytes
+  for printing a number. When neither part fits, the runtime exchanges
+  disjoint ranges in blocks of 200 bytes using that same space and turns the
+  remainder. [Packed bytes](../../tests/next/vecs/turns.lyr) check unaligned
+  starts, overlapping words, partial blocks and the bytes on either side of the turn.
+  A `pour` asks for all slots at once, as an append does, and copies one block.
+- **Writing.** `xs[i] := e;` checks i before it runs e, so a failure of either leaves
+  the old element. It is dropped once the new one stands in its place. `xs` may be a
+  field, as in `p.xs[i] := e;`: e may write `p.n` and nothing that holds the vec, so
+  the word of the vec is read once, before the index. `xs[i].y := e;`
+  does the same with the words of one field and keeps the others.
+- **Lending.** `f xs[i]` for a `mut` input checks i, then gives the places of the words of
+  the element in the buffer, as for an [array](arrays.md). So does `f xs[i].y`. Where an
+  element has a block of its own, the places are there. The checker keeps the buffer and the
+  length as they are until the call ends. An element of one or two bytes goes to a record
+  and back. `xs` may be a field here, and in a write and an exchange.
+  [lent_elements.lyr](lent_elements.lyr) does it.
+  A box or a sum in a slot goes to an input that no write fills anew as the word of its
+  slot, which stays with the element, see `names_slot_inside`. A vec goes there as
+  its word in the same way, so `vec.push e xs[i]` changes the block that the buffer of
+  `xs` leads to and writes nothing into that buffer.
+- **Arrays of an element.** `v[i].ys` for an array `ys` names a word in the block of the
+  element, which has the block of that array. So `f v[i].ys` lends that block, and
+  `v[i].ys := e;`, `mem.swap` and `mem.replace` change the word, all as for the field of
+  a local, see `names_held_array`. No element is copied. Finding the word runs the
+  index, so `named_place` gives no place for such a path and only the read or the write
+  itself looks for it. `v[i].ys[j] := e;` finds the block of `ys` once, before `e`,
+  since `e` can neither move the element nor replace its arrays. `inc v[i].ys[j]`,
+  `mem.replace` and `mem.swap` of such an element or of a row `v[i].g[j]` find it in the
+  same way. The questions about the path, as `held_element` and `inside_array`, take its
+  type and run no index. An element of a vec behind a `ref` is only read, so there the
+  path is no place, see `vec_changes`.
+- **Lending a field.** `f p.xs` for a `mut` input hands on the word of the vec that the
+  field has now, as for a `ref` one. The buffer may move while f pushes, but the block
+  behind the word stays, so nothing is copied back. An f that writes the whole vec, as
+  `xs := e;`, takes the place of the word instead.
+- **Exchanges.** `mem.swap v[i] v[j]` and `mem.replace v[i] e` check each index against
+  the length and then read and write the words in the buffer, as for an array. For an
+  element with a block of its own, and for a field of it as `v[i].b`, the words have
+  places in that block, so the blocks stay where they are and the owners change places.
+  Nothing drops.
+- **Elements.** A number, a bool, a text, an option, a result, a tuple, a record or a
+  sum that copies takes the words that it has as a value, 14 at most. An owned sum and a
+  box take the word of their slot, a cell that of its record and a vec that of its
+  block. A tuple, a record, an option or a result with [owners](holders.md) takes the
+  word of a block that has its words behind the number of its type, as in a
+  [sum](sums.md). A pop and a refused push read the words again and end the block. The
+  vec drops its elements, the last one first, then its buffer. One whose elements are
+  vecs ends each of them like this, which goes as deep as the type does.
+- **Rows of texts and inline boxed items.** A row with 8 words at most whose only
+  owners are texts needs no block. It lies in the buffer with its own words, so a read
+  saves the way to a block. A write ends the texts of the words that it replaces. An
+  option counts, but not a result, whose tag tells which of its words are texts.
+  `text_layout` in [vec_sizes.lyr](vec_sizes.lyr) decides it and gives the bits
+  of these words. A two-word [`boxed_item`](arrays.md#values) (`option (box t)` or a
+  `boxed_pair` such as `(u32, box u32)` or a record `(n : u32, b : box u32)`) also lies
+  inline in the buffer as two words, matching `array` storage, with `owns` set to `6`.
+  Word 1 holds the box slot (or `0` for `none`). `vec_cut`, discarded `vec.pop`,
+  discarded refused pushes, and writes call `slot_drop_opt`, which skips `0`. Products
+  whose box is not in word 1, such as `(box u32, u32)` or `(box u32, box u32)`, remain
+  vec-only `has_block` rows (matching `arrays.md`).
+- **No storage.** A type with one value at most, as `()`, `fin 1` or a record of these,
+  takes no storage, so its first push gives the capacity 4294967295 and asks for nothing. [vec_sizes.lyr](vec_sizes.lyr) tells which
+  these are and gives their one value, whose tags need not be 0, to a read or a pop.
+- **Views.** `vec.view xs`, also in pops.lyr, is a [slice](arrays.md#slices): the block of
+  the buffer, the place 0 and the length. The checker keeps the buffer where it is
+  while something uses the slice. `xs[a..b]` is one with the place `a` and the length
+  `b - a`. A range that the checker proved has no step. Any other one compares the
+  length that the vec has then with `b`, and `b` with `a`, before the loan starts.
+- **Owners.** A local, an input or a result owns a vec as it owns an array, so
+  exactly one of them drops it. A vec that nothing names, as in `vec.len (make 3)`,
+  is dropped after the expression that lends it. `ref (vec t)` and `mut (vec t)`
+  are one word, and only the checker tells whether a loan still lives while the vec
+  changes, or whether an element outlives its arena.
+- **Generic functions.** The argument for `vec a`, `ref (vec a)` or
+  `mut (vec a)` tells what `a` is, as one for `box a` does, and each `a` has its own
+  [instance](lowering.md). A vec may stand for an `a`, and so may the loan of one, as
+  in `option (ref a)`. If its elements are not told yet, as in
+  `add (vec.empty_in r ()) rows`, another argument, the result or the inputs of a
+  function beside it tell them, see `bind_letter` in [instances.lyr](instances.lyr).
+
+## Runtime
+
+A vec is a block of five words beside the [arrays](arrays.md#runtime): the block of
+its buffer or 0, its length, its capacity, its provider, and what an element owns: `0`
+(nothing), `1` (slot), `2` (cell), `3` (block), `4` (text), `5` (vec), `6` (two-word
+inline `boxed_item` with its box slot in word 1, zero when absent), or from `256` on,
+`256` times its words plus the bits of its texts for a row of texts. The
+elements lie one after another in the buffer, [as in an
+array](arrays.md#elements-of-less-than-a-word).
+
+A block takes a power of two of words, so three of the eight words of a vec would stay
+unused. A program for a user keeps the first buffer there, if it has 12 bytes at most: up
+to three words, or twelve octets. Then a short vec needs one block instead of two, and
+its elements lie beside its length. The next buffer has room for 32 bytes and serves each
+capacity up to that, so a vec of words that grows to eight elements copies them once.
+Blocks lie one below another. So a larger buffer that is the last block takes the words
+below it when it grows, and its elements move down. A vec that grows while nothing
+else asks for a new block leaves no smaller buffers behind. A free block of the new size
+goes first, as for every other request. So no program takes more words than if each
+buffer moved: it only lacks free blocks whose words it never took. `buffer_new`,
+`buffer_kept` and `buffer_drop` in [program_vecs.lyr](program_vecs.lyr) decide all
+this. The capacity and the slots of the arena stay the same, and a test has a block for
+each buffer.
+
+A machine of a test has 64 KiB for all blocks, that of a user [158 MB](program.md) for
+the blocks and the built texts. Without room a test ends with `fault: array space full`
+and a program with `Not completed: the array space is full`. A block takes a power of
+two of words and its header. In a test the old and the new buffer live together for a
+moment, so a vec of words grows to 4,096 elements. For a user it grows to 33,554,432,
+or to half of that if its buffer is not the last block. Three words for each element let
+it grow to 8,388,608, and one byte to 134,217,728.
+
+A test prints an event for each buffer: `r+[4]` for four slots that `r` granted,
+`r![8]` for eight that it refused and `r-[4]` for a buffer that went. The end of a
+local provider is a fault while a vec that it serves lives, see
+[closing](runtime.md).
+
+## Not yet
+
+- A view or a range of the element layouts whose `vec` storage differs from that of
+  an `array`: `owns_texts > 8`, `result` with `string`, records containing arrays
+  (`lies_flat`), and zero-storage types with words such as `fin 1`, plus vec-only
+  `has_block` rows that contain an `array`. Non-conflicting owned elements (`box t`,
+  two-word inline `boxed_item` such as `option (box t)` and `boxed_pair` `(u32, box
+  u32)`, `vec t`, `cell t`, owned sums in a slot, and vec-only `has_block` rows
+  without arrays such as `option (entry k (box v))`, `(u32, u32, box u32)`, `(box t,
+  u32)`, and `(box t, box t)`) work as `slice` and `mut (slice a)`. `vec.append`
+  remains copyable-only.
+- A range in the [pipeline of Coda](../coda/README.md) that starts from the solved unit.
+- An element that is an array, a loan or a function, and a vec in a cell.
+- A write in an element of an element of an element, as `xs[i][j][k] := e;`, and a range
+  of an inner vec, as `xs[i][1..2]`. The checker reads neither.
+- What a pattern names behind `xs[i]` cannot move, since the vec keeps the element.
+- `mem.swap` and `mem.replace` of `xs[i]` where the element takes no storage though its
+  value has words, as `fin 1`, and a function that gives a loan of `xs[i]` back.
+- `main` cannot give a vec.
+- A generic function takes no vec whose elements nothing tells, as
+  `count (vec.empty_in r ())`.
+- What the checker does not read: `reserve`, `try_push`, `fixed`,
+  `spare`, `write`, `put`, `finish` and `collect_in`.
+
+[Programs of vecs](../../tests/compiler/placement/vecs.md) show each point.

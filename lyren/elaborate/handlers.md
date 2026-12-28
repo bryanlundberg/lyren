@@ -42,7 +42,7 @@ unit gets wrong.
 - The inputs and the answer of an operation are plain data: numbers, truth values,
   texts, bytes, and products, options, results, records and sums of them. No loan, no
   function, no box, no sum that holds itself and no type parameter crosses to a handler
-  yet, except for a parameter of the entry. The vector of `pour_input`, `pour_file`,
+  yet, except for a parameter of the entry. The vec of `pour_input`, `pour_file`,
   `pour_open` and `pour_random` does cross, on loan: a clause may add bytes to it before `k`.
 - A `str` or `bytes` is a loan that no table shows once it is an input. An operation
   that never comes back takes one that nobody owns, as a literal. Its handler gets it

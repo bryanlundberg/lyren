@@ -21,10 +21,10 @@ let answered :
   ref tcp.stream -> result () io_error / alloc, async, fail oom, net, state, diverge :=
   | peer -> (
     let desk := arena 5000;
-    let data := mut (vector.empty_in desk ());
+    let data := mut (vec.empty_in desk ());
     match tcp.read_into peer 4096 data with
       | err cause -> err cause
-      | ok _      -> tcp.write peer (vector.view data)
+      | ok _      -> tcp.write peer (vec.view data)
   )
 ```
 
@@ -34,7 +34,7 @@ let answered :
 | `port_of listener` | The number of the port |
 | `accept listener body` | Waits for the next caller and lends `body` the `stream` to it |
 | `connect host port body` | Calls a port and lends `body` the `stream` |
-| `read_into stream most data` | Puts the next bytes, at least one, behind those of the vector `data`. The answer is how many came, and 0 is the end. If `most` is 0, the answer is 0 at once. The vector first makes room for `most` more bytes, or for 65,536 if that is less. If its provider refuses that, `read_into` fails with `oom` and has taken nothing |
+| `read_into stream most data` | Puts the next bytes, at least one, behind those of the vec `data`. The answer is how many came, and 0 is the end. If `most` is 0, the answer is 0 at once. The vec first makes room for `most` more bytes, or for 65,536 if that is less. If its provider refuses that, `read_into` fails with `oom` and has taken nothing |
 | `write stream data` | Sends all bytes, and waits while the other end has no room |
 
 `listen`, `accept` and `connect` give what `body` gives, or the error that kept it from
@@ -42,15 +42,15 @@ running. An address is four numbers as in `127.0.0.1`, for IPv4. Names of hosts 
 are missing. If nobody listens at a port, `connect` says `refused`.
 
 [echo.lyr](../../../tests/next/tcp/echo.lyr) is a server and its client in one program,
-as two tasks of a `join`. The server clears one vector for the next bytes, so its memory
+as two tasks of a `join`. The server clears one vec for the next bytes, so its memory
 does not grow.
 [crew.lyr](../../../tests/next/tcp/crew.lyr) answers on several
 [workers](../../generate/turns.md#tasks-with-connections), which all accept from one listener. In
-[rooms.lyr](../../../tests/next/tcp/rooms.lyr) each connection there has a vector in an
+[rooms.lyr](../../../tests/next/tcp/rooms.lyr) each connection there has a vec in an
 arena of its own.
 
 `accept` and `connect` have the effect `state`, and so may the `body` that they take, since a
-vector has it.
+vec has it.
 
 ## When a connection closes
 

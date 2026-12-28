@@ -72,7 +72,7 @@ are these inputs.
 | Function | Change |
 | --- | --- |
 | `empty_in r` | A new heap, whose storage comes from the provider `r` |
-| `of_vector order xs` | A heap of the items of a vector, in the storage that they have |
+| `of_vec order xs` | A heap of the items of a vec, in the storage that they have |
 | `push order x h` | The heap has one item more |
 | `pop order h` | Gives the first item, or `none` |
 | `push_pop order x h` | Gives what `push` and then `pop` would, and asks for no storage |
@@ -90,26 +90,26 @@ are these inputs.
   [while it is in use](../../../tests/next/heaps/kept.lyr), and a heap behind a `ref`
   [cannot change at all](../../../tests/next/heaps/shared.lyr). `update` is the way to
   change the first item.
-- **Storage.** The items stand in one [vector](vector.md), which grows to twice its size.
-  Nothing gives storage back before the heap ends. An item may be anything that a vector
+- **Storage.** The items stand in one [vec](vec.md), which grows to twice its size.
+  Nothing gives storage back before the heap ends. An item may be anything that a vec
   takes from a generic function.
 - **Refused storage.** `push` fails with `oom` where the provider refuses. The heap
   [has what it had](../../../tests/next/heaps/refused.lyr), and the new item is gone.
 - **An order that fails.** The failure ends the call in the middle. Every item is still
   [in the heap](../../../tests/next/heaps/failure.lyr) then, but for the one that `pop` took,
   and the first one may no longer come before the others. Items in order are a heap, so
-  `vector.sort order h.items` mends that.
+  `vec.sort order h.items` mends that.
 - **An order that contradicts itself.** Each call still ends, and no item is lost.
 
-[heap.lyr](heap.lyr) keeps the items as a tree in the vector: the children of the item at
+[heap.lyr](heap.lyr) keeps the items as a tree in the vec: the children of the item at
 `i` are at `2i + 1` and `2i + 2`, and none comes before it. An item that has to go down goes
 to a leaf first, past the child that comes first each time, and then up to its place. The
-last item of the vector fills the gap of a `pop`. It was a leaf, so it seldom goes up far,
+last item of the vec fills the gap of a `pop`. It was a leaf, so it seldom goes up far,
 and one comparison for each level is enough on the way down.
 
 How often a heap of 1,000 items [compares](../../../tests/next/heaps/steps.lyr) two of them:
 
-| Items | `of_vector` | 1,000 `push` | 1,000 `pop` | 1,000 `push_pop` |
+| Items | `of_vec` | 1,000 `push` | 1,000 `pop` | 1,000 `push_pop` |
 | --- | ---: | ---: | ---: | ---: |
 | in no order | 1,652 | 2,122 | 8,674 | 8,668 |
 | rising | 1,985 | 999 | 8,784 | 10,976 |

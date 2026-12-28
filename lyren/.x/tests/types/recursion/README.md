@@ -15,7 +15,7 @@ cases that share a rule.
 | [fields.lyr](fields.lyr) | A field names the group strictly positively, never in a domain. |
 | [aliases.lyr](aliases.lyr) | A transparent alias that names the group belongs to it. |
 | [summaries.lyr](summaries.lyr) | A type may hold the group only at a parameter that it keeps strictly positive. |
-| [holders.lyr](holders.lyr) | An array, a box, a vector and a result keep their parameters strictly positive. |
+| [holders.lyr](holders.lyr) | An array, a box, a vec and a result keep their parameters strictly positive. |
 | [parameters.lyr](parameters.lyr) | Each parameter has its own summary, for the first four of a family over types. |
 | [mutual.lyr](mutual.lyr) | Positivity holds over the entire group, and one that also holds code is unsupported. |
 | [records.lyr](records.lyr) | Record fields, initializers and nominal representations are checked like payloads. |
@@ -26,7 +26,7 @@ cases that share a rule.
 | [conditions.lyr](conditions.lyr) | A guard after `when` and an operand are code, and their calls count. |
 | [graphs.lyr](graphs.lyr) | Size-change graphs compose, and every idempotent loop shrinks its diagonal. |
 | [numbers.lyr](numbers.lyr) | A number that comes closer to a bound, such as the length of a slice, shrinks, where the path to the call proves the condition. |
-| [lengths.lyr](lengths.lyr) | The length of a vector that each call lends on is a bound, and behind `mut` it is one until something may change it. |
+| [lengths.lyr](lengths.lyr) | The length of a vec that each call lends on is a bound, and behind `mut` it is one until something may change it. |
 | [requests.lyr](requests.lyr) | Only a total request or a value forbids diverge, and an escape is never certified. |
 | [effects.lyr](effects.lyr) | The name of an effect or a region is no use of a declaration, and a type that an effect carries is one. |
 | [guards.lyr](guards.lyr) | A corecursive call waits under a lazy field until the next observation. |

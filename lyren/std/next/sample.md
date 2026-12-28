@@ -52,10 +52,10 @@ The sum has no room in 64 bits. With `a + ((b - a) >> 1)` the test passes.
 | --- | --- | --- |
 | `up_to most` | From 0 to `most`, an `u64` | 0 |
 | `between first last` | From `first` to `last`, an `i64` | The one nearest to zero |
-| `index count` | A place below `count`, for `xs[index (vector.len xs)]`. Without any it is 0 | 0 |
+| `index count` | A place below `count`, for `xs[index (vec.len xs)]`. Without any it is 0 | 0 |
 | `flag ()` | `true` or `false` | `false` |
 | `character ()` | The number of a character of Unicode, most often a letter or another one of ASCII | 97, an `a` |
-| `fill most item xs` | Puts at most so many items behind those of a vector, each from `item ()` | None |
+| `fill most item xs` | Puts at most so many items behind those of a vec, each from `item ()` | None |
 
 A function that draws is a generator, so there is no type of generators to learn. It has
 `draw` in its row, and `match`, a loop and other functions work in it as anywhere else:
@@ -126,11 +126,11 @@ and the [transcript](../../../tests/next/testing/transcript.txt) shows the small
 
 Use the same body with `exhaustive` as with `each`. The
 [deque test](../../../tests/next/testing/samples.lyr) samples long runs against
-a vector and checks all runs of up to four steps. Each step can push or pop
+a vec and checks all runs of up to four steps. Each step can push or pop
 at either end. With the empty run, that gives 1 + 4 + 16 + 64 + 256 = 341 rows.
 
 ```lyren
-with (it "a deque has the items of a vector") (each 1000 (| () -> rows 60));
+with (it "a deque has the items of a vec") (each 1000 (| () -> rows 60));
 with (it "all deque runs of up to four steps") (exhaustive 341 (| () -> rows 5))
 ```
 
@@ -172,6 +172,6 @@ the [failure reports](../../../tests/next/testing/transcript.txt).
 
 - The evaluator reaches a [limit](../../interpret/README.md) after some thousand samples and
   ends with N36. `lyr test` runs a native program.
-- No function draws a text, and `fill` fills vectors alone. Write a loop as `word` above
+- No function draws a text, and `fill` fills vecs alone. Write a loop as `word` above
   for another container.
 - A miss does not stop the case, so a body that goes on after one may show several lines.

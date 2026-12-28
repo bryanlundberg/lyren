@@ -1,7 +1,7 @@
 // env.std.num.numerals: the texts of num.big, see big.md. The rows are those of
 // limbs.lyr.
 let env.core.arith.(div, mod)
-let env.core.array.(slice, vector)
+let env.core.array.(slice, vec)
 let env.core.bool.(false, true)
 let env.core.effect.(fail, state)
 let env.core.failure.(oom)
@@ -42,7 +42,7 @@ let ten_to_19 : u64 := 10000000000000000000
 
 // The digits of xs in the base 10^19, the lowest one first. A digit of 64 bits has a
 // little more than one of these.
-let parts : slice u64 -> vector u64 / alloc, fail oom :=
+let parts : slice u64 -> vec u64 / alloc, fail oom :=
   | xs -> match halvings 0 (slice.len xs + (slice.len xs >> 6) + 1) with
     | (0, _)    -> limbs.parts ten_to_19 xs
     | (k, size) -> (
@@ -62,9 +62,9 @@ let halvings : u32 -> u32 -> (u32, u32) :=
   | k n -> (k, n)
 
 // 10^19 to the power size * 2^i for each i below k, which is above 0.
-let tens : u32 -> u32 -> vector (vector u64) / alloc, fail oom :=
+let tens : u32 -> u32 -> vec (vec u64) / alloc, fail oom :=
   | k size -> (
-    let made  := mut (vector.empty_in shelf ());
+    let made  := mut (vec.empty_in shelf ());
     let first := mut (limbs.single 1);
     raise size first;
     limbs.keep first made;
@@ -72,17 +72,16 @@ let tens : u32 -> u32 -> vector (vector u64) / alloc, fail oom :=
     made
   )
 
-let raise : u32 -> mut {r} (vector u64) -> () / alloc, fail oom, state r :=
+let raise : u32 -> mut {r} (vec u64) -> () / alloc, fail oom, state r :=
   | 0 _  -> ()
   | n zs -> (
     limbs.extend ten_to_19 0 zs;
     raise (n - 1) zs
   )
 
-let squares :
-  u32 -> u32 -> mut {r} (vector (vector u64)) -> () / alloc, fail oom, state r :=
-  | n count made when 0 < n ∧ 0 < vector.len made -> (
-    let power := vector.view made[vector.len made - 1];
+let squares : u32 -> u32 -> mut {r} (vec (vec u64)) -> () / alloc, fail oom, state r :=
+  | n count made when 0 < n ∧ 0 < vec.len made -> (
+    let power := vec.view made[vec.len made - 1];
     let next  := square (zero_limbs count) power;
     limbs.keep next made;
     squares (n - 1) (2 * count) made
@@ -94,39 +93,39 @@ let zero_limbs : u32 -> u32 :=
   | count -> u32 ((u64 count * 19) >> 6)
 
 // Each low zero limb of the power contributes two to its square.
-let square : u32 -> slice u64 -> vector u64 / alloc, fail oom :=
+let square : u32 -> slice u64 -> vec u64 / alloc, fail oom :=
   | skip power when skip < slice.len power ->
     limbs.square power[skip..slice.len power] |> shifted (2 * skip)
   | _ power -> limbs.square power
 
-let shifted : u32 -> vector u64 -> vector u64 / alloc, fail oom :=
-  | n xs when 0 < vector.len xs -> (
+let shifted : u32 -> vec u64 -> vec u64 / alloc, fail oom :=
+  | n xs when 0 < vec.len xs -> (
     let made := mut (limbs.zeros n);
-    limbs.append (vector.view xs) made;
+    limbs.append (vec.view xs) made;
     made
   )
   | _ xs -> xs
 
 // Put the parts of xs behind the others. They are at most size * 2^k.
 let split :
-  u32 -> u32 -> ref (vector (vector u64)) -> slice u64 -> mut {r} (vector u64) ->
+  u32 -> u32 -> ref (vec (vec u64)) -> slice u64 -> mut {r} (vec u64) ->
     () / alloc, fail oom, state r :=
-  | k size powers xs made when 0 < k ∧ k - 1 < vector.len powers -> (
-    let power := vector.view powers[k - 1];
+  | k size powers xs made when 0 < k ∧ k - 1 < vec.len powers -> (
+    let power := vec.view powers[k - 1];
     match limbs.order xs power with
       | cmp.less -> split (k - 1) size powers xs made
       | _ -> (
         let count  := size << (k - 1 & 31);
         let halves := cut (zero_limbs count) power xs;
-        let end    := vector.len made + count;
-        split (k - 1) size powers (vector.view halves.rest) made;
-        limbs.pad (end - vector.len made) made;
-        split (k - 1) size powers (vector.view halves.whole) made
+        let end    := vec.len made + count;
+        split (k - 1) size powers (vec.view halves.rest) made;
+        limbs.pad (end - vec.len made) made;
+        split (k - 1) size powers (vec.view halves.whole) made
       )
   )
   | _ _ _ xs made -> (
     let last := limbs.parts ten_to_19 xs;
-    limbs.append (vector.view last) made
+    limbs.append (vec.view last) made
   )
 
 // For B = 2^(64 * skip), divide x = a * B + b by power = d * B.
@@ -135,19 +134,19 @@ let cut : u32 -> slice u64 -> slice u64 -> limbs.division / alloc, fail oom :=
   | skip power xs when skip < slice.len power ∧ skip ≤ slice.len xs -> (
     let high := xs[skip..slice.len xs] |> limbs.over power[skip..slice.len power];
     let rest := mut (limbs.copied xs[0..skip]);
-    limbs.append (vector.view high.rest) rest;
+    limbs.append (vec.view high.rest) rest;
     limbs.trim rest;
     limbs.division (whole := high.whole, rest := rest)
   )
   | _ power xs -> xs |> limbs.over power
 
 // The parts have 19 digits, but the last one stands first and has no zeros in front.
-let by_parts : vector u64 -> string / alloc, fail oom :=
+let by_parts : vec u64 -> string / alloc, fail oom :=
   | parts -> (
-    let n     := vector.len parts - 1;
-    let first := u64.digits (digit n (vector.view parts));
+    let n     := vec.len parts - 1;
+    let first := u64.digits (digit n (vec.view parts));
     let row   := mut (blank (first + n * 19));
-    write_parts 0 (vector.len row) (vector.view parts) (mut row[0..vector.len row]);
+    write_parts 0 (vec.len row) (vec.view parts) (mut row[0..vec.len row]);
     text row
   )
 
@@ -183,7 +182,7 @@ let by_bits : u32 -> slice u64 -> string / alloc, fail oom :=
     let n     := slice.len xs;
     let width := n * 64 - u64.leading_zeros (digit (n - 1) xs);
     let row   := mut (blank (div (width + k - 1) k));
-    write_bits 0 k xs (mut row[0..vector.len row]);
+    write_bits 0 k xs (mut row[0..vec.len row]);
     text row
   )
 
@@ -199,9 +198,9 @@ let write_bits : u32 -> u32 -> slice u64 -> mut {r} (slice u8) -> () / state r :
   )
   | _ _ _ _ -> ()
 
-let blank : u32 -> vector u8 / alloc, fail oom :=
+let blank : u32 -> vec u8 / alloc, fail oom :=
   | n -> (
-    let row   := mut (vector.empty_in page ());
+    let row   := mut (vec.empty_in page ());
     let zeros := mut (stack.array u8 64);
     match n < 64 with
       | true  -> fill n  48 (mut zeros[0..64])
@@ -220,8 +219,7 @@ let fill : u32 -> u8 -> mut {r} (slice u8) -> () / state r :=
     )
     | _                        -> ()
 
-let add_zeros :
-  u32 -> slice u8 -> mut {r} (vector u8) -> () / alloc, fail oom, state r :=
+let add_zeros : u32 -> slice u8 -> mut {r} (vec u8) -> () / alloc, fail oom, state r :=
   | n zeros row when 64 < n -> (
     append zeros row;
     add_zeros (n - 64) zeros row
@@ -229,18 +227,18 @@ let add_zeros :
   | n zeros row when n ≤ slice.len zeros -> append zeros[0..n] row
   | _ _ _ -> ()
 
-let append : slice u8 -> mut {r} (vector u8) -> () / alloc, fail oom, state r :=
-  | xs row -> match vector.append xs row with
+let append : slice u8 -> mut {r} (vec u8) -> () / alloc, fail oom, state r :=
+  | xs row -> match vec.append xs row with
     | ok _  -> ()
     | err _ -> fail (oom ())
 
-let text : vector u8 -> string / alloc :=
-  | row -> match str.from_utf8 (vector.view row) with
+let text : vec u8 -> string / alloc :=
+  | row -> match str.from_utf8 (vec.view row) with
     | ok found -> "${found}"
     | err _    -> ""
 
 // The number of the digits of a text from the offset at on.
-let {pub} read : base -> u32 -> str -> result (vector u64) problem / alloc, fail oom :=
+let {pub} read : base -> u32 -> str -> result (vec u64) problem / alloc, fail oom :=
   | base at text -> match first_stray at (u32 (radix base & 31)) text with
     | some stop -> err (stray stop)
     | none when str.len text ≤ at -> err unfinished
@@ -271,7 +269,7 @@ let behind_zeros : u32 -> str -> u32 :=
   )
   | at _ -> at
 
-let read_parts : u32 -> str -> vector u64 / alloc, fail oom :=
+let read_parts : u32 -> str -> vec u64 / alloc, fail oom :=
   | at text -> match halvings 0 (div (str.len text - at + 18) 19) with
     | (0, _)    -> one_by_one at (str.len text) text
     | (k, size) -> (
@@ -282,29 +280,28 @@ let read_parts : u32 -> str -> vector u64 / alloc, fail oom :=
 // The number between the offsets at and end, which has at most size * 2^k parts of 19
 // digits.
 let halved :
-  u32 -> u32 -> ref (vector (vector u64)) -> u32 -> u32 -> str ->
-    vector u64 / alloc, fail oom :=
-  | k size powers at end text when 0 < k ∧ k - 1 < vector.len powers -> (
+  u32 -> u32 -> ref (vec (vec u64)) -> u32 -> u32 -> str -> vec u64 / alloc, fail oom :=
+  | k size powers at end text when 0 < k ∧ k - 1 < vec.len powers -> (
     match 19 * (size << (k - 1 & 31)) with
       | n when n < end - at -> (
         let low  := halved (k - 1) size powers (end - n) end text;
         let high := halved (k - 1) size powers at (end - n) text;
-        let up   := scaled (n >> 6) (vector.view powers[k - 1]) (vector.view high);
-        limbs.plus (vector.view low) (vector.view up)
+        let up   := scaled (n >> 6) (vec.view powers[k - 1]) (vec.view high);
+        limbs.plus (vec.view low) (vec.view up)
       )
       | _                   -> halved (k - 1) size powers at end text
   )
   | _ _ _ at end text -> one_by_one at end text
 
 // Multiply by the nonzero end of the power and put back its low zero limbs.
-let scaled : u32 -> slice u64 -> slice u64 -> vector u64 / alloc, fail oom :=
+let scaled : u32 -> slice u64 -> slice u64 -> vec u64 / alloc, fail oom :=
   | skip power xs when skip < slice.len power ->
     xs
       |> limbs.times power[skip..slice.len power]
       |> shifted skip
   | _ power xs -> xs |> limbs.times power
 
-let one_by_one : u32 -> u32 -> str -> vector u64 / alloc, fail oom :=
+let one_by_one : u32 -> u32 -> str -> vec u64 / alloc, fail oom :=
   | at end text -> (
     let zs := mut (limbs.zeros 0);
     add_parts at end 1 0 text zs;
@@ -314,7 +311,7 @@ let one_by_one : u32 -> u32 -> str -> vector u64 / alloc, fail oom :=
 // So far part has the digits since the last ones that went to zs, and scale is ten to
 // their number.
 let add_parts :
-  u32 -> u32 -> u64 -> u64 -> str -> mut {r} (vector u64) ->
+  u32 -> u32 -> u64 -> u64 -> str -> mut {r} (vec u64) ->
     () / alloc, fail oom, state r :=
   | at end scale part text zs when at < end -> (
     let n := part * 10 + u64 (worth (str.get at text));
@@ -327,10 +324,10 @@ let add_parts :
   )
   | _ _ scale part _ zs -> limbs.extend scale part zs
 
-let read_bits : u32 -> u32 -> str -> vector u64 / alloc, fail oom :=
+let read_bits : u32 -> u32 -> str -> vec u64 / alloc, fail oom :=
   | at k text -> (
     let zs := mut (limbs.zeros ((str.len text - at) * k + 63 >> 6));
-    set_bits 0 (str.len text - at) k text (mut zs[0..vector.len zs]);
+    set_bits 0 (str.len text - at) k text (mut zs[0..vec.len zs]);
     limbs.trim zs;
     zs
   )

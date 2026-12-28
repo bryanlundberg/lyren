@@ -19,7 +19,7 @@ implementation.
 
 ## [4071](https://github.com/ubugeeei-prod/lyren/issues/4071) · Search contracts
 
-[search.lyr](search.lyr) compares the first match from `vector.search`
+[search.lyr](search.lyr) compares the first match from `vec.search`
 with a backwards scan. Counts of each key give the independent range
 of matches and the gap. Over the 35 sorted rows of length 0 to 4 on
 0, 1 and 2, each queried for all three keys, both pass the weaker law.
@@ -55,9 +55,9 @@ three changes. The unstable sort also reordered ties on 21 inputs here.
 Only the key sequence and exact permutation matter for that operation.
 The count of reordered ties is deliberately left free.
 
-The [vector regression](../next/vectors/edges.lyr) uses the tens digit
-as the key. The [first-in-run rule](../../lyren/std/next/vector.md)
-requires 10, 20, 12 for 10, 11, 20, 21, 12, 13. Reversing the vector
+The [vec regression](../next/vecs/edges.lyr) uses the tens digit
+as the key. The [first-in-run rule](../../lyren/std/next/vec.md)
+requires 10, 20, 12 for 10, 11, 20, 21, 12, 13. Reversing the vec
 before and after dedup instead gives 11, 21, 13. Before adding this row
 the same mutation left both the edges and walks transcripts unchanged.
 
@@ -140,7 +140,7 @@ within four dependent checker invocations. Resuming takes three calls,
 starting over takes four. Only one standalone prefix check is saved.
 The kernel still checks the entire final file with no open goals.
 
-[split.lyr](split.lyr) compares the executable and `vector.rotate 2`
+[split.lyr](split.lyr) compares the executable and `vec.rotate 2`
 independently against [chapter 46](../../lyren/.x/spec/46-library-laws.md#items-in-place).
 On the eight bit triples and (2, 5, 7), the first program misses seven,
 the second misses none. The evaluator and native run agree. The proof

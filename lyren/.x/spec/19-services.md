@@ -53,8 +53,8 @@ Use caller ownership unless a shared or exclusive borrow is indicated.
 | iter.next | owned iter[A,E] | done, skip(next) or emit(A,next) / E |
 | iter.map | A to B / F, iter[A,E] | iter[B,E union F], lazy |
 | iter.filter | ref A to bool / F, iter[A,E] | iter[A,E union F], drops rejected items |
-| iter.collect | iter[A,E] | vector A / E, alloc, fail oom |
-| iter.collect_in | provider R, iter[A,E] | vector in R / E and provider effects |
+| iter.collect | iter[A,E] | vec A / E, alloc, fail oom |
+| iter.collect_in | provider R, iter[A,E] | vec in R / E and provider effects |
 | iter.collect_as | sink dictionary D, iter[A,E] | D.output / E and D.from_iter effects |
 | iter.fill_into | exclusive uninitialized slots[A,n], iter[A,E] | initialized prefix length and residual iterator / E |
 | io.read | exclusive reader, exclusive byte slice | result index io_error / reader effects |
@@ -76,8 +76,8 @@ function for each request, and `env.std.fs` the ones for an open file:
 | Function of `env.std.host` | Type |
 | --- | --- |
 | `argument` | `u32 -> option string / io`, counted from zero |
-| `read_input_into` | `u32 -> mut (vector u8) -> result u32 io_error / io` and the effects of `vector.append`, `0` at the end |
-| `open`, `read_from` of `env.std.fs` | A file that a function has on loan while it is open, and `ref handle -> u32 -> mut (vector u8) -> result u32 io_error / fs.read` for its next bytes, as `read_input_into` |
+| `read_input_into` | `u32 -> mut (vec u8) -> result u32 io_error / io` and the effects of `vec.append`, `0` at the end |
+| `open`, `read_from` of `env.std.fs` | A file that a function has on loan while it is open, and `ref handle -> u32 -> mut (vec u8) -> result u32 io_error / fs.read` for its next bytes, as `read_input_into` |
 | `write_output`, `write_error` | `bytes -> result () io_error / io` |
 | `print`, `print_error` | `string -> result () io_error / io` |
 
