@@ -6,7 +6,7 @@
 
 次のプログラムを `spent.lyr` として保存します．
 
-```lyren
+```lyren full
 let env.core.(
   mem.(ref),
   num.(u32),
@@ -58,7 +58,7 @@ value ()
 
 次のプログラムは，用途ごとに支出を合計し，金額の桁をそろえます．
 
-```lyren
+```lyren full
 let env.core.(
   effect.(fail, log),
   failure.(oom),
@@ -124,7 +124,7 @@ train, bus     340
 
 ## 表の誤りを見つける {#wrong}
 
-```lyren
+```lyren full
 let env.core.(
   effect.(attempt, fail),
   failure.(oom),
@@ -133,7 +133,6 @@ let env.core.(
   result.(err, ok),
   text.(str, string),
 )
-
 let env.std.(encoding.csv, io.(println), list)
 
 let main :=
@@ -164,7 +163,7 @@ The table has a quote in a cell without quotes around it at offset 12
 
 `csv.rows` はすべてのセルを保存します．`csv.fold` はセルを保存せず，一つずつ順に渡します．次のプログラムは，いちばん長いセルを探します．
 
-```lyren
+```lyren full
 let env.core.(num.(u32), text.(str))
 let env.std.(encoding.csv, io.(println))
 
@@ -189,14 +188,13 @@ let longest : u32 -> u32 -> u32 -> str -> u32 :=
 
 ## 表を書き出す {#write}
 
-```lyren
+```lyren full
 let env.core.(
   effect.(fail, log),
   failure.(oom),
   mem.(alloc),
   text.(str, string),
 )
-
 let env.std.(encoding.csv, io.(println), list.(cons, list, nil), text)
 
 let main :=

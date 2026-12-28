@@ -6,7 +6,7 @@ This page adds up a column of a CSV table, groups its rows, lines up columns, ch
 
 Save this as `spent.lyr`.
 
-```lyren
+```lyren full
 let env.core.(
   mem.(ref),
   num.(u32),
@@ -58,7 +58,7 @@ A cell is a text, and `u32.parse` reads the number in it. The comma in `"train, 
 
 This program adds up the expenses for each purpose and lines up the sums.
 
-```lyren
+```lyren full
 let env.core.(
   effect.(fail, log),
   failure.(oom),
@@ -124,7 +124,7 @@ A [map](/learn/std-map/) holds one sum for each purpose, and `map.update` adds t
 
 ## Find a mistake {#wrong}
 
-```lyren
+```lyren full
 let env.core.(
   effect.(attempt, fail),
   failure.(oom),
@@ -133,7 +133,6 @@ let env.core.(
   result.(err, ok),
   text.(str, string),
 )
-
 let env.std.(encoding.csv, io.(println), list)
 
 let main :=
@@ -164,7 +163,7 @@ Each row must have as many cells as the first one, and an empty line is no row. 
 
 `csv.rows` stores all cells. `csv.fold` keeps none of them and goes from cell to cell. This program looks for the longest cell.
 
-```lyren
+```lyren full
 let env.core.(num.(u32), text.(str))
 let env.std.(encoding.csv, io.(println))
 
@@ -189,14 +188,13 @@ let longest : u32 -> u32 -> u32 -> str -> u32 :=
 
 ## Write a table {#write}
 
-```lyren
+```lyren full
 let env.core.(
   effect.(fail, log),
   failure.(oom),
   mem.(alloc),
   text.(str, string),
 )
-
 let env.std.(encoding.csv, io.(println), list.(cons, list, nil), text)
 
 let main :=
