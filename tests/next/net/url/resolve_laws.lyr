@@ -1,0 +1,206 @@
+// The laws of url.resolve for each page with each link of the lists below. main writes
+// each law that held and fails at one that did not. The texts are compared and
+// searched with env.std.text, which does not know the module.
+let env.demo.laws.(broken, held, law, outcome)
+let env.std.net.url
+let env.std.text
+
+let main :=
+  | () -> (
+    pairs 0
+      |> law "parse reads r = resolve p l, and resolve p r = r"
+      |> log;
+    every schemed
+      |> law "r has the scheme of l, or that of p if l has none"
+      |> log;
+    every straight
+      |> law "the path of r has no segment . and no segment .., if it starts with /"
+      |> log;
+    every marked
+      |> law "r has the fragment of l and never that of p"
+      |> log;
+    every alone
+      |> law "r = join l, if l has a scheme and a path that does not start with /"
+      |> log;
+    empty 0
+      |> law "an empty link leads to the page without its fragment"
+      |> log;
+    folders 0
+      |> law "x leads to a text with /x at its end, and . to one with / at its end"
+      |> log;
+    above 0
+      |> law
+        "../x and x lead to two places, if the page lies in a folder below the root"
+      |> log
+  )
+
+// The first law takes no link, so that its function stays small enough for the native
+// compiler.
+let pairs : u32 -> outcome / alloc, fail oom :=
+  | n -> match (n < 21, settled_at (page (div n 7)) (link (mod n 7))) with
+    | (false, _)    -> held
+    | (true, true)  -> pairs (n + 1)
+    | (true, false) -> broken
+
+let settled_at : str -> str -> bool / alloc, fail oom :=
+  | base goal -> match with (attempt url.problem) (url.parse base) with
+    | err _ -> false
+    | ok p  -> (
+      let r := led p goal;
+      settled p (string.view r)
+    )
+
+let led : url.url -> str -> string / alloc, fail oom :=
+  | p goal -> match with (attempt url.problem) (url.parse goal) with
+    | err _ -> ""
+    | ok l  -> url.resolve p l
+
+let empty : u32 -> outcome / alloc, fail oom :=
+  | n -> match (n < 3, whole (page n)) with
+    | (false, _)    -> held
+    | (true, true)  -> empty (n + 1)
+    | (true, false) -> broken
+
+// The text of the page starts with where the empty link leads to, and what follows
+// is nothing or starts with a #.
+let whole : str -> bool / alloc, fail oom :=
+  | base -> match with (attempt url.problem) (url.parse base) with
+    | err _ -> false
+    | ok p  -> (
+      let r := led p "";
+      match text.drop_start (string.view r) base with
+        | none      -> false
+        | some rest -> text.starts "#" rest ∨ text.equal rest ""
+    )
+
+let folders : u32 -> outcome / alloc, fail oom :=
+  | n -> match (n < 3, ends_at "/x" "x" (page n), ends_at "/" "." (page n)) with
+    | (false, _, _)      -> held
+    | (true, true, true) -> folders (n + 1)
+    | _                  -> broken
+
+let ends_at : str -> str -> str -> bool / alloc, fail oom :=
+  | end goal base -> match with (attempt url.problem) (url.parse base) with
+    | err _ -> false
+    | ok p  -> (
+      let r := led p goal;
+      text.ends end (string.view r)
+    )
+
+// The pages 0 and 2 lie in a folder below the root.
+let above : u32 -> outcome / alloc, fail oom :=
+  | n -> match (n < 2, two_places (page (n * 2))) with
+    | (false, _)    -> held
+    | (true, true)  -> above (n + 1)
+    | (true, false) -> broken
+
+let two_places : str -> bool / alloc, fail oom :=
+  | base -> match with (attempt url.problem) (url.parse base) with
+    | err _ -> false
+    | ok p  -> (
+      let up   := led p "../x";
+      let here := led p "x";
+      match text.equal (string.view up) (string.view here) with
+        | true  -> false
+        | false -> true
+    )
+
+let settled : url.url -> str -> bool / alloc, fail oom :=
+  | p r -> match with (attempt url.problem) (url.parse r) with
+    | err _ -> false
+    | ok it -> (
+      let again := url.resolve p it;
+      text.equal (string.view again) r
+    )
+
+let schemed : url.url -> url.url -> str -> bool :=
+  | p l r -> match l.scheme with
+    | some _ -> has_scheme l.scheme r
+    | none   -> has_scheme p.scheme r
+
+let has_scheme : option str -> str -> bool :=
+  | wanted r -> match with (attempt url.problem) (url.parse r) with
+    | err _ -> false
+    | ok it -> same it.scheme wanted
+
+let same : option str -> option str -> bool :=
+  | (some a) (some b) -> text.equal a b
+  | none none         -> true
+  | _ _               -> false
+
+let straight : url.url -> url.url -> str -> bool :=
+  | _ _ r -> straight_text r
+
+let straight_text : str -> bool :=
+  | r -> match with (attempt url.problem) (url.parse r) with
+    | err _ -> false
+    | ok it when text.starts "/" it.path -> no_dots it.path
+    | ok _ -> true
+
+let no_dots : str -> bool :=
+  | path -> match (text.has "/./" path, text.has "/../" path) with
+    | (false, false) -> no_dots_at_end path
+    | _              -> false
+
+let no_dots_at_end : str -> bool :=
+  | path -> match (text.ends "/." path, text.ends "/.." path) with
+    | (false, false) -> true
+    | _              -> false
+
+let marked : url.url -> url.url -> str -> bool :=
+  | _ l r -> has_fragment l.fragment r
+
+let has_fragment : option str -> str -> bool :=
+  | wanted r -> match with (attempt url.problem) (url.parse r) with
+    | err _ -> false
+    | ok it -> same it.fragment wanted
+
+let alone : url.url -> url.url -> str -> bool :=
+  | _ l r -> match (l.scheme, text.starts "/" l.path) with
+    | (some _, false) -> (
+      let made := url.join l;
+      text.equal (string.view made) r
+    )
+    | _               -> true
+
+let every : (url.url -> url.url -> str -> bool) -> outcome / alloc, fail oom :=
+  | holds -> every_from 0 holds
+
+// Number n stands for the page div n 7 with the link mod n 7.
+let every_from :
+  u32 -> (url.url -> url.url -> str -> bool) -> outcome / alloc, fail oom :=
+  | n holds -> match (n < 21, tried (page (div n 7)) (link (mod n 7)) holds) with
+    | (false, _)    -> held
+    | (true, true)  -> every_from (n + 1) holds
+    | (true, false) -> broken
+
+let tried :
+  str -> str -> (url.url -> url.url -> str -> bool) -> bool / alloc, fail oom :=
+  | base goal holds -> match with (attempt url.problem) (url.parse base) with
+    | err _ -> false
+    | ok p  -> from p goal holds
+
+let from :
+  url.url -> str -> (url.url -> url.url -> str -> bool) -> bool / alloc, fail oom :=
+  | p goal holds -> match with (attempt url.problem) (url.parse goal) with
+    | err _ -> false
+    | ok l  -> (
+      let r := url.resolve p l;
+      holds p l (string.view r)
+    )
+
+// Pages with a server and without one, with an empty path, and with a fragment. No
+// path of them has a segment of dots.
+let page : u32 -> str :=
+  | 0 -> "http://a/b/c/d;p?q"
+  | 1 -> "https://u@h:8?z#f"
+  | _ -> "x:a/b"
+
+let link : u32 -> str :=
+  | 0 -> ""
+  | 1 -> "../../../g"
+  | 2 -> "/g/./h/.."
+  | 3 -> "//g/a/../b"
+  | 4 -> "?y#s"
+  | 5 -> "mailto:a/../b"
+  | _ -> "y:/a/./b/../c#"
