@@ -486,8 +486,12 @@ product and the semicolon after a step. A missing header, body,
 operand or value needs its author, and so does `with`, since the match
 subject before it may have taken a bar. A `=` that stands for `:=` is replaced.
 In the text of a string, outside its holes and unless it is raw, a backslash
-that starts no escape, as in `"C:\data"`, gets `Double the backslash`, which
-keeps it in the text.
+that starts no escape, as in `"C:\data"` or `"C:\users"`, gets `Double the
+backslash`, which keeps it in the text, and so does `\x` without two hex digits.
+Four hex digits after `\u`, as other languages write a scalar in `"caf\u00e9"`,
+get `Put the hex digits in braces`, which writes `\u{00e9}`. `\u` before a brace
+or before the four digits of a surrogate and `\x` before two hex digits get no
+fix: there the author may have meant an escape.
 
 An invalid token that is a character the eye may not see also gets a
 fix over its UTF-16 range. A space replaces one that spaces text: the
