@@ -2,6 +2,7 @@
 // the language server and the tool helper. The arguments are the tools and a
 // directory with a binder and a linker. A third one, `warm` or `cold`, selects the
 // comparison with a warm server, which takes as long as all the rest, or the rest.
+let env.core.bool.(false, true)
 let env.core.num.(u32)
 let env.s0.mem.(bytes, size)
 
@@ -122,9 +123,39 @@ let next_lsp_suite : u32 -> u32 -> u32 :=
     let names    := append shared (literal "tests/compiler/lsp/names.lyr");
     let found    := "Next-dialect name tests passed.\n";
     let _        := lsp_program work tools "lsp_names_tests" found names;
+    let _        := compare_edits tools;
     let types    := append shared (lsp_tests "next_hover.lyr\t" "pattern_types.lyr");
     let typed    := "Pattern type tests passed.\n";
     lsp_program work tools "lsp_types_tests" typed types
+  )
+
+// Both bodies check and have identical types. Only one returns the second
+// local. Annotating the first input moves the node of the second one.
+let compare_edits : u32 -> u32 :=
+  | tools -> (
+    let first    := edit_summary tools "x y -> x";
+    let last     := edit_summary tools "x y -> y";
+    let same_use := edit_summary tools "(x : u8) y -> y";
+    let _        := ensure (same last same_use) "A moved binder lost its identity.\n";
+    match same first last with
+      | false -> 0
+      | true  -> io_fail "The editor confused two locals of the same type.\n"
+  )
+
+let edit_summary : u32 -> bytes -> u32 :=
+  | tools body -> (
+    let source  := append (literal "Ilet f : u8 -> u8 -> u8 :=\n  | ") (literal body);
+    let tree    := run_filter (under tools "lsp_parse") source;
+    let marks   := run_filter (under tools "lsp_check") (append (literal "M") tree);
+    let unit    := append marks tree;
+    let verdict := run_filter (under tools "lsp_settle") (append (literal "C") unit);
+    let _       := ensure (is verdict "accepted\n") "Unaccepted edit control.\n";
+    let answers := run_filter (under tools "lsp_settle") (append (literal "E") unit);
+    let result := run_filter (under tools "lsp_types") (cat (literal "S") unit answers);
+    let n      := length result;
+    let _      := ensure (0 < n) "Missing edit summary.\n";
+    let _ := ensure (is (slice result (n - 1) n) "\x01") "Incomplete edit summary.\n";
+    result
   )
 
 // A server that has followed edits answers like a fresh one. This program

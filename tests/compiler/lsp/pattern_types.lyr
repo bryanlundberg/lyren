@@ -20,6 +20,8 @@ let main : u32 -> u32 :=
     let _    := places_without path;
     let _    := joined_types path;
     let _    := waiting_messages path;
+    let _    := scope_cases path;
+    let _    := many_hints path;
     out (literal "Pattern type tests passed.\n")
   )
 
@@ -159,6 +161,71 @@ let lengths : bytes -> u32 :=
     let _     := said c (2, 6, 8) "ys : array u8 k";
     finish c 0
   )
+
+// A free index cannot refer to the clause input that hides it. An index
+// bound inside a callback is local to its arrow, even with the same spelling.
+let scope_cases : bytes -> u32 :=
+  | path -> (
+    let c       := typing_client path;
+    let hidden  := "let f : {n : nat} -> nat -> array u8 n -> nat :=\\n";
+    let _       := starts c hidden "  | n xs -> n";
+    let _       := exact (hints_of c 0 1) (hinted (type_hint 1 5 "nat"));
+    let _       := exact (hover_at c "7" (point (1, 6))) (hover_null "7");
+    let _       := exact (fixes_at c 1 6) (fixed 0);
+    let nested  := "let f : ((n : nat) -> array u8 n -> nat) -> nat :=\\n";
+    let _       := now c 2 nested "  | g -> 0";
+    let ty      := "(n : nat) -> array u8 n -> nat";
+    let _       := exact (hints_of c 0 1) (hinted (type_hint 1 5 ty));
+    let clause  := "let f : u8 -> u8 -> u8 :=\\n  | 0 ( // )\\n";
+    let _       := now c 3 clause "     x : u8) -> x\\n  | _ y -> y";
+    let _       := exact (hints_of c 0 3) (hinted (type_hint 3 7 "u8"));
+    let _       := exact (fixes_at c 2 5) (fixed 0);
+    let used    := "let f : (x @ 1 : u8) -> u8 :=\\n";
+    let _       := now c 4 used "  | x -> x";
+    let _       := exact (hints_of c 0 1) (hinted (type_hint 1 5 "u8"));
+    let guarded := "let f : u8 -> u8 :=\\n  | x when x = 0 -> x\\n";
+    let _       := now c 5 guarded "  | y -> y";
+    let _       := exact (hints_of c 0 2)
+      (hinted (comma (type_hint 1 5 "u8") (type_hint 2 5 "u8")));
+    let partial := "let f : option u8 -> u8 :=\\n  | some x -> x";
+    let _       := change c "x" 6 (replacement partial);
+    let _       := contains (receive c) "\"code\":\"N30\"";
+    let _       := exact (hints_of c 0 1) (reply_with "i" (literal "null"));
+    let _       := exact (hover_at c "7" (point (1, 9))) (hover_null "7");
+    let _       := exact (fixes_at c 1 9) (fixed 0);
+    // A repeated failure to spell a type is no evidence that the types agree.
+    let unknown := "let g : f32 -> f32 :=\\n  | y -> y\\n\\n";
+    let _       := now c 7 unknown "let f : u8 -> u8 :=\\n  | x -> x";
+    let _       := said c (4, 4, 5) "x : u8";
+    let _       := exact (fixes_at c 4 4) (fixed 0);
+    finish c 0
+  )
+
+// Spelling two failures used to consume another KiB for every binder.
+let many_hints : bytes -> u32 :=
+  | path -> (
+    let c    := typing_client path;
+    let head := "let r : u8 -> u8 / fail u8, fail bool :=\\n  | _ -> 0\\n\\n";
+    let _    := open_document c "x" "1" (append (literal head) (matches_of 0 720));
+    let _    := exact (receive c) (next_published "x" 1 0);
+    let last := type_hint 2161 5 "u8 -> u8 / fail bool, fail u8";
+    let _    := contains (hints_of c 0 2161) (next_bytes last);
+    let _    := exact (hints_of c 2161 2161) (hinted last);
+    let _    := now c 2 "let f : u8 -> u8 :=\\n" "  | x -> x";
+    let _    := offered c 1 4 "(x : u8)" (grouped 1 4 5 "u8");
+    finish c 0
+  )
+
+let matches_of : u32 -> u32 -> u32 :=
+  | start count -> match count with
+    | 1 -> (
+      let arm := literal " := match r with\\n  | x -> 0\\n\\n";
+      cat (literal "let a") (number start) arm
+    )
+    | _ -> (
+      let half := count / 2;
+      append (matches_of start half) (matches_of (start + half) (count - half))
+    )
 
 // The answers follow the snapshot. One with an error has no types, not even old ones.
 let changed_types : bytes -> u32 :=

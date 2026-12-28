@@ -1,0 +1,158 @@
+// Request S compares the same source with one pattern annotation inserted.
+// Number checked values in tree order. A new annotation adds syntax nodes, so
+// comparing raw binder addresses would reject even an unchanged use of y in
+// | (x : u8) y -> y. A final byte of one certifies a complete comparison.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.io.(read, write)
+let env.s0.mem.(alloc, bytes)
+
+let say_summary : bytes -> u32 :=
+  | b -> (
+    let w    := alloc walk_size;
+    let e    := alloc types_arena_size;
+    let _    := elaborate_reset e;
+    let root := load_marked b e;
+    let _    := number_values b e syntax_node_base 1;
+    match true with
+      | _ when opposite (say_values b e w syntax_node_base root) -> write 0
+      | _ when opposite (say_declarations b e w 0)               -> write 0
+      | _ when opposite (say_answers b) -> write 0
+      | _                               -> write 1
+  )
+
+// The token area of a loaded tree is free. Request S never walks scopes.
+let number_values : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b e node next -> match node < load_word b 20 with
+    | false -> 0
+    | true  -> (
+      let number := match node_kind b node with
+        | 8  -> 0
+        | 11 -> 0
+        | _ when noted_type e node = 0 -> 0
+        | _                            -> next;
+      let _ := store_word b (scope_link node) number;
+      match number with
+        | 0 -> number_values b e (node + 20) next
+        | _ -> number_values b e (node + 20) (next + 1)
+    )
+
+let say_values : bytes -> bytes -> bytes -> u32 -> u32 -> bool :=
+  | b e w node root -> match node < load_word b 20 with
+    | false -> true
+    | true  -> (
+      let kind := node_kind b node;
+      let _    := match kind with
+        | 14 when node < root -> say_shape b (first_input b node)
+        | _                   -> 0;
+      let complete := match load_word b (scope_link node) with
+        | 0 -> true
+        | _ -> (
+          let _    := write kind;
+          let _    := write (runs_of e (noted_type e node));
+          let mark := load_half e (mark_row node + 2);
+          match true with
+            | _ when opposite (say_meaning b kind mark) -> false
+            | _ -> say_checked_type b e w (noted_type e node)
+        );
+      match complete with
+        | false -> false
+        | true  -> say_values b e w (node + 20) root
+    )
+
+// Keep the shape of each pattern including product boundaries, labels and
+// usage. Parentheses and type ascriptions around an input add no component.
+let say_shape : bytes -> u32 -> u32 :=
+  | b node -> match node with
+    | 0 -> write 0
+    | _ -> (
+      let _ := say_part b node;
+      say_shape b (next_sibling b node)
+    )
+
+let say_part : bytes -> u32 -> u32 :=
+  | b node -> (
+    let child := first_child b node;
+    match node_kind b node with
+      | 8 when 0 < child -> say_part b child
+      | 11               -> say_part b child
+      | kind -> (
+        let _ := write (128 + kind);
+        match kind with
+          | 1  -> 0
+          | 2  -> 0
+          | 21 -> write (input_usage b node)
+          | _  -> say_shape b child
+      )
+  )
+
+// The second mark of a name distinguishes a declaration, the prelude, a
+// local and an exclusive loan. A proof on a call needs a separate comparison.
+let say_meaning : bytes -> u32 -> u32 -> bool :=
+  | b kind mark -> match true with
+    | _ when mark = 0 -> wrote_meaning 0
+    | _ when opposite (kind = tree_name) -> false
+    | _ when declared_mark < mark        -> wrote_meaning mark
+    | _ -> (
+      let binder := syntax_node_base + (mark - 1) * 20;
+      match load_word b (scope_link binder) with
+        | 0      -> false
+        | number -> wrote_meaning number
+    )
+
+let wrote_meaning : u32 -> bool :=
+  | number -> (
+    let _ := write_word number;
+    true
+  )
+
+let say_checked_type : bytes -> bytes -> bytes -> u32 -> bool :=
+  | b e w ty -> match spell_afresh b e w ty with
+    | 0   -> false
+    | end -> (
+      let _ := print_spelling w walk_text end;
+      let _ := write 0;
+      true
+    )
+
+let say_declarations : bytes -> bytes -> bytes -> u32 -> bool :=
+  | b e w index -> match declaration_count e - index with
+    | 0 -> true
+    | _ -> (
+      let _  := write (64 + declaration_kind e index);
+      let ty := declaration_type e index;
+      match true with
+        | _ when ty = 0 -> false
+        | _ when opposite (say_checked_type b e w ty) -> false
+        | _ -> say_declarations b e w (index + 1)
+    )
+
+// Request E, see elaborate/answers.lyr. Compare numeral instantiations by
+// value number. Withhold edits for default calls and any nonempty tables of
+// constructions, conversions, places, loans, indices, arguments or captures
+// until those references also have a correspondence. Reject a changed format.
+let say_answers : bytes -> bool :=
+  | b -> match read_image_word 0 with
+    | 961696844 -> match read_image_word 0 with
+      | 0 -> say_numeral_answers b
+      | _ -> false
+    | _         -> false
+
+let say_numeral_answers : bytes -> bool :=
+  | b -> match read_image_word 0 with
+    | 0    -> empty_answers 7
+    | node -> match image_place b node with
+      | false -> false
+      | true  -> match load_word b (scope_link node) with
+        | 0 -> false
+        | number -> (
+          let _ := write_word number;
+          let _ := write_word (read_image_word 0);
+          say_numeral_answers b
+        )
+
+let empty_answers : u32 -> bool :=
+  | left -> match left with
+    | 0 -> read 0 = 4294967295
+    | _ when read_image_word 0 = 0 -> empty_answers (left - 1)
+    | _                            -> false

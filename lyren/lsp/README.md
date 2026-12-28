@@ -334,9 +334,15 @@ labels and what a constructor holds. A name with a type and `_` get nothing.
   name in a group of its own get ` : u32` behind them, any other name parentheses, so
   `b := y` becomes `b := (y : u32)`. Only text in front of the name and behind it is added.
 
-The advice and the action come only if the edit holds. The server puts it into a copy of
-the unit and checks that. The copy has to be accepted, and each name, number and
-declaration needs the type that it had. Otherwise the type is shown alone, as for these:
+The checker and the settling filter must accept the current unit before it shows
+types. A length hidden by another binder cannot name the type of a pattern.
+A callback can still bind a length of its own.
+
+The server checks a copy of the unit with the edit. The [comparison](pattern_summary.lyr)
+uses pattern shape and usage, resolved binders and declarations, types, exclusive
+loans and numeral instantiations. An unprintable type, a proof trace or a nonempty
+table of other [evaluator answers](../elaborate/answers.lyr) leaves the hint read-only.
+Here are other examples of types shown without an edit.
 
 | Pattern | Shown | Why nothing offers to write it |
 | --- | --- | --- |

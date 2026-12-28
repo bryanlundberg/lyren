@@ -25,7 +25,7 @@ let loosely : bytes -> bool :=
 let spell_byte : bytes -> u32 -> u32 -> u32 :=
   | out i c -> match i with
     | 0 -> 0
-    | _ when i = spelling_size -> 0
+    | _ when i % spelling_size = 0 -> 0
     | _ -> (
       let _ := put (out, i, c);
       i + 1
@@ -315,120 +315,6 @@ let spell_row : bytes -> bytes -> bytes -> u32 -> u32 -> u32 :=
       )
       | _              -> spell_text out slash named 0
   )
-
-// fail and the type of each payload. The spellings of two that are compared have
-// buffers for this row, since a payload may hold a row of its own.
-let spell_failure : bytes -> bytes -> bytes -> u32 -> u32 -> u32 :=
-  | b e out i payloads -> match more_payloads e payloads with
-      | _ when payloads = 0 -> 0
-      | 0 -> spell_payload b e out i (payload_at e payloads)
-      | _ -> (
-        let texts := (alloc spelling_size, alloc spelling_size);
-        spell_failures b e out texts payloads i 0
-      )
-
-let spell_payload : bytes -> bytes -> bytes -> u32 -> u32 -> u32 :=
-  | b e out i payload -> spell_part b e out (spell_text out i "fail" 0) payload
-
-// The failures in the order of chapter 21, after the last one that stands there.
-let spell_failures :
-  bytes -> bytes -> bytes -> (bytes, bytes) -> u32 -> u32 -> u32 -> u32 :=
-  | b e out texts payloads i last -> (
-    let next  := least_after b e texts payloads last 0;
-    let comma := match last with
-      | 0 -> i
-      | _ -> spell_text out i ", " 0;
-    match true with
-      | _ when i = 0    -> 0
-      | _ when next = 0 -> i
-      | _ -> (
-        let end := spell_payload b e out comma next;
-        spell_failures b e out texts payloads end next
-      )
-  )
-
-// The first payload in that order behind last, which is zero at the start. Payloads
-// of one type count once.
-let least_after : bytes -> bytes -> (bytes, bytes) -> u32 -> u32 -> u32 -> u32 :=
-  | b e texts payloads last least -> match payloads with
-      | 0 -> least
-      | _ -> (
-        let payload := payload_at e payloads;
-        let behind  := match last with
-          | 0 -> true
-          | _ -> spelled_before b e texts last payload;
-        let sooner := match least with
-          | 0 -> behind
-          | _ -> match behind with
-            | true  -> spelled_before b e texts payload least
-            | false -> false;
-        let found := match sooner with
-          | true  -> payload
-          | false -> least;
-        least_after b e texts (more_payloads e payloads) last found
-      )
-
-// Chapter 21 compares the heads of two types and then their arguments, so the
-// spellings decide in the order in which they are written.
-let spelled_before : bytes -> bytes -> (bytes, bytes) -> u32 -> u32 -> bool :=
-  | b e texts left right -> (
-    let (first, second) := texts;
-    let end  := spell_type b e first  1 left  place_whole;
-    let stop := spell_type b e second 1 right place_whole;
-    text_before first second 1 end stop
-  )
-
-// Both texts are the same up to i.
-let text_before : bytes -> bytes -> u32 -> u32 -> u32 -> bool :=
-  | first second i end stop -> match true with
-    | _ when end < i + 1  -> i < stop
-    | _ when stop < i + 1 -> false
-    | _ when get (first, i) = get (second, i) ->
-      text_before first second (i + 1) end stop
-    | _ -> (
-      let from  := digits_start first i;
-      let left  := digit_count first  from end  0;
-      let right := digit_count second from stop 0;
-      match true with
-        | _ when opposite (counts_digits first from) ->
-          get (first, i) < get (second, i)
-        | _ when left = right -> get (first, i) < get (second, i)
-        | _                   -> left < right
-    )
-
-let digits_start : bytes -> u32 -> u32 :=
-  | text i -> match i with
-    | 1 -> 1
-    | _ when get (text, i - 1) - 48 < 10 -> digits_start text (i - 1)
-    | _                                  -> i
-
-let digit_count : bytes -> u32 -> u32 -> u32 -> u32 :=
-  | text i end count -> match true with
-    | _ when i = end                 -> count
-    | _ when get (text, i) - 48 < 10 -> digit_count text (i + 1) end (count + 1)
-    | _                              -> count
-
-// Whether digits from i on are a width, as in u16, or a number of their own and
-// no part of a name.
-let counts_digits : bytes -> u32 -> bool :=
-  | text i -> match i with
-    | 1 -> true
-    | _ -> (
-      let letter := get (text, i - 1);
-      match true with
-        | _ when word_begins text i -> true
-        | _ when letter = 117       -> word_begins text (i - 1)
-        | _ when letter = 105       -> word_begins text (i - 1)
-        | _                         -> false
-    )
-
-let word_begins : bytes -> u32 -> bool :=
-  | text i -> match i with
-    | 1 -> true
-    | _ -> match get (text, i - 1) with
-      | 32 -> true
-      | 40 -> true
-      | _  -> false
 
 let spell_node : bytes -> bytes -> u32 -> u32 -> u32 :=
   | b out i node -> spell_source b out i (node_start b node) (node_end b node)

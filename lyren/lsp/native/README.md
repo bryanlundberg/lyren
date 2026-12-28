@@ -288,7 +288,13 @@ On a source of 500 one-line declarations (18.5 KB, a 158 KB image), 50
 hovers and 50 quick fix requests took 5.9 s on Darwin arm64 when each
 parsed and 2.1 s when each read the kept image, about 57 and 18 ms apiece.
 
-Hints for a module of 500 to 660 lines of the standard library took about 160 million
+The host retries a type query with the joined files only after an import failure.
+A rejected type filter discards its partial JSON and returns an internal error for
+that request. Other requests still see the open documents. To bound memory while
+spelling many hints, the [failure ordering](../../elaborate/failure_order.lyr)
+reuses slots in the walk buffer.
+
+Before the additional settlement and edit checks, hints for a module of 500 to 660 lines of the standard library took about 160 million
 instructions and 60 ms, as much as the diagnostics of one edit. Nearly all of that is the
 checker, once for the snapshot, however many hints there are. The edit is checked for a
 hover or an action at a name of a pattern alone, never for a hint, and that takes about

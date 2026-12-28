@@ -9,14 +9,15 @@
 //   A   the edit that writes it
 //   B   1 if a name without a type is at the cursor, and else nothing
 //   E   the unit after that edit, or nothing
-//   S   the type of each name and number and of each declaration, a line each
+//   S   the observations of an edit, see pattern_summary.lyr
 //
 // Behind B and E stands the byte of the request that they serve. Then comes the packet
 // of the router: the JSON-encoded request ID, the offsets or lines, each after a tab,
 // and for A the URI. N, H and A go on with a byte, 0 if the unit has no types, 1 if it
 // has and 2 if the edit holds. All but B and S go on with the word that says where the
 // document starts in its unit. The image of request M of the checker and the tree image
-// end the input, for B the tree image alone, and with the byte 0 neither.
+// end the input, for B the tree image alone, and with the byte 0 neither. S also
+// reads the answers of request E of the settling filter.
 let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
 let env.s0.io.(read, write)
@@ -26,10 +27,7 @@ let env.s0.mem.(alloc, bytes, size)
 // Source needs the whole type, so this word stays 0 and nothing asks for such a row.
 let spelled_loosely : u32 := marked_arena_size
 
-let types_arena_size : u32 := marked_arena_size + 4
-
-let spell_whole_row : bytes -> bytes -> bytes -> u32 -> u32 -> u32 :=
-  | b e out i word -> 0
+let types_arena_size : u32 := length_names + 4 + elaborate_type_limit * 8
 
 // The inputs that a target leaves erased, which only print_target reads.
 let zero_row : u32 -> u32 :=
@@ -187,7 +185,41 @@ let say_hint : bytes -> bytes -> bytes -> u32 -> u32 :=
 let spell_node_type : bytes -> bytes -> bytes -> u32 -> u32 :=
   | b e w node -> match marked_type b e node with
     | 0  -> 0
-    | ty -> spell_afresh b e w ty
+    | ty -> (
+      let _ := store_word e 32 0;
+      let _ := store_word e 40 0;
+      visible_type b e w ty (load_word e length_names)
+    )
+
+// A dependent arrow binds its own length. A free length must still denote
+// the same input in the current scope, even under another binder of that name.
+let visible_type : bytes -> bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b e w ty record -> match record with
+    | 0 -> spell_afresh b e w ty
+    | _ -> (
+      let entry := length_entry record;
+      let next  := load_word e (entry + 4);
+      let name  := type_first e record;
+      match true with
+        | _ when opposite (type_uses_param e ty record) ->
+          visible_type b e w ty next
+        | _ when binds_length e ty record -> (
+          let _   := store_word e (record + 4) (load_word e entry);
+          let end := visible_type b e w ty next;
+          let _   := store_word e (record + 4) name;
+          end
+        )
+        | _ when name = nameless_node     -> 0
+        | _ when shadowed b name (load_word w walk_scope) -> 0
+        | _                                               -> visible_type b e w ty next
+    )
+
+let binds_length : bytes -> u32 -> u32 -> bool :=
+  | e ty parameter -> match type_kind e ty with
+    | 10 -> match dependent_nat_param e (type_first e ty) = parameter with
+      | true  -> true
+      | false -> binds_length e (resolve e (type_second e ty)) parameter
+    | _  -> false
 
 let spell_afresh : bytes -> bytes -> bytes -> u32 -> u32 :=
   | b e w ty -> (
@@ -319,53 +351,3 @@ let say_edited : bytes -> u32 -> u32 :=
         print_source b (node_end b name) (source_length b)
       )
   )
-
-// The type of each name and number of the source, then that of each declaration. The
-// edit adds a type and no value, so the unit after it has the same lines unless it
-// means something else. A type without a spelling stands as an empty line.
-let say_summary : bytes -> u32 :=
-  | b -> (
-    let w := alloc walk_size;
-    let e := alloc types_arena_size;
-    let _ := elaborate_reset e;
-    let _ := load_marked b e;
-    let _ := say_node_types b e w syntax_node_base;
-    say_declared_types b e w 0
-  )
-
-let say_node_types : bytes -> bytes -> bytes -> u32 -> u32 :=
-  | b e w node -> match node < load_word b 20 with
-    | false -> 0
-    | true  -> (
-      let _ := match true with
-        | _ when 2 < node_kind b node     -> 0
-        | _ when marked_type b e node = 0 -> 0
-        | _ -> (
-          let _ := match marked_meaning e node with
-            | means_declared index -> say_decimal index
-            | means_nothing        -> 0
-            | means_local _        -> 0
-            | means_prelude        -> 0;
-          say_line w (spell_node_type b e w node)
-        );
-      say_node_types b e w (node + 20)
-    )
-
-let say_line : bytes -> u32 -> u32 :=
-  | w end -> (
-    let _ := match end with
-      | 0 -> 0
-      | _ -> print_spelling w walk_text end;
-    write 10
-  )
-
-let say_declared_types : bytes -> bytes -> bytes -> u32 -> u32 :=
-  | b e w index -> match declaration_count e - index with
-    | 0 -> 0
-    | _ -> (
-      let end := match declaration_type e index with
-        | 0  -> 0
-        | ty -> spell_afresh b e w ty;
-      let _ := say_line w end;
-      say_declared_types b e w (index + 1)
-    )

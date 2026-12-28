@@ -5,7 +5,7 @@
 // that leaves the unit accepted with the same types is shown.
 let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
-let env.s0.mem.(bytes)
+let env.s0.mem.(bytes, get)
 
 // The tree image of a unit and what the checker made of it, with the types. The
 // document starts at this offset of the unit, behind the files that it imports.
@@ -73,40 +73,53 @@ let length_of : u32 -> u32 :=
 // A document that imports has its types in the unit of all its files, which the driver
 // joins. It gives no unit whose end is not the text of the document.
 let unit_types : bytes -> bytes -> u32 -> u32 -> u32 -> typed_unit :=
-  | server label uri snapshot image -> match types_of server label 0 image with
-    | typed found -> typed found
-    | untyped     -> (
-      let joined := output_of (ask_driver server label driver_joined_tool uri snapshot);
-      let text   := length snapshot - 4;
-      let joint  := length_of joined;
-      match joint with
-        | _ when text < joint -> checked_unit server label (joint - text) joined
-        | _                   -> untyped
-    )
+  | server label uri snapshot image -> (
+    let (unit, verdict) := types_of server label 0 image;
+    match imports_files verdict with
+      | false -> unit
+      | true  -> (
+        let joined_reply := ask_driver server label driver_joined_tool uri snapshot;
+        let joined       := output_of joined_reply;
+        let text         := length snapshot - 4;
+        let joint        := length_of joined;
+        match joint with
+          | _ when text < joint -> checked_unit server label (joint - text) joined
+          | _                   -> untyped
+      )
+  )
 
 let checked_unit : bytes -> bytes -> u32 -> u32 -> typed_unit :=
   | server label start text -> (
     let image := next_answer server label next_parse_tool 73 text 0;
     match repair_count image with
       | _ when image = 0 -> untyped
-      | 0                -> types_of server label start image
-      | _                -> untyped
+      | 0 -> (
+        let (unit, _) := types_of server label start image;
+        unit
+      )
+      | _ -> untyped
   )
 
-// Request M of the checker. An image that starts with LTM1 has types, and the word
-// behind that is 0 for a unit without a verdict.
-let types_of : bytes -> bytes -> u32 -> u32 -> typed_unit :=
+// Request M still leaves checks such as coverage to the settling filter. Require
+// acceptance of the very image whose marks the editor reads, also before an edit.
+let types_of : bytes -> bytes -> u32 -> u32 -> (typed_unit, u32) :=
   | server label start image -> (
     let marked := next_answer server label next_check_tool 77 image 0;
-    match length_of marked with
-      | _ when length_of marked < 8 -> untyped
-      | _ -> match is (slice marked 0 8) "LTM1\x00\x00\x00\x00" with
-        | true  -> typed (start, marked, image)
-        | false -> untyped
+    match length_of marked < 8 with
+      | true  -> (untyped, 0)
+      | false -> (
+        let verdict := next_answer server label next_settle_tool 67 marked image;
+        match true with
+          | _ when verdict = 0 -> (untyped, 0)
+          | _ when is verdict "accepted\n" -> match is (slice marked 0 4) "LTM1" with
+            | true  -> (typed (start, marked, image), verdict)
+            | false -> (untyped, verdict)
+          | _                              -> (untyped, verdict)
+      )
   )
 
-// The edit has to leave a unit that the checker accepts, in which each name, number and
-// declaration has the type that it had.
+// Compare only complete observations of two settled units. An unsupported
+// observation leaves a read-only hint, even if it is missing on both sides.
 let edit_holds : bytes -> bytes -> u32 -> u32 -> typed_unit -> bool :=
   | server label request query unit -> (
     let fd     := io_result (host_memfd label);
@@ -119,29 +132,70 @@ let edit_holds : bytes -> bytes -> u32 -> u32 -> typed_unit -> bool :=
       | 0 -> false
       | _ -> (
         let after := checked_unit server label 0 edited;
-        match accepted_types server label after with
-          | true  -> (
+        match after with
+          | untyped -> false
+          | typed _ -> (
             let before := summary server label unit;
             match before with
               | 0 -> false
               | _ -> same before (summary server label after)
           )
-          | false -> false
       )
   )
-
-let accepted_types : bytes -> bytes -> typed_unit -> bool :=
-  | server label unit -> match unit with
-    | untyped -> false
-    | typed (_, marked, image) -> (
-      let verdict := next_answer server label next_settle_tool 67 marked image;
-      match verdict with
-        | 0 -> false
-        | _ -> is verdict "accepted\n"
-    )
 
 let summary : bytes -> bytes -> typed_unit -> u32 :=
   | server label unit -> match unit with
     | untyped -> io_fail "No types to compare.\n"
-    | typed (_, marked, image) ->
-      next_answer server label next_types_tool 83 marked image
+    | typed (_, marked, image) -> (
+      // A proof trace contains places in this particular tree. Until there is
+      // a correspondence for these, refuse edits in units that need a trace.
+      let proofs := next_answer server label next_settle_tool 80 marked image;
+      match proofs with
+        | 0 -> 0
+        | _ when 0 < length proofs -> 0
+        | _                        -> summary_with_answers server label marked image
+    )
+
+let summary_with_answers : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | server label marked image -> (
+    let answers := next_answer server label next_settle_tool 69 marked image;
+    match answers with
+      | 0 -> 0
+      | _ -> (
+        let data := append image answers;
+        let seen := next_answer server label next_types_tool 83 marked data;
+        let n    := length_of seen;
+        match n with
+          | 0 -> 0
+          | _ when is (slice seen (n - 1) n) "\x01" -> seen
+          | _                                       -> 0
+      )
+  )
+
+// A failed optional filter must not take the open documents with it. The first
+// field of the router packet is the JSON ID, with any tabs already escaped.
+let type_error_reply : u32 -> u32 :=
+  | query -> (
+    let head  := literal "{\"jsonrpc\":\"2.0\",\"id\":";
+    let id    := slice query 0 (end_of_id (query + 4) (length query) 0);
+    let error := ",\"error\":{\"code\":-32603,\"message\":\"Type query failed\"}}";
+    cat head id (literal error)
+  )
+
+let end_of_id : u32 -> u32 -> u32 -> u32 :=
+  | at left done -> match left with
+    | 0 -> done
+    | _ -> (
+      let n := chunk (left, 32768);
+      let i := window_at at 16 n;
+      let k := before_tab (scratch 0) i 0 n;
+      match k < n with
+        | true  -> done + k
+        | false -> end_of_id (at + n) (left - n) (done + n)
+    )
+
+let before_tab : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b start i n -> match i with
+    | _ when i = n -> n
+    | _ when get (b, start + i) = 9 -> i
+    | _                             -> before_tab b start (i + 1) n
