@@ -66,15 +66,16 @@ have the rules for [guards and patterns](guards.md) and for
   such as an operand also needs one type. Mixing it with uses at different
   widths remains unsupported, whichever use comes first.
   [INF.NUM](../.x/tests/inference/numerals/open.lyr) shows each rule.
-- **Floating types.** A numeral checked against a floating type, as in
-  `f32 1.5` or the body of `| () : float 64 -> 1e2`, is accepted whatever
-  its spelling, since rounding never rejects a numeral. The four formats
-  differ from one another and from every integer type. A decimal width
-  other than 16, 32, 64 and 128 is a type error at the width, and any
-  other width expression is unsupported, as is the constructor
-  `float w e`. The checker does not round. The
-  [evaluator](../interpret/floats.md) rounds a numeral to the type it has
-  here.
+- **Floating types.** The checker accepts every numeral in a floating context,
+  as in `f32 1.5` or `| () : float 64 -> 1e2`. The [evaluator](../interpret/floats.md)
+  rounds it. Widths 16, 32, 64 and 128 name distinct types, all different from
+  integers. Any other decimal width is a type error at the width. Other width
+  expressions, `float w e` and rounding between formats remain unsupported.
+- **Integer to float.** For a typed integer, `f32 x` and `f64 x` allow at most
+  [24 and 53 value bits](../.x/tests/types/arithmetic/integer_floats.lyr)
+  respectively, excluding the sign. Wider types require `f32.round` or `f64.round`
+  even for small values. These round once to nearest with ties to even, as
+  [chapter 15](../.x/spec/15-numeric.md#shifts-and-numeric-conversions) specifies.
 - **Fast types.** `fast t` is a type of its own for a floating format `t`, or
   for an alias of one. Chapter 14 calls `fast f32` a contract, and the book puts
   what the contract permits into the type, so it is no mode of a scope. It takes
@@ -214,8 +215,9 @@ have the rules for [guards and patterns](guards.md) and for
   `b - a < 200`. If it shows that no number which comes there fits, as in `u8 n`
   after `when 255 < n`, the conversion is a type error. Without a proof either
   way it needs a [check](effects.md#checks) that requests `fail out_of_range`. That is
-  an effect error where the row does not name it. A conversion of a `fin` or a floating
-  number is unsupported. An operand whose type is open, as a match
+  an effect error where the row does not name it. A bare float-to-integer conversion
+  is a type error at the destination. A conversion of a `fin` remains unsupported.
+  An operand whose type is open, as a match
   of numerals or a name for one, takes the type that the conversion names, or `u32` where
   a guard, a mask or the numeral of `mod x 7` proves that the value fits. By law
   R126 no conversion is implicit. `widen x` of the

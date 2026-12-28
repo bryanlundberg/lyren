@@ -216,19 +216,56 @@ let fused_difference :
     (low, next, under, over)
   )
 
-// Raise the highest bit of a number that is not zero to the top. Then its upper half
-// keeps all that a format does.
 let fused_rounded : u32 -> u32 -> (u32, u32, u32, u32) -> (u32, u32) :=
   | sign exponent words -> (
+    let (field, low, high) := raised_words exponent words;
+    f64_rounded sign field low high
+  )
+
+// Raise the highest bit of a number that is not zero to the top. Then its upper half
+// keeps all that a format does.
+let raised_words : u32 -> (u32, u32, u32, u32) -> (u32, u32, u32) :=
+  | exponent words -> (
     let (a, b, c, d) := words;
     match true with
-      | _ when d = 0 -> fused_rounded sign (exponent - 32) (0, a, b, c)
-      | _ when 2147483647 < d ->
-        f64_rounded sign exponent (jammed (jammed c b) a) d
+      | _ when d = 0          -> raised_words (exponent - 32) (0, a, b, c)
+      | _ when 2147483647 < d -> (exponent, jammed (jammed c b) a, d)
       | _ -> (
         let next := c * 2 + b / 2147483648;
         let last := b * 2 + a / 2147483648;
-        fused_rounded sign (exponent - 1)
-          (a * 2, last, next, d * 2 + c / 2147483648)
+        raised_words (exponent - 1) (a * 2, last, next, d * 2 + c / 2147483648)
+      )
+  )
+
+// The highest bit of four words has weight 2^127. Keep all lower bits until
+// the leading one is in place, including those that break a tie at f32.
+let f32_integer : u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | signed a b c d -> (
+    let (sign, field, low, high) := integer_parts signed (a, b, c, d);
+    match high with
+      | 0 -> 0
+      | _ -> f32_rounded sign (4096 + 127 + field) (jammed high low)
+  )
+
+let f64_integer : u32 -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | signed a b c d -> (
+    let (sign, field, low, high) := integer_parts signed (a, b, c, d);
+    match high with
+      | 0 -> (0, 0)
+      | _ -> f64_rounded sign (4096 + 1023 + field) low high
+  )
+
+let integer_parts : u32 -> (u32, u32, u32, u32) -> (u32, u32, u32, u32) :=
+  | signed words -> (
+    let (a, b, c, d) := words;
+    let sign      := signed * float_sign d;
+    let magnitude := match sign with
+      | 0 -> words
+      | _ -> fused_difference (0, 0, 0, 0) words;
+    match jammed (jammed a b) (jammed c d) with
+      | 0 -> (0, 0, 0, 0)
+      | _ -> (
+        let (field, low, high) := raised_words 127 magnitude;
+        (sign, field, low, high)
       )
   )

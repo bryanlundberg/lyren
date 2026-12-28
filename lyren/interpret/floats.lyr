@@ -172,8 +172,20 @@ let replaced : bytes -> u32 -> u32 -> u32 -> u32 :=
 
 let settled_narrow : bytes -> u32 -> u32 -> u32 -> u32 :=
   | v value word at -> (
-    let one  := float_one word;
     let free := load_word v 12;
+    let made := narrow_float v value word (0 < get (v, value + 1)) at;
+    replaced v value made free
+  )
+
+// A typed integer can still be in use after the conversion. Keep its record intact.
+let converted_float : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | v value word at -> match value_kind v value with
+    | 2 -> narrow_float v value word (number_negative v value) at
+    | _ -> settled v value word at
+
+let narrow_float : bytes -> u32 -> u32 -> bool -> u32 -> u32 :=
+  | v value word negative at -> (
+    let one := float_one word;
     let (high, low, exponent) := match value_kind v value with
       | 2 when 0 < number_apart v value -> wide_bits v value one at
       | 2 -> numeral_bits v value one
@@ -183,12 +195,10 @@ let settled_narrow : bytes -> u32 -> u32 -> u32 -> u32 :=
         let low    := jammed (value_first v value) below;
         (value_third v value, low, one + stored - literal_offset)
       );
-    let negative := 0 < get (v, value + 1);
-    let made     := rounded_float v word high low exponent negative at;
-    replaced v value made free
+    rounded_float v word high low exponent negative at
   )
 
-// The magnitude of an integer numeral, whose words hold a negative one in
+// The magnitude of an integer, whose words hold a negative one in
 // two's complement. Two zero words with the mark 1 are -2^64, see negated in
 // numerals.lyr. one is the exponent of the number one.
 let numeral_bits : bytes -> u32 -> u32 -> (u32, u32, u32) :=
@@ -198,9 +208,9 @@ let numeral_bits : bytes -> u32 -> u32 -> (u32, u32, u32) :=
     let borrow := match low with
       | 0 -> 0
       | _ -> 1;
-    let (upper, lower) := match get (v, value + 1) with
-      | 1 -> (0 - high - borrow, 0 - low)
-      | _ -> (high, low);
+    let (upper, lower) := match number_negative v value with
+      | true  -> (0 - high - borrow, 0 - low)
+      | false -> (high, low);
     match jammed upper lower with
       | 0 when get (v, value + 1) = 1 -> (2147483648, 0, one + 64)
       | 0 -> (0, 0, 0)

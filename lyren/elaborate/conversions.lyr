@@ -18,7 +18,7 @@ let named_type : bytes -> bytes -> u32 -> u32 :=
     | 0 -> nominal_named b e head
     | _ -> 0
 
-// Whether a call converts: its head names an integer type, itself or by an
+// Whether a call converts: its head names a numeric type, itself or by an
 // alias, and it has one argument other than a numeral, whose range
 // literals.lyr decides.
 let converts : bytes -> bytes -> u32 -> u32 -> bool :=
@@ -27,6 +27,7 @@ let converts : bytes -> bytes -> u32 -> u32 -> bool :=
     | _ when argument = 0 -> false
     | _ when 0 < next_sibling b argument            -> false
     | _ when counting_node b (unwrapped b argument) -> false
+    | _ when type_kind e named - type_f32 < 2       -> type_first e named = 0
     | _                                             -> integer_type e named
 
 // The type that a call such as u8 x gives. The open type of a numeral takes
@@ -36,6 +37,11 @@ let converts : bytes -> bytes -> u32 -> u32 -> bool :=
 // that need a check. A name that may hold any value of a type which the target does not
 // hold gets no proof.
 let convert : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b e head target argument -> match float_type e target with
+    | true  -> convert_to_float b e head target argument false
+    | false -> convert_integer b e head target argument
+
+let convert_integer : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
   | b e head target argument -> (
     let whole := unwrapped b argument;
     let at    := node_start b argument;
@@ -67,9 +73,38 @@ let convert : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
             target
           )
           | false -> unsupported e missing_expression at
+      | _ when float_type e ty   -> reject_rule e rule_type (node_start b head)
       | _ when numeral_type e ty -> unsupported e missing_expression at
       | _ when unify e target ty -> target
       | _                        -> reject_rule e rule_type at
+  )
+
+// For both formats the exponent covers every integer that the precision admits.
+// value_bits excludes the sign, so the extra negative endpoint is a power of two.
+let convert_to_float : bytes -> bytes -> u32 -> u32 -> u32 -> bool -> u32 :=
+  | b e head target argument explicit -> (
+    let at   := node_start b head;
+    let ty   := resolve e (lent_operand b e argument use_consume);
+    let word := 58 + type_kind e target - type_f32;
+    let (_, precision) := float_shape word;
+    match true with
+      | _ when elaborate_failed e -> 0
+      | _ when integer_type e ty  -> (
+        let fits := match explicit with
+          | true  -> true
+          | false -> value_bits e ty < precision + 1;
+        match fits with
+          | false -> reject_rule e rule_type at
+          | true  -> (
+            let _ := defer b e (converts_number argument) ty;
+            target
+          )
+      )
+      | _ when explicit -> match numeral_type e ty with
+        | true  -> unsupported e missing_expression at
+        | false -> reject_rule e rule_type (inner_start b argument)
+      | _ when unify e target ty -> target
+      | _                        -> reject_rule e rule_type (inner_start b argument)
   )
 
 let closed_source : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=

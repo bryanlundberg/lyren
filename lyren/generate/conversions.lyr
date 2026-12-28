@@ -269,23 +269,44 @@ let source_type : bytes -> bytes -> u32 -> u32 -> u32 :=
 // u8 e, i32 e and so on. The numerals that give the value of e take the type that
 // the checker found for it. Another type than that one is a number that nothing
 // proved, or a u32 that a numeral became without a written type.
-let lower_integer : bytes -> bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
+let lower_conversion : bytes -> bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
   | g b node argument named -> (
     let source := source_type g b argument named;
     let _      := expect g b argument (noted_type g source);
     let (ty, operand) := lower_number g b argument;
     let at := node_start b argument;
     match true with
-      | _ when generation_failed g -> (0, 0)
-      | _ when ty = source    -> (
+      | _ when generation_failed g    -> (0, 0)
+      | _ when opposite (ty = source) -> match number_type ty with
+        | true  -> not_lowered g at
+        | false -> failed_pair (mismatched g b argument ty named)
+      | _ when float_type named -> match source = named with
+        | true  -> (ty, operand)
+        | false -> integer_float g b source named operand at
+      | _ -> (
         let _ := match node_height b (first_child b node) < 128 with
           | true  -> 0
           | false -> check_range g b source named operand (node_start b node);
         converted g b source named operand at
       )
-      | _ when number_type ty -> not_lowered g at
-      | _                     -> failed_pair (mismatched g b argument ty named)
   )
+
+let integer_float : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | g b source named operand at -> match integer_type source with
+    | false -> not_lowered g at
+    | true  -> (
+      let (_, words) := converted g b source (formed_type 128) operand at;
+      let result := begin_float g named at;
+      let _      := match named = type_f32 with
+        | true  -> emit_text g "f32_integer "
+        | false -> emit_text g "f64_integer ";
+      let _ := match signed_integer source with
+        | true  -> emit_byte g 49
+        | false -> emit_byte g 48;
+      let _ := emit_values g b words 4;
+      let _ := emit_byte g 59;
+      (noted_type g named, result)
+    )
 
 // Fail with out_of_range if the type named does not hold a number of the type source.
 // The words above those of the named type have to be zero or, where both have a sign,
