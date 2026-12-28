@@ -1,0 +1,67 @@
+// After cache_streams.lyr and the number proofs.
+// Keep descriptor number, printed width and digest identity separate.
+// The replay compares the original fields byte for byte before using
+// an identity. Equal digests can belong to different descriptors.
+let item  := (nat, (nat, nat))
+
+let items := seq item
+
+let span :=
+  | (is : items) : nat ->
+    elim (| (js : items) -> nat) 0 (
+      | (p : (item, items)) (tail : nat) -> 75 + p.0.1.0 + tail
+    ) is
+
+// A record gives the loaded slot offset and descriptor, input cursor
+// and next cursor, then the written offset and digest identity. The
+// final check observes the byte lengths of the table and reply.
+let record := ((nat, nat), ((nat, nat), (nat, nat)))
+
+let trace : type 0 := (
+  | finished (nat, nat)
+  | stored   (record, trace)
+)
+
+let assignment :=
+  | (at pos : nat) (x : item) : record -> (
+    (at, x.0),
+    ((pos, pos + 75 + x.1.0), (at, x.1.1))
+  )
+
+let assign :=
+  | (is : items) : (nat -> nat -> trace) ->
+    elim (| (js : items) -> nat -> nat -> trace) (
+      | (at pos : nat) -> finished (at, pos)
+    ) (
+      | (p : (item, items)) (tail : nat -> nat -> trace) (at pos : nat) ->
+        stored (assignment at pos p.0, tail (at + 4) (pos + 75 + p.0.1.0))
+    ) is
+
+let final_cursor :=
+  | (log : trace) : nat ->
+    elim (| (t : trace) -> nat) (| (p : (nat, nat)) -> p.1) (
+      | (p : (record, trace)) (end : nat) -> end
+    ) log
+
+let through :=
+  | (is : items) : type 0 ->
+    ∀ (at pos : nat) -> final_cursor (assign is at pos) = pos + span is
+
+let through_all := opaque
+  | (is : items) : through is ->
+    elim through (| (at pos : nat) -> refl) (
+      | (p : (item, items)) (ih : through p.1) (at pos : nat) ->
+        ih (at + 4) (pos + 75 + p.0.1.0)
+    ) is
+
+let completed := opaque
+  | (is : items) (log : trace) (same : assign is 0 0 = log)
+    : final_cursor log = span is ->
+      elim (
+        | (t : trace) (e : assign is 0 0 = t) -> final_cursor t = span is
+      ) (through_all is 0 0) same
+
+let observed := opaque
+  | (is : items) (log : trace) (n : nat) (run : assign is 0 0 = log)
+    (end : final_cursor log = n) : span is = n ->
+      chained (back (completed is log run)) end

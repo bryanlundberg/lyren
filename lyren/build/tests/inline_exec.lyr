@@ -23,7 +23,10 @@ let verify_exec : u32 -> u32 -> u32 -> u32 :=
     let log   := file (under work "capture-0.bin");
     let child := file (under work "exec0.bin");
     let terms := child_inputs (buffer log) (buffer child);
-    prove_exec driver work (append terms gates)
+    let call  := literal "\nlet witness := exec_inputs staged_files ";
+    let proof := literal " private_names inputs unique distinct_args refl\n";
+    let fd    := digits (load_word (buffer log) 0);
+    prove_exec driver work (cat terms (cat call fd proof) gates)
   )
 
 let exec_cases : u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
@@ -118,9 +121,7 @@ let child_inputs : bytes -> bytes -> u32 :=
     let head    := literal "\nlet distinct_args : separate_inputs ";
     let args    := cat head key (literal "private_names := ");
     let sep     := cat args (private_inputs b dst 4) (lf 0);
-    let call    := literal "\nlet witness := exec_inputs staged_files ";
-    let proof   := literal " private_names inputs unique distinct_args refl\n";
-    cat (cat sub private views) (append ok sep) (cat call (digits dst) proof)
+    cat (cat sub private views) ok sep
   )
 
 let private_files : bytes -> u32 -> u32 :=
@@ -149,7 +150,7 @@ let prove_exec : u32 -> u32 -> u32 -> u32 :=
   | driver work terms -> (
     let nums   := file (literal "lyren/std/proof/numbers.lyr");
     let words  := file (literal "lyren/std/proof/words.lyr");
-    let frames := file (literal "tests/dependent/cache_frames.lyr");
+    let frames := frame_spec 0;
     let stage  := file (literal "tests/dependent/cache_staging.lyr");
     let spec   := file (literal "tests/dependent/cache_exec.lyr");
     let unit   := append (cat nums words frames) (cat stage spec terms);
@@ -160,17 +161,117 @@ let prove_exec : u32 -> u32 -> u32 -> u32 :=
     // The first source becomes the second input, even with gaps between fds.
     let before := "private_names : stream := more (3,";
     let after  := "private_names : stream := more (staged_files.0.0,";
-    let _      := reject_exec driver work unit check before after;
-    let _ := reject_exec driver work unit check "more (255, nil)" "more (254, nil)";
-    let _ := reject_exec driver work unit check "gate 0 0 1"      "gate 0 0 0";
-    let _ := reject_exec driver work unit check "gate 0 1 0"      "gate 0 1 1";
-    let _ := reject_exec driver work unit check "gate 1792 0 0"   "gate 1792 0 1";
-    reject_exec driver work unit check "gate 1792 1 0" "gate 1792 1 1"
+    let ctx    := exec_check (driver, work, unit, "exec.lyr", check);
+    let _      := reject_exec ctx before after;
+    let _      := reject_exec ctx "more (255, nil)" "more (254, nil)";
+    let _      := reject_exec ctx "gate 0 0 1"      "gate 0 0 0";
+    let _      := reject_exec ctx "gate 0 1 0"      "gate 0 1 1";
+    let _      := reject_exec ctx "gate 1792 0 0"   "gate 1792 0 1";
+    reject_exec ctx "gate 1792 1 0" "gate 1792 1 1"
   )
 
-let reject_exec : u32 -> u32 -> u32 -> bytes -> bytes -> bytes -> u32 :=
-  | driver work unit check old new -> (
-    let _ := edit work "exec.lyr" old new;
+let exec_check := new (u32, u32, u32, bytes, bytes)
+
+let reject_exec : exec_check -> bytes -> bytes -> u32 :=
+  | ctx old new -> (
+    let exec_check (driver, work, unit, leaf, check) := ctx;
+    let _ := edit work leaf old new;
     let _ := refuses driver work check "error[E37]";
-    save (under work "exec.lyr") unit
+    save (under work leaf) unit
+  )
+
+// One process reports the inherited bytes, parser operations and
+// complete checked_part history. Only the index claims change between
+// the two runs. Both use the real provider and identical input files.
+let pipeline_case : u32 -> origin_probe -> bytes -> bytes -> bytes -> u32 :=
+  | driver ctx mode claims reference -> (
+    let origin_probe (cmd, work, table) := ctx;
+    let input := origin_rows table "0112" claims 0;
+    let origin_input (rows, sizes, data, _) := input;
+    let path  := under work "pipeline.in";
+    let _     := save path (cat (append (literal "B0I1") rows) sizes data);
+    let got   := must_run (append cmd (literal mode)) path work;
+    let name  := under work mode;
+    let _     := save (append name (literal ".out")) got;
+    let log   := file (under work "journal");
+    let _     := save (append name (literal ".capture")) log;
+    let child := file (append name (literal ".bin"));
+    let _     := check_capture work log child 0;
+    let b     := buffer log;
+    let n     := load_word b 170;
+    let _     := ensure (length log = 198 + n) "Missing successful parser event.\n";
+    let start := 24 + n;
+    let last  := start + 4 * 92;
+    let end   := last + 12;
+    let _     := ensure (end < length got) "Missing pipeline history.\n";
+    let c     := buffer got;
+    let _     := ensure (load_word c 20 = n) "Parser input length changed.\n";
+    let _     := ensure (equal_chunk c 24 b 174 n) "Parser input changed.\n";
+    let _     := ensure (load_word c last = 16) "Changed pipeline slot count.\n";
+    let reply := append (slice got 0 4) (slice got end (length got));
+    let ref   := file (under work reference);
+    let _     := ensure (same reply ref) "Pipeline changed the checked output.\n";
+    let args  := child_inputs b (buffer child);
+    let calls := provider_events c table start 0;
+    let trace := origin_log table c (end + 4 + length rows) (literal "nil");
+    let rs    := pipeline_rows c claims 0;
+    let facts := pipeline_terms b rs calls n trace;
+    prove_pipeline driver work mode (append args facts)
+  )
+
+// Take the names from argv construction, independently of both the
+// child and the slot reads. The reference digests were computed by
+// hash_sample on the original three distinct byte strings.
+let pipeline_rows : bytes -> bytes -> u32 -> u32 :=
+  | b claims i -> match size claims - i with
+    | 0 -> literal "nil"
+    | _ -> (
+      let fd   := digits (load_word b (4 + i * 4));
+      let slot := origin_pair fd (digits (length fd));
+      let h    := get ("\x00\x01\x01\x02", i);
+      let row  := origin_entry (origin_body h) (get (claims, i) - 48) h;
+      cons_term (origin_pair slot row) (pipeline_rows b claims (i + 1))
+    )
+
+let pipeline_terms : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b rs calls n trace -> (
+    let rows  := stage_binding "records" 0 " : receipts := " rs;
+    let steps := stage_binding "calls"   0 " : trace := "    calls;
+    let log   := stage_binding "events"  0 " : history := "  trace;
+    let dst   := digits (load_word b 0);
+    let names := origin_pair (literal "private_names") (literal "inputs");
+    let args  := origin_pair (literal "staged_files") (origin_pair dst names);
+    let child := stage_binding "child" 0 " : launch := " args;
+    let code  := digits (load_word b 166);
+    let err   := digits (load_word b (174 + n));
+    let end   := origin_pair (literal "calls") (digits n);
+    let seen  := origin_pair (origin_pair code err) end;
+    let reply := stage_binding "reply" 0 " : capture := " seen;
+    let base  := stage_binding "base" 0 " : nat := " (digits (load_word b 4));
+    cat (cat rows steps log) child (append reply base)
+  )
+
+let prove_pipeline : u32 -> u32 -> bytes -> u32 -> u32 :=
+  | driver work mode terms -> (
+    let nums  := file (literal "lyren/std/proof/numbers.lyr");
+    let stage := file (literal "tests/dependent/cache_staging.lyr");
+    let exec  := file (literal "tests/dependent/cache_exec.lyr");
+    let flow  := file (literal "tests/dependent/cache_pipeline.lyr");
+    let use   := file (literal "tests/dependent/cache_sample.lyr");
+    let files := cat (stream_spec 0) stage exec;
+    let model := cat (assignment_spec 0) (emission_spec 0) flow;
+    let unit  := cat (append nums files) model (append terms use);
+    let leaf  := "pipeline.lyr";
+    let path  := under work leaf;
+    let _     := save path unit;
+    let check := "\tcheck\t--dependent\tpipeline.lyr";
+    let _     := prints driver work check "";
+    let _     := save (append (under work mode) (literal ".lyr")) unit;
+    let ctx   := exec_check (driver, work, unit, leaf, check);
+    let _     := reject_exec ctx "private_names, inputs" "private_names, nil";
+    let _     := reject_exec ctx "((0, 0), (calls,"      "((0, 1), (calls,";
+    let _     := reject_exec ctx "stored (((4, "         "stored (((8, ";
+    let _     := reject_exec ctx "255, nil)) = 2)"       "255, nil)) = 1)";
+    let _     := reject_exec ctx "read_all base events refl" "read_all base nil refl";
+    reject_exec ctx "sent (65, (2, more (255," "sent (65, (2, more (254,"
   )

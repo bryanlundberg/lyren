@@ -394,8 +394,9 @@ rules out all such partitions. Provided the cursor starts in range and
 the total fits a u32, `advance` and `in_bounds` show that the remaining
 length check in `stage_part` keeps the next offset exact and in range.
 
-The [origin proof](../../../../tests/dependent/cache_origins.lyr) starts
-with a digest claim and a provider result for every nonempty body.
+The [emission model](../../../../tests/dependent/cache_emission.lyr) pairs
+each nonempty body with a digest claim and a provider result. In the
+[origin proof](../../../../tests/dependent/cache_origins.lyr),
 `certify_group` checks that these bodies give the unique partition and
 that the trace covers exactly those rows in reverse order. `unwind_safe`
 relates each call to the original byte range, slot and digest field.
@@ -412,8 +413,9 @@ requires a checked 64-byte field followed by the exact suffix
 `parse_sound` reconstructs the entire reply from successful reads.
 `parse_complete` accepts that concatenation. This depends on the
 remaining length check before each read and exact EOF after the last.
-`provider_end` relates the final cursor of the assignments to the
-length of the accepted bytes. A rejected parser can already have
+`provider_end` relates the final cursor of the
+[assignments](../../../../tests/dependent/cache_assignments.lyr) to
+the length of the accepted bytes. A rejected parser can already have
 overwritten some slots. Only success lets `split_images` send the index
 and `stage_part` read back the slots.
 
@@ -445,6 +447,21 @@ the actual descriptors after exec, the capture results and cleanup.
 The proof assumes the host implements duplication, close-on-exec and
 file I/O as modeled. Cleanup on fatal process exit and the separate
 `parallel_parts` path are outside the model.
+
+The [pipeline proof](../../../../tests/dependent/cache_pipeline.lyr) uses one
+ordered list of receipts for the inherited files, parser stores and emitted
+frames. `certify_pipeline` checks the clean exit and final cursor. Given a
+faithful provider for those bodies, each event has the original position,
+claim and computed digest. Equal digests require the exact frame and unequal
+digests require an omission. No extra event may follow the last row.
+
+For each run [the replay](../../tests/inline_exec.lyr) reads the child file
+(`.bin`), capture journal (`.capture`) and instrumented reply (`.out`).
+It checks raw labels before assigning identities and compares the output
+with the separate origin replay. The two middle files share one provider
+observation. Removing the child views or history, adding stderr or changing
+a slot offset, digest observation or payload byte must give E37. This checks
+decoded observations. The byte decoder and hash implementation remain trusted.
 
 The replay compares native replies byte for byte. The model does not
 verify the S0 compiler, memory operations, transport or hash provider.

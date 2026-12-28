@@ -1,0 +1,101 @@
+// After cache_streams.lyr. A row contains a nonempty source body, its
+// index digest and the provider result for that body. Identical digest
+// labels mean identical fields. Neither a missing result nor a claim
+// on its own supplies a row.
+let verdict :=
+  | (d h : nat) : type 0 -> (
+    | match_digest (d = h)
+    | mismatch     (d = h -> 1 ≤ 0)
+  )
+
+let entry := (body, (d : nat, (h : nat, verdict d h)))
+
+let batch := seq entry
+
+let verified :=
+  | (b : body) (d : nat) : entry -> (b, (d, (d, match_digest refl)))
+
+let different :=
+  | (b : body) (d h : nat) (no : d = h -> 1 ≤ 0) : entry -> (b, (d, (h, mismatch no)))
+
+let lower_digest :=
+  | (b : body) (d h : nat) (lt : d < h) : entry ->
+    different b d h (| (e : d = h) -> lt + at_least e)
+
+let higher_digest :=
+  | (b : body) (d h : nat) (lt : h < d) : entry ->
+    different b d h (| (e : d = h) -> lt + at_most e)
+
+let images :=
+  | (xs : batch) : frames ->
+    elim (| (ys : batch) -> frames) nil (
+      | (p : (entry, batch)) (bs : frames) -> more (p.0.0, bs)
+    ) xs
+
+let content :=
+  | (b : body) : stream -> more b
+
+let width :=
+  | (b : body) : nat -> length (content b)
+
+let output : type 0 := (
+  | omitted
+  | sent (nat, (nat, stream))
+)
+
+let emit :=
+  | (b : body) (d h : nat) (v : verdict d h) : output ->
+    elim (| (q : verdict d h) -> output) (
+      | (ok : d = h) -> sent (64 + width b, (d, content b))
+    ) (| (no : d = h -> 1 ≤ 0) -> omitted) v
+
+// Last event first. The first source row returns from stage_part
+// last, after the entire suffix has finished.
+let location := ((nat, nat), (nat, (nat, nat)))
+
+let event    := (location, ((nat, nat), output))
+
+let history  := seq event
+
+let position :=
+  | (i base n : nat) : location -> ((i, 4 * i), (128 * i + 64, (base, n)))
+
+let call :=
+  | (i base : nat) (e : entry) : event -> (
+    position i base (width e.0),
+    ((e.1.0, e.1.1.0), emit e.0 e.1.0 e.1.1.0 e.1.1.1)
+  )
+
+let unwind :=
+  | (xs : batch) : (nat -> nat -> history) ->
+    elim (| (ys : batch) -> nat -> nat -> history) (| (i base : nat) -> nil) (
+      | (p : (entry, batch)) (tail : nat -> nat -> history) (i base : nat) ->
+        more (call i base p.0, tail (i + 1) (base + width p.0.0))
+    ) xs
+
+// Check the result by inspecting what was sent. A successful result
+// identifies the same digest on both sides and the exact bytes. A
+// missing frame must rule out equality of the two labels.
+let exact_frame :=
+  | (bytes : stream) (d h : nat) (f : (nat, (nat, stream))) : type 0 -> (
+    f.0 = 64 + length bytes,
+    (f.1.0 = d, (f.1.0 = h, f.1.1 = bytes))
+  )
+
+let justified :=
+  | (bytes : stream) (d h : nat) (out : output) : type 0 ->
+    elim (| (o : output) -> type 0) (d = h -> 1 ≤ 0) (exact_frame bytes d h) out
+
+let sent_safe := opaque
+  | (b : body) (d h : nat) (ok : d = h)
+    : exact_frame (content b) d h (64 + width b, (d, content b)) -> (
+      refl,
+      (refl, (ok, refl))
+    )
+
+let emit_safe := opaque
+  | (b : body) (d h : nat) (v : verdict d h)
+    : justified (content b) d h (emit b d h v) ->
+      elim (
+        | (q : verdict d h) -> justified (content b) d h (emit b d h q)
+      ) (sent_safe b d h) (| (no : d = h -> 1 ≤ 0) -> no) v

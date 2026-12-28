@@ -278,24 +278,18 @@ While a build replaces a product, the key is empty and locked. So an interrupted
 build leaves nothing that counts, and two builds of one target cannot mix a
 product with the key of the other.
 
-S0 programs and suites targeting B0 can read a [trusted store](shared_cache.md)
-with `--shared-cache DIR|URL` or also publish with `--write-shared-cache DIR|URL`.
-Use `--batch-shared-cache URL build` for [batch reads](shared_cache.md#batch-reads).
-Local keys and [sources](shared_cache.md#one-source-capture-per-action) stay local.
+For S0 programs and suites targeting B0, see [shared cache](shared_cache.md)
+for `--shared-cache`, `--write-shared-cache` and `--batch-shared-cache`.
 
 After an S0 library edit a [linked program or suite](body_keys.lyr) can reuse
-its product if its source, plan, tools and full-dialect inputs still match
-and only unused bodies changed. The driver links the new source and expands
-suites. A [C0 pass](../compiler/body_key.lyr) checks the unit and follows
-calls from `main` without leaf inlining. Only an unused body triggers a check
-of the old source. Bytes outside unreachable bodies must match, including
-signatures and bodies reached through other libraries. Inferred scalar results
-must agree. An inferred composite result keeps the whole declaration.
-Library products and dependent programs still require an exact match.
-
-The driver rechecks the key and product under lock without changing them.
-The same edit repeats the comparison. Success skips the shared lookup. See
-[timings][library-edits] and [reuse checks](shared_cache.md#what-a-cache-hit-must-establish).
+its product if only unused bodies changed. Its source, plan, tools and
+full-dialect inputs must still match. After linking and suite expansion
+a [C0 pass](../compiler/body_key.lyr) follows calls from `main` without
+leaf inlining. Compare all bytes outside unreachable bodies and inferred
+scalar results. Keep whole declarations for inferred composite results.
+The driver rechecks the key and product under lock without updating them.
+A hit skips the shared lookup. Libraries and dependent programs need an
+exact match. See [timings][library-edits] and the [reuse checks](shared_cache.md).
 
 [library-edits]: ../../.x/bench/workspace.md#rebuilds-after-library-edits
 

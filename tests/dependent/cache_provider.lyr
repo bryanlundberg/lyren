@@ -1,4 +1,4 @@
-// After cache_frames.lyr and cache_index.lyr. An input to named_digest
+// After cache_index.lyr and cache_assignments.lyr. An input to named_digest
 // is the unread suffix of the provider reply. Check a complete digest,
 // then the entire expected file label including its LF. A short read
 // must never use the default bytes of divide_at.
@@ -157,13 +157,6 @@ let label_size := opaque
     : length (label render fd) = 11 + length (render fd) ->
       extended (joined_length (render fd) line_feed) 10
 
-// Keep descriptor number, printed width and digest identity separate.
-// The replay compares the original fields byte for byte before using
-// an identity. Equal digests can belong to different descriptors.
-let item     := (nat, (nat, nat))
-
-let items    := seq item
-
 let identify := stream -> nat
 
 let describe :=
@@ -177,12 +170,6 @@ let plan :=
     elim (| (qs : requests) -> items) nil (
       | (p : (line, requests)) (tail : items) -> more (describe render id p.0, tail)
     ) rs
-
-let span :=
-  | (is : items) : nat ->
-    elim (| (js : items) -> nat) 0 (
-      | (p : (item, items)) (tail : nat) -> 75 + p.0.1.0 + tail
-    ) is
 
 let line_size := opaque
   | (key suffix tail : stream) (n m : nat) (width : length key = 64)
@@ -212,55 +199,6 @@ let span_correct := opaque
         ) p.0.1.1.0 (label_size render p.0.0) ih
     ) rs
 
-// A record gives the loaded slot offset and descriptor, input cursor
-// and next cursor, then the written offset and digest identity. The
-// final check observes the byte lengths of the table and reply.
-let record := ((nat, nat), ((nat, nat), (nat, nat)))
-
-let trace : type 0 := (
-  | finished (nat, nat)
-  | stored   (record, trace)
-)
-
-let assignment :=
-  | (at pos : nat) (x : item) : record -> (
-    (at, x.0),
-    ((pos, pos + 75 + x.1.0), (at, x.1.1))
-  )
-
-let assign :=
-  | (is : items) : (nat -> nat -> trace) ->
-    elim (| (js : items) -> nat -> nat -> trace) (
-      | (at pos : nat) -> finished (at, pos)
-    ) (
-      | (p : (item, items)) (tail : nat -> nat -> trace) (at pos : nat) ->
-        stored (assignment at pos p.0, tail (at + 4) (pos + 75 + p.0.1.0))
-    ) is
-
-let final_cursor :=
-  | (log : trace) : nat ->
-    elim (| (t : trace) -> nat) (| (p : (nat, nat)) -> p.1) (
-      | (p : (record, trace)) (end : nat) -> end
-    ) log
-
-let through :=
-  | (is : items) : type 0 ->
-    ∀ (at pos : nat) -> final_cursor (assign is at pos) = pos + span is
-
-let through_all := opaque
-  | (is : items) : through is ->
-    elim through (| (at pos : nat) -> refl) (
-      | (p : (item, items)) (ih : through p.1) (at pos : nat) ->
-        ih (at + 4) (pos + 75 + p.0.1.0)
-    ) is
-
-let completed := opaque
-  | (is : items) (log : trace) (same : assign is 0 0 = log)
-    : final_cursor log = span is ->
-      elim (
-        | (t : trace) (e : assign is 0 0 = t) -> final_cursor t = span is
-      ) (through_all is 0 0) same
-
 let provider_end := opaque
   | (render : renderer) (id : identify) (rs : requests) (xs : stream)
     (ok : parse (reads render rs) xs) (log : trace)
@@ -268,11 +206,6 @@ let provider_end := opaque
       agreed (completed (plan render id rs) log run) (
         chained (accepted_size (reads render rs) xs ok) (span_correct render id rs)
       )
-
-let observed := opaque
-  | (is : items) (log : trace) (n : nat) (run : assign is 0 0 = log)
-    (end : final_cursor log = n) : span is = n ->
-      chained (back (completed is log run)) end
 
 // For at most four inline rows and at most ten decimal digits per
 // descriptor, named_digest advances by at most 85, without wrapping.

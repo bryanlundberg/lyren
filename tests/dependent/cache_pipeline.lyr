@@ -1,0 +1,163 @@
+// One ordered list drives all three projections. The descriptor and
+// printed width come from the argument list. The entry contains the
+// nonempty body, claimed label, provider label and comparison verdict.
+let receipt  := ((nat, nat), entry)
+
+let receipts := seq receipt
+
+let live :=
+  | (rs : receipts) : views ->
+    elim (| (qs : receipts) -> views) nil (
+      | (p : (receipt, receipts)) (tail : views) ->
+        more ((p.0.0.0, content p.0.1.0), tail)
+    ) rs
+
+let parsed :=
+  | (rs : receipts) : items ->
+    elim (| (qs : receipts) -> items) nil (
+      | (p : (receipt, receipts)) (tail : items) ->
+        more ((p.0.0.0, (p.0.0.1, p.0.1.1.1.0)), tail)
+    ) rs
+
+let entries :=
+  | (rs : receipts) : batch ->
+    elim (| (qs : receipts) -> batch) nil (
+      | (p : (receipt, receipts)) (tail : batch) -> more (p.0.1, tail)
+    ) rs
+
+// Trust only the provider label for each input. The claim, comparison,
+// output length, payload and presence of each frame are conclusions
+// about the checked history, independent of the provider assumption.
+let digest := stream -> nat
+
+let faithful :=
+  | (hash : digest) (xs : batch) : type 0 ->
+    elim (| (ys : batch) -> type 0) (0 = 0) (
+      | (p : (entry, batch)) (rest : type 0) -> (hash (content p.0.0) = p.0.1.1.0, rest)
+    ) xs
+
+let correct_event :=
+  | (hash : digest) (e : entry) (i base : nat) (a : event) : type 0 -> (
+    a.0 = position i base (width e.0),
+    (
+      a.1.0 = (e.1.0, hash (content e.0)),
+      justified (content e.0) e.1.0 (hash (content e.0)) a.1.1
+    )
+  )
+
+let check_tail := nat -> nat -> history -> type 0
+
+let check_event :=
+  | (hash : digest) (e : entry) (rest : check_tail) (i base : nat) (log : history)
+    : type 0 ->
+      elim (| (hs : history) -> type 0) (1 ≤ 0) (
+        | (p : (event, history)) (prev : type 0) -> (
+          correct_event hash e i base p.0,
+          rest (i + 1) (base + width e.0) p.1
+        )
+      ) log
+
+let correct :=
+  | (hash : digest) (xs : batch) : check_tail ->
+    elim (| (ys : batch) -> check_tail) (
+      | (i base : nat) (log : history) -> log = nil
+    ) (| (p : (entry, batch)) (rest : check_tail) -> check_event hash p.0 rest) xs
+
+let correct_call := opaque
+  | (hash : digest) (e : entry) (i base : nat) (ok : hash (content e.0) = e.1.1.0)
+    : correct_event hash e i base (call i base e) -> (
+      refl,
+      (
+        (| r -> (e.1.0, back ok r)),
+        elim (
+          | (h : nat) (p : e.1.1.0 = h) ->
+            justified (content e.0) e.1.0 h (emit e.0 e.1.0 e.1.1.0 e.1.1.1)
+        ) (emit_safe e.0 e.1.0 e.1.1.0 e.1.1.1) (back ok)
+      )
+    )
+
+let reliable :=
+  | (hash : digest) (xs : batch) : type 0 ->
+    ∀ (i base : nat) -> faithful hash xs -> correct hash xs i base (unwind xs i base)
+
+let reliable_step := opaque
+  | (hash : digest) (p : (entry, batch)) (ih : reliable hash p.1)
+    : reliable hash (more p) -> (
+      | i base ok -> (
+        correct_call hash p.0 i base ok.0,
+        ih (i + 1) (base + width p.0.0) ok.1
+      )
+    )
+
+let reliable_batch := opaque
+  | (hash : digest) (xs : batch) : reliable hash xs ->
+    elim (reliable hash) (| i base ok -> refl) (reliable_step hash) xs
+
+let correct_run := opaque
+  | (xs : batch) (base : nat) (log : history) (run : unwind xs 0 base = log)
+    : (∀ (hash : digest) -> faithful hash xs -> correct hash xs 0 base log) -> (
+      | hash ok ->
+        elim (
+          | (hs : history) (p : unwind xs 0 base = hs) -> correct hash xs 0 base hs
+        ) (reliable_batch hash xs 0 base ok) run
+    )
+
+// Group each observation with the evidence that belongs to it.
+let launch := ((opened, stages), (nat, (stream, views)))
+
+let launch_ok :=
+  | (x : launch) (rs : receipts) : type 0 -> (
+    fresh (more x.0) x.1.0,
+    (
+      separate_inputs (more x.0) x.1.0 x.1.1.0,
+      (expected (more x.0) x.1.0 = x.1.1.1, x.1.1.1 = live rs)
+    )
+  )
+
+let landed :=
+  | (x : launch) (rs : receipts) : type 0 ->
+    ∀ (f : files) -> child_views (more x.0) x.1.0 x.1.1.0 f = live rs
+
+let from_child := opaque
+  | (x : launch) (rs : receipts) (ok : launch_ok x rs) : landed x rs -> (
+    | f ->
+      chain_views (
+        transferred (more x.0) x.1.0 x.1.1.0 x.1.1.1 ok.0 ok.1.0 ok.1.1.0 f
+      ) ok.1.1.1
+  )
+
+let capture := ((nat, nat), (trace, nat))
+
+let parsed_all :=
+  | (rs : receipts) (c : capture) : type 0 -> (
+    parse_gate c.0.0 c.0.1 = 1,
+    (assign (parsed rs) 0 0 = c.1.0, final_cursor c.1.0 = c.1.1)
+  )
+
+// The parse trace and frame history cannot use independent labels,
+// even for two files with the same contents.
+let certify_pipeline := opaque
+  | (rs : receipts) (x : launch) (start : launch_ok x rs) (c : capture)
+    (read : parsed_all rs c) (base : nat) (log : history)
+    (run : unwind (entries rs) 0 base = log)
+    : (
+      landed x rs,
+      (
+        clean_capture c.0.0 c.0.1,
+        (
+          span (parsed rs) = c.1.1,
+          ∀ (
+            hash : digest
+          ) -> faithful hash (entries rs) -> correct hash (entries rs) 0 base log
+        )
+      )
+    ) -> (
+      from_child x rs start,
+      (
+        parse_only_clean c.0.0 c.0.1 read.0,
+        (
+          observed (parsed rs) c.1.0 c.1.1 read.1.0 read.1.1,
+          correct_run (entries rs) base log run
+        )
+      )
+    )

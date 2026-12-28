@@ -472,10 +472,9 @@ tail -6 "$trial/frames/sizes.lyr"
 tail -34 "$trial/49/observed.lyr"
 ```
 
-On a private Mac with port 18764 free, continue in the same shell to
-repeat the cases with the unmodified helper and system curl. Only the
-loopback fixture sees the action keys. Check the server log as well so
-a request to a different endpoint also fails the replay.
+On a private Mac with port 18764 free, use the same shell to repeat the
+cases with the unmodified helper and system curl. Only the loopback
+fixture sees the action keys. Check the log for unexpected endpoints.
 
 ```bash
 (
@@ -505,7 +504,8 @@ CGI
   "$trial/test" "$work/workspace-tools" "$server/work" darwin "$server/cgi"
   cmp "$trial/windows.bin" "$server/work/windows.bin"
   for leaf in origin-{0..4}.bin origins{,_widths}.lyr provider.{bin,lyr} labels.bin \
-    stage-{0..6}.bin staging.lyr exec{0..3}.bin capture-{0..3}.bin exec.lyr; do
+    stage-{0..6}.bin staging.lyr exec{0..3}.bin capture-{0..3}.bin exec.lyr \
+    {whole,mixed}.{bin,out,capture,lyr}; do
     cmp "$trial/$leaf" "$server/work/$leaf"
   done
   awk '$1 != "GET" || $2 != "/lyren-b0-v1/batch" || $3 != 200 {exit 1}

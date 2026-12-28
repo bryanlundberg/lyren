@@ -384,6 +384,11 @@ views and all four parser decisions. Giving the diagnostic channel
 the second input's actual descriptor, changing a body byte or reversing
 any one of the four decisions must give E37.
 
+Two more runs combine the child, parser and output probes. The
+[pipeline proof](../../../tests/dependent/cache_pipeline.lyr) checks
+`whole.lyr` (four frames) and `mixed.lyr` (two omissions) against
+[three independent observations](../../../tests/dependent/cache_sample.lyr).
+
 ### Inline packet checks
 
 Before the builds the test calls operation 60 directly. For 46 small
