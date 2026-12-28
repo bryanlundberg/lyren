@@ -1,0 +1,121 @@
+// Which stream a function writes to. The helpers that print a value write to the output.
+// While the word below holds a 1, what they write goes to the buffer of err_rt.lyr, so one
+// text here gives a function for each of the two streams.
+let env.core.bool.(false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes)
+
+let aside_off     := 804620
+
+let aside_text    := 45
+
+let aside_spelled := 46
+
+let aside_f32     := 47
+
+let aside_f64     := 48
+
+let emit_write : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | e f a at -> match load_word f aside_off with
+    | 0 -> ir_emit e f op_write a 0 0 0 at
+    | _ -> emit_rt_call e f 20 a at
+
+// The number of a helper for the stream at hand.
+let aside_id : bytes -> u32 -> u32 :=
+  | f id -> match load_word f aside_off with
+    | 0 -> id
+    | _ -> aside_twin id
+
+// The helper that writes to the error output what this one writes to the output.
+let aside_twin : u32 -> u32 :=
+  | id -> match id with
+    | 1  -> 22
+    | 2  -> 23
+    | 3  -> 24
+    | 4  -> 25
+    | 5  -> 26
+    | 6  -> aside_spelled
+    | 7  -> aside_text
+    | 17 -> aside_f32
+    | 18 -> aside_f64
+    | _  -> id
+
+// A helper needs those that it calls, in both streams alike.
+let aside_close_needs : bytes -> u32 :=
+  | o -> (
+    let _ := match host_is_needed o aside_text with
+      | true  -> host_need o aside_spelled
+      | false -> 0;
+    let floats := match host_is_needed o aside_f32 with
+      | true  -> true
+      | false -> host_is_needed o aside_f64;
+    let own  := load_word o out_rt_off;
+    let more := match floats with
+      | true  -> coda_add_bit (coda_add_bit own 4194304) 16777216
+      | false -> own;
+    let bytes_too := match floats with
+      | true  -> coda_add_bit more 524288
+      | false -> match host_is_needed o aside_spelled with
+        | true  -> coda_add_bit more 524288
+        | false -> more;
+    store_word o out_rt_off bytes_too
+  )
+
+let aside_emit_parts : bytes -> bytes -> bytes -> bytes -> u32 :=
+  | b e o f -> (
+    let _ := store_word f aside_off 1;
+    let _ := match host_is_needed o aside_spelled with
+      | true  -> coda_emit_rt_str_spelled b e o f
+      | false -> 0;
+    let _ := match host_is_needed o aside_text with
+      | true  -> coda_emit_rt_str_print b e o f
+      | false -> 0;
+    let _ := match host_is_needed o aside_f32 with
+      | true  -> coda_emit_rt_f32 b e o f
+      | false -> 0;
+    let _ := match host_is_needed o aside_f64 with
+      | true  -> coda_emit_rt_f64 b e o f
+      | false -> 0;
+    store_word f aside_off 0
+  )
+
+// Lower `debug x`: write the line that shows the value to the error output, behind the
+// output that waits, and give the value back.
+let lower_debug : bytes -> bytes -> bytes -> u32 -> u32 -> (u32, u32) :=
+  | b e f arg at -> match true with
+    | _ when arg = 0                 -> (unsupported e missing_expression at, 0)
+    | _ when 0 < next_sibling b arg  -> (unsupported e missing_expression at, 0)
+    | _ when opposite (fr_is_prog f) -> (unsupported e missing_expression at, 0)
+    | _ -> (
+      let shown := aside_lent b e arg;
+      let ty    := coda_unloan_value e (coda_expr_type b e shown);
+      match coda_can_print e ty at with
+        | false -> (unsupported e missing_expression at, 0)
+        | true  -> (
+          let (vs, vc) := lower_expr b e f shown false;
+          match ir_goes_on e f with
+            | false -> (0, 0)
+            | true  -> (
+              let _ := coda_print_write_text e f true "value " 0 at;
+              let _ := coda_emit_print_val b e f ty vs false true at;
+              let _ := coda_print_byte e f true 10 at;
+              let _ := emit_rt_call_n e f 21 0 0 0 at;
+              (vs, vc)
+            )
+        )
+    )
+
+// What `debug (ref x)` lends, or the argument itself. A loan of a value that can be shown
+// has the words of the value.
+let aside_lent : bytes -> bytes -> u32 -> u32 :=
+  | b e arg -> (
+    let inner := unwrapped b arg;
+    match node_kind b inner = tree_apply with
+      | false -> arg
+      | true  -> (
+        let head := first_child b inner;
+        match coda_prelude_code b e head = word_ref with
+          | true  -> next_sibling b head
+          | false -> arg
+      )
+  )

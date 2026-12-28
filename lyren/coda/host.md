@@ -6,9 +6,11 @@
 | --- | --- |
 | `print`, `print_error`, `write_output` and `write_error` of [`env.std.host`](../std/next/host.md), and any [operation](../elaborate/host.md) `give_text` or `give_bytes` | A call of `rt_give`, which answers 0 or the number of the error |
 | `argument` | A call of `rt_argument`, which answers the place of a text or 0 |
+| `debug` of [`env.std.io`](../std/next/io.md) | Calls of the printers for the error output, see [below](#the-error-output) |
 
-[host.lyr](host.lyr) has the imports and the calls and [host_rt.lyr](host_rt.lyr) the functions
-behind them. A function stands in the module only if something calls it.
+[host.lyr](host.lyr) has the imports and the calls, [host_rt.lyr](host_rt.lyr) the functions
+behind them and [aside.lyr](aside.lyr) the printers for the error output. A function stands in
+the module only if something calls it.
 
 ## The effect
 
@@ -43,6 +45,8 @@ that of the bytes, and a program learns whether the system took them.
   [generator](../generate/program_host.lyr) does.
 - On macOS a pipe that nobody reads is the error 32, which `env.std.host` calls `closed`. On
   Linux the signal ends the program, as it ends a generated one that comes through Coda.
+- A line of `debug`, or of `main failed with`, that the error output does not take ends the
+  program with status 1.
 - Output that waits and gets lost ends the program with status 1. The generator says `The
   output could not be written` then, and a Coda program says nothing.
 
@@ -68,6 +72,15 @@ that asks again takes no room, and no text of an argument ever goes back.
 The lowerers for the six Linux processors and for macOS have these services and `send`.
 `compile_wasi` has the services and no `send`, so it answers `unsupported instruction`. All
 others answer `unsupported imports` for arguments.
+
+## The error output
+
+The printers of values write to the output. While `aside_off` is set, the same functions of
+this filter emit a twin of each that fills the buffer of [err_rt.lyr](err_rt.lyr). So `debug`
+and `main failed with` show texts and floats as the output does.
+
+`debug x` writes for any type that `main` may give, also behind a loan, and gives `x` back.
+Any other type is an `unsupported expression` at the call.
 
 ## For texts made at run time
 

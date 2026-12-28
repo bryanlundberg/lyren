@@ -47,8 +47,7 @@ internally, and emits only `"main"` (`() -> ()`) as the module's export:
   [host.md](host.md).
 
 Any missing or non-unit entry, or non-printable result or failure payload,
-refuses with `unsupported entry@<offset>`. So does a payload with a text or a
-float in it, since their printers write to stdout only. Bare `fail` or
+refuses with `unsupported entry@<offset>`. Bare `fail` or
 unsupported effect families refuse with `unsupported effects@<offset>`. A unit whose
 cells, arrays, slices, `mut` places and closures all lie in frames runs directly, with
 `enter`, `room` and `leave`. Boxes and
@@ -201,7 +200,7 @@ So is a loan of a [constant](constants.lyr) whose second fill of its place would
 | `&&`, `\|\|` | Short-circuiting `switch` and join block |
 | `match` | Sorted `switch` for unguarded `bool`/`i32` literals and `option`/`result`/sum tags with plain payloads; sequential tests for guards, `i64`/`u64` literals, tuples/records, and nested patterns |
 | `log e` | Plain string literals (single-line, multiline, raw) emit direct `write` actions without flat memory; interpolated and dynamic `string` values call `rt_str_log`, matching `next_observe` (`print_spelled`) + `\n` |
-| `print e`, `println e` | As `log e`, with the bytes as they are: direct `write` actions or `rt_str_raw`, then `\n` for `println`. `debug e` refuses with `unsupported expression@<offset>` |
+| `print e`, `println e` | As `log e`, with the bytes as they are: direct `write` actions or `rt_str_raw`, then `\n` for `println`. `debug e` writes to the [error output](host.md#the-error-output) in Program mode and refuses with `unsupported expression@<offset>` elsewhere |
 | Direct calls, pipelines (`\|>`), tail calls | `call` and `tail` (preserving constant stack for self and mutual recursion, including fallible functions sharing the same failure row in the same order) |
 | Catchable `fail e`, prelude failures (`zero_divisor`, `invalid_shift`, `bounds`, `out_of_range`, `oom`), multi-failure rows, `with attempt (e)`, `with (attempt E) (e)`, `let _ := with attempt;`, `x?` | Explicit Wire v1 tagged return values `(i32 tag, <shared columns>)` (`0` = `ok`, `1..K` = failures in canonical order, up to 16), with as many `i32`, `i64`, `f32`, `f64` and function-reference columns as the payload with the most of each needs; `with attempt` builds right-nested anonymous sums for multi-failure rows; `result B E` as data keeps `1` = `ok`, `0` = `err`; what a payload holds in the frame, as an array, a `cell` or the header of a `vec`, is copied into the room of the caller before the frame is left, and the result and the failures share that room; `check`/`trap` stays only where the checker discharged a proof outside the failure row |
 | Explicit integer conversions (`u8 x`, `i64 y`, ...) | `wrap`, `extend_u`, `extend_s` or identity, with runtime range checks raising `out_of_range` when `fail out_of_range` is handled |
@@ -438,7 +437,8 @@ Static literals need no `rt_str_alloc` or runtime stores. A
 17. [str_rt.lyr](str_rt.lyr) emits on-demand `rt_str_*` helpers for
     allocation, copying (more than 32 bytes with `copy`), decimal formatting, byte comparison, and spelled printing.
 18. [err_rt.lyr](err_rt.lyr) emits on-demand `rt_err_*` helpers for
-    Program-mode stderr formatting via `send` (stream 2).
+    Program-mode stderr formatting via `send` (stream 2). [aside.lyr](aside.lyr) lowers
+    `debug` and gives the printers for stdout a twin that writes there.
 19. [numerals.lyr](numerals.lyr) parses 64-bit integer literals and dispatches float literals.
 20. [floats.lyr](floats.lyr) lowers strict `f32`/`f64` literals (rounding once via [literals.lyr](../interpret/literals.lyr)), arithmetic, ordering, `ieee.equal`/`bits.equal`, `bits.*`, and conversions to F1 instructions.
 21. [lane_ops.lyr](lane_ops.lyr) holds the vector forms as rows of the builder,

@@ -322,7 +322,7 @@ Suite 75 tests [`next_coda`](../../../../lyren/coda/README.md) end-to-end.
    [host_programs.lyr](host_programs.lyr) runs it with the words behind its name. It also
    lowers each for macOS, where the module may have no `send`. `host_streams` has both
    streams in the order of the calls, `host_names` two functions with the names of symbols
-   of C, `host_not_text` an argument that
+   of C, `host_failing` a payload with a text and a float, `host_not_text` an argument that
    is no UTF-8, and `host_beside_memory` arguments beside literals, frames and boxes.
    [Transcripts](../../../next/host/transcript.txt) run `written` and `words` both ways: with
    `--memory` a program goes through the generator.
@@ -331,7 +331,7 @@ Suite 75 tests [`next_coda`](../../../../lyren/coda/README.md) end-to-end.
    results or failure payloads refuse with `unsupported entry@<offset>`, bare `fail`
    and an unsupported host effect refuse with `unsupported effects@<offset>`. An
    operation with `io` that has no form here refuses with `unsupported expression@<offset>`
-   where it is declared. The
+   where it is declared, and `debug` of a cell where it is called. The
    bump heap (a `string` with a hole, also in the default of a field, a recursive sum),
    a box in a type that holds itself and a frame in a recursion that is no tail call refuse with
    `unsupported memory@<offset>`: the native runs of `fill` show the end of that memory.
