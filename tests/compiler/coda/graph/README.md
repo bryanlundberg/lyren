@@ -138,6 +138,7 @@ the steps of `compile`.
 | [ranges](modules/ranges.coda) | `copy` and `fill` of words and single bytes, up, down and at both ends of the memory, with all registers in use, and the wide accesses with values in registers, in slots and as literals |
 | [imports](modules/imports.coda) | An import of each origin, with each type at the boundary |
 | [floats](modules/floats.coda) | Each [operation on floats](../../../../coda/graph/floats.md) with each type. The bits of a NaN through memory, an edge and a call, a sum over a loop, and endless loops of the operations that take long |
+| [float_branches](modules/float_branches.coda) | A switch or check alone reads a float comparison, or a second use needs its result as a word. Signed zeros, infinities and NaNs test both ways of the branch |
 | [numerals](modules/numerals.coda) | Literals of floats and large words on either side of an operation and a comparison, around a loop and as an answer, numbers that agree in one half, and more of them than [x86-64](../../../../coda/arch/x64/README.md#large-literals) keeps for a function |
 | [scalars](modules/scalars.coda) | Floats at the boundary of an export for C, beside words, without an action |
 | [weighed](modules/weighed.coda) | More words than there are registers. A loop reads two of them in each turn, and four blocks behind it read each of the others once |

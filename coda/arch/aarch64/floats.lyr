@@ -105,9 +105,9 @@ let compute : bytes -> words.floating -> u32 -> u32 -> u32 -> u32 :=
           encoder.float_bits b from d r next |> bring.keep b v d
         )
         | _             -> same b x v to
-      | words.feq  -> relation b encoder.equal     at from v to
-      | words.flt  -> relation b encoder.negative  at from v to
-      | words.fle  -> relation b encoder.not_above at from v to
+      | words.feq  -> relation b at v to
+      | words.flt  -> relation b at v to
+      | words.fle  -> relation b at v to
       | words.to_u -> (
         let d := bring.target b v;
         let (r, next) := wides.in_register b x first to;
@@ -152,14 +152,29 @@ let arithmetic : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
     encoder.compute_float b op type d r s next |> wides.keep b v d
   )
 
-// Each of the three conditions says no if one of the floats is a NaN.
-let relation : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | b condition at type v to -> (
-    let d := bring.target b v;
+// An unordered comparison sets C and V. Both a branch and a word result
+// must say no in that case, so use MI for less and LS for less or equal.
+let compare : bytes -> u32 -> u32 -> (u32, u32) :=
+  | b at to -> (
+    let condition := match code.operation b at |> words.floating_of with
+      | words.feq -> encoder.equal
+      | words.flt -> encoder.negative
+      | _         -> encoder.not_above;
     let (r, s, next) := operands b at to;
-    encoder.compare_floats b type r s next
-      |> encoder.set_if b d condition
-      |> bring.keep b v d
+    (condition, encoder.compare_floats b (code.input_type b at % 2) r s next)
+  )
+
+let relation : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b at v to -> (
+    let d := bring.target b v;
+    let (condition, next) := compare b at to;
+    encoder.set_if b d condition next |> bring.keep b v d
+  )
+
+let {pub} branch : bytes -> u32 -> u32 -> (u32, u32) :=
+  | b at to -> (
+    let (condition, next) := compare b at to;
+    (branches.jump_if condition, next)
   )
 
 // The nearest float to a word.
