@@ -405,7 +405,8 @@ not, so a unit with a contract takes the generator, as one with `--memory` does.
 `lyr cost FILE OTHER` compiles two units with the generator and compares their programs. It
 ends with 0 if all bytes are the same, and otherwise shows both sizes and ends with 1. So an
 abstraction shows that it costs nothing by a twin that is written without it. The sizes are
-not those of `lyr build` for a unit that next_coda compiles. The programs of
+not those of `lyr build` for a unit that next_coda compiles. On a Mac the command compares
+the objects, since the linker there signs each program with its name. The programs of
 [R122](../../tests/next/rules/evaluation/dictionary.lyr) and
 [R177](../../tests/next/rules/products/forwarded.lyr) do that for a dictionary and for a
 spread:
