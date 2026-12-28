@@ -76,24 +76,21 @@ let main :=
 ```
 
 The program gives 6. A query answers for `bool`, `u8` to `u64`, `i8` to
-`i64`, `f32`, `f64`, `fin n`, a declared sum of up to 256 names without a
-payload, an option of these, a thin `ref`, `mut`, `ptr` or `ptr_mut`,
+`i64`, `f32`, `f64`, `fin n`, a declared [sum](#layouts-of-sums) whose payloads
+have an answer, an option of these, a thin `ref`, `mut`, `ptr` or `ptr_mut`,
 `layout packed t`, `layout c t`, `layout (align n) t` over one of these two,
 and `new t` and aliases of any of them. Over a plain record `mem.align_of`
 alone answers for `layout (align n) t`, since the size and the offsets depend
 on the open order of the fields.
 `mem.size_of wire_header` is 7 and `mem.size_of (option u32)` 8.
-A sum of n names has the layout of `fin n`, a
-[tag alone](../.x/spec/24-layout.md#sums). So three names take one byte, an
-option of them too, and a sole name takes none. The chapter leaves open how a
-tag of two bytes aligns, hence the bound of 256.
 A name means what it means in the rest of the unit, also under the other
 name that an import gave it. Everything else is `unsupported type` rather
 than a number that could be wrong: a record without `layout`, since
 [chapter 40](../.x/spec/40-reflection.md) leaves the order of its fields to the
 layout, integers of other widths outside the bit fields of a packed record, those
-of 128 bits, the offset of a bit field, an array, a declared sum
-with a payload, with type parameters or with more names, text, a slice, an
+of 128 bits, the offset of a bit field, an array, a plain
+product, a declared sum with type parameters or with a payload of a type in
+this list, text, a slice, an
 owner of storage, a function and a type parameter. A loan has the bytes of a
 pointer whatever is in the option that it lends, so `ref (option a)` has 8,
 while `ref a` is unsupported, since a loan of a slice or a text carries a
@@ -103,9 +100,31 @@ record lacks and a value in the place of the type are rejected. A query
 without its arguments is `unsupported expression`.
 
 A query is `unsupported type` when its walk nests more than twelve explicit
-layouts and options, takes more than 40,000 steps or meets a type of more
+layouts, options and sums, takes more than 40,000 steps or meets a type of more
 than 2^30 bytes. The queries of a unit, the alignments that it asks for and
 its loans of packed fields share 50,000 steps. [layouts.lyr](layouts.lyr)
 counts one for each node of a type and one more for every sixteen bytes of a
 name or an application. An offset walks the whole type first and then its
 fields up to the one it names, so it takes up to twice the steps of a size.
+
+### Layouts of sums
+
+A declared sum follows [chapter 24](../.x/spec/24-layout.md#sums). An alternative
+whose payload has no value, as `never (fin 0)`, is left out first.
+
+| Alternatives that are left | Layout | Example | Size |
+| --- | --- | --- | ---: |
+| None | No bytes and no value | `never (fin 0)` | 0 |
+| n names | That of `fin n`, a tag alone | `red`, `green`, `blue` | 1 |
+| One payload | That of the payload | `only u64` | 8 |
+| One payload and names, with a spare code for each | That of the payload | `off`, `broken`, `lit bool` | 1 |
+| Any others | A tag of one byte, then the payloads at one place | `dot`, `circle u32` | 8 |
+
+The place behind the tag starts at the largest alignment of a payload and has the
+size of the largest one. The sum rounds up to that alignment. The codes that a tag or
+a payload has left serve an option or a sum around it.
+
+The chapter leaves open how a tag of two bytes aligns, so a sum that needs a tag for
+more than 256 alternatives is unsupported. So is one that holds itself in line, which
+is a [handle](../.x/spec/25-placement.md#finite-representation-and-costs) without a
+written size.

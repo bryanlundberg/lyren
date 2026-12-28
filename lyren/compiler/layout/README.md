@@ -2,7 +2,7 @@
 
 [extents.lyr](extents.lyr) does the arithmetic of native profile 1 layouts
 under the rules in [24-layout.md](../../.x/spec/24-layout.md): the sizes
-of scalars, where a field goes and the codec of an option.
+of scalars, where a field goes and the codecs of an option and of a sum.
 [layout.lyr](layout.lyr) computes the layouts of closed representation
 types with it. Both are modules in plain S0, so C0 compiles them into any
 program that imports them. No front end produces these representation

@@ -12,8 +12,8 @@
 // layout no chapter fixes has none here, and the query is unsupported: the
 // fields of a plain record, whose order chapter 40 leaves to the layout,
 // integers of a width that no C type has outside the bit fields of a packed
-// record, a declared sum with a payload or parameters, text, a slice, an owner
-// of storage, a cell, a function and a type parameter.
+// record, text, a slice, an owner of storage, a cell, a function, a type
+// parameter and a declared sum with parameters or a payload of these.
 //
 // A layout comes with what is known of it: 0 for a type without one here, 1
 // when it has a value and 2 when it has none, as fin 0.
@@ -30,7 +30,7 @@ let layout_empty     := 2
 let unmeasured : u32 -> (layout, u32) :=
   | _ -> (bare_layout 0 1, layout_unknown)
 
-// Nested options and records take native frames, and aliases none.
+// Nested options, sums and records take native frames, and aliases none.
 let layout_depth := 12
 
 // Each node of a type takes a step. A name takes one more for every sixteen of
@@ -115,26 +115,52 @@ let type_layout : bytes -> bytes -> u32 -> u32 -> (layout, u32) :=
         | 0 -> applied_layout b t (layout_word b head) (next_sibling b head) depth
         | _ -> unmeasured 0
       | 8 when opposite (held = node) -> type_layout b t held depth
-      | 24 -> names_layout b (first_child b node) 0
+      | 24 -> sum_layout b t (first_child b node) depth 0 0 (bare_layout 0 1)
       | _  -> unmeasured 0
   )
 
-// The most names that a tag of one byte tells apart. Chapter 24 does not say
-// how a wider tag aligns, so a sum of more names has no layout here.
+// A declared sum from alternative on. The walk has met names of the alternatives
+// without a payload and payloads of the others, which share area. Chapter 24 removes an
+// alternative whose payload has no value, and a payload without a layout leaves the sum
+// without one.
+let sum_layout :
+  bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> layout -> (layout, u32) :=
+  | b t alternative depth names payloads area -> (
+    let written := next_sibling b (first_child b (first_child b alternative));
+    let next    := next_sibling b alternative;
+    match alternative with
+      | 0 -> joined_alternatives names payloads area
+      | _ when opposite (layout_step b alternative) -> unmeasured 0
+      | _ when written = 0 -> sum_layout b t next depth (names + 1) payloads area
+      | _ -> (
+        let (payload, known) := type_layout b t written (depth - 1);
+        let shared := match payloads with
+          | 0 -> payload
+          | _ -> shared_area area payload;
+        match known with
+          | 0 -> unmeasured 0
+          | 2 -> sum_layout b t next depth names payloads area
+          | _ -> sum_layout b t next depth names (payloads + 1) shared
+      )
+  )
+
+// The most alternatives that a tag of one byte tells apart. Chapter 24 does not say
+// how a wider tag aligns, so a sum that needs one has no layout here.
 let layout_tag_limit := 256
 
-// A sum of names alone. The walk has counted names of them and goes on at
-// alternative. Chapter 24 numbers them in declaration order, so n names take
-// the codes of fin n and leave the same ones spare.
-let names_layout : bytes -> u32 -> u32 -> (layout, u32) :=
-  | b alternative names -> (
-    let name := first_child b (first_child b alternative);
-    match alternative with
-      | _ when layout_tag_limit < names -> unmeasured 0
+// The codec of the alternatives that have a value. The names beside a single payload
+// take its spare codes where these suffice, so a sole payload stands alone. Names
+// without a payload take the codes of fin. Any other sum has a tag.
+let joined_alternatives : u32 -> u32 -> layout -> (layout, u32) :=
+  | names payloads area -> (
+    let layout (_, _, _, _, _, spare) := area;
+    let count := names + payloads;
+    match payloads with
+      | _ when count = 0                -> (fin_layout 0, layout_empty)
+      | 1 when names < spare + 1        -> (coded_layout names area, layout_inhabited)
+      | _ when layout_tag_limit < count -> unmeasured 0
       | 0 -> (fin_layout names, layout_inhabited)
-      | _ when 0 < next_sibling b name              -> unmeasured 0
-      | _ when opposite (layout_step b alternative) -> unmeasured 0
-      | _ -> names_layout b (next_sibling b alternative) (names + 1)
+      | _ -> measured (tagged_layout count area) layout_inhabited
   )
 
 // The layout of a prelude word applied to what starts at argument: 8 option,

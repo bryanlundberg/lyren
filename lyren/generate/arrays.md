@@ -461,7 +461,7 @@ the load:
 
 The bytes that an array and a vec took at 26414f566, and those that chapter 24 gives.
 `mem.size_of` agrees with the chapter where it has an answer: for numbers, `fin`, `bool`,
-sums of names and options of these.
+declared sums and options of these.
 
 | Element | Chapter 24 | Here |
 | --- | ---: | ---: |
