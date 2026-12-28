@@ -4,7 +4,8 @@
 
 `env.std.net.url` takes a URL or a link such as `../logo.png` apart, by RFC 3986.
 `parse` reads the text once and lends each part from it, so no part is a new text.
-`join` writes the parts as one text again.
+`join` writes the parts as one text again, and `resolve` tells where a link on a page
+leads to.
 
 ```text
 $ cat page.lyr
@@ -116,6 +117,33 @@ so it does not hide the host behind another name.
   [percent.encode](encoding.md#texts-inside-of-a-url) first. Without it `..%2F` in a
   name of a file stays as it is, and a server reads `../`.
 
+## Where a link leads to
+
+`resolve : url -> url -> string / alloc, fail oom` takes the parts of the page and of the
+link. It gives the text of the place, by section 5.2 of the RFC.
+
+```text
+page  http://a/b/c/d;p?q
+../g           http://a/b/g
+g;x=1/../y     http://a/b/c/y
+../../../../g  http://a/g
+?y             http://a/b/c/d;p?y
+//g            http://g
+```
+
+- The answer is a text, since the path of the place is a new one. `parse` reads its
+  parts again. The page has a scheme.
+- `resolve` works the segments `.` and `..` out. A `..` above the root stays at the
+  root. A link with a scheme and a path without a `/` in front, such as
+  `mailto:a/../b`, stays as it is.
+- An empty link leads to the page without its fragment, and a link `?y` keeps the path
+  of the page.
+- `%2e` is no dot here, as in the RFC, so `%2e%2e/g` stays in the path. Some servers
+  read it as `..`. A program that lets a place through because it lies below a folder
+  refuses a segment of `%2e` too.
+- `resolve` builds the path in memory of its own and takes time that grows with the
+  length of the two paths.
+
 ## Laws and cases
 
 ```text
@@ -140,6 +168,18 @@ cases of the library in S0, and five for a port and a scheme from a user. Its 41
 [right and wrong texts](../../../tests/next/net/url/verdicts.lyr) come from the tests of
 `net/url` of Go: `parse` takes the right ones, and `join` gives each of them back.
 
+```text
+resolve p (parse r) = r, if r = resolve p l
+```
+
+A [fourth one](../../../tests/next/net/url/resolve_laws.lyr) tries eight laws of
+`resolve` on 3 pages with 7 links each. The
+[links](../../../tests/next/net/url/links.lyr) are the 41 examples of section 5.4 of the
+RFC and 31 more. The library in S0 has 26 of them from the tests of `net/url` of Go.
+Python's `urljoin` gives the same text for each example of the RFC. A
+[link](../../../tests/next/net/url/long_link.lyr) of 4,000,000 bytes with 160,000 pairs
+of dots shows that the time of `resolve` grows with the length.
+
 The [cases](../../../tests/next/net/url/cases.lyr) have the examples of the RFC, with all
 links of its section 5.4. The regular expression of its appendix B, run by Python, gives
 their parts. The texts that are wrong, with their offsets, include those of the
@@ -148,5 +188,5 @@ their parts. The texts that are wrong, with their offsets, include those of the
 and as a native program, and ends with the errors for bytes in the place of a text and
 for parts that outlive their text.
 
-The module does not follow a link or read the pairs of a query yet. The library in S0
-does.
+The module does not read the pairs of a query yet, and it does not tell what a request
+for a URL asks for. The library in S0 does.
