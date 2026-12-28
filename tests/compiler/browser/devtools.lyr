@@ -8,7 +8,7 @@ let env.core.num.(u32)
 let env.s0.mem.(alloc, bytes, get, put, size)
 let env.deps.compiler.backends.native.host_process.(host_read, host_close)
 let env.deps.compiler.backends.native.host_process.(host_pipe, host_dup)
-let env.deps.driver.native.host.(append_bytes, open_file, spawn, transfer)
+let env.deps.driver.native.host.(append_bytes, copy_into, open_file, spawn, transfer)
 let env.package.compiler.book.scan.(prefix_at)
 let env.package.compiler.native.checks.(checked, digits, expect_exit, fail)
 let env.package.compiler.native.texts.(fill_with, slice)
@@ -16,13 +16,15 @@ let env.package.compiler.native.units.(path_args)
 
 // The process, this side's ends of the pipes and the last message. The events
 // are three bytes: 1 for a page that opens and 2 once it has loaded, how many
-// exceptions no script caught, and how many workers there are.
+// exceptions no script caught, and how many workers there are. A download can
+// finish before the browser answers the key press, so keep its last update.
 let {super} browser := new (
   process  : u32,
   commands : u32,
   answers  : u32,
   message  : bytes,
-  events   : bytes
+  events   : bytes,
+  progress : bytes
 )
 
 // A page in a tab of its own, the part of a command that names it, and its
@@ -33,6 +35,7 @@ let {super} key  := (
   | tab
   | back
   | enter
+  | down
   | space
   | glyph bytes
   | select_all
@@ -57,12 +60,14 @@ let {super} start_browser : bytes -> bytes -> browser :=
     let process := checked started program;
     drop 3;
     drop 4;
-    let b := browser (
+    let message := alloc 8192;
+    let b       := browser (
       process  := process,
       commands := commands,
       answers  := answers,
-      message  := alloc 8192,
-      events   := alloc 3
+      message  := message,
+      events   := alloc 3,
+      progress := alloc (size message)
     );
     ask (whole_browser b) "Target.setDiscoverTargets"
       ["\"discover\":true,\"filter\":[{\"type\":\"worker\"}]"];
@@ -277,6 +282,39 @@ let {super} workers : page -> u32 -> () :=
       )
   )
 
+// Save the focused link under the browser's own ID. A second run in the
+// same directory must never read a file that the first run left there.
+let {super} download : page -> bytes -> bytes :=
+  | p dir -> (
+    let page (within := b, ..) := p;
+    let browser (progress := progress, ..) := b;
+    ask (whole_browser b) "Browser.setDownloadBehavior" [
+      "\"behavior\":\"allowAndName\",\"eventsEnabled\":true,\"downloadPath\":\"",
+      dir, "\""
+    ];
+    let _ := put (progress, 0, 0);
+    press p enter;
+    append_bytes dir (downloaded p)
+  )
+
+let downloaded : page -> bytes :=
+  | p -> (
+    let page (within := b, ..) := p;
+    let browser (progress := progress, ..) := b;
+    match true with
+      | _ when 0 < place_behind progress "\"state\":\"completed\"" 0 ->
+        quoted_in progress "\"guid\":\""
+      | _ when 0 < place_behind progress "\"state\":\"canceled\"" 0  -> (
+        misses p ["download canceled"];
+        ""
+      )
+      | _ -> (
+        hear p "the download to finish" 0;
+        note b;
+        downloaded p
+      )
+  )
+
 // Press a key until the focus is on the node of a selector.
 let {super} reach : page -> key -> bytes -> () :=
   | p k selector -> reach_within 40 p k selector
@@ -299,6 +337,7 @@ let {super} press : page -> key -> () :=
       | back       -> "\"key\":\"Tab\",\"windowsVirtualKeyCode\":9,\"modifiers\":8"
       | space      -> "\"key\":\" \",\"windowsVirtualKeyCode\":32,\"text\":\" \""
       | enter      -> "\"key\":\"Enter\",\"windowsVirtualKeyCode\":13,\"text\":\"\\r\""
+      | down       -> "\"key\":\"ArrowDown\",\"windowsVirtualKeyCode\":40"
       | select_all -> "\"commands\":[\"selectAll\"]";
     ask p "Input.dispatchKeyEvent" ["\"type\":\"keyDown\",", what];
     ask p "Input.dispatchKeyEvent" ["\"type\":\"keyUp\",", what]
@@ -384,6 +423,9 @@ let await_answer : page -> bytes -> () :=
     hear p method 0;
     match true with
       | _ when prefix_at said "{\"id\":1,\"result\":" 0 0 -> ()
+      // A question about replacing edits blocks the answer to the key.
+      | _ when prefix_at said "{\"method\":\"Page.javascriptDialogOpening\"" 0 0 ->
+        misses p ["unexpected dialog: ", quoted b "\"message\":\""]
       | _ when prefix_at said "{\"method\":" 0 0 -> (
         note b;
         await_answer p method
@@ -405,7 +447,7 @@ let hear : page -> bytes -> u32 -> () :=
 
 // A new tab has an empty page first. Its end of loading does not count.
 let note : browser -> () :=
-  | (browser (message := said, events := events, ..)) -> (
+  | (browser (message := said, events := events, progress := progress, ..)) -> (
     let opened := get (events, 0);
     let _      := match true with
       | _ when prefix_at said "{\"method\":\"Page.frameNavigated\"" 0 0     ->
@@ -420,7 +462,9 @@ let note : browser -> () :=
         put (events, 2, get (events, 2) + 1)
       | _ when prefix_at said "{\"method\":\"Target.targetDestroyed\"" 0 0  ->
         put (events, 2, get (events, 2) - 1)
-      | _                                                                   -> 0;
+      | _ when prefix_at said "{\"method\":\"Browser.downloadProgress\"" 0 0 ->
+        copy_into progress 0 said 0
+      | _                                                                    -> 0;
     ()
   )
 
@@ -441,7 +485,10 @@ let digits_at : bytes -> u32 -> u32 -> (u32, u32) :=
 
 // The text behind a token, up to the next quote.
 let {super} quoted : browser -> bytes -> bytes :=
-  | (browser (message := said, ..)) token -> (
+  | (browser (message := said, ..)) token -> quoted_in said token
+
+let quoted_in : bytes -> bytes -> bytes :=
+  | said token -> (
     let from := behind said token 0;
     slice said from (behind said "\"" from - 1)
   )

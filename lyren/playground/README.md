@@ -263,7 +263,10 @@ frames.
 
 This suite runs neither the scripts nor the modules in an engine.
 [Another one](../../tests/compiler/browser/) opens the page in a browser.
-It runs the starting program, programs that trap or never end, and one
-that C0 rejects. It uses Go to the location, Lint, Format, Undo format
-and the address that Share writes. The examples in the list and the two
-downloads still need a check by hand.
+It runs the starting program, chooses the [count example](examples/count.lyr)
+with the keyboard and checks its input and output. It compares both
+downloads byte for byte with the B0 image and WebAssembly module built
+outside the browser. Choosing the frames example hides the links again.
+The suite also runs programs that trap or never end and one that C0 rejects.
+It uses Go to the location, Lint, Format, Undo format and the address that
+Share writes.

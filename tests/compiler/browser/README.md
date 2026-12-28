@@ -78,6 +78,19 @@ Each page opens four times. First it has to work.
 | `picker.html` | `read_exact` leaves 4 of 688 entries. Enter goes to the first of them, and the space bar chooses it. Both import statements name it. A second one joins it. |
 | `playground.html` | The first example turns `衛生, playground` into `衛生, PLAYGROUND`, and the sizes of its code stand below. The address that Share writes opens with another program and this input, and nothing runs before one asks for it. Check, Lint, Format and Undo format each do their work on a program without an empty line between its declarations. |
 
+On a fresh visit to the playground, before editing, Arrow Down chooses
+[Count lines, words and bytes](../../../lyren/playground/examples/count.lyr).
+The program and its input change together. Run prints `2 3 14`. Enter on
+each link downloads the B0 image and the WebAssembly module. The check
+compares both files byte for byte with the output of the native compiler
+and emitter from [suite 34](../playground/). Choosing the frames example
+loads its input and clears the output, inspection and both links.
+
+The links name `program.b0` and `program.wasm`. Chrome saves each file
+under its download ID in the suite directory, so a rerun cannot pick up
+an old file. The client waits for completion even when the key press
+returns first. The extra runs stay outside the reported times.
+
 Then a module gets an exception while the page is in use. No input is known that
 does so to the guide, the parser lab or the request lab, so they have no such
 case.
