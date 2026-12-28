@@ -204,8 +204,9 @@ written.
 ## The end of the memory
 
 One request for memory gets the last bytes of it, at an address that is a
-literal: the first one of at least 65,536 bytes that the main function makes before its first
-call and its first branch, if only the entry calls that function. So it runs once, before any
+literal. The first request must be at least 65,536 bytes and a multiple of eight, so
+the new address keeps its alignment. It must precede the first call and branch of
+the main function, and only the entry may call that function. So it runs once, before any
 other request. `alloc` hands out the bytes in front of it, and the program gets as many as
 before. A program of the full dialect asks for its whole machine this way. One that starts
 [workers](#workers) gets it from `alloc`, since each of them has a copy of the used bytes, and

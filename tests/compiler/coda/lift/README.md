@@ -89,7 +89,8 @@ the second quotient, so that one stays as it is.
 request has to stay a call. The lines of `runs.txt` read the last byte of the first value and
 those behind it, and show that each value keeps its bytes. With `P4` all three requests
 must fit at their original addresses. The replay checks the last byte and the byte
-behind it before and after the passes.
+behind it before and after the passes. [unaligned.lyr](programs/unaligned.lyr) keeps
+its call because the size is not a multiple of eight.
 
 [reals.files](programs/reals.files) joins the runtime of generated programs with
 [reals.lyr](programs/reals.lyr), which computes the fifteen operations on
