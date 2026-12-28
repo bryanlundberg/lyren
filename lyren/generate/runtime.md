@@ -52,10 +52,9 @@ of each literal before `main` runs, so a literal in a loop takes
 no more room. Limit 12 keeps every generated program within the table,
 so a full table, which would be a fault, stays out of reach. A text that
 the program builds lives in a second table, of 256 texts and 16,384
-bytes. Its value is one word, the key of its record. A loan of a text, `str` or
-`ref string`, is two words, where its bytes start and how many there are. So lending a
-text reads its record once, and a part that `str.slice` gives takes neither a record nor
-bytes. The end of its owner gives the record
+bytes. Its value is one word, the key of its record. A `str` is two words, where its
+bytes start and how many there are, so `string.view` reads the record once and a part that
+`str.slice` gives takes neither a record nor bytes. The end of its owner gives the record
 and the bytes [back](#room-of-texts), so 256 built texts can live at once, and one more or
 too many bytes is a fault, `fault: text space full`. The program of a user, which
 `exec --native` runs, has

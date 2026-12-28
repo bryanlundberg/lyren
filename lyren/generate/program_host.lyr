@@ -69,13 +69,10 @@ let input_room : bytes -> u32 -> u32 :=
 
 // The octets become the file, which a new one gets the access that the system gives
 // it, 438 without what the umask takes. 577 creates a file and empties an old one.
-let host_put_file : bytes -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
-  | m path length data count -> save_octets m (path, length) 577 438 data count
+let host_put_file : bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | m path start length -> save_octets m path 577 438 start length
 
-let host_put_text : bytes -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
-  | m path length text count -> host_put_file m path length text count
-
-let save_octets : bytes -> (u32, u32) -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
+let save_octets : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
   | m path flags mode start length -> (
     let file := open_named m path flags mode;
     match host_failed file with
@@ -89,12 +86,20 @@ let save_octets : bytes -> (u32, u32) -> u32 -> u32 -> u32 -> u32 -> (u32, u32) 
       )
   )
 
+let host_put_text : bytes -> u32 -> u32 -> (u32, u32) :=
+  | m path text -> (
+    let (start, length) := text_span m text;
+    host_put_file m path start length
+  )
+
 // The system would end a path at a zero octet and open another file, so such a path
 // is EINVAL. The system has read the path once the file is open, so all paths but very
 // long ones take the same room, and a program can open files as long as it runs.
-let open_named : bytes -> (u32, u32) -> u32 -> u32 -> u32 :=
+let open_named : bytes -> u32 -> u32 -> u32 -> u32 :=
   | m path flags mode -> (
-    let (start, length) := path;
+    let record := text_record m path;
+    let start  := word_at m record;
+    let length := word_at m (record + 4);
     match count_zeros m start (start + length) 0 with
       | 0 when length < 4096 -> (
         let name := waiting_records (length / 8 + 1);
@@ -107,10 +112,13 @@ let open_named : bytes -> (u32, u32) -> u32 -> u32 -> u32 :=
   )
 
 // The path as the system reads it, or nothing if a zero octet would end it early.
-let path_octets : bytes -> u32 -> u32 -> bytes :=
-  | m start length -> match count_zeros m start (start + length) 0 with
+let path_octets : bytes -> u32 -> bytes :=
+  | m path -> (
+    let (start, length) := text_span m path;
+    match count_zeros m start (start + length) 0 with
       | 0 -> copy_behind m start length (length + 1)
       | _ -> ""
+  )
 
 // A copy of the octets behind the machine, where the system reads a name. What room
 // has beyond them is zero.
@@ -149,9 +157,9 @@ let read_whole : bytes -> u32 -> u32 -> u32 :=
       | _                    -> read_whole m file (count + n)
   )
 
-let host_pour_file : bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
-  | m path length vec -> (
-    let file := open_named m (path, length) 0 0;
+let host_pour_file : bytes -> u32 -> u32 -> (u32, u32) :=
+  | m path vec -> (
+    let file := open_named m path 0 0;
     match host_failed file with
       | true  -> (1, 0 - file)
       | false -> pour_opened m file vec
@@ -234,9 +242,9 @@ let host_pour_open : bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
       )
   )
 
-let host_open_file : bytes -> u32 -> u32 -> (u32, u32) :=
-  | m path length -> (
-    let file := open_named m (path, length) 0 0;
+let host_open_file : bytes -> u32 -> (u32, u32) :=
+  | m path -> (
+    let file := open_named m path 0 0;
     match host_failed file with
       | true  -> (1, 0 - file)
       | false -> (0, file)
@@ -254,8 +262,11 @@ let host_give_bytes : bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
     | true  -> give_rest m stream start length
     | false -> (1, 9)
 
-let host_give_text : bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
-  | m stream start length -> host_give_bytes m stream start length
+let host_give_text : bytes -> u32 -> u32 -> (u32, u32) :=
+  | m stream text -> (
+    let (start, length) := text_span m text;
+    host_give_bytes m stream start length
+  )
 
 let give_rest : bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
   | m stream at rest -> match rest with
@@ -272,9 +283,9 @@ let give_rest : bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
 // its arguments, each with a zero octet behind it, and count says how many there are,
 // so an argument that holds a zero itself is EINVAL and never two arguments. A
 // program that a signal ended has the status of a shell, 128 more than the signal.
-let host_run : bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
-  | m count text length -> (
-    let (tag, status, output) := host_command_run m 0 count text length;
+let host_run : bytes -> u32 -> u32 -> (u32, u32) :=
+  | m count text -> (
+    let (tag, status, output) := host_command_run m 0 count text;
     let _ := text_drop m output;
     (tag, status)
   )
@@ -289,17 +300,17 @@ let host_run : bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
 //
 // The other bits are for a program beside the tasks, see program_loop.lyr. A program has
 // one input and one output, so any other sum is EINVAL.
-let host_command_run : bytes -> u32 -> u32 -> u32 -> u32 -> (u32, u32, u32) :=
-  | m how count text length -> match how < 32 with
-    | true  -> read_command m how count (text, length) 0
+let host_command_run : bytes -> u32 -> u32 -> u32 -> (u32, u32, u32) :=
+  | m how count text -> match how < 32 with
+    | true  -> read_command m how count text 0
     | false -> (1, 22, 0)
 
 // The words are counted before anything is opened, with the paths among them. So a path
 // or a word with a zero in it changes no file. The last input is a file that this
 // function does not close, or zero.
-let read_command : bytes -> u32 -> u32 -> (u32, u32) -> u32 -> (u32, u32, u32) :=
+let read_command : bytes -> u32 -> u32 -> u32 -> u32 -> (u32, u32, u32) :=
   | m how count text given -> (
-    let (start, octets) := text;
+    let (start, octets) := text_span m text;
     let stop := start + octets;
     let (from, length)  := match how / 4 % 2 with
       | 0 -> (start, 0)

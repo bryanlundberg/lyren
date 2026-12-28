@@ -318,15 +318,8 @@ its value. Status 1 means it failed and already dropped what it held.
   A direct call through a unit binding of `str.len` reads the same length word.
   The binding may omit its signature or specify `str -> u32`.
   `text_byte`, `text_part` and `text_checked` in [runtime.lyr](runtime.lyr) read the bytes.
-  Offsets run before the text unless a pipeline supplies the text first.
-- **Lending a text.** A `ref string` is a `str` here: the byte address and length. Where
-  an expression lends a text, `give_loan` calls `text_span` once, which reads the record,
-  and whoever takes the loan reads the record no more. So `string.view` of a loan does
-  nothing. Only a pattern or a path names a text that stays with its owner by its key,
-  until its words are asked for. A text or a record made for one call waits on the unwind
-  stack behind the loan. That entry is [no argument](read_texts.lyr), see `lies_behind`,
-  and the caller drops the value once the call is done. An operation of the host takes a
-  text as the same two words.
+  `string.view` calls `text_span` to find the string record. Offsets run before the text
+  unless a pipeline supplies the text first.
 - **Comparing texts.** An order calls `text_order`, which gives 0, 1 or 2, and an
   equality calls `text_same`, which first compares the words and the lengths. Two `str`
   take `part_order` and `part_same`, which read four bytes at a time. Only the first
@@ -380,8 +373,7 @@ its value. Status 1 means it failed and already dropped what it held.
   two integer types that differ are unsupported `expression` and no type error. The same
   holds for `str` and `string` once a parameter took `string`, since the text may be a
   literal, which the checker lends as a `str`. In `ref a` the letter stands for what a
-  copied loan lends, so `ref a -> ref a -> bool` takes a function of two `ref point`,
-  and for `string` where the argument is a loan of a text. A
+  copied loan lends, so `ref a -> ref a -> bool` takes a function of two `ref point`. A
   `ref string`, `ref (box t)` or `ref (vec t)` gives `a` its type, and `pick x y`
   reads the letter from its arguments, see `gives_letter_loan`. A loan of another owner
   gives none: it holds no region here, so two that the checker tells apart in `(x : a)
