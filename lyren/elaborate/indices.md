@@ -103,6 +103,24 @@ let at : {n : nat} -> ref (array u32 n) -> fin n -> u32 :=
 The length of a `slice` or of `stack.array` with `n` in it and `n` as a value are
 unsupported. [Its cases](../.x/tests/types/indices/inputs.lyr) show what runs.
 
+## Numbers with a name
+
+In `(x : nat) -> path x 8`, in `let n : nat := pick c` and in `(n : nat, fin n)` a name
+stands for a number in later types. The checker gives each of these a parameter of its
+own, see [open_numbers.lyr](open_numbers.lyr). It is one number that nobody knows here:
+
+- No use solves it, also where the type has parameters that a use does solve. An
+  argument takes its place in all that comes behind the input. In
+  `need : a -> (x : nat) -> path x 8 -> u32`, `need true 7` takes a `path 7 8`.
+- A pattern that takes a pair apart makes a new one, as two pairs of one type may start
+  with different numbers. So an index of one pair does not fit the array of the other.
+- A function has other numbers in each run. Its type may not name one that its body made,
+  and neither may an unknown from outside. Both are `unsupported generic`.
+- `(x : nat) -> path x 8` and `(y : nat) -> path y 8` are two types that no rule
+  compares yet, so where one meets the other the verdict is `unsupported binder`. So it
+  is for two pairs that were written twice, and where a generic function takes the parts
+  of one. Where only one of two function types names its number, they do not agree.
+
 ## Sums and products
 
 `n` may stand in a sum and in a product with a number, as in `array u8 (2 * n + 1)`:
