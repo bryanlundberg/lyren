@@ -1,0 +1,182 @@
+// Whether a type lives in type 0, for a signature that says so. By rule 2 of chapter 11
+// a function type that binds a type is above that type: {a : type 0} -> a -> a is in
+// type 1, and so is each type with such a part, as a record with a field of
+// ({a : type 0} -> a -> a) -> u32. All other types of this checker live in type 0.
+//
+// A new kind of type gets a row in universe_from. Without one nothing is known of it.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes)
+
+let home_level := (
+  | lives_low
+  | lives_above
+  | lives_unknown
+)
+
+// Compare the levels that a unit states once all of its types are known, since types may
+// lead to each other. sorts.lyr has compared the sorts.
+let check_levels : bytes -> bytes -> u32 -> u32 :=
+  | b e index -> match index < declaration_count e with
+    | false -> 0
+    | true  -> (
+      let name := declaration_name e index;
+      let _    := match states_level b name (declaration_kind e index) with
+        | true  -> check_level b e name (declaration_type e index)
+        | false -> 0;
+      match elaborate_failed e with
+        | true  -> 0
+        | false -> check_levels b e (index + 1)
+    )
+
+// Whether a declaration writes type 0 for a type that it makes itself. A constructor has
+// no signature, and the words of the prelude live in type 0.
+let states_level : bytes -> u32 -> u32 -> bool :=
+  | b name kind -> match kind with
+    | 1 -> writes_zero b name
+    | 6 -> writes_zero b name
+    | 9 -> writes_zero b name
+    | _ -> false
+
+let writes_zero : bytes -> u32 -> bool :=
+  | b name -> match declaration_signature b name with
+    | 0 -> false
+    | _ when declares_primitive b name -> false
+    | signature -> zero_universe b (unwrapped b (first_child b signature))
+
+let check_level : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b e name ty -> (
+    let at := node_start b (first_child b (declaration_signature b name));
+    match universe_from e ty (number_walk e) with
+      | lives_low     -> 0
+      | lives_above   -> reject_rule e rule_type at
+      | lives_unknown -> unsupported e missing_type_form at
+  )
+
+// Types may lead back to each other, so each record counts once in a walk.
+let universe_from : bytes -> u32 -> u32 -> home_level :=
+  | e ty walk -> (
+    let t    := resolve e ty;
+    let kind := type_kind e t;
+    match kind with
+      | _ when low_leaf kind                 -> lives_low
+      | _ when seen e t walk                 -> lives_low
+      | _ when opposite (elaborate_step e 0) -> lives_unknown
+      | 6  -> last_universe e (type_second e t) walk
+      | 16 -> fields_universe e (type_first e t) walk
+      | 27 -> last_universe e (type_first e t) walk
+      | 43 -> match type_first e t with
+        | 0 -> declared_universe e (type_second e t) walk
+        | argument -> higher (earlier_universe e argument walk)
+          (declared_universe e (type_second e t) walk)
+      | 44 -> match type_second e t with
+        | 0    -> last_universe e (type_first e t) walk
+        | rest -> higher (earlier_universe e (type_first e t) walk)
+          (last_universe e rest walk)
+      | 57 -> higher (binders_universe e (type_second e t))
+        (last_universe e (type_first e t) walk)
+      | 66 -> last_universe e (type_first e t) walk
+      | _ when holds_second kind ->
+        higher (row_universe e t walk) (earlier_universe e (type_first e t) walk)
+        |> higher (last_universe e (type_second e t) walk)
+      | _ when holds_part kind   ->
+        higher (row_universe e t walk) (last_universe e (type_first e t) walk)
+      | _                        -> lives_unknown
+  )
+
+// Scalars, texts, vectors of the processor and the parameters of a declaration, whose
+// signature writes type 0 for them.
+let low_leaf : u32 -> bool :=
+  | kind -> match kind with
+    | _ when kind < type_nominal       -> true
+    | _ when kind < type_str           -> false
+    | _ when kind < type_layout_of     -> true
+    | _ when kind < type_fin           -> kind = type_alloc
+    | _ when kind < type_parameter + 1 -> true
+    | 45 -> true
+    | 50 -> true
+    | 53 -> true
+    | 54 -> true
+    | 56 -> true
+    | _  -> false
+
+let higher : home_level -> home_level -> home_level :=
+  | left right -> match left with
+    | lives_above -> lives_above
+    | lives_low   -> right
+    | _ -> match right with
+      | lives_above -> lives_above
+      | _           -> left
+
+// The last part of a type takes no level of depth, so a long tuple needs none.
+let last_universe : bytes -> u32 -> u32 -> home_level :=
+  | e ty walk -> match ty with
+    | 0 -> lives_unknown
+    | _ -> universe_from e ty walk
+
+let earlier_universe : bytes -> u32 -> u32 -> home_level :=
+  | e ty walk -> match branch e 0 with
+    | false -> lives_unknown
+    | true  -> (
+      let found := last_universe e ty walk;
+      let _     := ascend e 0;
+      found
+    )
+
+// A binder in braces for a type or for what makes one from others. A number and a usage
+// live in type 0 themselves.
+let binders_universe : bytes -> u32 -> home_level :=
+  | e parameter -> match parameter with
+    | 0 -> lives_low
+    | _ -> (
+      let own := match parameter_sort e parameter with
+        | _ when opposite (type_kind e parameter = type_parameter) -> lives_unknown
+        | 0 -> lives_above
+        | 1 -> lives_above
+        | 3 -> lives_above
+        | 4 -> lives_low
+        | 5 -> lives_low
+        | _ -> lives_unknown;
+      higher own (binders_universe e (type_second e parameter))
+    )
+
+// Chapter 11 gives no level to a row of effects. So nothing is known of a function type
+// whose row names a type above type 0.
+let row_universe : bytes -> u32 -> u32 -> home_level :=
+  | e t walk -> (
+    let names := names_of (latent_effects e t);
+    names_universe_from e (next_typed e names) walk
+  )
+
+let names_universe_from : bytes -> u32 -> u32 -> home_level :=
+  | e names walk -> match names with
+    | 0 -> lives_low
+    | _ -> match earlier_universe e (type_of_name e (first_name e names)) walk with
+      | lives_low -> names_universe_from e (next_typed e (later_names e names)) walk
+      | _         -> lives_unknown
+
+let fields_universe : bytes -> u32 -> u32 -> home_level :=
+  | e field walk -> match field with
+    | 0 -> lives_low
+    | _ -> higher (earlier_universe e (field_type e field) walk)
+      (fields_universe e (next_field e field) walk)
+
+// The parts of a declared sum, or of a record with parameters.
+let declared_universe : bytes -> u32 -> u32 -> home_level :=
+  | e index walk -> match sum_record e index / 4 with
+    | 0     -> lives_unknown
+    | first -> match family_record e index with
+      | true  -> fields_universe e first walk
+      | false -> payloads_universe e index (first - 1) walk
+
+let payloads_universe : bytes -> u32 -> u32 -> u32 -> home_level :=
+  | e index constructor walk -> (
+    let ty  := declaration_type e constructor;
+    let own := match true with
+      | _ when opposite (declaration_state e constructor = 2) -> lives_unknown
+      | _ when type_kind e ty = type_arrow -> earlier_universe e (type_first e ty) walk
+      | _                                  -> lives_low;
+    match later_constructor e index constructor with
+      | 0    -> own
+      | next -> higher own (payloads_universe e index next walk)
+  )

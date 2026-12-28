@@ -28,22 +28,22 @@ let id_path : ∀ (n : nat) -> path (id n) n :=
   | n -> refl
 ```
 
-Use `let name := expression` uniformly, including locals, aliases, modules,
-proofs and functions. The optional signature checks the right side. Evaluate
-an ordinary binding once. Only an explicit nullary clause delays its body
-until each call. Use `:=` for updates, product fields and explicit instantiation of implicit
+Use `let name := expression` uniformly, including locals, aliases, modules, proofs and
+functions. The optional signature checks the right side. An alias may say that it is a
+type, as `let step : type := u32 -> u32`, and `let n : u32 := u32` is a type error.
+Evaluate an ordinary binding once. Only an explicit nullary clause delays its body until
+each call. Use `:=` for updates, product fields and explicit instantiation of implicit
 binders. [Ordinary application](02-language.md#positional-application) is positional.
 Grouped imports still expand to ordinary bindings.
 
-`new` in the nominal declaration form introduces a fresh identity at the
-declaration site. Its operand supplies the representation. It is contextual
-in this form and need not reserve an identifier throughout the language.
-Rechecking, importing and re-exporting preserve identity. Distinct declarations
-stay distinct even with identical bits. Parameters of one nominal family
-instantiate the same declaration. Do not allocate a fresh identity at each
-application. Aliasing a nominal type retains its identity. Representation
-access, constructor visibility and permission to unfold a body are separate
-decisions. No implicit representation cast or structural subtyping.
+`new` in the nominal declaration form introduces a fresh identity at the declaration
+site. Its operand supplies the representation. It is contextual in this form and need
+not reserve an identifier throughout the language. Rechecking, importing and
+re-exporting preserve identity. Distinct declarations stay distinct even with identical
+bits. Parameters of one nominal family instantiate the same declaration. Do not allocate
+a fresh identity at each application. Aliasing a nominal type retains its identity.
+Representation access, constructor visibility and permission to unfold a body are
+separate decisions. No implicit representation cast or structural subtyping.
 
 Read old files with their recorded dialect. Migrate a legacy transparent
 binding to `:=` and a legacy nominal declaration to `:= new` using the

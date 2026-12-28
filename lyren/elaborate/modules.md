@@ -117,7 +117,11 @@ let read : option u32 -> u32 :=
   is open. `u32 -> option u32` is rejected for `type`, although it is true of `some`. A
   type or an effect writes its sort, as `type 0 -> type 0` for `option` and `effect` for
   `diverge`. [sorts.lyr](sorts.lyr) compares both. A declaration of an alias of another
-  type may write its sort too, as `let word : type 0 := u32`.
+  type may write its sort too, as `let word : type := u32`. The bare word leaves the
+  level open. `type 0` states it, and [universes.lyr](universes.lyr) compares that. A type
+  that binds a type is in `type 1`, and so is each type with such a part, as a record with
+  a field of `({a : type 0} -> a -> a) -> u32`. All other types here are in `type 0`. A
+  type behind the type of a value, as in `let count : u32 := u32`, is rejected for `type`.
 - A word has no written type if none can tell all that it does. That goes for `alloc`,
   `state` and `int`, which mean two things, for the handler `attempt`, for namespaces as
   `checked`, and for words without a code. A type there is unsupported `type`.
