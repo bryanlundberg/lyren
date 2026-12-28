@@ -1,0 +1,387 @@
+// env.std.text.normal: canonical equivalence, after UAX 15 for Unicode 17.0.0.
+//
+// A letter with an accent has two spellings, one character or a letter and a mark. NFC
+// is the form with one where there is one, and with the marks in the order of their
+// classes. Both functions read the text where it stands and make nothing. They find
+// what a character is in the sorted tables of normal/forms.lyr, and no ASCII character
+// needs a look.
+//
+// A mark here is a character with a combining class above 0, and all others are
+// letters. The class is a number from 1 to 55 in the order of the classes of Unicode.
+//
+// lyr leaves out of a unit what no word in it names. So the names here and in
+// normal/forms.lyr are long: with one such as pairs, each program that says map.pairs
+// would carry the tables.
+let env.core.array.(slice)
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32, u64)
+let env.core.text.(bytes, str)
+let env.std.text.normal.forms
+let env.std.text.utf8
+
+// Whether a text is in NFC already.
+let {pub} is_nfc : str -> bool :=
+  | text -> composed (str.len text) 0 0 0 (str.bytes text)
+
+// Whether two texts are canonically equivalent, which is what a reader cannot tell
+// apart. Both are taken apart to letters and marks, and the marks behind a letter are
+// read in the order of their classes.
+let {pub} canonical_equal : str -> str -> bool :=
+  | x y -> (
+    let left := u64 (str.len x) * 2 + 2;
+    alike left (outside_run 0 0) (outside_run 0 0) (str.bytes x) (str.bytes y)
+  )
+
+// Go over the characters from at on. A letter that stays starts a part at start, and
+// last is the class of the mark in front of at, or 0 for a letter there. left counts
+// bytes and shows that the loop ends.
+let composed : u32 -> u32 -> u32 -> u32 -> bytes -> bool :=
+  | 0 _ _ _ _ -> true
+  | left start last at data when at < slice.len data -> (
+    match data[at] with
+      | first when first < 128 -> (
+        let end := plain_end (at + 1) data;
+        composed (left - 1) (end - 1) 0 end data
+      )
+      | first -> (
+        let next := at + utf8.width first;
+        match class_beside (utf8.code first at data) start last at data with
+          | 0 -> composed (left - 1) at 0 next data
+          | class when class = never_nfc -> false
+          | class when class < last      -> false
+          | class -> composed (left - 1) start class next data
+      )
+  )
+  | _ _ _ _ _ -> true
+
+// The first offset from at on that has no ASCII character, or the end.
+let plain_end : u32 -> bytes -> u32 :=
+  | at data when at < slice.len data -> (
+    match data[at] with
+      | first when first < 128 -> plain_end (at + 1) data
+      | _                      -> at
+  )
+  | at _ -> at
+
+// More than any class. It stands for a character that NFC does not have at its place.
+let never_nfc : u32 := 64
+
+// The class of the character at an offset, or never_nfc. The quick check says No to a
+// character that NFC never has. It says Maybe to one that can join a letter before it.
+// A mark of the same class between the two keeps them apart, and so does any mark
+// before a letter.
+let class_beside : u32 -> u32 -> u32 -> u32 -> bytes -> u32 :=
+  | scalar start last at data -> (
+    let fact  := fact_of scalar;
+    let class := fact & 63;
+    match (fact >> 6) & 3 with
+      | 1 -> never_nfc
+      | 2 when start < at ∧ ((last = 0) ∨ last < class) -> (
+        match joins_in_nfc (
+          base_below 4 class (scalar_at start data)
+        ) (first_of 4 scalar) with
+          | true  -> never_nfc
+          | false -> class
+      )
+      | _                                               -> class
+  )
+
+// Where the reading of a text stands: at an offset and at a piece of what the character
+// there stands for. Within a run of marks, class is that of the last one read, and the
+// run starts at run and run_piece. Outside of one, class is 0.
+let mark_reader := (
+  at        : u32,
+  piece     : u32,
+  run       : u32,
+  run_piece : u32,
+  class     : u32,
+)
+
+let outside_run : u32 -> u32 -> mark_reader :=
+  | at piece ->
+    mark_reader (at := at, piece := piece, run := 0, run_piece := 0, class := 0)
+
+// This stands for the end of a text. It is no character.
+let no_scalar : u32 := 1114112
+
+// Compare what comes next in two texts. Between two characters and outside of a run,
+// both go on at the last letter among the bytes that they share from there. left counts
+// the pieces, of which two bytes give three at most, and shows that the loop ends.
+let alike : u64 -> mark_reader -> mark_reader -> bytes -> bytes -> bool :=
+  | 0 _ _ _ _ -> false
+  | left one two x y -> (
+    let skip := match one.piece + one.class + two.piece + two.class with
+      | 0 -> letter_before (parting one.at two.at x y - one.at) one.at x
+      | _ -> 0;
+    let (first, on) := next_piece (forward skip one) x;
+    let (second, also) := next_piece (forward skip two) y;
+    match first with
+      | scalar when scalar = second -> (
+        match scalar < no_scalar with
+          | true  -> alike (left - 1) on also x y
+          | false -> true
+      )
+      | _                           -> false
+  )
+
+let forward : u32 -> mark_reader -> mark_reader :=
+  | 0 state    -> state
+  | skip state -> outside_run (state.at + skip) 0
+
+// The offset in the first of two texts where they no longer share a byte, from an
+// offset in each on.
+let parting : u32 -> u32 -> bytes -> bytes -> u32 :=
+  | i j x y when i < slice.len x ∧ j < slice.len y -> (
+    match x[i] with
+      | octet when octet = y[j] -> parting (i + 1) (j + 1) x y
+      | _                       -> i
+  )
+  | i _ _ _ -> i
+
+// The last one of the first n bytes behind an offset where a character starts that ends
+// among them and stands for a letter first, or 0. No mark goes over a letter, so
+// nothing before it depends on what comes behind.
+let letter_before : u32 -> u32 -> bytes -> u32 :=
+  | n from data -> letter_back n n from data
+
+let letter_back : u32 -> u32 -> u32 -> bytes -> u32 :=
+  | 0 _ _ _ -> 0
+  | n stop from data when from + (n - 1) < slice.len data -> (
+    match data[from + (n - 1)] with
+      | octet when octet < 128 -> n - 1
+      | octet when octet < 192 -> letter_back (n - 1) stop from data
+      | octet when n - 1 + utf8.width octet ≤ stop -> (
+        let scalar := utf8.code octet (from + (n - 1)) data;
+        match class_rank (first_of 4 scalar) with
+          | 0 -> n - 1
+          | _ -> letter_back (n - 1) stop from data
+      )
+      | _                                          -> letter_back (n - 1) stop from data
+  )
+  | _ _ _ _ -> 0
+
+// The next letter or mark of a text in the canonical order, or no_scalar, and where the
+// reading stands behind it.
+let next_piece : mark_reader -> bytes -> (u32, mark_reader) :=
+  | state data when state.class = 0 -> (
+    let (scalar, class, at, piece) := piece_at state.at state.piece data;
+    match class with
+      | 0 -> (scalar, outside_run at piece)
+      | _ -> lowest_mark state.at state.piece 0 (scalar, outside_run at piece) data
+  )
+  | state data -> (
+    let limit := u64 (slice.len data) * 2;
+    let (scalar, class, at, piece) :=
+      mark_in_run limit state.at state.piece state.class data;
+    match class with
+      | 0 -> (
+        let letter := (scalar, outside_run at piece);
+        lowest_mark state.run state.run_piece state.class letter data
+      )
+      | _ -> (scalar, inside_run state.run state.run_piece class at piece)
+  )
+
+// The first mark of the lowest class above another one in the run that starts at a
+// place, or the letter behind the run if it has no such mark.
+let lowest_mark :
+  u32 -> u32 -> u32 -> (u32, mark_reader) -> bytes -> (u32, mark_reader) :=
+  | run run_piece above letter data -> (
+    let limit := u64 (slice.len data) * 2;
+    match class_above limit run run_piece above never_nfc data with
+      | 64     -> letter
+      | lowest -> (
+        let (scalar, class, at, piece) := mark_in_run limit run run_piece lowest data;
+        (scalar, inside_run run run_piece class at piece)
+      )
+  )
+
+let inside_run : u32 -> u32 -> u32 -> u32 -> u32 -> mark_reader :=
+  | run run_piece class at piece ->
+    mark_reader (
+      at        := at,
+      piece     := piece,
+      run       := run,
+      run_piece := run_piece,
+      class     := class,
+    )
+
+// The first mark of a class from a place in a run on, or the letter or the end behind
+// the run, as piece_at gives it.
+let mark_in_run : u64 -> u32 -> u32 -> u32 -> bytes -> (u32, u32, u32, u32) :=
+  | 0 at piece _ _ -> (no_scalar, 0, at, piece)
+  | left at piece wanted data -> (
+    let (scalar, class, next, more) := piece_at at piece data;
+    match class with
+      | 0 -> (scalar, class, next, more)
+      | found when found = wanted -> (scalar, class, next, more)
+      | _                         -> mark_in_run (left - 1) next more wanted data
+  )
+
+// The lowest class above another one from a place in a run on, or never_nfc.
+let class_above : u64 -> u32 -> u32 -> u32 -> u32 -> bytes -> u32 :=
+  | 0 _ _ _ lowest _ -> lowest
+  | left at piece above lowest data -> (
+    let (_, class, next, more) := piece_at at piece data;
+    match class with
+      | 0 -> lowest
+      | found when above < found ∧ found < lowest ->
+        class_above (left - 1) next more above found data
+      | _ -> class_above (left - 1) next more above lowest data
+  )
+
+// The piece at a place of a text or no_scalar, its class, and the place behind it.
+let piece_at : u32 -> u32 -> bytes -> (u32, u32, u32, u32) :=
+  | at piece data when at < slice.len data -> (
+    let first  := data[at];
+    let scalar := utf8.code first at data;
+    let next   := at + utf8.width first;
+    let fact   := fact_of scalar;
+    match fact < 256 with
+      | true  -> (scalar, fact & 63, next, 0)
+      | false -> (
+        let (part, count) := piece_of 4 piece scalar;
+        match piece + 1 < count with
+          | true  -> (part, class_rank part, at, piece + 1)
+          | false -> (part, class_rank part, next, 0)
+      )
+  )
+  | at _ _ -> (no_scalar, 0, at, 0)
+
+// The piece with a number of what a character stands for once nothing in it stands for
+// others, and how many pieces there are.
+let piece_of : u32 -> u32 -> u32 -> (u32, u32) :=
+  | 0 _ scalar -> (scalar, 1)
+  | left piece scalar -> match canonical_halves scalar with
+    | (first, 0) when first = scalar -> (scalar, 1)
+    | (first, 0) -> piece_of (left - 1) piece first
+    | (first, second) -> (
+      let (one, before) := piece_of (left - 1) piece first;
+      let (two, behind) := piece_of (left - 1) (piece - before) second;
+      match piece < before with
+        | true  -> (one, before + behind)
+        | false -> (two, before + behind)
+    )
+
+// A letter without its marks of a higher class, which stand behind a new one, or all of
+// it for the class 0.
+let base_below : u32 -> u32 -> u32 -> u32 :=
+  | 0 _ letter -> letter
+  | _ 0 letter -> letter
+  | left class letter -> match canonical_halves letter with
+    | (first, second) when class < class_rank second ->
+      base_below (left - 1) class first
+    | _                                              -> letter
+
+// The first one of all characters that a character stands for.
+let first_of : u32 -> u32 -> u32 :=
+  | 0 scalar    -> scalar
+  | left scalar -> match canonical_halves scalar with
+    | (first, _) when first = scalar -> scalar
+    | (first, _) -> first_of (left - 1) first
+
+let class_rank : u32 -> u32 :=
+  | scalar -> fact_of scalar & 63
+
+let scalar_at : u32 -> bytes -> u32 :=
+  | at data when at < slice.len data -> utf8.code data[at] at data
+  | _ _ -> 0
+
+// The one or two characters that a character stands for, with 0 for no second one. If
+// it stands for no others, the first one is the character itself. A syllable of Hangul
+// has a first consonant, a vowel and one of 27 last consonants or none.
+let canonical_halves : u32 -> (u32, u32) :=
+  | scalar when scalar - 44032 < 11172 -> (
+    let index := scalar - 44032;
+    match mod index 28 with
+      | 0    -> (4352 + div index 588, 4449 + div (mod index 588) 28)
+      | last -> (scalar - last, 4519 + last)
+  )
+  | scalar when fact_of scalar < 256   -> (scalar, 0)
+  | scalar -> (
+    let rows := str.bytes forms.page_rows;
+    let page := last_row 6 0 forms.page_count (5, 6) (scalar >> 8) rows;
+    let low  := four_digits (page * 5 + 1) rows & 4095;
+    let high := four_digits (page * 5 + 6) rows & 4095;
+    halves_at (
+      last_row 9 low high (6, 16) (scalar & 255) (str.bytes forms.mapping_rows)
+    )
+  )
+
+// The two characters in a row of the mappings. Its 36 bits are 8 of the character that
+// stands for them, 21 of the first one and 7 for the place of the second one.
+let halves_at : u32 -> (u32, u32) :=
+  | row -> (
+    let data  := str.bytes forms.mapping_rows;
+    let front := four_digits (row * 6) data >> 6;
+    let back  := four_digits (row * 6 + 2) data & 262143;
+    let first := (front & 1023) * 2048 + (back >> 7);
+    (first, four_digits ((back & 127) * 4) (str.bytes forms.second_rows))
+  )
+
+// Whether there is a character for two others that NFC has in their place.
+let joins_in_nfc : u32 -> u32 -> bool :=
+  | first second when second - 4449 < 21 ∧ first - 4352  < 19    -> true
+  | first second when second - 4520 < 27 ∧ first - 44032 < 11172 -> (
+    match mod (first - 44032) 28 with
+      | 0 -> true
+      | _ -> false
+  )
+  | first second ->
+    has_pair 11 0 forms.pair_count first second (str.bytes forms.pair_rows)
+
+// The pairs stand in the order of their first characters and then of their second ones.
+let has_pair : u32 -> u32 -> u32 -> u32 -> u32 -> bytes -> bool :=
+  | 0 _ _ _ _ _ -> false
+  | _ low high _ _ _ when high ≤ low -> false
+  | left low high first second data  -> (
+    let middle := halfway low high;
+    match halves_at (two_digits (middle * 2) data) with
+      | (one, two) when (one = first) ∧ (two = second) -> true
+      | (one, two) when one < first ∨ ((one = first) ∧ two < second) ->
+        has_pair (left - 1) (middle + 1) high first second data
+      | _ -> has_pair (left - 1) low middle first second data
+  )
+
+// What a character is: its class, then 64 for No or 128 for Maybe of the quick check,
+// and 256 if it stands for others.
+let fact_of : u32 -> u32 :=
+  | scalar when scalar < 128 -> 0
+  | scalar -> (
+    let data := str.bytes forms.fact_rows;
+    let row  := last_row 11 0 forms.fact_count (5, 3) scalar data;
+    four_digits (row * 5 + 1) data & 511
+  )
+
+// The last one of the rows from low up to high whose key is not above the wanted one.
+// The row at low has such a key. A row has so many digits, and its first four without
+// so many low bits are the key. left counts the halvings.
+let last_row : u32 -> u32 -> u32 -> (u32, u32) -> u32 -> bytes -> u32 :=
+  | 0 low _ _ _ _ -> low
+  | _ low high _ _ _ when high ≤ low + 1 -> low
+  | left low high shape wanted data -> (
+    let (width, bits) := shape;
+    let middle := halfway low high;
+    match four_digits (middle * width) data >> (bits & 31) ≤ wanted with
+      | true  -> last_row (left - 1) middle high   shape wanted data
+      | false -> last_row (left - 1) low    middle shape wanted data
+  )
+
+let halfway : u32 -> u32 -> u32 :=
+  | low high -> (low + high) >> 1
+
+// The number of four digits at an offset, and of two. A digit is one character from 0
+// for 0 on. The offsets lie in the tables, so the second clause never runs.
+let four_digits : u32 -> bytes -> u32 :=
+  | at data when at < 65536 ∧ at + 3 < slice.len data -> (
+    let front := u32 data[at] * 64 + u32 data[at + 1];
+    let back  := u32 data[at + 2] * 64 + u32 data[at + 3];
+    front * 4096 + back - 12782640
+  )
+  | _ _ -> 0
+
+let two_digits : u32 -> bytes -> u32 :=
+  | at data when at < 65536 ∧ at + 1 < slice.len data ->
+    u32 data[at] * 64 + u32 data[at + 1] - 3120
+  | _ _ -> 0
+
+let env.module := env.std.text.normal

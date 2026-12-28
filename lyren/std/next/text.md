@@ -29,6 +29,8 @@ value "[width: 88][title: 1 + 1 = 2]"
 | --- | --- |
 | `byte_len` | How many bytes the text has, as `str.len` says |
 | `equal x` | Whether the text has the same bytes as `x` |
+| `canonical_equal x` | Whether a reader sees the same letters as in `x`, however they are [spelled](#canonical-equivalence) |
+| `is_nfc` | Whether each letter has its accents in one character where there is one |
 | `starts x`, `ends x`, `has x` | Whether `x` stands at the start, at the end or anywhere |
 | `matches pattern` | Whether all of the text follows a pattern such as `*.lyr` |
 | `find x`, `find_last x` | The first or the last offset of `x`, or `none` |
@@ -46,8 +48,8 @@ value "[width: 88][title: 1 + 1 = 2]"
   `text.trim` of it is an ownership error.
 - `equal` compares bytes and nothing else. A zero and a U+FEFF count, `が` differs from
   `か` with the mark U+3099, and `Ａ` and `a` differ from `A`. `ascii.same` leaves out the
-  case of the ASCII letters. Nothing here compares by
-  [canonical equivalence](../../.x/spec/14-data.md#text-operations) yet.
+  case of the ASCII letters. `canonical_equal` does not
+  tell apart what a [reader](#canonical-equivalence) cannot.
 - `*` is the only sign of a pattern. It stands for any text, also for an empty one and
   for a `/`. Every other character stands for itself, so no pattern is wrong, and there
   is none for a real `*`.
@@ -83,7 +85,8 @@ one from 9 to 13.
 | Path | Inputs | Result |
 | --- | --- | --- |
 | text.byte_len | str | u32 |
-| text.equal, starts, ends, has, matches | str, str | bool |
+| text.equal, canonical_equal, starts, ends, has, matches | str, str | bool |
+| text.is_nfc | str | bool |
 | text.find, find_last | str, str | option u32 |
 | text.cut, cut_last | str, str | option (str, str) |
 | text.drop_start, drop_end | str, str | option str |
@@ -240,6 +243,47 @@ The [programs](../../../tests/next/text/utf8/) read both ends of each length in 
 try the laws on twelve texts and all pairs of them. Python's `ord` and `encode` give the
 lines of their [transcript](../../../tests/next/text/utf8/transcript.txt).
 [One](../../../tests/next/text/utf8/every.lyr) asks for each count of characters and bytes.
+
+## Canonical equivalence
+
+The letter が is one character, or か and the mark U+3099. Both look the same, and two
+marks of a letter can come in two orders. Unicode calls such texts canonically
+equivalent, and NFC is the spelling with one character where there is one.
+
+```text
+$ cat names.lyr
+let env.std.text.(canonical_equal, equal, is_nfc)
+
+let main :=
+  | () -> (
+    let typed := "が";
+    let named := "か\u{3099}";
+    log "${equal typed named} ${canonical_equal typed named}";
+    log "${is_nfc typed} ${is_nfc named}"
+  )
+$ lyr exec names.lyr
+false true
+true false
+value ()
+```
+
+- The answers are those of [UAX 15](https://www.unicode.org/reports/tr15/) for Unicode
+  17.0.0, which the [profile](../../.x/spec/03-syntax.md) pins. Neither function makes a
+  text or asks for memory, however many marks a letter has.
+- Width, case and compatibility count: `Ａ` is not `A`, `ß` is not `ss` and `ﬁ` is not
+  `fi`. `ascii.same` leaves out the case of ASCII.
+- Two texts in NFC need not make one: か and U+3099 are in NFC, and `"か\u{3099}"` is not.
+- A text of ASCII is decided without a look at a table, in one pass over its bytes. A
+  character of Japanese or Korean takes about 50 ns in a native program on an Apple M5.
+  `canonical_equal` looks only at the letters around a difference.
+- The [tables](text/normal/forms.lyr) have 20,858 bytes, and a native program with both
+  functions grows by 16 KB. One that uses neither has the same code as before.
+
+The tables come from those of the [S0 package](../text/unicode/README.md#make-a-table-again),
+which has the `nfc` and `nfd` of a text too. The
+[programs](../../../tests/next/text/normal/) try rows of the official test, every scalar
+and every pair that can join. The numbers in their
+[transcript](../../../tests/next/text/normal/transcript.txt) are what that package gives.
 
 ## Places
 
