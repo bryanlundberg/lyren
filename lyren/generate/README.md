@@ -84,7 +84,7 @@ output and a verdict. These files follow.
 | | [recursion.lyr](recursion.lyr) finds the functions that call each other and writes each such group as one S0 function. |
 | | [instances.lyr](instances.lyr) finds or makes the instance of a generic function that a call needs. |
 | | [closures.lyr](closures.lyr) makes function values, holds what they need and applies them. [lending.lyr](lending.lyr) finds the places that they hand to a `mut` input, and [copied_parts.lyr](copied_parts.lyr) the elements of which they hold a copy, and [checked_parts.lyr](checked_parts.lyr) those that a slice may lack. |
-| | [arrows.lyr](arrows.lyr) matches a function value with the arrow that is written for its place, or leaves it open for a [polymorphic input](polymorphic.md). [callbacks.lyr](callbacks.lyr) supplies `log` as a value, selects a unique unguarded overload by the expected arrow domain, the explicit numeric conversion of a direct call’s first argument or that argument as a numeral or a text literal, allows closed callback swaps across recursion and tracks arrow-standing letters. [kinds_match.lyr](kinds_match.lyr) and [higher.lyr](higher.lyr) match, refine, infer and probe higher-kinded type constructors (`{f : type -> type}`). |
+| | [arrows.lyr](arrows.lyr) matches a function value with the arrow that is written for its place, or leaves it open for a [polymorphic input](polymorphic.md). [callbacks.lyr](callbacks.lyr) supplies `log` as a value, selects a unique unguarded overload by the expected arrow domain, the explicit numeric conversion of a direct call’s first argument or that argument as a numeral, `true`, `false` or a text literal, allows closed callback swaps across recursion and tracks arrow-standing letters. [kinds_match.lyr](kinds_match.lyr) and [higher.lyr](higher.lyr) match, refine, infer and probe higher-kinded type constructors (`{f : type -> type}`). |
 | | [stored.lyr](stored.lyr) reads the arrow of a [place that keeps functions](stored.md), and [dispatch.lyr](dispatch.lyr) puts them there and calls them. [rooms.lyr](rooms.lyr) counts the words that a place needs, with what [measures.lyr](measures.lyr) says of a local and [payloads.lyr](payloads.lyr) of one that an arm binds. |
 | | [futures.lyr](futures.lyr) lowers `.await`, which runs what a future retains. [pauses.lyr](pauses.lyr) lets a function [pause](turns.md), [resumes.lyr](resumes.lyr) writes the one that goes on, [tasks.lyr](tasks.lyr) keeps the tasks of its scopes, and [joins.lyr](joins.lyr) the children of a `join` or a `race` that pause. [loops.lyr](loops.lyr) writes the event loop, and [away.lyr](away.lyr) sends tasks to other workers. |
 | | [regions.lyr](regions.lyr) tracks which providers a value reaches and opens and closes local providers. [result_places.lyr](result_places.lyr) does so for each word of a result. |
@@ -618,8 +618,8 @@ several clauses without a pattern but for those of one input `(p : t)` or one tu
 lack, a field whose type only its initializer tells,
 what [tasks and joins](lowering.md) lack, a constructor or a prelude word as a
 function, a parameter of a sum or a record that only a later argument or a later use
-tells, a type parameter that stands for a loan, `cell a` before an argument gives `a`
-its type, `decide`, an equality of anything but integers and bools or as a
+tells, a type parameter that stands for a loan that the list of type parameters above
+leaves out, as `ref (array t n)`, `cell a` before an argument gives `a` its type, `decide`, an equality of anything but integers and bools or as a
 value, an [attempt](lowering.md) with a match that makes an outer drop
 conditional, `==` and `!=`, since [chapter
 10](../.x/spec/10-elaboration.md#binding-update-and-equality) gives this dialect no
