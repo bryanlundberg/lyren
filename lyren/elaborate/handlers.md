@@ -78,6 +78,10 @@ unit gets wrong.
   [other moves](rules.md), a call in even one arm prevents a later call
   after the match. The checker points to that later call, as in
   [EFF.HANDLE.205–209](../.x/tests/effects/handlers/promises.lyr).
+  The right operand of `∧` or `∨` counts as one such arm. It may run,
+  so it may not resume twice or take the rest from a later call. It may
+  also be skipped, so a call there alone cannot promise an answer. See
+  [EFF.HANDLE.210–212](../.x/tests/effects/handlers/promises.lyr).
 - The rest is a name like any other. A pattern inside the clause that binds it hides it
   there, so a call of that name is no call of the rest, as in
   [inner_names.lyr](../../tests/next/handlers/inner_names.lyr).
