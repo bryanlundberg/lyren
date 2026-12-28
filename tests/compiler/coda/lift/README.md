@@ -98,6 +98,12 @@ imports in front, with a number and the first record for two of them. `front` wr
 byte in front, such as the 77 that asks for a module for macOS. The image of
 [meets.lyr](programs/meets.lyr) is too much as it is, so its line changes nothing.
 
+The image of [turns](programs/turns.lyr) ends at byte length 1,499.
+At 1,494 the last whole record is missing, so the lifter reports the
+missing return at record 297. Lengths 1,495 through 1,498 keep the
+opcode and zero to three bytes of its operand. Each must give
+`malformed image`, even when the missing bytes would all be zero.
+
 Three lines distinguish entries in the [record table](../../../../coda/lift/room.lyr).
 In `call_to_height` the sweep of `count` in [turns](programs/turns.lyr)
 has marked record 291 with a stack height before the call at 254 looks for

@@ -82,6 +82,13 @@ depend on its type. The functions of the program follow. The module has a
 function `main` for the entry, `alloc` for the routine that takes memory, and
 `fN` for the function whose first record is N.
 
+The [reader](image.lyr) checks for space once per five-byte record.
+After the opcode it reads the low and high halves of the operand in
+little-endian order. Only the boundary between records can end the
+image. The reader checks every opcode, reserved operand and target,
+including those in unreachable code. The [body walk](body.lyr) then
+uses the opcode directly and reads an operand only when needed.
+
 The [record table](room.lyr) starts at zero and has two bytes per record.
 [Finding the functions](functions.lyr) puts the function number at each
 head. Looking for the return also finds any jump back to the start of

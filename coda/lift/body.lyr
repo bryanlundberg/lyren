@@ -222,7 +222,7 @@ let records : bytes -> u32 -> u32 -> u32 :=
       let _ := meet b i;
       match get (b, room.reach) with
         | 0 -> records b stop (i + 1)
-        | _ -> image.nth b i |> step b i |> records b stop
+        | _ -> step b i |> records b stop
     )
 
 let meet : bytes -> u32 -> u32 :=
@@ -246,63 +246,56 @@ let go_to : bytes -> u32 -> u32 :=
     arrive b
   )
 
-// Do what record i says. Return the record behind it.
-let step : bytes -> u32 -> image.record -> u32 :=
-  | b i r -> match r with
-    | image.number n -> match image.code_at b (i + 1) with
-      | 14 -> match runtime.routine_at (image.operand b (i + 1)) with
-        | runtime.move       -> frame_ends b i n
-        | runtime.store_slot -> slot_pair b i n runtime.store_slot
-        | runtime.load_slot  -> slot_pair b i n runtime.load_slot
-        | _                  -> literal b i n
-      | 16 when n = 1  -> bytes_left b i
-      | _ when n = 3   -> match runtime.word_place b i with
-        | runtime.behind k -> word_index b k
-        | runtime.nowhere  -> literal b i n
-      | _ when n = 177 -> digits_from b i
-      | _              -> literal b i n
-    | image.drop     -> values.pop b |> one b i
-    | image.copy     -> (
+// The image reader checked the B0 opcodes and operands. Use the same
+// numbers as functions.pass and return the record after this step.
+let step : bytes -> u32 -> u32 :=
+  | b i -> match image.code_at b i with
+    | 1  -> image.operand b i |> number b i
+    | 2  -> values.pop b |> one b i
+    | 3  -> (
       let v := values.pop b;
       let _ := values.push b v;
       values.push b v |> one b i
     )
-    | image.swap     -> (
+    | 4  -> (
       let y := values.pop b;
       let x := values.pop b;
       let _ := values.push b y;
       values.push b x |> one b i
     )
-    | image.compute op -> (
-      let y := values.pop b;
-      let x := values.pop b;
-      let _ := out.pair b (word_of op) x y;
-      values.define b |> values.push b |> one b i
-    )
-    | image.load    -> load b |> one b i
-    | image.store   -> store b |> one b i
-    | image.jump to -> (
-      let _ := run b 1;
-      let _ := match functions.hands_over b i with
+    | 5  -> binary b i codes.add
+    | 6  -> binary b i codes.sub
+    | 7  -> binary b i codes.mul
+    | 8  -> binary b i codes.div_u
+    | 9  -> binary b i codes.rem_u
+    | 10 -> binary b i codes.eq
+    | 11 -> binary b i codes.lt_u
+    | 12 -> (
+      let to := image.operand b i;
+      let _  := run b 1;
+      let _  := match functions.hands_over b i with
         | true  -> functions.starting_at b i to |> hand_over b
         | false -> jump b to;
       i + 1
     )
-    | image.unless to -> (
+    | 13 -> (
       let _ := run b 1;
-      let _ := branch b to;
+      let _ := image.operand b i |> branch b;
       i + 1
     )
-    | image.call to   -> (
-      let _ := runtime.routine_at to |> call b to;
+    | 14 -> (
+      let to := image.operand b i;
+      let _  := runtime.routine_at to |> call b to;
       i + 1
     )
-    | image.back   -> (
+    | 15 -> (
       let _ := run b 1;
       let _ := back b;
       i + 1
     )
-    | image.input  -> (
+    | 16 -> load b |> one b i
+    | 17 -> store b |> one b i
+    | 18 -> (
       let _ := run b 1;
       let _ := match imports.reads_at_once b with
         | false -> out.plain b codes.input
@@ -311,7 +304,7 @@ let step : bytes -> u32 -> image.record -> u32 :=
       let _ := segment b;
       i + 1
     )
-    | image.output -> (
+    | 19 -> (
       let _ := run b 1;
       let v := values.pop b;
       let _ := is_byte b v;
@@ -321,7 +314,29 @@ let step : bytes -> u32 -> image.record -> u32 :=
       let _ := segment b;
       i + 1
     )
-    | image.halt   -> refuse b
+    | _  -> refuse b
+
+let binary : bytes -> u32 -> u32 -> u32 :=
+  | b i op -> (
+    let y := values.pop b;
+    let x := values.pop b;
+    let _ := out.pair b op x y;
+    values.define b |> values.push b |> one b i
+  )
+
+let number : bytes -> u32 -> u32 -> u32 :=
+  | b i n -> match image.code_at b (i + 1) with
+    | 14 -> match runtime.routine_at (image.operand b (i + 1)) with
+      | runtime.move       -> frame_ends b i n
+      | runtime.store_slot -> slot_pair b i n runtime.store_slot
+      | runtime.load_slot  -> slot_pair b i n runtime.load_slot
+      | _                  -> literal b i n
+    | 16 when n = 1  -> bytes_left b i
+    | _ when n = 3   -> match runtime.word_place b i with
+      | runtime.behind k -> word_index b k
+      | runtime.nowhere  -> literal b i n
+    | _ when n = 177 -> digits_from b i
+    | _              -> literal b i n
 
 // Only a join at the call can supply a different offset. Otherwise the
 // push and pop cancel. Report a bad slot at the call as before.
@@ -420,16 +435,6 @@ let one : bytes -> u32 -> u32 -> u32 :=
     let _ := run b 1;
     i + 1
   )
-
-let word_of : image.operation -> u32 :=
-  | op -> match op with
-    | image.add   -> codes.add
-    | image.sub   -> codes.sub
-    | image.mul   -> codes.mul
-    | image.div   -> codes.div_u
-    | image.rem   -> codes.rem_u
-    | image.equal -> codes.eq
-    | image.less  -> codes.lt_u
 
 // A function gives back what it took, right in front of its return or of a jump
 // to the function that it calls last.

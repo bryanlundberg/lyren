@@ -248,9 +248,11 @@ modules with and without that when a pass or the writer changes.
 restores the blocks after a function moves.
 
 The [lifter](../coda/lift/README.md) indexes function heads and marks
-loops in the two frame records. The [sweep](../coda/lift/functions.lyr)
-reads stack effects directly from B0 opcodes. [Suite 62](../tests/compiler/coda/lift/)
-checks the four kinds of entry and the inputs of calls with unknown results.
+loops in the two frame records. The [reader](../coda/lift/image.lyr)
+checks whole five-byte records. The [sweep](../coda/lift/functions.lyr)
+and body walk read B0 opcodes directly. [Suite 62](../tests/compiler/coda/lift/)
+checks truncated operands, the four kinds of entry and the inputs of
+calls with unknown results.
 The sweep records the range of callers waiting for each result in the space
 of the segment counts. [`waiting`](../tests/compiler/coda/lift/programs/waiting.lyr)
 needs callers both above and below the function that returns.

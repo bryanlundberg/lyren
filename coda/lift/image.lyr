@@ -13,56 +13,6 @@ let env.package.lift.refusal
 
 let env.package.lift.imports
 
-let {pub} operation := (
-  | add
-  | sub
-  | mul
-  | div
-  | rem
-  | equal
-  | less
-)
-
-let {pub} record := (
-  | halt
-  | number  u32
-  | drop
-  | copy
-  | swap
-  | compute operation
-  | jump    u32
-  | unless  u32
-  | call    u32
-  | back
-  | load
-  | store
-  | input
-  | output
-)
-
-let {pub} nth : bytes -> u32 -> record :=
-  | b i -> match code_at b i with
-    | 0  -> halt
-    | 1  -> number (operand b i)
-    | 2  -> drop
-    | 3  -> copy
-    | 4  -> swap
-    | 5  -> compute add
-    | 6  -> compute sub
-    | 7  -> compute mul
-    | 8  -> compute div
-    | 9  -> compute rem
-    | 10 -> compute equal
-    | 11 -> compute less
-    | 12 -> jump (operand b i)
-    | 13 -> unless (operand b i)
-    | 14 -> call (operand b i)
-    | 15 -> back
-    | 16 -> load
-    | 17 -> store
-    | 18 -> input
-    | _  -> output
-
 let {pub} code_at : bytes -> u32 -> u32 :=
   | b i -> get (b, 5 * i + 4)
 
@@ -90,19 +40,36 @@ let {pub} take : bytes -> u32 -> u32 :=
     check b 0 count
   )
 
+// At a record boundary either the image ends or there must be room for
+// one opcode and its whole little-endian operand.
 let fill : bytes -> u32 -> u32 -> u32 :=
   | b to x -> match x with
     | 4294967295 -> to
     | _ when to < 5 * room.most_records + 4 -> (
-      let _ := put (b, to, x);
-      fill b (to + 1) (read 0)
+      let _    := put (b, to, x);
+      let low  := half b;
+      let high := half b;
+      let _    := cells.store4 b (to + 1) (low + 65536 * high);
+      fill b (to + 5) (read 0)
     )
     | _                                     -> refusal.too_large b
+
+// EOF inside an operand is a malformed image, including between halves.
+let half : bytes -> u32 :=
+  | b -> (
+    let low := read 0;
+    let _   := match low with
+      | 4294967295 -> refusal.malformed b
+      | _          -> 0;
+    let high := read 0;
+    match high with
+      | 4294967295 -> refusal.malformed b
+      | _          -> low + 256 * high
+  )
 
 let has_header : bytes -> u32 -> bool :=
   | b stop -> match cells.load b 0 with
     | _ when stop < 9            -> false
-    | _ when 0 < (stop - 4) % 5  -> false
     | 16972 when get (b, 2) = 48 -> has_size b (get (b, 3))
     | _                          -> false
 
