@@ -21,6 +21,32 @@ let unit_files : u32 -> bytes :=
     unit_from (named_paths files (alloc (4 * count)) 0) 0
   )
 
+// The unit of a proof with this path and text, for proofs.lyr. A line for its module
+// stands in front of it if it asks for its package, or if a module gives a name to some
+// modules only.
+let proof_files : u32 -> u32 -> bytes :=
+  | path source -> (
+    let tally := alloc 12;
+    let text  := counted_text tally source;
+    let (links, _) := counted_links tally text;
+    let whose := match asks_package (buffer links) 0 with
+      | true  -> file_package path
+      | false -> literal "";
+    let lines := in_own_package links whose |> buffer;
+    let own   := append (module_path path path) (lf 0) |> buffer;
+    let found := alloc (12 * 303);
+    let home  := unit_home of_proofs path tally;
+    let room  := alloc (header_block + header_reach);
+    let walk  := file_search (home, found, alloc (20 * 300), room);
+    let n     := find_files walk 0 0 lines 0 own;
+    let named := match length whose + load_word tally tally_narrow with
+      | 0 -> literal ""
+      | _ -> module_path path path;
+    let row := name_package found n path named;
+    let _   := enter_file found row path source (literal "");
+    found
+  )
+
 let count_files : u32 -> u32 -> u32 :=
   | files n -> match unit_file (files + n) with
     | 0 -> n
@@ -51,7 +77,7 @@ let unit_from : bytes -> u32 -> bytes :=
       | 0 -> named
       | _ -> (
         let found := alloc (12 * (count + 303));
-        let home  := unit_home root tally;
+        let home  := unit_home of_programs root tally;
         let room  := alloc (header_block + header_reach);
         let walk  := file_search (home, found, alloc (20 * 300), room);
         let n     := find_files walk 0 0 (buffer lines) 0 met;
@@ -218,16 +244,27 @@ let end_of_text : bytes -> u32 -> text_end :=
       | _ -> end_of_text b (i - 1)
   )
 
+// Whose modules a unit takes. That of a program has files of the full dialect alone. No
+// configuration names the dialect of a proof, so that of a proof takes any file, and the
+// checker says what is wrong with one.
+let module_choice := (
+  | of_programs
+  | of_proofs
+)
+
 // Where imports lead: the workspace, and the directory of the root, or 0 if the root
 // belongs to a package. Behind them stands the tally of the unit.
-let unit_place := new (surroundings, u32, bytes)
+let unit_place := new (module_choice, surroundings, u32, bytes)
 
-let unit_home : u32 -> bytes -> unit_place :=
-  | root tally -> (
+let tally_of : unit_place -> bytes :=
+  | (unit_place (_, _, _, tally)) -> tally
+
+let unit_home : module_choice -> u32 -> bytes -> unit_place :=
+  | choice root tally -> (
     let (around, _) := home_of root (literal "");
     match in_package root with
-      | in_member _ -> unit_place (around, 0, tally)
-      | on_its_own  -> unit_place (around, directory_of root, tally)
+      | in_member _ -> unit_place (choice, around, 0, tally)
+      | on_its_own  -> unit_place (choice, around, directory_of root, tally)
   )
 
 let directory_of : u32 -> u32 :=
@@ -289,9 +326,8 @@ let find_file : file_search -> u32 -> u32 -> u32 -> bytes -> (u32, bytes) :=
           | false -> (0, sought)
           | true  -> (
             let _ := ensure (met < 300) "A unit has more modules than the checks take.";
-            let unit_place (_, _, tally) := place;
-            let text := counted_text tally source;
-            let (links, _) := counted_links tally text;
+            let (links, _) := counted_text (tally_of place) source
+              |> counted_links (tally_of place);
             let close := match length own with
               | 0 -> header_of module
               | _ -> literal "";
@@ -314,13 +350,13 @@ let names_module : u32 -> u32 -> bool :=
 // The checks know the words of env.core and of env.s0 without a file, so none can give
 // them another meaning.
 let module_at : unit_place -> u32 -> found_module :=
-  | (unit_place (around, beside, _)) module -> (
+  | (unit_place (choice, around, beside, _)) module -> (
     let path := slashed module;
     let b    := buffer path;
     match path with
       | _ when equal_chunk b 0 "std/" 0 4  -> (
         let leaf := slice path 4 (length path);
-        std_module around leaf
+        std_module choice around leaf
       )
       | _ when equal_chunk b 0 "core/" 0 5 -> no_module
       | _ when equal_chunk b 0 "s0/" 0 3   -> no_module
@@ -330,7 +366,7 @@ let module_at : unit_place -> u32 -> found_module :=
         let leaf  := match get (b, end) with
           | 0 -> owner
           | _ -> slice path (end + 1) (length path);
-        in_full_only around (find_module around owner leaf)
+        find_module around owner leaf |> allowed choice around
       )
       | _ -> match beside with
         | 0 -> no_module
@@ -339,8 +375,8 @@ let module_at : unit_place -> u32 -> found_module :=
 
 // While the standard library moves out of S0, its files in the full dialect lie in next.
 // A workspace without the package std takes the library beside lyr.
-let std_module : surroundings -> u32 -> found_module :=
-  | around leaf -> (
+let std_module : module_choice -> surroundings -> u32 -> found_module :=
+  | choice around leaf -> (
     let owner := literal "std";
     let surroundings (_, owners, _, _) := around;
     match folder_of owners "member\tstd\t" 0 with
@@ -348,17 +384,22 @@ let std_module : surroundings -> u32 -> found_module :=
         let dir := sibling_path owner;
         beside_root dir (read_text dir (in_folder 0) leaf)
       )
-      | in_folder _ -> moving_module around owner leaf
-      | in_scope _  -> moving_module around owner leaf
+      | in_folder _ -> moving_module choice around owner leaf
+      | in_scope _  -> moving_module choice around owner leaf
   )
 
-let moving_module : surroundings -> u32 -> u32 -> found_module :=
-  | around owner leaf -> (
+let moving_module : module_choice -> surroundings -> u32 -> u32 -> found_module :=
+  | choice around owner leaf -> (
     let moving := append (literal "next/") leaf;
     match in_full_only around (find_module around owner moving) with
       | module_file found -> module_file found
-      | no_module         -> in_full_only around (find_module around owner leaf)
+      | no_module         -> find_module around owner leaf |> allowed choice around
   )
+
+let allowed : module_choice -> surroundings -> found_module -> found_module :=
+  | choice around found -> match choice with
+    | of_programs -> in_full_only around found
+    | of_proofs   -> found
 
 let beside_root : u32 -> found_module -> found_module :=
   | dir found -> match found with

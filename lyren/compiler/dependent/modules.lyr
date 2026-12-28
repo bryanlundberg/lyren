@@ -16,77 +16,277 @@ let env.s0.mem.(bytes, get, size)
 let env.package.dependent.arena
 let env.package.dependent.arena.(first, here, load32, node, second, store32, third)
 let env.package.dependent.syntax
-let env.package.dependent.syntax.(advance, expect, name)
+let env.package.dependent.syntax.(advance, expect)
 let env.package.dependent.terms
 
-// Read the scope of a declaration, which the linker of the build has checked. Names of
-// another module that no scope makes visible never get here.
+// Read the scope of a declaration and give the modules that it reaches. The path of a
+// module stands for that one and all below it, as in chapter 18 of the specification.
 let {super} scope : bytes -> u32 :=
   | b -> match arena.token b with
-    | 123 -> skip_scope b (advance b)
-    | _   -> 0
+    | 123 -> (
+      let _    := advance b;
+      let from := here b;
+      let end  := path_end b (step b);
+      let _    := expect b 125;
+      match true with
+        | _ when arena.failed b -> reaches_none
+        | _                     -> scope_reach b from end
+    )
+    | _   -> reaches_none
 
-let skip_scope : bytes -> u32 -> u32 :=
-  | b kind -> match kind with
-    | 1  -> skip_scope b (advance b)
-    | 46 -> skip_scope b (advance b)
-    | _  -> expect b 125
+let reaches_none := 0
+
+let reaches_all  := 1
+
+// The files beside a program, which belong to no package.
+let reaches_beside := 2
+
+let scope_reach : bytes -> u32 -> u32 -> u32 :=
+  | b from end -> match end - from with
+    | 3 when part_is b from "pub" 0 3          -> reaches_all
+    | 7 when part_is b from "package" 0 7      -> below (own_package b)
+    | _ when part_is b from "super" 0 5        -> reach_above b (own_module b) from end
+    | _ when part_is b from "env.package" 0 11 -> reach_around b from end
+    | _                                        -> reaches_none
+
+let below : u32 -> u32 :=
+  | path -> match path with
+    | 0 -> reaches_beside
+    | _ -> path
+
+// Go one part up for each super. None leads out of the package.
+let reach_above : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b path i end -> match true with
+    | _ when end < i                 -> below path
+    | _ when path = 0                -> reaches_none
+    | _ when same_as_package b path  -> reaches_none
+    | _ when part_is b i "super" 0 5 -> reach_above b (path_above b path) (i + 6) end
+    | _                              -> reaches_none
+
+let same_as_package : bytes -> u32 -> bool :=
+  | b path -> match own_package b with
+    | 0     -> false
+    | whole -> first b whole = first b path
+
+let path_above : bytes -> u32 -> u32 :=
+  | b path -> (
+    let from  := arena.at_pos b path;
+    let start := step_start b from (from + first b path);
+    match start = from with
+      | true  -> 0
+      | false -> joined_path b 0 from (start - 1)
+  )
+
+// A module of the package has to lie around this one.
+let reach_around : bytes -> u32 -> u32 -> u32 :=
+  | b from end -> (
+    let owner := own_package b;
+    let path  := match end - from with
+      | 11 -> owner
+      | _  -> joined_path b owner (from + 12) end;
+    match true with
+      | _ when owner = 0      -> reaches_none
+      | _ when lies_in b path -> path
+      | _                     -> reaches_none
+  )
+
+// Whether the module at hand is the one at a path or below it.
+let lies_in : bytes -> u32 -> bool :=
+  | b path -> match own_module b with
+    | 0 -> false
+    | module -> (
+      let n := path_length b path;
+      match true with
+        | _ when first b module < n      -> false
+        | _ when is_path b module n path -> ends_part b (arena.at_pos b module + n)
+        | _                              -> false
+    )
+
+let ends_part : bytes -> u32 -> bool :=
+  | b i -> match arena.source b i with
+    | 0  -> true
+    | 10 -> true
+    | 32 -> true
+    | 46 -> true
+    | _  -> false
+
+let path_length : bytes -> u32 -> u32 :=
+  | b path -> match second b path with
+    | 0     -> first b path
+    | front -> first b path + 1 + path_length b front
 
 // Read an import or the header of the module that ends here. Only a header changes the
-// list of closed modules.
-let {super} directive : bytes -> u32 :=
-  | b -> (
+// list of closed modules. An import with a scope gives its names on.
+let {super} directive : bytes -> u32 -> u32 :=
+  | b reach -> (
     let _    := advance b;
     let _    := expect b 46;
     let from := here b;
-    let end  := path_end b (step b);
     match arena.token b with
-      | _ when arena.failed b        -> 0
-      | 22 when spells_module b from -> close b (closed_path b)
-      | 46 -> (
-        let _ := advance b;
-        match declares_words b from end with
-          | true  -> skip_words b (expect b 40)
-          | false -> (
-            let module := find b (spelled b from end);
-            let _      := expect b 40;
-            import_names b module
-          )
+      | 40 -> elements b reach 0 (advance b)
+      | _  -> (
+        let end := step b;
+        match names_package b from end with
+          | true  -> through_package b reach
+          | false -> match arena.token b with
+            | 22 when spells_module b from -> close b (closed_path b)
+            | _ -> joined_path b 0 from (path_end b end) |> brought b reach
       )
-      | _  -> bind b (last_step b from end) (find b (spelled b from end))
   )
 
-// The checker knows the words of env.core and of S0 by itself. So an import of them brings
-// nothing, and the linker of the build has checked it. A source on its own can have one.
-let declares_words : bytes -> u32 -> u32 -> bool :=
+let names_package : bytes -> u32 -> u32 -> bool :=
   | b from end -> match end - from with
-    | 8 -> spells b from "core.num"
-    | 9 when spells b from "core.path" -> true
-    | 9  -> spells b from "core.bool"
-    | 10 -> spells b from "core.proof"
-    | 13 -> spells b from "core.universe"
-    | 5  -> spells b from "s0.io"
-    | 6  -> spells b from "s0.mem"
-    | _  -> false
+    | 7 -> part_is b from "package" 0 7
+    | _ -> false
+
+// What stands behind a path: a list of what it holds, or nothing.
+let brought : bytes -> u32 -> u32 -> u32 :=
+  | b reach path -> match arena.token b with
+    | _ when arena.failed b -> 0
+    | 46 -> (
+      let _ := advance b;
+      elements b reach path (expect b 40)
+    )
+    | _  -> bind_module b reach path
+
+// The module at hand belongs to a package, which env.package stands for. The last module
+// has no header, so the driver names it in front of it: let env.package := env.deps.kit.a.
+let through_package : bytes -> u32 -> u32 :=
+  | b reach -> match arena.token b with
+    | 22 -> closed_path b |> store32 b (package b)
+    | 46 when arena.source b (load32 b 12) = 40 -> known_package b |> brought b reach
+    | 46 -> (
+      let _    := advance b;
+      let from := here b;
+      joined_path b (known_package b) from (path_end b (step b)) |> brought b reach
+    )
+    | _  -> known_package b |> brought b reach
+
+let known_package : bytes -> u32 :=
+  | b -> match own_package b with
+    | 0    -> arena.reject b 32 (here b)
+    | path -> path
+
+// The package is the front of the path of the module, or zero for a file beside a program.
+let own_package : bytes -> u32 :=
+  | b -> match own_module b with
+    | 0 -> 0
+    | module -> (
+      let from := arena.at_pos b module;
+      match package_end b from with
+        | 0   -> 0
+        | end -> joined_path b 0 from end
+    )
+
+// The path in the next header, or zero for a last module that the driver has not named.
+let own_module : bytes -> u32 :=
+  | b -> match load32 b (package b) with
+    | 0    -> match next_header b (here b) with
+      | 0    -> 0
+      | from -> (
+        let path := joined_path b 0 from (line_end b from);
+        let _    := store32 b (package b) path;
+        path
+      )
+    | path -> path
+
+// The path of the package that has the module at hand, or zero. The word lies below those
+// for the message of E49.
+let {super} package : bytes -> u32 :=
+  | b -> arena.suspects b - 4
+
+let line_end : bytes -> u32 -> u32 :=
+  | b i -> match arena.source b i with
+    | 0  -> i
+    | 10 -> i
+    | 32 -> i
+    | _  -> line_end b (i + 1)
+
+// Where the path behind env. starts in the next header, or 0 at the end of the text.
+let next_header : bytes -> u32 -> u32 :=
+  | b i -> match arena.source b i with
+    | 0 -> 0
+    | 10 when part_is b (i + 1) header_words 0 (size header_words) ->
+      i + 1 + size header_words
+    | _ -> next_header b (i + 1)
+
+let header_words : bytes := "let env.module := env."
+
+// A package is std, or deps and a name. Any other path names none.
+let package_end : bytes -> u32 -> u32 :=
+  | b from -> match part_is b from "deps." 0 5 with
+    | true  -> part_end b (from + 5)
+    | false -> match part_end b from - from with
+      | 3 when part_is b from "std" 0 3 -> from + 3
+      | _                               -> 0
+
+let part_end : bytes -> u32 -> u32 :=
+  | b i -> match ends_part b i with
+    | true  -> i
+    | false -> part_end b (i + 1)
+
+// Take the elements of a list, each with the front of its path: names of the module in
+// front of the list, and modules with or without a list of their own. A plain name stands
+// for a module where the front only holds some, as in env.std.(map, set).
+let elements : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b reach front _ -> match arena.failed b with
+    | true  -> 0
+    | false -> (
+      let from := here b;
+      let end  := step b;
+      let path := joined_path b front from (path_end b end);
+      let _    := match arena.token b with
+        | 46 -> (
+          let _ := advance b;
+          elements b reach path (expect b 40)
+        )
+        | _ when arena.failed b            -> 0
+        | _ when holds_modules b front     -> bind_module b reach path
+        | _ when first b path = end - from -> import_name b reach front path
+        | _                                -> bind_module b reach path;
+      match arena.token b with
+        | 44 -> (
+          let _ := advance b;
+          match arena.token b with
+            | 41 -> advance b
+            | _  -> elements b reach front 0
+        )
+        | _  -> expect b 41
+    )
+
+// Whether a path is none of a module but only leads to some.
+let holds_modules : bytes -> u32 -> bool :=
+  | b path -> match path with
+    | 0 -> true
+    | _ when spells b path "core" -> true
+    | _ when spells b path "std"  -> true
+    | _                           -> spells b path "deps"
 
 let spells : bytes -> u32 -> bytes -> bool :=
-  | b from path -> spells_from b from path 0
+  | b path word -> spells_from b path word (size word)
 
+// Whether a path is the first n bytes of a word. Its last part ends there, and its front
+// stands before the dot in front of that part.
 let spells_from : bytes -> u32 -> bytes -> u32 -> bool :=
-  | b from path i -> match i with
-    | _ when i = size path -> true
-    | _ when arena.source b (from + i) = get (path, i) ->
-      spells_from b from path (i + 1)
-    | _                                                -> false
+  | b path word n -> (
+    let part  := first b path;
+    let front := second b path;
+    let start := n - part;
+    match true with
+      | _ when n < part -> false
+      | _ when part_is b (arena.at_pos b path) word start n -> match front with
+        | 0                -> start = 0
+        | _ when start < 2 -> false
+        | _ when get (word, start - 1) = 46 -> spells_from b front word (start - 1)
+        | _                                 -> false
+      | _                                                   -> false
+  )
 
-// Only names and commas stand in the list.
-let skip_words : bytes -> u32 -> u32 :=
-  | b _ -> match arena.token b with
-    | 41 -> advance b
-    | 44 -> skip_words b (advance b)
-    | _ when arena.failed b -> 0
-    | _ when starts_word b  -> skip_words b (advance b)
-    | _                     -> expect b 41
+let part_is : bytes -> u32 -> bytes -> u32 -> u32 -> bool :=
+  | b from word i n -> match i with
+    | _ when i = n -> true
+    | _ when arena.source b from = get (word, i) -> part_is b (from + 1) word (i + 1) n
+    | _                                          -> false
 
 // Take one step of a path and give its end. A word like bool can be one too.
 let step : bytes -> u32 :=
@@ -122,7 +322,7 @@ let closed_path : bytes -> u32 :=
       | false -> arena.reject b 31 (here b);
     let _    := expect b 46;
     let from := here b;
-    spelled b from (path_end b (step b))
+    joined_path b 0 from (path_end b (step b))
   )
 
 // Whether the declaration at hand is an import or a header: the name env and a dot.
@@ -134,14 +334,23 @@ let {super} starts : bytes -> bool :=
       | _                                        -> false
   )
 
-// A whole path is one name, so paths compare by their spelling. An import and a header
-// spell a path alike, without spaces. The tag 21 keeps it out of the facts.
+// A path keeps the part that stands in one piece (21), from its first byte to its last one,
+// and the front that a list around it has, or zero. An import and a header spell a part
+// alike, without spaces. The tag keeps it out of the facts.
+let joined_path : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b front from end -> node b 21 from (end - from) front 0
+
+// Import a whole module. The last step of its path is its name here.
+let bind_module : bytes -> u32 -> u32 -> u32 :=
+  | b reach path -> (
+    let module := find b path;
+    let from   := arena.at_pos b path;
+    let end    := from + first b path;
+    bind b reach (spelled b (step_start b from end) end) module
+  )
+
 let spelled : bytes -> u32 -> u32 -> u32 :=
   | b from end -> node b 21 from (end - from) 0 (syntax.spelling b from end 1)
-
-// The last step of a path is the name of the module where it is imported.
-let last_step : bytes -> u32 -> u32 -> u32 :=
-  | b from end -> spelled b (step_start b from end) end
 
 let step_start : bytes -> u32 -> u32 -> u32 :=
   | b from i -> match i with
@@ -160,26 +369,63 @@ let find : bytes -> u32 -> u32 :=
 let closed : bytes -> u32 -> u32 -> u32 :=
   | b module path -> match module with
     | 0 -> 0
-    | _ when syntax.same_name b (first b module) path -> module
-    | _                                               -> closed b (third b module) path
+    | _ when is_path b (first b module) (first b (first b module)) path -> module
+    | _ -> closed b (third b module) path
 
-let import_names : bytes -> u32 -> u32 :=
-  | b module -> match arena.failed b with
+// Whether a path is the first n bytes of the one in a header, which has no front.
+let is_path : bytes -> u32 -> u32 -> u32 -> bool :=
+  | b whole n path -> (
+    let part  := first b path;
+    let front := second b path;
+    let start := n - part;
+    let place := arena.at_pos b whole + start;
+    match true with
+      | _ when n < part -> false
+      | _ when syntax.same_bytes b place (arena.at_pos b path) part -> match front with
+        | 0                -> start = 0
+        | _ when start < 2 -> false
+        | _ when arena.source b (place - 1) = 46 -> is_path b whole (start - 1) front
+        | _                                      -> false
+      | _                                                           -> false
+  )
+
+// Import a name of the module in front of the list.
+let import_name : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b reach front path -> match declares_words b front 0 with
     | true  -> 0
     | false -> (
-      let id    := name b;
-      let entry := exported b module id;
-      let _     := terms.remember b id (second b entry);
-      let _     := bind b id entry;
-      match arena.token b with
-        | 44 -> (
-          let _ := advance b;
-          match arena.token b with
-            | 41 -> advance b
-            | _  -> import_names b module
-        )
-        | _  -> expect b 41
+      let module := find b front;
+      let from   := arena.at_pos b path;
+      let length := first b path;
+      let hash   := syntax.spelling b from (from + length) 1;
+      let id     := node b 1 from length 0 hash;
+      let entry  := exported b module id;
+      let _      := terms.remember b id (second b entry);
+      bind b reach id entry
     )
+
+let declares_words : bytes -> u32 -> u32 -> bool :=
+  | b path i -> (
+    let module := word_module i;
+    match size module with
+      | 0 -> false
+      | _ -> match spells b path module with
+        | true  -> true
+        | false -> declares_words b path (i + 1)
+  )
+
+// The checker knows the words of these modules by itself. So an import of them brings
+// nothing, and lyr has checked it. A source on its own can have one.
+let word_module : u32 -> bytes :=
+  | 0 -> "core.num"
+  | 1 -> "core.bool"
+  | 2 -> "core.path"
+  | 3 -> "core.proof"
+  | 4 -> "core.effect"
+  | 5 -> "core.universe"
+  | 6 -> "s0.io"
+  | 7 -> "s0.mem"
+  | _ -> ""
 
 // A use of a name behind its module.
 let {super} named : bytes -> u32 -> u32 -> u32 :=
@@ -189,23 +435,47 @@ let {super} named : bytes -> u32 -> u32 -> u32 :=
     entry
   )
 
-// The entry of a name in a closed module (E32).
+// The entry of a name in a closed module (E32), which has to give it to others (E26).
 let exported : bytes -> u32 -> u32 -> u32 :=
   | b module id -> (
-    let entry := terms.lookup b (second b module) 0 id;
+    let cell  := cell_of b (second b module) id;
+    let entry := match cell with
+      | 0 -> 0
+      | _ -> second b cell;
     match arena.tag_of b entry with
-      | 19 -> entry
+      | 19 when reach_of b id cell |> reaches b -> entry
+      | 19 -> arena.reject_at b 26 id
       | _  -> arena.reject_at b 32 id
   )
 
+let reaches : bytes -> u32 -> bool :=
+  | b reach -> match reach with
+    | 0 -> false
+    | 1 -> true
+    | 2 -> own_package b = 0
+    | _ -> lies_in b reach
+
+// The scope of a name. The registration of a declaration (31) stands in front of the cell
+// that has it.
+let reach_of : bytes -> u32 -> u32 -> u32 :=
+  | b id cell -> match arena.tag_of b cell with
+    | 31 -> cell_of b (third b cell) id |> reach_of b id
+    | _  -> arena.at_pos b cell
+
+let cell_of : bytes -> u32 -> u32 -> u32 :=
+  | b names id -> match names with
+    | 0 -> 0
+    | _ when syntax.same_name b (first b names) id -> names
+    | _                                            -> cell_of b (third b names) id
+
 // Give a name of this module the entry that it has in another one, or the module that it
 // stands for. A name has one meaning in a module (E33).
-let bind : bytes -> u32 -> u32 -> u32 :=
-  | b id entry -> (
+let bind : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b reach id entry -> (
     let slot := terms.bucket b id;
     match terms.lookup b (load32 b slot) 0 id with
       | _ when arena.failed b -> 0
-      | 0 -> store32 b slot (node b 18 0 id entry (load32 b slot))
+      | 0 -> store32 b slot (node b 18 reach id entry (load32 b slot))
       | _ -> arena.reject_at b 33 id
   )
 
@@ -214,6 +484,7 @@ let close : bytes -> u32 -> u32 :=
     | true  -> 0
     | false -> (
       let place := arena.modules b;
+      let _     := store32 b (package b) 0;
       store32 b place (node b 18 0 path 0 (load32 b place))
     )
 

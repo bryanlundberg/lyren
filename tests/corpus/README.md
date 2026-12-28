@@ -91,7 +91,9 @@ prose, returns unsupported. Report the two pipelines separately.
 `lyr --ai check --dependent`. Exit 0 is acceptance. Exit 1 is a
 rejection unless the first diagnostic is E30 or E31, which are syntax
 errors, or E32, an unknown name. Those, a crash and a timeout count as
-unsupported, so a missing feature never passes a negative case. A
+unsupported, so a missing feature never passes a negative case. The programs
+have no imports, and `lyr` names a missing one (E67) only once the kernel has
+accepted the module. So E67 is an acceptance. A
 rejection still does not show its reason. `0b102` and `42u32` are
 unsupported: a letter behind digits is a syntax error (E31).
 

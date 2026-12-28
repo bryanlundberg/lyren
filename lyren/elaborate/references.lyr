@@ -241,6 +241,7 @@ let walk_node : bytes -> bytes -> bytes -> u32 -> u32 :=
       | 10 -> walk_sequence b e g (first_child b node) (binding_count e) returned
       | 11 -> walk_ascription b e g node
       | 12 -> walk_quoted     b e g node
+      | 15 when walked_before b g node -> 0
       | 15 -> walk_result b e g (first_child b node)
       | 17 -> walk_match b e g node returned
       | 24 -> walk_alternatives b e g (first_child b node)
@@ -253,11 +254,17 @@ let walk_node : bytes -> bytes -> bytes -> u32 -> u32 :=
 // A slash after the codomain of an arrow, after the result of a clause
 // or in the delayed type lazy (a / e) names effects. Anywhere else it
 // divides, and both of its operands are uses. left is an arrow's domain,
-// or the word lazy.
+// or the word lazy. For the imports that a file needs, the names of a typed domain, as n in
+// (n : nat) -> vec n, stand for its value in the codomain. The check of the scopes takes
+// no such type, since the checks behind it read the type n there.
 let walk_arrow : bytes -> bytes -> bytes -> u32 -> u32 :=
   | b e g left -> (
-    let _ := walk b e g left;
-    walk_result b e g (next_sibling b left)
+    let mark := binding_count e;
+    let _    := match load_word g 28 = pass_references with
+      | true  -> walk_domain b e g left
+      | false -> walk b e g left;
+    let _ := walk_result b e g (next_sibling b left);
+    pop_bindings b e mark
   )
 
 let walk_result : bytes -> bytes -> bytes -> u32 -> u32 :=
@@ -401,15 +408,9 @@ let walk_sequence : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
 
 // The type of a typed input, which may name an earlier input.
 let walk_input_type : bytes -> bytes -> bytes -> u32 -> u32 :=
-  | b e g pattern -> (
-    let inner := first_child b pattern;
-    let typed := match node_kind b pattern = tree_group with
-      | true  -> node_kind b inner = tree_ascription
-      | false -> false;
-    match typed with
-      | true  -> walk b e g (next_sibling b (first_child b inner))
-      | false -> 0
-  )
+  | b e g pattern -> match typed_input b pattern with
+    | true  -> walk b e g (next_sibling b (first_child b (first_child b pattern)))
+    | false -> 0
 
 // Inputs come into scope from left to right. Those of a function whose
 // calls are read have the size of their position, counted from one, and a

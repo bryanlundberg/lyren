@@ -27,11 +27,11 @@ to `lyren/build/`.
 3. `native/linux.lyr`, `native/workspace_host.lyr`
 4. `tests/trace.lyr` for the fixture driver or `native/quiet.lyr` for packaging
 5. `component.lyr`, `workspace_graph.lyr`, `module_lanes.lyr`, `budget.lyr`,
-   `plans.lyr`, `optimize.lyr`, `workspace.lyr`, `single.lyr`, `proofs.lyr`,
+   `plans.lyr`, `optimize.lyr`, `workspace.lyr`, `single.lyr`,
    `cli/pool.lyr`, `lint_tasks.lyr`, `lint_groups.lyr`, `rules.lyr`
 6. `packages.lyr`, `toolchain.lyr`, `cli/runtime.lyr`, `cli/editor.lyr`,
    `cli/unit.lyr`, `cli/links.lyr`, `cli/named.lyr`, `cli/joined.lyr`, `cli/next.lyr`,
-   `cli/kept.lyr`, `cli/program.lyr`, `cli/lanes.lyr`, `cli/steps.lyr`,
+   `cli/proofs.lyr`, `cli/kept.lyr`, `cli/program.lyr`, `cli/lanes.lyr`, `cli/steps.lyr`,
    `cli/profile.lyr`, `syntax/reorder.lyr`, `syntax/names.lyr`, the lint, fmt, docs
    and fuzz command modules,
    `build/new.lyr`, `build/commands.lyr` and `cli/main.lyr`

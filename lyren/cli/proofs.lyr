@@ -1,0 +1,261 @@
+// lyr check and lyr types about a dependent file. The files that its imports lead to stand
+// in front of it in one unit, as in the full dialect, see unit.lyr. Each module goes to
+// the kernel in a process of its own, and the checker takes the modules in front of it as
+// accepted. So a large theory has the room of the checker for each of its files. See
+// ../compiler/dependent/modules.md.
+//
+// A module that the kernel has accepted leaves its unit, the text of the module and of
+// all that it imports, below .work/proofs, behind the SHA-256 of lyr and of the
+// checker. Only a file with the same bytes counts, so a unit is checked only for those
+// two that have seen it.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(alloc, bytes, get)
+
+// A dependent file as the last one of its unit: the table of the files and their text.
+let proof := new (bytes, u32)
+
+// The answer of the checker about the file behind the modules in front of it.
+let proved_file : u32 -> u32 -> bytes -> u32 :=
+  | path source mode -> (
+    let one := proof_of path source;
+    match get (mode, 0) with
+      | 10 when stands_alone one -> judged one mode
+      | 10 -> fail "A dependent program cannot import other files yet."
+      | _  -> (
+        let folder := proof_folder one path source;
+        let known  := accepted_before folder one;
+        let _      := match known with
+          | true  -> 0
+          | false -> (
+            let proof (files, _) := one;
+            prove_modules folder files (modules_of files) 0
+          );
+        match get (mode, 0) with
+          | 84 -> (
+            let rows := judged one "t";
+            let _    := name_words one;
+            own_rows one rows
+          )
+          | _  -> prove folder one
+      )
+  )
+
+// A file that closes a module itself could pass for accepted ones, so none does (E26).
+let proof_of : u32 -> u32 -> proof :=
+  | path source -> (
+    let _ := match own_header (buffer source) 0 with
+      | no_header    -> 0
+      | header_at at -> refuse_at path source (literal "E26@") at (lf 0);
+    let files := proof_files path source |> with_library;
+    proof (files, joined_source files)
+  )
+
+let stands_alone : proof -> bool :=
+  | (proof (files, _)) -> modules_of files = 0
+
+// The rows in front of the file. One with the path of the file itself has no module but
+// the line that names its package.
+let modules_of : bytes -> u32 :=
+  | files -> (
+    let row := proof_row files 0;
+    match row with
+      | 0 -> 0
+      | _ when load_word files (row - 12) = load_word files row -> row / 12 - 1
+      | _                                                       -> row / 12
+  )
+
+// The workspace around the file keeps the units. Without one nothing is kept, and neither
+// is the unit of a file that imports nothing.
+let proof_folder : proof -> u32 -> u32 -> u32 :=
+  | one path source -> match stands_alone one with
+    | true  -> 0
+    | false -> (
+      let (surroundings (dir, _, _, _), _) := home_of path source;
+      dir
+    )
+
+// Each module of the table stands behind those that it imports.
+let prove_modules : u32 -> bytes -> u32 -> u32 -> u32 :=
+  | folder files count i -> match count - i with
+    | 0 -> 0
+    | _ -> (
+      let row := 12 * i;
+      let _   := proof_of (load_word files row) (load_word files (row + 4))
+        |> prove folder;
+      prove_modules folder files count (i + 1)
+    )
+
+let prove : u32 -> proof -> u32 :=
+  | folder one -> match accepted_before folder one with
+    | true  -> literal "D"
+    | false -> (
+      let answer := judged one "D";
+      let _      := ensure (matches answer "D") "Invalid checker response.";
+      let _      := name_words one;
+      let _      := match folder with
+        | 0 -> 0
+        | _ -> cache_file folder (proof_leaf one) (with_fields 0 (proof_input one));
+      answer
+    )
+
+let proof_input : proof -> [u32] :=
+  | (proof (_, unit)) -> own_tools [tool "specialize", unit]
+
+// Whether the kernel has accepted this very unit before.
+let accepted_before : u32 -> proof -> bool :=
+  | folder one -> match folder with
+    | 0 -> false
+    | _ -> has_fields (cache_file folder (proof_leaf one) 0) 0 (proof_input one)
+
+let proof_leaf : proof -> u32 :=
+  | (proof (_, unit)) ->
+    append (literal ".work/proofs/") (cache_key (tool "specialize") unit 0)
+
+// Ask about the last module of a unit, whose other ones the kernel has accepted.
+let judged : proof -> bytes -> u32 :=
+  | (proof (files, unit)) mode -> (
+    let known   := behind_headers (buffer unit) 0 0 (modules_of files);
+    let count   := append (digits known) (lf 0);
+    let request := cat (literal "K") count (append (literal mode) unit);
+    match end_of (run_image (tool "specialize") request) with
+      | finished answer -> answer
+      | stopped finding -> show_finding files finding
+  )
+
+let proof_row : bytes -> u32 -> u32 :=
+  | files row -> match load_word files (row + 12) with
+    | 0 -> row
+    | _ -> proof_row files (row + 12)
+
+// The place after the last header. Each module but the last has one from the driver, and no
+// file has one of its own, see proof_of.
+let behind_headers : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | unit i last left -> match get (unit, i) with
+    | 0 -> match left with
+      | 0 -> last
+      | _ -> fail "A module of this unit has no header."
+    | _ -> (
+      let next := behind_line unit i;
+      match equal_chunk unit i "let env.module :=" 0 17 with
+        | false -> behind_headers unit next last left
+        | true  -> match left with
+          | 0 -> fail "A dependent file cannot name its own module."
+          | _ -> behind_headers unit next next (left - 1)
+    )
+
+// Refuse a file that lacks the import of a word. The rows of next_groups say which words
+// lack one, as for lyr fix. It reads the tree of the parser for the full dialect. What this
+// parser cannot read, the checker refuses.
+let name_words : proof -> u32 :=
+  | (proof (files, unit)) -> match ask "lsp_parse" "I" [unit] with
+    | stopped _     -> 0
+    | finished tree -> match ask "next_groups" "P" [tree] with
+      | stopped _     -> 0
+      | finished rows -> want_import files rows (first_missing (buffer rows) 0 0 0)
+
+let found_header := (
+  | no_header
+  | header_at u32
+)
+
+let own_header : bytes -> u32 -> found_header :=
+  | b i -> match get (b, i) with
+    | 0 -> no_header
+    | _ -> match equal_chunk b i "let env.module " 0 15 with
+      | true  -> header_at (i + 4)
+      | false -> own_header b (behind_line b i)
+
+// The row whose word stands first in the unit, and the place of this word. A row is as
+// env.core.num.(u8, u16)@PLACE@START.
+let first_missing : bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | rows i row place -> match get (rows, i) with
+    | 0 -> (row, place)
+    | _ -> (
+      let used  := byte_after rows i 64;
+      let end   := byte_after rows used 64 - 1;
+      let next  := line_end rows i + 1;
+      let here  := read_count (slice (literal rows) used end) 0 0;
+      let first := match i with
+        | 0 -> true
+        | _ -> here < place;
+      match first with
+        | true  -> first_missing rows next i   here
+        | false -> first_missing rows next row place
+    )
+
+let want_import : bytes -> u32 -> (u32, u32) -> u32 :=
+  | files rows (row, place) -> match length rows with
+    | 0 -> 0
+    | _ -> (
+      let end    := byte_after (buffer rows) row 64 - 1;
+      let line   := append (literal " let ") (slice rows row end);
+      let detail := cat (literal "E67@") (digits place) (append line (lf 0));
+      show_finding files detail
+    )
+
+// Show what a tool found, as E37@120 and a text, in the file that holds the place, and end
+// lyr. A finding without a place is one of the file that was asked for.
+let show_finding : bytes -> u32 -> u32 :=
+  | files finding -> match has_place (buffer finding) 0 with
+    | false -> (
+      let row := proof_row files 0;
+      rejected (load_word files row) (load_word files (row + 4)) finding
+    )
+    | true  -> (
+      let b     := buffer finding;
+      let at    := byte_after b 0 64;
+      let end   := digits_end b at;
+      let place := read_count (slice finding at end) 0 0;
+      let parts := joined_parts files;
+      let (row, start) := row_at files parts 0 0 place;
+      let source := load_word files (row + 4);
+      let texts  := texts_of source (load_word parts (row + 4));
+      let (shown, _) := place_in_file texts (line_starts (0, 0)) (place - start);
+      refuse_at (load_word files row) source (slice finding 0 at) shown
+        (slice finding end (length finding))
+    )
+
+let refuse_at : u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | path source code place text ->
+    fatal path source (cat code (digits place) text)
+
+// The row of the file that holds a place of the unit, and where this file starts there.
+let row_at : bytes -> bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | files parts row start place -> match load_word files (row + 12) with
+    | 0 -> (row, start)
+    | _ -> (
+      let end := part_end files parts row start;
+      match end < place with
+        | false -> (row, start)
+        | true  -> row_at files parts (row + 12) (end + 1) place
+    )
+
+// The rows of the checker about the names of the last file, each with its place there. A
+// row starts with a place in the unit and a tab, and the rows are in the order of these.
+let own_rows : proof -> u32 -> u32 :=
+  | (proof (files, unit)) answer -> match load_word files 12 with
+    | 0 -> answer
+    | _ -> (
+      let parts := joined_parts files;
+      let (row, start) := row_at files parts 0 0 (length unit);
+      let texts := texts_of (load_word files (row + 4)) (load_word parts (row + 4));
+      let rows  := rows_behind (buffer answer) 1 start (line_starts (0, 0)) texts;
+      append (literal "D") rows
+    )
+
+let rows_behind : bytes -> u32 -> u32 -> line_starts -> file_texts -> u32 :=
+  | b i start from texts -> match get (b, i) with
+    | 0 -> literal ""
+    | _ -> (
+      let end   := digits_end b i;
+      let next  := line_end b i + 1;
+      let place := read_count (slice (literal b) i end) 0 0;
+      match place < start with
+        | true  -> rows_behind b next start from texts
+        | false -> (
+          let (shown, line) := place_in_file texts from (place - start);
+          let later := rows_behind b next start line texts;
+          cat (digits shown) (slice (literal b) end next) later
+        )
+    )

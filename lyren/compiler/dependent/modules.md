@@ -1,13 +1,10 @@
 # Modules of proofs
 
-A dependent file imports others at its top, as [an S0 file does](../../build/packages.md#modules):
+A dependent file imports others at its top, as a file of the full dialect does:
 
 ```lyren
-let env.std.proof.path
-let env.std.proof.path.(symm)
-
-let env.core.path.(path)
 let env.core.universe.(type)
+let env.std.proof.(path, path.(symm))
 
 let back : ∀ {a : type 0} {x y : a} -> x = y -> y = x :=
   | h -> symm h
@@ -17,16 +14,23 @@ let around : ∀ {a : type 0} {x y : a} -> x = y -> x = x :=
 ```
 
 `lyr check` and `lyr types` find the files of the modules and their imports. An import of
-a module gives its name, here `path`, and one with a list gives the names in it. Only a
-`{pub}` declaration can be imported, and a sum gives its constructors too.
+a module gives its name, here `path`, and one with a list gives the names in it, here
+`symm`. A list can hold paths with lists of their own. A sum gives its constructors too.
 
-- **One unit.** The [linker](../../build/interfaces/) puts the modules in front of the file and
-  closes each with a header, `let env.module := env.std.proof.path`. The checker reads the
-  joined unit, so the kernel sees every definition of every module.
+- **One unit.** The [driver](../../cli/unit.lyr) puts the modules in front of the file, as
+  for a program of the full dialect. Each ends with a header,
+  `let env.module := env.std.proof.path`. The checker reads the joined unit, so the kernel
+  sees every definition of every module.
+- **Who may import.** `{pub}` gives a name to every module, `{super}`, `{package}` and
+  `{env.package.a}` to those below the module that they name, and no scope to none (E26).
+  See [chapter 18](../../.x/spec/18-interfaces.md) of the specification.
+- **Package.** `env.package` is the package of the file. A file outside every package
+  names the files beside it by `env` and their name, as in `let env.path.(symm)`.
 - **Words.** `nat`, `refl`, `elim`, `type` and the others come from the
   [modules of `env.core`](../../.x/spec/17-library.md#declared-words). The checker knows
-  them without a file, so such an import costs nothing. A word still works without one, and
-  `lyr fix --dependent FILE` writes the imports that a proof lacks.
+  them without a file, so such an import costs nothing. `lyr check` refuses a word
+  without one (E67), and `lyr fix --dependent FILE` writes the imports that a proof lacks.
+  A request to the checker itself does not ask for them.
 - **Scope.** A module sees its own names and those that it imports. The same name can
   mean something else in another one. A name that nothing brings is unknown (E32), and
   one that has a second meaning in its module is a duplicate (E33).
@@ -61,7 +65,7 @@ again, and the kernel does not.
 - **No header of your own.** A file that closes a module itself, as in
   `let env.module := NAME`, is refused (E26). So it cannot pass for an accepted one.
 
-[proofs.lyr](../../build/proofs.lyr) has this part of the driver. The checker gets the
+[proofs.lyr](../../cli/proofs.lyr) has this part of the driver. The checker gets the
 number of the accepted bytes in front of the unit, see [executable.lyr](executable.lyr).
 
 [modules.lyr](modules.lyr) keeps the names of one module at a time in the buckets of the

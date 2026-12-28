@@ -225,12 +225,12 @@ No native evaluation or replay verdict supplies evidence.
 
 | Method | n = 8 | n = 16 | n = 32 | k = n / k = n − 1 |
 | --- | --- | --- | --- | --- |
-| Explicit | 29 / 89 | 61 / 123 | 125 / 187 | K / E38 |
-| Double | 40 / 188 | 53 / 203 | 67 / 217 | K / E38 |
+| Explicit | 29 / 112 | 61 / 146 | 125 / 210 | K / E38 |
+| Double | 40 / 212 | 53 / 227 | 67 / 241 | K / E38 |
 | Reflect | 20 / 2030 | 22 / 2034 | 22 / 2034 | K / E37 at 8, E39 / E39 above |
 
 Sizes are UTF-8 bytes of the proof body / complete source, including
-helpers and comments in the second number. The [wide checker](../../lyren/compiler/dependent/README.md)
+imports, helpers and comments in the second number. The [wide checker](../../lyren/compiler/dependent/README.md)
 has room for up to 191,557 records and 200 nested levels. E39 leaves
 the claim undecided. A shorter body need not save space during conversion.
 These are source sizes, not measurements of peak arena usage.
