@@ -66,10 +66,11 @@ let place_bytes : bytes -> u32 -> u32 :=
     match value_kind v storage with
       | 1  -> 1
       | 2  -> scalar_bytes (value_second v storage)
-      | 24 -> scalar_bytes (value_second v storage)
+      | 24 -> float_bytes (value_second v storage)
       | _  -> 0
   )
 
+// The size of any other width is unsupported here.
 let scalar_bytes : u32 -> u32 :=
   | word -> match word_bits word with
     | 8   -> 1
@@ -77,10 +78,13 @@ let scalar_bytes : u32 -> u32 :=
     | 32  -> 4
     | 64  -> 8
     | 128 -> 16
-    | _   -> match word % fast_format with
-      | 58 -> 4
-      | 59 -> 8
-      | _  -> 0
+    | _   -> 0
+
+let float_bytes : u32 -> u32 :=
+  | word -> match word % fast_format with
+    | 58 -> 4
+    | 59 -> 8
+    | _  -> 0
 
 // An address grants nothing, so a pointer that ended still tells its own.
 let tell_address : bytes -> bytes -> u32 -> u32 -> u32 :=
@@ -181,20 +185,20 @@ let map_pointer : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
       | false -> pointer_at v pointer (address_operand v word_u64 at given) at
   )
 
-// The new pointer reads the place, so it needs one that no access ended. A write through
-// the old one ends it, as it ends any pointer that only reads.
+// The conversion is safe and touches no storage, so it asks nothing of the place or of the
+// old pointer. The new one lies below that, so an access through it stops where the place
+// or the old pointer has ended, and a write through the old one ends it.
 let narrow_pointer : bytes -> bytes -> u32 -> u32 -> u32 :=
   | b v argument at -> (
     let pointer := evaluate b v argument take_consume;
     let (start, apart) := pointer_parts v pointer at;
-    let storage := match run_halted v with
-      | true  -> 0
-      | false -> value_first v start;
-    let made := match true with
-      | _ when run_halted v -> 0
-      | _ when opposite (admits_access v start storage false at) -> 0
-      | _ -> new_node v (value_pointer + reads_only * 256) storage start at;
     match run_halted v with
       | true  -> 0
-      | false -> moved_to v made apart at
+      | false -> (
+        let word := value_pointer + reads_only * 256;
+        let made := new_node v word (value_first v start) start at;
+        match made with
+          | 0 -> 0
+          | _ -> moved_to v made apart at
+      )
   )

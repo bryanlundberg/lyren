@@ -57,8 +57,10 @@ This run gives `value 7`. With `let y := x;` before the write it stops as
   other valid. The start of the place gives the old pointer back. The transform of
   `ptr.map_address` runs once, before the range is checked.
   [MEM.ADDR](../.x/tests/ownership/pointers/ranges.lyr) shows these.
-- **Narrowing.** `ptr.as_const p` reads through `p` and makes an origin below it that
-  only reads. A later write through `p` ends it, as a write ends every pointer that reads.
+- **Narrowing.** `ptr.as_const p` makes an origin below `p` that only reads. It is safe
+  and touches no storage, so it never stops a run, also where `p` has ended. An access
+  through the new pointer stops then. A later write through `p` ends the new pointer, as a
+  write ends every pointer that reads.
 - **The boundary.** `with unsafe (e)` runs `e` as it is, and
   `let _ := with unsafe;` changes nothing for the rest of its sequence. Every
   access is checked, inside the boundary too.
