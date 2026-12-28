@@ -1,0 +1,359 @@
+// Let a value go down to where it is read, if fewer ways lead there. A loop computes some
+// values in each turn that only the way out of it reads, or a way that hardly ever comes.
+//
+// All readers of the value stand in block t or below it, and one way of a switch leads there.
+// So t runs no more often than the block of the value, as long as no loop begins between the
+// two. The value then stands at the start of t. What it reads comes from above, and can go
+// down with it if nothing else reads that.
+//
+// Only what computes a value and cannot trap goes, see `movement`. hoist.lyr calls this when it
+// is done with its own moves. A value that it has moved stays there.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes, get, put)
+let env.package.graph.places
+
+let env.package.graph.cells
+
+let env.package.graph.words
+
+let env.package.graph.code
+
+let env.package.graph.flow
+
+let env.package.graph.stand
+
+let env.package.graph.regroup
+
+let env.package.graph.spread
+
+// The first value (plus one) that goes to each block, in two bytes for each. They stand
+// behind the rows of spread.lyr, since they also have to stay until the function is written.
+// hoist_next of stand.lyr has the others.
+let heads := spread.stop
+
+// The lowest block (plus one) with all readers of a value, in two bytes for each value, how
+// many edges lead to a block, in one byte for each, and how many steps up are left. These
+// 45,060 bytes are the start of the scratch tables of hoist.lyr, which is done with them.
+let {pub} readers := heads + 2 * places.block_room
+
+let edges_in      := readers + 2 * places.value_room
+
+let steps         := edges_in + places.block_room
+
+// Each read and each value can go up a long chain of blocks. With no step left, the values
+// that are still to come stay.
+let most_steps := 65536
+
+// Whether an instruction only computes a value, and from which two. One with a single operand
+// has it twice. Those that act or may trap stay. So do literals, which move only with their
+// users.
+let {pub} movement := (
+  | stays
+  | moves (u32, u32)
+)
+
+let {pub} movement_at : bytes -> u32 -> movement :=
+  | b at -> match code.form b at with
+    | words.pair   -> match code.operation b at - 4 < 4 with
+      | true  -> stays
+      | false -> two_operands b at
+    | words.single -> one_operand b at
+    | words.on_floats -> total_on_floats b at (code.operation b at)
+    | _               -> stays
+
+let total_on_floats : bytes -> u32 -> u32 -> movement :=
+  | b at op -> match words.can_miss op with
+    | true  -> stays
+    | false -> match words.taken op with
+      | 1 -> one_operand b at
+      | _ -> two_operands b at
+
+let one_operand : bytes -> u32 -> movement :=
+  | b at -> moves (cells.load b (at + 2), cells.load b (at + 2))
+
+let two_operands : bytes -> u32 -> movement :=
+  | b at -> moves (cells.load b (at + 2), cells.load b (at + 4))
+
+// The edges that lead to a block. A loop begins at a block that dominates one of them.
+let arrival := (
+  | no_edge
+  | one_edge
+  | many_edges
+  | loop_edge
+)
+
+let arrival_at : bytes -> u32 -> arrival :=
+  | b n -> match get (b, edges_in + n) with
+    | 0 -> no_edge
+    | 1 -> one_edge
+    | 2 -> many_edges
+    | _ -> loop_edge
+
+let set_arrival : bytes -> u32 -> arrival -> u32 :=
+  | b n edges -> (
+    let kind := match edges with
+      | no_edge    -> 0
+      | one_edge   -> 1
+      | many_edges -> 2
+      | loop_edge  -> 3;
+    put (b, edges_in + n, kind)
+  )
+
+// Return how many values go. If hoist.lyr has moved none, its tables are not ready.
+let {pub} function : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b reached count values moved -> match reached < 3 with
+    | true  -> 0
+    | false -> (
+      let _ := cells.clear b heads   (heads   + 2 * count);
+      let _ := cells.clear b readers (readers + 2 * values);
+      let _ := cells.clear b edges_in (edges_in + count + count % 2);
+      let _ := match moved with
+        | 0 -> (
+          let _ := cells.clear b stand.hoist_head (stand.hoist_head + 2 * count);
+          cells.clear b stand.hoist_dest (stand.hoist_dest + 2 * values)
+        )
+        | _ -> 0;
+      let _ := cells.store4 b steps most_steps;
+      match count_edges b reached 0 0 with
+        | 0 -> blocks b reached reached 0
+        | _ -> 0
+    )
+
+// Return how many edges go back to a block that does not dominate their own. Such a loop has
+// more than one entry and no block that says where it begins, so its function stays.
+let count_edges : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b reached k back -> match k with
+    | _ when k = reached -> back
+    | _ -> (
+      let n := flow.nth b reached k;
+      let (way, left) := stand.edges b n;
+      edges_from b n way left back |> count_edges b reached (k + 1)
+    )
+
+let edges_from : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b n way left back -> match left with
+    | 0 -> back
+    | _ -> (
+      let to   := cells.load b way;
+      let more := match flow.dominates b to n with
+        | true  -> (
+          let _ := set_arrival b to loop_edge;
+          0
+        )
+        | false -> edge_down b n to;
+      let (following, rest) := code.next_edge b way left;
+      edges_from b n following rest (back + more)
+    )
+
+let edge_down : bytes -> u32 -> u32 -> u32 :=
+  | b n to -> match flow.order b n < flow.order b to with
+    | true  -> 1
+    | false -> (
+      let _ := match arrival_at b to with
+        | no_edge    -> set_arrival b to one_edge
+        | one_edge   -> set_arrival b to many_edges
+        | many_edges -> 0
+        | loop_edge  -> 0;
+      0
+    )
+
+// From the last block of the order up, so all readers of a value come before it. In a block
+// the instructions that stay read first, and then the others from the last value up.
+let blocks : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b reached left found -> match left with
+    | 0 -> found
+    | _ -> (
+      let n     := flow.nth b reached (left - 1);
+      let list  := flow.start b n;
+      let first := flow.first_value b n + cells.load b list;
+      let last  := flow.ending b n;
+      let _     := at_ending b n last;
+      let stop  := staying b n (code.after_list b list) last first;
+      going b n first stop found |> blocks b reached (left - 1)
+    )
+
+let at_ending : bytes -> u32 -> u32 -> u32 :=
+  | b n last -> (
+    let (one, from, stop) := code.last_operands b last;
+    let _ := read_one b n one;
+    let _ := read_all b n from stop;
+    let (way, left) := code.first_edge b last;
+    at_edges b n way left
+  )
+
+let at_edges : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b n way left -> match left with
+    | 0 -> 0
+    | _ -> (
+      let (following, rest) := code.next_edge b way left;
+      let _ := code.after_edge b way |> read_all b n (way + 4);
+      at_edges b n following rest
+    )
+
+// Return the value behind the last one of the block.
+let staying : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b n at last v -> match at with
+    | _ when at = last -> v
+    | _ -> (
+      let _ := match can_go b at v with
+        | true  -> 0
+        | false -> operands b (stands b n v at) at v;
+      staying b n (code.after b at) last (v + code.defined b at)
+    )
+
+let can_go : bytes -> u32 -> u32 -> bool :=
+  | b at v -> match movement_at b at with
+    | stays   -> false
+    | moves _ -> match cells.load b (stand.hoist_dest + 2 * v) with
+      | 0 -> stand.mark_of b at = 0
+      | _ -> false
+
+// The block where the new code has an instruction that does not go down.
+let stands : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b n v at -> match movement_at b at with
+    | stays   -> n
+    | moves _ -> match cells.load b (stand.hoist_dest + 2 * v) with
+      | 0  -> n
+      | to -> to - 1
+
+// An instruction reads its operands in this block. One of spread.lyr reads others as well.
+let operands : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b n at v -> (
+    let (one, from, stop) := code.operands b at;
+    let _ := read_one b n one;
+    let _ := read_all b n from stop;
+    match spread.is_marked b at with
+      | false -> 0
+      | true  -> (
+        let (x, y, front) := spread.parts b v;
+        let _ := takes b n x;
+        takes b front y
+      )
+  )
+
+let read_one : bytes -> u32 -> u32 -> u32 :=
+  | b n place -> match place with
+    | 0 -> 0
+    | _ -> cells.load b place |> takes b n
+
+let read_all : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b n at stop -> match at with
+    | _ when at = stop -> 0
+    | _ -> (
+      let _ := cells.load b at |> takes b n;
+      read_all b n (at + 2) stop
+    )
+
+// Where a value is read: nowhere yet, or in a block and in those below it.
+let reading := (
+  | unread
+  | under u32
+)
+
+let reading_of : bytes -> u32 -> reading :=
+  | b v -> match cells.load b (readers + 2 * v) with
+    | 0   -> unread
+    | low -> under (low - 1)
+
+let takes : bytes -> u32 -> u32 -> u32 :=
+  | b n v -> (
+    let over := match reading_of b v with
+      | unread    -> n
+      | under low -> above_both b low n;
+    cells.store b (readers + 2 * v) (over + 1)
+  )
+
+let above_both : bytes -> u32 -> u32 -> u32 :=
+  | b over n -> match flow.dominates b over n with
+    | true  -> over
+    | false -> match goes_up b with
+      | true  -> above_both b (flow.parent b over) n
+      | false -> over
+
+let goes_up : bytes -> bool :=
+  | b -> match cells.load4 b steps with
+    | 0    -> false
+    | left -> (
+      let _ := cells.store4 b steps (left - 1);
+      true
+    )
+
+// Where a value goes: it stays at home, or to the start of a block below.
+let goal := (
+  | home
+  | below u32
+)
+
+let going : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b n first v found -> match v with
+    | _ when v = first -> found
+    | _ -> (
+      let w    := v - 1;
+      let at   := stand.definition b w;
+      let more := match can_go b at w with
+        | false -> 0
+        | true  -> match goal_of b n w with
+          | home     -> (
+            let _ := operands b n at w;
+            0
+          )
+          | below to -> (
+            let _ := operands b to at w;
+            go b w to
+          );
+      going b n first w (found + more)
+    )
+
+let goal_of : bytes -> u32 -> u32 -> goal :=
+  | b n v -> match reading_of b v with
+    | unread    -> home
+    | under low -> lowest b n low home
+
+// Climb from block t to n. The lowest block that one way of a switch leads to is the best
+// one, since the fewest ways come there, but none inside of a loop that n is not in.
+let lowest : bytes -> u32 -> u32 -> goal -> goal :=
+  | b n t best -> match t = n with
+    | true  -> match cells.load4 b steps with
+      | 0 -> home
+      | _ -> best
+    | false -> match goes_up b with
+      | false -> home
+      | true  -> better b t best |> lowest b n (flow.parent b t)
+
+let better : bytes -> u32 -> goal -> goal :=
+  | b t best -> match arrival_at b t with
+    | loop_edge  -> home
+    | many_edges -> best
+    | no_edge    -> best
+    | one_edge   -> match best with
+      | below _ -> best
+      | home    -> behind_switch b t
+
+let behind_switch : bytes -> u32 -> goal :=
+  | b t -> match flow.parent b t |> has_ways b with
+    | true  -> below t
+    | false -> home
+
+let has_ways : bytes -> u32 -> bool :=
+  | b n -> (
+    let (_, left) := stand.edges b n;
+    1 < left
+  )
+
+// Values come here from the last one up, so each goes in front of those before it.
+let go : bytes -> u32 -> u32 -> u32 :=
+  | b v to -> (
+    let _ := stand.mark_hoists b;
+    let _ := cells.store b (stand.hoist_dest + 2 * v) (to + 1);
+    let _ := cells.load b (heads + 2 * to) |> cells.store b (stand.hoist_next + 2 * v);
+    let _ := cells.store b (heads + 2 * to) (v + 1);
+    let _ := put (b, flow.start b to |> stand.settled_at b, regroup.with_start);
+    1
+  )
+
+// The first value (plus one) that comes to the start of block n, or 0.
+let {pub} brought_to : bytes -> u32 -> u32 :=
+  | b n -> match (flow.start b n |> stand.mark_of b) = regroup.with_start with
+    | true  -> cells.load b (heads + 2 * n)
+    | false -> 0
