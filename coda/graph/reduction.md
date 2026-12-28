@@ -150,3 +150,26 @@ whole, and its base the outer one.
 
 On Apple M5 heapsort takes 7.0 % fewer instructions, fannkuch-redux 6.4 % and spectral-norm
 2.0 %. The cycles stay the same within what two runs differ by.
+
+## A value that few ways read
+
+A loop often computes what only the way out of it reads, such as the halves of a sum of 64
+bits, or what only a way reads that hardly ever comes. After its other moves `hoist` lets
+such a value go down, see [sink.lyr](sink.lyr):
+
+```text
+block 1 (i)                       block 1 (i)
+  s = i * 31                        switch i < n: 1 else 2
+  switch i < n: 1 else 2          block 2
+block 2                             s = i * 31
+  return s                          return s
+```
+
+All readers of the value have to stand in the new block or below it, and one way of a
+switch leads there. Of several such blocks it is the lowest, where the fewest ways come. No
+loop may begin between the old place and the new one, and a function with a loop that has two
+entries stays as it is. So the value is computed no more often than before. What only this value reads goes with it. An instruction
+that can trap stays, and so do loads and calls.
+
+On Apple M5 spectral-norm takes 13.0 % fewer instructions, sieve 6.2 %, a hash of 256 bytes
+3.1 %, fannkuch-redux 2.0 % and nbody 0.6 %. binary-trees and mandelbrot stay within 0.2 %.
