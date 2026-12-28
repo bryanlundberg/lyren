@@ -17,11 +17,10 @@ The [reader](../../../../coda/graph/text.lyr) matches required field names
 as it reads. A different valid name gives P4 at the next token. An invalid
 letter gives P2 at that byte even after a mismatch.
 
-For [scalar types](../../../../coda/graph/types.lyr) the first two bytes
-select a candidate. A short name such as `i3`, a wrong digit as in `i34`
-and a longer name such as `f64x` all give P8 at the next token. An invalid
-byte still gives P2 at that byte, even if the reader has already ruled
-out every type, as in `j32A` and `f9_!`.
+For [scalar types](../../../../coda/graph/types.lyr) the first two bytes select a
+candidate. A short name such as `i3`, a wrong digit as in `i34` and a longer name such
+as `f64x` all give P8 at the next token. An invalid byte still gives P2 at that byte,
+even if the reader has already ruled out every type, as in `j32A` and `f9_!`.
 
 Three unknown operations start in the same [table slots](../../../../coda/graph/words.lyr)
 as known ones. `consacd` shares the first four bytes of `const`, and
@@ -31,59 +30,52 @@ The [atomic case](atomic_cases.txt) checks the middle too, since
 
 For the module `limit`, EDIT is a request to [limits.lyr](limits.lyr), which writes a
 module of that size. Each limit has a line for the largest module that fits and one for
-the next larger one. A tool also refuses a module that could spend its budget, so rows of
-a few thousand blocks have such lines too. The same program writes a byte behind a module
-that a line of a table cannot hold. For the module `apart`, EDIT is the number of
+the next larger one. A tool also refuses a module that could spend its budget, so rows
+of a few thousand blocks have such lines too. The same program writes a byte behind a
+module that a line of a table cannot hold. For the module `apart`, EDIT is the number of
 functions that [apart.lyr](apart.lyr) writes. Their loads take turns at many addresses,
-and a pass that looks for each one among the last accesses spends its budget before it has
-an answer. For the module `stretched`, [stretched.lyr](stretched.lyr) writes sums and
-bytes far behind the start of a function, at both sides of the most that a pass takes. It
-also writes a function with so many values that a pass with tables behind its room would
-change what `dead` knows about other functions, and `~ TEXT` asks for a module that still
-has TEXT.
-With a `q` before the number, each function has 4,095 divisions on one
-branch and 4,096 remainders on the other. All divisions, including one in
-the entry block, have the same hash. The first lookup must discard the
-whole sibling branch once and keep the entry quotient for the last lookup.
-With an `i` the number counts block inputs after the entry. Each receives
-the preceding value or the original one, and a loop may give it back to
-itself. A scan of the whole function per change runs out of steps at 3,200.
-With a `j` the number counts functions. All 3,000 inputs in each chain
-also feed a final block. Its list starts with 1,024 copies of the original
-value. Checking those copies on every visit runs out of steps at `j8`.
-Keeping one copy lets [the pass](../../../../coda/graph/inputs.lyr) drop
-all 3,001 inputs in each function.
-With an `r` the last input changes first. Each preceding input then
-gets itself back on one edge and its predecessor on the other. At
-`r4094` the entry and exit bring the function to the limit of 4,096
-blocks. Moving the uses of inputs that already have replacements or
-following the chain again on every edge spends the budget. Only the
-first block after the entry should gain a literal.
-With an `s` the number counts functions of 63 blocks, the most that
-take the [quick dominator search](../../../../coda/graph/flow.lyr).
-The first 62 blocks form a path to a switch. Its 1,024 cases alternate
-between blocks 2 and 3 and the default also goes to 3. The two targets
-need just two climbs of the path per search. In `s240` the verifier
-keeps the blocks for `report fold`. Nothing folds, so all 4,354 cells
-of each function stay.
-With an `n` that many functions hand on 128 inputs, each to the next one in three
-calls. All of them are 7 in the end, which [given](../../../../coda/graph/given.lyr) finds
-as long as its table has room for each input of a call: with `n171` and not with `n172`.
-The second table has a row for each input and ends between `n256` and `n257`.
-With a `c`, `f0` calls a function with one literal and that many charges. Up to 128
-instructions of this kind go where the call was.
-With an `l`, `f1` has that many literals and gets one more from its only call. A pass has
-places for 7,900 numbers, and `given` needs one for each input that it drops. Without places
-of its own the sum in `l7900` came out as 7,901.
-With a `b`, `f0` calls three functions once each, of that many blocks, of 32 and of 3. With
-`b60` the function around the calls gets 96 blocks. With one more the largest stays.
-With an `o`, so many functions have 10,000 charges each and call a small one of their own.
-[move](../../../../coda/graph/tails.md#what-a-move-costs) writes 30 of them. Behind `share`
-less of the request is left, and it writes 10. Behind ten other passes it stops after 12 of
-16 functions.
-With an `h` the number counts calls of `f1`, each with 128 of 3,000 literals. All literals
-have one hash in the [table of constants](../../../../coda/graph/locals.lyr). In `h100` a
-search without a bound spends the steps of `compile`.
+and a pass that looks for each one among the last accesses spends its budget before it
+has an answer. For the module `stretched`, [stretched.lyr](stretched.lyr) writes sums
+and bytes far behind the start of a function, at both sides of the most that a pass
+takes. It also writes a function with so many values that a pass with tables behind its
+room would change what `dead` knows about other functions, and `~ TEXT` asks for a
+module that still has TEXT. With a `q` before the number, each function has 4,095
+divisions on one branch and 4,096 remainders on the other. All divisions, including one
+in the entry block, have the same hash. The first lookup must discard the whole sibling
+branch once and keep the entry quotient for the last lookup. With an `i` the number
+counts block inputs after the entry. Each receives the preceding value or the original
+one, and a loop may give it back to itself. A scan of the whole function per change runs
+out of steps at 3,200. With a `j` the number counts functions. All 3,000 inputs in each
+chain also feed a final block. Its list starts with 1,024 copies of the original value.
+Checking those copies on every visit runs out of steps at `j8`. Keeping one copy lets
+[the pass](../../../../coda/graph/inputs.lyr) drop all 3,001 inputs in each function.
+With an `r` the last input changes first. Each preceding input then gets itself back on
+one edge and its predecessor on the other. At `r4094` the entry and exit bring the
+function to the limit of 4,096 blocks. Moving the uses of inputs that already have
+replacements or following the chain again on every edge spends the budget. Only the
+first block after the entry should gain a literal. With an `s` the number counts
+functions of 63 blocks, the most that take the [quick dominator
+search](../../../../coda/graph/flow.lyr). The first 62 blocks form a path to a switch.
+Its 1,024 cases alternate between blocks 2 and 3 and the default also goes to 3. The two
+targets need just two climbs of the path per search. In `s240` the verifier keeps the
+blocks for `report fold`. Nothing folds, so all 4,354 cells of each function stay. With
+an `n` that many functions hand on 128 inputs, each to the next one in three calls. All
+of them are 7 in the end, which [given](../../../../coda/graph/given.lyr) finds as long
+as its table has room for each input of a call: with `n171` and not with `n172`. The
+second table has a row for each input and ends between `n256` and `n257`. With a `c`,
+`f0` calls a function with one literal and that many charges. Up to 128 instructions of
+this kind go where the call was. With an `l`, `f1` has that many literals and gets one
+more from its only call. A pass has places for 7,900 numbers, and `given` needs one for
+each input that it drops. Without places of its own the sum in `l7900` came out as
+7,901. With a `b`, `f0` calls three functions once each, of that many blocks, of 32 and
+of 3. With `b60` the function around the calls gets 96 blocks. With one more the largest
+stays. With an `o`, so many functions have 10,000 charges each and call a small one of
+their own. [move](../../../../coda/graph/tails.md#what-a-move-costs) writes 30 of them.
+Behind `share` less of the request is left, and it writes 10. Behind ten other passes it
+stops after 12 of 16 functions. With an `h` the number counts calls of `f1`, each with
+128 of 3,000 literals. All literals have one hash in the [table of
+constants](../../../../coda/graph/locals.lyr). In `h100` a search without a bound spends
+the steps of `compile`.
 
 | Module | Shows |
 | --- | --- |
@@ -179,43 +171,36 @@ search without a bound spends the steps of `compile`.
 | [deep](modules/deep.json), [long](modules/long.json) | Many open calls, and more output than a buffer holds |
 | [unknown](modules/unknown.json) | An instruction that does not exist |
 
-A refusal tells little unless the same module without the fault is valid,
-so each module has a line of its own with `-`. To see whether the suite
-notices a wrong rule, change one in [check.lyr](../../../../coda/graph/check.lyr)
-or [flow.lyr](../../../../coda/graph/flow.lyr) and run it again. A line has to
-fail.
+A refusal tells little unless the same module without the fault is valid, so each module
+has a line of its own with `-`. To see whether the suite notices a wrong rule, change
+one in [check.lyr](../../../../coda/graph/check.lyr) or
+[flow.lyr](../../../../coda/graph/flow.lyr) and run it again. A line has to fail.
 
-[paths.lyr](paths.lyr) holds the dominators to their definition. It makes 300
-random graphs of up to 31 blocks, many of them with loops that have several
-entries. For each pair of blocks it looks for a way from the entry to the one
-without the other. It shares no code with
-[dominators.lyr](../../../../coda/graph/dominators.lyr) and the quick search in
-[flow.lyr](../../../../coda/graph/flow.lyr), and holds both to it.
-It also checks the exact order of a fork with a shared successor and an
-unreachable block. Reversing two edges puts the shared successor inside
-or outside another subtree in postorder. Both searches must put the
-subtree back together and give the same order in either case.
-In `two_entries` the walk sees the back edge from 3 to 2 before the
-edge from 0 to 3. The quick search has to use the latter first to
-see that 1 does not dominate 2. In `crowded` the only way out of the
-entry leads to block 1. Every other block has a switch with 496 cases
-and a default. All 61 children of 1 must have weight one. The word
-behind the 32 KiB of visits must survive all 30,814 switch edges.
-The general search can use the depth-first tree if every edge it
-follows starts in the subtree of its target's parent. One graph sends
-control to a finished sibling while that parent is still open.
-Two more reach the limit of 4,096 blocks. The entry leads to block 1
-of a cycle through 4,095 blocks. An extra edge from the entry straight
-to block 4,095 changes its immediate dominator from 4,094 to 0 and
-reduces the subtree of block 1 by one. The walk sees this edge last.
-Repeated edges contribute the same predecessor. The verifier still
-checks each argument. In [same_target_unseen](cases.txt) the second
-case supplies a value from a sibling block and must give G1.
+[paths.lyr](paths.lyr) holds the dominators to their definition. It makes 300 random
+graphs of up to 31 blocks, many of them with loops that have several entries. For each
+pair of blocks it looks for a way from the entry to the one without the other. It shares
+no code with [dominators.lyr](../../../../coda/graph/dominators.lyr) and the quick
+search in [flow.lyr](../../../../coda/graph/flow.lyr), and holds both to it. It also
+checks the exact order of a fork with a shared successor and an unreachable block.
+Reversing two edges puts the shared successor inside or outside another subtree in
+postorder. Both searches must put the subtree back together and give the same order in
+either case. In `two_entries` the walk sees the back edge from 3 to 2 before the edge
+from 0 to 3. The quick search has to use the latter first to see that 1 does not
+dominate 2. In `crowded` the only way out of the entry leads to block 1. Every other
+block has a switch with 496 cases and a default. All 61 children of 1 must have weight
+one. The word behind the 32 KiB of visits must survive all 30,814 switch edges. The
+general search can use the depth-first tree if every edge it follows starts in the
+subtree of its target's parent. One graph sends control to a finished sibling while that
+parent is still open. Two more reach the limit of 4,096 blocks. The entry leads to block
+1 of a cycle through 4,095 blocks. An extra edge from the entry straight to block 4,095
+changes its immediate dominator from 4,094 to 0 and reduces the subtree of block 1 by
+one. The walk sees this edge last. Repeated edges contribute the same predecessor. The
+verifier still checks each argument. In [same_target_unseen](cases.txt) the second case
+supplies a value from a sibling block and must give G1.
 
 [compile.txt](compile.txt) has the same form for the
-[compiler](../../../../coda/graph/README.md#compile-a-module). It also refuses
-what the verifier refuses, and says so before it says that a module is
-unsupported.
+[compiler](../../../../coda/graph/README.md#compile-a-module). It also refuses what the
+verifier refuses, and says so before it says that a module is unsupported.
 
 ## Operand places
 
@@ -229,21 +214,19 @@ their last lists.
 
 ## Runs
 
-[Suite 51](runs.lyr) reads [runs.txt](runs.txt). Each line is
-`NAME | MODULE | REQUEST | ANSWER`, a
-[request](../../../../coda/graph/README.md#run-a-module) to the interpreter and
-the whole answer. The answers were worked out from the rules by hand,
-including the fuel: `sum 5` takes two transitions before its loop, five in
-each round and two after it.
+[Suite 51](runs.lyr) reads [runs.txt](runs.txt). Each line is `NAME | MODULE | REQUEST |
+ANSWER`, a [request](../../../../coda/graph/README.md#run-a-module) to the interpreter
+and the whole answer. The answers were worked out from the rules by hand, including the
+fuel: `sum 5` takes two transitions before its loop, five in each round and two after
+it.
 
 The lines of [actions.txt](actions.txt) have the same form. Their modules have
-[actions](../../../../coda/graph/README.md#actions) and run in both the
-interpreter and the WebAssembly engine, except requests with a budget of their
-own (whose compiled modules use the default budget).
-[Suite 64](../machine/README.md#programs) starts them as programs. A
-request there can end with `< TEXT` for what the module reads, and then
-with `> TEXT` for what it writes. An answer has a second line behind `; ` if
-the module spent units:
+[actions](../../../../coda/graph/README.md#actions) and run in both the interpreter and
+the WebAssembly engine, except requests with a budget of their own (whose compiled
+modules use the default budget). [Suite 64](../machine/README.md#programs) starts them
+as programs. A request there can end with `< TEXT` for what the module reads, and then
+with `> TEXT` for what it writes. An answer has a second line behind `; ` if the module
+spent units:
 
 ```text
 pay_exact | effects | 100/40 pay 3 > ABC | return 3; spent 40
@@ -265,13 +248,12 @@ After a trap all 65,536 are the old ones. Its addresses and counts are drawn, an
 an end of the memory. The suite also builds it with a copy that overwrites bytes before it
 reads them, and it has to notice that.
 
-Those of [data.txt](data.txt) read the [start
-data](../../../../coda/graph/data.md) of [data](modules/data.json),
-[scattered](modules/scattered.json) and [byte_sum](modules/byte_sum.json) and go
-all of these ways, too. The suite also gives the interpreter the longest segment that it can
-keep and one with a byte more. The programs for [Linux](../linux/README.md) and
-[macOS](../machine/README.md) have start data as well, and the one for a
-[board](../board/README.md) is refused.
+Those of [data.txt](data.txt) read the [start data](../../../../coda/graph/data.md) of
+[data](modules/data.json), [scattered](modules/scattered.json) and
+[byte_sum](modules/byte_sum.json) and go all of these ways, too. The suite also gives
+the interpreter the longest segment that it can keep and one with a byte more. The
+programs for [Linux](../linux/README.md) and [macOS](../machine/README.md) have start
+data as well, and the one for a [board](../board/README.md) is refused.
 
 Those of [floats.txt](floats.txt) compute with [floats](../../../../coda/graph/floats.md). They
 go the ways of flat.txt, also after the passes. The engine sets the sign of each NaN that it
@@ -350,12 +332,11 @@ types of words, [host_floats](modules/host_floats.json) those of floats and
 [spans](modules/spans.json) both sides of the end of a range. The engine has no
 host that goes on after a trap of an export, so no line shows that the call around it ends.
 
-[numbers.json](numbers.json) has 532 results of the operations. They come
-from Python, whose integers have no width, and cover the smallest and the
-largest numbers, shifts by the width and halves with a carry.
-[numbers.lyr](numbers.lyr) computes each row with the code that the
-interpreter uses. Suite 3 starts it, and once more with one changed result, a
-row that the program has to name.
+[numbers.json](numbers.json) has 532 results of the operations. They come from Python,
+whose integers have no width, and cover the smallest and the largest numbers, shifts by
+the width and halves with a carry. [numbers.lyr](numbers.lyr) computes each row with the
+code that the interpreter uses. Suite 3 starts it, and once more with one changed
+result, a row that the program has to name.
 
 [floats.json](floats.json) has 464 results of the arithmetic on
 [binary32 and binary64](../../../../coda/graph/floats.lyr), and
@@ -366,11 +347,10 @@ subnormal numbers, both ends of each exponent, signed zeros, NaNs with other bit
 last number on each side that a word can hold. [floats.lyr](floats.lyr) computes each row,
 and suite 3 starts it as it does for the numbers.
 
-An answer that is a result or a trap also has to come from WebAssembly. The
-suite compiles the module and runs it in the
-[engine of the Wasm suite](../../wasm/README.md#execution-in-the-reference-engine),
-which shares no code with Coda. A line may have a fifth part for what this
-way answers instead:
+An answer that is a result or a trap also has to come from WebAssembly. The suite
+compiles the module and runs it in the [engine of the Wasm
+suite](../../wasm/README.md#execution-in-the-reference-engine), which shares no code
+with Coda. A line may have a fifth part for what this way answers instead:
 
 | Fifth part | Meaning |
 | --- | --- |
@@ -396,14 +376,13 @@ collisions and for a memory that leaves no page for the scratch bytes. The lines
 
 ## Passes
 
-[scaled.txt](scaled.txt) is shared with [suite 66](../../requests/README.md).
-Each row gives a name, divisor, threshold, proposed product modulo 2^32 and
-decision for the unsigned comparison `x / n < k`. Suite 52 requires the
-exact output of `fold dead`. Only `apply` may replace the division with
-`x < k * n`. Each module runs before and after at 0, 2, 13, 14 and the last
-three words. At 2 the unguarded proposal for every refused row returns 0.
-The original traps for `zero` and returns 1 for `overflow`.
-See [#3987](https://github.com/ubugeeei-prod/lyren/issues/3987).
+[scaled.txt](scaled.txt) is shared with [suite 66](../../requests/README.md). Each row
+gives a name, divisor, threshold, proposed product modulo 2^32 and decision for the
+unsigned comparison `x / n < k`. Suite 52 requires the exact output of `fold dead`. Only
+`apply` may replace the division with `x < k * n`. Each module runs before and after at
+0, 2, 13, 14 and the last three words. At 2 the unguarded proposal for every refused row
+returns 0. The original traps for `zero` and returns 1 for `overflow`. See
+[#3987](https://github.com/ubugeeei-prod/lyren/issues/3987).
 
 Each line of [passes.txt](passes.txt) in [suite 52](passes.lyr) gives the
 [optimizer](../../../../coda/graph/README.md#optimize-a-module) a module and a
@@ -523,47 +502,42 @@ numbers. The first and the last use the longest order of all passes:
   references.txt, atomics.txt, threads.txt, vectors.txt and features.txt that ends has to
   give the same output again, and to spend the same units.
   So `fold` has to agree with all 532 results of numbers.json.
-- [sweep.lyr](sweep.lyr) writes a function for each operation. It compares the
-  operation on a literal, which a rule can change, with the operation on an
-  input of the same value. It goes through all 8-bit numbers x, with eight
-  numbers on either side, for both types. For addition and subtraction it
-  also undoes each offset and compares with a second copy of x that travels
-  around the loop. [sweep.txt](sweep.txt) has the runs.
-  In its last line an input differs from its literal, so that run has to
-  find a difference.
+- [sweep.lyr](sweep.lyr) writes a function for each operation. It compares the operation
+  on a literal, which a rule can change, with the operation on an input of the same
+  value. It goes through all 8-bit numbers x, with eight numbers on either side, for
+  both types. For addition and subtraction it also undoes each offset and compares with
+  a second copy of x that travels around the loop. [sweep.txt](sweep.txt) has the runs.
+  In its last line an input differs from its literal, so that run has to find a
+  difference.
 - Each generated module runs before and after.
 
-[bounds.lyr](bounds.lyr) holds the
-[bounds](../../../../coda/graph/bounds.lyr) of results and inputs to what the
-operations compute. For each operation it takes all pairs of bounds with ends
-from a list of ten numbers, and all numbers of the list between them. It
-finds bounds that leave out a number, not those that are wider than they
-have to be. What takes the place of an operation has to be its result.
+[bounds.lyr](bounds.lyr) holds the [bounds](../../../../coda/graph/bounds.lyr) of
+results and inputs to what the operations compute. For each operation it takes all pairs
+of bounds with ends from a list of ten numbers, and all numbers of the list between
+them. It finds bounds that leave out a number, not those that are wider than they have
+to be. What takes the place of an operation has to be its result.
 
-[kept.lyr](kept.lyr) reads [calls](modules/calls.json) with a 66-byte
-limit on functions whose blocks the verifier can save. It restores `even`
-at a different address. At exactly 66 bytes, `odd` must stay off the
-[shelf](../../../../coda/graph/files.md). A second run makes `odd`
-return a missing value and checks the refusal. The first run also puts
-the blocks of 48 functions on the shelf, which has no room for all of them,
-and compares what comes back with what it put there.
+[kept.lyr](kept.lyr) reads [calls](modules/calls.json) with a 66-byte limit on functions
+whose blocks the verifier can save. It restores `even` at a different address. At
+exactly 66 bytes, `odd` must stay off the [shelf](../../../../coda/graph/files.md). A
+second run makes `odd` return a missing value and checks the refusal. The first run also
+puts the blocks of 48 functions on the shelf, which has no room for all of them, and
+compares what comes back with what it put there.
 
 [priced.lyr](priced.lyr) compares the reader's counts with the
-[work](../../../../coda/graph/work.lyr) of walking the code. Check each
-function's end and work, the total including imports and the number of
-bytes of complete records. The verifier then needs its tables back.
-[pointed](modules/pointed.json) reaches a call by reference in the
-second function. [references](modules/references.json) has signatures
-in lists of types, so the whole module needs a walk. In `r2` two
-functions each make 128 calls to a function with 128 results.
+[work](../../../../coda/graph/work.lyr) of walking the code. Check each function's end
+and work, the total including imports and the number of bytes of complete records. The
+verifier then needs its tables back. [pointed](modules/pointed.json) reaches a call by
+reference in the second function. [references](modules/references.json) has signatures
+in lists of types, so the whole module needs a walk. In `r2` two functions each make 128
+calls to a function with 128 results.
 
-In the `p` cases of [apart.lyr](apart.lyr), `f0` calls `f1` twice with
-another call in between. That takes two words for the two callees.
-Then 163 functions call 162 different functions each. Including the
-end of each function, `p46` takes exactly 26,622 words of four bytes.
-In `p47` the last function no longer fits. In `p48` even the preceding
-one needs a walk, including its last call to `f1`. The work for `pN`
-is 82,912 plus three cells for each of the N extra calls.
+In the `p` cases of [apart.lyr](apart.lyr), `f0` calls `f1` twice with another call in
+between. That takes two words for the two callees. Then 163 functions call 162 different
+functions each. Including the end of each function, `p46` takes exactly 26,622 words of
+four bytes. In `p47` the last function no longer fits. In `p48` even the preceding one
+needs a walk, including its last call to `f1`. The work for `pN` is 82,912 plus three
+cells for each of the N extra calls.
 
 In the `k` cases `f0` calls a function of three blocks many times, one of two blocks twice
 and one of a single block once. With 30 calls all fit into the 96 blocks that `embed` allows
@@ -625,9 +599,8 @@ optimizer whose `loads` ignores calls fails for 51 of the first 60.
 
 ### Steps
 
-A pass can also make a program slower. Each line of [steps.txt](steps.txt)
-pins how many instructions the engine runs for the compiled module, before
-and after all passes:
+A pass can also make a program slower. Each line of [steps.txt](steps.txt) pins how many
+instructions the engine runs for the compiled module, before and after all passes:
 
 ```text
 NAME | MODULE | REQUEST | STEPS BEFORE | STEPS AFTER

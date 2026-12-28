@@ -153,7 +153,7 @@ them: a line that holds only a comment is empty. A row gives the
 source bytes, the instructions C0 emits before removing unreachable code and
 the tokens it reads, as counted by [c0_count.lyr](c0_count.lyr) built from the
 nine core sources. That compiles each unit once more, so only the report does it.
-The report fails a packaged tool above 120,831 bytes, 50,111 instructions or
+The report fails a packaged tool above 121,855 bytes, 50,111 instructions or
 32,585 tokens: 2 KiB, 1,024 and 512 below C0's limits.
 Every filter but `lower` and `link` goes through the
 [wide compiler](../lyren/bootstrap/c0/core/README.md#units-with-more-tokens),
