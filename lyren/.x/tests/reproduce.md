@@ -49,7 +49,7 @@ bash .x/join.sh "$d"/{dialect,arena,syntax,terms,faces,substitution,arithmetic}.
   "$work/c0_wide" | "$work/lower" > "$work/dependent"
 # This one reads files, so the binder and the linker of the boot make it.
 bash .x/join.sh lyren/build/native/records.lyr lyren/cli/{links,named,joined}.lyr \
-  lyren/.x/runner/unit.lyr | "$t/../bind" > "$work/unit.image"
+  lyren/syntax/{reorder,names}.lyr lyren/.x/runner/{library,unit}.lyr | "$t/../bind" > "$work/unit.image"
 "$t/../link" < "$work/unit.image" > "$work/library"
 chmod 700 "$work"/{cases,replay,matrix,collect,generate,dependent,library}
 "$work/matrix"

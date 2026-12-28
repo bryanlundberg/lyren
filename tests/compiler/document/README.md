@@ -12,13 +12,14 @@ for them. Each shard has a process of its own, since each case takes a part of t
 arena, and a full arena ends a program with exit 1 and no message. The suite fails if a
 file of cases stands in no list of shards.
 
-The unit of a case is its source behind the modules of
-[the library](../../../lyren/std/next/README.md) that it imports, as
-[unit.lyr](../../../lyren/.x/runner/unit.lyr) joins them with the code of the driver. So
-of the library it has only what something in it names. The source itself stays as it is.
-The suite starts that program for a source with a line that starts with `let env.std.`
-or `let {scope} env.std.`, and for no other. A case whose modules cannot be joined goes
-on without them, so its import fails and the suite names it.
+The unit of a case is its source behind the modules of [the
+library](../../../lyren/std/next/README.md) that it imports, as
+[library.lyr](../../../lyren/.x/runner/library.lyr) finds them and the code of the
+driver joins them. So of the library it has only what something in it names. The source
+itself stays as it is. The suite starts that program for a source with a line that
+starts with `let env.std.` or `let {scope} env.std.`, and for no other. A case whose
+modules cannot be joined goes on without them, so its import fails and the suite names
+it.
 
 An offset that a filter prints counts from the start of the unit, so
 [linked.lyr](linked.lyr) moves it back into the source. If it lies in a module, the line
