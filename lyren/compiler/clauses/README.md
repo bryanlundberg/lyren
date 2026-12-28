@@ -50,7 +50,7 @@ Each name owns a list of ordinary function symbols, one per input type,
 ordered by first appearance. Each symbol links rows in source
 order, even across interleaved domains. Row cursors point into the original
 C0 tokens. A fresh binding scope maps only the selected arm's binder to
-the argument slot. C0 prohibits shadowing globals. Its numeric duplicate
+the argument slot, also if a declaration has its name. The numeric duplicate
 chain retains the original literal values.
 
 The callee marker lives in the compiler's symbol table. The ordinary atom

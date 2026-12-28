@@ -156,7 +156,7 @@ printf 'S%s' "$i" | "$D/probe" > "$D/$i.lyr"
 Choose the consumer for that ID.
 
 * For 27, 45 and 47 set `tool="$D/types"` and `input="$D/$i.lyr"`.
-* For 00, 01, 02, 05, 06, 07, 08, 11, 28, 30, 32, 33, 34, 35, 36,
+* For 00, 01, 02, 05, 06, 07, 08, 11, 14, 15, 16, 28, 30, 32, 33, 34, 35, 36,
   37, 38, 41 and 46 run the program build below. I emits its binary stdin.
 * For all remaining IDs set `tool="$D/c0"` and `input="$D/$i.lyr"`.
 

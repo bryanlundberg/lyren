@@ -443,12 +443,41 @@ let signatures : bytes -> u32 :=
       signatures b
     )
 
-let lookup : bytes -> u32 -> u32 -> u32 :=
-  | b id p -> match p = binding_rows with
+// The innermost local with the name id, or zero.
+let lookup : bytes -> u32 -> u32 :=
+  | b id -> last_row b id binding_rows (word b at_binding)
+
+let last_row : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b id first p -> match p = first with
     | true  -> 0
     | false -> match word b (p - 12) = id with
       | true  -> p - 12
-      | false -> lookup b id (p - 12)
+      | false -> last_row b id first (p - 12)
+
+// The words that an import gives and that are no constructors. Each has a token of its
+// own, and a local can have its name.
+let {pub} is_word_token : u32 -> bool :=
+  | k -> match true with
+    | _ when k - 131 < 3 -> true
+    | _ when k - 140 < 6 -> true
+    | _                  -> k - 150 < 3
+
+let can_name : u32 -> bool :=
+  | k -> match last_mark < k with
+    | true  -> true
+    | false -> is_word_token k
+
+// Whether the token k is a word whose name a local has here.
+let shadowed : bytes -> u32 -> bool :=
+  | b k -> match true with
+    | _ when word b at_words = 0 -> false
+    | _ when is_word_token k     -> 0 < lookup b k
+    | _                          -> false
+
+// The names from here on belong to one pattern, which binds each of them once. A name
+// that an earlier local has is a new local. The result is the place of the first one.
+let open_pattern : bytes -> u32 :=
+  | b -> save b at_pattern (word b at_binding)
 
 let bind : bytes -> u32 -> u32 -> u32 :=
   | b id t -> (
@@ -460,10 +489,14 @@ let bind : bytes -> u32 -> u32 -> u32 :=
       | false -> fail b 16;
     let name := match id with
       | 136 -> 0
-      | _ when id < symbol_rows    -> fail b 14
-      | _ when 0 < lookup b id p   -> fail b 17
-      | _ when 0 < word b (id + 8) -> fail b 17
-      | _                          -> id;
+      | _ when 0 < last_row b id (word b at_pattern) p ->
+        at_token b (position b - 12) 17
+      | _ when is_word_token id -> (
+        let _ := save b at_words 1;
+        id
+      )
+      | _ when id < symbol_rows -> fail b 14
+      | _                       -> id;
     // Preserve the resolved type in the identifier token for editor queries.
     let _ := save b (position b - 8) t;
     let _ := save b p name;
@@ -494,6 +527,7 @@ let load_range : bytes -> u32 -> u32 -> u32 :=
 let restore : bytes -> u32 -> u32 -> u32 :=
   | b p slot -> (
     let _ := save b at_binding p;
+    let _ := save b at_pattern p;
     save b at_slot slot
   )
 

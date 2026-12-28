@@ -78,9 +78,10 @@ Markdown lists the two signatures of `pick` on separate lines at its
 declaration. At the call it shows the first signature and *clause 1 of 2*
 below it. Plain text keeps the single line of `lyr types` and the comment.
 
-In S0 a name spelled like a top-level declaration always uses it,
-because C0 rejects a local that reuses a top-level name (E17) and a
-second declaration of one (E15). S0 binds locals only inside
+In S0 a name spelled like a top-level declaration uses it, because C0
+rejects a second one (E15), unless a local with that name is in scope.
+The row of such a local ends in an empty column and a 0, so it has no
+declaration and is no reference. S0 binds locals only inside
 parentheses, so the router takes the `let` in column one outside them,
 skipping comments and quoted bytes. A comment above a local `let` is
 never shown.

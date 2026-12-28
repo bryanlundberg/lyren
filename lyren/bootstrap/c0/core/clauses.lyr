@@ -103,7 +103,7 @@ let head_type : bytes -> u32 -> u32 -> u32 -> u32 :=
       | _ when 3 < t              -> at_token b pat 50
       | _ when is_variant b k     -> at_token b pat 11
       | _ when pat + 12 < end     -> at_token b (pat + 12) 10
-      | _ when last_mark < k      -> t
+      | _ when can_name k         -> t
       | _ when k = 136            -> t
       | _ when literal_head k = t -> t
       | _ when literal_head k = 0 -> at_token b pat 50
@@ -246,10 +246,11 @@ let argument_start : bytes -> u32 -> u32 :=
     | 134 -> position b
     | 135 -> position b
     | 146 -> position b
-    | _ when peek b - 140 < 6   -> position b
-    | _ when last_mark < peek b -> position b
-    | _ when pipe_waits b depth -> position b
-    | _                         -> at_token b (position b - 12) 57
+    | _ when peek b - 140 < 6    -> position b
+    | _ when shadowed b (peek b) -> position b
+    | _ when last_mark < peek b  -> position b
+    | _ when pipe_waits b depth  -> position b
+    | _                          -> at_token b (position b - 12) 57
 
 // One checked atom, one chosen symbol. C0 emits arguments left to right
 // before dispatch. The selection itself emits no B0 instructions.
@@ -542,24 +543,51 @@ let pattern_items : bytes -> u32 -> u32 :=
   )
 
 // One pattern for each input. One that leaves values out needs a function with a single
-// input, and one with the name of a wrapper needs parentheses here.
+// input.
 let input_patterns : bytes -> u32 -> u32 :=
   | b t -> (
-    let k := peek b;
-    let _ := match narrows b k with
+    let _ := match narrows b (peek b) with
       | true  -> at_token b (position b) 50
-      | false -> match k with
-        | _ when k < symbol_rows             -> 0
-        | _ when word b (k + 8) = 4294967293 -> at_token b (position b) 50
-        | _                                  -> 0;
+      | false -> 0;
     match curried t with
-      | false -> pattern (b, t)
+      | false -> input_pattern b t
       | true  -> (
         let node := t - curried_types;
-        let _    := pattern (b, word b node);
+        let _    := input_pattern b (word b node);
         input_patterns b (word b (node + 4))
       )
   )
+
+// What stands behind a name here is the next input, so a wrapper with its pattern
+// needs parentheses.
+let input_pattern : bytes -> u32 -> u32 :=
+  | b t -> (
+    let p := position b;
+    let k := peek b;
+    match word b (p + 12) with
+      | 40 when is_wrapper b k t -> at_token b p 50
+      | _ when can_name k        -> bind b (take b) t
+      | _                        -> pattern (b, t)
+  )
+
+// Whether k names the type t that new made, or is another name of it.
+let is_wrapper : bytes -> u32 -> u32 -> bool :=
+  | b k t -> match is_type_name b k with
+    | true  -> word b (k + 12) = t
+    | false -> false
+
+let is_type_name : bytes -> u32 -> bool :=
+  | b k -> match k < symbol_rows with
+    | true  -> false
+    | false -> word b (k + 8) = 4294967293
+
+// Whether a pattern starts with the token k. Behind the name of a wrapper it is the one
+// of its value. A name with nothing behind it is a new one.
+let starts_pattern : u32 -> bool :=
+  | k -> match k with
+    | 40  -> true
+    | 136 -> true
+    | _   -> can_name k
 
 let pattern : (bytes, u32) -> u32 :=
   | (b, t) -> match peek b with
@@ -580,16 +608,19 @@ let pattern : (bytes, u32) -> u32 :=
       expect b 41
     )
     | _  -> (
-      let id := take b;
+      let id    := take b;
+      let opens := match is_type_name b id with
+        | true  -> starts_pattern (peek b)
+        | false -> false;
       match true with
-        | _ when id < symbol_rows -> bind b id t
-        | _ when word b (id + 8) = 4294967293 -> (
+        | _ when is_variant b id -> at_token b (position b - 12) 50
+        | _ when opens -> (
           let _ := equal_type b (word b (id + 12)) t;
           match wrapped t with
             | true  -> pattern (b, word b (t - 1073741824 + 16))
             | false -> fail b 11
         )
-        | _                                   -> bind b id t
+        | _            -> bind b id t
     )
 
 // Whether the last token of the open product pattern is two dots.

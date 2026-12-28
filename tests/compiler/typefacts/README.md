@@ -41,7 +41,7 @@ and LF. This detects a silent trap and any facts before or after the error.
 | 15–16 | Final occurrence at byte 65,534 and the following newline |
 | 17–21 | Empty input, missing body, overflow, unterminated literal and NUL |
 | 22–23 | Local type error and unresolved forward result |
-| 24–27 | Wrong, missing and extra partial arguments, then a shadowed partial |
+| 24–27 | Wrong, missing and extra partial arguments, then a partial behind another of its name |
 | 28–30 | Invalid middle declaration, unknown name at the limit and a valid control for 5–8 |
 | 31–33 | Final occurrence and unknown name at the new 122,879 byte limit, plus rejection of one excess byte |
 | 34 | Labels of a product in declared, inferred and singleton types |
@@ -49,6 +49,7 @@ and LF. This detects a silent trap and any facts before or after the error.
 | 36 | Lists, nested and empty, and the names that a list pattern binds |
 | 37 | `()` as an input, a result, a component and the item of a list |
 | 38 | A closed module and one that imports from it, with a label like the imported name |
+| 39 | Locals with the names of an input, a local, a function and a word |
 
 Cases 1–8 cover all five tests in the former type query suite.
 Case 13 also checks all rows of the remaining-inputs example from

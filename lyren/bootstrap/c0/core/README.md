@@ -164,7 +164,8 @@ The harness checks the diagnostic separately from the status. Reasons 1–6
 cover source size, invalid bytes, symbols, literal overflow, tokens and image
 size. Reason 8 is a `==` and reason 9 a `=` where a binding needs `:=`.
 Reasons 10–22 cover expected token, type mismatch, product shape, type name,
-identifier, duplicate declaration, frame size, shadowing, arm, unknown name,
+identifier, duplicate declaration, frame size, a name twice in one clause head or
+pattern, arm, unknown name,
 depth, expression and missing entry. Reasons 23–25 cover variant count, arm
 name and duplicate arm. Reason 46 is a `main` whose input or result is neither
 u32 nor `()`, at its name. Reason 64 is a step of a sequence that does not give

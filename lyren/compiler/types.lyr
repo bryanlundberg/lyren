@@ -13,14 +13,15 @@ let main : u32 -> u32 :=
   )
 
 // Walk the 12-byte token records from token_rows. A token below the symbol
-// table at symbol_rows is punctuation or a keyword, not a name.
+// table at symbol_rows is punctuation, a keyword or a word such as size. Only a
+// local makes a name of a word, and then it has a type.
 let facts : bytes -> bytes -> u32 -> u32 :=
   | b pool p -> match word b p with
     | 0 -> 0
     | _ -> (
       let id := word b p;
       let _  := match true with
-        | _ when id < symbol_rows   -> 0
+        | _ when id < symbol_rows   -> word_row b pool p id
         | _ when is_label_token b p -> 0
         | _                         -> fact_row b pool p id;
       facts b pool (p + 12)
@@ -60,21 +61,46 @@ let fact_row : bytes -> bytes -> u32 -> u32 -> u32 :=
     let t    := fact_type b p;
     let kind := word b (id + 8);
     match true with
-      | _ when kind = 4294967292 -> match t with
-        | 0 -> 0
-        | _ -> function_row b pool p id t
-      | _ when 0 < t    -> (
-        let _ := print_num (word b (p + 8));
-        let _ := write 9;
-        let _ := spelling (b, id);
-        let _ := write 9;
-        let _ := type_spelling b pool t;
-        write 10
-      )
-      | _ when kind = 0 -> 0
+      | _ when is_group t        -> function_row b pool p id t
+      | _ when 0 < t             -> local_row b pool p t kind
+      | _ when kind = 0          -> 0
+      | _ when kind = 4294967292 -> 0
       | _ when kind = 4294967294 -> 0
       | _ when kind = 4294967293 -> 0
       | _                        -> function_row b pool p id id
+  )
+
+// Where a name with several clauses is used, the fact is the group that C0 chose.
+let is_group : u32 -> bool :=
+  | t -> t - clause_rows < arena_size - clause_rows
+
+let word_row : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b pool p id -> match word b (p + 4) with
+    | 0 -> 0
+    | t -> match is_word_token id with
+      | true  -> local_row b pool p t 0
+      | false -> 0
+
+// A local can have the name of a declaration, which has some kind. Then the row ends
+// in two more columns, no place of a declaration and no clause. So a tool does not
+// take the local for the declaration.
+let local_row : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b pool p t kind -> (
+    let start := word b (p + 8);
+    let _     := print_num start;
+    let _     := write 9;
+    let _     := identifier b start start 1;
+    let _     := flush (b, start, word b at_stop);
+    let _     := write 9;
+    let _     := type_spelling b pool t;
+    let _     := match kind with
+      | 0 -> 0
+      | _ -> (
+        let _ := write 9;
+        let _ := write 9;
+        write 48
+      );
+    write 10
   )
 
 let function_row : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=

@@ -68,6 +68,9 @@ and payload constructors include the input and result types. A nullary
 constructor has its parent type. Type names, keywords and wildcards do
 not have rows of their own.
 
+A local can have the name of a declaration. Then its row ends in an empty column and a
+`0`, which say that it has no declaration and no clause.
+
 A file can [import](../build/packages.md#one-file) from others. The rows are
 those of the file alone, with the offsets in it.
 

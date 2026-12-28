@@ -97,8 +97,9 @@ are packages. The image of the program must
 stay the same if its `deps` have another order. Then each edit that leaves an
 import or a scope without its module or name must stop the build with `E26` at
 that place. Two functions written in blocks can each have a step of one name,
-and a step with the name of a later function must stop the build with `E17` at
-the step. Both programs share [copies.lyr](copies.lyr).
+and a step can have the name of an imported function. A step that binds one name
+twice must stop the build with `E17` at the second one. Both programs share
+[copies.lyr](copies.lyr).
 
 [single.lyr](single.lyr) runs as its own program on the same workspace, before
 anything is built there. It gives `lyr check`, `lyr types`, `lyr exec`

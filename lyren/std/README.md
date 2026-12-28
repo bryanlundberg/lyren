@@ -147,9 +147,6 @@ not normalize text or count grapheme clusters.
 
 The word libraries below are plain S0 that a program joins before its
 own code, so their top-level names share one namespace: C0 rejects a
-duplicate top-level name (E15) and a local or input named like any
-top-level one (E17). Any of them must join with any other, so a new
-name has to be checked against all of them, not only against the files
-its own tests join. The CLI suite builds the transfer programs with
-io.lyr and random.lyr joined, since a type of io.lyr once shared its name
-with a local of random.lyr.
+duplicate top-level name (E15). Any of them must join with any other, so a
+new name has to be checked against all of them, not only against the files
+its own tests join. A local or an input can have the name of a declaration.

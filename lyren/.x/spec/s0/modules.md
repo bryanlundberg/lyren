@@ -52,17 +52,16 @@ Labels belong to their type and need no import. The last module needs no
 header, because no other one can then import from it. Its names are those of
 the unit, and the entry is what `main` means there, declared or imported.
 
-An import after a declaration is E10, and so is a malformed header. An
-unknown path is E19 at its last name, or at the first name of the list. An
-unknown name is E19 at the name, and so is one with the scope `{self}` or
-one that modules only pass on to each other. The name of a module that
-stands alone, with no dot after it, is E19 there, since a module is not a
-value. A name imported twice is E15, and so is the name of a module. A name
-both imported and declared is E15 at the declaration, and a second header
-for one path is E15 at the last name of that path. An empty list is E14, as
-is a reserved word in it or after a module's dot. A unit without headers is
-one module. Modules leave no trace in the image, which is the one that
-distinct names give.
+An import after a declaration is E10, and so is a malformed header. An unknown path is
+E19 at its last name, or at the first name of the list. An unknown name is E19 at the
+name, and so is one with the scope `{self}` or one that modules only pass on to each
+other. The name of a module that stands alone, with no dot after it, is unknown (E19, or
+E13 as a type), since a module is not a value. A [local](shadowing.md) can have
+it. A name imported twice is E15, and so is the name of a module. A name both imported
+and declared is E15 at the declaration, and a second header for one path is E15 at the
+last name of that path. An empty list is E14, as is a reserved word in it or after a
+module's dot. A unit without headers is one module. Modules leave no trace in the image,
+which is the one that distinct names give.
 
 ## The words of the language
 

@@ -59,8 +59,8 @@ its type or a pattern of `let` is E9. Both errors are at the sign.
 Each application supplies one argument. A product is one argument.
 [Precedence](#pipelines-and-operator-precedence) orders the operators. Resolve explicit
 signatures first, allowing recursion. Types are nominal and constructors are globally
-unique. Constructors without payloads are values, others take one argument. Bind each
-local once in its scope, with no shadowing. The initializer is outside the new binding.
+unique. Constructors without payloads are values, others take one argument. A local can
+[shadow](shadowing.md) any other name. The initializer is outside the new binding.
 Functions are never values. A complete program has a main whose input and result are
 each u32 or (). It gets zero or (), and its result is dropped. Any other main is E46 at
 its name, also in a check. Without a main it is E22 at the end, which a check allows.
@@ -226,8 +226,8 @@ let example : (u32, bool) -> u32 :=
   )
 ~~~
 
-The initializer evaluates once. Reusing an existing name, naming a
-field twice, and referring to a new name from its initializer are errors.
+The initializer evaluates once. Naming a field twice and referring to a new name from
+its initializer are errors.
 
 ## Guarded literals in revision 6
 
