@@ -246,19 +246,12 @@ Even though `check` also lists `stage`, it runs only once. For scripts,
 `./x check --dry-run` prints tab-separated rows. The [Linux replay guide](../../.x/checks.md)
 also compares the compiler image with the seed.
 
-The [launcher](../../x.sh) passes an ordinary `./x build` directly to the driver
-when either output stream is redirected. In a terminal the
-[display](../../.x/display/main.lyr) does the same. For a live build without
-arguments it asks its own driver for `--x-build`, a private request to write
-a tab, `total ` and the number of binaries before the product lines in
-`.work/x.log`. The count comes from the graph that the build uses. A driver
-selected with `LYREN` only needs the public commands. The display counts
-the binary rows of its `plan` before running `build`.
-
-`./x build --dry-run` and `./x build --explain` still use
-[tasks.lyr](../../.x/tasks.lyr) to turn the plan into labels or explanations.
-[The task launcher](../../.x/tasks.sh) builds that program when needed after
-a source change or a boot. It also handles the task list and `lyr run`.
+[The launcher](../../x.sh) forwards ordinary builds to the driver. Only build
+plans (`--explain` or `--dry-run`) and tasks need [tasks.lyr](../../.x/tasks.lyr),
+[built on demand](../../.x/tasks.sh). For a bare live build the
+[display](../../.x/display/main.lyr) asks its driver for `--x-build`. This private
+request writes the graph's binary count to `.work/x.log` before the products.
+With a `LYREN` override it counts binary rows of `plan` before running `build`.
 
 The nearest enclosing workspace owns the working directory. Inspect task
 plans before running unfamiliar projects. A `run` action grants the
