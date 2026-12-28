@@ -1,18 +1,17 @@
-// Output buffer and declaration naming table for Wire v1 JSON emission.
-// Everything stays in the arena until the whole module succeeds, so a refusal
-// never prints partial JSON.
+// What the module needs, the names of its functions and the table that gives each
+// declaration one. wire2.lyr has the rest of the module.
 //
-//   0      bytes of JSON currently written
+//   0      bytes of names currently written
 //   4      number of exported functions
 //   8      number of emitted functions
 //   12     next candidate suffix k for mangled private names "fn_<k>"
-//   16     1 + source offset of the first load or store (0 = pure, no "memory" field)
-//   20     bitmask of required Wire v1 runtime helpers (`rt_*`)
+//   16     1 + source offset of the first load or store (0 = pure, no memory)
+//   20     bitmask of required runtime helpers (`rt_*`)
 //   24     number of registered constructor-clause functions
 //   28     1 + source offset of the first unfreed bump-heap allocation (0 = none)
-//   32     total module `"room"` bytes for frames (0 = omit `"room"`)
-//   36     total module `"memory"` pages (0 = default `heap_pages`)
-//   40     requested `"memory"` page override from input byte behind 'P' (0 = none)
+//   32     bytes of the room for frames (0 = none)
+//   36     pages of memory (0 = default `heap_pages`)
+//   40     pages that the input byte behind 'P' asks for (0 = none)
 //   44     request heap start address (`round_up (frame_base + room) 64`)
 //   48     request heap end address (`pages * 65536`)
 //   52     non-zero if module uses any constant provider slot
@@ -23,9 +22,9 @@
 //            1     = emitted with source spelling
 //            2 + k = emitted with collision-free mangled name "fn_<k>"
 //   6204   1 byte per declaration (1024 entries): 1 if exported, 0 otherwise
-//   7228   fn_<k> reservations during planning, then output text (262144 bytes)
-//   269372 what world mode keeps, see world.lyr (92 bytes)
-//   269464 1 byte per declaration: 1 for a root, see reach.lyr
+//   7228   fn_<k> reservations during planning, then names (262144 bytes)
+//   269372 what world mode keeps, see world.lyr (88 bytes)
+//   269460 1 byte per declaration: 1 for a root, see reach.lyr
 let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
 let env.s0.io.(write)
@@ -73,7 +72,7 @@ let out_text_limit     := 262144
 
 let out_world_off      := out_text_base + out_text_limit
 
-let out_root_base      := out_world_off + 92
+let out_root_base      := out_world_off + 88
 
 let out_arena_size     := out_root_base + elaborate_declaration_limit
 
@@ -121,62 +120,6 @@ let coda_mask_or : u32 -> u32 -> u32 -> u32 -> u32 :=
         | _ -> bit;
       coda_mask_or (a / 2) (b / 2) (bit * 2) (acc + take)
     )
-
-let out_flush_module : bytes -> bytes -> u32 :=
-  | o f -> (
-    let _ := out_write_head o f;
-    write_arena_bytes o out_text_base (out_text_base + load_word o out_used_off)
-  )
-
-let out_write_head : bytes -> bytes -> u32 :=
-  | o f -> (
-    let _    := out_write_lit "{\"version\":1," 0;
-    let room := load_word o out_room_off;
-    let mem  := load_word o out_mem_off;
-    let _    := match mem + room with
-      | 0 -> 0
-      | _ -> (
-        let raw_p := load_word o out_pages_off;
-        let pages := match raw_p with
-          | 0 -> heap_pages
-          | _ -> raw_p;
-        let _ := out_write_lit "\"memory\":" 0;
-        let _ := print_decimal pages;
-        write 44
-      );
-    let _ := match room with
-      | 0 -> 0
-      | _ -> (
-        let _ := out_write_lit "\"room\":" 0;
-        let _ := print_decimal room;
-        write 44
-      );
-    let _ := match mem + room with
-      | 0 -> 0
-      | _ -> data_write_field f;
-    host_write_imports o
-  )
-
-let out_write_lit : bytes -> u32 -> u32 :=
-  | text i -> write_arena_bytes text i (size text)
-
-// Export a function of the module behind some others.
-let out_offer : bytes -> bytes -> bytes -> u32 -> u32 -> u32 :=
-  | b e o index seen -> match w2_is_asked o with
-    | true  -> w2_add_export o index
-    | false -> (
-      let _ := match seen with
-        | 0 -> 0
-        | _ -> out_put o 44;
-      out_quoted_fn b e o index
-    )
-
-let out_quoted_fn : bytes -> bytes -> bytes -> u32 -> u32 :=
-  | b e o index -> (
-    let _ := out_put o 34;
-    let _ := out_fn_name b e o index;
-    out_put o 34
-  )
 
 let out_fn_name : bytes -> bytes -> bytes -> u32 -> u32 :=
   | b e o index -> match true with
@@ -279,14 +222,6 @@ let out_copy : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
     )
     | _                    -> 0
 
-let out_signed : bytes -> u32 -> u32 :=
-  | o n -> match n < 2147483648 with
-    | true  -> out_decimal o n
-    | false -> (
-      let _ := out_put o 45;
-      out_decimal o (0 - n)
-    )
-
 let out_decimal : bytes -> u32 -> u32 :=
   | o n -> (
     let _ := match n < 10 with
@@ -306,7 +241,7 @@ let out_put : bytes -> u32 -> u32 :=
       )
   )
 
-// Wire v1 names match ^[a-z][a-z_0-9]{0,95}$.
+// Names match ^[a-z][a-z_0-9]{0,95}$.
 let coda_valid_name : bytes -> u32 -> bool :=
   | b name -> (
     let start := node_start b name;

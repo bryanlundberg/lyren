@@ -8,7 +8,7 @@
 //   offers.txt    No more parts. The world that next_coda writes is offers/SOURCE.wit.
 //   calls.txt     `| REQUEST | ANSWER`. What the engine of the Wasm suite says to a call
 //                 of the module inside of the component, before and after all passes.
-//   rounds.txt    `| CALLER | REQUEST | ANSWER`. The function `round` of callers/CALLER.json
+//   rounds.txt    `| CALLER | REQUEST | ANSWER`. The function `round` of callers/CALLER.coda
 //                 joins the module and calls it as the host of a component does. The
 //                 interpreter and the engine give the answer, before and after all passes.
 //   refused.txt   `| WORLD EDIT | LINE`. compile_component prints the line.
@@ -83,16 +83,16 @@ let line_of_table : bytes -> toolset -> bytes -> task -> u32 :=
 let build_tools : bytes -> u32 :=
   | dir -> (
     let (parse, checkers, _, _) := next_filters dir;
-    let _     := joined_tool     dir parse "api-parse";
-    let _     := joined_checkers dir "api" checkers;
-    let _     := build_wide dir "lyren/coda/coda.files" "api-emit";
-    let _     := build_wide dir "coda/component/component_main.lyr" "component";
-    let _     := build_graph dir "check";
-    let _     := build_graph dir "run";
-    let _     := build_graph dir "compile";
-    let _     := build_wide dir "coda/graph/optimize_main.lyr" "optimize";
-    let tools := "component check run compile optimize";
-    let _     := in_both_formats dir tools;
+    let _ := joined_tool     dir parse "api-parse";
+    let _ := joined_checkers dir "api" checkers;
+    let _ := build_wide dir "lyren/coda/coda.files" "api-emit";
+    let _ := build_wide dir "coda/component/component_main.lyr" "component";
+    let _ := build_graph dir "check";
+    let _ := build_graph dir "run";
+    let _ := build_graph dir "compile";
+    let _ := build_graph dir "asm";
+    let _ := build_graph dir "dis";
+    let _ := build_wide dir "coda/graph/optimize_main.lyr" "optimize";
     build_engine dir
   )
 
@@ -113,7 +113,7 @@ let keep_way : bytes -> toolset -> bytes -> bool -> u32 :=
     require (same full less) "something stayed that the world does not need"
   )
 
-// The component of a source for a world, in DIR/LEAF. Its module in Wire v2 gives the same.
+// The component of a source for a world, in DIR/LEAF.
 let component_of : bytes -> toolset -> bytes -> bytes -> bool -> bytes -> bytes :=
   | dir own world source fast leaf -> (
     let toolset (emit, component) := own;
@@ -123,14 +123,7 @@ let component_of : bytes -> toolset -> bytes -> bytes -> bool -> bytes -> bytes 
       | false -> module;
     let whole := whole_of dir [offer, world_file world, better];
     let path  := append_bytes dir leaf;
-    let tool  := append_bytes dir component;
-    let _     := run dir tool whole path 0;
-    let twin  := append_bytes dir "twin.cw";
-    let _     := run dir (append_bytes dir "both-convert") better twin 0;
-    let other := whole_named dir "whole2" [offer, world_file world, twin];
-    let made  := append_bytes dir "twin.wasm";
-    let _     := run dir tool other made 0;
-    let _     := require (compare_files path made = 0) "Wire v2 has another component";
+    let _     := run dir (append_bytes dir component) whole path 0;
     path
   )
 
@@ -152,30 +145,9 @@ let lowered : bytes -> bytes -> bytes -> bytes -> (bytes, bytes) :=
     let start  := place_of text "}\n" 0 + 2;
     let offer  := append_bytes dir "offer.wit";
     let _      := slice text 0 start |> save offer;
-    let module := append_bytes dir "module.json";
+    let module := append_bytes dir "module.cw";
     let _      := slice text start (size text) |> save module;
-    let _      := both_lowered dir emit whole offer module;
     (offer, module)
-  )
-
-// A '2' in front asks next_coda for Wire v2. The world is the same then, and `convert` of
-// //coda/graph makes the same module of the JSON.
-let both_lowered : bytes -> bytes -> bytes -> bytes -> bytes -> u32 :=
-  | dir emit whole offer module -> (
-    let made   := append_bytes dir "made.cw";
-    let letter := append_bytes dir "letter";
-    let _      := save letter "2";
-    let input  := whole_named dir "whole2" [letter, whole];
-    let _      := run dir (append_bytes dir emit) input made 0;
-    let want   := append_bytes dir "want.cw";
-    let parts  := match size (load module) with
-      | 0 -> [offer]
-      | _ -> (
-        let _ := run dir (append_bytes dir "both-convert") module want 0;
-        [offer, want]
-      );
-    let wanted := whole_named dir "wanted" parts;
-    require (compare_files made wanted = 0) "Wire v2 has another module"
   )
 
 let source_file : bytes -> bytes :=
@@ -225,12 +197,14 @@ let round_line : bytes -> toolset -> bytes -> u32 :=
   | dir own line -> (
     let toolset (emit, _) := own;
     let (_, module) := lowered dir emit (part line 1 |> world_file) (part line 2);
-    let caller := append_bytes "callers/" (append_bytes (part line 3) ".json");
-    let start  := append_bytes "\"functions\":[" (fixture caller |> load);
-    let whole  := edited (load module) "\"functions\":[" start;
-    let path   := append_bytes dir "round.json";
-    let _      := edited whole "\"exports\":[" "\"exports\":[\"round\","
-      |> save path;
+    let caller := append_bytes "callers/" (append_bytes (part line 3) ".coda");
+    let text   := text_of dir module;
+    let whole  := append_bytes (fixture caller |> load) "}\n"
+      |> append_bytes (slice text 0 (size text - 2));
+    let source := append_bytes dir "round.coda";
+    let _ := edited whole "\n  export " "\n  export @round\n  export " |> save source;
+    let path    := append_bytes dir "round.cw";
+    let _       := run dir (append_bytes dir "asm") source path 0;
     let request := part line 4;
     let answer  := append_bytes (part line 5) "\n";
     let _       := module_answers dir path request answer;

@@ -8,7 +8,7 @@
 // is one that is not compiled here.
 let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
-let env.s0.mem.(bytes, size)
+let env.s0.mem.(bytes, get, size)
 
 // Two pages, see program.lyr.
 let fuzz_native_pages := "\x02"
@@ -191,13 +191,13 @@ let fuzz_native_front : bytes -> u32 -> fuzz_native_object :=
 // A module that next_coda writes, whose heap has to start where the source was
 // drawn for, which its first line says after "// heap ".
 let fuzz_native_room : bytes -> u32 -> [u32] -> fuzz_native_object :=
-  | target source texts -> match ask "next_coda" "2P" texts with
+  | target source texts -> match ask "next_coda" "P" texts with
     | stopped verdict -> fuzz_native_without "next_coda" verdict
     | finished module -> (
       let said := fuzz_native_number source 8 0;
       match fuzz_native_fits (buffer module) said with
         | true  -> fuzz_native_passes target (passes_for target) module
-        | false -> fuzz_native_asked texts
+        | false -> fuzz_native_moved (buffer module)
     )
 
 // Whether the heap starts at said and the ballast still leaves its room there.
@@ -216,63 +216,81 @@ let has_constant : bytes -> u32 -> u32 -> bool :=
     | _ when load_word module i = n -> true
     | _                             -> has_constant module n (i + 1)
 
-// Where the heap of a module starts, which is asked of next_coda in JSON, since
-// only there does it stand in a place of its own.
-let fuzz_native_asked : [u32] -> fuzz_native_object :=
-  | texts -> match ask "next_coda" "P" texts with
-    | stopped verdict -> fuzz_native_without "next_coda" verdict
-    | finished module -> match fuzz_native_found module with
-      | 0     -> (
-        let line := literal "next_coda did not show where the heap starts.\n";
-        no_object (fuzz_broke (2, line))
-      )
-      | found -> no_object (fuzz_moved found)
+// The start of the heap that a module has in the place of the one that it was drawn for.
+let fuzz_native_moved : bytes -> fuzz_native_object :=
+  | module -> match fuzz_native_found module with
+    | 0     -> (
+      let line := literal "next_coda did not show where the heap starts.\n";
+      no_object (fuzz_broke (2, line))
+    )
+    | found -> no_object (fuzz_moved found)
 
-// The start of the heap in the JSON of a module: the number of the one block of
-// rt_req_alloc that has no input, has one constant and jumps. 0 if there is none.
-// The module is searched as one buffer, since reading a text byte by byte takes
-// more steps than the shrinking of a failure has.
-let fuzz_native_found : u32 -> u32 :=
-  | module -> (
-    let text := buffer module;
-    let end  := length module;
-    let at   := fuzz_native_seek text end "\"name\":\"rt_req_alloc\"" 0;
-    match at = end with
-      | true  -> 0
-      | false -> (
-        let stop := fuzz_native_seek text end "\"name\":\"" (at + 1);
-        fuzz_native_constant module text stop at
-      )
-  )
+// Where the heap of a module starts, or 0 if that is not found. rt_req_alloc has the
+// number, see lyren/coda/requests.lyr: one block has no input and no instruction and
+// hands it to the next one.
+let fuzz_native_found : bytes -> u32 :=
+  | module -> match fuzz_native_edge module 0 with
+    | 0  -> 0
+    | at -> (
+      let (value, _) := fuzz_native_varint module at;
+      fuzz_native_constant module (fuzz_native_pool module 16) (value / 2)
+    )
 
-let fuzz_native_constant : u32 -> bytes -> u32 -> u32 -> u32 :=
-  | module text end i -> (
-    let opening := "{\"args\":[],\"body\":[[\"const\",\"i32\",";
-    let at      := fuzz_native_seek text end opening i;
-    match at = end with
-      | true  -> 0
-      | false -> (
-        let from := at + size opening;
-        let past := fuzz_native_digits module from;
-        match starts_at text past "]],\"end\":[\"jump\"" 0 with
-          | true  -> fuzz_native_number module from 0
-          | false -> fuzz_native_constant module text end past
-      )
-  )
+// The place of that number in a module, or 0. In front of it stand no input, no
+// instruction, the ending jump, block 5 and one value. Behind it comes block 5, which
+// has one input, 0 and the type i32, and two instructions, of which shl is the first.
+// See coda/.x/spec/wire-v2-records.md.
+let fuzz_native_edge : bytes -> u32 -> u32 :=
+  | module from -> match fuzz_native_seek module "\x01\x01\x02\x0B\x03" from with
+    | 0  -> 0
+    | at -> (
+      let (_, behind) := fuzz_native_varint module at;
+      match starts_at module behind "\x03\x00\x01\x05\x1A" 0 with
+        | true  -> at
+        | false -> fuzz_native_edge module at
+    )
 
-// The first place from i on where word stands in text before end, or end.
-let fuzz_native_seek : bytes -> u32 -> bytes -> u32 -> u32 :=
-  | text end word i -> match end < i + size word with
-    | true  -> end
+// The place behind word, which stands in text from i on, or 0.
+let fuzz_native_seek : bytes -> bytes -> u32 -> u32 :=
+  | text word i -> match size text < i + size word + 8 with
+    | true  -> 0
     | false -> match starts_at text i word 0 with
-      | true  -> i
-      | false -> fuzz_native_seek text end word (i + 1)
+      | true  -> i + size word
+      | false -> fuzz_native_seek text word (i + 1)
 
-// The place behind the digits that stand at i.
-let fuzz_native_digits : u32 -> u32 -> u32 :=
-  | text i -> match record_byte text i - 48 < 10 with
-    | true  -> fuzz_native_digits text (i + 1)
-    | false -> i
+// A number of up to 28 bits at i and the place behind it. The zeros at the end of its
+// first byte count the bytes that follow.
+let fuzz_native_varint : bytes -> u32 -> (u32, u32) :=
+  | module i -> match load_word module i with
+    | w when w % 2 = 1 -> (w % 256      / 2, i + 1)
+    | w when w % 4 = 2 -> (w % 65536    / 4, i + 2)
+    | w when w % 8 = 4 -> (w % 16777216 / 8, i + 3)
+    | w                -> (w / 16, i + 4)
+
+// The place of the constants, whose section has number 4, or 0. i is that of a section.
+// The strings, section 2, begin at a multiple of 4 and the constants at one of 8.
+let fuzz_native_pool : bytes -> u32 -> u32 :=
+  | module i -> (
+    let (extent, start) := fuzz_native_varint module (i + 2);
+    match get (module, i) with
+      | 1 -> fuzz_native_pool module (start + extent)
+      | 2 -> fuzz_native_pool module ((start + 3) / 4 * 4 + extent)
+      | 3 -> fuzz_native_pool module (start + extent)
+      | 4 -> (start + 7) / 8 * 8
+      | _ -> 0
+  )
+
+// Constant n, an i32, or 0 if there is none. Six counts stand in front of all of them,
+// and those of 16 and of 8 bytes come first.
+let fuzz_native_constant : bytes -> u32 -> u32 -> u32 :=
+  | module pool n -> match pool with
+    | 0 -> 0
+    | _ when n < load_word module pool -> (
+      let wide  := load_word module (pool + 16) * 16;
+      let words := load_word module (pool + 4) + load_word module (pool + 12);
+      load_word module (pool + 24 + wide + words * 8 + n * 4)
+    )
+    | _                                -> 0
 
 // The number that the digits at i spell, behind n.
 let fuzz_native_number : u32 -> u32 -> u32 -> u32 :=

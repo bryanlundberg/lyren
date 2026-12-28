@@ -1,4 +1,4 @@
-# Next-dialect lowering to Coda Wire v1
+# Next-dialect lowering to Coda
 
 Suite 75 tests [`next_coda`](../../../../lyren/coda/README.md) end-to-end.
 
@@ -328,13 +328,10 @@ Suite 75 tests [`next_coda`](../../../../lyren/coda/README.md) end-to-end.
    Without the check in [applied.lyr](../../../../lyren/coda/applied.lyr) the program
    runs and prints `value (2, 2)`, since its two boxes share a place.
    [`inst_constructors`](instance_programs.txt) is the control, whose guesses are right.
-6. [formats.lyr](formats.lyr) asks `next_coda` for each program above in Wire v2 too and
-   compares it with what `//coda/graph:convert` makes of the JSON, byte by byte. The
-   cases of both refusal tables have to fail alike. [Suite 84](../api/README.md) checks
-   World mode. A generated module of 507 functions leaves one byte free in the
-   JSON buffer. Changing its last factor from 13 to 113 or 1113 makes the final
-   three bytes fill or cross the limit. In each case only `limit steps@0` may
-   come back. Wire v2 has room for all three modules and each must verify.
+6. The module of each program is one of Wire v2, which `verify`, the interpreter, the
+   passes and the compilers read. `coda_dis` prints it where the suite looks at its
+   instructions. In [pairs.lyr](pairs.lyr) stands a generated module of 507 functions with
+   1,017 constants, most of whose numbers take two bytes.
    [`wire_constants`](programs.txt) adds three multiples of `2^32 - 31`
    with factors 1, 10,947 and 21,893. All three start at slot 5,478 with
    increment 303 in the [constant table](../../../../lyren/coda/wire2.lyr).
@@ -344,8 +341,8 @@ Suite 75 tests [`next_coda`](../../../../lyren/coda/README.md) end-to-end.
    [`wire_order`](programs.txt) mixes descending and ascending runs of lengths
    3, 2 and 2. The name `node` precedes both `nodeazzz` and `nodebaaa`. After
    the common four bytes, comparing `azzz` and `baaa` as little-endian words
-   reverses their byte order. The result 30 checks the calls, and the byte
-   comparison with `convert` checks the order of the tables.
+   reverses their byte order. The result 30 checks the calls, and `verify`
+   refuses a table that is out of order.
    [`wire_prefixes`](string_programs.txt) uses `path_mid` as the first name
    starting with `p`. Both `path_atom` and `path_at` match five bytes and
    then have `at`, so they have equal sort keys. The shorter name must

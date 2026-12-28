@@ -6,11 +6,8 @@
 // no numbers.
 let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
-let env.s0.io.(write)
 let env.s0.mem.(bytes, get, size)
 let env.package.graph.cells
-
-let env.package.graph.text
 
 let env.package.lift.room
 
@@ -20,25 +17,18 @@ let env.package.lift.names
 
 let env.package.lift.wire
 
-// A module of Wire v1 has the field in front of its functions. One of Wire v2 has the
-// section behind tables that nobody knows then, so its imports only get their numbers.
+// The section of the imports stands behind tables that nobody knows before the functions
+// are done. So the imports get their numbers first.
 let pass := (
-  | shown
   | numbered
   | packed
 )
-
-// The field of Wire v1, if there is anything to import.
-let {pub} show : bytes -> u32 :=
-  | b -> match all b shown 0 0 with
-    | 0 -> 0
-    | _ -> text.show "\n]"
 
 // Return how many there are.
 let {pub} number : bytes -> u32 :=
   | b -> all b numbered 0 0
 
-// Leave the section of Wire v2 with so many in the store.
+// Leave the section with so many in the store.
 let {pub} pack : bytes -> u32 -> u32 :=
   | b count -> (
     let _ := wire.number b count;
@@ -238,31 +228,17 @@ let reason : bytes -> pass -> u32 -> u32 :=
     | true  ->
       library b how names.error "" "l" n |> library b how names.memcpy "qll" ""
 
-// The services of the start by their numbers in Wire v2.
+// The services of the start by their numbers.
 let argc     := 0
 
 let arg_size := 1
 
 let arg_copy := 2
 
-let service_word : u32 -> bytes :=
-  | which -> match which with
-    | 0 -> "argc"
-    | 1 -> "arg_size"
-    | _ -> "arg_copy"
-
 let service : bytes -> pass -> u32 -> u32 -> bytes -> bytes -> u32 -> u32 :=
   | b how name which args results n -> (
     let _ := match how with
       | numbered -> wire.import b name n
-      | shown    -> (
-        let _ := entry name n;
-        let _ := text.show "[\"start\",\"";
-        let _ := service_word which |> text.show;
-        let _ := text.show "\"]";
-        let _ := typed args results;
-        write 125
-      )
       | packed   -> (
         let _ := named b name;
         let _ := wire.byte b 3;
@@ -285,14 +261,6 @@ let reaching : bytes -> pass -> u32 -> u32 -> bytes -> u32 -> u32 -> u32 :=
   | b how name which args far n -> (
     let _ := match how with
       | numbered -> wire.import b name n
-      | shown    -> (
-        let _ := entry name n;
-        let _ := text.show    "[\"linux\",";
-        let _ := text.decimal which;
-        let _ := text.show    "]";
-        let _ := typed_as args "l" far;
-        write 125
-      )
       | packed   -> (
         let _ := named b name;
         let _ := wire.byte   b 1;
@@ -315,16 +283,6 @@ let library : bytes -> pass -> u32 -> bytes -> bytes -> u32 -> u32 :=
         let _ := names.symbol name |> wire.mention b;
         wire.import b name n
       )
-      | shown    -> (
-        let _ := entry name n;
-        let _ := text.show "[\"c\",\"";
-        let _ := names.symbol name |> names.spelling |> text.show;
-        let _ := text.show "\"]";
-        let _ := typed args results;
-        let _ := text.show    ",\"stack\":";
-        let _ := text.decimal library_stack;
-        write 125
-      )
       | packed   -> (
         let _ := named b name;
         let _ := wire.byte b 0;
@@ -334,70 +292,6 @@ let library : bytes -> pass -> u32 -> bytes -> bytes -> u32 -> u32 :=
         wire.number b library_stack
       );
     n + 1
-  )
-
-let entry : u32 -> u32 -> u32 :=
-  | name n -> (
-    let _ := match n with
-      | 0 -> text.show ",\"imports\":[\n  {\"name\":\""
-      | _ -> text.show ",\n  {\"name\":\"";
-    let _ := names.spelling name |> text.show;
-    text.show "\",\"from\":"
-  )
-
-let typed : bytes -> bytes -> u32 :=
-  | args results -> typed_as args results 0
-
-let typed_as : bytes -> bytes -> u32 -> u32 :=
-  | args results far -> (
-    let _ := text.show ",\"args\":[";
-    let _ := show_types args 0;
-    let _ := text.show "],\"results\":[";
-    let _ := show_types results 0;
-    match far with
-      | 0 -> text.show "],\"reach\":\"args\""
-      | _ -> text.show "],\"reach\":\"memory\""
-  )
-
-let show_types : bytes -> u32 -> u32 :=
-  | letters i -> match i with
-    | _ when i = size letters -> 0
-    | _ -> (
-      let _ := match i with
-        | 0 -> 0
-        | _ -> write 44;
-      let _ := get (letters, i) |> show_type;
-      show_types letters (i + 1)
-    )
-
-let show_type : u32 -> u32 :=
-  | letter -> match letter with
-    | 105 -> text.show "\"i32\""
-    | 108 -> text.show "\"i64\""
-    | 104 -> text.show "\"hidden\""
-    | 112 -> show_range "rw" 1
-    | 113 -> show_range "rw" 2
-    | 115 -> text.show "[\"flat\",\"rw\",144]"
-    | 116 -> text.show "[\"flat\",\"rw\",16]"
-    | 118 -> text.show "[\"flat\",\"rw\",8]"
-    | 119 -> text.show "[\"flat\",\"rw\",4]"
-    | 107 -> text.show "[\"flat\",\"r\",4096]"
-    | 114 -> show_range "rw" 3
-    | 120 -> show_range "rw" 4
-    | 109 -> text.show "[\"flat\",\"r\",8]"
-    | 101 -> text.show "[\"flat\",\"r\",12]"
-    | 121 -> text.show "[\"flat\",\"r\",16]"
-    | 110 -> text.show "[\"flat\",\"rw\",32]"
-    | 97  -> text.show "[\"flat\",\"rw\",120]"
-    | _   -> show_range "r" (letter - 48)
-
-let show_range : bytes -> u32 -> u32 :=
-  | access input -> (
-    let _ := text.show    "[\"flat\",\"";
-    let _ := text.show    access;
-    let _ := text.show    "\",[\"arg\",";
-    let _ := text.decimal input;
-    text.show ",1]]"
   )
 
 let named : bytes -> u32 -> u32 :=

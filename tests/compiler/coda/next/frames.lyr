@@ -1,7 +1,7 @@
 // Check cycle membership in Library mode and run native frame tests
 // in Program mode.
 //   1. `turn` runs 10,000,000 tail calls with an owned
-//      `array u32 3` in a single tiny frame (`"room":64`, `"memory":1`).
+//      `array u32 3` in a single tiny frame (`room 64`, `memory 1`).
 //   2. `cells_and_stack` runs 1,000,000 tail calls allocating a `cell u32` and
 //      a `stack.array u32 4`, proving frame reuse and `stack.array` re-zeroing.
 // Two controls change next_coda and must fail.
@@ -71,24 +71,24 @@ let check_read_frames : bytes -> u32 -> u32 :=
 // Check the address inside after without pinning the numbers of temporaries.
 let check_base_change : bytes -> bytes -> u32 :=
   | xs ys -> (
-    let start := place_of xs "\"name\":\"after\"" 0;
+    let start := place_of xs "\n  @after(" 0;
     let body  := slice xs start (size xs);
-    let _     := require (count_of body "[\"load8\"," 0 0 = 1) "one byte load";
-    let other := edited body "[\"add\",0," "[\"add\",1,";
+    let _     := require (count_of body ":= ld8 [" 0 0 = 1) "one byte load";
+    let other := edited body ":= %0 + " ":= %1 + ";
     require (same (append_bytes (slice xs 0 start) other) ys)
       "only the base of the guarded read should change"
   )
 
 let checked_read : bytes -> bytes -> bytes -> (bytes, bytes) :=
   | dir name answer -> (
-    let input  := prog_json dir name;
-    let before := load input;
-    let _      := require (count_of before "[\"check\"," 0 0 = 1) "one bounds check";
-    let _      := optimized dir "optimize" "write ranges" input "read.json";
-    let output := append_bytes dir "read.json";
+    let input  := prog_module dir name;
+    let before := text_of dir input;
+    let _      := require (count_of before "\n    chk " 0 0 = 1) "one bounds check";
+    let _      := optimized dir "optimize" "write ranges" input "read.cw";
+    let output := append_bytes dir "read.cw";
     let _      := observe_file dir (append_bytes dir "check") output 0 "";
-    let after  := load output;
-    let _      := require (count_of after "[\"check\"," 0 0 = 0) "ranges kept a check";
+    let after  := text_of dir output;
+    let _      := require (count_of after "\n    chk " 0 0 = 0) "ranges kept a check";
     let _      := observe_file dir (append_bytes dir "run")
       (with_request dir "1000 main" output) 0 answer;
     (before, after)
@@ -98,9 +98,9 @@ let checked_read : bytes -> bytes -> bytes -> (bytes, bytes) :=
 // after the bump cursor hold "", "ksg" and "tdo" once each, in order.
 let check_literal_slots : bytes -> u32 :=
   | dir -> (
-    let json := load_within 4096 (prog_json dir "str_data_slots");
-    let data := "\"data\":[[0,\"1400000000000000030000006b7367000300000074646f00\"]]";
-    require (has_part json data 0) "preserve the first address of each literal"
+    let text := prog_text dir "str_data_slots";
+    let data := "\n  data 0 = x\"1400000000000000030000006b7367000300000074646f00\"\n";
+    require (has_part text data 0) "preserve the first address of each literal"
   )
 
 let run_frame_stress : bytes -> u32 :=
@@ -119,27 +119,27 @@ let run_frame_stress : bytes -> u32 :=
 // lost the temporary mark for members of the component just closed.
 let cycle_frames : bytes -> u32 :=
   | dir -> (
-    let json  := load (prog_json dir "cycle_frames");
-    let enter := "[\"enter\",64]";
-    let _     := first_instruction json "hub"  enter;
-    let _     := first_instruction json "back" enter;
-    let _     := first_instruction json "step" enter;
-    first_instruction json "outside" "[\"call\","
+    let text  := prog_text dir "cycle_frames";
+    let enter := "enter 64\n";
+    let _     := first_instruction text "hub"  enter;
+    let _     := first_instruction text "back" enter;
+    let _     := first_instruction text "step" enter;
+    first_instruction text "outside" "%1 := @back("
   )
 
 // The functions of a closed module have numbers for names, so count their frames.
 let linked_ring : bytes -> u32 :=
   | dir -> (
-    let json := load (prog_json dir "linked_ring");
-    require (count_of json "[\"enter\",64]" 0 0 = 3) "a frame for main, hub and step"
+    let text := prog_text dir "linked_ring";
+    require (count_of text "\n    enter 64\n" 0 0 = 3) "a frame for main, hub and step"
   )
 
 let first_instruction : bytes -> bytes -> bytes -> u32 :=
-  | json name wanted -> (
-    let key  := append_bytes "\"name\":\"" (append_bytes name "\"");
-    let body := "\"body\":[";
-    let at   := place_of json body (place_of json key 0);
-    require (stands_at json wanted (at + size body) 0)
+  | text name wanted -> (
+    let head  := append_bytes "\n  @" (append_bytes name "(");
+    let entry := "\n  ^0:\n    ";
+    let at    := place_of text entry (place_of text head 0);
+    require (stands_at text wanted (at + size entry) 0)
       (append_bytes "unexpected frame in " name)
   )
 
@@ -153,7 +153,7 @@ let deep_frames : bytes -> u32 :=
     let end  := "let main : () -> u32 / state :=\n  | () -> f511 10\n";
     let at   := copy_into buf 0 (append_bytes head body) 0;
     let stop := copy_into buf (frame_callers buf at 1) end 0;
-    let hdr  := "{\"version\":1,\"memory\":1,\"room\":64,";
+    let hdr  := "coda 2 {\n  memory 1\n  room 64\n";
     run_native_prog_expect dir "deep_frames" (slice buf 0 stop) hdr "value 11\n"
   )
 
@@ -175,8 +175,8 @@ let forward_frames : bytes -> u32 :=
   | dir -> (
     let name := "forward_frames";
     let src  := load (prog_source dir name);
-    let hdr  := "{\"version\":1,\"memory\":1,\"room\":256,";
-    let _    := require (equal_prefix (load (prog_json dir name)) hdr (size hdr))
+    let hdr  := "coda 2 {\n  memory 1\n  room 256\n";
+    let _    := begins_with (prog_text dir name) hdr
       "four live frames need 256 bytes in Library mode";
     run_native_prog_expect dir name src hdr "value 20\n"
   )
@@ -209,7 +209,7 @@ let stress_req_align16 : bytes -> u32 :=
     let p1  := append_bytes (append_bytes s4 s5) (append_bytes s6 s7);
     let p2  := append_bytes (append_bytes s8 s9) (append_bytes sa sb);
     let src := append_bytes (append_bytes p0 p1) p2;
-    let hdr := "{\"version\":1,\"memory\":1,";
+    let hdr := "coda 2 {\n  memory 1\n";
     run_native_prog_pages dir "coda-emit" "req_align16" src 1 hdr 0
       "value (132, 92)\n" ""
   )
@@ -231,7 +231,7 @@ let stress_turns : bytes -> bytes -> bytes -> u32 :=
   | dir name expected -> (
     let few  := load (section_source dir "entry-" name);
     let many := edited few "turn 30 0" "turn 20000 0";
-    let hdr  := "{\"version\":1,\"memory\":1,";
+    let hdr  := "coda 2 {\n  memory 1\n";
     run_native_prog_pages dir "coda-emit" "turns" many 1 hdr 0 expected ""
   )
 
@@ -257,7 +257,7 @@ let stress_vec_reuse : bytes -> u32 :=
     let p1  := append_bytes (append_bytes s4 s5) (append_bytes s6 s7);
     let p2  := append_bytes (append_bytes s8 s9) (append_bytes sa sb);
     let src := append_bytes (append_bytes p0 p1) (append_bytes p2 (append_bytes sc sd));
-    let hdr := "{\"version\":1,\"memory\":2,";
+    let hdr := "coda 2 {\n  memory 2\n";
     run_native_prog_pages dir "coda-emit" "vec_reuse" src 2 hdr 0
       "value 104000000\n" ""
   )
@@ -267,7 +267,7 @@ let stress_vec_reuse : bytes -> u32 :=
 let stress_box_reuse : bytes -> u32 :=
   | dir -> (
     let src := box_reuse_source "100000";
-    let hdr := "{\"version\":1,\"memory\":1,";
+    let hdr := "coda 2 {\n  memory 1\n";
     run_native_prog_pages dir "coda-emit" "box_reuse" src 1 hdr 0
       "value 100000\n" ""
   )
@@ -294,7 +294,7 @@ let box_reuse_source : bytes -> bytes :=
 let stress_heap_oom : bytes -> u32 :=
   | dir -> (
     let src := append_bytes (heap_oom_part1 0) (heap_oom_part2 0);
-    let hdr := "{\"version\":1,\"memory\":1,";
+    let hdr := "coda 2 {\n  memory 1\n";
     run_native_prog_pages dir "coda-emit" "heap_oom" src 1 hdr 0
       "value (1, 42, 1)\n" ""
   )
@@ -349,13 +349,13 @@ let test_shift_control : bytes -> u32 :=
     let _    := prepare_pair dir (alloc 65536) (prog_source dir "shift_dyn")
       (append_bytes dir "ctrl.tree") (append_bytes dir "ctrl.marked")
       "" pair false "shift_dyn";
-    let json := append_bytes dir "ctrl.json";
-    let _    := run dir (append_bytes dir "wrong-coda") pair json 0;
-    let _    := observe_file dir (append_bytes dir "check") json 0 "";
-    let _    := observe_file dir (append_bytes dir "run")
-      (with_request dir "200 shift_left 1 5" json) 0 "return 32\n";
+    let module := append_bytes dir "ctrl.cw";
+    let _      := run dir (append_bytes dir "wrong-coda") pair module 0;
+    let _      := observe_file dir (append_bytes dir "check") module 0 "";
+    let _      := observe_file dir (append_bytes dir "run")
+      (with_request dir "200 shift_left 1 5" module) 0 "return 32\n";
     observe_file dir (append_bytes dir "run")
-      (with_request dir "200 shift_left 1 32" json) 0 "return 1\n"
+      (with_request dir "200 shift_left 1 32" module) 0 "return 1\n"
   )
 
 // Negative control for Step 4 reuse: mutate next_coda to disable free-list
@@ -367,7 +367,7 @@ let test_free_control : bytes -> u32 :=
       "emit_store32 e f slot addr 0" "0" "wrong-free";
     let _   := compile_wide dir unit "wrong-free";
     let src := box_reuse_source "10000";
-    let hdr := "{\"version\":1,\"memory\":1,";
+    let hdr := "coda 2 {\n  memory 1\n";
     run_native_prog_pages dir "wrong-free" "leak_ctrl" src 1 hdr 1
       "" "main failed with oom\n"
   )
@@ -415,23 +415,17 @@ let stress_generic_turn : bytes -> u32 :=
     let p0  := append_bytes (append_bytes s0 s1) (append_bytes s2 s3);
     let p1  := append_bytes (append_bytes s4 s5) (append_bytes s6 s7);
     let src := append_bytes (append_bytes p0 p1) (append_bytes s8 s9);
-    let hdr := "{\"version\":1,\"memory\":1,\"room\":192,";
+    let hdr := "coda 2 {\n  memory 1\n  room 192\n";
     run_native_prog_expect dir "gen_turn1m" src hdr "value (30, 1000000)\n"
   )
 
 let run_native_instance_checks : bytes -> u32 :=
   | dir -> (
-    let _        := check_instance_reuse dir;
-    let pure_hdr := "{\"version\":1,\"exports\":[";
-    let mem_hdr  := "{\"version\":1,\"memory\":";
-    let _ := require (equal_prefix (load (prog_json dir "inst_recursion")) pure_hdr 24)
-      "inst_recursion pure module must omit memory field";
-    let _ := require (equal_prefix (load (prog_json dir "inst_dead_code")) pure_hdr 24)
-      "inst_dead_code pure module must omit memory field";
-    let _ := require (equal_prefix (load (prog_json dir "inst_types")) mem_hdr 22)
-      "inst_types frame module must emit memory field";
-    let _ := require (equal_prefix (load (prog_json dir "inst_indices")) mem_hdr 22)
-      "inst_indices frame module must emit memory field";
+    let _ := check_instance_reuse dir;
+    let _ := check_hdr dir "inst_recursion" 0 "inst_recursion must omit memory";
+    let _ := check_hdr dir "inst_dead_code" 0 "inst_dead_code must omit memory";
+    let _ := check_hdr dir "inst_types"     1 "inst_types must emit memory";
+    let _ := check_hdr dir "inst_indices"   1 "inst_indices must emit memory";
     let _ := native_one dir "inst_types"        "20000 main";
     let _ := native_one dir "inst_effects"      "20000 main";
     let _ := native_one dir "inst_indices"      "20000 main";
@@ -443,16 +437,16 @@ let run_native_instance_checks : bytes -> u32 :=
 // A duplicate body would return the right answer but waste a row.
 let check_instance_reuse : bytes -> u32 :=
   | dir -> (
-    let triples := load_within 8192 (prog_json dir "inst_buckets");
-    let _       := require (has_part triples "\"name\":\"gi_2\"" 0)
+    let triples := prog_text dir "inst_buckets";
+    let _       := require (has_part triples "\n  @gi_2(" 0)
       "three array length triples need three instances";
-    let _ := match has_part triples "\"name\":\"gi_3\"" 0 with
+    let _ := match has_part triples "\n  @gi_3(" 0 with
       | true  -> fail "a repeated triple created a fourth instance"
       | false -> 0;
-    let json := load_within 4096 (prog_json dir "inst_interleaved");
-    let _    := require (has_part json "\"name\":\"gi_3\"" 0)
+    let pairs := prog_text dir "inst_interleaved";
+    let _     := require (has_part pairs "\n  @gi_3(" 0)
       "two declarations at two types need four instances";
-    match has_part json "\"name\":\"gi_4\"" 0 with
+    match has_part pairs "\n  @gi_4(" 0 with
       | true  -> fail "a repeated call created a fifth instance"
       | false -> 0
   )
@@ -475,7 +469,7 @@ let stress_layout_packed : bytes -> u32 :=
     let p0  := append_bytes (append_bytes s0 s1) (append_bytes s2 s3);
     let p1  := append_bytes (append_bytes s4 s5) (append_bytes s6 s7);
     let src := append_bytes (append_bytes p0 p1) (append_bytes s8 s9);
-    let hdr := "{\"version\":1,\"memory\":1,\"room\":64,";
+    let hdr := "coda 2 {\n  memory 1\n  room 64\n";
     run_native_prog_expect dir "layout_packed" src hdr "value (52, 111)\n"
   )
 
@@ -488,7 +482,7 @@ let stress_turn_10m : bytes -> u32 :=
     let s4  := "  | () -> turn 10000000 [10, 20, 30]\n";
     let src := append_bytes (append_bytes (append_bytes s0 s1) s2)
       (append_bytes s3 s4);
-    let hdr := "{\"version\":1,\"memory\":1,\"room\":64,";
+    let hdr := "coda 2 {\n  memory 1\n  room 64\n";
     run_native_prog_expect dir "turn10m" src hdr "value 30\n"
   )
 
@@ -504,7 +498,7 @@ let stress_cells_1m : bytes -> u32 :=
     let src := append_bytes
       (append_bytes (append_bytes s0 s1) (append_bytes s2 s3))
       (append_bytes (append_bytes s4 s5) s6);
-    let hdr := "{\"version\":1,\"memory\":1,\"room\":64,";
+    let hdr := "coda 2 {\n  memory 1\n  room 64\n";
     run_native_prog_expect dir "cells1m" src hdr "value 3500000\n"
   )
 
@@ -538,16 +532,16 @@ let run_native_prog_pages :
         let _  := put (pb, 0, pages);
         write_part fd pb 0 1
       );
-    let _    := source_part fd buf marked;
-    let _    := source_part fd buf tree;
-    let _    := checked (host_close fd) pair;
-    let json := append_bytes dir (append_bytes name ".json");
-    let _    := run dir (append_bytes dir tool) pair json 0;
-    let _    := require (equal_prefix (load json) want_hdr (size want_hdr))
-      (append_bytes "unexpected header for stress " name);
-    let _    := observe_file dir (append_bytes dir "check") json 0 "";
-    let opt  := append_bytes dir (append_bytes name "-opt.json");
-    let _    := optimized dir "optimize" "all" json (append_bytes name "-opt.json");
+    let _      := source_part fd buf marked;
+    let _      := source_part fd buf tree;
+    let _      := checked (host_close fd) pair;
+    let module := append_bytes dir (append_bytes name ".cw");
+    let _      := run dir (append_bytes dir tool) pair module 0;
+    let _      := append_bytes "unexpected header for stress " name
+      |> begins_with (text_of dir module) want_hdr;
+    let _    := observe_file dir (append_bytes dir "check") module 0 "";
+    let opt  := append_bytes dir (append_bytes name "-opt.cw");
+    let _    := optimized dir "optimize" "all" module (append_bytes name "-opt.cw");
     let _    := observe_file dir (append_bytes dir "check") opt 0 "";
     let exe  := append_bytes dir (append_bytes name "-bin");
     let _    := run dir (append_bytes dir "program") opt exe 0;

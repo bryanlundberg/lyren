@@ -3,7 +3,7 @@ let env.core.num.(u32)
 let env.s0.mem.(alloc, bytes, get, put, size)
 
 // Suite 75 tests next_coda (lyren/coda/): lowering checked next-dialect terms to
-// Coda Wire v1 JSON (programs, cases, native x86-64, program mode, refusals).
+// modules of Coda (programs, cases, native x86-64, program mode, refusals).
 let main : u32 -> u32 :=
   | _ -> (
     let _      := select_output 2;
@@ -38,7 +38,7 @@ let main : u32 -> u32 :=
     let acases := every_line dir (next_file "atomic_cases.txt") checked_float_case;
     let _      := report acases " atomic runs agreed in evaluate, optimize and wasm\n";
     let _      := in_child dir "wide" ran_wide_module;
-    let _      := show "each module came in both formats as convert writes it\n";
+    let _      := show "a module with 1017 constants came out whole\n";
     let _      := in_child dir "native" ran_native;
     let _      := in_child dir "native_refs" ran_native_refs;
     let _      := show "native x86-64 binaries matched evaluate\n";
@@ -136,11 +136,13 @@ let build_tools : bytes -> u32 :=
     let _ := build_graph dir "run";
     let _ := build_graph dir "compile";
     let _ := build_graph dir "wasi";
+    let _ := build_graph dir "dis";
+    let _ := build_graph dir "convert";
     let _ := build_wide dir "coda/graph/optimize_main.lyr" "optimize";
     let _ := build_wide dir "coda/graph/halves_main.lyr"   "halves";
     let _ := build_wide dir "coda/targets/x64_linux.files" "program";
     let _ := build_wide dir "tests/compiler/coda/machine/wrap.lyr" "wrap";
-    engine_in_both dir "check run compile wasi optimize halves program"
+    build_engine dir
   )
 
 let lower_file : bytes -> bytes -> u32 -> u32 :=
@@ -185,11 +187,10 @@ let lower_and_compare : bytes -> bytes -> u32 :=
     let pair     := append_bytes dir "marked-and-tree";
     let _        := prepare_pair dir buf src tree marked "" pair true name;
     let _        := keep_read_proof dir buf tree name;
-    let json     := prog_json dir name;
-    let _        := run dir (append_bytes dir "coda-emit") pair json 0;
-    let _        := written_in_both dir pair json name;
-    let _        := observe_file dir (append_bytes dir "check") json 0 "";
-    let eval_in  := with_request dir "100000 main" json;
+    let module   := prog_module dir name;
+    let _        := run dir (append_bytes dir "coda-emit") pair module 0;
+    let _        := observe_file dir (append_bytes dir "check") module 0 "";
+    let eval_in  := with_request dir "100000 main" module;
     let eval_out := append_bytes dir "eval-main";
     let _        := run dir (append_bytes dir "run") eval_in eval_out 0;
     let coda_txt := load eval_out;
@@ -206,23 +207,23 @@ let lower_and_compare : bytes -> bytes -> u32 :=
         let coda_val := slice coda_txt 7 (size coda_txt - 1);
         let ok_val   := match same coda_val ref_val with
           | true  -> true
-          | false -> match has_tagged_main json with
+          | false -> match has_tagged_main dir module with
             | true  -> same coda_val (append_bytes "0 " ref_val)
             | false -> false;
         require ok_val (append_bytes "Coda and evaluator disagree on " name)
       )
-      | false -> check_logged_main dir name json coda_txt ref_txt marker ref_val
+      | false -> check_logged_main dir name module coda_txt ref_txt marker ref_val
   )
 
 let prog_source : bytes -> bytes -> bytes :=
   | dir name -> section_source dir "prog-" name
 
-let has_tagged_main : bytes -> bool :=
-  | json -> (
-    let text := load json;
-    let sig  := "\"name\":\"main\",\"results\":[\"i32\",\"i32\"]";
-    has_part text sig 0
-  )
+let has_tagged_main : bytes -> bytes -> bool :=
+  | dir module ->
+    has_part (text_of dir module) "\n  @main() \xE2\x86\x92 (i32, i32) {" 0
+
+// A tail call of a reference in the text of a module, which starts with a double arrow.
+let tail_ref := "\xE2\x87\x92 (%"
 
 let has_part : bytes -> bytes -> u32 -> bool :=
   | text wanted i -> match i with
@@ -234,7 +235,7 @@ let has_part : bytes -> bytes -> u32 -> bool :=
 // request L's `logs ...`) and main's return value, and also verify optimize + wasm.
 let check_logged_main :
   bytes -> bytes -> bytes -> bytes -> bytes -> u32 -> bytes -> u32 :=
-  | dir name json coda_txt ref_txt marker ref_val -> (
+  | dir name module coda_txt ref_txt marker ref_val -> (
     let split     := place_of coda_txt "\n\nreturn " 0;
     let coda_logs := newlines_to_commas (slice coda_txt 0 split);
     let coda_val  := slice coda_txt (split + 9) (size coda_txt - 1);
@@ -244,11 +245,11 @@ let check_logged_main :
       (append_bytes "Coda and evaluator logs disagree on " name);
     let _ := require (same coda_val ref_val)
       (append_bytes "Coda and evaluator disagree on " name);
-    let opt := through_passes dir json;
+    let opt := through_passes dir module;
     let _   := observe_file dir (append_bytes dir "check") opt 0 "";
     let _   := observe_file dir (append_bytes dir "run")
       (with_request dir "100000 main" opt) 0 coda_txt;
-    let _ := compiled dir json;
+    let _ := compiled dir module;
     must_answer dir "100000 main" coda_txt
   )
 
@@ -271,21 +272,21 @@ let copy_commas : bytes -> bytes -> u32 -> u32 -> u32 :=
       copy_commas src dst (i + 1) stop
     )
 
-let prog_json : bytes -> bytes -> bytes :=
-  | dir name -> append_bytes dir (append_bytes "prog-" (append_bytes name ".json"))
+let prog_module : bytes -> bytes -> bytes :=
+  | dir name -> append_bytes dir (append_bytes "prog-" (append_bytes name ".cw"))
 
 // Check one row of cases.txt against evaluate, optimize + verify + evaluate,
 // halves + verify + evaluate, and compile (Wasm) + engine.
 let run_case : bytes -> bytes -> bool -> u32 :=
   | dir line with_halves -> (
     let request := part line 2;
-    let json    := prog_json dir (part line 1);
+    let module  := prog_module dir (part line 1);
     let want    := append_bytes (part line 3) "\n";
     let _       := stays_same dir line;
     let _       := match with_halves with
-      | true  -> without_i64 dir json request want
+      | true  -> without_i64 dir module request want
       | false -> 0;
-    let _ := compiled dir json;
+    let _ := compiled dir module;
     must_answer dir request want
   )
 
@@ -300,11 +301,11 @@ let run_lane_case : bytes -> bytes -> u32 :=
 let stays_same : bytes -> bytes -> u32 :=
   | dir line -> (
     let request := part line 2;
-    let json    := prog_json dir (part line 1);
+    let module  := prog_module dir (part line 1);
     let want    := append_bytes (part line 3) "\n";
     let _       := observe_file dir (append_bytes dir "run")
-      (with_request dir request json) 0 want;
-    let opt := through_passes dir json;
+      (with_request dir request module) 0 want;
+    let opt := through_passes dir module;
     let _   := observe_file dir (append_bytes dir "check") opt 0 "";
     observe_file dir (append_bytes dir "run") (with_request dir request opt) 0 want
   )
@@ -312,10 +313,10 @@ let stays_same : bytes -> bytes -> u32 :=
 // A sum of 64 bits takes many steps without an i64, so the run gets more fuel: `99` goes
 // in front of the number that the request starts with.
 let without_i64 : bytes -> bytes -> bytes -> bytes -> u32 :=
-  | dir json request want -> (
-    let narrow := append_bytes dir  "half.json";
+  | dir module request want -> (
+    let narrow := append_bytes dir  "half.cw";
     let more   := append_bytes "99" request;
-    let _      := run dir (append_bytes dir "halves") json narrow 0;
+    let _      := run dir (append_bytes dir "halves") module narrow 0;
     let _      := observe_file dir (append_bytes dir "check") narrow 0 "";
     observe_file dir (append_bytes dir "run") (with_request dir more narrow) 0 want
   )
@@ -338,7 +339,7 @@ let run_native_checks : bytes -> u32 :=
     let _ := check_hdr dir "unions"      0 "unions omits memory";
     let _ := check_hdr dir "nominal_ctors" 0 "nominal_ctors omits memory";
     let _ := check_hdr dir "array_copies"  1 "array_copies memory header";
-    let _ := has_op dir "fn_slots" "\"name\":\"fn_2\"" "fn_2 is the first free name";
+    let _ := has_op dir "fn_slots" "\n  @fn_2(" "fn_2 is the first free name";
     let _ := native_one dir "arith"       "1000 main";
     let _ := native_one dir "wide64"      "200 calc64 100000 0 100000 0";
     let _ := native_one dir "division"    "200 signed_i8 7 -3";
@@ -402,12 +403,12 @@ let run_native_more : bytes -> u32 :=
 
 let run_native_ref_checks : bytes -> u32 :=
   | dir -> (
-    let basics := load (prog_json dir "str_basics");
-    let dedup  := load (prog_json dir "str_data_dedup");
-    let pure   := load (prog_json dir "ref_pure");
-    let cap    := load (prog_json dir "ref_captures");
-    let tail   := load (prog_json dir "ref_tail");
-    let used   := load (prog_json dir "ref_registry");
+    let basics := prog_text dir "str_basics";
+    let dedup  := prog_text dir "str_data_dedup";
+    let pure   := prog_text dir "ref_pure";
+    let cap    := prog_text dir "ref_captures";
+    let tail   := prog_text dir "ref_tail";
+    let used   := prog_text dir "ref_registry";
     let _      := check_hdr dir "str_basics"     2 "str_basics F0 data";
     let _      := check_hdr dir "str_data_dedup" 2 "str_data_dedup F0 data";
     let _      := check_hdr dir "str_data_heap"  3 "str_data_heap F0 data";
@@ -420,33 +421,36 @@ let run_native_ref_checks : bytes -> u32 :=
     let _      := check_hdr dir "ref_pure"       0 "ref_pure must omit memory";
     let _      := check_hdr dir "atomic_fence_pure" 0 "fence must omit memory";
     let _      := check_hdr dir "atomic_orders"     1 "atomic_orders memory header";
-    let _      := require (0 < count_of pure "[\"ref\","      0 0) "ref_pure ref";
-    let _      := require (0 < count_of pure "[\"call_ref\"," 0 0) "ref_pure call";
-    let _      := require (0 < count_of pure "[\"tail_ref\"," 0 0) "ref_pure tail";
+    let _      := require (0 < count_of pure "&@"     0 0) "ref_pure ref";
+    let _      := require (0 < count_of pure ":= (%"  0 0) "ref_pure call";
+    let _      := require (0 < count_of pure tail_ref 0 0) "ref_pure tail";
     let _      := require (count_of pure "cl_apply_" 0 0 = 0) "ref_pure no disp";
-    let _      := require (0 < count_of cap "[\"ref\","      0 0) "ref_cap ref";
-    let _      := require (0 < count_of cap "[\"call_ref\"," 0 0) "ref_cap call";
-    let _      := require (0 < count_of cap "[\"tail_ref\"," 0 0) "ref_cap tail";
+    let _      := require (0 < count_of cap "&@"     0 0) "ref_cap ref";
+    let _      := require (0 < count_of cap ":= (%"  0 0) "ref_cap call";
+    let _      := require (0 < count_of cap tail_ref 0 0) "ref_cap tail";
     let _      := require (count_of cap "cl_apply_" 0 0 = 0) "ref_cap no disp";
-    let _      := require (0 < count_of tail "[\"tail_ref\"," 0 0) "ref_tail tail";
+    let _      := require (0 < count_of tail tail_ref 0 0) "ref_tail tail";
     let _      := require (count_of tail "cl_apply_" 0 0 = 0) "ref_tail no disp";
-    let _      := has_op dir "ref_prefix"    "[\"tail_ref\"," "fin 32514 keeps its ref";
-    let _      := has_op dir "ref_domains"   "[\"tail_ref\"," "fin 510 keeps its ref";
-    let _      := has_op dir "ref_alternate" "[\"tail_ref\"," "fin 33022 keeps its ref";
-    let _      := has_op dir "ref_frame"     "cl_apply_"      "last input in frame";
-    let _      := has_op dir "ref_frame"     "[\"tail_ref\"," "plain inputs keep P2";
-    let _      := has_op dir "ref_coexist"   "[\"call_ref\"," "ref_coexist P2";
-    let _      := has_op dir "ref_coexist"   "cl_apply_"      "ref_coexist";
-    let _      := has_op dir "atomic_fence_pure"  "[\"fence\","      "fence op";
-    let _      := has_op dir "atomic_minmax"      "[\"atomic_cas\"," "atomic_cas op";
-    let _      := has_op dir "fail_multi_compose" "[\"tail\","       "multi-fail tail";
-    let _      := require (count_of used "\"name\":\"cl_apply_" 0 0 = 3)
+    let _      := has_op dir "ref_prefix"        tail_ref    "fin 32514 keeps its ref";
+    let _      := has_op dir "ref_domains"       tail_ref    "fin 510 keeps its ref";
+    let _      := has_op dir "ref_alternate"     tail_ref    "fin 33022 keeps its ref";
+    let _      := has_op dir "ref_frame"         "cl_apply_" "last input in frame";
+    let _      := has_op dir "ref_frame"         tail_ref    "plain inputs keep P2";
+    let _      := has_op dir "ref_coexist"       ":= (%"     "ref_coexist P2";
+    let _      := has_op dir "ref_coexist"       "cl_apply_" "ref_coexist";
+    let _      := has_op dir "atomic_fence_pure" "fence."    "fence op";
+    let _      := has_op dir "atomic_minmax"     "acas."     "atomic_cas op";
+    let _      := has_op dir "fail_multi_compose" "\xE2\x87\x92 @" "multi-fail tail";
+    let _      := require (count_of used "\n  @cl_apply_" 0 0 = 3)
       "ref_registry must reuse three dispatchers";
     run_native_tail dir
   )
 
+let prog_text : bytes -> bytes -> bytes :=
+  | dir name -> prog_module dir name |> text_of dir
+
 let has_op : bytes -> bytes -> bytes -> bytes -> u32 :=
-  | dir prog op msg -> require (0 < count_of (load (prog_json dir prog)) op 0 0) msg
+  | dir prog op msg -> require (0 < count_of (prog_text dir prog) op 0 0) msg
 
 let run_native_tail : bytes -> u32 :=
   | dir -> (
@@ -470,13 +474,16 @@ let run_native_tail : bytes -> u32 :=
 
 let check_hdr : bytes -> bytes -> u32 -> bytes -> u32 :=
   | dir prog kind msg -> (
-    let hdr := match kind with
-      | 0 -> "{\"version\":1,\"exports\":["
-      | 1 -> "{\"version\":1,\"memory\":"
-      | 3 -> "{\"version\":1,\"memory\":22,\"room\":65664,\"data\":[[0,\""
-      | _ -> "{\"version\":1,\"memory\":16,\"data\":[[0,\"";
-    require (equal_prefix (load (prog_json dir prog)) hdr (size hdr)) msg
+    let text := prog_text dir prog;
+    match kind with
+      | 0 -> require (count_of text "\n  memory " 0 0 = 0) msg
+      | 1 -> begins_with text "coda 2 {\n  memory " msg
+      | 3 -> begins_with text "coda 2 {\n  memory 22\n  room 65664\n  data 0 = x" msg
+      | _ -> begins_with text "coda 2 {\n  memory 16\n  data 0 = x" msg
   )
+
+let begins_with : bytes -> bytes -> bytes -> u32 :=
+  | text head msg -> require (equal_prefix text head (size head)) msg
 
 let count_of : bytes -> bytes -> u32 -> u32 -> u32 :=
   | text wanted i acc -> match size text < i + size wanted with
@@ -494,8 +501,8 @@ let run_native_one : bytes -> bytes -> u32 :=
     let bar     := find line 124 0;
     let prog    := slice line 0 bar;
     let request := slice line (bar + 1) (size line);
-    let json    := prog_json dir prog;
-    let mod     := wrap_module dir json request;
+    let module  := prog_module dir prog;
+    let mod     := wrap_module dir module request;
     let exe     := append_bytes dir "native-bin";
     let _       := run dir (append_bytes dir "program") mod exe 0;
     let out     := append_bytes dir "native-stdout";
@@ -513,8 +520,11 @@ let run_native_one : bytes -> bytes -> u32 :=
       (append_bytes "native end differs for " prog)
   )
 
+// `wrap` puts its function into the text of Wire v1, so it gets the module that way.
 let wrap_module : bytes -> bytes -> bytes -> bytes :=
-  | dir json request -> (
+  | dir module request -> (
+    let json := append_bytes dir "wrap-in.json";
+    let _    := run dir (append_bytes dir "convert") module json 0;
     let rest := slice request (find request 32 0) (size request);
     let line := append_bytes (append_bytes "1" rest) "\n";
     let path := append_bytes dir "wrap-req";
@@ -538,12 +548,11 @@ let run_entry_program : bytes -> bytes -> u32 :=
     let marked := append_bytes dir "next-checked";
     let pair   := append_bytes dir "entry-pair";
     let _      := prepare_pair dir buf src tree marked "P" pair true name;
-    let json   := append_bytes dir "entry.json";
-    let _      := run dir (append_bytes dir "coda-emit") pair json 0;
-    let _      := written_in_both dir pair json name;
-    let _      := observe_file dir (append_bytes dir "check") json 0 "";
-    let _      := optimized dir "optimize" "all" json "entry-opt.json";
-    let opt    := append_bytes dir "entry-opt.json";
+    let module := append_bytes dir "entry.cw";
+    let _      := run dir (append_bytes dir "coda-emit") pair module 0;
+    let _      := observe_file dir (append_bytes dir "check") module 0 "";
+    let _      := optimized dir "optimize" "all" module "entry-opt.cw";
+    let opt    := append_bytes dir "entry-opt.cw";
     let _      := observe_file dir (append_bytes dir "check") opt 0 "";
     let _      := entry_for_wasi dir opt;
     let exe    := append_bytes dir "entry-bin";
@@ -558,11 +567,12 @@ let run_entry_program : bytes -> bytes -> u32 :=
     let obs    := append_bytes dir "entry.observed";
     let _      := run dir (append_bytes dir "coda-run")     req   trace 0;
     let _      := run dir (append_bytes dir "coda-observe") trace obs   0;
-    compare_entry_outcome json name (load obs) (load out) (load err) code
+    compare_entry_outcome dir module name (load obs) (load out) (load err) code
   )
 
-let compare_entry_outcome : bytes -> bytes -> bytes -> bytes -> bytes -> u32 -> u32 :=
-  | json name ref got_out got_err code -> (
+let compare_entry_outcome :
+  bytes -> bytes -> bytes -> bytes -> bytes -> bytes -> u32 -> u32 :=
+  | dir module name ref got_out got_err code -> (
     let nul      := find ref 0 0;
     let want_out := slice ref 0 nul;
     let stop     := slice ref (nul + 1) (size ref);
@@ -574,7 +584,7 @@ let compare_entry_outcome : bytes -> bytes -> bytes -> bytes -> bytes -> u32 -> 
         require (size got_err = 0) (append_bytes "unexpected stderr: " name)
       )
       | _ when equal_prefix stop "exit " 5 -> (
-        let _         := check_exit_hdr json name;
+        let _         := check_exit_hdr dir module name;
         let want_code := number_from stop 5 0;
         let _         := require (code = want_code)
           (append_bytes "program mode exit status disagrees on " name);
@@ -594,21 +604,17 @@ let compare_entry_outcome : bytes -> bytes -> bytes -> bytes -> bytes -> u32 -> 
 // `main` runs in native code only.
 let entry_for_wasi : bytes -> bytes -> u32 :=
   | dir opt -> (
-    let text := load opt;
-    match has_part text "[\"stop\"," 0 with
+    let text := text_of dir opt;
+    match has_part text "\n    stop " 0 with
       | true  -> 0
       | false -> run dir (append_bytes dir "wasi") opt (append_bytes dir "entry.wasm") 0
   )
 
-let check_exit_hdr : bytes -> bytes -> u32 :=
-  | json name -> (
-    let p0 := "{\"version\":1,\"imports\":[{\"name\":\"rt_exit\",";
-    let p1 := "\"from\":[\"start\",\"exit\"],\"args\":[\"i32\"],\"results\":[],";
-    let p2 := "\"reach\":\"args\"}],\"exports\":[\"main\"],";
-    let h  := append_bytes p0 (append_bytes p1 p2);
-    require (equal_prefix (load json) h (size h))
-      (append_bytes "exit entry must emit F0 start exit import: " name)
-  )
+let check_exit_hdr : bytes -> bytes -> bytes -> u32 :=
+  | dir module name ->
+    append_bytes "exit entry must emit F0 start exit import: " name
+      |> begins_with (text_of dir module)
+        "coda 2 {\n  imp @rt_exit = start exit (i32) \xE2\x86\x92 () !args\n  export @main\n"
 
 let run_exe : bytes -> bytes -> bytes -> u32 :=
   | exe out err -> (

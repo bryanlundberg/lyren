@@ -165,24 +165,13 @@ let repeat : bytes -> u32 -> u32 :=
     let _ := match values.height b with
       | _ when values.height b = inputs -> 0
       | _                               -> refuse b;
-    let _ := ready b inputs;
     let _ := out.jump b (cells.load b room.again) inputs;
     let _ := operands b inputs;
-    arrive b
+    leave b
   )
 
 let refuse : bytes -> u32 :=
   | b -> values.here b |> refusal.record b
-
-// Give the constants among the last words on the stack their numbers.
-let ready : bytes -> u32 -> u32 :=
-  | b n -> match n with
-    | 0 -> 0
-    | _ when out.literals_are_operands b -> 0
-    | _ -> (
-      let _ := values.on_stack b (values.height b - n) |> out.ready b;
-      ready b (n - 1)
-    )
 
 let operands : bytes -> u32 -> u32 :=
   | b n -> match n with
@@ -193,19 +182,9 @@ let operands : bytes -> u32 -> u32 :=
       operands b (n - 1)
     )
 
-// Close the open block. The code does not go on behind it.
+// The code does not go on behind the ending of a block.
 let leave : bytes -> u32 :=
-  | b -> (
-    let _ := put (b, room.reach, 0);
-    out.leave b
-  )
-
-// The same behind an edge.
-let arrive : bytes -> u32 :=
-  | b -> (
-    let _ := put (b, room.reach, 0);
-    out.arrive b
-  )
+  | b -> put (b, room.reach, 0)
 
 let records : bytes -> u32 -> u32 -> u32 :=
   | b stop i -> match i with
@@ -233,10 +212,9 @@ let meet : bytes -> u32 -> u32 :=
 let go_to : bytes -> u32 -> u32 :=
   | b to -> (
     let j := joins.toward b to;
-    let _ := joins.ready  b j;
     let _ := joins.taken b j |> out.jump b (joins.block b j);
     let _ := joins.operands b j;
-    arrive b
+    leave b
   )
 
 // The image reader checked the B0 opcodes and operands. Use the same
@@ -282,7 +260,7 @@ let step : bytes -> u32 -> u32 :=
     | 18 -> (
       let _ := run b 1;
       let _ := match imports.reads_at_once b with
-        | false -> out.plain b codes.input
+        | false -> out.begin b codes.input
         | true  -> calls.invoke b names.take 0 (0, 0, 0, 0);
       let _ := values.define b |> values.push b;
       let _ := segment b;
@@ -445,7 +423,7 @@ let bytes_left : bytes -> u32 -> u32 :=
       | runtime.nowhere  -> refuse b
       | runtime.behind k -> (
         let _ := run b (k - i);
-        let _ := out.plain b codes.room;
+        let _ := out.begin b codes.room;
         let _ := values.define b |> values.push b;
         k
       )
@@ -525,8 +503,6 @@ let branch : bytes -> u32 -> u32 :=
       | true  -> out.single b codes.check word
       | false -> (
         let j := joins.toward b to;
-        let _ := joins.ready  b j;
-        let _ := out.ready b word;
         let _ := joins.taken b j |> out.choose b word (joins.block b j);
         let _ := joins.operands b j;
         let _ := cells.load b room.blocks |> out.otherwise b;
@@ -553,7 +529,6 @@ let hand_over : bytes -> u32 -> u32 :=
 let tail : bytes -> u32 -> u32 :=
   | b n -> (
     let taken := functions.inputs b n;
-    let _     := ready b taken;
     let _     := out.tail b (names.functions + n) taken;
     let _     := operands b taken;
     leave b
@@ -563,7 +538,7 @@ let back : bytes -> u32 :=
   | b -> (
     let n := cells.load b room.function |> given b;
     let _ := match n with
-      | _ when n = values.height b -> ready b n
+      | _ when n = values.height b -> 0
       | _                          -> refuse b;
     let _ := out.give b n;
     let _ := operands b n;
@@ -582,10 +557,8 @@ let call : bytes -> u32 -> runtime.routine -> u32 :=
         values.pop b |> offset b |> values.in_slot b |> values.push b
       | runtime.allocate   -> (
         let n := values.pop b;
-        let _ := out.ready b n;
         let _ := out.call b names.allocator 1;
         let _ := out.value b n;
-        let _ := out.close b;
         let _ := values.define b |> values.push b;
         values.push b n
       )
@@ -619,10 +592,8 @@ let offset : bytes -> u32 -> u32 :=
 let enter_call : bytes -> u32 -> u32 :=
   | b n -> (
     let taken := functions.inputs b n;
-    let _     := ready b taken;
     let _     := out.call b (names.functions + n) taken;
     let _     := operands b taken;
-    let _     := out.close b;
     let _     := values.drop b taken;
     match functions.end_of b n with
       | functions.returns words -> (

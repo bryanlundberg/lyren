@@ -17,19 +17,20 @@
 // engine has too little fuel for them. The lines of tools.txt are `NAME | TOOL | FILE`,
 // where a tool of this repository reads the file.
 //
+// The lines of counts.txt are `PROGRAM MODULE COUNT INSTRUCTION`, where MODULE is `free`
+// for the one that counts no units. The text of the module has the instruction so often.
+//
 // The lines of changed.txt are `NAME | PROGRAM | EDITS | INPUT | OUTPUT | END`. The
 // lines of refused.txt have the parts `NAME | PROGRAM | EDITS | ANSWER`. An edit is
 // `record PLACE CODE OPERAND`, `byte PLACE VALUE`, `size BYTES`, `table COUNT IMPORT
 // RECORD IMPORT RECORD` or `front VALUE` for the image, with ", " before the next one.
 // The one with a table writes the imports in front, as the image of a process has them,
 // and the last one a byte, such as the 77 that asks for a module for macOS. The answer
-// is the last line of the lifter.
+// is what the lifter says.
 //
 // The lines of pages.txt are `NAME | PROGRAM | REQUEST | ANSWER`. The request stands in
 // front of the image, with a line feed behind it. The answer is the refusal of the
 // lifter, or the pages of a module that is otherwise the one without the P.
-//
-// Each module and each refusal is also asked for in Wire v2, see written_in_both.
 //
 // The lines of processes.txt are `NAME | PROGRAM | EDITS | REQUEST | END`. Only a linker
 // gives the imports their code, so machine.lyr cannot run such an image, and the line
@@ -48,24 +49,8 @@ let main : u32 -> u32 :=
     let _     := report runs " programs did the same as modules\n";
     let reals := every_line dir (lift_file "reals.txt") lifted;
     let _     := report reals " runs on floating numbers gave the stated sums\n";
-    let _     := in_child dir "joined 2 [\"and\""        counted;
-    let _     := in_child dir "multiplied 1 [\"shr_u\""  counted;
-    let _     := in_child dir "powers 1 [\"shl\""        counted;
-    let _     := in_child dir "copied 0 [\"copy\""       counted;
-    let _     := in_child dir "copied 2 [\"copy\""       counted_free;
-    let _     := in_child dir "copied_back 0 [\"copy\""  counted;
-    let _     := in_child dir "copied_back 2 [\"copy\""  counted_free;
-    let _     := in_child dir "halves 2 [\"wrap\""       counted;
-    let _     := in_child dir "halves 20 [\"wrap\""      counted_free;
-    let _     := in_child dir "halves 54 [\"extend_u\""  counted_free;
-    let _     := in_child dir "halves 1 [\"load64\""     counted_free;
-    let _     := in_child dir "halves 1 [\"store64\""    counted_free;
-    let _     := in_child dir "wholes 1 [\"mul_high_u\"" counted_free;
-    let _     := in_child dir "quotients 0 [\"or\""      counted;
-    let _     := in_child dir "quotients 12 [\"or\""     counted_free;
-    let _     := in_child dir "reals.files 0 [\"from_bits\""  counted;
-    let _     := in_child dir "reals.files 29 [\"from_bits\"" counted_free;
-    let _     := in_child dir "reals.files 1 [\"fsqrt\""      counted_free;
+    let sums  := every_line dir (lift_file "counts.txt") counted;
+    let _     := report sums " counts of instructions were as stated\n";
     let _     := in_child dir "" rewritten;
     let _     := every_line dir (lift_file "changed.txt")   changed_run;
     let asks  := every_line dir (lift_file "processes.txt") asked;
@@ -119,7 +104,6 @@ let task := (
   | carried
   | refused
   | counted
-  | counted_free
   | rewritten
   | changed_run
   | asked
@@ -134,8 +118,7 @@ let answer_line : bytes -> bytes -> task -> u32 :=
     | lifted        -> lift_line dir line
     | carried       -> carry_line dir line
     | refused       -> refuse_line dir line
-    | counted       -> count_line dir line "module.json"
-    | counted_free  -> count_line dir line "free.json"
+    | counted       -> count_line dir line
     | rewritten     -> write_reals dir
     | changed_run   -> change_line dir line
     | asked         -> ask_line dir line
@@ -149,8 +132,8 @@ let build_tools : bytes -> u32 :=
     let _ := build_wide dir "coda/lift/write_reals.lyr" "write_reals";
     let _ := build_graph dir "check";
     let _ := build_graph dir "run";
+    let _ := build_graph dir "dis";
     let _ := build_wide dir "coda/graph/optimize_main.lyr" "optimize";
-    let _ := in_both_formats dir "check run optimize";
     build_tool dir (lift_file "machine.lyr") "machine"
   )
 
@@ -204,44 +187,36 @@ let page_line : bytes -> bytes -> u32 :=
     let sized   := append_bytes dir     "paged.b0";
     let front   := append_bytes request "\n";
     let _       := image_path dir |> load |> append_bytes front |> save sized;
-    let output  := append_bytes dir "paged.json";
+    let output  := append_bytes dir "paged.cw";
     let answer  := part line 3;
-    let lifter  := append_bytes dir "lift";
     match get (answer, 0) - 48 < 10 with
-      | false -> (
-        let _ := run dir lifter sized output 1;
-        let _ := refusal_of output |> same answer |> demand "the lifter said " answer;
-        load sized |> refused_in_wire dir answer
-      )
+      | false -> must_refuse dir sized answer
       | true  -> (
-        let _     := run dir lifter sized output 0;
+        let _     := run dir (append_bytes dir "lift") sized output 0;
         let _     := observe_file dir (append_bytes dir "check") output 0 (alloc 0);
-        let _     := load sized |> written_in_both dir output;
         let plain := match get (request, 0) with
           | 70 -> make_free dir
-          | _  -> append_bytes dir "module.json";
-        let wanted := load plain |> with_memory answer;
-        let _      := load output |> same wanted |> demand "not the module of " request;
+          | _  -> append_bytes dir "module.cw";
+        let wanted := text_of dir plain |> with_memory answer;
+        let _      := text_of dir output |> same wanted
+          |> demand "not the module of " request;
         0
       )
   )
 
-// The same module with another page count.
+// The text of the same module with another page count.
 let with_memory : bytes -> bytes -> bytes :=
-  | pages module -> (
-    let head := "{\"version\":1,\"memory\":";
-    let rest := find module 44 (size head);
-    let tail := slice module rest (size module);
+  | pages text -> (
+    let head := "coda 2 {\n  memory ";
+    let rest := find text 10 (size head);
+    let tail := slice text rest (size text);
     append_bytes pages tail |> append_bytes head
   )
 
-// The last line of an output.
-let refusal_of : bytes -> bytes :=
-  | output -> (
-    let said := load output;
-    let stop := size said - 1;
-    slice said (line_start said stop) stop
-  )
+// The lifter says why it refuses an image, and writes nothing else.
+let must_refuse : bytes -> bytes -> bytes -> u32 :=
+  | dir image answer ->
+    append_bytes answer "\n" |> observe_file dir (append_bytes dir "lift") image 1
 
 let carry_line : bytes -> bytes -> u32 :=
   | dir line -> (
@@ -262,60 +237,31 @@ let prepare : bytes -> bytes -> u32 :=
 
 let make_module : bytes -> u32 :=
   | dir -> (
-    let module := append_bytes dir "module.json";
+    let module := append_bytes dir "module.cw";
     let _      := run dir (append_bytes dir "lift") (image_path dir) module 0;
     let _      := observe_file dir (append_bytes dir "check") module 0 (alloc 0);
-    let _      := image_path dir |> load_within 1048576 |> written_in_both dir module;
     let _      := through_passes dir module;
     0
   )
 
-// Hold the lifter to one module in both formats. A `2` in front of what it reads asks for
-// Wire v2, and `convert` of //coda/graph makes the same bytes of the JSON.
-let written_in_both : bytes -> bytes -> bytes -> u32 :=
-  | dir json source -> (
-    let want := append_bytes dir "want.cw";
-    let _    := run dir (append_bytes dir "both-convert") json want 0;
-    let made := in_wire dir source 0;
-    compare_files made want = 0 |> demand "convert writes another module than " made
-  )
-
 // A program that calls what a module can import, and the letter of its system. Suite 71
-// or a Mac runs it, and this only compares the two formats.
+// or a Mac runs it, and this only holds the verifier to it.
 let bind_line : bytes -> bytes -> bytes -> u32 :=
   | dir system path -> (
     let unit  := join_unit path (append_bytes dir "unit.lyr");
     let _     := run dir "./bind" unit (image_path dir) 0;
     let image := image_path dir |> load_within 524288 |> append_bytes system;
-    let _     := bound_module dir "module.json" image;
-    append_bytes "F" image |> bound_module dir "free.json"
+    let _     := bound_module dir image;
+    append_bytes "F" image |> bound_module dir
   )
 
-let bound_module : bytes -> bytes -> bytes -> u32 :=
-  | dir leaf source -> (
-    let input := append_bytes dir "bound.b0";
-    let json  := append_bytes dir leaf;
-    let _     := save input source;
-    let _     := run dir (append_bytes dir "lift") input json 0;
-    let _     := observe_file dir (append_bytes dir "check") json 0 (alloc 0);
-    written_in_both dir json source
-  )
-
-// A refusal is the same in both formats. In Wire v2 no part of a module stands before it.
-let refused_in_wire : bytes -> bytes -> bytes -> u32 :=
-  | dir answer source -> (
-    let made := in_wire dir source 1;
-    let _    := refusal_of made |> same answer |> demand "in Wire v2 not " answer;
-    96 < get (load made, 0) |> demand "something stands before " answer
-  )
-
-let in_wire : bytes -> bytes -> u32 -> bytes :=
-  | dir source status -> (
-    let input := append_bytes dir "wire.b0";
-    let made  := append_bytes dir "made.cw";
-    let _     := append_bytes "2" source |> save input;
-    let _     := run dir (append_bytes dir "lift") input made status;
-    made
+let bound_module : bytes -> bytes -> u32 :=
+  | dir image -> (
+    let input  := append_bytes dir "bound.b0";
+    let module := append_bytes dir "bound.cw";
+    let _      := save input image;
+    let _      := run dir (append_bytes dir "lift") input module 0;
+    observe_file dir (append_bytes dir "check") module 0 (alloc 0)
   )
 
 // The texts of the functions on floating numbers are those that C0 makes now.
@@ -329,23 +275,25 @@ let write_reals : bytes -> u32 :=
     0
   )
 
-// A line has a program, a number and an instruction. The program computes the same in
-// other ways too, so the module has the instruction as often as the lifter knows the
-// records that C0 makes.
-let count_line : bytes -> bytes -> bytes -> u32 :=
-  | dir line module -> (
-    let name   := find line 32 0;
-    let number := find line 32 (name + 1);
-    let sought := behind line 32 |> after_space;
-    let _      := slice line 0 name |> program |> prepare dir;
+// The program computes the same in other ways too, so the module has the instruction as
+// often as the lifter knows the records that C0 makes.
+let count_line : bytes -> bytes -> u32 :=
+  | dir line -> (
+    let (program_name, rest) := word_and_rest line;
+    let (kind, last)         := word_and_rest rest;
+    let (stated, sought)     := word_and_rest last;
+    let _      := program program_name |> prepare dir;
     let _      := make_free dir;
-    let count  := append_bytes dir module |> load |> times 0 0 sought |> digits;
-    let stated := slice line (name + 1) number;
+    let module := append_bytes dir (append_bytes kind ".cw");
+    let count  := text_of dir module |> times 0 0 sought |> digits;
     same count stated |> demand (append_bytes line " times ") count
   )
 
-let after_space : bytes -> bytes :=
-  | text -> slice text (find text 32 0 + 1) (size text)
+let word_and_rest : bytes -> (bytes, bytes) :=
+  | line -> (
+    let space := find line 32 0;
+    (slice line 0 space, slice line (space + 1) (size line))
+  )
 
 let times : u32 -> u32 -> bytes -> bytes -> u32 :=
   | n i sought module -> (
@@ -370,7 +318,7 @@ let module_outcome : bytes -> bytes -> u32 -> outcome :=
   | dir input budget -> (
     let first  := append_bytes "600000/" (digits budget);
     let line   := append_bytes first " main\n";
-    let module := append_bytes dir   "module.json";
+    let module := append_bytes dir   "module.cw";
     let before := outcome_of dir "run" line module input;
     let after  := outcome_of dir "run" line (append_bytes dir "new.json") input;
     let outcome (_, how, _) := before;
@@ -412,10 +360,9 @@ let compare_free : bytes -> bytes -> outcome -> u32 :=
 let make_free : bytes -> bytes :=
   | dir -> (
     let wanted := append_bytes dir "free.b0";
-    let free   := append_bytes dir "free.json";
+    let free   := append_bytes dir "free.cw";
     let _      := image_path dir |> load |> append_bytes "F" |> save wanted;
     let _      := run dir (append_bytes dir "lift") wanted free 0;
-    let _      := load wanted |> written_in_both dir free;
     free
   )
 
@@ -469,15 +416,11 @@ let must_run_out : outcome -> outcome -> u32 :=
 
 let refuse_line : bytes -> bytes -> u32 :=
   | dir line -> (
-    let _      := program (part line 1) |> make_image dir;
-    let image  := image_path dir |> load;
-    let path   := append_bytes dir "changed.b0";
-    let _      := with_edits image (part line 2) 0 |> save path;
-    let output := append_bytes dir "output";
-    let _      := run dir (append_bytes dir "lift") path output 1;
-    let last   := refusal_of output;
-    let _      := part line 3 |> same last |> demand "the lifter said " last;
-    load path |> refused_in_wire dir last
+    let _     := program (part line 1) |> make_image dir;
+    let image := image_path dir |> load;
+    let path  := append_bytes dir "changed.b0";
+    let _     := with_edits image (part line 2) 0 |> save path;
+    part line 3 |> must_refuse dir path
   )
 
 let with_edits : bytes -> bytes -> u32 -> bytes :=

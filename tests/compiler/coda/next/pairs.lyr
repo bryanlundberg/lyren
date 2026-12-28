@@ -1,0 +1,65 @@
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(alloc, bytes, get, put, size)
+
+// The numbers of most constants take two bytes in this module.
+let run_wide_module : bytes -> u32 :=
+  | dir -> (
+    let pair   := alloc 131072 |> wide_pair dir;
+    let module := append_bytes dir "wide.cw";
+    let _      := run dir (append_bytes dir "coda-emit") pair module 0;
+    observe_file dir (append_bytes dir "check") module 0 ""
+  )
+
+let wide_pair : bytes -> bytes -> bytes :=
+  | dir buf -> (
+    let src    := append_bytes dir "wide.lyr";
+    let stop   := wide_functions buf 0 0;
+    let _      := save src (slice buf 0 stop);
+    let pair   := append_bytes dir "wide-pair";
+    let marked := append_bytes dir "next-checked";
+    let _      := prepare_pair dir buf src (append_bytes dir "wide.tree") marked "" pair
+      true "wide";
+    pair
+  )
+
+let wide_count := 507
+
+let wide_functions : bytes -> u32 -> u32 -> u32 :=
+  | buf at i -> match i with
+    | _ when i = wide_count -> at
+    | _ -> (
+      let a := copy_into buf at "let {pub} f" 0;
+      let b := copy_into buf a (digits i) 0;
+      let c := copy_into buf b " : u32 -> u32 -> u32 :=\n  | a b -> (\n" 0;
+      let d := copy_into buf c "    let x := (a + 3) * (b + " 0;
+      let e := copy_into buf d (digits (i * 97 + 11)) 0;
+      let f := copy_into buf e ");\n    let y := match a < b with\n" 0;
+      let g := copy_into buf f "      | true  -> x - 5 + a\n      | false -> x * " 0;
+      let h := copy_into buf g (digits (i * 70001 + 13)) 0;
+      let k := copy_into buf h " + b;\n    y + x - 77\n  )\n\n" 0;
+      wide_functions buf k (i + 1)
+    )
+
+// Parse, check (M), optionally settle (C), and write [prefix] + marked + tree to pair.
+let prepare_pair :
+  bytes -> bytes -> bytes -> bytes -> bytes -> bytes -> bytes -> bool -> bytes -> u32 :=
+  | dir buf src tree marked prefix pair settle name -> (
+    let _ := run dir (append_bytes dir "coda-parse")
+      (staged_request dir buf "I" src "") tree 0;
+    let _ := run dir (append_bytes dir "coda-check")
+      (staged_request dir buf "M" tree "") marked 0;
+    let _ := match settle with
+      | false -> 0
+      | true  -> (
+        let said := append_bytes dir "settled";
+        let _    := settle_image dir buf "coda" "C" tree said;
+        require (equal_prefix (load said) "accepted\n" 9)
+          (append_bytes "checker must accept " name)
+      );
+    let fd := checked (open_file pair 577 384) pair;
+    let _  := write_part fd prefix 0 (size prefix);
+    let _  := source_part fd buf marked;
+    let _  := source_part fd buf tree;
+    checked (host_close fd) pair
+  )

@@ -1,11 +1,10 @@
-// Lower checked next-dialect terms to Coda Wire v1 JSON (next_coda).
+// Lower checked next-dialect terms to a module of Coda in Wire v2 (next_coda).
 // Reads either the marked image from lsp_check (request M) followed by the tree
 // image from lsp_parse (I) or next_run (K) for Library mode, or a leading 'P' byte
 // followed by marked + tree for Program mode (exporting only `main : () -> ()`
 // that prints `value <result>\n`), or a leading 'W' byte for World mode, see
-// world.lyr. Prints a valid Wire v1 JSON module on stdout, or one refusal line
-// (`unsupported <reason>@<offset>`) and traps with exit 1. A '2' in front of all that
-// asks for the module in Wire v2, see wire2.lyr.
+// world.lyr. Writes the module on stdout, see wire2.lyr, or one refusal line
+// (`unsupported <reason>@<offset>`) and traps with exit 1.
 let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
 let env.s0.io.(write)
@@ -20,6 +19,7 @@ let main : u32 -> u32 :=
     let _ := elaborate_reset e;
     let _ := cl_reset f;
     let _ := dr_reset_module f;
+    let _ := w2_reset o;
     let (mode, root) := coda_load_input b e o;
     let _    := coda_subst_clear e;
     let prog := mode = mode_program;
@@ -43,12 +43,11 @@ let main : u32 -> u32 :=
       | true  -> exhausted e limit_steps 0
       | false -> 0;
     let _ := match verdict e with
-      | 0 when w2_is_asked o -> w2_prepare b e o f
-      | _                    -> 0;
+      | 0 -> w2_prepare b e o f
+      | _ -> 0;
     match verdict e with
       | 0 when world_asked o -> world_flush o f
-      | 0 when w2_is_asked o -> w2_write_module o f
-      | 0 -> out_flush_module o f
+      | 0 -> w2_write_module o f
       | _ -> (
         let _ := coda_print_verdict e;
         write 256
@@ -72,16 +71,14 @@ let coda_run_program : bytes -> bytes -> bytes -> bytes -> u32 -> u32 -> u32 :=
         | false -> (
           let _ := inst_enqueue_mono e f main_idx
             (node_start b (declaration_name e main_idx));
-          let _ := out_frame o "\"exports\":[\"main\"],\"functions\":[";
           let _ := w2_add_export o fr_prog_main_id;
           let _ := coda_drain_worklist b e o f;
           let _ := match elaborate_failed e with
             | true  -> 0
             | false -> coda_finish_closures b e o f;
-          let _ := match elaborate_failed e with
+          match elaborate_failed e with
             | true  -> 0
-            | false -> coda_end_program b e o f main_idx res_ty eff_w;
-          out_frame o "]}\n"
+            | false -> coda_end_program b e o f main_idx res_ty eff_w
         )
     )
 
@@ -117,7 +114,7 @@ let coda_last_module : bytes -> u32 -> u32 -> u32 :=
       coda_last_module b (next_sibling b node) next
     )
 
-// Assign Wire v1 names for top-level declarations and enqueue reachable roots.
+// Assign names for top-level declarations and enqueue reachable roots.
 // In Library mode, `{pub}` and `main` declarations in `own_mod` are roots
 // (and `{pub}` polymorphic exports refuse with `unsupported generic`).
 // Unreachable private or imported declarations are never refused.
@@ -281,9 +278,7 @@ let coda_spells_self : bytes -> u32 -> u32 -> bool :=
 
 let coda_emit_module : bytes -> bytes -> bytes -> bytes -> u32 -> u32 :=
   | b e o f first -> (
-    let _ := out_frame o "\"exports\":[";
-    let _ := coda_emit_exports b e o first 0;
-    let _ := out_frame o "],\"functions\":[";
+    let _ := coda_emit_exports   b e o first;
     let _ := coda_drain_worklist b e o f;
     let _ := match elaborate_failed e with
       | true  -> 0
@@ -294,25 +289,21 @@ let coda_emit_module : bytes -> bytes -> bytes -> bytes -> u32 -> u32 :=
     let _ := match elaborate_failed e with
       | true  -> 0
       | false -> fr_compute_room e o f false;
-    let _ := match elaborate_failed e with
+    match elaborate_failed e with
       | true  -> 0
-      | false -> coda_emit_all_helpers b e o f;
-    out_frame o "]}\n"
+      | false -> coda_emit_all_helpers b e o f
   )
 
-let coda_emit_exports : bytes -> bytes -> bytes -> u32 -> u32 -> u32 :=
-  | b e o node seen -> match node with
-    | 0 -> seen
+let coda_emit_exports : bytes -> bytes -> bytes -> u32 -> u32 :=
+  | b e o node -> match node with
+    | 0 -> 0
     | _ -> (
       let name  := coda_bound_name b node;
       let index := find_declaration b e name - 1;
-      let next  := match out_decl_exported o index with
-        | false -> seen
-        | true  -> (
-          let _ := out_offer b e o index seen;
-          seen + 1
-        );
-      coda_emit_exports b e o (next_sibling b node) next
+      let _     := match out_decl_exported o index with
+        | false -> 0
+        | true  -> w2_add_export o index;
+      coda_emit_exports b e o (next_sibling b node)
     )
 
 // Interleave draining reachable functions/instances and newly discovered
@@ -335,7 +326,6 @@ let coda_drain_worklist : bytes -> bytes -> bytes -> bytes -> u32 :=
 
 let coda_emit_one_work : bytes -> bytes -> bytes -> bytes -> u32 -> u32 :=
   | b e o f fn_id -> (
-    let _ := inst_begin_print o f;
     match true with
       | _ when fn_id < elaborate_declaration_limit -> (
         let _ := coda_subst_clear e;
@@ -443,7 +433,7 @@ let coda_lower_const_provider :
           | false -> fr_finalize_func e f index at;
         match elaborate_failed e with
           | true  -> 0
-          | false -> ir_print_func b e o f index
+          | false -> ir_add_func b e o f index
       )
   )
 
@@ -478,7 +468,7 @@ let coda_lower_remade_value :
           | false -> fr_finalize_func e f index at;
         match elaborate_failed e with
           | true  -> 0
-          | false -> ir_print_func b e o f index
+          | false -> ir_add_func b e o f index
       )
   )
 
@@ -531,7 +521,7 @@ let coda_lower_function :
               | false -> fr_finalize_func e f index at;
             match elaborate_failed e with
               | true  -> 0
-              | false -> ir_print_func b e o f index
+              | false -> ir_add_func b e o f index
           )
       )
   )

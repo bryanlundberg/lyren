@@ -114,11 +114,10 @@ so the next use of the owner is refused.
 the empty output buffer on first use.
 [`fn_slots`](../tests/compiler/coda/next/programs.txt)
 checks the nine-digit boundary and a reservation by a later declaration.
-When changing the [output buffer](../lyren/coda/output.lyr), keep the
-[507-function cases](../tests/compiler/coda/next/formats.lyr) one byte
-below, at and one byte above its limit. Only the first fits as JSON.
+A [module of 507 functions](../tests/compiler/coda/next/pairs.lyr) has
+constants whose numbers take two bytes.
 [Switch ordering](../lyren/coda/match_cases.lyr) borrows the value number
-table before either writer starts.
+table before the writer starts.
 [`switch_keys`](../tests/compiler/coda/next/union_programs.txt) checks
 signed order in an inner switch and the arms of both switches.
 [Failure columns](../lyren/coda/columns.lyr) borrow the same space between
@@ -299,8 +298,8 @@ key. [Four colliding words](../tests/compiler/coda/lift/programs/collisions.lyr)
 exercise the wrap from the last slot to the first and repeated lookups.
 After the last body, the [Wire v2 tables](../coda/lift/wire_tables.lyr)
 borrow that space for four stable passes over large tables.
-[`byte_keys`](../tests/compiler/coda/lift/programs/byte_keys.lyr) checks
-the resulting constant order against conversion from JSON.
+[`byte_keys`](../tests/compiler/coda/lift/programs/byte_keys.lyr) has all
+octets in its constants, and the verifier refuses a wrong order.
 
 [Profiles by function](../.x/profile/README.md) work for the programs of Lyren, Coda and
 Tono. [Their first results](../.x/bench/functions.md) say what is left: `optimize` and

@@ -10,14 +10,12 @@ The two runs have to agree in the output and in the end. If the program halts
 they also spend the same units, and with fewer units both run out. The head of
 [replay.lyr](replay.lyr) says what holds for the other ends.
 
-The suite also asks for each of these modules in Wire v2, with and without a budget, with
+The suite also asks for modules without a budget, with
 the pages of a request and with the imports of a process. Four programs of
 [suite 71](../../files) show every import, and
 [streams.lyr](../../darwin/streams.lyr), [opened.lyr](../../darwin/opened.lyr),
 [looks.lyr](../../darwin/looks.lyr), [only.lyr](../../darwin/only.lyr) and the programs of
-[alone](../../darwin/alone) those for macOS. The bytes have to be those that
-[`convert`](../../../../coda/graph/wire.md#the-way-back) makes of the JSON. A refusal has
-to be the same in both formats, with no part of a module before it in Wire v2.
+[alone](../../darwin/alone) those for macOS. A refusal has to stand alone, with no part of a module before it.
 
 ## Tables
 
@@ -41,12 +39,12 @@ The three calls print `12345`, `12367` and `18349`.
 two calls. The pair returns `LM` at depth one and the triple returns
 `NOP` at depth three. Both calls permute their arguments. The final
 function takes all six words and prints `KLMNOP`. The first literal
-still waits for its number in JSON when the calls return.
+has no place in the module when the calls return.
 
 [operands.lyr](programs/operands.lyr) keeps 100 on the stack while
 the second argument takes one of two ways. The join needs only that
-argument. In JSON each way gives its literal a number before the jump,
-and 100 gets its number at the call. Wire v2 uses literals directly.
+argument. Each way hands its literal to the join, and 100 stands in
+the call itself.
 The subtraction gives 100 − 29 = 71 (`G`) for `A` and 100 − 23 = 77
 (`M`) for `B`. Reversing the arguments would trap at the write.
 
@@ -55,8 +53,8 @@ order from the two ends, then four pairs that sum to zero modulo 2^32.
 The total is 32640, which leaves 1 modulo 127, so it writes ASCII 65.
 The larger words exercise all four bytes of the
 [constant keys](../../../../coda/lift/wire_tables.lyr).
-Compare the binary module with conversion from JSON to catch an ordering
-error even when the sum stays the same.
+The verifier takes no table out of order, so it finds a mistake
+even when the sum stays the same.
 
 [collisions.lyr](programs/collisions.lyr) adds the same four words twice.
 Their zigzag keys times 2654435761 modulo 2^32 are `0xfffe0002`,
@@ -64,13 +62,13 @@ Their zigzag keys times 2654435761 modulo 2^32 are `0xfffe0002`,
 with increment 5, so the [search](../../../../coda/lift/wire.lyr) wraps
 to 0 and continues at 5 and 30. The reverse order finds the same rows.
 The sum modulo 2^32 is 3234527880, which leaves 12 modulo 26 and gives
-ASCII 77. Conversion from JSON checks the rows even if the sum agrees.
+ASCII 77. The verifier refuses a constant that has two rows even if the sum agrees.
 
 [joined.lyr](programs/joined.lyr) has two sums that become an `and`,
 [multiplied.lyr](programs/multiplied.lyr) one product that becomes a `mul` of 64 bits, and
 [powers.lyr](programs/powers.lyr) one power of two that becomes a `shl`. All have others
 beside it in which one number, one name or the order differs. The suite counts the
-instructions, since a program does the same without. [copied.lyr](programs/copied.lyr) has
+instructions of [counts.txt](counts.txt), since a program does the same without. [copied.lyr](programs/copied.lyr) has
 two loops that become a `copy` in a module without a budget, and others that do not. Its
 lines copy apart, over each other in both directions, up to the end and past it.
 [copied_back.lyr](programs/copied_back.lyr) does the same from the last byte to the first.

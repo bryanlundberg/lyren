@@ -17,9 +17,9 @@ extensions.
 | [refused.txt](refused.txt) | An edit of the world, and a line | `compile_component` prints that line and no component |
 | [wrong.txt](wrong.txt) | A tool, a table, its line and an edit of the tool | With that mistake the line fails |
 
-Each time the suite lowers a source it does so in Wire v2 as well. The world has to be the
-same, and the module that of `//coda/graph:convert`. The component of the module in Wire v2
-has to have the same bytes as that of the JSON, before and after all passes.
+The callers are functions in the [text of Coda](../../../../coda/graph/dis.md).
+`coda_dis` prints the module of the source, the suite puts the caller behind its last
+function and `coda_asm` reads the whole.
 
 ## What stays
 

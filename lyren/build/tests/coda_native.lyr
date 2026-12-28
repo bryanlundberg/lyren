@@ -60,6 +60,14 @@ let build_draw : place -> u32 :=
     direct_program at (literal "draw") (compile_filter tools "draw" paths)
   )
 
+// Wire v2 of a module that a test has as a text. The boot reads nothing else.
+let build_convert : place -> u32 :=
+  | at -> (
+    let place (tools := tools, ..) := at;
+    let source := literal "coda/graph/convert_main.lyr";
+    direct_program at (literal "convert") (compile_filter tools "convert" source)
+  )
+
 // Lower an image without Coda.
 let direct_program : place -> u32 -> u32 -> u32 :=
   | at name image -> (
@@ -176,7 +184,7 @@ let fill : bytes -> u32 -> u32 -> u32 -> u32 :=
     )
 
 // Verify the direct next-dialect Coda pipeline (lsp_parse -> lsp_check M ->
-// next_coda 2P -> optimize all -> aarch64_macos, plus Linux targets on Linux)
+// next_coda P -> optimize all -> aarch64_macos, plus Linux targets on Linux)
 // emits valid code with zero refusals.
 let check_next_coda : place -> u32 :=
   | at -> (
@@ -187,12 +195,12 @@ let check_next_coda : place -> u32 :=
     let source := cat head ints wide;
     let tree   := run_filter (under tools "lsp_parse") (append (literal "I") source);
     let marked := run_filter (under tools "lsp_check") (append (literal "M") tree);
-    let req    := cat (literal "2P") marked tree;
+    let req    := cat (literal "P") marked tree;
     let module := run_filter (under tools "next_coda") req;
     let w1     := literal "value ((), true, false, 4294967295, -2147483648, ";
     let w2     := literal "18446744073709551615, -9223372036854775808)\n";
     let want   := append w1 w2;
-    match improved coda usual_work "next_coda" (append (literal "all\n") module) with
+    match through_all coda "next_coda" module with
       | refused (program, why) -> fail_next_coda program why
       | given ready -> match object_of coda ready with
         | refused (program, why) -> fail_next_coda program why
@@ -207,6 +215,11 @@ let check_next_coda : place -> u32 :=
             )
         )
   )
+
+// The module that all passes together make of this one.
+let through_all : u32 -> bytes -> u32 -> step :=
+  | coda name module ->
+    append (literal "all\n") module |> improved coda usual_work name
 
 let check_next_coda_linux : place -> u32 -> u32 -> u32 :=
   | at ready want -> (
@@ -261,33 +274,36 @@ let check_left_out : place -> u32 :=
     let paths  := append output (literal "tests/compiler/coda/graph/limits.lyr");
     let writer := compile_filter tools "limits" paths;
     let path   := direct_program at (literal "limits") writer;
-    let module := run_filter path (literal "r70");
+    let module := run_filter path (literal "r70") |> in_wire at;
     let dead   := append (literal "write dead\n") module;
     let less   := run_filter (under coda "optimize") dead;
     let _      := gives coda "some inputs\n"        module less;
     let _      := gives coda "some frames\n"        module module;
     let _      := gives coda "some frames frames\n" module module;
     let _      := gives coda "some frames frames dead\n" module less;
-    let _      := check_first_pass coda path;
+    let _      := check_first_pass at path;
     let _      := stops coda "write frames\n" module "unsupported size";
     let _      := stops coda "some frames nothing\n" module "unknown pass";
-    stops coda "some frames\n" (append module module) "P"
+    stops coda "some frames\n" (append module module) "D"
   )
+
+let in_wire : place -> u32 -> u32 :=
+  | at module -> run_filter (under (direct_dir at) "convert") module
 
 // R6000 adds one unreachable function to r73. Its repeated literals put the first pass
 // over budget, and that pass goes on in the next request until `all` reaches uncalled. So
-// it does for the calls of r74. To read, to check and to print r160 is already too much,
-// so it must still stop.
-let check_first_pass : u32 -> u32 -> u32 :=
-  | coda path -> (
-    let plain    := run_filter path (literal "r73");
-    let repeated := run_filter path (literal "R6000");
-    let request  := append (literal "all\n") plain;
-    let _        := match improved coda usual_work "limits" request with
+// it does for the calls of r74. To read and to check r160 is already too much, so it must
+// still stop. It is too much for `convert` as well, so it stays in JSON.
+let check_first_pass : place -> u32 -> u32 :=
+  | at path -> (
+    let place (coda := coda, ..) := at;
+    let plain    := run_filter path (literal "r73")   |> in_wire at;
+    let repeated := run_filter path (literal "R6000") |> in_wire at;
+    let _        := match through_all coda "limits" plain with
       | refused _   -> fail "Coda refused the smaller module.\n"
       | given small -> gives coda "all\n" repeated small;
-    let calls := append (literal "all\n") (run_filter path (literal "r74"));
-    let _     := match improved coda usual_work "limits" calls with
+    let calls := run_filter path (literal "r74") |> in_wire at;
+    let _     := match through_all coda "limits" calls with
       | refused _ -> fail "Coda refused a module for one pass.\n"
       | given _   -> 0;
     stops coda "all\n" (run_filter path (literal "r160")) "unsupported size"
@@ -327,9 +343,9 @@ let check_floats : place -> u32 :=
 let check_rows : place -> u32 -> bytes -> u32 :=
   | at writer table -> (
     let place (coda := coda, ..) := at;
-    let module := literal table |> file |> run_filter writer;
+    let module := literal table |> file |> run_filter writer |> in_wire at;
     let _      := rows_agree at module;
-    match improved coda usual_work "float_rows" (append (literal "all\n") module) with
+    match through_all coda "float_rows" module with
       | given better           -> rows_agree at better
       | refused (program, why) -> refuses_rows program why
   )
@@ -371,9 +387,10 @@ let made_here : place -> bytes -> u32 -> step :=
 let check_references : place -> u32 :=
   | at -> (
     let place (coda := coda, ..) := at;
-    let module := literal "tests/compiler/coda/graph/modules/called.json" |> file;
-    let _      := calls_agree at module;
-    match improved coda usual_work "called" (append (literal "all\n") module) with
+    let module := literal "tests/compiler/coda/graph/modules/called.json" |> file
+      |> in_wire at;
+    let _ := calls_agree at module;
+    match through_all coda "called" module with
       | given better           -> calls_agree at better
       | refused (program, why) -> refuses_calls program why
   )
@@ -400,12 +417,13 @@ let calls_agree : place -> u32 -> u32 :=
 let check_atomics : place -> u32 :=
   | at -> (
     let place (coda := coda, kind := kind, ..) := at;
-    let module := literal "tests/compiler/coda/graph/modules/together.json" |> file;
+    let source := literal "tests/compiler/coda/graph/modules/together.json" |> file;
     match kind with
       | linux -> 0
       | mac (_, _) -> (
-        let _ := forks_agree at module;
-        match improved coda usual_work "together" (append (literal "all\n") module) with
+        let module := in_wire at source;
+        let _      := forks_agree at module;
+        match through_all coda "together" module with
           | given better           -> forks_agree at better
           | refused (program, why) -> refuses_forks program why
       )

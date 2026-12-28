@@ -1,12 +1,11 @@
-// Static flat-memory data segment pool for F0 `"data"` emission in next_coda.
+// Static flat-memory data segment pool in next_coda.
 //
 // Interns deduplicated read-only string literals `[i32 byte_len, u8 bytes...]`
 // padded to 4-byte alignment starting at flat-memory address `heap_base` (4).
 // The pool lives above `ir_arena_size` inside `f` so `ir_reset` never clears it
 // and all user functions and lifted closures share one deduplicated pool.
 //
-// When nonempty (`used > 0`), `data_write_field` emits a single Wire v1 F0
-// segment starting at address 0:
+// When nonempty (`used > 0`), `w2_data` writes a single segment starting at address 0:
 //   [0..4)          little-endian u32 `used` (initial bump cursor offset from 4)
 //   [4..4 + used)   deduplicated 4-byte-aligned `[len_le32, utf8_bytes, pad...]`
 //
@@ -161,54 +160,8 @@ let data_zero_bytes : bytes -> u32 -> u32 -> u32 :=
       data_zero_bytes f (at + 1) (count - 1)
     )
 
-// Emit `"data":[[<start>,"<hex>"]],` to stdout when static strings were interned.
-let data_write_field : bytes -> u32 :=
-  | f -> (
-    let used := load_word f data_used_off;
-    match used with
-      | 0 -> 0
-      | _ -> (
-        let front := data_cursor_bytes f;
-        let _     := out_write_lit "\"data\":[[" 0;
-        let _     := print_decimal (data_base f - front);
-        let _     := out_write_lit ",\"" 0;
-        let _     := match front with
-          | 0 -> 0
-          | _ -> data_write_le32_hex used;
-        let _ := data_write_hex_range f data_buf_base (data_buf_base + used);
-        out_write_lit "\"]]," 0
-      )
-  )
-
 // The bytes of the bump cursor that the segment has in front of the records.
 let data_cursor_bytes : bytes -> u32 :=
   | f -> match fr_is_prog f with
     | true  -> 0
     | false -> 4
-
-let data_write_le32_hex : u32 -> u32 :=
-  | n -> (
-    let _ := data_write_hex_byte (n % 256);
-    let _ := data_write_hex_byte (n / 256   % 256);
-    let _ := data_write_hex_byte (n / 65536 % 256);
-    data_write_hex_byte (n / 16777216)
-  )
-
-let data_write_hex_range : bytes -> u32 -> u32 -> u32 :=
-  | f i stop -> match i < stop with
-    | false -> 0
-    | true  -> (
-      let _ := data_write_hex_byte (get (f, i));
-      data_write_hex_range f (i + 1) stop
-    )
-
-let data_write_hex_byte : u32 -> u32 :=
-  | byte -> (
-    let _ := data_write_nibble (byte / 16);
-    data_write_nibble (byte % 16)
-  )
-
-let data_write_nibble : u32 -> u32 :=
-  | d -> match d < 10 with
-    | true  -> write (48 + d)
-    | false -> write (87 + d)

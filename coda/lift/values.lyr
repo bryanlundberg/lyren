@@ -18,13 +18,13 @@ let {pub} meaning := (
 // What a slot holds that nothing was stored in, or not the same on all ways.
 let {pub} nothing := 65535
 
-// The block of a value that is no constant, since all of them can use it.
-let every    := 65535
+// What the high half of a tag says: an instruction or a block defines the value, or it is a
+// constant of 32 or of 64 bits, which has no number.
+let defined   := 65535
 
-let no_block := 65534
+let one_word  := 65534
 
-// The same for a literal of 64 bits that is no instruction, as in Wire v2.
-let no_word := 65533
+let two_words := 65533
 
 let row : u32 -> u32 :=
   | v -> room.rows + 8 * v
@@ -44,17 +44,18 @@ let {pub} here : bytes -> u32 :=
 let refuse : bytes -> u32 :=
   | b -> here b |> refusal.record b
 
-// A value that an instruction or a block defines, which has the next number
-// in the text.
+// A value that an instruction or a block defines, which has the next number.
 let {pub} define : bytes -> u32 :=
   | b -> (
     let v := fresh b;
-    let _ := number b v every;
+    let n := cells.load b room.numbers;
+    let _ := cells.store b room.numbers (n + 1);
+    let _ := cells.store4 b (row v + 4) (n + 65536 * defined);
     v
   )
 
 // A block's inputs or a call's results are consecutive both on the
-// stack and in the text. Adding n * 65537 advances both halves of
+// stack and in the module. Adding n * 65537 advances both halves of
 // the depth and value counts by n. No sum crosses a half-word.
 let {pub} fill : bytes -> u32 -> u32 :=
   | b n -> match n with
@@ -72,7 +73,7 @@ let {pub} fill : bytes -> u32 -> u32 :=
         | _ -> (
           let _ := cells.store4 b room.depth (counts + 65537 * n);
           let _ := cells.store b room.numbers (first + n);
-          group b (room.stack + 2 * depth) v (first + 65536 * every) n
+          group b (room.stack + 2 * depth) v (first + 65536 * defined) n
         )
     )
 
@@ -85,7 +86,7 @@ let separate : bytes -> u32 -> u32 :=
       separate b (n - 1)
     )
 
-// The high half of each tag is every. The low half is the next
+// The high half of each tag is defined. The low half is the next
 // instruction number. Never write a pair for a single remaining word.
 let group : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | b at v tag n -> match n with
@@ -101,21 +102,21 @@ let group : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
       group b (at + 4) (v + 2) (tag + 2) (n - 2)
     )
 
-// A constant gets its number once an instruction uses it.
+// A constant of 32 bits.
 let {pub} literal : bytes -> u32 -> u32 :=
   | b n -> (
     let v := fresh b;
     let _ := cells.store4 b (row v) n;
-    let _ := cells.store b (row v + 6) no_block;
+    let _ := cells.store b (row v + 6) one_word;
     v
   )
 
-// A literal of 64 bits, whose word has its sign.
+// One of 64 bits, whose word has its sign.
 let {pub} long_literal : bytes -> u32 -> u32 :=
   | b n -> (
     let v := fresh b;
     let _ := cells.store4 b (row v) n;
-    let _ := cells.store b (row v + 6) no_word;
+    let _ := cells.store b (row v + 6) two_words;
     v
   )
 
@@ -157,14 +158,7 @@ let fresh : bytes -> u32 :=
     v
   )
 
-let number : bytes -> u32 -> u32 -> u32 :=
-  | b v block -> (
-    let n := cells.load b room.numbers;
-    let _ := cells.store b room.numbers (n + 1);
-    cells.store4 b (row v + 4) (n + 65536 * block)
-  )
-
-let {pub} number_of : bytes -> u32 -> u32 :=
+let number_of : bytes -> u32 -> u32 :=
   | b v -> cells.load b (row v + 4)
 
 let {pub} meaning_of : bytes -> u32 -> meaning :=
@@ -172,7 +166,7 @@ let {pub} meaning_of : bytes -> u32 -> meaning :=
     | 65535 -> result
     | _     -> constant (cells.load4 b (row v))
 
-// What an operand of Wire v2 names: a value by its number, or a literal.
+// What an operand names: a value by its number, or a constant.
 let {pub} source := (
   | computed  u32
   | word      u32
@@ -185,22 +179,9 @@ let {pub} source_of : bytes -> u32 -> source :=
     | 65533 -> long_word (cells.load4 b (row v))
     | _     -> word (cells.load4 b (row v))
 
-let this_block : bytes -> u32 :=
-  | b -> cells.load b room.blocks
-
-// Whether a constant has no number in this block yet.
-let {pub} is_unwritten : bytes -> u32 -> bool :=
-  | b v -> match cells.load b (row v + 6) with
-    | 65535 -> false
-    | _ when cells.load b (row v + 6) = this_block b -> false
-    | _                                              -> true
-
 // The number that the next value gets.
 let {pub} coming : bytes -> u32 :=
   | b -> cells.load b room.numbers
-
-let {pub} place : bytes -> u32 -> u32 :=
-  | b v -> this_block b |> number b v
 
 // Two constants with the same word are the same value.
 let {pub} are_same : bytes -> u32 -> u32 -> bool :=

@@ -1,15 +1,15 @@
-// Read a B0 image that C0 wrote and print the program as a module of Wire v1, or of
-// Wire v2 behind a 2. With an F in front of the image the module counts no units, so
-// nothing ends it for lack of them. With an M it calls the library of macOS and not
-// Linux. P4096 and a line feed there ask for a module of 4,096 pages. The allocator
-// still ends where the image has it. The four stand in this order.
+// Read a B0 image that C0 wrote and write the program as a module of Wire v2. With an F
+// in front of the image the module counts no units, so nothing ends it for lack of them.
+// With an M it calls the library of macOS and not Linux. P4096 and a line feed there ask
+// for a module of 4,096 pages. The allocator still ends where the image has it. The three
+// stand in this order.
 //
 //   malformed image         the bytes are no image
 //   unsupported record N    C0 does not write this, or not known yet
 //   unsupported size        the image, its table or a function is too large
 //   unsupported import N    the program calls import N of the system
 //
-// Each of these is the last line, and the tool ends with status 1.
+// Each of these is a line of its own, and the tool ends with status 1.
 let env.memory := 15
 
 let env.core.bool.(bool, false, true)
@@ -17,8 +17,6 @@ let env.core.num.(u32)
 let env.s0.io.(read)
 let env.s0.mem.(alloc, bytes, get, put)
 let env.package.graph.cells
-
-let env.package.graph.text
 
 let env.package.lift.room
 
@@ -51,26 +49,17 @@ let env.package.lift.body
 let env.package.lift.wire_sections
 
 let main : u32 -> u32 :=
-  | _ -> match read 0 with
-    | 50    -> (
-      let b := alloc room.wire_extent;
-      let _ := put (b, room.second, 1);
-      let _ := read 0 |> module b;
-      wire_sections.module b (pages b) runtime.frame_bytes
-    )
-    | first -> (
-      let b := alloc room.extent;
-      let _ := module b first;
-      text.show "\n]}\n"
-    )
+  | _ -> (
+    let b := alloc room.extent;
+    let _ := walk b;
+    wire_sections.module b (pages b) runtime.frame_bytes
+  )
 
-// The first byte of the image or of what it is asked for has been read.
-let module : bytes -> u32 -> u32 :=
-  | b first -> (
-    let _ := image.take b first |> asked b |> functions.find b;
-    let _ := match get (b, room.second) with
-      | 0 -> show_front b
-      | _ -> number_all b;
+// The way through the whole image. Nothing goes out before its end.
+let walk : bytes -> u32 :=
+  | b -> (
+    let _ := read 0 |> image.take b |> asked b |> functions.find b;
+    let _ := number_all b;
     let _ := out.set_round b out.written;
     let _ := entry b;
     let _ := allocator b;
@@ -86,8 +75,8 @@ let module : bytes -> u32 -> u32 :=
     each b 0 (functions.count b)
   )
 
-// Whether a module can do what the program asks of the system is known before any text
-// of one. Return the number of records.
+// Whether a module can do what the program asks of the system is known before the walk.
+// Return the number of records.
 let asked : bytes -> u32 -> u32 :=
   | b stop -> match imports.count b with
     | 0 -> stop
@@ -108,18 +97,6 @@ let asks : bytes -> u32 -> u32 -> u32 :=
       asks b (i + 1) stop
     )
 
-// The text in front of the functions.
-let show_front : bytes -> u32 :=
-  | b -> (
-    let _ := put (b, room.begun, 1);
-    let _ := text.show "{\"version\":1,\"memory\":";
-    let _ := pages b |> text.decimal;
-    let _ := text.show ",\"room\":";
-    let _ := text.decimal runtime.frame_bytes;
-    let _ := origins.show b;
-    text.show ",\"exports\":[\"main\"],\"functions\":["
-  )
-
 // The page count of the module.
 let pages : bytes -> u32 :=
   | b -> (
@@ -129,7 +106,7 @@ let pages : bytes -> u32 :=
     own + starts.pages b
   )
 
-// Wire v2 names a function by its number, so all of them have one before the first call.
+// A call names a function by its number, so all of them have one before the first call.
 let number_all : bytes -> u32 :=
   | b -> (
     let _     := wire.begin b;
@@ -177,11 +154,9 @@ let entry : bytes -> u32 :=
         out.value b zero
       )
       | false -> out.call b (names.functions + n) 0;
-    let _ := out.close b;
     let _ := body.given b n |> calls.define b;
     let _ := runtime.after_main b |> charge b;
     let _ := out.give b 0;
-    let _ := out.leave b;
     out.finish b
   )
 

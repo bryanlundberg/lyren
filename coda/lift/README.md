@@ -2,7 +2,7 @@
 
 C0 compiles S0 to a [B0 image](../../lyren/bootstrap/b0/README.md). The lifter
 reads such an image and writes the program as a module of
-[Wire v1](../graph/README.md). So every tool of this repository can run in the
+[Coda](../graph/README.md). So every tool of this repository can run in the
 interpreter of Coda, go through its passes and become a
 [program for a processor](../arch/README.md), and C0 stays as it is.
 
@@ -11,8 +11,8 @@ lyr build //coda/lift:lift --profile release
 lyr build //coda/graph:evaluate --profile release
 lyr build //coda/graph:verify --profile dev
 P=.work/release/coda
-"$P+lift/lift" < .work/dev/coda+graph/verify.b0 > verify.json
-{ echo '600000/1000000000 main'; cat verify.json coda/examples/sum.json; } \
+"$P+lift/lift" < .work/dev/coda+graph/verify.b0 > verify.cw
+{ echo '600000/1000000000 main'; cat verify.cw coda/examples/sum.json; } \
   | "$P+graph/evaluate"
 ```
 
@@ -37,32 +37,24 @@ pages a program can trap on memory that it was given. The changed runs of `lyr`
 its memory:
 
 ```sh
-{ echo P4096; cat .work/dev/coda+graph/verify.b0; } | "$P+lift/lift" > verify.json
+{ echo P4096; cat .work/dev/coda+graph/verify.b0; } | "$P+lift/lift" > verify.cw
 ```
 
 ## Wire v2
 
-A `2` in front of all this asks for the module in [Wire v2](../graph/wire.md). It has the
-bytes that [`convert`](../graph/wire.md#the-way-back) makes of the JSON:
+The module is one of [Wire v2](../graph/wire.md), with the bytes that
+[`coda_asm`](../graph/asm.md) makes of its text.
 
-```sh
-{ printf 2F; cat .work/dev/coda+graph/verify.b0; } | "$P+lift/lift" > verify.cw
-```
-
-`./x boot` and `lyr build` ask for it and for nothing else.
-
-One walk through the image writes both formats, by the functions of [out.lyr](out.lyr).
-JSON goes out as it comes. Wire v2 has its tables of names, signatures and constants in
-front of the code, so the lifter keeps the bodies until the end of the walk and leaves gaps
-for the numbers that it learns last. It says whether everything fits before it writes the
-first byte, so a refusal stands alone. The tables take 5 MiB, for which it asks only behind
-a `2`.
+[out.lyr](out.lyr) takes each instruction during the walk through the image. The tables of
+names, signatures and constants stand in front of the code, so the lifter keeps the bodies
+until the end of the walk and leaves gaps for the numbers that it learns last. It says
+whether everything fits before it writes the first byte, so a refusal stands alone. The
+tables take 5 MiB.
 
 For a call, a return or an edge, the [walk](body.lyr) and the
 [joins](joins.lyr) can skip a whole operand list when each visit would
-do nothing. In Wire v2 literals are operands, so neither round needs
-to give them instruction numbers. JSON can assign numbers even in the
-first round. Both formats write the operands only in the second round.
+do nothing. Literals are operands, so neither round needs to give them
+instruction numbers, and only the second round writes the operands.
 The first round still compares the values at joins and counts the work
 of each segment.
 
@@ -154,10 +146,10 @@ inputs with one subtraction.
 
 At a function or loop entry and after a call, a group of `n` new
 words takes consecutive value numbers and consecutive places in the
-text. The first numbers in the two sequences can differ because a
-literal can wait for its place in the text. For a group of two or
+module. The first numbers in the two sequences can differ because a
+literal has a value number and no place. For a group of two or
 more, check the three limits once, add `65537 * n` to the paired
-counts and advance the text count by `n`. Write two stack entries
+counts and advance the count of places by `n`. Write two stack entries
 at a time and a single entry for an odd last word. A group that
 would cross a limit takes the original steps in order so the same
 failure comes first.
@@ -489,8 +481,8 @@ to them:
 | `unsupported record N` | C0 does not write record N there, or the lifter does not follow it, such as the 1,025th word of a function on the stack, or the 129th where two ways meet. For N = 0 the first 246 records are not the ones that it knows |
 | `unsupported size` | More than 458,752 records, which C0 never writes, or 4,000 functions, or a function with more than 4,000 joins, 4,095 blocks, 16,000 segments or 60,000 values. Also a table of more than 48 imports |
 
-Each of these is the last line, and the tool ends with status 1. A part of the
-module can stand before it, but not in [Wire v2](#wire-v2).
+Each of these is the last line, and the tool ends with status 1. No part of a module
+stands before it.
 
 ## Files
 
@@ -512,7 +504,7 @@ module can stand before it, but not in [Wire v2](#wire-v2).
 | [wide.lyr](wide.lyr) | Finds the functions that compute with [words of 64 bits](#words-of-64-bits) and with floating numbers, and writes their instruction |
 | [joins.lyr](joins.lyr) | The places where ways meet |
 | [values.lyr](values.lyr) | What stands in the slots and on the stack |
-| [out.lyr](out.lyr) | The module, as the text of Wire v1 or the bytes of Wire v2 |
+| [out.lyr](out.lyr) | The instructions of the module, as the walk finds them |
 | [codes.lyr](codes.lyr), [names.lyr](names.lyr) | The operations and the names of a module, as numbers and as texts |
 | [origins.lyr](origins.lyr) | The declarations of what a module imports |
 | [wire.lyr](wire.lyr) | Keeps the bodies of [Wire v2](#wire-v2) until the tables are known |

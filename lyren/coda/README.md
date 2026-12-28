@@ -1,7 +1,8 @@
-# Checked next-dialect terms in Coda Wire v1
+# Checked next-dialect terms in Coda
 
-This filter (`next_coda`) lowers a checked module of the next dialect directly to
-[Coda Wire v1](../../coda/graph/README.md) JSON without passing through S0 or B0.
+This filter (`next_coda`) lowers a checked module of the next dialect directly to a module
+of [Coda](../../coda/graph/README.md) in [Wire v2](../../coda/graph/wire.md), without
+passing through S0 or B0.
 
 Like [`next_module`](../modules/README.md), it reads the marked image produced by
 request `M` of [`lsp_check`](../elaborate/README.md) followed by the tree image
@@ -19,25 +20,28 @@ through the generator when this filter refuses them.
 printf I | cat - module.lyr > request && lsp_parse < request > tree
 printf M | cat - tree > request && lsp_check < request > marked
 printf C | cat - marked tree > request && lsp_settle < request # accepted
-cat marked tree | next_coda > module.json
-printf P | cat - marked tree | next_coda > program.json
+cat marked tree | next_coda > module.cw
+printf P | cat - marked tree | next_coda > program.cw
+coda_dis < module.cw
 ```
+
+`//coda/graph:coda_dis` prints such a module as [text](../../coda/graph/dis.md).
 
 When stdin starts with `'P'` (Program mode), `next_coda` requires a root `main`
 function of `()` returning a printable value type or an
 [exit](../.x/spec/30-execution.md#program-entry), renames the user's `main`
 internally, and emits only `"main"` (`() -> ()`) as the module's export:
 
-- A normal printable result writes `value <result>\n` to stdout via Wire v1
+- A normal printable result writes `value <result>\n` to stdout via
   `write` actions and decimal-printing helpers, matching `lyr exec`. An array prints in
   a loop, and the generated wrapper gives `main` the room for its elements, in a result
   or a failure.
-- An `exit` result calls the F0 process service `rt_exit` (`["start", "exit"]`)
+- An `exit` result calls the F0 process service `rt_exit` (`start exit`)
   with `0` (`success`) or the `u8` status (`failure code`), without printing a
-  value or requiring `"memory"`.
+  value or asking for `memory`.
 - A `main` with catchable failures (including prelude failures `zero_divisor`,
   `invalid_shift`, `bounds`, `out_of_range`, `oom`, and printable user failures)
-  writes `main failed with <value>\n` to stderr via Wire v1 `send` on stream 2
+  writes `main failed with <value>\n` to stderr via `send` on stream 2
   (preserving order behind `write`) and ends with `stop 1`.
 
 Any missing or non-unit entry, or non-printable result or failure payload,
@@ -45,12 +49,12 @@ refuses with `unsupported entry@<offset>`. So does a payload with a text or a
 float in it, since their printers write to stdout only. Bare `fail` or
 unsupported effect families refuse with `unsupported effects@<offset>`. A unit whose
 cells, arrays, slices, `mut` places and closures all lie in frames runs directly, with
-`"room"`, `enter`, `room` and `leave`. Boxes and
+`enter`, `room` and `leave`. Boxes and
 vecs come from a heap behind the frames and go back to it when their owner ends, see
 [requests.lyr](requests.lyr). A literal without holes is start data and takes nothing from
 a heap, so a program can read, compare, log and give it.
 Behind the `P` the input may have one byte from 1 to 64, the
-pages of `"memory"`; without it a program with such a heap has 4096. The drop of a type
+pages of the memory; without it a program with such a heap has 4096. The drop of a type
 that holds itself, such as a list of boxes, would call itself for each link and need any
 amount of stack. So a program with such a box or vec refuses, and a library never
 frees one, see [owner_cycles.lyr](owner_cycles.lyr). A program that needs the
@@ -74,48 +78,27 @@ these units once
 
 ## Wire v2
 
-JSON is the default. A `'2'` in front of the input asks for a module of
-[Wire v2](../../coda/graph/wire.md), in Library and in Program mode:
+The bytes are those that `//coda/graph:convert` makes of the same graph, without the
+optional names. `verify` has not seen the module here. The
+[literals](../../coda/graph/wire.md#the-way-back) stand in the operands, so a literal takes
+no step of a run.
 
-```bash
-printf 2 | cat - marked tree | next_coda > module.cw
-printf 2P | cat - marked tree | next_coda > program.cw
-```
-
-The driver asks for Wire v2 with `2P` and never for JSON, so a refusal ends the way through
-Coda after one run.
-
-In December 2026, a cold `lyr build` on x86-64 Linux took up to 0.3 ms longer like this
-than with JSON alone for programs that took 5 to 11 ms, and no longer from a hundred
-functions on. That much is accepted for one format between the driver and the lowerers.
-
-The bytes are those that `//coda/graph:convert` makes of the JSON, without the optional
-names. [Suite 75](../../tests/compiler/coda/next/README.md) compares the two for each
-program. `verify` has not seen the module here, while `convert` verifies what it reads.
-The [literals](../../coda/graph/wire.md#the-way-back) stand in the operands, so `const`
-takes no step in Wire v2.
-
-In [World mode](#world-mode) the world is the same text in both formats, and the module
-behind it is one of Wire v2 for `2W`. Beyond
-[the limits of JSON](#supported-fragment), a module can have 4,095 functions, 512
-signatures, 16,384 constants and 65,536 places that name a constant, a type or a function.
-More answer `limit steps`. The text of JSON has no limit here, so a module that is too
-large for it can still come as Wire v2. It can also be too large for the
+A module can have 4,095 functions, 512 signatures, 16,384 constants and 65,536 places that
+name a constant, a type or a function. More answer `limit steps`. A module within these
+limits can still be too large for the
 [reader](https://github.com/ubugeeei-prod/lyren/issues/3819).
 
-[wire2_code.lyr](wire2_code.lyr) writes each function from the same records as the JSON.
+[wire2_code.lyr](wire2_code.lyr) writes each function as soon as its records are complete.
 The numbers of constants, types and functions follow from the order of the whole tables,
 so a body leaves gaps for them until the last function is there.
 
 [wire2_write.lyr](wire2_write.lyr) appends the completed bodies after the
-originals. The ranges between gaps and the text of JSON can both use
-[the same copy loop](output.lyr). It copies whole words, then up to three
-bytes, and the caller advances its cursor once per range. In the binary
-store only a missing byte sets the overflow flag. The final bodies must
-still leave room for the small sections. For JSON, filling the 256 KiB
-buffer exactly gives `limit steps@0`.
-[Suite 75](../../tests/compiler/coda/next/formats.lyr) checks both formats
-one byte below, at and one byte above that JSON limit.
+originals. The ranges between gaps go through [a copy loop](output.lyr)
+for whole words, then up to three bytes, and the caller advances its
+cursor once per range. Only a missing byte sets the overflow flag. The
+final bodies must still leave room for the small sections.
+[Suite 75](../../tests/compiler/coda/next/pairs.lyr) has a module of 507 functions
+with 1,017 constants, most of whose numbers take two bytes.
 
 [Constant lookup](wire2.lyr) uses the high 15 bits of the hash for the
 first slot. When the halves of a 64-bit value change together, the sum
@@ -144,19 +127,6 @@ key share the first `n` bytes. Compare their original suffixes from there.
 For names and encoded types whole words only establish equality. The first
 unequal byte or the end of a shorter prefix decides the order.
 
-Both formats take the same time to write, and `convert` adds 0.8 to 3.4 ms. On x86-64
-Linux, medians of 60 runs with 0.65 ms for starting a process:
-
-| Module | JSON | `.cw` | To JSON | To `.cw` | JSON and `convert` |
-| --- | ---: | ---: | ---: | ---: | ---: |
-| `held_copies` of suite 75, Program mode | 29,847 B | 4,684 B | 1.15 ms | 1.16 ms | 2.17 ms |
-| 391 functions | 201,345 B | 53,060 B | 6.43 ms | 6.30 ms | 9.12 ms |
-
-Reading is another matter. The graph reader clears all of its tables behind a module of
-Wire v2, whatever its size. `verify` takes 2.05 ms for the first module in Wire v2 and
-0.53 ms in JSON, and 2.69 against 1.15 ms for the second. So a driver that passes `.cw`
-to the graph tools gets slower until that is gone.
-
 ## World mode
 
 `printf W | cat - marked tree api.wit | next_coda` makes a module for a component whose
@@ -176,7 +146,7 @@ to the graph tools gets slower until that is gone.
   This is sound because a constant makes its value again at each use, also in the
   place that a lent one has in static memory, so no address outlives a call.
 
-[`lyr build --world`](../cli/world.lyr) asks for Wire v2 with `2W`. A component takes
+[`lyr build --world`](../cli/world.lyr) asks for it. A component takes
 [as many bytes](../../coda/graph/wire.md#constants-in-webassembly) from either format.
 
 [Suite 84](../../tests/compiler/coda/api/README.md) holds this mode to modules of sources
@@ -185,7 +155,7 @@ that have nothing but what a world needs.
 ## Refusals
 
 Any construct outside the supported fragment exits with status 1 and prints one
-refusal line (`unsupported <reason>@<offset>`) with no partial JSON on stdout.
+refusal line (`unsupported <reason>@<offset>`) with no part of a module on stdout.
 
 A partial application is `unsupported memory` if it would hold a value made for a
 `ref`, `mut` or `slice` input, as in `add (box 40)` or a constant, which it may
@@ -195,7 +165,7 @@ So is a loan of a [constant](constants.lyr) whose second fill of its place would
 
 ## Supported fragment
 
-| Next dialect | Coda Wire v1 |
+| Next dialect | Coda |
 | --- | --- |
 | `bool` | `i32` (`0` = `false`, `1` = `true`) |
 | `()` | zero words |
@@ -229,19 +199,19 @@ So is a loan of a [constant](constants.lyr) whose second fill of its place would
 | `<<`, `>>` | Explicit `lt_u count width` -> `switch` -> `trap` guard on every dynamic count (`rule.md` & `semantics_shift`); literal counts `< width` skip the guard |
 | `<`, `>`, `<=`, `>=`, `=`, `decide_bool`, `!` | Signed/unsigned integer comparisons and unsigned byte-wise string comparisons (`rt_str_cmp`) in Coda (`i32` `0`/`1`) |
 | `&&`, `\|\|` | Short-circuiting `switch` and join block |
-| `match` | Sorted Wire v1 `switch` for unguarded `bool`/`i32` literals and `option`/`result`/sum tags with plain payloads; sequential tests for guards, `i64`/`u64` literals, tuples/records, and nested patterns |
-| `log e` | Plain string literals (single-line, multiline, raw) emit direct Wire v1 `write` actions without flat memory; interpolated and dynamic `string` values call `rt_str_log`, matching `next_observe` (`print_spelled`) + `\n` |
+| `match` | Sorted `switch` for unguarded `bool`/`i32` literals and `option`/`result`/sum tags with plain payloads; sequential tests for guards, `i64`/`u64` literals, tuples/records, and nested patterns |
+| `log e` | Plain string literals (single-line, multiline, raw) emit direct `write` actions without flat memory; interpolated and dynamic `string` values call `rt_str_log`, matching `next_observe` (`print_spelled`) + `\n` |
 | `print e`, `println e` | As `log e`, with the bytes as they are: direct `write` actions or `rt_str_raw`, then `\n` for `println`. `debug e` refuses with `unsupported expression@<offset>` |
 | Direct calls, pipelines (`\|>`), tail calls | `call` and `tail` (preserving constant stack for self and mutual recursion, including fallible functions sharing the same failure row in the same order) |
 | Catchable `fail e`, prelude failures (`zero_divisor`, `invalid_shift`, `bounds`, `out_of_range`, `oom`), multi-failure rows, `with attempt (e)`, `with (attempt E) (e)`, `let _ := with attempt;`, `x?` | Explicit Wire v1 tagged return values `(i32 tag, <shared columns>)` (`0` = `ok`, `1..K` = failures in canonical order, up to 16), with as many `i32`, `i64`, `f32`, `f64` and function-reference columns as the payload with the most of each needs; `with attempt` builds right-nested anonymous sums for multi-failure rows; `result B E` as data keeps `1` = `ok`, `0` = `err`; what a payload holds in the frame, as an array, a `cell` or the header of a `vec`, is copied into the room of the caller before the frame is left, and the result and the failures share that room; `check`/`trap` stays only where the checker discharged a proof outside the failure row |
 | Explicit integer conversions (`u8 x`, `i64 y`, ...) | `wrap`, `extend_u`, `extend_s` or identity, with runtime range checks raising `out_of_range` when `fail out_of_range` is handled |
-| Multi-module units | Earlier closed modules lower as mangled internal helpers in one Wire v1 module; only the final module exports `{pub}` and `main` |
+| Multi-module units | Earlier closed modules lower as mangled internal helpers in one module; only the final module exports `{pub}` and `main` |
 | `main : () -> exit` in Program mode (`let exit := ( \| success \| failure u8 )`) | Coda [F0](../../coda/graph/imports.md#services-of-the-process) `["start", "exit"]` import (`rt_exit`) with `success` -> `0` and `failure c` -> `c`; prints no `value ...\n` line, omits `"memory"` when pure/`log`-only, and runs on all six Linux targets and WASI Preview 1 (`compile_wasi`) |
 | Generic declarations & reachable-only lowering | Worklist-driven monomorphization from `main` (Program mode) or `{pub}`/`main` roots (Library mode); unreachable declarations are never instantiated or refused. Specializes type parameters, effect row parameters (`e`), compile-time `{n : nat}` index parameters, higher-order/known-callee fallible arguments, and non-growing direct or mutual generic recursion (`gi_<k>`). Each instance gets its own call-graph node (`"room"`) and failure row. A module with such a declaration has the dispatchers `cl_apply` only and no references of P2. Exported `{pub}` generic functions, a type parameter that stands for a `mut` loan, a type of 1024 nodes or more, as repeated calls of a generic function make it, a type function that is not the outermost constructor of its result, and growing polymorphic recursion (`nest a -> nest (a, a)`) refuse with `unsupported generic@<offset>` |
 | Effects | Pure, `log`, `state` (including `state r`), `diverge`, `alloc`, `sync`, and any combination of catchable `fail E` (including prelude failures `zero_divisor`, `invalid_shift`, `bounds`, `out_of_range`, `oom`, up to 16 distinct domains per function row) |
 
 All `{pub}` declarations (and `main` if declared) of the final module are exported.
-Exported names must satisfy the Wire v1 name rule `^[a-z][a-z_0-9]{0,95}$`. Private
+Exported names must satisfy the name rule `^[a-z][a-z_0-9]{0,95}$`. Private
 names outside that rule and declarations from imported modules are mangled to
 `fn_<index>`. On the first request for a generated name, [planning](main.lyr)
 reserves reachable numbers from declarations spelled `fn_` followed by
@@ -354,8 +324,8 @@ Static literals need no `rt_str_alloc` or runtime stores. A
 [coda.files](coda.files) lists the sources in binding order:
 
 1. [memory.lyr](memory.lyr) sets the 5 MiB arena budget.
-2. [output.lyr](output.lyr) buffers Wire v1 JSON (including `"memory"` and `"room"`)
-   and validates/formats names.
+2. [output.lyr](output.lyr) keeps what the module needs, such as its pages of memory and
+   the room for frames, and validates and buffers names.
 3. [subst.lyr](subst.lyr) scans lambda failure rows and substitutes types, indices,
    effects and known callees per instance, even for [marks](../elaborate/marked.lyr).
 4. [extents.lyr](../compiler/layout/extents.lyr), [layouts.lyr](../elaborate/layouts.lyr),
@@ -407,8 +377,8 @@ Static literals need no `rt_str_alloc` or runtime stores. A
    count. C0 evaluates [computed values](../.x/spec/s0/README.md#computed-values)
    at each use. A local sum of table sizes lets the optimizer fold it
    without following every table address back to the builder.
-8. [func_print.lyr](func_print.lyr) renumbers their values and blocks in
-   dominance-preserving emission order, and prints Wire v1 JSON.
+8. [wire2_code.lyr](wire2_code.lyr) renumbers their values and blocks in
+   dominance-preserving emission order, and writes their bodies.
 9. [requests.lyr](requests.lyr) implements the free-list heap of boxes and vecs
    (`rt_req_alloc`, `rt_req_free`, `rt_req_class`), blocks of a wider alignment, and
    the pages of the module.
@@ -449,9 +419,9 @@ Static literals need no `rt_str_alloc` or runtime stores. A
    two synthetic rows.
 12. [atomics.lyr](atomics.lyr) lowers `atomic t`, `atomic.new`, `load`, `store`,
    `swap`, `fetch_{add,sub,and,or,xor,min,max}` (CAS loop for min/max), and
-   `fence` to Wire v1 Flat F3 atomic forms.
+   `fence` to Flat F3 atomic forms.
 13. [data.lyr](data.lyr) interns deduplicated static string records and emits the
-   F0 `"data"` segment. [data.md](data.md) tells how it finds a record and where the
+   F0 `data` segment. [data.md](data.md) tells how it finds a record and where the
    records stand in each mode.
 14. [arrays.lyr](arrays.lyr) implements arrays in frames (`[a, b]`,
    `stack.array`), places (`x`, `p.f`, `xs[i]`, assignments), and slices
@@ -464,12 +434,12 @@ Static literals need no `rt_str_alloc` or runtime stores. A
     [text.lyr](../syntax/text.lyr) and [fragments.lyr](../syntax/fragments.lyr)),
     dynamic `log`, string equality/ordering, and
     `string.view`/`str.len`/`str.get`/`str.bytes`.
-17. [str_rt.lyr](str_rt.lyr) emits on-demand Wire v1 `rt_str_*` helpers for
+17. [str_rt.lyr](str_rt.lyr) emits on-demand `rt_str_*` helpers for
     allocation, copying (more than 32 bytes with `copy`), decimal formatting, byte comparison, and spelled printing.
-18. [err_rt.lyr](err_rt.lyr) emits on-demand Wire v1 `rt_err_*` helpers for
+18. [err_rt.lyr](err_rt.lyr) emits on-demand `rt_err_*` helpers for
     Program-mode stderr formatting via `send` (stream 2).
 19. [numerals.lyr](numerals.lyr) parses 64-bit integer literals and dispatches float literals.
-20. [floats.lyr](floats.lyr) lowers strict `f32`/`f64` literals (rounding once via [literals.lyr](../interpret/literals.lyr)), arithmetic, ordering, `ieee.equal`/`bits.equal`, `bits.*`, and conversions to Wire v1 F1 instructions.
+20. [floats.lyr](floats.lyr) lowers strict `f32`/`f64` literals (rounding once via [literals.lyr](../interpret/literals.lyr)), arithmetic, ordering, `ieee.equal`/`bits.equal`, `bits.*`, and conversions to F1 instructions.
 21. [lane_ops.lyr](lane_ops.lyr) holds the vector forms as rows of the builder,
     [lanes.lyr](lanes.lyr) lowers operations on [vectors and masks](#vectors-of-lanes), and
     [lane_moves.lyr](lane_moves.lyr) loads, stores and shuffles. [features.lyr](features.lyr)
@@ -497,8 +467,8 @@ Static literals need no `rt_str_alloc` or runtime stores. A
     takes O(n log n) work and at most ten splits along a path for
     1,024 keys. If a switch or the stack of nested switches fills up,
     compact duplicate keys before checking room for the next arm.
-    Merges use at most 8 KiB of the value number table. JSON and Wire v2
-    assign those numbers only after lowering the function.
+    Merges use at most 8 KiB of the value number table. The writer
+    assigns those numbers only after lowering the function.
 29. [closures.lyr](closures.lyr) collects captures and lowers lambdas, first-class
     function references, partial/over-applications, and closure dispatch calls.
     [captures.lyr](captures.lyr) marks the sole clause and all its descendants
@@ -553,7 +523,7 @@ Static literals need no `rt_str_alloc` or runtime stores. A
     snapshot up to the start of this walk. Rebuild after the prefix grows.
     Up to 512 keys fit in 1,024 slots. Triangular offsets visit every slot
     modulo 1,024, even when several keys start at the same slot.
-31. [refs.lyr](refs.lyr) interns Coda P2 `["fn", ...]` signatures and emits
+31. [refs.lyr](refs.lyr) interns Coda P2 `fn` signatures and emits
     `ref` / `call_ref` / `tail_ref` indirect calls, declaration trampolines,
     and `cl_trap_<k>` placeholder functions.
     [Wire v2](wire2_code.lyr) interns every function in the same table.
@@ -623,9 +593,9 @@ Static literals need no `rt_str_alloc` or runtime stores. A
     `string`/`str`, tuples, labeled products, `new t` (including constructor
     clauses), records, record families, `option`, `result`, `(a | b)`, copy sums,
     and prelude failures.
-36. [float_rt.lyr](float_rt.lyr) emits on-demand memory-free Wire v1 `rt_f32`
+36. [float_rt.lyr](float_rt.lyr) emits on-demand memory-free `rt_f32`
     and `rt_f64` formatting helpers for Program mode.
-37. [host.lyr](host.lyr) emits Coda F0 `["start", "exit"]` process service
+37. [host.lyr](host.lyr) emits Coda F0 `start exit` process service
     imports and the end of a `main : () -> exit` for Program mode.
 38. [world.lyr](world.lyr) implements World mode (`W`): what the source offers, the
     functions around those with a string, and the end of a call.
@@ -636,7 +606,7 @@ Static literals need no `rt_str_alloc` or runtime stores. A
     stderr failure reporting (`send` + `stop 1`),
     and the choice of runtime helpers and the `main` wrapper.
 41. [main.lyr](main.lyr) is the filter entry point.
-42. [int_rt.lyr](int_rt.lyr) emits on-demand Wire v1 helpers that print integers and
+42. [int_rt.lyr](int_rt.lyr) emits on-demand helpers that print integers and
     truth values.
 43. [wire2.lyr](wire2.lyr) holds the tables of a module in [Wire v2](#wire-v2),
     [wire2_code.lyr](wire2_code.lyr) writes the bodies,
@@ -644,8 +614,8 @@ Static literals need no `rt_str_alloc` or runtime stores. A
     [features.lyr](features.lyr) put into them,
     [wire2_tables.lyr](wire2_tables.lyr) puts names, types and constants in order, and
     [wire2_write.lyr](wire2_write.lyr) fills the gaps and writes the sections. A new
-    operation of [builder.lyr](builder.lyr) needs a line in `func_print.lyr` and one in
-    `wire2_code.lyr`, or in `wire2_lanes.lyr` if it is about vectors.
+    operation of [builder.lyr](builder.lyr) needs a line in `wire2_code.lyr`, or in
+    `wire2_lanes.lyr` if it is about vectors.
 
 [properties.lyr](properties.lyr) comes before the builder. It lists what this filter
 relies on beyond a form. A node, a builtin, a type or an effect that it does not know is

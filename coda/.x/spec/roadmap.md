@@ -106,8 +106,8 @@ hyperfine "{ echo write; cat /tmp/bind.json; } | $coda/optimize > /dev/null"
 it." The first user is the full-dialect lowering path **`lyren` → `next_coda`**
 ([lyren/coda/README.md](../../../lyren/coda/README.md)):
 
-1. **Active direct-compilation path.** `lyr build FILE...` (Program mode `2P`) and
-   `lyr build --world WIT FILE...` (World mode `2W`) already route full-dialect units
+1. **Active direct-compilation path.** `lyr build FILE...` (Program mode `P`) and
+   `lyr build --world WIT FILE...` (World mode `W`) already route full-dialect units
    straight through `next_coda` → `optimize` → host target (`x64_linux`, `aarch64_macos`,
    `compile_wasi`, `compile_component`) without S0 or B0.
 2. **Where F2, F4, and cached IR artifacts land first.** `next_coda` already emits F0
@@ -129,8 +129,8 @@ it." The first user is the full-dialect lowering path **`lyren` → `next_coda`*
 | Layer | Files / tools | Role |
 | --- | --- | --- |
 | Shared reader & printer | `coda/graph/{reader,parts,text,types,imports,boundary,print}.lyr` | Single parser/printer shared by **17 binaries**: 6 in `coda/graph` (`verify`, `evaluate`, `compile`, `compile_wasi`, `optimize`, `narrow`), 1 in `coda/component` (`compile_component`), and 10 in `coda/targets` (8 targets + `exports` + `spots`) |
-| Producers (2) | `lyren/coda/{output,func_print}.lyr` (`next_coda`), `coda/lift/*.lyr` (`lift`) | Emit Wire v1 JSON directly |
-| Build/CLI glue | `lyren/build/optimize.lyr` (`all_improved`, `all_written`), `lyren/cli/{program,world}.lyr` | Detects JSON via leading `"{"` |
+| Producers | None since December 2026: `lyren/coda` (`next_coda`) and `coda/lift` (`lift`) write Wire v2 and nothing else | |
+| Build/CLI glue | None: `lyren/build/optimize.lyr` and `lyren/cli/{program,world}.lyr` know a module by its first byte, `C` | |
 
 ### 3.2 Tracked files containing `"version":1` (275 files)
 
@@ -158,7 +158,7 @@ formats permanently.
 | **0. Decision** (done) | Maintainer (`wogikaze`) | Review decision on [ADR-084](decisions.md#adr-084) | [Approval](https://github.com/ubugeeei-prod/lyren/pull/3725#issuecomment-8118319031) of `6c2b085f7` recorded on PR #3725; `ubugeeei` has recorded none |
 | **1. Core reader + tools** (done) | `coda/graph` | Add `.cw` reader (format-detected on byte 0: `0x43` `"CODA\r\n\x1a\n"` vs `0x7B` `"{"`) and `.cw` writer in `coda/graph`, plus `coda_asm` and `coda_dis`, for the profiles that `coda/graph` has, with [constants in the graph](wire-v2-binary.md#constants-in-a-graph). F2, F3 owned sync, F4, F5, `wait` and `wake` answered `unsupported` in this phase. All 17 downstream tools inherit `.cw` input automatically | [CW01, CW03, CW05–CW12, CW15–CW19 and CW21](../tests/wire-v2.md) pass; `coda_asm`/`coda_dis` round-trip byte-identical; all existing Wire v1 suites stay green |
 | **2. First user (`next_coda`)** (done) | `lyren/coda`, `lyren/build/optimize.lyr`, `lyren/cli/{program,world}.lyr` | Switch `next_coda` to emit `.cw`; update driver turn detection (`0x43` vs `"["`/`"some"`), still taking JSON from `lift`. Up to 0.3 ms more for a small program is accepted | Suite 75, Suite 84, and `coda_native` pass on Linux and Apple silicon (`mac.yml`) over `.cw` |
-| **3. Bootstrap producer (`lift`)** (done) | `coda/lift` | Emit `.cw` from `lift`, which it does [on request](../../lift/README.md#wire-v2). `./x boot`, `lyr build` and `coda_tools.lyr` ask for it and never for JSON | Bit-identical or differentially verified native/Wasm outputs across all compiler filters and drawn programs |
+| **3. Bootstrap producer (`lift`)** (done) | `coda/lift` | Emit `.cw` from `lift`, which writes [nothing else](../../lift/README.md#wire-v2) | Bit-identical or differentially verified native/Wasm outputs across all compiler filters and drawn programs |
 | **4. F2/F4 & LYRA Kind 4** | `coda/graph`, `coda/ownership`, `lyren/std/artifact` | Fold F2 owned-memory verification into the single `coda/graph` Wire v2 verifier, with F3 owned sync and F4; a stripped `.cw` in LYRA Kind 4 and `.work/next/.cache/` [waits](#when-is-a-module-kept) | CW14 and CW20 pass; `coda/ownership` standalone reader retired. F2 and owned F3 are [done](../../graph/owned.md), so CW20 passes and that reader is gone. `verify`, the interpreter, `coda_dis` and `coda_asm` also have [F4](../../graph/roots.md), so CW14 passes. Wire v1 has no words for it, so `convert` refuses it |
 | **5. Retire Wire v1** | `coda/graph`, `tests/compiler/coda/`, docs | Convert the 255 test fixtures and 4 examples to `.coda`/`.cw` via `coda_dis`/`coda_asm`; update remaining 18 doc/guide files; delete Wire v1 JSON reader/printer from `coda/graph` | Zero `"version":1` producers or readers remain in-tree; full CI (`check.yml` + `mac.yml`) passes with one verifier and one exchange format |
 | **6. F5, `wait` and `wake`** | `coda/graph` | The F5 forms are done, and so are [`wait` and `wake`](../../graph/threads.md#sleep), which Wire v1 lacks. Programs for macOS on aarch64 [start threads](../../system/README.md#threads), without `wait` and `wake`. No other compiler or lowerer has threads yet | [CW22 to CW25](../tests/wire-v2.md#cw22-vectors-beside-the-other-flat-profiles) pass. `verify` answers CW02, CW04 and CW13 as stated. `evaluate` runs CW02. To go through its text, the other tools need F4 from phase 4 |
@@ -171,7 +171,9 @@ formats permanently.
    and eight of the graph suites that only [suite 83](../../../tests/compiler/coda/component/README.md)
    names.
 2. **Documents**, once the files that they name have moved.
-3. **The reader and the printer**, last, with the requests and the way back in the drivers.
+3. **The reader and the printer**, last, with the words of Wire v1 and `convert`.
+
+`lift` and `next_coda` write no JSON any more, and no driver asks for it.
 
 A fixture waits if its suite needs the text of Wire v1 or if the module is wrong: every
 tool that writes Wire v2 verifies first. [#3819](https://github.com/ubugeeei-prod/lyren/issues/3819)
