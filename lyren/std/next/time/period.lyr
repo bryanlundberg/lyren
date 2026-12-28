@@ -1,0 +1,92 @@
+// env.std.time.period: steps on a calendar. A month needs a starting date before
+// anyone can say how many days it takes. Only the clock part counts nanoseconds.
+// Nothing allocates. A mixed sign or a step out of range gives none.
+let env.core.arith.(checked, quot)
+let env.core.bool.(bool)
+let env.core.mem.(ref)
+let env.core.num.(i64, u32)
+let env.core.option.(none, option, some)
+let env.std.time
+let env.std.time.calendar
+let env.std.time.calendar.(date, short_month)
+
+// All nonzero fields must point the same way, including the clock part of add_local.
+let {pub} step := (
+  years  : i64,
+  months : i64,
+  weeks  : i64,
+  days   : i64,
+)
+
+// Move to the target month just once. From 29 February a year and a month
+// reach 29 March even when the next February has only 28 days.
+let {pub} add : short_month -> ref step -> ref date -> option date :=
+  | rule by d -> shift rule by 0 d
+
+let shift : short_month -> ref step -> i64 -> ref date -> option date :=
+  | rule by nanos d when valid by nanos -> (
+    let months := by.years * 12 + by.months;
+    let days   := by.weeks * 7  + by.days;
+    match d |> calendar.add_months rule months with
+      | some moved -> moved |> calendar.add_days days
+      | none       -> none
+  )
+  | _ _ _ _ -> none
+
+// Temporal bounds each of years, months and weeks below 2^32 in magnitude.
+// Fewer than 2^53 seconds allow at most 104249991374 whole days. Both sums
+// above therefore fit in i64. A local time runs out of room much sooner.
+let valid : ref step -> i64 -> bool :=
+  | by nanos -> (
+    let forward := (0 ≤ by.years) ∧ (0 ≤ by.months) ∧ (0 ≤ by.weeks);
+    let back    := (by.years ≤ 0) ∧ (by.months ≤ 0) ∧ (by.weeks ≤ 0);
+    let later   := forward ∧ (0 ≤ by.days) ∧ (0 ≤ nanos);
+    let earlier := back ∧ (by.days ≤ 0) ∧ (nanos ≤ 0);
+    let fits    := fits_field by.years ∧ fits_field by.months ∧ fits_field by.weeks;
+    let days    := (-104249991374 ≤ by.days) ∧ (by.days ≤ 104249991374);
+    fits ∧ days ∧ (later ∨ earlier)
+  )
+
+let fits_field : i64 -> bool :=
+  | n -> (-4294967296 < n) ∧ (n < 4294967296)
+
+// Keep the time of day through the calendar step, then let the clock cross
+// midnight in either direction. No time zone or offset enters this calculation.
+let {pub} add_local :
+  short_month -> ref step -> ref time.duration -> ref time.local -> option time.local :=
+  | rule by elapsed wall ->
+    match shift rule by elapsed.nanoseconds (time.date_of wall) with
+      | some moved -> tick elapsed (time.at (time.since_midnight wall) moved)
+      | none       -> none
+
+let tick : ref time.duration -> option time.local -> option time.local :=
+  | _ none -> none
+  | elapsed (some wall) -> match checked.add wall.nanoseconds elapsed.nanoseconds with
+    | some n -> some (time.local (nanoseconds := n,))
+    | none   -> none
+
+// Whole years and months, then the days left to reach the second date.
+// Even the two ends of calendar.date are fewer than 10^18 months apart.
+let {pub} between : ref date -> ref date -> option step :=
+  | first last -> match (calendar.parts first, calendar.parts last) with
+    | ((y, m, d), (year, month, day)) -> (
+      let count  := (year - y) * 12 + i64 month - i64 m;
+      let months := whole_months count d day;
+      let years  := quot months 12;
+      match first |> calendar.add_months calendar.last_day months with
+        | some moved when fits_field years -> (
+          let rest := months - years * 12;
+          let days := last.day - moved.day;
+          some (step (years := years, months := rest, weeks := 0, days := days))
+        )
+        | _                                -> none
+    )
+
+// Compare the original day numbers before shortening a month. From 31 January
+// to 28 February that leaves 28 days. The remainder spans at most one month.
+let whole_months : i64 -> u32 -> u32 -> i64 :=
+  | n first last when (0 < n) ∧ (last  < first) -> n - 1
+  | n first last when (n < 0) ∧ (first < last)  -> n + 1
+  | n _ _ -> n
+
+let env.module := env.std.time.period
