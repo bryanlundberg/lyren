@@ -170,6 +170,10 @@ let deaf : bytes -> u32 -> u32 :=
 
 // Nobody can start a thread but the one that is here, so without another one it needs no
 // lock. It leaves for the plain routine then.
+//
+// Another thread can change the count at this moment, under the lock of the table. The
+// load is atomic, as any aligned one of eight bytes. It says 0 only to the last thread,
+// whose own join has written that, and any other number says the same.
 let if_alone : bytes -> u32 -> u32 -> u32 :=
   | b plain to ->
     encoder.load_two b bank.spare bank.other bank.memory running to
@@ -182,7 +186,7 @@ let {pub} guard_streams : bytes -> u32 -> u32 :=
     | false -> to
     | true  -> (
       let heard := if_alone b tables.input to |> guarded b tables.input input_lock;
-      let given := mark_reading b 31 heard |> released b input_lock;
+      let given := no_longer_reading b heard |> released b input_lock;
       let _     := cells.store4 b tables.input to;
       let said := if_alone b tables.output given |> guarded b tables.output output_lock;
       let shown := encoder.load_two b 0 1 bank.memory running said;
@@ -201,6 +205,20 @@ let {pub} guard_streams : bytes -> u32 -> u32 :=
       let _ := cells.store4 b tables.flush sent;
       last
     )
+
+// The mark changes only under both locks. So this can look at it with the lock of the
+// input, and whoever writes a byte with that of the output. Most bytes come from the
+// buffer, where nobody has set the mark, and take no second lock.
+let no_longer_reading : bytes -> u32 -> u32 :=
+  | b to -> (
+    let start := encoder.load_two b 0 1 bank.memory running to
+      |> branches.wait b (branches.jump_if_zero 1 1) 0;
+    let done := locked b output_lock start
+      |> mark_reading b 31
+      |> unlocked b output_lock;
+    let _ := branches.aim b (start - 4) done;
+    done
+  )
 
 // x0 to x17 and x30 take 20 words of the stack, and the wide registers stand above them.
 let aside := 160 + 16 * bank.wides
@@ -267,6 +285,7 @@ let {pub} begin : bytes -> u32 -> u32 :=
         |> encoder.store b 1 0 0
         |> below b 0 attributes
         |> calls.enter b calls.pthread_attr_init
+        |> jumps.to_known b (if_any 0) tables.broken
         |> for_foreign b
 
 // Functions of C get as much in a thread as a program usually has for them, or what the
@@ -284,7 +303,7 @@ let for_foreign : bytes -> u32 -> u32 :=
       below b 0 attributes to
         |> encoder.literal b 1 (capacity.page * pages) (pages / 262144)
         |> calls.enter b calls.pthread_attr_setstacksize
-        |> jumps.to_known b (branches.jump_if_zero 0 0 |> branches.unless) tables.broken
+        |> jumps.to_known b (if_any 0) tables.broken
     )
 
 let usual_pages := 512
@@ -467,34 +486,43 @@ let load_four : bytes -> u32 -> u32 -> u32 -> u32 :=
 let store_four : bytes -> u32 -> u32 -> u32 -> u32 :=
   | b k x to -> encoder.store_half b x row k to
 
-// Find the stack of a row, or map one with a guard page below it. The first thread of a
-// row that gets one leaves it there.
+// Find the stack of a row, or map one with a guard page below it. A row keeps only a stack
+// that has its guard page, so the next thread needs neither call.
 let mapped : bytes -> u32 -> u32 -> u32 :=
   | b refused to -> (
     let start := encoder.load b stack row 2 to
       |> branches.wait b (branches.jump_if_zero 1 stack |> branches.unless) 0;
-    let there := encoder.literal b 0 0 0 start
+    let kept_out := encoder.literal b 0 0 0 start
       |> below b 1 stack_size
       |> encoder.load b 1 1 0
       |> capacity.map b
       |> encoder.add_number b 1 1 0 1
       |> branches.back b (branches.jump_if_zero 1 1) refused
       |> encoder.move b stack 0
-      |> encoder.store b stack row 2;
-    let _ := branches.aim b (start - 4) there;
-    encoder.move b 0 stack there
       |> capacity.protect b
-      |> branches.back b (if_any 0) refused
-      |> below b 0 stack_size
+      |> branches.wait b (branches.jump_if_zero 0 0) 0;
+    let failed := encoder.move b 0 stack kept_out
+      |> below b 1 stack_size
+      |> encoder.load b 1 1 0
+      |> calls.enter b calls.munmap
+      |> branches.back b branches.jump refused;
+    let _     := branches.aim b (kept_out - 4) failed;
+    let there := encoder.store b stack row 2 failed;
+    let _     := branches.aim b (start - 4) there;
+    below b 0 stack_size there
       |> encoder.load b 0 0 0
       |> encoder.add b 1 handed stack 0
       |> encoder.literal b 0 (handed_bytes b) 0
       |> encoder.operation b sub 1 handed handed 0
   )
 
+// EDEADLK of macOS.
+let deadlock := 11
+
 // Wait for the thread of the handle in w0. Whoever finds the handle in the table takes it
-// away, so nobody else can. A thread that joins itself waits forever, and the library
-// answers with an error then.
+// away, so nobody else can. The library answers with EDEADLK if a thread joins itself,
+// which waits forever then. It has no other error for a thread that runs or has ended, so
+// any other one ends the run.
 let joiner : bytes -> u32 -> u32 :=
   | b to -> (
     let start := calls.enter b calls.pause to |> branches.back b branches.jump to;
@@ -516,7 +544,9 @@ let joiner : bytes -> u32 -> u32 :=
       |> encoder.load b 0 row 1
       |> encoder.literal b 1 0 0
       |> calls.enter b calls.pthread_join
-      |> branches.back b (if_any 0) to
+      |> encoder.compare_number b 0 0 deadlock
+      |> branches.back b (branches.jump_if encoder.equal) to
+      |> jumps.to_known b (if_any 0) tables.trap
       |> locked b table_lock
       |> count b false
       |> load_four b 1 0

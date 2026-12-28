@@ -1,4 +1,4 @@
-// The system refuses some of the calls that a spawn makes. REFUSED names the function, and
+// The system refuses some of the calls that threads need. REFUSED names the function, and
 // FIRST and LAST are the first and the last of its calls that fail.
 #include <dlfcn.h>
 #include <errno.h>
@@ -35,4 +35,25 @@ int mprotect(void *at, size_t size, int access) {
   if (refuses("mprotect", &calls)) return errno = ENOMEM, -1;
   int (*real)(void *, size_t, int) = dlsym(RTLD_NEXT, "mprotect");
   return real(at, size, access);
+}
+
+int pthread_attr_init(pthread_attr_t *attributes) {
+  static int calls;
+  if (refuses("pthread_attr_init", &calls)) return ENOMEM;
+  int (*real)(pthread_attr_t *) = dlsym(RTLD_NEXT, "pthread_attr_init");
+  return real(attributes);
+}
+
+int pthread_attr_setstacksize(pthread_attr_t *attributes, size_t size) {
+  static int calls;
+  if (refuses("pthread_attr_setstacksize", &calls)) return EINVAL;
+  int (*real)(pthread_attr_t *, size_t) = dlsym(RTLD_NEXT, "pthread_attr_setstacksize");
+  return real(attributes, size);
+}
+
+int pthread_join(pthread_t thread, void **result) {
+  static int calls;
+  if (refuses("pthread_join", &calls)) return ESRCH;
+  int (*real)(pthread_t, void **) = dlsym(RTLD_NEXT, "pthread_join");
+  return real(thread, result);
 }

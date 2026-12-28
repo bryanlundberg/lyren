@@ -218,7 +218,8 @@ has one thread, so nothing else runs this code. It compares with two tables:
   100,000 calls, a tree of 4,095 calls that all want threads, and 256 threads at once. In the
   module of [bound.lyr](bound.lyr) a thread needs more of the stack than `main`.
 
-Each program runs 20 times as it is and 20 times after all passes. [threads.wrong.txt](threads.wrong.txt)
+Each program runs 20 times as it is and 20 times after all passes, but for that of bound.lyr,
+which the passes make too large for a lowerer. [threads.wrong.txt](threads.wrong.txt)
 has mistakes in the lowerer, in the form of [wrong_programs.txt](../coda/machine/README.md#programs). Each has to
 end as its line says.
 
@@ -229,8 +230,10 @@ The other checks are scripts, since the order of the threads or the time matters
   comes twice.
 - A run ends while a thread waits for input that never comes, and a question is there before
   its answer.
+- A thread that joins itself waits while the others go on.
 - With [refusing.c](refusing.c) the system refuses memory, the guard page or the thread. Then a
-  `spawn` gives 0 and a later one works again.
+  `spawn` gives 0 and a later one works again. If it refuses the attributes for new threads or
+  their size, or if a join fails, the run ends with status 1.
 - In [foreign_threads.json](foreign_threads.json) two threads are in a function of C that takes 20
   MiB of its stack, and a third one looks at the arguments of the process.
 - A module with [`wait` and `wake`](../../../coda/graph/threads.md#sleep) gets no program.

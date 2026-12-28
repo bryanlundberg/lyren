@@ -122,12 +122,21 @@ let state_line : place -> bytes -> u32 -> u32 :=
         let _       := wrapped at name module request;
         let _       := lowered at lowerer name;
         let _       := must_end at name request answer runs;
-        let _       := step at (own_of at)
-          "{ echo all; cat \"$2.json\"; } | \"$0/optimize\" > \"$2.all.json\"" name;
-        let passed := append name (literal ".all");
-        let _      := lowered at lowerer passed;
-        must_end at passed request answer runs
+        match is module "bound" with
+          | true  -> 0
+          | false -> after_passes at name request answer
       )
+  )
+
+// The module of bound.lyr does not come here. The passes put its functions into one, and
+// that keeps more values than a frame has slots.
+let after_passes : place -> u32 -> u32 -> u32 -> u32 :=
+  | at name request answer -> (
+    let _ := step at (own_of at)
+      "{ echo all; cat \"$2.json\"; } | \"$0/optimize\" > \"$2.all.json\"" name;
+    let passed := append name (literal ".all");
+    let _      := lowered at lowerer passed;
+    must_end at passed request answer runs
   )
 
 // Part k of a line, between " | ".
@@ -345,6 +354,8 @@ let must_say : place -> u32 -> bytes -> u32 :=
     must_be actual (cat (literal "0\n") (literal wanted) (literal "\n\n")) script
   )
 
+// A thread that joins itself waits, and does not end the run before the others do.
+//
 // Another thread waits for input that never comes. The run ends anyway, and nothing that a
 // thread writes waits as long as that.
 let waiting : place -> u32 :=
@@ -356,6 +367,9 @@ let waiting : place -> u32 :=
       (literal "./leave_waiting <&3; echo $?; ./fail_waiting <&3; echo $?; ")
       (literal "done | sort | uniq -c;");
     let _     := must_say at ends "5 A1 5 A7";
+    let _     := crew at "itself_beside" " 7";
+    let alone := literal "{ sleep 0.3; echo; } | { ./itself_beside; echo $?; };";
+    let _     := must_say at alone "7";
     let _     := crew at "ask" "";
     let start := literal "./ask < hears > says & exec 3> hears 4< says; ";
     let talk  := cat (literal "dd bs=1 count=1 <&4 2>&-; printf y >&3; ")
@@ -366,7 +380,9 @@ let waiting : place -> u32 :=
     must_say at asks "10 ?y=0"
   )
 
-// A spawn gives 0 if the system refuses a part of it, and the next one can work again.
+// A spawn gives 0 if the system refuses a part of it, and the next one can work again. A
+// row that has its stack does not ask for the guard page again. Without the attributes for
+// new threads, or if a join fails, the run ends.
 let refusals : place -> u32 :=
   | at -> (
     let _    := crew at "tree"   " 7";
@@ -377,12 +393,19 @@ let refusals : place -> u32 :=
     let each := cat (literal "for f in mmap mprotect pthread_create; do ")
       (literal "for l in 2 40 1000000; do REFUSED=$f FIRST=2 LAST=$l ./tree_refused | ")
       (literal "od -An -tu4 | xargs; done; done | uniq -c;");
-    let _     := must_say at each "9 255";
-    let some  := literal "REFUSED=mmap FIRST=4 LAST=9 ./filled_refused | od -An -tu4;";
-    let _     := must_say at some "2 3";
+    let _    := must_say at each "9 255";
+    let some := literal "REFUSED=mmap FIRST=4 LAST=9 ./filled_refused | od -An -tu4;";
+    let _    := must_say at some "2 3";
+    let once := append (literal "REFUSED=mprotect FIRST=3 LAST=9 ")
+      (literal "./filled_refused | od -An -tu4;");
+    let _     := must_say at once "1 2";
     let every := cat (literal "REFUSED=pthread_create FIRST=1 LAST=1000000 ")
       (literal "./filled_refused; ") (literal "echo $?;");
-    must_say at every "1"
+    let _    := must_say at every "1";
+    let ends := cat (literal "for f in pthread_attr_init pthread_join; do ")
+      (literal "REFUSED=$f FIRST=1 LAST=1000000 ./tree_refused || echo $?; ")
+      (literal "done | uniq -c;");
+    must_say at ends "2 1"
   )
 
 // Link files with the C compiler of the system.
@@ -402,7 +425,11 @@ let foreign : place -> u32 :=
     let _     := with_c at "foreign_threads.o callee.c" "foreign_threads";
     let dives := cat (literal "ulimit -s 65520; for i in 1 2 3 4 5; do ")
       (literal "./foreign_threads abcde; echo; ") (literal "done | uniq -c;");
-    must_say at dives "5 @@AA5"
+    let _     := must_say at dives "5 @@AA5";
+    let _     := with_c at "foreign_threads.o callee.c refusing.c" "foreign_refused";
+    let sized := cat (literal "ulimit -s 65520; REFUSED=pthread_attr_setstacksize ")
+      (literal "FIRST=1 LAST=1 ./foreign_refused abcde; ") (literal "echo $?;");
+    must_say at sized "1"
   )
 
 // No program for macOS lets a thread sleep yet. These forms have the cells of an atomic

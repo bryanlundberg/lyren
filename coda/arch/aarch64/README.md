@@ -576,8 +576,8 @@ printf 4 | /usr/bin/time -l "$P/crew"
 
 It prints `34359729837768192` for each number from 1 to 8.
 
-A `spawn` of a function that does nothing, with its `join`, takes 99,600 instructions. A loop in C
-with `pthread_create`, `pthread_join` and one `mprotect` takes 98,000. A byte that a program with threads
+A `spawn` of a function that does nothing, with its `join`, takes 93,600 instructions. A loop in C
+with `pthread_create` and `pthread_join` takes 95,000, which is the same within the noise. A byte that a program with threads
 writes takes 12 to 14 instructions while no other thread is there. Beside three others that write all
 the time it takes 340 to 590, for the lock and for the registers that the library may change.
 
