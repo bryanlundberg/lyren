@@ -602,8 +602,8 @@ entry on, as `u32 -> () / say s` does, has an instance for each type that its us
 `s`. A `none` at the start of a pipeline has the checker's type too. In
 `let x := keep none` it is an option of a `u32`, so a later use of `x` as another option
 is unsupported `instance`. An argument `none` takes what the later ones whose types show
-tell, as `true` in `unwrap none true`. One that tells only part of its type guesses the
-rest, as `left true` in `or_else (left true) (u16 5)`. A function whose body is
+tell, as `true` in `unwrap none true`. One that tells part of its type, as `left true`,
+takes the rest from later ones whose types are sure. A function whose body is
 [foreign](../elaborate/bindings.md#foreign-functions) is unsupported `expression` where
 a program names it, since no call of foreign code is lowered yet. Whoever lowers one
 keeps [rule 7](../.x/spec/35-abi.md#foreign-functions): it leaves the mark of

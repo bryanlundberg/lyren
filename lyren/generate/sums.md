@@ -98,8 +98,10 @@ let assoc :=
   unsupported `instance` there.
 - An argument that carries nothing takes, in the same way, what the arguments behind it
   tell before it runs, as `none` in `get none "seven"` for `get : option a -> a -> a`.
-  What only a later argument tells otherwise is unsupported `instance`:
-  `or_else (left true) (u16 5)` for `or_else : either a b -> b -> b`.
+  One that carries a payload but tells only part of its type, as `left true` of
+  `either a b` in `or_else (left true) (u16 5)` for `or_else : either a b -> b -> b`,
+  takes the rest from its payload and the arguments behind it, but only where their
+  types are sure: a numeral's type is a guess, so `or_else (left true) 5` guesses `b`.
 - A type parameter that no field names takes no room, but two instances that differ in
   it are two types.
 

@@ -23,7 +23,7 @@ what the checker and the evaluator say of them.
 | applied_argument | `left true` for an `either u32 bool`. | rejected type at `true` |
 | applied_other | A call gives an `either bool u32` for one. | rejected type at the call |
 | applied_cover | No arm for `left`. | rejected coverage at the arms |
-| applied_later | Only the second argument tells `b`. | unsupported instance at the argument |
+| applied_later | Only the second argument tells `b`. | `value 5` |
 | applied_guessed | Only a later use tells `b`. | unsupported expression at that use |
 | closure_constructor_many | Constructors with a word, a pair and a letter as values, `some`, one in a binding and one in a chain. | `value (10, 18, 5, true, some 6)` |
 | closure_constructor_slots | Constructors that ask for a slot. The second `node` fails and drops both of its trees. | `r+1 r+2 r+N r-1 r-2`, `s+1 s+2 s!N s-2 s-1`, heap 0, `fail oom` |
@@ -43,7 +43,7 @@ and template_other at the same offsets, and applied_pair_other for type at its `
 accepts the others but applied_guessed, which
 it rejects for ownership at the second `v`: the written type makes that value an
 `either bool string`, and a string moves. The evaluator gives the same values for all
-that pass, 5 for applied_later and closure_constructor_guessed
+that pass, 5 for closure_constructor_guessed
 and 1 for applied_guessed, and fails with `oom` for closure_constructor_slots and
 applied_pair, as their programs do. The events come from the rules of
 [lowering](../../../lyren/generate/lowering.md): a node whose fields an arm took

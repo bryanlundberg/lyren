@@ -13,9 +13,13 @@ let lower_one :
       | 0 -> false
       | _ when node_kind b value = tree_array ->
         learn_length g b row pattern (siblings b (array_items b value) 0) at
-      | _ when carries_nothing g b value ->
-        tell_later g b row (next_sibling b pattern) (next_sibling b argument)
-      | _                                -> false;
+      | _ when carries_nothing g b value    ->
+        tell_later g b row (next_sibling b pattern) (next_sibling b argument) false
+      | _ when constructs_payload g b value -> (
+        let _ := tell_payload g b row (input_written b pattern) value;
+        tell_later g b row (next_sibling b pattern) (next_sibling b argument) true
+      )
+      | _                                   -> false;
     let written  := input_written b pattern;
     let known    := argument_input g b types pattern;
     let expected := match known with
@@ -70,8 +74,12 @@ let lower_one :
 // So the arguments behind it whose types show tell them before it runs, as tell_parts
 // does for the parts of a payload. The walk passes such constructors and inputs whose
 // types the row knows, and ends at any other argument, which tells only as it runs.
-let tell_later : bytes -> bytes -> u32 -> u32 -> u32 -> bool :=
-  | g b row pattern argument -> match true with
+// One that carries a payload may tell only part of its type, as left true does of
+// either a b in or_else (left true) (u16 5), so its payload and the arguments behind
+// it tell the rest. There a value tells only when its type is sure, never a numeral,
+// whose type is a guess that another argument may contradict.
+let tell_later : bytes -> bytes -> u32 -> u32 -> u32 -> bool -> bool :=
+  | g b row pattern argument sure -> match true with
     | _ when pattern = 0         -> false
     | _ when argument = 0        -> false
     | _ when generation_failed g -> false
@@ -81,11 +89,86 @@ let tell_later : bytes -> bytes -> u32 -> u32 -> u32 -> bool :=
       let later   := next_sibling b pattern;
       let behind  := next_sibling b argument;
       match true with
-        | _ when carries_nothing g b value          -> tell_later g b row later behind
-        | _ when opposite (unbound g b row written) -> tell_later g b row later behind
-        | _ when fills_letter g b row written value -> tell_later g b row later behind
-        | _                                         -> false
+        | _ when carries_nothing g b value -> tell_later g b row later behind sure
+        | _ when opposite (unbound g b row written)     ->
+          tell_later g b row later behind sure
+        | _ when opposite (tells_surely g b value sure) -> false
+        | _ when fills_letter g b row written value     ->
+          tell_later g b row later behind sure
+        | _                                             -> false
     )
+
+// Whether an argument is a declared constructor with a payload, as left true.
+let constructs_payload : bytes -> bytes -> u32 -> bool :=
+  | g b value -> (
+    let code := match node_kind b value = tree_apply with
+      | true  -> declared_head g b (first_child b value)
+      | false -> 0;
+    match code with
+      | 0 -> false
+      | _ -> declared_kind g (code - 1) = kind_constructor
+  )
+
+// A constructor's payload tells the letter of the written input in the place of the
+// sum's parameter that the payload names, when the payload's type is sure, as the true
+// of left true tells the a of either a b.
+let tell_payload : bytes -> bytes -> u32 -> u32 -> u32 -> bool :=
+  | g b row written value -> (
+    let code     := declared_head g b (first_child b value);
+    let template := constructor_sum (declared_meaning g (code - 1));
+    let whole    := unwrapped b written;
+    let applied  := applied_template g b whole = template + 1;
+    let letter   := match applied with
+      | false -> 0
+      | true  -> letter_at g b (declared_meaning g template)
+        (payload_of b (declared_value g (code - 1))) (applied_arguments g b whole);
+    let payload := next_sibling b (first_child b value);
+    match true with
+      | _ when letter = 0 -> false
+      | _ when opposite (unbound g b row letter) -> false
+      | _ when opposite (sure_type g b payload)  -> false
+      | _                                        -> fills_letter g b row letter payload
+  )
+
+// The argument of a written type in the place of the parameter that a field names, if
+// it is a letter, as b of either a b for the field b of right b, or zero.
+let letter_at : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | g b parameter field argument -> match true with
+    | _ when parameter = 0 -> 0
+    | _ when argument = 0  -> 0
+    | _ when same_spelling b parameter field -> match free_letter g b argument with
+      | true  -> argument
+      | false -> 0
+    | _ -> letter_at g b (next_sibling b parameter) field (next_sibling b argument)
+
+let tells_surely : bytes -> bytes -> u32 -> bool -> bool :=
+  | g b value sure -> match sure with
+    | false -> true
+    | true  -> sure_type g b value
+
+// Whether a value shows a type that is no guess: a text literal, true, false, what
+// told_domain reads (an explicit conversion, a local or a field of one), a full call
+// that called_domain reads, or a tuple or some of these.
+let sure_type : bytes -> bytes -> u32 -> bool :=
+  | g b node -> (
+    let value := unwrapped b node;
+    match true with
+      | _ when node_kind b value = tree_string -> true
+      | _ when true_word b value               -> true
+      | _ when false_word b value              -> true
+      | _ when 0 < told_domain g b value       -> true
+      | _ when 0 < first_part b value          -> sure_parts g b (first_part b value)
+      | _ -> match option_of g b value with
+        | makes_some payload -> sure_type g b payload
+        | _                  -> 0 < called_domain g b value
+  )
+
+let sure_parts : bytes -> bytes -> u32 -> bool :=
+  | g b part -> match part with
+    | 0 -> true
+    | _ -> match sure_type g b (part_value b part) with
+      | true  -> sure_parts g b (next_sibling b part)
+      | false -> false
 
 let lower_dictionaries :
   bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> bool ->
