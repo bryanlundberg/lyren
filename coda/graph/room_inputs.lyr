@@ -76,14 +76,13 @@ let note : bytes -> u32 -> u32 -> u32 :=
     )
 
 // Find out whether the module works like this once setting.lyr has scanned it.
-let {pub} choose : bytes -> u32 :=
-  | b -> (
+let {pub} choose : bytes -> u32 -> u32 -> u32 :=
+  | b sizes count -> (
     let _ := cells.store4 b active 0;
-    let _ := marks + 4 + cells.load b places.name_count / 4 * 4 |> cells.clear b marks;
     match setting.has_room b with
       | 0 -> 0
       | _ when setting.is_brief b -> 0
-      | _ -> match can_work b with
+      | _ -> match can_work b sizes count with
         | false -> 0
         | true  -> (
           let _     := setting.drop_room b;
@@ -94,14 +93,18 @@ let {pub} choose : bytes -> u32 :=
         )
   )
 
-let can_work : bytes -> bool :=
-  | b -> match signatures.has_any b with
+let can_work : bytes -> u32 -> u32 -> bool :=
+  | b sizes count -> match signatures.has_any b with
     | true  -> false
-    | false -> match imports.stop b |> functions b with
-      | false -> false
-      | true  -> match spread b most_rounds with
+    | false -> (
+      let _ := marks + 4 + cells.load b places.name_count / 4 * 4
+        |> cells.clear b marks;
+      match imports.stop b |> functions b with
         | false -> false
-        | true  -> exports_start b 0
+        | true  -> match spread b sizes count most_rounds with
+          | false -> false
+          | true  -> exports_start b 0
+    )
 
 // A chain of so many calls against the order of the text is too long.
 let most_rounds := 16
@@ -110,62 +113,69 @@ let functions : bytes -> u32 -> bool :=
   | b at -> match at with
     | _ when at = cells.load4 b places.code_end -> true
     | _ -> (
-      let next  := flow.survey b at;
-      let count := code.blocks b at |> cells.load b;
+      let list  := code.blocks b at;
+      let count := cells.load b list;
+      let next  := actions b (cells.load b at) 0 count (list + 2);
       match levels.find b taken count with
         | false -> false
-        | true  -> (
-          let _ := actions b (cells.load b at) 0 count;
-          functions b next
-        )
+        | true  -> functions b next
     )
 
-// Note whether a function reads or takes room, and whom it calls.
-let actions : bytes -> u32 -> u32 -> u32 -> u32 :=
-  | b name n count -> match n with
-    | _ when n = count -> 0
+// Record block boundaries for levels.find while looking for calls and
+// room operations. If the check fails, the marks stay inactive.
+let actions : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b name n count at -> match n with
+    | _ when n = count -> at
     | _ -> (
-      let _ := flow.start b n
-        |> code.after_list b
-        |> instructions b name (flow.ending b n);
-      actions b name (n + 1) count
+      let last := code.after_list b at |> instructions b name;
+      let _    := flow.record b n at last;
+      code.after_ending b last |> actions b name (n + 1) count
     )
 
-let instructions : bytes -> u32 -> u32 -> u32 -> u32 :=
-  | b name last at -> match at with
-    | _ when at = last -> match code.finish b last with
-      | words.tail -> note b (cells.load b (last + 2)) 2
-      | _          -> 0
-    | _ -> (
-      let _ := match code.operation b at with
-        | 21 -> note b (cells.load b (at + 2)) 2
-        | 30 -> note b name 1
-        | 36 -> note b name 1
-        | 37 -> note b name 1
-        | _  -> 0;
-      code.after b at |> instructions b name last
-    )
+// A tail call (25) names its callee just as a call (21) does.
+let instructions : bytes -> u32 -> u32 -> u32 :=
+  | b name at -> (
+    let cell := cells.load b at;
+    let _    := match cell % 256 with
+      | 21 -> note b (cells.load b (at + 2)) 2
+      | 25 -> note b (cells.load b (at + 2)) 2
+      | 30 -> note b name 1
+      | 36 -> note b name 1
+      | 37 -> note b name 1
+      | _  -> 0;
+    match code.after_cell b at cell with
+      | next when next = at -> at
+      | next                -> instructions b name next
+  )
 
 // A function can also tell if it calls one that can.
-let spread : bytes -> u32 -> bool :=
-  | b left -> match left with
+let spread : bytes -> u32 -> u32 -> u32 -> bool :=
+  | b sizes count left -> match left with
     | 0 -> false
     | _ -> (
       let _ := cells.store4 b changes 0;
-      let _ := imports.stop b |> callers b;
+      let _ := callers b sizes count;
       match cells.load4 b changes with
         | 0 -> true
-        | _ -> spread b (left - 1)
+        | _ -> spread b sizes count (left - 1)
     )
 
-let callers : bytes -> u32 -> u32 :=
-  | b at -> match at with
-    | _ when at = cells.load4 b places.code_end -> 0
+// A call can only set the low bit of its caller. Once set, the body
+// cannot add anything in this or a later round. The size rows keep the
+// order of the text, which matters at the round limit.
+let callers : bytes -> u32 -> u32 -> u32 :=
+  | b sizes left -> match left with
+    | 0 -> 0
     | _ -> (
-      let name := cells.load b at;
-      let list := code.blocks b at;
-      let next := caller_blocks b name (cells.load b list) (list + 2);
-      callers b next
+      let at   := cells.load4 b sizes;
+      let name := cells.load  b at;
+      let _    := match can_tell b name with
+        | true  -> 0
+        | false -> (
+          let list := code.blocks b at;
+          caller_blocks b name (cells.load b list) (list + 2)
+        );
+      callers b (sizes + 4) (left - 1)
     )
 
 let caller_blocks : bytes -> u32 -> u32 -> u32 -> u32 :=

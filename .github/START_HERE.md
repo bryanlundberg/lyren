@@ -299,6 +299,13 @@ keeps function addresses in the size table until it writes the bodies.
 [wasi_late_ref](../tests/compiler/coda/graph/wasi.txt) takes a reference to
 the first function in the last one.
 
+[Room inputs](../coda/graph/webassembly.md#room) use the same addresses
+to skip callers already known to need the room.
+[shared_room](../tests/compiler/coda/graph/modules/shared_room.coda) passes
+80, 16 or 15 bytes to a function that needs 16. The `asking` cases in
+[passes.txt](../tests/compiler/coda/graph/passes.txt) check the order and
+range of the changes to a block's level.
+
 [Boolean results](../coda/graph/webassembly.md#shorter-instructions) can
 lose bits at each exit. A function with none left needs no further walk.
 [result_bits](../tests/compiler/coda/graph/modules/result_bits.coda) in

@@ -221,6 +221,21 @@ A function that every call starts with as much room needs no input, and
 a module in which a reference names a function, in which something calls an export that asks for
 room, or in which a function gives back another number than it took.
 
+[The level check](levels.lyr) records one more than the room taken,
+reserving zero for an unseen block. Only `enter` and `leave` change that
+number. Each change must fit, even if a later one would cancel it.
+The largest stored number is 2,147,483,647, so the check can establish
+that at most 2,147,483,646 bytes have been taken. The
+[`once` pass](level.lyr) uses the same check.
+
+A function that reads or changes the room marks itself. Each direct call
+or tail call to a marked function can then mark its caller. The mark never
+goes away. [The function addresses](#one-place-for-many-functions) let a
+round skip marked callers and still visit the others in text order. The
+order matters because the writer keeps the global if the marks are still
+changing after 16 rounds. Being called is a separate bit, used to check
+exports.
+
 ## One place for many functions
 
 [The first scan](setting.lyr) keeps the address of each defined function in

@@ -130,6 +130,7 @@ the steps of `compile`.
 | [memory](modules/memory.coda) | Loads and stores on both sides of the end of the memory |
 | [effects](modules/effects.coda) | Input, output, units and nested calls |
 | [room](modules/room.coda) | What is left of the room for frames |
+| [shared_room](modules/shared_room.coda) | A tail call and a direct call carry the [remaining room](../../../../coda/graph/webassembly.md#room) through two functions that never read it. The leaf needs 16 of the 80, 16 or 15 bytes left by the caller |
 | [sends](modules/sends.coda) | Bytes for a stream from each end of the memory, behind waiting output and in the middle of units, and a run that ends with a status |
 | [flat](modules/flat.coda) | Accesses of two and eight bytes, `copy` and `fill` at each end of the memory, over each other and between other actions |
 | [data](modules/data.coda) | Start data at both ends of the memory, two segments that touch, and the zeros around them |
