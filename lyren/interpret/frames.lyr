@@ -107,7 +107,7 @@ let leave_to_frame : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
 let enter_frame : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | b v index base captures body written open -> (
     let (floor, running, outer) := swap_frame v base (index + 1) captures;
-    let (result, returns)         := run_body b v base body written 0 open not_given;
+    let (result, returns)         := run_body b v body written 0 open not_given 0;
     let _ := swap_frame v floor running outer;
     end_frame b v written returns result
   )
@@ -121,7 +121,8 @@ let end_frame : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
 // operation can also take over the frame, leaving a record for finish_body.
 // A body that goes on after a pause has its value already, which is given.
 let run_body : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
-  | b v base body written returns open given -> (
+  | b v body written returns open given turns -> (
+    let base   := load_word v 20;
     let result := match given = not_given with
       | true  -> (
         let _     := put4 (v, run_last, body);
@@ -158,7 +159,11 @@ let run_body : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> (u32,
         let known := match ty = written with
           | true  -> pending
           | false -> add_type v ty pending pending (node_start b after);
-        run_body b v base after written known open not_given
+        let _ := match turns + 1 = run_declaration_limit with
+          | true  -> batch_countdown b v base next
+          | false -> 0;
+        run_body b v after written known open not_given
+          ((turns + 1) % run_declaration_limit)
       )
   )
 
@@ -233,3 +238,133 @@ let release_from : bytes -> bytes -> u32 -> u32 -> u32 :=
       let _ := put4 (v, 16, index);
       release_from b v base at
     )
+
+// Once a loop has run long enough to visit every declaration, look for a
+// cycle of plain countdowns. A complete round returns to the same clause,
+// so only its input changes. Leave the incomplete round and the zero arm
+// to ordinary evaluation. Never change the record that supplied the input.
+let batch_countdown : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b v base clause -> match true with
+    | _ when opposite (run_binding_count v = base + 1) -> 0
+    | _ when 0 < load_word v 64     -> 0
+    | _ when 0 < held_arenas v base -> 0
+    | _ when opposite (run_binding_state v base = held_owner) -> 0
+    | _ -> (
+      let value := run_binding_value v base;
+      match true with
+        | _ when opposite (value_kind v value = value_u32)  -> 0
+        | _ when opposite (value_second v value = word_u32) -> 0
+        | _ -> (
+          let n := value_first v value;
+          let (stride, calls) := countdown_cycle b v clause clause n 0 0;
+          match stride with
+            | 0 -> 0
+            | _ -> finish_rounds v base n stride calls (node_start b clause)
+        )
+    )
+
+// Charge one step per call. Saturate the charge before adding it so even a
+// full-width input reaches the ordinary step and trace check in run_enter.
+let finish_rounds : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | v base n stride calls at -> (
+    let steps := n / stride * calls;
+    match true with
+      | _ when run_step_limit < steps -> take_steps v run_step_limit
+      | _ when run_step_limit < steps + load_word v 24 -> take_steps v steps
+      | _ -> (
+        let _    := take_steps v steps;
+        let left := number_of v (n % stride) word_u32 at;
+        store_word v (run_binding_row base + 4) left
+      )
+  )
+
+// Follow only calls already evaluated with a single named input and no
+// guard. Each subtraction consumes part of the remaining distance to zero,
+// so neither the stride nor the number of calls can wrap.
+let countdown_cycle :
+  bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | b v start clause left stride calls -> (
+    let body    := clause_body b clause;
+    let pattern := first_input b clause;
+    let input   := written_name b pattern;
+    match true with
+      | _ when calls = run_declaration_limit            -> (0, 0)
+      | _ when 0 < next_sibling b clause                -> (0, 0)
+      | _ when 0 < clause_guard b clause                -> (0, 0)
+      | _ when 0 < next_sibling b pattern               -> (0, 0)
+      | _ when opposite (node_kind b input = tree_name) -> (0, 0)
+      | _ when opposite (node_kind b body = tree_match) -> (0, 0)
+      | _ when opposite (known_number v body = 1)       -> (0, 0)
+      | _ -> (
+        let (next, by) := countdown_arm b v input (first_child b body);
+        match true with
+          | _ when next = 0     -> (0, 0)
+          | _ when by = 0       -> (0, 0)
+          | _ when left < by    -> (0, 0)
+          | _ when next = start -> (stride + by, calls + 1)
+          | _ -> (
+            let _ := take_steps v 1;
+            countdown_cycle b v start next (left - by) (stride + by) (calls + 1)
+          )
+      )
+  )
+
+let countdown_arm : bytes -> bytes -> u32 -> u32 -> (u32, u32) :=
+  | b v input subject -> (
+    let first := first_child b (next_sibling b subject);
+    let other := next_sibling b first;
+    let test  := first_input b first;
+    match true with
+      | _ when opposite (node_kind b subject = tree_name) -> (0, 0)
+      | _ when opposite (known_number v subject = input)  -> (0, 0)
+      | _ when other = 0                -> (0, 0)
+      | _ when 0 < next_sibling b other -> (0, 0)
+      | _ when opposite (node_kind b test = tree_number)       -> (0, 0)
+      | _ when opposite (zero_pattern v (known_number v test)) -> (0, 0)
+      | _ when opposite (wildcard b (first_input b other))     -> (0, 0)
+      | _ -> countdown_call b v input (clause_body b other)
+  )
+
+let zero_pattern : bytes -> u32 -> bool :=
+  | v value -> match true with
+    | _ when opposite (value_kind v value = value_u32) -> false
+    | _ when 0 < value_first v value -> false
+    | _                              -> value_third v value = 0
+
+let countdown_call : bytes -> bytes -> u32 -> u32 -> (u32, u32) :=
+  | b v input call -> match node_kind b call = tree_apply with
+    | false -> (0, 0)
+    | true  -> (
+      let head := first_child b call;
+      let arg  := next_sibling b head;
+      match true with
+        | _ when opposite (node_kind b head = tree_name)       -> (0, 0)
+        | _ when opposite (known_number v head = fact_unbound) -> (0, 0)
+        | _ when arg = 0                -> (0, 0)
+        | _ when 0 < next_sibling b arg -> (0, 0)
+        | _ when opposite (node_with b arg tree_group 40) -> (0, 0)
+        | _ when node_fact b arg = stage_value            -> (0, 0)
+        | _ -> (
+          let sub   := first_child b arg;
+          let found := lookup_declaration b v head;
+          match true with
+            | _ when found = 0 -> (0, 0)
+            | _ when opposite (node_with b sub tree_infix 45) -> (0, 0)
+            | _ -> (
+              let target := run_declaration_value v (found - 1);
+              (first_clause b target, countdown_stride b v input (first_child b sub))
+            )
+        )
+    )
+
+let countdown_stride : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b v input left -> (
+    let right := next_sibling b left;
+    match true with
+      | _ when opposite (node_kind b left = tree_name)              -> 0
+      | _ when opposite (known_number v left = input)               -> 0
+      | _ when opposite (node_kind b right = tree_number)           -> 0
+      | _ when opposite (load_word v (scalar_row right) = word_u32) -> 0
+      | _ when known_number v right = 0 -> 0
+      | _                               -> value_first v (known_number v right)
+  )

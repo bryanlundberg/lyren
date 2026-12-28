@@ -82,6 +82,24 @@ or a future that it owns, an arena, or a place that a pointer reads. The frame
 also stays for an immediate call that owns captures. The call then
 runs in a frame of its own, one level deeper.
 
+## Counting down in one frame
+
+Reusing the frame still leaves a step for every expression and a fresh
+value for every subtraction. After 1,024 transfers, enough to visit every
+declaration in a cycle, the evaluator looks for complete rounds it can
+run together. It uses the bindings and numbers already found by ordinary
+evaluation. Each clause must take one number and match it against zero,
+then call a declaration with that number minus a positive `u32` literal
+in the unguarded fallback arm.
+
+If a round takes `k` calls and subtracts `s` in total, an input `n` permits
+`n / s` whole rounds. Every proper prefix subtracts less than `s`, so no
+skipped test sees zero and no subtraction wraps. Charge one step for each
+call and give the same clause a new value, `n % s`. The rest runs normally,
+including the zero arm, any effects it performs and the enclosing handlers.
+[RUN.EVAL.062 and 071–081](../.x/tests/evaluation/terms/calls.lyr) cover
+the result, cleanup and cases that must keep evaluating each turn.
+
 ## Waiting for an integer
 
 In `1 + count (n - 1)`, the addition still needs the result of `count`.

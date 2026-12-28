@@ -201,9 +201,8 @@ let unbound_word := (
   ),
 )
 
-// R044, Tail calls: compiled code has room for the frames of some hundred
-// calls, and a million calls of even and odd by turns take none of it. The
-// evaluator stops at its limit of steps before that.
+// R044, Tail calls: a million transfers use the same frame, and an even
+// number of transfers ends in the function that started the loop.
 let mutual_tail_calls := (
   id := "RUN.EVAL.062",
   law := "R044",
@@ -226,7 +225,7 @@ let mutual_tail_calls := (
     checker := next,
     verdict := accept,
   ),
-  execute := (status := pending, value := "true", native := pass),
+  execute := (status := pass, value := "true", native := pass),
 )
 
 // R148, A prefix of a generic function fixes the letters that its arguments tell:
@@ -350,4 +349,297 @@ let call_prefix_one_type := (
     at := (line := 7, text := "\"x\""),
     message := "with_true takes the u32 of its first use, and \"x\" is a str.",
   ),
+)
+
+// One more transfer ends in odd. The original input is still a million and one.
+let odd_distance := (
+  id := "RUN.EVAL.071",
+  law := "R044",
+  source := raw """
+    let even : u32 -> bool / diverge :=
+      | n -> match n with
+        | 0 -> true
+        | _ -> odd (n - 1)
+
+    let odd : u32 -> bool / diverge :=
+      | n -> match n with
+        | 0 -> false
+        | _ -> even (n - 1)
+
+    let main :=
+      | () -> (
+        let start := u32 1000001;
+        (even start, start)
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (status := pass, value := "(false, 1000001)", native := pass),
+)
+
+// A round takes six units. Four more take the first two edges.
+let three_strides := (
+  id := "RUN.EVAL.072",
+  law := "R044",
+  source := raw """
+    let red : u32 -> u32 / diverge :=
+      | n -> match n with
+        | 0 -> 1
+        | _ -> green (n - 1)
+
+    let green : u32 -> u32 / diverge :=
+      | n -> match n with
+        | 0 -> 2
+        | _ -> blue (n - 3)
+
+    let blue : u32 -> u32 / diverge :=
+      | n -> match n with
+        | 0 -> 3
+        | _ -> red (n - 2)
+
+    let main :=
+      | () -> red 1800004
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (status := pass, value := "3", native := pass),
+)
+
+// The transfer has to carry both arguments, including the final addition.
+let accumulated := (
+  id := "RUN.EVAL.073",
+  law := "R044",
+  source := raw """
+    let sum : u32 -> u32 -> u32 / diverge :=
+      | n total -> match n with
+        | 0 -> total
+        | _ -> sum (n - 1) (total + n)
+
+    let main :=
+      | () -> sum 10000 7
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (status := pass, value := "50005007", native := pass),
+)
+
+// The inner block releases its box before the call. The outer box stays
+// alive across the call, and the callee drops its own box first.
+let boxes_around_call := (
+  id := "RUN.EVAL.074",
+  law := "R044",
+  source := raw """
+    let finish : box u32 -> u32 :=
+      | _ -> 5
+
+    let hold : u32 -> u32 / alloc, fail oom :=
+      | n -> match n with
+        | 0 -> 0
+        | _ -> (
+          let outer := box n;
+          (
+            let inner := box (n + 1);
+            ()
+          );
+          finish (box (n + 2))
+        )
+
+    let main :=
+      | () -> hold 7
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (
+    status := pass,
+    value := "5",
+    drops := ("hold", "finish", "hold"),
+    destroys := ("box", "box", "box"),
+    native := pass,
+  ),
+)
+
+// A failure in the final call runs both cleanups before the handler returns.
+let deferred_failure := (
+  id := "RUN.EVAL.075",
+  law := "R044",
+  source := raw """
+    let stop : () -> u32 / fail u32, log :=
+      | () ->
+        log "stop"
+        fail (u32 7)
+
+    let try_stop :=
+      | () -> with attempt
+        let _ := with defer
+          log "outer"
+        let _ := with defer
+          log "inner"
+        stop ()
+
+    let main :=
+      | () -> match try_stop () with
+        | ok _  -> log "wrong"
+        | err _ -> log "caught"
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (
+    status := pass,
+    trace := ("stop", "inner", "outer", "caught"),
+    native := pass,
+  ),
+)
+
+// The request at zero still sees the handler that surrounded the first call.
+let handled_countdown := (
+  id := "RUN.EVAL.076",
+  law := "R044",
+  source := raw """
+    let get : () -> u32 / get
+
+    let keep : u32 -> (() -> a / (get, e)) -> (a, u32) / e :=
+      | s (get () k) -> k s s
+      | s x          -> (x, s)
+
+    let read : u32 -> u32 / get, diverge :=
+      | (n : u32) -> match n with
+        | 0 -> get ()
+        | _ -> read (n - 1)
+
+    let main :=
+      | () -> with keep 42
+        read 1000000
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (status := pass, value := "(42, 42)", native := pass),
+)
+
+// Each child reaches its own zero arm before the join completes.
+let joined_calls := (
+  id := "RUN.EVAL.077",
+  law := "R044",
+  source := raw """
+    let down : u32 -> u32 / diverge :=
+      | n -> match n with
+        | 0 -> 9
+        | _ -> down (n - 1)
+
+    let main :=
+      | () -> with scope
+        let first  := fork (future (down 3000))
+        let second := fork (future (down 5000))
+        (join (first, second)).await
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (status := pass, value := "(9, 9)", native := pass),
+)
+
+// The subtraction waits for its right operand on every return.
+let waiting_subtraction := (
+  id := "RUN.EVAL.078",
+  law := "R044",
+  source := raw """
+    let back : u32 -> u32 / diverge :=
+      | n -> match n with
+        | 0 -> 0
+        | _ -> n - back (n - 1)
+
+    let main :=
+      | () -> back 15
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (status := pass, value := "8", native := pass),
+)
+
+// Suite 47 runs spin 1 in tail_spin and requires limit 6. This shard
+// also runs natively, so it leaves the infinite loop without an entry.
+let no_progress := (
+  id := "RUN.EVAL.079",
+  law := "R043",
+  source := raw """
+    let spin : u32 -> u32 / diverge :=
+      | n -> match n with
+        | 0 -> 0
+        | _ -> spin (n - 0)
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+)
+
+// A third arm can end the countdown long after the first thousand calls.
+let intermediate_stop := (
+  id := "RUN.EVAL.080",
+  law := "R044",
+  source := raw """
+    let down : u32 -> u32 / diverge :=
+      | n -> match n with
+        | 0 -> 1
+        | 7 -> 2
+        | _ -> down (n - 1)
+
+    let main :=
+      | () -> down 5000
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (status := pass, value := "2", native := pass),
+)
+
+// A call in a match arm can have work before it on every turn.
+let logged_turns := (
+  id := "RUN.EVAL.081",
+  law := "R044",
+  source := raw """
+    let down : u32 -> u32 / log, diverge :=
+      | n -> match n with
+        | 0 -> 0
+        | _ -> (
+          match n with
+            | 7 -> log "seven"
+            | _ -> ();
+          down (n - 1)
+        )
+
+    let main :=
+      | () -> down 5000
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (status := pass, trace := ("seven",), native := pass),
 )
