@@ -8,6 +8,7 @@ caller.
 | Function | Type | What it does |
 | --- | --- | --- |
 | `argument i` | `option string / io` | The argument `i` of the program, from zero |
+| `arguments ()` | `list string / alloc, fail oom, io` | All arguments in their order |
 | `read_input_into most data` | `result u32 io_error / alloc, fail oom, io, state` | Puts the next bytes of the standard input, at most `most` or 65,536, behind those of `data`, a `mut (vec u8)`. The answer is how many came, and 0 is the end. The vec first makes room for `most` more bytes, or for 65,536 if that is less. If its provider refuses that, the function fails with `oom` and has taken nothing |
 | `gather_input data` | `result () io_error / io, state, alloc, fail oom, diverge` | Puts the rest of the standard input into a `mut (vec u8)`, behind what it holds |
 | `write_output data`, `write_error data` | `result () io_error / io` | Writes bytes to the output or to the error stream |
@@ -16,6 +17,10 @@ caller.
 | `now ()` | `u64 / clock` | Nanoseconds of a clock that never goes back, for the difference of two times |
 | `random_bytes_into n data` | `result () io_error / alloc, fail oom, random, state` | Puts `n` bytes that nobody can guess behind those of `data`, a `mut (vec u8)` |
 | `reason cause` | `string` | What to say about an `io_error` |
+
+The machine keeps 355,000 bytes for the arguments that a program has asked for, and each
+takes 16 more than its length. A program that needs more stops, so names of many
+files belong in its input.
 
 An `io_error` is `missing`, `denied`, `taken`, `directory`, `no_directory`, `occupied`,
 `no_text`, `full`, `closed`, `refused` or `failed`. [`env.std.fs`](fs.md) has all that a
