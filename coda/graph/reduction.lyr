@@ -124,7 +124,6 @@ let octets : bytes -> bool :=
     let entry := flow.ending b 0;
     let i     := flow.first_value b 1;
     let test  := flow.start b 1 + 6;
-    let body  := flow.start b 2 + 2;
     match true with
       | _ when misses (three b entry 23 1 2) -> false
       | _ when misses (literal b (cells.load b (entry + 6)) 0) -> false
@@ -134,33 +133,60 @@ let octets : bytes -> bool :=
       | _ when misses (cells.load b (test + 4) < i)            -> false
       | _ when misses (branches b (test + 6) (i + 2) 3 2)      -> false
       | _ when misses (code.operation b (flow.ending b 3) = 22) -> false
-      | _ when misses (flow.ending b 2 = body + 38)             -> false
-      | _                                                       -> step b body i
+      | _ when most_body < flow.ending b 2 - flow.start b 2     -> false
+      | _                                                       -> step b i
   )
 
+// The seven instructions of a body have 36 bytes, and each could have two literals.
+let most_body := 256
+
 // Relative address p = start + i, checked against cap. The load reads
-// base + p. The two limits must ensure this addition cannot wrap.
-let step : bytes -> u32 -> u32 -> bool :=
-  | b at i -> (
-    let stride := cells.load b (at + 4);
-    let start  := cells.load b (at + 8);
-    let cap    := cells.load b (at + 16);
-    let base   := cells.load b (at + 24);
+// base + p. The two limits must ensure this addition cannot wrap. Literals may stand
+// anywhere in the block, since Wire v2 writes one in front of each use.
+let step : bytes -> u32 -> bool :=
+  | b i -> (
+    let (turn, next)   := nth b (i + 3) 0;
+    let (move, p)      := nth b (i + 3) 1;
+    let (ask, small)   := nth b (i + 3) 2;
+    let (guard, _)     := nth b (i + 3) 3;
+    let (reach, place) := nth b (i + 3) 4;
+    let (load, byte)   := nth b (i + 3) 5;
+    let (add, sum)     := nth b (i + 3) 6;
+    let (last, _)      := nth b (i + 3) 7;
+    let stride := cells.load b (turn  + 4);
+    let start  := cells.load b (move  + 2);
+    let cap    := cells.load b (ask   + 4);
+    let base   := cells.load b (reach + 2);
     match true with
-      | _ when misses (three b at 1 i stride)      -> false
-      | _ when misses (literal b stride 1)         -> false
-      | _ when misses (three b (at + 6) 1 start i) -> false
-      | _ when misses (start < i) -> false
-      | _ when misses (three b (at + 12) 16 (i + 4) cap)               -> false
-      | _ when misses (cells.load4 b (at + 18) = 31 + 65536 * (i + 5)) -> false
-      | _ when misses (three b (at + 22) 1 base (i + 4))               -> false
-      | _ when misses (cells.load4 b (at + 28) = 27 + 65536 * (i + 6)) -> false
-      | _ when misses (three b (at + 32) 1 (i + 1) (i + 7))            -> false
-      | _ when misses (three b (at + 38) 23 1 2)       -> false
-      | _ when misses (cells.load b (at + 44) = i + 3) -> false
-      | _ when misses (cells.load b (at + 46) = i + 8) -> false
+      | _ when misses (last = flow.ending b 2)  -> false
+      | _ when misses (three b turn 1 i stride) -> false
+      | _ when misses (literal b stride 1)      -> false
+      | _ when misses (three b move 1 start i)  -> false
+      | _ when misses (start < i)               -> false
+      | _ when misses (three b ask 16 p cap)    -> false
+      | _ when misses (cells.load4 b guard = 31 + 65536 * small) -> false
+      | _ when misses (three b reach 1 base p) -> false
+      | _ when misses (cells.load4 b load = 27 + 65536 * place) -> false
+      | _ when misses (three b add 1 (i + 1) byte)              -> false
+      | _ when misses (three b last 23 1 2)            -> false
+      | _ when misses (cells.load b (last + 6) = next) -> false
+      | _ when misses (cells.load b (last + 8) = sum)  -> false
       | _ -> fits b (stand.definition b cap) (stand.definition b base)
   )
+
+// Where instruction n of the loop stands and which value it gives, if the first value of
+// the block is v. Literals do not count. Behind the last one comes the ending.
+let nth : bytes -> u32 -> u32 -> (u32, u32) :=
+  | b v n -> nth_from b (flow.start b 2 + 2) (flow.ending b 2) v n
+
+let nth_from : bytes -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | b at stop v n -> match at = stop with
+    | true  -> (stop, v)
+    | false -> match code.is_literal b at with
+      | true  -> nth_from b (code.after b at) stop (v + 1) n
+      | false -> match n with
+        | 0 -> (at, v)
+        | _ -> nth_from b (code.after b at) stop (v + code.gives b at) (n - 1)
 
 let fits : bytes -> u32 -> u32 -> bool :=
   | b cap base -> match true with
@@ -185,7 +211,7 @@ let grouped : bytes -> u32 -> u32 -> u32 :=
       |> copy b (list + 2) (entry + 2)
       |> cell b 4
       |> copy b (entry + 4) last;
-    group_test b n len next |> group_body b n (flow.start b 2 + 2)
+    group_test b n len next |> group_body b n
   )
 
 // i starts at zero and never exceeds len. len-i >= 4 also proves that
@@ -203,18 +229,22 @@ let group_test : bytes -> u32 -> u32 -> u32 -> u32 :=
 // Four successive relative checks succeed precisely when p < cap-3.
 // Otherwise a check or load traps before the next observable action.
 // A load32 checks all four absolute addresses, even across a page.
-let group_body : bytes -> u32 -> u32 -> u32 -> u32 :=
-  | b n at to -> (
-    let start := cells.load b (at + 8);
-    let cap   := cells.load b (at + 16) |> stand.definition b;
-    let base  := cells.load b (at + 24);
+let group_body : bytes -> u32 -> u32 -> u32 :=
+  | b n to -> (
+    let (move, _)  := nth b 0 1;
+    let (ask, _)   := nth b 0 2;
+    let (reach, _) := nth b 0 4;
+    let start := cells.load b (move + 2);
+    let cap   := cells.load b (ask   + 4) |> stand.definition b;
+    let base  := cells.load b (reach + 2) |> stand.definition b;
     cell b 0 to
       |> emit_three b 1 start n
       |> constant b (cells.load4 b (cap + 2) - 3)
       |> emit_three b 16 (n + 5) (n + 6)
       |> cell b 31 |> cell b (n + 7)
-      |> emit_three b 1 base (n + 5)
-      |> cell b 28 |> cell b (n + 8)
+      |> constant b (cells.load4 b (base + 2))
+      |> emit_three b 1 (n + 8) (n + 5)
+      |> cell b 28 |> cell b (n + 9)
       |> add_bytes b n
   )
 
@@ -222,16 +252,16 @@ let group_body : bytes -> u32 -> u32 -> u32 -> u32 :=
 let add_bytes : bytes -> u32 -> u32 -> u32 :=
   | b n to ->
     constant b 16711935 to
-      |> emit_three b 8 (n + 9) (n + 10)
+      |> emit_three b 8 (n + 10) (n + 11)
       |> constant b 8
-      |> emit_three b 12 (n + 9) (n + 12)
-      |> emit_three b 8 (n + 13) (n + 10)
-      |> emit_three b 1 (n + 11) (n + 14)
+      |> emit_three b 12 (n + 10) (n + 13)
+      |> emit_three b 8 (n + 14) (n + 11)
+      |> emit_three b 1 (n + 12) (n + 15)
       |> constant b 65535
-      |> emit_three b 8 (n + 15) (n + 16)
+      |> emit_three b 8 (n + 16) (n + 17)
       |> constant b 16
-      |> emit_three b 12 (n + 15) (n + 18)
-      |> emit_three b 1 (n + 17) (n + 19)
-      |> emit_three b 1 (n + 1) (n + 20)
+      |> emit_three b 12 (n + 16) (n + 19)
+      |> emit_three b 1 (n + 18) (n + 20)
+      |> emit_three b 1 (n + 1) (n + 21)
       |> emit_three b 1 n (n + 2)
-      |> emit_three b 23 4 2 |> cell b (n + 22) |> cell b (n + 21)
+      |> emit_three b 23 4 2 |> cell b (n + 23) |> cell b (n + 22)
