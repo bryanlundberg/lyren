@@ -1,0 +1,293 @@
+// The facts of a session and the statement that it asks about, in the words of terms.lyr.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes, get4, put4, slack)
+let env.package.facts
+let env.package.facts.(affirmed, refused, side)
+let env.package.steps
+let env.package.steps.(
+  atmost, both, denied, either, equal, less, no_operand, one_operand, related,
+  truth, two_operands, unstated,
+)
+let env.package.terms
+let env.package.terms.(is_less, is_most, numbered, ordered, relation, value_of, word)
+
+// Which facts a session writes: those that speak of what it wrote already, through any
+// number of others, or all of them.
+let {package} choice := (
+  | linked
+  | every
+)
+
+// Write facts from the one below i down to the first one, and go through them again
+// while that adds any. Whether some fact stayed out is what the caller learns.
+let {package} state_facts : bytes -> bytes -> choice -> bool :=
+  | p c which -> state_more p c which (facts.count p) 0 0
+
+let state_more : bytes -> bytes -> choice -> u32 -> u32 -> u32 -> bool :=
+  | p c which i added left -> match i with
+    | _ when i = facts.first_usable p -> match added with
+      | 0 -> 0 < left
+      | _ -> state_more p c which (facts.count p) 0 0
+    | _ -> (
+      let row := terms.stated_base + i * 4 - 4;
+      let (step, way) := facts.fact_at p (i - 1);
+      let wanted := match which with
+        | every  -> true
+        | linked -> touches p step;
+      match true with
+        | _ when get4 (p, row) = get4 (p, 44) ->
+          state_more p c which (i - 1) added left
+        | _ when wanted -> (
+          let _ := put4 (p, row, get4 (p, 44));
+          let _ := state p c step way;
+          state_more p c which (i - 1) (added + 1) left
+        )
+        | _             -> state_more p c which (i - 1) added (left + 1)
+    )
+
+// Whether a step or one that it comes from is part of the session.
+let touches : bytes -> u32 -> bool :=
+  | p step -> match terms.written p step with
+    | true  -> true
+    | false -> match 32 < slack () with
+      | false -> false
+      | true  -> touches_operand p step
+
+let touches_operand : bytes -> u32 -> bool :=
+  | p step -> match steps.operands_of p step with
+    | no_operand   -> false
+    | one_operand  -> touches p (steps.first p step)
+    | two_operands -> match touches p (steps.first p step) with
+      | true  -> true
+      | false -> touches p (steps.second p step)
+
+// Write one fact, or nothing if it does not fit beside what the session has.
+let state : bytes -> bytes -> u32 -> side -> u32 :=
+  | p c step way -> (
+    let words := get4 (p, 24);
+    let bound := get4 (p, 28);
+    let names := get4 (p, 32);
+    let known := get4 (p, 36);
+    let trail := get4 (p, 48);
+    let _     := state_under p c step way 0;
+    match terms.fits p with
+      | true  -> 0
+      | false -> (
+        let _ := terms.vague p;
+        let _ := unwrite p (get4 (p, 48)) trail;
+        let _ := put4 (p, 24, words);
+        let _ := put4 (p, 28, bound);
+        let _ := put4 (p, 32, names);
+        let _ := put4 (p, 36, known);
+        put4 (p, 40, 0)
+      )
+  )
+
+// Say a statement or its opposite where the proposition unless does not hold, or
+// anywhere for zero. Each side of a conjunction and of an equality is a fact of its own.
+// Without words for one side the others still hold.
+let state_under : bytes -> bytes -> u32 -> side -> u32 -> u32 :=
+  | p c step way unless -> (
+    let left  := steps.first  p step;
+    let right := steps.second p step;
+    match slack () < 32 with
+      | true  -> terms.vague p
+      | false -> match steps.statement_kind p step with
+        | unstated -> suppose p c unless (claim p c step way)
+        | truth    -> match facts.says_nothing left way with
+          | true  -> 0
+          | false -> suppose p c unless (claim p c step way)
+        | related  -> match says_equal p step way with
+          | true  -> state_equal p c left right unless
+          | false -> suppose p c unless (claim p c step way)
+        | denied   -> state_under p c left (facts.turned way) unless
+        | both     -> match way with
+          | affirmed -> state_two  p c left right way unless
+          | refused  -> state_ways p c left right way unless
+        | either   -> match way with
+          | affirmed -> state_ways p c left right way unless
+          | refused  -> state_two  p c left right way unless
+  )
+
+let state_two : bytes -> bytes -> u32 -> u32 -> side -> u32 -> u32 :=
+  | p c left right way unless -> (
+    let _ := state_under p c left way unless;
+    state_under p c right way unless
+  )
+
+// Two numbers are equal if each one is at most the other.
+let state_equal : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | p c left right unless -> (
+    let first  := value_of p c left;
+    let second := value_of p c right;
+    let _      := suppose p c unless (ordered p c is_most first second);
+    suppose p c unless (ordered p c is_most second first)
+  )
+
+// Tono takes a disjunction of comparisons as it is. Where a side has several facts, a
+// number that is 0 or 1 says which side holds: 0 for the left one. So each match adds
+// one number and no fact twice.
+let state_ways : bytes -> bytes -> u32 -> u32 -> side -> u32 -> u32 :=
+  | p c left right way unless -> match true with
+    | _ when compares_both p left right way -> (
+      let first := claim p c left way;
+      suppose p c unless (one_of p c first (claim p c right way))
+    )
+    | _ when terms.tells_sides p -> (
+      let taken := terms.bounded p c (terms.constant p c 2);
+      let other := ordered p c is_less (0, 0) taken;
+      let _     := state_under p c left way (unless_either p c unless other);
+      let here  := ordered p c is_most taken (0, 0);
+      state_under p c right way (unless_either p c unless here)
+    )
+    | _                          -> terms.vague p
+
+let unless_either : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | p c unless more -> match unless with
+    | 0 -> more
+    | _ -> one_of p c unless more
+
+let suppose : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | p c unless term -> match term with
+    | 0 -> terms.vague p
+    | _ -> terms.assume p c (unless_either p c unless term)
+
+let compares_both : bytes -> u32 -> u32 -> side -> bool :=
+  | p left right way -> match is_comparison p left way with
+    | false -> false
+    | true  -> is_comparison p right way
+
+// Whether claim has words for all of a statement.
+let is_comparison : bytes -> u32 -> side -> bool :=
+  | p step way -> (
+    let left  := steps.first  p step;
+    let right := steps.second p step;
+    match slack () < 32 with
+      | true  -> false
+      | false -> match steps.statement_kind p step with
+        | unstated -> steps.is_flag p step
+        | truth    -> opposite (facts.says_nothing left way)
+        | related  -> opposite (says_equal p step way)
+        | denied   -> is_comparison p left (facts.turned way)
+        | both     -> match way with
+          | affirmed -> false
+          | refused  -> compares_both p left right way
+        | either   -> match way with
+          | affirmed -> compares_both p left right way
+          | refused  -> false
+  )
+
+let opposite : bool -> bool :=
+  | told -> match told with
+    | true  -> false
+    | false -> true
+
+// A statement or its opposite as a proposition, counted from one, or zero for one
+// that is no comparison and no disjunction of them. A truth value is a number below 2.
+let {package} claim : bytes -> bytes -> u32 -> side -> u32 :=
+  | p c step way -> (
+    let left  := steps.first  p step;
+    let right := steps.second p step;
+    match slack () < 32 with
+      | true  -> 0
+      | false -> match steps.statement_kind p step with
+        | unstated -> match steps.is_flag p step with
+          | false -> 0
+          | true  -> flag_told p c step way
+        | truth    -> match way with
+          | affirmed -> never p c left
+          | refused  -> never p c (1 - left)
+        | related  -> match way with
+          | affirmed -> affirmed_relation p c step
+          | refused  -> refused_relation p c step
+        | denied   -> claim p c left (facts.turned way)
+        | both     -> match way with
+          | affirmed -> 0
+          | refused  -> one_of p c (claim p c left way) (claim p c right way)
+        | either   -> match way with
+          | affirmed -> one_of p c (claim p c left way) (claim p c right way)
+          | refused  -> 0
+  )
+
+let flag_told : bytes -> bytes -> u32 -> side -> u32 :=
+  | p c step way -> (
+    let value := value_of p c step;
+    match way with
+      | affirmed -> ordered p c is_less (0, 0) value
+      | refused  -> ordered p c is_most value (0, 0)
+  )
+
+// 0 < 0, the fact of an arm that never runs, or nothing.
+let never : bytes -> bytes -> u32 -> u32 :=
+  | p c n -> match n with
+    | 0 -> relation p c is_less 0 0
+    | _ -> 0
+
+let affirmed_relation : bytes -> bytes -> u32 -> u32 :=
+  | p c step -> (
+    let left  := steps.first  p step;
+    let right := steps.second p step;
+    match steps.relation_of p step with
+      | less   -> compared p c is_less left right
+      | atmost -> compared p c is_most left right
+      | equal  -> 0
+  )
+
+let refused_relation : bytes -> bytes -> u32 -> u32 :=
+  | p c step -> (
+    let left  := steps.first  p step;
+    let right := steps.second p step;
+    match steps.relation_of p step with
+      | less   -> compared p c is_most right left
+      | atmost -> compared p c is_less right left
+      | equal  -> (
+        let smaller := compared p c is_less left right;
+        one_of p c smaller (compared p c is_less right left)
+      )
+  )
+
+let compared : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | p c command left right -> (
+    let first := value_of p c left;
+    ordered p c command first (value_of p c right)
+  )
+
+// Command 13 joins two propositions, 12 by an or.
+let one_of : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | p c left right -> match left with
+    | 0 -> 0
+    | _ -> match right with
+      | 0 -> 0
+      | _ -> (
+        let _ := word p c 13;
+        let _ := word p c 12;
+        let _ := word p c (left  - 1);
+        let _ := word p c (right - 1);
+        numbered p
+      )
+
+// Two numbers are equal if each one is at most the other, which is two facts.
+let says_equal : bytes -> u32 -> side -> bool :=
+  | p step way -> match way with
+    | refused  -> false
+    | affirmed -> match steps.statement_kind p step with
+      | unstated -> false
+      | truth    -> false
+      | both     -> false
+      | either   -> false
+      | denied   -> false
+      | related  -> match steps.relation_of p step with
+        | less   -> false
+        | atmost -> false
+        | equal  -> true
+
+// Forget the steps that the session wrote from the one at stop on.
+let unwrite : bytes -> u32 -> u32 -> u32 :=
+  | p i stop -> match i with
+    | _ when i = stop -> put4 (p, 48, stop)
+    | _ -> (
+      let step := get4 (p, terms.trail_base + i * 4 - 4);
+      let _    := put4 (p, terms.term_base + step * 8 + 4, 0);
+      unwrite p (i - 1) stop
+    )

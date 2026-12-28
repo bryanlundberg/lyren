@@ -25,7 +25,8 @@ let env.s0.mem.(bytes, get4, put4)
 //   68  nonzero to write each confirmed proof as a replay frame, see search.lyr
 //   76  nonzero once two replays disagreed about a proof, see search.lyr
 //   80  the limit for this question, or zero after a cutoff, see search.lyr
-let step_base            := 84
+//   84  nonzero while a session tells the sides of a branch, see terms.lyr
+let step_base            := 88
 
 let step_width           := 20
 
@@ -281,6 +282,15 @@ let {pub} add_number : bytes -> u32 -> u32 -> u32 :=
 let {pub} add_free : bytes -> u32 -> u32 :=
   | p form -> add p 2 0 0 form
 
+// A truth value of which nothing is known. As a number it is 0 or 1.
+let {pub} add_flag : bytes -> u32 :=
+  | p -> add_free p 1
+
+let {package} is_flag : bytes -> u32 -> bool :=
+  | p step -> match value_kind p step with
+    | free -> form_of p step = 1
+    | _    -> false
+
 let {pub} add_below : bytes -> u32 -> u32 :=
   | p end -> add p 3 end 0 0
 
@@ -462,6 +472,53 @@ let {pub} open_block : bytes -> u32 :=
 
 let {pub} close_block : bytes -> u32 :=
   | p -> add p 14 0 0 0
+
+// All that a block knew, as one statement, or zero if it knew nothing. Its steps are
+// those from i on and before stop. What a block inside of it knew is not among them,
+// and neither is the statement beside, which the caller has. A value that leaves a
+// block has to take this along, as nothing else says what its steps stand for.
+let {pub} told_within : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | p i stop beside told -> match i < stop with
+    | false -> told
+    | true  -> (
+      let claim := first p i;
+      let next  := match event_kind p i with
+        | opens  -> behind_block p (i + 1) stop 1
+        | holds  -> i + 1
+        | fails  -> i + 1
+        | closes -> i + 1
+        | asks   -> i + 1
+        | quiet  -> i + 1;
+      let more := match event_kind p i with
+        | holds  -> match claim = beside with
+          | true  -> told
+          | false -> told_also p told claim
+        | fails  -> deny p claim |> told_also p told
+        | opens  -> told
+        | closes -> told
+        | asks   -> told
+        | quiet  -> told;
+      told_within p next stop beside more
+    )
+
+let behind_block : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | p i stop depth -> match true with
+    | _ when depth = 0 -> i
+    | _ when i = stop  -> i
+    | _ -> match event_kind p i with
+      | opens  -> behind_block p (i + 1) stop (depth + 1)
+      | closes -> behind_block p (i + 1) stop (depth - 1)
+      | holds  -> behind_block p (i + 1) stop depth
+      | fails  -> behind_block p (i + 1) stop depth
+      | asks   -> behind_block p (i + 1) stop depth
+      | quiet  -> behind_block p (i + 1) stop depth
+
+let {pub} told_also : bytes -> u32 -> u32 -> u32 :=
+  | p told claim -> match told with
+    | 0 -> claim
+    | _ -> match claim with
+      | 0 -> told
+      | _ -> add_both p told claim
 
 let {pub} ask : bytes -> question -> u32 -> u32 -> u32 -> u32 :=
   | p what about limit place -> (

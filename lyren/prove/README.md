@@ -31,7 +31,8 @@ filter](../elaborate/README.md) links it, writes the steps of a declaration in
 | --- | --- |
 | [steps.lyr](steps.lyr) | The table of steps: numbers, statements, events and questions |
 | [facts.lyr](facts.lyr) | The statements that hold at a step, and the results known to be exact |
-| [terms.lyr](terms.lyr) | One question in the words of a session of Tono |
+| [terms.lyr](terms.lyr) | The numbers of a question in the words of a session of Tono |
+| [session.lyr](session.lyr) | The facts and the statement of a question in these words |
 | [search.lyr](search.lyr) | The search for one goal |
 | [claims.lyr](claims.lyr) | Whether a statement holds that a call owes |
 | [goals.lyr](goals.lyr) | The answers: proved, refuted or open |
@@ -150,6 +151,17 @@ numbers with two values each have four cases.
 The statement about a match is tried only for a number that comes from that match, and
 takes none of the two. So a match elsewhere hides no other case.
 
+A claim that stays open may be false in one arm alone, such as `i < 4` where a match gives
+`k` for `true` and 3 for `false`. So it is asked again with all that the arms say. Tono
+takes no conjunction inside a disjunction. For `(a ∧ b) ∨ (c ∧ d)` a new number `s` is 0
+or 1 for the side that holds. The facts are then `a` and `b` unless `0 < s`, and `c` and
+`d` unless `s ≤ 0`. A truth value of which nothing is known is such a number too. This
+costs more, so no question takes it whose place can have a check.
+
+What an arm knew ends with it, but its value may be a number that only this describes, as
+the result of a match inside of it. So the statement about a match has all that each arm
+knew. Without that a search could take values for a counterexample that no run has.
+
 An operation on the same two numbers is one step, however often a declaration writes it.
 `mod` and `rem` may differ below zero, so they are two operations for a type with a sign.
 Two numerals without a sign that divide give a numeral.
@@ -163,7 +175,7 @@ Two numerals without a sign that divide give a numeral.
 | Facts tried for a proof by cases | 2 |
 | Steps back to an equal operation | 512 |
 | Blocks inside each other | 128 |
-| Steps of one search | 512 |
+| Steps of one search | 512, or 1,024 with all that the arms of a match say |
 | Steps of all searches of a unit, 16 more for each session | 12,288 |
 | Of those, before a question with a check is left open | 6,144 |
 | Variables, terms and facts of a session | [Those of Tono](../../tono/README.md#limits) |
@@ -173,8 +185,8 @@ out of the instructions that its [memory](../bootstrap/b0/README.md#memory) pays
 A place whose row lets it [fail](../elaborate/effects.md#checks) gets a check where its
 question stays open. Each session of that question, including those for its operands,
 can spend only what remains of the first 6,144 steps. Each session first needs room
-for its 16 steps and at least one solver step. The solver gets at most 512 steps
-and never more than remain after that charge.
+for its 16 steps and at least one solver step. The solver gets at most the steps
+of one search and never more than remain after that charge.
 
 A question that comes again before any fact changed takes the earlier answer and no
 steps. If the limit cut a search short, a place that needs a proof can try the open

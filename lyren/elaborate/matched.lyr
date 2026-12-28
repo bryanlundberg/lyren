@@ -11,8 +11,11 @@ let read_match : bytes -> bytes -> bytes -> u32 -> u32 :=
   | b e p node -> (
     let subject := first_child b node;
     let step    := read_operand b e p subject;
-    let made    := some_value b e p node;
-    let number  := match gives_integer b e node with
+    let counts  := gives_integer b e node;
+    let made    := match counts with
+      | true  -> input_value b e p node
+      | false -> some_value b e p node;
+    let number := match counts with
       | true  -> made
       | false -> 0;
     let _     := steps.open_block p;
@@ -30,6 +33,9 @@ let read_match : bytes -> bytes -> bytes -> u32 -> u32 :=
     made
   )
 
+// Behind an arm nothing says any more what a number inside of it stands for, so the
+// statement takes along all that the arm knew.
+//
 // Each arm starts with what is kept, and still has what no arm so far has changed. The
 // statement says which of these arms runs and that its value is the number, if there is
 // one. It is zero for a match that gives no number.
@@ -40,10 +46,11 @@ let read_arms :
     | _ -> (
       let _     := set_current e kept;
       let _     := steps.open_block p;
+      let from  := steps.count p + 1;
       let fits  := read_pattern b e p (first_child b arm) (steps.known step);
       let _     := note e arm fits;
       let _     := steps.hold p fits;
-      let told  := know_case b e p subject (first_child b arm) step;
+      let state := know_case b e p subject (first_child b arm) step;
       let _     := know_fields b e p subject (first_child b arm);
       let guard := clause_guard b arm;
       let taken := match guard with
@@ -54,15 +61,19 @@ let read_arms :
           steps.add_both p fits holding
         );
       let value := read_value b e p (last_sibling b (first_child b arm));
+      let told  := match number with
+        | 0 -> 0
+        | _ -> steps.told_within p from (steps.count p + 1) fits 0;
       let _     := steps.close_block p;
       let _     := steps.fail p taken;
-      let _     := leave_case e told step;
+      let _     := leave_case e state step;
       let _     := keep_unchanged e still 0;
       let later := read_arms b e p (next_sibling b arm) subject step kept still number;
       match number with
         | 0 -> 0
         | _ -> (
-          let here := steps.compare p steps.equal number value |> both_told p taken;
+          let gives := steps.compare p steps.equal number value |> both_told p taken;
+          let here  := steps.told_also p gives told;
           match later with
             | 0 -> here
             | _ -> (

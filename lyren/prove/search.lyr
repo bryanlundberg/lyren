@@ -11,8 +11,9 @@ let env.deps.tono.session.(run_words)
 let env.package.facts
 let env.package.facts.(affirmed)
 let env.package.steps
+let env.package.session
+let env.package.session.(choice, every, linked)
 let env.package.terms
-let env.package.terms.(choice, every, linked)
 
 // What the prover works in: its own tables, then the words of a session, the arena
 // and the output of Tono and the tables of the second replay.
@@ -85,8 +86,8 @@ let stated : bytes -> bytes -> subject -> goal -> u32 :=
       | positive         -> terms.ordered p c lower (0, 0) value
       | negative         -> terms.ordered p c lower value (0, 0)
       | absurd           -> terms.relation p c lower 0 0
-      | affirms claim    -> terms.claim p c claim affirmed
-      | denies claim     -> terms.claim p c claim facts.refused
+      | affirms claim    -> session.claim p c claim affirmed
+      | denies claim     -> session.claim p c claim facts.refused
   )
 
 // What a search says: that the goal follows, that some values satisfy the facts but
@@ -102,6 +103,15 @@ let {package} finding := (
 let all_rules := 16382
 
 let budget    := 512
+
+// A session that tells the sides of a branch has more cases. The three facts of an arm
+// that gives 7 and one that gives 3 take more than 512 steps.
+let branch_budget := 1024
+
+let step_limit_of : bytes -> u32 :=
+  | p -> match terms.tells_sides p with
+    | true  -> branch_budget
+    | false -> budget
 
 // The steps that all searches of a unit may take together. A step with numbers of 64
 // bits takes up to three million instructions, and a filter has five billion for each
@@ -136,11 +146,12 @@ let allowance : bytes -> u32 :=
   | p -> (
     let limit := get4 (p, 80);
     let start := spent p + session_cost;
+    let most  := step_limit_of p;
     match start < limit with
       | false -> 0
-      | true  -> match limit - start < budget with
+      | true  -> match limit - start < most with
         | true  -> limit - start
-        | false -> budget
+        | false -> most
   )
 
 let cutoff : bytes -> finding :=
@@ -171,7 +182,7 @@ let {package} search : prover -> choice -> subject -> goal -> (finding, bool) :=
     let term := stated p c about g;
     let fits := terms.fits p;
     let more := match fits with
-      | true  -> terms.state_facts p c which
+      | true  -> session.state_facts p c which
       | false -> false;
     let said := match fits with
       | false -> nothing_found
@@ -200,10 +211,10 @@ let solve_session : prover -> u32 -> u32 -> u32 -> finding :=
         match get4 (output, 8) with
           | 1 -> confirmed_by_both tools term at
           | 2 -> has_model
-          | 3 when left < budget -> match get4 (output, 12) with
+          | 3 when left < step_limit_of p -> match get4 (output, 12) with
             | 1 -> cutoff p
             | _ -> nothing_found
-          | _                    -> nothing_found
+          | _                             -> nothing_found
       )
       | _  -> nothing_found
   )

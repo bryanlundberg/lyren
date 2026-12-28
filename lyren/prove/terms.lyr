@@ -32,17 +32,18 @@ let env.package.steps.(
 //   48  the steps that it wrote
 //   52  nonzero if something is known that it does not say
 //   72  nonzero if it has a number that the program may know better, see as_result
+//   84  nonzero while a session tells the sides of a branch, see tells_sides
 //
 // The last table has the session that wrote each fact.
-let term_base            := facts.fact_end
+let {package} term_base   := facts.fact_end
 
-let trail_base           := term_base + steps.step_limit * 8
+let {package} trail_base  := term_base + steps.step_limit * 8
 
-let trail_limit          := 1024
+let trail_limit           := 1024
 
-let stated_base          := trail_base + trail_limit * 4
+let {package} stated_base := trail_base + trail_limit * 4
 
-let {package} region_end := stated_base + facts.fact_limit * 4
+let {package} region_end  := stated_base + facts.fact_limit * 4
 
 // Tono holds this many terms, variables and facts.
 let term_limit     := 256
@@ -58,7 +59,7 @@ let {package} command_limit := 1280
 let {package} length : bytes -> u32 :=
   | p -> get4 (p, 24)
 
-let word : bytes -> bytes -> u32 -> u32 :=
+let {package} word : bytes -> bytes -> u32 -> u32 :=
   | p c n -> (
     let i := length p;
     match i < command_limit with
@@ -88,7 +89,15 @@ let {package} telling : bytes -> bool :=
     | true  -> get4 (p, 72) = 0
     | false -> false
 
-let vague : bytes -> u32 :=
+// Whether a session tells the sides of a branch that have more than a comparison. Such
+// a session costs more, so only the search for values that refute a statement has them.
+let {package} tells_sides : bytes -> bool :=
+  | p -> 0 < get4 (p, 84)
+
+let {package} tell_sides : bytes -> u32 -> u32 :=
+  | p told -> put4 (p, 84, told)
+
+let {package} vague : bytes -> u32 :=
   | p -> put4 (p, 52, 1)
 
 // Signature 1 version 9.
@@ -109,7 +118,7 @@ let {package} begin : bytes -> bytes -> u32 :=
   )
 
 // The number of the term whose command was written, counted from one.
-let numbered : bytes -> u32 :=
+let {package} numbered : bytes -> u32 :=
   | p -> (
     let n := get4 (p, 28);
     let _ := match n < term_limit with
@@ -120,7 +129,7 @@ let numbered : bytes -> u32 :=
 
 let natural := 1
 
-let variable : bytes -> bytes -> u32 :=
+let {package} variable : bytes -> bytes -> u32 :=
   | p c -> (
     let n := get4 (p, 32);
     let _ := match n < variable_limit with
@@ -200,7 +209,7 @@ let {package} is_less := 6
 let {package} is_most := 7
 
 // Command 8 takes a proposition for a fact, whose name is its number.
-let assume : bytes -> bytes -> u32 -> u32 :=
+let {package} assume : bytes -> bytes -> u32 -> u32 :=
   | p c term -> (
     let n := get4 (p, 36);
     let _ := match n < session_facts with
@@ -213,7 +222,7 @@ let assume : bytes -> bytes -> u32 -> u32 :=
   )
 
 // Whether the session wrote the value of a step.
-let written : bytes -> u32 -> bool :=
+let {package} written : bytes -> u32 -> bool :=
   | p step -> get4 (p, term_base + step * 8 + 4) = get4 (p, 44)
 
 // Keep the value of a step, so that the session writes it once. unwrite has to find
@@ -311,7 +320,7 @@ let bound_bits :
       | crossed -> assume_order p c is_most made (summed p c left right)
       | _       -> 0
 
-let bounded : bytes -> bytes -> u32 -> (u32, u32) :=
+let {package} bounded : bytes -> bytes -> u32 -> (u32, u32) :=
   | p c end -> (
     let made := variable p c;
     let _    := assume p c (relation p c is_less made end);
@@ -466,7 +475,8 @@ let any_number : bytes -> bytes -> u32 -> (u32, u32) :=
       )
   )
 
-let assume_order : bytes -> bytes -> u32 -> (u32, u32) -> (u32, u32) -> u32 :=
+let {package} assume_order :
+  bytes -> bytes -> u32 -> (u32, u32) -> (u32, u32) -> u32 :=
   | p c command left right -> assume p c (ordered p c command left right)
 
 let {package} ordered : bytes -> bytes -> u32 -> (u32, u32) -> (u32, u32) -> u32 :=
@@ -476,187 +486,3 @@ let {package} ordered : bytes -> bytes -> u32 -> (u32, u32) -> (u32, u32) -> u32
     let first := plus p c more_left taken_right;
     relation p c command first (plus p c more_right taken_left)
   )
-
-// Which facts a session writes: those that speak of what it wrote already, through any
-// number of others, or all of them.
-let {package} choice := (
-  | linked
-  | every
-)
-
-// Write facts from the one below i down to the first one, and go through them again
-// while that adds any. Whether some fact stayed out is what the caller learns.
-let {package} state_facts : bytes -> bytes -> choice -> bool :=
-  | p c which -> state_more p c which (facts.count p) 0 0
-
-let state_more : bytes -> bytes -> choice -> u32 -> u32 -> u32 -> bool :=
-  | p c which i added left -> match i with
-    | _ when i = facts.first_usable p -> match added with
-      | 0 -> 0 < left
-      | _ -> state_more p c which (facts.count p) 0 0
-    | _ -> (
-      let row := stated_base + i * 4 - 4;
-      let (step, way) := facts.fact_at p (i - 1);
-      let wanted := match which with
-        | every  -> true
-        | linked -> touches p step;
-      match true with
-        | _ when get4 (p, row) = get4 (p, 44) ->
-          state_more p c which (i - 1) added left
-        | _ when wanted -> (
-          let _ := put4 (p, row, get4 (p, 44));
-          let _ := state p c step way;
-          state_more p c which (i - 1) (added + 1) left
-        )
-        | _             -> state_more p c which (i - 1) added (left + 1)
-    )
-
-// Whether a step or one that it comes from is part of the session.
-let touches : bytes -> u32 -> bool :=
-  | p step -> match written p step with
-    | true  -> true
-    | false -> match 32 < slack () with
-      | false -> false
-      | true  -> touches_operand p step
-
-let touches_operand : bytes -> u32 -> bool :=
-  | p step -> match steps.operands_of p step with
-    | no_operand   -> false
-    | one_operand  -> touches p (steps.first p step)
-    | two_operands -> match touches p (steps.first p step) with
-      | true  -> true
-      | false -> touches p (steps.second p step)
-
-// Write one fact, or nothing if it does not fit beside what the session has.
-let state : bytes -> bytes -> u32 -> side -> u32 :=
-  | p c step way -> (
-    let words := get4 (p, 24);
-    let terms := get4 (p, 28);
-    let names := get4 (p, 32);
-    let known := get4 (p, 36);
-    let trail := get4 (p, 48);
-    let _     := match says_equal p step way with
-      | false -> assume_claim p c (claim p c step way)
-      | true  -> (
-        let left  := value_of p c (steps.first  p step);
-        let right := value_of p c (steps.second p step);
-        let _     := assume_order p c is_most left right;
-        assume_order p c is_most right left
-      );
-    match fits p with
-      | true  -> 0
-      | false -> (
-        let _ := vague p;
-        let _ := unwrite p (get4 (p, 48)) trail;
-        let _ := put4 (p, 24, words);
-        let _ := put4 (p, 28, terms);
-        let _ := put4 (p, 32, names);
-        let _ := put4 (p, 36, known);
-        put4 (p, 40, 0)
-      )
-  )
-
-// A statement or its opposite as a proposition, counted from one, or zero for one
-// that Tono has no words for: the solver takes comparisons and their disjunctions.
-// know in facts.lyr took every conjunction apart that is no part of a disjunction.
-let {package} claim : bytes -> bytes -> u32 -> side -> u32 :=
-  | p c step way -> (
-    let left  := steps.first  p step;
-    let right := steps.second p step;
-    match slack () < 32 with
-      | true  -> 0
-      | false -> match steps.statement_kind p step with
-        | unstated -> 0
-        | truth    -> match way with
-          | affirmed -> never p c left
-          | refused  -> never p c (1 - left)
-        | related  -> match way with
-          | affirmed -> affirmed_relation p c step
-          | refused  -> refused_relation p c step
-        | denied   -> claim p c left (facts.turned way)
-        | both     -> match way with
-          | affirmed -> 0
-          | refused  -> one_of p c (claim p c left way) (claim p c right way)
-        | either   -> match way with
-          | affirmed -> one_of p c (claim p c left way) (claim p c right way)
-          | refused  -> 0
-  )
-
-// 0 < 0, the fact of an arm that never runs, or nothing.
-let never : bytes -> bytes -> u32 -> u32 :=
-  | p c n -> match n with
-    | 0 -> relation p c is_less 0 0
-    | _ -> 0
-
-let affirmed_relation : bytes -> bytes -> u32 -> u32 :=
-  | p c step -> (
-    let left  := steps.first  p step;
-    let right := steps.second p step;
-    match steps.relation_of p step with
-      | less   -> compared p c is_less left right
-      | atmost -> compared p c is_most left right
-      | equal  -> 0
-  )
-
-let refused_relation : bytes -> bytes -> u32 -> u32 :=
-  | p c step -> (
-    let left  := steps.first  p step;
-    let right := steps.second p step;
-    match steps.relation_of p step with
-      | less   -> compared p c is_most right left
-      | atmost -> compared p c is_less right left
-      | equal  -> (
-        let smaller := compared p c is_less left right;
-        one_of p c smaller (compared p c is_less right left)
-      )
-  )
-
-let compared : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
-  | p c command left right -> (
-    let first := value_of p c left;
-    ordered p c command first (value_of p c right)
-  )
-
-// Command 13 joins two propositions, 12 by an or.
-let one_of : bytes -> bytes -> u32 -> u32 -> u32 :=
-  | p c left right -> match left with
-    | 0 -> 0
-    | _ -> match right with
-      | 0 -> 0
-      | _ -> (
-        let _ := word p c 13;
-        let _ := word p c 12;
-        let _ := word p c (left  - 1);
-        let _ := word p c (right - 1);
-        numbered p
-      )
-
-// Two numbers are equal if each one is at most the other, which is two facts.
-let says_equal : bytes -> u32 -> side -> bool :=
-  | p step way -> match way with
-    | refused  -> false
-    | affirmed -> match steps.statement_kind p step with
-      | unstated -> false
-      | truth    -> false
-      | both     -> false
-      | either   -> false
-      | denied   -> false
-      | related  -> match steps.relation_of p step with
-        | less   -> false
-        | atmost -> false
-        | equal  -> true
-
-let assume_claim : bytes -> bytes -> u32 -> u32 :=
-  | p c term -> match term with
-    | 0 -> vague p
-    | _ -> assume p c term
-
-// Forget the steps that the session wrote from the one at stop on.
-let unwrite : bytes -> u32 -> u32 -> u32 :=
-  | p i stop -> match i with
-    | _ when i = stop -> put4 (p, 48, stop)
-    | _ -> (
-      let step := get4 (p, trail_base + i * 4 - 4);
-      let _    := put4 (p, term_base + step * 8 + 4, 0);
-      unwrite p (i - 1) stop
-    )
