@@ -103,7 +103,7 @@ progress of a long computation.
 | rbx, rbp, r12, r13 | Values that live across a call. A function restores those that it uses |
 | xmm0 to xmm13 | [Floats and vectors](#floats-and-vectors), and the inputs and results of calls among them in this order. A call may change them all |
 | r11, xmm14, xmm15 | Free for the lowerer inside of one operation |
-| r14, r15 | The room and the units that are left |
+| r14, r15 | The room and the units that are left. A module that counts no units, as `lyr build` makes them, keeps a value over a call in r15 |
 
 An operand can also be in its slot or, as a literal, in the instruction. So no literal of a
 word needs a register, and that of a float [stands elsewhere](#large-literals). The first
