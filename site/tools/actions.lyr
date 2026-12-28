@@ -12,6 +12,7 @@ let env.std.cmp.(same)
 let env.std.io.input.(fill, all, more)
 let env.std.io.print.(text, decimal)
 let env.std.text.copy.(take)
+let env.site.core.requests
 let env.site.tools.actions_diagnostics.(warnings, rejection, located)
 
 let action := (
@@ -32,12 +33,15 @@ let main :=
     let failed := get (header, 1);
     let n      := get4 (header, 2);
     let m      := get4 (header, 6);
-    match failed with
-      | _ when 1 < failed -> write 256
-      | _ when step = 0   -> start failed n m
-      | _ when step < 10  -> resume step (failed = 1) n m
-      | _ when step < 13  -> located step (failed = 1) n m
-      | _                 -> write 256
+    match requests.decode step failed n m with
+      | requests.invalid      -> write 256
+      | requests.source_limit -> text "{\"fail\":\"Source limit is 81,919 bytes\"}"
+      | requests.input_limit  -> text "{\"fail\":\"Input limit is 65,536 bytes\"}"
+      | requests.start        -> start ()
+      | requests.lint_report  -> warnings (payload n 65536)
+      | requests.compiler_error kind       -> rejection kind (payload n 327684)
+      | requests.locations (kind, stopped) -> located kind stopped n m
+      | requests.complete result -> (let _ := end_frame (); completed result n)
   )
 
 let receive : bytes -> u32 -> u32 :=
@@ -53,17 +57,13 @@ let receive : bytes -> u32 -> u32 :=
         )
     )
 
-let start : u32 -> u32 -> u32 -> u32 :=
-  | failed source stdin -> match failed with
-    | 0 when 81919 < source -> text "{\"fail\":\"Source limit is 81,919 bytes\"}"
-    | 0 when 65536 < stdin  -> text "{\"fail\":\"Input limit is 65,536 bytes\"}"
-    | 0 -> (
-      let name := alloc 7;
-      match fill name with
-        | all n  -> begin (identify (take n name))
-        | more _ -> begin unknown
-    )
-    | _ -> write 256
+let start : () -> u32 :=
+  | () -> (
+    let name := alloc 7;
+    match fill name with
+      | all n  -> begin (identify (take n name))
+      | more _ -> begin unknown
+  )
 
 let identify : bytes -> action :=
   | name -> match true with
@@ -111,22 +111,6 @@ let continue_at : u32 -> u32 :=
     write 125
   )
 
-// Capture is the failure bit for which the host must return the bytes.
-// All other continuations consume metadata only, even for a 2 MiB module.
-let resume : u32 -> bool -> u32 -> u32 -> u32 :=
-  | step failed n reserved -> (
-    let _ := match reserved with
-      | 0 -> 0
-      | _ -> write 256;
-    match step with
-      | 3 when failed -> (let _ := end_frame (); failure "lint failed: ")
-      | 3             -> warnings (payload n 65536)
-      | 4 when failed -> rejection false (payload n 327684)
-      | 5 when failed -> rejection false (payload n 327684)
-      | 6 when failed -> rejection true  (payload n 327684)
-      | _             -> (let _ := end_frame (); completed step failed n)
-  )
-
 let payload : u32 -> u32 -> bytes :=
   | n limit -> match n with
     | _ when limit < n -> (let _ := write 256; "")
@@ -142,27 +126,25 @@ let end_frame : () -> u32 :=
     | 4294967295 -> 0
     | _          -> write 256
 
-let completed : u32 -> bool -> u32 -> u32 :=
-  | step failed n -> match step with
-    | 1 when failed -> failure "format failed: "
-    | 2 when failed -> failure "symbols failed: "
-    | 1             -> success "[\"output\"]"
-    | 2             -> success "[\"output\"]"
-    | 4             -> success "[\"b0\"]"
-    | 5             -> backend 7
-    | 6             -> backend 8
-    | 7 when failed -> failure "WebAssembly backend: "
-    | 8 when failed -> failure "WebAssembly backend: "
-    | 7 -> (
+let completed : requests.reply -> u32 -> u32 :=
+  | result n -> match result with
+    | requests.format_error  -> failure "format failed: "
+    | requests.symbols_error -> failure "symbols failed: "
+    | requests.lint_error    -> failure "lint failed: "
+    | requests.output        -> success "[\"output\"]"
+    | requests.checked       -> success "[\"b0\"]"
+    | requests.lower         -> backend 7
+    | requests.lower_and_run -> backend 8
+    | requests.backend_error -> failure "WebAssembly backend: "
+    | requests.compiled -> (
       let _ := text "{\"compile\":\"wasm\",";
       attachments "[\"b0\",\"wasm\"]"
     )
-    | 8 -> (
+    | requests.execute  -> (
       let _ := text "{\"compile\":\"wasm\",\"input\":\"stdin\",";
       text "\"limit\":65536,\"next\":9}"
     )
-    | 9 -> executed failed n
-    | _ -> write 256
+    | requests.executed failed -> executed failed n
 
 let failure : bytes -> u32 :=
   | prefix -> (
@@ -191,9 +173,7 @@ let attachments : bytes -> u32 :=
 
 // A trap retains the program images and any output written before it.
 let executed : bool -> u32 -> u32 :=
-  | failed n -> match n with
-    | _ when 65536 < n -> write 256
-    | _ -> (
+  | failed n -> (
       let _ := text "{\"reply\":{\"ok\":";
       let _ := match failed with
         | true  -> text "false"

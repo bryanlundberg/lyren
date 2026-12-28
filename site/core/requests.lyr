@@ -1,0 +1,100 @@
+// What the worker is returning to the Playground. Only a successful lint,
+// a compiler error and a location batch carry bytes after the header of a
+// tool reply. Everything else must end there, even a large compiled image.
+let env.core.(bool.(bool, decide_bool, false, true), num.(u32))
+
+let {pub} batch := (
+  | warnings
+  | fragment
+  | program
+)
+
+let {pub} reply := (
+  | output
+  | format_error
+  | symbols_error
+  | lint_error
+  | checked
+  | lower
+  | lower_and_run
+  | backend_error
+  | compiled
+  | execute
+  | executed bool
+)
+
+let {pub} frame := (
+  | invalid
+  | source_limit
+  | input_limit
+  | start
+  | lint_report
+  | compiler_error batch
+  | locations      (batch, bool)
+  | complete       reply
+)
+
+// Start carries two lengths. The ordinary tools reserve the second word.
+// For the locator it is the size of the diagnostic table.
+let {pub} decode : u32 -> u32 -> u32 -> u32 -> frame :=
+  | _ failed _ _ when 1 < failed -> invalid
+  | 0 1 _ _ -> invalid
+  | 0 _ source _ when 81919 < source -> source_limit
+  | 0 _ _ input when 65536 < input   -> input_limit
+  | 0 _ _ _ -> start
+  | step failed size second -> (
+    let stopped := decide_bool (failed = 1);
+    match step with
+      | 10                -> locations (warnings, stopped)
+      | 11                -> locations (fragment, stopped)
+      | 12                -> locations (program,  stopped)
+      | _ when 0 < second -> invalid
+      | _                 -> tool step stopped size
+  )
+
+let tool : u32 -> bool -> u32 -> frame :=
+  | 9 failed size when size ≤ 65536 -> complete (executed failed)
+  | step true _  -> (
+    match step with
+      | 1 -> complete format_error
+      | 2 -> complete symbols_error
+      | 3 -> complete lint_error
+      | 4 -> compiler_error fragment
+      | 5 -> compiler_error fragment
+      | 6 -> compiler_error program
+      | 7 -> complete backend_error
+      | 8 -> complete backend_error
+      | _ -> invalid
+  )
+  | step false _ -> (
+    match step with
+      | 1 -> complete output
+      | 2 -> complete output
+      | 3 -> lint_report
+      | 4 -> complete checked
+      | 5 -> complete lower
+      | 6 -> complete lower_and_run
+      | 7 -> complete compiled
+      | 8 -> complete execute
+      | _ -> invalid
+  )
+
+let {pub} number : batch -> u32 :=
+  | warnings -> 10
+  | fragment -> 11
+  | program  -> 12
+
+let {pub} decision := (
+  | list_warnings
+  | accept_fragment
+  | report_problem
+  | invalid_count
+)
+
+// Only a lint batch can contain several locations. A check or compile may
+// inspect a fragment without main, but running it must still report E22.
+let {pub} decide : batch -> u32 -> bool -> decision :=
+  | warnings _ _    -> list_warnings
+  | fragment 1 true -> accept_fragment
+  | _ 1 _           -> report_problem
+  | _ _ _           -> invalid_count
