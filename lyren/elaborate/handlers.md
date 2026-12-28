@@ -69,6 +69,10 @@ unit gets wrong.
   its place. [loanless.lyr](loanless.lyr) notes that as the checker notes
   [copies](declarations.md#copies-of-a-type-parameter), which `k s s` asks for, too.
 - A value that must be consumed is no input of a handler by clauses.
+- When a clause for a plain operation ends in a `match`, each path through
+  its arms must call the rest exactly once. Two calls in one arm would take
+  the same suspended values twice. The checker reports the second use there, as in
+  [EFF.HANDLE.195–196](../.x/tests/effects/handlers/after.lyr).
 - The rest is a name like any other. A pattern inside the clause that binds it hides it
   there, so a call of that name is no call of the rest, as in
   [inner_names.lyr](../../tests/next/handlers/inner_names.lyr).
