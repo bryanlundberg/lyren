@@ -49,6 +49,9 @@ Each of these changes to the writer made the suite fail:
 | Give the name of the second truth value nothing | `named_truth` |
 | Write a product of one part | `product_of_one` |
 | Leave the name of a record to the type around it | `record_of_a_written_type` |
+| Lose the value after a field write in an arm | `returned_write` |
+| Drop a changed record when binding a match | `bound_write`, `bound_unit_write` |
+| Count just the records in the result of a bound match | `bound_result_too_wide` |
 | Accept every effect | `log_requested` |
 | Divide signed numbers | `signed_division` |
 | Leave out the clauses of `new t with` | `several_clauses` |

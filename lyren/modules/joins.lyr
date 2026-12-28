@@ -1,16 +1,38 @@
-// Each arm of a unit match returns the same records in the same order. A
-// single record needs no tuple. A helper uses the same single result.
+// The arms of a match return the same records in the same order. A binding
+// takes the value as well. A final expression needs only its value.
 let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
 let env.s0.mem.(bytes)
 
+// The first row of the list says what the enclosing block uses.
+let value_only        := 0
+
+let records_only      := 1
+
+let value_and_records := 2
+
 let arm_results : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
-  | b e o step start at -> (
+  | b e o step start mode -> (
+    let at      := node_start b step;
     let clauses := next_sibling b (first_child b step);
     let arms    := first_child b clauses;
     let results := collect_arms b e o arms start at 0;
-    let _       := check_width e (result_words b e o results) at;
-    results
+    match results with
+      | 0 -> 0
+      | _ -> (
+        let _ := store_word o (result_row results + 12) mode;
+        let _ := name_arms b o arms results;
+        // A terminal match needs permission to write, but no join.
+        match mode = value_only with
+          | true  -> 0
+          | false -> (
+            let value := match mode = value_and_records with
+              | true  -> words_of e o (node_type b e step) 8
+              | false -> 0;
+            let _ := check_width e (value + result_words b e o results) at;
+            results
+          )
+      )
   )
 
 let collect_arms : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
@@ -53,14 +75,15 @@ let save_result : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
         let row := result_row slot;
         let _   := store_word o row next;
         let _   := store_word o (row + 4) (load_word o (named_row binder));
-        let _   := store_word o (row + 8) fresh;
+        let _   := store_word o (row + 8)  fresh;
+        let _   := store_word o (row + 12) records_only;
         slot
       )
       | _ -> unsupported e missing_expression (node_start b binder)
   )
 
 let result_row : u32 -> u32 :=
-  | slot -> result_base + (slot - 1) * 12
+  | slot -> result_base + (slot - 1) * 16
 
 let has_result : bytes -> bytes -> u32 -> u32 -> bool :=
   | e o slot binder -> match slot with
@@ -79,13 +102,11 @@ let result_words : bytes -> bytes -> bytes -> u32 -> u32 :=
 
 let say_changes : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
   | b e o step results at -> (
-    let clauses := next_sibling b (first_child b step);
-    let _       := name_arms b o (first_child b clauses) results;
-    let _       := say o "let ";
-    let _       := say_versions b e o results at true;
-    let _       := say o " := ";
-    let _       := say_expression b e o step;
-    let _       := put_byte o 59;
+    let _ := say o "let ";
+    let _ := say_versions b e o results at true;
+    let _ := say o " := ";
+    let _ := say_expression b e o step;
+    let _ := put_byte o 59;
     use_versions e o results true
   )
 
@@ -158,10 +179,36 @@ let say_record_body : bytes -> bytes -> bytes -> u32 -> u32 -> u32 :=
       | 10 -> match descend_by e 7 at with
         | false -> 0
         | true  -> ascend_by e 7 (say_block b e o node results)
-      | _  -> (
+      | _ when result_mode o results = records_only -> (
         let _ := say o "(let _ := ";
         let _ := say_expression b e o body;
         let _ := say o "; ";
+        let _ := say_versions b e o results at false;
+        put_byte o 41
+      )
+      | _ -> say_arm_value b e o body results at
+  )
+
+let result_mode : bytes -> u32 -> u32 :=
+  | o slot -> match slot with
+    | 0 -> value_only
+    | _ -> load_word o (result_row slot + 12)
+
+// The value is evaluated once, with this arm's last versions in scope.
+// A trailing write has no expression left to emit and gives unit.
+let say_arm_value : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b e o body results at -> (
+    let pair := result_mode o results = value_and_records;
+    let _    := match pair with
+      | true  -> put_byte o 40
+      | false -> 0;
+    let _ := match body with
+      | 0 -> say o "()"
+      | _ -> say_expression b e o body;
+    match pair with
+      | false -> 0
+      | true  -> (
+        let _ := say o ", ";
         let _ := say_versions b e o results at false;
         put_byte o 41
       )

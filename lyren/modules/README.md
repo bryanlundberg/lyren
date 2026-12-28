@@ -90,17 +90,22 @@ in scope. It copies the other fields and uses the new record for subsequent
 reads of the same binder. A last write gives unit. A branch may choose the
 value on the right of an assignment.
 
-A unit-valued [match statement](joins.lyr) can update records declared in
-the surrounding block. The writer collects the bindings that a direct field
+A [match](joins.lyr) can update records declared in the immediately
+surrounding block. The writer collects the bindings that a direct field
 assignment or a helper call can update. It identifies each binding by its
 declaration, so a local of the same name inside an arm stays local.
 
-Each arm starts with the same incoming values. It returns the last version of
-each record, keeping the incoming value for a record it did not change. For
-one record the result is the record itself. For several, the writer uses the
-same order for each tuple and the pattern that receives it. The match runs
-once. See `two_arm_writes`, `record_order`, `shadowed_record` and
-`nested_records` in the [match cases](../../tests/compiler/modules/cases/matches.txt).
+Each arm starts with the same incoming values. A unit statement returns each
+record's last version, keeping the incoming value for a record it did not
+change. For several records the writer uses the same order for each tuple
+and the pattern that receives it.
+
+In `let p := match …` each arm returns a pair of its value and those records.
+The pattern receives both from a single evaluation. Their combined width
+must fit the S0 frame. A match that ends the block can read the updated
+records and return just its value. See `returned_write`, `bound_write`,
+`record_order`, `shadowed_record` and `nested_records` in the
+[match cases](../../tests/compiler/modules/cases/matches.txt).
 
 A `mut point -> () / state` helper can write fields of its single record
 parameter directly in its body block. Inside the module its implementation

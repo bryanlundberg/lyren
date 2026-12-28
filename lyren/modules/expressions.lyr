@@ -416,10 +416,13 @@ let say_steps : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
     let at      := node_start b step;
     let _       := line o "";
     let changed := step_record b e o step;
-    let results := match node_kind b step with
-      | 17 when type_kind e (node_type b e step) = type_unit ->
-        arm_results b e o step start at
-      | _                                                    -> 0;
+    let node    := unwrapped b step;
+    let mode    := result_mode o result;
+    let results := match node_kind b node with
+      | 17 when type_kind e (node_type b e node) = type_unit ->
+        arm_results b e o node start records_only
+      | 17 when next = 0 -> arm_results b e o node start value_only
+      | _                -> 0;
     let _ := match node_kind b step with
       | _ when elaborate_failed e -> 0
       | _ when 0 < results        -> say_changes b e o step results at
@@ -428,40 +431,62 @@ let say_steps : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
         | _ when has_result e o result changed   -> say_change b e o step changed at
         | _                                      -> unsupported e missing_expression at
       | 22 when next = 0   -> unsupported e missing_expression at
-      | 22 -> say_binding b e o step at
-      | _ when next + result = 0 -> say_expression b e o step
-      | _ -> (
-        let _ := match type_kind e (node_type b e step) with
-          | 4 -> 0
-          | _ -> say o "let _ := ";
-        let _ := say_expression b e o step;
-        put_byte o 59
-      );
+      | 22 -> say_binding b e o step start at
+      | _ when next = 0 -> match mode = records_only with
+        | true  -> say_statement b e o step
+        | false -> say_arm_value b e o step result at
+      | _               -> say_statement b e o step;
     match next with
-      | _ when elaborate_failed e -> 0
-      | 0 when 0 < result -> (
+      | _ when elaborate_failed e    -> 0
+      | 0 when mode = records_only   -> (
         let _ := put_byte o 32;
         say_versions b e o result at false
       )
-      | 0 when 0 < changed + results -> say o " ()"
+      | 0 when 0 < changed + results -> (
+        let _ := put_byte o 32;
+        say_arm_value b e o 0 result at
+      )
       | 0 -> 0
       | _ -> say_steps b e o next start result
   )
 
+let say_statement : bytes -> bytes -> bytes -> u32 -> u32 :=
+  | b e o step -> (
+    let _ := match type_kind e (node_type b e step) with
+      | 4 -> 0
+      | _ -> say o "let _ := ";
+    let _ := say_expression b e o step;
+    put_byte o 59
+  )
+
 // let p := v. A name in the value denotes what the checker found, never the pattern.
-let say_binding : bytes -> bytes -> bytes -> u32 -> u32 -> u32 :=
-  | b e o step at -> (
+let say_binding : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b e o step start at -> (
     let pattern := first_child b (first_child b step);
     let after   := next_sibling b (first_child b step);
     let value   := match node_kind b after = tree_signature with
       | true  -> next_sibling b after
       | false -> after;
     let initial := record_initial b e value;
-    let _       := say o "let ";
-    let _       := say_pattern b e o pattern at;
-    let _       := say o " := ";
-    let _       := say_expression b e o initial;
-    put_byte o 59
+    let node    := unwrapped b initial;
+    let results := match node_kind b node with
+      | 17 -> arm_results b e o node start value_and_records
+      | _  -> 0;
+    let _ := match results with
+      | 0 -> say o "let "
+      | _ -> say o "let (";
+    let _ := say_pattern b e o pattern at;
+    let _ := match results with
+      | 0 -> 0
+      | _ -> (
+        let _ := say o ", ";
+        let _ := say_versions b e o results at true;
+        put_byte o 41
+      );
+    let _ := say o " := ";
+    let _ := say_expression b e o initial;
+    let _ := put_byte o 59;
+    use_versions e o results true
   )
 
 // xs[i] := v writes an octet. S0 stores the low byte of a word, and v is one.
