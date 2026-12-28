@@ -2,6 +2,45 @@
 
 [Library modules of the next dialect](README.md)
 
+## Tomorrow at the same time
+
+Two meetings at 09:00 on consecutive days can be just 23 hours apart.
+In [this example](../../../tests/next/clock/tomorrow.lyr) the clock skips
+an hour on 10 March. At 07:00 UTC the offset changes from UTC−05:00 to
+UTC−04:00 and the clock jumps straight to 03:00.
+
+Use `clock.on` to put a [`clock.reading`](#time-of-day) on a date. This gives
+a `time.local` if the pair fits. To find the instant, give `zone.changing`
+the initial offset and an ordered list of [transitions](time/zone.md#rules-and-limits).
+Each new offset applies from its instant. `zone.resolve zone.reject` refuses
+skipped and repeated times. On success, the `zone.zoned` value holds the
+local time, offset and instant.
+
+- **Tomorrow at 09:00.** Take a [calendar step](time/period.md) of one day
+  with `period.add_local` and a zero duration. Resolve the new local time
+  under the same rules.
+- **After 24 hours.** Add the duration to the [instant](#instants) with
+  `time.later`. Look up the new instant with `zone.at` to see the clock
+  reading at the new offset.
+
+After [boot](../../../.x/setup.md), run the example from the repository root
+in Bash.
+
+```bash
+lyr=$(cat .work/boot-path)
+"$lyr" exec tests/next/clock/tomorrow.lyr
+"$lyr" exec --native tests/next/clock/tomorrow.lyr
+```
+
+Both runs pair each local clock reading with its UTC instant.
+
+```text
+today 09:00:00 2024-03-09T14:00:00Z
+tomorrow 09:00:00 2024-03-10T13:00:00Z
+after 24 h 10:00:00 2024-03-10T14:00:00Z
+value ()
+```
+
 ## Time of day
 
 To move a daily alarm from 23:50 to 25 minutes later, all you need is the
@@ -9,8 +48,7 @@ time of day. A [`clock.reading`](time/clock.lyr) has no date, offset or time zon
 
 ```text
 $ cat alarm.lyr
-let env.std.time
-let env.std.time.clock
+let env.std.(time, time.clock)
 
 let main :=
   | () -> match (clock.read "23:50", time.of time.minutes 25) with
@@ -24,8 +62,8 @@ The field `nanoseconds` counts from midnight. Its type, `clock.within_day`,
 restricts an `i64` to 0 through 86,399,999,999,999. Use `clock.at` to build
 a reading from numbers. Even for a constant such as the last nanosecond
 of the day, the checker can leave the bound on a large literal unproved.
-`clock.at 23 59 59 999999999` gives `some` with that reading. Use
-`time.clock` when you want a duration since midnight in whole seconds.
+`clock.at 23 59 59 999999999` gives `some` with that reading. The function
+`time.clock h m s` gives a duration since midnight in whole seconds.
 
 | Function | Answer |
 | --- | --- |
@@ -47,15 +85,15 @@ Only `show` builds a string.
 As in [Temporal.PlainTime](https://tc39.es/proposal-temporal/docs/plaintime.html),
 adding 24 hours leaves the reading unchanged. No date carries over at midnight.
 To [split and reassemble a local time](../../../tests/next/clock/local.lyr),
-use `clock.of_local l |> clock.on (time.date_of l)`. An instant needs an
-explicit offset through `time.local_at` first.
+use `clock.of_local l |> clock.on (time.date_of l)`. For an instant, first
+apply an offset with `time.local_at` or [zone rules](time/zone.md) with `zone.at`.
 
 ## Instants
 
-`env.std.time` has a type for each of three questions: how long something takes, when
-it happens, and what a clock on the wall shows then. An instant and a `local` time
-are both a date and a time of day, and only the instant is the same everywhere. So
-the checker refuses to add two instants, or to take a time on a wall for an instant.
+In `env.std.time`, a `duration` measures how long something takes. An `instant`
+is a point in time shared by all clocks. A `local` time records the date and
+time on one clock, without an offset. The checker refuses to add two instants
+or to take a local time for an instant.
 
 ```text
 $ cat done.lyr
@@ -92,12 +130,15 @@ value "2026-12-25T15:45:00Z"
 | `show t` | The text of an instant by RFC 3339, in UTC |
 | `read text` | The instant in such a text with any offset, or `malformed`, `no_such_time` or `unfit` |
 
-- **Range.** Each type counts nanoseconds in an `i64`, as Go does. So an instant lies
-  between `1677-09-21T00:12:43.145224192Z` and `2262-04-11T23:47:16.854775807Z`, and
-  a duration is at most 292 years long. A step past an end gives `none`, and a text
-  with an instant outside is `unfit`.
-- **Days.** `unit` has no day. A day in a time zone can have 23 or 25 hours, so a step of
-  days belongs to `calendar.add_days`.
+- **Range.** Each type counts nanoseconds in an `i64`. Instants run from
+  `1677-09-21T00:12:43.145224192Z` to `2262-04-11T23:47:16.854775807Z`.
+  Local times have the same limits without the `Z`. A [date](#the-calendar)
+  can lie far outside them. Both sides of an offset conversion must fit.
+  Out of range, `clock.on`, `period.add_local` and `time.later` give `none`,
+  `time.read` gives `err time.unfit` and zone lookups give `err zone.unfit`.
+- **Days.** A day can have 23 or 25 hours, so `time.unit` has no day.
+  Use `calendar.add_days` for a day count. For a [calendar step](time/period.md#add-a-step)
+  use `period.add` on a date or `period.add_local` on a local time.
 - **Leap seconds.** An instant counts 86,400 seconds for each day, as POSIX does. The text
   of a leap second is `no_such_time`.
 - **Comparing.** The field `nanoseconds` holds the count, so `a.nanoseconds <
@@ -163,9 +204,10 @@ value ("2026-02-28", "no date")
 
 ## Evidence
 
-After [boot](../../../.x/setup.md), run the example from the repository root
+After [boot](../../../.x/setup.md), run the alarm from the repository root
 in Bash with `"$(cat .work/boot-path)" exec tests/next/clock/alarm.lyr`.
-The [transcript](../../../tests/next/clock/transcript.txt) runs it and the
+The [transcript](../../../tests/next/clock/transcript.txt) runs the alarm,
+the [meeting](#tomorrow-at-the-same-time),
 [reading round trips](../../../tests/next/clock/readings.lyr),
 [invalid texts](../../../tests/next/clock/bad_clock.lyr),
 [steps across midnight](../../../tests/next/clock/midnight.lyr) and
@@ -203,5 +245,6 @@ Then it shows the error for a number in the place of a date.
 - **The system clock.** `env.std.host` has a clock that only tells how long something took:
   the difference of two answers of [`now`](host.md) is a number of nanoseconds. Nothing
   asks the system which instant it is yet.
-- **Time zones.** Nothing knows the offset of a city.
+- **Time zones.** Supply a fixed offset or [explicit changes](time/zone.md).
+  There is no lookup by city name or system time zone.
 - **Names of days and months.** They belong to a language and come with one.

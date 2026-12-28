@@ -1,0 +1,52 @@
+// At 07:00 UTC the clock skips the hour from 02:00 to 03:00.
+let env.core.(
+  effect.(fail, log),
+  failure.(oom),
+  mem.(alloc, ref),
+  option.(none, some),
+  result.(err, ok, result),
+  text.(str),
+)
+let env.std.(list.(cons, nil), time, time.calendar, time.clock, time.period, time.zone)
+
+let main : () -> () / log, alloc, fail oom :=
+  | () -> (
+    let offsets := (time.of time.hours (-5), time.of time.hours (-4));
+    let change  := time.read "2024-03-10T07:00:00Z";
+    match (offsets, change, calendar.on 2024 3 9, clock.at 9 0 0 0) with
+      | ((some old, some new), ok t, some date, some nine) -> (
+        let spring := zone.transition (at := t, offset := new);
+        let rules  := zone.changing (old, cons (spring, nil));
+        match nine |> clock.on date with
+          | some wall -> compare rules wall
+          | none      -> log "outside local time"
+      )
+      | _                                                  -> log "invalid example"
+  )
+
+let compare : ref zone.rules -> time.local -> () / log :=
+  | rules wall -> (
+    let today := wall |> zone.resolve zone.reject rules;
+    match (today, time.of time.hours 24) with
+      | (ok start, some hours) -> (
+        let day      := period.step (years := 0, months := 0, weeks := 0, days := 1);
+        let zero     := time.duration (nanoseconds := 0,);
+        let tomorrow := start.local |> period.add_local calendar.no_date day zero;
+        let later    := start.instant |> time.later hours;
+        match (tomorrow, later) with
+          | (some local, some instant) -> (
+            show "today" (ok start);
+            show "tomorrow" (local |> zone.resolve zone.reject rules);
+            show "after 24 h" (instant |> zone.at rules)
+          )
+          | _                          -> log "outside the time range"
+      )
+      | _                      -> log "no start"
+  )
+
+let show : str -> result zone.zoned zone.problem -> () / log :=
+  | label (ok z)  -> (
+    let reading := clock.of_local z.local;
+    log "${label} ${clock.show reading} ${time.show z.instant}"
+  )
+  | label (err _) -> log "cannot resolve ${label}"
