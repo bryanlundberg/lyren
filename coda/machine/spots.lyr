@@ -68,8 +68,17 @@ let blocks : bytes -> u32 -> u32 -> u32 :=
       let list := flow.start b n;
       let v    := flow.first_value b n;
       let next := v + cells.load b list;
-      let _    := choose_all b v next 0 0;
-      let _    := body b (code.after_list b list) (flow.ending b n) next 1;
+      let at   := code.after_list b list;
+      let stop := flow.ending b n;
+      let _    := match pairs.are_there b with
+        | false -> (
+          let _ := choose_each b v next 0 0;
+          singles b at stop next 1
+        )
+        | true  -> (
+          let _ := choose_among_pairs b v next 0 0;
+          with_pairs b at stop next 1
+        );
       blocks b reached (k + 1)
     )
 
@@ -80,19 +89,25 @@ let is_taken : bytes -> u32 -> bool :=
 let holder : bytes -> u32 -> u32 :=
   | b spot -> cells.load b (tables.board + 2 * spot)
 
-// A pair in one register has a 1 there for its lower half and a 2 for the upper one, so the
-// register is free when both have ended. Its holder is the lower half.
-let take : bytes -> u32 -> u32 :=
-  | b v -> (
-    let spot := tables.spot b v;
-    let _    := cells.store b (tables.board + 2 * spot) (pairs.first b v);
-    put (b, tables.taken + spot, others b v spot + half_of b v)
-  )
+// Without pairs the value is the only holder. A pair in one register has a 1
+// for its lower half and a 2 for the upper one. Its holder is the lower half.
+let take : bytes -> u32 -> u32 -> u32 :=
+  | b v spot -> match pairs.are_there b with
+    | false -> (
+      let _ := cells.store b (tables.board + 2 * spot) v;
+      put (b, tables.taken + spot, 1)
+    )
+    | true  -> (
+      let _ := cells.store b (tables.board + 2 * spot) (pairs.first b v);
+      put (b, tables.taken + spot, others b v spot + half_of b v)
+    )
 
 let leave : bytes -> u32 -> u32 :=
   | b v -> (
     let spot := tables.spot b v;
-    put (b, tables.taken + spot, others b v spot)
+    match pairs.are_there b with
+      | false -> put (b, tables.taken + spot, 0)
+      | true  -> put (b, tables.taken + spot, others b v spot)
   )
 
 let half_of : bytes -> u32 -> u32 :=
@@ -113,35 +128,56 @@ let occupy : bytes -> u32 -> u32 :=
   | b entry -> match entry with
     | 0 -> 0
     | _ -> (
-      let _ := needs.value b entry |> take b;
+      let v := needs.value b entry;
+      let _ := take b v (tables.spot b v);
       needs.next b entry |> occupy b
     )
 
-// The operands that end here leave their spots to the results. The two operations of a pair
-// are one instruction. That puts together what it reads from two registers before it is
-// done with the others, so the values there leave their spots only then.
-let body : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+// The pairs are known before the walk starts. Without any, all operands that
+// end here can leave their spots before the results get theirs.
+let singles : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b at stop v i -> match at with
+    | _ when at = stop -> 0
+    | _ -> (
+      let (from, end) := operands.of b at;
+      let _    := release b from end i;
+      let next := results b at v i;
+      let _    := choose_each b v next i at;
+      singles b end stop next (i + 1)
+    )
+
+// The two operations of a pair are one instruction. That puts together what
+// it reads from two registers before it is done with the others, so the
+// values there leave their spots only then.
+let with_pairs : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | b at stop v i -> match at with
     | _ when at = stop -> 0
     | _ when pairs.are_joined b at v -> (
       let (from, end)    := operands.of b at;
       let (start, after) := operands.of b end;
       let _ := release_both b 1 from end start i;
-      let _ := choose_all b v (v + 1) i 0;
+      let _ := choose_among_pairs b v (v + 1) i 0;
       let _ := release_both b 0 from end start i;
-      body b after stop (v + 2) (i + 2)
+      with_pairs b after stop (v + 2) (i + 2)
     )
     | _ -> (
       let (from, end) := operands.of b at;
-      let _ := release_if b 0 from end i;
-      let _ := match operands.called b at with
-        | 0         -> 0
-        | reference -> release b reference (reference + 2) i;
-      let next := v + code.defined b at;
-      let _    := choose_all b v next i at;
+      let _    := release_if b 0 from end i;
+      let next := results b at v i;
+      let _    := choose_among_pairs b v next i at;
       let _    := release_if b 1 from end i;
-      body b end stop next (i + 1)
+      with_pairs b end stop next (i + 1)
     )
+
+// A call through a reference has one operand outside the list. Release it
+// too and return the first value past the results.
+let results : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b at v i -> (
+    let _ := match operands.called b at with
+      | 0         -> 0
+      | reference -> release b reference (reference + 2) i;
+    v + code.defined b at
+  )
 
 let release_both : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | b whole at stop other i -> match at with
@@ -164,21 +200,17 @@ let release_both : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
 // The same for the operands of one operation. An upper half comes into another register
 // before the operation, and so it leaves its spot only then, too.
 let release_if : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | b behind at stop i -> match pairs.are_there b with
-    | false -> match behind with
-      | 0 -> release b at stop i
-      | _ -> 0
-    | true  -> match at with
-      | _ when at = stop -> 0
-      | _ -> (
-        let now := match cells.load b at |> pairs.is_behind b with
-          | true  -> 1
-          | false -> 0;
-        let _ := match now with
-          | _ when now = behind -> release b at (at + 2) i
-          | _                   -> 0;
-        release_if b behind (at + 2) stop i
-      )
+  | b behind at stop i -> match at with
+    | _ when at = stop -> 0
+    | _ -> (
+      let now := match cells.load b at |> pairs.is_behind b with
+        | true  -> 1
+        | false -> 0;
+      let _ := match now with
+        | _ when now = behind -> release b at (at + 2) i
+        | _                   -> 0;
+      release_if b behind (at + 2) stop i
+    )
 
 let release : bytes -> u32 -> u32 -> u32 -> u32 :=
   | b at stop i -> match at with
@@ -191,31 +223,44 @@ let release : bytes -> u32 -> u32 -> u32 -> u32 :=
       release b (at + 2) stop i
     )
 
-// The values that instruction i defines, which stands at this place. Those of a block come
-// before the first one and have a 0 there, as do two operations that are one instruction. The
-// upper half of a pair has its spot already.
-let choose_all : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+// The values that instruction i defines. The inputs of a block come before
+// the first instruction and have 0 for its place.
+let choose_each : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | b v stop i at -> match v with
     | _ when v = stop -> 0
     | _ -> (
-      let _ := match pairs.are_there b with
-        | false -> marks.kind b v |> choose b v v i at
-        | true  -> match pairs.first b v with
-          | _ when pairs.first b v = v ->
-            marks.kind b v |> choose b v (pairs.mate b v) i at
-          | _                          -> 0;
-      choose_all b (v + 1) stop i at
+      let _ := wishes.trait_of b v |> choose b v v i at;
+      choose_each b (v + 1) stop i at
     )
 
-let choose : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | b v w i at kind -> match wishes.either b v w with
+// The lower half asks for both. The upper half has its spot already.
+// Two operations that are one instruction have 0 for their place too.
+let choose_among_pairs : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b v stop i at -> match v with
+    | _ when v = stop -> 0
+    | _ -> (
+      let _ := match pairs.first b v with
+        | first when first = v -> (
+          let w := pairs.mate b v;
+          wishes.either b v w |> choose b v w i at
+        )
+        | _                    -> 0;
+      choose_among_pairs b (v + 1) stop i at
+    )
+
+let choose : bytes -> u32 -> u32 -> u32 -> u32 -> wishes.trait -> u32 :=
+  | b v w i at need -> match need with
     | wishes.unneeded -> 0
-    | wishes.needed   ->
+    | wishes.needed   -> (
+      let kind := marks.kind b v;
       wished b v at kind |> any_beside b v at kind |> better b v kind i 1
         |> settle_both b v w
-    | wishes.crossing ->
+    )
+    | wishes.crossing -> (
+      let kind := marks.kind b v;
       wished b v at kind |> kept_spot b v kind |> better b v kind i bank.first_kept
         |> settle_both b v w
+    )
 
 // The spot that a value wishes. If that is taken and the processor makes the result out of the
 // first operand, then the spot of that one saves a move, if the operand ends here. That of the
@@ -444,7 +489,7 @@ let settle : bytes -> u32 -> u32 -> u32 :=
   | b v spot -> (
     let _ := tables.set_spot b v spot;
     let _ := put (b, tables.used + spot, width_of b v spot);
-    take b v
+    take b v spot
   )
 
 // How many words the spot of a value takes in the frame, or 1 for a register.

@@ -264,6 +264,12 @@ waits for the lists of live inputs and skips functions without floats or vectors
 the choice with no floats and with one. [Suite 69](../tests/compiler/coda/linux/README.md#mistakes)
 checks a word that lives across a call in a different block.
 
+The [allocator](../coda/machine/spots.lyr) releases operands in one walk
+when the function has no pairs. [Suite 55](../tests/compiler/coda/machine/README.md#wrong-allocators)
+checks the inputs of a block and the results of its instructions separately.
+The [Linux feature cases](../tests/compiler/coda/linux/features.txt) exercise
+the same functions with and without AVX2.
+
 The [lowerer](../coda/machine/operands.lyr) uses the operand offsets of the
 [Coda vocabulary](../coda/graph/vocabulary.lyr) and resumes at the end of each
 range. [Suite 3](../tests/compiler/coda/graph/README.md#operand-places) checks

@@ -128,6 +128,14 @@ Two vectors can share a wide register of 256 bits, if the [lowerer](../arch/x64/
 finds two operations that it can join. They are one value then for all of these steps: they get
 one register or two slots side by side, see [pairs.lyr](pairs.lyr).
 
+The lowerer has found all pairs before the allocator visits a block. Without
+pairs each spot has at most one holder at a time. The allocator can release
+all operands that end at an instruction in one walk, then check once for each
+result whether it needs a spot and whether it lives across a call. With pairs
+an upper half can keep a register busy after the lower half has ended. The
+lower half must take both lifetimes into account. Both walks also release the
+reference of an indirect call when its last use is there.
+
 ## Witness
 
 [witness.lyr](witness.lyr) does not trust the choice. It reads the code and

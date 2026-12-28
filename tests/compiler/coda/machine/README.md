@@ -45,6 +45,11 @@ the system, hide one from the frame, and lose a need, a use or a wish.
 `semantics_spill` is a row of the
 [execution scenarios](../../../../coda/.x/tests/semantics.jsonl).
 
+The [sum example](../../../../coda/examples/sum.json) has no pairs. If
+`no_block_inputs` skips the inputs, the jump at the end of block 0 cannot
+pass the argument on. If `no_results` skips the results of instructions,
+the jump at the end of block 3 cannot pass the two new sums back to the loop.
+
 In [kept](../graph/modules/kept.json), block 1 starts at value 3 and uses
 value 2. The last block starts at 6 and uses 5. Losing either boundary
 breaks the first instruction that reads the value. Following just one use
