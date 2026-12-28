@@ -74,7 +74,7 @@ them as `pending` before the work starts, and add their names here.
 | dep.6 | `@ 0` erases an input, and `@ 1` uses it once | `TYP.ERASE`, `TYP.USAGE`, `INF.USE`, `RUN.PROG.213-216` |
 | dep.7 | Propositions are inputs and results: `{h @ 0 : i < n}`, `refl`, `decide` and `cast` | `PRF.REL.001-010`, `PRF.REL.020-032`, `RUN.PROG.217-221`, `RUN.PROG.340-354` |
 | dep.8 | A guard turns a number into a `fin n`, and a value carries its own length | `RUN.PROG.222-225`, `RUN.PROG.230-236` |
-| dep.9 | A lemma is a function. The kernel checks it, and `opaque` closes it | `PRF.OPAQUE`, `RUN.PROG.226-227` |
+| dep.9 | A lemma is a function. The kernel checks it, and `opaque` closes it | `PRF.OPAQUE`, `RUN.PROG.226-227`, `RUN.PROG.440-453` |
 | dep.10 | CI replays in the kernel each proof that a tool uses | `PRF.NUMBER` |
 | dep.11 | Inputs with type parameters, higher kinds and levels | `INF.KIND`, `INF.RANK` |
 | dep.12 | Families with an index, as `vec a n` as a sum | `RUN.PROG.228-229` |

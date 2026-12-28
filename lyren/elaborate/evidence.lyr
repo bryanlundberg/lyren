@@ -176,6 +176,19 @@ let leave_parts : bytes -> bytes -> bytes -> u32 -> u32 -> u32 :=
       leave_unsettled b e p (next_sibling b first)
     )
 
+// What a clause does. The body of a lemma proves its proposition by itself.
+let read_body : bytes -> bytes -> bytes -> u32 -> u32 :=
+  | b e p clause -> (
+    let body  := last_sibling b (first_child b clause);
+    let claim := clause_claim b clause;
+    match claim with
+      | 0 -> read_value b e p body
+      | _ -> (
+        let shown := read_proof b e p body;
+        steps.ask p steps.claimed (read_claim b e p claim) shown body
+      )
+  )
+
 // The head of a call that owes proofs has a note before the prover answers: one more
 // than the place of the first record of indexes, see used_indices, or one without any.
 let want_claims : bytes -> u32 -> u32 -> u32 :=
@@ -242,14 +255,74 @@ let read_proofs : bytes -> bytes -> bytes -> u32 -> u32 :=
       read_proofs b e p (next_evidence b (later_sibling b given))
     )
 
-// refl shows what holds without any fact, and h what the function asked for.
+// refl shows what holds without any fact, h what the function asked for, and a lemma its
+// proposition for the numbers of the call.
 let read_proof : bytes -> bytes -> bytes -> u32 -> u32 :=
   | b e p written -> (
     let node := unwrapped b written;
     let ty   := marked_type b e node;
     match ty with
+      | _ when node_kind b node = tree_apply -> read_lemma b e p node
       | 0 -> steps.add_truth p 1
-      | _ -> read_claim b e p (type_first e ty)
+      | _                           -> read_claim b e p (type_first e ty)
+  )
+
+// A lemma may ask for proofs itself, which its call owes as any other one does.
+let read_lemma : bytes -> bytes -> bytes -> u32 -> u32 :=
+  | b e p call -> (
+    let head    := first_child b call;
+    let meaning := marked_meaning e head;
+    let value   := match names_declaration meaning with
+      | true  -> declared_value e meaning
+      | false -> 0;
+    let claim := match value with
+      | 0 -> 0
+      | _ -> lemma_claim b value;
+    match claim with
+      | 0 -> steps.add_unread p
+      | _ when slack () < reading_calls -> steps.add_unread p
+      | _ -> (
+        let inputs := first_child b (first_child b (first_child b value));
+        let given  := read_terms b e p (next_sibling b head) |> as_part;
+        let _      := match next_proof b inputs with
+          | 0 -> 0
+          | _ -> (
+            let _    := read_proofs b e p (given_evidence b call);
+            let owed := state_claims b e p inputs given 0 call;
+            steps.ask p steps.claimed owed 0 head
+          );
+        state_lemma b e p inputs given claim
+      )
+  )
+
+// The numbers that a call gives to a lemma, the first one in front.
+let read_terms : bytes -> bytes -> bytes -> u32 -> u32 :=
+  | b e p argument -> match argument with
+    | 0 -> 0
+    | _ when slack () < reading_calls -> steps.spoil p
+    | _ when in_braces b argument     -> 0
+    | _ -> (
+      let first := read_amount b e p argument;
+      steps.add_pair p first (read_terms b e p (next_sibling b argument))
+    )
+
+// The proposition of a lemma while its inputs from this one on have the given values.
+let state_lemma :
+  bytes -> bytes -> bytes -> u32 -> steps.part -> u32 -> u32 :=
+  | b e p pattern given claim -> (
+    let next := next_sibling b pattern;
+    match pattern with
+      | 0 -> read_claim b e p claim
+      | _ when slack () < reading_calls -> steps.add_unread p
+      | _ when in_braces b pattern      -> state_lemma b e p next given claim
+      | _ -> (
+        let (value, others) := steps.components p given;
+        let name   := written_name b pattern;
+        let before := swap_note e name (steps.step_of p value);
+        let shown  := state_lemma b e p next others claim;
+        let _      := swap_note e name before;
+        shown
+      )
   )
 
 // Give the inputs from this one on the values of a call and return what the call has to

@@ -78,6 +78,7 @@ Nothing, or a proof by the name of the input, behind the arguments:
 - `f 3 {h := refl}`. `refl` shows what both sides count to.
 - `f i {h := k}` for an input `k` of the caller that is a proof. The name may differ, and
   `k` may say more than `h` asks for.
+- `f 3 {h := positive 2}` for a [lemma](#lemmas) `positive`.
 
 What is written stands for itself. A guard around the call does not help `refl`, and a
 proof that does not show the proposition is `rejected type` at its place. Without one the
@@ -94,6 +95,46 @@ So `f (g 1)` with `{h @ 0 : i < 4}` is unsupported: the prover knows no more of 
 than its type, but the program may. Give the value a guard, as in
 `match g 1 with | i when i < 4 -> f i | _ -> 0`.
 
+## Lemmas
+
+A function whose result is a proposition proves it for every input, by
+[chapter 9](../.x/spec/09-types.md#propositions-and-equality):
+
+```lyren
+let env.core.array.(array)
+let env.core.mem.(ref)
+let env.core.num.(nat, u32)
+let env.core.proof.(refl)
+
+let positive :=
+  | (n : nat) : 0 < n + 1 -> refl
+
+let first :=
+  | {n @ 0 : nat} (xs : ref (array u32 n)) {h @ 0 : 0 < n} : u32 -> xs[0]
+
+let head :=
+  | {k : nat} (xs : ref (array u32 (k + 1))) : u32 -> first xs {h := positive k}
+```
+
+- It has one clause, which writes the type of each input. Each input is a number or a
+  proof, as in `| (n : nat) {h @ 0 : 0 < n} : n < n + n -> h`. The body is what a call
+  may write for a proof. The prover checks it once, where it is declared, and a body that
+  does not show the claim is `rejected type`.
+- A lemma stands in a proof alone. The evaluator and the generator take the proof out, so
+  the call costs nothing. As any other value it is unsupported `expression`.
+- An argument is a number as in a proposition: a numeral, a name, or a sum or a product of
+  these. It is exact, so `positive n` speaks of `n + 1` and not of a machine sum that
+  wrapped. Any local number may be named, also one that is no input.
+- An input of a type with a width holds a promise about that width alone. It takes a
+  numeral that fits, or a name of the same type. A `nat` takes no name with a sign.
+- A lemma that asks for a proof gets it as any function does, with `rejected evidence` at
+  the call if the program does not show it.
+- A lemma that leads back to itself is unsupported `recursion`, since nothing here shows
+  that such an induction ends.
+
+[RUN.PROG.226–227](../.x/tests/evaluation/programs/proofs.lyr) and
+[440–453](../.x/tests/evaluation/programs/lemmas.lyr) show each rule.
+
 ## Not supported yet
 
 - A proof as an input of a function with several clauses or with a signature, of a clause
@@ -104,4 +145,10 @@ than its type, but the program may. Give the value a guard, as in
 - A function that asks for a proof anywhere but at the head of a call with all its
   arguments, as in `map f xs`: `expression` at its name or at the call. Its type does not
   say what it asks for, so nothing would check the proof later.
-- A proof other than `refl` and the name of an input: `expression` at the proof.
+- A proof other than those of the [list](#what-a-call-gives): `expression` at the proof.
+- A lemma with a signature, as `let positive : (n : nat) -> 0 < n + 1`, `type` at the
+  proposition, or with an index in braces, `binder` there.
+- `cast h t`, which moves an owner along a proof, as in
+  [RUN.PROG.148](../.x/tests/evaluation/programs/proofs.lyr). It needs a type of its own
+  with an index, `| (n : nat) -> new u32`, a proof in a signature and before the
+  arguments, `{n m @ 0 : nat}`, and `refl` to tell an index that no argument tells.

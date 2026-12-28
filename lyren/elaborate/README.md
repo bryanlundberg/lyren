@@ -99,7 +99,9 @@ start with `lyren/syntax/arena.lyr`, [tree.lyr](tree.lyr) and the first six of t
 15. [uses.lyr](uses.lyr) tells which loans a use of a place ends, and which a
     body that runs later captures. [usages.lyr](usages.lyr) and
     [erasure.lyr](erasure.lyr) count `x @ 0`, `x @ 1`, `x @ q` and erased inputs.
-    [claims.lyr](claims.lyr) reads what an input asks to be [proved](propositions.md), and [function_claims.lyr](function_claims.lyr) compares function types there.
+    [claims.lyr](claims.lyr) reads what an input asks to be [proved](propositions.md),
+    [function_claims.lyr](function_claims.lyr) compares function types there and
+    [lemmas.lyr](lemmas.lyr) checks the functions that prove it.
 16. [parts.lyr](parts.lyr) tells which part of a value holds a loan.
 17. [passing.lyr](passing.lyr) moves the loans of the arguments into a call's result.
     [stores.lyr](stores.lyr) tells which the call may store, [payloads.lyr](payloads.lyr)
