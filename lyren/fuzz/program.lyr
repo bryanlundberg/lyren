@@ -2,7 +2,8 @@
 // TURNS HELD START", and writes one program of the next dialect that owns memory.
 // The same input always gives the same program.
 //
-// The program has three steps of six statements. A turn runs the steps. Behind
+// The program has three steps of six statements. A turn runs the steps, and the
+// loop carries one box from step to step, so an owner outlives them. Behind
 // each statement the step makes two new boxes and mixes both into its result, so
 // a block that was given back twice shows as a wrong number.
 //
@@ -22,7 +23,10 @@ let env.core.num.(u32)
 let env.s0.io.(read, write)
 let env.s0.mem.(alloc, bytes, get, get4, put4, size)
 
-let steps      := 3
+let steps := 3
+
+// The bit of the box that the loop carries, above those of the statements.
+let kept       := 30
 
 let statements := 6
 
@@ -82,17 +86,23 @@ let each_step : bytes -> u32 -> u32 -> u32 :=
   | b i dropped -> match steps - i with
     | 0 -> 0
     | _ -> (
-      let _    := put4 (b, step,    i);
-      let _    := put4 (b, boxes,   0);
+      let _    := put4 (b, step, i);
+      let _    := put4 (b, boxes, bit kept);
       let _    := put4 (b, numbers, 0);
       let _    := name "\nlet step" i;
-      let _    := show " : u32 -> u32 -> u32";
+      let _    := show " : u32 -> u32 -> box u32 -> (u32, box u32)";
       let _    := show row;
-      let _    := show "  | n s -> (\n";
+      let _    := show "  | n s kept -> (\n";
       let left := each_statement b 0 dropped;
-      let _    := show "    s\n  )\n";
+      let _    := step_end b;
       each_step b (i + 1) left
     )
+
+// The box of the loop goes back, or a new one if a statement gave it away.
+let step_end : bytes -> u32 :=
+  | b -> match get4 (b, boxes) / bit kept with
+    | 0 -> show "    (s, box s)\n  )\n"
+    | _ -> show "    (s, kept)\n  )\n"
 
 let show : bytes -> u32 :=
   | text -> show_from text 0
@@ -139,7 +149,7 @@ let statement : bytes -> u32 -> u32 :=
     let _   := put4 (b, random, mix);
     let _   := draw b 2;
     let _   := put4 (b, here, j);
-    let _   := form b (draw b 30);
+    let _   := form b (draw b 39);
     let _   := name ";\n    let s := s * 31 + v" j;
     let _   := name " + two (s + v" j;
     let _   := show ");\n";
@@ -212,7 +222,7 @@ let atom : bytes -> u32 :=
 let moved : bytes -> u32 -> u32 :=
   | b k -> (
     let _ := put4 (b, boxes, get4 (b, boxes) - bit k);
-    name "b" k
+    box_name k
   )
 
 // Make a box with the name of this statement, if none has an owner.
@@ -237,7 +247,14 @@ let after : bytes -> bytes -> u32 :=
   )
 
 let lent : bytes -> u32 :=
-  | b -> name "b" (pick b (get4 (b, boxes)))
+  | b -> pick b (get4 (b, boxes)) |> box_name
+
+// The box of the loop has the bit kept, and every other the number of its
+// statement.
+let box_name : u32 -> u32 :=
+  | k -> match k = kept with
+    | true  -> show "kept"
+    | false -> name "b" k
 
 // "    let v<j> := "
 let value : bytes -> u32 :=
@@ -276,19 +293,32 @@ let say_odd    := 3
 
 let turn_function : bytes -> u32 :=
   | _ -> (
-    let _ := show "\nlet turn : u32 -> u32 -> u32";
+    let _ := show "\nlet turn : u32 -> u32 -> box u32 -> u32";
     let _ := show row;
-    let _ := show "  | n acc -> match n with\n    | 0 -> acc\n    | _ -> (\n";
+    let _ := show "  | n acc kept -> match n with\n";
+    let _ := show "    | 0 -> acc + take kept\n    | _ -> (\n";
     let _ := turn_steps 0;
-    show "      turn (n - 1) acc\n    )\n"
+    let _ := name "      turn (n - 1) a" (steps - 1);
+    let _ := name " k" (steps - 1);
+    show "\n    )\n"
   )
 
+// Step i takes what step i - 1 gave.
 let turn_steps : u32 -> u32 :=
   | i -> match steps - i with
     | 0 -> 0
     | _ -> (
-      let _ := name "      let acc := step" i;
-      let _ := show " n acc;\n";
+      let _ := name "      let (a" i;
+      let _ := name ", k" i;
+      let _ := name ") := step" i;
+      let _ := show " n ";
+      let _ := match i with
+        | 0 -> show "acc kept"
+        | _ -> (
+          let _ := name "a" (i - 1);
+          name " k" (i - 1)
+        );
+      let _ := show ";\n";
       turn_steps (i + 1)
     )
 
@@ -306,9 +336,9 @@ let main_function : u32 -> u32 -> u32 -> u32 :=
     let _ := show "    let e := finest ();\n";
     let _ := each_part units 0 bound;
     let _ := each_held 0 held;
-    let _ := show "    let v := turn ";
+    let _ := show "    let first := box (u32 0);\n    let v := turn ";
     let _ := decimal turns;
-    let _ := show " 0;\n";
+    let _ := show " 0 first;\n";
     let _ := each_ballast 0 "    let _ := drop a" ";\n";
     let _ := show "    let _ := drop b;\n";
     let _ := show "    let _ := drop d;\n";

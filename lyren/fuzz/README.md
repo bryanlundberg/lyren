@@ -44,25 +44,27 @@ body of `let x :=` and runs the target.
 
 ## Programs
 
-[program.lyr](program.lyr) with [its forms](program_forms.lyr) and
-[declarations](program_preamble.lyr) is the `fuzz_program` tool, the
-generator of `native`. It draws programs that own boxes: three steps of six
-statements, run in a loop. The statements make, give back, lend, change and
-consume boxes through functions, closures, closures in record fields, partial
-and over-application, pipes, tail calls, options, results, tuples, arrays,
-sums, cells and `mut` places. Records with defaults hold numbers. Some
+[program.lyr](program.lyr) with [its forms](program_forms.lyr),
+[more of them](program_owners.lyr) and [declarations](program_preamble.lyr) is
+the `fuzz_program` tool, the generator of `native`. It draws programs that own
+boxes: three steps of six statements, run in a loop that carries one box from
+step to step. The statements make, give back, lend, change and consume boxes
+through functions, closures, closures in record fields, partial and
+over-application, pipes, calls inside calls, tail calls that swap or replace
+owners, `box.init`, options, results, tuples and records that hold a box, arrays,
+sums, cells, `mut` places, arenas of up to 6 slots and vecs of boxes. Some
 statements move a box in one arm of a match only, and some fail inside
-`attempt` while they hold one. Log lines show the order in which the two sides
-ran.
+`attempt` while they hold one, also where no value comes back, as in an argument
+or an index. Log lines show the order in which the two sides ran.
 
 Each statement is drawn from what its step can reach, so that the checker
 accepts it, and from a seed of its own. Some forms are not drawn:
 
-- An operand is an atom: the turn, a small number or an earlier result.
-- No owner outlives its step.
-- A box holds a `u32` only, and no record owns a box.
+- An operand is mostly an atom: the turn, a small number or an earlier result.
+- A box holds a `u32` only.
 - `next_coda` does not take closures that capture a box, closures whose type
-  has `alloc` or `fail`, or returned closures that capture.
+  has `alloc` or `fail`, returned closures that capture, or partial
+  applications that own or borrow what they were given.
 
 ## Native programs
 
@@ -142,8 +144,8 @@ digits and traps without a word on any source.
 ## Not yet
 
 - Shrinking a failing source of the filters.
-- Programs of `native` with providers, vecs, generics, several modules or
-  workers, and closures that capture an owner.
+- Programs of `native` with generics, several modules or workers, boxes of other
+  types than `u32`, and closures that capture an owner.
 - Mutating sources by coverage.
 - Targets for C0 and the S0 dialect, whose grammar the pieces do not
   follow.
