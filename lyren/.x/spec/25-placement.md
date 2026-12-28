@@ -109,7 +109,12 @@ A nullary constructor with no stored payload can use an immediate tag.
 An explicit box around a handle is a distinct storage request.
 
 An arena can discharge the heap requirement but still consumes capacity.
-A full arena reports `fail oom`. Never retry using the heap. Under no_alloc
+A full arena reports `fail oom`. Never retry using the heap. An arena that
+still has slots reports the same when the memory behind it is full: a
+constructor or a `box` fails with `oom`, and a push answers `err (x, oom)`
+and keeps its vec as [a refused growth](43-operations.md#reserve-and-relocation)
+leaves it. A slot that the arena had counted for the request goes back. No
+limit of an implementation may end the program in its place. Under no_alloc
 reject a reachable dynamic slot request even in a fixed arena. Track node
 storage, call frames and destruction depth separately. Recursive destruction
 is not a constant-stack guarantee. A [hard stack bound](31-cost.md#stack-capacity) requires evidence.

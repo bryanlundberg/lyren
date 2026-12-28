@@ -72,8 +72,10 @@ word in all, also when only one of them is in use at a time. Program mode may ta
 these units once
 
 1. a call that ends gives back what it allocated, as in the S0 generator, and
-2. the end of the memory has a name: `fail oom` where the row has it, and a line on
-   standard error with a status of its own where it does not, as for a full stack.
+2. the end of the memory has a name: `fail oom` where the row has it, which
+   [chapter 25](../.x/spec/25-placement.md#finite-representation-and-costs) asks for,
+   and a line on standard error with a status of its own where it does not, as for a
+   full stack.
 
 ## Wire v2
 

@@ -42,6 +42,7 @@ keep it open until that evidence is available.
 | [#69](https://github.com/ubugeeei-prod/lyren/issues/69) | [Size dependencies](25-placement.md#finite-representation-and-costs) | [Functions](../tests/types/layout/functions.lyr) |
 | [#3298](https://github.com/ubugeeei-prod/lyren/issues/3298) | [Relevance](10-elaboration.md#inferred-erasure-and-explicit-zero) | [Erasure](../tests/types/erasure/evidence.lyr) |
 | [#3297](https://github.com/ubugeeei-prod/lyren/issues/3297) | [Owned state](../../../coda/.x/spec/ownership.md) | [Verifier scenarios](../../../coda/.x/tests/ownership.md) |
+| [#3567](https://github.com/ubugeeei-prod/lyren/issues/3567) | [A full memory behind an arena](25-placement.md#finite-representation-and-costs) | [a heap of one page](../../../tests/compiler/coda/next/frames.lyr) |
 
 ## [#223](https://github.com/ubugeeei-prod/lyren/issues/223) Typed clauses and uniform definitions
 

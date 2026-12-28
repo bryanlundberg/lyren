@@ -235,7 +235,12 @@ each buffer.
 
 A machine of a test has 64 KiB for all blocks, that of a user [158 MB](program.md) for
 the blocks and the built texts. Without room a test ends with `fault: array space full`
-and a program with `Not completed: the array space is full`. A block takes a power of
+and a program with `Not completed: the array space is full`. By
+[chapter 25](../.x/spec/25-placement.md#finite-representation-and-costs) the request
+should fail with `oom` there, as it does in a program that
+[`next_coda`](../coda/README.md) makes. This generator keeps its end of the program,
+see [issue 3567](https://github.com/ubugeeei-prod/lyren/issues/3567). A block takes a
+power of
 two of words and its header. In a test the old and the new buffer live together for a
 moment, so a vec of words grows to 4,096 elements. For a user it grows to 33,554,432,
 or to half of that if its buffer is not the last block. Three words for each element let
