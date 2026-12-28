@@ -51,7 +51,8 @@ A step has a number and names earlier steps alone.
 - **The number of a match.** Behind a match that gives a number, one of its arms ran, and
   the number is that of this arm. The reader writes this as one statement with `∨`, so
   `xs[match n < 4 with | true -> n | false -> 3]` is a proof by [cases](#cases). What an
-  inner match gives is known in its own arm only.
+  inner match gives is known in its own arm only. An arm that fails gives no number, so
+  nothing is known of the number of a match that has one.
 - **Questions.** Whether a number is below another one, fits a type or is not zero, and
   whether a statement holds: by what is known there, or by another statement alone.
 
