@@ -51,10 +51,11 @@ unit gets wrong.
   that is rejected `region`, see `lost_request` in [requests.lyr](requests.lyr). It may
   lend a place from around the computation of `with h (body)` where the request stands
   right in `body`, outside of a clause value or a future, and `h` is a function of the
-  unit that takes the computation alone, answers the operation and gives an answer that
-  shows no function. The answer then holds the loan in any part, as
-  [EFF.HANDLE.192–194](../.x/tests/effects/handlers/lent.lyr) show. Any other loan
-  there, or such an operation as a value, is unsupported. What a request
+  unit, maybe given its first inputs as in `caught 10`, that takes the computation next
+  and answers the operation. No given input keeps a loan, and the answer shows no
+  function. The answer then holds the loan in any part, as
+  [EFF.HANDLE.192–194 and 198–200](../.x/tests/effects/handlers/lent.lyr) show. Any
+  other loan there, or such an operation as a value, is unsupported. What a request
   that comes back lends may have ended after `k`, so to name it there is rejected
   `region`. The work after `k` names nothing else of its clause whose type has room for
   a loan. See [settled.lyr](settled.lyr).
