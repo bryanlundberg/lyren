@@ -12,7 +12,7 @@ Each shard groups the cases that share a rule.
 | [formation.lyr](formation.lyr) | The universe of a dependent function, pair or path type. |
 | [maxima.lyr](maxima.lyr) | Maxima compare by their canonical form, also in the function types formed in them. |
 | [constraints.lyr](constraints.lyr) | Level unknowns and their constraints. |
-| [eligible.lyr](eligible.lyr) | An unbound one-letter name in a level of a signature or clause input is a level parameter. |
+| [eligible.lyr](eligible.lyr) | An unbound one-letter level name in a signature, typed clause input or result introduces a level parameter. |
 | [instances.lyr](instances.lyr) | Each use of a schema instantiates it afresh. |
 | [implicit.lyr](implicit.lyr) | An implicit input takes its type and level from the next argument. |
 | [families.lyr](families.lyr) | An implicit family of types comes from a type that binds the inputs of the family. |

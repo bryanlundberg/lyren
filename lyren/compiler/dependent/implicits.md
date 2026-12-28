@@ -160,17 +160,18 @@ not reinterpreted (E34) and an inserted level cannot also be a type (E34). The w
 `levels` of the arena holds the chain of inserted levels, which ends at 1, and zero
 there means no signature.
 
-The typed inputs of a clause are a handwritten signature too, so a declaration given by
-one clause inserts the levels of its inputs in the same way: `let pick := | {a : type u}
-(x : a) : a -> x` has the interface `∀ {u : level} -> ∀ {a : type u} -> ∀ (x : a) -> a`,
-and its value takes `u` as a leading implicit level. The chain is paused while the
-clause's body checks, since a body is no signature, so `| (n : u32) -> type v` still
-reports E32 at `v`. The levels that the inputs inserted are locals of the result and the
-body, as in `| {a : type u} (x : a) : type u -> a`. The scope of a call begins with
-them, since the type of an input can name one. A typed result, a pair of clauses and a
-clause inside an expression insert no levels yet, and neither does a free type name such
-as `a` in `a -> a`. Bare `type` without a level, generalization and constraints between
-unknown levels are not supported.
+In a declaration given by one clause, the typed inputs and result form one
+handwritten signature. In `| {a : type u} (x : a) : type u -> a` the result shares
+the level of the input. In `| (n : u32) : type (u + 1) -> type u` the result alone
+introduces `u`. Both the value and its type take the inserted levels after any
+written level binders. See the [level cases](../../.x/tests/types/levels/eligible.lyr).
+
+Insertion stops at the arrow. The body sees the inserted levels as locals, also
+when the kernel replays a call. A name first used in the body, as in
+`| (n : u32) -> type v`, still reports E32 at `v`. A pair of clauses and a clause
+inside an expression insert no levels yet, and neither does a free type name such
+as `a` in `a -> a`. Bare `type` without a level, generalization and constraints
+between unknown levels are not supported.
 
 ## Named arguments
 

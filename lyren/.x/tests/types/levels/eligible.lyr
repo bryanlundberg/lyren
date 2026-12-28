@@ -1,5 +1,5 @@
 // TYP.LEVEL - chapter 11, Universe schemas and conversion. In a signature,
-// or in the typed inputs of a clause, an unbound name of one letter in a
+// or in the typed inputs and result of a clause, an unbound letter in a
 // level is a level parameter, as chapter 10's eligible names insert
 // binders. The occurrences of one name share its binder. The inserted
 // binders follow the written leading level binders in the order of first
@@ -379,17 +379,286 @@ let input_call := (
   ),
 )
 
-// Pending until the dependent fragment inserts binders for the typed result
-// of a clause as well: in | (n : u32) : type (u + 1) -> type u only the
-// result introduces u, which chapter 10 makes a level parameter.
+// Only the result introduces u. The body sees it as a level parameter.
 let clause_result := (
   id := "TYP.LEVEL.086",
   neighbor := "TYP.LEVEL.014",
   dialect := dependent,
-  source := "",
+  source := raw """
+    let raise :=
+      | (n : u32) : type (u + 1) -> type u
+    """,
   check := (
-    status := pending,
+    status := pass,
     context := "",
     verdict := accept,
+    inferred := "∀ {u : level} -> ∀ (n : u32) -> type (u + 1)",
+  ),
+)
+
+// The result reuses the level of the input.
+let clause_shared := (
+  id := "TYP.LEVEL.139",
+  neighbor := "TYP.LEVEL.014",
+  dialect := dependent,
+  source := raw """
+    let raise :=
+      | (a : type u) : type (u + 1) -> type u
+    """,
+  check := (
+    status := pass,
+    context := "",
+    verdict := accept,
+    inferred := "∀ {u : level} -> ∀ (a : type u) -> type (u + 1)",
+  ),
+)
+
+// Both names come from the result, in order even when the body reverses them.
+let clause_max := (
+  id := "TYP.LEVEL.140",
+  neighbor := "TYP.LEVEL.014",
+  dialect := dependent,
+  source := raw """
+    let raise :=
+      | (n : u32) : type ((max u v) + 1) -> type (max v u)
+    """,
+  check := (
+    status := pass,
+    context := "",
+    verdict := accept,
+    inferred :=
+      "∀ {u : level} -> ∀ {v : level} -> ∀ (n : u32) -> type (max (u + 1) (v + 1))",
+  ),
+)
+
+// The level of the input precedes the new one in the result.
+let clause_extend := (
+  id := "TYP.LEVEL.141",
+  neighbor := "TYP.LEVEL.014",
+  dialect := dependent,
+  source := raw """
+    let raise :=
+      | (a : type u) : type ((max v u) + 1) -> type (max u v)
+    """,
+  check := (
+    status := pass,
+    context := "",
+    verdict := accept,
+    inferred :=
+      "∀ {u : level} -> ∀ {v : level} -> ∀ (a : type u) -> type (max (u + 1) (v + 1))",
+  ),
+)
+
+// The written level comes first. Each call gives v its own value.
+let clause_prefix := (
+  id := "TYP.LEVEL.142",
+  neighbor := "TYP.LEVEL.014",
+  dialect := dependent,
+  source := raw """
+    let raise :=
+      | (w : level) (n : u32) : type (v + 1) -> type v
+
+    let low  := raise 2 {v := 0} 0
+
+    let high := raise 0 {v := 2} 0
+    """,
+  check := (
+    status := pass,
+    context := "",
+    verdict := accept,
+    inferred := "type 3",
+  ),
+)
+
+// A universe cannot inhabit itself, even at a fresh level.
+let clause_self := (
+  id := "TYP.LEVEL.143",
+  neighbor := "TYP.LEVEL.014",
+  dialect := dependent,
+  source := raw """
+    let raise :=
+      | (n : u32) : type u -> type u
+    """,
+  check := (
+    status := pass,
+    context := "",
+    verdict := reject,
+    rule := E38,
+    at := (line := 2, text := "type"),
+    message := "Expected type u, found type (u + 1).",
+  ),
+)
+
+// The same prohibition holds at a successor.
+let clause_self_successor := (
+  id := "TYP.LEVEL.144",
+  neighbor := "TYP.LEVEL.014",
+  dialect := dependent,
+  source := raw """
+    let raise :=
+      | (n : u32) : type (u + 1) -> type (u + 1)
+    """,
+  check := (
+    status := pass,
+    context := "",
+    verdict := reject,
+    rule := E38,
+    at := (line := 2, text := "type"),
+    message := "Expected type (u + 1), found type (u + 2).",
+  ),
+)
+
+// No implicit lift takes a universe past its successor.
+let clause_lift := (
+  id := "TYP.LEVEL.145",
+  neighbor := "TYP.LEVEL.014",
+  dialect := dependent,
+  source := raw """
+    let raise :=
+      | (n : u32) : type (u + 2) -> type u
+    """,
+  check := (
+    status := pass,
+    context := "",
+    verdict := reject,
+    rule := E38,
+    at := (line := 2, text := "type"),
+    message := "Expected type (u + 2), found type (u + 1).",
+  ),
+)
+
+// A value input already binds u.
+let clause_value_name := (
+  id := "TYP.LEVEL.146",
+  neighbor := "TYP.LEVEL.014",
+  dialect := dependent,
+  source := raw """
+    let raise :=
+      | (u : u32) : type (u + 1) -> type u
+    """,
+  check := (
+    status := pass,
+    context := "",
+    verdict := reject,
+    rule := E34,
+    at := (line := 2, text := "u"),
+    message := "",
+  ),
+)
+
+// A type input also reserves its name.
+let clause_type_name := (
+  id := "TYP.LEVEL.147",
+  neighbor := "TYP.LEVEL.014",
+  dialect := dependent,
+  source := raw """
+    let raise :=
+      | (u : type 0) : type (u + 1) -> type u
+    """,
+  check := (
+    status := pass,
+    context := "",
+    verdict := reject,
+    rule := E34,
+    at := (line := 2, text := "u"),
+    message := "",
+  ),
+)
+
+// The module binding wins over an implicit level.
+let clause_global := (
+  id := "TYP.LEVEL.148",
+  neighbor := "TYP.LEVEL.014",
+  dialect := dependent,
+  source := raw """
+    let u := 1
+
+    let raise :=
+      | (n : u32) : type (u + 1) -> type u
+    """,
+  check := (
+    status := pass,
+    context := "",
+    verdict := reject,
+    rule := E34,
+    at := (line := 4, text := "u"),
+    message := "",
+  ),
+)
+
+// The level in the result cannot serve as a value in the body.
+let clause_role := (
+  id := "TYP.LEVEL.149",
+  neighbor := "TYP.LEVEL.014",
+  dialect := dependent,
+  source := raw """
+    let raise :=
+      | (n : u32) : type u -> u
+    """,
+  check := (
+    status := pass,
+    context := "",
+    verdict := reject,
+    rule := E34,
+    at := (line := 2, text := "u"),
+    message := "",
+  ),
+)
+
+// A written result still leaves a name used only in the body unbound.
+let clause_result_body := (
+  id := "TYP.LEVEL.150",
+  neighbor := "TYP.LEVEL.014",
+  dialect := dependent,
+  source := raw """
+    let raise :=
+      | (n : u32) : type (u + 1) -> type v
+    """,
+  check := (
+    status := pass,
+    context := "",
+    verdict := reject,
+    rule := E32,
+    at := (line := 2, text := "v"),
+    message := "",
+  ),
+)
+
+// The kernel replays the call in a scope that includes the result's level.
+let clause_result_call := (
+  id := "TYP.LEVEL.151",
+  neighbor := "TYP.LEVEL.014",
+  dialect := dependent,
+  source := raw """
+    let id :=
+      | {a : type u} (x : a) -> x
+
+    let raise :=
+      | (n : u32) : type (u + 1) -> id (type u)
+    """,
+  check := (
+    status := pass,
+    context := "",
+    verdict := accept,
+    inferred := "∀ {u : level} -> ∀ (n : u32) -> type (u + 1)",
+  ),
+)
+
+// The same result cannot use u as both a level and a type.
+let clause_type_role := (
+  id := "TYP.LEVEL.152",
+  neighbor := "TYP.LEVEL.014",
+  dialect := dependent,
+  source := raw """
+    let bad :=
+      | (n : u32) : (∀ (a : type u) -> u) -> n
+    """,
+  check := (
+    status := pass,
+    context := "",
+    verdict := reject,
+    rule := E34,
+    at := (line := 2, text := "u"),
+    message := "",
   ),
 )

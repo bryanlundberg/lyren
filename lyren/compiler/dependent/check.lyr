@@ -154,8 +154,10 @@ let synthesize : bytes -> u32 -> u32 -> u32 -> bool -> u32 :=
       | _ when kind - 57 < 3 -> paths.no_value b term expected
       | 94 -> written_rows.codomain b env term
       | 13 -> (
-        let ty := first b (annotation b env (first b term));
-        typed b (checked b env (second b term) ty 38) ty
+        let ty    := first b (annotation b env (first b term));
+        let body  := second b term;
+        let entry := clause_value b env body ty;
+        typed b (fits b body entry ty 38) ty
       )
       | _  -> arena.reject b 34 pos;
     let _ := visit_children b term false;
@@ -474,18 +476,25 @@ let {super} type_at : bytes -> u32 -> u32 -> u32 -> u32 :=
     entry
   )
 
-// The typed inputs of a declaration's clause are a handwritten signature,
-// but its body is not, so no level is inserted while the body checks.
-// The body sees the levels the inputs inserted as locals.
+// A result ascription (13) finishes the handwritten signature. Only the
+// value after the arrow must stop inserting levels.
 let {super} clause_body : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b env tail target -> (
+    let _    := require_visit b tail true;
+    let body := match tag_of b tail with
+      | 13 -> contextual b env tail target
+      | _  -> clause_value b env tail target;
+    let _ := require_visit b tail false;
+    body
+  )
+
+let clause_value : bytes -> u32 -> u32 -> u32 -> u32 :=
   | b env tail target -> (
     let chain   := arena.load32 b (arena.levels b);
     let scope   := terms.inserted_locals b chain env;
     let paused  := arena.store32 b (arena.levels b) 0;
     let _       := enter_levels b env chain scope;
-    let _       := require_visit b tail true;
     let body    := contextual b scope tail target;
-    let _       := require_visit b tail false;
     let _       := switch_scope b scope env;
     let resumed := arena.store32 b (arena.levels b) chain;
     body
