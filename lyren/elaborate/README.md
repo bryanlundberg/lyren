@@ -519,9 +519,11 @@ different regions joined into, of which the checker keeps neither. `apart_held` 
 region of a loan that a function holds. `apart_between` gives two names where two types
 are compared in both directions, or two function types, and nothing tells which is
 wanted. `apart_functions` has no name. `apart_place` is for a place that is lent to
-an input of a named region. The names are read where the comparison fails, while the
-signature's are in scope, see [apart.lyr](apart.lyr). They wait beside the reason, which the checker
-reads again, and they are told where the two types differ in regions alone, see
+an input of a named region, and `apart_ungiven` for a region that the result of the
+declaration names, that none of its inputs does and that no name in scope holds a loan
+of. The names are read where the comparison fails, while the signature's are in scope,
+see [apart.lyr](apart.lyr). They wait beside the reason, which the checker reads again,
+and they are told where the two types differ in regions alone, see
 [alike.lyr](alike.lyr), so none of it decides a verdict. No
 message advises to give two loans one region, since a caller may have two.
 
