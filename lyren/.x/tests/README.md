@@ -545,7 +545,9 @@ the exit status, the reply and an empty line, as in
   and tabs, or elsewhere. The filter checks modules, so a fragment such
   as INF.APP.003 fails at its first byte. The filter knows no texts, so it
   stops at their quotes with E30, and the line says `not read there`, as
-  for SYN.LIT.419.
+  for SYN.LIT.419. It stops with E30 at a byte that no source holds, outside
+  UTF-8 or a character that reorders text, even inside a text, which has to
+  be in the finding then, and the line says the same, as for SYN.LIT.707.
 - A check that names `checker := dependent` must accept, and its
   `inferred` type must be the type of the first fact named `target`,
   without the `∀` that the filter writes before each binder. Text
