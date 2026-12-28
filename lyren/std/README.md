@@ -147,8 +147,8 @@ truncated or invalid sequence. It rejects overlong encodings, surrogates,
 standalone continuation bytes and values above U+10FFFF. This API does
 not normalize text or count grapheme clusters.
 
-The word libraries below are plain S0 that a program joins before its
-own code, so their top-level names share one namespace: C0 rejects a
-duplicate top-level name (E15). Any of them must join with any other, so a
-new name has to be checked against all of them, not only against the files
-its own tests join. A local or an input can have the name of a declaration.
+The joined libraries share one S0 namespace after
+[checked arithmetic](num/README.md#checked-arithmetic) is lowered.
+C0 rejects a duplicate top-level name (E15). Check each new name against
+all the joined libraries, including those outside its own tests. A local
+or an input can have the name of a declaration.

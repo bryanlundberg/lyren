@@ -23,11 +23,10 @@ frame, so a Z in the output would mean the read happened.
 
 ## Declared failure
 
-S0 has no shift operator. The suite compiles
-[checked_shl](../../../std/num/arithmetic.lyr) from the standard library
-before the program, which reads its count from stdin. A count at or
-above the width returns `invalid_shift` as data instead of trapping or
-reducing the count modulo 32, and the program goes on to print I.
+The suite lowers [checked_shl](../../../std/num/shifts/operations.lyr)
+to S0 before joining it with the program, which reads its count from stdin.
+A count at or above the width returns `invalid_shift` as data, and the
+program goes on to print I.
 `lyr test //std:spec` covers the boundary values of both directions.
 
 ## In the reference evaluator

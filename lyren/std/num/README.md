@@ -4,9 +4,23 @@ This package is `//std/num`. Its library `arithmetic` checks sums,
 differences, products and shifts of words. Its library `division` divides
 fixed-width integers by checked evidence.
 
-The libraries `bits` and `digits` are
-[modules](../../build/packages.md#modules) with short names,
-`env.std.num.bits` and `env.std.num.digits`.
+The libraries `arithmetic`, `bits` and `digits` are
+[modules](../../build/packages.md#modules) with short names
+`env.std.num.arithmetic`, `env.std.num.bits` and `env.std.num.digits`.
+
+## Checked arithmetic
+
+[arithmetic.lyr](arithmetic.lyr) exports the S0 interface to
+[operations.lyr](shifts/operations.lyr). The full dialect's `checked.add`,
+`checked.sub` and `checked.mul` give options. The interface reports
+`exact n` or `overflow`. The shifts `checked_shl word count` and
+`checked_shr word count` discard bits beyond the word and give `shifted n`.
+A count of 32 or more gives `invalid_shift`, even when the word is zero.
+
+The joined programs of `//std:spec` and `//std/iter` take `operations`
+directly so all names stay in one scope. Run `lyr test //std/num:spec` to
+check the S0 exports. The [next profile](../next/num/arithmetic.lyr) has
+its own arithmetic module with named failures.
 
 ## Bits of a word
 

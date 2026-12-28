@@ -187,7 +187,7 @@ lib="$lib lyren/std/iter/sinks.lyr"
 lib="$lib lyren/.x/tests/services/io.lyr"
 sdk=$(xcrun --sdk macosx --show-sdk-path)
 for name in span sink bounded zero arena differential space; do
-  cat $lib "lyren/.x/tests/services/$name.lyr" > "$work/$name.lyr"
+  bash .x/join.sh $lib "lyren/.x/tests/services/$name.lyr" > "$work/$name.lyr"
   "$C0" < "$work/$name.lyr" > "$work/$name.b0"
   "$LOWER" < "$work/$name.b0" > "$work/$name.o"
   ld -arch arm64 -platform_version macos 13.0 13.0 -syslibroot "$sdk" \
