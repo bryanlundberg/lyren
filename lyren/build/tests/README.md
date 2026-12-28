@@ -305,6 +305,30 @@ Then it replays all transcripts, on Linux and on a
 [Mac](../../../tests/compiler/darwin/README.md#run-it). typed.lyr reads its
 transcript with the same functions.
 
+The CLI driver compares [cleanup.lyr](../../../tests/next/exits/cleanup.lyr)
+with a [two-file model](../../../tests/next/exits/model.lyr). The caller can use
+file 1 until it transfers it. The callee acquires file 2. On return or typed
+failure both duties remain. In the race the left future yields once with both
+files, then the right wins and cancels it. This is the only schedule tested.
+
+For each exit the model tries the 27 triples of closing file 1, closing file 2
+and observing the result, with repetition. Only closing 2 then 1 before the
+observation satisfies [destruction](../../.x/spec/26-destruction.md) and
+[publication](../../.x/spec/29-concurrency.md#commitment). Acquisition and
+transfer come from the source. The logs show the releases and the observation.
+From the root after boot, both comparisons should be silent.
+
+```bash
+set -e
+lyr=$(cat .work/boot-path)
+dir=$(mktemp -d .work/exits.XXXXXXXX)
+"$lyr" exec tests/next/exits/model.lyr > "$dir/model"
+"$lyr" exec tests/next/exits/cleanup.lyr > "$dir/eval"
+"$lyr" exec --native tests/next/exits/cleanup.lyr > "$dir/native"
+cmp "$dir/model" "$dir/eval"
+cmp "$dir/model" "$dir/native"
+```
+
 [refused_modules.lyr](refused_modules.lyr) puts a filter in the place of `optimize` or of the
 lowerer that refuses each module. The program has to come out without Coda then, for a
 module of `next_coda`, for one of `lift` and for a profile with `optimize`, which says

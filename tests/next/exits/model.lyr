@@ -1,0 +1,89 @@
+// An independent model for cleanup.lyr. Chapter 26 unwinds live files in
+// reverse order. Here acquisition is always 1 then 2, so the youngest
+// live file also gives the number of duties left.
+let env.core.arith.(div, mod)
+let env.core.effect.(log)
+let env.core.num.(u8, u32)
+let env.core.text.(str)
+
+let ownership := (
+  | empty
+  | caller
+  | callee   u32
+  | sleeping u32
+  | closing  u32
+  | seen
+  | invalid
+)
+
+let event := (
+  | acquire
+  | caller_use
+  | transfer
+  | suspend
+  | finish
+  | cancel
+  | release u32
+  | observe
+)
+
+let main : () -> u8 / log :=
+  | () -> (
+    let first := step empty acquire;
+    let moved := step (step first caller_use) transfer;
+    match step moved caller_use with
+      | invalid -> ()
+      | _       -> log "used after transfer";
+    let both := step moved acquire;
+    log "work";
+    traces (step both finish) "returned 7" 27;
+    log "work";
+    traces (step both finish) "failed 9" 27;
+    log "start";
+    let waiting := step both suspend;
+    log "won";
+    traces (step waiting cancel) "return" 27;
+    u8 2
+  )
+
+// Return and typed failure leave the same duties. A suspended call
+// keeps its own duties until the other future wins (chapters 29 and 41).
+let step : ownership -> event -> ownership :=
+  | empty acquire        -> caller
+  | caller caller_use    -> caller
+  | caller transfer      -> callee 1
+  | (callee   1) acquire -> callee 2
+  | (callee   n) suspend -> sleeping n
+  | (callee   n) finish  -> closing n
+  | (sleeping n) cancel  -> closing n
+  | (closing n) (release i) when (n > 0) ∧ (i = n) -> closing (n - 1)
+  | (closing 0) observe -> seen
+  | _ _                 -> invalid
+
+// Three base-three digits enumerate all orders, including repeated
+// releases and early publication. Print only complete, legal traces.
+let traces : ownership -> str -> u32 -> () / log :=
+  | _ _ 0 -> ()
+  | s text count -> (
+    let n := count - 1;
+    let a := action (div n 9);
+    let b := action (mod (div n 3) 3);
+    let c := action (mod n 3);
+    match step (step (step s a) b) c with
+      | seen -> (
+        show a text;
+        show b text;
+        show c text
+      )
+      | _    -> ();
+    traces s text n
+  )
+
+let action : u32 -> event :=
+  | 0 -> observe
+  | n -> release n
+
+let show : event -> str -> () / log :=
+  | (release i) _ -> log "closed ${i}"
+  | observe text  -> log text
+  | _ _           -> log "unexpected event"
