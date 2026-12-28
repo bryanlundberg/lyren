@@ -1,0 +1,247 @@
+// SYN.LIT - chapter 14, Templates, rule 4. The module that declares the type of the
+// holes can declare a function hole. What stands in a hole is then its argument, so its
+// clauses say which types a hole may have and what becomes of each.
+
+// Each hole goes to the clause for its type, runs once and in the order of the text. The
+// value of a call tells its type as well.
+let clause_for_each := (
+  id := "SYN.LIT.441",
+  source := raw """
+    let env.core.(
+      effect.(log),
+      num.(i64, u32),
+      text.(str, template),
+    )
+
+    let value := (
+      | integer i64
+      | words   str
+    )
+
+    let hole :=
+      | (n : i64) : value / log   ->
+        log "integer ${n}"
+        integer n
+      | (s : str) : value / log   ->
+        log s
+        words s
+      | (v : value) : value / log ->
+        log "value"
+        v
+
+    let next : i64 -> i64 / log :=
+      | n ->
+        log "next"
+        n + 1
+
+    let kinds : template value 4 -> u32 :=
+      | t -> match (t.pieces[0].hole, t.pieces[1].hole, t.pieces[3].hole) with
+        | (integer _, integer _, words _) -> 1
+        | _                               -> 2
+
+    let main :=
+      | () ->
+        let id := i64 7
+        kinds "a ${id} b ${next id} c ${integer 9} d ${"e"}"
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (
+    status := pass,
+    trace := ("integer 7", "next", "integer 8", "value", "e"),
+    native := pass,
+  ),
+)
+
+// The function belongs to the type, so the caller imports nothing for it. Its own hole
+// is another name, also as a local in the hole.
+let hole_of_the_caller := (
+  id := "SYN.LIT.442",
+  source := raw """
+    let env.core.(num.(u32), text.(str, template))
+
+    let row := (
+      n     : u32,
+      twice : u32,
+    )
+
+    let hole : u32 -> row :=
+      | n -> row (n := n, twice := n * 2)
+
+    let sum : template row 2 -> u32 :=
+      | t -> t.pieces[0].hole.twice + t.pieces[1].hole.n
+
+    let main :=
+      | () ->
+        let hole := u32 9
+        sum "${hole} and ${hole + 1}"
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (status := pass, value := "28", native := pass),
+)
+
+// The function can take a template itself. A literal in a hole is one then.
+let template_in_a_hole := (
+  id := "SYN.LIT.443",
+  source := raw """
+    let env.core.(num.(u32), text.(str, template))
+    let env.std.sized.(len)
+
+    let page := (
+      texts : u32,
+      inner : u32,
+    )
+
+    let hole : template u32 2 -> page :=
+      | t -> page (texts := len t.pieces, inner := t.pieces[1].hole)
+
+    let show : template page 1 -> u32 :=
+      | t -> t.pieces[0].hole.texts * 10 + t.pieces[0].hole.inner
+
+    let main :=
+      | () -> show "<p>${"${3}-${4}"}</p>"
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (status := pass, value := "24", native := pass),
+)
+
+// No clause of hole takes a bool. The place is the hole.
+let no_clause_for_it := (
+  id := "SYN.LIT.444",
+  source := raw """
+    let env.core.(
+      bool.(true),
+      num.(i64),
+      text.(str, template),
+    )
+
+    let value := (
+      | integer i64
+      | words   str
+    )
+
+    let hole :=
+      | (n : i64) : value -> integer n
+      | (s : str) : value -> words s
+
+    let last : template value 1 -> str :=
+      | t -> t.last
+
+    let main :=
+      | () -> last "is ${true}"
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := type_mismatch,
+    at := (line := 20, text := "true"),
+    message := "hole takes an i64 or a str.",
+  ),
+)
+
+// What the function does belongs to the program that writes the hole.
+let effect_of_a_hole := (
+  id := "SYN.LIT.445",
+  source := raw """
+    let env.core.(
+      effect.(fail),
+      num.(u32),
+      text.(str, template),
+    )
+
+    let small := (n : u32,)
+
+    let hole : u32 -> small / fail u32 :=
+      | n -> match n < 10 with
+        | true  -> small (n := n,)
+        | false -> fail n
+
+    let first : template small 1 -> u32 :=
+      | t -> t.pieces[0].hole.n
+
+    let main : () -> u32 :=
+      | () -> first "only ${u32 12}"
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := unhandled_failure,
+    at := (line := 17, text := ": () -> u32"),
+    message := "main does not say that it can fail.",
+  ),
+)
+
+// A function that takes the owner moves it, in a hole as anywhere else.
+let owner_for_the_function := (
+  id := "SYN.LIT.446",
+  source := raw """
+    let env.core.(
+      effect.(fail),
+      failure.(oom),
+      mem.(alloc, box),
+      num.(u32),
+      text.(str, template),
+    )
+
+    let small := (n : u32,)
+
+    let peek : ref (box u32) -> u32 :=
+      | (box n) -> n
+
+    let hole : box u32 -> small :=
+      | n -> small (n := peek n,)
+
+    let sum : template small 2 -> u32 :=
+      | t -> t.pieces[0].hole.n + t.pieces[1].hole.n
+
+    let main : () -> u32 / alloc, fail oom :=
+      | () ->
+        let one := box (u32 1)
+        sum "${one} and ${one}"
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := use_after_move,
+    at := (line := 23, text := "one}\""),
+    message := "The first hole has moved one.",
+  ),
+)
+
+// Only a function counts. Another value of this name changes no hole.
+let number_named_hole := (
+  id := "SYN.LIT.447",
+  source := raw """
+    let env.core.(num.(u32), text.(str, template))
+
+    let small := (n : u32,)
+
+    let hole  := u32 7
+
+    let first : template small 1 -> u32 :=
+      | t -> t.pieces[0].hole.n
+
+    let main :=
+      | () -> first "${small (n := 3,)}" + hole
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (status := pass, value := "10", native := pass),
+)

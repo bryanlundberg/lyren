@@ -46,5 +46,41 @@ type that has `template` behind another name, an input whose type is a letter, a
 overload set, which has no single signature. A reading that is wrong here can lose a
 program and cannot make one sound that is not.
 
-Not there yet: the function `hole` of the module that declares the type of the holes,
-and explicit numbers in braces such as `sql {1} "…"`, which no call takes yet.
+Not there yet: explicit numbers in braces such as `sql {1} "…"`, which no call takes yet.
+
+## The function in front of each hole
+
+If the module that declares the type of the holes has a function `hole`, the filter writes
+each hole as its argument. The checker then chooses the clause, as in any other call:
+
+```lyren
+let env.core.num.(i64, nat)
+let env.core.text.(str, template)
+let env.std.sized.(len)
+
+let value := (
+  | integer i64
+  | words   str
+)
+
+let hole :=
+  | (n : i64) : value -> integer n
+  | (s : str) : value -> words s
+
+let count : {n : nat} -> template value n -> nat :=
+  | t -> len t.pieces
+
+let two : i64 -> nat :=
+  | id -> count "id = ${id} or name = ${"it's"}"
+```
+
+- The name of the type is looked up where the source writes it, with the imports of that
+  module. For a word of the core such as `str`, and if `hole` is no function, the holes
+  stay as they are.
+- The name in front is linked to the function like one that an import renames. So the
+  module of the literal imports nothing, and neither a local nor a declaration there with
+  the name `hole` changes what a hole means. The scope of the function is not asked: who
+  can call the function with the template can write its holes.
+- Its place is the brace of the hole. An error about an argument stands at what the hole
+  holds.
+- A literal in a hole is a template if `hole` has one clause that takes one.

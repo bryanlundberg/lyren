@@ -43,7 +43,7 @@ let piece_capacity := 32776
 // The nodes of a template beside those of its holes, and those for each hole.
 let template_nodes := 9
 
-let hole_nodes     := 9
+let hole_nodes     := 11
 
 // The nodes that spell the type of a template.
 let type_nodes := 16
@@ -393,16 +393,74 @@ let template_of : bytes -> bytes -> u32 -> u32 :=
       | _  -> 0
   )
 
-// What the holes of a template hold: the second label of an element of its pieces.
+// The type that a template shows for what stands in its holes: that of the holes, or
+// what the function hole takes.
 let hole_type : bytes -> bytes -> u32 -> u32 :=
   | b s ty -> match template_of b s ty with
     | 0 -> 0
     | product -> (
-      let many  := next_sibling b (first_child b (first_child b product));
-      let piece := next_sibling b (first_child b many);
-      let text  := first_child b (first_child b piece);
-      next_sibling b (first_child b (next_sibling b text))
+      let held := held_type b product;
+      match hole_function b s held with
+        | 0     -> held
+        | turns -> declared_input b turns 0 0
     )
+
+// What the holes hold: the second label of an element of the pieces.
+let held_type : bytes -> u32 -> u32 :=
+  | b product -> (
+    let many  := next_sibling b (first_child b (first_child b product));
+    let piece := next_sibling b (first_child b many);
+    let text  := first_child b (first_child b piece);
+    next_sibling b (first_child b (next_sibling b text))
+  )
+
+// The function hole of the module that declares the type of the holes, or zero. A type
+// parameter with the name of a type is unsupported anyway, so none is asked for here.
+let hole_function : bytes -> bytes -> u32 -> u32 :=
+  | b s held -> match head_name b held with
+    | 0    -> 0
+    | name -> (
+      let first  := load_word s spread_unit;
+      let source := declaration_of b name first;
+      match source with
+        | 0 -> 0
+        | _ -> declared_hole b first (name_module b (bound_pattern b source))
+    )
+
+// The name of a type, of its constructor if it has arguments, or zero.
+let head_name : bytes -> u32 -> u32 :=
+  | b ty -> match node_kind b ty with
+    | _ when ty = 0 -> 0
+    | 1             -> ty
+    | 7             -> head_name b (first_child b ty)
+    | 8 when in_braces b ty -> 0
+    | 8 -> head_name b (first_child b ty)
+    | _ -> 0
+
+let declared_hole : bytes -> u32 -> u32 -> u32 :=
+  | b declaration module -> match declaration with
+    | 0 -> 0
+    | _ when declares_hole b (bound_pattern b declaration) module ->
+      match turns_value b declaration with
+        | true  -> declaration
+        | false -> 0
+    | _ -> declared_hole b (next_sibling b declaration) module
+
+let declares_hole : bytes -> u32 -> u32 -> bool :=
+  | b name module -> match name_module b name = module with
+    | false -> false
+    | true  -> text_is b name 4 (packed 104 111 108 101) 0
+
+// Whether the source shows a function: clauses, or an arrow in a signature. Another
+// value with the name hole is no concern of a template.
+let turns_value : bytes -> u32 -> bool :=
+  | b declaration -> (
+    let value := declared_value b declaration;
+    match node_kind b value with
+      | 12 -> true
+      | 19 -> 0 < explicit_arrow b (first_child b value)
+      | _  -> false
+  )
 
 // The literal becomes a template if ty is one. A literal with a text that does not read
 // stays, and the checker says what is wrong with it.
@@ -419,9 +477,10 @@ let open_literal : bytes -> bytes -> bytes -> u32 -> u32 -> u32 :=
       | _ when syntax_source_limit < source_length b + (end - start) * 2 + count * 3 ->
         syntax_fail b failed_source start
       | _ -> (
-        let row  := new_node b tree_tuple 0 start end;
-        let from := write_pieces b s out literal first start (row + 12);
-        let text := match from with
+        let row   := new_node b tree_tuple 0 start end;
+        let turns := hole_function b s (held_type b (template_of b s ty));
+        let from  := write_pieces b s out literal turns first start (row + 12);
+        let text  := match from with
           | 0 -> 0
           | _ -> fixed_text b out literal (from - 1) end;
         match text with
@@ -451,8 +510,9 @@ let written_row : bytes -> u32 -> u32 :=
 // Write a piece for each hole from this one on, at the word slot that leads to the
 // next piece, and return one more than where the text behind the last hole starts, or
 // zero if a text does not read. A piece starts at the brace of its hole.
-let write_pieces : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | b s out literal hole from slot -> match hole with
+let write_pieces :
+  bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b s out literal turns hole from slot -> match hole with
     | 0 -> from + 1
     | _ -> (
       let start := node_start b hole + 1;
@@ -462,12 +522,27 @@ let write_pieces : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
         | 0 -> 0
         | _ -> (
           let fixed := given_label b s label_text text start end;
-          let held  := given_label b s label_hole (first_child b hole) start end;
+          let value := turned_hole b turns (first_child b hole) start end;
+          let held  := given_label b s label_hole value start end;
           let _     := store_word b (fixed + 16) held;
           let piece := new_product b fixed start end;
           let _     := store_word b slot piece;
-          write_pieces b s out literal (next_sibling b hole) end (piece + 16)
+          write_pieces b s out literal turns (next_sibling b hole) end (piece + 16)
         )
+    )
+
+// What stands in a hole, as the argument of the function hole if there is one. The name
+// in front is linked to that function, as one that an import renames, so the caller needs
+// no import. It is spelled like the brace of the hole, which no local is, so a local with
+// the name hole does not hide the function.
+let turned_hole : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b turns value start end -> match turns with
+    | 0 -> value
+    | _ -> (
+      let name := new_node b tree_name 1 start (start + 1);
+      let _    := link_to b name (bound_pattern b turns);
+      let _    := store_word b (name + 16) value;
+      hold b (new_node b tree_apply 0 start end) name
     )
 
 // The text of a literal between two holes as a literal of its own, or zero.
