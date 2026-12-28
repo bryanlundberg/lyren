@@ -1,7 +1,7 @@
 // The cells of a function of Wire v2. An operand there can be a constant, which the graph
 // has as an instruction of its own. Such a literal goes to the end of the code as soon as
-// it is read. The cells of the instruction or the ending that takes it wait in a table
-// until all of its operands were read, so they come behind their constants.
+// it is read. A simple operation can keep one or two operands in locals until then.
+// Other instructions and endings let their cells wait in a table.
 //
 // The module does not count these literals. So a value has a number there and one in the
 // graph, and a table leads from the first to the second.
@@ -85,20 +85,61 @@ let {pub} copy : bytes -> u32 -> u32 -> u32 :=
     cells.copy b at stop to |> cells.store4 b places.code_end
   )
 
-// Read an operand and let its number in the graph wait. The number of a value counts back
-// from the next one. If there is none so far back, no value has the number that the cell
-// gets, and check.lyr refuses it with its place.
+// Read an operand and let its number in the graph wait.
 let {pub} operand : bytes -> u32 :=
+  | b -> value b |> put_cell b
+
+// The number of a value counts back from the next one. If there is none
+// so far back, check.lyr refuses the missing value at its use.
+let value : bytes -> u32 :=
   | b -> (
     let at := wire.position b;
     let n  := wire.number   b;
     match n % 2 with
-      | 0 -> earlier b (n / 2) |> put_cell b
+      | 0 -> earlier b (n / 2)
       | _ -> (
         let _ := wire.must (n / 2 < wire_constants.total b) 8 at;
-        literal b (n / 2) |> put_cell b
+        literal b (n / 2)
       )
   )
+
+// Count and reserve the instruction only after reading all operands.
+// Each literal has already taken its own space and place in the block.
+let reserve : bytes -> u32 -> u32 :=
+  | b width -> (
+    let _  := count_instruction b;
+    let at := cells.load4 b places.code_end;
+    let _  := wire.must_fit (width < places.code_stop - at + 1);
+    let _  := cells.store4 b places.code_end (at + width);
+    at
+  )
+
+// Three cells hold the operation and either an amount or two operands.
+let {pub} with_word : bytes -> u32 -> u32 -> u32 :=
+  | b op n -> (
+    let at := reserve b 6;
+    let _  := cells.store b at op;
+    cells.store4 b (at + 2) n
+  )
+
+// Two consecutive cells fit in a word, the earlier in the low half.
+let {pub} operation : bytes -> u32 -> u32 -> u32 :=
+  | b op taken -> match taken with
+    | 1 -> (
+      let x  := value b;
+      let at := reserve b 4;
+      cells.store4 b at (op + 65536 * x)
+    )
+    | 2 -> (
+      let x := value b;
+      let y := value b;
+      with_word b op (x + 65536 * y)
+    )
+    | _ -> (
+      let _ := put_cell b op;
+      let _ := operands b taken;
+      finish_instruction b
+    )
 
 let earlier : bytes -> u32 -> u32 :=
   | b back -> (
@@ -216,10 +257,25 @@ let {pub} put_index : bytes -> u32 -> u32 :=
     | true  -> put_cell b n
     | false -> put_cell b 65535
 
+// A literal writes to the graph and leaves the waiting table alone.
+// We can advance its end once for the whole list.
 let {pub} operands : bytes -> u32 -> u32 :=
   | b left -> match left with
     | 0 -> 0
+    | 1 -> operand b
     | _ -> (
-      let _ := operand b;
-      operands b (left - 1)
+      let at := cells.load4 b wire_places.waiting_end;
+      let _  := pairs b at left;
+      cells.store4 b wire_places.waiting_end (at + 2 * left)
+    )
+
+let pairs : bytes -> u32 -> u32 -> u32 :=
+  | b at n -> match n with
+    | 0 -> 0
+    | 1 -> value b |> cells.store b at
+    | _ -> (
+      let x := value b;
+      let y := value b;
+      let _ := cells.store4 b at (x + 65536 * y);
+      pairs b (at + 4) (n - 2)
     )

@@ -295,6 +295,10 @@ The [Wire reader](../coda/graph/text.lyr) matches required fields as they
 arrive and selects a [scalar type](../coda/graph/types.lyr) by two bytes
 before checking the rest. [Verifier cases](../tests/compiler/coda/graph/README.md)
 cover malformed fields and types and collisions in instruction names.
+For [Wire v2](../coda/graph/wire.md#the-graph-of-a-module), the
+[reader](../coda/graph/wire_cells.lyr) writes simple operations directly
+after their literals. [A subtraction](../tests/compiler/coda/wire/wrapped.txt)
+checks operand order, both halves of a charge and the place of a refusal.
 The [dependent specializer](../lyren/compiler/dependent/specialize.md#executing-on-real-inputs)
 drops written zero inputs from calls to supplied operations. The S0 wrapper
 takes the remaining scalars in order.

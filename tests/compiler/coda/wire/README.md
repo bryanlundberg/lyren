@@ -37,6 +37,17 @@ that it should have and the one that it has.
 In a dump a constant is its type and its two halves. A function has the eight fields of its
 row in the directory. The tables of constants do not outlive the names of values.
 
+[wrapped.txt](wrapped.txt) spends 65,539 units. The two 16-bit cells
+for that amount hold 3 then 1. The low word of the 64-bit constant
+is 7. The graph defines that constant at 0, its wrapped value at 1
+and 42 at 2. The subtraction at 3 takes 2 then 1, so it returns 35.
+In the module the subtraction is instruction 2. Its last operand is
+at byte 115. The edits in [graphs.txt](graphs.txt) distinguish a
+missing value at the instruction from a malformed number at that byte.
+The three-result version returns the difference, another literal 42
+and the wrapped value. That literal leaves the last operand counting
+back one in the module, even though it adds a value to the graph.
+
 The cases `cw01` to `cw25` are those of the vectors, and `02 00` in numbers.txt is CW05. Only
 `verify` and `evaluate` have the [trees](../../../../coda/graph/roots.md) of CW02 so
 far. The lines behind `cw14` hold each rule for them. The other cases about one rule differ

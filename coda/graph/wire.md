@@ -93,6 +93,14 @@ as in `n * 16 + places.blocks`. C0 copies that one, too.
 
 - An operand can be a constant there, while the graph has the operation `const`. Each such
   operand gets a literal of its own in front of the instruction or ending that takes it.
+  For a [simple operation](wire_code.lyr) with one or two operands the
+  [reader](wire_cells.lyr) keeps their graph numbers in locals. Once
+  all literals are in place, it reserves four or six bytes and writes
+  the cells in order. Two consecutive cells fit in one little-endian
+  word. An amount for `spend`, `enter` or `leave` takes the same space
+  as two operands. Lists for calls and edges still wait in a separate
+  table. Writing pairs advances the end of that table once per list,
+  since reading a literal only appends to the graph.
 - The literals take room in the graph like other instructions, so they count for the limits
   of a tool. They cost no fuel and no turn of a thread, and no refusal counts them: the
   index in `G2@main.0.1` is that of the module.
