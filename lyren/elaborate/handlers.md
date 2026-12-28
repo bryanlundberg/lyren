@@ -42,10 +42,14 @@ unit gets wrong.
   function, no box, no sum that holds itself and no type parameter crosses to a handler
   yet, except for a parameter of the entry. The vector of `pour_input`, `pour_file`,
   `pour_open` and `pour_random` does cross, on loan: a clause may add bytes to it before `k`.
-- A `str` or `bytes` is a loan that no table shows once it is an input. So an operation
-  that never comes back takes none. What a request lends may have ended after `k`, so to
-  name it there is rejected `region`. The work after `k` names nothing else of its
-  clause whose type has room for a loan. See [settled.lyr](settled.lyr).
+- A `str` or `bytes` is a loan that no table shows once it is an input. An operation
+  that never comes back takes one that nobody owns, as a literal. Its handler gets it
+  after the function or clause value of the request has ended, so lending a local of
+  that is rejected `region`, and any other loan there, or such an operation as a value,
+  is unsupported, see `lost_request` in [requests.lyr](requests.lyr). What a request
+  that comes back lends may have ended after `k`, so to name it there is rejected
+  `region`. The work after `k` names nothing else of its clause whose type has room for
+  a loan. See [settled.lyr](settled.lyr).
 - A clause can return the loan from a request directly, even when the request
   input shadows an outer loan. If it returns a captured `str` or `bytes` input
   directly and the computation returns a type parameter, the checker rejects
