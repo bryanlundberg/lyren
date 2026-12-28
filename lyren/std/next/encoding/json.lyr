@@ -185,33 +185,34 @@ let quoted : u32 -> str -> (string, u32) / alloc, fail oom, fail problem :=
     let stop := plain_end (at + 1) data;
     match byte_at stop data with
       | 34 -> ("${between (at + 1) stop source}", stop + 1)
-      | 92 -> unescaped (at + 1) source
+      | 92 -> unescaped (at + 1) stop source
       | _  -> missing stop data
   )
 
-let unescaped : u32 -> str -> (string, u32) / alloc, fail oom, fail problem :=
-  | from source -> (
+let unescaped : u32 -> u32 -> str -> (string, u32) / alloc, fail oom, fail problem :=
+  | from stop source -> (
     let room := arena 4294967295;
     let page := mut (builder.empty_in room);
-    let end  := add_unescaped (str.len source) from source page;
+    let end  := add_unescaped (str.len source) from stop source page;
     (builder.text page, end)
   )
 
 let add_unescaped :
-  u32 -> u32 -> str -> mut {r} builder ->
+  u32 -> u32 -> u32 -> str -> mut {r} builder ->
     u32 / alloc, fail oom, fail problem, state r :=
-  | 0 at source _ -> missing at (str.bytes source)
-  | rest from source page -> (
+  | 0 at _ source _ -> missing at (str.bytes source)
+  | rest from stop source page -> (
     let data := str.bytes source;
-    let stop := plain_end from data;
-    builder.add (between from stop source) page;
+    match from < stop with
+      | true  -> builder.add (between from stop source) page
+      | false -> ();
     match byte_at stop data with
-      | 34 -> stop + 1
       | 92 -> (
         let (c, end) := escape_at stop data;
         builder.add_char c page;
-        add_unescaped (rest - 1) end source page
+        add_unescaped (rest - 1) end (plain_end end data) source page
       )
+      | 34 -> stop + 1
       | _  -> missing stop data
   )
 
@@ -437,7 +438,7 @@ let name_from : u32 -> str -> (string, u64, u32) / alloc, fail oom, fail problem
         (name, names.mark_of from stop data, solid (behind_mark 58 next data) data)
       )
       | 92 -> (
-        let (name, end) := unescaped from source;
+        let (name, end) := unescaped from stop source;
         let plain := string.view name;
         let mark  := names.mark_of 0 (str.len plain) (str.bytes plain);
         (name, mark, solid (behind_mark 58 end data) data)

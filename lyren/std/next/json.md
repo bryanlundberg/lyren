@@ -110,10 +110,14 @@ The digits of a number are read once, also those behind a point. Up to 18 of the
 whole number of 64 bits, from which [lemire.lyr](num/lemire.lyr) takes the nearest `f64`.
 `i64.parse` and `f64.parse` read a longer number and one with an exponent again.
 
-A text without an escape is copied once, in one piece. Each item and each member goes
-straight to the end of its list, so a list is built once and its length takes nothing
-from the stack. An object with up to 16 names compares each one with those before. For
-more it keeps [their hashes](encoding/json/names.lyr), so the time grows with the text.
+A text without an escape is copied once, in one piece. In a name or a value with
+escapes, the reader uses the first backslash it found to copy the prefix without a
+second search. Adjacent escapes leave no text to copy between them.
+
+Each item and each member goes straight to the end of its list, so a list is built
+once and its length takes nothing from the stack. An object with up to 16 names
+compares each one with those before. For more it keeps
+[their hashes](encoding/json/names.lyr), so the time grows with the text.
 If two of these hashes meet, somebody chose the names for that. Then the names go into a
 [tree](tree.md), and n of them take n log n comparisons at most.
 
