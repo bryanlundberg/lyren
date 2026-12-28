@@ -64,6 +64,10 @@ Each of these changes made the replay fail when its cases were added.
   kept readers counted.
 - Counting every capture of the resource, named in the body or not.
   Case capture_unnamed_reader then ends `invalid 6` too.
+- Counting the label of a field as a use of the local that it spells. Case
+  future_label then ends `invalid 6` at `h`, as before labels were told apart.
+- Skipping every name that a label spells. Case future_label_use then runs on
+  after `close h` and ends `invalid 5` in the awaited future.
 - Taking a walk that the steps cut short for one that found no name. In case
   capture_text_budget the call then starts, and `limit 6` names its body.
 - Not asking the caller's futures. Case future_kept_reader then runs to

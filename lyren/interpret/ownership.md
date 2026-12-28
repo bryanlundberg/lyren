@@ -55,8 +55,9 @@ frame ends, in reverse order of acquisition, and a view never does.
   capture its body names, as `reserve h (| () -> peek h)`: the call could
   read it while the `mut` input holds it. Every named binding of the
   maker is captured, so a body that never names `h` keeps no reader of
-  it, and one that binds an `h` itself, as in `(| () -> (let h := u32 4; h))`,
-  is unsupported 5 there. Nor does a call while a future of the caller that
+  it. The label `h` in `p.h` or `pair (h := 1)` names no place. A body that
+  binds an `h` itself, as in `(| () -> (let h := u32 4; h))`, is
+  unsupported 5 there. Nor does a call while a future of the caller that
   has not run, alone or inside an option, a sum, a product or a scope, keeps
   such a reader, as `bump h` in
   `match future (size h) with | pending -> (bump h; pending.await)`, since a
