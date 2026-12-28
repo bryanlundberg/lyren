@@ -311,7 +311,7 @@ after it. After a round of local futures in a scope body the waiting tasks
 each have one turn, as after `give_turn`. A nested group has one round as
 its turn. A top-level `join` of tasks alone awaits them one after another.
 
-In a [mixed join](../.x/tests/evaluation/units/mixed_groups.lyr) the first
+In a [mixed join](../.x/tests/evaluation/units/turns.lyr) the first
 pending task gives its queue one round in fork order. Other slots in the
 same round take results already available. Where the tasks belong to
 nested groups or different queues, each slot polls its own task in place.

@@ -123,8 +123,8 @@ rounds and [431–442](../lyren/.x/tests/evaluation/units/nested_turns.lyr) clea
 [462–472](../lyren/.x/tests/evaluation/units/task_turns.lyr) cover nested scopes.
 [RUN.UNIT.473–479](../lyren/.x/tests/evaluation/units/operand_turns.lyr) check
 operand order, widths and cleanup across turns. RUN.UNIT.176 now gives 5.
-[Mixed groups](../lyren/.x/tests/evaluation/units/mixed_groups.lyr) run in 480–492.
-Replay 493–499 in task races and 500–501 in nested scopes for cancellation.
+Mixed groups run in 480–501. Check [turns](../lyren/.x/tests/evaluation/units/turns.lyr),
+[cleanup](../lyren/.x/tests/evaluation/units/scopes.lyr) and the task cases above.
 
 The [names of the checker](../lyren/elaborate/limits.md#local-names) are found by a row
 for each spelling, which also keeps the newest binding and the declaration. Suite 43

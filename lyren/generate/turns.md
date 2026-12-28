@@ -162,7 +162,7 @@ the inner groups before looking up the parent's queue. Otherwise a
 captured child can hide its task and let the parent poll it twice.
 
 An extra word after the child slots records whether a
-[join](../.x/tests/evaluation/units/mixed_groups.lyr) has already served
+[join](../.x/tests/evaluation/units/turns.lyr) has already served
 the queue this round. For a [race](../.x/tests/evaluation/units/task_races.lyr)
 it records whether a task already reported before the first poll. Nested
 groups that share a queue poll individual tasks in their own slots.

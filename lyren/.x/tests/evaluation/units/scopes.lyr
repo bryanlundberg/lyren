@@ -1,8 +1,7 @@
-// RUN.UNIT - 29, Scope arbitration: what a run of join and race shows. No child
-// here waits for an event, so each one that runs completes in its turn. A scope
-// starts its children in input order and drops what it does not deliver in that
-// order too. logs lists what the children logged, drops the declaration whose
-// frame dropped each value and destroys the declaration of each value.
+// RUN.UNIT - Chapter 29. Scope arbitration and cleanup in joins and races.
+// The first cases finish in one turn. Later cases include a local future
+// and a submitted task that can both pause. The trace records the logs,
+// drops names the frame that dropped each value and destroys names its type.
 
 // The children run at .await, after what the function did before it.
 let joined_in_order := (
@@ -332,5 +331,324 @@ let loser_gives_loan_back := (
     drops := ("main",),
     destroys := ("handle",),
     native := pass,
+  ),
+)
+
+// The task failure escapes the inner attempt, closing the local child.
+let failed_task := (
+  id := "RUN.UNIT.486",
+  source := raw """
+    let give_turn : () -> () / async
+
+    let token := new u32
+
+    let drop : token -> () / log :=
+      | (token n) -> log "closed ${n}"
+
+    let fail_at : u32 -> u32 / fail u32 :=
+      | n -> fail n
+
+    let main :=
+      | () -> with attempt
+        with scope
+          let x := arc.new (token 1)
+          let t := fork (
+            future (
+              log "task";
+              give_turn ();
+              fail_at 7
+            )
+          )
+          let y := with attempt
+            (
+              join (
+                t,
+                future (
+                  log "local";
+                  give_turn ();
+                  log "never";
+                  x;
+                  u32 1
+                )
+              )
+            ).await
+          log "wrong"
+          u32 2
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (
+    status := pass,
+    trace := ("task", "local", "closed 1"),
+    drops := ("drop", "main"),
+    destroys := ("token", "arc"),
+    native := pass,
+    heap := "1",
+  ),
+)
+
+// The local failure closes the task before reaching its handler.
+let failed_local := (
+  id := "RUN.UNIT.487",
+  source := raw """
+    let give_turn : () -> () / async
+
+    let token := new u32
+
+    let drop : token -> () / log :=
+      | (token n) -> log "closed ${n}"
+
+    let fail_at : u32 -> u32 / fail u32 :=
+      | n -> fail n
+
+    let main :=
+      | () -> with attempt
+        with scope
+          let x := arc.new (token 1)
+          let t := fork (
+            future (
+              log "task";
+              give_turn ();
+              log "never";
+              x;
+              u32 2
+            )
+          )
+          let y := with attempt
+            (
+              join (
+                future (
+                  log "local";
+                  give_turn ();
+                  fail_at 8
+                ),
+                t
+              )
+            ).await
+          log "caught"
+          u32 3
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (
+    status := pass,
+    trace := ("local", "task", "closed 1", "caught"),
+    drops := ("drop", "main"),
+    destroys := ("token", "arc"),
+    native := pass,
+    heap := "1",
+  ),
+)
+
+// A local result is still owned by the join when the task fails.
+let held_owner := (
+  id := "RUN.UNIT.488",
+  source := raw """
+    let give_turn : () -> () / async
+
+    let token := new u32
+
+    let drop : token -> () / log :=
+      | (token n) -> log "closed ${n}"
+
+    let fail_at : u32 -> u32 / fail u32 :=
+      | n -> fail n
+
+    let main :=
+      | () -> with attempt
+        with scope
+          let t := fork (
+            future (
+              log "task";
+              give_turn ();
+              fail_at 7
+            )
+          )
+          let pair := (
+            join (
+              future (
+                log "local";
+                arc.new (token 1)
+              ),
+              t
+            )
+          ).await
+          log "never"
+          u32 5
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (
+    status := pass,
+    trace := ("local", "task", "closed 1"),
+    drops := ("drop", "main"),
+    destroys := ("token", "arc"),
+    native := pass,
+    heap := "1",
+  ),
+)
+
+// A task sibling cannot poll the nested race a second time.
+let nested_peer := (
+  id := "RUN.UNIT.490",
+  law := "R022",
+  source := raw """
+    let give_turn : () -> () / async
+
+    let token := new u32
+
+    let drop : token -> () / log :=
+      | (token n) -> log "closed ${n}"
+
+    let main :=
+      | () -> with scope
+        let t := fork (
+          future (
+            log "t1";
+            give_turn ();
+            log "t2";
+            u32 2
+          )
+        )
+        let a := arc.new (token 6)
+        let u := fork (
+          future (
+            log "u";
+            give_turn ();
+            u32 7
+          )
+        )
+        let g := race (
+          t,
+          future (
+            log "l1";
+            give_turn ();
+            log "l2";
+            a;
+            u32 4
+          )
+        )
+        (join (g, u)).await
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (
+    status := pass,
+    trace := ("t1", "l1", "u", "t2", "closed 6"),
+    drops := ("drop", "main"),
+    destroys := ("token", "arc"),
+    native := pass,
+    heap := "1",
+  ),
+)
+
+// A local failure wins the race before the submitted child resumes.
+let failure_wins := (
+  id := "RUN.UNIT.491",
+  law := "R022",
+  source := raw """
+    let give_turn : () -> () / async
+
+    let token := new u32
+
+    let drop : token -> () / log :=
+      | (token n) -> log "closed ${n}"
+
+    let fail_at : u32 -> u32 / fail u32 :=
+      | n -> fail n
+
+    let main :=
+      | () -> with attempt
+        with scope
+          let x := arc.new (token 1)
+          let t := fork (
+            future (
+              log "task";
+              give_turn ();
+              log "never";
+              x;
+              u32 2
+            )
+          )
+          let y := with attempt
+            (
+              race (
+                future (
+                  log "local";
+                  give_turn ();
+                  fail_at 8
+                ),
+                t
+              )
+            ).await
+          log "caught"
+          u32 3
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (
+    status := pass,
+    trace := ("local", "task", "closed 1", "caught"),
+    drops := ("drop", "main"),
+    destroys := ("token", "arc"),
+    native := pass,
+    heap := "1",
+  ),
+)
+
+// Rebuilding a captured inner group must restore its queue in the parent.
+let nested_capture := (
+  id := "RUN.UNIT.492",
+  law := "R022",
+  source := raw """
+    let give_turn : () -> () / async
+
+    let token := new u32
+
+    let drop : token -> () / log :=
+      | (token n) -> log "closed ${n}"
+
+    let main :=
+      | () -> with scope
+        let t := fork (
+          future (
+            log "t1";
+            give_turn ();
+            log "t2";
+            u32 2
+          )
+        )
+        let u := fork (
+          future (
+            log "u";
+            u32 6
+          )
+        )
+        let a := arc.new (token 6)
+        let g := race (
+          future (
+            log "l1";
+            give_turn ();
+            log "l2";
+            a;
+            u32 4
+          ),
+          t
+        )
+        (
+          join (
+            future (
+              log "x1";
+              give_turn ();
+              log "x2";
+              u32 5
+            ),
+            g
+          )
+        ).await
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (
+    status := pass,
+    trace := ("x1", "l1", "t1", "x2", "l2", "closed 6", "u"),
+    drops := ("drop", "main"),
+    destroys := ("token", "arc"),
+    native := pass,
+    heap := "1",
   ),
 )
