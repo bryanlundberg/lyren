@@ -1,0 +1,439 @@
+// Write a random module whose `main` has slots, for the lowerer of owned memory. The input is
+// a number and the end of the line.
+//
+// `main` has one to four slots of any width. A loop goes three times over them and has a
+// branch in it, and one more slot often lives for a turn. Each part of the loop reads and
+// writes slots. A third of the modules only use a slot as a whole with its own width, so all
+// of them can become values. Another third also reads the first byte of one, and the others
+// take a part, the address or all bytes at once. One branch calls `way`, which has two
+// outcomes with other types and a slot of its own.
+//
+// All that `main` reads goes into a word that it writes from time to time and gives back. The
+// module keeps the rules, so it runs to the end, and what becomes of it has to do the same.
+let env.core.bool.(false, true)
+let env.core.num.(u32)
+let env.s0.io.(read, write)
+let env.s0.mem.(alloc, bytes)
+
+// The next value, whether the body has an instruction, the word, the state, how many slots
+// there are and whether the module has memory. Then how the module takes its slots: 0 for
+// each as a whole, 1 if it reads single bytes too, and 2 for everything.
+let value   := 4
+
+let started := 8
+
+let word_at := 12
+
+let state   := 16
+
+let living  := 20
+
+let paged   := 24
+
+let taking  := 28
+
+let main : u32 -> u32 :=
+  | _ -> (
+    let b    := alloc 512;
+    let seed := number (read 0) 0;
+    let _    := store b random (seed * 7919 + 17);
+    let _    := store b taking (seed % 3);
+    let _    := store b paged (pick b 2);
+    let _    := show "{\"version\":1,";
+    let _    := match load b paged with
+      | 0 -> 0
+      | _ -> show "\"memory\":1,";
+    let _ := show "\"exports\":[\"main\"],\"functions\":[\n";
+    let _ := way 0;
+    let _ := show "{\"name\":\"main\",\"results\":[\"i32\",\"state\"],\"blocks\":[\n";
+    let _ := blocks b;
+    show "]}\n]}\n"
+  )
+
+let number : u32 -> u32 -> u32 :=
+  | x n -> match x with
+    | 10 -> n
+    | _  -> number (read 0) (n * 10 + x - 48)
+
+let way : u32 -> u32 :=
+  | _ -> (
+    let _ := show "{\"name\":\"way\",\"results\":[\"or\",[\"i32\",\"state\"],";
+    let _ := show "[\"i64\",\"f32\",\"state\"]],\"blocks\":[\n";
+    let _ := show "{\"args\":[\"i32\",\"state\"],\"body\":[[\"slot\",2,2,1],";
+    let _ := show "[\"store_at\",\"i16\",2,2,0,4],[\"const\",\"i32\",1],";
+    let _ := show "[\"and\",0,6]],\"end\":[\"switch\",7,[[0,1]],[2]]},\n";
+    let _ := show "{\"args\":[],\"body\":[[\"load_at\",\"i16\",2,2,5],";
+    let _ := show "[\"free\",2,3,9]],\"end\":[\"return_as\",0,8,10]},\n";
+    let _ := show "{\"args\":[],\"body\":[[\"free\",2,3,5],[\"extend_u\",0],";
+    let _ := show "[\"from_bits\",0]],\"end\":[\"return_as\",1,12,13,11]}\n]},\n";
+    0
+  )
+
+let blocks : bytes -> u32 :=
+  | b -> (
+    let _    := store b value 2;
+    let _    := store b state 1;
+    let _    := show "{\"args\":[\"i32\",\"state\"]";
+    let _    := body b;
+    let _    := pick b 4 + 1 |> new_slots b;
+    let zero := literal b 0;
+    let _    := show "],\"end\":[\"jump\",[1";
+    let _    := then zero;
+    let _    := passed b;
+    let turn := opened b "{\"args\":[\"i32\",\"i32\"" 3;
+    let _    := literal b 3 |> two b "lt_u" turn |> ends_with b 8 2;
+    let _    := show "{\"args\":[]";
+    let _    := body b;
+    let kept := load b living;
+    let _    := part b 5;
+    let _    := pick b 2 |> new_slots b;
+    let _    := part b 3;
+    let _    := literal b 1 |> two b "and" (load b word_at) |> ends_with b 3 4;
+    let _    := branches b (load b word_at) (load b state);
+    let _    := part b 3;
+    let _    := gone b kept;
+    let next := literal b 1 |> two b "add" turn;
+    let _    := show "],\"end\":[\"jump\",[1";
+    let _    := then next;
+    let _    := passed b;
+    let _    := show "{\"args\":[]";
+    let _    := body b;
+    let _    := store b word_at (turn + 1);
+    let _    := store b state   (turn + 2);
+    let _    := all_read b 0;
+    let _    := gone b 0;
+    let _    := show "],\"end\":[\"return\"";
+    let _    := then (load b word_at);
+    let _    := then (load b state);
+    show "]}\n"
+  )
+
+let body : bytes -> u32 :=
+  | b -> (
+    let _ := store b started 0;
+    show ",\"body\":["
+  )
+
+let new_slots : bytes -> u32 -> u32 :=
+  | b left -> match left with
+    | 0 -> 0
+    | _ -> (
+      let kind   := pick b 6;
+      let extent := width_size kind * (1 + pick b (1 + load b taking / 2));
+      let _      := step b "slot";
+      let _      := then extent;
+      let _      := then 8;
+      let _      := then (load b state);
+      let _      := next_state b 2;
+      let at     := slot (load b living);
+      let _      := load b state - 2 |> store b at;
+      let _      := store b (at + 4) kind;
+      let _      := store b (at + 8) extent;
+      let _      := load b living + 1 |> store b living;
+      let _      := match load b taking with
+        | 2 -> filled b at extent
+        | _ -> written b at;
+      new_slots b (left - 1)
+    )
+
+let literal : bytes -> u32 -> u32 :=
+  | b n -> (
+    let _ := step b "const";
+    let _ := show ",\"i32\",";
+    let _ := signed n;
+    done b 1
+  )
+
+let then : u32 -> u32 :=
+  | v -> (
+    let _ := write 44;
+    decimal v
+  )
+
+// The word and the state go along the edge that ends a block.
+let passed : bytes -> u32 :=
+  | b -> (
+    let _ := then (load b word_at);
+    let _ := then (load b state);
+    show "]]},\n"
+  )
+
+// Begin a block with so many inputs, of which the last two are the word and a state with all
+// slots. Return its first value.
+let opened : bytes -> bytes -> u32 -> u32 :=
+  | b text inputs -> (
+    let first := load b value;
+    let _     := store b value (first + inputs);
+    let _     := store b word_at (first + inputs - 2);
+    let _     := store b state   (first + inputs - 1);
+    let _     := show text;
+    let _     := show ",[\"state\"";
+    let _     := grants b 0;
+    let _     := show "]]";
+    let _     := body b;
+    first
+  )
+
+let two : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b op x y -> (
+    let _ := step b op;
+    let _ := then x;
+    let _ := then y;
+    done b 1
+  )
+
+let ends_with : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b zero other v -> (
+    let _ := show "],\"end\":[\"switch\"";
+    let _ := then v;
+    let _ := show ",[[0";
+    let _ := then zero;
+    let _ := show "]],[";
+    let _ := decimal other;
+    show "]]},\n"
+  )
+
+// Up to so many steps. The first ones leave a slot whole, the next one reads a byte.
+let part : bytes -> u32 -> u32 :=
+  | b most -> pick b (most + 1) |> parts b
+
+// Blocks 3 and 4 begin with one word and one state, and those from 5 on with their own.
+let branches : bytes -> u32 -> u32 -> u32 :=
+  | b was held -> (
+    let _     := show "{\"args\":[]";
+    let _     := body b;
+    let _     := part b 4;
+    let _     := join b;
+    let _     := show "{\"args\":[]";
+    let _     := body b;
+    let _     := store b word_at was;
+    let _     := store b state   held;
+    let _     := part b 4;
+    let _     := show "],\"end\":[\"invoke\",\"way\",[";
+    let _     := decimal (load b word_at);
+    let _     := then (load b state);
+    let _     := show "],[5],[6]]},\n";
+    let _     := opened b "{\"args\":[\"i32\"" 2;
+    let _     := part b 2;
+    let _     := join b;
+    let first := opened b "{\"args\":[\"i64\",\"f32\"" 3;
+    let low   := one b "wrap" first;
+    let _     := one b "bits" (first + 1) |> two b "xor" low |> store b word_at;
+    let _     := part b 2;
+    let _     := join b;
+    opened b "{\"args\":[\"i32\"" 2
+  )
+
+// End all slots from number k on.
+let gone : bytes -> u32 -> u32 :=
+  | b k -> match k = load b living with
+    | true  -> 0
+    | false -> (
+      let last := load b living - 1;
+      let _    := step b "free";
+      let _    := then (load b (slot last));
+      let _    := then (load b (slot last) + 1);
+      let _    := then (load b state);
+      let _    := next_state b 0;
+      let _    := store b living last;
+      gone b k
+    )
+
+let all_read : bytes -> u32 -> u32 :=
+  | b k -> match k = load b living with
+    | true  -> 0
+    | false -> (
+      let _ := load b (slot k) |> read_as b (load b (slot k + 4));
+      all_read b (k + 1)
+    )
+
+let width_size : u32 -> u32 :=
+  | n -> match n with
+    | 0 -> 1
+    | 1 -> 2
+    | 2 -> 4
+    | 4 -> 4
+    | _ -> 8
+
+// Begin an instruction, and end one that gives so many values. The end gives the first.
+let step : bytes -> bytes -> u32 :=
+  | b op -> (
+    let _ := match load b started with
+      | 0 -> 0
+      | _ -> write 44;
+    let _ := store b started 1;
+    let _ := show "[\"";
+    let _ := show op;
+    show "\""
+  )
+
+// The last instruction gave a new state behind so many values.
+let next_state : bytes -> u32 -> u32 :=
+  | b values -> done b (values + 1) + values |> store b state
+
+// A slot is its pointer, its width and its size.
+let slot : u32 -> u32 :=
+  | k -> 64 + 16 * k
+
+let filled : bytes -> u32 -> u32 -> u32 :=
+  | b at extent -> (
+    let n := bytes_many b extent;
+    let _ := step b "fill_at";
+    let _ := then (load b at);
+    let _ := then (load b word_at);
+    let _ := then n;
+    let _ := then (load b state);
+    next_state b 0
+  )
+
+let written : bytes -> u32 -> u32 :=
+  | b at -> (
+    let v := load b (at + 4) |> as_width b;
+    let _ := load b at |> access b "store_at" (load b (at + 4));
+    let _ := then v;
+    let _ := then (load b state);
+    next_state b 0
+  )
+
+let done : bytes -> u32 -> u32 :=
+  | b values -> (
+    let first := load b value;
+    let _     := store b value (first + values);
+    let _     := write 93;
+    first
+  )
+
+let grants : bytes -> u32 -> u32 :=
+  | b k -> match k = load b living with
+    | true  -> 0
+    | false -> (
+      let _ := show ",[[\"val\"";
+      let _ := then (load b (slot k));
+      let _ := show "],0";
+      let _ := then (load b (slot k + 8));
+      let _ := show ",\"rw\"]";
+      grants b (k + 1)
+    )
+
+let parts : bytes -> u32 -> u32 :=
+  | b left -> match left with
+    | 0 -> 0
+    | _ -> (
+      let at := load b living |> pick b |> slot;
+      let _  := match 6 + load b taking + load b taking / 2 * 3 |> pick b with
+        | 0 -> literal b (pick b 60000) |> gather b "xor"
+        | 1 -> written b at
+        | 2 -> written b at
+        | 3 -> load b at |> read_as b (load b (at + 4))
+        | 4 -> load b at |> read_as b (load b (at + 4))
+        | 5 -> (
+          let _ := step b "write";
+          let _ := then (load b word_at);
+          done b 0
+        )
+        | 6 -> load b at |> read_as b 0
+        | 7 -> load b (at + 8) |> filled b at
+        | 8 -> (
+          let n := load b (at + 8) |> pick b |> bytes_many b;
+          two b "offset" (load b at) n |> read_as b 0
+        )
+        | 9 -> (
+          let v := one b "address" (load b at) |> one b "wrap";
+          literal b 7 |> two b "and" v |> gather b "add"
+        )
+        | _ -> through_memory b at;
+      parts b (left - 1)
+    )
+
+let join : bytes -> u32 :=
+  | b -> (
+    let _ := show "],\"end\":[\"jump\",[7";
+    passed b
+  )
+
+let one : bytes -> bytes -> u32 -> u32 :=
+  | b op x -> (
+    let _ := step b op;
+    let _ := then x;
+    done b 1
+  )
+
+let read_as : bytes -> u32 -> u32 -> u32 :=
+  | b kind pointer -> (
+    let _ := access b "load_at" kind pointer;
+    let _ := then (load b state);
+    let _ := next_state b 1;
+    load b state - 1 |> as_word b kind |> gather b "add"
+  )
+
+let bytes_many : bytes -> u32 -> u32 :=
+  | b n -> (
+    let _ := step b "const";
+    let _ := show ",\"i64\"";
+    let _ := then n;
+    let _ := then 0;
+    done b 1
+  )
+
+// The word as a number of the width of a slot, and such a number as a word.
+let as_width : bytes -> u32 -> u32 :=
+  | b kind -> match kind with
+    | 3 -> one b "extend_u"  (load b word_at)
+    | 4 -> one b "from_bits" (load b word_at)
+    | 5 -> one b "extend_u" (load b word_at) |> one b "from_bits"
+    | _ -> load b word_at
+
+let access : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b op kind pointer -> (
+    let _ := step b op;
+    let _ := show ",\"";
+    let _ := width_name kind |> show;
+    let _ := show "\"";
+    let _ := then 1;
+    then pointer
+  )
+
+// Join a word to the one that `main` gives back.
+let gather : bytes -> bytes -> u32 -> u32 :=
+  | b op x -> two b op (load b word_at) x |> store b word_at
+
+// Take the bytes of a slot to the memory of the module, change the first and bring them back.
+let through_memory : bytes -> u32 -> u32 :=
+  | b at -> match load b paged with
+    | 0 -> 0
+    | _ -> (
+      let to := literal b (pick b 1000);
+      let n  := load b (at + 8) |> bytes_many b;
+      let _  := moved_by b "copy_in" to (load b at) n;
+      let _  := step b "store8";
+      let _  := then to;
+      let _  := then (load b word_at);
+      let _  := done b 0;
+      moved_by b "copy_out" (load b at) to n
+    )
+
+let as_word : bytes -> u32 -> u32 -> u32 :=
+  | b kind v -> match kind with
+    | 3 -> one b "wrap" v
+    | 4 -> one b "bits" v
+    | 5 -> one b "bits" v |> one b "wrap"
+    | _ -> v
+
+let width_name : u32 -> bytes :=
+  | n -> match n with
+    | 0 -> "i8"
+    | 1 -> "i16"
+    | 2 -> "i32"
+    | 3 -> "i64"
+    | 4 -> "f32"
+    | _ -> "f64"
+
+let moved_by : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b op to from n -> (
+    let _ := step b op;
+    let _ := then to;
+    let _ := then from;
+    let _ := then n;
+    let _ := then (load b state);
+    next_state b 0
+  )

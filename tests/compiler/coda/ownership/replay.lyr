@@ -1,7 +1,6 @@
 // Suite 82 tests the standalone F2 owned-memory verifier (coda/ownership:verify), the
-// verifier and the interpreter of coda/graph and the Wire v1 lowerer
-// (coda/ownership:lower) against F2.01-F2.15, canonical examples, execution and
-// slot-promotion controls, differential Wire v1 evaluation/optimization, Wasm
+// verifier and the interpreter of coda/graph and the lowerer to Wire v1 against
+// F2.01-F2.15, canonical examples, execution and slot-promotion controls, differential Wire v1 evaluation/optimization, Wasm
 // compilation, native x86-64 execution, verifier mutants and runtime traps.
 let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
@@ -34,9 +33,13 @@ let main : u32 -> u32 :=
     let _     := every_shared dir 1 shared_drawn 0;
     let _     := in_child dir "draw_foreign" foreign_drawer;
     let _     := every_call dir 1 calls_drawn 0;
-    let _     := in_child dir "mutant_linear" bad_linear;
-    let _     := in_child dir "mutant_alias"  bad_alias;
-    let _     := in_child dir "mutant_events" bad_events;
+    let _     := in_child dir "draw_slots" slot_drawer;
+    let _     := every_slot dir "lower_owned" 0 slots_drawn;
+    let _ := report slots_drawn " drawn modules with slots did the same when lowered\n";
+    let _ := in_child dir "mutant_lower"  bad_lower;
+    let _ := in_child dir "mutant_linear" bad_linear;
+    let _ := in_child dir "mutant_alias"  bad_alias;
+    let _ := in_child dir "mutant_events" bad_events;
     show "verifier mutants and bypassed-verifier runtime safety traps were caught\n"
   )
 
@@ -55,6 +58,8 @@ let task := (
   | runtime_traps
   | drawer
   | foreign_drawer
+  | slot_drawer
+  | bad_lower
   | bad_linear
   | bad_alias
   | bad_events
@@ -78,7 +83,9 @@ let answer_line : bytes -> bytes -> task -> u32 :=
     | drawer         -> build_drawer dir "draw_state draw_types draw_steps draw" "draw"
     | foreign_drawer ->
       build_drawer dir "draw_state draw_foreign" "draw_foreign"
-    | bad_linear     -> check_mutant_linear dir
+    | slot_drawer    -> build_drawer dir "draw_slots" "draw_slots"
+    | bad_lower  -> check_lowerers      dir
+    | bad_linear -> check_mutant_linear dir
     | bad_alias  -> check_mutant_alias  dir
     | bad_events -> check_mutant_events dir
 
@@ -88,7 +95,7 @@ let own_file : bytes -> bytes :=
 let build_tools : bytes -> u32 :=
   | dir -> (
     let _     := build_wide dir "coda/ownership/verify_main.lyr" "own_verify";
-    let _     := build_wide dir "coda/ownership/lower_main.lyr"  "own_lower";
+    let _     := build_wide dir "coda/ownership/lower_main.lyr"  "lower_owned";
     let _     := build_graph dir "check";
     let _     := build_graph dir "run";
     let _     := build_graph dir "compile";
@@ -101,21 +108,21 @@ let build_tools : bytes -> u32 :=
   )
 
 // Baseline: a valid Wire v1 module is accepted by both verifiers and round-trips
-// through `own_lower` into valid Wire v1.
+// through `lower_owned` into valid Wire v1.
 let check_wire_v1_baseline : bytes -> u32 :=
   | dir -> (
     let sum  := "coda/examples/sum.json";
     let _    := observe_file dir (append_bytes dir "own_verify") sum 0 (alloc 0);
     let _    := observe_file dir (append_bytes dir "check") sum 0 (alloc 0);
     let wire := append_bytes dir "sum.wire.json";
-    let _    := run dir (append_bytes dir "own_lower") sum wire 0;
+    let _    := run dir (append_bytes dir "lower_owned") sum wire 0;
     observe_file dir (append_bytes dir "check") wire 0 (alloc 0)
   )
 
 // Each line is `NAME | MODULE | EXPECT_OWN | EXPECT_GRAPH`.
 // Verifies with own_verify, checks the answer of coda/graph:verify, and lowers every valid
-// single module through own_lower -> coda/graph:verify -> optimize -> verify
-// while confirming own_lower refuses invalid modules with exact diagnostics. The verifier
+// single module through lower_owned -> coda/graph:verify -> optimize -> verify
+// while confirming lower_owned refuses invalid modules with exact diagnostics. The verifier
 // of the graph has to say the same about the module in Wire v2, as for all of its modules.
 let check_case : bytes -> bytes -> u32 :=
   | dir line -> (
@@ -124,7 +131,7 @@ let check_case : bytes -> bytes -> u32 :=
     let expected := part line 2;
     let own      := append_bytes dir "own_verify";
     let graph    := append_bytes dir "check";
-    let low      := append_bytes dir "own_lower";
+    let low      := append_bytes dir "lower_owned";
     let _        := expect_verdict dir own path expected;
     let _        := expect_verdict dir (append_bytes dir "check") path (part line 3);
     check_case_lower dir name path expected low graph
@@ -219,7 +226,7 @@ let own_module : bytes -> bytes :=
 
 let check_case_lower : bytes -> bytes -> bytes -> bytes -> bytes -> bytes -> u32 :=
   | dir name path expected low graph -> match is_pair_case name with
-      | true  -> observe_file dir low path 1 "unsupported pair\n"
+      | true  -> 0
       | false -> match same expected "valid" with
         | false -> expect_verdict dir low path expected
         | true  -> match is_import_case name with
@@ -232,7 +239,18 @@ let check_lowered : bytes -> bytes -> bytes -> bytes -> u32 :=
     let _    := run dir low path wire 0;
     let _    := observe_file dir graph wire 0 (alloc 0);
     let opt  := through_passes dir wire;
-    observe_file dir graph opt 0 (alloc 0)
+    let _    := observe_file dir graph opt 0 (alloc 0);
+    let _    := run dir low (in_second dir path) wire 0;
+    observe_file dir graph wire 0 (alloc 0)
+  )
+
+// The module in Wire v2. What the lowerer makes of it is in Wire v1 as well, but its
+// literals stand elsewhere.
+let in_second : bytes -> bytes -> bytes :=
+  | dir path -> (
+    let second := append_bytes dir "second.cw";
+    let _      := run dir (append_bytes dir "both-convert") path second 0;
+    second
   )
 
 // `lower` has no imports, so a module with one ends there with its own answer.
@@ -272,13 +290,16 @@ let check_run_lowered : bytes -> bytes -> bytes -> bytes -> bytes -> bytes -> u3
       | false -> 0
       | true  -> (
         let wire := append_bytes dir "lowered.json";
-        let _    := run dir (append_bytes dir "own_lower") path wire 0;
+        let _    := run dir (append_bytes dir "lower_owned") path wire 0;
         let greq := boost_fuel req;
         let _    := observe_file dir (append_bytes dir "run")
           (with_request dir greq wire) 0 expected;
         let opt := through_passes dir wire;
+        let _   := observe_file dir (append_bytes dir "run")
+          (with_request dir greq opt) 0 expected;
+        let _ := run dir (append_bytes dir "lower_owned") (in_second dir path) wire 0;
         observe_file dir (append_bytes dir "run")
-          (with_request dir greq opt) 0 expected
+          (with_request dir greq wire) 0 expected
       )
 
 // The lowerer gives a pointer of the export no object, and knows neither shared grants nor
@@ -330,7 +351,7 @@ let check_promotion : bytes -> u32 :=
 let must_promote : bytes -> bytes -> u32 :=
   | dir name -> (
     let wire := append_bytes dir "prom.json";
-    let _    := run dir (append_bytes dir "own_lower") (own_module name) wire 0;
+    let _    := run dir (append_bytes dir "lower_owned") (own_module name) wire 0;
     let txt  := load wire;
     let _    := require (count_of txt "\"memory\"" 0 0 = 0)
       (append_bytes "promoted module must omit memory: " name);
@@ -343,7 +364,7 @@ let must_promote : bytes -> bytes -> u32 :=
 let must_keep_memory : bytes -> bytes -> u32 :=
   | dir name -> (
     let wire := append_bytes dir "mem.json";
-    let _    := run dir (append_bytes dir "own_lower") (own_module name) wire 0;
+    let _    := run dir (append_bytes dir "lower_owned") (own_module name) wire 0;
     let txt  := load wire;
     require (0 < count_of txt "\"memory\"" 0 0)
       (append_bytes "escaping/memory module must keep memory: " name)
@@ -352,7 +373,7 @@ let must_keep_memory : bytes -> bytes -> u32 :=
 let diff_ptr_export : bytes -> bytes -> bytes -> bytes -> u32 :=
   | dir name req want -> (
     let wire := append_bytes dir "ptr.json";
-    let _    := run dir (append_bytes dir "own_lower") (own_module name) wire 0;
+    let _    := run dir (append_bytes dir "lower_owned") (own_module name) wire 0;
     observe_file dir (append_bytes dir "run") (with_request dir req wire) 0 want
   )
 
@@ -389,7 +410,7 @@ let check_wasm_lowered : bytes -> u32 :=
 let wasm_one : bytes -> bytes -> bytes -> bytes -> u32 :=
   | dir name req want -> (
     let wire := append_bytes dir "wasm-in.json";
-    let _    := run dir (append_bytes dir "own_lower") (own_module name) wire 0;
+    let _    := run dir (append_bytes dir "lower_owned") (own_module name) wire 0;
     let _    := compiled dir wire;
     must_answer dir req want
   )
@@ -417,7 +438,7 @@ let check_native_lowered : bytes -> u32 :=
 let native_one : bytes -> bytes -> bytes -> u32 -> u32 :=
   | dir name req want_status -> (
     let wire := append_bytes dir "nat-in.json";
-    let _    := run dir (append_bytes dir "own_lower") (own_module name) wire 0;
+    let _    := run dir (append_bytes dir "lower_owned") (own_module name) wire 0;
     let mod  := wrap_module dir wire req;
     let exe  := append_bytes dir "native-bin";
     let _    := run dir (append_bytes dir "program") mod exe 0;
@@ -498,6 +519,33 @@ let expect_trap : bytes -> bytes -> bytes -> bytes -> u32 :=
   | dir exe name req -> (
     let input := own_module name |> with_request dir req;
     observe_file dir exe input 0 "trap\n"
+  )
+
+// Without any of these steps the lowerer makes another module of the drawn one with that
+// number: a value in place of a slot keeps the bits of its width, a slot that is read with
+// two widths or whose address is used stays in memory, and one of several blocks goes along
+// the edges.
+let check_lowerers : bytes -> u32 :=
+  | dir -> (
+    let _ := wrong_lowerer dir 6
+      "| 0 -> const b 255   |> two b and value" "| 0 -> value";
+    let _ := wrong_lowerer dir 1
+      "| _                           -> set_status b k in_memory"
+      "| _                           -> used_in b k n";
+    let _ := wrong_lowerer dir 2
+      "| 151 -> escape_from b (at + 2) next" "| 151 -> 0";
+    let _ := wrong_lowerer dir 0
+      "| false -> set_status b k in_blocks" "| false -> set_status b k in_block";
+    show "4 mistakes in the lowerer of owned memory were noticed\n"
+  )
+
+let wrong_lowerer : bytes -> u32 -> bytes -> bytes -> u32 :=
+  | dir seed old neu -> (
+    let unit := write_edited dir "lower_owned.lyr" old neu "bad_lower";
+    let _    := compile_wide dir unit "bad_lower";
+    match lowers_alike dir "bad_lower" seed with
+      | true  -> require false old
+      | false -> 0
   )
 
 // Mutant 1: disabling linear double-use refusal lets f2_01_refuse slip past F3

@@ -10,8 +10,9 @@ It holds them to the rules of the [graph](README.md#refusals), to those below an
 [rules of ownership](../.x/spec/memory.md). A fault gets its `P`, `G` or `F` code.
 [`convert`](wire.md#the-way-back) does the same and then writes the module in the other
 format, and [`coda_dis`](dis.md#owned-memory) and [`coda_asm`](asm.md#owned-memory) print
-and read its text. [`evaluate`](#in-the-interpreter) runs one. Every other tool still answers
-`unsupported profile` at the end of a module with F2. That is no verdict.
+and read its text. [`evaluate`](#in-the-interpreter) runs one, and
+[`lower`](../ownership/README.md#lowered-to-flat-memory) makes one without owned memory of it.
+Every other tool still answers `unsupported profile` at the end of a module with F2. That is no verdict.
 
 ## Rules of the graph
 

@@ -1,9 +1,9 @@
 # F2 owned-memory verification, evaluation and lowering suite
 
 [Suite 82](replay.lyr) checks the standalone F2 owned-memory verifier
-([`//coda/ownership:verify`](../../../../coda/ownership/README.md)), its Wire v1
-lowerer (`//coda/ownership:lower`), and the verifier and
-[interpreter](../../../../coda/graph/owned.md#in-the-interpreter) of the graph
+([`//coda/ownership:verify`](../../../../coda/ownership/README.md)) and the verifier,
+the [interpreter](../../../../coda/graph/owned.md#in-the-interpreter) of the graph and the
+[lowerer](../../../../coda/ownership/README.md#lowered-to-flat-memory)
 against all fifteen scenarios `F2.01` through `F2.15` of
 [coda/.x/tests/ownership.md](../../../../coda/.x/tests/ownership.md), plus
 execution, OOM, charge, bridge, slot-promotion, heap-reuse and trap controls.
@@ -100,6 +100,11 @@ that it has. The graph judges the module with the imports. An accepted one runs 
 in their place that end each object whose owner they keep. Without any one of the rules for
 [imports](../../../../coda/graph/owned.md#imports) that name an object, some of the 1100
 modules trap. The standalone verifier is not held to these, since it accepts such ones.
+
+[draw_slots.lyr](draw_slots.lyr) writes 240 modules for the lowerer, whose slots go through a
+loop, a branch and an `invoke`. In a third of them each slot can become a value, in another
+one some can, and the rest needs a frame. A module and what it is lowered to have to write
+and return the same. Four mistakes in the lowerer show in one of these each.
 
 The suite also confirms that `//coda/graph:evaluate` refuses invalid F2
 modules before executing them, runs a bypassed-verifier mutant (`eval_unchecked`)

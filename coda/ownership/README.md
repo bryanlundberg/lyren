@@ -1,6 +1,7 @@
 # Coda F2 owned-memory verifier and lowerer
 
-Standalone verifier (`verify`) and Wire v1 lowerer (`lower`) for the proposed F2 owned-memory profile defined in
+`lower` makes a module [without owned memory](#lowered-to-flat-memory). Beside it stands a
+standalone verifier (`verify`) for the proposed F2 owned-memory profile defined in
 [ownership.md](../.x/spec/ownership.md), [memory.md](../.x/spec/memory.md),
 [instructions.md](../.x/spec/instructions.md#6-owned-memory) and
 [types.md](../.x/spec/types.md#31-grants-in-a-type).
@@ -13,10 +14,7 @@ formats and stricter where this one accepts what is wrong. `evaluate`
 
 ```sh
 lyr build //coda/ownership:verify --profile release
-lyr build //coda/ownership:lower --profile release
 .work/release/coda+ownership/verify < tests/compiler/coda/ownership/modules/f2_01_accept.json
-.work/release/coda+ownership/lower < tests/compiler/coda/ownership/modules/f2_01_accept.json | \
-  .work/release/coda+graph/verify
 ```
 
 A valid module exits `verify` with status `0` and silent stdout. A refused
@@ -42,7 +40,7 @@ module prints one diagnostic line on stdout and exits with status `1`:
 | `F17` | Externally visible event order (`write`, `read`, calls, `alloc`, `free`, `check`/`trap`) not preserved across a `before`/`after` transformation pair |
 
 Some correct modules are beyond these rules. They get `unsupported profile` and exit status
-`1`, also from `lower`, since nobody has shown that they are safe:
+`1`, since nobody has shown that they are safe:
 
 - an input of a block that gets another object or another offset from another edge,
 - a second edge into a block from an `alloc` or an `invoke` that brings a pointer,
@@ -63,31 +61,40 @@ Both `before` and `after` are verified in full as F2 modules, exports are
 matched, and per-function observable event sequences are compared in program
 order.
 
-## Wire v1 lowerer (`//coda/ownership:lower`)
+## Lowered to flat memory
 
-`lower` reads a single F2 module JSON from stdin, verifies it in full via
-`rules.module b 0` (refusing invalid modules with their exact `P`/`G`/`F`
-diagnostic and exit status `1`, or transformation pairs with `unsupported pair`
-and imports with `unsupported imports`), and emits valid Coda Wire v1 JSON on
-stdout:
+`lower` takes a module of F2 in either format, refuses it as
+[`verify`](../graph/owned.md) of the graph does, and writes one of Wire v1 without owned
+memory, which every tool reads:
 
-- **Zero-cost linear erasure**: erases every `state` and `own` parameter,
-  result and block/edge operand and drops `split`/`merge` completely, densely
-  renumbering SSA values in dominance order.
-- **Non-escaping scalar `slot` promotion (mem2reg)**: promotes dead,
-  single-block and loop/diamond multi-block non-escaping `slot`s accessed at a
-  uniform scalar width (`i8`/`i16`/`i32`/`i64`/`f32`/`f64`, with width masking
-  for `i8`/`i16`) directly into SSA values and block arguments. Modules whose
-  slots all promote away omit `"memory"` completely.
-- **Owned-memory flat-memory lowering**: non-promoted `slot`s lower to fixed
-  frame offsets allocated once in block 0 via `f2_rt_frame_enter` and reclaimed
-  on `return`/`return_as`/`tail`. `alloc`/`free` lower to a free-list + bump
-  heap allocator (`f2_rt_alloc`/`f2_rt_free`) above any existing flat memory,
-  branching cleanly to the `alloc` OOM edge on shortage and guarding original
-  flat-memory operations against reaching runtime pages.
-- **Multi-outcome lowering**: `["or", ...]` functions, `return_as`, `invoke`
-  and `tail` lower to `(i32 outcome_tag, <per-type pooled result slots...>)`
-  plus `switch` on `outcome_tag`.
+```sh
+lyr build //coda/ownership:lower --profile release
+.work/release/coda+ownership/lower < tests/compiler/coda/ownership/modules/f2_01_accept.json
+```
+
+| Here | There |
+| --- | --- |
+| A state or an owner, `split`, `merge`, `share`, `unshare` | Nothing |
+| A pointer | An i32 |
+| A `slot` that every access uses with one width, and whose pointer goes nowhere else | A value, which other blocks get along their edges |
+| Any other `slot` | Bytes in the frame that the function takes at its entry and gives back in front of `return`, `return_as` and `tail` |
+| `alloc` and `free` | Calls of a small allocator |
+| Several outcomes | The number of the outcome, then room for the values of any |
+| `invoke` | A `call` and a `switch` over that number |
+
+- What frames and `alloc` need stands in two pages behind those of the module: 65,504 bytes
+  for all frames, and 64 KiB for the heap. A frame without room traps, and `alloc` takes its
+  other edge then. A later `alloc` takes the first object of `free` that is
+  large enough, as a whole.
+- The module itself must not reach these pages, so each of its own accesses gets a check
+  against the end of its memory if they are there.
+- An export with a pointer gets an address from its caller, who has to keep what the types say.
+- A slot becomes a value only if no block gets more than 128 inputs of it and no function more
+  than 4,096. A function has at most 512 slots.
+- What the lowered module needs of the limits is found out first. So the tool writes a whole
+  module or `unsupported size` alone.
+- Imports, start data, references, vectors, features, atomic accesses and threads have no
+  rule here yet. A module with one gets an `unsupported` answer.
 
 ## Files
 
@@ -102,9 +109,11 @@ stdout:
 | [objects.lyr](objects.lyr), [grants.lyr](grants.lyr), [loans.lyr](loans.lyr) | Objects, generations, grant sets, `split`/`merge`, access checks and call loans |
 | [paths.lyr](paths.lyr), [endings.lyr](endings.lyr), [rules.lyr](rules.lyr) | Linear token availability, CFG joins/loops, branch facts, endings and instruction rules |
 | [events.lyr](events.lyr) | Observable event extraction and comparison for transformation pairs (`F2.15`) |
-| [lower_plan.lyr](lower_plan.lyr), [lower_rt.lyr](lower_rt.lyr) | Slot promotion analysis, frame layout, outcome pooling and Wire v1 runtime helpers |
-| [lower_inst.lyr](lower_inst.lyr), [lower_end.lyr](lower_end.lyr), [lower_emit.lyr](lower_emit.lyr) | F2 instruction, ending and top-level Wire v1 JSON lowering |
-| [verify_main.lyr](verify_main.lyr), [lower_main.lyr](lower_main.lyr) | `//coda/ownership:verify` and `lower` entry points |
+| [lower_module.lyr](lower_module.lyr), [lower_code.lyr](lower_code.lyr), [lower_ends.lyr](lower_ends.lyr) | The passes over a module that is lowered, its instructions and its endings |
+| [lower_plan.lyr](lower_plan.lyr), [lower_runtime.lyr](lower_runtime.lyr) | Which slots become values, and the functions for frames and the heap |
+| [lower_out.lyr](lower_out.lyr), [lower_space.lyr](lower_space.lyr) | What the lowerer writes, and where its tables stand |
+| [lower_main.lyr](lower_main.lyr) | The entry point of `//coda/ownership:lower` |
+| [verify_main.lyr](verify_main.lyr) | The entry point of `//coda/ownership:verify` |
 
 See [Suite 82](../../tests/compiler/coda/ownership/README.md) for all 15
 `F2.01`–`F2.15` scenarios, runtime evaluation, lowering and mutant controls.

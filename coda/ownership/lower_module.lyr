@@ -1,0 +1,422 @@
+// Write a verified module with owned memory as one of Wire v1 without any. Three passes go
+// over its functions: one to find out what the module needs, a quiet one that lowers it, so
+// that a limit is met before anything is written, and the last one.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes, get, put, size)
+let env.package.graph.places
+
+let env.package.graph.cells
+
+let env.package.graph.words
+
+let env.package.graph.text
+
+let env.package.graph.names
+
+let env.package.graph.code
+
+let env.package.graph.flow
+
+let env.package.graph.imports
+
+let env.package.graph.signatures
+
+let env.package.graph.owned_check
+
+let env.package.graph.owned_types
+
+let env.package.ownership.lower_space
+
+let env.package.ownership.lower_plan
+
+let env.package.ownership.lower_out
+
+let env.package.ownership.lower_out.(
+  char, close, const, decimal, fresh, helper, more, name, open, say, separate,
+  take_cells, type
+)
+
+let env.package.ownership.lower_code
+
+let env.package.ownership.lower_ends
+
+let env.package.ownership.lower_runtime
+
+// The grants of the types are counted again with each pass.
+let {pub} module : bytes -> u32 -> u32 :=
+  | b grants_left -> (
+    let _   := must_know b;
+    let _   := put (b, lower_space.quiet, 1);
+    let own := cells.load4 b places.memory;
+    let _   := cells.store4 b lower_space.own_pages   own;
+    let _   := cells.store4 b lower_space.needs_frame 0;
+    let _   := cells.store4 b lower_space.needs_heap  0;
+    let _   := cells.store4 b lower_space.needs_pages 0;
+    let _   := cells.store4 b places.grants_left      grants_left;
+    let _   := survey b (imports.stop b);
+    let _   := cells.store4 b lower_space.all_pages (pages b own);
+    let _   := free_suffix b 0 |> cells.store4 b lower_space.suffix;
+    let _   := cells.store4 b places.grants_left grants_left;
+    let _   := cells.store4 b lower_space.taken  0;
+    let _   := written b;
+    let _   := put (b, lower_space.quiet, 0);
+    let _   := cells.store4 b places.grants_left grants_left;
+    let _   := cells.store4 b lower_space.taken  0;
+    written b
+  )
+
+let must_know : bytes -> u32 :=
+  | b -> (
+    let _ := match imports.count b with
+      | 0 -> 0
+      | _ -> text.stop "unsupported imports";
+    let _ := match cells.load4 b places.data_size with
+      | 0 -> 0
+      | _ -> text.stop "unsupported data";
+    let _ := match get (b, places.vectors) with
+      | 0 -> 0
+      | _ -> text.stop "unsupported vector";
+    match signatures.has_any b with
+      | false -> 0
+      | true  -> text.stop "unsupported type"
+  )
+
+// The runtime has two pages behind those of the module. Without it a module that names
+// memory has at least one.
+let pages : bytes -> u32 -> u32 :=
+  | b own -> match lower_space.needs_runtime b with
+    | true  -> match own < most_pages with
+      | true  -> own + 2
+      | false -> text.stop "unsupported size"
+    | false -> match own with
+      | 0 -> match cells.load4 b lower_space.needs_pages with
+        | 0 -> 0
+        | _ -> 1
+      | _ -> own
+
+let most_pages := 65534
+
+// Make the tables of a function and return the place behind it. The module is verified, so
+// this finds nothing to refuse.
+let look : bytes -> u32 -> u32 :=
+  | b f -> (
+    let next := owned_check.in_graph b f;
+    let _    := cells.load b places.value_count
+      |> lower_plan.function b (code.blocks b f |> cells.load b);
+    next
+  )
+
+let survey : bytes -> u32 -> u32 :=
+  | b f -> match f with
+    | _ when f = cells.load4 b places.code_end -> 0
+    | _ -> (
+      let next := look b f;
+      let _    := match owned_types.outcomes_of b (code.results b f) with
+        | 0 -> 0
+        | _ -> (
+          let _ := code.results b f |> lower_plan.rooms b;
+          0
+        );
+      let _ := match cells.load b f |> names.needs b with
+        | 0 -> 0
+        | _ -> text.stop "unsupported feature";
+      let _ := match cells.load4 b lower_space.has_frame with
+        | 0 -> 0
+        | _ -> cells.store4 b lower_space.needs_frame 1;
+      let _ := code.blocks b f |> cells.load b |> needs b 0;
+      survey b next
+    )
+
+let needs : bytes -> u32 -> u32 -> u32 :=
+  | b n count -> match n with
+    | _ when n = count -> 0
+    | _ -> (
+      let end := flow.ending b n;
+      let _   := flow.start b n |> code.after_list b |> needs_in b end;
+      let _   := match code.operation b end with
+        | 156 -> cells.store4 b lower_space.needs_heap 1
+        | 159 -> lower_code.unknown 0
+        | 64  -> lower_code.unknown 0
+        | _   -> 0;
+      needs b (n + 1) count
+    )
+
+// Each instruction that lowers to an access of the memory needs a page, even if it stands
+// where nothing comes.
+let needs_in : bytes -> u32 -> u32 -> u32 :=
+  | b end at -> match at with
+    | _ when at = end -> 0
+    | _ -> (
+      let _ := lower_code.must_know b at;
+      let _ := match code.operation b at with
+        | 148 -> page_for b at
+        | 149 -> page_for b at
+        | _ when code.operation b at - 150 < 4 ->
+          cells.store4 b lower_space.needs_pages 1
+        | _                                    -> 0;
+      code.after b at |> needs_in b end
+    )
+
+let page_for : bytes -> u32 -> u32 :=
+  | b at -> match cells.load b (at + 6) |> lower_code.kept_slot b with
+    | 0 -> cells.store4 b lower_space.needs_pages 1
+    | _ -> 0
+
+// The first number that makes no name of the runtime one of the module.
+let free_suffix : bytes -> u32 -> u32 :=
+  | b n -> match is_used b n "owned_frame_enter" with
+    | true  -> free_suffix b (n + 1)
+    | false -> match is_used b n "owned_alloc" with
+      | true  -> free_suffix b (n + 1)
+      | false -> match is_used b n "owned_free" with
+        | true  -> free_suffix b (n + 1)
+        | false -> n
+
+let is_used : bytes -> u32 -> bytes -> bool :=
+  | b n stem -> (
+    let end := letters b stem 0 places.string;
+    let _   := match n with
+      | 0 -> put (b, end, 0)
+      | _ -> (
+        let _    := put (b, end, 95);
+        let last := digits b (end + 1) n;
+        put (b, last, 0)
+      );
+    is_name b 0 (names.count b)
+  )
+
+// Write letters and digits and return the place behind them.
+let letters : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b stem i at -> match i with
+    | _ when i = size stem -> at
+    | _ -> (
+      let _ := put (b, at, get (stem, i));
+      letters b stem (i + 1) (at + 1)
+    )
+
+let digits : bytes -> u32 -> u32 -> u32 :=
+  | b at n -> (
+    let last := match n < 10 with
+      | true  -> at
+      | false -> digits b at (n / 10);
+    let _ := put (b, last, 48 + n % 10);
+    last + 1
+  )
+
+let is_name : bytes -> u32 -> u32 -> bool :=
+  | b k count -> match k with
+    | _ when k = count -> false
+    | _ when cells.is_same b (names.spelling b k) places.string -> true
+    | _ -> is_name b (k + 1) count
+
+let written : bytes -> u32 :=
+  | b -> (
+    let _ := say b "{\"version\":1";
+    let _ := match cells.load4 b lower_space.all_pages with
+      | 0 -> 0
+      | n -> (
+        let _ := say b ",\"memory\":";
+        decimal b n
+      );
+    let _ := match cells.load4 b places.room with
+      | 0 -> 0
+      | n -> (
+        let _ := say b ",\"room\":";
+        decimal b n
+      );
+    let _ := say b ",\"exports\":[";
+    let _ := cells.load b places.export_count |> exports b 0;
+    let _ := say b "],\"functions\":[";
+    let _ := functions b (imports.stop b) 0;
+    let _ := lower_runtime.functions b;
+    say b "\n]}\n"
+  )
+
+let exports : bytes -> u32 -> u32 -> u32 :=
+  | b k count -> match k with
+    | _ when k = count -> 0
+    | _ -> (
+      let _ := separate b k;
+      let _ := names.exported b k |> name b;
+      exports b (k + 1) count
+    )
+
+let line : bytes -> u32 -> u32 :=
+  | b depth -> (
+    let _ := char b 10;
+    indent b depth
+  )
+
+let indent : bytes -> u32 -> u32 :=
+  | b depth -> match depth with
+    | 0 -> 0
+    | _ -> (
+      let _ := char b 32;
+      let _ := char b 32;
+      indent b (depth - 1)
+    )
+
+// `"KEY":[` in front of a list.
+let open_list : bytes -> u32 -> u32 :=
+  | b key -> (
+    let _ := lower_out.word b key;
+    let _ := char b 58;
+    char b 91
+  )
+
+let functions : bytes -> u32 -> u32 -> u32 :=
+  | b f k -> match f with
+    | _ when f = cells.load4 b places.code_end -> 0
+    | _ -> (
+      let next  := look b f;
+      let _     := cells.store4 b lower_space.next_value 0;
+      let count := code.blocks b f |> cells.load b;
+      let _     := cells.store4 b lower_space.taken_here (32 * count);
+      let _     := separate b k;
+      let _     := line b 1;
+      let _     := char b 123;
+      let _     := lower_out.word b words.name;
+      let _     := char b 58;
+      let _     := cells.load b f |> name b;
+      let _     := char b 44;
+      let _     := open_list b words.results;
+      let _     := code.results b f |> results b;
+      let _     := char b 93;
+      let _     := char b 44;
+      let _     := open_list b words.blocks;
+      let _     := blocks b f 0 count;
+      let _     := line b 2;
+      let _     := char b 93;
+      let _     := char b 125;
+      let _     := fits b;
+      functions b next (k + 1)
+    )
+
+// All functions together have to fit into a reader, too. The runtime takes less than
+// `spare` bytes.
+let spare := 4096
+
+let fits : bytes -> u32 :=
+  | b -> (
+    let n := cells.load4 b lower_space.taken + cells.load4 b lower_space.taken_here;
+    let _ := cells.store4 b lower_space.taken n;
+    match n < places.code_stop - places.code - spare with
+      | true  -> 0
+      | false -> text.stop "unsupported size"
+  )
+
+let results : bytes -> u32 -> u32 :=
+  | b list -> match owned_types.outcomes_of b list with
+    | 0 -> types b (list + 2) (code.after_list b list) 0
+    | _ -> (
+      let (x, y, z, end) := lower_plan.rooms b list;
+      let _ := type b 0;
+      let _ := repeated b 0 (x - 1);
+      let _ := repeated b 1 (y - x);
+      let _ := repeated b 2 (z - y);
+      repeated b 3 (end - z)
+    )
+
+let repeated : bytes -> u32 -> u32 -> u32 :=
+  | b kind left -> match left with
+    | 0 -> 0
+    | _ -> (
+      let _ := char b 44;
+      let _ := type b kind;
+      repeated b kind (left - 1)
+    )
+
+// The types of a list that are something, and how many they are.
+let types : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b at end k -> match at with
+    | _ when at = end -> k
+    | _ when cells.load b at |> lower_plan.is_nothing b -> types b (at + 2) end k
+    | _ -> (
+      let _ := separate b k;
+      let _ := cells.load b at |> lower_plan.lowered b |> type b;
+      types b (at + 2) end (k + 1)
+    )
+
+let blocks : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b f n count -> match n with
+    | _ when n = count -> 0
+    | _ -> (
+      let _ := separate b n;
+      let _ := line b 2;
+      let _ := char b 123;
+      let _ := block b f n;
+      let _ := char b 125;
+      blocks b f (n + 1) count
+    )
+
+let block : bytes -> u32 -> u32 -> u32 :=
+  | b f n -> (
+    let list  := flow.start b n;
+    let begin := code.after_list b list;
+    let v     := flow.first_value b n;
+    let _     := open_list b words.args;
+    let _     := take_cells b (2 * cells.load b list);
+    let k     := types b (list + 2) begin 0;
+    let _     := inputs b (list + 2) begin v;
+    let _     := kept b n 0 (cells.load4 b lower_space.slot_count) k;
+    let _     := char b 93;
+    let _     := char b 44;
+    let _     := open_list b words.body;
+    let _     := cells.store4 b lower_space.body_count 0;
+    let _     := match n with
+      | 0 -> enter b
+      | _ -> 0;
+    let _ := body b n begin (flow.ending b n) (v + cells.load b list);
+    flow.ending b n |> lower_ends.ending b f n
+  )
+
+let inputs : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b at end v -> match at with
+    | _ when at = end -> 0
+    | _ -> (
+      let _ := match cells.load b at |> lower_plan.is_nothing b with
+        | true  -> lower_space.set_value b v lower_space.nothing
+        | false -> fresh b |> lower_space.set_value b v;
+      inputs b (at + 2) end (v + 1)
+    )
+
+// A block gets the bytes of the slots that stay values behind its own inputs.
+let kept : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b n k count so_far -> match k with
+    | _ when k = count -> 0
+    | _ -> match lower_plan.is_handed b k n with
+      | false -> kept b n (k + 1) count so_far
+      | true  -> (
+        let _ := take_cells b 2;
+        let _ := separate b so_far;
+        let _ := lower_plan.width b k |> lower_plan.width_type |> type b;
+        let _ := fresh b |> lower_plan.set_current b k;
+        kept b n (k + 1) count (so_far + 1)
+      )
+
+// The runtime gives the old top of the frames and the place of the new one.
+let enter : bytes -> u32 :=
+  | b -> match cells.load4 b lower_space.has_frame with
+    | 0 -> 0
+    | _ -> (
+      let extent := cells.load4 b lower_space.frame_size  |> const b;
+      let align  := cells.load4 b lower_space.frame_align |> const b;
+      let _      := open b 21;
+      let _      := char b 44;
+      let _      := helper b "owned_frame_enter";
+      let _      := more b extent;
+      let _      := more b align;
+      let _      := close b;
+      let _      := fresh b |> cells.store4 b lower_space.saved;
+      fresh b |> cells.store4 b lower_space.frame_base
+    )
+
+let body : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b n at end v -> match at with
+    | _ when at = end -> 0
+    | _ -> (
+      let _ := lower_code.instruction b n at v;
+      let (next, behind) := code.step b at v;
+      body b n next end behind
+    )

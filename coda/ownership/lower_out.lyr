@@ -1,0 +1,187 @@
+// What the lowerer writes. The first pass over a module is quiet and only finds out whether
+// the lowered one keeps the limits, so a tool that refuses it has written nothing.
+let env.core.bool.(false, true)
+let env.core.num.(u32)
+let env.s0.io.(write)
+let env.s0.mem.(bytes, get)
+let env.package.graph.places
+
+let env.package.graph.cells
+
+let env.package.graph.text
+
+let env.package.graph.words
+
+let env.package.graph.names
+
+let env.package.graph.vocabulary
+
+let env.package.ownership.lower_space
+
+let {pub} char : bytes -> u32 -> u32 :=
+  | b c -> match get (b, lower_space.quiet) with
+    | 0 -> write c
+    | _ -> 0
+
+let {pub} decimal : bytes -> u32 -> u32 :=
+  | b n -> match get (b, lower_space.quiet) with
+    | 0 -> text.decimal n
+    | _ -> 0
+
+let {pub} signed : bytes -> u32 -> u32 :=
+  | b n -> match n < 2147483648 with
+    | true  -> decimal b n
+    | false -> (
+      let _ := char b 45;
+      decimal b (0 - n)
+    )
+
+// A literal takes memory each time, so only what stands once in a module comes this way.
+let {pub} say : bytes -> bytes -> u32 :=
+  | b letters -> match get (b, lower_space.quiet) with
+    | 0 -> text.show letters
+    | _ -> 0
+
+let {pub} word : bytes -> u32 -> u32 :=
+  | b n -> match get (b, lower_space.quiet) with
+    | 0 -> (
+      let _ := write 34;
+      let _ := vocabulary.print b n;
+      write 34
+    )
+    | _ -> 0
+
+let {pub} type : bytes -> u32 -> u32 :=
+  | b n -> word b (words.first_type + n)
+
+let {pub} name : bytes -> u32 -> u32 :=
+  | b n -> match get (b, lower_space.quiet) with
+    | 0 -> (
+      let _ := write 34;
+      let _ := names.print b n;
+      write 34
+    )
+    | _ -> 0
+
+// A comma, except in front of the first item.
+let {pub} separate : bytes -> u32 -> u32 :=
+  | b k -> match k with
+    | 0 -> 0
+    | _ -> char b 44
+
+let {pub} more : bytes -> u32 -> u32 :=
+  | b n -> (
+    let _ := char b 44;
+    decimal b n
+  )
+
+// The name of a function of the runtime. No other function of the module has it.
+let {pub} helper : bytes -> bytes -> u32 :=
+  | b stem -> (
+    let n := cells.load4 b lower_space.suffix;
+    let _ := char b 34;
+    let _ := say b stem;
+    let _ := match n with
+      | 0 -> 0
+      | _ -> (
+        let _ := char b 95;
+        decimal b n
+      );
+    char b 34
+  )
+
+// Take room for the cells of a reader. A function has as much of it as places.lyr says.
+let {pub} take_cells : bytes -> u32 -> u32 :=
+  | b more_bytes -> (
+    let n := cells.load4 b lower_space.taken_here + more_bytes;
+    let _ := match n < places.function_room with
+      | true  -> 0
+      | false -> text.stop "unsupported size";
+    cells.store4 b lower_space.taken_here n
+  )
+
+// Begin an instruction of the body with its word.
+let {pub} open : bytes -> u32 -> u32 :=
+  | b op -> (
+    let count := cells.load4 b lower_space.body_count;
+    let _     := match count < places.length_room with
+      | true  -> 0
+      | false -> text.stop "unsupported size";
+    let _ := cells.store4 b lower_space.body_count (count + 1);
+    let _ := take_cells b 10;
+    let _ := separate b count;
+    let _ := char b 91;
+    word b op
+  )
+
+let {pub} close : bytes -> u32 :=
+  | b -> char b 93
+
+// The number of the next value of the lowered function.
+let {pub} fresh : bytes -> u32 :=
+  | b -> (
+    let v := cells.load4 b lower_space.next_value;
+    let _ := match v < places.value_room with
+      | true  -> 0
+      | false -> text.stop "unsupported size";
+    let _ := cells.store4 b lower_space.next_value (v + 1);
+    v
+  )
+
+let {pub} const : bytes -> u32 -> u32 :=
+  | b n -> literal b 0 n 0
+
+// A literal of a type, whose high half is for i64 and f64.
+let {pub} literal : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b kind low high -> (
+    let _ := open b words.const;
+    let _ := char b 44;
+    let _ := type b kind;
+    let _ := char b 44;
+    let _ := signed b low;
+    let _ := match words.is_wide kind with
+      | false -> 0
+      | true  -> (
+        let _ := char b 44;
+        signed b high
+      );
+    let _ := close b;
+    fresh b
+  )
+
+// Do an operation with one, two or three values. The first two give the new value.
+let {pub} one : bytes -> u32 -> u32 -> u32 :=
+  | b op x -> (
+    let _ := act b op x;
+    fresh b
+  )
+
+let {pub} two : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b op x y -> (
+    let _ := act_two b op x y;
+    fresh b
+  )
+
+let {pub} act : bytes -> u32 -> u32 -> u32 :=
+  | b op x -> (
+    let _ := open b op;
+    let _ := more b x;
+    close b
+  )
+
+let {pub} act_two : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b op x y -> (
+    let _ := open b op;
+    let _ := more b x;
+    let _ := more b y;
+    close b
+  )
+
+let {pub} act_three : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b op x y z -> (
+    let _ := open b op;
+    let _ := more b x;
+    let _ := more b y;
+    let _ := more b z;
+    close b
+  )

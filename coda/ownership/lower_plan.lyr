@@ -1,661 +1,379 @@
-// Slot promotion analysis, frame layout, multi-outcome result pooling and
-// module-level runtime planning for F2-to-Wire-v1 lowering.
+// What becomes of the slots of a function: the ones that every access uses whole and alone
+// are values of the lowered function, and the others get a place in its frame.
 let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
-let env.s0.mem.(bytes, get, put, size)
-let env.package.ownership.places
+let env.s0.mem.(bytes, get, put)
+let env.package.graph.places
 
-let env.package.ownership.cells
+let env.package.graph.cells
 
-let env.package.ownership.words
+let env.package.graph.text
 
-let env.package.ownership.text
+let env.package.graph.code
 
-let env.package.ownership.names
+let env.package.graph.flow
 
-let env.package.ownership.types
+let env.package.graph.owned_types
 
-let env.package.ownership.code
+let env.package.ownership.lower_space
 
-let env.package.ownership.flow
+// The status of a slot: nobody reads or writes it, only its own block does, others do too,
+// or it has to be in memory.
+let unused          := 0
 
-let env.package.ownership.check
+let {pub} in_block  := 1
 
-// Scratch arena addresses (reusing verifier-only region 3100000..3500000).
-let {pub} slot_table   := 3100000
+let {pub} in_blocks := 2
 
-let {pub} slot_room    := 512
+let {pub} in_memory := 3
 
-let {pub} val_slot_tab := 3200000
+let no_width        := 255
 
-let {pub} val_map_tab  := 3250000
+let most_inputs     := 128
 
-let {pub} blk_arg_cnt  := 3300000
+let row : u32 -> u32 :=
+  | k -> lower_space.slots + 24 * k
 
-let {pub} ret_pool_tab := 3320000
+let {pub} block : bytes -> u32 -> u32 :=
+  | b k -> cells.load b (row k + 2)
 
-// Module-level plan header (3350000..3350064).
-let {pub} p_orig_pages := 3350000
+let {pub} status : bytes -> u32 -> u32 :=
+  | b k -> get (b, row k + 12)
 
-let {pub} p_out_pages  := 3350004
+let {pub} width : bytes -> u32 -> u32 :=
+  | b k -> get (b, row k + 13)
 
-let {pub} p_rt_base    := 3350008
+let {pub} place : bytes -> u32 -> u32 :=
+  | b k -> cells.load4 b (row k + 16)
 
-let {pub} p_need_frame := 3350012
+// The value that the bytes of a slot have here, if it is none in memory.
+let {pub} current : bytes -> u32 -> u32 :=
+  | b k -> cells.load4 b (row k + 20)
 
-let {pub} p_need_alloc := 3350016
+let {pub} set_current : bytes -> u32 -> u32 -> u32 :=
+  | b k v -> cells.store4 b (row k + 20) v
 
-let {pub} p_need_mem   := 3350020
+let set_status : bytes -> u32 -> u32 -> u32 :=
+  | b k n -> put (b, row k + 12, n)
 
-let {pub} p_rt_suffix  := 3350024
+// The number of the slot whose pointer a value is, plus one, or 0. A block that gets such
+// a pointer has another value for it.
+let {pub} slot_of : bytes -> u32 -> u32 :=
+  | b v -> cells.load b (lower_space.slot_of + 2 * v)
 
-// Per-function plan header (3350100..3350164).
-let {pub} f_slot_count  := 3350100
+// Whether an owner or a state, which are nothing in a lowered module.
+let {pub} is_nothing : bytes -> u32 -> bool :=
+  | b type -> owned_types.family b type - owned_types.owner < 2
 
-let {pub} f_frame_size  := 3350104
+// The type in the lowered module, where a pointer is an i32.
+let {pub} lowered : bytes -> u32 -> u32 :=
+  | b type -> match owned_types.is_one type with
+    | true  -> 0
+    | false -> type
 
-let {pub} f_frame_align := 3350108
+// The type of the bytes of a width.
+let {pub} width_type : u32 -> u32 :=
+  | n -> match n with
+    | _ when n < 3 -> 0
+    | _            -> n - 2
 
-let {pub} f_has_frame   := 3350112
+// The list of types of outcome k of a function or an `invoke`.
+let {pub} outcome : bytes -> u32 -> u32 -> u32 :=
+  | b results k -> match owned_types.outcomes_of b results with
+    | 0  -> results
+    | at -> nth_list b (at + 2) k
 
-let {pub} f_saved_sp    := 3350116
+let nth_list : bytes -> u32 -> u32 -> u32 :=
+  | b list k -> match k with
+    | 0 -> list
+    | _ -> nth_list b (code.after_list b list) (k - 1)
 
-let {pub} f_frame_base  := 3350120
-
-let {pub} f_next_val    := 3350124
-
-let {pub} f_body_count  := 3350128
-
-// Slot status codes: 0=dead, 1=single-block, 2=multi-block, 3=non-promoted.
-let {pub} st_dead   := 0
-
-let {pub} st_single := 1
-
-let {pub} st_multi  := 2
-
-let {pub} st_memory := 3
-
-let {pub} no_val    := 65535
-
-let {pub} slot_row : u32 -> u32 :=
-  | k -> slot_table + k * 32
-
-let {pub} slot_ptr_v : bytes -> u32 -> u32 :=
-  | b k -> cells.load b (slot_row k)
-
-let {pub} slot_blk : bytes -> u32 -> u32 :=
-  | b k -> cells.load b (slot_row k + 2)
-
-let {pub} slot_size : bytes -> u32 -> u32 :=
-  | b k -> cells.load4 b (slot_row k + 4)
-
-let {pub} slot_align : bytes -> u32 -> u32 :=
-  | b k -> cells.load4 b (slot_row k + 8)
-
-let {pub} slot_status : bytes -> u32 -> u32 :=
-  | b k -> get (b, slot_row k + 12)
-
-let {pub} slot_width : bytes -> u32 -> u32 :=
-  | b k -> get (b, slot_row k + 13)
-
-let {pub} slot_frame_off : bytes -> u32 -> u32 :=
-  | b k -> cells.load4 b (slot_row k + 16)
-
-let {pub} slot_cur_val : bytes -> u32 -> u32 :=
-  | b k -> cells.load4 b (slot_row k + 20)
-
-let {pub} set_slot_cur : bytes -> u32 -> u32 -> u32 :=
-  | b k v -> cells.store4 b (slot_row k + 20) v
-
-let {pub} val_slot : bytes -> u32 -> u32 :=
-  | b v -> cells.load b (val_slot_tab + v * 2)
-
-let {pub} val_map : bytes -> u32 -> u32 :=
-  | b v -> cells.load b (val_map_tab + v * 2)
-
-let {pub} set_val_map : bytes -> u32 -> u32 -> u32 :=
-  | b v nv -> cells.store b (val_map_tab + v * 2) nv
-
-// Wire v1 scalar type code (0=i32, 1=i64, 2=f32, 3=f64), mapping ptr -> i32.
-let {pub} wire_type : bytes -> u32 -> u32 :=
-  | b t -> (
-    let fam := types.family b t;
-    match fam = types.t_ptr with
-      | true  -> types.t_i32
-      | false -> fam
-  )
-
-// True when a module needs flat bounds guards around original flat-memory ops.
-let {pub} need_flat_guard : bytes -> bool :=
-  | b -> match 0 < cells.load4 b p_orig_pages with
-      | false -> false
-      | true  -> cells.load4 b p_orig_pages < cells.load4 b p_out_pages
-
-// Survey the whole verified module to determine memory pages, runtime helpers
-// and Wire v1 capacity limits before streaming any JSON output.
-let {pub} survey_module : bytes -> u32 :=
-  | b -> (
-    let _ := match cells.load b places.import_count with
-      | 0 -> 0
-      | _ -> text.stop "unsupported imports";
-    let orig := cells.load4 b places.memory;
-    let _    := cells.store4 b p_orig_pages orig;
-    let _    := cells.store4 b p_need_frame 0;
-    let _    := cells.store4 b p_need_alloc 0;
-    let _    := cells.store4 b p_need_mem (match 0 < orig with
-      | true  -> 1
-      | false -> 0);
-    let _  := survey_fns b (cells.load4 b places.functions);
-    let rt := match cells.load4 b p_need_frame + cells.load4 b p_need_alloc with
-      | 0 -> 0
-      | _ -> 1;
-    let pages := compute_pages b orig rt;
-    let _     := cells.store4 b p_out_pages pages;
-    let _     := cells.store4 b p_rt_base (orig * 65536);
-    let suf   := find_rt_suffix b 0;
-    cells.store4 b p_rt_suffix suf
-  )
-
-let compute_pages : bytes -> u32 -> u32 -> u32 :=
-  | b orig rt -> match rt with
-    | 1 -> (
-      let _ := match 65533 < orig with
-        | true  -> text.stop "unsupported memory"
-        | false -> 0;
-      orig + 2
-    )
-    | _ -> match cells.load4 b p_need_mem with
-      | 0 -> 0
-      | _ -> match orig with
-        | 0 -> 1
-        | _ -> orig
-
-let survey_fns : bytes -> u32 -> u32 :=
-  | b fn_at -> match fn_at = cells.load4 b places.code_end with
+// A lowered function gives the number of its outcome and then room for the values of
+// each type that the outcome with most of them needs. Return where the room for i64, f32
+// and f64 begins and where that of f64 ends.
+let {pub} rooms : bytes -> u32 -> (u32, u32, u32, u32) :=
+  | b results -> (
+    let at := owned_types.outcomes_of b results;
+    let (w, x, y, z) := widest b (at + 2) (cells.load b at) 0 0 0 0;
+    let _ := match w + x + y + z < most_inputs with
       | true  -> 0
-      | false -> (
-        let next := check.function b fn_at;
-        let _    := check_outcome_limit b (code.fn_results fn_at);
-        let _    := analyze_fn b fn_at;
-        let _    := scan_fn_needs b;
-        survey_fns b next
-      )
-
-let check_outcome_limit : bytes -> u32 -> u32 :=
-  | b res_at -> match code.outcome_count b res_at with
-    | 0 -> 0
-    | _ -> (
-      let (c0, c1, c2, c3) := outcome_pool b res_at;
-      match 128 < 1 + c0 + c1 + c2 + c3 with
-        | true  -> text.stop "unsupported size"
-        | false -> 0
-    )
-
-// Compute per-type result slot counts (i32, i64, f32, f64) across all outcomes.
-let {pub} outcome_pool : bytes -> u32 -> (u32, u32, u32, u32) :=
-  | b res_at -> (
-    let n := code.outcome_count b res_at;
-    pool_outcomes b res_at 0 n 0 0 0 0
+      | false -> text.stop "unsupported size";
+    (1 + w, 1 + w + x, 1 + w + x + y, 1 + w + x + y + z)
   )
 
-let pool_outcomes :
-  bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> (u32, u32, u32, u32) :=
-  | b res_at k n c0 c1 c2 c3 -> match k = n with
-      | true  -> (c0, c1, c2, c3)
-      | false -> (
-        let list := code.outcome_list b res_at k;
-        let (a0, a1, a2, a3) := count_list_types b (list + 2)
-          (code.after_list b list) 0 0 0 0;
-        pool_outcomes b res_at (k + 1) n (max2 c0 a0) (max2 c1 a1)
-          (max2 c2 a2) (max2 c3 a3)
-      )
+let widest : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> (u32, u32, u32, u32) :=
+  | b list left w x y z -> match left with
+    | 0 -> (w, x, y, z)
+    | _ -> (
+      let next := code.after_list b list;
+      widest b next (left - 1) (count_type b 0 (list + 2) next 0 |> larger w)
+        (count_type b 1 (list + 2) next 0 |> larger x)
+        (count_type b 2 (list + 2) next 0 |> larger y)
+        (count_type b 3 (list + 2) next 0 |> larger z)
+    )
 
-let count_list_types :
-  bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> (u32, u32, u32, u32) :=
-  | b at stop a0 a1 a2 a3 -> match at = stop with
-      | true  -> (a0, a1, a2, a3)
-      | false -> (
-        let t := cells.load b at;
-        match types.is_linear b t with
-          | true  -> count_list_types b (at + 2) stop a0 a1 a2 a3
-          | false -> match wire_type b t with
-            | 0 -> count_list_types b (at + 2) stop (a0 + 1) a1 a2 a3
-            | 1 -> count_list_types b (at + 2) stop a0 (a1 + 1) a2 a3
-            | 2 -> count_list_types b (at + 2) stop a0 a1 (a2 + 1) a3
-            | _ -> count_list_types b (at + 2) stop a0 a1 a2 (a3 + 1)
-      )
-
-let max2 : u32 -> u32 -> u32 :=
+let larger : u32 -> u32 -> u32 :=
   | x y -> match x < y with
     | true  -> y
     | false -> x
 
-// Analyze one function (after check.function has populated flow/homes).
-// Discovers slots, runs escape/width/CFG promotion analysis, and computes frame layout.
-let {pub} analyze_fn : bytes -> u32 -> u32 :=
-  | b fn_at -> (
-    let bc := cells.load b places.block_count;
-    let vc := cells.load b places.value_count;
-    let _  := cells.clear b val_slot_tab (val_slot_tab + vc * 2);
-    let _  := cells.store4 b f_slot_count 0;
-    let _  := collect_slots b 0 bc;
-    let sc := cells.load4 b f_slot_count;
-    let _  := match sc with
+let count_type : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b kind at end sum -> match at with
+    | _ when at = end -> sum
+    | _ when is_nothing b (cells.load b at) -> count_type b kind (at + 2) end sum
+    | _ -> match lowered b (cells.load b at) = kind with
+      | true  -> count_type b kind (at + 2) end (sum + 1)
+      | false -> count_type b kind (at + 2) end sum
+
+// Look at the slots of a function whose blocks and types are known.
+let {pub} function : bytes -> u32 -> u32 -> u32 :=
+  | b count values -> (
+    let _ := cells.store4 b lower_space.slot_count 0;
+    let _ := cells.clear b lower_space.slot_of
+      (lower_space.slot_of + 4 * ((values + 1) / 2));
+    let _     := find_slots b 0 count;
+    let slots := cells.load4 b lower_space.slot_count;
+    let _     := match slots with
       | 0 -> 0
       | _ -> (
-        let _ := classify_slot_uses b 0 bc;
-        finalize_multi_slots b bc sc
+        let _    := uses b 0 count;
+        let _    := count_inputs b 0 count;
+        let left := match all_reached b 0 count with
+          | true  -> most_added
+          | false -> 0;
+        settle b 0 slots count left
       );
-    layout_frame b 0 sc 0 1 0
+    frame b 0 slots 0 1 0
   )
 
-let collect_slots : bytes -> u32 -> u32 -> u32 :=
-  | b blk bc -> match blk = bc with
-    | true  -> 0
-    | false -> (
-      let list  := flow.start b blk;
-      let start := code.after_list b list;
-      let end_a := flow.ending b blk;
-      let v0    := flow.first_val b blk + cells.load b list;
-      let _     := collect_blk_slots b blk start end_a v0;
-      collect_slots b (blk + 1) bc
+let find_slots : bytes -> u32 -> u32 -> u32 :=
+  | b n count -> match n with
+    | _ when n = count -> 0
+    | _ -> (
+      let list := flow.start b n;
+      let _    := flow.first_value b n + cells.load b list
+        |> slots_in b n (code.after_list b list) (flow.ending b n);
+      find_slots b (n + 1) count
     )
 
-let collect_blk_slots : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | b blk at end_a val -> match at = end_a with
-    | true  -> 0
-    | false -> (
-      let op := code.op_of b at;
-      let _  := match op = words.op_slot with
-        | true  -> register_slot b blk at val
-        | false -> 0;
-      let nv := val + inst_def_count b op at;
-      collect_blk_slots b blk (code.after_inst b at) end_a nv
+let slots_in : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b n at end v -> match at with
+    | _ when at = end -> 0
+    | _ -> (
+      let _ := match code.operation b at with
+        | 144 -> note_slot b n at v
+        | _   -> 0;
+      let (next, behind) := code.step b at v;
+      slots_in b n next end behind
     )
 
-let register_slot : bytes -> u32 -> u32 -> u32 -> u32 :=
-  | b blk at val -> (
-    let k := cells.load4 b f_slot_count;
-    match k = slot_room with
-      | true  -> text.stop "unsupported size"
-      | false -> (
-        let r       := slot_row k;
-        let sz      := cells.load4 b (at + 2);
-        let al      := cells.load4 b (at + 6);
-        let _       := cells.store b r val;
-        let _       := cells.store  b (r + 2) blk;
-        let _       := cells.store4 b (r + 4) sz;
-        let _       := cells.store4 b (r + 8) al;
-        let init_st := match flow.rpo b blk with
-          | 0 -> st_memory
-          | _ -> st_dead;
-        let _ := put (b, r + 12, init_st);
-        let _ := put (b, r + 13, 255);
-        let _ := cells.store  b (r + 14) no_val;
-        let _ := cells.store4 b (r + 16) 0;
-        let _ := cells.store4 b (r + 20) 0;
-        let _ := cells.store b (val_slot_tab + val * 2) (k + 1);
-        cells.store4 b f_slot_count (k + 1)
-      )
+let note_slot : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b n at v -> (
+    let k := cells.load4 b lower_space.slot_count;
+    let _ := match k < lower_space.slot_room with
+      | true  -> 0
+      | false -> text.stop "unsupported size";
+    let _ := cells.store b (row k) v;
+    let _ := cells.store b (row k + 2) n;
+    let _ := cells.store4 b (row k + 4) (cells.load4 b (at + 2));
+    let _ := cells.store4 b (row k + 8) (cells.load4 b (at + 6));
+    let _ := put (b, row k + 13, no_width);
+    let _ := match flow.order b n with
+      | 0 -> set_status b k in_memory
+      | _ -> set_status b k unused;
+    let _ := cells.store b (lower_space.slot_of + 2 * v) (k + 1);
+    cells.store4 b lower_space.slot_count (k + 1)
   )
 
-let {pub} inst_def_count : bytes -> u32 -> u32 -> u32 :=
-  | b op at -> match op with
-    | 0  -> 1
-    | 21 -> (
-      let res_at := cells.load b (at + 2) |> code.callee_results b;
-      code.outcome_list b res_at 0 |> cells.load b
-    )
-    | _ when words.is_pair op        -> 1
-    | _ when words.is_single op      -> 1
-    | _ when words.is_flat_action op -> code.flat_given op
-    | _ when words.is_charge op      -> 0
-    | _                              -> owned_def_count op
-
-let owned_def_count : u32 -> u32 :=
-  | op -> match op with
-    | 44 -> 3
-    | 48 -> 2
-    | 54 -> 2
-    | _  -> 1
-
-let classify_slot_uses : bytes -> u32 -> u32 -> u32 :=
-  | b blk bc -> match blk = bc with
-    | true  -> 0
-    | false -> (
-      let start := flow.start b blk |> code.after_list b;
-      let end_a := flow.ending b blk;
-      let _     := scan_blk_uses b blk start end_a;
-      let _     := scan_end_uses b end_a;
-      classify_slot_uses b (blk + 1) bc
+let uses : bytes -> u32 -> u32 -> u32 :=
+  | b n count -> match n with
+    | _ when n = count -> 0
+    | _ -> (
+      let _ := flow.start b n |> code.after_list b |> uses_in b n (flow.ending b n);
+      let _ := flow.ending b n |> last_uses b;
+      uses b (n + 1) count
     )
 
-let scan_blk_uses : bytes -> u32 -> u32 -> u32 -> u32 :=
-  | b blk at end_a -> match at = end_a with
-    | true  -> 0
-    | false -> (
-      let _ := scan_inst_uses b blk at;
-      scan_blk_uses b blk (code.after_inst b at) end_a
+// `load_at` and `store_at` use a slot, and `free` ends it. Whoever else has the pointer
+// needs the address of the slot.
+let uses_in : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b n end at -> match at with
+    | _ when at = end -> 0
+    | _ -> (
+      let next := code.after b at;
+      let _    := match code.operation b at with
+        | 21  -> escape_list b (at + 4)
+        | 145 -> 0
+        | 148 -> access b n at
+        | 149 -> access b n at
+        | 146 -> escape_from b (at + 2) next
+        | 147 -> escape_from b (at + 2) next
+        | 150 -> escape_from b (at + 2) next
+        | 151 -> escape_from b (at + 2) next
+        | 152 -> escape_from b (at + 2) next
+        | 153 -> escape_from b (at + 2) next
+        | _   -> 0;
+      uses_in b n end next
     )
 
-let scan_inst_uses : bytes -> u32 -> u32 -> u32 :=
-  | b blk at -> (
-    let op := code.op_of b at;
-    match op with
-      | 21 -> mark_list_escape b (at + 4)
-      | 45 -> 0
-      | 46 -> mark_val_escape b (cells.load b (at + 2))
-      | 47 -> mark_val_escape b (cells.load b (at + 2))
-      | 48 -> note_slot_access b blk (cells.load b (at + 6)) (code.extra_of b at)
-      | 49 -> note_slot_access b blk (cells.load b (at + 6)) (code.extra_of b at)
-      | 50 -> (
-        let _ := mark_val_escape b (cells.load b (at + 2));
-        mark_val_escape b (cells.load b (at + 4))
-      )
-      | 51 -> mark_val_escape b (cells.load b (at + 2))
-      | 52 -> mark_val_escape b (cells.load b (at + 4))
-      | 53 -> mark_val_escape b (cells.load b (at + 2))
-      | _  -> 0
+let last_uses : bytes -> u32 -> u32 :=
+  | b at -> (
+    let _ := match code.operation b at with
+      | 22  -> escape_list b (at + 2)
+      | 25  -> escape_list b (at + 4)
+      | 157 -> escape_list b (at + 4)
+      | 158 -> escape_list b (at + 4)
+      | _   -> 0;
+    let (edge, left) := code.first_edge b at;
+    edge_uses b edge left
   )
 
-let scan_end_uses : bytes -> u32 -> u32 :=
-  | b end_a -> (
-    let op := code.op_of b end_a;
-    match op with
-      | 22 -> mark_list_escape b (end_a + 2)
-      | 57 -> mark_list_escape b (end_a + 4)
-      | 25 -> mark_list_escape b (end_a + 4)
-      | 58 -> (
-        let _ := mark_list_escape b (end_a + 4);
-        let (e, left) := code.first_edge b end_a;
-        mark_edges_escape b end_a e left
-      )
-      | _  -> (
-        let (e, left) := code.first_edge b end_a;
-        mark_edges_escape b end_a e left
-      )
-  )
-
-let mark_edges_escape : bytes -> u32 -> u32 -> u32 -> u32 :=
-  | b end_a edge left -> match left with
+let edge_uses : bytes -> u32 -> u32 -> u32 :=
+  | b edge left -> match left with
     | 0 -> 0
     | _ -> (
-      let _ := code.edge_args edge |> mark_list_escape b;
-      let (nxt, rem) := code.next_edge b end_a edge left;
-      mark_edges_escape b end_a nxt rem
+      let _ := escape_list b (edge + 2);
+      let (next, behind) := code.next_edge b edge left;
+      edge_uses b next behind
     )
 
-let mark_list_escape : bytes -> u32 -> u32 :=
-  | b list -> mark_slice_escape b (list + 2) (code.after_list b list)
+let escape_list : bytes -> u32 -> u32 :=
+  | b list -> code.after_list b list |> escape_from b (list + 2)
 
-let mark_slice_escape : bytes -> u32 -> u32 -> u32 :=
-  | b at stop -> match at = stop with
-    | true  -> 0
-    | false -> (
-      let _ := cells.load b at |> mark_val_escape b;
-      mark_slice_escape b (at + 2) stop
-    )
-
-let mark_val_escape : bytes -> u32 -> u32 :=
-  | b v -> (
-    let sk := val_slot b v;
-    match sk with
-      | 0 -> 0
-      | _ -> put (b, slot_row (sk - 1) + 12, st_memory)
-  )
-
-let note_slot_access : bytes -> u32 -> u32 -> u32 -> u32 :=
-  | b blk p_v w -> (
-    let sk := val_slot b p_v;
-    match sk with
-      | 0 -> 0
-      | _ -> update_slot_access b (sk - 1) blk w
-  )
-
-let update_slot_access : bytes -> u32 -> u32 -> u32 -> u32 :=
-  | b k blk w -> (
-    let r  := slot_row k;
-    let st := get (b, r + 12);
-    match st = st_memory with
-      | true  -> 0
-      | false -> (
-        let pw := get (b, r + 13);
-        let ok := match pw = 255 with
-          | true  -> true
-          | false -> pw = w;
-        match ok with
-          | false -> put (b, r + 12, st_memory)
-          | true  -> (
-            let _ := put (b, r + 13, w);
-            put (b, r + 12, next_slot_status st (blk = slot_blk b k))
-          )
-      )
-  )
-
-let next_slot_status : u32 -> bool -> u32 :=
-  | st same_blk -> match same_blk with
-    | false -> st_multi
-    | true  -> match st = st_dead with
-      | true  -> st_single
-      | false -> st
-
-// Enforce reachability and Wire v1's 128-arg block cap for multi-block promoted slots.
-let finalize_multi_slots : bytes -> u32 -> u32 -> u32 :=
-  | b bc sc -> (
-    let all_reach := all_blocks_reachable b 0 bc;
-    let _         := init_blk_arg_counts b 0 bc;
-    check_multi_slot b 0 sc bc all_reach
-  )
-
-let all_blocks_reachable : bytes -> u32 -> u32 -> bool :=
-  | b blk bc -> match blk = bc with
-    | true  -> true
-    | false -> match flow.rpo b blk with
-      | 0 -> false
-      | _ -> all_blocks_reachable b (blk + 1) bc
-
-let init_blk_arg_counts : bytes -> u32 -> u32 -> u32 :=
-  | b blk bc -> match blk = bc with
-    | true  -> 0
-    | false -> (
-      let list := flow.start b blk;
-      let cnt  := count_non_linear b (list + 2) (code.after_list b list) 0;
-      let _    := cells.store b (blk_arg_cnt + blk * 2) cnt;
-      init_blk_arg_counts b (blk + 1) bc
-    )
-
-let count_non_linear : bytes -> u32 -> u32 -> u32 -> u32 :=
-  | b at stop acc -> match at = stop with
-    | true  -> acc
-    | false -> match types.is_linear b (cells.load b at) with
-      | true  -> count_non_linear b (at + 2) stop acc
-      | false -> count_non_linear b (at + 2) stop (acc + 1)
-
-let check_multi_slot : bytes -> u32 -> u32 -> u32 -> bool -> u32 :=
-  | b k sc bc all_reach -> match k = sc with
-    | true  -> 0
-    | false -> (
-      let _ := match slot_status b k = st_multi with
-        | false -> 0
-        | true  -> try_keep_multi b k bc all_reach;
-      check_multi_slot b (k + 1) sc bc all_reach
-    )
-
-let try_keep_multi : bytes -> u32 -> u32 -> bool -> u32 :=
-  | b k bc all_reach -> match all_reach with
-    | false -> put (b, slot_row k + 12, st_memory)
-    | true  -> (
-      let def_b := slot_blk b k;
-      match multi_fits_blocks b def_b 0 bc with
-        | false -> put (b, slot_row k + 12, st_memory)
-        | true  -> bump_multi_blocks b def_b 0 bc
-    )
-
-let multi_fits_blocks : bytes -> u32 -> u32 -> u32 -> bool :=
-  | b def_b blk bc -> match blk = bc with
-    | true  -> true
-    | false -> match strictly_dom b def_b blk with
-      | false -> multi_fits_blocks b def_b (blk + 1) bc
-      | true  -> match cells.load b (blk_arg_cnt + blk * 2) < 128 with
-        | false -> false
-        | true  -> multi_fits_blocks b def_b (blk + 1) bc
-
-let bump_multi_blocks : bytes -> u32 -> u32 -> u32 -> u32 :=
-  | b def_b blk bc -> match blk = bc with
-    | true  -> 0
-    | false -> (
-      let _ := match strictly_dom b def_b blk with
-        | false -> 0
-        | true  -> (
-          let at := blk_arg_cnt + blk * 2;
-          cells.store b at (cells.load b at + 1)
-        );
-      bump_multi_blocks b def_b (blk + 1) bc
-    )
-
-let {pub} strictly_dom : bytes -> u32 -> u32 -> bool :=
-  | b over blk -> match over = blk with
-    | true  -> false
-    | false -> flow.dominates b over blk
-
-let align_up : u32 -> u32 -> u32 :=
-  | x al -> (
-    let rem := x % al;
-    match rem with
-      | 0 -> x
-      | _ -> x + (al - rem)
-  )
-
-// Assign fixed frame offsets for every non-promoted slot in this function.
-let layout_frame : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | b k sc off max_al count -> match k = sc with
-    | true  -> (
-      let _ := cells.store4 b f_frame_size  off;
-      let _ := cells.store4 b f_frame_align max_al;
-      cells.store4 b f_has_frame (match count with
+let escape_from : bytes -> u32 -> u32 -> u32 :=
+  | b at end -> match at with
+    | _ when at = end -> 0
+    | _ -> (
+      let _ := match cells.load b at |> slot_of b with
         | 0 -> 0
-        | _ -> 1)
+        | k -> set_status b (k - 1) in_memory;
+      escape_from b (at + 2) end
     )
-    | false -> match slot_status b k = st_memory with
-      | false -> layout_frame b (k + 1) sc off max_al count
-      | true  -> (
-        let sz   := slot_size  b k;
-        let al   := slot_align b k;
-        let aoff := align_up off al;
-        let _    := cells.store4 b (slot_row k + 16) aoff;
-        layout_frame b (k + 1) sc (aoff + sz) (max2 max_al al) (count + 1)
-      )
 
-// Record whether this function needs frame runtime, alloc runtime, or any memory.
-let scan_fn_needs : bytes -> u32 :=
-  | b -> (
-    let _ := match cells.load4 b f_has_frame with
-      | 0 -> 0
-      | _ -> (
-        let _ := cells.store4 b p_need_frame 1;
-        cells.store4 b p_need_mem 1
-      );
-    let bc := cells.load b places.block_count;
-    scan_blks_needs b 0 bc
-  )
+let access : bytes -> u32 -> u32 -> u32 :=
+  | b n at -> match cells.load b (at + 6) |> slot_of b with
+    | 0 -> 0
+    | k -> accessed b (k - 1) n (code.type b at)
 
-let scan_blks_needs : bytes -> u32 -> u32 -> u32 :=
-  | b blk bc -> match blk = bc with
-    | true  -> 0
-    | false -> (
-      let start := flow.start b blk |> code.after_list b;
-      let end_a := flow.ending b blk;
-      let _     := scan_insts_needs b start end_a;
-      let _     := match code.op_of b end_a = words.op_alloc with
-        | true  -> (
-          let _ := cells.store4 b p_need_alloc 1;
-          cells.store4 b p_need_mem 1
+let accessed : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b k n wanted -> match status b k with
+    | 3 -> 0
+    | _ when width b k = no_width -> (
+      let _ := put (b, row k + 13, wanted);
+      used_in b k n
+    )
+    | _ when width b k = wanted   -> used_in b k n
+    | _                           -> set_status b k in_memory
+
+let used_in : bytes -> u32 -> u32 -> u32 :=
+  | b k n -> match n = block b k with
+    | false -> set_status b k in_blocks
+    | true  -> match status b k with
+      | 0 -> set_status b k in_block
+      | _ -> 0
+
+// A slot of several blocks goes along each edge to a block that its own one dominates, so
+// each of these gets one more value. The slot has to be in memory if a block gets too many
+// then, or the function. If the entry does not reach all blocks, no such slot is a value.
+let most_added := 4096
+
+let settle : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b k slots count left -> match k with
+    | _ when k = slots -> 0
+    | _ when status b k = in_blocks -> (
+      let more := added b (block b k) 0 count 0;
+      match more with
+        | _ when left < more -> (
+          let _ := set_status b k in_memory;
+          settle b (k + 1) slots count left
         )
-        | false -> 0;
-      scan_blks_needs b (blk + 1) bc
+        | _ -> (
+          let _ := take_room b (block b k) 0 count;
+          settle b (k + 1) slots count (left - more)
+        )
+    )
+    | _                             -> settle b (k + 1) slots count left
+
+let all_reached : bytes -> u32 -> u32 -> bool :=
+  | b n count -> match n with
+    | _ when n = count          -> true
+    | _ when flow.order b n = 0 -> false
+    | _                         -> all_reached b (n + 1) count
+
+let inputs_of : u32 -> u32 :=
+  | n -> lower_space.counts + 2 * n
+
+let count_inputs : bytes -> u32 -> u32 -> u32 :=
+  | b n count -> match n with
+    | _ when n = count -> 0
+    | _ -> (
+      let list := flow.start b n;
+      let _    := count_kept b (list + 2) (code.after_list b list) 0
+        |> cells.store b (inputs_of n);
+      count_inputs b (n + 1) count
     )
 
-let scan_insts_needs : bytes -> u32 -> u32 -> u32 :=
-  | b at end_a -> match at = end_a with
-    | true  -> 0
-    | false -> (
-      let op := code.op_of b at;
-      let _  := match op_needs_mem b op at with
-        | true  -> cells.store4 b p_need_mem 1
-        | false -> 0;
-      scan_insts_needs b (code.after_inst b at) end_a
+let count_kept : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b at end sum -> match at with
+    | _ when at = end -> sum
+    | _ -> match cells.load b at |> is_nothing b with
+      | true  -> count_kept b (at + 2) end sum
+      | false -> count_kept b (at + 2) end (sum + 1)
+
+// How many blocks get the slot of a block, or more than any function may if one of them is
+// full.
+let added : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b over n count sum -> match n with
+    | _ when n = count -> sum
+    | _ -> match is_below b over n with
+      | false -> added b over (n + 1) count sum
+      | true  -> match cells.load b (inputs_of n) < most_inputs with
+        | false -> most_added + 1
+        | true  -> added b over (n + 1) count (sum + 1)
+
+let take_room : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b over n count -> match n with
+    | _ when n = count -> 0
+    | _ -> (
+      let _ := match is_below b over n with
+        | false -> 0
+        | true  -> cells.load b (inputs_of n) + 1 |> cells.store b (inputs_of n);
+      take_room b over (n + 1) count
     )
 
-let op_needs_mem : bytes -> u32 -> u32 -> bool :=
-  | b op at -> match op with
-    | 48 -> not_promoted_ptr b (cells.load b (at + 6))
-    | 49 -> not_promoted_ptr b (cells.load b (at + 6))
-    | 50 -> true
-    | 51 -> true
-    | 52 -> true
-    | 53 -> true
-    | _  -> false
+// Whether a block dominates another one.
+let is_below : bytes -> u32 -> u32 -> bool :=
+  | b over n -> match n with
+    | _ when n = over -> false
+    | _               -> flow.dominates b over n
 
-let not_promoted_ptr : bytes -> u32 -> bool :=
-  | b p_v -> (
-    let sk := val_slot b p_v;
-    match sk with
-      | 0 -> true
-      | _ -> slot_status b (sk - 1) = st_memory
-  )
+// Whether a block gets the bytes of a slot.
+let {pub} is_handed : bytes -> u32 -> u32 -> bool :=
+  | b k n -> match status b k with
+    | 2 -> is_below b (block b k) n
+    | _ -> false
 
-// Choose a numeric suffix (0, 1, ...) so f2_rt_{frame_enter,alloc,free}[_<n>]
-// cannot collide with any name already declared in the module.
-let find_rt_suffix : bytes -> u32 -> u32 :=
-  | b n -> match rt_suffix_taken b n with
-    | false -> n
-    | true  -> find_rt_suffix b (n + 1)
+// Give each slot in memory its place in the frame. The runtime has fewer bytes for all
+// frames than `too_much`, so a larger frame stays there and no sum wraps.
+let too_much := 65536
 
-let rt_suffix_taken : bytes -> u32 -> bool :=
-  | b n -> match name_exists b "f2_rt_frame_enter" n with
-      | true  -> true
-      | false -> match name_exists b "f2_rt_alloc" n with
-        | true  -> true
-        | false -> name_exists b "f2_rt_free" n
-
-let name_exists : bytes -> bytes -> u32 -> bool :=
-  | b stem suf -> (
-    let len := write_rt_buf b stem suf;
-    let _   := put (b, places.string + len, 0);
-    scan_names_match b 0 (names.count b)
-  )
-
-let write_rt_buf : bytes -> bytes -> u32 -> u32 :=
-  | b stem suf -> (
-    let n := copy_stem b stem 0 (size stem);
-    match suf with
-      | 0 -> n
-      | _ -> (
-        let _ := put (b, places.string + n, 95);
-        write_dec_buf b (n + 1) suf
-      )
-  )
-
-let copy_stem : bytes -> bytes -> u32 -> u32 -> u32 :=
-  | b stem i stop -> match i = stop with
-    | true  -> stop
-    | false -> (
-      let _ := put (b, places.string + i, get (stem, i));
-      copy_stem b stem (i + 1) stop
+let frame : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b k slots end most found -> match k with
+    | _ when k = slots -> (
+      let _ := cells.store4 b lower_space.frame_size  end;
+      let _ := cells.store4 b lower_space.frame_align most;
+      cells.store4 b lower_space.has_frame found
     )
+    | _ when status b k = in_memory -> (
+      let align := cells.load4 b (row k + 8);
+      let from  := (end + align - 1) / align * align;
+      let _     := cells.store4 b (row k + 16) from;
+      let next  := cells.load4 b (row k + 4) |> smaller too_much;
+      frame b (k + 1) slots (from + next |> smaller too_much) (larger most align) 1
+    )
+    | _                             -> frame b (k + 1) slots end most found
 
-let write_dec_buf : bytes -> u32 -> u32 -> u32 :=
-  | b pos n -> (
-    let next := match n < 10 with
-      | true  -> pos
-      | false -> write_dec_buf b pos (n / 10);
-    let _ := put (b, places.string + next, 48 + n % 10);
-    next + 1
-  )
-
-let scan_names_match : bytes -> u32 -> u32 -> bool :=
-  | b k count -> match k = count with
-    | true  -> false
-    | false -> match cells.is_same b (names.spelling b k) places.string with
-      | true  -> true
-      | false -> scan_names_match b (k + 1) count
+let smaller : u32 -> u32 -> u32 :=
+  | x y -> match x < y with
+    | true  -> x
+    | false -> y

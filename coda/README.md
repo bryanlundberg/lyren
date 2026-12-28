@@ -172,7 +172,7 @@ add a case.
 | [Processors](arch/README.md) | The instructions of each processor, and measurements |
 | [Systems](system/README.md) | How programs start, end and ask for something |
 | [Components](component/README.md) | A module as a component of the Component Model, with what its world reaches and no more |
-| [Owned memory](ownership/README.md) | An older verifier and the lowerer of F2 |
+| [Owned memory](ownership/README.md) | The lowerer of F2, and an older verifier |
 | [Proofs of rules](rules/README.md) | Which rewrites have a proof, and how to check it |
 | [Optimizations](optimizations.md) | What exists, what is missing and in which order it comes |
 | [Specification](.x/spec/README.md#status) | Which [profiles](.x/spec/extensions.md) are settled and what is still proposed |
@@ -185,11 +185,11 @@ the changed file, and reads only the configuration that changed.
 
 | Package | Depends on | Programs |
 | --- | --- | --- |
-| `coda/graph` | Nothing | `verify`, `evaluate`, `compile`, `compile_wasi`, `optimize`, `narrow`, `coda_dis`, `coda_asm` |
+| `coda/graph` | Nothing | `verify`, `evaluate`, `compile`, `compile_wasi`, `optimize`, `narrow`, `convert`, `coda_dis`, `coda_asm` |
 | `coda/lift` | `graph` | `lift` |
 | `coda/component` | `graph` | `compile_component` |
 | `coda/machine`, `coda/machine/flagless` | `graph` | |
-| `coda/ownership` | Nothing | `verify`, `lower` |
+| `coda/ownership` | `graph` | `verify`, `lower` |
 | `coda/system`, with one package for each system | `graph`, `machine` | |
 | `coda/arch`, with one package for each processor | `graph`, `machine`, `system` | |
 | `coda/targets` | `graph`, `machine`, `system`, `arch` | One for each [target](targets/README.md), `exports` and `spots` |
