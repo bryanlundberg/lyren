@@ -1,7 +1,44 @@
-// Vectors in Wasmtime, for the driver in wasi_tests.lyr. The Wasm engine of the compiler
-// suites does not know their instructions.
+// Coda fixtures and vectors in Wasmtime for the driver in wasi_tests.lyr.
 let env.core.num.(u32)
 let env.s0.mem.(alloc, bytes, get, put)
+
+// Assemble once in the copied workspace. Hold the text to the printer and the
+// bytes to what convert wrote for the former Wire v1 inputs (see wasi/README.md).
+let assemble_fixtures : u32 -> u32 :=
+  | dir -> (
+    let _     := command dir (lyr "build\t//coda/graph:coda_asm\t--profile\trelease");
+    let _     := command dir (lyr "build\t//coda/graph:coda_dis\t--profile\trelease");
+    let poly  := join dir (literal ".x/wasi/poly.coda");
+    let wrong := join dir (literal "wrong.coda");
+    let _     := save wrong (file poly);
+    let _     := edit_file wrong "%0 \xc3\x97 %0" "%0 + %0";
+    let _     := assemble dir poly  "poly.cw";
+    let _     := assemble dir wrong "wrong.cw";
+    let _ := assemble dir (join dir (literal ".x/wasi/isolated.coda")) "isolated.cw";
+    let _ := assemble dir (join dir (literal ".x/wasi/full.coda"))     "full.cw";
+    command dir (literal "sha256sum\t-c\t.x/wasi/inputs.sha256")
+  )
+
+let assemble : u32 -> u32 -> bytes -> u32 :=
+  | dir source name -> (
+    let module := join dir (literal name);
+    let _      := wire_tool dir "coda_asm" source |> save module;
+    let text   := wire_tool dir "coda_dis" module;
+    ensure (same text (file source)) "Coda text did not round-trip.\n"
+  )
+
+let wire_tool : u32 -> bytes -> u32 -> u32 :=
+  | dir name input -> (
+    let tool := append (literal ".work/release/coda+graph/") (literal name);
+    match capture_in tool input dir with
+      | 0 -> stream 1
+      | _ -> (
+        let _ := log (append input (lf 0));
+        let _ := log (stream 1);
+        let _ := log (stream 2);
+        fail "Coda fixture failed.\n"
+      )
+  )
 
 // Each module compares its own results with those that they should be.
 let vector_suite : u32 -> u32 :=
@@ -26,17 +63,20 @@ let vector_module : u32 -> bytes -> u32 :=
 // last word and then seven words at zero. A store128 at the last word traps.
 let wrapping_stores : u32 -> u32 :=
   | dir -> (
-    let source := file (literal "tests/compiler/coda/graph/modules/abreast.json");
-    let input  := join dir (literal "full.json");
-    let _      := save input source;
-    let _      := edit_file input "\"memory\":1" "\"memory\":65536";
+    let input  := join dir (literal "full.cw");
     let _      := run_clear dir input;
     let tool   := append (parent_path (arg 0)) (literal "workspace-tools/optimize");
-    let _      := save input (append (literal "write abreast\n") (file input));
-    let status := capture_in tool input dir;
+    let query  := join dir (literal "abreast.request");
+    let _      := save query (append (literal "write abreast\n") (file input));
+    let status := capture_in tool query dir;
     let _      := ensure (status = 0) "Could not optimize clear.\n";
-    let _      := save input (stream 1);
-    run_clear dir input
+    let better := join dir (literal "abreast.cw");
+    let _      := save better (stream 1);
+    let text   := join dir (literal "abreast.coda");
+    let _      := wire_tool dir "coda_dis" better |> save text;
+    let back   := wire_tool dir "coda_asm" text;
+    let _      := ensure (same back (file better)) "Lost bytes after abreast.\n";
+    run_clear dir better
   )
 
 let run_clear : u32 -> u32 -> u32 :=

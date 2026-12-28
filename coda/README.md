@@ -156,7 +156,7 @@ cc "$P/evaluate.o" -o "$P/evaluate"
 | --- | --- |
 | [area.json](examples/area.json) | The two functions of the first look |
 | [sum.json](examples/sum.json) | A loop that adds the numbers up to its input |
-| [poly.json](examples/poly.json) | x squared plus two. The [WASI checks](../.x/wasi_tests.lyr) run it in Wasmtime for every integer from -32768 through 32767 |
+| [poly.json](examples/poly.json) | x squared plus two. The [WASI checks](../.x/wasi/README.md) run the [Wire v2 form](../.x/wasi/poly.coda) in Wasmtime for every integer from -32768 through 32767 |
 | [reverse.json](examples/reverse.json) | A [program](arch/aarch64/README.md#programs) that writes its input backwards, up to 65,536 bytes |
 | [save.json](examples/save.json) | A function of C0 that was [measured](arch/aarch64/README.md#one-function) as machine code |
 
