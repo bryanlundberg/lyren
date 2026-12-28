@@ -61,6 +61,23 @@ expected type must fail at the argument. An unknown name at the end
 of a pair of values must fail at that name. The syntax nesting limit
 and the reserve for checking a term still apply.
 
+## Finding a hidden difference
+
+The [type printer](display.lyr) visits at most 32 nodes per type. In a
+list of primitive types each comma and the field before it use two
+nodes. With sixteen copies of `nat` followed by `usage` on one side and
+another `nat` on the other, both previews end at the same ellipsis.
+The checker reports `At component 17, expected usage, found nat.` when
+the parameter ends in `usage` and the argument ends in `nat`.
+
+[The diagnostic](display_rows.lyr) counts from one along the right side
+of the pair. It compares the saved labels and primitive types (`nat`,
+`usage`, `u32` and `bool`) without running conversion again. A visible
+difference, unequal labels or a type outside this set before the
+difference keeps the usual two previews. The
+[tests](../../../tests/compiler/evidence/rows.lyr) cover both an argument
+(E37) and a declared result (E38).
+
 ## Structures
 
 A pair type with labels is a structure: its data come first, and the laws about them are

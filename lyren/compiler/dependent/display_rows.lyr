@@ -1,5 +1,5 @@
-// Render a function type or a function: its binder with the usage, and the row of the
-// codomain, as in (x @ 0 : a) -> u32 / (log, io).
+// Render binders, their usages and rows, and differences between pair types.
+let env.core.bool.(false, true)
 let env.core.num.(u32)
 let env.s0.io.(write)
 let env.s0.mem.(bytes, get)
@@ -7,6 +7,8 @@ let env.package.dependent.arena.(
   braces, first, load32, second, tag_of, third, zero_inferred
 )
 let env.package.dependent.display.(show_argument, show_id, show_term, symbol)
+let env.package.dependent.substitution.(same_labels)
+let env.package.dependent.terms.(primitive_type)
 
 let {super} show : bytes -> bytes -> u32 -> u32 -> u32 :=
   | b pool ty row -> (
@@ -113,3 +115,37 @@ let {super} show_usage : bytes -> bytes -> u32 -> u32 :=
       let at := symbol pool 61 3;
       show_term b pool (second b key)
     )
+
+// A comma and its primitive field take two nodes of the preview. Only
+// replace the two previews when they both hide the first difference.
+let {super} mismatch_fields : bytes -> u32 -> u32 -> u32 -> (u32, u32, u32) :=
+  | b expected actual budget -> match tag_of b expected with
+    | 46 when tag_of b actual = 46 -> (
+      let (i, x, y) := pair_difference b expected actual 1;
+      match budget / 2 < i with
+        | true  -> (i, x, y)
+        | false -> (0, expected, actual)
+    )
+    | _                            -> (0, expected, actual)
+
+// Find the first difference in a row of primitive types. Inspect saved
+// normal forms only. Conversion after a rejection can fail or allocate.
+// Stop at a different label or a field whose tag alone cannot decide.
+let pair_difference : bytes -> u32 -> u32 -> u32 -> (u32, u32, u32) :=
+  | b x y i -> (
+    let (a, c) := match tag_of b x with
+      | 46 when tag_of b y = 46 -> match same_labels b (first b x) (first b y) with
+        | false -> (0, 0)
+        | true  -> (second b x, second b y)
+      | _                       -> (x, y);
+    let left  := tag_of b a;
+    let right := tag_of b c;
+    match primitive_type left with
+      | false -> (0, 0, 0)
+      | true  -> match right with
+        | _ when left = right -> match tag_of b x with
+          | 46 -> pair_difference b (third b x) (third b y) (i + 1)
+          | _  -> (0, 0, 0)
+        | _ when primitive_type right -> (i, a, c)
+        | _                           -> (0, 0, 0)
+  )
