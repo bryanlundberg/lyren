@@ -52,16 +52,32 @@ let definitions : bytes -> u32 -> u32 -> u32 -> u32 :=
           |> definitions b (n + 1) count
       )
 
+// Each common word instruction gives exactly one value. Calls can give
+// several and actions can give none. Keep the full step for those and
+// the other forms, including vector literals.
 let block_places : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | b at last v literals -> match at with
     | _ when at = last -> literals
     | _ -> (
-      let (next, more) := code.step b at v;
-      let _   := places_of b v more at;
-      let sum := match code.is_literal b at with
-        | true  -> literals + 1
-        | false -> literals;
-      block_places b next last more sum
+      let cell := cells.load b at;
+      let op   := cell % 256;
+      match words.is_common op with
+        | true  -> (
+          let _    := slots.set_place b v at;
+          let next := at + code.length_of b cell;
+          let sum  := match op with
+            | 0 -> literals + 1
+            | _ -> literals;
+          block_places b next last (v + 1) sum
+        )
+        | false -> (
+          let (next, more) := code.step b at v;
+          let _   := places_of b v more at;
+          let sum := match code.is_literal b at with
+            | true  -> literals + 1
+            | false -> literals;
+          block_places b next last more sum
+        )
     )
 
 // Note where each value is used.
@@ -81,23 +97,35 @@ let of_blocks : bytes -> u32 -> u32 -> u32 :=
         of_blocks b (n + 1) count
       )
 
+// A scalar literal has no operands. The other common word operations
+// take the cells between the opcode and the next instruction. Only
+// these can replace their last literal (short_ops.lyr). The value still
+// has a use, but the original constant needs no local for that use.
 let block_uses : bytes -> u32 -> u32 -> u32 -> u32 :=
   | b n at last -> match at with
     | _ when at = last -> 0
     | _ -> (
-      let _ := match code.operation b at with
-        | 33 -> bare_word b (at + 4) 256
-        | 42 -> bare_word b (at + 4) 65536
-        | _  -> 0;
-      let (apart, from, stop) := code.operands b at;
-      let _ := one_use b n apart;
-      let _ := match short_ops.is_replaced b at with
-        | false -> list_uses b n from stop
-        | true  -> (
-          let _ := cells.load b (stop - 2) |> count_use b n;
-          list_uses b n from (stop - 2)
+      let cell := cells.load b at;
+      let op   := cell % 256;
+      let next := code.after_cell b at cell;
+      let _    := match op with
+        | 0 -> 0
+        | _ when words.is_common op -> match short_ops.is_replaced b at with
+          | false -> list_uses b n (at + 2) next
+          | true  -> (
+            let _ := cells.load b (next - 2) |> count_use b n;
+            list_uses b n (at + 2) (next - 2)
+          )
+        | _ -> (
+          let _ := match op with
+            | 33 -> bare_word b (at + 4) 256
+            | 42 -> bare_word b (at + 4) 65536
+            | _  -> 0;
+          let (apart, from, stop) := code.operands_to b at next;
+          let _ := one_use b n apart;
+          list_uses b n from stop
         );
-      block_uses b n (code.after b at) last
+      block_uses b n next last
     )
 
 // Take masks away from the operand of a store that writes only what is below SPAN. If nobody
@@ -163,8 +191,8 @@ let one_use : bytes -> u32 -> u32 -> u32 :=
 
 let count_use : bytes -> u32 -> u32 -> u32 :=
   | b n v -> match homes.block b v with
-    | _ when homes.block b v = n -> slots.use b v
-    | _                          -> slots.use_elsewhere b v
+    | home when home = n -> slots.use b v
+    | _                  -> slots.use_elsewhere b v
 
 let list_uses : bytes -> u32 -> u32 -> u32 -> u32 :=
   | b n at stop -> match at with

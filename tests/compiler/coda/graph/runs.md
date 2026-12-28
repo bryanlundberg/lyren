@@ -165,6 +165,15 @@ The suite also builds a compiler that writes an addition for each subtraction, t
 
 The lines of [brief.txt](brief.txt), `placed_*` of data.txt, `pooled_*` of floats.txt and `awaited_*` of atomics.txt show what makes a module for WebAssembly short, both in the code of the module itself and behind the passes. The makers of their answers are formulas in Python and an interpreter of its own.
 
+In [brief](modules/brief.coda), `operands` takes both differences from
+one call. It zero extends the first and sign extends the second. For
+9 and 4 the high half of `5 × (2^64 − 5)` is 4. The function uses that
+word twice, multiplies the sum by 64 and adds the first difference,
+giving 517. Reversing the inputs makes the high half zero. For
+2,147,483,647 and −1 both differences wrap to the same 32 bits.
+The [use counts](../../../../coda/graph/webassembly.md#where-a-value-waits)
+must include both operands even when they name the same value.
+
 [The length check](literal_lengths.lyr) compares the
 [predicted byte count](../../../../coda/graph/wire.md#constants-in-webassembly)
 with the end of the actual encoding. For each power of two through

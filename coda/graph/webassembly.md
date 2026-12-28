@@ -49,6 +49,17 @@ what both find:
 | Any other one that somebody takes, and each input of a block | In a local |
 | That nobody takes and that only computes | Nowhere. Its instruction is left out |
 
+The [common word operations](words.lyr) have one result each. A scalar
+literal reads nothing. For the others, every cell after the opcode and
+before the next instruction names an operand. If a [shorter operation](short_ops.lyr)
+replaces the last literal, its value still has a use, but that use
+cannot pay for a local to hold the original constant.
+
+Other instructions use the [operand lists](code.lyr). A call through a
+reference takes a value before its list. A narrow store can discard
+a mask before its operands are counted. Neither changes the address of
+the next instruction.
+
 An instruction that moves to its use takes others with it. What it may pass depends on what
 it does:
 

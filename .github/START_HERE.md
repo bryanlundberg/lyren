@@ -311,14 +311,11 @@ keeps function addresses in the size table until it writes the bodies.
 [Suite 3](../tests/compiler/coda/graph/compile.txt) fills all 4,096 rows.
 [wasi_late_ref](../tests/compiler/coda/graph/wasi.txt) takes a reference to
 the first function in the last one.
-The same scan counts [shared constants](../coda/graph/pool.lyr). Each row
-holds the copy count, then the bytes saved and finally the global number
-plus one or zero. [Suite 51](../tests/compiler/coda/graph/runs.md) checks
-the globals before and after a local reduces the number of copies.
-For integers the [literal length](../coda/graph/wire.md#constants-in-webassembly)
-comes from the signed range of the immediate.
-[The length check](../tests/compiler/coda/graph/literal_lengths.lyr)
-compares it with the actual bytes on both sides of each width change.
+The scan also counts [shared constants](../coda/graph/pool.lyr).
+[Suite 51](../tests/compiler/coda/graph/runs.md) checks literal lengths
+against the encoder and globals before and after local sharing.
+Its `brief_operands` cases test [use counts](../coda/graph/uses.lyr)
+across a two-result call, width changes and two uses of the same value.
 
 [Room inputs](../coda/graph/webassembly.md#room) use the same addresses
 to skip callers already known to need the room.
