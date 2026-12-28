@@ -3,8 +3,9 @@
 // few turns. spots.lyr takes registers from values that have little of this.
 //
 // A loop goes from the block that an edge leads back to up to the block of that edge, in the
-// order of flow.lyr. Blocks behind the loop can stand between them. They count too much
-// then, which is no mistake.
+// order of flow.lyr. Blocks that stand between them but cannot reach any edge back to or
+// before themselves (such as early exits or traps) count as outside the loop.
+let env.core.bool.(false, true)
 let env.core.num.(u32)
 let env.s0.mem.(bytes, put4)
 let env.package.graph.places
@@ -25,20 +26,24 @@ let row : u32 -> u32 :=
 let {pub} of : bytes -> u32 -> u32 :=
   | b v -> row v |> cells.load b
 
-// How many loops begin at block k of the order and how many end there. needs.lyr had its
-// ways in these cells.
+// How many loops begin at block k of the order, how many end there, and the earliest block
+// in the order that k can reach through a back-edge (or `reached` if none). needs.lyr had
+// its ways in the first two cells; debts.lyr expects the third to stay 0 afterwards.
 let begins : u32 -> u32 :=
   | k -> tables.block k + 2
 
 let ends : u32 -> u32 :=
   | k -> tables.block k + 4
 
+let earliest : u32 -> u32 :=
+  | k -> tables.block k + 6
+
 let {pub} function : bytes -> u32 -> u32 :=
   | b reached -> (
     let count := cells.load b places.value_count;
     let _     := cells.clear b (row 0) (row count);
     let _     := forget b 0 reached;
-    let _     := loops b reached 0;
+    let _     := loops b reached reached;
     blocks b reached 0 0
   )
 
@@ -50,29 +55,36 @@ let forget : bytes -> u32 -> u32 -> u32 :=
       forget b (k + 1) reached
     )
 
+// Walk backwards so each forward successor already knows its earliest back-edge target.
 let loops : bytes -> u32 -> u32 -> u32 :=
-  | b reached k -> match k with
-    | _ when k = reached -> 0
+  | b reached left -> match left with
+    | 0 -> 0
     | _ -> (
-      let (way, left) := flow.nth b reached k |> flow.ending b |> code.first_edge b;
-      let _ := back b reached k way left;
-      loops b reached (k + 1)
+      let k := left - 1;
+      let (way, count) := flow.nth b reached k |> flow.ending b |> code.first_edge b;
+      let best := back b reached k way count reached;
+      let _    := cells.store b (earliest k) best;
+      loops b reached k
     )
 
 // flow.order counts from the last block, and k from the first one.
-let back : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | b reached k way left -> match left with
-    | 0 -> 0
+let back : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b reached k way left best -> match left with
+    | 0 -> best
     | _ -> (
       let (following, rest) := code.next_edge b way left;
-      let to := reached - (cells.load b way |> flow.order b);
-      let _  := match to with
-        | _ when k < to -> 0
+      let to   := reached - (cells.load b way |> flow.order b);
+      let seen := match to with
+        | _ when k < to -> cells.load b (earliest to)
         | _ -> (
           let _ := begins to |> count_one b;
-          ends k |> count_one b
+          let _ := ends k |> count_one b;
+          to
         );
-      back b reached k following rest
+      let next := match seen < best with
+        | true  -> seen
+        | false -> best;
+      back b reached k following rest next
     )
 
 let count_one : bytes -> u32 -> u32 :=
@@ -84,13 +96,17 @@ let blocks : bytes -> u32 -> u32 -> u32 -> u32 :=
     | _ -> (
       let n     := flow.nth b reached k;
       let depth := around + cells.load b (begins k);
-      let more  := weight_at depth;
-      let list  := flow.start b n;
-      let v     := flow.first_value b n;
-      let next  := v + cells.load b list;
-      let last  := flow.ending b n;
-      let _     := defined b more v next;
-      let _     := body b more (code.after_list b list) last next;
+      let reach := cells.load b (earliest k);
+      let _     := cells.store b (earliest k) 0;
+      let more  := match reach with
+        | _ when k < reach -> 1
+        | _                -> weight_at depth;
+      let list := flow.start b n;
+      let v    := flow.first_value b n;
+      let next := v + cells.load b list;
+      let last := flow.ending b n;
+      let _    := defined b more v next;
+      let _    := body b more (code.after_list b list) last next;
       let (from, stop) := operands.at_end b last;
       let _ := used b more from stop;
       let _ := through b more last;

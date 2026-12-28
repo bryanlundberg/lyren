@@ -88,7 +88,9 @@ The allocator is quick. It gives each value one spot, and no code moves it to an
    the two can change sides. If they cannot, any other free register is better than the second
    one, since that has to wait until the first operand is in its place.
 5. If all of these are taken, [weights.lyr](weights.lyr) says how many instructions use
-   each value, where one in a loop counts three times. Each value has a weight for each
+   each value, where one in a loop counts three times (blocks between a loop header and its
+   back-edge that cannot reach any edge back to or before themselves, such as early exits or
+   traps, count as outside the loop). Each value has a weight for each
    instruction of its life then. The value takes the register of the one that has the least,
    if that is less than its own. That one gets a slot instead, for its whole life: a slot
    that nothing has had before, so it is free in all earlier places as well. If there is no

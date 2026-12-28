@@ -21,7 +21,7 @@ NAME | MODULE | ANSWER
 
 "; " stands between the lines of the answer. A change of the choice changes
 these lines. Look at the new ones: a value should have the register that it
-arrives in or goes to, and only `slots`, `lightest_stays` and `loops_weigh` have values in slots.
+arrives in or goes to, and only `slots`, `lightest_stays`, `loops_weigh` and `exit_not_weighed` have values in slots.
 
 ## Wrong allocators
 
