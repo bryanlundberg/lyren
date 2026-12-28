@@ -68,7 +68,7 @@ test('incremental matches whole-file after 512 seeded Unicode insertions and del
   }
   let text = 'let r := "quote\\\n// test\n'
   const index = new LineIndex()
-  const inserts = ['"""', '"""', '${', '}', '𠮷', '\r\n', '\n', '\n\n', '"', 'let', ' // ', 'λ', '漢',
+  const inserts = ['"""', '"""\n', '\n"""', 'raw ', '${', '}', '𠮷', '\r\n', '\n', '\n\n', '"', 'let', ' // ', 'λ', '漢',
     '\\', 'true', ' ', 'b', '\udc00', '\ud800', '1', '', '->', 'u32', '\0']
   for (let i = 0; i < 512; i++) {
     const from = random(text.length + 1)
@@ -128,6 +128,26 @@ test('a text between three quotes goes over rows, and code in ${ } has texts of 
   assert.deepEqual([kinds[text.indexOf('6')], kinds[text.indexOf('name')]], [3, 0])
   assert.equal(kinds[text.indexOf('let')], 4)
   assert.equal(tokenize(wasm, 'option.map')[0], 0)
+})
+
+test('a raw text has no code in it, and three quotes end a text only where a row begins', () => {
+  const kinds = text => tokenize(wasm, text)
+  const at = (text, word) => kinds(text)[text.indexOf(word)]
+  assert.equal(at('let a := raw "${true} \\" + 7', 'true'), 4)
+  assert.equal(at('let a := raw "${true} \\" + 7', '7'), 3)
+  assert.equal(at('let a := draw "${true}"', 'true'), 3)
+  assert.equal(at('let a := raw """\n${true}\n"""\n7', 'true'), 4)
+  assert.equal(at('let a := raw """\n${true}\n"""\n7', '7'), 3)
+  assert.equal(at('let a := """\nb"""c\n  """\n7', 'c'), 4)
+  assert.equal(at('let a := """\nb"""c\n  """\n7', '7'), 3)
+  assert.equal(at('let a := """b""" + 7', '7'), 3)
+  const index = new LineIndex()
+  const rows = (a, b) => `raw """\n${a}\n"""\n7\n"""\n${b}\n"""`
+  apply(index, rows('${true}', '${true}'))
+  index.update(rows('${false}', '${true}'))
+  const { job } = apply(index, rows('${false}', '${false}'))
+  assert.equal(job.source, 'raw """\n${false}\n"""\n"""\n${false}')
+  assert.deepEqual([index.rows[1].classes[2], index.rows[5].classes[2]], [4, 3])
 })
 
 test('undo cache survives transfer and distinguishes equal-width edits', () => {

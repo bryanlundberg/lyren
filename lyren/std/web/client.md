@@ -147,10 +147,14 @@ are memoized by exact protocol input. Form data stays outside this cache.
 offsets, `highlight.js` sends a single `0xff` marker before the UTF-8 source.
 The scanner then emits one class per UTF-16 unit, including both units of
 a surrogate pair. The scanner resets on every line feed, except in a text between three
-quotes, which goes on. `LineIndex` keeps for each row whether it starts in such a text,
-and asks again for the rows below an edit that changes this. So the worker still gets
-only pending lines in one call. Where two of them do not follow each other, `pending()`
-writes a row of three quotes if the second one starts in the other state.
+quotes, which goes on. `LineIndex` keeps for each row whether it starts in code, in such a
+text or in a raw one, and asks again for the rows below an edit that changes this. So the
+worker still gets only pending lines in one call. Where two of them do not follow each
+other, `pending()` writes a row that ends the first text and one that begins the second.
+
+As in the language, three quotes begin a text only at the end of a row and end it only
+where a row begins, and a raw text has no code in `${ }`. In S0 every text is raw. The
+scanner does not know the dialect, so it colors `${ }` there as code too.
 
 `LineIndex.update(text)` yields removed and added rows and an insertion anchor.
 `pending()` returns the worker input and references to the affected rows.

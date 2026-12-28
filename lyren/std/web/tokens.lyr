@@ -42,16 +42,21 @@ let dom : bytes -> u32 -> u32 -> u32 :=
   )
 
 // How a row begins and what stands around it. A text with one quote ends with its row at
-// the latest, and one with three goes on until the next three. In ${ and } either has code,
-// which can have texts again: holes is one bit for each text around that code, one if
-// it has three quotes, behind a first bit that is always one.
-let code    := 0
+// the latest, and one with three goes on until a row begins with three. In ${ and } either
+// has code, which can have texts again: holes is one bit for each text around that code,
+// one if it has three quotes, behind a first bit that is always one. A raw text has no
+// such code and no escapes.
+let code      := 0
 
-let short   := 4
+let raw_short := 2
 
-let comment := 5
+let raw_long  := 3
 
-let long    := 7
+let short     := 4
+
+let comment   := 5
+
+let long      := 7
 
 let scan : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | s n i mode holes -> match i = n with
@@ -60,21 +65,30 @@ let scan : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
       | 10 -> (let _ := write 0; scan s n (i + 1) (carried mode holes) 1)
       | _ when mode = comment -> (let _ := write 5; scan s n (i + 1) mode holes)
       | _ when mode = code    -> code_at s n i holes
-      | 92 -> escaped s n (i + 1) mode holes
-      | 36 when opens s i holes -> (
+      | 92 when 3 < mode      -> escaped s n (i + 1) mode holes
+      | 36 when opens s i mode holes -> (
         let _ := repeat 0 2;
         scan s n (i + 2) code (holes * 2 + mode / 7)
       )
-      | 34 when mode = short    -> (let _ := write 4; scan s n (i + 1) code holes)
-      | 34 when quotes s i -> (let _ := repeat 4 3; scan s n (i + 3) code holes)
-      | _                  -> (let _ := write 4; scan s n (i + 1) mode holes)
+      | 34 when ends s i mode -> (
+        let width := quotes_of mode;
+        let _     := repeat 4 width;
+        scan s n (i + width) code holes
+      )
+      | _                     -> (let _ := write 4; scan s n (i + 1) mode holes)
 
 let code_at : bytes -> u32 -> u32 -> u32 -> u32 :=
   | s n i holes -> (
     let c := get (s, i);
     match c with
-      | 34 when quotes s i -> (let _ := repeat 4 3; scan s n (i + 3) long holes)
-      | 34                 -> (let _ := write 4; scan s n (i + 1) short holes)
+      | 34 when begins_rows s n i -> (
+        let _ := repeat 4 3;
+        scan s n (i + 3) (text_mode s i long raw_long) holes
+      )
+      | 34 -> (
+        let _ := write 4;
+        scan s n (i + 1) (text_mode s i short raw_short) holes
+      )
       | 47 when get (s, i + 1) = 47 -> scan s n i comment holes
       | 125 when 1 < holes -> (
         let _ := write 0;
@@ -89,6 +103,40 @@ let code_at : bytes -> u32 -> u32 -> u32 -> u32 :=
       | _                  -> (let _ := write 0; scan s n (i + 1) code holes)
   )
 
+// Three quotes begin a text of several rows only at the end of a row.
+let begins_rows : bytes -> u32 -> u32 -> bool :=
+  | s n i -> match quotes s i with
+    | false -> false
+    | true  -> match get (s, i + 3) with
+      | 13 -> ends_row s n (i + 4)
+      | _  -> ends_row s n (i + 3)
+
+let ends_row : bytes -> u32 -> u32 -> bool :=
+  | s n i -> match i with
+    | _ when i = n -> true
+    | _            -> get (s, i) = 10
+
+// raw and blanks in front of a quote make the text raw.
+let text_mode : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | s i cooked raw -> (
+    let end := blank_start s i;
+    match end with
+      | _ when end < 3             -> cooked
+      | 3 when is_word s 0 3 "raw" -> raw
+      | 3 -> cooked
+      | _ when in_word (get (s, end - 4))  -> cooked
+      | _ when is_word s (end - 3) 3 "raw" -> raw
+      | _                                  -> cooked
+  )
+
+let blank_start : bytes -> u32 -> u32 :=
+  | s i -> match i with
+    | 0 -> 0
+    | _ -> match get (s, i - 1) with
+      | 32 -> blank_start s (i - 1)
+      | 9  -> blank_start s (i - 1)
+      | _  -> i
+
 // The character behind a backslash belongs to it, unless the row ends there.
 let escaped : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | s n i mode holes -> (
@@ -99,28 +147,52 @@ let escaped : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
       | _            -> (let _ := write 4; scan s n (i + 1) mode holes)
   )
 
-let opens : bytes -> u32 -> u32 -> bool :=
-  | s i holes -> match get (s, i + 1) with
-    | 123 -> holes < 65536
-    | _   -> false
+let opens : bytes -> u32 -> u32 -> u32 -> bool :=
+  | s i mode holes -> match get (s, i + 1) with
+    | 123 when 3 < mode -> holes < 65536
+    | _                 -> false
+
+// A quote ends a text of one row. Three end the other kind where nothing but blanks
+// stand in front of them.
+let ends : bytes -> u32 -> u32 -> bool :=
+  | s i mode -> match quotes_of mode with
+    | 3 when quotes s i -> begins_row s i
+    | 3                 -> false
+    | _                 -> true
+
+let quotes_of : u32 -> u32 :=
+  | mode -> match mode with
+    | _ when mode = long     -> 3
+    | _ when mode = raw_long -> 3
+    | _                      -> 1
 
 let quotes : bytes -> u32 -> bool :=
   | s i -> match get (s, i + 1) with
     | 34 -> get (s, i + 2) = 34
     | _  -> false
 
+let begins_row : bytes -> u32 -> bool :=
+  | s i -> match blank_start s i with
+    | 0     -> true
+    | start -> get (s, start - 1) = 10
+
 let carried : u32 -> u32 -> u32 :=
   | mode holes -> match holes with
-    | _ when mode = long -> long
+    | _ when mode = long     -> long
+    | _ when mode = raw_long -> raw_long
     | 1 -> code
     | _ when holes % 2 = 1 -> long
     | _                    -> carried mode (holes / 2)
 
 let stop : bytes -> u32 -> u32 :=
-  | s i -> match get (s, i) with
-    | _ when letter (get (s, i))  -> stop s (i + 1)
-    | _ when get (s, i) - 48 < 10 -> stop s (i + 1)
-    | _                           -> i
+  | s i -> match in_word (get (s, i)) with
+    | true  -> stop s (i + 1)
+    | false -> i
+
+let in_word : u32 -> bool :=
+  | c -> match c - 48 < 10 with
+    | true  -> true
+    | false -> letter c
 
 let letter : u32 -> bool :=
   | c -> match c with

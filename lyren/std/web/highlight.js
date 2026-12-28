@@ -29,33 +29,40 @@ export function createTokenizer(module) {
   }
 }
 
-// Whether the row behind this one starts in a text between three quotes. The scanner
-// tokens.lyr goes over quotes, backslashes, comments and ${ } in the same way.
+// How the row behind this one starts: in code, or in a text between three quotes, which
+// has escapes and ${ } or is raw. The scanner tokens.lyr goes over quotes, backslashes,
+// comments and ${ } in the same way.
+const code = 0, short = 1, long = 2, rawShort = 3, rawLong = 4
+
 export function leavesText(row, inside) {
-  if (!inside && !row.includes('"')) return false
-  const code = 0, short = 1, long = 2
+  if (!inside && !row.includes('"')) return code
   const around = []
-  let mode = inside ? long : code
+  let mode = inside
   for (let i = 0; i < row.length; i++) {
     const char = row[i]
+    const cooked = mode === short || mode === long
     const quotes = row.startsWith('"""', i)
     if (mode === code) {
       if (row.startsWith('//', i)) break
-      if (quotes) mode = long
-      else if (char === '"') mode = short
-      else if (char === '}' && around.length) mode = around.pop()
-      if (quotes) i += 2
-    } else if (char === '\\') i++
-    else if (row.startsWith('${', i) && around.length < 16) {
+      if (char === '"') {
+        const raw = /(^|[^A-Za-z0-9_])raw[ \t]*$/.test(row.slice(0, i))
+        const rows = quotes && /^\r?$/.test(row.slice(i + 3))
+        mode = rows ? (raw ? rawLong : long) : raw ? rawShort : short
+        if (rows) i += 2
+      } else if (char === '}' && around.length) mode = around.pop()
+    } else if (cooked && char === '\\') i++
+    else if (cooked && row.startsWith('${', i) && around.length < 16) {
       around.push(mode)
       mode = code
       i++
-    } else if (mode === short ? char === '"' : quotes) {
-      if (mode === long) i += 2
+    } else if (mode === short || mode === rawShort) {
+      if (char === '"') mode = code
+    } else if (quotes && /^[ \t]*$/.test(row.slice(0, i))) {
+      i += 2
       mode = code
     }
   }
-  return mode === long || around.includes(long)
+  return mode === rawLong ? rawLong : mode === long || around.includes(long) ? long : code
 }
 
 // Preserve line identities around one contiguous edit. If a line becomes
@@ -80,7 +87,7 @@ export class LineIndex {
     for (const row of removed) row.active = false
     const added = text.slice(from, end).map((value, i) => ({
       text: value, active: true, last: from + i === text.length - 1, classes: null,
-      inside: false
+      inside: code
     }))
     const anchor = old[stop]
     this.rows = old.slice(0, from).concat(added, old.slice(stop))
@@ -90,7 +97,7 @@ export class LineIndex {
       this.starts[i] = offset
       offset += text[i].length + 1
     }
-    let inside = false
+    let inside = code
     for (const row of this.rows) {
       if (row.inside !== inside) row.classes = null
       row.inside = inside
@@ -100,22 +107,26 @@ export class LineIndex {
   }
 
   // Combine outstanding edits into one worker transfer. LF separates the rows. A row of
-  // three quotes stands between two rows if the first one does not lead to the second one.
+  // three quotes ends a text or begins one between two rows if the first one does not lead
+  // to the second one.
   pending() {
     const rows = this.rows.filter(row => !row.classes)
     if (!rows.length) return null
     const lines = []
     const parts = []
-    let inside = false
+    let inside = code
     let start = 0
+    const add = line => {
+      lines.push(line)
+      start += line.length + 1
+    }
     for (const row of rows) {
       if (row.inside !== inside) {
-        lines.push('"""')
-        start += 4
+        if (inside) add('"""')
+        if (row.inside) add(row.inside === long ? '"""' : 'raw """')
       }
       parts.push({ row, start, inside: row.inside })
-      lines.push(row.text)
-      start += row.text.length + 1
+      add(row.text)
       inside = leavesText(row.text, row.inside)
     }
     return { rows, parts, source: lines.join('\n') }
