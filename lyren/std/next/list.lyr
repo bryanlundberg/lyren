@@ -129,13 +129,9 @@ let taken : list a -> list a -> u32 -> list a / alloc, fail oom :=
 
 // What take n leaves, so take n xs and drop n xs hold every item once.
 let {pub} drop : u32 -> list a -> list a :=
-  | n xs -> match n with
-    | 0 -> xs
-    | _ -> dropped (n - 1) xs
-
-let dropped : u32 -> list a -> list a :=
+  | 0 xs                -> xs
   | _ nil               -> nil
-  | n (cons (_, later)) -> drop n later
+  | n (cons (_, later)) -> drop (n - 1) later
 
 // The items of a list and then the later ones, as in xs |> append ys.
 let {pub} append : list a -> list a -> list a / alloc, fail oom :=
@@ -170,16 +166,47 @@ let zipped : list (a, b) -> list b -> list a -> list (a, b) / alloc, fail oom :=
 // number of digits of n in base two comparisons, whatever its order was.
 let {pub} sort :
   (ref a -> ref a -> ordering / e) -> list a -> list a / e, alloc, fail oom :=
-  | order xs -> joined order nil (sorted order none_yet xs)
+  | _ nil                -> nil
+  | order (cons (x, xs)) -> sorted order none_yet xs x nil undecided
 
+// A run starts with x alone. Its first pair sets the direction. Only a strict
+// decrease can extend a falling run, since turning equal items would exchange them.
 let sorted :
-  (ref a -> ref a -> ordering / e) -> runs a -> list a -> runs a / e, alloc, fail oom :=
-  | _ done nil -> done
-  | order done (cons (x, later)) ->
-    sorted order (add_run order (cons (x, nil)) done) later
+  (ref a -> ref a -> ordering / e) -> runs a -> list a -> a -> list a -> direction ->
+    list a / e, alloc, fail oom :=
+  | _ none_yet nil x before falling -> cons (x, before)
+  | order done nil x before way     ->
+    joined order true (descending way (cons (x, before))) done
+  | order done (cons (y, ys)) x before way -> (
+    let next := match order x y with
+      | greater -> falling
+      | _       -> rising;
+    match continues way next with
+      | true  -> sorted order done ys y (cons (x, before)) next
+      | false -> (
+        let more := add_run order true (descending way (cons (x, before))) done;
+        sorted order more ys y nil undecided
+      )
+  )
 
-// Sorted runs of 1, 2, 4 and so on items, of which some are missing, like the digits of
-// a number in base two. Each run holds earlier items than the ones before it.
+let direction := (
+  | undecided
+  | rising
+  | falling
+)
+
+let continues : direction -> direction -> bool :=
+  | undecided _     -> true
+  | rising rising   -> true
+  | falling falling -> true
+  | _ _             -> false
+
+let descending : direction -> list a -> list a / alloc, fail oom :=
+  | falling xs -> reverse xs
+  | _ xs       -> xs
+
+// Each place counts twice as many original runs as the one before it. The first
+// holds a descending list. Each merge turns the result over for the next place.
 let runs :=
   | a -> (
     | none_yet
@@ -187,41 +214,56 @@ let runs :=
     | run     (list a, runs a)
   )
 
-// Count one run up: two runs of one length make one of the next.
 let add_run :
-  (ref a -> ref a -> ordering / e) -> list a -> runs a -> runs a / e, alloc, fail oom :=
-  | _ xs none_yet        -> run (xs, none_yet)
-  | _ xs (missing later) -> run (xs, later)
-  | order xs (run (first, later)) ->
-    missing (add_run order (merge order first xs) later)
+  (ref a -> ref a -> ordering / e) -> bool -> list a -> runs a ->
+    runs a / e, alloc, fail oom :=
+  | _ _ xs none_yet        -> run (xs, none_yet)
+  | _ _ xs (missing later) -> run (xs, later)
+  | order down xs (run (first, later)) ->
+    missing (add_run order (flipped down) (merge order down first xs) later)
+
+let flipped : bool -> bool :=
+  | true  -> false
+  | false -> true
 
 let joined :
-  (ref a -> ref a -> ordering / e) -> list a -> runs a -> list a / e, alloc, fail oom :=
-  | _ xs none_yet                 -> xs
-  | order xs (missing later)      -> joined order xs later
-  | order xs (run (first, later)) -> joined order (merge order first xs) later
-
-// Two sorted lists as one. Of two equal items the one of xs comes first.
-let merge :
-  (ref a -> ref a -> ordering / e) -> list a -> list a -> list a / e, alloc, fail oom :=
-  | _ nil ys -> ys
-  | order (cons (x, xs)) ys -> match ys with
-    | nil          -> cons (x, xs)
-    | cons (y, ys) -> merged order xs ys x y nil
-
-// The first items x and y stand apart from the rest of both lists. What is merged so
-// far is in done, the last item first.
-let merged :
-  (ref a -> ref a -> ordering / e) -> list a -> list a -> a -> a -> list a ->
+  (ref a -> ref a -> ordering / e) -> bool -> list a -> runs a ->
     list a / e, alloc, fail oom :=
-  | order xs ys x y done -> match order x y with
-    | greater -> (
-      match ys with
-        | nil             -> onto (cons (x, xs)) (cons (y, done))
-        | cons (next, ys) -> merged order xs ys x next (cons (y, done))
-    )
-    | _ -> match xs with
-      | nil             -> onto (cons (y, ys)) (cons (x, done))
-      | cons (next, xs) -> merged order xs ys next y (cons (x, done))
+  | _ true xs none_yet            -> reverse xs
+  | _ false xs none_yet           -> xs
+  | order down xs (missing later) -> joined order (flipped down) (reverse xs) later
+  | order down xs (run (first, later)) ->
+    joined order (flipped down) (merge order down first xs) later
+
+let merge :
+  (ref a -> ref a -> ordering / e) -> bool -> list a -> list a ->
+    list a / e, alloc, fail oom :=
+  | order down (cons (x, xs)) (cons (y, ys)) -> merged order down xs ys x y nil
+  | _ _ nil ys -> reverse ys
+  | _ _ xs nil -> reverse xs
+
+// In ascending order take the earlier item x on a tie. In descending order the
+// later item y must come off first, so prepending puts x back before it.
+let merged :
+  (ref a -> ref a -> ordering / e) -> bool -> list a -> list a -> a -> a -> list a ->
+    list a / e, alloc, fail oom :=
+  | order down xs ys x y done -> (
+    let right := match order x y with
+      | greater -> flipped down
+      | _       -> down;
+    match right with
+      | true  -> (
+        let more := cons (y, done);
+        match ys with
+          | nil             -> onto (cons (x, more)) xs
+          | cons (next, ys) -> merged order down xs ys x next more
+      )
+      | false -> (
+        let more := cons (x, done);
+        match xs with
+          | nil             -> onto (cons (y, more)) ys
+          | cons (next, xs) -> merged order down xs ys next y more
+      )
+  )
 
 let env.module := env.std.list

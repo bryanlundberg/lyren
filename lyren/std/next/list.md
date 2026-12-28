@@ -43,7 +43,7 @@ value "voters: Leo Eve Mio"
 | Function | Answer |
 | --- | --- |
 | `build n f` | The items `f 0`, `f 1` and so on up to `f (n - 1)` |
-| `fold step start xs` | `start` with each item taken in by `step`, the first item first |
+| `fold step start xs` | `start` with each item taken in by `step`, first to last |
 | `look step start xs` | The same with a loan of each item, and the list stays |
 | `each act xs` | Runs `act` on a loan of each item |
 | `size xs` | The number of items |
@@ -57,7 +57,7 @@ value "voters: Leo Eve Mio"
 | `xs \|> append ys` | The items of `xs` and then those of `ys` |
 | `reverse xs` | The last item first |
 | `flatten xs` | The items of each list in a list of lists |
-| `xs \|> zip ys` | Each item of `xs` beside the one of `ys` at its place, as far as both go |
+| `xs \|> zip ys` | Pairs of items at the same place, up to the shorter length |
 | `sort order xs` | The items from the first in the order to the last |
 
 - `look`, `each`, `size`, `any`, `all` and `at` take a loan, so the list stays with its
@@ -76,9 +76,19 @@ value "voters: Leo Eve Mio"
 
 A new list takes one slot for each item, and `map`, `try_map`, `filter`, `take`,
 `append`, `zip` and `build` build it twice, since the last item is found last. `fold`,
-`find`, `drop` and the six that look take none. For `n` items `sort` makes at most `n`
-comparisons for each digit that `n` has in base two, and two slots for each comparison.
-Only `sort` calls itself before its last step, as often as `n` has digits.
+`find`, `drop` and the six that look take none.
+
+`sort` reads each neighbouring pair once to find runs that rise or fall. Equal
+neighbours can rise together. A fall must be strict so that reversing it keeps
+equal items in order. Each merge takes one new slot per item and leaves the
+result in the opposite order. On a tie it takes the earlier item first on the
+way up and the later one first on the way down.
+
+For `n` items the scan makes at most `n` comparisons. Each run except the last
+has at least two items. If `n` has `d` digits in base two, there are at most
+`2^(d - 1)` runs. Each level pairs runs, so at most `d - 1` levels of merges
+each take at most `n` comparisons. Only carrying a run to the next level
+needs a nested call, so the stack depth grows at most as `d`.
 
 These laws hold for all functions and lists:
 
@@ -95,16 +105,14 @@ sort o (sort o xs) = sort o xs
 The [laws](../../../tests/next/list/laws.lyr) run on lists of every length from 0 to 6,
 which finds a broken law and proves none. The lines of the
 [rows](../../../tests/next/list/rows.lyr) and of ten [sorted
-lists](../../../tests/next/list/sorted.lyr) come from Python's lists, and
-[steps](../../../tests/next/list/steps.lyr) shows what `sort`, `map` and `find` look at,
+lists](../../../tests/next/list/sorted.lyr) come from Python's lists.
+[Stability](../../../tests/next/list/stable.lyr) checks that all the original
+indices survive in order within each key for lengths 0 to 100.
+[Steps](../../../tests/next/list/steps.lyr) shows what `sort`, `map` and `find` look at,
 [looks](../../../tests/next/list/looks.lyr) where `any` and `all` stop, and
 [tried](../../../tests/next/list/tried.lyr) where `try_map` does.
-The [transcript](../../../tests/next/list/transcript.txt) runs them as native programs.
-Then it shows the errors for a list that is [used
+The [transcript](../../../tests/next/list/transcript.txt) runs the longer cases
+as native programs because the evaluator reaches its depth limit building a
+list of 100 items. It also shows the errors for a list that is [used
 twice](../../../tests/next/list/moved.lyr) and for an order of [another
 type](../../../tests/next/list/mixed.lyr).
-
-A native program has lists of `u32` alone so far, and calls every function but
-`flatten`, `zip`, `try_map` and `at`. The reference evaluator runs them all, but `at`
-only where the items own nothing. It stops at lists of more than some fifteen items,
-the depth of its calls.
