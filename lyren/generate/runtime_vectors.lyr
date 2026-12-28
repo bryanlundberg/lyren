@@ -30,12 +30,7 @@ let vector_new : bytes -> u32 -> u32 :=
 // that a push gives: 0 for ok and 1 for a provider that refused, which leaves the
 // vector as it was.
 let vector_room : bytes -> u32 -> u32 -> u32 :=
-  | m vector extent ->
-    vector_room_behind m vector extent (vector_length m vector)
-
-// As vector_room for a caller that has read the length, which a push reads once.
-let vector_room_behind : bytes -> u32 -> u32 -> u32 -> u32 :=
-  | m vector extent length -> match length < vector_capacity m vector with
+  | m vector extent -> match vector_length m vector < vector_capacity m vector with
     | true  -> 0
     | false -> vector_widen m vector extent
 
@@ -172,57 +167,77 @@ let vector_counted : bytes -> u32 -> u32 -> u32 -> u32 :=
     let _ := match owns with
       | 0 -> 0
       | _ -> block_put m vector 4 owns;
-    block_put m vector 1 (length + 1)
+    set_word m (block_start m vector + 4) (length + 1)
   )
 
-// An element of one word, and one without size.
+// An element of one word. The first words of the vector are read once and from the
+// first one up, so one check of the address serves them all. Every push leaves a full
+// vector to vector_push_widened by its last call, and so needs no frame of its own.
 let vector_push : bytes -> u32 -> u32 -> u32 -> u32 :=
   | m vector owns word -> (
-    let length := vector_length m vector;
-    match vector_room_behind m vector 4 length with
-      | 0 -> (
-        let _ := block_put m (block_word m vector 0) length word;
+    let buffer   := vector_buffer   m vector;
+    let length   := vector_length   m vector;
+    let capacity := vector_capacity m vector;
+    match length < capacity with
+      | true  -> (
+        let _ := block_put m buffer length word;
         let _ := vector_counted m vector owns length;
         0
       )
-      | _ -> 1
+      | false -> vector_push_widened m vector owns 4 word 0
   )
 
-// An element of one byte, and one of two.
+// The same for an element of one byte. Those of two bytes and those without size are
+// rare, and their pushes stay short.
 let vector_push_octet : bytes -> u32 -> u32 -> u32 :=
   | m vector word -> (
-    let length := vector_length m vector;
-    match vector_room_behind m vector 1 length with
-      | 0 -> (
-        let _ := octet_put m (vector_buffer m vector) length word;
+    let buffer   := vector_buffer   m vector;
+    let length   := vector_length   m vector;
+    let capacity := vector_capacity m vector;
+    match length < capacity with
+      | true  -> (
+        let _ := octet_put m buffer length word;
         let _ := vector_counted m vector 0 length;
         0
       )
-      | _ -> 1
+      | false -> vector_push_widened m vector 0 1 word 0
   )
+
+// Push an element of 1, 4 or 8 bytes behind a full buffer, whose block may change.
+let vector_push_widened : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | m vector owns extent low high -> match vector_widen m vector extent with
+    | 0 -> (
+      let length := vector_length m vector;
+      let buffer := vector_buffer m vector;
+      let _      := match extent with
+        | 1 -> octet_put m buffer length low
+        | 4 -> block_put m buffer length low
+        | _ -> (
+          let _ := block_put m buffer (length * 2) low;
+          block_put m buffer (length * 2 + 1) high
+        );
+      let _ := vector_counted m vector owns length;
+      0
+    )
+    | _ -> 1
 
 let vector_push_half : bytes -> u32 -> u32 -> u32 :=
-  | m vector word -> (
-    let length := vector_length m vector;
-    match vector_room_behind m vector 2 length with
-      | 0 -> (
-        let _ := half_put m (vector_buffer m vector) length word;
-        let _ := vector_counted m vector 0 length;
-        0
-      )
-      | _ -> 1
-  )
+  | m vector word -> match vector_room m vector 2 with
+    | 0 -> (
+      let length := vector_length m vector;
+      let _      := half_put m (vector_buffer m vector) length word;
+      let _      := vector_counted m vector 0 length;
+      0
+    )
+    | _ -> 1
 
 let vector_count : bytes -> u32 -> u32 :=
-  | m vector -> (
-    let length := vector_length m vector;
-    match vector_room_behind m vector 0 length with
-      | 0 -> (
-        let _ := vector_counted m vector 0 length;
-        0
-      )
-      | _ -> 1
-  )
+  | m vector -> match vector_room m vector 0 with
+    | 0 -> (
+      let _ := vector_counted m vector 0 (vector_length m vector);
+      0
+    )
+    | _ -> 1
 
 // Take the last element away. The answer is the tag of the option that a pop gives, 2
 // for some and 0 for none, and vector_last then reads word i of the element.
