@@ -28,6 +28,13 @@ lacks one. A text in a pattern, as in `name "lyr"`, is a guard here too.
     | _ -> ...
   ```
 
+- **Binary predicates.** For two immutable inputs of the same one-word integer
+  type, exactly one of `x < y`, `y < x` and `x = y` holds. If the first two
+  arms test those orders and give the same literal bool, equality alone can
+  choose between the last arm and the first. The generator checks both guards
+  before replacing the choice. It resolves each name under its arm's binder
+  and lowers all three bodies, including any cleanup on the last path. See
+  [guard_predicate and guard_predicate_failure](../../tests/compiler/placement/guards.md).
 - **When a guard runs.** Only if no arm before it matched, as in the evaluator, and only
   for a value of the shape of its pattern: the number beside a numeral, or the
   constructors that the pattern names. So `name s when str.len s = 2` reads no text where

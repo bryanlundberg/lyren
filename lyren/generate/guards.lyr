@@ -33,9 +33,100 @@ let some_guard : bytes -> u32 -> bool :=
 // is that word. The last arm matches what is left.
 let number_arms : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
   | g b ty operand first -> (
-    let _ := emit_text g "match true with";
-    number_arm g b ty operand first 0
+    let start := output_size g;
+    let _     := emit_text g "match true with";
+    let _     := number_arm g b ty operand first 0;
+    match true with
+      | _ when generation_failed g -> 0
+      | _ when generation_quiet g  -> 0
+      | _                          -> predicate_choice g b ty operand first start
   )
+
+// A binary predicate can give one answer for both x < y and y < x. On two
+// immutable integer words those cases are exactly x != y. Replace only the
+// choice of arm, after checking both guards. All bodies still lower as usual.
+let predicate_choice : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | g b ty operand first start -> (
+    let second := sibling_of b first;
+    let last   := sibling_of b second;
+    let floor  := local_floor g;
+    match true with
+      | _ when last = 0              -> 0
+      | _ when 0 < sibling_of b last -> 0
+      | _ when opposite (integer_type ty) -> 0
+      | _ when wide_type ty               -> 0
+      | _ when opposite (local_count g = floor + 2)               -> 0
+      | _ when opposite (load_word g generate_inputs = floor + 2) -> 0
+      | _ when opposite (local_type g floor = ty)                 -> 0
+      | _ when opposite (local_type g (floor + 1) = ty)           -> 0
+      | _ when opposite (operand = local_operand g floor)         -> 0
+      | _ when local_mutable g floor       -> 0
+      | _ when local_mutable g (floor + 1) -> 0
+      | _ -> (
+        let (x, y, answer) := predicate_guard g b operand first;
+        let (low, high, other) := predicate_guard g b operand second;
+        match true with
+          | _ when opposite (is_variable x) -> 0
+          | _ when opposite (is_variable y) -> 0
+          | _ when x = y               -> 0
+          | _ when opposite (x = high) -> 0
+          | _ when opposite (y = low)  -> 0
+          | _ when opposite (answer = other) -> 0
+          | _ -> (
+            let _ := cut_output g start (output_size g);
+            let _ := emit_text     g "match ";
+            let _ := emit_variable g x;
+            let _ := emit_text     g " = ";
+            let _ := emit_variable g y;
+            emit_text g " with | true -> 2 | false -> 0"
+          )
+      )
+  )
+
+// Only an unshadowed truth literal can stand for both arms. The two inputs
+// are the entire outer scope. An arm's own binder shadows either of them.
+let predicate_guard : bytes -> bytes -> u32 -> u32 -> (u32, u32, u32) :=
+  | g b operand clause -> (
+    let (name, payload) := pattern_parts b (child_of b clause);
+    let guard := arm_guard b clause;
+    let test  := child_of b guard;
+    let body  := sibling_of b guard;
+    match true with
+      | _ when test = 0    -> (0, 0, 0)
+      | _ when name = 0    -> (0, 0, 0)
+      | _ when body = 0    -> (0, 0, 0)
+      | _ when 0 < payload -> (0, 0, 0)
+      | _ when opposite (node_with b test tree_infix 60) -> (0, 0, 0)
+      | _ when opposite (node_kind b name = tree_name)   -> (0, 0, 0)
+      | _ when wildcard_name b name -> (0, 0, 0)
+      | _ when opposite (node_kind b body = tree_name)        -> (0, 0, 0)
+      | _ when opposite (node_fact b body - code_of_true < 2) -> (0, 0, 0)
+      | _ when same_spelling b name body    -> (0, 0, 0)
+      | _ when 0 < find_declared g b body   -> (0, 0, 0)
+      | _ when 0 < predicate_input g b body -> (0, 0, 0)
+      | _ -> (
+        let left := first_child b test;
+        let x    := predicate_word g b operand name left;
+        let y    := predicate_word g b operand name (sibling_of b left);
+        (x, y, node_fact b body)
+      )
+  )
+
+// Probe only the two inputs. The ordinary lookup also diagnoses a use of a
+// variable left in an earlier group, which belongs to lowering alone.
+let predicate_input : bytes -> bytes -> u32 -> u32 :=
+  | g b node -> find_local_from g b node (name_sum g b node) (local_floor g)
+    (local_count g)
+
+let predicate_word : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | g b operand name node -> match true with
+    | _ when node = 0 -> 0
+    | _ when opposite (node_kind b node = tree_name) -> 0
+    | _ when 0 < marked_type g b node                -> 0
+    | _ when same_spelling b name node               -> operand
+    | _ -> match predicate_input g b node with
+      | 0 -> 0
+      | i -> local_operand g (i - 1)
 
 let number_arm : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | g b ty operand clause number -> (
