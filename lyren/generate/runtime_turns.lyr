@@ -46,52 +46,97 @@ let vector_pour : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
 // a number. No call can print while a turn uses them.
 let turn_room := 200
 
-// Bring the right part to the front. An insertion often moves just one or
-// two words there. Keep them in locals across the overlapping shift.
-// Otherwise save a part that fits in turn_room, or exchange disjoint parts
-// of equal length and continue with the rest.
+// Bring the right part to the front. For 4 to 16 bytes, save its ends
+// in locals before shifting. One word at each end covers 5 to 8 bytes,
+// two at each end cover 9 to 16. Where the ends overlap, both stores
+// restore the same bytes.
+// Otherwise save the shorter part. A left part of 4 to 8 bytes also fits
+// in two locals. Use turn_room for the rest. If neither part fits, exchange
+// disjoint parts of equal length and continue with the rest.
 let turn_bytes : bytes -> u32 -> u32 -> u32 -> u32 :=
   | m at left right -> match true with
-    | _ when right = 8 -> (
+    | _ when right - 5 < 4 -> (
       let low  := get4 (m, at + left);
-      let high := get4 (m, at + left + 4);
-      let _    := shift_right m at left 8;
+      let high := get4 (m, at + left + right - 4);
+      let _    := shift_right m at left right;
       let _    := put4 (m, at, low);
-      let _    := put4 (m, at + 4, high);
+      let _    := put4 (m, at + right - 4, high);
       0
     )
-    | _ when right = 4 -> (
+    | _ when right = 4     -> (
       let word := get4 (m, at + left);
       let _    := shift_right m at left 4;
       let _    := put4 (m, at, word);
       0
     )
-    | _ when left < turn_room + 1  -> (
-      let _ := copy_octets m at machine_number_base left;
-      let _ := copy_octets m (at + left) at right;
-      copy_octets m machine_number_base (at + right) left
+    | _ when right - 9 < 8 -> (
+      let first  := get4 (m, at + left);
+      let second := get4 (m, at + left + 4);
+      let third  := get4 (m, at + left + right - 8);
+      let fourth := get4 (m, at + left + right - 4);
+      let _      := shift_right m at left right;
+      let _      := put4 (m, at, first);
+      let _      := put4 (m, at + 4, second);
+      let _      := put4 (m, at + right - 8, third);
+      let _      := put4 (m, at + right - 4, fourth);
+      0
     )
-    | _ when right < turn_room + 1 -> (
-      let _ := copy_octets m (at + left) machine_number_base right;
-      let _ := shift_right m at left right;
-      copy_octets m machine_number_base at right
+    | _ when right < left  -> match right < turn_room + 1 with
+      | true  -> (
+        let _ := turn_forward m (at + left) machine_number_base right;
+        let _ := shift_right m at left right;
+        turn_forward m machine_number_base at right
+      )
+      | false -> (
+        let _ := trade_bytes m at (at + left) right;
+        turn_bytes m (at + right) (left - right) right
+      )
+    | _ when left - 4 < 5  -> (
+      let low  := get4 (m, at);
+      let high := get4 (m, at + left - 4);
+      let _    := turn_forward m (at + left) at right;
+      let _    := put4 (m, at + right, low);
+      let _    := put4 (m, at + right + left - 4, high);
+      0
+    )
+    | _ when left < turn_room + 1 -> (
+      let _ := turn_forward m at machine_number_base left;
+      let _ := turn_forward m (at + left) at right;
+      turn_forward m machine_number_base (at + right) left
     )
     | _ when left < right -> (
       let _ := trade_bytes m at (at + right) left;
       turn_bytes m at left (right - left)
     )
-    | _ when right < left -> (
-      let _ := trade_bytes m at (at + left) right;
-      turn_bytes m (at + right) (left - right) right
-    )
     | _                   -> trade_bytes m at (at + left) left
 
-// Copy from the end so no write reaches a byte still to be read. The word
-// count depends on the length alone. get4 and put4 allow unaligned offsets.
+// The destination starts earlier or the ranges are disjoint. For a partial
+// word, save the last four bytes before the move. They include the tail
+// and agree with the last whole word where the two overlap.
+let turn_forward : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | m from to count -> match count % 4 with
+    | 0                -> copy_words m from to (count / 4)
+    | _ when count < 4 -> copy_bytes m from to count
+    | _ -> (
+      let end  := count - 4;
+      let last := get4 (m, from + end);
+      let _    := copy_words m from to (count / 4);
+      let _    := put4 (m, to + end, last);
+      0
+    )
+
+// The same from the end, saving the first word for a partial prefix.
+// get4 and put4 allow unaligned offsets in both directions.
 let shift_right : bytes -> u32 -> u32 -> u32 -> u32 :=
   | m at left right -> match left % 4 with
-    | 0 -> copy_words_back m (at + left) (at + left + right) (left / 4)
-    | _ -> copy_back m at (at + right) left
+    | 0               -> copy_words_back m (at + left) (at + left + right) (left / 4)
+    | _ when left < 4 -> copy_bytes_back m (at + left) (at + left + right) left
+    | _ -> (
+      let first := get4 (m, at);
+      let _     := copy_words_back m (at + left) (at + left + right) (left / 4);
+      let _     := put4 (m, at + right, first);
+      0
+    )
 
 // The same as copy_octets for a place behind the first byte: the last bytes go first. A
 // text that takes in others at its front moves so too.
@@ -128,9 +173,9 @@ let trade_bytes : bytes -> u32 -> u32 -> u32 -> u32 :=
   | m one other count -> match count with
     | 0 -> 0
     | _ when count < turn_room -> (
-      let _ := copy_octets m one machine_number_base count;
-      let _ := copy_octets m other one count;
-      copy_octets m machine_number_base other count
+      let _ := turn_forward m one machine_number_base count;
+      let _ := turn_forward m other one count;
+      turn_forward m machine_number_base other count
     )
     | _ -> (
       let _ := copy_words m one machine_number_base (turn_room / 4);
