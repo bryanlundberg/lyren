@@ -49,9 +49,9 @@ front of `wrap`, which reads and writes the text of a module, and
 [roomy.lyr](graph/roomy.lyr) behind it. That is the assembler with the budget of `verify`,
 since `asm` refuses the text of a module with 60,000 tests.
 
-[limits.lyr](graph/limits.lyr) writes a large module as a text. Some other programs still
-write a large or a drawn module as JSON, the form of Wire v1. A suite
-gives it to `convert` once, where it is made (`in_wire` and `must_be_wire` in
+[limits.lyr](graph/limits.lyr) and others with [lines.lyr](graph/lines.lyr) write a large
+module as a text. Some programs still write a drawn module as JSON, the form of Wire v1. A suite
+gives it to `convert` once, where it is made (`must_be_wire` in
 [modules.lyr](graph/modules.lyr)), and works on the module of Wire v2. That has one literal for
 each use and none that nobody takes, see [the way
 back](../../../coda/graph/wire.md#the-way-back). So a program that needs many literals has to

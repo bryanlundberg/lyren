@@ -8,7 +8,8 @@ what `coda_dis` prints, so a new module needs no line there. Write it by hand, a
 it, and keep the text that `coda_dis` gives back.
 
 Some modules are too large for a file, so a program writes them. [limits.lyr](limits.lyr)
-writes a text, and the others still print JSON.
+and those that share [lines.lyr](lines.lyr) with it write texts. The ones that draw modules
+still print JSON.
 
 ## Verifier cases
 
@@ -50,17 +51,20 @@ An unknown word can want the same slot in the
 For the module `limit`, EDIT is a request to [limits.lyr](limits.lyr), which writes a
 module of that size as a text. Each limit has a line for the largest module that fits and one for
 the next larger one. A tool also refuses a module that could spend its budget, so rows
-of a few thousand blocks have such lines too. For the module `apart`, EDIT is the number of
-functions that [apart.lyr](apart.lyr) writes. Their loads take turns at many addresses,
+of a few thousand blocks have such lines too. For the module `turns`, EDIT is a number of
+functions. Their loads take turns at many addresses,
 and a pass that looks for each one among the last accesses spends its budget before it
-has an answer. For the module `stretched`, [stretched.lyr](stretched.lyr) writes sums
+has an answer. The assembler would spend its own on such a text, so
+[turns.lyr](turns.lyr) writes the words of [builder.lyr](../wire/builder.lyr), which
+makes the bytes. For the module `stretched`, [stretched.lyr](stretched.lyr) writes sums
 and bytes far behind the start of a function, at both sides of the most that a pass
 takes. It also writes a function with so many values that a pass with tables behind its
 room would change what `dead` knows about other functions, and `~ TEXT` asks for a
 module that still has TEXT. With an `e`, `fold` makes a function of that many cells
 longer by two. The new code of `e65533` takes all the space that a function has. Up to
 `e65529` the [copy](../../../../coda/graph/plain.lyr) asks for space once for the whole
-row. With `h` or `v`, a full caller (`wholes`) hits its code or Wire v2 value limit. With a `q` before the number, each function has 4,095
+row. With `h` or `v`, a full caller (`wholes`) hits its code or Wire v2 value limit.
+[apart.lyr](apart.lyr) writes the module `apart`. With a `q` before the number, each function has 4,095
 divisions on one branch and 4,096 remainders on the other. All divisions, including one
 in the entry block, have the same hash. The first lookup must discard the whole sibling
 branch once and keep the entry quotient for the last lookup. With an `i` the number
