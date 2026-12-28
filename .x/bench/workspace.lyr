@@ -1,234 +1,278 @@
-// Emit a portable ASCII cpio archive of a workspace. Only accept a
-// canonical size and LF.
-let env.core.num.(u32)
-let env.s0.io.(read, write)
-let env.s0.mem.(alloc, bytes, get, put, size)
+// Emit a portable ASCII cpio archive. The configurations and sources inside
+// it stay in the dialect of the original workspace probe.
+let env.core.(
+  arith.(div, rem),
+  array.(vec),
+  effect.(attempt, diverge, fail, state),
+  failure.(oom),
+  mem.(alloc, arena, mut),
+  num.(u8, u32),
+  option.(some),
+  result.(err, ok),
+  text.(str),
+)
 
-let main : u32 -> u32 :=
-  | _ -> (
-    let first := read 0 - 48;
-    let n     := match first with
-      | 0                 -> write 256
-      | _ when first < 10 -> members first
-      | _                 -> write 256;
-    let b := alloc 32767;
-    let _ := root b n;
-    let _ := groups b 0 n;
-    packages b 0 n
+let env.std.host.(
+  argument, exit, failure, io_error, read_input_into, success, warn, write_output
+)
+
+// Reuse one buffer for the input and then for each entry. The largest
+// group lists 100 names, regardless of the size of the workspace.
+let storage := arena 32768
+
+let main : () -> exit / alloc, io, state, fail oom, diverge :=
+  | () -> match with (attempt io_error) (run ()) with
+    | ok status -> status
+    | err _     -> failure 1
+
+let run : () -> exit / alloc, io, state, fail oom, fail io_error, diverge :=
+  | () -> (
+    let b : vec u8 := mut (vec.empty_in storage ());
+    match members 0 b with
+      | 0 -> refused ()
+      | n -> (
+        let leaves := n - 4;
+        root (div (leaves + 99) 100) b;
+        groups 0 leaves b;
+        packages 0 n b;
+        success
+      )
   )
 
-let members : u32 -> u32 :=
-  | n -> (
-    let x     := read 0;
-    let digit := x - 48;
-    match x with
-      | _ when 1000 < n   -> write 256
-      | 10 when 9 < n     -> match read 0 with
-        | 4294967295 -> n
-        | _          -> write 256
-      | _ when digit < 10 -> members (n * 10 + digit)
-      | _                 -> write 256
+// Native exec passes only the words after --. Match the old driver diagnostic
+// in both forms when the caller passes its choice to the program.
+let refused : () -> exit / io :=
+  | () -> (
+    let message := "The tool stopped early.";
+    match argument 0 with
+      | some "--ai" -> (
+        let header := "{\"severity\":\"error\",\"code\":\"CLI\"";
+        let hint   := "Run lyr --help for command usage.";
+        warn "${header},\"message\":\"${message}\",\"hint\":\"${hint}\"}"
+      )
+      | _           -> warn "lyr: ${message}";
+    failure 1
   )
 
-let root_imports := "let env.std.build.(b0, lint, member, profile, task, workspace)\n\n"
+// Read at most four digits, LF and one byte to check for EOF. Zero marks
+// a rejected count. No prefix of the archive has been written yet.
+let members :
+  u32 -> mut (vec u8) -> u32 / alloc, io, state, fail oom, fail io_error, diverge :=
+  | n b -> match read_input_into 1 b with
+    | err cause -> fail cause
+    | ok _ when 0 < vec.len b -> (
+      let c := b[0];
+      vec.truncate 0 b;
+      match c with
+        | 10 when 10 ≤ n ∧ n ≤ 1000 -> at_end n b
+        | 48 when n = 0             -> 0
+        | _ when 48 ≤ c ∧ c ≤ 57 ∧ n ≤ 100 -> members (10 * n + u32 c - 48) b
+        | _                                -> 0
+    )
+    | _                       -> 0
 
-let member_at :=
-  "let at :=\n  | (name : bytes) : member -> member (name := name, path := name)\n\n"
+let at_end : u32 -> mut (vec u8) -> u32 / alloc, io, state, fail oom, fail io_error :=
+  | n b -> match read_input_into 1 b with
+    | ok 0      -> n
+    | ok _      -> 0
+    | err cause -> fail cause
 
-// The root lists the four related packages and the groups. Its task runs
-// the built-in linter over all of them.
-let root : bytes -> u32 -> u32 :=
-  | b n -> (
-    let end := append b "let env.s0.mem.(bytes)\n" 0
-      |> append b root_imports
-      |> append b member_at
-      |> append b "let {pub} probe := workspace (\n  members := [\n"
-      |> append b "    at \"app\",\n    at \"left\",\n"
-      |> append b "    at \"right\",\n    at \"shared\",\n"
-      |> group_members b 0 (group_count n)
-      |> append b "  ],\n  profiles := [profile (name := \"dev\", backend := b0)],\n"
-      |> append b "  tasks    := [task (name := \"style\", action := lint)],\n)\n";
-    entry 1 "" ".config.lyr" b end
+let root :
+  u32 -> mut (vec u8) -> () / alloc, io, state, fail oom, fail io_error, diverge :=
+  | count b -> (
+    begin_entry 1 b;
+    add ".config.lyr" b;
+    let start := contents b;
+    add "let env.s0.mem.(bytes)\n" b;
+    add "let env.std.build.(b0, lint, member, profile, task, workspace)\n\n" b;
+    add "let at :=\n  | (name : bytes) : member -> " b;
+    add "member (name := name, path := name)\n\n"    b;
+    add "let {pub} probe := workspace (\n  members := [\n" b;
+    add "    at \"app\",\n    at \"left\",\n"     b;
+    add "    at \"right\",\n    at \"shared\",\n" b;
+    group_members 0 count b;
+    add "  ],\n  profiles := [profile (name := \"dev\", backend := b0)],\n" b;
+    add "  tasks    := [task (name := \"style\", action := lint)],\n)\n"    b;
+    finish start b
   )
 
-let append : bytes -> bytes -> u32 -> u32 :=
-  | b s p -> copy b p s 0
-
-let copy : bytes -> u32 -> bytes -> u32 -> u32 :=
-  | b p s i -> match size s - i with
-    | 0 -> p
-    | _ -> (
-      let _ := put (b, p, get (s, i));
-      copy b (p + 1) s (i + 1)
-    )
-
-let group_members : bytes -> u32 -> u32 -> u32 -> u32 :=
-  | b i n p -> match n - i with
-    | 0 -> p
-    | _ -> (
-      let next := append b "    at \"" p
-        |> append b (group_name i)
-        |> append b "\",\n";
-      group_members b (i + 1) n next
-    )
-
-let group_name : u32 -> bytes :=
-  | n -> (
-    let b := alloc 1;
-    let _ := put (b, 0, 97 + n);
-    b
+// An odc header is 76 bytes. The two lengths at its end are known only
+// after the name (including NUL) and contents have been appended.
+let begin_entry : u32 -> mut (vec u8) -> () / alloc, state, fail oom :=
+  | id b -> (
+    vec.truncate 0 b;
+    add "070707000000000000" b;
+    octal id 18 b;
+    add "10064400000000000000000100000000000000000" b;
+    add "00000000000000000" b
   )
 
-let group_count : u32 -> u32 :=
-  | n -> (n - 4 + 99) / 100
+// Fill an already zero-padded octal field from the right. Inode numbers
+// and names fit six digits, file sizes eleven.
+let octal : u32 -> u32 -> mut (vec u8) -> () / state :=
+  | 0 _ _ -> ()
+  | n end b when 0 < end ∧ end ≤ vec.len b -> (
+    b[end - 1] := u8 (48 + rem n 8);
+    octal (div n 8) (end - 1) b
+  )
+  | _ _ _ -> ()
 
-// Fixed device, regular file mode 0644, owner, group, link count and mtime.
-// The name is a directory and a leaf with a terminating NUL. No alignment
-// padding in odc.
-let entry : u32 -> bytes -> bytes -> bytes -> u32 -> u32 :=
-  | id dir leaf data n -> (
-    let _ := text "070707000000";
-    let _ := octal id 6;
-    let _ := text "10064400000000000000000100000000000000000";
-    let _ := octal (size dir + size leaf + 1) 6;
-    let _ := octal n 11;
-    let _ := text dir;
-    let _ := text leaf;
-    let _ := write 0;
-    output data 0 n
+let add : str -> mut (vec u8) -> () / alloc, state, fail oom :=
+  | text b -> match vec.append (str.bytes text) b with
+    | ok _  -> ()
+    | err _ -> fail (oom ())
+
+let contents : mut (vec u8) -> u32 / alloc, state, fail oom :=
+  | b -> (
+    push 0 b;
+    let start := vec.len b;
+    octal (start - 76) 65 b;
+    start
   )
 
-let text : bytes -> u32 :=
-  | s -> output s 0 (size s)
+let push : u8 -> mut (vec u8) -> () / alloc, state, fail oom :=
+  | c b -> match vec.push c b with
+    | ok _  -> ()
+    | err _ -> fail (oom ())
 
-let output : bytes -> u32 -> u32 -> u32 :=
-  | b i end -> match end - i with
-    | 0 -> 0
-    | _ -> (
-      let _ := write (get (b, i));
-      output b (i + 1) end
-    )
+let group_members :
+  u32 -> u32 -> mut (vec u8) -> () / alloc, state, fail oom, diverge :=
+  | i count b when i < count -> (
+    add "    at \"" b;
+    group_name i b;
+    add "\",\n" b;
+    group_members (i + 1) count b
+  )
+  | _ _ _ -> ()
 
-let octal : u32 -> u32 -> u32 :=
-  | n width -> match width with
-    | 0 -> match n with
-      | 0 -> 0
-      | _ -> write 256
-    | _ -> (
-      let _ := octal (n / 8) (width - 1);
-      write (48 + n % 8)
-    )
+let group_name : u32 -> mut (vec u8) -> () / alloc, state, fail oom :=
+  | i b -> push (97 + u8 (rem i 10)) b
 
-// Each group lists its packages by name.
-let groups : bytes -> u32 -> u32 -> u32 :=
-  | b i n -> match group_count n - i with
-    | 0 -> 0
-    | _ -> (
-      let last := smaller (i * 100 + 100) (n - 4);
-      let end  := append b "let env.std.build.(package)\n\n" 0
-        |> append b "let {pub} project := package (\n  packages := [\n"
-        |> listed b "\"" "\",\n" (i * 100) last
-        |> append b "  ],\n)\n";
-      let _ := entry (2002 + i) (group_name i) "/.config.lyr" b end;
-      groups b (i + 1) n
-    )
+let finish : u32 -> mut (vec u8) -> () / io, state, fail io_error :=
+  | start b -> (
+    let size := vec.len b - start;
+    octal size 76 b;
+    match write_output (vec.view b) with
+      | ok _      -> ()
+      | err cause -> fail cause
+  )
+
+let groups :
+  u32 -> u32 -> mut (vec u8) ->
+    () / alloc, io, state, fail oom, fail io_error, diverge :=
+  | first count b when first < count -> (
+    let group := div first 100;
+    begin_entry (2002 + group) b;
+    group_name group b;
+    add "/.config.lyr" b;
+    let start := contents b;
+    add "let env.std.build.(package)\n\n" b;
+    add "let {pub} project := package (\n  packages := [\n" b;
+    listed first (smaller (first + 100) count) b;
+    add "  ],\n)\n" b;
+    finish start b;
+    groups (first + 100) count b
+  )
+  | _ _ _ -> ()
+
+let listed : u32 -> u32 -> mut (vec u8) -> () / alloc, state, fail oom, diverge :=
+  | i end b when i < end -> (
+    add "    \"" b;
+    leaf_name i b;
+    add "\",\n" b;
+    listed (i + 1) end b
+  )
+  | _ _ _ -> ()
+
+// The unrelated libraries are a00 through j95.
+let leaf_name : u32 -> mut (vec u8) -> () / alloc, state, fail oom :=
+  | i b -> (
+    group_name (div i 100) b;
+    let tens := rem (div i 10) 10;
+    push (48 + u8 tens) b;
+    push (48 + u8 (rem i 10)) b
+  )
 
 let smaller : u32 -> u32 -> u32 :=
-  | a c -> match a with
-    | _ when a < c -> a
-    | _            -> c
+  | a c when a < c -> a
+  | _ c            -> c
 
-// The names from i up to n, a line each.
-let listed : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
-  | b before after i n p -> match n - i with
-    | 0 -> p
-    | _ -> (
-      let next := append b "    " p
-        |> append b before
-        |> append b (leaf_name i)
-        |> append b after;
-      listed b before after (i + 1) n next
-    )
-
-// The unrelated libraries are a00 through j95. A group package, named by
-// the letter, holds a hundred of them in its directory.
-let leaf_name : u32 -> bytes :=
-  | n -> (
-    let b := alloc 3;
-    let _ := put (b, 0, 97 + n / 100);
-    let _ := put (b, 1, 48 + n / 10 % 10);
-    let _ := put (b, 2, 48 + n % 10);
-    b
+let packages :
+  u32 -> u32 -> mut (vec u8) ->
+    () / alloc, io, state, fail oom, fail io_error, diverge :=
+  | i n b when i < n -> (
+    begin_entry (2 + i * 2) b;
+    directory i b;
+    add "/.config.lyr" b;
+    let config := contents b;
+    add (imports      i) b;
+    add (product      i) b;
+    add (dependencies i) b;
+    add (more_dependencies i) b;
+    add ")\n\nlet {pub} project := package (targets := [product])\n" b;
+    finish config b;
+    begin_entry (3 + i * 2) b;
+    directory i b;
+    match i with
+      | 0 -> add "/main.lyr" b
+      | _ -> add "/lib.lyr"  b;
+    let start := contents b;
+    add "let env.core.num.(u32)\n" b;
+    source_imports i b;
+    add "\n" b;
+    add (source i) b;
+    finish start b;
+    packages (i + 1) n b
+  )
+  | _ _ b -> (
+    begin_entry 0 b;
+    add "TRAILER!!!" b;
+    let start := contents b;
+    finish start b
   )
 
-let packages : bytes -> u32 -> u32 -> u32 :=
-  | b i n -> match n - i with
-    | 0 -> entry 0 "TRAILER!!!" "" b 0
-    | _ -> (
-      let dir := directory i;
-      let end := append b (imports i) 0
-        |> append b (product i)
-        |> append b (dependencies i)
-        |> append b (more_dependencies i)
-        |> append b ")\n\nlet {pub} project := package (targets := [product])\n";
-      let _    := entry (2 + i * 2) dir "/.config.lyr" b end;
-      let leaf := match i with
-        | 0 -> "/main.lyr"
-        | _ -> "/lib.lyr";
-      let last := append b "let env.core.num.(u32)\n" 0
-        |> append b (source_imports i)
-        |> append b "\n"
-        |> append b (source i);
-      let _ := entry (3 + i * 2) dir leaf b last;
-      packages b (i + 1) n
-    )
-
-let directory : u32 -> bytes :=
-  | 0 -> "app"
-  | 1 -> "left"
-  | 2 -> "right"
-  | 3 -> "shared"
-  | i -> (
-    let b := alloc 5;
-    let _ := append b (group_name ((i - 4) / 100)) 0
-      |> append b "/"
-      |> append b (leaf_name (i - 4));
-    b
+let directory : u32 -> mut (vec u8) -> () / alloc, state, fail oom :=
+  | 0 b -> add "app"    b
+  | 1 b -> add "left"   b
+  | 2 b -> add "right"  b
+  | 3 b -> add "shared" b
+  | i b -> (
+    group_name (div (i - 4) 100) b;
+    add "/" b;
+    leaf_name (i - 4) b
   )
 
-let imports : u32 -> bytes :=
+let imports : u32 -> str :=
   | 0 -> "let env.std.build.(binary, external, package)\n\n"
   | 1 -> "let env.std.build.(external, lib, package)\n\n"
   | 2 -> "let env.std.build.(external, lib, package)\n\n"
   | _ -> "let env.std.build.(lib, package)\n\n"
 
-let product : u32 -> bytes :=
+let product : u32 -> str :=
   | 0 -> "let product := binary (\n  name   := \"main\",\n  source := \"main.lyr\",\n"
   | _ -> "let product := lib (\n  name   := \"lib\",\n  source := \"lib.lyr\",\n"
 
-let dependencies : u32 -> bytes :=
+let dependencies : u32 -> str :=
   | 0 -> "  deps   := [\n    external (package := \"left\",  name := \"lib\"),\n"
   | 1 -> "  deps   := [external (package := \"shared\", name := \"lib\")],\n"
   | 2 -> "  deps   := [external (package := \"shared\", name := \"lib\")],\n"
   | _ -> ""
 
-let more_dependencies : u32 -> bytes :=
+let more_dependencies : u32 -> str :=
   | 0 -> "    external (package := \"right\", name := \"lib\"),\n  ],\n"
   | _ -> ""
 
-let source_imports : u32 -> bytes :=
-  | 0 -> (
-    let b := alloc 94;
-    let _ := append b "let env.s0.io.(write)\n" 0
-      |> append b "let env.deps.left.lib.(left_value)\n"
-      |> append b "let env.deps.right.lib.(right_value)\n";
-    b
+let source_imports : u32 -> mut (vec u8) -> () / alloc, state, fail oom :=
+  | 0 b -> (
+    add "let env.s0.io.(write)\n" b;
+    add "let env.deps.left.lib.(left_value)\n"   b;
+    add "let env.deps.right.lib.(right_value)\n" b
   )
-  | 1 -> "let env.deps.shared.lib.(base)\n"
-  | 2 -> "let env.deps.shared.lib.(base)\n"
-  | _ -> ""
+  | 1 b -> add "let env.deps.shared.lib.(base)\n" b
+  | 2 b -> add "let env.deps.shared.lib.(base)\n" b
+  | _ _ -> ()
 
-let source : u32 -> bytes :=
+let source : u32 -> str :=
   | 0 -> "let main :=\n  | (_ : u32) : u32 -> write (left_value 0 + right_value 0)\n"
   | 1 -> "let {pub} left_value :=\n  | (n : u32) : u32 -> base n\n"
   | 2 -> "let {pub} right_value :=\n  | (n : u32) : u32 -> base n + 1\n"

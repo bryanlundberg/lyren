@@ -3,7 +3,14 @@
 [workspace.lyr](workspace.lyr) emits a deterministic portable ASCII cpio
 archive on stdout. It accepts one decimal member count from 10 through
 1000 with LF and EOF. Intermediate sizes support bisection. Leading zeros,
-extra bytes and out-of-range counts trap before any archive bytes are sent.
+extra bytes and out-of-range counts give status 1 before any archive bytes are sent.
+
+Select the full dialect explicitly for the generator. Other probes in this
+directory still use S0. The archive keeps the original S0 sources and
+configurations so the workload stays the same. The
+[workspace suite](../../tests/compiler/workspace/large.lyr) checks the JSON error
+for an extra byte after LF, reads the 1,000-member archive and uses the
+250-member one for lint cache tests.
 
 Each package has its own configuration and one source. The application
 depends on left and right, which both import the same function from
@@ -22,13 +29,49 @@ temporary directory for each size. Apple's tar reads cpio and creates the
 member directories. Keep the archive and checksums outside the workspace.
 
 ```
-lyr check .x/bench/workspace.lyr
-lyr lint .x/bench/workspace.lyr
+probe=.x/bench/workspace.lyr
+lyr check --dialect full "$probe"
+lyr lint "$probe"
 n=10
 d=$(mktemp -d)
 mkdir "$d/tree"
-printf '%s\n' "$n" | lyr exec .x/bench/workspace.lyr > "$d/input.cpio"
-printf '%s\n' "$n" | lyr exec .x/bench/workspace.lyr | cmp - "$d/input.cpio"
+printf '%s\n' "$n" | lyr exec --dialect full "$probe" > "$d/input.cpio"
+printf '%s\n' "$n" | lyr --ai exec --dialect full "$probe" -- --ai |
+  cmp - "$d/input.cpio"
+```
+
+The first `--ai` selects JSON for driver errors. The
+[native program](../../lyren/build/next.md#native-programs) receives only the
+arguments after `--`, so pass `--ai` there too for JSON on a bad count.
+Without that argument the probe writes plain text, even under `lyr --ai exec`.
+Both forms reproduce the [driver diagnostic](../../lyren/build/diagnostics.lyr)
+of the original input trap. The archive is the same in either mode.
+
+Check the exact error line, status 1 and empty stdout for counts outside
+both limits, a leading zero, a missing LF and an extra byte after LF.
+
+```
+(
+  printf '%s\n' 'lyr: The tool stopped early.' > "$d/plain"
+  printf '%s%s\n' \
+    '{"severity":"error","code":"CLI","message":"The tool stopped early.",' \
+    '"hint":"Run lyr --help for command usage."}' > "$d/json"
+  check_refusal() {
+    local sample=$1 expected=$2 code=0
+    shift 2
+    printf '%b' "$sample" | lyr "$@" > "$d/refused" 2> "$d/error" || code=$?
+    [ "$code" -eq 1 ] && [ ! -s "$d/refused" ] && cmp "$d/$expected" "$d/error"
+  }
+  for input in '9\n' '1001\n' '010\n' '10' '10\nx'; do
+    check_refusal "$input" plain exec --dialect full "$probe" || exit 1
+    check_refusal "$input" json --ai exec --dialect full "$probe" -- --ai || exit 1
+  done
+)
+```
+
+Unpack the accepted archive and build the application.
+
+```
 /usr/bin/tar -xf "$d/input.cpio" -C "$d/tree"
 cd "$d/tree"
 find . -name .config.lyr | wc -l
@@ -56,7 +99,8 @@ shasum -a 256 .work/dev/app/* > ../cold
 Change only a00. Expect `Reused` and both checksums unchanged.
 
 ```
-printf 'let leaf :=\n  | (n : u32) : u32 -> n + 1\n' > a/a00/lib.lyr
+sed 's/-> n$/-> n + 1/' a/a00/lib.lyr > ../leaf.lyr
+cp ../leaf.lyr a/a00/lib.lyr
 time lyr build //app:main
 shasum -a 256 -c ../cold
 ```
@@ -65,7 +109,8 @@ Change only shared. Expect `Built` and `C` because both calls now return
 one more. Save the new artifact and key digests.
 
 ```
-printf 'let base :=\n  | (_ : u32) : u32 -> 33\n' > shared/lib.lyr
+sed 's/-> 32$/-> 33/' shared/lib.lyr > ../shared.lyr
+cp ../shared.lyr shared/lib.lyr
 time lyr build //app:main
 lyr test //app:main
 shasum -a 256 .work/dev/app/* > ../edited
@@ -75,17 +120,12 @@ Introduce a type error in shared. Require exit 1 and E11. Both previous
 files should survive unchanged. Restore the good input and expect `Reused`.
 
 ```
-printf 'let base :=\n  | (_ : u32) : u32 -> true\n' > shared/lib.lyr
-time lyr build //app:main
-echo $?
+sed 's/-> 33$/-> "x"/' ../shared.lyr > shared/lib.lyr
+time lyr build //app:main || echo $?
 shasum -a 256 -c ../edited
-printf 'let base :=\n  | (_ : u32) : u32 -> 33\n' > shared/lib.lyr
+cp ../shared.lyr shared/lib.lyr
 time lyr build //app:main
 ```
-
-Try 9, 10, 1000 and 1001 as generator inputs. Only the two middle values
-should produce archives. Also try `010`, a missing LF and a second line. Each
-must exit nonzero with empty stdout.
 
 ## Rebuilds after library edits
 
