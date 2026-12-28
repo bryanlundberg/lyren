@@ -20,6 +20,9 @@ Suite 75 tests [`next_coda`](../../../../lyren/coda/README.md) end-to-end.
    and bit 32 clear, [`bit_flip_high` and `bit_flip_sign`](cases.txt) take
    the same two words. The complement sets just bit 32 for `u33`, but
    repeats that sign bit through the whole high word for `i33`.
+   In [`signed_shifts`](effect_programs.txt), `signed_shift_cost` gives `half` two units
+   of fuel, one for the shift and one for the return, since a shift to the right
+   leaves a narrow number extended. `right_i33` repeats bit 32 into the low word.
    In [`bounded`](programs.txt), `bounded_cost` gives `ovf_all_i8` ten units of
    fuel for three operations, three offsets from the signed minimum, three
    unsigned comparisons and the return. The previous
