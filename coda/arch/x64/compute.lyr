@@ -68,6 +68,11 @@ let literal : bytes -> u32 -> u32 -> u32 :=
 let single : bytes -> u32 -> u32 -> u32 -> u32 :=
   | b at v to -> match tables.spot b v with
     | 0 -> to
+    | _ when is_cleared b at -> (
+      let from := cells.load b (at + 2);
+      let (x, next) := values.in_register b from (values.target b v) to;
+      values.hand_over b v x next
+    )
     | _ -> (
       let d := values.target b v;
       let (from, next) := values.anywhere b (cells.load b (at + 2)) bank.spare to;
@@ -77,6 +82,28 @@ let single : bytes -> u32 -> u32 -> u32 -> u32 :=
         | words.extend_s -> encoder.with_sign b d from next;
       values.keep b v d done
     )
+
+// Whether an operation takes the lower half of a word whose upper half is empty: that of a
+// shift to the right by 32 bits or more. Such a word is its own lower half.
+let is_cleared : bytes -> u32 -> bool :=
+  | b at -> match code.operation b at |> words.conversion_of with
+    | words.wrap -> cells.load b (at + 2) |> constants.definition b |> is_upper_half b
+    | words.extend_u -> false
+    | words.extend_s -> false
+
+let is_upper_half : bytes -> u32 -> bool :=
+  | b from -> match from with
+    | 0 -> false
+    | _ -> match code.form b from with
+      | words.pair -> match operation b from with
+        | words.shr_u -> cells.load b (from + 4) |> is_half_width b from
+        | _           -> false
+      | _          -> false
+
+let is_half_width : bytes -> u32 -> u32 -> bool :=
+  | b from y -> match is_known b y with
+    | true  -> 31 < constants.count b from y
+    | false -> false
 
 let operation : bytes -> u32 -> words.arithmetic :=
   | b at -> code.operation b at |> words.arithmetic_of

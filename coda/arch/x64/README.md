@@ -120,7 +120,8 @@ A word divided by a literal needs neither. The upper half of a product of 64 bit
 the word.
 
 An i32 has zeros above it in every register and slot. So an operation that takes the
-result of `extend_u` takes the word itself, see [zeros.lyr](zeros.lyr).
+result of `extend_u` takes the word itself, see [zeros.lyr](zeros.lyr). A shift of 64 bits to
+the right by 32 or more leaves zeros there as well, so the `wrap` behind it needs no code.
 
 ## Floats and vectors
 
