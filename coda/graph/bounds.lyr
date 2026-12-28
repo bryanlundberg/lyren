@@ -69,16 +69,56 @@ let {pub} turns_at_gap : u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
       | _                        -> (n, n)
   )
 
+// First turn where step * turn = gap modulo 2^32. Zero means no
+// positive count to use, either an immediate exit or no reachable exit.
+// Each halving also halves the period. An odd gap cannot lose a factor
+// of two, so this test must precede each division.
+let {pub} landing : u32 -> u32 -> u32 :=
+  | step gap -> match step with
+    | 0              -> 0
+    | _ when gap = 0 -> 0
+    | _              -> reduce step gap most
+
+let reduce : u32 -> u32 -> u32 -> u32 :=
+  | step gap mask -> match step % 2 with
+    | 0 -> match gap % 2 with
+      | 0 -> reduce (step / 2) (gap / 2) (mask / 2)
+      | _ -> 0
+    | _ -> (
+      let n := gap * reciprocal step 1 5;
+      match mask + 1 with
+        | 0      -> n
+        | period -> n % period
+    )
+
+// One is correct in the low bit of any odd step. Replacing x by
+// x * (2 - step * x) squares the error 1 - step * x, doubling the
+// number of correct low bits. Five iterations cover the whole word.
+let reciprocal : u32 -> u32 -> u32 -> u32 :=
+  | step x left -> match left with
+    | 0 -> x
+    | _ -> reciprocal step (x * (2 - step * x)) (left - 1)
+
 // Inclusive turns first..last of an input starting anywhere in low..high.
-// One direction has to fit for the whole interval of seeds.
-// Test before multiplying. A step of zero denotes an untracked input.
+// Shift the whole seed interval to the first turn modulo 2^32. If it
+// splits at zero no smaller unsigned interval covers both pieces.
+// Only the remaining steps have to fit in one direction. Check before
+// multiplying. A step of zero denotes an untracked input.
 let {pub} span : u32 -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
   | low high step first last -> match step with
     | 0 -> (0, most)
+    | _ when 0 < first -> (
+      let delta := first * step;
+      let lo    := low + delta;
+      let hi    := high + delta;
+      match hi < lo with
+        | true  -> (0, most)
+        | false -> span lo hi step 0 (last - first)
+    )
     | _ when (most - high) / step < last -> match low / (0 - step) < last with
       | true  -> (0, most)
-      | false -> (low + last * step, high + first * step)
-    | _                                  -> (low + first * step, high + last * step)
+      | false -> (low + last * step, high)
+    | _                                  -> (low, high + last * step)
 
 // The bounds of a result, if there is one.
 let {pub} result : u32 -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=

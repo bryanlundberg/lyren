@@ -528,6 +528,15 @@ can fail its check. Both `top -1` and `bottom 0` must keep running past
 wrap and trap. Replacing the inclusive endpoint by its successor would
 lose the trap there.
 
+[Equality exits](modules/landings.coda) take four turns for a gap of 24
+and step 6. Changing the gap to 23 makes it unreachable. In `around`,
+three steps sum to 2^32 + 5. In `cycle`, three negative steps reach the
+target in a period of four. In `rewind` all exit values fall in 1..4
+after wrap. In `split` only some seeds wrap, so the exit can still trap.
+Keep the checks for independent inputs, a moving limit and the opposite
+guard. [bounds.lyr](bounds.lyr) compares the count with repeated addition
+for all 65,536 pairs of steps and distances confined to the top byte.
+
 [Lane pairs](modules/lane_pairs.coda) starts two pointers from a common
 base. Check the emitted blocks for a distance of 16 bytes (no alias test)
 and 4 bytes (scalar). In `fork` one switch can supply either distance,

@@ -114,7 +114,7 @@ share this substitution. For instance, seeds `x` and `4*x + 3` with steps
 1 and 4 keep a difference of 3 after scaling the first input by 4. Two
 independent seeds with identical bounds need not have the same value.
 
-For ordered bounds a switch tests an unsigned comparison. Its sole case
+For trip counts a switch tests an i32 comparison. Its sole case
 must be 0 or 1. Either arm can enter the only block that jumps back.
 That block must have no other way in. Record which arm enters it so the
 body and the exit keep their own turn intervals. Take the least and greatest
@@ -122,7 +122,8 @@ limit from a literal or a value available before the header. A second input
 of the header could change on every visit. Report such a limit separately
 from the literal 0.
 
-If false enters the body, swap the operands and include the endpoint.
+For unsigned order, if false enters the body, swap the operands and
+include the endpoint.
 For example, when `limit <u i` is false, `i` may equal the upper limit.
 After choosing the direction, increase the upper limit and any known gap
 by one for an inclusive test. A limit that could already be the greatest
@@ -160,13 +161,35 @@ gap of 11 needs one spare unit at the end. Without it the counter could
 wrap and enter the body again. Keep the independent interval calculation
 when no fixed distance is known.
 
-For each saved input check how many steps fit from its greatest seed going
-up or its least seed going down, by division before multiplying. Only then
+For each saved input shift the seed interval to the first relevant turn
+modulo 2^32. If it splits at zero, keep the full range. Otherwise check
+how many steps fit from its greatest value going up or its least value
+going down, by division before multiplying. Only then
 use the two endpoints as unsigned bounds. For example, `i` starts at zero
 and advances by one up to a limit in `[0, 15]`. A second input starting at
 3 and advancing by 4 is at most 59 in the body but can reach 63 on exit.
 This removes the check for an index below 60. The load still has the
 memory's own bounds.
+
+### Stopping at equality
+
+When the body runs on true of `≠` or false of `=`, find the first turn
+`n` where `step * n = limit - seed` modulo 2^32. The difference must be
+exact. Use either two constants or a fixed distance on entry. A wrap can
+take the counter to the target even when it crosses the target earlier.
+
+For each factor of two in the nonzero step, halve the step, the distance
+and the modulus. An odd distance at any such division makes the target
+unreachable. The remaining odd step has an inverse modulo the reduced
+power of two. [bounds.lyr](bounds.lyr) doubles the number of correct bits
+five times from one bit. Multiply by the reduced distance and take the
+least residue in the reduced period. This gives the first visit even if
+other solutions fit in a word. For instance, subtracting 2^30 from zero
+reaches 2^30 after three turns, then again every four turns.
+
+Use a positive count for both ends of the exit interval. A zero distance,
+a zero step or an unreachable target supplies no positive count. This
+analysis leaves the guard and any earlier trap in place.
 
 ### Relative indices
 
