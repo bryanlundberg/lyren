@@ -1,0 +1,385 @@
+// env.std.text.diff: what changes from one text to another, line by line, see diff.md.
+//
+// The answer has as few lines removed and added as possible. The search of Myers goes
+// from both ends of a box of lines until the two ways meet, and then through the two
+// parts of the box. It owns 16 bytes for each line of both texts, and its time grows
+// with the lines times the changes among them. A line holds its break, so a last line
+// without one differs from the same line with it.
+let env.core.array.(slice, vec)
+let env.core.bool.(bool, decide_bool, false, true)
+let env.core.effect.(diverge, fail, state)
+let env.core.failure.(oom)
+let env.core.mem.(alloc, arena, mut, ref)
+let env.core.num.(u8, u32)
+let env.core.result.(err, ok)
+let env.core.text.(bytes, str, string)
+let env.std.list
+let env.std.list.(cons, list, nil)
+let env.std.text
+let env.std.vec
+
+// Some lines in a row. The number of the first one counts from 0. A span without
+// lines stands in front of that line.
+let {pub} span := (
+  line  : u32,
+  count : u32,
+)
+
+// The lines of the first text that go away and those of the second one that come in
+// their place. One of the two can be without lines, but not both.
+let {pub} change := (
+  before : span,
+  after  : span,
+)
+
+// All changes from the first text to the second, in their order. Between two of them
+// is at least one line that stays, and equal texts have none.
+let {pub} changes : str -> str -> list change / alloc, fail oom, diverge :=
+  | before after -> (
+    let marks := marked before after;
+    let data  := str.bytes (string.view marks);
+    let rows  := lines_in (str.bytes before) 0 0;
+    list.reverse (gathered data rows (slice.len data - rows) 0 0 nil)
+  )
+
+// A text with a sign for each line of the first text and behind them one for each
+// line of the second: 1 for a line that stays and 0 for each other one. The search
+// works in an arena of its own, and a text leaves it.
+let marked : str -> str -> string / alloc, fail oom, diverge :=
+  | before after -> (
+    let room := arena 4294967295;
+    let w    := mut (
+      work (
+        first  := vec.empty_in room (),
+        second := vec.empty_in room (),
+        kept   := vec.empty_in room (),
+        down   := vec.empty_in room (),
+        up     := vec.empty_in room (),
+      )
+    );
+    starts_of before 0 w.first;
+    starts_of after  0 w.second;
+    let rows    := vec.len w.first  - 1;
+    let columns := vec.len w.second - 1;
+    signs (rows + columns) w.kept;
+    zeros (rows + columns + 3) w.down;
+    zeros (rows + columns + 3) w.up;
+    let whole := box (top := 0, bottom := rows, left := 0, right := columns);
+    solve before after w (cons (whole, nil));
+    match str.from_utf8 (vec.view w.kept) with
+      | ok signs -> "${signs}"
+      | err _    -> ""
+  )
+
+let signs : u32 -> mut {r} (vec u8) -> () / alloc, fail oom, state r :=
+  | 0 _  -> ()
+  | n xs -> match vec.push 48 xs with
+    | ok _  -> signs (n - 1) xs
+    | err _ -> fail (oom ())
+
+let zeros : u32 -> mut {r} (vec u32) -> () / alloc, fail oom, state r :=
+  | 0 _  -> ()
+  | n xs -> (
+    push 0 xs;
+    zeros (n - 1) xs
+  )
+
+let lines_in : bytes -> u32 -> u32 -> u32 / diverge :=
+  | data at sum when at < slice.len data -> lines_in data (line_end data at) (sum + 1)
+  | _ _ sum -> sum
+
+// The places where the lines of both texts start, with the end of the text as one
+// more. kept has a word for each line of the first text and behind them one for each
+// line of the second: 1 for a line that stays. down and up have a word for each
+// diagonal of a box: one more than the row that the way from the start and the way
+// from the end have come to, or 0.
+let work := (
+  first  : vec u32,
+  second : vec u32,
+  kept   : vec u8,
+  down   : vec u32,
+  up     : vec u32,
+)
+
+// Rows of the first text from top up to bottom, and columns, which are lines of the
+// second one, from left up to right, for which the changes are still to find.
+let box := (
+  top    : u32,
+  bottom : u32,
+  left   : u32,
+  right  : u32,
+)
+
+let starts_of :
+  str -> u32 -> mut {r} (vec u32) -> () / alloc, fail oom, state r, diverge :=
+  | source at starts when at < str.len source -> (
+    push at starts;
+    starts_of source (line_end (str.bytes source) at) starts
+  )
+  | _ at starts -> push at starts
+
+let push : u32 -> mut {r} (vec u32) -> () / alloc, fail oom, state r :=
+  | x xs -> match vec.push x xs with
+    | ok _  -> ()
+    | err _ -> fail (oom ())
+
+// The offset behind the next line feed, or the end.
+let line_end : bytes -> u32 -> u32 :=
+  | data at when at < slice.len data -> (
+    match data[at] with
+      | 10 -> at + 1
+      | _  -> line_end data (at + 1)
+  )
+  | _ at -> at
+
+// Keep the lines that a box has in common at its start and at its end. A shortest
+// way through the rest has a point in its middle, which gives two smaller boxes.
+let solve :
+  str -> str -> mut {r} work -> list box -> () / alloc, fail oom, state r, diverge :=
+  | _ _ _ nil -> ()
+  | one two w (cons (b, rest)) -> (
+    let row  := slide_down one two w b.top b.left b.bottom b.right;
+    let low  := b.left + (row - b.top);
+    let last := slide_up one two w b.bottom b.right row low;
+    let high := b.right - (b.bottom - last);
+    keep w b.top b.left (row - b.top);
+    keep w last high (b.bottom - last);
+    match (decide_bool (row = last), decide_bool (low = high)) with
+      | (true, _) -> solve one two w rest
+      | (_, true) -> solve one two w rest
+      | _ -> (
+        let inner := box (top := row, bottom := last, left := low, right := high);
+        let boxes := halves one two w inner rest;
+        solve one two w boxes
+      )
+  )
+
+let halves :
+  str -> str -> mut {r} work -> box -> list box ->
+    list box / alloc, fail oom, state r, diverge :=
+  | one two w b rest -> (
+    clear 0 (b.bottom - b.top + (b.right - b.left) + 3) w;
+    let (row, column) := meet one two w b 0;
+    let above := box (top := b.top, bottom := row, left := b.left, right := column);
+    let below := box (top := row, bottom := b.bottom, left := column, right := b.right);
+    cons (above, cons (below, rest))
+  )
+
+let clear : u32 -> u32 -> mut {r} work -> () / state r, diverge :=
+  | at stop w when at < stop -> (
+    put at 0 w.down;
+    put at 0 w.up;
+    clear (at + 1) stop w
+  )
+  | _ _ _ -> ()
+
+let keep : mut {r} work -> u32 -> u32 -> u32 -> () / state r, diverge :=
+  | _ _ _ 0 -> ()
+  | w row column count -> (
+    sign row w.kept;
+    sign (vec.len w.first - 1 + column) w.kept;
+    keep w (row + 1) (column + 1) (count - 1)
+  )
+
+let sign : u32 -> mut {r} (vec u8) -> () / state r :=
+  | n xs when n < vec.len xs -> (
+    xs[n] := 49;
+    ()
+  )
+  | _ _ -> ()
+
+let put : u32 -> u32 -> mut {r} (vec u32) -> () / state r :=
+  | n x xs when n < vec.len xs -> (
+    xs[n] := x;
+    ()
+  )
+  | _ _ _ -> ()
+
+// The row where the same lines end, down from a row and a column or up from them.
+let slide_down : str -> str -> ref work -> u32 -> u32 -> u32 -> u32 -> u32 / diverge :=
+  | one two w row column bottom right when row < bottom ∧ column < right -> (
+    match same one two w row column with
+      | true  -> slide_down one two w (row + 1) (column + 1) bottom right
+      | false -> row
+  )
+  | _ _ _ row _ _ _ -> row
+
+let slide_up : str -> str -> ref work -> u32 -> u32 -> u32 -> u32 -> u32 / diverge :=
+  | one two w row column top left when top < row ∧ left < column -> (
+    match same one two w (row - 1) (column - 1) with
+      | true  -> slide_up one two w (row - 1) (column - 1) top left
+      | false -> row
+  )
+  | _ _ _ row _ _ _ -> row
+
+// Whether a line of the first text and one of the second are the same.
+let same : str -> str -> ref work -> u32 -> u32 -> bool :=
+  | one two w row column -> (
+    let a := word row w.first;
+    let b := word (row + 1) w.first;
+    let c := word column w.second;
+    let d := word (column + 1) w.second;
+    match decide_bool (b - a = d - c) with
+      | false -> false
+      | true  -> text.equal (part a b one) (part c d two)
+  )
+
+let word : u32 -> ref (vec u32) -> u32 :=
+  | n xs when n < vec.len xs -> xs[n]
+  | _ _ -> 0
+
+// Each cut is behind a line feed or at an end, hence between two characters.
+let part : u32 -> u32 -> str -> str :=
+  | from stop source -> match str.slice from stop source with
+    | ok found -> found
+    | err _    -> ""
+
+let meeting := (
+  | met (u32, u32)
+  | apart
+)
+
+// A row and a column on a shortest way through a box. Each round takes one change
+// more, first from the start and then from the end, until the two ways meet. The
+// point lies at no corner of the box, so both parts are smaller than the box.
+let meet : str -> str -> mut {r} work -> box -> u32 -> (u32, u32) / state r, diverge :=
+  | one two w b round -> (
+    let height := b.bottom - b.top;
+    let width  := b.right  - b.left;
+    let first  := lowest (width + 1) width round;
+    let last   := highest (width + 1) height (height + width + 1) round;
+    match sweep_down one two w b round first last with
+      | met place -> place
+      | apart     -> (
+        let low  := lowest (height + 1) height round;
+        let high := highest (height + 1) width (height + width + 1) round;
+        match sweep_up one two w b round low high with
+          | met place -> place
+          | apart     -> meet one two w b (round + 1)
+      )
+  )
+
+// The diagonals around a center that a round can reach inside of the box. A diagonal
+// has the number row - column + width + 1, from 1 on, and a round reaches every
+// second one.
+let lowest : u32 -> u32 -> u32 -> u32 :=
+  | center reach round when round ≤ reach -> center - round
+  | _ reach round -> 1 + (round - reach & 1)
+
+let highest : u32 -> u32 -> u32 -> u32 -> u32 :=
+  | center _ most round when center + round ≤ most -> center + round
+  | center _ most round -> most - (center + round - most & 1)
+
+// Take one more change to every second diagonal, from the neighbor that has come
+// further, and all lines behind it that are the same.
+let sweep_down :
+  str -> str -> mut {r} work -> box -> u32 -> u32 -> u32 ->
+    meeting / state r, diverge :=
+  | one two w b round at last when at ≤ last -> (
+    let height := b.bottom - b.top;
+    let width  := b.right  - b.left;
+    match start_down (word (at + 1) w.down) (word (at - 1) w.down) at height round with
+      | 0    -> sweep_down one two w b round (at + 2) last
+      | more -> (
+        let from := more - 1;
+        let row  := slide_down one two w (b.top + from) (
+          b.left + from + width + 1 - at
+        ) b.bottom b.right - b.top;
+        put at (row + 1) w.down;
+        match word at w.up with
+          | back when 0 < back ∧ back ≤ row + 1 ->
+            met (b.top + row, b.left + row + width + 1 - at)
+          | _ -> sweep_down one two w b round (at + 2) last
+      )
+  )
+  | _ _ _ _ _ _ _ -> apart
+
+// One more than the row where a step to a diagonal starts its slide, or 0 if no
+// way leads there. below is the word of the diagonal with one row less, from which a
+// step goes right. above is that of the diagonal from which a step goes down.
+let start_down : u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | _ _ _ _ 0 -> 1
+  | above below at height _ -> (
+    let down := match above with
+      | 0             -> 0
+      | v when v ≤ at -> v
+      | _             -> 0;
+    let right := match below with
+      | 0                 -> 0
+      | v when v ≤ height -> v + 1
+      | _                 -> 0;
+    match (down, right) with
+      | _ when down < right -> right
+      | _                   -> down
+  )
+
+let sweep_up :
+  str -> str -> mut {r} work -> box -> u32 -> u32 -> u32 ->
+    meeting / state r, diverge :=
+  | one two w b round at last when at ≤ last -> (
+    let height := b.bottom - b.top;
+    let width  := b.right  - b.left;
+    match start_up (word (at - 1) w.up) (word (at + 1) w.up) at width height round with
+      | 0    -> sweep_up one two w b round (at + 2) last
+      | more -> (
+        let from := more - 1;
+        let row  := slide_up one two w (b.top + from) (
+          b.left + from + width + 1 - at
+        ) b.top b.left - b.top;
+        put at (row + 1) w.up;
+        match word at w.down with
+          | front when row < front -> met (b.top + row, b.left + row + width + 1 - at)
+          | _                      -> sweep_up one two w b round (at + 2) last
+      )
+  )
+  | _ _ _ _ _ _ _ -> apart
+
+// The same from the end. below is the word of the diagonal from which a step goes
+// up, and above that of the one from which a step goes left. The smaller row is the
+// further one here.
+let start_up : u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | _ _ _ _ height 0 -> height + 1
+  | below above at width _ _ -> (
+    let up := match below with
+      | 0 -> 0
+      | v when at ≤ v + width -> v
+      | _                     -> 0;
+    let left := match above with
+      | 0 -> 0
+      | 1 -> 0
+      | v -> v - 1;
+    match (up, left) with
+      | (0, _)           -> left
+      | (_, 0)           -> up
+      | _ when left < up -> left
+      | _                -> up
+  )
+
+// The changes that lie between the lines that stay.
+let gathered :
+  bytes -> u32 -> u32 -> u32 -> u32 -> list change ->
+    list change / alloc, fail oom, diverge :=
+  | w rows columns row column made -> (
+    let bottom := gone_until w rows row;
+    let right  := gone_until w (rows + columns) (rows + column) - rows;
+    match (bottom - row + (right - column), decide_bool (row = rows)) with
+      | (0, true)  -> made
+      | (0, false) -> gathered w rows columns (row + 1) (column + 1) made
+      | _ -> (
+        let next := change (
+          before := span (line := row,    count := bottom - row),
+          after  := span (line := column, count := right - column),
+        );
+        gathered w rows columns bottom right (cons (next, made))
+      )
+  )
+
+let gone_until : bytes -> u32 -> u32 -> u32 / diverge :=
+  | data stop at when at < stop ∧ at < slice.len data -> (
+    match data[at] with
+      | 48 -> gone_until data stop (at + 1)
+      | _  -> at
+  )
+  | _ stop _ -> stop
+
+let env.module := env.std.text.diff
