@@ -174,8 +174,9 @@ Suite 75 tests [`next_coda`](../../../../lyren/coda/README.md) end-to-end.
 4. Every program in [entry_programs.txt](entry_programs.txt),
    [text_programs.txt](text_programs.txt),
    [frame_programs.txt](frame_programs.txt),
-   [request_programs.txt](request_programs.txt) and
-   [moved_programs.txt](moved_programs.txt) runs through
+   [request_programs.txt](request_programs.txt),
+   [moved_programs.txt](moved_programs.txt) and
+   [provider_programs.txt](provider_programs.txt) runs through
    `next_coda` Program mode (`P`), `//coda/graph:verify`, `//coda/graph:optimize` (`all`),
    `//coda/graph:verify`, `//coda/graph:compile_wasi`, and `//coda/targets:x64_linux`,
    executes natively, and compares exact stdout, stderr and exit status against the
@@ -205,6 +206,15 @@ Suite 75 tests [`next_coda`](../../../../lyren/coda/README.md) end-to-end.
    `text_default_tight` has a literal without room to spare and `text_default_slack` one
    with escapes. A count of literals that misses defaults takes only the last of the three.
    `text_places` has texts in the other places outside of a body.
+   [provider_programs.txt](provider_programs.txt) holds the scopes that
+   [select a provider](../../../../lyren/coda/providers.md) for the boxes of a body. A box
+   behind a scope has to come from the surrounding provider again, after the body in
+   `prov_served`, after a failure that leaves it in `prov_left_by_failure`, after an inner
+   scope in `prov_nested` and after a `?` and each arm of a match in `prov_other_exits`.
+   `prov_order` logs what runs before a request is refused, `prov_spent` asks for a slot
+   that a dropped box or a failed `box.init` has spent, and `prov_owned` drops a box behind
+   the scope that served it beside a vector with a provider of its own. A constant in
+   `prov_constant` counts for all of its scopes, and `prov_to_main` ends with `oom`.
    [frames.lyr](frames.lyr) runs 10,000,000 tail calls that pass an
    array and 1,000,000 that make a cell and an array, each in 64 bytes of room, and
    1,000,000 tail calls of a generic function over an array in 192. It gives a program one

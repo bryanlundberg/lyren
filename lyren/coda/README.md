@@ -252,19 +252,9 @@ Program or World mode starts writing at offset zero.
 
 ### Choosing a provider
 
-`with (alloc r) (cons (5, rest))` evaluates `r` once. When `rest` is an existing
-`box list`, the
-[placement rule](../.x/spec/25-placement.md#finite-representation-and-costs)
-puts `cons` in line. Even an empty arena suffices, and the list can outlive it.
-See [RUN.UNIT.277 and .278](../.x/tests/evaluation/units/boxed_sums.lyr) and
-[`boxed_scope` in suite 75](../../tests/compiler/coda/next/memory_programs.txt).
-
-[The lowerer](properties.lyr) checks the whole body, including each payload. It
-accepts numbers, truth values, `none`, locals it can pass on directly, tuples,
-nullary constructors and inline sum constructors built from those forms.
-Other bodies still give `unsupported expression` at `with`. In particular,
-`cons (5, box nil)`, a payload constructor of a handle sum and calls that can
-allocate need a way to charge the selected provider and report exhaustion.
+`with (alloc p) (e)` lets `p` serve what `e` requests, also in the functions that it calls,
+and puts the surrounding provider back on every exit. A body that may request is for
+Program mode, see [providers.md](providers.md).
 
 ### Vectors of lanes
 
@@ -462,7 +452,8 @@ Static literals need no `rt_str_alloc` or runtime stores. A
    (`xs[a..b]`, `slice.len`/`get`/`at`).
 15. [vectors.lyr](vectors.lyr) implements arena providers (`arena n`),
     growable vectors (`vector.empty_in`/`push`/`pop`/`len`/`capacity`/`view`),
-    and general `len`.
+    and general `len`. [providers.lyr](providers.lyr)
+    selects the provider of a `box`.
 16. [strings.lyr](strings.lyr) lowers plain and interpolated string literals (via
     [text.lyr](../syntax/text.lyr) and [fragments.lyr](../syntax/fragments.lyr)),
     dynamic `log`, string equality/ordering, and

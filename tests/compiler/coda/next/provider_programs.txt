@@ -1,0 +1,254 @@
+=== prov_served
+// The scope serves the boxes of the functions that it calls, and a full arena is oom.
+// Behind the scope the surrounding provider serves again, so two is from the heap.
+let one : u32 -> u32 / alloc, fail oom :=
+  | n -> (
+    let kept := box n;
+    n
+  )
+
+let main :=
+  | () -> (
+    let r := arena 1;
+    let a := with (attempt oom) (with (alloc r) (one 1));
+    let b := with (attempt oom) (one 2);
+    let c := with (attempt oom) (with (alloc r) (one 3));
+    (a, b, c)
+  )
+
+=== prov_left_by_failure
+// A failure that leaves a scope puts the surrounding provider back first, here one that
+// stop raises with its box live and one that the arena raises itself.
+let one : u32 -> u32 / alloc, fail oom :=
+  | n -> (
+    let kept := box n;
+    n
+  )
+
+let stop : u32 -> u32 / alloc, fail oom, fail u8 :=
+  | n -> (
+    let kept := box n;
+    fail (u8 7)
+  )
+
+let both : provider -> u32 / alloc, fail oom :=
+  | r -> with (alloc r) (
+    let a := one 1;
+    let b := one 2;
+    a + b
+  )
+
+let main :=
+  | () -> (
+    let r := arena 1;
+    let s := arena 1;
+    let a := with attempt (with (attempt oom) (with (alloc r) (stop 1)));
+    let b := with (attempt oom) (one 2);
+    let c := with (attempt oom) (with (alloc r) (one 3));
+    let d := with (attempt oom) (both s);
+    let e := with (attempt oom) (one 4);
+    (a, b, c, d, e)
+  )
+
+=== prov_nested
+// An inner scope gives the word back to the outer one, also when an attempt between
+// them takes its failure.
+let one : u32 -> u32 / alloc, fail oom :=
+  | n -> (
+    let kept := box n;
+    n
+  )
+
+let both : provider -> provider -> u32 / alloc, fail oom :=
+  | r s -> with (alloc r) (
+    let a := one 1;
+    let b := with (alloc s) (one 2);
+    let c := with (attempt oom) (with (alloc s) (one 3));
+    let d := one 4;
+    match c with
+      | ok _  -> 0
+      | err _ -> a + b * 10 + d * 1000
+  )
+
+let main :=
+  | () -> (
+    let r := arena 2;
+    let s := arena 1;
+    let x := with (attempt oom) (both r s);
+    let y := with (attempt oom) (with (alloc r) (one 5));
+    let z := with (attempt oom) (one 6);
+    (x, y, z)
+  )
+
+=== prov_other_exits
+// A ? inside a scope and each arm of a match leave through the same restore.
+let half : u32 -> result u32 u32 :=
+  | n -> match mod n 2 with
+    | 0 -> ok (div n 2)
+    | _ -> err n
+
+let halved : provider -> u32 -> u32 / alloc, fail oom, fail u32 :=
+  | r n -> with (alloc r) (
+    let a := box n;
+    let h := (half n)?;
+    h
+  )
+
+let one : u32 -> u32 / alloc, fail oom :=
+  | n -> (
+    let kept := box n;
+    n
+  )
+
+let pick : u32 -> u32 / alloc, fail oom :=
+  | n -> (
+    let r    := arena 1;
+    let kept := box (u32 9);
+    let got := match n with
+      | 0 -> with (alloc r) (
+        drop kept;
+        let a := box n;
+        u32 10
+      )
+      | _ -> with (alloc r) (
+        let a := box n;
+        let b := box n;
+        u32 20
+      );
+    got + one n
+  )
+
+let main :=
+  | () -> (
+    let r    := arena 2;
+    let a    := with attempt (with (attempt oom) (halved r 3));
+    let free := with (attempt oom) (one 1);
+    let b    := with attempt (with (attempt oom) (halved r 4));
+    let c    := with (attempt oom) (pick 0);
+    let d    := with (attempt oom) (pick 1);
+    (a, free, b, c, d)
+  )
+
+=== prov_order
+// box e runs e and then asks, box.init asks first. A full arena skips the value of
+// box.init, and the failure names no other request.
+let note : string -> u32 / log :=
+  | s -> (
+    log s;
+    u32 1
+  )
+
+let main :=
+  | () -> (
+    let r := arena 1;
+    let a := with (attempt oom) (with (alloc r) (
+      let x := box (note "first");
+      let y := box (note "after full");
+      u32 1
+    ));
+    let b := with (attempt oom) (with (alloc r) (
+      let y := box.init (note "skipped");
+      u32 1
+    ));
+    let c := with (attempt oom) (with (alloc r) (
+      let y := box (box (note "inner"));
+      u32 1
+    ));
+    log "end";
+    (a, b, c)
+  )
+
+=== prov_spent
+// A slot stays spent when its box is dropped, and when the value of box.init fails.
+let bad : u32 -> u32 / fail u8 :=
+  | n -> fail (u8 3)
+
+let main :=
+  | () -> (
+    let r := arena 1;
+    let a := with (attempt oom) (with (alloc r) (
+      let x := box (u32 1);
+      drop x;
+      u32 1
+    ));
+    let b := with (attempt oom) (with (alloc r) (
+      let y := box (u32 2);
+      u32 2
+    ));
+    let s := arena 1;
+    let c := with attempt (with (attempt oom) (with (alloc s) (
+      let y := box.init (bad 3);
+      u32 3
+    )));
+    let d := with (attempt oom) (with (alloc s) (
+      let y := box (u32 4);
+      u32 4
+    ));
+    (a, b, c, d)
+  )
+
+=== prov_owned
+// A box that a scope gives lives behind it and is dropped by its owner, and a vector
+// asks the provider that it was made with, not that of the scope.
+let make : u32 -> box u32 / alloc, fail oom :=
+  | n -> box n
+
+let take : box u32 -> u32 :=
+  | (box n) -> n
+
+let held : provider -> u32 -> u32 / alloc, fail oom, state :=
+  | r n -> (
+    let kept := with (alloc r) (make n);
+    take kept
+  )
+
+let main :=
+  | () -> (
+    let r  := arena 3;
+    let s  := arena 1;
+    let xs := mut (vector.empty_in s ());
+    let a  := with (attempt oom) (held r 7);
+    let b := with (attempt oom) (with (alloc r) (
+      let pushed := vector.push (u32 7) xs;
+      let one    := make 1;
+      let two    := make 2;
+      take one + take two * 10
+    ));
+    (a, b, vector.len xs)
+  )
+
+=== prov_constant
+// A constant has one counter for all of its scopes. A loop goes on behind its scope with
+// a tail call.
+let room := arena 100
+
+let step : u32 -> u32 -> u32 / alloc, fail oom, diverge :=
+  | 0 sum -> sum
+  | n sum -> (
+    let got := with (alloc room) (
+      let kept := box n;
+      sum + 1
+    );
+    step (n - 1) got
+  )
+
+let main :=
+  | () -> (
+    let a := with (attempt oom) (step 60 0);
+    let b := with (attempt oom) (step 60 0);
+    let c := with (attempt oom) (step 0 5);
+    (a, b, c)
+  )
+
+=== prov_to_main
+// A full arena reaches the caller of main with the boxes dropped.
+let main :=
+  | () -> (
+    let r := arena 0;
+    log "before";
+    with (alloc r) (
+      let x := box (u32 1);
+      log "not reached";
+      u32 1
+    )
+  )
