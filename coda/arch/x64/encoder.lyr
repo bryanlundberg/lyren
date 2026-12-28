@@ -85,11 +85,13 @@ let is_short : u32 -> bool :=
   | n -> n + 128 < 256
 
 // Where an operand is: in a register, in memory at a register and a number with a
-// sign, or at a number alone. The slots of the frame are at the stack pointer.
+// sign, or at a number alone. The slots of the frame are at the stack pointer. What stands
+// near is behind the function, see behind.lyr, and no byte may follow such an operand.
 let {pub} place := (
   | register u32
   | at       (u32, u32)
   | fixed    u32
+  | near     u32
 )
 
 let on_place : bytes -> u32 -> u32 -> u32 -> place -> u32 -> u32 :=
@@ -99,6 +101,7 @@ let on_place : bytes -> u32 -> u32 -> u32 -> place -> u32 -> u32 :=
       own_copy b op x to |> opcode b (prefix_of type r x) op |> beside b r x n
     | fixed n    ->
       own_copy b op 0 to |> opcode b (prefix_of type r 0) op |> alone b r n
+    | near cell  -> opcode b (prefix_of type r 0) op to |> beneath b r cell
 
 // In a program with workers each thread has its own copy of all that the code names, and
 // FS holds how much further that is. This byte in front of an instruction adds it, see
@@ -121,6 +124,7 @@ let on_byte : bytes -> u32 -> u32 -> place -> u32 -> u32 :=
       own_copy b op x to |> opcode b (byte_prefix r r x) op |> beside b r x n
     | fixed n    ->
       own_copy b op 0 to |> opcode b (byte_prefix r r 0) op |> alone b r n
+    | near cell  -> opcode b (byte_prefix r r 0) op to |> beneath b r cell
 
 let beside : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | b r x n to -> match n with
@@ -142,6 +146,15 @@ let based : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
 
 let alone : bytes -> u32 -> u32 -> u32 -> u32 :=
   | b r n to -> some_bytes b (9476 + 8 * (r % 8)) 2 to |> word b n
+
+// The cell has the instruction before this one that waits for the same place.
+let beneath : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b r cell to -> (
+    let number := byte b (5 + 8 * (r % 8)) to;
+    let next   := word b (cells.load4 b cell) number;
+    let _      := cells.store4 b cell number;
+    next
+  )
 
 // The same opcode with 2 more takes a short number.
 let on_number : bytes -> u32 -> u32 -> u32 -> place -> u32 -> u32 -> u32 :=
@@ -346,8 +359,7 @@ let {pub} store : bytes -> u32 -> u32 -> place -> u32 -> u32 :=
 let {pub} load_byte : bytes -> u32 -> place -> u32 -> u32 :=
   | b d it to -> match it with
     | register x -> low_byte b d x to
-    | at _       -> on_place b (long + 182) 0 d it to
-    | fixed _    -> on_place b (long + 182) 0 d it to
+    | _          -> on_place b (long + 182) 0 d it to
 
 // The same for two bytes.
 let {pub} load_two_bytes : bytes -> u32 -> place -> u32 -> u32 :=
@@ -421,8 +433,7 @@ let {pub} test_byte : bytes -> place -> u32 -> u32 -> u32 :=
   | b it n to -> (
     let next := match it with
       | register x -> opcode b (byte_prefix x 0 x) 246 to |> byte b (two 0 x)
-      | at _       -> on_place b 246 0 0 it to
-      | fixed _    -> on_place b 246 0 0 it to;
+      | _          -> on_place b 246 0 0 it to;
     byte b n next
   )
 
@@ -544,7 +555,8 @@ let {pub} extended : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> place -> u32 ->
     let (base, from) := match it with
       | register x -> (x / 8, to)
       | at (x, _)  -> (x / 8, own_copy b 0 x to)
-      | fixed _    -> (0, own_copy b 0 0 to);
+      | fixed _    -> (0, own_copy b 0 0 to)
+      | near _     -> (0, to);
     let next := match map - 1 + base + wide with
       | 0 -> some_bytes b (vex.short r low op) 3 from
       | _ -> some_bytes b (vex.long map base wide r low op) 4 from;
@@ -552,14 +564,14 @@ let {pub} extended : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> place -> u32 ->
       | register x -> byte b (two r x) next
       | at (x, n)  -> beside b r x n next
       | fixed n    -> alone b r n next
+      | near cell  -> beneath b r cell next
   )
 
 // The number of a register, or 16.
 let number_of : place -> u32 :=
   | it -> match it with
     | register x -> x
-    | at _       -> 16
-    | fixed _    -> 16
+    | _          -> 16
 
 // An instruction on a whole register, see packed.lyr. Its number has the byte in front of it
 // as well, or 0 if there is none.
@@ -574,8 +586,7 @@ let {pub} packed : bytes -> u32 -> u32 -> place -> u32 -> u32 :=
 let {pub} load_float : bytes -> u32 -> u32 -> place -> u32 -> u32 :=
   | b type x it to -> match it with
     | register _ -> on_float b whole 110 type x it to
-    | at _       -> on_float b (of_scalar type) 16 0 x it to
-    | fixed _    -> on_float b (of_scalar type) 16 0 x it to
+    | _          -> on_float b (of_scalar type) 16 0 x it to
 
 // `movss [place], x` and `movsd [place], x`.
 let {pub} store_float : bytes -> u32 -> u32 -> place -> u32 -> u32 :=

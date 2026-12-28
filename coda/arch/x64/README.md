@@ -104,10 +104,11 @@ progress of a long computation.
 | r11, xmm14, xmm15 | Free for the lowerer inside of one operation |
 | r14, r15 | The room and the units that are left |
 
-An operand can also be in its slot or, as a literal, in the instruction. So no
-literal needs a register. The first operand becomes the result, so it moves there
-first unless it is already in that place. A shift by a value needs cl and a division
-rax and rdx. The lowerer puts them aside if the function has values in them.
+An operand can also be in its slot or, as a literal, in the instruction. So no literal of a
+word needs a register, and that of a float [stands elsewhere](#literals-of-floats). The first
+operand becomes the result, so it moves there first unless it is already in that place. A
+shift by a value needs cl and a division rax and rdx. The lowerer puts them aside if the
+function has values in them.
 
 A word divided by a literal needs neither. The upper half of a product of 64 bits is
 [the quotient](quotients.lyr), and the rest is what so many times the literal leaves of
@@ -155,6 +156,18 @@ These take more, because SSE2 lacks them:
 | `vselect` | `w xor ((v xor w) and m)`, since a blend came later |
 | `shuffle` of groups of four bytes | One to three of `shufps`, `pshufd` and `unpcklps`, see [shuffles.lyr](shuffles.lyr) |
 | Any other `shuffle` | The longest pieces, out of the memory. `pshufb` would do it, with SSSE3 |
+
+### Literals of floats
+
+No instruction on floats holds a literal. But one can read its second operand at a distance
+from its own place. So the bits of a literal stand [behind the function](behind.lyr), once
+for all instructions of the function that need them, and each reads them from there. That
+works at any address, and also in a program that a linker completes. Before, a literal took two
+instructions more, and 15 bytes in each place.
+
+A function keeps up to 64 numbers. One that has no room any more goes through r11, and a zero is
+made in its register. A comparison for `feq` has a byte behind the address of its operand, so the
+distance would count from the wrong place, and its literal comes into a register first.
 
 ### AVX2
 
@@ -423,6 +436,7 @@ the files of the unit.
 | [rooms.lyr](rooms.lyr) | Room that the code has not subtracted yet |
 | [frame.lyr](frame.lyr) | The part of the stack that a function uses |
 | [values.lyr](values.lyr) | Where an instruction finds its operands |
+| [behind.lyr](behind.lyr) | [Numbers](#literals-of-floats) behind the code of a function |
 | [zeros.lyr](zeros.lyr) | Operations that read a word where a longer one is asked for |
 | [distances.lyr](distances.lyr), [scales.lyr](scales.lyr) | Accesses that add a literal to their [address](#distances), and sums with a [factor](#scaled-sums) |
 | [cpu.lyr](cpu.lyr) | Which [features](#avx2) the processor has |

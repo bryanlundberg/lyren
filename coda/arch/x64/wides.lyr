@@ -41,6 +41,8 @@ let env.package.arch.packed
 
 let env.package.arch.frame
 
+let env.package.arch.behind
+
 let env.package.arch.values
 
 let {pub} first  := 14
@@ -152,9 +154,13 @@ let put_on : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
 let {pub} literal : bytes -> u32 -> u32 -> u32 -> u32 :=
   | b v d to -> match constants.low b v with
     | 0 when constants.high b v = 0 -> encoder.clear_float b d to
-    | _ ->
-      values.literal b v bank.spare to
-        |> encoder.load_float b (marks.kind b v - marks.single) d spare
+    | _ -> (
+      let type := marks.kind b v - marks.single;
+      match behind.number b (constants.low b v) (constants.high b v) with
+        | behind.there it -> encoder.load_float b type d it to
+        | behind.nowhere  ->
+          values.literal b v bank.spare to |> encoder.load_float b type d spare
+    )
 
 // Bring a value into a register.
 let {pub} bring : bytes -> u32 -> u32 -> u32 -> u32 :=
@@ -172,15 +178,29 @@ let {pub} in_register : bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
       | 16 -> (given, fetch b v given to)
       | _  -> (register b v, to)
 
-// Find a value where an instruction can read it. That for a float can do so in its slot, and
-// one for a vector if it has the new form.
+// Find a value where an instruction can read it. That for a float can do so in its slot and
+// behind the function, and one for a vector in its slot if it has the new form.
 let {pub} operand : bytes -> u32 -> u32 -> u32 -> (encoder.place, u32) :=
+  | b v given to -> match stored b v with
+    | behind.there it -> (it, to)
+    | behind.nowhere  -> operand_with_byte b v given to
+
+// The same for an instruction that has a byte behind the address of its operand.
+let {pub} operand_with_byte : bytes -> u32 -> u32 -> u32 -> (encoder.place, u32) :=
   | b v given to -> match v with
     | _ when is_in_slot b v -> (place b v, to)
     | _ -> (
       let (x, next) := in_register b v given to;
       (encoder.register x, next)
     )
+
+// Where the literal of a float stands. A zero costs less in a register.
+let stored : bytes -> u32 -> behind.found :=
+  | b v -> match constants.is_nonzero b v with
+    | false -> behind.nowhere
+    | true  -> match marks.kind b v with
+      | _ when marks.kind b v = marks.vector -> behind.nowhere
+      | _ -> behind.number b (constants.low b v) (constants.high b v)
 
 let is_in_slot : bytes -> u32 -> bool :=
   | b v -> match marks.kind b v with
