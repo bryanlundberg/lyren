@@ -144,8 +144,9 @@ let coda_load_array :
   | e f t base off copy_arrays at -> (
     let (lay, _) := coda_type_layout e t at;
     let layout (total, align, _, _, _, _) := lay;
-    match total with
-      | 0 -> ir_vlist_one e f (emit_const32 e f 0 at) at
+    match true with
+      | _ when elaborate_failed e -> (0, 0)
+      | _ when total = 0          -> ir_vlist_one e f (emit_const32 e f 0 at) at
       | _ -> coda_load_inline_place e f base off total align copy_arrays at
   )
 
@@ -154,7 +155,9 @@ let coda_load_cell : bytes -> bytes -> u32 -> u32 -> u32 -> bool -> u32 -> (u32,
     let inner := resolve e (type_first e t);
     let sz    := larger 1 (coda_layout_size e inner at);
     let al    := coda_layout_align e inner at;
-    coda_load_inline_place e f base off sz al copy_arrays at
+    match elaborate_failed e with
+      | true  -> (0, 0)
+      | false -> coda_load_inline_place e f base off sz al copy_arrays at
   )
 
 let coda_load_vec : bytes -> bytes -> u32 -> u32 -> bool -> u32 -> (u32, u32) :=
@@ -194,6 +197,7 @@ let coda_load_fields :
     u32 -> (u32, u32) :=
   | e f field base off tight bits placed copy_arrays acc_s acc_c at -> match field with
     | 0 -> ir_finish_parts e f acc_s acc_c
+    | _ when elaborate_failed e -> (0, 0)
     | _ -> (
       let fty   := field_type e field;
       let width := match tight with
@@ -209,13 +213,13 @@ let coda_load_fields :
             placed copy_arrays ms (acc_c + pc) at
         )
         | false -> (
-          let before := whole_bytes placed bits;
+          let before := coda_whole_bytes e placed bits at;
           let (flay, _) := coda_type_layout e fty at;
           let foff := field_start before flay tight;
           let (ps, pc)  := coda_layout_load e f fty base (off + foff) copy_arrays at;
           let ms := ir_collect_part e f acc_s acc_c ps pc at;
           coda_load_fields e f (next_field e field) base off tight 0
-            (add_field before flay tight) copy_arrays ms (acc_c + pc) at
+            (coda_add_field e before flay tight at) copy_arrays ms (acc_c + pc) at
         )
     )
 
@@ -265,6 +269,7 @@ let coda_load_product :
     (u32, u32) :=
   | e f comp base off placed copy_arrays acc_s acc_c at -> match comp with
     | 0 -> ir_finish_parts e f acc_s acc_c
+    | _ when elaborate_failed e -> (0, 0)
     | _ -> (
       let cty := type_first e comp;
       let (clay, _) := coda_type_layout e cty at;
@@ -272,7 +277,7 @@ let coda_load_product :
       let (ps, pc)  := coda_layout_load e f cty base (off + coff) copy_arrays at;
       let ms := ir_collect_part e f acc_s acc_c ps pc at;
       coda_load_product e f (type_second e comp) base off
-        (add_field placed clay false) copy_arrays ms (acc_c + pc) at
+        (coda_add_field e placed clay false at) copy_arrays ms (acc_c + pc) at
     )
 
 let coda_load_option :
@@ -280,24 +285,27 @@ let coda_load_option :
   | e f t base off copy_arrays at -> (
     let inner := resolve e (type_first e t);
     let (ilay, iinhab) := coda_type_layout e inner at;
+    let _ := coda_checked_layout e (option_over iinhab ilay) true at;
     let layout (_, ialign, nat, nwidth, _, _) := ilay;
-    match codec_of iinhab ilay with
-      | sole_none -> (
-        let out := ir_vlist_start f;
-        let _   := ir_vlist_push e f (emit_const32 e f 0 at) at;
-        let pc  := coda_push_zero_words e f inner at;
-        (out, 1 + pc)
-      )
-      | spare_code code -> (
-        let car     := coda_load_unsigned e f nwidth base (off + nat) at;
-        let is_some := emit_binary e f op_ne car (emit_const32 e f code at) at;
-        coda_load_opt_branch e f inner base off is_some copy_arrays at
-      )
-      | explicit_tag    -> (
-        let tag  := emit_load8 e f (heap_addr_at e f base off at) at;
-        let poff := round_up 1 ialign;
-        coda_load_opt_branch e f inner base (off + poff) tag copy_arrays at
-      )
+    match elaborate_failed e with
+      | true  -> (0, 0)
+      | false -> match codec_of iinhab ilay with
+        | sole_none -> (
+          let out := ir_vlist_start f;
+          let _   := ir_vlist_push e f (emit_const32 e f 0 at) at;
+          let pc  := coda_push_zero_words e f inner at;
+          (out, 1 + pc)
+        )
+        | spare_code code -> (
+          let car     := coda_load_unsigned e f nwidth base (off + nat) at;
+          let is_some := emit_binary e f op_ne car (emit_const32 e f code at) at;
+          coda_load_opt_branch e f inner base off is_some copy_arrays at
+        )
+        | explicit_tag    -> (
+          let tag  := emit_load8 e f (heap_addr_at e f base off at) at;
+          let poff := round_up 1 ialign;
+          coda_load_opt_branch e f inner base (off + poff) tag copy_arrays at
+        )
   )
 
 let coda_load_opt_branch :
@@ -326,26 +334,33 @@ let coda_load_result :
     let t2 := resolve e (type_second e t);
     let (l1, _)  := coda_type_layout e t1 at;
     let (l2, _)  := coda_type_layout e t2 at;
-    let layout (_, a1, _, _, _, _) := l1;
-    let layout (_, a2, _, _, _, _) := l2;
-    let poff     := round_up 1 (larger a1 a2);
-    let tag      := emit_load8 e f (heap_addr_at e f base off at) at;
-    let j_at     := load_word f ir_atype_count_off;
-    let _        := ir_push_atype e f coda_i32 at;
-    let n1       := coda_flatten_type e f t1 at;
-    let n2       := coda_flatten_type e f t2 at;
-    let total    := 1 + n1 + n2;
-    let join_blk := ir_new_block e f j_at total at;
-    let b0       := ir_new_block e f 0    0     at;
-    let b1       := ir_new_block e f 0    0     at;
-    let cs       := ir_case_start f;
-    let _        := ir_push_case  e f   0  b0 0  0 at;
-    let _        := ir_end_switch f tag cs 1  b1 0 0;
-    let _        := coda_load_res_arm e f b0 join_blk t1 t2 base (off + poff)
-      0 (is_either e t) copy_arrays at;
-    let _ := coda_load_res_arm e f b1 join_blk t1 t2 base (off + poff)
-      1 (opposite (is_either e t)) copy_arrays at;
-    coda_finish_join e f join_blk total at
+    let layout (s1, a1, _, _, _, _) := l1;
+    let layout (s2, a2, _, _, _, _) := l2;
+    let palign := larger a1 a2;
+    let poff   := round_up 1 palign;
+    let _      := coda_checked_layout e
+      (bare_layout (round_up (poff + larger s1 s2) palign) palign) true at;
+    match elaborate_failed e with
+      | true  -> (0, 0)
+      | false -> (
+        let tag      := emit_load8 e f (heap_addr_at e f base off at) at;
+        let j_at     := load_word f ir_atype_count_off;
+        let _        := ir_push_atype e f coda_i32 at;
+        let n1       := coda_flatten_type e f t1 at;
+        let n2       := coda_flatten_type e f t2 at;
+        let total    := 1 + n1 + n2;
+        let join_blk := ir_new_block e f j_at total at;
+        let b0       := ir_new_block e f 0    0     at;
+        let b1       := ir_new_block e f 0    0     at;
+        let cs       := ir_case_start f;
+        let _        := ir_push_case  e f   0  b0 0  0 at;
+        let _        := ir_end_switch f tag cs 1  b1 0 0;
+        let _        := coda_load_res_arm e f b0 join_blk t1 t2 base (off + poff)
+          0 (is_either e t) copy_arrays at;
+        let _ := coda_load_res_arm e f b1 join_blk t1 t2 base (off + poff)
+          1 (opposite (is_either e t)) copy_arrays at;
+        coda_finish_join e f join_blk total at
+      )
   )
 
 let coda_load_res_arm :
@@ -389,7 +404,7 @@ let coda_load_sum : bytes -> bytes -> u32 -> u32 -> u32 -> bool -> u32 -> (u32, 
 let coda_load_inline_sum :
   bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> bool -> u32 -> (u32, u32) :=
   | e f t first base off copy_arrays at -> (
-    let (cnt, _, max_a) := coda_sum_metrics e t first 0 0 1 at;
+    let (cnt, max_s, max_a) := coda_sum_metrics e t first 0 0 1 at;
     match cnt with
       | 1 -> (
         let pty := coda_ctor_payload e first t at;
@@ -405,7 +420,16 @@ let coda_load_inline_sum :
             (res, 1 + pc)
           )
       )
-      | _ -> coda_load_sum_switch e f t first cnt max_a base off copy_arrays at
+      | _ -> (
+        let tbytes := code_bytes cnt;
+        let align  := larger (scalar_align tbytes) max_a;
+        let poff   := round_up tbytes max_a;
+        let _      := coda_checked_layout e
+          (bare_layout (round_up (poff + max_s) align) align) true at;
+        match elaborate_failed e with
+          | true  -> (0, 0)
+          | false -> coda_load_sum_switch e f t first cnt max_a base off copy_arrays at
+      )
   )
 
 let coda_load_sum_switch :

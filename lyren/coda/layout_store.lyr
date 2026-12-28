@@ -100,8 +100,9 @@ let coda_store_unsigned : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u
 let coda_store_array : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | e f t base off src at -> (
     let total := coda_layout_size e t at;
-    match total with
-      | 0 -> 0
+    match true with
+      | _ when elaborate_failed e -> 0
+      | _ when total = 0          -> 0
       | _ -> coda_copy_bytes e f (heap_addr_at e f base off at) src total false at
   )
 
@@ -109,7 +110,9 @@ let coda_store_cell : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :
   | e f t base off src at -> (
     let inner := resolve e (type_first e t);
     let total := larger 1 (coda_layout_size e inner at);
-    coda_copy_bytes e f (heap_addr_at e f base off at) src total false at
+    match elaborate_failed e with
+      | true  -> 0
+      | false -> coda_copy_bytes e f (heap_addr_at e f base off at) src total false at
   )
 
 let coda_store_vec : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
@@ -133,6 +136,7 @@ let coda_store_fields :
   bytes -> bytes -> u32 -> u32 -> u32 -> bool -> u32 -> layout -> u32 -> u32 -> u32 :=
   | e f field base off tight bits placed vs at -> match field with
     | 0 -> 0
+    | _ when elaborate_failed e -> 0
     | _ -> (
       let fty   := field_type e field;
       let width := match tight with
@@ -148,13 +152,13 @@ let coda_store_fields :
             placed (vs + 1) at
         )
         | false -> (
-          let before := whole_bytes placed bits;
+          let before := coda_whole_bytes e placed bits at;
           let (flay, _) := coda_type_layout e fty at;
           let foff := field_start before flay tight;
           let _    := coda_layout_store e f fty base (off + foff) vs at;
           let cnt  := coda_flat_count e f fty at;
           coda_store_fields e f (next_field e field) base off tight 0
-            (add_field before flay tight) (vs + cnt) at
+            (coda_add_field e before flay tight at) (vs + cnt) at
         )
     )
 
@@ -207,6 +211,7 @@ let coda_store_product :
   bytes -> bytes -> u32 -> u32 -> u32 -> layout -> u32 -> u32 -> u32 :=
   | e f comp base off placed vs at -> match comp with
       | 0 -> 0
+      | _ when elaborate_failed e -> 0
       | _ -> (
         let cty := type_first e comp;
         let (clay, _) := coda_type_layout e cty at;
@@ -214,46 +219,49 @@ let coda_store_product :
         let _    := coda_layout_store e f cty base (off + coff) vs at;
         let cnt  := coda_flat_count e f cty at;
         coda_store_product e f (type_second e comp) base off
-          (add_field placed clay false) (vs + cnt) at
+          (coda_add_field e placed clay false at) (vs + cnt) at
       )
 
 let coda_store_option : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | e f t base off vs at -> (
     let inner := resolve e (type_first e t);
     let (ilay, iinhab) := coda_type_layout e inner at;
+    let _ := coda_checked_layout e (option_over iinhab ilay) true at;
     let layout (_, ialign, nat, nwidth, _, _) := ilay;
     let tag := ir_vlist_at f vs;
-    match codec_of iinhab ilay with
-      | sole_none -> 0
-      | spare_code code -> (
-        let none_blk := ir_new_block e f 0 0 at;
-        let some_blk := ir_new_block e f 0 0 at;
-        let done_blk := ir_new_block e f 0 0 at;
-        let cs       := ir_case_start f;
-        let _        := ir_push_case e f 0 none_blk 0 0 at;
-        let _        := ir_end_switch f tag cs 1 some_blk 0 0;
-        let _        := ir_enter_block f none_blk;
-        let _        := coda_store_unsigned e f nwidth base (off + nat)
-          (emit_const32 e f code at) at;
-        let _ := ir_end_jump f done_blk 0 0;
-        let _ := ir_enter_block f some_blk;
-        let _ := coda_layout_store e f inner base off (vs + 1) at;
-        let _ := ir_end_jump f done_blk 0 0;
-        ir_enter_block f done_blk
-      )
-      | explicit_tag    -> (
-        let poff     := round_up 1 ialign;
-        let _        := emit_store8 e f (heap_addr_at e f base off at) tag at;
-        let some_blk := ir_new_block e f 0 0 at;
-        let done_blk := ir_new_block e f 0 0 at;
-        let cs       := ir_case_start f;
-        let _        := ir_push_case e f 0 done_blk 0 0 at;
-        let _        := ir_end_switch f tag cs 1 some_blk 0 0;
-        let _        := ir_enter_block f some_blk;
-        let _        := coda_layout_store e f inner base (off + poff) (vs + 1) at;
-        let _        := ir_end_jump f done_blk 0 0;
-        ir_enter_block f done_blk
-      )
+    match elaborate_failed e with
+      | true  -> 0
+      | false -> match codec_of iinhab ilay with
+        | sole_none -> 0
+        | spare_code code -> (
+          let none_blk := ir_new_block e f 0 0 at;
+          let some_blk := ir_new_block e f 0 0 at;
+          let done_blk := ir_new_block e f 0 0 at;
+          let cs       := ir_case_start f;
+          let _        := ir_push_case e f 0 none_blk 0 0 at;
+          let _        := ir_end_switch f tag cs 1 some_blk 0 0;
+          let _        := ir_enter_block f none_blk;
+          let _        := coda_store_unsigned e f nwidth base (off + nat)
+            (emit_const32 e f code at) at;
+          let _ := ir_end_jump f done_blk 0 0;
+          let _ := ir_enter_block f some_blk;
+          let _ := coda_layout_store e f inner base off (vs + 1) at;
+          let _ := ir_end_jump f done_blk 0 0;
+          ir_enter_block f done_blk
+        )
+        | explicit_tag    -> (
+          let poff     := round_up 1 ialign;
+          let _        := emit_store8 e f (heap_addr_at e f base off at) tag at;
+          let some_blk := ir_new_block e f 0 0 at;
+          let done_blk := ir_new_block e f 0 0 at;
+          let cs       := ir_case_start f;
+          let _        := ir_push_case e f 0 done_blk 0 0 at;
+          let _        := ir_end_switch f tag cs 1 some_blk 0 0;
+          let _        := ir_enter_block f some_blk;
+          let _        := coda_layout_store e f inner base (off + poff) (vs + 1) at;
+          let _        := ir_end_jump f done_blk 0 0;
+          ir_enter_block f done_blk
+        )
   )
 
 let coda_store_result : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
@@ -262,29 +270,36 @@ let coda_store_result : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32
     let t2 := resolve e (type_second e t);
     let (l1, _)  := coda_type_layout e t1 at;
     let (l2, _)  := coda_type_layout e t2 at;
-    let layout (_, a1, _, _, _, _) := l1;
-    let layout (_, a2, _, _, _, _) := l2;
-    let poff     := round_up 1 (larger a1 a2);
-    let tag      := ir_vlist_at f vs;
-    let n1       := coda_flat_count e f t1 at;
-    let _        := emit_store8 e f (heap_addr_at e f base off at) tag at;
-    let b0       := ir_new_block e f 0 0 at;
-    let b1       := ir_new_block e f 0 0 at;
-    let done_blk := ir_new_block e f 0 0 at;
-    let cs       := ir_case_start f;
-    let _        := ir_push_case  e f   0  b0 0  0 at;
-    let _        := ir_end_switch f tag cs 1  b1 0 0;
-    let _        := ir_enter_block f b0;
-    let _        := match is_either e t with
-      | true  -> coda_layout_store e f t1 base (off + poff) (vs + 1) at
-      | false -> coda_layout_store e f t2 base (off + poff) (vs + 1 + n1) at;
-    let _ := ir_end_jump f done_blk 0 0;
-    let _ := ir_enter_block f b1;
-    let _ := match is_either e t with
-      | true  -> coda_layout_store e f t2 base (off + poff) (vs + 1 + n1) at
-      | false -> coda_layout_store e f t1 base (off + poff) (vs + 1) at;
-    let _ := ir_end_jump f done_blk 0 0;
-    ir_enter_block f done_blk
+    let layout (s1, a1, _, _, _, _) := l1;
+    let layout (s2, a2, _, _, _, _) := l2;
+    let palign := larger a1 a2;
+    let poff   := round_up 1 palign;
+    let _      := coda_checked_layout e
+      (bare_layout (round_up (poff + larger s1 s2) palign) palign) true at;
+    match elaborate_failed e with
+      | true  -> 0
+      | false -> (
+        let tag      := ir_vlist_at f vs;
+        let n1       := coda_flat_count e f t1 at;
+        let _        := emit_store8 e f (heap_addr_at e f base off at) tag at;
+        let b0       := ir_new_block e f 0 0 at;
+        let b1       := ir_new_block e f 0 0 at;
+        let done_blk := ir_new_block e f 0 0 at;
+        let cs       := ir_case_start f;
+        let _        := ir_push_case  e f   0  b0 0  0 at;
+        let _        := ir_end_switch f tag cs 1  b1 0 0;
+        let _        := ir_enter_block f b0;
+        let _        := match is_either e t with
+          | true  -> coda_layout_store e f t1 base (off + poff) (vs + 1) at
+          | false -> coda_layout_store e f t2 base (off + poff) (vs + 1 + n1) at;
+        let _ := ir_end_jump f done_blk 0 0;
+        let _ := ir_enter_block f b1;
+        let _ := match is_either e t with
+          | true  -> coda_layout_store e f t2 base (off + poff) (vs + 1 + n1) at
+          | false -> coda_layout_store e f t1 base (off + poff) (vs + 1) at;
+        let _ := ir_end_jump f done_blk 0 0;
+        ir_enter_block f done_blk
+      )
   )
 
 let coda_store_sum : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
@@ -301,7 +316,7 @@ let coda_store_sum : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
 let coda_store_inline_sum :
   bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | e f t first base off vs at -> (
-    let (cnt, _, max_a) := coda_sum_metrics e t first 0 0 1 at;
+    let (cnt, max_s, max_a) := coda_sum_metrics e t first 0 0 1 at;
     match cnt with
       | 1 -> (
         let pty := coda_ctor_payload e first t at;
@@ -310,21 +325,33 @@ let coda_store_inline_sum :
           | _ -> coda_layout_store e f pty base off (vs + 1) at
       )
       | _ -> (
-        let tbytes   := code_bytes cnt;
-        let poff     := round_up tbytes max_a;
-        let tag      := ir_vlist_at f vs;
-        let _        := coda_store_unsigned e f tbytes base off tag at;
-        let done_blk := ir_new_block e f 0 0 at;
-        let sbase    := load_word f ir_scratch_top_off;
-        let _        := store_word f ir_scratch_top_off (sbase + cnt);
-        let cs       := ir_case_start f;
-        let _        := coda_sum_alloc_arms e f sbase 0 cnt at;
-        let _        := ir_end_switch f tag cs cnt done_blk 0 0;
-        let _        := coda_store_sum_arms e f t first sbase 0 done_blk base
-          (off + poff) (vs + 1) at;
-        let _ := store_word f ir_scratch_top_off sbase;
-        ir_enter_block f done_blk
+        let tbytes := code_bytes cnt;
+        let align  := larger (scalar_align tbytes) max_a;
+        let poff   := round_up tbytes max_a;
+        let _      := coda_checked_layout e
+          (bare_layout (round_up (poff + max_s) align) align) true at;
+        match elaborate_failed e with
+          | true  -> 0
+          | false -> coda_store_sum_switch e f t first cnt tbytes poff base off vs at
       )
+  )
+
+let coda_store_sum_switch :
+  bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 ->
+    u32 :=
+  | e f t first cnt tbytes poff base off vs at -> (
+    let tag      := ir_vlist_at f vs;
+    let _        := coda_store_unsigned e f tbytes base off tag at;
+    let done_blk := ir_new_block e f 0 0 at;
+    let sbase    := load_word f ir_scratch_top_off;
+    let _        := store_word f ir_scratch_top_off (sbase + cnt);
+    let cs       := ir_case_start f;
+    let _        := coda_sum_alloc_arms e f sbase 0 cnt at;
+    let _        := ir_end_switch f tag cs cnt done_blk 0 0;
+    let _        := coda_store_sum_arms e f t first sbase 0 done_blk base
+      (off + poff) (vs + 1) at;
+    let _ := store_word f ir_scratch_top_off sbase;
+    ir_enter_block f done_blk
   )
 
 let coda_store_sum_arms :

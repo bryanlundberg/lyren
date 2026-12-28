@@ -99,6 +99,7 @@ let coda_field_off_scan :
   bytes -> bytes -> u32 -> u32 -> bool -> u32 -> layout -> u32 -> u32 :=
   | b e field label tight bits placed at -> match field with
     | 0 -> 0
+    | _ when elaborate_failed e -> 0
     | _ -> (
       let fty   := field_type e field;
       let width := match tight with
@@ -111,12 +112,12 @@ let coda_field_off_scan :
           | false -> coda_field_off_scan b e (next_field e field) label tight
             (bits + width) placed at
         | false -> (
-          let before := whole_bytes placed bits;
+          let before := coda_whole_bytes e placed bits at;
           let (flay, _) := coda_type_layout e fty at;
           match hit with
             | true  -> field_start before flay tight
             | false -> coda_field_off_scan b e (next_field e field) label tight 0
-              (add_field before flay tight) at
+              (coda_add_field e before flay tight at) at
         )
     )
 
@@ -135,6 +136,7 @@ let coda_bitfield_pos_scan :
   bytes -> bytes -> u32 -> u32 -> u32 -> layout -> u32 -> (u32, u32, u32) :=
   | b e field label bits placed at -> match field with
     | 0 -> (0, 0, 0)
+    | _ when elaborate_failed e -> (0, 0, 0)
     | _ -> (
       let fty   := field_type e field;
       let width := coda_bitfield_width e fty;
@@ -150,10 +152,10 @@ let coda_bitfield_pos_scan :
         | false -> match hit with
           | true  -> (0, 0, 0)
           | false -> (
-            let before := whole_bytes placed bits;
+            let before := coda_whole_bytes e placed bits at;
             let (flay, _) := coda_type_layout e fty at;
             coda_bitfield_pos_scan b e (next_field e field) label 0
-              (add_field before flay true) at
+              (coda_add_field e before flay true at) at
           )
     )
 
@@ -164,12 +166,13 @@ let coda_layout_comp_off : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
 let coda_comp_off_scan : bytes -> bytes -> u32 -> u32 -> layout -> u32 -> u32 :=
   | b e comp label placed at -> match comp with
       | 0 -> 0
+      | _ when elaborate_failed e -> 0
       | _ -> (
         let (clay, _) := coda_type_layout e (type_first e comp) at;
         match same_name b label (component_label e comp) with
           | true  -> field_start placed clay false
           | false -> coda_comp_off_scan b e (type_second e comp) label
-            (add_field placed clay false) at
+            (coda_add_field e placed clay false at) at
       )
 
 // Compute Chapter 24 `(layout, inhabited)` for any supported `next_coda` type.
@@ -272,12 +275,15 @@ let coda_explicit_layout : bytes -> u32 -> u32 -> (layout, bool) :=
     match code with
       | 1 -> coda_packed_layout e (coda_fields_of e t) at
       | 2 -> coda_fields_layout e (coda_fields_of e t) false (bare_layout 0 1) true at
+      | _ when code < 3  -> coda_bad_layout e at
+      | _ when 33 < code -> coda_bad_layout e at
       | _ -> (
         let (inner, inhab) := coda_type_layout e (type_first e t) at;
         let layout (extent, needed, na, nw, ns, nsp) := inner;
         let req   := aligned_bytes code 1;
         let align := larger needed req;
-        (closed (layout (extent, align, na, nw, ns, nsp)), inhab)
+        coda_checked_layout e (closed (layout (extent, align, na, nw, ns, nsp)))
+          inhab at
       )
   )
 
@@ -290,28 +296,30 @@ let coda_packed_layout : bytes -> u32 -> u32 -> (layout, bool) :=
 let coda_packed_fields :
   bytes -> u32 -> u32 -> layout -> bool -> u32 -> (layout, bool) :=
   | e field bits placed inhab at -> match field with
-    | 0 -> (closed (whole_bytes placed bits), inhab)
+    | 0 -> coda_checked_layout e (closed (coda_whole_bytes e placed bits at)) inhab at
+    | _ when elaborate_failed e -> (bare_layout 0 1, true)
     | _ -> (
       let fty   := field_type e field;
       let width := coda_bitfield_width e fty;
-      match 0 < width with
-        | true  -> coda_packed_fields e (next_field e field) (bits + width)
-          placed inhab at
-        | false -> (
-          let before := whole_bytes placed bits;
+      match true with
+        | _ when width = 0 -> (
+          let before := coda_whole_bytes e placed bits at;
           let (flay, fi) := coda_type_layout e fty at;
           let ok := match inhab with
             | true  -> fi
             | false -> false;
-          coda_packed_fields e (next_field e field) 0 (add_field before flay true)
-            ok at
+          coda_packed_fields e (next_field e field) 0
+            (coda_add_field e before flay true at) ok at
         )
+        | _ when layout_extent_limit < bits -> coda_bad_layout e at
+        | _ -> coda_packed_fields e (next_field e field) (bits + width)
+          placed inhab at
     )
 
 let coda_option_layout : bytes -> u32 -> u32 -> (layout, bool) :=
   | e t at -> (
     let (inner, inhab) := coda_type_layout e (type_first e t) at;
-    (option_over inhab inner, true)
+    coda_checked_layout e (option_over inhab inner) true at
   )
 
 let coda_result_layout : bytes -> u32 -> u32 -> (layout, bool) :=
@@ -323,7 +331,8 @@ let coda_result_layout : bytes -> u32 -> u32 -> (layout, bool) :=
     let palign := larger a1 a2;
     let psize  := larger s1 s2;
     let poff   := round_up 1 palign;
-    (layout (round_up (poff + psize) palign, palign, 0, 1, 2, 254), true)
+    coda_checked_layout e
+      (layout (round_up (poff + psize) palign, palign, 0, 1, 2, 254)) true at
   )
 
 let coda_sum_layout : bytes -> u32 -> u32 -> (layout, bool) :=
@@ -352,11 +361,11 @@ let coda_inline_sum_layout : bytes -> u32 -> u32 -> u32 -> (layout, bool) :=
         let align  := larger (scalar_align tbytes) max_a;
         let poff   := round_up tbytes max_a;
         let total  := round_up (poff + max_s) align;
-        match true with
-          | _ when tbytes = 1 -> match cnt < 256 with
-            | true  -> (layout (total, align, 0, 1, cnt, 256 - cnt), true)
-            | false -> (bare_layout total align, true)
-          | _                 -> (bare_layout total align, true)
+        let lay    := match true with
+          | _ when opposite (tbytes = 1) -> bare_layout total align
+          | _ when cnt < 256             -> layout (total, align, 0, 1, cnt, 256 - cnt)
+          | _                            -> bare_layout total align;
+        coda_checked_layout e lay true at
       )
   )
 
@@ -380,37 +389,82 @@ let coda_sum_metrics :
 let coda_fields_layout :
   bytes -> u32 -> bool -> layout -> bool -> u32 -> (layout, bool) :=
   | e field tight placed inhab at -> match field with
-    | 0 -> (closed placed, inhab)
+    | 0 -> coda_checked_layout e (closed placed) inhab at
+    | _ when elaborate_failed e -> (bare_layout 0 1, true)
     | _ -> (
       let (flay, fi) := coda_type_layout e (field_type e field) at;
       let ok := match inhab with
         | true  -> fi
         | false -> false;
-      coda_fields_layout e (next_field e field) tight (add_field placed flay tight)
-        ok at
+      coda_fields_layout e (next_field e field) tight
+        (coda_add_field e placed flay tight at) ok at
     )
 
 let coda_product_layout : bytes -> u32 -> layout -> bool -> u32 -> (layout, bool) :=
   | e comp placed inhab at -> match comp with
-    | 0 -> (closed placed, inhab)
+    | 0 -> coda_checked_layout e (closed placed) inhab at
+    | _ when elaborate_failed e -> (bare_layout 0 1, true)
     | _ -> (
       let (clay, ci) := coda_type_layout e (type_first e comp) at;
       let ok := match inhab with
         | true  -> ci
         | false -> false;
-      coda_product_layout e (type_second e comp) (add_field placed clay false) ok at
+      coda_product_layout e (type_second e comp)
+        (coda_add_field e placed clay false at) ok at
     )
 
 let coda_array_layout : bytes -> u32 -> u32 -> (layout, bool) :=
   | e t at -> (
     let len := index_of e t;
     let (elay, ei) := coda_type_layout e (type_first e t) at;
-    let layout (stride, align, _, _, _, _) := elay;
-    let total := heap_array_bytes e len stride at;
-    let inhab := match len with
-      | 0 -> true
-      | _ -> ei;
-    (bare_layout total align, inhab)
+    match true with
+      | _ when elaborate_failed e          -> (bare_layout 0 1, true)
+      | _ when opposite (closed_index len) -> coda_bad_layout e at
+      | _ -> (
+        let layout (stride, align, _, _, _, _) := elay;
+        let total := heap_array_bytes e len stride at;
+        let inhab := match len with
+          | 0 -> true
+          | _ -> ei;
+        coda_checked_layout e (bare_layout total align) inhab at
+      )
+  )
+
+let coda_whole_bytes : bytes -> layout -> u32 -> u32 -> layout :=
+  | e placed bits at -> match bits with
+    | 0 -> placed
+    | _ when layout_extent_limit < bits -> (
+      let _ := unsupported e missing_type_form at;
+      bare_layout 0 1
+    )
+    | _ -> coda_add_field e placed (bare_layout ((bits + 7) / 8) 1) true at
+
+let coda_add_field : bytes -> layout -> layout -> bool -> u32 -> layout :=
+  | e placed field tight at -> match elaborate_failed e with
+    | true  -> bare_layout 0 1
+    | false -> (
+      let (checked, _) := coda_checked_layout e (add_field placed field tight) true at;
+      checked
+    )
+
+// Check that a layout's byte extent and alignment both fit `layout_extent_limit`
+// (`2^30`), matching `lyren/elaborate/layouts.lyr`. Keeping both `<= 2^30` guarantees
+// `round_up`, `add_field`, `closed`, `option_over`, and tag+payload sums never wrap
+// in `u32`.
+let coda_checked_layout : bytes -> layout -> bool -> u32 -> (layout, bool) :=
+  | e whole inhab at -> (
+    let layout (extent, align, _, _, _, _) := whole;
+    match true with
+      | _ when elaborate_failed e           -> (bare_layout 0 1, true)
+      | _ when layout_extent_limit < extent -> coda_bad_layout e at
+      | _ when layout_extent_limit < align  -> coda_bad_layout e at
+      | _                                   -> (whole, inhab)
+  )
+
+let coda_bad_layout : bytes -> u32 -> (layout, bool) :=
+  | e at -> (
+    let _ := unsupported e missing_type_form at;
+    (bare_layout 0 1, true)
   )
 
 // Bit width (1..63, not a multiple of 8) of an integer bit field, or 0 otherwise.
