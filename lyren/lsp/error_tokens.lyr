@@ -251,7 +251,7 @@ let reading := (
 // The innermost hole that the end of its line leaves open, as in "a${x" and "${x // }",
 // although the closing quote is there, or the line of a multiline string in a hole
 // that starts left of its closing quotes. A raw string has no hole, and a multiline
-// string in a hole that holds a hole of its own leaves nothing to tell.
+// string in a hole whose own hole holds a literal of more lines leaves nothing to tell.
 let open_hole : bytes -> u32 -> u32 -> reading :=
   | b start end -> match quotes_end b start end - start with
     | 1 -> text_reading b (start + 1) end 0
@@ -323,7 +323,7 @@ let quoted_reading : bytes -> bool -> u32 -> u32 -> u32 -> reading :=
       | 1 when cooked -> text_reading b (i + 1) end depth
       | 1             -> plain_reading b 34 false (i + 1) end
       | _ when first = run -> unread
-      | width              -> block_reading b cooked width first first end
+      | width              -> block_reading b cooked width first first end depth
   )
 
 // The start of the next line if an LF or a CRLF stands at i, as lex_next_line of the
@@ -349,10 +349,9 @@ let plain_reading : bytes -> u32 -> bool -> u32 -> u32 -> reading :=
 
 // The lines of a multiline string from line on, as lex_block reads them, where first
 // is the line after its opening run of width quotes. It ends behind its closing line if
-// one stands in the token. A hole in one of its lines may hold more lines, which no
-// reading here follows, so a ${ there ends the reading, even behind a backslash.
-let block_reading : bytes -> bool -> u32 -> u32 -> u32 -> u32 -> reading :=
-  | b cooked width first line end -> match line < end with
+// one stands in the token. depth counts the holes around it.
+let block_reading : bytes -> bool -> u32 -> u32 -> u32 -> u32 -> u32 -> reading :=
+  | b cooked width first line end depth -> match line < end with
     | false -> unread
     | true  -> (
       let indent := indent_end b line end;
@@ -361,8 +360,8 @@ let block_reading : bytes -> bool -> u32 -> u32 -> u32 -> u32 -> reading :=
       match true with
         | _ when closes_block b indent run width ->
           closed_reading b first line indent run
-        | _ when hole_in_line b cooked line stop -> unread
-        | _ -> block_reading b cooked width first (stop + 1) end
+        | _ when opposite (line_read b cooked line stop depth) -> unread
+        | _ -> block_reading b cooked width first (stop + 1) end depth
     )
 
 // Whether the quotes from indent to run close a multiline string of width quotes, as
@@ -391,14 +390,30 @@ let closed_reading : bytes -> u32 -> u32 -> u32 -> u32 -> reading :=
     | 0    -> read_to run
     | line -> shallow_at line
 
-// Whether ${ stands from i up to stop in a string that is not raw.
-let hole_in_line : bytes -> bool -> u32 -> u32 -> bool :=
-  | b cooked i stop -> match true with
-    | _ when opposite cooked                 -> false
-    | _ when opposite (i + 1 < stop)         -> false
-    | _ when opposite (source_byte b i = 36) -> hole_in_line b cooked (i + 1) stop
-    | _ when source_byte b (i + 1) = 123     -> true
-    | _                                      -> hole_in_line b cooked (i + 1) stop
+// Whether the text of a line from i up to its line feed at stop reads to that end, as
+// lex_text reads a line of a multiline string. A raw line always does. A hole reads up
+// to its brace, and one that the line break leaves open lets the string go on. A
+// reading that gives up in a hole stands at 0, which no line holds.
+let line_read : bytes -> bool -> u32 -> u32 -> u32 -> bool :=
+  | b cooked i stop depth -> match true with
+    | _ when opposite cooked     -> true
+    | _ when i = 0               -> false
+    | _ when opposite (i < stop) -> true
+    | _ -> match source_byte b i with
+      | 92 -> line_read b cooked (i + 2) stop depth
+      | 36 when source_byte b (i + 1) = 123 ->
+        line_read b cooked (past_hole b i stop depth) stop depth
+      | _                                   -> line_read b cooked (i + 1) stop depth
+
+// Where the text of a line goes on behind the hole at i: behind its brace, or at the
+// line feed at stop if the line break leaves the hole open. A literal in it that would
+// take more lines gives 0.
+let past_hole : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b i stop depth -> match hole_reading b i (i + 2) stop 0 (depth + 1) with
+    | read_to after -> after
+    | open_at _     -> stop
+    | cut_at _      -> stop
+    | _             -> 0
 
 let starts_name : u32 -> bool :=
   | c -> match true with
