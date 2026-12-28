@@ -76,3 +76,30 @@ were twice as long, so the times only show that nothing became slower.
    none of its terms is, [models.lyr](../../tono/search/models.lyr) needs no product.
 
 What is left is flat as well, with 9 % in `fuse` and at most 4 % in any other function.
+
+## The tree scan of `next_coda` · 2026-12-28
+
+Callgrind of valgrind 3.19 in Docker on an Apple M5 Max, with the filter as x86-64 Linux
+code. `6eed6d35c` stands alone and with the change of
+[frame_scan.lyr](../../lyren/coda/frame_scan.lyr) on top. The first two inputs are what
+the filter read in a build. It refuses havlak. The others are requests `2P` for programs
+of `tests/next` and `2` or `2P` for programs of
+[suite 75](../../tests/compiler/coda/next/README.md). All gave the same output.
+
+| Input | Instructions | Change |
+| --- | ---: | ---: |
+| A physics engine, SHA-256 `25597233cec3` | 76,573,569 → 62,107,926 | −18.9 % |
+| havlak, SHA-256 `7bae5126eec2` | 4,900,573 → 4,486,799 | −8.4 % |
+| `tests/next/bindings.lyr` | 566,923 → 564,668 | −0.40 % |
+| `records` | 731,570 → 729,717 | −0.25 % |
+| `tests/next/stage.lyr` | 111,734 → 111,780 | +0.04 % |
+| `frame_arrays`, the worst of 20 small programs | 848,571 → 849,094 | +0.06 % |
+
+The scan went through 187,884 expressions of a tree with 29,719 nodes. It was neither once
+for each instance nor for each caller: a name from another module has the declaration as its
+child, see `link_to` in [link.lyr](../../lyren/elaborate/link.lyr), so each use led through
+the whole function and through all that this one uses. Now the scan goes there once and
+copies the edges that it added. That leaves 37,342 expressions.
+
+The edges of each use still count, since the limit on them and the depth of a use decide
+what is refused. Leaving them out would be faster and would accept more.

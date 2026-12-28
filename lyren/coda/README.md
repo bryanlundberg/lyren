@@ -439,8 +439,10 @@ Static literals need no `rt_str_alloc` or runtime stores. A
    Every member can reach that call and return along graph edges. No closed
    walk can leave the component.
    The scan borrows the heads, edges and search stack of the later Wire graph.
-   Only the flags survive. Both searches store the parent and next edge in
-   the table so a long path uses constant host stack space.
+   Only the flags survive. A name from another module leads the scan into its whole
+   declaration. It goes there once and copies the edges for each later use, unless that
+   one lies deeper or they pass the limit. Both searches store the parent and next edge
+   in the table so a long path uses constant host stack space.
    After the last function, use the space for depth-first search to index
    the function ids. Replace each call target with its row once, so the
    search, cycle checks and frame sums all use the same rows.

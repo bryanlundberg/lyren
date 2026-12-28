@@ -148,6 +148,11 @@ components first for declarations, then for Wire calls after resolving
 their targets. Both searches keep the return path in the same table.
 [Suite 75](../tests/compiler/coda/next/README.md) checks intersecting
 cycles, a chain of 512 functions, four live frames and shared buckets.
+The [tree scan](../lyren/coda/frame_scan.lyr) before them borrows that table too,
+for the edges below each imported name. [`linked_depth` and
+`linked_edges`](../tests/compiler/coda/next/linked_refusals.txt) check that a second
+use still meets both limits. [`linked_ring`](../tests/compiler/coda/next/instance_programs.txt)
+needs the borrowed table cleared before the search for cycles.
 The [worklist](../lyren/coda/instances.lyr) uses later numeric indices,
 nominal owners and known callees to narrow the search for specializations.
 The [instance cases](../tests/compiler/coda/next/instance_programs.txt)

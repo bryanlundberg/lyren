@@ -268,8 +268,11 @@ Suite 75 tests [`next_coda`](../../../../lyren/coda/README.md) end-to-end.
    In [`cycle_frames`](memory_programs.txt), only `main` allocates a cell.
    The call from `step` to `hub` forces a frame on both and on `back`,
    which can reach that call and return through `hub`. The caller `outside`
-   stays frameless. The generated `deep_frames` program reaches its one
-   cell through 512 functions, needs 64 bytes of room and returns 11.
+   stays frameless. In [`linked_ring`](instance_programs.txt) the cycle lies in an imported
+   module. Unless the scan clears its rows for imported names, the search for cycles
+   skips `hub`, and only one of the three frames is left.
+   The generated `deep_frames` program reaches its one cell through 512 functions, needs
+   64 bytes of room and returns 11.
    [entry_refusals.lyr](entry_refusals.lyr) holds
    what Program mode refuses. Missing or non-unit `main` entries and non-printable
    results or failure payloads refuse with `unsupported entry@<offset>`, bare `fail`
@@ -289,6 +292,10 @@ Suite 75 tests [`next_coda`](../../../../lyren/coda/README.md) end-to-end.
    leaf for [frame planning](../../../../lyren/coda/ref_plan.lyr) but too
    wide for [lowering](../../../../lyren/coda/types.lyr). Skipping that
    check moves the diagnostic from the lambda to the declaration of `read`.
+   In `linked_depth` of [linked_refusals.txt](linked_refusals.txt) the scan has been
+   through an imported function once when a use further down takes it past its 96
+   levels, so it has to go there again. In `linked_edges` five modules call the one
+   before six times each. Their edges only pass the limit if each use counts all of them.
    In `constructor_frees_number` a wrong guess for `f` frees the number 200000 as a box.
    Without the check in [applied.lyr](../../../../lyren/coda/applied.lyr) the program
    runs and prints `value (2, 2)`, since its two boxes share a place.
