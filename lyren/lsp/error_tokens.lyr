@@ -42,11 +42,21 @@ let indent_end : bytes -> u32 -> u32 -> u32 :=
       | _  -> i
 
 // An ordinary string that a hole leaves open at the end of its line says so from the ${
-// of that hole on. Any other string that never ends has the words of string_message.
+// of that hole on. One whose hole holds a multiline string with a line further left
+// than its closing quotes says so over that line. Any other string that never ends has
+// the words of string_message.
 let report_string : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
-  | out b start end quote -> match hole_of (open_hole b start end) with
-    | 0    -> report_unended out b start end quote
-    | hole -> item out b 15 hole end "Expected } to close the hole on its line"
+  | out b start end quote -> match open_hole b start end with
+    | open_at hole     -> report_hole out b hole end
+    | cut_at (hole, _) -> report_hole out b hole end
+    | shallow_at line  -> item out b 15 line (text_stop b line end) shallow_words
+    | _                -> report_unended out b start end quote
+
+let report_hole : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | out b hole end -> item out b 15 hole end "Expected } to close the hole on its line"
+
+let shallow_words : bytes :=
+  "A line of the multiline string is indented less than its closing quotes"
 
 // A multiline string with a line further left than its closing quotes says so over the
 // first such line, and any other string over the whole token.
@@ -54,13 +64,6 @@ let report_unended : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
   | out b start end quote -> match shallow_line b quote end with
     | 0    -> item out b 15 start end (string_message b quote end)
     | line -> item out b 15 line (text_stop b line end) (string_message b quote end)
-
-// The ${ of the hole that a reading leaves open, or 0, where no hole starts.
-let hole_of : reading -> u32 :=
-  | found -> match found with
-    | open_at hole     -> hole
-    | cut_at (hole, _) -> hole
-    | _                -> 0
 
 // The lexer keeps a string it cannot finish as one error token, from its
 // raw prefix or its first quote. One quote opens a string that a line
@@ -76,8 +79,7 @@ let string_message : bytes -> u32 -> u32 -> bytes :=
       | _ when width < 3 -> "Unterminated string"
       | _ when run = end ->
         "Three or more quotes open a multiline string only before a line break"
-      | _ when closing_line b end width ->
-        "A line of the multiline string is indented less than its closing quotes"
+      | _ when closing_line b end width -> shallow_words
       | _                               -> "Unterminated multiline string"
   )
 
@@ -231,22 +233,25 @@ let text_stop : bytes -> u32 -> u32 -> u32 :=
 
 // How far a reading of an ordinary string that is one error token gets: behind the end
 // of a literal or a hole, to the end of the token with the hole from an offset open,
-// the same with the quote of a string in the hole that runs on to that end, to that end
+// the same with the quote of a string in the hole that runs on to that end, to a line
+// of a multiline string in a hole that starts left of its closing quotes, to that end
 // in the text of a literal, or to what it does not follow. The readings below follow
-// lex_text, lex_hole, lex_quote, lex_word and lex_char of the lexer, see
+// lex_text, lex_hole, lex_quote, lex_block, lex_word and lex_char of the lexer, see
 // lyren/syntax/lexer.lyr, so the end of the token is the first line break that they
-// meet, or the end of input.
+// meet outside a multiline string, or the end of input.
 let reading := (
-  | read_to u32
-  | open_at u32
-  | cut_at  (u32, u32)
+  | read_to    u32
+  | open_at    u32
+  | cut_at     (u32, u32)
+  | shallow_at u32
   | ran_out
   | unread
 )
 
 // The innermost hole that the end of its line leaves open, as in "a${x" and "${x // }",
-// although the closing quote is there. A raw string has no hole, and a multiline string
-// in a hole or a quote that would end the string leaves none to tell.
+// although the closing quote is there, or the line of a multiline string in a hole
+// that starts left of its closing quotes. A raw string has no hole, and a multiline
+// string in a hole that holds a hole of its own leaves nothing to tell.
 let open_hole : bytes -> u32 -> u32 -> reading :=
   | b start end -> match quotes_end b start end - start with
     | 1 -> text_reading b (start + 1) end 0
@@ -307,14 +312,27 @@ let part_reading : bytes -> u32 -> u32 -> u32 -> u32 -> reading :=
     | _ when starts_name c -> named_reading b i (lex_name_end b (i + 1)) end depth
     | _                    -> read_to (i + 1)
 
-// One quote opens a string, and two are the empty one. A run of three opens a multiline
-// string, which no reading here follows.
+// One quote opens a string, and two are the empty one. A run of three or more and a
+// line break open a multiline string, whose lines block_reading follows.
 let quoted_reading : bytes -> bool -> u32 -> u32 -> u32 -> reading :=
-  | b cooked i end depth -> match quotes_end b i end - i with
-    | 2             -> read_to (i + 2)
-    | 1 when cooked -> text_reading b (i + 1) end depth
-    | 1             -> plain_reading b 34 false (i + 1) end
-    | _             -> unread
+  | b cooked i end depth -> (
+    let run   := quotes_end b i end;
+    let first := next_line_at b run;
+    match run - i with
+      | 2             -> read_to (i + 2)
+      | 1 when cooked -> text_reading b (i + 1) end depth
+      | 1             -> plain_reading b 34 false (i + 1) end
+      | _ when first = run -> unread
+      | width              -> block_reading b cooked width first first end
+  )
+
+// The start of the next line if an LF or a CRLF stands at i, as lex_next_line of the
+// lexer reads it, or else i.
+let next_line_at : bytes -> u32 -> u32 :=
+  | b i -> match source_byte b i with
+    | 10 -> i + 1
+    | 13 when source_byte b (i + 1) = 10 -> i + 2
+    | _                                  -> i
 
 // Text up to the next close: that of a character literal, where a backslash takes the
 // byte after it, or of a raw string, where it is text.
@@ -328,6 +346,59 @@ let plain_reading : bytes -> u32 -> bool -> u32 -> u32 -> reading :=
         | 92 when escapes  -> plain_reading b close escapes (i + 2) end
         | _                -> plain_reading b close escapes (i + 1) end
     )
+
+// The lines of a multiline string from line on, as lex_block reads them, where first
+// is the line after its opening run of width quotes. It ends behind its closing line if
+// one stands in the token. A hole in one of its lines may hold more lines, which no
+// reading here follows, so a ${ there ends the reading, even behind a backslash.
+let block_reading : bytes -> bool -> u32 -> u32 -> u32 -> u32 -> reading :=
+  | b cooked width first line end -> match line < end with
+    | false -> unread
+    | true  -> (
+      let indent := indent_end b line end;
+      let run    := quotes_end b indent end;
+      let stop   := line_feed b line end;
+      match true with
+        | _ when closes_block b indent run width ->
+          closed_reading b first line indent run
+        | _ when hole_in_line b cooked line stop -> unread
+        | _ -> block_reading b cooked width first (stop + 1) end
+    )
+
+// Whether the quotes from indent to run close a multiline string of width quotes, as
+// lex_closes reads them: there are so many, and the end of input, a space, a line break
+// or punctuation that ends an expression follows.
+let closes_block : bytes -> u32 -> u32 -> u32 -> bool :=
+  | b indent run width -> match source_byte b run with
+    | _ when opposite (run - indent = width) -> false
+    | _ when run = source_length b           -> true
+    | 9   -> true
+    | 10  -> true
+    | 13  -> true
+    | 32  -> true
+    | 41  -> true
+    | 44  -> true
+    | 59  -> true
+    | 93  -> true
+    | 125 -> true
+    | _   -> false
+
+// Behind the closing run of a multiline string, unless a line from first up to its
+// closing line at close is neither blank nor starts with the closing indentation, which
+// ends at indent, as lex_dedented reads it. Then the string ends in failure there.
+let closed_reading : bytes -> u32 -> u32 -> u32 -> u32 -> reading :=
+  | b first close indent run -> match shallow_from b first close (indent - close) with
+    | 0    -> read_to run
+    | line -> shallow_at line
+
+// Whether ${ stands from i up to stop in a string that is not raw.
+let hole_in_line : bytes -> bool -> u32 -> u32 -> bool :=
+  | b cooked i stop -> match true with
+    | _ when opposite cooked                 -> false
+    | _ when opposite (i + 1 < stop)         -> false
+    | _ when opposite (source_byte b i = 36) -> hole_in_line b cooked (i + 1) stop
+    | _ when source_byte b (i + 1) = 123     -> true
+    | _                                      -> hole_in_line b cooked (i + 1) stop
 
 let starts_name : u32 -> bool :=
   | c -> match true with
