@@ -330,6 +330,108 @@ let dispatch_sound := opaque
         ) rs xs checked
       )
 
+// A scan of declared tests consumes the next planned job or refers back
+// to a position in the already matched prefix, newest first.
+let scan : type 0 := (
+  | end_scan
+  | take_job   (nat, scan)
+  | repeat_job ((nat, nat), scan)
+)
+
+let declared :=
+  | (s : scan) : jobs ->
+    elim (| (q : scan) -> jobs) done (
+      | (r : (nat, scan)) (tail : jobs) -> next (r.0, tail)
+    ) (| (r : ((nat, nat), scan)) (tail : jobs) -> next (r.0.0, tail)) s
+
+let drop_jobs :=
+  | (n : nat) (xs : jobs) : jobs ->
+    elim (| (i : nat) -> jobs) xs (| (i : nat) (ys : jobs) -> rest ys) n
+
+let starts_with :=
+  | (xs : jobs) (j : nat) : type 0 -> xs = next (j, rest xs)
+
+let matches_plan :=
+  | (s : scan) : (jobs -> jobs -> type 0) ->
+    elim (
+      | (q : scan) -> jobs -> jobs -> type 0
+    ) (| (seen todo : jobs) -> todo = done) (
+      | (r : (nat, scan)) (tail : jobs -> jobs -> type 0) (seen todo : jobs) -> (
+        starts_with todo r.0,
+        tail (next (r.0, seen)) (rest todo)
+      )
+    ) (
+      | (r : ((nat, nat), scan)) (tail : jobs -> jobs -> type 0) (seen todo : jobs) -> (
+        starts_with (drop_jobs r.0.1 seen) r.0.0,
+        tail seen todo
+      )
+    ) s
+
+let skip_job := opaque
+  | (need : nat -> type 0) (xs : jobs)
+    : (all_jobs need xs -> all_jobs need (rest xs)) ->
+      elim (
+        | (ys : jobs) -> all_jobs need ys -> all_jobs need (rest ys)
+      ) (| (h : 0 = 0) -> h) (
+        | (r : (nat, jobs)) (ih : all_jobs need r.1 -> all_jobs need (rest r.1))
+          (h : (need r.0, all_jobs need r.1)) -> h.1
+      ) xs
+
+let after_drop := opaque
+  | (need : nat -> type 0) (xs : jobs) (h : all_jobs need xs) (n : nat)
+    : all_jobs need (drop_jobs n xs) ->
+      elim (| (i : nat) -> all_jobs need (drop_jobs i xs)) h (
+        | (i : nat) (ih : all_jobs need (drop_jobs i xs)) ->
+          skip_job need (drop_jobs i xs) ih
+      ) n
+
+let from_head := opaque
+  | (need : nat -> type 0) (xs : jobs) (j : nat) (h : all_jobs need xs)
+    (eq : starts_with xs j) : need j ->
+      (elim (| (ys : jobs) (p : xs = ys) -> all_jobs need ys) h eq).0
+
+// Every property checked on the selected jobs also holds for every
+// declaration, including any repetitions. A skipped test must have
+// a witness in seen, never in the remaining plan or beyond either end.
+let covers_scan :=
+  | (need : nat -> type 0) (s : scan) : type 0 ->
+    ∀ (
+      x y : jobs
+    ) -> matches_plan s x y -> all_jobs need x -> all_jobs need y -> all_jobs need (
+      declared s
+    )
+
+let scan_sound := opaque
+  | (need : nat -> type 0) (s : scan) : covers_scan need s ->
+    elim (covers_scan need) (
+      | (seen todo : jobs) (eq : todo = done) (a : all_jobs need seen)
+        (b : all_jobs need todo) -> refl
+    ) (
+      | (r : (nat, scan)) (ih : covers_scan need r.1) (seen todo : jobs)
+        (ok : matches_plan (take_job r) seen todo) (a : all_jobs need seen)
+        (b : all_jobs need todo) -> (
+          from_head need todo r.0 b ok.0,
+          ih (next (r.0, seen)) (rest todo) ok.1 (
+            from_head need todo r.0 b ok.0,
+            a
+          ) (skip_job need todo b)
+        )
+    ) (
+      | (r : ((nat, nat), scan)) (ih : covers_scan need r.1) (seen todo : jobs)
+        (ok : matches_plan (repeat_job r) seen todo) (a : all_jobs need seen)
+        (b : all_jobs need todo) -> (
+          from_head need (drop_jobs r.0.1 seen) r.0.0 (
+            after_drop need seen a r.0.1
+          ) ok.0,
+          ih seen todo ok.1 a b
+        )
+    ) s
+
+let discovery_sound := opaque
+  | (need : nat -> type 0) (s : scan) (xs : jobs) (ok : matches_plan s done xs)
+    (cert : all_jobs need xs) : all_jobs need (declared s) ->
+      scan_sound need s done xs ok refl cert
+
 // Jobs 0 and 1 must both be accounted for. Job 0 can reuse old job 2.
 // The other job sees its caller's state and has to execute.
 let image_for :=
@@ -372,6 +474,14 @@ let check_outputs :
   refl
 
 let delivered : receipts := row ((0, 42), row ((1, 19), finished))
+
+let declarations : scan := take_job (0, take_job (1, repeat_job ((0, 1), end_scan)))
+
+let selection : matches_plan declarations done requested := (refl, (refl, (refl, refl)))
+
+let every_request := discovery_sound (
+  | (j : nat) -> allowed image_for arguments as_code accept j (choose j)
+) declarations requested selection ((refl, ((refl, refl), (refl, refl))), (refl, refl))
 
 let check_dispatch :=
   dispatch_sound image_for arguments as_code accept current choose requested delivered (

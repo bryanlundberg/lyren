@@ -3,7 +3,91 @@
 // count + 1. At the end the cursor must equal count exactly.
 let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
-let env.s0.mem.(alloc, bytes, size)
+let env.s0.mem.(alloc, bytes, get, size)
+
+// The two sections of an implicit request. The package name changes
+// between suite rows. Relative test actions use the workspace directory.
+let declarations := (
+  | in_packages u32
+  | in_tasks    u32
+)
+
+// Read the same immutable inputs as the planner. Check even an empty
+// proposal. Scan bounded fields without the planner's label builder,
+// column offsets or duplicate elimination.
+let checks_discovery : u32 -> bytes -> bytes -> bytes -> u32 -> bool :=
+  | dir graph tasks targets count -> (
+    let list := (targets, count);
+    let used := check_declarations list graph (in_packages 0) 0 0 0;
+    check_declarations list tasks (in_tasks dir) 0 0 used = count
+  )
+
+// Only the NUL added by buffer can end a section, at a row boundary.
+let check_declarations :
+  (bytes, u32) -> bytes -> declarations -> u32 -> u32 -> u32 -> u32 :=
+  | list b section i j used -> (
+    let (targets, count) := list;
+    match size b - j with
+      | 0 -> count + 1
+      | _ when count < used -> count + 1
+      | 1 when j = i -> match get (b, j) with
+        | 0 -> used
+        | _ -> count + 1
+      | _ -> match get (b, j) with
+        | 0  -> count + 1
+        | 10 -> (
+          let (next, word) := test_declaration section b i j;
+          let n := match word with
+            | 0 -> used
+            | _ -> target_cursor targets count used word;
+          check_declarations list b next (j + 1) (j + 1) n
+        )
+        | _  -> check_declarations list b section i (j + 1) used
+  )
+
+// Zero skips a non-test row. Only the target field names the test.
+let test_declaration : declarations -> bytes -> u32 -> u32 -> (declarations, u32) :=
+  | section b i end -> match section with
+    | in_packages owner -> match i with
+      | _ when row_has b i end "package\t" ->
+        (in_packages (declaration_word b (i + 8) end), 0)
+      | _ when row_has b i end "suite\t"   -> (
+        let name := declaration_word b (i + 6) end;
+        let head := cat (literal "//") owner (literal ":");
+        (section, append head name)
+      )
+      | _                                  -> (section, 0)
+    | in_tasks dir -> (section, declared_action dir b i end)
+
+let declared_action : u32 -> bytes -> u32 -> u32 -> u32 :=
+  | dir b i end -> match row_has b i end "task\t" with
+    | false -> 0
+    | true  -> (
+      let verb := declaration_end b (i + 5) end + 1;
+      match row_has b verb end "test\t" with
+        | false -> 0
+        | true  -> (
+          let start := verb + 5;
+          let word  := declaration_word b start end;
+          match row_has b start end "//" with
+            | true  -> word
+            | false -> join dir word
+        )
+    )
+
+let row_has : bytes -> u32 -> u32 -> bytes -> bool :=
+  | b start end tag -> match start + size tag with
+    | n when end < n -> false
+    | n              -> equal_chunk b start tag 0 (n - start)
+
+let declaration_word : bytes -> u32 -> u32 -> u32 :=
+  | b i end -> record_bytes b i (declaration_end b i end)
+
+let declaration_end : bytes -> u32 -> u32 -> u32 :=
+  | b i end -> match end - i with
+    | 0 -> i
+    | _ when get (b, i) = 9 -> i
+    | _                     -> declaration_end b (i + 1) end
 
 let target_cursor : bytes -> u32 -> u32 -> u32 -> u32 :=
   | targets count used word -> match used with

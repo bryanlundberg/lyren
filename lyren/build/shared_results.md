@@ -173,6 +173,17 @@ the next distinct target. A repeat has to name an earlier target. The
 cursor must finish exactly at the end of the proposed list. This check
 shares the argument classifier and byte comparison with the parser.
 
+For `lyr test` without targets, [project discovery](../cli/project.lyr)
+collects package suites first, then workspace test actions. A second
+scan reads the same evaluated rows with its own row and field boundaries.
+It reconstructs labels from the current package and suite, resolves
+file actions against the workspace directory and checks the proposed
+order with the same cursor. An empty proposal must also pass this scan.
+A mismatch stops the command before execution or publication, including
+when the proposed count is zero. A workspace with no declared tests
+still succeeds. The check shares path resolution and compares names
+by bytes. It never reopens configuration source files.
+
 One target runs directly. For multiple targets, even with `--jobs 1`,
 [each worker](../cli/lanes.lyr) returns the target and plan handles it
 used after the runner succeeds. The two little-endian words identify
@@ -198,8 +209,15 @@ to a separate list of observed results. Each row must consume the next
 requested identity and carry its justified report. Both lists must end
 together, even when two jobs print the same text.
 
-The model starts at the ordered, deduplicated request. It assumes correct
-argument classification, discovery of implicit targets, association of
+`discovery_sound` extends a per-job guarantee to every declaration in a
+checked scan. Each declaration consumes the next job or names a matching
+position in the already consumed prefix. The proof covers repeated names
+without requiring another result for them. The native cursor also checks
+that a repeat consumes no additional slot.
+
+The model starts at the decoded declarations. It assumes correct
+argument classification, configuration evaluation, construction of the
+package graph, decoding of the declaration rows, path resolution, association of
 each plan with its target, clean compilation, decoding of edges,
 primitive classification, the runner contract and the
 [key and payload correspondence](shared_cache.md#what-a-cache-hit-must-establish).
@@ -210,8 +228,10 @@ changed inputs and rejected proof premises. It also removes live marks,
 pairs a current key with an obsolete B0, and uses the system digest tool
 to bind incorrect stdout to a real request. It exercises repeated targets,
 lane reuse, malformed receipts and proof failures for omitted, duplicated,
-reordered, extra and altered rows. The theorem cannot detect a test that
-was already missing from the original request.
+reordered, extra and altered rows. It tests a genuine empty workspace,
+identically named suites in different packages and a failing file action
+alongside a repeated label. A test already missing from the evaluated
+configuration or graph remains outside the guarantee.
 
 ```sh
 lyr check --dependent tests/dependent/cache_results.lyr

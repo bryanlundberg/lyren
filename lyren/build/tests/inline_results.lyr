@@ -10,10 +10,48 @@ let verify_products : u32 -> u32 -> bool -> u32 :=
     let _      := result_proof driver work;
     let _      := check_call_marks 0;
     let _      := check_dispatch   0;
+    let _      := check_discovery  0;
     let _      := check_results driver work;
     let _      := disputed_report tools work darwin;
     verify_windows tools work darwin
   )
+
+// Use raw rows, not the enumeration under test. Two packages can have
+// identically named suites. Test actions can name the same label again.
+let check_discovery : u32 -> u32 :=
+  | _ -> (
+    let first   := literal "package\tapp\nsuite\tspec\ts.lyr\n";
+    let last    := literal "package\tlib\nsuite\tspec\tt.lyr\n";
+    let graph   := buffer (append first last);
+    let skip    := literal "task\tbuild\tbuild\t//app:run\n";
+    let again   := literal "task\tcheck\ttest\t//app:spec\n";
+    let file    := literal "task\tmore\ttest\tpure.lyr\n";
+    let tasks   := buffer (cat skip again file);
+    let dir     := literal "/work";
+    let targets := alloc 12;
+    let _       := store_word targets 0 (literal "//app:spec");
+    let _       := store_word targets 4 (literal "//lib:spec");
+    let _       := store_word targets 8 (literal "/work/pure.lyr");
+    let _       := ensure (checks_discovery dir graph tasks targets 3)
+      "Lost a declared test.\n";
+    let _ := ensure (checks_discovery dir (buffer 0) (buffer skip) targets 0)
+      "Expected an empty project.\n";
+    let _      := refuse_discovery dir graph tasks targets 0;
+    let _      := refuse_discovery dir graph tasks targets 2;
+    let _      := refuse_discovery dir graph (buffer again) targets 3;
+    let _      := refuse_discovery dir (buffer last) tasks targets 3;
+    let _      := refuse_discovery dir (buffer 0) "task\tcheck\ttest\x00" targets 0;
+    let hidden := "\x00task\tmore\ttest\tpure.lyr\n\x00";
+    let _      := refuse_discovery dir graph hidden targets 2;
+    let _      := store_word targets 4 (load_word targets 0);
+    refuse_discovery dir graph tasks targets 3
+  )
+
+let refuse_discovery : u32 -> bytes -> bytes -> bytes -> u32 -> u32 :=
+  | dir graph tasks targets count ->
+    match checks_discovery dir graph tasks targets count with
+      | true  -> fail "Accepted an incorrect list of project tests.\n"
+      | false -> 0
 
 // A request can repeat a name. A proposal must still give just its first
 // occurrence, and an equally long list with a substitution must fail.
@@ -127,6 +165,12 @@ let result_proof : u32 -> u32 -> u32 :=
 // check, even if every remaining result happens to agree.
 let check_plan_proof : u32 -> u32 -> u32 -> u32 :=
   | driver work model -> (
+    let again := "repeat_job ((0, 1), end_scan)";
+    let _     := reject_plan driver work model again
+      "repeat_job ((1, 1), end_scan)" "error[E37]";
+    let _ := reject_plan driver work model again
+      "repeat_job ((0, 2), end_scan)" "error[E37]";
+    let _ := reject_plan driver work model again "take_job (0, end_scan)" "error[E37]";
     let rows := "row ((0, 42), row ((1, 19), finished))";
     let _ := reject_plan driver work model rows "row ((0, 42), finished)" "error[E38]";
     let _ := reject_plan driver work model rows
@@ -233,9 +277,30 @@ let check_results : u32 -> u32 -> u32 :=
     let args := "\ttest\t//app:spec";
     let _    := prints writer a args success_report;
     let _    := repeated_targets reader a;
+    let _    := implicit_targets reader work;
     let _    := stale_product reader (result_workspace work "stale") args;
     let _    := library_results reader b args;
     swapped_reports store reader a
+  )
+
+// With no arguments, collect the declared suite once even though a task
+// names it too. A second task names a file outside the package.
+let implicit_targets : u32 -> u32 -> u32 :=
+  | reader work -> (
+    let empty := copy_fixture work "packages" "empty";
+    let task  := "task (name := \"check\", action := test \"//app:run\")";
+    let _     := edit empty ".config.lyr" task "";
+    let _     := prints reader empty "\ttest" "";
+    let dir   := result_workspace work "implicit";
+    let _     := edit dir ".config.lyr" "test \"//app:run\""
+      "test \"//app:spec\"), task (name := \"more\", action := test \"pure.lyr\"";
+    let (ok, _) := answered reader dir "\ttest\t--jobs\t2" 0;
+    let _ := reports ok "== //app:spec\n";
+    let _ := reports ok "targets: 2 passed";
+    let _ := edit dir "pure.lyr" "double 2" "double 3";
+    let (bad, _) := answered reader dir "\ttest\t--jobs\t1" 1;
+    let _ := reports bad "expected 4, actual 6";
+    reports bad "targets: 1 passed, 1 failed"
   )
 
 // Reuse a lane, then run concurrently. The report includes no receipt bytes.
