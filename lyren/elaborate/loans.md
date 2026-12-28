@@ -358,6 +358,32 @@ that one arm awaits may still wait after the match.
 - A pattern `_` leaves its part in the subject. If the part may own a
   pending future, the loans of that future last through the arm.
 
+## What a callback gives
+
+For `lend : (ref t -> a) -> a` the callback may get a loan of a local of `lend`. No type
+that `a` stands for can name the region of that loan, so the body of `lend` may end the
+local and still use the `a`. In return each use of `lend` shows that `a` holds no loan:
+
+- **A call** of a declared function looks at all its inputs, whatever the call gives. So
+  `lend_use same (| r -> …)` for `lend_use : (ref t -> a) -> (a -> u32) -> u32` is
+  `unsupported region`, since `same` gives its `ref t` back and `lend_use` could read
+  it late. A type parameter of the function around may stand for `a`. The callback came
+  from an input of that function then, and whoever calls it is asked in turn.
+- **A value**, as `lend` in `(id lend)`, a field or an argument, may be called where only
+  its type is known. So `a` holds no loan and no function there, also as a type parameter
+  of the function around, which gets a [note](loanless.lyr) for its uses.
+- **A function without a name** has no declared uses, so its own callbacks ask where it
+  stands.
+- **A callback in data** asks as well: in an option, a result, a product, a record or
+  what another callback gives. The constructor of a declared sum is a function that takes
+  one. Where the use does not tell a part, as behind an unknown constructor, a callback
+  in it that could keep a loan is `unsupported region`.
+
+A callback that names its region, as in `(a -> ref {r} t -> a) -> a -> ref {r} t -> a`,
+lends only what came in with `r`, so `a` may hold it. A text has no such name, so
+`text.split` gives its parts to callbacks that keep no part. They copy it, or the
+function calls `text.cut` itself.
+
 ## Open parts
 
 These uses are `unsupported region`, and never accepted.
@@ -367,14 +393,10 @@ These uses are `unsupported region`, and never accepted.
   the owner, as in `fail (make h)`.
 - Whether a function that gives a function, or a future that gives a future,
   retains a loan itself or only what it gives does, once it gave that.
-- The result of a callback that takes a loan without a region and gives a
-  type parameter that may hold it, as `with_handle (handle 1) view` for
-  `with_handle : handle -> (ref handle -> b) -> b`. The spec refuses it. A type
-  parameter of the function around cannot name the region of that loan, so a function
-  may hand such a callback on, and the call that says what it stands for is judged.
-  Where such a function is a value and not the head of a call, as in `(id with_handle)`,
-  a field or an argument, only the type of that use goes on. So there the type parameter
-  has to stand for a type without loans and functions, see [loanless.lyr](loanless.lyr).
+- What a [callback gives](#what-a-callback-gives) as a type parameter, where it takes a
+  loan without a region and the parameter stands for a type that may hold it, as in
+  `with_handle (handle 1) view` for `with_handle : handle -> (ref handle -> b) -> b`.
+  The spec refuses it.
 - How long a temporary that owns something lives once the call that borrowed
   it has ended, as in `size (view (handle 1))`. A match on such a loan and
   a pattern that looks through one are uses too, as in `match view (handle 1) with`. A

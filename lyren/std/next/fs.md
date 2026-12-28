@@ -119,8 +119,8 @@ let each_part :
 The file closes when the function returns, even with an `err`, when it raises
 a failure and when its task is cancelled. The [recorded run](../../../tests/next/scan/cleanup.run)
 checks that the close precedes the next open. The answer of `close_file` is
-discarded. The function has the file on loan, so the checker lets
-nothing use it later, see [outlives.lyr](../../../tests/next/scan/outlives.lyr).
+discarded. The function has the file on loan, so the checker
+[refuses one that gives it back](../../../tests/next/scan/outlives.lyr).
 [closed.lyr](../../../tests/next/scan/closed.lyr) opens more files than a process may have
 at once.
 
