@@ -1,0 +1,230 @@
+// Growth of a vec on return from a direct push, append or checked helper.
+// Read the element or slice before taking the old length. It can itself
+// change the vec. Install the new length only after end_passing.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes)
+
+let growth := (
+  | unknown_growth
+  | push_result
+  | append_result
+  | push_or_fail
+  | append_or_fail
+)
+
+let read_resizing : bytes -> bytes -> bytes -> u32 -> u32 -> (u32, resize) :=
+  | b e p node head -> (
+    let first  := next_sibling b head;
+    let target := match first with
+      | 0 -> 0
+      | _ -> next_sibling b first;
+    let how := match true with
+      | _ when target = 0                -> unknown_growth
+      | _ when 0 < next_sibling b target -> unknown_growth
+      | _ when 0 < piped_input b node    -> unknown_growth
+      | _ when in_braces b first         -> unknown_growth
+      | _ when opposite (growing_place b e (unwrapped b target)) -> unknown_growth
+      | _ when 0 < owed_by b e head   -> unknown_growth
+      | _ when 0 < refined_row e head -> unknown_growth
+      | _                             -> growth_of b e head;
+    match how with
+      | unknown_growth -> read_ordinary b e p node head
+      | _              -> read_growth b e p node first how
+  )
+
+let read_ordinary : bytes -> bytes -> bytes -> u32 -> u32 -> (u32, resize) :=
+  | b e p node head -> (
+    let change := before_shrinking b e p head;
+    let step   := match owed_by b e head with
+      | _ when 0 < refined_row e head -> match joins_cell b head with
+        | true  -> keep_refined b e p node head
+        | false -> read_contents b e p node head
+      | 0 -> match case_named e (marked_meaning e (unwrapped b head)) with
+        | 0 -> read_plain_call b e p node
+        | _ -> read_case b e p head
+      | _ -> read_proved_call b e p node;
+    (step, change)
+  )
+
+let growing_place : bytes -> bytes -> u32 -> bool :=
+  | b e node -> match loose_binder b e node with
+    | 0      -> inner_vec b e node
+    | binder -> type_kind e (lent_type e (marked_type b e binder)) = type_vec
+
+let growth_of : bytes -> bytes -> u32 -> growth :=
+  | b e head -> match node_kind b head with
+    | 26 -> direct_growth b e head
+    | 1 when names_declaration (marked_meaning e head) ->
+      helper_growth b e (declared_value e (marked_meaning e head))
+    | _                                                -> unknown_growth
+
+let direct_growth : bytes -> bytes -> u32 -> growth :=
+  | b e head -> (
+    let atom := first_child b head;
+    match true with
+      | _ when opposite (word_code b atom = word_vec)             -> unknown_growth
+      | _ when opposite (marked_meaning e atom = prelude_meaning) -> unknown_growth
+      | _ -> match member_of b (next_sibling b atom) with
+        | pushes  -> push_result
+        | appends -> append_result
+        | _       -> unknown_growth
+  )
+
+let read_growth :
+  bytes -> bytes -> bytes -> u32 -> u32 -> growth -> (u32, resize) :=
+  | b e p node first how -> (
+    let part   := read_value b e p first;
+    let target := unwrapped b (next_sibling b first);
+    let saved  := known_length b e target;
+    let given  := read_value b e p target;
+    let old    := match load_word e sized_floor < saved with
+      | true  -> saved
+      | false -> match how with
+        | push_result   -> given
+        | append_result -> given
+        | _             -> 0;
+    let amount := match how with
+      | append_result  -> length_step b e p first part
+      | append_or_fail -> length_step b e p first part
+      | push_or_fail   -> steps.add_number p 1 steps.exact_form
+      | _              -> 0;
+    let step := match how with
+      | push_result -> 0
+      | _           -> some_value b e p node;
+    (step, grow_length (target, old, amount, how))
+  )
+
+// A push succeeds exactly when the length increases. Use this as its
+// result tag so discarding a result does not split later proofs into cases.
+let note_growth : bytes -> u32 -> u32 -> u32 -> growth -> u32 -> u32 :=
+  | p old fresh amount how step -> (
+    let _ := steps.as_result p fresh;
+    match how with
+      | push_result    -> (
+        let _     := steps.hold p (steps.compare p steps.atmost old fresh);
+        let added := steps.compare p steps.less old fresh;
+        steps.add_pair p added (steps.add_unread p)
+      )
+      | append_result  -> (
+        let _ := steps.hold p (steps.compare p steps.atmost old fresh);
+        let _ := note_append p old fresh amount step;
+        step
+      )
+      | unknown_growth -> step
+      | _ -> (
+        let _ := note_added p old fresh amount;
+        step
+      )
+  )
+
+// A helper that returned added the whole amount. Without a previous
+// measurement this gives a lower bound, not an initially empty vec.
+let note_added : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | p old fresh amount -> match true with
+    | _ when amount = 0 -> 0
+    | _ when old = 0    -> steps.hold p (steps.compare p steps.atmost amount fresh)
+    | _ -> (
+      let sum := steps.compute p steps.sum old amount steps.exact_form;
+      steps.hold p (steps.compare p steps.equal fresh sum)
+    )
+
+// Appending an empty slice can succeed without changing the length.
+let note_append : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | p old fresh amount step -> match amount with
+    | 0 -> 0
+    | _ -> (
+      let (side, _) := steps.components p (steps.known step);
+      let success := takes_side p 0 (steps.step_of p side);
+      let sum     := steps.compute p steps.sum old amount steps.exact_form;
+      let added   := steps.compare p steps.equal fresh sum;
+      let same    := steps.compare p steps.equal fresh old;
+      let yes     := steps.add_both p success added;
+      let no      := steps.add_both p (steps.deny p success) same;
+      steps.hold p (steps.add_either p yes no)
+    )
+
+// Recognise a single clause that forwards both arguments exactly once.
+// Only the ok arm can return. A helper that ignores or catches an error
+// gives no such guarantee.
+let helper_growth : bytes -> bytes -> u32 -> growth :=
+  | b e value -> match only_clause b value with
+    | 0 -> unknown_growth
+    | clause -> (
+      let body   := unwrapped b (clause_body b clause);
+      let inputs := first_child b (first_child b clause);
+      match true with
+        | _ when 0 < clause_guard b clause                -> unknown_growth
+        | _ when opposite (node_kind b body = tree_match) -> unknown_growth
+        | _ -> growth_match b e inputs (first_child b body)
+    )
+
+let growth_match : bytes -> bytes -> u32 -> u32 -> growth :=
+  | b e inputs subject -> match node_kind b subject = tree_apply with
+    | false -> unknown_growth
+    | true  -> (
+      let head := first_child b subject;
+      let arms := first_child b (next_sibling b subject);
+      match true with
+        | _ when opposite (node_kind b head = tree_select) -> unknown_growth
+        | _ when opposite (forwards_both b e inputs (next_sibling b head)) ->
+          unknown_growth
+        | _ when opposite (only_ok_returns b e arms) -> unknown_growth
+        | _ -> match direct_growth b e head with
+          | push_result   -> push_or_fail
+          | append_result -> append_or_fail
+          | _             -> unknown_growth
+    )
+
+let forwards_both : bytes -> bytes -> u32 -> u32 -> bool :=
+  | b e inputs first -> match true with
+    | _ when inputs = 0 -> false
+    | _ when first = 0  -> false
+    | _ when opposite (forwarded b e inputs first) -> false
+    | _ -> (
+      let target := next_sibling b first;
+      let second := next_sibling b inputs;
+      match true with
+        | _ when target = 0 -> false
+        | _ when second = 0 -> false
+        | _ when 0 < next_sibling b second + next_sibling b target -> false
+        | _ -> forwarded b e second target
+    )
+
+let forwarded : bytes -> bytes -> u32 -> u32 -> bool :=
+  | b e input use -> match node_kind b use = tree_name with
+    | false -> false
+    | true  -> match local_binder e use with
+      | 0      -> false
+      | binder -> binder = input_name b input
+
+let only_ok_returns : bytes -> bytes -> u32 -> bool :=
+  | b e first -> (
+    let other := next_sibling b first;
+    match true with
+      | _ when other = 0                -> false
+      | _ when 0 < next_sibling b other -> false
+      | _ when opposite (result_arm b e first word_ok)       -> false
+      | _ when opposite (result_arm b e other word_err)      -> false
+      | _ when opposite (unit_group b (clause_body b first)) -> false
+      | _ -> fails_directly b e (clause_body b other)
+  )
+
+let result_arm : bytes -> bytes -> u32 -> u32 -> bool :=
+  | b e arm code -> (
+    let (head, _) := pattern_parts b (first_child b arm);
+    match true with
+      | _ when 0 < clause_guard b arm -> false
+      | _ when opposite (marked_meaning e head = prelude_meaning) -> false
+      | _ -> word_code b head = code
+  )
+
+let fails_directly : bytes -> bytes -> u32 -> bool :=
+  | b e body -> (
+    let head := first_child b body;
+    match true with
+      | _ when opposite (node_kind b body = tree_apply)           -> false
+      | _ when opposite (node_kind b head = tree_name)            -> false
+      | _ when opposite (marked_meaning e head = prelude_meaning) -> false
+      | _ -> word_code b head = word_leaves
+  )

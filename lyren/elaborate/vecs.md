@@ -133,9 +133,10 @@ let main :=
   its own provider, which must last as long as the vec that it goes into. `vec.push
   e xs[i]`, `xs[i][j] := e;` and `f xs[i]` for a `mut (vec t)` lend `xs` as above, so
   `xs` cannot grow meanwhile, and `vec.len xs[i]` and `xs[i][j]` read it. A guard on
-  `vec.len xs` proves `xs[i]`. None proves the `j` of `xs[i][j]`, which requests `fail
-  bounds`. Lend `xs[i]` to a function whose own guard does. `xs[i][j][k] := e;` and a
-  range such as `xs[i][1..2]` are unsupported.
+  `vec.len xs` proves `xs[i]`. A numeral index can also identify a vec whose
+  length proves the inner access, as described below. For a variable index,
+  lend `xs[i]` to a function with its own guard. `xs[i][j][k] := e;` and a range
+  such as `xs[i][1..2]` are unsupported.
 - **Functions.** The type `u32 -> u32` does not tell what a function captured. So
   `vec.push f xs` takes a function only where the program shows that it holds
   nothing of the kind: `f` is a declared function, or a clause without effects whose
@@ -191,6 +192,23 @@ with [`cut p`](../../tests/soundness/numbers/field_length_in_call.lyr) can short
 in order. A shared argument cannot restore a bound lost earlier in the call.
 At a braced argument or an unknown input the reader stops following the types.
 
+For a direct `vec.push x xs` or `vec.append part xs`, the old elements
+remain even [when allocation fails](../../tests/soundness/numbers/length_during_push_twin.lyr).
+[The reader](growing.lyr) measures the old length after reading the first
+argument, since [that argument can shrink the vec](../../tests/soundness/numbers/length_during_push.lyr).
+On `ok`, a push increases the length and an append adds the length of the
+slice, which can be zero. Discarding the result gives no guarantee of growth.
+
+A declared helper can also establish a bound on return. Its single clause
+must forward its two inputs to the prelude operation, match the result,
+return `()` on `ok` and call `fail` on `err`. A normal return then adds
+[one element](../../tests/soundness/numbers/length_after_add_twin.lyr) or
+[the whole slice](../../tests/soundness/numbers/length_after_extend_twin.lyr).
+The first pass marks possible calls so the reader can try the proof.
+It still requires the checked bindings and the body. For instance,
+[returning on both arms](../../tests/soundness/numbers/length_after_add.lyr)
+leaves the check in place.
+
 For a direct `vec.pop xs` on a local with a known length, the reader relates
 the fresh length to the old one. An empty vec stays empty and any other loses
 one element. Thus `1 < vec.len xs` proves [`xs[0]` after one pop](../../tests/soundness/numbers/length_after_pop_twin.lyr).
@@ -227,8 +245,6 @@ the proof. So do writes to `p.a.x`, `p.a` or `p`, a push and a call that takes
 `p` exclusively. See [MEM.FACT](../.x/tests/ownership/evidence/lengths.lyr).
 [field_lengths.lyr](field_lengths.lyr) has room for eight lengths of one declaration at a
 time. It forgets the rest, whose accesses then need `fail bounds`.
-
-A place of `let xs := mut (e);` that a push changed requests `fail` also behind a guard.
 
 ## Not yet
 

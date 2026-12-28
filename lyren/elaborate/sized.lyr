@@ -155,15 +155,16 @@ let read_used_element : bytes -> bytes -> bytes -> u32 -> u32 :=
     value
   )
 
-let shrink := (
+let resize := (
   | no_relation
-  | pop_length (u32, u32)
-  | cut_length (u32, u32, u32)
+  | pop_length  (u32, u32)
+  | cut_length  (u32, u32, u32)
+  | grow_length (u32, u32, u32, growth)
 )
 
 // A direct prelude call can relate two lengths. In all other cases
 // the usual rules for passing a name or a path still apply.
-let before_shrinking : bytes -> bytes -> bytes -> u32 -> shrink :=
+let before_shrinking : bytes -> bytes -> bytes -> u32 -> resize :=
   | b e p head -> match node_kind b head = tree_select with
     | false -> no_relation
     | true  -> (
@@ -176,7 +177,7 @@ let before_shrinking : bytes -> bytes -> bytes -> u32 -> shrink :=
         | _ -> shrink_operation b e p atom first
     )
 
-let shrink_operation : bytes -> bytes -> bytes -> u32 -> u32 -> shrink :=
+let shrink_operation : bytes -> bytes -> bytes -> u32 -> u32 -> resize :=
   | b e p atom first -> match member_of b (next_sibling b atom) with
     | pops -> match next_sibling b first with
       | 0 -> (
@@ -196,7 +197,7 @@ let known_length : bytes -> bytes -> u32 -> u32 :=
 
 // The count runs before the target. A literal or an immutable name cannot
 // change the target while it is being evaluated.
-let before_cut : bytes -> bytes -> bytes -> u32 -> u32 -> shrink :=
+let before_cut : bytes -> bytes -> bytes -> u32 -> u32 -> resize :=
   | b e p first target -> match target with
     | 0 -> no_relation
     | _ when 0 < next_sibling b target -> no_relation
@@ -221,15 +222,23 @@ let cut_limit : bytes -> bytes -> bytes -> u32 -> u32 :=
 
 // Passing the vec ended the old length. Give its place a fresh length
 // after the call, without evaluating an index a second time.
-let after_shrinking : bytes -> bytes -> bytes -> shrink -> u32 :=
-  | b e p change -> match change with
-    | no_relation -> 0
-    | pop_length (node, old) -> match load_word e sized_floor < old with
-      | true  -> note_pop p old (fresh_length b e p node)
-      | false -> 0
-    | cut_length (node, old, limit) -> match load_word e sized_floor < old with
-      | false -> 0
-      | true  -> note_cut p old limit (fresh_length b e p node)
+let after_resize : bytes -> bytes -> bytes -> resize -> u32 -> u32 :=
+  | b e p change step -> match change with
+    | no_relation -> step
+    | grow_length (node, old, amount, how) ->
+      note_growth p old (fresh_length b e p node) amount how step
+    | pop_length (node, old) -> (
+      let _ := match load_word e sized_floor < old with
+        | true  -> note_pop p old (fresh_length b e p node)
+        | false -> 0;
+      step
+    )
+    | cut_length (node, old, limit) -> (
+      let _ := match load_word e sized_floor < old with
+        | false -> 0
+        | true  -> note_cut p old limit (fresh_length b e p node);
+      step
+    )
 
 let fresh_length : bytes -> bytes -> bytes -> u32 -> u32 :=
   | b e p node -> match node_kind b node = tree_index with

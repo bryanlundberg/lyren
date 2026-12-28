@@ -566,14 +566,23 @@ let ends_vec : bytes -> bytes -> u32 -> u32 -> bool :=
 // settle_index. An element that nothing proves there keeps its check if the row lets it
 // fail, see allowed.lyr.
 let request_bounds : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
-  | b e node held ty -> match length_open b e (first_child b node) with
-      | true  -> add_effect_word e (raised_failure failure_bounds)
-      | false -> (
-        let _ := store_word e elaborate_unproved 1;
-        let _ := defer b e (reads_array node)
-          (new_type e type_arrow held ty 0 (node_start b node));
-        note_standing b e failure_bounds (length_ahead b e (first_child b node))
-      )
+  | b e node held ty -> (
+    let operand := first_child b node;
+    let found   := named_local b e operand;
+    match length_open e found with
+      | true  -> match noted_zero e found = possible_growth with
+        | false -> add_effect_word e (raised_failure failure_bounds)
+        | true  -> ask_vec_bound b e node held ty proof_barred
+      | false -> ask_vec_bound b e node held ty (length_ahead b e operand)
+  )
+
+let ask_vec_bound : bytes -> bytes -> u32 -> u32 -> u32 -> prospect -> u32 :=
+  | b e node held ty ahead -> (
+    let _ := store_word e elaborate_unproved 1;
+    let _ := defer b e (reads_array node)
+      (new_type e type_arrow held ty 0 (node_start b node));
+    note_standing b e failure_bounds ahead
+  )
 
 // A call returning a shared loan has no stable place whose length a guard can
 // establish. Keep the check in the inferred row, as for a field.
@@ -586,18 +595,15 @@ let length_ahead : bytes -> bytes -> u32 -> prospect :=
         | false -> proof_open
     | _                                                     -> proof_open
 
-// Whether nothing in scope can tell the length of the vec that an operand
-// names, so that no proof decides an index: an open input, see zero_state, or a
-// mutable place that was lent alone before.
-let length_open : bytes -> bytes -> u32 -> bool :=
-  | b e operand -> (
-    let found := named_local b e operand;
-    match noted_zero e found with
-      | _ when opposite (load_word e elaborate_floor < found) -> false
-      | 1 -> true
-      | _ when is_mutable e found -> lent_exclusively e (found - 1)
-      | _                         -> false
-  )
+// Keep the failure in an inferred row for an open input or an exclusive loan.
+// A possible growth still lets the settling filter prove the access.
+let length_open : bytes -> u32 -> bool :=
+  | e found -> match noted_zero e found with
+    | _ when opposite (load_word e elaborate_floor < found) -> false
+    | 1 -> true
+    | _ when noted_zero e found = possible_growth -> true
+    | _ when is_mutable e found -> lent_exclusively e (found - 1)
+    | _                         -> false
 
 // xs[i] := e; is a call that lends xs alone, then runs the index, its check and
 // e, and stores. So e may read xs, and any other exclusive use of it conflicts.
