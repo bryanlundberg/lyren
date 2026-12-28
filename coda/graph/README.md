@@ -536,7 +536,7 @@ The [passes on calls](#passes-on-calls) come first, as `inline inline loop uncal
 A program of C0 needs fewer of them. The line `all` stands for `some` with these:
 
 ```text
-ranges halt inputs inline share thread line absorb uncalled fold share thread line absorb inline uncalled loads given
+ranges halt inputs inline share thread line absorb uncalled fold share thread line embed inline uncalled loads given
 wholes fold share ranges dead line absorb uncalled thread line loads checks gather dead line absorb move uncalled
 inline move uncalled jumps move uncalled jumps move uncalled inputs share ranges dead thread frames fold given wholes
 once loads fold share dead absorb uncalled thread line loads inputs fold share ranges line checks gather checks dead

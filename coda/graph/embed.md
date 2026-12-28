@@ -29,15 +29,18 @@ A function that computes with floats counts for half of its weight for the same 
 machine keeps no float in a register over a call, so a loop with floats of its own writes
 them to the frame around each one.
 
-The last `embed` of `all` comes once `loads`, `fold` and `dead` have cleaned up what the
+The last `absorb` of `all` comes once `loads`, `fold` and `dead` have cleaned up what the
 others brought. A function that took another one with it can be light enough only then.
 
 A tail call in the function becomes a call. It takes the frame that the function had, so
 no run needs more frames.
 
-The usual order [runs it four times](../../.x/bench/optimizer.md#a-row-with-two-ends--2026-12-26)
-as `absorb`, see [below](#small-modules). Programs have small functions that call each other.
-More of them are light each time.
+The [usual order](README.md) runs `absorb` four times. Just before the first
+`inline` after `fold` it uses the lower limits of `embed`. With `absorb` there too, the
+[dictionary](../../tests/next/rules/evaluation/dictionary.lyr) and its
+[twin](../../tests/next/rules/evaluation/dictionary_by_hand.lyr) gave programs
+of the same length but different bytes on x86-64 Linux. The
+[cost check](../../tests/next/rules/evaluation/transcript.txt) compares every byte.
 
 ## How large the code gets
 
@@ -98,7 +101,8 @@ and writes a field weighs 12.
 
 These are millions of instructions on x86-64 on 2026-12-28, for the programs of [Are We Fast
 Yet](../../.x/bench/awfy/README.md) that change, and the bytes of all twelve. The first row is
-`embed` in the place of `absorb`:
+the original order with five runs of `embed`. The other rows measured five runs
+of `absorb`, before the change to keep the second pass as `embed`.
 
 | Always up to | Most units | Times | `json` | `cd` | `havlak` | `queens` | `storage` | `towers` | Bytes |
 | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
