@@ -1,0 +1,459 @@
+// Compute several rounds of a loop at once, each in a lane of a vector (V1 in
+// coda/optimizations/loops.md).
+//
+//   block h (i, p)   i < end, or out of the loop
+//   block b ()       x = load32 (room + 4 * i);  y = fmul c x
+//                    store32 (to + 4 * p) y;     jump h (i + 1, p + 1)
+//
+// Each access goes on by its own width, so four rounds in a row touch sixteen bytes in a
+// row. The loop stays as it is and takes the last rounds. The ways into it lead to new blocks
+// behind those of the function:
+//
+//   first (i, p)     there are enough rounds, or jump h (i, p)
+//   second ()        no store overlaps another access in a way that counts, or jump h (i, p)
+//   head (i, p)      a vector of rounds is left, or jump h (i, p)
+//   turn ()          x = load128 (room + 4 * i);  ...  jump head (i + 4, p + 4)
+//
+// lanewise.lyr writes them. See vectors.md.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes)
+let env.package.graph.places
+
+let env.package.graph.cells
+
+let env.package.graph.words
+
+let env.package.graph.code
+
+let env.package.graph.flow
+
+let env.package.graph.homes
+
+let env.package.graph.stand
+
+let env.package.graph.hoist
+
+let env.package.graph.even
+
+let env.package.graph.even.(by, unknown, by_value, is_operation, is_steady, misses)
+
+let env.package.graph.ahead
+
+let env.package.graph.ahead.(both)
+
+// Two bytes for each value: 1 for one that differs from lane to lane, else 0. Then
+// lanewise.lyr has the number of its vector there.
+let {pub} vectors := stand.spare
+
+// The width of all accesses of the loop in bytes, and how many addresses and tests it has.
+let {pub} width        := ahead.table_end
+
+let {pub} stream_count := width + 2
+
+let {pub} test_count   := width + 4
+
+let store_count        := width + 6
+
+// The number of the access at hand.
+let access := width + 8
+
+// Sixteen bytes for each address: its value, the first and the last access, the first and
+// the last store there or 0, and in four bytes the literal in its sum behind the value
+// without that.
+let {pub} streams := even.tests
+
+let stream_size   := 16
+
+let most_streams  := 16
+
+// Two streams for each test, and whether it asks for one order of them or for both.
+let {pub} tests := width + 16
+
+let test_size   := 6
+
+let most_tests  := 40
+
+// The first place behind the tables.
+let {pub} table_end := tests + test_size * most_tests
+
+// So many instructions of the loop are looked at, and it can bring so many values.
+let most_steps  := 512
+
+let most_values := 2048
+
+let blocks_more := 4
+
+// Return how many loops get the new blocks.
+let {pub} function : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b reached count values -> match hoist.has_loops b reached count with
+    | false -> 0
+    | true  -> (
+      let _     := cells.clear b ahead.ways (ahead.ways + 2 * count);
+      let found := each_block b reached 0 count values 0;
+      let _     := cells.store b ahead.loop_count found;
+      match found with
+        | 0 -> 0
+        | _ -> (
+          let _ := stand.mark_loops b 5;
+          found
+        )
+    )
+
+// The function will have so many blocks and values with the loops found so far.
+let each_block : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b reached k count values found -> match k with
+    | _ when k = reached            -> found
+    | _ when found = ahead.row_room -> found
+    | _ -> (
+      let h      := flow.nth b reached k;
+      let blocks := count + blocks_more;
+      let sum    := values + most_values;
+      let fits   := match places.block_room < blocks with
+        | true  -> false
+        | false -> sum < places.value_room;
+      let takes := match hoist.is_header b h |> both fits with
+        | true  -> looks b h (k + 1)
+        | false -> false;
+      match takes with
+        | false -> each_block b reached (k + 1) count values found
+        | true  -> (
+          let _ := cells.store b (ahead.ways + 2 * h)     count;
+          let _ := cells.store b (ahead.rows + 2 * found) h;
+          each_block b reached (k + 1) blocks sum (found + 1)
+        )
+    )
+
+// Whether the loop from block h on has the shape above. This fills the tables.
+let {pub} looks : bytes -> u32 -> u32 -> bool :=
+  | b h mark -> match hoist.members b h mark with
+    | 2 -> (
+      let _ := cells.clear b even.facts even.tests;
+      let _ := cells.clear b width tests;
+      let _ := cells.store b even.stamp mark;
+      match true with
+        | _ when misses (hoist.first_way b h |> ahead.is_simple b h 0) -> false
+        | _ when hoist.first_way b h |> is_rest b h         -> false
+        | _ when cells.load b even.latch = h                -> false
+        | _ when misses (flow.ending b h |> ahead.counts b) -> false
+        | _ when misses (is_steady_end b) -> false
+        | _                               -> has_lanes b h
+    )
+    | _ -> false
+
+// Whether the loop is left over from one like it: the first block of another loop leads here
+// when its condition does not hold. So no loop gets the new blocks twice.
+let is_rest : bytes -> u32 -> u32 -> bool :=
+  | b h e -> match e with
+    | 0 -> false
+    | _ -> (
+      let n    := hoist.way_from b e;
+      let last := flow.ending b n;
+      let ends := match code.operation b last with
+        | 24 -> cells.load b (last + 10) = h
+        | _  -> false;
+      match hoist.is_header b n |> both ends with
+        | true  -> true
+        | false -> hoist.next_way b e |> is_rest b h
+    )
+
+// One of the two numbers that the first block compares stays the same. lanewise.lyr asks for
+// them in each round.
+let is_steady_end : bytes -> bool :=
+  | b -> match cells.load b even.from with
+    | _ when cells.load b even.from = even.nothing -> true
+    | from -> match is_steady b from with
+      | true  -> true
+      | false -> cells.load b even.to |> is_steady b
+
+let has_lanes : bytes -> u32 -> bool :=
+  | b h -> (
+    let list := flow.start b h;
+    let v    := flow.first_value b h;
+    let n    := cells.load b even.latch;
+    let turn := flow.start b n;
+    match both (all_change b v (cells.load b list)) (cells.load b turn = 0) with
+      | false -> false
+      | true  -> match is_plain b (code.after_list b list) with
+        | false -> false
+        | true  -> (
+          let _    := unmark b v (flow.first_value b n);
+          let most := most_steps;
+          let fits := each_step b (code.after_list b turn) (flow.first_value b n) most;
+          match both fits (0 < cells.load b store_count) with
+            | true  -> each_pair b 0 1
+            | false -> false
+        )
+  )
+
+// Whether all inputs of the first block change by a literal. A sum over the rounds does not.
+let all_change : bytes -> u32 -> u32 -> bool :=
+  | b v left -> match left with
+    | 0 -> true
+    | _ -> match even.change_of b v 0 with
+      | by _ -> all_change b (v + 1) (left - 1)
+      | _    -> false
+
+// The first block only computes with words. What the others need of that comes from
+// even.change_of.
+let is_plain : bytes -> u32 -> bool :=
+  | b at -> (
+    let next := code.after b at;
+    match next = at with
+      | true  -> true
+      | false -> match is_number b at with
+        | true  -> is_plain b next
+        | false -> false
+  )
+
+let is_number : bytes -> u32 -> bool :=
+  | b at -> match code.form b at with
+    | words.literal -> true
+    | words.pair    -> true
+    | words.single  -> true
+    | _             -> false
+
+let unmark : bytes -> u32 -> u32 -> u32 :=
+  | b v stop -> cells.clear b (vectors + 2 * v) (vectors + 2 * stop)
+
+// Nothing is noted yet for a value from outside of the loop.
+let {pub} is_wide : bytes -> u32 -> bool :=
+  | b v -> match even.is_outer b v with
+    | true  -> false
+    | false -> 0 < cells.load b (vectors + 2 * v)
+
+// Go over the block. An instruction works in lanes, or it computes with words for an
+// address or for the next round.
+let each_step : bytes -> u32 -> u32 -> u32 -> bool :=
+  | b at v left -> (
+    let (next, w) := code.step b at v;
+    match left with
+      | 0                -> false
+      | _ when next = at -> true
+      | _ -> (
+        let _ := unmark b v w;
+        match step b at v with
+          | false -> false
+          | true  -> each_step b next w (left - 1)
+      )
+  )
+
+let step : bytes -> u32 -> u32 -> bool :=
+  | b at v -> match code.operation b at with
+    | 28 -> load b at v 4
+    | 41 -> load b at v 8
+    | 34 -> store b at 4
+    | 43 -> store b at 8
+    | 54 -> both_wide b at v 2
+    | 55 -> both_wide b at v 2
+    | 50 -> both_wide b at v 2
+    | op when op - 46 < 4 -> both_wide b at v 4
+    | _ -> match is_number b at |> both (some_wide b at) with
+      | false -> is_number b at
+      | true  -> match on_words b at with
+        | 0 -> false
+        | _ -> both_wide b at v 4
+
+// The operation on vectors for one on words, or 0. A product of two i64 takes many
+// instructions on most processors.
+let {pub} on_words : bytes -> u32 -> u32 :=
+  | b at -> match cells.load b at with
+    | 1   -> 76
+    | 2   -> 77
+    | 3   -> 78
+    | 8   -> 83
+    | 9   -> 84
+    | 10  -> 85
+    | 257 -> 76
+    | 258 -> 77
+    | 264 -> 83
+    | 265 -> 84
+    | 266 -> 85
+    | _   -> 0
+
+let some_wide : bytes -> u32 -> bool :=
+  | b at -> (
+    let (_, from, to) := code.operands b at;
+    any_wide b from to
+  )
+
+let any_wide : bytes -> u32 -> u32 -> bool :=
+  | b from to -> match from with
+    | _ when from = to -> false
+    | _ when cells.load b from |> is_wide b -> true
+    | _                                     -> any_wide b (from + 2) to
+
+// Whether an operation has a vector among its inputs, stays the same in the others, and
+// takes lanes of the right width. So many bytes of inputs stand behind it.
+let both_wide : bytes -> u32 -> u32 -> u32 -> bool :=
+  | b at v length -> match any_wide b (at + 2) (at + 2 + length) with
+    | false -> false
+    | true  -> match all_ready b (at + 2) (at + 2 + length) with
+      | false -> false
+      | true  -> (
+        let _ := cells.store b (vectors + 2 * v) 1;
+        true
+      )
+
+let all_ready : bytes -> u32 -> u32 -> bool :=
+  | b from to -> match from with
+    | _ when from = to -> true
+    | _ -> match cells.load b from |> is_ready b with
+      | true  -> all_ready b (from + 2) to
+      | false -> false
+
+// Whether a value can be a vector: it is one, or all lanes have the same.
+let is_ready : bytes -> u32 -> bool :=
+  | b v -> match type_width (homes.type b v) = cells.load b width with
+    | false -> false
+    | true  -> match is_shared b v with
+      | false -> is_wide b v
+      | true  -> (
+        let _ := cells.store b (vectors + 2 * v) 0;
+        true
+      )
+
+// Whether a value is of any type and the same in each round.
+let is_shared : bytes -> u32 -> bool :=
+  | b v -> match even.is_outer b v with
+    | true  -> true
+    | false -> match stand.definition b v with
+      | 0 -> false
+      | d -> code.is_literal b d
+
+let type_width : u32 -> u32 :=
+  | type -> match type with
+    | 0 -> 4
+    | 1 -> 8
+    | 2 -> 4
+    | 3 -> 8
+    | _ -> 0
+
+let load : bytes -> u32 -> u32 -> u32 -> bool :=
+  | b at v span -> match note_access b (cells.load b (at + 2)) span false with
+    | false -> false
+    | true  -> (
+      let _ := cells.store b (vectors + 2 * v) 1;
+      true
+    )
+
+let store : bytes -> u32 -> u32 -> bool :=
+  | b at span -> match note_access b (cells.load b (at + 2)) span true with
+    | false -> false
+    | true  -> (
+      let _ := cells.store b store_count 1;
+      cells.load b (at + 4) |> is_ready b
+    )
+
+// Whether an address goes on by the width of the access, which is that of all.
+let note_access : bytes -> u32 -> u32 -> bool -> bool :=
+  | b address span writes -> (
+    let same := match cells.load b width with
+      | 0 -> (
+        let _ := cells.store b width span;
+        true
+      )
+      | n -> n = span;
+    match both same (goes_by b address span) with
+      | false -> false
+      | true  -> (
+        let k := cells.load b access + 1;
+        let _ := cells.store b access k;
+        note_stream b address writes k (cells.load b stream_count) streams
+      )
+  )
+
+let goes_by : bytes -> u32 -> u32 -> bool :=
+  | b v n -> match even.change_of b v even.most_depth with
+    | by m -> n = m
+    | _    -> false
+
+let note_stream : bytes -> u32 -> bool -> u32 -> u32 -> u32 -> bool :=
+  | b address writes k left row -> match left with
+    | 0 -> match cells.load b stream_count with
+      | count when count = most_streams -> false
+      | count -> (
+        let (rest, sum) := even.without b address 0 even.most_sums;
+        let _ := cells.clear b row (row + stream_size);
+        let _ := cells.store b row address;
+        let _ := cells.store  b (row + 2)  k;
+        let _ := cells.store  b (row + 10) rest;
+        let _ := cells.store4 b (row + 12) sum;
+        let _ := cells.store b stream_count (count + 1);
+        note_order b writes k row
+      )
+    | _ when cells.load b row = address -> note_order b writes k row
+    | _ -> note_stream b address writes k (left - 1) (row + stream_size)
+
+let note_order : bytes -> bool -> u32 -> u32 -> bool :=
+  | b writes k row -> (
+    let _ := cells.store b (row + 4) k;
+    match writes with
+      | false -> true
+      | true  -> (
+        let _ := match cells.load b (row + 6) with
+          | 0 -> cells.store b (row + 6) k
+          | _ -> 0;
+        let _ := cells.store b (row + 8) k;
+        true
+      )
+  )
+
+let {pub} stream : u32 -> u32 :=
+  | k -> streams + stream_size * k
+
+let {pub} test : u32 -> u32 :=
+  | k -> tests + test_size * k
+
+// In lanes, an access in one round comes before all earlier ones of the next three. That
+// counts if one of the two writes and they overlap: if the address of the later one in the
+// loop is above that of the earlier one by less than sixteen bytes. Two streams with a
+// literal between them answer that here, and the others in the second block.
+let each_pair : bytes -> u32 -> u32 -> bool :=
+  | b i k -> match cells.load b stream_count with
+    | count when k < count     -> (
+      let x     := stream i;
+      let y     := stream k;
+      let there := is_before b x y;
+      let back  := is_before b y x;
+      let fine  := match true with
+        | _ when both there back -> asks b x y i k 2
+        | _ when there           -> asks b x y i k 0
+        | _ when back            -> asks b y x k i 0
+        | _                      -> true;
+      match fine with
+        | false -> false
+        | true  -> each_pair b i (k + 1)
+    )
+    | count when i + 2 < count -> each_pair b (i + 1) (i + 2)
+    | _                        -> true
+
+// Whether an access of one stream comes before one of another, and one of the two writes.
+let is_before : bytes -> u32 -> u32 -> bool :=
+  | b x y -> match cells.load b (x + 6) with
+    | 0 -> cells.load b (x + 2) < cells.load b (y + 8)
+    | first when first < cells.load b (y + 4) -> true
+    | _ -> cells.load b (x + 2) < cells.load b (y + 8)
+
+let asks : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> bool :=
+  | b x y i k ways -> match cells.load b (x + 10) = cells.load b (y + 10) with
+    | false -> note_test b i k ways
+    | true  -> (
+      let far  := cells.load4 b (y + 12) - cells.load4 b (x + 12);
+      let near := match ways with
+        | 0 -> far - 1 < 15
+        | _ -> far + 15 < 31;
+      misses near
+    )
+
+let note_test : bytes -> u32 -> u32 -> u32 -> bool :=
+  | b i k ways -> match cells.load b test_count with
+    | count when count = most_tests -> false
+    | count -> (
+      let row := test count;
+      let _   := cells.store b row i;
+      let _   := cells.store b (row + 2) k;
+      let _   := cells.store b (row + 4) ways;
+      let _   := cells.store b test_count (count + 1);
+      true
+    )

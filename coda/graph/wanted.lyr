@@ -1,7 +1,8 @@
 // The line in front of a module for the optimizer: `write`, `some` or `report` and then the
 // passes in their order. `all` alone stands for `some` and the usual passes, and `bare` for
-// `some`, the pass of that name and the usual ones. `wide` in front of the line allows a
-// larger request, see optimize_main.lyr.
+// `some`, the pass of that name and the usual ones. Behind either, `lanes` adds the passes
+// that make vectors. `wide` in front of the line allows a larger request, see
+// optimize_main.lyr.
 let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
 let env.s0.io.(read, write)
@@ -12,9 +13,9 @@ let env.package.graph.text
 
 let env.package.graph.wire_space
 
-// The passes that make a program fast, see README.md.
+// The passes that make a program fast, see README.md. Only `lanes` brings `abreast`.
 let usual :=
-  "some bare ranges halt inputs inline share thread line embed uncalled fold share thread line embed inline uncalled loads given fold share ranges dead line embed uncalled thread line loads checks gather dead line embed move uncalled inline move uncalled jumps move uncalled jumps move uncalled inputs share ranges dead thread frames fold given once loads fold share dead embed uncalled thread line loads inputs fold share ranges checks gather line dead inputs fold dead hoist ahead seek line charges dead uncalled "
+  "some bare ranges halt inputs inline share thread line embed uncalled fold share thread line embed inline uncalled loads given fold share ranges dead line embed uncalled thread line loads checks gather dead line embed move uncalled inline move uncalled jumps move uncalled jumps move uncalled inputs share ranges dead thread frames fold given once loads fold share dead embed uncalled thread line loads inputs fold share ranges checks gather line dead inputs fold dead hoist ahead seek line abreast charges dead uncalled "
 
 // The first letter behind the pass that only `bare` asks for.
 let behind_bare := 10
@@ -95,21 +96,41 @@ let behind_wide : bytes -> u32 :=
 
 let spell_all : bytes -> u32 -> u32 :=
   | b last -> match last - line with
-    | 4 when text.is_word b line "all"  -> (
-      let _ := spell b 0 line;
-      spell b behind_bare (line + 5)
-    )
-    | 5 when text.is_word b line "bare" -> spell b 0 line
-    | _                                 -> last
+    | 4 when text.is_word b line "all"         -> spell_faster b false
+    | 10 when text.is_word b line "all lanes"  -> spell_faster b true
+    | 5 when text.is_word b line "bare"        -> spell b 0 false line
+    | 11 when text.is_word b line "bare lanes" -> spell b 0 true  line
+    | _                                        -> last
 
-// Write the usual passes from letter i on to a place.
-let spell : bytes -> u32 -> u32 -> u32 :=
-  | b i to -> match size usual - i with
+let spell_faster : bytes -> bool -> u32 :=
+  | b lanes -> (
+    let _ := spell b 0 lanes line;
+    spell b behind_bare lanes (line + 5)
+  )
+
+// Write the usual passes from letter i on, where a word starts, to a place.
+let spell : bytes -> u32 -> bool -> u32 -> u32 :=
+  | b i lanes to -> match size usual - i with
     | 0 -> to
     | _ -> (
-      let _ := put (b, to, get (usual, i));
-      spell b (i + 1) (to + 1)
+      let stop := copy_word b i to;
+      let next := i + stop - to;
+      match text.is_word b to "abreast" with
+        | false -> spell b next lanes stop
+        | true  -> match lanes with
+          | true  -> spell b next lanes stop
+          | false -> spell b next lanes to
     )
+
+// Copy a word with the space behind it, and return the place after that.
+let copy_word : bytes -> u32 -> u32 -> u32 :=
+  | b i to -> (
+    let x := get (usual, i);
+    let _ := put (b, to, x);
+    match x with
+      | 32 -> to + 1
+      | _  -> copy_word b (i + 1) (to + 1)
+  )
 
 // The place of the next word.
 let {pub} after : bytes -> u32 -> u32 :=

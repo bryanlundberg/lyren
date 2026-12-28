@@ -443,6 +443,7 @@ did. With `some` it runs as many of them as [fit](#size-of-a-request).
 | `bare` | Answers each [`feature`](features.md#who-answers) with 0. As the only word of the line it stands for this pass and those of `all` | |
 | `hoist` | Moves loop-invariant pure, non-trapping computations (and loop-local constants that feed them) out of single-entry natural loops into a ready preheader block. Also recognizes [two integer reductions](reduction.md) | [L2, L5, L13](../optimizations/loops.md) |
 | `ahead` | Asks once [in front of a loop](checks.md#checks-in-front-of-a-loop) whether the numbers of all its rounds stay below their limits, and then takes a copy of it without these tests | [L14](../optimizations/loops.md) |
+| `abreast` | Computes a loop over numbers side by side [in lanes](vectors.md#loops-in-lanes), so two or four rounds at once. Only `all lanes` and `bare lanes` have it, since some lowerers have no vectors | [V1](../optimizations/loops.md) |
 | `seek` | Lets a loop that looks for a byte ask for [eight of them at a time](reduction.md#a-byte-that-a-loop-looks-for). The loop has to read one byte of the memory a turn and do nothing else | [L13](../optimizations/loops.md) |
 
 Every pass also leaves out the blocks that no path reaches any more (C2). A pass
@@ -489,8 +490,7 @@ No pass runs another one. `line` and `inputs` show more to `fold` and
 line inputs fold share ranges line inputs fold share ranges dead line
 ```
 
-The [passes on calls](#passes-on-calls) come before all of these, as
-`inline inline loop uncalled`.
+The [passes on calls](#passes-on-calls) come first, as `inline inline loop uncalled`.
 
 A program of C0 needs fewer of them. The line `all` stands for `some` with these:
 

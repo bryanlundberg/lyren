@@ -312,6 +312,10 @@ module has an export `every_row` that compares all of these results itself, and
 [lane_tests.lyr](../../../../.x/lane_tests.lyr) runs it in Wasmtime. The same goes for
 [repaired_lanes](modules/repaired_lanes.json).
 
+The lines `abreast_*` run loops before and after they
+[become vectors](../../../../coda/graph/vectors.md#loops-in-lanes). The old loops are here as well,
+since data.txt also goes to processors that have no floats.
+
 Those of [features.txt](features.txt) call functions that
 [need a feature](../../../../coda/graph/features.md). A request with `+x86_64.avx2` takes the
 way for a processor that has it. The other ones go the ways of floats.txt too, since no engine
@@ -416,6 +420,7 @@ For the module `window`, [windows.lyr](windows.lyr) gives the edit to a generato
 | [sought_arms](modules/sought_arms.json) | Loops over bytes whose turns go one of two ways, by `lt_u` in both orders, by `eq` and by a switch, with writes, calls and a trap on the ways. Only the last one leads from the test to the next block itself, so `seek` may change no other |
 | [sought_beside](modules/sought_beside.json) | A loop that looks for a byte while another [thread](../../../../coda/graph/threads.md) writes the second one behind it. Nothing races, and `seek` would read both in one word |
 | [ahead](modules/ahead.json), [ahead_twice](modules/ahead_twice.json) | Loops that test their numbers against limits: two neighbours with a step that nobody knows, a loop that counts down by a comparison and one that does so by a switch, one with an early way out, and one with products and two limits. Beside them stand loops that need a value behind an early way out, have two jumps back, call a function, go down with their number, write in their first block or choose between two ways, and all of those stay. The runs in data.txt have too few rounds, the last number at its limit and one behind it, and sums that wrap |
+| [abreast](modules/abreast.json), [abreast_twice](modules/abreast_twice.json) | Loops over numbers side by side: a product and a sum with a value of the caller, a square root and a quotient while a number counts down, words with a load behind a store, a copy to the place in front, and one value for all. Beside them stand a copy to the place behind, numbers that differ from round to round, two widths, and a step that is wider than the access, and all of those stay. Each adds up the memory at the end. In vectors.txt the two lists are apart, the same, or overlap by parts of a vector, the rounds are too few or no multiple of four, and some numbers are a NaN with bits of its own |
 | [rules](modules/rules.json), [rules_folded](modules/rules_folded.json) | Each rule of `fold`, and beside them operations that have to stay |
 | [offsets](modules/offsets.json), [offsets_less](modules/offsets_less.json) | A sum still in use, offsets that cancel, two that differ only in the high half and two distinct reads. A division between writes can still trap after its result goes unused |
 | [turned](modules/turned.json), [turned_less](modules/turned_less.json) | A switch on `x = 0` looks at x, a literal stands in front of a comparison, and the last byte of a word needs no 64 bits. Beside them stand tests that look the same and have to stay |
@@ -554,7 +559,7 @@ many. In Wire v2 each store names two constants, and 8,192 stores have as many a
 [function can have values](../../../../coda/graph/wire.md#the-way-back). So with 4,096 in
 each function `move` makes one of both, and with 4,097 it does so only for Wire v1.
 
-The suite also builds the optimizer with thirteen mistakes. One makes `x - 0` give 0, and
+The suite also builds the optimizer with fourteen mistakes. One makes `x - 0` give 0, and
 the sweep has to notice it. The second counts new values wrongly. The verifier has to
 refuse that code, and the old code has to stay. The third takes inputs from functions but
 not from their calls, and then no function may change. Two are in `thread`. One takes the
@@ -564,10 +569,10 @@ an `enter` in front of a question takes and one what the callers have taken, and
 notice both. One changes no function above 60 bytes, and then no other one may change. The
 passes behind it have to do then what they do without it. One is in `once`, which moves a
 question although its first block has a value that is needed behind the loop, and the
-verifier refuses that. Runs notice the last four. In `loads` a loop starts with the
+verifier refuses that. Runs notice the last five. In `loads` a loop starts with the
 memory in front of it, or a call leaves what was known about the memory as it was. In
 `checks` one check stands for two and asks only for its own. In `ahead` a limit forgets what is added to its
-number.
+number, and in `abreast` a store may be too near behind a load.
 
 Two more have no mistake, but less work for a request. With one a small module shows that
 the [price](../../../../coda/graph/README.md#size-of-a-request) of new code counts the words

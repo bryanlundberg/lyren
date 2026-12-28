@@ -93,8 +93,50 @@ operation apart into the scalar ones of [number.lyr](number.lyr) and
 
 `share` keeps the first of two equal operations, where the shape, the lane and the bytes of a
 shuffle are a part of the name. `dead` drops one that nothing uses. No pass computes with
-vectors, joins scalar operations into one, or moves a vector out of a loop. A function with
-vectors can be inlined like any other.
+vectors or moves one out of a loop. A function with vectors can be inlined like any other.
+Only [`abreast`](#loops-in-lanes) makes some.
+
+### Loops in lanes
+
+[abreast.lyr](abreast.lyr) looks for loops that do the same with one number after another:
+
+```text
+block 1 (i)      switch i < n               0: the way out, else block 2
+block 2 ()       x = load32 (from + 4 * i);  y = fmul c x
+                 store32 (to + 4 * i) y;     jump 1 (i + 1)
+```
+
+[lanewise.lyr](lanewise.lyr) writes four new blocks behind those of the function. The old loop
+takes the last rounds, and all if one of the first two says no.
+
+| Block | What it does |
+| --- | --- |
+| First | Asks for at least 8 rounds, and one more for each two tests in the second |
+| Second | Asks whether the accesses stay apart, and puts what all rounds share into vectors |
+| Head | Asks whether a vector of rounds is left |
+| Turn | The block of the loop with `load128`, `vmul` and so on |
+
+- The loop has two blocks, and the first one only counts, as for
+  [`ahead`](checks.md#checks-in-front-of-a-loop), which comes before this pass and takes the
+  tests out of the loop. Each input of the first block changes by a literal. So a sum over
+  the rounds stays as it is: the order of the additions counts for floats.
+- All accesses are `load32` and `store32`, or all are `load64` and `store64`, and each address
+  goes on by just that width. Between them stand `fadd`, `fsub`, `fmul`, `fdiv`, `fsqrt`,
+  `bits` and `from_bits`, or on words `add`, `sub`, `mul`, `and`, `or` and `xor`, but no
+  `mul` of `i64`.
+- In lanes, an access of one round comes before the earlier ones of the next rounds. If one
+  of both writes, the second block asks whether the later one in the loop is less than sixteen
+  bytes above the earlier one. If only literals differ, the pass knows that itself. There are
+  at most 40 of these tests and 16 addresses.
+- A store waits until the next load or the end of the block, so that
+  [one test](#one-nan) finds a NaN in all of them. Each lane gets the bits that the round
+  would have written.
+- A run that traps may have written less or more than before. It ends there, and no export
+  runs any more.
+
+No lane reads or writes what its round did not. The pass is not among those of `all`, since
+[some lowerers](#the-other-tools) refuse vectors. A producer that knows better writes
+`all lanes` or `bare lanes`, as `lyr` does for x86-64 and aarch64 and for components.
 
 ## In WebAssembly
 
