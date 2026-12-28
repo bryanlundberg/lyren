@@ -300,7 +300,7 @@ the name of a public binding `of the type that this name has` follows.
 A missing `)`, `]` or `}` also carries related information at the token
 that opened its group, which may lie lines before the end of the group.
 Each names its own closer, so `a[1` and `[2, 3` lack `]`, which
-"The brackets open here" points back to. In
+"The brackets open here" points back to, and an open hole "The hole opens here". In
 `let f := (1 +` and `  (2` on the next line, both closes are missing
 at line 1, character 4. One points to the `(` at line 1, character 2,
 and the other to the `(` at line 0, character 9. Only a client that sets
