@@ -58,14 +58,18 @@ Python gave the expected lines: from the curve of IEC 61966-2-1 and the formula 
 WCAG 2 for [contrast.lyr](../../../tests/next/color/contrast.lyr),
 [mixes.lyr](../../../tests/next/color/mixes.lyr) and
 [curve.lyr](../../../tests/next/color/curve.lyr), which goes through all 256 steps and
-back, and from its module `colorsys` for
+back and checks the bits of the formula, and from its module `colorsys` for
 [hues.lyr](../../../tests/next/color/hues.lyr) and, in exact fractions,
 [turned.lyr](../../../tests/next/color/turned.lyr).
 [texts.lyr](../../../tests/next/color/texts.lyr) reads texts by the rule of CSS. For 5,000
 colors [laws.lyr](../../../tests/next/color/laws.lyr) checks that each comes back from
-its hue, saturation and lightness and from its text. The
-[transcript](../../../tests/next/color/transcript.txt) runs them as native programs. The
-reference evaluator runs only the texts, since a power is too deep for it. The last
+its hue, saturation and lightness and from its text.
+[edges.lyr](../../../tests/next/color/edges.lyr) checks that the texts of 1,497 colors
+read back as the same bytes. [spectrum.lyr](../../../tests/next/color/spectrum.lyr)
+pins six hashes of light, brightness, contrast, hue and mixing for every step,
+reproduced on the formula revision `c95903634`. The
+[transcript](../../../tests/next/color/transcript.txt) runs the programs as native
+programs and also runs `edges.lyr` and `texts.lyr` in the reference evaluator. The last
 program shows the error for light in the place of a color.
 
 ## Limits
