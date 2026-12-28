@@ -78,6 +78,7 @@ reason. The `differs` lines have these:
 | `halted_waits`, `thread_send_store` | Two threads take other turns, since a literal is no step |
 | `priced` | A literal is no instruction, so a module of Wire v2 has less work and fewer bytes of records |
 | `far_across`, `far_trap` | riscv64 writes the far jumps of an island in the order of the name numbers, which the two readers give [differently](../../../coda/graph/wire.md#the-graph-of-a-module). Both programs end the same |
+| The rows of `across_twice` | The pass puts the new blocks of a loop behind the old ones, and Wire v2 writes them in the order of the graph. A program has them in the order of its module. `moved.lyr` knows the order only in suite 86, from [written.txt](wire/written.txt). Both programs end the same |
 
 Nothing fails for a line that no case uses any more. Suites 74, 76 to 79 and 88 compare only
 their own lowerer, since suites 69 and 87 give `run` and `optimize` the same inputs. Suites

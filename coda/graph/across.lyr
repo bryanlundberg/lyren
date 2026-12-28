@@ -1,0 +1,433 @@
+// Compute several rounds of a loop at once although it has other loops or switches inside
+// (V1 in coda/optimizations/loops.md). The blocks run once for all lanes:
+//
+//   block h (j)      j < n, or out of the loop
+//   ...              s = 0;  k = 0
+//   block g (k, s)   k < m, or on to the store
+//                    j + k < room, or 0 in place of x     x = load32 (from + 4 * (j + k))
+//                    s = s + x * weight k;  jump g (k + 1)
+//   ...              store32 (to + 4 * j) s;  jump h (j + 1)
+//
+// Each value is one of these: the same in all lanes, as k, one that differs by the same
+// number from lane to lane, as j + k, or a vector, as x and s. A switch over the first kind
+// goes one way for all lanes. One that asks whether a number of the second kind is below a
+// limit has to hold for the first lane and the last. If not, the loop as it is starts this
+// round again, for nothing was written yet: the stores are behind all switches. One over a
+// vector only chooses between two values. The ways into the loop lead to new blocks:
+//
+//   first (j)        no store overlaps another access, or jump h (j)
+//   turn (j) ...     the blocks of the loop in lanes, the last with jump turn (j + 4)
+//
+// crosswise.lyr writes them. See vectors.md.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes)
+let env.package.graph.places
+
+let env.package.graph.cells
+
+let env.package.graph.words
+
+let env.package.graph.code
+
+let env.package.graph.flow
+
+let env.package.graph.homes
+
+let env.package.graph.stand
+
+let env.package.graph.hoist
+
+let env.package.graph.even
+
+let env.package.graph.even.(by, is_inside, is_operation, is_outer, misses)
+
+let env.package.graph.ahead
+
+let env.package.graph.ahead.(both)
+
+let env.package.graph.abreast
+
+let env.package.graph.alike
+
+let env.package.graph.alike.(
+  asks, guard, is_choice, is_ready, is_width, kind_of, mask, other_edge, power, spend,
+  steady, width
+)
+
+// Two bytes for each block: the one that leads back if it starts a loop, and then whether a
+// loop has it already. ahead.lyr has the table in front of them.
+let {pub} latches := ahead.ways + 2 * places.block_room
+
+let taken         := latches + 2 * places.block_room
+
+// How many ranges and stores there are.
+let {pub} range_count := alike.table_end
+
+let store_count       := range_count + 2
+
+// Sixteen bytes for each range of the memory: where it starts, the value of its end or 0,
+// in four bytes that end if it is a literal, the address of its last access, whether there
+// was another one, and whether one of them writes.
+let ranges      := range_count + 4
+
+let range_size  := 16
+
+let most_ranges := 12
+
+let most_blocks := 200
+
+let most_values := 3072
+
+// Return how many loops get the new blocks.
+let {pub} function : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b reached count values -> match hoist.has_loops b reached count with
+    | false -> 0
+    | true  -> (
+      let _     := cells.clear b ahead.ways (ahead.ways + 2 * count);
+      let _     := cells.clear b taken (taken + 2 * count);
+      let _     := alike.wait_for b 65536;
+      let found := each_block b reached reached count values 0;
+      let _     := cells.store b ahead.loop_count found;
+      match found with
+        | 0 -> 0
+        | _ -> (
+          let _ := stand.mark_loops b 6;
+          found
+        )
+    )
+
+// Inner loops come behind those around them, so the last ones are first.
+let each_block : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b reached left count values found -> match left with
+    | 0 -> found
+    | _ when found = ahead.row_room -> found
+    | _ -> (
+      let h := flow.nth b reached (left - 1);
+      let l := match hoist.is_header b h with
+        | true  -> hoist.first_way b h |> each_latch b h
+        | false -> h;
+      let blocks := count + 2 * cells.load b even.member_count + 1;
+      let sum    := values + most_values;
+      let fits   := match places.block_room < blocks with
+        | true  -> false
+        | false -> sum < places.value_room;
+      match l with
+        | _ when l = h       -> each_block b reached (left - 1) count values found
+        | _ when misses fits -> each_block b reached (left - 1) count values found
+        | _ -> (
+          let _ := cells.store b (latches + 2 * h) l;
+          let _ := cells.store b (ahead.rows + 2 * found) h;
+          let _ := take b (cells.load b even.member_count);
+          each_block b reached (left - 1) blocks sum (found + 1)
+        )
+    )
+
+let take : bytes -> u32 -> u32 :=
+  | b k -> match k with
+    | 0 -> 0
+    | _ -> (
+      let _ := cells.store b (taken + 2 * hoist.member b (k - 1)) 1;
+      take b (k - 1)
+    )
+
+// The first block that leads back to h and closes a loop of the shape above, or h. The number
+// of its edge is the stamp of that loop.
+let each_latch : bytes -> u32 -> u32 -> u32 :=
+  | b h e -> match e with
+    | 0 -> h
+    | _ -> (
+      let l    := hoist.way_from b e;
+      let good := match flow.dominates b h l with
+        | true  -> match looks b h l e with
+          | true  -> cells.load b even.member_count |> are_free b
+          | false -> false
+        | false -> false;
+      match good with
+        | true  -> l
+        | false -> hoist.next_way b e |> each_latch b h
+    )
+
+// Whether the blocks from h to l have the shape above. This fills the tables. abreast.lyr
+// takes the loops of two blocks.
+let {pub} looks : bytes -> u32 -> u32 -> u32 -> bool :=
+  | b h l mark -> (
+    let total := hoist.members_by b h l mark;
+    let _     := cells.clear b even.facts even.tests;
+    let _     := cells.store4 b range_count 0;
+    let _     := cells.store b even.stamp        mark;
+    let _     := cells.store b even.member_count total;
+    let _     := cells.store b even.latch        l;
+    match true with
+      | _ when total < 3            -> false
+      | _ when most_blocks < total  -> false
+      | _ when misses (is_jump b l) -> false
+      | _ when misses (leaves b (flow.ending b h))        -> false
+      | _ when hoist.first_way b h |> abreast.is_rest b h -> false
+      | _ when misses (alike.finds b h l total)           -> false
+      | _ when misses (each_place b h l h total)          -> false
+      | _ -> 0 < cells.load b store_count
+  )
+
+let is_jump : bytes -> u32 -> bool :=
+  | b n -> code.operation b (flow.ending b n) = 23
+
+let are_free : bytes -> u32 -> bool :=
+  | b k -> match k with
+    | 0 -> true
+    | _ -> match cells.load b (taken + 2 * hoist.member b (k - 1)) with
+      | 0 -> are_free b (k - 1)
+      | _ -> false
+
+// Whether the first block has a way out for a condition that does not hold.
+let leaves : bytes -> u32 -> bool :=
+  | b last -> match asks b last with
+    | true  -> cells.load b (last + 10) |> is_inside b |> misses
+    | false -> false
+
+// Go over the blocks once more, for the ranges of the memory and for the switches.
+let each_place : bytes -> u32 -> u32 -> u32 -> u32 -> bool :=
+  | b h l n left -> match left with
+    | 0 -> match alike.is_good b with
+      | true  -> cells.load b range_count |> are_apart b
+      | false -> false
+    | _ -> match is_inside b n with
+      | false -> each_place b h l (n + 1) left
+      | true  -> (
+        let list := flow.start b n;
+        match both (each_access b l n (code.after_list b list)) (ends b h n) with
+          | true  -> each_place b h l (n + 1) (left - 1)
+          | false -> false
+      )
+
+let ends : bytes -> u32 -> u32 -> bool :=
+  | b h n -> (
+    let last := flow.ending b n;
+    match code.operation b last with
+      | 24 -> match cells.load b (last + 2) |> kind_of b with
+        | k when k = steady -> true
+        | k when k = guard  -> asks b last
+        | k when k = mask   -> is_choice b h last
+        | _                 -> false
+      | _  -> true
+  )
+
+let each_access : bytes -> u32 -> u32 -> u32 -> bool :=
+  | b l n at -> (
+    let next := code.after b at;
+    let good := match code.operation b at with
+      | 28 -> note_range b n (cells.load b (at + 2)) 0
+      | 41 -> note_range b n (cells.load b (at + 2)) 0
+      | 34 -> note_store b l n at 4
+      | 43 -> note_store b l n at 8
+      | _  -> true;
+    match next = at with
+      | true  -> true
+      | false -> match good with
+        | true  -> each_access b l n next
+        | false -> false
+  )
+
+// A store writes a vector side by side. From there on only jumps lead to the last block, so
+// it happens once in a round, and nothing can start the round again behind it.
+let note_store : bytes -> u32 -> u32 -> u32 -> u32 -> bool :=
+  | b l n at span -> (
+    let address := cells.load b (at + 2);
+    let fits    := match is_width b span with
+      | true  -> kind_of b address = span + 1
+      | false -> false;
+    match cells.load b (at + 4) |> is_ready b |> both fits with
+      | false -> false
+      | true  -> match is_last b l n most_blocks with
+        | false -> false
+        | true  -> (
+          let _ := cells.store b store_count 1;
+          note_range b n address 1
+        )
+  )
+
+let is_last : bytes -> u32 -> u32 -> u32 -> bool :=
+  | b l n left -> match n = l with
+    | true  -> true
+    | false -> match left with
+      | 0 -> false
+      | _ -> (
+        let last := flow.ending b n;
+        match code.operation b last with
+          | 23 -> is_last b l (cells.load b (last + 2)) (left - 1)
+          | _  -> false
+      )
+
+// An address is the start of a range and the width of the accesses times a number, and a
+// switch has asked whether that number is below the length.
+let note_range : bytes -> u32 -> u32 -> u32 -> bool :=
+  | b n address writes -> (
+    let _ := cells.load b even.member_count |> spend b;
+    let d := stand.definition b address;
+    match is_operation b d 1 with
+      | false -> false
+      | true  -> (
+        let x := cells.load b (d + 2);
+        let y := cells.load b (d + 4);
+        let (from, number) := match is_outer b x with
+          | true  -> (x, unscaled b y)
+          | false -> (y, unscaled b x);
+        match both (is_outer b from) (number < even.nothing) with
+          | false -> false
+          | true  -> (
+            let end := limit_of b number n (cells.load b even.member_count);
+            match end < even.nothing with
+              | false -> false
+              | true  -> put_range b from end address writes
+          )
+      )
+  )
+
+// The number that is multiplied by the width of the accesses, or `nothing`.
+let unscaled : bytes -> u32 -> u32 :=
+  | b v -> (
+    let d := stand.definition b v;
+    let w := cells.load b width;
+    match true with
+      | _ when is_operation b d 3  -> (
+        let x := cells.load b (d + 2);
+        let y := cells.load b (d + 4);
+        match true with
+          | _ when is_number b y w -> x
+          | _ when is_number b x w -> y
+          | _                      -> even.nothing
+      )
+      | _ when is_operation b d 11 -> match scales_like b (cells.load b (d + 4)) w with
+        | true  -> cells.load b (d + 2)
+        | false -> even.nothing
+      | _                          -> even.nothing
+  )
+
+// Whether a shift by the literal n is a product with w.
+let scales_like : bytes -> u32 -> u32 -> bool :=
+  | b n w -> match even.is_literal b n with
+    | false -> false
+    | true  -> power (even.value_of b n |> low_bits) 1 = w
+
+let low_bits : u32 -> u32 :=
+  | n -> n % 32
+
+let is_number : bytes -> u32 -> u32 -> bool :=
+  | b v n -> match even.is_literal b v with
+    | true  -> even.value_of b v = n
+    | false -> false
+
+// What a number is below in block n, since a switch on the way there asks for it.
+let limit_of : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b v n k -> match k with
+    | 0 -> even.nothing
+    | _ -> (
+      let last := hoist.member b (k - 1) |> flow.ending b;
+      let end  := match asks b last with
+        | true  -> cells.load b (last + 2) |> stand.definition b |> asked_limit b v
+        | false -> even.nothing;
+      match end < even.nothing with
+        | false -> limit_of b v n (k - 1)
+        | true  -> match other_edge b last |> cells.load b |> only_leads b n with
+          | true  -> end
+          | false -> limit_of b v n (k - 1)
+    )
+
+let asked_limit : bytes -> u32 -> u32 -> u32 :=
+  | b v d -> match is_operation b d 16 with
+    | false -> even.nothing
+    | true  -> match cells.load b (d + 2) = v with
+      | false -> even.nothing
+      | true  -> (
+        let end := cells.load b (d + 4);
+        match even.is_steady b end with
+          | true  -> end
+          | false -> even.nothing
+      )
+
+// Whether only one edge leads to a block of the loop, and that block leads to n.
+let only_leads : bytes -> u32 -> u32 -> bool :=
+  | b n to -> match is_inside b to with
+    | false -> false
+    | true  -> match hoist.first_way b to |> hoist.next_way b with
+      | 0 -> flow.dominates b to n
+      | _ -> false
+
+let {pub} range : u32 -> u32 :=
+  | k -> ranges + range_size * k
+
+// The end of a range as its row has it: a value, or 0 and a literal.
+let end_of : bytes -> u32 -> (u32, u32) :=
+  | b v -> match even.is_literal b v with
+    | true  -> (0, even.value_of b v)
+    | false -> (v, 0)
+
+let put_range : bytes -> u32 -> u32 -> u32 -> u32 -> bool :=
+  | b from end address writes -> (
+    let (v, n) := end_of b end;
+    find_range b from v n address writes (cells.load b range_count) ranges
+  )
+
+let find_range : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> bool :=
+  | b from v n address writes left row -> match left with
+    | 0 -> match cells.load b range_count with
+      | count when count = most_ranges -> false
+      | count -> (
+        let _ := cells.store b row from;
+        let _ := cells.store  b (row + 2)  v;
+        let _ := cells.store4 b (row + 4)  n;
+        let _ := cells.store  b (row + 8)  address;
+        let _ := cells.store  b (row + 10) 0;
+        let _ := cells.store  b (row + 12) writes;
+        let _ := cells.store b range_count (count + 1);
+        true
+      )
+    | _ -> match is_row b row from v n with
+      | false -> find_range b from v n address writes (left - 1) (row + range_size)
+      | true  -> (
+        let _ := match cells.load b (row + 8) = address with
+          | true  -> 0
+          | false -> cells.store b (row + 10) 1;
+        let _ := match writes with
+          | 0 -> 0
+          | _ -> cells.store b (row + 12) 1;
+        true
+      )
+
+let is_row : bytes -> u32 -> u32 -> u32 -> u32 -> bool :=
+  | b row from v n -> match cells.load b row = from with
+    | true  -> has_end b row v n
+    | false -> false
+
+let has_end : bytes -> u32 -> u32 -> u32 -> bool :=
+  | b row v n -> match cells.load b (row + 2) = v with
+    | true  -> cells.load4 b (row + 4) = n
+    | false -> false
+
+// All accesses to a range with a store have the same address in a round.
+let are_apart : bytes -> u32 -> bool :=
+  | b left -> match left with
+    | 0 -> true
+    | _ -> (
+      let row := range (left - 1);
+      match cells.load b (row + 12) with
+        | 0 -> are_apart b (left - 1)
+        | _ -> match cells.load b (row + 10) with
+          | 0 -> are_apart b (left - 1)
+          | _ -> false
+    )
+
+// Whether a value is the end of a range. The first new block has asked for those, so the
+// width times such an end is in the memory.
+let {pub} is_end : bytes -> u32 -> bool :=
+  | b end -> (
+    let (v, n) := end_of b end;
+    some_end b v n (cells.load b range_count)
+  )
+
+let some_end : bytes -> u32 -> u32 -> u32 -> bool :=
+  | b v n left -> match left with
+    | 0 -> false
+    | _ -> match has_end b (range (left - 1)) v n with
+      | true  -> true
+      | false -> some_end b v n (left - 1)

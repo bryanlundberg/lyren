@@ -443,7 +443,7 @@ did. With `some` it runs as many of them as [fit](#size-of-a-request).
 | `bare` | Answers each [`feature`](features.md#who-answers) with 0. As the only word of the line it stands for this pass and those of `all` | |
 | `hoist` | Moves loop-invariant pure, non-trapping computations (and loop-local constants that feed them) out of single-entry natural loops into a ready preheader block. Also recognizes [two integer reductions](reduction.md) | [L2, L5, L13](../optimizations/loops.md) |
 | `ahead` | Asks once [in front of a loop](checks.md#checks-in-front-of-a-loop) whether the numbers of all its rounds stay below their limits, and then takes a copy of it without these tests | [L14](../optimizations/loops.md) |
-| `abreast` | Computes a loop over numbers side by side [in lanes](vectors.md#loops-in-lanes), so two or four rounds at once. Only `all lanes` and `bare lanes` have it, since some lowerers have no vectors | [V1](../optimizations/loops.md) |
+| `abreast`, `across` | Compute a loop over numbers side by side [in lanes](vectors.md#loops-in-lanes), or one [around others](vectors.md#loops-around-others), so two or four rounds at once. Only `all lanes` and `bare lanes` have them, since some lowerers have no vectors | [V1](../optimizations/loops.md) |
 | `seek` | Lets a loop that looks for a byte ask for [eight of them at a time](reduction.md#a-byte-that-a-loop-looks-for). The loop has to read one byte of the memory a turn and do nothing else | [L13](../optimizations/loops.md) |
 
 Every pass also leaves out the blocks that no path reaches any more (C2). A pass
@@ -482,9 +482,9 @@ runs](../../tests/compiler/coda/graph/README.md#passes) finds that.
   replacements in reverse order of their rounds. Each then points straight to the
   value whose definition stays, even if that definition becomes a literal.
 
-No pass runs another one. `line` and `inputs` show more to `fold` and
-`share`. A test that is one value for all its uses tells `ranges` more, and
-`dead` takes what the others leave. So this order does most of the work:
+No pass runs another one. `line` and `inputs` show more to `fold` and `share`. A test that
+is one value for all its uses tells `ranges` more, and `dead` takes what the others leave.
+So this order does most of the work:
 
 ```text
 line inputs fold share ranges line inputs fold share ranges dead line

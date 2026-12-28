@@ -1,16 +1,14 @@
-// Suite 52 holds the passes of Wire v1 to what they may do. The lines of
-// passes.txt have the parts `NAME | MODULE | EDIT | REQUEST | ANSWER`, and
-// the answer is the new module or a report. Each run of runs.txt, of
-// actions.txt, of sends.txt, of flat.txt, of data.txt, of floats.txt, of references.txt,
-// of atomics.txt, of threads.txt, of vectors.txt and of features.txt that ends has to give
-// the same answer after the passes.
-// The lines of steps.txt say how long the compiled code runs before and after them.
+// Suite 52 holds the passes of Wire v1 to what they may do. The lines of passes.txt
+// have the parts `NAME | MODULE | EDIT | REQUEST | ANSWER`, and the answer is the new
+// module or a report. Each run of runs.txt, actions.txt, sends.txt, flat.txt, data.txt,
+// floats.txt, references.txt, atomics.txt, threads.txt, vectors.txt and features.txt
+// that ends has to give the same answer after the passes. The lines of steps.txt say
+// how long the compiled code runs before and after them.
 //
 // bounds.lyr checks what the passes know about results, and kept.lyr what stays known
-// about a function from one pass to the next. sweep.txt runs each
-// operation on 8-bit inputs. Thirteen optimizers with a mistake show that the
-// suite notices one. At last it compares the interpreter with the engine on
-// generated modules, before and after the passes.
+// about a function from one pass to the next. sweep.txt runs each operation on 8-bit
+// inputs. Fifteen optimizers with a mistake show that the suite notices one. At last it
+// compares the interpreter with the engine on generated modules, also after the passes.
 let env.core.bool.(false, true)
 let env.core.num.(u32)
 let env.s0.mem.(alloc, bytes, get, size)
@@ -261,74 +259,6 @@ let answer_starts : bytes -> bytes -> bytes -> bytes -> u32 :=
     require (same head first) (append_bytes "The answer does not start with " first)
   )
 
-// Suite 66 reads the same divisor, threshold and proposed word as naturals.
-// Check the exact graph, then the result of both graphs at the boundaries.
-let scale_line : bytes -> bytes -> u32 :=
-  | dir line -> (
-    let divisor := scale_number (part line 1);
-    let limit   := scale_number (part line 2);
-    let product := scale_number (part line 3);
-    let _       := require (divisor * limit = product) "wrong proposed word";
-    let div     := append_bytes (scale_const divisor) ",[\"div_u\",0,1],";
-    let pair    := append_bytes div (scale_const limit);
-    let before  := scale_module pair ",[\"lt_u\",2,3]" "4";
-    let after   := scale_module (scale_const product) ",[\"lt_u\",0,1]" "2";
-    let input   := append_bytes dir "scale.json";
-    let output  := append_bytes dir "folded.json";
-    let _       := save input before;
-    let _       := optimized dir "optimize" "write fold dead" input "folded.json";
-    let _       := match same (part line 4) "apply" with
-      | true  -> expect line output after
-      | false -> (
-        let _ := expect line output before;
-        // At 2 the unguarded comparison is false. Division traps or gives true.
-        let wrong := append_bytes dir "unguarded.json";
-        let _     := save wrong after;
-        must_run dir wrong "1000 f 2" "return 0\n"
-      );
-    scale_values dir divisor limit [0, 2, 13, 14, 4294967293, 4294967294, 4294967295]
-  )
-
-let scale_number : bytes -> u32 :=
-  | text -> (
-    let n := number_from text 0 0;
-    let _ := require (same text (digits n)) "expected an unsigned i32 literal";
-    n
-  )
-
-let scale_const : u32 -> bytes :=
-  | n -> (
-    let value := match n < 2147483648 with
-      | true  -> digits n
-      | false -> append_bytes "-" (digits (0 - n));
-    append_bytes "[\"const\",\"i32\"," (append_bytes value "]")
-  )
-
-let scale_module : bytes -> bytes -> bytes -> bytes :=
-  | body test result -> (
-    let a     := "{\"version\":1,\"exports\":[\"f\"],\"functions\":[\n";
-    let b     := "  {\"name\":\"f\",\"results\":[\"i32\"],\"blocks\":[\n";
-    let c     := "    {\"args\":[\"i32\"],\"body\":[";
-    let d     := append_bytes "],\"end\":[\"return\"," result;
-    let end   := append_bytes d "]}\n  ]}\n]}\n";
-    let start := append_bytes a (append_bytes b c);
-    append_bytes start (append_bytes body (append_bytes test end))
-  )
-
-let scale_values : bytes -> u32 -> u32 -> [u32] -> u32 :=
-  | dir n k values -> match values with
-    | [] -> 0
-    | [x, ..rest] -> (
-      let request := append_bytes "1000 f " (digits x);
-      let want    := match n with
-        | 0                -> "trap\n"
-        | _ when x / n < k -> "return 1\n"
-        | _                -> "return 0\n";
-      let _ := must_run dir (append_bytes dir "scale.json")  request want;
-      let _ := must_run dir (append_bytes dir "folded.json") request want;
-      scale_values dir n k rest
-    )
-
 // The passes may change how much fuel a run takes, but nothing else.
 let keep_line : bytes -> bytes -> u32 :=
   | dir line -> match get (part line 3, 0) with
@@ -513,21 +443,23 @@ let notice_join : bytes -> bytes -> u32 :=
     must_run dir new "100 negative 65533" "return 131062\n"
   )
 
-// The number itself passes a limit that the next one behind it does not. In lanes a store
-// four bytes behind a load is too near, since the next round reads there.
+// The README says what each of these mistakes would allow.
 let notice_ahead : bytes -> bytes -> u32 :=
   | dir name -> (
     let _ := build_edited dir name "eight.word b more 0" "eight.word b 0 0";
-    let _ := in_loop dir name "ahead" "1000 pairs 4 0 1 4" "return 33924\n";
+    let _ := in_loop dir name "ahead" "1000 pairs 4 0 1 4" "33924";
     let _ := build_edited dir name "(4294967295, 14)" "(4294967295, 2)";
-    in_loop dir name "abreast" "20000 scaled 4 0 40 1069547520" "return 1022099456\n"
+    let _ := in_loop dir name "abreast" "2000 scaled 4 0 40 1069547520" "1022099456";
+    let _ := build_edited dir name "* (lanes b - 1)" "* (lanes b - 2)";
+    in_loop dir name "across" "20000 weighted 3000 48 0 47 2048 1 48" "-754974720"
   )
 
 let in_loop : bytes -> bytes -> bytes -> bytes -> bytes -> u32 :=
   | dir name pass request answer -> (
-    let words := append_bytes "write " pass;
-    let _     := optimized dir name words (module_path dir pass) "led.json";
-    must_run dir (append_bytes dir "led.json") request answer
+    let line := append_bytes "write " pass;
+    let _    := optimized dir name line (module_path dir pass) "led.json";
+    let back := append_bytes (append_bytes "return " answer) "\n";
+    must_run dir (append_bytes dir "led.json") request back
   )
 
 // Foreign code may have changed what stood in the memory in front of its call.

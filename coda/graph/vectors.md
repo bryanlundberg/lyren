@@ -94,7 +94,7 @@ operation apart into the scalar ones of [number.lyr](number.lyr) and
 `share` keeps the first of two equal operations, where the shape, the lane and the bytes of a
 shuffle are a part of the name. `dead` drops one that nothing uses. No pass computes with
 vectors or moves one out of a loop. A function with vectors can be inlined like any other.
-Only [`abreast`](#loops-in-lanes) makes some.
+Only [`abreast`](#loops-in-lanes) and [`across`](#loops-around-others) make some.
 
 ### Loops in lanes
 
@@ -134,9 +134,49 @@ takes the last rounds, and all if one of the first two says no.
 - A run that traps may have written less or more than before. It ends there, and no export
   runs any more.
 
-No lane reads or writes what its round did not. The pass is not among those of `all`, since
-[some lowerers](#the-other-tools) refuse vectors. A producer that knows better writes
+No lane reads or writes what its round did not. This pass and the next one are not among those
+of `all`, since [some lowerers](#the-other-tools) refuse vectors. A producer that knows better writes
 `all lanes` or `bare lanes`, as `lyr` does for x86-64 and aarch64 and for components.
+
+### Loops around others
+
+A sum over floats keeps its order, so the rounds of its own loop cannot share lanes. The
+rounds of the loop around it can, if each makes one number. [across.lyr](across.lyr) looks
+for such loops, as in a convolution:
+
+```text
+for j below n    s = 0
+  for k below m  x = 0;  if j + k < room then x = load32 (from + 4 * (j + k))
+                 s = s + x * weight k
+                 if j < end then store32 (to + 4 * j) s
+```
+
+[crosswise.lyr](crosswise.lyr) writes the blocks of the loop again behind those of the
+function, and they run once for two or four values of j. [alike.lyr](alike.lyr) finds out what
+each value is from lane to lane:
+
+| Value | In lanes | A switch over it |
+| --- | --- | --- |
+| The same, as k and `weight k` | One number. A `splat` makes a vector where one is needed | Goes one way for all |
+| One that goes up by a literal, as j + k | The number of the first lane | Asks for the first lane and the last. If not both are below the limit, the old loop starts this round again |
+| A vector, as x and s | `load128`, `vadd` and so on | Chooses with `vselect`, if both ways only lead to one block |
+
+- A round can start again because it has written nothing yet: behind a store only jumps lead
+  to the end of the round.
+- Each address is the start of a range and the width of the accesses times a number, and a
+  switch on the way asks whether that number is below the length of the range. So the ranges
+  are known in front of the loop. The first new block asks whether each ends in the memory
+  and whether one with a store overlaps another. If so, the old loop does it all.
+- All accesses to a range with a store have the same address in a round.
+- The inputs of the first block change by literals. All other rules are those of the loops
+  above. A loop has at most 200 blocks and 12 ranges.
+
+If one loop of this shape is inside of another, only the inner one gets new blocks.
+
+A `check`, a call or any other action in the loop keeps it as it is. A program that comes
+through [lift](../lift/README.md) has a `check` in front of each access, and `ahead` takes
+those out only later. So this pass finds the loops of modules from next_coda, and `abreast`
+those of both.
 
 ## In WebAssembly
 

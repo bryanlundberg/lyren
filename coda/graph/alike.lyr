@@ -1,0 +1,404 @@
+// What the values of a loop are from lane to lane, for across.lyr: the same, numbers that go
+// up evenly, or vectors. This walks over the blocks until nothing changes any more.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes)
+let env.package.graph.cells
+
+let env.package.graph.words
+
+let env.package.graph.code
+
+let env.package.graph.flow
+
+let env.package.graph.homes
+
+let env.package.graph.stand
+
+let env.package.graph.hoist
+
+let env.package.graph.even
+
+let env.package.graph.even.(by, is_inside, is_outer, misses)
+
+let env.package.graph.ahead
+
+let env.package.graph.ahead.(both)
+
+let env.package.graph.abreast
+
+// Two bytes for each value of the loop: 0 as long as nothing is known, one more than the
+// number between two lanes, or one of those below. crosswise.lyr keeps vectors for the first
+// kind there, from `made` on.
+let {pub} kinds  := stand.spare
+
+let {pub} made   := 16384
+
+let {pub} vector := 65535
+
+let {pub} guard  := 65534
+
+let {pub} mask   := 65533
+
+let broken       := 65532
+
+let {pub} steady := 1
+
+// The width of the accesses in bytes, whether the last walk changed or refused something,
+// and in four bytes how much more may be looked at.
+let {pub} width := ahead.table_end
+
+let changed     := width + 2
+
+let failed      := width + 4
+
+let patience    := width + 8
+
+// The first place behind these tables.
+let {pub} table_end := width + 12
+
+let most_walks      := 8
+
+let {pub} is_good : bytes -> bool :=
+  | b -> cells.load b failed = 0
+
+let {pub} wait_for : bytes -> u32 -> u32 :=
+  | b n -> cells.store4 b patience n
+
+// Start with a loop of so many blocks. Its latch and its stamp are known.
+let {pub} finds : bytes -> u32 -> u32 -> u32 -> bool :=
+  | b h l total -> (
+    let _ := cells.clear b width patience;
+    match start b h total with
+      | true  -> settles b h l most_walks
+      | false -> false
+  )
+
+let {pub} asks : bytes -> u32 -> bool :=
+  | b last -> match code.operation b last with
+    | 24 when cells.load b (last + 4) = 1 -> cells.load4 b (last + 6) = 0
+    | _                                   -> false
+
+// The edge for a condition that holds.
+let {pub} other_edge : bytes -> u32 -> u32 :=
+  | b last -> code.after_edge b (last + 10)
+
+// Forget all values of the loop but the inputs of its first block. Those have to change by
+// a literal.
+let start : bytes -> u32 -> u32 -> bool :=
+  | b h total -> (
+    let _     := forget b total;
+    let count := flow.start b h |> cells.load b;
+    each_input b (flow.first_value b h) count
+  )
+
+let forget : bytes -> u32 -> u32 :=
+  | b k -> match k with
+    | 0 -> 0
+    | _ -> (
+      let n    := hoist.member b (k - 1);
+      let list := flow.start b n;
+      let v    := flow.first_value b n;
+      let stop := last_value b (code.after_list b list) (v + cells.load b list);
+      let _    := cells.clear b (kinds + 2 * v) (kinds + 2 * stop);
+      forget b (k - 1)
+    )
+
+let last_value : bytes -> u32 -> u32 -> u32 :=
+  | b at v -> (
+    let (next, w) := code.step b at v;
+    match next = at with
+      | true  -> v
+      | false -> last_value b next w
+  )
+
+let each_input : bytes -> u32 -> u32 -> bool :=
+  | b v left -> match left with
+    | 0 -> true
+    | _ -> match even.change_of b v 0 with
+      | by n -> match n + 1 < made with
+        | false -> false
+        | true  -> (
+          let _ := cells.store b (kinds + 2 * v) (n + 1);
+          each_input b (v + 1) (left - 1)
+        )
+      | _    -> false
+
+// What is known about a value. One from outside of the loop is the same in all lanes.
+let {pub} kind_of : bytes -> u32 -> u32 :=
+  | b v -> match is_outer b v with
+    | true  -> steady
+    | false -> match cells.load b (kinds + 2 * v) with
+      | k when k - made < made -> steady
+      | k -> k
+
+let note : bytes -> u32 -> u32 -> u32 :=
+  | b v kind -> match kind with
+    | 0 -> 0
+    | _ when kind = broken      -> cells.store b failed 1
+    | _ when kind_of b v = kind -> 0
+    | _ -> (
+      let _ := cells.store b changed 1;
+      cells.store b (kinds + 2 * v) kind
+    )
+
+// Walk over the blocks until nothing changes. A value only goes from the first kind to a
+// vector, so this ends.
+let settles : bytes -> u32 -> u32 -> u32 -> bool :=
+  | b h l left -> match left with
+    | 0 -> false
+    | _ -> (
+      let _ := cells.store b changed 0;
+      let _ := walk b h l h (cells.load b even.member_count);
+      match cells.load b failed with
+        | 0 -> match cells.load b changed with
+          | 0 -> true
+          | _ -> settles b h l (left - 1)
+        | _ -> false
+    )
+
+let walk : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b h l n left -> match left with
+    | 0 -> 0
+    | _ -> match is_inside b n with
+      | false -> walk b h l (n + 1) left
+      | true  -> (
+        let list := flow.start b n;
+        let v    := flow.first_value b n + cells.load b list;
+        let last := each_step b (code.after_list b list) v;
+        let _    := hand_on b h last;
+        match cells.load b failed with
+          | 0 -> walk b h l (n + 1) (left - 1)
+          | _ -> 0
+      )
+
+let {pub} spend : bytes -> u32 -> u32 :=
+  | b n -> match cells.load4 b patience with
+    | left when n < left -> cells.store4 b patience (left - n)
+    | _                  -> cells.store b failed 1
+
+// Return the place of the ending.
+let each_step : bytes -> u32 -> u32 -> u32 :=
+  | b at v -> (
+    let (next, w) := code.step b at v;
+    match next = at with
+      | true  -> at
+      | false -> (
+        let _ := spend b 1;
+        let _ := match v = w with
+          | true  -> no_result b at
+          | false -> result b at |> note b v;
+        each_step b next w
+      )
+  )
+
+let no_result : bytes -> u32 -> u32 :=
+  | b at -> match code.operation b at with
+    | 34 -> 0
+    | 43 -> 0
+    | _  -> cells.store b failed 1
+
+let result : bytes -> u32 -> u32 :=
+  | b at -> match code.form b at with
+    | words.literal   -> steady
+    | words.pair      -> computed b at
+    | words.single    -> computed b at
+    | words.on_floats -> computed b at
+    | words.acting -> match code.operation b at with
+      | 28 -> loaded b (cells.load b (at + 2)) 4
+      | 41 -> loaded b (cells.load b (at + 2)) 8
+      | _  -> broken
+    | _            -> broken
+
+let loaded : bytes -> u32 -> u32 -> u32 :=
+  | b address span -> match is_width b span with
+    | false -> broken
+    | true  -> match kind_of b address with
+      | 0                 -> 0
+      | k when k = steady -> steady
+      | k when k = span + 1 -> vector
+      | _                   -> broken
+
+// All accesses have one width.
+let {pub} is_width : bytes -> u32 -> bool :=
+  | b span -> match cells.load b width with
+    | 0 -> (
+      let _ := cells.store b width span;
+      true
+    )
+    | n -> n = span
+
+// The greatest rank among the inputs: 0 for the same in all lanes, 1 for a number that
+// differs, 2 for a vector, 3 for the answer of a comparison and 4 for nothing yet.
+let greatest : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b from to rank -> match from = to with
+    | true  -> rank
+    | false -> (
+      let more := match cells.load b from |> kind_of b with
+        | 0                 -> 4
+        | k when k = steady -> 0
+        | k when k = vector -> 2
+        | k when k < made   -> 1
+        | _                 -> 3;
+      match rank < more with
+        | true  -> greatest b (from + 2) to more
+        | false -> greatest b (from + 2) to rank
+    )
+
+let computed : bytes -> u32 -> u32 :=
+  | b at -> (
+    let (_, from, to) := code.operands b at;
+    match greatest b from to 0 with
+      | 0 -> steady
+      | 1 -> moving b at
+      | 2 -> match both (are_ready b from to) (in_lanes b at) with
+        | false -> broken
+        | true  -> match code.operation b at - 51 < 3 with
+          | true  -> mask
+          | false -> vector
+      | 3 -> broken
+      | _ -> 0
+  )
+
+// Whether there is an operation on vectors for one on numbers.
+let in_lanes : bytes -> u32 -> bool :=
+  | b at -> match code.operation b at with
+    | op when op - 46 < 10 -> true
+    | _                    -> 0 < abreast.on_words b at
+
+let are_ready : bytes -> u32 -> u32 -> bool :=
+  | b from to -> match from = to with
+    | true  -> true
+    | false -> match cells.load b from |> is_ready b with
+      | true  -> are_ready b (from + 2) to
+      | false -> false
+
+// Whether a value is a vector or can be made one.
+let {pub} is_ready : bytes -> u32 -> bool :=
+  | b v -> match kind_of b v with
+    | k when k = vector -> true
+    | k when k = steady -> homes.type b v |> abreast.type_width |> is_width b
+    | _                 -> false
+
+// What becomes of a number that goes up from lane to lane.
+let moving : bytes -> u32 -> u32 :=
+  | b at -> (
+    let x := cells.load b (at + 2);
+    let y := cells.load b (at + 4);
+    let j := kind_of b x - 1;
+    let k := kind_of b y - 1;
+    match cells.load b at with
+      | 1  -> small (j + k)
+      | 2  -> small (j - k)
+      | 3  -> match true with
+        | _ when even.is_literal b x -> times k (even.value_of b x)
+        | _ when even.is_literal b y -> times j (even.value_of b y)
+        | _                          -> broken
+      | 11 -> match even.is_literal b y with
+        | true  -> times j (power (even.value_of b y % 32) 1)
+        | false -> broken
+      | 16 -> match k with
+        | 0 -> guard
+        | _ -> broken
+      | _  -> broken
+  )
+
+let {pub} power : u32 -> u32 -> u32 :=
+  | k n -> match k with
+    | 0 -> n
+    | _ -> power (k - 1) (2 * n)
+
+let times : u32 -> u32 -> u32 :=
+  | k n -> match n < made with
+    | true  -> small (k * n)
+    | false -> broken
+
+let small : u32 -> u32 :=
+  | n -> match n + 1 < made with
+    | true  -> n + 1
+    | false -> broken
+
+// What the inputs of the next blocks get. Those of the first block are known.
+let hand_on : bytes -> u32 -> u32 -> u32 :=
+  | b h last -> match code.operation b last with
+    | 23 -> hand_edge b h (last + 2) 0
+    | 24 -> match cells.load b (last + 2) |> kind_of b |> is_mask with
+      | true  -> hand_choice b h last
+      | false -> hand_edges b h (last + 6) (cells.load b (last + 4))
+    | _  -> cells.store b failed 1
+
+let is_mask : u32 -> bool :=
+  | kind -> kind = mask
+
+let hand_edges : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b h at left -> match left with
+    | 0 -> hand_edge b h at 0
+    | _ -> (
+      let _ := hand_edge b h (at + 4) 0;
+      hand_edges b h (code.after_edge b (at + 4)) (left - 1)
+    )
+
+// Both ways lead to one block of the loop, and an input that they give different values
+// becomes a vector.
+let hand_choice : bytes -> u32 -> u32 -> u32 :=
+  | b h last -> match is_choice b h last with
+    | false -> cells.store b failed 1
+    | true  -> (
+      let _ := hand_edge b h (last + 10) (other_edge b last);
+      hand_edge b h (other_edge b last) (last + 10)
+    )
+
+let {pub} is_choice : bytes -> u32 -> u32 -> bool :=
+  | b h last -> match asks b last with
+    | false -> false
+    | true  -> (
+      let n := cells.load b (last + 10);
+      match n = cells.load b (other_edge b last) with
+        | false -> false
+        | true  -> match n = h with
+          | true  -> false
+          | false -> is_inside b n
+    )
+
+let hand_edge : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b h way mate -> match cells.load b way with
+    | n when n = h -> 0
+    | n when misses (is_inside b n) -> 0
+    | n -> hand_values b (flow.first_value b n) way mate 0 (cells.load b (way + 2))
+
+let hand_values : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b v way mate i count -> match i = count with
+    | true  -> 0
+    | false -> (
+      let x    := cells.load b (way + 4 + 2 * i);
+      let same := match mate with
+        | 0 -> true
+        | _ -> cells.load b (mate + 4 + 2 * i) = x;
+      let _ := match same with
+        | true  -> joined b (kind_of b (v + i)) (kind_of b x) x |> note b (v + i)
+        | false -> chosen b x |> note b (v + i);
+      hand_values b v way mate (i + 1) count
+    )
+
+// The kind of an input that a switch over a vector chooses.
+let chosen : bytes -> u32 -> u32 :=
+  | b x -> match is_ready b x with
+    | true  -> vector
+    | false -> match kind_of b x with
+      | 0 -> 0
+      | _ -> broken
+
+// The kind of an input that had one kind and gets another.
+let joined : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b old new x -> match true with
+    | _ when new = 0   -> old
+    | _ when old = 0   -> match is_answer new with
+      | true  -> broken
+      | false -> new
+    | _ when old = new -> old
+    | _ when both (old = vector) (is_ready b x) -> vector
+    | _ when both (new = vector) (old = steady) -> vector
+    | _                                         -> broken
+
+let is_answer : u32 -> bool :=
+  | kind -> kind - mask < 2
