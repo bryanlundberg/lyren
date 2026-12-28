@@ -5,12 +5,12 @@
 // Sums, differences and products are not here, since the prelude has them under
 // checked, overflowing and saturating.
 let env.core.arith.(checked, div, mod)
-let env.core.array.(array)
+let env.core.array.(array, slice)
 let env.core.bool.(false, true)
 let env.core.num.(u8, u32, u64)
 let env.core.option.(none, option, some)
 let env.core.result.(err, ok, result)
-let env.core.text.(str)
+let env.core.text.(bytes, str)
 let env.std.num.(overflow, too_large)
 let env.std.num.(outside, problem, stray, unfinished)
 
@@ -152,24 +152,30 @@ let {pub} rotate_right : u32 -> u64 -> u64 :=
 // decimal digits, without a sign, a blank or an underscore.
 let {pub} parse : str -> result u64 problem :=
   | text when str.len text = 0 -> err unfinished
-  | text -> read 0 (some 0) text
+  | text -> read 0 0 (str.bytes text)
 
-// The number from the digits that were read, or none if it is too large, and the rest.
-let read : u32 -> option u64 -> str -> result u64 problem :=
-  | at made text -> match str.get at text with
-    | _ when str.len text ≤ at -> read_whole made
-    | some c when c - 48 < 10  -> read (at + 1) (longer made c) text
-    | _                        -> err (stray at)
+// The number of the digits from an offset on, as long as the type has room for it.
+let read : u32 -> u64 -> bytes -> result u64 problem :=
+  | at made data when at < slice.len data -> (
+    let d := data[at] - 48;
+    match d < 10 with
+      | false -> err (stray at)
+      | true when made < 1844674407370955161 -> read (at + 1) (made * 10 + u64 d) data
+      | true when (made = 1844674407370955161) ∧ d ≤ 5 ->
+        read (at + 1) (made * 10 + u64 d) data
+      | true -> beyond (at + 1) data
+  )
+  | _ made _ -> ok made
 
-let read_whole : option u64 -> result u64 problem :=
-  | none     -> err (outside too_large)
-  | (some x) -> ok x
-
-let longer : option u64 -> u8 -> option u64 :=
-  | none _     -> none
-  | (some n) c -> match checked.mul n 10 with
-    | none      -> none
-    | some more -> checked.add more (u64 (c & 15))
+// The type has no room for the number, but a byte further on that is no digit still
+// counts before that.
+let beyond : u32 -> bytes -> result u64 problem :=
+  | at data when at < slice.len data -> (
+    match data[at] - 48 < 10 with
+      | false -> err (stray at)
+      | true  -> beyond (at + 1) data
+  )
+  | _ _ -> err (outside too_large)
 
 // The bytes of a number. le puts the lowest one first, and be the highest one.
 let {pub} bytes_le : u64 -> array u8 8 :=

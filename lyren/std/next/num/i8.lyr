@@ -6,11 +6,12 @@
 // the size of a number. The prelude has sums, differences and products under
 // checked, overflowing and saturating.
 let env.core.arith.(checked)
-let env.core.array.(array)
+let env.core.array.(array, slice)
+let env.core.bool.(false, true)
 let env.core.num.(i8, u8, u32)
 let env.core.option.(none, option, some)
 let env.core.result.(err, ok, result)
-let env.core.text.(str)
+let env.core.text.(bytes, str)
 let env.std.num.(overflow, too_large, too_small)
 let env.std.num.(outside, problem, stray, unfinished)
 
@@ -82,28 +83,43 @@ let {pub} parse : str -> result i8 problem :=
 
 let digits_from : overflow -> u32 -> str -> result i8 problem :=
   | _ at text when str.len text ≤ at -> err unfinished
-  | side at text -> read side at (some 0) text
+  | too_small at text                -> downward at 0 (str.bytes text)
+  | too_large at text                -> upward at 0 (str.bytes text)
 
-// The number from the digits that were read, or none if it left the type on this side,
-// and the rest.
-let read : overflow -> u32 -> option i8 -> str -> result i8 problem :=
-  | side at made text -> match str.get at text with
-    | _ when str.len text ≤ at -> read_whole side made
-    | some c when c - 48 < 10  -> read side (at + 1) (longer side made c) text
-    | _                        -> err (stray at)
-
-let read_whole : overflow -> option i8 -> result i8 problem :=
-  | side none  -> err (outside side)
-  | _ (some x) -> ok x
+// The number of the digits from an offset on, as long as the type has room for it.
+let upward : u32 -> i8 -> bytes -> result i8 problem :=
+  | at made data when at < slice.len data -> (
+    let d := data[at] - 48;
+    match d < 10 with
+      | false               -> err (stray at)
+      | true when made < 12 -> upward (at + 1) (made * 10 + i8 d) data
+      | true when (made = 12) ∧ d ≤ 7 -> upward (at + 1) (made * 10 + i8 d) data
+      | true -> beyond too_large (at + 1) data
+  )
+  | _ made _ -> ok made
 
 // The digits of a number below zero are taken away, since the lowest number has no
 // counterpart above zero.
-let longer : overflow -> option i8 -> u8 -> option i8 :=
-  | _ none _ -> none
-  | side (some n) c -> match (side, checked.mul n 10) with
-    | (_, none)              -> none
-    | (too_small, some more) -> checked.sub more (i8 (c & 15))
-    | (too_large, some more) -> checked.add more (i8 (c & 15))
+let downward : u32 -> i8 -> bytes -> result i8 problem :=
+  | at made data when at < slice.len data -> (
+    let d := data[at] - 48;
+    match d < 10 with
+      | false -> err (stray at)
+      | true when (-12) < made         -> downward (at + 1) (made * 10 - i8 d) data
+      | true when (made = -12) ∧ d ≤ 8 -> downward (at + 1) (made * 10 - i8 d) data
+      | true -> beyond too_small (at + 1) data
+  )
+  | _ made _ -> ok made
+
+// The type has no room for the number, but a byte further on that is no digit still
+// counts before that.
+let beyond : overflow -> u32 -> bytes -> result i8 problem :=
+  | side at data when at < slice.len data -> (
+    match data[at] - 48 < 10 with
+      | false -> err (stray at)
+      | true  -> beyond side (at + 1) data
+  )
+  | side _ _ -> err (outside side)
 
 // The byte of a number, alone in an array. With one byte both orders are the same.
 // They are those of the word that has the same bits.
