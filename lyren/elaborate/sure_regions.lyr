@@ -43,7 +43,7 @@ let made_region : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
     let region := match true with
       | _ when ty = 0 -> 0
       | _ when opposite (has_region (type_kind e ty)) -> 0
-      | _ when prelude_head b e head word_box         -> type_second e ty
+      | _ when meant_word b e head = word_box         -> type_second e ty
       | _ when makes_vec b e head -> type_second e ty
       | _                         -> 0;
     match true with
@@ -59,8 +59,14 @@ let ends_surely : bytes -> u32 -> u32 -> bool :=
     | _ when opposite (type_kind e region = type_region) -> false
     | _                                                  -> region_end e region = end
 
+// The word before the dot, as vec in vec.push, if the prelude means it.
+let family_word : bytes -> bytes -> u32 -> u32 :=
+  | b e head -> match node_kind b head = tree_select with
+    | true  -> meant_word b e (first_child b head)
+    | false -> 0
+
 let makes_vec : bytes -> bytes -> u32 -> bool :=
-  | b e head -> match vec_head b e head with
+  | b e head -> match family_word b e head = word_vec with
     | false -> false
     | true  -> match member_of b (next_sibling b (first_child b head)) with
       | makes_empty    -> true
@@ -75,17 +81,42 @@ let makes_vec : bytes -> bytes -> u32 -> bool :=
       | gives_view     -> false
       | no_member      -> false
 
+// The word of the prelude that a name in a checked expression means, or zero. The mark
+// tells what it named where it stands, which a later use cannot look up: a local of an
+// inner block has ended by then.
+let meant_word : bytes -> bytes -> u32 -> u32 :=
+  | b e written -> (
+    let node := unwrapped b written;
+    match true with
+      | _ when opposite (node_kind b node = tree_name)        -> 0
+      | _ when load_half e (mark_row node + 2) = prelude_mark -> word_code b node
+      | _                                                     -> 0
+  )
+
 // Whether a call only puts its arguments into the value that it gives.
 let puts_together : bytes -> bytes -> u32 -> bool :=
-  | b e head -> match called_form b e head with
-    | applies_constructor -> true
-    | applies_function    -> false
-    | applies_value       -> false
-    | applies_word -> match word_code b (unwrapped b head) with
-      | 1  -> true
-      | 22 -> true
-      | _ when word_code b (unwrapped b head) = word_box -> true
-      | _                                                -> false
+  | b e head -> match meant_word b e head with
+    | 1  -> true
+    | 22 -> true
+    | 45 -> true
+    | 0  -> means_constructor b e (unwrapped b head)
+    | _  -> false
+
+let means_constructor : bytes -> bytes -> u32 -> bool :=
+  | b e node -> (
+    let mark := match node_kind b node = tree_name with
+      | true  -> load_half e (mark_row node + 2)
+      | false -> 0;
+    let index := mark - declared_mark - 1;
+    match true with
+      | _ when mark < declared_mark + 1               -> false
+      | _ when opposite (mark < prelude_mark)         -> false
+      | _ when opposite (index < declaration_count e) -> false
+      | _ -> match declaration_kind e index with
+        | 1 -> constructing_type e (declaration_type e index) = 0
+        | 7 -> true
+        | _ -> false
+  )
 
 let serves_scope : bytes -> bytes -> u32 -> bool :=
   | b e scope -> match noted_type e (first_child b scope) with
@@ -168,20 +199,25 @@ let written_value : bytes -> bytes -> u32 -> u32 :=
       let head  := first_child b call;
       let value := next_sibling b head;
       match true with
-        | _ when opposite (node_kind b call = tree_apply) -> 0
-        | _ when opposite (vec_head b e head)             -> 0
-        | _ when opposite (pushes_element b head)         -> 0
-        | _ when next_sibling b value = target            -> value
-        | _                                               -> 0
+        | _ when opposite (node_kind b call = tree_apply)   -> 0
+        | _ when opposite (family_word b e head = word_vec) -> 0
+        | _ when opposite (pushes_element b head)           -> 0
+        | _ when next_sibling b value = target              -> value
+        | _                                                 -> 0
     )
     | value -> match node_kind b (value + 20) with
       | 7 when next_sibling b (first_child b (value + 20)) = target ->
-        match sets_cell b e (first_child b (value + 20)) with
+        match writes_cell b e (first_child b (value + 20)) with
           | true  -> value
           | false -> 0
       | 25 when opposite (node_detail b (value + 20) = role_update) -> 0
       | 25 when first_child b (value + 20) = target -> value
       | _                                           -> 0
+
+let writes_cell : bytes -> bytes -> u32 -> bool :=
+  | b e head -> match family_word b e head = word_cell with
+    | false -> false
+    | true  -> word_code b (next_sibling b (first_child b head)) = 23
 
 let pushes_element : bytes -> u32 -> bool :=
   | b head -> match member_of b (next_sibling b (first_child b head)) with

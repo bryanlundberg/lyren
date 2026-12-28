@@ -75,3 +75,5 @@ rejected, and each is close to one that is.
   again (region_refilled), does not store one in this call (region_guarded) or has an
   arena of its own (region_scoped).
 - A callback whose row names `alloc` keeps nothing (region_lettered).
+- A local spelled as a word of the prelude (region_own_some) or as a constructor
+  (region_own_constructor) drops the box.
