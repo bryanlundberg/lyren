@@ -17,7 +17,7 @@ with one case in a line, so most new cases need no code.
 | 75 | [next/replay.lyr](next/replay.lyr) | Next-dialect modules lowered directly to Coda by `next_coda`, compared with the evaluator, optimizer, Wasm and Linux x86-64 |
 | 80 | [graph/halves.lyr](graph/halves.lyr) | Modules before and after they lose their words of 64 bits |
 | 81 | [board/programs.lyr](board/programs.lyr) | Whole programs for a board without a system, and the same modules in the interpreter |
-| 82 | [ownership/replay.lyr](ownership/replay.lyr) | Standalone F2 owned-memory verifier (`F2.01`–`F2.15`), Wire v1 rejection of every F2 module, and wrong-verifier mutants |
+| 82 | [ownership/replay.lyr](ownership/replay.lyr) | Standalone F2 owned-memory verifier (`F2.01`–`F2.15`), wrong modules, and wrong-verifier mutants |
 | 83 | [component/replay.lyr](component/replay.lyr) | Components with the ones of modules that have only what their world reaches, and runs in the engine of the Wasm suite |
 | 84 | [api/replay.lyr](api/replay.lyr) | Sources in the full dialect as components of a world, with the ones of sources that have only what it needs |
 | 85 | [wire/replay.lyr](wire/replay.lyr) | What the reader of [Wire v2](wire/README.md) says about the frames and tables of modules, and what the tools do with them |

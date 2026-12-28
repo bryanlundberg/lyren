@@ -15,10 +15,10 @@ Each line of [cases.txt](cases.txt) has three columns:
 NAME | MODULE | ANSWER
 ```
 
-- `MODULE` names a file under [modules](modules/) without its extension. A valid module is a
+- `MODULE` names a file under [modules](modules/) without its extension, a
   [text of Wire v2](../../../../coda/graph/asm.md), which the suite assembles.
-- A module that is wrong is a file of Wire v1. `coda_asm`, `coda_dis` and `convert` all refuse
-  it, so nothing makes a `.cw` module of it for the other tools.
+- `coda_asm` refuses a wrong module with the same line as `verify`. The other tools get the
+  bytes from an assembler that is built without the check.
 - `ANSWER` is what `coda/graph:verify` says about the module: `valid` for
   exit status 0 with silent stdout, or an exact refusal line with exit status 1.
 - Except for `import_end_accept`, which must get `unsupported imports`, each valid
@@ -38,9 +38,8 @@ NAME | FIRST | SECOND | ANSWER
 - `FIRST` and `SECOND` name [pairs](pairs/) files without `.coda`. For example,
   [f2_15](pairs/f2_15.coda) and [stores_swapped](pairs/stores_swapped.coda)
   write the same two bytes in the same order while storing them in a different order.
-- A field starting with `"` still gives what follows the version in Wire v1. Keep modules
-  here that are wrong by themselves. `convert` makes Wire v2 of any other one.
-- No literal counts in the place of a refusal, since Wire v2 has none in a block.
+- A field that begins with `export` is the text of a module that is wrong by itself, in the
+  form of the rules below.
 
 For each text in [pairs](pairs/) or [rules](rules/), the suite assembles it once
 and passes those bytes directly to the tool.
@@ -48,25 +47,33 @@ and passes those bytes directly to the tool.
 event comparison mutant has to miss every F17.
 
 In [rules.txt](rules.txt) and [foreign.txt](foreign.txt), `NAME | valid` checks
-[rules/NAME.coda](rules/). Keep the following longer form for
-refusals and controls that need the original Wire v1 spelling:
+[rules/NAME.coda](rules/). A refusal, or a control in a form that `coda_dis` does not print,
+has its text in the line:
 
 ```text
-NAME | RESULTS | ARGS | BODY | END | MORE | ANSWER
+NAME | ANSWER | MODULE
 ```
 
-- The suite makes a function `f` of the first columns, whose first block has ARGS,
-  BODY and END. MORE has the blocks behind it, and `-` stands for nothing.
-- `state_empty` and `type_one` compare different spellings of an empty state or a
-  pointer aligned to one byte. Wire v2 gives each type just one spelling.
+- `MODULE` is what stands between the outer braces, with `; ` between the lines. It goes to the
+  end of the line, also over a `|`.
+- `ANSWER` is that of `coda_asm`, a rule of the graph or a `T` code for what no text can say.
+  An assembler without the check then writes the bytes, and `verify` has to say the same about
+  them.
+- `ANSWER / OTHER` has the answer for the bytes apart, if they cannot hold the mistake. The
+  writer joins equal grants, as in `twice_in_result`, and the reader refuses an alignment of 0
+  or 3 as `D8`.
+- `alloc_beyond` and `invoke_beyond` of suite 85 have the edges to a block that is not there,
+  which are `T8` here.
+- `state_empty` and `type_one` have other spellings of an empty state or a
+  pointer aligned to one byte.
 - The rows from `loop_pointer` to `tail_one_way` are about joins, splits and tail calls. A
   program could read or free what is not there without each of these rules.
 - The rows from `two_names_read` on are programs that would use memory that is gone or was
   never written, each with a control beside it.
-- `literal_bound` and `literal_bound_past` have an amount that names a literal, which
-  `convert` writes as a number.
+- `literal_bound` and `literal_bound_past` carry a state with 16 bytes into a block that
+  says to have 16 or 24.
 - `empty_behind_all` and `empty_in_front` lend the same ranges in two orders. The
-  second needs Wire v1 since canonical Wire v2 sorts grants. In
+  second stands in the table since `coda_dis` sorts grants. In
   `open_end_comes_back` nobody can show that the range lies inside of its object, and it
   comes back as it went.
 - In `factor_large_none` a test shows that the index is 0. In `factor_large_one` it can be
@@ -74,7 +81,7 @@ NAME | RESULTS | ARGS | BODY | END | MORE | ANSWER
 - The rows from `shared_store` on are about
   [shared grants](../../../../coda/graph/owned.md#shared-grants).
 
-In [foreign.txt](foreign.txt) the long form adds a final column with the list of
+In [foreign.txt](foreign.txt) a module begins with the
 [imports](../../../../coda/graph/owned.md#imports) that `f` can call. In the rows from
 `read_back_by_another_name` on, two names stand for one object, or an owner comes from
 nowhere. Those from `function_gives_what_the_caller_has` on do the same through a function
