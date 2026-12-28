@@ -41,8 +41,8 @@ overload sets. The [other rules](rules.md) hold inside them.
   a written type, and so does a type that may still turn out to be one: a letter, or
   what is unknown so far. Each is unsupported `binder`. So is a pattern that is no name
   and no product of names, unless a call passes the clauses, as below.
-- **Clauses by pattern.** Under a signature the clauses of a value are one function, as
-  [chapter 4](../.x/spec/04-typed-clauses.md#one-lexical-overload-set) says. One of them
+- **Clauses by pattern.** Clauses with a common input type form one function, as
+  [chapter 4](../.x/spec/04-typed-clauses.md#one-lexical-overload-set) says. A clause
   may have a pattern in place of an input: a constructor, a numeral or anything else
   that the pattern of an arm may be. The set then means one clause that matches its
   input, so `| 0 -> 1 | n -> n * 2` is `| m -> match m with | 0 -> 1 | n -> n * 2` with
@@ -56,11 +56,11 @@ overload sets. The [other rules](rules.md) hold inside them.
   [pattern](../.x/spec/26-destruction.md#patterns-through-a-loan) looks through the
   loan. Several of them are one [product](products.md), which the match tries from left
   to right, clause by clause. A type that a clause writes beside its pattern has to be
-  the one that the signature gives there, as in `(0 : u32)`. If each clause tells the
-  type of one input and these types differ, the clauses are an overload set, unsupported
-  `binder`. A clause that only names what an earlier one took without a guard is a
-  coverage error at its bar, as chapter 4 says. Any other clause that the checker finds
-  to take no value is unsupported `pattern`, as such an arm is. The clauses of a local
+  the one that the signature gives there, as in `(0 : u32)`. At the top level,
+  constructors of [different families](../.x/tests/types/clauses/overloads.lyr) at
+  the sole input give separate matches. Only the selected one takes the signature.
+  A clause that only names what an earlier one took without a guard is a coverage
+  error at its bar. Other unreachable patterns are unsupported. Clauses of a local
   and of what a clause returns have the same rules where a signature gives them a type,
   and so do those that a call passes. Without a signature a lone clause is such a match
   too where each pattern writes a type that is no product, so `| ((x := n, y := m) :

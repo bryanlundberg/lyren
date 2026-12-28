@@ -427,12 +427,12 @@ See [inference and exported overloads](42-inference.md) for full-language
 rules. The [next-dialect checker](../../elaborate/declarations.md) also
 selects by nominal types and by integers of every width, reads guards and
 checks public sets, and the [reference evaluator](../../interpret/) runs them.
-Constructors in clause heads and general lowering still need implementation
-coverage. The [standalone specializer](../../compiler/dependent/specialize.md)
+General lowering still needs implementation coverage.
+The [standalone specializer](../../compiler/dependent/specialize.md)
 can already lower resolved overloads in scalar programs to S0.
 
 The [next-dialect checker](../../elaborate/) reads the matrix of a set under
-a signature. The set is the one function of the first step above, a match on
+a signature. A set with common inputs is one function, a match on
 the inputs that have patterns, whose arms are the clauses:
 
 ```lyren
@@ -445,9 +445,11 @@ let map : (a -> b) -> option a -> option b :=
 
 [Its rules](../../elaborate/declarations.md) tell what becomes of the other
 inputs, and the [cases](../tests/types/clauses/matches.lyr) observe them.
-Without a signature, the checker can join [clauses on one
-input](../tests/types/clauses/values.lyr) when every pattern gives the same
-constructor family. Splitting a mixed matrix as in `describe` remains unsupported.
+At a top-level declaration with one input, constructors from [different
+families](../tests/types/clauses/overloads.lyr) give separate matches. The
+signature selects one by its input head. Each other match has its own
+[inferred type](../tests/types/clauses/values.lyr) and coverage check.
+Splitting a mixed matrix without a signature as in `describe` remains unsupported.
 
 ## Boundary cases for the implementation
 

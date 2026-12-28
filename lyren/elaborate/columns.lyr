@@ -410,8 +410,7 @@ let other_type : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
         | _                             -> other_type b next ty k count first told
     )
 
-// Without a written domain the match can infer one from the constructors.
-// overloaded has already checked that their heads agree.
+// Whether every clause gives its one input a head through a constructor alone.
 let constructor_patterns : bytes -> u32 -> bool :=
   | b clause -> match clause with
     | 0 -> true
@@ -511,3 +510,109 @@ let writes_product : bytes -> u32 -> bool :=
   | b written -> match written with
     | 0 -> false
     | _ -> node_kind b (input_place b written) = tree_tuple
+
+// A signature names one function of a constructor overload set. Split before
+// type_signatures gives its inputs and result to that function. The others
+// are private declarations so join_declarations infers and checks each match
+// independently, just as if it had been written without a signature.
+let split_overloads : bytes -> u32 -> u32 -> u32 :=
+  | b unit declaration -> match declaration with
+    | 0 -> 0
+    | _ -> (
+      let next := next_sibling b declaration;
+      let ty   := declared_type b declaration;
+      let set  := input_place b (bound_value b (bound_pattern b declaration));
+      let _    := match true with
+        | _ when ty = 0 -> 0
+        | _ when node_kind b set = tree_clauses ->
+          split_constructors b unit declaration set ty
+        | _                                     -> 0;
+      split_overloads b unit next
+    )
+
+let split_constructors : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b unit declaration set ty -> (
+    let first := first_child b set;
+    let arrow := explicit_arrow b ty;
+    match true with
+      | _ when arrow = 0                -> 0
+      | _ when next_sibling b first = 0 -> 0
+      | _ when opposite (one_matrix b first ty 1)      -> 0
+      | _ when opposite (constructor_patterns b first) -> 0
+      | _ when opposite (overloaded b first ty 1 0)    -> 0
+      | _ -> (
+        let domain := first_child b arrow;
+        let input  := match input_type b domain with
+          | 0 -> domain
+          | t -> t;
+        let head := domain_head b unit (type_head b input) alias_steps;
+        match true with
+          | _ when head = 0 -> 0
+          | _ when family_member b first head = 0 -> 0
+          | _ -> separate_matches b declaration set head
+      )
+  )
+
+let domain_head : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b unit head steps -> match true with
+    | _ when head = 0  -> 0
+    | _ when steps = 0 -> head
+    | _ -> match declaration_of b head unit with
+      | 0 -> head
+      | declaration -> (
+        let value := bound_value b (bound_pattern b declaration);
+        match node_kind b value with
+          | 1 -> domain_head b unit (denoted_name b value) (steps - 1)
+          | _ -> head
+      )
+
+let family_member : bytes -> u32 -> u32 -> u32 :=
+  | b clause head -> match clause with
+    | 0 -> 0
+    | _ when same_type b (pattern_head b (atom_at b clause 0) 0 1) head -> clause
+    | _ -> family_member b (next_sibling b clause) head
+
+let separate_matches : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b declaration set head -> (
+    let first := first_child b set;
+    match other_type b first 0 0 1 head 0 with
+      | 0     -> store_word b (set + 4) (node_start b first)
+      | other -> (
+        let start := node_start b (family_member b first other);
+        match tight b 3 start with
+          | true  -> 0
+          | false -> (
+            let group := private_group b declaration start (node_end b set);
+            let _     := take_family b other (set + 12) (group + 12);
+            separate_matches b declaration set head
+          )
+      )
+  )
+
+// The spelling from the binding through a bar includes := and is unique to
+// that family. No source name can refer to it, even in another module.
+let private_group : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b declaration start end -> (
+    let bound := bound_pattern b declaration;
+    let name  := new_node b tree_name (name_module b bound)
+      (node_start b bound) (start + 1);
+    let group  := new_node b tree_clauses     0 start end;
+    let hidden := new_node b tree_declaration 0 start end;
+    let _      := store_word b (hidden + 12) name;
+    let _      := store_word b (name   + 16) group;
+    let _      := store_word b (hidden + 16) (next_sibling b declaration);
+    let _      := store_word b (declaration + 16) hidden;
+    group
+  )
+
+// Move the clauses of one family from one sibling list to another in source order.
+let take_family : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b head slot tail -> match load_word b slot with
+    | 0 -> store_word b tail 0
+    | clause -> match same_type b (pattern_head b (atom_at b clause 0) 0 1) head with
+      | false -> take_family b head (clause + 16) tail
+      | true  -> (
+        let _ := store_word b slot (next_sibling b clause);
+        let _ := store_word b tail clause;
+        take_family b head slot (clause + 16)
+      )
