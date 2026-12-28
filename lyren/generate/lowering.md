@@ -55,7 +55,7 @@ its value. Status 1 means it failed and already dropped what it held.
   the other arguments, and its operand and its type wait below them in two entries until
   the call takes it as the last one, so a failure of the stage drops it. A numeral there
   runs nothing, so it takes its turn and the type that the arguments before it give it,
-  a `u8` in `3 |> pick (u8 1)`.
+  a `u8` in `3 |> pick (u8 1)`. In `4 |> pick 1?` the mark gives the function for 4.
 - **Unit.** `()` holds nothing, so its operand is zero, a unit input takes no parameter
   of the generated function and a unit argument passes none: `five ()` for `| () : u32
   -> 5` calls `lr_five m`. A word where unit is expected, as `five 3`, and unit where a
