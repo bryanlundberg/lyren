@@ -106,7 +106,11 @@ for decoding and display. The plus sign indicates an active project.
 Closing the connection discards the example data.
 
 The [spec](spec.lyr) compares the plans of the example model byte for byte and checks
-the limits, the names and the refusals of the decoder. The site keeps the S0 version of
+the limits, the names and the refusals of the decoder. Its plans of hexadecimal digits
+have the answers of a reader in Python, which agrees with the three answers that the
+spec had before. `lyr test --mutate //std/sql:spec` leaves four changes. Two of them move
+the limit of one MiB, and the evaluator of that run has no room for such a plan. The
+other two change a comparison that the next test decides in the same way. The site keeps the S0 version of
 the demo as [a fixture](../../../site/tests/sql_demo.lyr), since only S0 builds to Wasm
 there. Its [tests](../../../site/tests/sql.mjs) compare native and Wasm plans, run real
 SQLite statements and check both sides of a type mismatch. They also cover repeated
