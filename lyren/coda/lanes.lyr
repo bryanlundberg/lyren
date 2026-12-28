@@ -10,7 +10,7 @@
 // from it.
 //
 // Another element, such as u128, f16 or fast f32, is an unsupported type here.
-let env.core.bool.(false, true)
+let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
 let env.s0.mem.(bytes)
 
@@ -426,3 +426,81 @@ let choose_words_from :
       let _ := ir_vlist_push e f (emit_select_bits e f m v w at) at;
       choose_words_from e f ms vs ws (i + 1) count at
     )
+
+// Print `simd t n` (type_lanes) as `[e0, e1, ...]`, consuming `lanes_words` v128s.
+let coda_emit_print_lanes :
+  bytes -> bytes -> bytes -> u32 -> u32 -> bool -> u32 -> u32 :=
+  | b e f t word to_err at -> (
+    let elem  := resolve e (type_second e t);
+    let lanes := lanes_held  e t;
+    let width := lanes_width e t;
+    let _     := coda_print_byte e f to_err 91 at;
+    let _     := coda_emit_print_lane_elems b e f elem (element_shape e elem)
+      (128 / width) word 0 lanes to_err at;
+    let _ := coda_print_byte e f to_err 93 at;
+    word + words_filled lanes width
+  )
+
+let coda_emit_print_lane_elems :
+  bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> bool -> u32 ->
+    u32 :=
+  | b e f elem shape per word i lanes to_err at -> match true with
+      | _ when elaborate_failed e   -> 0
+      | _ when opposite (i < lanes) -> 0
+      | _ -> (
+        let _ := match i with
+          | 0 -> 0
+          | _ -> coda_print_write_text e f to_err ", " 0 at;
+        let v   := ir_vlist_at f (word + i / per);
+        let raw := emit_lane e f shape (i % per) v at;
+        let x   := sign_lane e f raw elem at;
+        let _   := coda_emit_print_val b e f elem (ir_vlist_push e f x at)
+          false to_err at;
+        coda_emit_print_lane_elems b e f elem shape per word (i + 1) lanes to_err at
+      )
+
+// Print `mask n` (type_mask) as `[true, false, ...]`, consuming `lanes_words` v128s.
+let coda_emit_print_mask : bytes -> bytes -> u32 -> u32 -> bool -> u32 -> u32 :=
+  | e f t word to_err at -> (
+    let lanes := lanes_held  e t;
+    let width := lanes_width e t;
+    let _     := coda_print_byte e f to_err 91 at;
+    let _     := coda_emit_print_mask_words e f (integer_shape width) (128 / width)
+      word 0 lanes to_err at;
+    let _ := coda_print_byte e f to_err 93 at;
+    word + words_filled lanes width
+  )
+
+let coda_emit_print_mask_words :
+  bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> bool -> u32 -> u32 :=
+  | e f shape per word done lanes to_err at -> match true with
+      | _ when elaborate_failed e      -> 0
+      | _ when opposite (done < lanes) -> 0
+      | _ -> (
+        let bits := emit_top_bits e f shape (ir_vlist_at f (word + done / per)) at;
+        let stop := match done + per < lanes with
+          | true  -> per
+          | false -> lanes - done;
+        let _ := coda_emit_print_mask_bits e f bits done 0 stop to_err at;
+        coda_emit_print_mask_words e f shape per word (done + stop) lanes to_err at
+      )
+
+let coda_emit_print_mask_bits :
+  bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> bool -> u32 -> u32 :=
+  | e f bits base j stop to_err at -> match true with
+      | _ when elaborate_failed e  -> 0
+      | _ when opposite (j < stop) -> 0
+      | _ -> (
+        let _ := match base + j with
+          | 0 -> 0
+          | _ -> coda_print_write_text e f to_err ", " 0 at;
+        let shifted := match j with
+          | 0 -> bits
+          | _ -> emit_binary e f op_shr_u bits (emit_const32 e f j at) at;
+        let flag := emit_binary e f op_and shifted (emit_const32 e f 1 at) at;
+        let id   := match to_err with
+          | true  -> 22
+          | false -> 1;
+        let _ := emit_rt_call e f id flag at;
+        coda_emit_print_mask_bits e f bits base (j + 1) stop to_err at
+      )

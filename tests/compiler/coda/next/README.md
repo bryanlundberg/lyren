@@ -185,6 +185,7 @@ Suite 75 tests [`next_coda`](../../../../lyren/coda/README.md) end-to-end.
    natively, and compared with `//coda/graph:evaluate`.
 4. Every program in [entry_programs.txt](entry_programs.txt),
    [entry_array_programs.txt](entry_array_programs.txt),
+   [entry_lane_programs.txt](entry_lane_programs.txt),
    [text_programs.txt](text_programs.txt),
    [frame_programs.txt](frame_programs.txt),
    [request_programs.txt](request_programs.txt),
