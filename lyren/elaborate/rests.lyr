@@ -100,16 +100,8 @@ let path_calls : bytes -> u32 -> u32 -> rest_calls -> rest_calls :=
     match node_kind b node with
       // The right side of ∧ or ∨ can run, so a move there counts too.
       // comes_first separately checks which calls cannot be skipped.
-      | 6 -> calls_in_parts b first rest calls
-      | 7 when node_kind b first = tree_name -> (
-        let next := match is_rest b first rest with
-          | false -> calls
-          | true  -> match calls with
-            | fresh_rest -> used_rest
-            | _          -> repeated_rest first;
-        calls_in_parts b (next_sibling b first) rest next
-      )
-      | 7  -> calls_in_parts b first rest calls
+      | 6  -> calls_in_parts b first rest calls
+      | 7  -> calls_in_apply b node  rest calls
       | 8  -> calls_in_parts b first rest calls
       | 9  -> calls_in_parts b first rest calls
       | 10 -> calls_in_parts b first rest calls
@@ -125,12 +117,35 @@ let path_calls : bytes -> u32 -> u32 -> rest_calls -> rest_calls :=
       | _  -> calls
   )
 
-let calls_in_parts : bytes -> u32 -> u32 -> rest_calls -> rest_calls :=
-  | b part rest calls -> match calls with
-    | repeated_rest _ -> calls
-    | _ -> match part with
+// A pipeline stores its input last but evaluates it before the stage.
+// Stop at that input when visiting the other arguments.
+let calls_in_apply : bytes -> u32 -> u32 -> rest_calls -> rest_calls :=
+  | b node rest calls -> (
+    let head  := first_child b node;
+    let piped := piped_input b node;
+    let prior := match piped with
       | 0 -> calls
-      | _ -> calls_in_parts b (next_sibling b part) rest (path_calls b part rest calls)
+      | _ -> path_calls b piped rest calls;
+    match node_kind b head with
+      | 1 when is_rest b head rest -> match prior with
+        | repeated_rest _ -> prior
+        | used_rest       -> repeated_rest head
+        | fresh_rest      -> calls_until b (next_sibling b head) piped rest used_rest
+      | _                          -> calls_until b head piped rest prior
+  )
+
+let calls_in_parts : bytes -> u32 -> u32 -> rest_calls -> rest_calls :=
+  | b part rest calls -> calls_until b part 0 rest calls
+
+let calls_until : bytes -> u32 -> u32 -> u32 -> rest_calls -> rest_calls :=
+  | b part stop rest calls -> match calls with
+    | repeated_rest _ -> calls
+    | _ -> match part = stop with
+      | true  -> calls
+      | false -> (
+        let next := path_calls b part rest calls;
+        calls_until b (next_sibling b part) stop rest next
+      )
 
 // All arms start after the same subject. A call in one arm does not
 // reach its siblings. After the match, as with other moves, a call in

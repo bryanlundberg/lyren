@@ -78,6 +78,8 @@ unit gets wrong.
   [other moves](rules.md), a call in even one arm prevents a later call
   after the match. The checker points to that later call, as in
   [EFF.HANDLE.205–209](../.x/tests/effects/handlers/promises.lyr).
+  In a [pipeline](images.md), the input runs before the stage. If an arm
+  in the input resumes, a second call in the stage is the one at fault.
   The right operand of `∧` or `∨` counts as one such arm. It may run,
   so it may not resume twice or take the rest from a later call. It may
   also be skipped, so a call there alone cannot promise an answer. See
