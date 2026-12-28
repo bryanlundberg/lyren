@@ -425,14 +425,13 @@ pass. On success require the entire changed index and all checked frames
 byte for byte. The checker must reject a false tag inequality and an
 uppercase A claimed as a lowercase letter.
 
-The 67 driver builds each make one GET. For the 61 well-framed cases a
-separate test request sends the same packet through operation 60 again,
-bringing the total to 518 GETs. Each `observed.lyr` records the returned
-index and verified frames separately. Compare `picked_0`, `value_0` and
-the installed result in `decision_0`. In case 7 every image is missing,
-but the digest is still unique. In case 49 the two claims force a skip.
-The checker must reject a changed digest in each case even with the same
-miss. The driver never issues these extra test requests.
+The 67 control builds and 61 [traced](delivery_trace.lyr) builds each
+make one GET. With 390 helper requests the total is 518. Under `trace/`,
+`reply-60` must match the parent's `frames.bin`. Compare `offer-0` and
+`receive-0` with `picked_0`, `value_0`, `received_0` and `placed_0` in
+`observed.lyr`. Case 7 has a unique digest but no image. Case 49 has
+two claims. Both miss. A changed digest must fail even on a miss, as
+must a different received frame, hit status or fallback image.
 
 `frames/comparison.lyr` checks the [word comparisons](../../../tests/dependent/cache_comparison.lyr).
 Replacing the second operand with the first must fail. For each action
@@ -469,7 +468,7 @@ grep -h '^let seen_[0-4] ' "$trial"/origins{,_widths}.lyr
 grep '^let calls ' "$trial/provider.lyr"
 grep '^let case_' "$trial"/frames/{frames,masks}.lyr
 tail -6 "$trial/frames/sizes.lyr"
-tail -34 "$trial/49/observed.lyr"
+tail -48 "$trial/49/observed.lyr"
 ```
 
 On a private Mac with port 18764 free, use the same shell to repeat the

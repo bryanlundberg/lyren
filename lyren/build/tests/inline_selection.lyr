@@ -1,6 +1,5 @@
-// Query the same packet once outside the packaged driver. Run its
-// production selectors on the returned records independently of the
-// worker's report. The driver and this probe each require one GET.
+// Compare the packaged driver with a private copy that records both
+// ends of the worker channel. Each cold build requires one GET.
 let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
 let env.s0.mem.(bytes, get, size)
@@ -20,16 +19,86 @@ let verify_comparison : u32 -> u32 -> u32 -> u32 :=
     save path unit
   )
 
-let selection_input : clients -> u32 -> u32 -> (u32, u32) :=
-  | cases dir wire -> (
-    let reply := send_probe (inline_probe cases dir) 3 wire;
-    let span  := length_only reply;
-    let _     := ensure (387 < span) "Missing inline index.\n";
-    let rows  := reply + 4;
-    let _     := ensure (length_only rows = 384) "Unexpected index width.\n";
-    let _     := ensure (same rows (slice wire 4 388)) "Changed index rows.\n";
-    (rows, slice reply 388 span)
+// Editing a joined driver retains several copies in the arena. Wait
+// for the builder before using the shared record file again.
+let install_monitor : u32 -> u32 -> bool -> u32 :=
+  | tools work darwin -> (
+    let copy := under work "monitor";
+    let exe  := under copy "lyr";
+    match io_result (host_fork 0) with
+      | 0   -> (
+        let _ := build_monitor tools work darwin copy exe;
+        process_exit 0
+      )
+      | pid -> (
+        let _ := ensure (io_result (host_wait pid) = 0) "Monitor build failed.\n";
+        exe
+      )
   )
+
+// Keep the helper and tool identities of the control, including the
+// offline client in CI. Only the copy gets the three observation calls.
+let build_monitor : u32 -> u32 -> bool -> u32 -> u32 -> u32 :=
+  | tools work darwin copy exe -> (
+    let base := match arg 4 with
+      | 0 -> under work "tools"
+      | _ -> tools;
+    let _    := system_call "/bin/cp\t-R\t" (cat base (literal "\t") copy);
+    let host := match darwin with
+      | true  -> "native/darwin.lyr\t"
+      | false -> "native/linux.lyr\t";
+    let source := unit_text_with tools (driver_inputs muted host);
+    link_replay tools darwin "lyr" (monitor_source work source) exe
+  )
+
+let monitor_source : u32 -> u32 -> u32 :=
+  | work source -> (
+    let leaf := "parent.lyr";
+    let path := under work leaf;
+    let _    := save path source;
+    let _    := edit work leaf "send_rows t 0 rows recent parts"
+      "capture_rows op reply t rows recent parts";
+    let _ := edit work leaf "reply_to t at (supplied data)"
+      "capture_offer t at blob data";
+    let _ := edit work leaf "ask_parent pipe event fields"
+      "capture_reply pipe event fields";
+    let spec := unit_text (literal "lyren/build/tests/delivery_trace.lyr");
+    append (file path) spec
+  )
+
+let selection_input : clients -> u32 -> u32 -> packet -> (u32, u32) :=
+  | cases dir wire plan -> (
+    let reply  := file (under dir "reply-60");
+    let views  := file (under dir "frames.bin");
+    let _      := ensure (same reply views) "Parent changed the inline reply.\n";
+    let span   := length_only reply;
+    let _      := ensure (387 < span) "Missing inline index.\n";
+    let rows   := reply + 4;
+    let _      := ensure (length_only rows = 384) "Unexpected index width.\n";
+    let _      := ensure (same rows (slice wire 4 388)) "Changed index rows.\n";
+    let parts  := slice reply 388 span;
+    let wanted := expected_frames cases plan 0 (literal "");
+    let _      := ensure (same parts wanted) "Changed verified frames.\n";
+    (rows, parts)
+  )
+
+// The helper prepends each intact body. Check all frames, including
+// duplicates and frames that no lane ultimately selects.
+let expected_frames : clients -> packet -> u32 -> u32 -> u32 :=
+  | cases plan i prior -> match i with
+    | 3 -> prior
+    | _ -> (
+      let packet (_, blobs, mask) := plan;
+      let next := match intact mask i with
+        | false -> prior
+        | true  -> (
+          let body := item cases (get (blobs, i) - 48);
+          let product (digest := d, image := data, ..) := body;
+          let record := append d data;
+          cat (frame_word (length record)) record prior
+        );
+      expected_frames cases plan (i + 1) next
+    )
 
 let selection_model : clients -> u32 -> u32 -> u32 :=
   | cases rows parts -> (
@@ -88,7 +157,7 @@ let label_frames : clients -> u32 -> u32 -> u32 :=
     | _ -> (
       let left  := length_only parts - i;
       let _     := ensure (68 < left) "Short frame.\n";
-      let n     := load_word (buffer parts) i;
+      let n     := length_only (parts + 4 + i);
       let _     := ensure (64 < n) "Empty image.\n";
       let _     := ensure (n < left - 3) "Overlong frame.\n";
       let end   := i + 4 + n;
@@ -104,62 +173,114 @@ let image_label : clients -> u32 -> u32 -> u32 :=
     id
   )
 
-// Keep the selected digest observable even if no checked frame exists.
 let selection_case : clients -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | cases rows parts lane installed -> (
-    let product (key := key, ..) := item cases lane;
-    let blob := unique_row rows key 0 0;
-    let (picked, value) := match blob with
-      | 0 -> (literal "skip", literal "missing")
-      | _ -> (
-        let label  := label_field cases blob false 0;
-        let choice := append (literal "points ") (digits label);
-        let record := checked_image parts 0 blob;
-        (choice, selected_value cases record label)
-      );
-    let k      := digits lane;
-    let a      := append (literal "picked_") k;
-    let b      := append (literal "value_")  k;
-    let p      := cat (literal "\nlet ") a (literal " : claim := ");
-    let q      := cat (literal "\nlet ") b (literal " : frame nat := ");
-    let start  := cat (literal "\nlet decision_") k (literal " := certify_route ");
-    let args   := cat k (literal " claims verified ") a;
-    let rhs    := cat b (literal " (") installed;
-    let end    := append rhs (literal ") refl refl refl\n");
-    let result := cat start args (append (literal " ") end);
-    cat (cat p picked (lf 0)) (cat q value (lf 0)) result
+  | cases dir control lane status -> (
+    let product (key := key, name := name, id := fresh, ..) := item cases lane;
+    let k     := digits lane;
+    let offer := file (append (under dir "offer-")   k);
+    let got   := file (append (under dir "receive-") k);
+    let (picked, sent) := parent_offer cases key offer;
+    let _      := ensure (same sent got) "Worker received different bytes.\n";
+    let disk   := file (image_path dir     name);
+    let other  := file (image_path control name);
+    let _      := ensure (same disk other) "Different installed images.\n";
+    let actual := origin_pair status (digits (disk_label cases disk 0));
+    delivery_term k fresh picked (selected_value cases sent) (selected_value cases got)
+      actual
   )
 
-let selected_value : clients -> u32 -> u32 -> u32 :=
-  | cases record id -> match record with
-    | 0 -> literal "missing"
+// The offer starts with a 64-byte action, then two length-prefixed
+// records. The worker independently records just the second record.
+let parent_offer : clients -> u32 -> u32 -> (u32, u32) :=
+  | cases key offer -> (
+    let _      := ensure (71 < length offer) "Short parent offer.\n";
+    let _      := ensure (same (slice offer 0 64) key) "Wrong action for lane.\n";
+    let n      := length_only (offer + 68);
+    let picked := match n with
+      | 0  -> literal "skip"
+      | 64 -> (
+        let _  := ensure (135 < length offer) "Truncated parent offer.\n";
+        let id := label_field cases (slice offer 68 132) false 0;
+        append (literal "points ") (digits id)
+      )
+      | _  -> fail "Invalid selected digest length.\n";
+    (picked, slice offer (68 + n) (length offer))
+  )
+
+let delivery_term : u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | k fresh picked sent got actual -> (
+    let a     := stage_binding "picked_"   k " : claim := "        picked;
+    let b     := stage_binding "value_"    k " : frame nat := "    sent;
+    let c     := stage_binding "received_" k " : frame nat := "    got;
+    let d     := stage_binding "placed_"   k " : installation := " actual;
+    let x     := cat k (literal " claims verified picked_") k;
+    let y     := cat (literal " value_") k (append (literal " received_") k);
+    let z     := cat (literal " ") (digits fresh) (append (literal " placed_") k);
+    let args  := append (cat x y z) (literal " refl refl refl refl");
+    let proof := stage_binding "decision_" k " := certify_install " args;
+    cat (cat a b c) d proof
+  )
+
+let disk_label : clients -> u32 -> u32 -> u32 :=
+  | cases disk i -> match i with
+    | 3 -> fail "Unknown installed image.\n"
     | _ -> (
-      let digest := slice record 0 64;
-      let chosen := label_field cases digest false 0;
-      let _      := ensure (chosen = id) "Selected another digest.\n";
-      let data   := slice record 64 (length_only record);
-      append (literal "checked ") (digits (image_label cases id data))
+      let product (image := data, id := id, ..) := item cases i;
+      match same disk data with
+        | true  -> id
+        | false -> disk_label cases disk (i + 1)
     )
+
+let selected_value : clients -> u32 -> u32 :=
+  | cases record -> (
+    let end := length record;
+    let _   := ensure (3 < end) "Short worker message.\n";
+    let n   := length_only (record + 4);
+    let _   := ensure (n = end - 4) "Wrong worker message length.\n";
+    match n with
+      | 0 -> literal "missing"
+      | _ when 64 < n -> (
+        let id   := label_field cases (slice record 4 68) false 0;
+        let data := slice record 68 end;
+        append (literal "checked ") (digits (image_label cases id data))
+      )
+      | _             -> fail "Incomplete image sent to worker.\n"
+  )
+
+let check_selection : u32 -> u32 -> u32 -> u32 -> u32 :=
+  | driver dir unit id -> (
+    let _ := save (under dir "observed.lyr") unit;
+    let _ := prints driver dir "\tcheck\t--dependent\tobserved.lyr" "";
+    selection_controls driver dir unit id
+  )
 
 let selection_controls : u32 -> u32 -> u32 -> u32 -> u32 :=
   | driver dir unit id -> (
     let args := "\tcheck\t--dependent\tobserved.lyr";
     match id with
       | 0  -> (
-        let _ := edit dir "observed.lyr" " = checked 0 := refl" " = missing := refl";
-        let _ := refuses driver dir args "error[E38]";
-        let a := "picked_0 : claim := points 0";
-        let b := "picked_0 : claim := skip";
-        let _ := reject_selection driver dir unit a b;
-        let x := "value_0 : frame nat := checked 0";
-        let y := "value_0 : frame nat := missing";
-        reject_selection driver dir unit x y
+        let _   := edit dir "observed.lyr" " = checked 0 := refl" " = missing := refl";
+        let _   := refuses driver dir args "error[E38]";
+        let a   := "picked_0 : claim := points 0";
+        let b   := "picked_0 : claim := skip";
+        let _   := reject_selection driver dir unit a b;
+        let x   := "value_0 : frame nat := checked 0";
+        let y   := "value_0 : frame nat := missing";
+        let _   := reject_selection driver dir unit x y;
+        let got := "received_0 : frame nat := checked 0";
+        let _   := reject_selection driver dir unit got
+          "received_0 : frame nat := missing";
+        let hit := "placed_0 : installation := (checked 0, 0)";
+        reject_selection driver dir unit hit "placed_0 : installation := (missing, 0)"
       )
-      // Both edits below preserve the miss. Only the digest is wrong.
+      // Preserve the miss but change either the chosen digest or the
+      // image produced by the fallback build.
       | 7  -> (
-        let a := "picked_0 : claim := points 0";
-        let b := "picked_0 : claim := points 1";
-        reject_selection driver dir unit a b
+        let a    := "picked_0 : claim := points 0";
+        let b    := "picked_0 : claim := points 1";
+        let _    := reject_selection driver dir unit a b;
+        let miss := "placed_0 : installation := (missing, 0)";
+        reject_selection driver dir unit miss "placed_0 : installation := (missing, 1)"
       )
       | 49 -> (
         let a := "picked_0 : claim := skip";

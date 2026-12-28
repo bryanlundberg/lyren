@@ -9,6 +9,7 @@ let product := new (key : u32, digest : u32, image : u32, name : bytes, id : u32
 let clients := new (
   work    : u32,
   driver  : u32,
+  monitor : u32,
   direct  : product,
   through : product,
   other   : product,
@@ -21,7 +22,7 @@ let packet    := new (bytes, bytes, u32)
 
 let admission := (
   | rejected
-  | complete (packet, u32, u32)
+  | complete (packet, u32)
 )
 
 let probe  := new (dir : u32, server : u32, cmd : u32, keys : u32, hash : bytes)
@@ -41,15 +42,16 @@ let main : u32 -> u32 :=
     let reader := match arg 4 with
       | 0 -> replay_driver tools work darwin source
       | _ -> under tools "lyr";
-    let cases  := references tools work reader darwin false;
-    let _      := selection_edges cases;
-    let _      := check_frames cases;
-    let _      := trials cases;
-    let _      := malformed cases;
-    let pair   := under work "equal";
-    let _      := system_call "mkdir\t" pair;
-    let shared := references tools pair reader darwin true;
-    let _      := masks shared "201" 0 0;
+    let monitor := install_monitor tools work darwin;
+    let cases   := references tools work reader monitor darwin false;
+    let _       := selection_edges cases;
+    let _       := check_frames cases;
+    let _       := trials cases;
+    let _       := malformed cases;
+    let pair    := under work "equal";
+    let _       := system_call "mkdir\t" pair;
+    let shared  := references tools pair reader monitor darwin true;
+    let _       := masks shared "201" 0 0;
     out (literal "Native inline cache replay passed.\n")
   )
 
@@ -77,14 +79,17 @@ let replay_driver : u32 -> u32 -> bool -> u32 -> u32 :=
   )
 
 let link_helper : u32 -> bool -> u32 -> u32 -> u32 :=
-  | tools darwin unit path -> (
-    let code := bind_unit tools "lyr-tools" unit;
+  | tools darwin unit path -> link_replay tools darwin "lyr-tools" unit path
+
+let link_replay : u32 -> bool -> bytes -> u32 -> u32 -> u32 :=
+  | tools darwin name unit path -> (
+    let code := bind_unit tools name unit;
     match darwin with
-      | false -> match program_through tools "lyr-tools" code with
+      | false -> match program_through tools name code with
         | given elf -> save_mode path elf 448
         | refused (program, why) -> (
-          let _ := refusal_line "lyr-tools" program why;
-          fail "Could not lower the replay helper through Coda.\n"
+          let _ := refusal_line name program why;
+          fail "Could not lower the replay program through Coda.\n"
         )
       | true  -> (
         let exe := run_filter (under tools "link") code;
@@ -94,8 +99,8 @@ let link_helper : u32 -> bool -> u32 -> u32 -> u32 :=
       )
   )
 
-let references : u32 -> u32 -> u32 -> bool -> bool -> clients :=
-  | tools work reader darwin shared -> (
+let references : u32 -> u32 -> u32 -> u32 -> bool -> bool -> clients :=
+  | tools work reader monitor darwin shared -> (
     let orig := copy_fixture work "packages" "orig";
     let _ := system_call "/bin/cp\t-R\tlyren/build/tests/writes/.\t" (under orig "app");
     let id := match shared with
@@ -114,7 +119,10 @@ let references : u32 -> u32 -> u32 -> bool -> bool -> clients :=
     let _     := check_labels a b;
     let _     := check_labels a c;
     let _     := check_labels b c;
-    clients (work := work, driver := reader, direct := a, through := b, other := c)
+    clients (
+      work   := work, driver := reader, monitor := monitor,
+      direct := a, through := b, other := c,
+    )
   )
 
 let hash_command : bool -> bytes :=
@@ -457,17 +465,16 @@ let masks : clients -> bytes -> u32 -> u32 -> u32 :=
 
 let compare : clients -> packet -> u32 -> u32 :=
   | cases plan id -> (
-    let clients (driver := driver, ..) := cases;
+    let clients (driver := driver, monitor := monitor, ..) := cases;
     let wire := encode cases plan 0 0 0 0;
     let (dir, report) := read_packet cases id wire;
-    let (rows, parts) := selection_input cases dir wire;
+    let trace := under dir "trace";
+    let seen  := run_packet cases monitor trace wire;
+    let _     := ensure (same report seen) "Different cache reports.\n";
+    let (rows, parts) := selection_input cases trace wire plan;
     let model := selection_model cases rows parts;
-    let proof := judgments cases (complete (plan, rows, parts)) dir report 0 0;
-    let unit  := append model proof;
-    let _     := save (under dir "observed.lyr") unit;
-    let args  := "\tcheck\t--dependent\tobserved.lyr";
-    let _     := prints driver dir args "";
-    selection_controls driver dir unit id
+    let proof := judgments cases (complete (plan, dir)) trace seen 0 0;
+    check_selection driver dir (append model proof) id
   )
 
 let malformed : clients -> u32 :=
@@ -531,7 +538,13 @@ let intact : u32 -> u32 -> bool :=
 let read_packet : clients -> u32 -> u32 -> (u32, u32) :=
   | cases id wire -> (
     let clients (work := work, driver := driver, ..) := cases;
-    let dir    := join work (digits id);
+    let dir := join work (digits id);
+    (dir, run_packet cases driver dir wire)
+  )
+
+let run_packet : clients -> u32 -> u32 -> u32 -> u32 :=
+  | cases driver dir wire -> (
+    let clients (work := work, ..) := cases;
     let orig   := under work "orig";
     let _      := system_call "/bin/cp\t-R\t" (cat orig (literal "\t") dir);
     let server := match arg 4 with
@@ -544,7 +557,7 @@ let read_packet : clients -> u32 -> u32 -> (u32, u32) :=
     let (_, report) := answered cli dir opts 0;
     let seen := file (under server "requests");
     let _    := ensure (same seen (expected_request cases)) "Wrong batch request.\n";
-    (dir, report)
+    report
   )
 
 let client_script : u32 -> u32 :=
@@ -576,7 +589,7 @@ let judgments : clients -> admission -> u32 -> u32 -> u32 -> u32 -> u32 :=
       let rhs := observe (item cases lane) dir row;
       let eq  := match plan with
         | rejected -> ensure (is rhs "missing") "Restored a malformed packet.\n"
-        | complete (rows, index, parts) -> (
+        | complete (rows, control) -> (
           let a    := claim_for cases rows lane 0;
           let b    := claim_for cases rows lane 1;
           let c    := claim_for cases rows lane 2;
@@ -588,7 +601,7 @@ let judgments : clients -> admission -> u32 -> u32 -> u32 -> u32 -> u32 :=
           let use := cat (literal "\nlet proof_") (digits lane) (literal " := certify");
           let ref := cat (literal " ") name (lf 0);
           let prior := cat fact use (append args ref);
-          append prior (selection_case cases index parts lane rhs)
+          append prior (selection_case cases dir control lane rhs)
         );
       append eq (judgments cases plan dir report (lane + 1) (end + 1))
     )

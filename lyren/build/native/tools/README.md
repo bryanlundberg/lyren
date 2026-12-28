@@ -332,6 +332,10 @@ equates stopping on the second claim with resolving the entire projection.
 `lookup_safe` identifies the first matching frame or excludes every match.
 `route_safe` connects both steps to the attached model. Equal labels in
 each column must stand for equal bytes and vice versa.
+Given the selected digest, the offered and received frames and the final
+report and file, `certify_install` relates them to the same lookup. A hit
+must install the selected image. A miss must install the clean build's
+image. The status distinguishes them even when the files are identical.
 
 The [comparison proof](../../../../tests/dependent/cache_comparison.lyr)
 models the four steps of `equal_words` on one 64-byte field. A zero
@@ -348,9 +352,10 @@ at the original addresses. `locate` places every byte in a word. Four
 full steps leave zero bytes.
 The [native replay](../../tests/cache_batch.md#compare-native-reads-with-the-proof)
 checks the addresses and values in a separate process, exercises the
-[parent selectors](../../cache_selection.lyr) directly and checks worker
-results independently. Record allocation, primitive copies and hardware
-loads remain assumptions of the proof.
+[parent selectors](../../cache_selection.lyr) directly and records the
+[worker exchange](../../tests/delivery_trace.lyr) in a private driver.
+Record allocation, primitive copies, hardware loads and faithful
+observations remain assumptions of the proof.
 
 The [index proof](../../../../tests/dependent/cache_index.lyr) starts
 with complete 64-byte actions whose total length fits a u32. The wrapping
