@@ -218,6 +218,7 @@ one first, and calls a function of its
 | Function | Instruction |
 | --- | --- |
 | `wide_sum`, `wide_difference`, `wide_product` | `add`, `sub`, `mul` |
+| `whole_product`, which gives four words | `mul` and `mul_high_u` |
 | `wide_quot`, `wide_rem` | `div_u`, `rem_u`, which trap at a divisor of 0 as the function does |
 | `wide_below`, `wide_same` | `lt_u`, `eq` |
 | `wide_and`, `wide_or`, `wide_xor` | `and`, `or`, `xor` |

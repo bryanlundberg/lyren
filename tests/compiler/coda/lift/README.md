@@ -79,9 +79,11 @@ Its lines come from a model in Python.
 become one instruction each in such a module, and twelve that do not. The suite counts
 the instructions that split a number of 64 bits and those that join one. The lines of
 `runs.txt` have a carry and none, counts from 0 to 72, and places up to the end of the
-value and past it. [quotients.lyr](programs/quotients.lyr) has the division, for which the
-lifter has to know a function through all that it calls. The last of seven functions
-differs in one number for the second quotient, so that one stays as it is.
+value and past it. [wholes.lyr](programs/wholes.lyr) has the product of 128 bits, which
+becomes a `mul` and a `mul_high_u`, and one in which a name differs.
+[quotients.lyr](programs/quotients.lyr) has the division, for which the lifter has to know
+a function through all that it calls. The last of seven functions differs in one number for
+the second quotient, so that one stays as it is.
 
 [reals.files](programs/reals.files) joins the runtime of generated programs with
 [reals.lyr](programs/reals.lyr), which computes the fifteen operations on
