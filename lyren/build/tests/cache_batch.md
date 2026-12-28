@@ -316,6 +316,23 @@ each run. Each client keeps its packet in `response` and its checked
 judgments in `observed.lyr` for inspection. For example, case 49 has a
 second claim whose body is damaged.
 
+The [window probe](window_trace.lyr) first compares 64 bytes at offsets
+one and three in the payloads of two records. Each record has 80 bytes
+in memory or 1,032 bytes in the file. For each of the four placements,
+change one byte at each position, then run an equal comparison. Require
+the two word loads at every visited position and stop on the first
+unequal word. A full comparison visits all sixteen pairs.
+
+`windows.bin` starts with the file boundary and gives both record handles
+before each group of 65 comparisons. Each comparison records source, slot,
+width and returned base for both windows, then offset and value for each
+load and finally a zero or one decision. All numbers are little-endian u32.
+The [replay](inline_windows.lyr) checks all 4,480 loads against independent
+byte reads on `octets`. The four equal comparisons also supply proof terms
+in `rr.lyr`, `rf.lyr`, `fr.lyr` and `ff.lyr` (resident or file, left then
+right). Each file fits a separate checker arena. A wrong word position or
+changed input byte must fail with E37.
+
 Before any request, a separate helper calls `valid_fields` directly on
 the 512 bytes in `fields`. The [probes](read_trace.lyr) record nine u32
 values per field in `scan.bin`. They give the cursor, remaining length,
@@ -405,7 +422,7 @@ unit() {
   bash .x/join.sh tests/compiler/memory.lyr lyren/build/native/records.lyr \
     .x/{native_host,build_steps,workspace,coda_tools}.lyr \
     lyren/build/cache_selection.lyr lyren/build/tests/{copies,inline}.lyr \
-    lyren/build/tests/inline_{words,index,reads,selection}.lyr |
+    lyren/build/tests/inline_{words,index,reads,selection,windows}.lyr |
     "$work/bind" | "$work/link"
 }
 if [ "$(uname)" = Darwin ]; then
@@ -420,6 +437,8 @@ else
   chmod 700 "$trial/test"
 fi
 "$trial/test" "$work/workspace-tools" "$trial" "$platform"
+test "$(wc -c <"$trial/windows.bin")" -eq 45236
+grep '^let pair_15 ' "$trial"/{rr,rf,fr,ff}.lyr
 grep '^let case_' "$trial"/frames/{frames,masks}.lyr
 tail -6 "$trial/frames/sizes.lyr"
 tail -34 "$trial/49/observed.lyr"
@@ -456,6 +475,7 @@ CGI
   done
   test "$(cat "$server/httpd.pid")" = "$pid"
   "$trial/test" "$work/workspace-tools" "$server/work" darwin "$server/cgi"
+  cmp "$trial/windows.bin" "$server/work/windows.bin"
   awk '$1 != "GET" || $2 != "/lyren-b0-v1/batch" || $3 != 200 {exit 1}
        END {if (NR != 518) exit 1}' "$server/requests.log"
 )

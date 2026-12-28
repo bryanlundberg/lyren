@@ -280,26 +280,22 @@ product with the key of the other.
 
 S0 programs and suites targeting B0 can read a [trusted store](shared_cache.md)
 with `--shared-cache DIR|URL` or also publish with `--write-shared-cache DIR|URL`.
-The local key and its sources stay here. Use `--batch-shared-cache URL build`
-for [grouped reads](shared_cache.md#batch-reads). For mixed targets the key and
-lowering share [captured source rows](shared_cache.md#one-source-capture-per-action).
+Use `--batch-shared-cache URL build` for [batch reads](shared_cache.md#batch-reads).
+Local keys and [sources](shared_cache.md#one-source-capture-per-action) stay local.
 
-After an S0 library edit a [linked program or suite](body_keys.lyr) can
-still reuse its product. Its own source, the plan, all tool identities and
-any full-dialect inputs must match exactly. The driver links the new source
-and expands suites. A [C0 pass](../compiler/body_key.lyr) checks the unit
-and follows calls from `main` with leaf inlining disabled. Only if the pass
-finds an unused body does the driver process the old source. The driver
-compares the bytes outside unreachable function bodies, including signatures
-and the bodies reached through other libraries. Inferred scalar results
-must also agree. An inferred composite result keeps the whole declaration.
+After an S0 library edit a [linked program or suite](body_keys.lyr) can reuse
+its product if its source, plan, tools and full-dialect inputs still match
+and only unused bodies changed. The driver links the new source and expands
+suites. A [C0 pass](../compiler/body_key.lyr) checks the unit and follows
+calls from `main` without leaf inlining. Only an unused body triggers a check
+of the old source. Bytes outside unreachable bodies must match, including
+signatures and bodies reached through other libraries. Inferred scalar results
+must agree. An inferred composite result keeps the whole declaration.
 Library products and dependent programs still require an exact match.
 
-Before reuse the driver checks the original key and product again under the
-lock. It leaves both files untouched, so another build after the same edit
-repeats the comparison. A successful comparison skips the shared lookup.
-See the [rebuild measurements][library-edits] and the
-[checks for shared reuse](shared_cache.md#what-a-cache-hit-must-establish).
+The driver rechecks the key and product under lock without changing them.
+The same edit repeats the comparison. Success skips the shared lookup. See
+[timings][library-edits] and [reuse checks](shared_cache.md#what-a-cache-hit-must-establish).
 
 [library-edits]: ../../.x/bench/workspace.md#rebuilds-after-library-edits
 

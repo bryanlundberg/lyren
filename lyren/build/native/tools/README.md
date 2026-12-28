@@ -335,10 +335,20 @@ The [comparison proof](../../../../tests/dependent/cache_comparison.lyr)
 models the four steps of `equal_words` on one 64-byte field. A zero
 wrapping difference at each word implies equality of all the bytes.
 Conversely, a valid field matches itself and equality preserves the match.
-This assumes the two windows load the designated bytes in order. The
-[native replay](../../tests/cache_batch.md#compare-native-reads-with-the-proof)
-exercises the [parent selectors](../../cache_selection.lyr) directly and
-checks worker results independently.
+The [window proof](../../../../tests/dependent/cache_windows.lyr) covers
+the address calculation. A resident record starts beyond both scratch
+slots. For a file read, `window_at` uses byte 16 on the left or 16,400 on
+the right. A second read confined to its slot preserves the first view.
+Given faithful 64-byte views and bases with room in a u32, `window_word`
+identifies the little-endian value at each group and word with its source.
+`compare_sources` equates each wrapping difference with the difference
+at the original addresses. `locate` places every byte in a word. Four
+full steps leave zero bytes.
+The [native replay](../../tests/cache_batch.md#compare-native-reads-with-the-proof)
+checks the addresses and values in a separate process, exercises the
+[parent selectors](../../cache_selection.lyr) directly and checks worker
+results independently. Record allocation, primitive copies and hardware
+loads remain assumptions of the proof.
 
 The [index proof](../../../../tests/dependent/cache_index.lyr) starts
 with complete 64-byte actions whose total length fits a u32. The wrapping

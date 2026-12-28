@@ -343,6 +343,14 @@ The [comparison proof](../../../tests/dependent/cache_comparison.lyr) covers
 the word arithmetic. The replay changes each of the 64 action bytes and each
 of the 64 digest bytes separately and checks that the next exact match wins.
 
+[inline_windows.lyr](inline_windows.lyr) builds a separate copy of the
+[record store](../native/records.lyr) with [probes](window_trace.lyr)
+on the window and word calls. It checks the exact load sequence for a
+match and every first differing byte on all four combinations of resident
+and file records. The [window proof](../../../tests/dependent/cache_windows.lyr)
+checks the returned bases and every word in the full comparisons. Neither
+the packaged driver nor the HTTP helpers contain the probes.
+
 The 61 packets cover six row orders and eight sets of damaged bodies,
 four duplicate cases, one unrelated key and eight more cases in which
 two actions share a digest. Six malformed packets separately require

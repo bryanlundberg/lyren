@@ -1,0 +1,256 @@
+// After cache_frames.lyr. For equal_data on a 64-byte field, window_at
+// returns either a scratch slot for a file read or a resident address.
+// Model a successful file copy as changing only its destination bytes.
+let memory := nat -> nat
+
+let window :=
+  | (store buf : memory) (src base : nat) : type 0 ->
+    ∀ (i : nat) -> i < 64 -> buf (base + i) = store (src + i)
+
+let left_base :=
+  | (base : nat) : type 0 -> (
+    | file     (base = 16)
+    | resident (32784 ≤ base)
+  )
+
+let outside_right :=
+  | (i : nat) : type 0 -> (
+    | earlier (i < 16400)
+    | later   (16464 ≤ i)
+  )
+
+let preserves :=
+  | (before after : memory) : type 0 ->
+    ∀ (i : nat) -> outside_right i -> after i = before i
+
+let disjoint := opaque
+  | (base : nat) (pos : left_base base) (i : nat) (ok : i < 64)
+    : outside_right (base + i) ->
+      elim (
+        | (p : left_base base) -> outside_right (base + i)
+      ) (
+        | (e : base = 16) -> earlier (at_most e + ok)
+      ) (| (h : 32784 ≤ base) -> later h) pos
+
+// A resident right operand performs no write and hence also preserves
+// every byte outside the right slot. The two resident views may overlap.
+let keep_left := opaque
+  | (store before after : memory) (src base : nat) (pos : left_base base)
+    (left : window store before src base) (copy : preserves before after)
+    : window store after src base ->
+      | (i : nat) (ok : i < 64) ->
+        chained (copy (base + i) (disjoint base pos i ok)) (left i ok)
+
+// Byte i is in group g, word w of that group and byte r of that word.
+let located :=
+  | (i g w r : nat) : type 0 -> (g < 4, (w < 4, (r < 4, 16 * g + 4 * w + r = i)))
+
+let group_bound := opaque
+  | (i : nat) (ok : i < 64) : quotient i 16 < 4 ->
+    otherwise (quotient i 16) 3 (
+      | (h : 3 < quotient i 16) -> 16 * h + quotient_most i 16 refl + ok
+    )
+
+let word_index_bound := opaque
+  | (i : nat) (ok : i < 16) : quotient i 4 < 4 ->
+    otherwise (quotient i 4) 3 (
+      | (h : 3 < quotient i 4) -> 4 * h + quotient_most i 4 refl + ok
+    )
+
+let word_remainder := opaque
+  | (i g j : nat) (where : 16 * g + j = i)
+    : 16 * g + 4 * quotient j 4 + remainder j 4 = i ->
+      chained (extended (parts j 4 refl) (16 * g)) where
+
+let locate_in := opaque
+  | (i g j : nat) (group : g < 4) (within : j < 16) (where : 16 * g + j = i)
+    : located i g (quotient j 4) (remainder j 4) -> (
+      group,
+      (
+        word_index_bound j within,
+        (remainder_below j 4 refl, word_remainder i g j where)
+      )
+    )
+
+let locate := opaque
+  | (i : nat) (ok : i < 64)
+    : located i (quotient i 16) (quotient (remainder i 16) 4) (
+      remainder (remainder i 16) 4
+    ) ->
+      locate_in i (quotient i 16) (remainder i 16) (group_bound i ok) (
+        remainder_below i 16 refl
+      ) (parts i 16 refl)
+
+// equal_words advances by 16 and uses offsets 0, 4, 8, 12.
+let step_at :=
+  | (base g : nat) : nat -> add 32 base (16 * g)
+
+let word_at :=
+  | (base g w : nat) : nat -> add 32 (step_at base g) (4 * w)
+
+let step_exact := opaque
+  | (base g : nat) (ok : base + 16 * g < two 32)
+    : means (step_at base g) (base + 16 * g) 0 ->
+      exact_add 32 (itself base) (itself (16 * g)) ok
+
+let advanced_step := opaque
+  | (base g : nat) (ok : base + 16 * g + 16 < two 32)
+    : add 32 (step_at base g) 16 = base + 16 * g + 16 ->
+      meaning (exact_add 32 (step_exact base g ok) (itself 16) ok)
+
+let step_next := opaque
+  | (base g : nat) (cap : base + 64 < two 32) (group : g < 4)
+    : add 32 (step_at base g) 16 = step_at base (g + 1) ->
+      agreed (advanced_step base g (16 * group + cap)) (
+        meaning (step_exact base (g + 1) (16 * group + cap))
+      )
+
+// The remaining length reaches zero after the fourth successful
+// step, so equal_chunk sees no residual bytes on this path.
+let drop_group := opaque
+  | (g n : nat) (group : g < 4) (state : 16 * g + n = 64) : sub 32 n 16 + 16 = n ->
+    remaining 16 n (16 * group + at_least state) (at_most state)
+
+let remaining_step := opaque
+  | (g n : nat) (group : g < 4) (state : 16 * g + n = 64)
+    : (16 ≤ n, 16 * (g + 1) + sub 32 n 16 = 64) -> (
+      16 * group + at_least state,
+      chained (extended (drop_group g n group state) (16 * g)) state
+    )
+
+let no_tail := opaque
+  | (n : nat) (state : 16 * 4 + n = 64) : n = 0 -> same_number n 0 (at_most state) refl
+
+let word_inside := opaque
+  | (g w : nat) (group : g < 4) (word : w < 4) : 16 * g + 4 * w + 4 ≤ 64 ->
+    16 * group + 4 * word
+
+let word_position := opaque
+  | (base g w : nat) (cap : base + 64 < two 32) (group : g < 4) (word : w < 4)
+    : word_at base g w = base + 16 * g + 4 * w ->
+      meaning (
+        exact_add 32 (
+          step_exact base g (16 * group + cap)
+        ) (itself (4 * w)) (word_inside g w group word + cap)
+      )
+
+let four_bytes :=
+  | (a b c d : nat) : octets -> (a, (b, (c, d)))
+
+let bytes_at :=
+  | (m : memory) (at : nat) : octets ->
+    four_bytes (m at) (m (at + 1)) (m (at + 2)) (m (at + 3))
+
+let word_copy := opaque
+  | (store buf : memory) (src base pos : nat) (view : window store buf src base)
+    (ok : pos + 4 ≤ 64) : bytes_at buf (base + pos) = bytes_at store (src + pos) ->
+      | i -> four_bytes (view pos ok i) (view (pos + 1) ok i) (
+        view (pos + 2) ok i
+      ) (view (pos + 3) ok i)
+
+let loaded_at := opaque
+  | (m : memory) (i j : nat) (eq : i = j)
+    : little (bytes_at m i) = little (bytes_at m j) ->
+      | t -> little (bytes_at m (eq t))
+
+let same_value := opaque
+  | (x y : octets) (eq : x = y) : little x = little y -> (| i -> little (eq i))
+
+let window_word := opaque
+  | (store buf : memory) (src base g w : nat) (view : window store buf src base)
+    (cap : base + 64 < two 32) (group : g < 4) (word : w < 4)
+    : little (bytes_at buf (word_at base g w))
+      = little (bytes_at store (src + 16 * g + 4 * w)) ->
+        chained (
+          loaded_at buf (word_at base g w) (base + 16 * g + 4 * w) (
+            word_position base g w cap group word
+          )
+        ) (
+          same_value (bytes_at buf (base + 16 * g + 4 * w)) (
+            bytes_at store (src + 16 * g + 4 * w)
+          ) (
+            word_copy store buf src base (16 * g + 4 * w) view (
+              word_inside g w group word
+            )
+          )
+        )
+
+// Check the observed branch against file_start. The comparison must
+// take its address from the returned window, including the direct case.
+let resident_view :=
+  | (bound src base : nat) : type 0 -> (src + 64 ≤ bound, (32784 ≤ src, base = src))
+
+let returned :=
+  | (bound src slot base : nat) : type 0 -> (
+    | direct (resident_view bound src base)
+    | copied (bound ≤ src, base = slot)
+  )
+
+let left_slot := opaque
+  | (bound src base : nat) (route : returned bound src 16 base) : left_base base ->
+    elim (| (r : returned bound src 16 base) -> left_base base) (
+      | (d : resident_view bound src base) -> resident (d.1.0 + at_least d.1.1)
+    ) (| (c : (bound ≤ src, base = 16)) -> file c.1) route
+
+let left_word := opaque
+  | (store before after : memory) (bound src base g w : nat)
+    (route : returned bound src 16 base) (view : window store before src base)
+    (copy : preserves before after) (cap : base + 64 < two 32) (group : g < 4)
+    (word : w < 4)
+    : little (bytes_at after (word_at base g w))
+      = little (bytes_at store (src + 16 * g + 4 * w)) ->
+        window_word store after src base g w (
+          keep_left store before after src base (
+            left_slot bound src base route
+          ) view copy
+        ) cap group word
+
+// The same wrapping subtraction as word_match in cache_comparison.lyr.
+// The second copy may change the buffer between the two window calls.
+let compare_at :=
+  | (m : memory) (i j : nat) : nat ->
+    sub 32 (little (bytes_at m i)) (little (bytes_at m j))
+
+let same_difference_at := opaque
+  | {x a : nat} (p : x = a) {y b : nat} (q : y = b) : sub 32 x y = sub 32 a b ->
+    | i -> sub 32 (p i) (q i)
+
+let compare_sources := opaque
+  | (store before after : memory) (bound x y a b g w : nat)
+    (route : returned bound x 16 a) (left : window store before x a)
+    (copy : preserves before after) (right : window store after y b)
+    (first : a + 64 < two 32) (second : b + 64 < two 32) (group : g < 4) (word : w < 4)
+    : compare_at after (word_at a g w) (word_at b g w)
+      = compare_at store (x + 16 * g + 4 * w) (y + 16 * g + 4 * w) ->
+        same_difference_at (
+          left_word store before after bound x a g w route left copy first group word
+        ) (window_word store after y b g w right second group word)
+
+let observed_window :=
+  | (h offset bound expected src slot n base : nat) (address : src = h + 4 + offset)
+    (dest : slot = expected) (size : n = 64) (route : returned bound src slot base)
+    (ok : base + 64 < two 32) : nat -> base
+
+let location :=
+  | (g w base ptr : nat) : type 0 -> ptr = base + 16 * g + 4 * w
+
+let checked_address := opaque
+  | (g w base ptr : nat) (ok : base + 64 < two 32) (group : g < 4) (word : w < 4)
+    (pos : location g w base ptr) : ptr = word_at base g w ->
+      agreed pos (word_position base g w ok group word)
+
+let observed_pair := opaque
+  | (g w a b i x j y : nat) (bytes : octets) (valid : valid_bytes bytes) (group : g < 4)
+    (word : w < 4) (left : a + 64 < two 32) (right : b + 64 < two 32)
+    (first : location g w a i) (second : location g w b j) (read_x : little bytes = x)
+    (read_y : little bytes = y)
+    : (
+      i = word_at a g w,
+      (j = word_at b g w, (bytes_of x = bytes, bytes_of y = bytes))
+    ) -> (
+      checked_address g w a i left group word first,
+      (
+        checked_address g w b j right group word second,
+        (recover bytes valid x read_x, recover bytes valid y read_y)
+      )
+    )

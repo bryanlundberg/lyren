@@ -1,0 +1,73 @@
+// Private executable joined with records.lyr. The wrappers log only
+// calls from equal_data and equal_words. Each event is little-endian.
+let env.core.bool.(false, true)
+let env.core.num.(u32)
+let env.s0.mem.(alloc, bytes, get, put)
+
+let main : u32 -> u32 :=
+  | _ -> (
+    let _ := initialize_store 0 1024;
+    let b := alloc 64;
+    let _ := read_all 0 b 0 64;
+    let _ := emit_word (file_start (scratch 0));
+    let _ := placement b 80   80;
+    let _ := placement b 80   1032;
+    let _ := placement b 1032 80;
+    placement b 1032 1032
+  )
+
+// Reserve full records on either side of the small_record cutoff.
+// Both queries start inside the payload, at different unaligned offsets.
+let placement : bytes -> u32 -> u32 -> u32 :=
+  | b x y -> (
+    let h := literal (alloc x);
+    let k := literal (alloc y);
+    let _ := emit_word h;
+    let _ := emit_word k;
+    let _ := write_store (h + 5) b 0 64;
+    differences b (h + 5) (k + 7) 0
+  )
+
+let differences : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b a dst i -> match i with
+    | 64 -> compare_once b a dst
+    | _  -> (
+      let x := get (b, i);
+      let _ := put (b, i, (x + 1) % 256);
+      let _ := compare_once b a dst;
+      let _ := put (b, i, x);
+      differences b a dst (i + 1)
+    )
+
+let compare_once : bytes -> u32 -> u32 -> u32 :=
+  | b a dst -> (
+    let _ := write_store dst b 0 64;
+    match equal_data a dst 64 with
+      | true  -> emit_word 1
+      | false -> emit_word 0
+  )
+
+let trace_window : u32 -> u32 -> u32 -> u32 :=
+  | src slot n -> (
+    let base := window_at src slot n;
+    let _    := emit_word src;
+    let _    := emit_word slot;
+    let _    := emit_word n;
+    let _    := emit_word base;
+    base
+  )
+
+let trace_load : bytes -> u32 -> u32 :=
+  | b at -> (
+    let x := load_word b at;
+    let _ := emit_word at;
+    let _ := emit_word x;
+    x
+  )
+
+let emit_word : u32 -> u32 :=
+  | n -> (
+    let data := alloc 4;
+    let _    := store_word data 0 n;
+    write_all 1 data 0 4
+  )

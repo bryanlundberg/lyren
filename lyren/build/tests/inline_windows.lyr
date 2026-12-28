@@ -1,0 +1,210 @@
+// Replay equal_data on 64-byte fields in a separate native process.
+// Keep both transport helpers uninstrumented.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(alloc, bytes, get, put, size)
+
+let verify_windows : u32 -> u32 -> bool -> u32 :=
+  | tools work darwin -> (
+    let exe   := under work "windows";
+    let _     := link_helper tools darwin (window_source work) exe;
+    let input := under work "octets";
+    let seed  := alloc 64;
+    let _     := window_seed seed 0;
+    let _     := save input (literal seed);
+    let reply := must_run exe input work;
+    let _     := save (under work "windows.bin") reply;
+    let trace := buffer reply;
+    let _     := ensure (4 < size trace) "Missing record boundary.\n";
+    let check := under tools "lyr";
+    let model := window_model 0;
+    let ctx   := windows (trace, seed, work, check, model);
+    let a     := verify_placement ctx 4 "rr.lyr" true  true;
+    let b     := verify_placement ctx a "rf.lyr" true  false;
+    let c     := verify_placement ctx b "fr.lyr" false true;
+    let end   := verify_placement ctx c "ff.lyr" false false;
+    ensure (end + 1 = size trace) "Extra window trace events.\n"
+  )
+
+let windows := new (bytes, bytes, u32, u32, u32)
+
+// Replace only the function names. Preserve the address expressions,
+// subtraction, guards and recursion from the original record store.
+let window_source : u32 -> u32 :=
+  | work -> (
+    let hooks := literal "lyren/build/tests/window_trace.lyr";
+    let unit  := unit_text (append (process_sources 0) hooks);
+    let leaf  := "windows.lyr";
+    let path  := under work leaf;
+    let _     := save path unit;
+    let _     := edit work leaf ":= window_at a" ":= trace_window a";
+    let _     := edit work leaf ":= window_at b" ":= trace_window b";
+    let _     := watch_loads work leaf 4;
+    file path
+  )
+
+let watch_loads : u32 -> bytes -> u32 -> u32 :=
+  | work leaf count -> match count with
+    | 0 -> 0
+    | _ -> (
+      let _ := edit work leaf "0 < load_word a" "0 < trace_load a";
+      let _ := edit work leaf "- load_word b"   "- trace_load b";
+      watch_loads work leaf (count - 1)
+    )
+
+let window_seed : bytes -> u32 -> u32 :=
+  | b i -> match i with
+    | 64 -> 0
+    | _  -> (
+      let _ := put (b, i, (20 + 37 * i) % 256);
+      window_seed b (i + 1)
+    )
+
+let window_model : u32 -> u32 :=
+  | _ -> (
+    let nums   := file (literal "lyren/std/proof/numbers.lyr");
+    let words  := file (literal "lyren/std/proof/words.lyr");
+    let frames := file (literal "tests/dependent/cache_frames.lyr");
+    let spec   := file (literal "tests/dependent/cache_windows.lyr");
+    append (cat nums words frames) spec
+  )
+
+// Each placement starts with the two record handles. A comparison
+// has two four-word window calls, pairs of (offset, value) for each
+// operand, then the actual decision. EOF follows the fourth placement.
+let verify_placement : windows -> u32 -> bytes -> bool -> bool -> u32 :=
+  | ctx at leaf left right -> (
+    let windows (t, seed, ..) := ctx;
+    let _   := ensure (at + 8 < size t) "Missing record handles.\n";
+    let x   := load_word t at + 5;
+    let y   := load_word t (at + 4) + 7;
+    let _   := check_storage t x left;
+    let _   := check_storage t y right;
+    let pos := check_differences t seed x y (at + 8) 0;
+    let end := check_comparison t seed x y pos 64;
+    let _   := prove_placement ctx at pos leaf;
+    end
+  )
+
+let check_storage : bytes -> u32 -> bool -> u32 :=
+  | t src resident -> (
+    let actual := src < load_word t 0;
+    ensure (agrees actual resident) "Unexpected record storage.\n"
+  )
+
+let check_differences : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | t seed x y at i -> match i with
+    | 64 -> at
+    | _  -> (
+      let next := check_comparison t seed x y at i;
+      check_differences t seed x y next (i + 1)
+    )
+
+let check_comparison : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | t seed x y at diff -> (
+    let (count, result) := match diff with
+      | 64 -> (16, 1)
+      | _  -> (diff / 4 + 1, 0);
+    let end := at + 32 + 16 * count;
+    let _   := ensure (end + 4 < size t) "Incomplete comparison trace.\n";
+    let a   := check_window t at x 16;
+    let b   := check_window t (at + 16) y 16400;
+    let _   := check_loads t seed a b (at + 32) diff (count * 4) 0;
+    let _   := ensure (load_word t end = result) "Wrong comparison decision.\n";
+    end + 4
+  )
+
+let check_window : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | t at src slot -> (
+    let base := match src < load_word t 0 with
+      | true  -> src
+      | false -> slot;
+    let _ := ensure (load_word t at = src) "Wrong window source.\n";
+    let _ := ensure (load_word t (at + 4)  = slot) "Wrong window slot.\n";
+    let _ := ensure (load_word t (at + 8)  = 64)   "Wrong window length.\n";
+    let _ := ensure (load_word t (at + 12) = base) "Wrong window base.\n";
+    base
+  )
+
+let check_loads : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | t seed a b at diff end i -> match end - i with
+    | 0 -> 0
+    | _ -> (
+      let _ := check_load t at (a + i) (expected_load seed i 64);
+      let _ := check_load t (at + 8) (b + i) (expected_load seed i diff);
+      check_loads t seed a b (at + 16) diff end (i + 4)
+    )
+
+let check_load : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | t at addr value -> (
+    let _ := ensure (load_word t at = addr) "Wrong comparison offset.\n";
+    ensure (load_word t (at + 4) = value) "Wrong comparison word.\n"
+  )
+
+// Use byte reads on the input, independently of both scratch windows.
+let expected_load : bytes -> u32 -> u32 -> u32 :=
+  | seed i diff -> (
+    let a := expected_byte seed i diff;
+    let b := expected_byte seed (i + 1) diff;
+    let c := expected_byte seed (i + 2) diff;
+    let d := expected_byte seed (i + 3) diff;
+    a + 256 * b + 65536 * c + 16777216 * d
+  )
+
+let expected_byte : bytes -> u32 -> u32 -> u32 :=
+  | seed i diff -> match i = diff with
+    | true  -> (get (seed, i) + 1) % 256
+    | false -> get (seed, i)
+
+// The equal comparison visits all sixteen word pairs. Keep placements
+// in separate checker units to fit the dependent checker's arena.
+let prove_placement : windows -> u32 -> u32 -> bytes -> u32 :=
+  | ctx at pos leaf -> (
+    let windows (t, seed, work, driver, model) := ctx;
+    let a    := window_term t at pos "\nlet lhs := observed_window" " 1" " 16";
+    let rhs  := "\nlet rhs := observed_window";
+    let b    := window_term t (at + 4) (pos + 16) rhs " 3" " 16400";
+    let body := pair_terms t seed (pos + 32) 0;
+    let unit := append model (cat a b body);
+    let path := under work leaf;
+    let _    := save path unit;
+    let args := append (literal "\tcheck\t--dependent\t") (literal leaf);
+    let _    := prints (append driver args) work "" "";
+    placement_controls (append driver args) work leaf unit
+  )
+
+let placement_controls : u32 -> u32 -> bytes -> u32 -> u32 :=
+  | cmd work leaf unit -> (
+    let path := under work leaf;
+    let _    := edit work leaf "observed_pair 0 0" "observed_pair 0 1";
+    let _    := refuses cmd work "" "error[E37]";
+    let _    := save path unit;
+    let _    := edit work leaf "(20, (57," "(21, (57,";
+    let _    := refuses cmd work "" "error[E37]";
+    save path unit
+  )
+
+let window_term : bytes -> u32 -> u32 -> bytes -> bytes -> bytes -> u32 :=
+  | t at pos name off slot -> (
+    let h      := cat (literal name) (trace_words t at 1) (literal off);
+    let d      := cat (trace_words t 0 1) (literal slot) (trace_words t pos 4);
+    let branch := match load_word t pos < load_word t 0 with
+      | true  -> "(direct (refl, (refl, refl)))"
+      | false -> "(copied (refl, refl))";
+    let laws := cat (literal " refl refl refl ") (literal branch) (literal " refl\n");
+    cat h d laws
+  )
+
+let pair_terms : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | t seed at i -> match i with
+    | 16 -> 0
+    | _  -> (
+      let name := cat (literal "\nlet pair_") (digits i) (literal " := observed_pair ");
+      let group := cat (digits (i / 4)) (literal " ") (digits (i % 4));
+      let call  := cat (literal " lhs rhs") (trace_words t at 4) (literal " ");
+      let data  := byte_tuple seed (4 * i) 3;
+      let ok    := literal " (refl, (refl, (refl, refl))) ";
+      let laws  := literal "refl refl refl refl refl refl refl refl\n";
+      let term  := cat (cat name group call) data (append ok laws);
+      append term (pair_terms t seed (at + 16) (i + 1))
+    )
