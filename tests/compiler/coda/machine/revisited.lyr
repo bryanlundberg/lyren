@@ -1,0 +1,83 @@
+// Rebuild the tables of each function from a checked module. Hold the
+// result to a fresh check and a separate price, with no old row to rely on.
+let env.memory := 7
+
+let env.core.num.(u32)
+let env.s0.mem.(alloc, bytes)
+let env.deps.coda.graph.places
+
+let env.deps.coda.graph.cells
+
+let env.deps.coda.graph.text
+
+let env.deps.coda.graph.reader
+
+let env.deps.coda.graph.imports
+
+let env.deps.coda.graph.code
+
+let env.deps.coda.graph.flow
+
+let env.deps.coda.graph.check
+
+let env.deps.coda.machine.prices
+
+let env.deps.coda.machine.revisit
+
+let main : u32 -> u32 :=
+  | _ -> (
+    let b := alloc places.extent;
+    let _ := reader.module b;
+    let _ := check.module b;
+    functions b (imports.stop b)
+  )
+
+let functions : bytes -> u32 -> u32 :=
+  | b at -> match at with
+    | _ when at = cells.load4 b places.code_end -> 0
+    | _ -> (
+      let next := check.function b at;
+      let (_, cost) := prices.function b prices.lowering at;
+      let values  := cells.load b places.value_count;
+      let count   := code.blocks b at |> cells.load b;
+      let reached := flow.order b 0;
+      let rows    := save b places.homes (4 * values) places.other_code;
+      let order   := save b places.blocks   (16 * count)   rows;
+      let _       := save b places.sequence (2  * reached) order;
+      let _       := cells.store b places.value_count 65535;
+      let _       := cells.store b places.at_function 65535;
+      let (after, paid) := revisit.function b at;
+      let _ := equal after next;
+      let _ := equal paid  cost;
+      let _ := equal (cells.load b places.at_function) (cells.load b at);
+      let _ := equal (cells.load b places.value_count) values;
+      let _ := compare b places.homes (4 * values) places.other_code;
+      let _ := compare b places.blocks   (16 * count)   rows;
+      let _ := compare b places.sequence (2  * reached) order;
+      functions b next
+    )
+
+// The other code space is free. Save every live cell there and invert it
+// in the working tables so even a zero or a missing parent has to be written.
+let save : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b at length to -> match length with
+    | 0 -> to
+    | _ -> (
+      let x := cells.load b at;
+      let _ := cells.store b to x;
+      let _ := cells.store b at (65535 - x);
+      save b (at + 2) (length - 2) (to + 2)
+    )
+
+let compare : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b at length from -> match length with
+    | 0 -> 0
+    | _ -> (
+      let _ := equal (cells.load b at) (cells.load b from);
+      compare b (at + 2) (length - 2) (from + 2)
+    )
+
+let equal : u32 -> u32 -> u32 :=
+  | got wanted -> match got with
+    | _ when got = wanted -> 0
+    | _                   -> text.stop "wrong lowering table or price"

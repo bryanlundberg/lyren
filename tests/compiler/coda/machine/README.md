@@ -13,6 +13,12 @@ suite: [kept](../graph/modules/kept.coda) has a loop whose two ways back
 give different inputs, and [full](../graph/modules/full.coda) returns its
 27 inputs in the opposite order.
 
+For each module [revisited.lyr](revisited.lyr) saves the tables from a fresh
+check and inverts every bit in their cells. The
+[walk before lowering](../../../../coda/machine/revisit.lyr) must restore the
+homes and types of the values, every block row and the order of the reachable
+blocks. It must also find the same end of the function and charge the same price.
+
 [spots.txt](spots.txt) states the spots of every value.
 
 ```text

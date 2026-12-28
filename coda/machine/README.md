@@ -259,6 +259,13 @@ does it, with the prices of [prices.lyr](prices.lyr) in thousands of units. It p
 module that it reads, and then for one function after the other. If the next one costs more
 than is left, it [stops in front of it](turns.lyr).
 
+Every run checks the whole module first. Its tables fit one function at a
+time. On the first run, [revisit.lyr](revisit.lyr) records block boundaries
+while pricing the function. It finds the dominators before numbering values,
+since the two walks share a field of each block. The checked cells give most
+result types directly. A later run reads the rows of names from the previous
+answer after checking the module, so it checks each function again as well.
+
 The answer of a lowerer for programs is then not the program but a *rest*, which starts with
 `[`. Run it again with the same module and this answer right behind it, until the answer is
 the program. That has the same bytes however many runs it took.

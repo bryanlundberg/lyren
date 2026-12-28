@@ -245,6 +245,12 @@ The [Wire v2 writer](../coda/graph/wire.md#the-way-back) packs short
 operand numbers with their opcode. [Suite 86](../tests/compiler/coda/wire/sink.txt)
 checks the bytes and the refusals at the end of the section store.
 
+After the whole module passes verification, the [lowerer](../coda/machine/revisit.lyr)
+records block boundaries while pricing each function and restores value types
+from its checked instructions. A run that reads a previous answer checks each
+function again. [Suite 55](../tests/compiler/coda/machine/README.md#spots)
+compares the restored tables and cost with a separate check and price.
+
 The [allocator](../coda/machine/needs.lyr) looks for uses from above only
 among values numbered before the last block.
 [Suite 55](../tests/compiler/coda/machine/README.md#wrong-allocators) checks

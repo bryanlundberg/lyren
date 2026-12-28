@@ -1,0 +1,95 @@
+// Tables for lowering a function of a module that has passed check.module.
+// Only the rows for one function at a time fit in the store.
+let env.core.num.(u32)
+let env.s0.mem.(bytes, get)
+let env.package.graph.places
+
+let env.package.graph.cells
+
+let env.package.graph.names
+
+let env.package.graph.code
+
+let env.package.graph.words
+
+let env.package.graph.homes
+
+let env.package.graph.flow
+
+let env.package.graph.sight
+
+let env.package.graph.check
+
+let env.package.machine.tables
+
+let env.package.machine.prices
+
+// Return the place after the function and its cost. On a later run rest.take
+// has read the rows of names from the input since the check. Check again then.
+let {pub} function : bytes -> u32 -> (u32, u32) :=
+  | b at -> match cells.load4 b tables.code_size with
+    | 0 -> (
+      let _ := cells.store b places.at_function (cells.load b at);
+      let (next, cost) := prices.survey b at;
+      let count := code.blocks b at |> cells.load b;
+      let _     := flow.analyse b count;
+      let total := blocks b 0 count 0;
+      let _     := cells.store b places.value_count total;
+      let _     := match check.refused b with
+        | 0 -> 0
+        | _ -> check.stop_at b;
+      (next, cost)
+    )
+    | _ -> (
+      let next := check.function b at;
+      let (_, cost) := prices.function b prices.lowering at;
+      (next, cost)
+    )
+
+// Number even the unreachable blocks, after analyse has finished using
+// first_value for its own work.
+let blocks : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b n count v -> match n with
+    | _ when n = count -> v
+    | _ -> (
+      let at    := flow.start b n;
+      let _     := flow.set_first_value b n v;
+      let first := sight.define_list b n at v;
+      body b n (code.after_list b at) (flow.ending b n) first
+        |> blocks b (n + 1) count
+    )
+
+let body : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b n from stop v -> (
+    let (at, w) := fixed b n from v;
+    match at with
+      | _ when at = stop -> w
+      | _                -> other b n at w |> body b n (code.after b at) stop
+  )
+
+// The verifier left the types in the instruction cells. As in graph/stand.lyr,
+// a fixed length and a known gift suffice to restore the home of each value.
+let fixed : bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | b n at v -> (
+    let cell   := cells.load b at;
+    let length := code.length_of b cell;
+    let type   := get (b, places.gifts + cell % 1024);
+    match type with
+      | _ when length = 0            -> (at, v)
+      | _ when type = words.no_value -> fixed b n (at + length) v
+      | _ when type < words.no_value -> (
+        let _ := homes.set b v n type;
+        fixed b n (at + length) (v + 1)
+      )
+      | _                            -> (at, v)
+  )
+
+// A direct call gives the whole list of results of its callee. Leave the
+// less common forms, including calls through a reference, to the verifier.
+let other : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b n at v -> match code.operation b at with
+    | 21 -> (
+      let list := cells.load b (at + 2) |> names.code b |> code.results b;
+      sight.define_list b n list v
+    )
+    | _  -> check.instruction b n at v
