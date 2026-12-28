@@ -14,7 +14,7 @@ let lower_match : bytes -> bytes -> bytes -> u32 -> bool -> u32 -> (u32, u32) :=
     let arms    := first_child b (next_sibling b subject);
     let subj_ty := coda_node_type b e subject;
     let res_ty  := coda_node_type b e node;
-    let (svs, _) := lower_expr b e f subject false;
+    let (svs, _) := coda_lower_subject b e f subject;
     match true with
       | _ when elaborate_failed e            -> (0, 0)
       | _ when ir_blk_ended f (ir_cur_blk f) -> (0, 0)
@@ -32,8 +32,9 @@ let lower_match : bytes -> bytes -> bytes -> u32 -> bool -> u32 -> (u32, u32) :=
           );
         let prev    := dr_match_begin b e f arms subj_ty at;
         let reached := match coda_can_switch b e subj_ty arms with
-          | true  -> lower_match_switch b e f subj_ty svs arms join_blk tail at
-          | false -> lower_match_seq    b e f subj_ty svs arms join_blk tail at;
+          | true  ->
+            lower_match_switch b e f subject subj_ty svs arms join_blk tail at
+          | false -> lower_match_seq b e f subject subj_ty svs arms join_blk tail at;
         let _ := dr_match_end f prev;
         match tail with
           | true  -> (0, 0)
@@ -119,8 +120,8 @@ let coda_arm_guard : bytes -> u32 -> u32 :=
   )
 
 let lower_match_switch :
-  bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> bool -> u32 -> bool :=
-  | b e f subj_ty svs arms join_blk tail at -> (
+  bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> bool -> u32 -> bool :=
+  | b e f subject subj_ty svs arms join_blk tail at -> (
     let st   := coda_unloan e subj_ty;
     let base := load_word f ir_scratch_top_off;
     let (raw, def_arm) := coda_collect_cases b e f base st arms 0 at;
@@ -147,9 +148,7 @@ let lower_match_switch :
             false
           )
           | _ -> (
-            let owns := dr_match_enter_arm f;
-            let _    := dr_bind_pattern_with b e f (first_child b def_arm)
-              st svs owns at;
+            let _ := coda_bind_arm b e f subject (first_child b def_arm) st svs at;
             coda_lower_arm_body b e f (clause_body b def_arm) join_blk tail
           );
         coda_either r1 r2
@@ -241,8 +240,8 @@ let coda_emit_switch_arms :
 
 // Sequential arm lowering for guarded, i64/u64, tuple/record, and nested matches.
 let lower_match_seq :
-  bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> bool -> u32 -> bool :=
-  | b e f subj_ty svs arm join_blk tail at -> match arm with
+  bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> bool -> u32 -> bool :=
+  | b e f subject subj_ty svs arm join_blk tail at -> match arm with
     | 0 -> (
       let _ := ir_end_trap f;
       false
@@ -256,13 +255,11 @@ let lower_match_seq :
       match true with
         | _ when plain -> match guard with
           | 0 -> (
-            let owns := dr_match_enter_arm f;
-            let _    := dr_bind_pattern_with b e f pat subj_ty svs owns at;
+            let _ := coda_bind_arm b e f subject pat subj_ty svs at;
             coda_lower_arm_body b e f body join_blk tail
           )
           | _ -> (
-            let owns     := dr_match_enter_arm f;
-            let _        := dr_bind_pattern_with b e f pat subj_ty svs owns at;
+            let _        := coda_bind_arm b e f subject pat subj_ty svs at;
             let gv       := lower_scalar b e f (first_child b guard) at;
             let body_blk := ir_new_block e f 0 0 at;
             let next_blk := ir_new_block e f 0 0 at;
@@ -272,7 +269,7 @@ let lower_match_seq :
             let _        := ir_enter_block f body_blk;
             let r1       := coda_lower_arm_body b e f body join_blk tail;
             let _        := ir_enter_block f next_blk;
-            let r2       := lower_match_seq b e f subj_ty svs (next_sibling b arm)
+            let r2 := lower_match_seq b e f subject subj_ty svs (next_sibling b arm)
               join_blk tail at;
             coda_either r1 r2
           )
@@ -284,8 +281,7 @@ let lower_match_seq :
           let _        := ir_push_case e f 0 next_blk 0 0 at;
           let _        := ir_end_switch f tv cstart 1 pass_blk 0 0;
           let _        := ir_enter_block f pass_blk;
-          let owns     := dr_match_enter_arm f;
-          let _        := dr_bind_pattern_with b e f pat subj_ty svs owns at;
+          let _        := coda_bind_arm b e f subject pat subj_ty svs at;
           let r1       := match guard with
             | 0 -> coda_lower_arm_body b e f body join_blk tail
             | _ -> (
@@ -298,7 +294,7 @@ let lower_match_seq :
               coda_lower_arm_body b e f body join_blk tail
             );
           let _  := ir_enter_block f next_blk;
-          let r2 := lower_match_seq b e f subj_ty svs (next_sibling b arm)
+          let r2 := lower_match_seq b e f subject subj_ty svs (next_sibling b arm)
             join_blk tail at;
           coda_either r1 r2
         )

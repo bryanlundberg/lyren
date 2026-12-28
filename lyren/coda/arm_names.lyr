@@ -1,0 +1,92 @@
+// What the names of an arm stand for beside the words of the subject.
+//
+// A function with several clauses is one clause here, whose body is a match, see
+// lyren/elaborate/arms.lyr. Where only guards choose among clauses, the subject is the
+// first input with a name, or a tuple of those whose names differ. The value of such a
+// subject is a copy in the frame, or what stands in a place. But a loan moves to the name
+// in the arm, so that name has to mean what the input means: the place that it can write,
+// and memory that is still there behind a tail call.
+let env.core.bool.(false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes)
+
+// The words of a subject. Those of a loan are in the row of the input already, unless it
+// is the address of a place, whose contents the patterns may test.
+let coda_lower_subject : bytes -> bytes -> bytes -> u32 -> (u32, u32) :=
+  | b e f subject -> match coda_lent_input b e f subject with
+    | lends_nothing      -> lower_expr b e f subject false
+    | lends_place _      -> lower_expr b e f subject false
+    | lends_words binder -> ir_lookup_node f binder
+
+// Bind the names of an arm to the words of the subject, or to the inputs that lend them.
+let coda_bind_arm :
+  bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b e f subject pat subj_ty svs at -> (
+    let owns := dr_match_enter_arm f;
+    let _    := dr_bind_pattern_with b e f pat subj_ty svs owns at;
+    coda_pass_loans b e f subject pat
+  )
+
+// Each part of a tuple goes to the part of the pattern in its place.
+let coda_pass_loans : bytes -> bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b e f subject pat -> match coda_lent_input b e f subject with
+    | lends_place binder -> coda_pass_loan b e f binder fr_flag_mut_param pat
+    | lends_words binder -> coda_pass_loan b e f binder fr_flag_borrowed  pat
+    | lends_nothing -> (
+      let given := unwrapped b subject;
+      let (head, held) := pattern_parts b pat;
+      match true with
+        | _ when 0 < held -> 0
+        | _ when opposite (node_kind b given = tree_tuple) -> 0
+        | _ when opposite (node_kind b head = tree_tuple)  -> 0
+        | _ -> coda_pass_parts b e f (first_child b given) (first_child b head)
+    )
+
+let coda_pass_parts : bytes -> bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b e f part pat -> match true with
+    | _ when part = 0 -> 0
+    | _ when pat = 0  -> 0
+    | _ -> (
+      let _ := coda_pass_loans b e f part pat;
+      coda_pass_parts b e f (next_sibling b part) (next_sibling b pat)
+    )
+
+// The binder of an input of the function that lends, by what its words are.
+let lent_input := (
+  | lends_nothing
+  | lends_words u32
+  | lends_place u32
+)
+
+let coda_lent_input : bytes -> bytes -> bytes -> u32 -> lent_input :=
+  | b e f subject -> (
+    let given := unwrapped b subject;
+    match node_kind b given = tree_name with
+      | false -> lends_nothing
+      | true  -> match marked_meaning e given with
+        | means_declared _ -> lends_nothing
+        | means_prelude    -> lends_nothing
+        | means_nothing    -> lends_nothing
+        | means_local binder -> (
+          let flag := fr_get_bflag f binder;
+          match true with
+            | _ when flag = fr_flag_borrowed  -> lends_words binder
+            | _ when flag = fr_flag_mut_param -> lends_place binder
+            | _                               -> lends_nothing
+        )
+  )
+
+// A name takes the row and the flag of the input. Any other pattern looks into the value.
+let coda_pass_loan : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b e f binder flag pat -> (
+    let (head, held) := pattern_parts b pat;
+    match true with
+      | _ when 0 < held -> 0
+      | _ when opposite (node_kind b head = tree_name) -> 0
+      | _ when opposite (coda_binds_name b e head)     -> 0
+      | _ -> (
+        let (vs, vc) := ir_lookup_node f binder;
+        let _ := ir_bind_node f head vs vc;
+        fr_set_bflag f head flag
+      )
+  )

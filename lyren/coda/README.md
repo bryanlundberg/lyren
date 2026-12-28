@@ -490,6 +490,7 @@ Static literals need no `rt_str_alloc` or runtime stores. A
     multi-failure rows, `with attempt` / `with (attempt E)` / `let _ := with attempt;`,
     `x?`, and tagged-return calling/propagation conventions.
 28. [matches.lyr](matches.lyr) lowers patterns and `match` expressions.
+    [arm_names.lyr](arm_names.lyr) lets the name of a clause mean an input that lends.
     [match_cases.lyr](match_cases.lyr) merges the two halves of a switch
     in signed word order. Each half keeps the first arm of each key. On a
     tie across halves the earlier arm is on the left. Adjacent halves

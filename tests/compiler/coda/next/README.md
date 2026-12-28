@@ -192,8 +192,9 @@ Suite 75 tests [`next_coda`](../../../../lyren/coda/README.md) end-to-end.
    [provider_programs.txt](provider_programs.txt),
    [counter_programs.txt](counter_programs.txt),
    [payload_programs.txt](payload_programs.txt),
-   [payload_path_programs.txt](payload_path_programs.txt) and
-   [vec_programs.txt](vec_programs.txt) runs through
+   [payload_path_programs.txt](payload_path_programs.txt),
+   [vec_programs.txt](vec_programs.txt) and
+   [clause_programs.txt](clause_programs.txt) runs through
    `next_coda` Program mode (`P`), `//coda/graph:verify`, `//coda/graph:optimize` (`all`),
    `//coda/graph:verify`, `//coda/graph:compile_wasi`, and `//coda/targets:x64_linux`,
    executes natively, and compares exact stdout, stderr and exit status against the
@@ -277,6 +278,13 @@ Suite 75 tests [`next_coda`](../../../../lyren/coda/README.md) end-to-end.
    also behind a pipe, and fails in one. `parts_turns` cuts vecs whose items own a
    box or a vec. Its 20,000 turns in one page notice an item that is not dropped,
    and one that is dropped though it stays.
+   [clause_programs.txt](clause_programs.txt) has functions with several clauses whose
+   inputs are loans. A guard makes the first of these the subject of a match. Clauses
+   write through the place in `clause_places`, `clause_literals` and `clause_uses`, and
+   the caller sees it. `clause_loops` lends arrays in tail calls, which refuse as a
+   recursion if they are none. `clause_swapped` gave 176 for 173 while a name meant the
+   copy in the subject. `clause_owners` replaces boxes behind a loan, also in 20,000
+   turns in one page, and `clause_copies` writes to copies beside what is lent.
    [frames.lyr](frames.lyr) runs 10,000,000 tail calls that pass an
    array and 1,000,000 that make a cell and an array, each in 64 bytes of room, and
    1,000,000 tail calls of a generic function over an array in 192. It gives a program one
