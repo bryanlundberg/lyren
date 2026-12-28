@@ -7,8 +7,12 @@ let env.core.num.(u32)
 let env.s0.mem.(bytes)
 let env.package.dependent.arena
 let env.package.dependent.arena.(failed, first, node, second, tag_of, third)
+let env.package.dependent.arithmetic.(constant)
+let env.package.dependent.check
 let env.package.dependent.kernel_calls.(bind_argument, verify_call)
 let env.package.dependent.substitution
+let env.package.dependent.syntax.(compare_nat)
+let env.package.dependent.terms
 let env.package.dependent.terms.(inserted_locals, typed)
 
 let {super} supplied : bytes -> u32 -> u32 -> u32 -> bool -> u32 :=
@@ -69,3 +73,59 @@ let collect : bytes -> u32 -> u32 -> u32 -> u32 :=
       | 92 -> collect b (first b head) (second b head) env
       | _  -> env
   )
+
+// Say why an implicit input got no value. If the type of the next argument names it, show
+// this type and the one of the argument. They clash if no number makes them one, as n + 1
+// and 0 (E37). Else other choices may fit, or nothing determines the input (E36).
+let {super} unfilled : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b env fn arg actual wanted -> (
+    let (domain, named) := partly_filled b env (second b fn) actual wanted false;
+    // An earlier failure keeps its own report.
+    let shown := match failed b with
+      | true  -> false
+      | false -> named;
+    match shown with
+      | false -> arena.reject_at b 36 arg
+      | true  -> match clash b domain actual with
+        | true  -> check.mismatch b arg actual domain 37
+        | false -> check.mismatch b arg actual domain 36
+  )
+
+// The type of the next explicit input with the values that are known, and whether it names
+// an implicit input without one.
+let partly_filled : bytes -> u32 -> u32 -> u32 -> u32 -> bool -> (u32, bool) :=
+  | b env ty actual wanted named -> match terms.implicit_input b ty with
+    | false -> (second b ty, named)
+    | true  -> (
+      let rest  := third b ty;
+      let value := terms.solution b env (first b ty) rest actual wanted;
+      match value with
+        | _ when failed b            -> (0, named)
+        | 0 when names_implicit b ty -> partly_filled b env rest actual wanted true
+        | 0 -> partly_filled b env rest actual wanted named
+        | _ -> (
+          let next := substitution.instance b ty value;
+          partly_filled b env next actual wanted named
+        )
+    )
+
+// A fresh input changes any type that mentions its own.
+let names_implicit : bytes -> u32 -> bool :=
+  | b ty -> (
+    let other := substitution.instance b ty (terms.fresh b);
+    let here  := second b (terms.explicit_after b (third b ty));
+    let there := second b (terms.explicit_after b other);
+    match substitution.convertible b here there with
+      | true  -> false
+      | false -> true
+  )
+
+// Whether two calls differ in a number for every value of what is open. A sum is at least
+// its constant term, so a smaller numeral never meets it.
+let clash : bytes -> u32 -> u32 -> bool :=
+  | b open actual -> match tag_of b actual with
+    | 10 when tag_of b open = 10 -> match clash b (second b open) (second b actual) with
+      | true  -> true
+      | false -> clash b (first b open) (first b actual)
+    | 2 -> compare_nat b (first b actual) (constant b open) 0 = 1
+    | _ -> false

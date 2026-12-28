@@ -1,9 +1,12 @@
-// Render the codomain of a function type with a row, as u32 / log or u32 / (log, io).
+// Render a function type or a function: its binder with the usage, and the row of the
+// codomain, as in (x @ 0 : a) -> u32 / (log, io).
 let env.core.num.(u32)
 let env.s0.io.(write)
 let env.s0.mem.(bytes, get)
-let env.package.dependent.arena.(first, second, tag_of, third)
-let env.package.dependent.display.(show_term, symbol)
+let env.package.dependent.arena.(
+  braces, first, load32, second, tag_of, third, zero_inferred
+)
+let env.package.dependent.display.(show_argument, show_id, show_term, symbol)
 
 let {super} show : bytes -> bytes -> u32 -> u32 -> u32 :=
   | b pool ty row -> (
@@ -18,16 +21,13 @@ let {super} show : bytes -> bytes -> u32 -> u32 -> u32 :=
       )
   )
 
-// A row belongs to the arrow in front of it, so a function type inside of a codomain or
-// a failure has parentheses.
+// An arrow and a row belong to the type next to them. So a function type in front of an
+// arrow or inside of a codomain has parentheses.
 let show_whole : bytes -> bytes -> u32 -> u32 :=
   | b pool ty -> match tag_of b ty with
-    | 11 -> (
-      let _ := write 40;
-      let _ := show_term b pool ty;
-      write 41
-    )
-    | _  -> show_term b pool ty
+    | 11 -> show_argument b pool ty
+    | 17 -> show_argument b pool ty
+    | _  -> show_term     b pool ty
 
 // Each entry follows those before it, as in the source.
 let show_effects : bytes -> bytes -> u32 -> u32 :=
@@ -43,7 +43,7 @@ let show_effects : bytes -> bytes -> u32 -> u32 :=
       | 0    -> 0
       | held -> (
         let _ := write 32;
-        show_whole b pool held
+        show_argument b pool held
       )
   )
 
@@ -57,4 +57,59 @@ let show_word : bytes -> u32 -> u32 -> u32 :=
         | 1 -> write c
         | _ -> 0;
       show_word pool (place + 1) number
+    )
+
+// An input prints as the source writes it: a type alone as in u32 -> b, a name with its
+// type as in (x : a) -> b, and an implicit input in braces. A function starts with a bar
+// and names each input, if only by _.
+let {super} show_binder : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b pool p kind -> (
+    let key := first b p;
+    let id  := third b key;
+    let _   := match kind with
+      | 12            -> symbol pool 6 2
+      | _ when id = 0 -> 0
+      | _             -> symbol pool 9 4;
+    let _ := match id with
+      | 0 when kind = 12 -> show_named   b pool key (second b p)
+      | 0                -> show_unnamed b pool key (second b p)
+      | _                -> show_named   b pool key (second b p);
+    let _ := symbol pool 18 4;
+    show_term b pool (third b p)
+  )
+
+let show_unnamed : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b pool key domain -> match braces b key with
+    | 1 -> (
+      let _ := write 123;
+      let _ := show_term b pool domain;
+      write 125
+    )
+    | _ -> show_whole b pool domain
+
+let show_named : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b pool key domain -> (
+    let implicit := braces b key;
+    let _        := match implicit with
+      | 1 -> write 123
+      | _ -> write 40;
+    let _ := show_id b pool (third b key);
+    let _ := show_usage b pool key;
+    let _ := symbol pool 14 3;
+    let _ := show_term b pool domain;
+    match implicit with
+      | 1 -> write 125
+      | _ -> write 41
+  )
+
+// Show the usage written after a binder name, if any. Expanded output,
+// selected by the word at 60, also shows an inferred zero.
+let {super} show_usage : bytes -> bytes -> u32 -> u32 :=
+  | b pool key -> match second b key with
+    | 0 when load32 b 60 = 0     -> 0
+    | 0 when zero_inferred b key -> symbol pool 61 4
+    | 0 -> 0
+    | _ -> (
+      let at := symbol pool 61 3;
+      show_term b pool (second b key)
     )

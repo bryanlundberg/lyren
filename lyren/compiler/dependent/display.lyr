@@ -45,7 +45,7 @@ let {super} show_term : bytes -> bytes -> u32 -> u32 :=
         | 6  -> symbol pool 35 4
         | 7  -> symbol pool 39 4
         | 8  -> symbol pool 43 5
-        | 10 -> show_pair b pool 8 1 x y
+        | 10 -> show_call b pool x y
         | 15 -> show_rank b pool x y
         | 16 -> show_pair b pool 48 5 x y
         | 29 -> (
@@ -58,8 +58,8 @@ let {super} show_term : bytes -> bytes -> u32 -> u32 :=
         | 36 -> match third b p with
           | 0 -> symbol pool 68 4
           | _ when arena.tag_of b x = 64 -> show_over_line b pool x y (third b p)
-          | _                            -> show_path b pool y (third b p)
-        | 39 -> show_triple b pool 72 6 x y (third b p)
+          | _                            -> show_between b pool 65 3 y (third b p)
+        | 39 -> show_path_induction b pool x y (third b p)
         | 49 -> show_id b pool (third b p)
         | 67 -> show_id b pool (third b p)
         | 50 -> show_id b pool (arena.at_pos b p)
@@ -67,7 +67,7 @@ let {super} show_term : bytes -> bytes -> u32 -> u32 :=
         | 46 -> show_product b pool (third b x) y (third b p)
         | 47 -> show_product b pool 0 x y
         | 48 -> (
-          let pair := show_term b pool x;
+          let pair := show_argument b pool x;
           let dot  := write 46;
           arena.print_num y
         )
@@ -76,13 +76,13 @@ let {super} show_term : bytes -> bytes -> u32 -> u32 :=
         | 65 -> show_point  b pool x (third b p)
         | 68 -> show_sum     b pool p (write 40)
         | 69 -> show_factors b pool p (write 40)
-        | 70 -> show_order b pool x y
+        | 70 -> show_between b pool 108 5 x y
         | 71 -> show_recursion b pool x y (third b p)
         | 72 when y = 0 -> symbol pool 68 4
         | 72            -> show_term b pool y
-        | 73            -> show_joint b pool 3   x y
-        | 74            -> show_joint b pool 112 x y
-        | 75            -> show_pair b pool 72 6 x y
+        | 73            -> show_between b pool 3   3 x y
+        | 74            -> show_between b pool 112 3 x y
+        | 75            -> show_absurdity b pool x y
         | 76            -> show_transport   b pool x (third b p)
         | 77            -> show_composition b pool y (third b p)
         | 84            -> show_glued       b pool x (third b p)
@@ -93,7 +93,7 @@ let {super} show_term : bytes -> bytes -> u32 -> u32 :=
         | 86 -> show_glued b pool x (third b p)
         | 87 -> show_unglued b pool x
         | 94 -> display_rows.show b pool x y
-        | _  -> show_binder b pool p kind
+        | _  -> display_rows.show_binder b pool p kind
     )
 
 // Print the n bytes of the vocabulary from start.
@@ -130,15 +130,56 @@ let padded : u32 -> u32 -> u32 :=
       padded (n % place) (place / 10)
     )
 
-// An application or a maximum prints as the source that writes it, as in
-// (f x) or (max u v). The n bytes of the vocabulary from at open it.
+// A maximum prints as the source that writes it, as in (max u v). The n bytes of the
+// vocabulary from at open it.
 let show_pair : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | b pool at n x y -> (
-    let open  := symbol pool at n;
-    let left  := show_term b pool x;
-    let space := write 32;
-    let right := show_term b pool y;
+    let open := symbol pool at n;
+    let left := show_argument b pool x;
+    let _    := then_argument b pool y;
     write 41
+  )
+
+// A call prints as a source writes it, f x y for (f x) y.
+let show_call : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b pool head x -> (
+    let _ := show_head b pool head;
+    then_argument b pool x
+  )
+
+let show_head : bytes -> bytes -> u32 -> u32 :=
+  | b pool x -> match arena.tag_of b x with
+    | 10 -> show_term     b pool x
+    | 65 -> show_term     b pool x
+    | _  -> show_argument b pool x
+
+// A call ends where the next argument starts, and a function where a parenthesis closes.
+// So each of them has parentheses as an argument, also behind a node that only wraps it.
+let {super} show_argument : bytes -> bytes -> u32 -> u32 :=
+  | b pool x -> match arena.tag_of b x with
+    | 10 -> enclosed b pool x
+    | 11 -> enclosed b pool x
+    | 12 -> enclosed b pool x
+    | 17 -> enclosed b pool x
+    | 64 -> enclosed b pool x
+    | 65 -> enclosed b pool x
+    | 72 when 0 < second b x             -> show_argument b pool (second b x)
+    | 85 when second b x + third b x = 0 -> show_argument b pool (first  b x)
+    | _                                  -> show_term b pool x
+
+let enclosed : bytes -> bytes -> u32 -> u32 :=
+  | b pool x -> match load32 b 44 with
+    | 0 -> show_term b pool x
+    | _ -> (
+      let _ := write 40;
+      let _ := show_term b pool x;
+      write 41
+    )
+
+let then_argument : bytes -> bytes -> u32 -> u32 :=
+  | b pool x -> (
+    let gap := write 32;
+    show_argument b pool x
   )
 
 let show_rank : bytes -> bytes -> u32 -> u32 -> u32 :=
@@ -194,33 +235,14 @@ let show_factors : bytes -> bytes -> u32 -> u32 -> u32 :=
     write 41
   )
 
-// A sum or a product of two proofs prints like one of two numbers.
-let show_joint : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
-  | b pool sign x y -> (
+// Two terms print with a sign between them: a path type as (x = y) without its carrier, an
+// order as (x \xe2\x89\xa4 y), and a sum or a product of two proofs like one of two numbers.
+let show_between : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b pool sign n x y -> (
     let open := write 40;
     let left := show_term b pool x;
-    let _    := symbol pool sign 3;
+    let _    := symbol pool sign n;
     let last := show_term b pool y;
-    write 41
-  )
-
-// An order prints as (x \xe2\x89\xa4 y).
-let show_order : bytes -> bytes -> u32 -> u32 -> u32 :=
-  | b pool x y -> (
-    let open := write 40;
-    let left := show_term b pool x;
-    let sign := symbol pool 108 5;
-    let last := show_term b pool y;
-    write 41
-  )
-
-// A path type prints as (x = y) and keeps its carrier unprinted.
-let show_path : bytes -> bytes -> u32 -> u32 -> u32 :=
-  | b pool x y -> (
-    let open   := write 40;
-    let left   := show_term b pool x;
-    let equals := symbol pool 65 3;
-    let right  := show_term b pool y;
     write 41
   )
 
@@ -238,7 +260,7 @@ let show_transport : bytes -> bytes -> u32 -> u32 -> u32 :=
     let open := symbol pool 115 12;
     let _    := show_term b pool line;
     let gap  := symbol pool 96 2;
-    let _    := show_term b pool x;
+    let _    := show_argument b pool x;
     write 41
   )
 
@@ -251,7 +273,7 @@ let show_composition : bytes -> bytes -> u32 -> u32 -> u32 :=
     let arrow := symbol pool 18 4;
     let _     := show_sides b pool (third b tube);
     let gap   := symbol pool 96 2;
-    let _     := show_term b pool x;
+    let _     := show_argument b pool x;
     write 41
   )
 
@@ -263,7 +285,7 @@ let show_glued : bytes -> bytes -> u32 -> u32 -> u32 :=
     let open := symbol pool 139 7;
     let _    := show_sides b pool sides;
     let gap  := symbol pool 96 2;
-    let _    := show_term b pool a;
+    let _    := show_argument b pool a;
     write 41
   )
 
@@ -271,7 +293,7 @@ let show_glued : bytes -> bytes -> u32 -> u32 -> u32 :=
 let show_unglued : bytes -> bytes -> u32 -> u32 :=
   | b pool x -> (
     let open := symbol pool 146 8;
-    let _    := show_term b pool x;
+    let _    := show_argument b pool x;
     write 41
   )
 
@@ -300,23 +322,21 @@ let show_points : bytes -> bytes -> u32 -> u32 -> u32 :=
     show_term b pool body
   )
 
-// The point of a path prints as (p r). A dimension that is made of others has
-// parentheses of its own.
+// The point of a path prints like a call, as p r. A dimension that is made of others has
+// parentheses.
 let show_point : bytes -> bytes -> u32 -> u32 -> u32 :=
   | b pool path r -> (
-    let open := write 40;
-    let left := show_term b pool path;
-    let gap  := write 32;
-    let x    := first b r;
-    let _    := match second b r + third b x with
+    let _ := show_head b pool path;
+    let _ := write 32;
+    let x := first b r;
+    match second b r + third b x with
       | 0 when x = 0          -> show_cells b pool r
       | 0 when second b x = 1 -> show_cells b pool r
       | _ -> (
-        let inner := write 40;
-        let _     := show_cells b pool r;
+        let _ := write 40;
+        let _ := show_cells b pool r;
         write 41
-      );
-    write 41
+      )
   )
 
 // The cells of a dimension join, and the atoms of a cell meet. No cell is the
@@ -354,12 +374,22 @@ let show_atoms : bytes -> bytes -> u32 -> u32 :=
   )
 
 // A path induction prints as (elim p d h).
-let show_triple : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | b pool at n x y z -> (
-    let open  := symbol pool at n;
-    let left  := show_term b pool x;
-    let space := write 32;
-    show_pair b pool 5 0 y z
+let show_path_induction : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b pool motive method path -> (
+    let open := symbol pool 72 5;
+    let _    := then_argument b pool motive;
+    let _    := then_argument b pool method;
+    let _    := then_argument b pool path;
+    write 41
+  )
+
+// An induction on an order that no number satisfies prints as (elim p h).
+let show_absurdity : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b pool motive proof -> (
+    let open := symbol pool 72 5;
+    let _    := then_argument b pool motive;
+    let _    := then_argument b pool proof;
+    write 41
   )
 
 // An induction over sums prints as (elim p c1 ... cn x), with its motives as
@@ -367,30 +397,26 @@ let show_triple : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
 let show_induction : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
   | b pool motives methods target -> (
     let open := symbol pool 72 6;
-    let left := show_motives b pool motives;
-    let rest := show_methods b pool methods;
-    let gap  := write 32;
-    let last := show_term b pool target;
+    let _    := show_motives b pool motives;
+    let _    := show_methods b pool methods;
+    let _    := then_argument b pool target;
     write 41
   )
 
 // An induction over nat prints as (elim p z s n).
 let show_recursion : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
   | b pool motive methods number -> (
-    let open := symbol pool 72 6;
-    let left := show_term b pool motive;
-    let gap  := write 32;
-    let zero := show_term b pool (first b methods);
-    let next := write 32;
-    let step := show_term b pool (second b methods);
-    let then := write 32;
-    let last := show_term b pool number;
+    let open := symbol pool 72 5;
+    let _    := then_argument b pool motive;
+    let _    := then_argument b pool (first  b methods);
+    let _    := then_argument b pool (second b methods);
+    let _    := then_argument b pool number;
     write 41
   )
 
 let show_motives : bytes -> bytes -> u32 -> u32 :=
   | b pool motives -> match second b motives with
-    | 0 -> show_term b pool (first b motives)
+    | 0 -> show_argument b pool (first b motives)
     | _ -> (
       let open  := write 40;
       let left  := show_term b pool (first b motives);
@@ -403,8 +429,7 @@ let show_methods : bytes -> bytes -> u32 -> u32 :=
   | b pool methods -> match methods with
     | 0 -> 0
     | _ -> (
-      let gap  := write 32;
-      let left := show_term b pool (first b methods);
+      let _ := then_argument b pool (first b methods);
       show_methods b pool (second b methods)
     )
 
@@ -423,34 +448,6 @@ let show_product : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
     let comma := symbol pool 78 2;
     let right := show_term b pool y;
     write 41
-  )
-
-// Braces mark an implicit binder. Keep the explicit form unchanged.
-let show_binder : bytes -> bytes -> u32 -> u32 -> u32 :=
-  | b pool p kind -> (
-    let key      := first b p;
-    let id       := third b key;
-    let implicit := arena.braces b key;
-    let prefix   := match kind with
-      | 12            -> symbol pool 6 2
-      | _ when id = 0 -> 0
-      | _             -> symbol pool 9 4;
-    let open := match implicit with
-      | 1 -> write 123
-      | _ -> write 40;
-    let param := match id with
-      | 0 -> 0
-      | _ -> (
-        let label := show_id    b pool id;
-        let usage := show_usage b pool key;
-        symbol pool 14 3
-      );
-    let domain := show_term b pool (second b p);
-    let close  := match implicit with
-      | 1 -> write 125
-      | _ -> write 41;
-    let arrow := symbol pool 18 4;
-    show_term b pool (third b p)
   )
 
 // One checked occurrence as lyr types prints it: its byte offset, spelling
@@ -652,15 +649,3 @@ let show_difference : bytes -> bytes -> u32 -> u32 -> u32 :=
     let _ := show_nat b pool c 12;
     print_text " on the right"
   )
-
-// Show the usage written after a binder name, if any. Expanded output,
-// selected by the word at 60, also shows an inferred zero.
-let {super} show_usage : bytes -> bytes -> u32 -> u32 :=
-  | b pool key -> match second b key with
-    | 0 when load32 b 60 = 0           -> 0
-    | 0 when arena.zero_inferred b key -> symbol pool 61 4
-    | 0 -> 0
-    | _ -> (
-      let at := symbol pool 61 3;
-      show_term b pool (second b key)
-    )

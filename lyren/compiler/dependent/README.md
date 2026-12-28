@@ -420,7 +420,10 @@ to its domain. So `small` fixes `a` as `type 0` and `u` as 1, and `larger` fixes
 
 A filled type must inhabit its domain (E37). The argument is then checked against the
 filled domain (E37). An implicit input that no rule determines is never guessed: the
-argument reports E36. The filled values become ordinary arguments of the call, so the
+argument reports E36. If the type of the argument's own input names it, the message has
+both types, as `Expected vec u32 (m + n), found vec u32 2`. Two numbers that no value can
+make equal are E37 instead, as `n + 1` and 0 in
+`Expected vec u32 (n + 1), found vec u32 0`. The filled values become ordinary arguments of the call, so the
 kernel rechecks them with the call's other inputs. A level can no longer be passed
 positionally to an implicit `{u : level}`. Write `(u : level)` for that.
 

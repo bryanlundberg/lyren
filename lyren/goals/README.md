@@ -10,11 +10,11 @@ expects there. For `witness` in `identity (p n) witness` of
 ```text
 LYREN GOALS                                   v1 · checked
 ⌄ Goal                                        name at 6:20
-    p : (u32) -> type 0
+    p : u32 -> type 0
     n : u32
-    witness : (p n)
-    ⊢ (p n)
-  witness : (p n)                             at 6:20
+    witness : p n
+    ⊢ p n
+  witness : p n                               at 6:20
 ```
 
 A rejected unit adds the error with the title and hint that `lyr check`
@@ -225,13 +225,13 @@ code --user-data-dir "$profile/user" --extensions-dir "$profile/extensions" \
 Expand **Lyren Goals** in the Explorer and check these, in order:
 
 1. With the cursor on `witness` in line 6, the goal lists `p`, `n` and
-   `witness` and ends with `⊢ (p n)`. The description reads `v1 · checked`.
+   `witness` and ends with `⊢ p n`. The description reads `v1 · checked`.
 2. Type a space after `witness`. The description says `outdated` until
    the next answer and then shows the new version.
 3. Open `tests/dependent/reject/proof.lyr` and put the cursor on the last
    `witness`. The view shows `E38 Declared result mismatch.` with
-   `Expected (p 1)` and `Found (p 0)`, and a goal `⊢ (p 1)` under
-   `p` and `witness : (p 0)`.
+   `Expected p 1` and `Found p 0`, and a goal `⊢ p 1` under
+   `p` and `witness : p 0`.
 4. Open `tests/dependent/goals/scope.lyr` and put the cursor on the inner
    `x` in the last line. The outer binder shows as `x✝ : u32`.
 5. Open an S0 program such as `lyren/compiler/examples/tree.lyr`. The view
@@ -239,7 +239,7 @@ Expand **Lyren Goals** in the Explorer and check these, in order:
 6. Back in `tests/dependent/reject/proof.lyr`, move the cursor to line 1,
    then select the E38 item. The cursor moves to `witness` at 2:50.
 7. Choose **Copy Goal** in the view's title bar and paste. The text reads
-   `p : (u32) -> type 0`, `witness : (p 0)` and `⊢ (p 1)` on three lines.
+   `p : u32 -> type 0`, `witness : p 0` and `⊢ p 1` on three lines.
 8. Edit the file, then select an item before the answer updates. Nothing
    moves and the status bar says that the answer is outdated.
 9. In a new file `skip.lyr`, write `let a : type 0 := 7`, a blank line and

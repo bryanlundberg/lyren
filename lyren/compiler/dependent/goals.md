@@ -3,8 +3,8 @@
 An editor can ask what the checker knows at a cursor: the binders in
 scope and the type it expects there. In the [proof example](../../../tests/dependent/proof.lyr)
 a cursor on `witness` in `identity (p n) witness` has the hypotheses
-`p : (u32) -> type 0`, `n : u32` and `witness : (p n)`. Its goal is
-`(p n)`, the domain of `identity` instantiated at `p n`.
+`p : u32 -> type 0`, `n : u32` and `witness : p n`. Its goal is
+`p n`, the domain of `identity` instantiated at `p n`.
 
 Build the reporter like the CLI filter. Join `dialect.lyr`, the checker
 sources, `display_rows.lyr`, `display.lyr`, `goals.lyr` and `goals_main.lyr` with
@@ -16,11 +16,11 @@ running it and writes one line of JSON. The line is wrapped here.
 
 ```json
 {"status":"checked","cursor":171,
- "name":{"start":171,"text":"witness","type":"(p n)"},
- "context":{"kind":"name","start":171,"name":"witness","type":"(p n)",
-  "hypotheses":[{"names":["p"],"type":"(u32) -> type 0"},
-   {"names":["n"],"type":"u32"},{"names":["witness"],"type":"(p n)"}],
-  "goal":"(p n)"}}
+ "name":{"start":171,"text":"witness","type":"p n"},
+ "context":{"kind":"name","start":171,"name":"witness","type":"p n",
+  "hypotheses":[{"names":["p"],"type":"u32 -> type 0"},
+   {"names":["n"],"type":"u32"},{"names":["witness"],"type":"p n"}],
+  "goal":"p n"}}
 ```
 
 - `status` is `checked` once every declaration and the kernel's recheck
