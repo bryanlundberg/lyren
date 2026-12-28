@@ -197,6 +197,32 @@ A program can also call [functions of C](../system/README.md#functions-of-c) and
 [services of the process](imports.md#services-of-the-process) in its threads. Two threads can be in
 C at once, so such a function has to allow that.
 
+## Workers
+
+A program for Linux on x86-64 can start [workers](../arch/x64/README.md#workers). These are no
+threads of this page. A module asks for them through [imports](imports.md), and each one goes on
+with a copy of the memory. So what a worker stores nobody else sees, while a thread gives its
+results through the memory. No module becomes a program for both systems: x86-64 refuses `spawn`
+and `join`, and macOS refuses those imports.
+
+| | Threads, on macOS | Workers, on x86-64 |
+| --- | --- | --- |
+| Memory | One for all | A copy for each, and 8 MiB beside it that all share |
+| Starts with | A function of the module, with its inputs | The code behind the import, with a copy of the stack |
+| Who starts and joins | Any thread | The first thread only. A worker gets -1 |
+| At a time | 256 | 16 |
+| If none starts | `spawn` gives 0 | An error below zero |
+| Handle | No two of a run are equal | A number from 1 to 16, which the next worker can get again |
+| A second join, or one without a thread | A trap | The status -22, and the program goes on |
+| A thread that joins itself | Waits forever | Cannot ask |
+| A trap or `stop` in one | Ends the run | Ends that worker, and the join gives its status |
+| The export returns with one left | A trap | The program waits for it |
+| A trap or `stop` in the first thread | Ends the run at once | The program waits for all workers, also for one that waits for input |
+| A full stack | Ends the run with status 2 | Ends that worker with status 2 |
+| Size of the stack | That of the export, or more if a thread needs it | That of the program |
+| Input and output | One buffer each, with a lock | A buffer for each worker, without a lock |
+| `wait` and `wake` | Refused | Refused |
+
 ## The other tools
 
 `compile`, `compile_wasi`, `narrow`, the lowerer for [exports](../arch/aarch64/README.md#object-file)

@@ -60,6 +60,7 @@ let prepare : place -> u32 :=
     let _ := step at 0 "cp tests/compiler/coda/graph/modules/*.json \"$2\""   own;
     let _ := step at 0 "cp tests/compiler/darwin/foreign_threads.json \"$2\"" own;
     let _ := step at 0 "cp coda/examples/crew.json \"$2\"" own;
+    let _ := step at 0 "cp tests/compiler/darwin/spoiling.c \"$2\"" own;
     step at own "\"$1/bound\" < /dev/null > \"$2.json\"" (literal "bound")
   )
 
@@ -308,9 +309,14 @@ let mistake_line : place -> bytes -> u32 -> u32 :=
     let _ := step at (own_of at) "\"$0/darwin_arm64\" < wrong.b0 > wrong.o" 0;
     let _ := step at (own_of at) "exec \"$0/lyr-tools\" 45 wrong 3>&2"      0;
     let _ := wrapped at name (part table start 2) request;
-    let _ := lowered at "./wrong" name;
+    let _ := object_of at "./wrong" name;
+    let _ := step at (own_of at) spoiled name;
     must_end at name request (part table start 4) 3
   )
+
+// Link a program with locks that change every register they may, see spoiling.c.
+let spoiled : bytes :=
+  "/usr/bin/xcrun --sdk macosx cc -arch arm64 -o \"$2\" \"$2.o\" spoiling.c"
 
 // Nobody knows the order in which threads write, but no byte is lost, and those of a
 // `send` stay together. Each byte of the input goes to one thread. If all threads end the
@@ -322,6 +328,10 @@ let streams : place -> u32 :=
     let shouts := cat (literal "for i in 1 2 3; do ./shout > shouted; ") counts
       (literal "done | uniq -c;");
     let _     := must_say at shouts "12 20000";
+    let _     := crew at "hum" " 3";
+    let _     := step at (own_of at) spoiled (literal "hum");
+    let hums  := literal "./hum | od -An -c;";
+    let _     := must_say at hums "H H H H H H H H H H H H 004 0 0 0";
     let _     := crew at "blocks" " 50";
     let lines := literal "./blocks | tr -d '\\001' | fold -w 1000 | sort | uniq -c | ";
     let sizes := literal "awk '{ print $1, length($2) }' | uniq -c;";
@@ -330,8 +340,10 @@ let streams : place -> u32 :=
     let hears := cat (literal "seq 100000 115999 > many; for i in 1 2 3 4 5; do ")
       (literal "./listen < many | od -An -tu4 | xargs; ")
       (literal "done | uniq -c;");
-    let _     := must_say at hears "5 5066000 112000";
-    let _     := crew at "all_fail" "";
+    let _    := must_say at hears "5 5066000 112000";
+    let torn := literal "for i in 1 2 3 4 5; do ./listen < /; echo $?; done | uniq -c;";
+    let _    := must_say at torn "5 1";
+    let _    := crew at "all_fail" "";
     let twice := literal "echo $? $(fold -w 1 said | sort | uniq -d | wc -l); ";
     let fails := cat (literal "for i in $(seq 20); do ./all_fail > said; ") twice
       (literal "[ -s said ] || echo none; done | uniq -c;");

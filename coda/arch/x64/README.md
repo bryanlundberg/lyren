@@ -379,7 +379,8 @@ one with an import of C, since a linker starts and ends that program in another 
 processor the number goes to Linux, which has no such call.
 
 A *worker* is a thread that goes on right behind the import, with a
-[copy](workers.lyr) of the stack, the numbers and the memory. The code is there once and names
+[copy](workers.lyr) of the stack, the numbers and the memory. So it differs from the
+[threads](../../graph/threads.md#workers) of `spawn`. The code is there once and names
 the addresses of the first copy. That of a worker is a fixed distance away, which FS holds,
 and FS is zero in the first thread. So each instruction with an address has one byte more in
 such a program, see [copies.lyr](copies.lyr), and any other program stays as it was.

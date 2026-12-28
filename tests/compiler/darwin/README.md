@@ -221,12 +221,16 @@ has one thread, so nothing else runs this code. It compares with two tables:
 Each program runs 20 times as it is and 20 times after all passes, but for that of bound.lyr,
 which the passes make too large for a lowerer. [threads.wrong.txt](threads.wrong.txt)
 has mistakes in the lowerer, in the form of [wrong_programs.txt](../coda/machine/README.md#programs). Each has to
-end as its line says.
+end as its line says. Their programs get the locks of [spoiling.c](spoiling.c), which change
+every register that they may, since those of macOS leave floats and vectors alone.
+
+No test shows that a row of the table stops once it has had all its handles. That takes
+2^24 threads in one row.
 
 The other checks are scripts, since the order of the threads or the time matters:
 
 - No byte of four threads that write at once is lost, and each `send` stays whole. Four threads
-  read an input together, and each byte goes to one of them. If seven threads trap at once, no byte
+  read an input together, and each byte goes to one of them. An input that fails ends the run. If seven threads trap at once, no byte
   comes twice.
 - A run ends while a thread waits for input that never comes, and a question is there before
   its answer.
