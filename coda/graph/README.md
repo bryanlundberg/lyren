@@ -438,7 +438,7 @@ no verdict about the module, and the interpreter runs it.
 | `unsupported imports` | The module has an [import](imports.md) that does not come from `"wasm"` |
 | `unsupported instruction` | The module uses `send`, `stop`, `spawn` or `join` |
 | `unsupported loop with two entries` | A loop can be entered at two blocks, so no nesting has its shape |
-| `unsupported size` | The [work](#refusals) for the module and one unit for every 200 bytes of start data are more than 520,000 (`compile_wasi`: 85,000), there is more [start data](data.md) than fits, or its types, imports, table, memory, globals, exports and code take more than 1,048,576 bytes |
+| `unsupported size` | The [work](#refusals) for the module and one unit for every 200 bytes of start data are more than 1,600,000 (`compile_wasi`: 85,000), there is more [start data](data.md) than fits, or its types, imports, table, memory, globals, exports and code take more than 1,048,576 bytes |
 
 A WebAssembly engine has its own limit for the depth of calls and for memory size. Where
 the interpreter says `inconclusive room`, an engine traps or stops at another depth.
