@@ -4,8 +4,9 @@ The Linux bootstrap job runs [runner.lyr](runner.lyr) with the staged workspace
 tools. It builds the [programs over line
 documents](../../../lyren/document/tests/README.md) one after another in a single
 executable slot. Each run gets a fresh arena. From the same slot it then builds
-the [next-dialect syntax tests](../syntax/) and, with
-[shards.lyr](shards.lyr), the [conformance shards](../../../lyren/.x/tests/).
+the [next-dialect syntax tests](../syntax/), those of literals with
+[literals.lyr](literals.lyr), and, with [shards.lyr](shards.lyr), the
+[conformance shards](../../../lyren/.x/tests/).
 [generated.lyr](generated.lyr) compiles and runs the programs that the generator writes
 for them. Each shard has a process of its own, since each case takes a part of the
 arena, and a full arena ends a program with exit 1 and no message. The suite fails if a
