@@ -2,7 +2,7 @@
 //
 // Emits only the `rt_err_*` helpers actually referenced by a module's bitmask
 // (bits 19..25 of `out_rt_off`):
-//   524288   rt_err_byte(c: i32) -> ()
+//   524288   rt_err_byte(w: i32) -> ()
 //   1048576  rt_err_flush() -> ()
 //   2097152  rt_err_bool(b: i32) -> ()
 //   4194304  rt_err_u32(n: i32) -> ()
@@ -41,15 +41,25 @@ let coda_emit_err_helpers : bytes -> bytes -> bytes -> bytes -> u32 -> u32 :=
       | false -> 0
   )
 
-// rt_err_byte(c: i32) -> (): append one byte to stderr buffer, flushing at 4096.
+// rt_err_byte(w: i32) -> (): append the lowest byte of a word to the stderr buffer, and
+// each one above it until only zeros are left. The buffer is flushed at 4096.
+//
+// The loop keeps the function out of the code that calls it. A failure of `main` is
+// printed once, and coda/graph/embed.lyr takes the room for its copies from the loops of
+// the program.
 let coda_emit_rt_err_byte : bytes -> bytes -> bytes -> bytes -> u32 :=
   | b e o f -> (
-    let ch        := ir_begin_rt e f 1 coda_i32 0 0;
-    let c0        := emit_const32 e f 0  0;
-    let len       := emit_load32  e f c0 0;
-    let full      := emit_binary e f op_eq len (emit_const32 e f 4096 0) 0;
+    let word      := ir_begin_rt e f 1 coda_i32 0 0;
+    let c0        := emit_const32 e f 0 0;
+    let loop_blk  := ir_new_i32_block e f 1;
     let flush_blk := ir_new_block e f 0 0 0;
     let put_blk   := ir_new_i32_block e f 1;
+    let done_blk  := ir_new_block e f 0 0 0;
+    let _         := ir_end_jump f loop_blk (ir_vlist_push e f word 0) 1;
+    let _         := ir_enter_block     f loop_blk;
+    let left      := ir_blk_args_vstart f loop_blk;
+    let len       := emit_load32 e f c0 0;
+    let full      := emit_binary e f op_eq len (emit_const32 e f 4096 0) 0;
     let cs        := ir_case_start f;
     let _         := ir_push_case e f 0 put_blk (ir_vlist_push e f len 0) 1 0;
     let _         := ir_end_switch f full cs 1 flush_blk 0 0;
@@ -59,10 +69,13 @@ let coda_emit_rt_err_byte : bytes -> bytes -> bytes -> bytes -> u32 :=
     let _         := ir_enter_block     f put_blk;
     let cur       := ir_blk_args_vstart f put_blk;
     let addr      := emit_binary e f op_add cur (emit_const32 e f 4 0) 0;
-    let _         := emit_store8 e f addr ch 0;
+    let _         := emit_store8 e f addr left 0;
     let _         := emit_store32 e f c0 (emit_binary e f op_add cur
       (emit_const32 e f 1 0) 0) 0;
-    let _ := ir_end_return f 0 0;
+    let rest := emit_binary e f op_shr_u left (emit_const32 e f 8 0) 0;
+    let _    := ir_end_test e f rest loop_blk (ir_vlist_push e f rest 0) 1 done_blk 0 0;
+    let _    := ir_enter_block f done_blk;
+    let _    := ir_end_return f 0 0;
     ir_print_rt_func b e o f "rt_err_byte"
   )
 
