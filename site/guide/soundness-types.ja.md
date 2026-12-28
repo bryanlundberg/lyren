@@ -20,11 +20,11 @@ choose(true, 255 + 1, 7)
 
 [有限モデル](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/.x/tests/judgments.lyr) は二つの型に拒否を加え，境界の計算 3 件，加算の 9 通り，選択の 27 通りの計 39 件を扱います．木全体については仕様に紙上の帰納法があり，機械検査は別の課題です．
 
-ここでは一歩ごとに構成子が減りますが，一般の再帰にこの停止性の議論は使えません．[実行時の証明責務](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/.x/spec/12-kernel.md#soundness-obligations) は正しく型付けされた状態と有効な記憶領域から始め，型，権限，後始末の責任を保つよう求めます．実行は正常に戻るか，許されたエフェクトを出すか，規約に従って中断するか，許された場合に発散することがあります．進行が排除するのは次の動作が定まらず行き詰まることです．
+ここでは一歩ごとにコンストラクタが減りますが，一般の再帰にこの停止性の議論は使えません．[実行時の証明責務](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/.x/spec/12-kernel.md#soundness-obligations) は正しく型付けされた状態と有効な記憶領域から始め，型，権限，後始末の責任を保つよう求めます．実行は正常に戻るか，許されたエフェクトを出すか，規約に従って中断するか，許された場合に発散することがあります．進行が排除するのは次の動作が定まらず行き詰まることです．
 
 ## 抜けた入力を探す {#coverage}
 
-[次期方言の例](https://github.com/ubugeeei-prod/lyren/blob/main/tests/soundness/types/cover_guarded_payload.lyr) には両方の構成子が書かれていますが，期待値は `rejected coverage` です．
+[`full` dialect の例](https://github.com/ubugeeei-prod/lyren/blob/main/tests/soundness/types/cover_guarded_payload.lyr) には両方のコンストラクタが書かれていますが，期待値は `rejected coverage` です．
 
 ```lyren
 let env.core.(num.(u32), option.(none, option, some))
@@ -69,11 +69,11 @@ let main : () -> u32 :=
 
 [arm_hides_effect](https://github.com/ubugeeei-prod/lyren/blob/main/tests/soundness/effects/arm_hides_effect.lyr) の `pick true` はログを出す関数，`pick false` は純粋な関数を返します．選ぶだけなら本体は動きません．呼ぶときは両方の可能性を考えるため，純粋と宣言した `main` が `(pick false) 1` を呼んでも `rejected effect` です．
 
-[joins.lyr](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/elaborate/joins.lyr) は入力型が一致する関数の結果のエフェクト行を推論中に広げます．節の順序を変えても `log` は消えません．純粋と明記すれば各節が制約を受けます．可変セルの内部や関数の入力では自由に行を広げられません．
+[joins.lyr](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/elaborate/joins.lyr) は入力型が一致する関数の結果の effect row を推論中に広げます．節の順序を変えても `log` は消えません．純粋と明記すれば各節が制約を受けます．可変セルの内部や関数の入力では自由に行を広げられません．
 
 ## 操作の位置で診断を読む {#diagnostics}
 
-[拒否される暦](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/compiler/examples/next/reject/arrays.lyr) は `in_month 1` を呼びます．それでも [診断記録](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/compiler/examples/next/transcript.txt) の N30 は 11 行目の `days[m]` の `m` を指します．任意の `u32` を取る関数に `m < 12` の根拠が欠けています．
+[拒否されるカレンダーの例](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/compiler/examples/next/reject/arrays.lyr) は `in_month 1` を呼びます．それでも [診断記録](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/compiler/examples/next/transcript.txt) の N30 は 11 行目の `days[m]` の `m` を指します．任意の `u32` を取る関数に `m < 12` の根拠が欠けています．
 
 [正常例](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/compiler/examples/next/arrays.lyr) はガードを置き，範囲外なら `none` を返します．`/ fail bounds` を宣言すると別の契約になります．N30 は網羅性の不足でも出るため，診断メッセージも読みましょう．[検査結果](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/elaborate/README.md#verdicts) では規則違反，未対応，上限到達を区別します．
 

@@ -30,13 +30,13 @@ let back_again : ∀ (x : circle) -> reverse (reverse x) = x := elim (
 lyr check --dependent circle.lyr
 ```
 
-## パスの構成子 {#constructors}
+## パスのコンストラクタ {#constructors}
 
-`circle` には構成子が 2 つあります．`base` は点です．`loop` は，始点も終点も `base` であるパスです．点の構成子に加えてパスの構成子も持つ型を，高次帰納型と呼びます．
+`circle` にはコンストラクタが 2 つあります．`base` は点です．`loop` は，始点も終点も `base` であるパスです．点のコンストラクタに加えてパスのコンストラクタも持つ型を，高次帰納型と呼びます．
 
 ## 円周の上の関数 {#elim}
 
-`elim` には，[ほかの直和型](/ja/learn/proof-cases/)と同じように，構成子ごとの結果を渡します．パスの構成子に対する結果はパスです．`reverse` は，`base` を `base` に，`loop` を逆向きのパスに移します．点 `i` が 0 から 1 へ動くとき，`¬i` は 1 から 0 へ動きます．
+`elim` には，[ほかの直和型](/ja/learn/proof-cases/)と同じように，コンストラクタごとの結果を渡します．パスのコンストラクタに対する結果はパスです．`reverse` は，`base` を `base` に，`loop` を逆向きのパスに移します．点 `i` が 0 から 1 へ動くとき，`¬i` は 1 から 0 へ動きます．
 
 ## `reverse` を 2 回使った結果 {#back}
 

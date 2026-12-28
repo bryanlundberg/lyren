@@ -4,9 +4,9 @@
 
 ## 処理段階から診断コードを引く {#lookup}
 
-まず [CLI の診断形式](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/build/README.md#cli-diagnostics)と[フル方言のコード一覧](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/build/next.md#L189-L197)を参照します．フル方言では N1 から N33 がフロントエンド，N34 から N37 が評価器，N38 と N39 がコード生成器の診断です．実行記録で角括弧に入った数字だけが並ぶ行は終了値です．
+まず [CLI の診断形式](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/build/README.md#cli-diagnostics)と[`full` dialect のコード一覧](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/build/next.md#L189-L197)を参照します．`full` dialect では N1 から N33 がフロントエンド，N34 から N37 が評価器，N38 と N39 がコード生成器の診断です．実行記録で角括弧に入った数字だけが並ぶ行は終了値です．
 
-例えば[ドライバーの記録](https://github.com/ubugeeei-prod/lyren/blob/main/tests/next/transcript.txt#L63-L73)では `first.lyr` の `write` に N30 が出ます．書き換える前にヘルプの行を読みます．このファイルは S0 なら受理されます．`lyr check --dialect s0 first.lyr` のように[方言を明示した検査](https://github.com/ubugeeei-prod/lyren/blob/main/tests/next/transcript.txt#L184-L185)は `[0]` で終わります．S0 のソースにはこの指定を使えます．`lyr check --dependent` で証明を検査した場合は[依存型検査器の記録](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/compiler/examples/dependent/transcript.txt)で E コードを探します．
+例えば[ドライバの記録](https://github.com/ubugeeei-prod/lyren/blob/main/tests/next/transcript.txt#L63-L73)では `first.lyr` の `write` に N30 が出ます．書き換える前にヘルプの行を読みます．このファイルは S0 なら受理されます．`lyr check --dialect s0 first.lyr` のように[dialect を明示した検査](https://github.com/ubugeeei-prod/lyren/blob/main/tests/next/transcript.txt#L184-L185)は `[0]` で終わります．S0 のソースにはこの指定を使えます．`lyr check --dependent` で証明を検査した場合は[依存型検査器の記録](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/compiler/examples/dependent/transcript.txt)で E コードを探します．
 
 ## パス，文字単位の列，バイト位置 {#locations}
 
@@ -36,7 +36,7 @@ bytes.lyr:1:10  error[N30] Expected bool, found u32
 
 ## N30 の効果と所有権 {#n30}
 
-[フル方言の実行記録](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/compiler/examples/next/transcript.txt)から二つの診断を比較します．一つ目は [reject/failures.lyr](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/compiler/examples/next/reject/failures.lyr) です．
+[`full` dialect の実行記録](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/compiler/examples/next/transcript.txt)から二つの診断を比較します．一つ目は [reject/failures.lyr](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/compiler/examples/next/reject/failures.lyr) です．
 
 ```text
 reject/failures.lyr:5:11  error[N30] The body has effects that its type does not name. Write / fail str behind the result type

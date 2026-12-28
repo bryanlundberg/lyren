@@ -25,7 +25,7 @@ let right : ∀ (n : nat) -> n < n -> true = false :=
 
 ## 配列を読む場所で使える事実を集める {#index}
 
-この[次期方言の例](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/prove/README.md)では，ガードから得た事実を使えるのはその分岐の中だけです．
+この[`full` dialect の例](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/prove/README.md)では，ガードから得た事実を使えるのはその分岐の中だけです．
 
 ```lyren
 let env.core.(array.(array), num.(u8, u32))
@@ -53,7 +53,7 @@ Tono が証明を報告すると，[confirmed_by_both](https://github.com/ubugee
 
 ## カーネルのために項を再構成する {#adapter}
 
-通常の次期方言の検査はこの二つの再検査を使います．[別のアダプタ](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/compiler/dependent/solver/solver.lyr)は変数と仮定を明示的に束縛し，[依存型カーネル](/ja/learn/soundness-kernel/)に渡す項を再構成します．格子の例では `i + 1 ≤ h` の両辺に自然数の幅 `w` を掛け，`j + 1 ≤ w` を加えます．両辺から共通の `w` を消すと `i * w + j + 1 ≤ h * w` です．[規則 11 の再構成](https://github.com/ubugeeei-prod/lyren/blob/main/tono/kernel.md#naturals-in-the-kernel)ではさらに目標の否定を加え，不可能な `1 ≤ 0` を導きます．
+通常の `full` dialect の検査はこの二つの再検査を使います．[別のアダプタ](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/compiler/dependent/solver/solver.lyr)は変数と仮定を明示的に束縛し，[依存型カーネル](/ja/learn/soundness-kernel/)に渡す項を再構成します．格子の例では `i + 1 ≤ h` の両辺に自然数の幅 `w` を掛け，`j + 1 ≤ w` を加えます．両辺から共通の `w` を消すと `i * w + j + 1 ≤ h * w` です．[規則 11 の再構成](https://github.com/ubugeeei-prod/lyren/blob/main/tono/kernel.md#naturals-in-the-kernel)ではさらに目標の否定を加え，不可能な `1 ≤ 0` を導きます．
 
 `K` は再構成した判断が検査を通ったことを表します．[整数の証明書](https://github.com/ubugeeei-prod/lyren/blob/main/tono/kernel.md#what-the-kernel-lacks)はカーネルに届く前に `U6` になります．E39 は記録領域の不足でも起こります．どちらも命題が偽であることを示しません．
 
@@ -61,4 +61,4 @@ Tono が証明を報告すると，[confirmed_by_both](https://github.com/ubugee
 
 [スイート 73](https://github.com/ubugeeei-prod/lyren/blob/main/tests/compiler/audit/kernel.lyr) は要求 `P` で確認済みのフレームを取り出し，それぞれに `K` を要求します．`linear_index` で `lo = 3`，`i = 2`，`d = 5` とします．`lo + d ≤ 8` と `i < d` から添字が 4 未満だと言えるでしょうか．
 
-言えません．添字は 5 です．スイートは最後のフレームで証明書を保ったまま 8 を 4 に替え，カーネルがエラーを返すことを求めます．ここで調べたのは特定の主張の変更です．[健全性の認証](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/.x/spec/12-kernel.md#soundness-obligations)には，定理の文，意味論の版，依存関係，検査器のビルド，採用した公理の記録と，対象コンパイラの外での独立した再検査も必要です．
+言えません．添字は 5 です．スイートは最後のフレームで証明書を保ったまま 8 を 4 に替え，カーネルがエラーを返すことを求めます．ここで調べたのは特定の主張の変更です．[健全性の認証](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/.x/spec/12-kernel.md#soundness-obligations)には，定理の文，意味論のバージョン，依存関係，検査器のビルド，採用した公理の記録と，対象コンパイラの外での独立した再検査も必要です．

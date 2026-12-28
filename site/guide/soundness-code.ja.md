@@ -20,7 +20,7 @@ let _ := bump xs 1000;
 
 ## 同じソースから二つの経路を追う {#paths}
 
-[スイート 70 の判定処理](https://github.com/ubugeeei-prod/lyren/blob/main/tests/compiler/soundness/judge.lyr) は次期方言の例を解析し，宣言のグループを検査して判定を確定します．期待する実行結果が指定された例が受理されると，評価器の観測結果を取得し，ネイティブプログラムの生成を試みます．
+[スイート 70 の判定処理](https://github.com/ubugeeei-prod/lyren/blob/main/tests/compiler/soundness/judge.lyr) は `full` dialect の例を解析し，宣言のグループを検査して判定を確定します．期待する実行結果が指定された例が受理されると，評価器の観測結果を取得し，ネイティブプログラムの生成を試みます．
 
 ```text
 評価器    構文木 + 確定した検査情報 -> 評価 -> 観測結果
@@ -70,7 +70,7 @@ let f : mut (vec u32) -> u32 -> u32 / state, fail bounds :=
 
 ## 変換後の形と振る舞いを調べる {#evidence}
 
-局所的な変換で[最適化器](https://github.com/ubugeeei-prod/lyren/blob/main/coda/graph/way.lyr#L214-L236) は新しい関数を検査し，拒否されると以前の版を残します．しかし定数 11 でも型は合います．そこで[スイート 52](https://github.com/ubugeeei-prod/lyren/blob/main/tests/compiler/coda/graph/passes.lyr) は期待する変換結果を調べるほか，パスの前後で実行を比較します．終了する例では出力と消費した資源の単位数も調べます．
+局所的な変換で[最適化器](https://github.com/ubugeeei-prod/lyren/blob/main/coda/graph/way.lyr#L214-L236) は新しい関数を検査し，拒否されると以前のバージョンを残します．しかし定数 11 でも型は合います．そこで[スイート 52](https://github.com/ubugeeei-prod/lyren/blob/main/tests/compiler/coda/graph/passes.lyr) は期待する変換結果を調べるほか，パスの前後で実行を比較します．終了する例では出力と消費した資源の単位数も調べます．
 
 [演算の走査テスト](https://github.com/ubugeeei-prod/lyren/blob/main/tests/compiler/coda/graph/README.md#L505-L509) は，リテラルに対する演算と同じ値を入力で渡した演算を比べます．1 バイトのすべての値に対し，選んだいくつかの相手側の値と組み合わせて試します．意図的に異なる入力を与えた例では差を検出する必要があります．比較そのものの検査にもなりますが，より広いビット幅の値の大部分は対象外です．
 

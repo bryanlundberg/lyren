@@ -27,7 +27,7 @@
 
 [09 · 型と証明](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/.x/spec/09-types.md)
 
-[10 · 精緻化と証拠](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/.x/spec/10-elaboration.md)
+[10 · elaboration と証拠](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/.x/spec/10-elaboration.md)
 
 [11 · 宇宙と変換](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/.x/spec/11-levels.md)
 

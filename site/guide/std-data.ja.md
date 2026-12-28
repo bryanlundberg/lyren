@@ -4,7 +4,7 @@
 
 ## S0 のプログラムを二つ試す {#run}
 
-ここで使うのは S0 の [encoding.csv](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/std/encoding/csv.lyr) と [text.table](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/std/text/table.lyr) です．よく似た名前の `full` の `env.std.table` はハッシュマップやハッシュ集合を支えるモジュールです．方言による違いは [std を使う](/ja/learn/std/) で比べられます．
+ここで使うのは S0 の [encoding.csv](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/std/encoding/csv.lyr) と [text.table](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/std/text/table.lyr) です．よく似た名前の `full` の `env.std.table` はハッシュマップやハッシュ集合を支えるモジュールです．dialect による違いは [std を使う](/ja/learn/std/) で比べられます．
 
 [ツールチェーンをビルド](/ja/learn/boot/)したら，リポジトリのルートで次のコマンドを Bash から実行します．どちらも入力データを自分で持っているので，端末からの入力を待たずに済むように標準入力を `/dev/null` に向けます．
 

@@ -30,7 +30,7 @@ Lyren は，関数型のシステムプログラミング言語です．たと�
 
 ## 最小のプログラムから読む {#first-program}
 
-Playground で full 方言の例 [関数と場合分け](/ja/playground/?example=functions) を開きます．関数がプラスかマイナスを選び，呼び出し側が記号を出力します．
+Playground で `full` dialect の例 [関数と場合分け](/ja/playground/?example=functions) を開きます．関数がプラスかマイナスを選び，呼び出し側が記号を出力します．
 
 ## 一つずつ節を読む {#input}
 
@@ -131,7 +131,7 @@ let env.core.(bool.(true), option.(some))
 
 ## 次に試すこと {#dialects}
 
-[チュートリアル](/ja/learn/hello/)は，ブラウザで full 方言を使うところから始まります．[ガード](/ja/learn/guards/)など標準入力を使う例では，コンパイラのビルドに使う小さな言語 S0 で入力を 1 バイトずつ読みます．
+[チュートリアル](/ja/learn/hello/)は，ブラウザで `full` dialect を使うところから始まります．[ガード](/ja/learn/guards/)など標準入力を使う例では，コンパイラのビルドに使う小さな言語 S0 で入力を 1 バイトずつ読みます．
 
 次の章からは[手元でビルドしたドライバ](/ja/learn/boot/)を使います．Lyren の `full` モードでスライスの境界，エフェクト，所有権を順に見ていきます．最後に，専用の依存型検査器を使って，ベクトルの長さを型で表せることを確かめます．
 

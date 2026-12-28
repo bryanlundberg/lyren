@@ -4,7 +4,7 @@
 
 ## 呼び出し側から約束を読む {#division}
 
-検査に通ったことから導いた結論が，実行時にも成り立つかを問うのが健全性です．次の [次期方言の例](https://github.com/ubugeeei-prod/lyren/blob/main/tests/soundness/numbers/divide_unhandled.lyr) では，戻り値の型に続くスラッシュの先まで読んでください．
+検査に通ったことから導いた結論が，実行時にも成り立つかを問うのが健全性です．次の [`full` dialect の例](https://github.com/ubugeeei-prod/lyren/blob/main/tests/soundness/numbers/divide_unhandled.lyr) では，戻り値の型に続くスラッシュの先まで読んでください．
 
 ```lyren
 let env.core.(
@@ -37,13 +37,13 @@ let half : u32 -> u32 / fail zero_divisor :=
 
 [宇宙のテスト](https://github.com/ubugeeei-prod/lyren/blob/main/tests/soundness/kernel/universe_in_itself.lyr) に登場する恒等関数の引数の型は `type 0` です．ここに `type 0` 自身を渡すには，宇宙が自分自身の要素である必要があります．このテストは受理されないことを期待します．[対になる例](https://github.com/ubugeeei-prod/lyren/blob/main/tests/soundness/kernel/universe_above.lyr) は渡す値を `type 0` のままにして入出力の型を `type 1` に上げ，受理を期待します．こうして宇宙の階層の違いを切り分けます．
 
-依存型検査器の [check_all](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/compiler/dependent/declarations.lyr) はソースを精緻化し，できたレコードからカーネルに型を再導出させます．関数適用なら，引数が入力の型に合うか，結果の型が引数を代入して得た型と一致するかを調べます．
+依存型検査器の [check_all](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/compiler/dependent/declarations.lyr) はソースを elaboration し，できたレコードからカーネルに型を再導出させます．関数適用なら，引数が入力の型に合うか，結果の型が引数を代入して得た型と一致するかを調べます．
 
-両者はレコードや変換判定のコードを共有し，同じプロセスで動きます．読み取り時に別の引数を記録すれば，カーネルが正しく検査しても命題が違ってしまいます．本体での使用回数の集計も精緻化器に依存します．[信頼する部分の一覧](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/compiler/dependent/trusted.md) にはコンパイラやハードウェアも含まれます．詳しくは [信頼の基盤とカーネル](/ja/learn/soundness-kernel/) を参照してください．
+両者はレコードや変換判定のコードを共有し，同じプロセスで動きます．読み取り時に別の引数を記録すれば，カーネルが正しく検査しても命題が違ってしまいます．本体での使用回数の集計も elaborator に依存します．[信頼する部分の一覧](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/compiler/dependent/trusted.md) にはコンパイラやハードウェアも含まれます．詳しくは [信頼の基盤とカーネル](/ja/learn/soundness-kernel/) を参照してください．
 
 ## 数値の証明を追う {#replay}
 
-次期方言の検査器は算術の証明に別の経路を使います．[監査ライブラリの解説](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/audit/README.md) には，Tono の探索と最初の再検査が同じ誤りを含み，次の不等式を認めた事例があります．
+`full` dialect の検査器は算術の証明に別の経路を使います．[監査ライブラリの解説](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/audit/README.md) には，Tono の探索と最初の再検査が同じ誤りを含み，次の不等式を認めた事例があります．
 
 ```text
 2 < 2 * (x * (x + 3) + 1)
@@ -65,12 +65,12 @@ let half : u32 -> u32 / fail zero_divisor :=
 
 [カーネル仕様](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/.x/spec/12-kernel.md#soundness-obligations) は認証に必要な証明を定めています．純粋な項では代入，変換，型保存に加え，自然数や真偽値の閉じた項が標準形を持つことも対象です．実行時にはスケジューラーや外部コードへの仮定を明示し，記憶領域，権限，後始末の責任を一歩ごとに追う必要があります．
 
-[コンパイラの正しさ](/ja/learn/soundness-code/) にはさらに，消去後も必要な観測が保たれること，各低水準化が実行履歴，失敗，資源の上限，呼び出し規約を保つことの証明や変換証明書の検査が必要です．最後の整数の一致で確かめられるのは一つの観測だけです．
+[コンパイラの正しさ](/ja/learn/soundness-code/) にはさらに，消去後も必要な観測が保たれること，各 lowering が実行履歴，失敗，資源の上限，呼び出し規約を保つことの証明や変換証明書の検査が必要です．最後の整数の一致で確かめられるのは一つの観測だけです．
 
-仕様は各命題に意味論の版，依存関係，検査器のビルド，仮定を結び付けた台帳と，独立した再検査を求めます．[認証の要件](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/.x/spec/41-semantics.md#certification) は紙上の議論，有限の検査，独立に検査した定理を区別します．テストの成功や自己コンパイルの結果の一致だけで全体の健全性は導けません．
+仕様は各命題に意味論のバージョン，依存関係，検査器のビルド，仮定を結び付けた ledger と，独立した再検査を求めます．[認証の要件](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/.x/spec/41-semantics.md#certification) は紙上の議論，有限の検査，独立に検査した定理を区別します．テストの成功や自己コンパイルの結果の一致だけで全体の健全性は導けません．
 
 ## 練習問題 — 三つの観測を読み分ける {#exercise}
 
 失敗を宣言しない例が `only unsupported`，処理する例が `not native yet` で `value 0`，外に伝える例が両方の実行で期待どおりの失敗だったとします．エフェクト規則とネイティブ実行の一致について，何を根拠にできますか．
 
-一つ目で分かるのは，この検査器が例を通さなかったことです．規則を特定するには，その規則を名指しした拒否と対応する正常例を探します．二つ目はこの入力に対する評価器の挙動だけを裏付けます．二通りの実行を比較したのは三つ目だけで，一致したのは外に伝わる失敗です．失敗からの回復も確かめるには，ハンドラーが失敗を 0 に変えるところをネイティブ実行でも観測する必要があります．
+一つ目で分かるのは，この検査器が例を通さなかったことです．規則を特定するには，その規則を名指しした拒否と対応する正常例を探します．二つ目はこの入力に対する評価器の挙動だけを裏付けます．二通りの実行を比較したのは三つ目だけで，一致したのは外に伝わる失敗です．失敗からの回復も確かめるには，ハンドラが失敗を 0 に変えるところをネイティブ実行でも観測する必要があります．

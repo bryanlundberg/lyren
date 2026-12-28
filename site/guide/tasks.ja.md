@@ -4,7 +4,7 @@
 
 ## 仕事の内容から読む {#work}
 
-`full` 方言の [tasks.lyr](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/compiler/examples/next/tasks.lyr) を開きます．上半分を隠して，最後の宣言から読んでみましょう．
+`full` dialect の [tasks.lyr](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/compiler/examples/next/tasks.lyr) を開きます．上半分を隠して，最後の宣言から読んでみましょう．
 
 ```lyren full
 let env.core.(

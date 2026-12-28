@@ -87,6 +87,25 @@ tests to theorems" and pictures where a fact fits. A question is right where the
 to answer it, as in an exercise or a hint. The same holds for the README and for both
 languages.
 
+In Japanese prose, keep established English technical terms in English or standard katakana
+instead of force-translating them into unnatural Japanese words:
+
+| Use | Avoid | Scope |
+| --- | --- | --- |
+| `dialect` (`full` dialect, S0 dialect) | 方言，フル方言，次期方言 | Language dialects and `--dialect` |
+| ボックス / `box` | 箱 | The `box` type (keep 箱 for physical boxes and 受信箱) |
+| コンストラクタ | 構成子，コンストラクター | Sum type and path constructors |
+| パス / レベル | 道，段 | Cubical paths and universe levels |
+| バージョン | 版 | Software, protocol and semantics versions |
+| ワード | 語 | Machine words (keep 語 for natural-language words) |
+| 応答 | 返事 | HTTP, message and task replies |
+| `effect row`, `lowering`, `elaboration`, `ledger` | エフェクト行，低水準化，エラボレーション，台帳 | Compiler and kernel internals |
+
+Keep katakana `-er`/`-or` endings consistent across the site: omit the trailing `ー` in
+ドライバ, ハンドラ, ソルバ, コンパイラ, バッファ, ベクタ, リンカ, パーサ, アセンブラ,
+イテレータ, インタプリタ, フォーマッタ and コンストラクタ; keep it in サーバー,
+ヘッダー, ワーカー, メンバー and コントリビューター.
+
 ## Space instead of rules
 
 Part the sections of a page with space, type size and alignment. Do not draw a horizontal

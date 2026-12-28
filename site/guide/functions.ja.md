@@ -32,7 +32,7 @@ Playground で開く
 
 ## 実行する {#section-1}
 
-`+-` が表示され，続いて改行されます．[最初の例](/ja/learn/hello/)と同じく，full 方言で動きます．
+`+-` が表示され，続いて改行されます．[最初の例](/ja/learn/hello/)と同じく，`full` dialect で動きます．
 
 ## パターンから関数を読む {#section-2}
 

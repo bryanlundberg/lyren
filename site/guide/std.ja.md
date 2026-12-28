@@ -4,17 +4,17 @@
 
 ## import の先にあるモジュールを探す {#dialect}
 
-[read.lyr](https://github.com/ubugeeei-prod/lyren/blob/main/tests/next/encoding/hex/read.lyr) を開いてください．`let env.std.encoding.hex` とあります．`hex.encode` の定義は，呼び出し元のファイルの方言によって違います．
+[read.lyr](https://github.com/ubugeeei-prod/lyren/blob/main/tests/next/encoding/hex/read.lyr) を開いてください．`let env.std.encoding.hex` とあります．`hex.encode` の定義は，呼び出し元のファイルの dialect によって違います．
 
-方言は，ファイルを置いたディレクトリで決まります．[tests/next の設定](https://github.com/ubugeeei-prod/lyren/blob/main/tests/next/.config.lyr) は方言に `full` を指定しています．[full の hex](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/std/next/encoding/hex.lyr) では大文字か小文字かを選んでからバイト列を渡します．S0 のプログラムが同じ import を書くと，ライブラリの移行が済むまでは[別のモジュール](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/std/encoding/hex.lyr)が選ばれます．
+dialect は，ファイルを置いたディレクトリで決まります．[tests/next の設定](https://github.com/ubugeeei-prod/lyren/blob/main/tests/next/.config.lyr) は dialect に `full` を指定しています．[full の hex](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/std/next/encoding/hex.lyr) では大文字か小文字かを選んでからバイト列を渡します．S0 のプログラムが同じ import を書くと，ライブラリの移行が済むまでは[別のモジュール](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/std/encoding/hex.lyr)が選ばれます．
 
 移行が済んだモジュールにはバージョンが一つしかありません．`env.std.compress.deflate` は[その例](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/std/compress/deflate.lyr)で，[設定](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/std/compress/.config.lyr)に `dialect := full` とあります．
 
-まずはファイルを元の場所で実行しましょう．方言を明示しないと，[ドライバー](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/build/next.md) はファイルのあるディレクトリから親へと設定を探します．
+まずはファイルを元の場所で実行しましょう．dialect を明示しないと，[ドライバ](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/build/next.md) はファイルのあるディレクトリから親へと設定を探します．
 
 ## 文字列を往復させる {#run}
 
-[ツールチェーンをビルド](/ja/learn/boot/)したら，リポジトリのルートで Bash を使います．最初の行で，ビルド時に記録されたドライバーのパスを読み込みます．
+[ツールチェーンをビルド](/ja/learn/boot/)したら，リポジトリのルートで Bash を使います．最初の行で，ビルド時に記録されたドライバのパスを読み込みます．
 
 ```text
 lyr=$(cat .work/boot-path)
@@ -133,12 +133,12 @@ let text_of : bytes -> string :=
 
 ## 練習問題　途中まで読めたバイト列 {#exercise}
 
-ベクターにはすでに 1 バイト `0a` が入っています．もう 1 バイト入る余裕があるところへ，`hex.into` で `0b0` を追記します．失敗の位置はいくつでしょうか．その後で `hex.encode hex.lower (vec.view xs)` を呼ぶと何が得られますか．
+ベクタにはすでに 1 バイト `0a` が入っています．もう 1 バイト入る余裕があるところへ，`hex.into` で `0b0` を追記します．失敗の位置はいくつでしょうか．その後で `hex.encode hex.lower (vec.view xs)` を呼ぶと何が得られますか．
 
 ## 解答　読み終えた組を数える {#solution}
 
-最初の 2 桁で `0b` が加わります．最後の 0 と対になる桁が必要なのは，今回の入力の位置 3 です．ベクターには 2 バイトが残り，出力は `0a0b` になります．入力を直して先頭から同じベクターに追記すると，空きがあれば `0b` が重複します．
+最初の 2 桁で `0b` が加わります．最後の 0 と対になる桁が必要なのは，今回の入力の位置 3 です．ベクタには 2 バイトが残り，出力は `0a0b` になります．入力を直して先頭から同じベクタに追記すると，空きがあれば `0b` が重複します．
 
-[cases.lyr](https://github.com/ubugeeei-prod/lyren/blob/main/tests/next/encoding/hex/cases.lyr) の `vecs` を読むか，`"$lyr" run tests/next/encoding/hex/cases.lyr` で確かめてください．[読み取りの仕様](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/std/next/encoding.md)には失敗後に残る変更が書かれています．全体を読めたときだけ結果を使いたい場合は，新しいベクターに読み込んで成功時にだけ採用します．
+[cases.lyr](https://github.com/ubugeeei-prod/lyren/blob/main/tests/next/encoding/hex/cases.lyr) の `vecs` を読むか，`"$lyr" run tests/next/encoding/hex/cases.lyr` で確かめてください．[読み取りの仕様](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/std/next/encoding.md)には失敗後に残る変更が書かれています．全体を読めたときだけ結果を使いたい場合は，新しいベクタに読み込んで成功時にだけ採用します．
 
 次の [CSV と表の整形](/ja/learn/std-data/) では行全体を扱います．ほかの `full` のモジュールは[標準ライブラリ案内](/ja/learn/library/)から探せます．

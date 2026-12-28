@@ -82,7 +82,7 @@ let main :=
 
 バッファ内のアドレスにも[有効な割り当て元と権限](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/.x/spec/23-provenance.md) が必要です．並行実行の[メモリモデル](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/.x/spec/22-memory.md) では，寿命の終了や領域の再利用も，重なる範囲へのアクセスと衝突します．実時間の上で片方が先に終わっても同期関係は生じません．データ競合を排除するにはスケジューラや外部コードについての仮定を明示する必要があります．
 
-ここまでの例が調べるのは個々の経路です．[依存型検査器のカーネル](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/compiler/dependent/trusted.md#what-the-kernel-cannot-see) は型に書かれた使用回数を比較し，本体での使用回数の集計はエラボレータに委ねます．その判定から次期方言の所有権検査や生成された後始末の正しさ全般を導くことはできません．
+ここまでの例が調べるのは個々の経路です．[依存型検査器のカーネル](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/compiler/dependent/trusted.md#what-the-kernel-cannot-see) は型に書かれた使用回数を比較し，本体での使用回数の集計は elaborator に委ねます．その判定から `full` dialect の所有権検査や生成された後始末の正しさ全般を導くことはできません．
 
 ## 練習問題 — 移動元に新しい値を置く {#exercise}
 

@@ -27,17 +27,17 @@ let right := small (type 0)
 
 ## 型をもう一度導く {#records}
 
-依存型チェッカーの [check_all](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/compiler/dependent/declarations.lyr) はエラボレーションを開始します．エラボレータは名前を解決し，アリーナというメモリ領域に項と型を記録します．定理はその場で証明を検査すれば，検査済みの定理の型を残して証明の領域を再利用できます．最後にカーネルが未検査の記録を調べます．
+依存型チェッカーの [check_all](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/compiler/dependent/declarations.lyr) は elaboration を開始します．elaborator は名前を解決し，アリーナというメモリ領域に項と型を記録します．定理はその場で証明を検査すれば，検査済みの定理の型を残して証明の領域を再利用できます．最後にカーネルが未検査の記録を調べます．
 
-[recheck_from](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/compiler/dependent/kernel.lyr) では，`prepare_evidence` が記録を走査し，`verify_chain` が種類ごとに検査を振り分けます．変数の型は外側の束縛から導き直します．呼び出しでは，その場のスコープで引数を検査し，結果を与える代入をやり直します．直和型では構成子と宇宙に加え，厳密正値性を調べます．例えば `bad` の構成子が `bad -> nat` を持つと，関数の入力に自分自身が現れるため拒否されます．
+[recheck_from](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/compiler/dependent/kernel.lyr) では，`prepare_evidence` が記録を走査し，`verify_chain` が種類ごとに検査を振り分けます．変数の型は外側の束縛から導き直します．呼び出しでは，その場のスコープで引数を検査し，結果を与える代入をやり直します．直和型ではコンストラクタと宇宙に加え，厳密正値性を調べます．例えば `bad` のコンストラクタが `bad -> nat` を持つと，関数の入力に自分自身が現れるため拒否されます．
 
-受理には両方の検査の成功が必要です．両者は同じプロセスで同じ記録を使い，記録の末尾はエラボレータが示します．記録から宣言が丸ごと抜ければカーネルには調べようがありません．以前の記録を再利用するときは，その内容が保たれていることも前提です．
+受理には両方の検査の成功が必要です．両者は同じプロセスで同じ記録を使い，記録の末尾は elaborator が示します．記録から宣言が丸ごと抜ければカーネルには調べようがありません．以前の記録を再利用するときは，その内容が保たれていることも前提です．
 
 ## 両方の検査を通る誤りを探す {#trust}
 
-`small` に戻ります．両方の検査は宇宙の階層を同じ関数で比較します．[信頼基盤の調査記録](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/compiler/dependent/trusted.md#code-that-both-halves-use)によると，意図的に `below` を変更し，ある階層をそれ自身より低いと判定させると，両方が `type 0 : type 0` を受理しました．共有する変換判定や算術，記録の操作にも同じ注意が必要です．[共有部分を試す負例](https://github.com/ubugeeei-prod/lyren/blob/main/tests/compiler/evidence/shared.lyr)は，エラボレーション後の記録を壊すテストを補います．
+`small` に戻ります．両方の検査は宇宙の階層を同じ関数で比較します．[信頼基盤の調査記録](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/compiler/dependent/trusted.md#code-that-both-halves-use)によると，意図的に `below` を変更し，ある階層をそれ自身より低いと判定させると，両方が `type 0 : type 0` を受理しました．共有する変換判定や算術，記録の操作にも同じ注意が必要です．[共有部分を試す負例](https://github.com/ubugeeei-prod/lyren/blob/main/tests/compiler/evidence/shared.lyr)は，elaboration 後の記録を壊すテストを補います．
 
-数値の読み間違いは，検査に届く主張そのものを変えます．また本体での入力の使用回数は，エラボレーション中に [uses.lyr](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/compiler/dependent/uses.lyr) が数えます．カーネルも[正規形](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/.x/spec/12-kernel.md#usage-in-a-normal-form)で同じ検査を行いますが，`x * 0` のように計算で消えた使用は見つけられません．[実行上の前提](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/compiler/dependent/trusted.md#what-else-has-to-hold)には起動イメージ，C0 とその低水準化処理，メモリの挙動，全バイトを渡して終了状態を確認する呼び出し側，システムとハードウェアも含まれます．深さや記録数の上限は E39 です．プロセスが停止しただけでは受理を確認できません．
+数値の読み間違いは，検査に届く主張そのものを変えます．また本体での入力の使用回数は，elaboration 中に [uses.lyr](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/compiler/dependent/uses.lyr) が数えます．カーネルも[正規形](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/.x/spec/12-kernel.md#usage-in-a-normal-form)で同じ検査を行いますが，`x * 0` のように計算で消えた使用は見つけられません．[実行上の前提](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/compiler/dependent/trusted.md#what-else-has-to-hold)には起動イメージ，C0 とその lowering 処理，メモリの挙動，全バイトを渡して終了状態を確認する呼び出し側，システムとハードウェアも含まれます．深さや記録数の上限は E39 です．プロセスが停止しただけでは受理を確認できません．
 
 ## パスの両端を計算する {#dimensions}
 
@@ -69,8 +69,8 @@ let loop :=
 
 ## 演習 — 円を基点に縮める主張 {#circle}
 
-[円の例](https://github.com/ubugeeei-prod/lyren/blob/main/tests/soundness/kernel/circle_ends_at_its_base.lyr)には点 `base` とパス構成子 `loop : base = base` があります．`loop 0 = base` と `loop = refl` のうち，`refl` で証明できるのはどちらでしょうか．後者は両端を調べれば決まるでしょうか．
+[円の例](https://github.com/ubugeeei-prod/lyren/blob/main/tests/soundness/kernel/circle_ends_at_its_base.lyr)には点 `base` とパスコンストラクタ `loop : base = base` があります．`loop 0 = base` と `loop = refl` のうち，`refl` で証明できるのはどちらでしょうか．後者は両端を調べれば決まるでしょうか．
 
-前者は端点を計算すれば示せます．後者の[期待値は E38](https://github.com/ubugeeei-prod/lyren/blob/main/tests/soundness/kernel/circle_is_a_point.lyr) です．構成子と定値パスは両端で一致しますが，区間全体で同一視する変換規則はありません．この証明の失敗から逆に両者が異なるとも結論できません．
+前者は端点を計算すれば示せます．後者の[期待値は E38](https://github.com/ubugeeei-prod/lyren/blob/main/tests/soundness/kernel/circle_is_a_point.lyr) です．コンストラクタと定数パスは両端で一致しますが，区間全体で同一視する変換規則はありません．この証明の失敗から逆に両者が異なるとも結論できません．
 
-[健全性の証明義務](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/.x/spec/12-kernel.md#soundness-obligations)には，代入と面への制限，合成の安定性，Glue と高次帰納型の境界の整合性，検査の健全性の機械検証が残っています．型保存，自然数と真偽値の閉じた項の標準形，無矛盾性，対象とする変換規則の正規化と決定可能性も必要です．有限のテストでこれらの一般的な性質は証明できません．個々のソルバーの結果が依存する前提は[証明の検査と仮定](/ja/learn/soundness-proof/)で扱います．
+[健全性の証明義務](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/.x/spec/12-kernel.md#soundness-obligations)には，代入と面への制限，合成の安定性，Glue と高次帰納型の境界の整合性，検査の健全性の機械検証が残っています．型保存，自然数と真偽値の閉じた項の標準形，無矛盾性，対象とする変換規則の正規化と決定可能性も必要です．有限のテストでこれらの一般的な性質は証明できません．個々のソルバの結果が依存する前提は[証明の検査と仮定](/ja/learn/soundness-proof/)で扱います．
