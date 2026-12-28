@@ -1,265 +1,322 @@
-let env.core.bool.(false, true)
-let env.core.num.(u32)
-let env.s0.mem.(bytes, get, get4, put, put4, size)
+let env.core.(
+  arith.(div, rem),
+  array.(array, slice),
+  bool.(bool, false, true),
+  effect.(diverge, fail),
+  mem.(ref),
+  num.(u8, u32),
+  result.(err, ok),
+  text.(bytes, str),
+)
+let env.dashboard.(
+  filter.(tab),
+  keys.(above, browsing, editing, least, mode, reading),
+  layout.(count_lines, fit, wrap),
+)
+let env.std.host.(io_error, write_output)
 
-// Keep the last column and row free so a frame never scrolls the terminal. A zero byte
-// ends a frame, and the byte after it tells the host about the picture.
-let draw : bytes -> bytes -> bytes -> u32 :=
-  | m b rows -> (
-    let _ := say "\x1b[H";
-    let _ := draw_page m b rows;
-    let _ := put (m, 254, 0);
-    let _ := put (m, 255, picture m b rows);
-    write_all 1 m 254 2
+let {pub} view := (
+  page     : u32,
+  cursor   : u32,
+  scrolled : u32,
+  mode     : mode,
+)
+
+let {pub} terminal := (
+  width  : u32,
+  height : u32,
+  colors : bool,
+  glyphs : bool,
+)
+
+let {pub} line_end : bytes -> u32 -> u32 :=
+  | table i when i < slice.len table -> (
+    match table[i] with
+      | 10 -> i
+      | _  -> line_end table (i + 1)
+  )
+  | _ i -> i
+
+let {pub} selected : slice u32 -> u32 -> u32 :=
+  | rows i when i < slice.len rows -> rows[i]
+  | _ _ -> 0
+
+// The overview fits 24 lines without the two blank lines around the tabs.
+let {pub} page_size : u32 -> u32 :=
+  | height when height < 28 -> 1 + above height 9
+  | height -> height - 10
+
+let {pub} draw :
+  terminal -> ref view -> bytes -> bytes -> slice u32 ->
+    u32 / io, fail io_error, diverge :=
+  | term v table query rows -> (
+    say "\u{1b}[H";
+    let off := page term v table query rows;
+    let end : array u8 2 := [0, u8 (picture term v table rows & 255)];
+    send end[0..2];
+    off
   )
 
-// The lyre stands beside the overview, 1, and rings for its row n, 2 + n.
-let picture : bytes -> bytes -> bytes -> u32 :=
-  | m b rows -> match get4 (m, page) with
-    | _ when get4 (m, width) < 48      -> 0
-    | _ when get4 (m, height) < 12     -> 0
-    | _ when get4 (m, detail) = 1      -> 0
-    | 1 when get4 (m, match_count) = 0 -> 1
-    | 1 -> 2 + lines_between b (line_end b 0 + 1) (selected m rows) 0
-    | _ -> 0
+// The byte behind the NUL tells the host where to put the lyre. On the
+// overview 1 shows it at rest and 2 + n plucks the string of row n.
+let picture : terminal -> ref view -> bytes -> slice u32 -> u32 / diverge :=
+  | t _ _ _ when t.width < 48 ∨ t.height < 12 -> 0
+  | _ v table rows -> match (v.page, v.mode) with
+    | (_, reading) -> 0
+    | (1, _) when slice.len rows = 0 -> 1
+    | (1, _) -> picture_number table (line_end table 0 + 1) (selected rows v.cursor) 2
+    | _      -> 0
 
-let lines_between : bytes -> u32 -> u32 -> u32 -> u32 :=
-  | b i end n -> match i with
-    | _ when i < end -> lines_between b (line_end b i + 1) end (n + 1)
-    | _              -> n
+let picture_number : bytes -> u32 -> u32 -> u32 -> u32 / diverge :=
+  | table i end n when i < end ->
+    picture_number table (line_end table i + 1) end (n + 1)
+  | _ _ _ n -> n
 
-let draw_page : bytes -> bytes -> bytes -> u32 :=
-  | m b rows -> match get4 (m, width) with
-    | w when w < 48                -> too_small 0
-    | _ when get4 (m, height) < 12 -> too_small 0
-    | _ -> (
-      let w := get4 (m, width) - 4;
-      let _ := say "  \x1b[1mLyren\x1b[0m  ";
-      let _ := clipped b 0 (line_end b 0) (w - 7);
-      let _ := newline 0;
-      let _ := space m;
-      let _ := tabs m;
-      let _ := position m;
-      let _ := space m;
-      let _ := match get4 (m, match_count) with
-        | 0 -> say "  No matches. Esc to reset."
-        | _ when get4 (m, detail) = 1 -> show_detail m b (selected m rows) w
-        | _ -> (
-          let h   := page_size m;
-          let top := get4 (m, cursor) / h * h;
-          let _   := show_rows m b rows top h w;
-          preview m b (selected m rows) w
-        );
-      help_line m
-    )
-
-let too_small : u32 -> u32 :=
-  | _ -> say "\x1b[JResize to 48 x 12 or larger.  q quit"
-
-let say : bytes -> u32 :=
-  | s -> write_all 1 s 0 (size s)
-
-let newline : u32 -> u32 :=
-  | _ -> say "\x1b[0m\x1b[K\r\n"
-
-// A window with room for it gets a free line around the names of the pages.
-let space : bytes -> u32 :=
-  | m -> match spare m with
-    | 0 -> 0
-    | _ -> newline 0
-
-let tabs : bytes -> u32 :=
-  | m -> (
-    let _ := page_name m 1 "Overview";
-    let _ := page_name m 2 "Cases";
-    let _ := page_name m 3 "Rules";
-    let _ := page_name m 4 "Areas";
-    let _ := page_name m 5 "Issues";
-    newline 0
+let page :
+  terminal -> ref view -> bytes -> bytes -> slice u32 ->
+    u32 / io, fail io_error, diverge :=
+  | t v _ _ _ when t.width < 48 ∨ t.height < 12 -> (
+    say "\u{1b}[JResize to 48 x 12 or larger.  q quit";
+    v.scrolled
+  )
+  | t v table query rows -> (
+    let w := t.width - 4;
+    say "  \u{1b}[1mLyren\u{1b}[0m  ";
+    clipped table 0 (line_end table 0) (w - 7);
+    newline ();
+    space t;
+    tabs t v.page;
+    position t v query (slice.len rows);
+    space t;
+    let off := body v table rows w (page_size t.height) t.colors;
+    help_line v.mode;
+    off
   )
 
-// A diamond stands before the page that is open, as in the masthead of the site, and
-// before each other one its key.
-let page_name : bytes -> u32 -> bytes -> u32 :=
-  | m n s -> (
-    let _ := match get4 (m, width) with
-      | _ when n = 1                -> say "  "
-      | _ when get4 (m, width) < 52 -> say " "
-      | _                           -> say "  ";
-    let _ := match get4 (m, page) with
-      | _ when get4 (m, page) = n -> (
-        let _ := match get4 (m, glyphs) with
-          | 0 -> say "*"
-          | _ -> say_brass m "\xe2\x97\x87";
-        say "\x1b[1m "
+let body :
+  ref view -> bytes -> slice u32 -> u32 -> u32 -> bool ->
+    u32 / io, fail io_error, diverge :=
+  | v _ rows _ _ _ when slice.len rows = 0 -> (
+    say "  No matches. Esc to reset.";
+    v.scrolled
+  )
+  | v table rows w h colors when 0 < h     -> (
+    let row := selected rows v.cursor;
+    match v.mode with
+      | reading -> show_detail table row w (h + 1) v.scrolled
+      | _ -> (
+        let top := div v.cursor h * h;
+        show_rows v table rows top h w colors;
+        preview v.page table row w;
+        v.scrolled
+      )
+  )
+  | v _ _ _ _ _ -> v.scrolled
+
+let send : bytes -> () / io, fail io_error :=
+  | data -> match write_output data with
+    | ok _      -> ()
+    | err cause -> fail cause
+
+let say : str -> () / io, fail io_error :=
+  | text -> send (str.bytes text)
+
+let newline : () -> () / io, fail io_error :=
+  | () -> say "\u{1b}[0m\u{1b}[K\r\n"
+
+let space : terminal -> () / io, fail io_error :=
+  | t when t.height < 28 -> ()
+  | _                    -> newline ()
+
+let tabs : terminal -> u32 -> () / io, fail io_error :=
+  | t page -> (
+    page_name t page 1 "Overview";
+    page_name t page 2 "Cases";
+    page_name t page 3 "Rules";
+    page_name t page 4 "Areas";
+    page_name t page 5 "Issues";
+    newline ()
+  )
+
+let page_name : terminal -> u32 -> u32 -> str -> () / io, fail io_error :=
+  | t page n name -> (
+    match n with
+      | 1 -> say "  "
+      | _ when t.width < 52 -> say " "
+      | _                   -> say "  ";
+    match n with
+      | _ when page = n -> (
+        match t.glyphs with
+          | false -> say "*"
+          | true  -> (
+            brass t.colors;
+            say "◇\u{1b}[39m"
+          );
+        say "\u{1b}[1m "
       )
       | _ -> (
-        let _ := say "\x1b[2m";
-        let _ := decimal m n;
+        say "\u{1b}[2m";
+        decimal n;
         say " "
       );
-    let _ := say s;
-    say "\x1b[0m"
+    say name;
+    say "\u{1b}[0m"
   )
 
-// The brass of the strings in ./x boot. It is for marks alone, because text in it is
-// too faint on a light ground.
-let say_brass : bytes -> bytes -> u32 :=
-  | m s -> (
-    let _ := brass m;
-    let _ := say s;
-    say "\x1b[39m"
-  )
+let brass : bool -> () / io, fail io_error :=
+  | false -> ()
+  | true  -> say "\u{1b}[38;5;136m"
 
-let brass : bytes -> u32 :=
-  | m -> match get4 (m, colors) with
-    | 0 -> 0
-    | _ -> say "\x1b[38;5;136m"
-
-let position : bytes -> u32 :=
-  | m -> (
-    let _ := match get4 (m, page) with
+let position : terminal -> ref view -> bytes -> u32 -> () / io, fail io_error :=
+  | t v query n -> (
+    match v.page with
       | 6 -> say "  Related  "
       | _ -> say "  ";
-    let n := get4 (m, match_count);
-    let _ := decimal m (least n (get4 (m, cursor) + 1));
-    let _ := say " / ";
-    let _ := decimal m n;
-    let _ := say "    ";
-    let _ := match get4 (m, editing) with
-      | 1 -> say "/ "
-      | _ -> 0;
-    let len := get4 (m, query_size);
-    let at  := above len (get4 (m, width) - 30);
-    let _   := write_all 1 m (query + at) (len - at);
-    let _   := match get4 (m, editing) with
-      | 1 -> say "_"
-      | _ -> 0;
-    newline 0
+    decimal (least n (v.cursor + 1));
+    say " / ";
+    decimal n;
+    say "    ";
+    match v.mode with
+      | editing -> say "/ "
+      | _       -> ();
+    let len := slice.len query;
+    part query (above len (t.width - 30)) len;
+    match v.mode with
+      | editing -> say "_"
+      | _       -> ();
+    newline ()
   )
 
-let decimal : bytes -> u32 -> u32 :=
-  | m n -> (
-    let _ := match n < 10 with
-      | true  -> 0
-      | false -> decimal m (n / 10);
-    let _ := put (m, 255, 48 + n % 10);
-    write_all 1 m 255 1
+let decimal : u32 -> () / io, fail io_error :=
+  | n -> (
+    match n with
+      | _ when n < 10 -> ()
+      | _             -> decimal (div n 10);
+    let digit : array u8 1 := [48 + u8 (rem n 10)];
+    send digit[0..1]
   )
 
-let show_rows : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
-  | m b rows i left w -> match left with
-    | 0 -> 0
+let part : bytes -> u32 -> u32 -> () / io, fail io_error :=
+  | table i end when i ≤ end ∧ end ≤ slice.len table -> send table[i..end]
+  | _ _ _ -> ()
+
+let clipped : bytes -> u32 -> u32 -> u32 -> () / io, fail io_error :=
+  | table i end w -> match fit table i end w with
+    | stop when stop = end -> part table i end
     | _ -> (
-      let _ := match i < get4 (m, match_count) with
-        | false -> 0
-        | true  -> (
-          let start := label_start b (get4 (rows, i * 4));
-          let _     := match get4 (m, cursor) with
-            | _ when get4 (m, cursor) = i -> say "\x1b[1m > "
-            | _                           -> say "   ";
-          match get4 (m, page) with
-            | 1 -> strung m b start (tab b start) w
-            | _ -> clipped b start (tab b start) w
-        );
-      let _ := newline 0;
-      show_rows m b rows (i + 1) (left - 1) w
+      part table i (fit table i end (w - 3));
+      say "..."
     )
 
-// A row of the overview can hold a string. It is thick and brass for the claims that
-// pass, and thin for those that wait.
-let strung : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
-  | m b i end w -> (
-    let from := string_start b i end;
-    match from with
-      | _ when from = end -> clipped b i end w
+let show_rows :
+  ref view -> bytes -> slice u32 -> u32 -> u32 -> u32 -> bool ->
+    () / io, fail io_error, diverge :=
+  | _ _ _ _ 0 _ _ -> ()
+  | v table rows i left w colors -> (
+    match i with
+      | _ when i < slice.len rows -> (
+        let start := label_start table rows[i];
+        let end   := tab table start;
+        match v.cursor with
+          | c when c = i -> say "\u{1b}[1m > "
+          | _            -> say "   ";
+        match v.page with
+          | 1 -> strung colors table start end w
+          | _ -> clipped table start end w
+      )
+      | _                         -> ();
+    newline ();
+    show_rows v table rows (i + 1) (left - 1) w colors
+  )
+
+// A phase has an ASCII label followed by thick and thin box drawing
+// characters. Each takes three bytes and a single column.
+let strung : bool -> bytes -> u32 -> u32 -> u32 -> () / io, fail io_error, diverge :=
+  | colors table i end w -> match string_start table i end with
+    | from when from = end -> clipped table i end w
+    | from -> (
+      let thick := string_end table from end;
+      part table i from;
+      brass colors;
+      part table from thick;
+      say "\u{1b}[39m";
+      clipped table thick end (w - (from - i) - div (thick - from) 3)
+    )
+
+let string_start : bytes -> u32 -> u32 -> u32 :=
+  | table i end when i < end ∧ i < slice.len table -> (
+    match table[i] with
+      | 226 -> i
+      | _   -> string_start table (i + 1) end
+  )
+  | _ _ end -> end
+
+let string_end : bytes -> u32 -> u32 -> u32 / diverge :=
+  | table i end when i < end ∧ i < slice.len table ∧ i + 2 < slice.len table -> (
+    match (table[i], table[i + 2]) with
+      | (226, 129) -> string_end table (i + 3) end
+      | _          -> i
+  )
+  | _ i _ -> i
+
+let label_start : bytes -> u32 -> u32 :=
+  | table i -> tab table (tab table i + 1) + 1
+
+let preview : u32 -> bytes -> u32 -> u32 -> () / io, fail io_error :=
+  | page table i w -> (
+    say "   ";
+    match page with
+      | 1 -> say "\u{1b}[2mEnter to explore this group"
       | _ -> (
-        let thick := string_end b from end 129;
-        let _     := write_all 1 b i (from - i);
-        let _     := brass m;
-        let _     := write_all 1 b from (thick - from);
-        let _     := say "\x1b[39m";
-        clipped b thick end (w - (from - i) - (thick - from) / 3)
+        let at := tab table (label_start table i) + 1;
+        clipped table at (line_end table at) w
       )
   )
 
-let string_start : bytes -> u32 -> u32 -> u32 :=
-  | b i end -> match get (b, i) with
-    | _ when i = end -> end
-    | 226            -> i
-    | _              -> string_start b (i + 1) end
-
-let string_end : bytes -> u32 -> u32 -> u32 -> u32 :=
-  | b i end last -> match get (b, i) with
-    | _ when i = end                 -> end
-    | 226 when get (b, i + 2) = last -> string_end b (i + 3) end last
-    | _                              -> i
-
-let label_start : bytes -> u32 -> u32 :=
-  | b i -> tab b (tab b i + 1) + 1
-
-let preview : bytes -> bytes -> u32 -> u32 -> u32 :=
-  | m b i w -> (
-    let _  := say "   ";
-    let at := tab b (label_start b i) + 1;
-    match get4 (m, page) with
-      | 1 -> say "\x1b[2mEnter to explore this group"
-      | _ -> clipped b at (line_end b at) w
+let show_detail :
+  bytes -> u32 -> u32 -> u32 -> u32 -> u32 / io, fail io_error, diverge :=
+  | table i w h scrolled -> (
+    let start := label_start table i;
+    let last  := tab table start;
+    let end   := line_end table last;
+    let title := count_lines table start last w 0;
+    let lines := count_lines table (last + 1) end w title;
+    let off   := least scrolled (above lines h);
+    say "\u{1b}[1m";
+    show_text table start last w off h;
+    say "\u{1b}[0m";
+    show_text table (last + 1) end w (above off title) (above h (above title off));
+    off
   )
 
-let show_detail : bytes -> bytes -> u32 -> u32 -> u32 :=
-  | m b i w -> (
-    let start := label_start b i;
-    let last  := tab b start;
-    let end   := line_end b last;
-    let h     := page_size m + 1;
-    let title := count_lines b start last w 0;
-    let lines := count_lines b (last + 1) end w title;
-    let off   := least (get4 (m, scrolled)) (above lines h);
-    let _     := put4 (m, scrolled, off);
-    let _     := say "\x1b[1m";
-    let _     := show_text b start last w off h;
-    let _     := say "\x1b[0m";
-    show_text b (last + 1) end w (above off title) (above h (above title off))
+let show_text :
+  bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> () / io, fail io_error, diverge :=
+  | _ _ _ _ _ 0 -> ()
+  | table i end w skip left when i < end -> (
+    let next := wrap table i end w;
+    match skip with
+      | 0 -> (
+        say "  ";
+        part table i next;
+        newline ();
+        show_text table next end w 0 (left - 1)
+      )
+      | _ -> show_text table next end w (skip - 1) left
+  )
+  | _ _ _ _ _ _ -> ()
+
+let help_line : mode -> () / io, fail io_error :=
+  | current -> (
+    newline ();
+    say "\u{1b}[J\u{1b}[2m";
+    match current with
+      | editing  -> say "  Search   Enter apply   Esc clear"
+      | reading  -> say "  j/k scroll   Enter back   q quit"
+      | browsing -> (
+        say "  j/k move   / search   Enter open   d detail\r\n";
+        say "  i issue   Esc back   r reload   q quit"
+      );
+    say "\u{1b}[0m"
   )
 
-let show_text : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | b i end w skip left -> match i with
-    | _ when i = end  -> 0
-    | _ when left = 0 -> 0
-    | _ -> (
-      let next := wrap b i end w;
-      match skip with
-        | 0 -> (
-          let _ := say "  ";
-          let _ := write_all 1 b i (next - i);
-          let _ := newline 0;
-          show_text b next end w 0 (left - 1)
-        )
-        | _ -> show_text b next end w (skip - 1) left
-    )
-
-let help_line : bytes -> u32 :=
-  | m -> (
-    let _ := newline 0;
-    let _ := say "\x1b[J\x1b[2m";
-    let _ := help_text m;
-    say "\x1b[0m"
-  )
-
-let help_text : bytes -> u32 :=
-  | m -> match get4 (m, editing) with
-    | 1 -> say "  Search   Enter apply   Esc clear"
-    | _ when get4 (m, detail) = 1 -> say "  j/k scroll   Enter back   q quit"
-    | _ -> (
-      let _ := say "  j/k move   / search   Enter open   d detail\r\n";
-      say "  i issue   Esc back   r reload   q quit"
-    )
-
-let clipped : bytes -> u32 -> u32 -> u32 -> u32 :=
-  | b i end w -> match fit b i end w = end with
-    | true  -> write_all 1 b i (end - i)
-    | false -> (
-      let _ := write_all 1 b i (fit b i end (w - 3) - i);
-      say "..."
-    )
+let env.module := env.dashboard.screen

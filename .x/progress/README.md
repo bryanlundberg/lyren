@@ -114,15 +114,16 @@ validated rows and keystrokes to the [Lyren viewer](../dashboard/tui.lyr).
 No npm install or HTML build is required. A pipe or `TERM=dumb` prints a plain
 summary with Node alone.
 
-For an interactive session, the launcher uses the selected boot’s
-`next_module` to join three full-dialect modules into the viewer.
-[Keys](../dashboard/core/keys.lyr) decides what a key does and when the
-page or query can change. Only then does the viewer rebuild the row index.
-[Filters](../dashboard/core/filter.lyr) match issue and category tags
-exactly and fold ASCII letters in free text.
-[Layout](../dashboard/core/layout.lyr) measures and wraps the UTF-8 text
-at character boundaries. The S0 adapter still owns the buffers, terminal
-I/O and [escape sequences](../dashboard/screen.lyr).
+For an interactive session the launcher builds the whole viewer in the
+full dialect with the selected `lyr`. The host sends a table of UTF-8 rows once,
+then a key and the size of the window for each frame. The viewer keeps the table
+and a reusable index of matching rows. [Keys](../dashboard/core/keys.lyr)
+distinguishes browsing, editing a query and reading details. Only a change
+of page or query needs a new index. [Filters](../dashboard/core/filter.lyr)
+match issue and category tags exactly and fold ASCII letters in free text.
+[Layout](../dashboard/core/layout.lyr) measures and wraps at character boundaries.
+[Screen](../dashboard/screen.lyr) writes the terminal escapes and ends each
+frame with a zero byte and a byte for the lyre. Exit 42 asks the host to reload.
 
 The overview draws each phase as a string of `./x boot`. The thick part in brass is what
 passes and the thin part is what waits. In a window of at least 104 columns and 24 rows
@@ -205,12 +206,15 @@ keyboard.
 
 ## Verify
 
+The [protocol test](../dashboard/terminal.test.mjs) compares complete frames,
+including both final bytes, and checks short input without a terminal.
 Use Expect for the [pseudo-terminal test](../dashboard/terminal.test.exp).
 Use Node 24 with Playwright and Chromium for the
 [browser tests](../dashboard/dashboard.test.mjs).
 
 ```sh
 ./x progress
+node --test .x/dashboard/terminal.test.mjs
 env -u NO_COLOR expect .x/dashboard/terminal.test.exp
 ./x dashboard
 node --test .x/dashboard/watch.test.mjs

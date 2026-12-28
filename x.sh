@@ -124,9 +124,13 @@ if [ "${1-}" = progress ] || [ "${1-}" = tui ]; then
         fi
     }
     if [ "$1" = tui ]; then
-        bash .x/join.sh --tools "$tools" -- \
-            .x/dashboard/tui.lyr .x/dashboard/screen.lyr > "$work/tui.lyr"
-        progress_program tui "$boot/bind" "$boot/link" "$boot/link"
+        viewer=.x/dashboard
+        if ! "$lyr" build "$viewer/core/filter.lyr" "$viewer/core/keys.lyr" \
+            "$viewer/core/layout.lyr" "$viewer/screen.lyr" "$viewer/tui.lyr" \
+            --out "$work/tui" 2> "$work/build.log"; then
+            cat "$work/build.log" >&2
+            exit 1
+        fi
         # A boot on a Mac keeps the painter of its lyre. Take it if it is still current.
         painter=
         if [ -x .work/lyre ] &&

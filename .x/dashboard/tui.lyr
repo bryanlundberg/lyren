@@ -1,191 +1,239 @@
-// terminal.mjs supplies the length of a table, whether the terminal has 256 colors and
-// whether it shows more than ASCII, the table, and then key, width and height, all as
-// little-endian words. Keep one index into the table and reuse it for every
-// search. The terminal is back in its original mode even if this child stops.
-let env.memory := 12
-
-let env.core.bool.(bool, false, true)
-let env.core.num.(u32)
-let env.s0.mem.(alloc, bytes, get, get4, put, put4, size)
-let env.deps.compiler.backends.native.process.(process_exit)
-let env.deps.compiler.backends.native.host_process.(host_read)
-let env.deps.driver.native.records.(io_result, line_end, read_all, write_all)
-let env.x.dashboard.core.filter.(matches, tab, tag_end)
-let env.x.dashboard.core.keys.(
-  above, action, append_query, apply_query, change_page, close_detail, erase,
-  first_issue, follow_row, least, move_selection, position_after, press, quit,
-  read_detail, redraw, refilter, reload, scroll_detail, search,
+// terminal.mjs sends a header (table length, colors, glyphs), the table,
+// then events (key, width, height). Each word is little-endian.
+let env.core.(
+  array.(slice, vec),
+  bool.(bool, false, true),
+  effect.(attempt, diverge, fail, state),
+  failure.(oom),
+  mem.(alloc, arena, mut, ref),
+  num.(u8, u32),
+  option.(some),
+  result.(err, ok),
+  text.(bytes),
 )
-let env.x.dashboard.core.layout.(count_lines, fit, wrap)
+let env.dashboard.(
+  filter.(matches, tab, tag_end),
+  keys.(
+    above, action, append_query, apply_query, browsing, change_page, close_detail,
+    editing, erase, first_issue, follow_row, least, move_selection, position_after,
+    press, quit, read_detail, reading, refilter, reload, scroll_detail, search
+  ),
+  screen.(draw, line_end, page_size, selected, terminal, view),
+)
+let env.std.(
+  encoding.binary.(little, u32_at),
+  host.(exit, failure, io_error, print_error, read_input_into, success),
+)
 
-let page        := 0
+// Keep the table and row offsets for the session. Each event reuses the
+// same input and query buffers, even when the matching rows change.
+let storage  := arena 33554432
 
-let cursor      := 4
+let received := (
+  | complete
+  | ended
+)
 
-let match_count := 8
-
-let editing     := 12
-
-let detail      := 16
-
-let scrolled    := 20
-
-let query_size  := 24
-
-let event       := 28
-
-let width       := 32
-
-let height      := 36
-
-let query       := 40
-
-let colors      := 240
-
-let glyphs      := 244
-
-let main : u32 -> u32 :=
-  | _ -> (
-    let m    := alloc 256;
-    let _    := read_all 0 m 0 4;
-    let _    := read_all 0 m colors 8;
-    let n    := get4 (m, 0);
-    let b    := alloc (n + 1);
-    let _    := read_all 0 b 0 n;
-    let _    := put (b, n, 0);
-    let rows := alloc n;
-    let _    := visit m 1 b 0 0;
-    let _    := refresh m b rows;
-    listen m b rows
-  )
-
-let listen : bytes -> bytes -> bytes -> u32 :=
-  | m b rows -> (
-    let n := host_read (0, event, 12, m);
-    match n with
-    | 0 -> 0
-    | _ -> (
-      let _       := read_all 0 m (event + io_result n) (12 - n);
-      let key     := get4 (m, event);
-      let here    := get4 (m, page);
-      let len     := get4 (m, query_size);
-      let count   := get4 (m, match_count);
-      let typing  := get4 (m, editing) = 1;
-      let reading := get4 (m, detail)  = 1;
-      let command := press key here typing reading len count;
-      let _       := perform m b rows key command;
-      let _       := match refilter command count (get (m, query)) with
-        | true  -> refresh m b rows
-        | false -> 0;
-      let _ := draw m b rows;
-      listen m b rows
-    )
-  )
-
-let perform : bytes -> bytes -> bytes -> u32 -> action -> u32 :=
-  | m b rows key command -> (
-    let n := get4 (m, query_size);
-    match command with
-      | quit        -> process_exit 0
-      | reload      -> process_exit 42
-      | apply_query -> put4 (m, editing, 0)
-      | erase       -> put4 (m, query_size, n - 1)
-      | append_query code -> (
-        let _ := put (m, query + n, code);
-        put4 (m, query_size, n + 1)
-      )
-      | change_page to    -> visit m to b 0 0
-      | search -> (
-        let _ := visit m (get4 (m, page)) b 0 0;
-        put4 (m, editing, 1)
-      )
-      | close_detail   -> put4 (m, detail, 0)
-      | read_detail    -> open_detail m
-      | follow_row     -> follow m b (selected m rows)
-      | first_issue    -> show_issue m b (selected m rows)
-      | scroll_detail  -> move m scrolled key (size b)
-      | move_selection -> move m cursor key (get4 (m, match_count) - 1)
-      | redraw         -> 0
-  )
-
-let visit : bytes -> u32 -> bytes -> u32 -> u32 -> u32 :=
-  | m to b i end -> (
-    let _ := put4 (m, page,     to);
-    let _ := put4 (m, editing,  0);
-    let _ := put4 (m, detail,   0);
-    let _ := put4 (m, cursor,   0);
-    let _ := put4 (m, scrolled, 0);
-    copy_query m b i end 0
-  )
-
-let copy_query : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
-  | m b i end n -> match i with
-    | _ when i = end -> put4 (m, query_size, n)
-    | _ when n = 200 -> put4 (m, query_size, n)
-    | _ -> (
-      let _ := put (m, query + n, get (b, i));
-      copy_query m b (i + 1) end (n + 1)
+let main : () -> exit / alloc, io, state, fail oom, diverge :=
+  | () -> match with (attempt io_error) (run ()) with
+    | ok status -> status
+    | err _     -> (
+      let _ := print_error "Report driver I/O failed.\n";
+      failure 1
     )
 
-let move : bytes -> u32 -> u32 -> u32 -> u32 :=
-  | m field key last -> (
-    let now := get4 (m, field);
-    put4 (m, field, position_after key now (page_size m) last)
-  )
-
-let page_size : bytes -> u32 :=
-  | m -> 1 + above (get4 (m, height)) (9 + spare m)
-
-// Free lines at the top. The overview fits a window of 24 lines without them.
-let spare : bytes -> u32 :=
-  | m -> match get4 (m, height) with
-    | _ when get4 (m, height) < 28 -> 0
-    | _                            -> 2
-
-let selected : bytes -> bytes -> u32 :=
-  | m rows -> get4 (rows, get4 (m, cursor) * 4)
-
-let follow : bytes -> bytes -> u32 -> u32 :=
-  | m b i -> match get (b, i + 1) with
-    | 48 -> open_detail m
-    | _  -> visit m (get (b, i + 1) - 48) b (i + 2) (tab b i)
-
-let open_detail : bytes -> u32 :=
-  | m -> (
-    let _ := put4 (m, scrolled, 0);
-    put4 (m, detail, 1)
-  )
-
-let show_issue : bytes -> bytes -> u32 -> u32 :=
-  | m b i -> (
-    let first := tab b i + 1;
-    match get (b, first) with
-      | 35 -> visit m 5 b first (tag_end b first)
-      | 37 -> (
-        let _ := visit m 5 b first (tag_end b first);
-        put (m, query, 35)
+let run : () -> exit / alloc, io, state, fail oom, fail io_error, diverge :=
+  | () -> (
+    let event : vec u8 := mut (vec.empty_in storage ());
+    let data  : vec u8 := mut (vec.empty_in storage ());
+    match receive 12 event with
+      | ended    -> short_input ()
+      | complete -> (
+        let (n, colors, glyphs) := words (vec.view event);
+        match receive n data with
+          | ended    -> short_input ()
+          | complete -> start (vec.view data) (0 < colors) (0 < glyphs) event
       )
-      | _  -> 0
   )
 
-let refresh : bytes -> bytes -> bytes -> u32 :=
-  | m b rows -> (
-    let n := gather m b rows (line_end b 0 + 1) 0;
-    put4 (m, match_count, n)
+let short_input : () -> exit / io :=
+  | () -> (
+    let _ := print_error "Short report input.\n";
+    failure 1
   )
 
-let gather : bytes -> bytes -> bytes -> u32 -> u32 -> u32 :=
-  | m b rows i n -> match get (b, i) with
-    | 0 -> n
-    | _ -> (
-      let end  := line_end b i;
-      let here := get4 (m, page);
-      let hit  := matches here b i end m query (get4 (m, query_size));
-      let next := match hit with
-        | false -> n
-        | true  -> (
-          let _ := put4 (rows, n * 4, i);
-          n + 1
+// A pipe can split any word. Stop at the end of this message so that
+// an event never waits for the next key.
+let receive :
+  u32 -> mut (vec u8) ->
+    received / io, alloc, fail oom, fail io_error, state, diverge :=
+  | 0 _ -> complete
+  | left data -> match read_input_into left data with
+    | err cause -> fail cause
+    | ok 0      -> ended
+    | ok n      -> receive (left - n) data
+
+let words : bytes -> (u32, u32, u32) :=
+  | data -> (
+    let first  := u32_at little 0 data;
+    let second := u32_at little 4 data;
+    let third  := u32_at little 8 data;
+    match (first, second, third) with
+      | (some a, some b, some c) -> (a, b, c)
+      | _                        -> (0, 0, 0)
+  )
+
+let start :
+  bytes -> bool -> bool -> mut (vec u8) ->
+    exit / alloc, io, state, fail oom, fail io_error, diverge :=
+  | table colors glyphs event -> (
+    let v := mut (visit 1);
+    let rows  : vec u32 := mut (vec.empty_in storage ());
+    let query : vec u8  := mut (vec.empty_in storage ());
+    refresh v.page table (vec.view query) rows;
+    listen table colors glyphs event v query rows
+  )
+
+let visit : u32 -> view :=
+  | page -> view (page := page, cursor := 0, scrolled := 0, mode := browsing)
+
+let listen :
+  bytes -> bool -> bool -> mut (vec u8) -> mut view -> mut (vec u8) -> mut (vec u32) ->
+    exit / alloc, io, state, fail oom, fail io_error, diverge :=
+  | table colors glyphs event v query rows -> (
+    vec.truncate 0 event;
+    match receive 12 event with
+      | ended when vec.len event = 0 -> success
+      | ended    -> short_input ()
+      | complete -> (
+        let (key, w, h) := words (vec.view event);
+        let term := terminal (
+          width  := w,
+          height := h,
+          colors := colors,
+          glyphs := glyphs
         );
-      gather m b rows (end + 1) next
+        let count   := vec.len rows;
+        let command := press key v.page v.mode (vec.len query) count;
+        match command with
+          | quit   -> success
+          | reload -> failure 42
+          | _ -> (
+            let row := selected (vec.view rows) v.cursor;
+            perform command key h v table row query count;
+            match refilter command count (byte (vec.view query) 0) with
+              | true  -> refresh v.page table (vec.view query) rows
+              | false -> ();
+            let off := draw term v table (vec.view query) (vec.view rows);
+            v.scrolled := off;
+            listen table colors glyphs event v query rows
+          )
+      )
+  )
+
+let perform :
+  action -> u32 -> u32 -> mut view -> bytes -> u32 -> mut (vec u8) -> u32 ->
+    () / alloc, state, fail oom, diverge :=
+  | command key h v table row query count -> match command with
+    | apply_query -> (
+      v.mode := browsing;
     )
+    | erase             -> vec.truncate (vec.len query - 1) query
+    | append_query code -> push (u8 (code & 255)) query
+    | change_page to -> (
+      v := visit to;
+      vec.truncate 0 query
+    )
+    | search -> (
+      v := visit v.page;
+      v.mode := editing;
+      vec.truncate 0 query
+    )
+    | close_detail   -> (
+      v.mode := browsing;
+    )
+    | read_detail    -> open_detail v
+    | follow_row     -> follow v table row query
+    | first_issue    -> issue v table (tab table row + 1) query
+    | scroll_detail  -> (
+      v.scrolled := position_after key v.scrolled (page_size h) (slice.len table + 1);
+    )
+    | move_selection -> (
+      v.cursor := position_after key v.cursor (page_size h) (count - 1);
+    )
+    | _              -> ()
+
+let open_detail : mut view -> () / state :=
+  | v -> (
+    v.scrolled := 0;
+    v.mode := reading;
+  )
+
+let byte : bytes -> u32 -> u32 :=
+  | data i when i < slice.len data -> u32 data[i]
+  | _ _ -> 0
+
+let follow : mut view -> bytes -> u32 -> mut (vec u8) -> () / alloc, state, fail oom :=
+  | v table row query -> match byte table (row + 1) with
+    | 48    -> open_detail v
+    | digit -> (
+      v := visit (digit - 48);
+      vec.truncate 0 query;
+      copy_query table (row + 2) (tab table row) query
+    )
+
+// A file link starts with %, but the issue page indexes it under #.
+let issue : mut view -> bytes -> u32 -> mut (vec u8) -> () / alloc, state, fail oom :=
+  | v table first query -> match byte table first with
+    | 35 -> jump v table first query
+    | 37 -> jump v table first query
+    | _  -> ()
+
+let jump : mut view -> bytes -> u32 -> mut (vec u8) -> () / alloc, state, fail oom :=
+  | v table first query -> (
+    v := visit 5;
+    vec.truncate 0 query;
+    push 35 query;
+    copy_query table (first + 1) (tag_end table first) query
+  )
+
+let copy_query : bytes -> u32 -> u32 -> mut (vec u8) -> () / alloc, state, fail oom :=
+  | table i end query when i ≤ end -> (
+    let stop := i + least (end - i) (above 200 (vec.len query));
+    append_range table i stop query
+  )
+  | _ _ _ _ -> ()
+
+let append_range : bytes -> u32 -> u32 -> mut (vec u8) -> () / alloc, state, fail oom :=
+  | table i end query when i ≤ end ∧ end ≤ slice.len table -> (
+    match vec.append table[i..end] query with
+      | err _ -> fail (oom ())
+      | ok _  -> ()
+  )
+  | _ _ _ _ -> ()
+
+let push : u8 -> mut (vec u8) -> () / alloc, state, fail oom :=
+  | c query -> match vec.push c query with
+    | ok _  -> ()
+    | err _ -> fail (oom ())
+
+let refresh :
+  u32 -> bytes -> bytes -> mut (vec u32) -> () / alloc, state, fail oom, diverge :=
+  | page table query rows -> (
+    vec.truncate 0 rows;
+    gather page table query rows (line_end table 0 + 1)
+  )
+
+let gather :
+  u32 -> bytes -> bytes -> mut (vec u32) -> u32 ->
+    () / alloc, state, fail oom, diverge :=
+  | page table query rows i when i < slice.len table -> (
+    let end := line_end table i;
+    match matches page table i end query with
+      | false -> ()
+      | true  -> match vec.push i rows with
+        | ok _  -> ()
+        | err _ -> fail (oom ());
+    gather page table query rows (end + 1)
+  )
+  | _ _ _ _ _ -> ()
