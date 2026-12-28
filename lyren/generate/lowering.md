@@ -351,7 +351,7 @@ its value. Status 1 means it failed and already dropped what it held.
   of `string` passed on, is a type error. `log`, `print` and `println` take either one.
 - **Values to look at.** `debug e` leaves the words of `e` where they are, calls the
   helper of their type and gives them on. It shows what `main` could give as its result,
-  and any other type is unsupported, so a sum in a slot is, and a function. `debug`
+  also a sum in slots, and any other type is unsupported, as a function is. `debug`
   without an argument is unsupported as well: `| x -> debug x` is a function that the
   generator knows.
 - **Types.** A function is typed by lowering it, a callee on its first

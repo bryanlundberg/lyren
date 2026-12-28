@@ -84,7 +84,7 @@ These files follow.
 | | [applications.lyr](applications.lyr) lowers constructors, calls and integer types. [calls.lyr](calls.lyr) tells which calls cannot fail and need no check. |
 | | [handlers.lyr](handlers.lyr) lowers handler values, scopes, also those of a function that takes the body, bindings with a handler and `alloc.in`, installs and restores providers and runs what `attempt` protects. |
 | | [functions.lyr](functions.lyr) loads the table, types and emits functions and provides `generate_unit`. |
-| | [entry.lyr](entry.lyr) finds `main`, writes the entry of the program and decides which value it prints. [shown_sums.lyr](shown_sums.lyr) prints one of a sum in slots. |
+| | [entry.lyr](entry.lyr) finds `main`, writes the entry of the program and decides which value it prints. [shown_sums.lyr](shown_sums.lyr) prints one of a sum in slots, also for `debug`. |
 | | [passes.lyr](passes.lyr) lowers a function again when something that it read of another one has changed. [drafts.lyr](drafts.lyr) keeps the text that it writes meanwhile and decides whether the program can take it. |
 | | [recursion.lyr](recursion.lyr) finds the functions that call each other and writes each such group as one S0 function. |
 | | [instances.lyr](instances.lyr) finds or makes the instance of a generic function that a call needs. [uses.lyr](uses.lyr) reads the indexes and braces that a use gives its parameters. |
