@@ -12,22 +12,22 @@ let env.core.(
   num.(u32),
   text.(string),
 )
-let env.std.(html, html.(h1, html, li, render, text, ul), io.(println))
+let env.std.(html, html.(element, html, markup, render, show), io.(println))
 
 let main :=
   | () -> println (with render (menu ()))
 
 let menu : () -> () / html a :=
-  | () ->
-    with h1
-      text "Menu"
-    with ul
-      row "Tea & cake" 900
-      row "<Soup>"     700
+  | () -> show """
+    <h1>Menu</h1>
+    <ul>
+      ${row "Tea & cake" 900}
+      ${row "<Soup>"     700}
+    </ul>
+    """
 
-let row : string -> u32 -> () / html a :=
-  | name price -> with li
-    text "${name}, ${price} yen"
+let row : string -> u32 -> element / html a :=
+  | name price -> markup "<li>${name}, ${price} yen</li>"
 ```
 
 ```sh
@@ -35,13 +35,17 @@ lyr exec menu.lyr
 ```
 
 ```text
-<h1>Menu</h1><ul><li>Tea &amp; cake, 900 yen</li><li>&lt;Soup&gt;, 700 yen</li></ul>
+<h1>Menu</h1>
+<ul>
+  <li>Tea &amp; cake, 900 yen</li>
+  <li>&lt;Soup&gt;, 700 yen</li>
+</ul>
 value ()
 ```
 
-`h1` のような要素はブロックを開きます．その下の行が，要素の中身です．`row` はメニューの 1 行を作る関数で，`menu` が 2 回呼びます．
+`show` はページに HTML を書きます．`row` はメニューの 1 行を作る関数で，`menu` が 2 回呼びます．`markup` はその行から `element` を作ります．`element` は，ほかの関数の HTML の中に置けます．
 
-`text` は，`&` や `<` がそのまま表示されるように書きます．人が入力した名前が，ページにマークアップを足すことはありません．
+`${ }` の中のテキストは，`&` や `<` がそのまま表示されるように書かれます．人が入力した名前が，ページにマークアップを足すことはありません．`${ }` に置けるほかの値は，[ライブラリの表](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/std/next/html.md#templates)にあります．
 
 ## 要求に答える {#answer}
 
@@ -102,7 +106,7 @@ nothing is here
 let env.core.mem.(ref)
 let env.std.(
   html,
-  html.(h1, html, link, p, text),
+  html.(html, show),
   http,
   http.(get, missing, reply, request),
   io.(print),
@@ -117,12 +121,10 @@ let app : request -> ref s -> reply s :=
   | _ _            -> missing
 
 let welcome : () -> () / html a :=
-  | () ->
-    with h1
-      text "Welcome"
-    with p
-      with link "tea"
-        text "What is tea?"
+  | () -> show """
+    <h1>Welcome</h1>
+    <p><a href="tea">What is tea?</a></p>
+    """
 ```
 
 ```text
@@ -135,7 +137,8 @@ let welcome : () -> () / html a :=
 <meta name="viewport" content="width=device-width">
 <title>Welcome</title>
 </head>
-<body><h1>Welcome</h1><p><a href="tea">What is tea?</a></p></body>
+<body><h1>Welcome</h1>
+<p><a href="tea">What is tea?</a></p></body>
 </html>
 ```
 
@@ -170,15 +173,15 @@ let main :=
 
 | 名前 | 型 | すること |
 | --- | --- | --- |
-| `html.text` | `string -> () / html a` | 言葉．`<` はただの `<` になる |
-| `html.class` | `string -> () / html a` | 外側の要素のクラス |
-| `html.link` | `string -> (() -> b / (html a, e)) -> b / (html a, e)` | ブロックの付いたリンク |
-| `html.image` | `string -> string -> () / html a` | 画像と，その説明 |
+| `html.show` | `{n : nat} -> template part n -> () / html a` | `${ }` を含む HTML をページに書く |
+| `html.markup` | `{n : nat} -> template part n -> element / html a` | ほかの HTML の `${ }` に置く HTML |
+| `html.on` | `a -> click / html a` | ボタンが送るメッセージ．`button` タグの中の `${ }` に置く |
+| `html.url` | `str -> address` | アドレス．`href="${ }"` に置く |
 | `html.css` | `string -> () / html a` | ページのスタイルシート |
-| `html.render` | `(() -> () / (html (), e)) -> string / e` | ブロックのマークアップ |
+| `html.render` | `(() -> () / (html (), e)) -> string / e` | ブロックが書く HTML |
 | `html.page` | `string -> (() -> () / (html (), e)) -> string / e` | 題名の付いた文書全体 |
 
-`h1` から `h4`，`p`，`ul`，`ol`，`li`，`table`，`tr`，`td`，`section` などの要素は，メニューの例と同じようにブロックを受け取ります．
+`h1`，`p`，`ul`，`table` など，要素ごとの関数もあります．`with h1` がブロックを開き，その下の行が要素の中身になります．
 
 :::sources
 [env.std.http](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/std/next/http.md) · [env.std.html](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/std/next/html.md)

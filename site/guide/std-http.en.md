@@ -12,22 +12,22 @@ let env.core.(
   num.(u32),
   text.(string),
 )
-let env.std.(html, html.(h1, html, li, render, text, ul), io.(println))
+let env.std.(html, html.(element, html, markup, render, show), io.(println))
 
 let main :=
   | () -> println (with render (menu ()))
 
 let menu : () -> () / html a :=
-  | () ->
-    with h1
-      text "Menu"
-    with ul
-      row "Tea & cake" 900
-      row "<Soup>"     700
+  | () -> show """
+    <h1>Menu</h1>
+    <ul>
+      ${row "Tea & cake" 900}
+      ${row "<Soup>"     700}
+    </ul>
+    """
 
-let row : string -> u32 -> () / html a :=
-  | name price -> with li
-    text "${name}, ${price} yen"
+let row : string -> u32 -> element / html a :=
+  | name price -> markup "<li>${name}, ${price} yen</li>"
 ```
 
 ```sh
@@ -35,13 +35,17 @@ lyr exec menu.lyr
 ```
 
 ```text
-<h1>Menu</h1><ul><li>Tea &amp; cake, 900 yen</li><li>&lt;Soup&gt;, 700 yen</li></ul>
+<h1>Menu</h1>
+<ul>
+  <li>Tea &amp; cake, 900 yen</li>
+  <li>&lt;Soup&gt;, 700 yen</li>
+</ul>
 value ()
 ```
 
-An element such as `h1` opens a block. The lines below it say what stands in the element. `row` is a function that makes one line of the menu, and `menu` calls it twice.
+`show` writes HTML on the page. `row` is a function that makes one line of the menu, and `menu` calls it twice. `markup` makes an `element` of the line, and an `element` can stand in the HTML of another function.
 
-`text` writes `&` and `<` so that a browser shows them. A name that a person has typed cannot add markup to the page.
+A text in `${ }` is written so that a browser shows `&` and `<`. A name that a person has typed cannot add markup to the page. [The table of the library](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/std/next/html.md#templates) says what else can stand in `${ }`.
 
 ## Answer requests {#answer}
 
@@ -102,7 +106,7 @@ The second input of `app` is the state of the server. This one has none, so its 
 let env.core.mem.(ref)
 let env.std.(
   html,
-  html.(h1, html, link, p, text),
+  html.(html, show),
   http,
   http.(get, missing, reply, request),
   io.(print),
@@ -117,12 +121,10 @@ let app : request -> ref s -> reply s :=
   | _ _            -> missing
 
 let welcome : () -> () / html a :=
-  | () ->
-    with h1
-      text "Welcome"
-    with p
-      with link "tea"
-        text "What is tea?"
+  | () -> show """
+    <h1>Welcome</h1>
+    <p><a href="tea">What is tea?</a></p>
+    """
 ```
 
 ```text
@@ -135,7 +137,8 @@ let welcome : () -> () / html a :=
 <meta name="viewport" content="width=device-width">
 <title>Welcome</title>
 </head>
-<body><h1>Welcome</h1><p><a href="tea">What is tea?</a></p></body>
+<body><h1>Welcome</h1>
+<p><a href="tea">What is tea?</a></p></body>
 </html>
 ```
 
@@ -170,15 +173,15 @@ Start it with `lyr exec --native serve.lyr` and open `http://localhost:8080/`. T
 
 | Name | Type | What it does |
 | --- | --- | --- |
-| `html.text` | `string -> () / html a` | Words, in which a `<` is only a `<` |
-| `html.class` | `string -> () / html a` | The class of the element around it |
-| `html.link` | `string -> (() -> b / (html a, e)) -> b / (html a, e)` | A link with a block |
-| `html.image` | `string -> string -> () / html a` | A picture and the words for it |
+| `html.show` | `{n : nat} -> template part n -> () / html a` | HTML with holes, on the page |
+| `html.markup` | `{n : nat} -> template part n -> element / html a` | HTML with holes, for a hole of other HTML |
+| `html.on` | `a -> click / html a` | The message of a button, for a hole in its tag |
+| `html.url` | `str -> address` | An address, for `href="${ }"` |
 | `html.css` | `string -> () / html a` | A style sheet for the page |
-| `html.render` | `(() -> () / (html (), e)) -> string / e` | The markup of a block |
+| `html.render` | `(() -> () / (html (), e)) -> string / e` | The HTML that a block writes |
 | `html.page` | `string -> (() -> () / (html (), e)) -> string / e` | A whole document with a title |
 
-The elements `h1` to `h4`, `p`, `ul`, `ol`, `li`, `table`, `tr`, `td`, `section` and others all take a block, as in the menu.
+The library also has a function for each element, such as `h1`, `p`, `ul` and `table`. `with h1` opens a block, and the lines below it say what stands in the element.
 
 :::sources
 [env.std.http](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/std/next/http.md) · [env.std.html](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/std/next/html.md)
