@@ -24,7 +24,7 @@ as covered. Cases from tests/cases keep their IDs and observations as
 
 | Family | Owner | Inputs |
 | --- | --- | --- |
-| INF.DICT | [Implicit bindings](../spec/18-interfaces.md#implicit-bindings) | [Selection](inference/evidence/selection.lyr) |
+| INF.DICT | [Implicit bindings](../spec/18-interfaces.md#implicit-bindings) | [Selection](inference/evidence/selection.lyr), [calls](inference/evidence/calls.lyr), [blocks](inference/evidence/blocks.lyr), [owners](inference/evidence/owners.lyr) |
 | INF.GROUP | [Precedence](../spec/02-language.md#declaring-operator-groups) | [Group scopes](inference/operators/group_scopes.lyr), [Groups](inference/operators/groups.lyr), [imports](inference/operators/imports.lyr) |
 | TYP.INDIRECT | [Layout](../spec/25-placement.md#finite-representation-and-costs) | [Function edges](types/layout/functions.lyr), [mutual sums](types/layout/mutual.lyr) |
 | LIB.DERIVE | [Derived operations](../spec/46-library-laws.md) | [Utilities](library/derived.lyr) |
@@ -405,9 +405,14 @@ fails shows its exit status, never a verdict.
   `abi_convention`, `abi_failure`, `abi_subject` and `abi_signature` are type, and
   `abi_duplicate` is type at the second symbol, as ABI.LINK.006 and 015 to 021 observe. A
   use that leaves more than one candidate of an overload set is `ambiguous`, so
-  `ambiguous_input` is ambiguous, as TYP.TERM.007 observes, and so is `ambiguous_index`,
-  as INF.INDEX.017 observes. A match whose arms leave a value of its subject uncovered is
-  `coverage` at the match, so `missing_case` is coverage, as RUN.UNIT.009 observes. A
+  `ambiguous_input` is ambiguous, as TYP.TERM.007 observes, and so are `ambiguous_index`
+  (INF.INDEX.017) and `ambiguous_evidence` at the call (INF.DICT.007). A call that leaves
+  out a dictionary which no binding gives is `evidence` there, so `missing_evidence` is
+  evidence (INF.DICT.002), and so are `duplicate_evidence` and `foreign_evidence` at the
+  name of the binding (INF.DICT.005, 011). A public one whose type fewer modules see is
+  `scope` at its name, so `invalid_scope` is scope (INF.DICT.010). A match whose arms
+  leave a value of its subject uncovered is `coverage` at the match, so `missing_case` is
+  coverage, as RUN.UNIT.009 observes. A
   clause that only names what an earlier one took is `coverage` at its bar, so
   `unreached_clause` is coverage, as TYP.CLAUSE.022 observes. Uses at run time of
   `x @ 0`, a second use of `x @ 1`, a missing use and a computed retained index are
