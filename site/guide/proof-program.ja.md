@@ -8,11 +8,11 @@
 let env.core.(
   arith.(div),
   effect.(log),
+  io.(println),
   num.(u32),
   option.(none, option, some),
   proof.(refine),
 )
-let env.std.io.(println)
 
 // A number with a proof that it is above 0.
 let positive := refine u32 (| n -> 0 < n)
