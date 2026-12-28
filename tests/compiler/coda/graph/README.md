@@ -634,10 +634,8 @@ NAME | MODULE | REQUEST | STEPS BEFORE | STEPS AFTER
 
 The counts do not depend on the machine. A better compiler or pass changes
 them, and then the new numbers belong in the table. [moves](modules/moves.json)
-has to stay as it is, because a loop would cost steps there. The line `moved_once` pays two
-steps more, for the engine counts a call as one. Its way back is now a jump with a value.
-The line `loop_unused` shows what the [guess of
-`loop`](../../../../coda/graph/README.md#passes-on-calls) can cost: five steps for
+has to stay as it is, because a loop would cost steps there. The line `loop_unused` shows
+what the [guess of `loop`](../../../../coda/graph/README.md#passes-on-calls) can cost: five steps for
 a function that never turns.
 
 ## Modules without words of 64 bits
