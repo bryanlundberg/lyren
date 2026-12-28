@@ -12,6 +12,10 @@ none of its own.
 A program that prints a table also has to stop with status 1 at an input that
 does not start with the digests.
 
+[make/searched.lyr](../../../lyren/std/text/unicode/make/searched.lyr) reads no input. What it
+prints has to be the [tables](../../../lyren/std/next/text/normal/forms.lyr) of
+`env.std.text.normal`, so nobody can change these by hand.
+
 [replay.lyr](replay.lyr) joins each program with its modules by
 [join.sh](../../../.x/join.sh), and the compiler of this checkout builds it. The
 other modules have suites in the `.config.lyr` of their package, which

@@ -293,6 +293,11 @@ That program is for Linux. On a Mac lower its image as
 | [cases.lyr](tables/cases.lyr) | `UnicodeData.txt`, `DerivedCoreProperties.txt`, `SpecialCasing.txt` |
 | [forms.lyr](tables/forms.lyr) | `UnicodeData.txt`, `DerivedNormalizationProps.txt` |
 
+[make_searched](make/searched.lyr) needs no file. It writes the
+[tables of env.std.text.normal](../../next/text/normal/forms.lyr) from `forms.lyr`, sorted
+for a search in place, since a function there gives a `bool` and may not ask for memory.
+Run it after `make_forms`. Suite 53 compares what it prints with that file.
+
 A program takes what it needs from each line and skips other properties. It stops
 if the input does not start with the digests of these files.
 [Suite 53](../../../../tests/compiler/std/README.md) runs each program on a few
