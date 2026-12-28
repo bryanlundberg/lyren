@@ -250,6 +250,25 @@ This says nothing about [a different slot](../../tests/soundness/numbers/returne
 Only names other than `ys` and numeral arguments may go to the builder,
 so none can insert an earlier element into `ys`.
 
+A wrapper for [`mem.replace`](../../tests/soundness/numbers/forwarded_replace_twin.lyr)
+may take the new value first or last. The inputs it forwards tell the
+reader which place receives the value. If a function binds the old value
+from replacing a literal slot with a checked nonempty vec and returns
+`()`, the [same two bounds](../../tests/soundness/numbers/returned_replace_twin.lyr)
+hold on return. An [empty replacement](../../tests/soundness/numbers/returned_replace.lyr)
+gives no positive length.
+
+A helper that can only grow a vec or measure it
+[keeps the old elements](vec_prefixes.lyr). For example, transferring
+an element with `pop` and a checked push preserves the prefix of the
+[destination](../../tests/soundness/numbers/shifted_prefix_twin.lyr).
+The [source](../../tests/soundness/numbers/shifted_prefix.lyr) can shrink.
+The reader checks every use of the mutable input in a single unguarded
+clause with two inputs. It follows at most one further helper and gives
+up if a clause exhausts its budget of 64 nodes. A possible growth loses
+the next insertion index. A [shared input](../../tests/soundness/numbers/measured_prefix_twin.lyr)
+keeps it under the ordinary shared loan rule.
+
 For a direct `vec.pop xs` on a local with a known length, the reader relates
 the fresh length to the old one. An empty vec stays empty and any other loses
 one element. Thus `1 < vec.len xs` proves [`xs[0]` after one pop](../../tests/soundness/numbers/length_after_pop_twin.lyr).

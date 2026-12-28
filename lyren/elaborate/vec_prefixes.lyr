@@ -1,0 +1,108 @@
+// A helper that can only add to a vec preserves its old elements.
+// It need not add anything. Do not infer a successful push, a result
+// tag or the index of the next element from this weaker fact.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes, slack)
+
+let prefix_change : bytes -> bytes -> u32 -> u32 -> u32 -> resize :=
+  | b e clause left right -> (
+    let change := prefix_before b e clause right left false;
+    match change with
+      | no_relation -> prefix_before b e clause left right true
+      | _           -> change
+  )
+
+// Both arguments run before the callee. Take a snapshot only for a
+// named vec when the other argument cannot change it.
+let prefix_before : bytes -> bytes -> u32 -> u32 -> u32 -> bool -> resize :=
+  | b e clause target other first -> match loose_binder b e target with
+    | 0 -> no_relation
+    | binder -> (
+      let old := note_of e binder;
+      match true with
+        | _ when opposite (load_word e sized_floor < old) -> no_relation
+        | _ when opposite (growing_place b e target)      -> no_relation
+        | _ when opposite (apart_input b e binder other)  -> no_relation
+        | _ when prefix_clause b e clause first true ->
+          grow_length (target, old, 0, keeps_prefix, 0, 0)
+        | _                                          -> no_relation
+    )
+
+let apart_input : bytes -> bytes -> u32 -> u32 -> bool :=
+  | b e binder node -> match node_kind b node with
+    | 1 -> opposite (local_binder e node = binder)
+    | 2 -> plain_count b node
+    | 7 when single_vec b e node ->
+      builder_inputs b e binder (next_sibling b (first_child b node))
+    | _                          -> false
+
+// Check one unguarded clause with two inputs. Follow at most one
+// further helper and bound the work at each call site.
+let prefix_clause : bytes -> bytes -> u32 -> bool -> bool -> bool :=
+  | b e clause first through -> (
+    let one   := first_child b (first_child b clause);
+    let two   := next_sibling b one;
+    let input := match first with
+      | true  -> input_name b one
+      | false -> input_name b two;
+    match true with
+      | _ when two = 0                -> false
+      | _ when input = 0              -> false
+      | _ when 0 < next_sibling b two -> false
+      // A shared input already keeps the exact length and the next index.
+      | _ when opposite (type_kind e (marked_type b e input) = type_mut) -> false
+      | _ -> (
+        let (seen, left) := prefix_uses b e input (clause_body b clause) through 64;
+        match seen with
+          | false -> false
+          | true  -> 0 < left
+      )
+  )
+
+// Return whether an allowed use was found and the remaining node
+// budget. Zero rejects the entire walk, including an earlier success.
+let prefix_uses : bytes -> bytes -> u32 -> u32 -> bool -> u32 -> (bool, u32) :=
+  | b e input node through fuel -> match true with
+    | _ when node = 0                 -> (false, fuel)
+    | _ when fuel < 2                 -> (false, 0)
+    | _ when slack () < reading_calls -> (false, 0)
+    | _ -> (
+      let (used, left) := match node_kind b node with
+        | 1 when local_binder e node = input        -> (false, 0)
+        | 1 when same_name b input node             -> (false, 0)
+        | 7 when prefix_call b e input node through -> (true, fuel - 1)
+        | _ -> prefix_uses b e input (written_child b node) through (fuel - 1);
+      match left with
+        | 0 -> (false, 0)
+        | _ -> (
+          let (more, rest) := prefix_uses b e input (next_sibling b node) through left;
+          match used with
+            | true  -> (true, rest)
+            | false -> (more, rest)
+        )
+    )
+
+// A bare use anywhere else could lend the vec exclusively. In particular
+// the source of a pop-and-push transfer does not keep its prefix.
+let prefix_call : bytes -> bytes -> u32 -> u32 -> bool -> bool :=
+  | b e input node through -> (
+    let head  := first_child b node;
+    let first := next_sibling b head;
+    match true with
+      | _ when first = 0              -> false
+      | _ when 0 < piped_input b node -> false
+      | _ -> match next_sibling b first with
+        | 0 when forwarded b e input first -> measures_length b e head
+        | 0 -> false
+        | target when 0 < next_sibling b target             -> false
+        | target when opposite (forwarded b e input target) -> false
+        | _ when opposite (apart_input b e input (unwrapped b first)) -> false
+        | _ -> match growth_of b e head with
+          | unknown_growth -> match through with
+            | false -> false
+            | true  -> match exchange_clause b e head with
+              | 0      -> false
+              | clause -> prefix_clause b e clause false false
+          | _              -> true
+  )
