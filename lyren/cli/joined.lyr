@@ -407,52 +407,72 @@ let write_listing : bytes -> bytes -> u32 -> (u32, u32) -> u32 -> u32 -> u32 :=
   | b words whose (i, at) end n -> match lists_noted b words whose at end with
     | false -> write_breaks b (i + 4) end n
     | true  -> (
+      let close := list_stop b at end 0 - 1;
       let after := write_part b b (i + 4) at (write_let b n);
-      write_listed b words whose at end after false
+      write_lines b close end (write_listed b words whose at end after false)
     )
 
 let lists_noted : bytes -> bytes -> u32 -> u32 -> u32 -> bool :=
   | b words whose i end -> (
     let start := past_blanks b i end;
-    let last  := listed_stop b start end;
+    let sign  := past_blanks b (listed_stop b start end) end;
     match true with
-      | _ when is_kept b words whose start last -> true
-      | _ when get (b, last) = 44 -> lists_noted b words whose (last + 1) end
+      | _ when is_kept b words whose start end -> true
+      | _ when get (b, sign) = 44 -> lists_noted b words whose (sign + 1) end
       | _                         -> false
   )
 
-// Whether a word of a list stays. A comma may stand in front of the end of the list, with
-// no word behind it.
+// Whether an element of a list stays: a name or a module that its file uses, or a list
+// with one. A comma may stand in front of the end of the list, with no element behind it.
 let is_kept : bytes -> bytes -> u32 -> u32 -> u32 -> bool :=
-  | b words whose i end -> match i < end with
-    | false -> false
-    | true  -> is_noted words whose (hash_from b i end 0)
+  | b words whose i end -> (
+    let last := import_stop b i end;
+    match true with
+      | _ when get (b, last) = 40 -> lists_noted b words whose (last + 1) end
+      | _ when i = last           -> false
+      | _ -> is_noted words whose (hash_from b (word_start b last) last 0)
+  )
 
-// Write the words of a list from i on, and the rest of the import. A comma stands in front
-// of each word that stays but the first.
+// Write the elements of a list from i on up to its parenthesis, all as long as before. A
+// comma stands in front of each that stays but the first.
 let write_listed : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> bool -> u32 :=
   | b words whose i end n follows -> (
     let start := past_blanks b i end;
     let last  := listed_stop b start end;
-    let stays := is_kept b words whose start last;
+    let sign  := past_blanks b last end;
+    let stays := is_kept b words whose start end;
     let after := match stays with
-      | true  -> write_part b b i last n
-      | false -> write_blank b i last n;
-    match get (b, last) with
+      | true  -> write_element b words whose i last end n |> write_blank b last sign
+      | false -> write_blank b i sign n;
+    match get (b, sign) with
       | 44 -> (
-        let next := past_blanks b (last + 1) end;
+        let next := past_blanks b (sign + 1) end;
         let more := match stays with
           | true  -> true
           | false -> follows;
         let comma := match more with
           | false -> 32
-          | true  -> match is_kept b words whose next (listed_stop b next end) with
+          | true  -> match is_kept b words whose next end with
             | true  -> 44
             | false -> 32;
         let _ := put (b, after, comma);
-        write_listed b words whose (last + 1) end (after + 1) more
+        write_listed b words whose (sign + 1) end (after + 1) more
       )
-      | _  -> write_lines b last end after
+      | _  -> after
+  )
+
+// Write the blanks at i and the element behind them, which ends at last.
+let write_element : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b words whose i last end n -> (
+    let open := import_stop b (past_blanks b i end) end;
+    match open < last with
+      | false -> write_part b b i last n
+      | true  -> (
+        let inner := write_part b b i (open + 1) n;
+        let after := write_listed b words whose (open + 1) end inner false;
+        let _     := put (b, after, 41);
+        after + 1
+      )
   )
 
 let write_blank : bytes -> u32 -> u32 -> u32 -> u32 :=
