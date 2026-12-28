@@ -199,7 +199,9 @@ let stress_refilled : bytes -> u32 :=
     let _ := stress_turns dir "req_refilled"         "value (190000, 2, 1)\n";
     let _ := stress_turns dir "req_default_drops"    "value 20000\n";
     let _ := stress_turns dir "req_ended_part_drops" "value 5130000\n";
-    let _ := stress_turns dir "req_moved_arguments"  "value 6700000\n";
+    let _ := stress_turns dir "req_moved_arguments"  "value 8660000\n";
+    let _ := stress_turns dir "req_moved_failing"    "value 240000\n";
+    let _ := stress_turns dir "req_ended_arguments"  "value 3800000\n";
     stress_turns dir "req_lent_values" "value 420000\n"
   )
 
@@ -346,6 +348,33 @@ let test_free_control : bytes -> u32 :=
     let hdr := "{\"version\":1,\"memory\":1,";
     run_native_prog_pages dir "wrong-free" "leak_ctrl" src 1 hdr 1
       "" "main failed with oom\n"
+  )
+
+// Negative control for the count of dropped ends: with `ir_goes_on` answering yes, the
+// tail call behind a failing argument ends its block a second time, and next_coda has
+// to refuse the function instead of printing it.
+let test_end_control : bytes -> u32 :=
+  | dir -> (
+    let unit := write_edited_within 1048576 dir "coda-emit.lyr"
+      "|false->opposite(ir_blk_ended f(ir_cur_blk f))" "|false->true" "wrong-ends";
+    let _    := compile_wide dir unit "wrong-ends";
+    let s0   := "let add : u32 -> u32 -> u32 / fail u32 :=\n";
+    let s1   := "  | a b when a < b -> a + b\n  | a _ -> fail a\n\n";
+    let s2   := "let run : u32 -> u32 / fail u32 :=\n  | n -> add n (fail 1)\n\n";
+    let s3   := "let main : () -> u32 :=\n";
+    let s4   := "  | () -> match with (attempt u32) (run 1) with\n";
+    let s5   := "    | ok v  -> v\n    | err e -> e\n";
+    let p0   := append_bytes (append_bytes s0 s1) s2;
+    let p1   := append_bytes (append_bytes s3 s4) s5;
+    let src  := append_bytes dir "ends.lyr";
+    let _    := save src (append_bytes p0 p1);
+    let pair := append_bytes dir "ends-pair";
+    let _    := prepare_pair dir (alloc 65536) src (append_bytes dir "ends.tree")
+      (append_bytes dir "next-checked") "" pair true "ends";
+    let out := append_bytes dir "ends.out";
+    let _   := run dir (append_bytes dir "wrong-ends") pair out 1;
+    require (equal_prefix (load out) "unsupported expression@133\n" 27)
+      "a second end of a block was not refused"
   )
 
 let stress_generic_turn : bytes -> u32 :=

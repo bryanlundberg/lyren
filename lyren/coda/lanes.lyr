@@ -111,9 +111,9 @@ let lower_splat : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
     let ty    := coda_node_type b e node;
     let words := lanes_words e ty at;
     let x     := lower_scalar b e f value at;
-    match elaborate_failed e with
-      | true  -> (0, 0)
-      | false -> (
+    match ir_goes_on e f with
+      | false -> (0, 0)
+      | true  -> (
         let shape := element_shape e (type_second e ty);
         let v     := emit_lanes_one e f does_splat shape x at;
         let out   := ir_vlist_start f;
@@ -158,9 +158,9 @@ let lower_lanes_arith :
       | _ -> does_vdiv;
     let (ty, vs) := laned_operand b e f left  at;
     let (_,  ws) := laned_operand b e f right at;
-    match elaborate_failed e with
-      | true  -> (0, 0)
-      | false -> join_words e f does (element_shape e (type_second e ty)) vs ws
+    match ir_goes_on e f with
+      | false -> (0, 0)
+      | true  -> join_words e f does (element_shape e (type_second e ty)) vs ws
         (lanes_words e ty at) at
   )
 
@@ -170,7 +170,7 @@ let laned_operand : bytes -> bytes -> bytes -> u32 -> u32 -> (u32, u32) :=
     let ty := coda_unloan e (coda_node_type b e node);
     let (vs, vc) := lower_expr b e f node false;
     match true with
-      | _ when elaborate_failed e         -> (0, 0)
+      | _ when opposite (ir_goes_on e f)  -> (0, 0)
       | _ when opposite (laned_type e ty) -> (unsupported e missing_expression at, 0)
       | _ when lanes_words e ty at = vc   -> (ty, vs)
       | _                                 -> (unsupported e missing_expression at, 0)
@@ -200,16 +200,20 @@ let lower_lanes_bound : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> (u32, u3
   | b e f left how at -> (
     let (ty, vs) := laned_operand b e f left at;
     let (_,  ws) := laned_operand b e f (next_sibling b left) at;
-    let count := match elaborate_failed e with
-      | true  -> 0
-      | false -> lanes_words e ty at;
+    match ir_goes_on e f with
+      | false -> (0, 0)
+      | true  -> lower_bound_words e f how ty vs ws at
+  )
+
+let lower_bound_words :
+  bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | e f how ty vs ws at -> (
+    let count   := lanes_words e ty at;
     let element := type_second e ty;
     let shape   := element_shape e element;
-    match true with
-      | _ when elaborate_failed e -> (0, 0)
-      | _ when coda_is_float e element ->
-        join_words e f (does_vfmin + how) shape vs ws count at
-      | _ -> (
+    match coda_is_float e element with
+      | true  -> join_words e f (does_vfmin + how) shape vs ws count at
+      | false -> (
         let (ms, _) := match how with
           | 0 -> join_words e f (order_of e element) shape ws vs count at
           | _ -> join_words e f (order_of e element) shape vs ws count at;
@@ -228,9 +232,9 @@ let lower_lanes_compare : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> (u32, 
   | b e f left how at -> (
     let (ty, vs) := laned_operand b e f left at;
     let (_,  ws) := laned_operand b e f (next_sibling b left) at;
-    match elaborate_failed e with
-      | true  -> (0, 0)
-      | false -> (
+    match ir_goes_on e f with
+      | false -> (0, 0)
+      | true  -> (
         let element := type_second e ty;
         let count   := lanes_words e ty at;
         let shape   := element_shape e element;
@@ -282,9 +286,9 @@ let lower_masks_join : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> (u32, u32
       | _ -> does_vand;
     let (ty, vs) := laned_operand b e f left at;
     let (_,  ws) := laned_operand b e f (next_sibling b left) at;
-    match elaborate_failed e with
-      | true  -> (0, 0)
-      | false -> (
+    match ir_goes_on e f with
+      | false -> (0, 0)
+      | true  -> (
         let lanes := lanes_held e ty;
         let (ms, width) := mask_first f vs lanes;
         let (ns, other) := mask_first f ws lanes;
@@ -301,9 +305,9 @@ let lower_masks_join : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> (u32, u32
 let lower_lanes_question : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
   | b e f mask how at -> (
     let (ty, vs) := laned_operand b e f mask at;
-    match elaborate_failed e with
-      | true  -> (0, 0)
-      | false -> (
+    match ir_goes_on e f with
+      | false -> (0, 0)
+      | true  -> (
         let lanes := lanes_held e ty;
         let (ms, width) := mask_first f vs lanes;
         let v := ask_words e f how ms (128 / width) lanes at;
@@ -344,13 +348,15 @@ let ask_word : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
 let lower_lanes_root : bytes -> bytes -> bytes -> u32 -> u32 -> (u32, u32) :=
   | b e f node at -> (
     let (ty, vs) := laned_operand b e f node at;
-    let count := match elaborate_failed e with
-      | true  -> 0
-      | false -> lanes_words e ty at;
-    let shape := element_shape e (type_second e ty);
-    let out   := ir_vlist_start f;
-    let _     := root_words e f shape vs 0 count at;
-    (out, count)
+    match ir_goes_on e f with
+      | false -> (0, 0)
+      | true  -> (
+        let count := lanes_words e ty at;
+        let shape := element_shape e (type_second e ty);
+        let out   := ir_vlist_start f;
+        let _     := root_words e f shape vs 0 count at;
+        (out, count)
+      )
   )
 
 let root_words : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
@@ -367,9 +373,9 @@ let lower_one_lane : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> (u32, u32) 
   | b e f index source at -> (
     let k := digits_of b (unwrapped b index);
     let (ty, vs) := laned_operand b e f source at;
-    match elaborate_failed e with
-      | true  -> (0, 0)
-      | false -> (
+    match ir_goes_on e f with
+      | false -> (0, 0)
+      | true  -> (
         let element := type_second e ty;
         let per     := 128 / lanes_width e ty;
         let v       := ir_vlist_at f (vs + k / per);
@@ -392,9 +398,9 @@ let lower_lanes_choice : bytes -> bytes -> bytes -> u32 -> u32 -> (u32, u32) :=
     let (_,  ms) := laned_operand b e f selector at;
     let (ty, vs) := laned_operand b e f left at;
     let (_,  ws) := laned_operand b e f (next_sibling b left) at;
-    match elaborate_failed e with
-      | true  -> (0, 0)
-      | false -> (
+    match ir_goes_on e f with
+      | false -> (0, 0)
+      | true  -> (
         let lanes := lanes_held  e ty;
         let width := lanes_width e ty;
         let (ns, _) := mask_as e f ms lanes width at;

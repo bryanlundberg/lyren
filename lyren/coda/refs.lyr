@@ -94,16 +94,18 @@ let p2_visit_base     := p2_base + p2_visit_pos
 
 // Emit a P2 indirect call (`call_ref`) or tail call (`tail_ref`).
 let p2_emit_call_ref :
-  bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> bool -> u32 -> (u32, u32) :=
-  | e f fn_ref env_v args_s args_c res_ty tail at -> (
+  bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> bool -> bool -> u32 ->
+    (u32, u32) :=
+  | e f fn_ref env_v args_s args_c res_ty lent tail at -> (
     let vl := ir_vlist_start f;
     let _  := ir_vlist_push e f env_v at;
     let _  := ir_vlist_push_range e f args_s args_c at;
     let (out_b, _) := fr_out_bytes_align e res_ty at;
     match true with
       | _ when 0 < out_b -> (unsupported e missing_memory at, 0)
-      | _ when tail -> match p2_must_return f with
+      | _ when tail -> match p2_must_return f lent with
         | false -> (
+          let _ := dr_emit_drops_keep e f 0 at;
           let _ := ir_end_tail_ref f fn_ref vl (1 + args_c);
           (0, 0)
         )
@@ -124,12 +126,27 @@ let p2_emit_call_ref :
   )
 
 // Whether a call in tail position has to come back here: to say that nothing failed,
-// because the environment or an input may lie in this frame, or to drop what is live.
-let p2_must_return : bytes -> bool :=
-  | f -> match true with
+// because the environment or an input may lie in this frame, or because what it passes may
+// point into a block that is live here. Every other live value is dropped before the call.
+let p2_must_return : bytes -> bool -> bool :=
+  | f lent -> match true with
     | _ when eff_fn_has_fail f    -> true
     | _ when fr_has_local_frame f -> true
-    | _                           -> dr_has_live f
+    | _ when lent                 -> dr_has_live f
+    | _                           -> false
+
+// Whether an argument of a call, its function value or the record that holds it may point
+// into a block of this function. A parameter with a loan or a function came from outside.
+let p2_call_lends : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> bool :=
+  | b e f head arg ty -> (
+    let inner := unwrapped b head;
+    let root  := match node_kind b inner = tree_select with
+      | true  -> unwrapped b (first_child b inner)
+      | false -> inner;
+    match fr_arg_borrows_one b e f root (coda_node_type b e root) with
+      | true  -> true
+      | false -> fr_args_borrow_frame b e f arg ty
+  )
 
 // Construct a P2 closure value `(ref cl_<tag>, env)` in `f`'s vlist.
 let p2_make_pair : bytes -> bytes -> u32 -> u32 -> u32 -> (u32, u32) :=

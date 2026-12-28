@@ -150,6 +150,11 @@ Suite 75 tests [`next_coda`](../../../../lyren/coda/README.md) end-to-end.
    that takes boxes, also piped and in tail position, and allocates three boxes
    behind each call. A box that the caller drops once more would be handed out
    twice. The result 12757693 holds the values of the five calls.
+   [`ended_arguments`](failure_programs.txt) puts a part that never returns
+   behind and between arguments and operands. The result 13457893293 holds
+   the failure codes and the marks of the parts that ran, in their order. In
+   its `ended_length` the length of an array that is never made is an index,
+   which once gave 7.
 2. Every row in [cases.txt](cases.txt) is checked in `//coda/graph:evaluate`, after
    `//coda/graph:optimize` (re-verified with `//coda/graph:verify`), after
    `//coda/graph:halves`, which writes it without an `i64` for processors of 32 bits,
@@ -193,9 +198,17 @@ Suite 75 tests [`next_coda`](../../../../lyren/coda/README.md) end-to-end.
    number if one went back twice. Its run has 4,096 pages and cannot tell a lost box.
    With `P` and the byte 1, and 20,000 turns, one box lost in each turn would fill
    the page. `req_moved_arguments` hands boxes to closures, fields, the dispatcher,
-   partial applications and a call that fails, and checks three new boxes behind
+   partial applications and an over-application, and checks three new boxes behind
    each. Its turns run in one page too, where a box kept by the piped argument of a
-   call or by a tail call of a reference would end them. In
+   call or by a tail call of a reference would end them. A reference tail call
+   there leaves a live box, moves two, or reads one of its own, which it has to
+   come back from. One lends a box that moved in to a callee that takes boxes of
+   its own first. `req_moved_failing` hands
+   two boxes to a call that fails. Its arrow has a failure row, which turns typed
+   references off, so it stands on its own. `req_ended_arguments` fails in an
+   argument or an operand of each of those calls, behind a box that waits for the
+   call, and drops it. It also fails behind the first call of a piped
+   over-application, and in the cell of a piped `set` or `replace`. In
    `frame_loan_of_a_loan` an input `ref (mut a)` takes the exclusive loan itself, also through
    `|>` and a held function. In `text_static` a program logs, compares, reads and gives
    literals. `text_beside_frames` keeps two of them beside the slot of a provider, a
@@ -253,9 +266,6 @@ Suite 75 tests [`next_coda`](../../../../lyren/coda/README.md) end-to-end.
    Without the check in [applied.lyr](../../../../lyren/coda/applied.lyr) the program
    runs and prints `value (2, 2)`, since its two boxes share a place.
    [`inst_constructors`](instance_programs.txt) is the control, whose guesses are right.
-   In `ended_length` the length of an array with a failing part is an index. The code
-   behind the failure is refused in [builder.lyr](../../../../lyren/coda/builder.lyr).
-   Without that, the constant length was the index and the program gave 7.
 6. [formats.lyr](formats.lyr) asks `next_coda` for each program above in Wire v2 too and
    compares it with what `//coda/graph:convert` makes of the JSON, byte by byte. The
    cases in `refusals.txt` have to fail alike. [Suite 84](../api/README.md) checks
@@ -282,4 +292,8 @@ Suite 75 tests [`next_coda`](../../../../lyren/coda/README.md) end-to-end.
 7. The `semantics_shift` negative control mutates `next_coda` to drop the
    dynamic shift count guard (`ir_end_switch` -> `ir_end_jump`) and verifies
    that `shift_left 1 32` stops trapping and returns `1` instead, confirming
-   that the test detects a missing shift guard.
+   that the test detects a missing shift guard. The `dropped_end` control makes
+   `ir_goes_on` answer yes always. The tail call behind a failing argument then
+   ends its block a second time, and `next_coda` has to refuse the function with
+   `unsupported expression` at that call instead of printing it. No source reaches
+   that refusal while each consumer asks.

@@ -34,7 +34,9 @@ let lower_float_arith :
       | _ -> op_fdiv;
     let vl := lower_scalar b e f left  at;
     let vr := lower_scalar b e f right at;
-    ir_vlist_one e f (emit_binary e f fop vl vr at) at
+    match ir_goes_on e f with
+      | false -> (0, 0)
+      | true  -> ir_vlist_one e f (emit_binary e f fop vl vr at) at
   )
 
 // Lower float ordering comparisons: mode 0 (<), 1 (>), 2 (<=), 3 (>=).
@@ -42,8 +44,15 @@ let lower_float_arith :
 let lower_float_order :
   bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
   | b e f left right mode at -> (
-    let vl  := lower_scalar b e f left  at;
-    let vr  := lower_scalar b e f right at;
+    let vl := lower_scalar b e f left  at;
+    let vr := lower_scalar b e f right at;
+    match ir_goes_on e f with
+      | false -> (0, 0)
+      | true  -> lower_float_compare e f vl vr mode at
+  )
+
+let lower_float_compare : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | e f vl vr mode at -> (
     let res := match mode with
       | 0 -> emit_binary e f op_flt vl vr at
       | 1 -> emit_binary e f op_flt vr vl at
@@ -93,15 +102,23 @@ let lower_float_relation :
             let second := lower_scalar b e f right at;
             (first, second)
           );
-        let res := match word_code b (first_child b head) = word_ieee with
-          | true  -> emit_binary e f op_feq vx vy at
-          | false -> (
-            let bx := emit_unary e f op_bits vx at;
-            let by := emit_unary e f op_bits vy at;
-            emit_binary e f op_eq bx by at
-          );
-        ir_vlist_one e f res at
+        match ir_goes_on e f with
+          | false -> (0, 0)
+          | true  -> lower_float_related b e f head vx vy at
       )
+  )
+
+let lower_float_related :
+  bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | b e f head vx vy at -> (
+    let res := match word_code b (first_child b head) = word_ieee with
+      | true  -> emit_binary e f op_feq vx vy at
+      | false -> (
+        let bx := emit_unary e f op_bits vx at;
+        let by := emit_unary e f op_bits vy at;
+        emit_binary e f op_eq bx by at
+      );
+    ir_vlist_one e f res at
   )
 
 let lower_float_bits : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
@@ -121,7 +138,9 @@ let lower_float_bits : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> (u32, u32
         | 6  -> op_bits
         | 28 -> op_bits
         | _  -> op_from_bits;
-      ir_vlist_one e f (emit_unary e f op v at) at
+      match ir_goes_on e f with
+        | false -> (0, 0)
+        | true  -> ir_vlist_one e f (emit_unary e f op v at) at
     )
 
 // Lower float scalar constructor or conversion (`f32 e`, `f64 e`, aliases).
@@ -140,22 +159,36 @@ let lower_float_convert : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> (u32, 
           | false -> coda_f64;
         match true with
           | _ when coda_same_type e src_ty dst_ty -> lower_expr b e f argument false
-          | _ when coda_is_f32 e src_ty -> (
-            let v := lower_scalar b e f argument at;
-            ir_vlist_one e f (emit_unary e f op_widen v at) at
-          )
-          | _ when coda_is_f64 e src_ty -> (
-            let v := lower_scalar b e f argument at;
-            ir_vlist_one e f (emit_unary e f op_narrow v at) at
-          )
-          | _ when coda_is_int e src_ty -> (
-            let v  := lower_scalar b e f argument at;
-            let op := match coda_int_signed e src_ty with
-              | true  -> op_from_s
-              | false -> op_from_u;
-            ir_vlist_one e f (emit_typed_unary e f op dst_k v at) at
-          )
+          | _ when coda_is_f32 e src_ty ->
+            lower_float_cast b e f op_widen argument at
+          | _ when coda_is_f64 e src_ty ->
+            lower_float_cast b e f op_narrow argument at
+          | _ when coda_is_int e src_ty ->
+            lower_float_from_int b e f src_ty dst_k argument at
           | _                           -> (unsupported e missing_expression at, 0)
+      )
+  )
+
+// A conversion between the float widths.
+let lower_float_cast : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | b e f op argument at -> (
+    let v := lower_scalar b e f argument at;
+    match ir_goes_on e f with
+      | false -> (0, 0)
+      | true  -> ir_vlist_one e f (emit_unary e f op v at) at
+  )
+
+let lower_float_from_int :
+  bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | b e f src_ty dst_k argument at -> (
+    let v := lower_scalar b e f argument at;
+    match ir_goes_on e f with
+      | false -> (0, 0)
+      | true  -> (
+        let op := match coda_int_signed e src_ty with
+          | true  -> op_from_s
+          | false -> op_from_u;
+        ir_vlist_one e f (emit_typed_unary e f op dst_k v at) at
       )
   )
 
@@ -173,11 +206,15 @@ let lower_float_to_int : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> (u32, u
 let lower_float_to_int_emit :
   bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
   | b e f dst_ty dst_k argument at -> (
-    let v  := lower_scalar b e f argument at;
-    let op := match coda_int_signed e dst_ty with
-      | true  -> op_to_s
-      | false -> op_to_u;
-    ir_vlist_one e f (emit_typed_unary e f op dst_k v at) at
+    let v := lower_scalar b e f argument at;
+    match ir_goes_on e f with
+      | false -> (0, 0)
+      | true  -> (
+        let op := match coda_int_signed e dst_ty with
+          | true  -> op_to_s
+          | false -> op_to_u;
+        ir_vlist_one e f (emit_typed_unary e f op dst_k v at) at
+      )
   )
 
 // Emit a Coda F1 constant for a numeral node at strict f32 or f64 type ty.

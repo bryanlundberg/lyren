@@ -475,6 +475,25 @@ let coda_input_of_idx : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> (u32, u32)
     | false -> coda_input_of_idx b e (coda_next_explicit b arg) wanted
       (resolve e (type_second e fn)) (idx + 1)
 
+// A later argument of an over-application that never returns stands behind the first call.
+// What that call gave may hold what it took, and nothing drops it then, so refuse.
+let coda_over_ended : bytes -> bytes -> u32 -> u32 -> bool -> u32 -> (u32, u32) :=
+  | e f dty arity called at -> match true with
+    | _ when opposite called -> (0, 0)
+    | _ when coda_inputs_own e f dty arity at -> (unsupported e missing_memory at, 0)
+    | _                                       -> (0, 0)
+
+// Whether one of the first n inputs of an arrow owns what has to go back.
+let coda_inputs_own : bytes -> bytes -> u32 -> u32 -> u32 -> bool :=
+  | e f fn n at -> match n with
+    | 0 -> false
+    | _ -> (
+      let arrow := resolve e fn;
+      match dr_type_owns e f (type_first e arrow) at with
+        | true  -> true
+        | false -> coda_inputs_own e f (type_second e arrow) (n - 1) at
+    )
+
 // The arguments of a call from arg up to stop. Each is in flight while a later one runs, so
 // that a failure there drops it. The call behind takes all that went in flight from mark
 // on, and drops it itself from then, so this disarms it.
@@ -491,9 +510,9 @@ let lower_args_lr_inst :
   bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 ->
     (u32, u32) :=
   | b e f arg stop fn fn_id idx acc_s acc_c at -> match true with
-      | _ when arg = stop         -> ir_finish_parts e f acc_s acc_c
-      | _ when arg = 0            -> ir_finish_parts e f acc_s acc_c
-      | _ when elaborate_failed e -> (0, 0)
+      | _ when arg = stop -> ir_finish_parts e f acc_s acc_c
+      | _ when arg = 0    -> ir_finish_parts e f acc_s acc_c
+      | _ when opposite (ir_goes_on e f) -> (0, 0)
       | _ -> (
         let (ps, pc) := lower_arg_inst b e f arg fn fn_id idx;
         let _        := dr_push_arg_temp e f fn ps pc at;
@@ -551,8 +570,7 @@ let lower_known_arg_val : bytes -> bytes -> bytes -> u32 -> u32 -> (u32, u32) :=
 
 // Lower an argument for the first input of the arrow fn.
 let lower_arg : bytes -> bytes -> bytes -> u32 -> u32 -> (u32, u32) :=
-  | b e f arg fn -> (
-    let res := match type_kind e fn with
+  | b e f arg fn -> match type_kind e fn with
       | 10 -> (
         let dom := resolve e (type_first e fn);
         match type_kind e dom with
@@ -563,11 +581,7 @@ let lower_arg : bytes -> bytes -> bytes -> u32 -> u32 -> (u32, u32) :=
             (resolve e (type_first e dom)) (node_start b arg)
           | _ -> lower_expr b e f arg false
       )
-      | _  -> lower_expr b e f arg false;
-    match ir_blk_ended f (ir_cur_blk f) with
-      | true  -> (unsupported e missing_expression (node_start b arg), 0)
-      | false -> res
-  )
+      | _  -> lower_expr b e f arg false
 
 // Whether an exclusive loan stands before an input ref (mut a). That takes the loan
 // itself, which is the place, and not what stands in the place.
