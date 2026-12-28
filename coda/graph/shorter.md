@@ -54,6 +54,12 @@ is small, or if both are large and the inner sum has no other reader. Else only 
 such as the place of a memory, joins the root, and a small one stays outside. So a number only ever moves out, and a second `share` finds nothing to
 turn back.
 
+Both `share` and [checks](checks.lyr) use [one walk](use_counts.lyr) to count
+readers. It follows replacements, visits the callee of an indirect call and counts
+the arguments of each edge, even on two edges to the same block. The counts stop
+at two. Each pass clears its own table. A sum first asks for counts when it might
+move, while `checks` skips the operands of checks it has already removed.
+
 One case does cost. The readers are counted once, before `share` has made all equal values
 one. So where a program writes the same inner sum twice, each of the two outer sums can make
 a root of its own, at one addition more.

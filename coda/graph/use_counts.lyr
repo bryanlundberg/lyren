@@ -1,0 +1,49 @@
+// One byte per value in the caller's cleared table. Zero, one or more
+// readers are enough to decide whether a rewrite can change a definition
+// in place. The pass decides which instructions still read their inputs.
+let env.core.num.(u32)
+let env.s0.mem.(bytes, get, put)
+let env.package.graph.code
+
+let env.package.graph.stand
+
+// Count a separate operand, if any, and the contiguous list. A call
+// through a reference has its callee before its arguments.
+let {pub} add : bytes -> u32 -> (u32, u32, u32) -> u32 :=
+  | b readers (one, from, stop) -> (
+    let _ := match one with
+      | 0 -> 0
+      | _ -> count b readers one (one + 2);
+    count b readers from stop
+  )
+
+// Follow replacements to the definition the writer will keep. Even
+// a known literal has a carrier whose number fits the table.
+let count : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b readers from stop -> match from with
+    | _ when from = stop -> 0
+    | _ -> (
+      let place := readers + stand.operand b from;
+      let _     := match get (b, place) with
+        | 0 -> put (b, place, 1)
+        | _ -> put (b, place, 2);
+      count b readers (from + 2) stop
+    )
+
+// The terminator reads its own operands and the arguments on each
+// edge. Two edges to the same block can read different values.
+let {pub} ending : bytes -> u32 -> u32 -> u32 :=
+  | b readers last -> (
+    let _ := code.last_operands b last |> add b readers;
+    let (way, left) := code.first_edge b last;
+    edges b readers way left
+  )
+
+let edges : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b readers way left -> match left with
+    | 0 -> 0
+    | _ -> (
+      let (following, rest) := code.next_edge b way left;
+      let _ := code.after_edge b way |> count b readers (way + 4);
+      edges b readers following rest
+    )

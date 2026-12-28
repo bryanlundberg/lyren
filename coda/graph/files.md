@@ -51,6 +51,7 @@ of `coda/graph` and its programs.
 | [interface.lyr](interface.lyr) | The inputs of all functions, and which of them go |
 | [packed.lyr](packed.lyr), [paired.lyr](paired.lyr) | [Words of 64 bits](shorter.md#halves-of-a-word) that a program takes apart and puts together, and two inputs of a block that are the halves of one |
 | [shorter.lyr](shorter.lyr), [regroup.lyr](regroup.lyr) | Tests and sums that need [fewer instructions](shorter.md), literals that stand in their way, and [inner sums](shorter.md#sums-of-an-inner-sum) |
+| [use_counts.lyr](use_counts.lyr) | Count readers for regrouping sums and removing checks, including the arguments on each edge |
 | [pen.lyr](pen.lyr) | The space for new code |
 | [rewrite.lyr](rewrite.lyr), [numbering.lyr](numbering.lyr), [plain.lyr](plain.lyr), [graft.lyr](graft.lyr), [detours.lyr](detours.lyr) | The function written again with that, which blocks it still has and their numbers, the instructions that only get other numbers, a function in the place of a call to it, and the edges that pass blocks |
 | [shelf.lyr](shelf.lyr), [idle.lyr](idle.lyr) | When the first pass fits the budget and reads functions, keep the blocks found during verification as space allows. The blocks and the record of passes that found nothing last until the code changes. For `dead` that record also ends when a function that this one calls turns out to do nothing. A pass that returns 0 must leave the tables of stand.lyr as `begin` made them |

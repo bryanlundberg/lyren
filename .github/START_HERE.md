@@ -446,7 +446,7 @@ next, add that to [crew.md](../coda/graph/crew.md). For full-dialect
 `ranges` combines [known bits](../coda/graph/bounds.md#bits-at-a-join)
 with path bounds for switches, comparisons and block arguments.
 [Suite 52](../tests/compiler/coda/graph/README.md#passes) reads `bounds.txt`.
-The optimizer with workers now reaches the lift limit of 4,080 functions.
+`share` and `checks` [count readers](../coda/graph/use_counts.lyr) on each edge.
 
 The [lifter](../coda/lift/README.md) indexes function heads and marks
 loops in the two frame records. The [reader](../coda/lift/image.lyr)
