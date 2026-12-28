@@ -84,16 +84,18 @@ let mark_recursive : bytes -> bytes -> u32 -> u32 :=
   | g b index -> match index < declared_count g with
     | false -> 0
     | true  -> (
-      let (list, _) := sum_parts b (declared_value g index);
-      let holds := match declared_kind g index = kind_sum with
-        | true  -> match holds_itself g b (first_child b list) index with
-          | true  -> true
-          | false -> leads_back g b index 0
-        | false -> false;
-      let _ := match holds with
-        | true  -> declare_fields g index 0 1
-        | false -> 0;
-      let _ := forget_met g 0;
+      let _ := match declared_kind g index = kind_sum with
+        | false -> 0
+        | true  -> (
+          let (list, _) := sum_parts b (declared_value g index);
+          let holds := match holds_itself g b (first_child b list) index with
+            | true  -> true
+            | false -> leads_back g b index 0;
+          let _ := match holds with
+            | true  -> declare_fields g index 0 1
+            | false -> 0;
+          forget_met g 0
+        );
       mark_recursive g b (index + 1)
     )
 
@@ -120,46 +122,34 @@ let declare_sum : bytes -> bytes -> u32 -> u32 :=
   )
 
 // Whether a sum that the walk met, and so on, names this one. Chapter 25 makes each sum
-// of such a group a handle. The state of a sum, which nothing has settled yet, notes in
-// one digit that the walk met it and in the next one that its payloads were read.
+// of such a group a handle. Only a waiting sum can start a scan of its payloads.
 let leads_back : bytes -> bytes -> u32 -> u32 -> bool :=
   | g b sum index -> match index < declared_count g with
     | false -> false
-    | true  -> (
-      let state := declared_state g index;
-      let left  := state / met_sum = 1;
-      let _     := match left with
-        | true  -> declare_state g index (state + read_sum)
-        | false -> 0;
-      let (list, _) := match left with
-        | true  -> sum_parts b (declared_value g index)
-        | false -> (0, 0);
-      match left with
-        | false -> leads_back g b sum (index + 1)
-        | true  -> match holds_itself g b (first_child b list) sum with
+    | true  -> match change_mark g index scan_sum with
+      | false -> leads_back g b sum (index + 1)
+      | true  -> (
+        let (list, _) := sum_parts b (declared_value g index);
+        match holds_itself g b (first_child b list) sum with
           | true  -> true
           | false -> leads_back g b sum 0
-    )
+      )
 
-let met_sum  := 16
-
-let read_sum := 32
-
-let meet_sum : bytes -> u32 -> u32 :=
-  | g index -> match declared_kind g index = kind_sum with
-    | false -> 0
-    | true  -> match declared_state g index < met_sum with
-      | true  -> declare_state g index (declared_state g index + met_sum)
-      | false -> 0
+// walk/walk.lyr checks the transition and preserves the declaration's low bits.
+let change_mark : bytes -> u32 -> sum_action -> bool :=
+  | g index action -> (
+    let (changed, state) := sum_step (declared_state g index) action;
+    let _ := match changed with
+      | true  -> declare_state g index state
+      | false -> 0;
+    changed
+  )
 
 let forget_met : bytes -> u32 -> u32 :=
   | g index -> match index < declared_count g with
     | false -> 0
     | true  -> (
-      let state := declared_state g index;
-      let _     := match state < met_sum with
-        | true  -> 0
-        | false -> declare_state g index (state % met_sum);
+      let _ := change_mark g index clear_sum;
       forget_met g (index + 1)
     )
 
@@ -187,7 +177,9 @@ let names_sum : bytes -> bytes -> u32 -> u32 -> u32 -> bool :=
       let within := match named with
         | 0 -> false
         | _ -> (
-          let _ := meet_sum g (named - 1);
+          let _ := match declared_kind g (named - 1) = kind_sum with
+            | true  -> change_mark g (named - 1) discover_sum
+            | false -> false;
           names_sum g b (named_contents g b (named - 1)) sum (hops - 1)
         );
       let inner := match true with

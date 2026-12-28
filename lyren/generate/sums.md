@@ -39,6 +39,15 @@ only request of `one (box 1)`, and the constructor asks for nothing. The program
 a slot, which no provider counts and no test prints. A program without a free slot ends
 with a limit there and not with `oom`.
 
+The collect filter [walks the payloads](sums.lyr) from each sum to see
+whether it reaches itself. The [visit mark](walk/walk.lyr) occupies the
+upper four bits of the declaration state. A sum can go from unseen to
+waiting and from waiting to read. A second reference leaves it alone.
+Finding a cycle can end the walk early, so both waiting and read can
+return to unseen before the next walk. The low bits keep the layout.
+[A cycle of three sums](../../tests/compiler/placement/values/owning_ring.lyr)
+needs a fresh walk from each sum.
+
 ## Fields
 
 A field is a type parameter, a declared sum, applied or not, an arrow, whose

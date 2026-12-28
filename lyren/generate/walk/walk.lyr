@@ -1,0 +1,52 @@
+let env.core.(
+  arith.(div, mod),
+  bool.(true, false, decide_bool),
+  effect.(state),
+  mem.(mut),
+  num.(u32),
+  option.(none, option, some),
+  proof.(refine),
+)
+
+let {pub} sum_action := (
+  | discover_sum
+  | scan_sum
+  | clear_sum
+)
+
+// The low four bits belong to the declaration. In the upper four, 0 is
+// unseen, 1 is waiting and 3 has been read. Finding a cycle can end the
+// walk with sums still waiting, so either mark may be cleared.
+let mark := refine u32 (| n -> (n = 0) ∨ (n = 1) ∨ (n = 3)) (
+  | old new ->
+    ((old = 0) ∧ (new = 1)) ∨ ((old = 1) ∧ (new = 3)) ∨ ((old > 0) ∧ (new = 0))
+)
+
+let visit := (phase : mark,)
+
+// Only a changed entry needs a write. In particular a second reference
+// cannot put a sum that we already read back on the waiting list.
+let {pub} sum_step : u32 -> sum_action -> option u32 / state :=
+  | code action -> (
+    let old := div code 16;
+    let low := mod code 16;
+    match decide_bool ((old = 0) ∨ (old = 1) ∨ (old = 3)) with
+      | false -> none
+      | true  -> (
+        let v := mut (visit (phase := old,));
+        match action with
+          | discover_sum when v.phase = 0 -> (
+            v.phase := 1;
+          )
+          | scan_sum when v.phase = 1     -> (
+            v.phase := 3;
+          )
+          | clear_sum when v.phase > 0    -> (
+            v.phase := 0;
+          )
+          | _                             -> ();
+        match decide_bool (v.phase = old) with
+          | true  -> none
+          | false -> some (low + v.phase * 16)
+      )
+  )

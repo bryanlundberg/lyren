@@ -63,6 +63,7 @@ show the boxes alone.
 | owning_boxed_region | Such a sum outlives the arena of its box. | rejected region at the arena |
 | owning_mutual | Two sums hold each other, and each payload takes a slot. | Six requests and six drops, a node before its fields, then `value 2` |
 | owning_mutual_region | Such a sum outlives the arena of its slots. | rejected region at the arena |
+| owning_ring | Three sums form a cycle. Two alternatives reach the same sum. | Four requests and four drops, then `value 7` |
 | owning_region | The sum outlives the arena of its box. | rejected region at the arena |
 
 The checker accepts these but owning_kinds and owning_cell, whose cell in a field is an
