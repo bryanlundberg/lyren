@@ -12,10 +12,10 @@ let main : u32 -> u32 :=
 
 // Fork before allocating fixtures. Only the worker changes stdin, and
 // its arena is reclaimed on exit. Reap before reusing any scratch path.
-// The last case is the last execution case after 140.
+// Scalar folds follow the last execution case.
 let suite : (bytes, bytes, u32) -> u32 :=
   | (dir, lower, id) -> match id with
-    | _ when id = 92 + execution_cases -> (
+    | _ when id = 92 + execution_cases + scalar_count -> (
       let message := "native Wasm replay passed\n";
       let sent    := transfer false 1 message 0;
       require (sent = size message) "stdout"
@@ -49,16 +49,17 @@ let say : bytes -> u32 :=
   | text -> transfer false 2 text 0
 
 // Cases 72 to 75 are plans, 76 to 124 the execution cases, 125 to 139 the
-// fuel runs, 140 the C0 program and 141 on the later execution cases.
+// fuel runs and 140 the C0 program. From 141 the remaining execution cases
+// and then the scalar cases share one sequence of indices.
 let run_case : bytes -> bytes -> u32 -> u32 :=
   | dir lower id -> match id with
-    | 0               -> build dir lower
-    | _ when id < 44  -> check_image dir lower id
-    | _ when id < 76  -> check_plan dir id
-    | _ when id < 125 -> check_execution dir lower (execution_index id)
-    | _ when id < 140 -> check_fuel dir (id - 125)
-    | 140             -> check_calls dir lower
-    | _               -> check_execution dir lower (execution_index id)
+    | 0              -> build dir lower
+    | _ when id < 44 -> check_image dir lower id
+    | _ when id < 76 -> check_plan dir id
+    | _ when execution_id id -> check_execution dir lower (execution_index id)
+    | _ when id < 140        -> check_fuel dir (id - 125)
+    | 140 -> check_calls dir lower
+    | _   -> check_fold dir (execution_index id - execution_cases)
 
 let build : bytes -> bytes -> u32 :=
   | dir lower -> (
@@ -67,6 +68,7 @@ let build : bytes -> bytes -> u32 :=
     let wasm     := build_program dir compact emitters "wasm1";
     let wasi     := build_program dir compact emitters "wasi1";
     let engine   := build_program dir compact "tests/compiler/wasm/engine/" "engine";
+    let fold     := build_program dir compact "lyren/compiler/opt/" "fold";
     let probe    := build_tool dir compact probe_unit     "/probe";
     let front    := build_tool dir compact configure_unit "/configure";
     let planner  := build_tool dir compact planner_unit   "/plan";

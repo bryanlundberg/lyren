@@ -7,8 +7,8 @@ needs it. The nine files of C0 together with the root selector exceed the
 [plain compiler's source limit](../../../lyren/bootstrap/c0/core/README.md#units-with-more-tokens).
 The suite compiles the joined sources of all its tools directly.
 
-The suite builds C0, both Wasm emitters, the reference engine, the
-probe with the static reader, the configure front end and the planner
+The suite builds C0, both Wasm emitters, the reference engine, the constant
+folder, the probe with the static reader, the configure front end and the planner
 once. The
 [lowerer of the workspace](../../../lyren/compiler/backends/native/README.md#file-filters-on-linux-x86-64)
 makes these tools. The first lowerer (`LOWER0`) starts its build and makes
@@ -49,7 +49,7 @@ bash .x/join.sh "$C"/{layout_wide,lexer,modules,image,signatures,expressions}.ly
 chmod 700 "$D/run/c0-wide"
 
 bash .x/join.sh "$N"/{process,host_process}.lyr "$H/host.lyr" \
-    tests/compiler/{core,memory}.lyr \
+    tests/compiler/{core,memory,native/cases,folding/cases}.lyr \
     "$T"/{cases,executions,sequences,profiles,observe,replay}.lyr > "$D/replay.lyr"
 "$D/bind" < "$D/replay.lyr" > "$D/replay.lrp"
 "$D/link" < "$D/replay.lrp" > "$D/replay"
@@ -90,6 +90,7 @@ harness or host self-test entry belongs in this translation unit.
 | 142–143 | A check whose Zero leads to Halt, and one whose Zero leads to a load of the last byte. Both must stay record by record |
 | 144–147 | The index that the check leaves at 4, a check without a base, and its Call after 4,095 and 4,096 return addresses |
 | 148–149 | A load of offset 65,535 and of 65,536 from the highest frame pointer. Only the first is a whole call |
+| 150–171 | The [scalar cases](../folding/cases.lyr) before and after constant folding, as both a core module and a WASI command |
 
 [Cases](cases.lyr) build the fixtures and independently classify B0 before
 either emitter sees it. [Executions](executions.lyr) hold the execution
@@ -136,6 +137,12 @@ image or with no saved address, both 4,096-entry stacks, and the whole calls
 of C0's helpers at each boundary of their single-function lowering. Both
 modules of every execution case also pass the static reader, which knows
 where a helper starts.
+
+For each scalar case the replay runs [fold](../../../lyren/compiler/opt/fold.lyr)
+and compares `folded.b0` with the exact image from suite 21. It runs both
+`data.b0` and `folded.b0` through both emitters and checks each execution
+against the case's status and output. Cases 160 and 161 must write `!`
+before trapping on division or remainder by zero.
 
 The engine is [engine.lyr](engine/engine.lyr) with the modules beside it. It
 shares no code with the emitters and knows nothing about B0 or Coda. It decodes

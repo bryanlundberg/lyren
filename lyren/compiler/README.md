@@ -153,7 +153,8 @@ Both rewrites preserve PCs, fuel and the stack depth at every instruction.
 Tracking stops at control transfers, their targets, side effects, untracked
 stack operations and division or remainder by zero. The
 [scalar cases](../../tests/compiler/folding/cases.lyr) specify exact images,
-input, exit status and output for the native replay.
+input, exit status and output. The [Wasm replay](../../tests/compiler/wasm/)
+checks the same cases before and after folding on both Wasm targets.
 
 ### Measurement
 
@@ -165,20 +166,29 @@ input at every fuel budget from 0 through 14 using a test-only lowerer.
 The [measurement](../../tests/compiler/fold/measure.lyr) alternates 21
 process pairs and checks each output. It includes process launch and file
 I/O. Pass time covers folding and image transfer. It excludes compiling the
-optimizer and lowering the two programs. Before scalar chain folding, one
-[Linux x86-64 run][baseline] on a shared worker reported these times in
-microseconds.
+optimizer and lowering the two programs. To repeat it, run the
+[native runner](../../tests/compiler/native/README.md#build) with
+`--only "4 8 21" 2`. Suite 8 prints the times in microseconds. Suites 4 and
+21 check the portable and native executions of the scalar cases.
 
-[baseline]: https://github.com/ubugeeei-prod/lyren/actions/runs/50804467910
+One [Linux x86-64 run][baseline] on a shared worker at `3e516b549` gave
+these results. Folding keeps the B0 image length fixed.
+
+[baseline]: https://github.com/ubugeeei-prod/lyren/actions/runs/52246502861/job/161567676908
 
 | Input | Folds | Image bytes | Median before | Median after | Pass |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| 8,192 division and remainder trees | 16,384 | 245,769 | 1,026 | 1,007 | 218,791 |
-| 20,000 countdown steps | 2 | 1,364 | 649 | 638 | 1,429 |
-| C0 compiling digit.lyr and decimal.lyr | 0 | 75,919 | 5,437 | 5,472 | 55,794 |
+| 8,192 division and remainder trees | 16,384 | 245,769 | 888 | 912 | 3,475 |
+| 20,000 countdown steps | 2 | 1,429 | 488 | 494 | 173 |
+| C0 compiling digit.lyr and decimal.lyr | 1,028 | 183,714 | 6,076 | 6,031 | 1,955 |
 
-The differences are small relative to the cost of the pass. Keep folding
+The median changes are small relative to the cost of the pass. Keep folding
 opt-in. Shared-worker measurements set no performance thresholds.
+
+The emitted program can grow or shrink. At the same revision, passing
+[compiler.b0](../bootstrap/c0/core/compiler.b0) directly and then through
+`fold` to the packaged `wasm` gave 498,032 and 492,512 bytes. With the
+Linux x86-64 emitter `lower` the ELF grew from 264,515 to 266,819 bytes.
 
 ## Native layouts
 
