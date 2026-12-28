@@ -1,0 +1,536 @@
+// A template keeps its fixed text apart from its holes, chapter 14. Where the source
+// shows that a value of type template h n is expected, a literal is that value:
+//
+//   let sql : {n : nat} -> template value n -> query := ...
+//
+//   sql "select ${id} from t"
+//
+// stands for the call that a program could write itself, and template value n for the
+// type of that product:
+//
+//   sql (pieces := [(text := "select ", hole := id)], last := " from t")
+//
+//   (pieces : array (text : str, hole : value) n, last : str)
+//
+// So the function gets the texts and the values in order and never one joined text, and
+// no later stage has a rule for templates: each hole is checked against the type of the
+// holes, and the fixed texts are literals.
+//
+// The source shows the type at a signature, at an ascription and at the function that
+// takes the literal. A name is looked up as in shown_labels.lyr. A literal that expects
+// a template elsewhere stays one text, which the checker then refuses. So a reading that
+// is wrong here cannot make a program sound that is not.
+//
+// The fixed texts and the labels are new source behind the end of the unit, where no
+// position of a message lies.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(alloc, bytes, get, put, size)
+
+// The record of the walk is that of spreads.lyr, then where the labels start and the
+// text of a piece.
+let template_labels := spread_record
+
+let template_text   := spread_record + 4
+
+let template_record := spread_record + 8
+
+let template_words : bytes := "\npieces text hole last "
+
+// The text that one piece may hold behind the two words of fragments.lyr.
+let piece_capacity := 32776
+
+// The nodes of a template beside those of its holes, and those for each hole.
+let template_nodes := 9
+
+let hole_nodes     := 9
+
+// The nodes that spell the type of a template.
+let type_nodes := 16
+
+// The labels of a template, by where they start in template_words.
+let template_label := (
+  | label_pieces
+  | label_text
+  | label_hole
+  | label_last
+)
+
+let label_place : template_label -> (u32, u32) :=
+  | label_pieces -> (0, 6)
+  | label_text   -> (7,  4)
+  | label_hole   -> (12, 4)
+  | label_last   -> (17, 4)
+
+// The word of env.core.text, which has no code. A unit that declares a template of its
+// own means that one, so only an import counts.
+let names_template : bytes -> u32 -> bool :=
+  | b node -> match uncoded_name b node with
+    | 0    -> false
+    | name -> match name_module b name = module_builtin with
+      | false -> false
+      | true  ->
+        text_is b name 8 (packed 116 101 109 112) (packed 108 97 116 101)
+
+// Open every template of the unit. Most units have none and pay for one look at each
+// node.
+let open_templates : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b unit node last -> match true with
+    | _ when opposite (node < last) -> 0
+    | _ when names_template b node  -> (
+      let s     := alloc template_record;
+      let first := first_child b unit;
+      let _     := store_word s spread_unit first;
+      let _     := store_word s template_labels (source_length b + 1);
+      let _     := append_text b template_words 0;
+      let _     := spell_types b s syntax_node_base last 0;
+      open_declarations b s (alloc piece_capacity) first
+    )
+    | _                             -> open_templates b unit (node + 20) last
+
+// Write out template h n wherever it stands, and measure the nodes above.
+let spell_types : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b s node last found -> match node < last with
+    | false -> 0
+    | true  -> (
+      let here := match node_kind b node with
+        | 7 when names_template b (first_child b node) -> found + spell_type b s node
+        | _                                            -> found;
+      let _ := match here with
+        | 0 -> 0
+        | _ -> measure_node b node;
+      spell_types b s (node + 20) last here
+    )
+
+// Its labels stand behind the unit, which tells such a type from one that the source
+// writes, see template_of.
+let spell_type : bytes -> bytes -> u32 -> u32 :=
+  | b s node -> (
+    let held  := next_sibling b (first_child b node);
+    let count := next_sibling b held;
+    let start := node_start b node;
+    let end   := node_end   b node;
+    match true with
+      | _ when held = 0                 -> 0
+      | _ when count = 0                -> 0
+      | _ when 0 < next_sibling b count -> 0
+      | _ when tight b type_nodes start -> 0
+      | _ -> (
+        let text   := typed_label b s label_text (new_word b word_str start) start end;
+        let _      := store_word b (held + 16) 0;
+        let hole   := typed_label b s label_hole held start end;
+        let _      := store_word b (text + 16) hole;
+        let array  := new_word b word_array start;
+        let piece  := new_product b text start end;
+        let _      := store_word b (array + 16) piece;
+        let _      := store_word b (piece + 16) count;
+        let many   := hold b (new_node b tree_apply 0 start end) array;
+        let pieces := typed_label b s label_pieces many start end;
+        let last   := typed_label b s label_last (new_word b word_str start) start end;
+        let _      := store_word b (pieces + 16) last;
+        let _      := become_product b node pieces;
+        1
+      )
+  )
+
+// The codes of str and array in install_prelude.
+let word_str   := 27
+
+let word_array := 31
+
+let typed_label :
+  bytes -> bytes -> template_label -> u32 -> u32 -> u32 -> u32 :=
+  | b s label ty start end -> (
+    let name := new_label b s label;
+    let _    := store_word b (name + 16) ty;
+    hold b (new_node b tree_ascription 0 start end) name
+  )
+
+let given_label :
+  bytes -> bytes -> template_label -> u32 -> u32 -> u32 -> u32 :=
+  | b s label value start end -> (
+    let name := new_label b s label;
+    let _    := store_word b (name + 16) value;
+    hold b (new_node b tree_assignment role_field start end) name
+  )
+
+let new_label : bytes -> bytes -> template_label -> u32 :=
+  | b s label -> (
+    let (from, length) := label_place label;
+    let start := load_word s template_labels + from;
+    new_node b tree_name 1 start (start + length)
+  )
+
+// The product of the components from first on in its parentheses.
+let new_product : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b first start end ->
+    become_product b (new_node b tree_group 40 start end) first
+
+let become_product : bytes -> u32 -> u32 -> u32 :=
+  | b node first -> (
+    let parts := new_node b tree_tuple 0 (node_start b node) (node_end b node);
+    let _     := put (b, node, tree_group);
+    let _     := put (b, node + 1, 40);
+    let _     := put (b, node + 3, 0);
+    hold b node (hold b parts first)
+  )
+
+let open_declarations : bytes -> bytes -> bytes -> u32 -> u32 :=
+  | b s out declaration -> match declaration with
+    | 0 -> 0
+    | _ -> (
+      let _ := store_word s spread_owner declaration;
+      let _ := open_below b s out declaration 0;
+      open_declarations b s out (next_sibling b declaration)
+    )
+
+// Open the literals of a node, inner ones first, and return how many there were. ty is
+// the type that the source shows for the node, or zero. What holds one of them is
+// measured again.
+let open_below : bytes -> bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b s out node ty -> (
+    let first := first_child b node;
+    let below := match node_kind b node with
+      | 17 -> (
+        let arms := next_sibling b first;
+        open_below b s out first 0 + open_choice b s out arms ty
+      )
+      | _  -> open_parts b s out node first ty 0;
+    let here := match node_kind b node with
+      | 3 -> below + open_literal b s out node ty
+      | _ -> below;
+    let _ := match here with
+      | 0 -> 0
+      | _ -> measure_node b node;
+    here
+  )
+
+// The children of a node from part on. ty is the type of the value that they end with,
+// as far as the parts before tell it: a signature says it, the inputs of a clause take
+// their share of it, and a result says what is left.
+let open_parts : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b s out node part ty found -> match part with
+    | 0 -> found
+    | _ -> (
+      let here  := open_below b s out part (shown_type b s node part ty);
+      let after := match node_kind b part with
+        | 14 -> type_behind b (first_child b part) ty
+        | 15 -> first_child b part
+        | 19 -> first_child b part
+        | _  -> ty;
+      open_parts b s out node (next_sibling b part) after (found + here)
+    )
+
+// The type that the source shows for one part of a node, or zero.
+let shown_type : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b s node part ty -> (
+    let next := next_sibling b part;
+    match node_kind b node with
+      | 3               -> hole_type b s ty
+      | 6 when next = 0 -> 0
+      | 6 when node_detail b node = token_pipe -> piped_type b s part next
+      | 7 -> argument_type b s node part
+      | 8 -> ty
+      | 10 when next + node_detail b node = 0 -> ty
+      | 11               -> next
+      | 12               -> ty
+      | 13 when next = 0 -> ty
+      | 18               -> ty
+      | 22               -> ty
+      | 35               -> ty
+      | _                -> 0
+  )
+
+// The arms of a match have the type of the match, and their patterns take none of it.
+let open_choice : bytes -> bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b s out arms ty -> (
+    let here := open_choices b s out (first_child b arms) ty 0;
+    let _    := match here with
+      | 0 -> 0
+      | _ -> measure_node b arms;
+    here
+  )
+
+let open_choices : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b s out arm ty found -> match arm with
+    | 0 -> found
+    | _ -> (
+      let here := open_slots b s out (first_child b arm) ty 0;
+      let _    := match here with
+        | 0 -> 0
+        | _ -> measure_node b arm;
+      open_choices b s out (next_sibling b arm) ty (found + here)
+    )
+
+// The parts of an arm, whose body is the last.
+let open_slots : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b s out part ty found -> match part with
+    | 0 -> found
+    | _ -> (
+      let next  := next_sibling b part;
+      let given := match next with
+        | 0 -> ty
+        | _ -> 0;
+      open_slots b s out next ty (found + open_below b s out part given)
+    )
+
+// What is left of a function type behind the inputs of a clause.
+let type_behind : bytes -> u32 -> u32 -> u32 :=
+  | b pattern ty -> (
+    let arrow := explicit_arrow b ty;
+    match true with
+      | _ when pattern = 0         -> ty
+      | _ when in_braces b pattern -> type_behind b (next_sibling b pattern) ty
+      | _ when arrow = 0           -> 0
+      | _ ->
+        type_behind b (next_sibling b pattern) (next_sibling b (first_child b arrow))
+  )
+
+// The type that a function takes for an argument. Most arguments end with no literal
+// and ask for nothing.
+let argument_type : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b s call part -> (
+    let head := first_child b call;
+    match true with
+      | _ when part = head -> 0
+      | _ when opposite (ends_with_text b part) -> 0
+      | _ -> taken_type b s head (next_sibling b head) part
+  )
+
+// literal |> f and literal |> f a, where f takes the literal behind its arguments.
+let piped_type : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b s part call -> match true with
+    | _ when opposite (ends_with_text b part) -> 0
+    | _ when node_kind b call = tree_apply    -> (
+      let head := first_child b call;
+      taken_type b s head (next_sibling b head) 0
+    )
+    | _                                       -> taken_type b s call 0 0
+
+// The type that the function head takes for one of its arguments from first on, or for
+// the one behind all of them where part is zero.
+let taken_type : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b s head first part -> match node_kind b head = tree_name with
+    | false -> 0
+    | true  -> (
+      let source := binder_of b s head;
+      match load_word s spread_how with
+        | _ when source = 0 -> 0
+        | 0                 -> declared_input b source first part
+        | 2                 -> input_from b source first part
+        | _                 -> 0
+    )
+
+let declared_input : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b declaration first part -> (
+    let value := declared_value b declaration;
+    let inner := first_child b value;
+    match node_kind b value with
+      | 12 when next_sibling b inner = 0 ->
+        written_input b (first_child b (first_child b inner)) first part
+      | 19 -> input_from b inner first part
+      | _  -> 0
+  )
+
+let input_from : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b ty argument part -> (
+    let arrow  := explicit_arrow b ty;
+    let domain := first_child b arrow;
+    match true with
+      | _ when arrow = 0       -> 0
+      | _ when argument = part -> domain
+      | _ when in_braces b argument ->
+        input_from b ty (next_sibling b argument) part
+      | _ ->
+        input_from b (next_sibling b domain) (next_sibling b argument) part
+  )
+
+// The same for a clause that writes its types at its inputs.
+let written_input : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b pattern argument part -> match true with
+    | _ when pattern = 0 -> 0
+    | _ when in_braces b pattern ->
+      written_input b (next_sibling b pattern) argument part
+    | _ when argument = part     -> input_type b pattern
+    | _ when in_braces b argument ->
+      written_input b pattern (next_sibling b argument) part
+    | _ ->
+      written_input b (next_sibling b pattern) (next_sibling b argument) part
+
+// Whether a value may be a literal in the end.
+let ends_with_text : bytes -> u32 -> bool :=
+  | b node -> (
+    let inner := first_child b node;
+    match node_kind b node with
+      | 3                -> true
+      | 8 when inner = 0 -> false
+      | 8                -> ends_with_text b inner
+      | 10               -> ends_with_text b (last_sibling b inner)
+      | 12               -> some_text b inner
+      | 17               -> some_text b (first_child b (next_sibling b inner))
+      | _                -> false
+  )
+
+let some_text : bytes -> u32 -> bool :=
+  | b clause -> match clause with
+    | 0 -> false
+    | _ -> match ends_with_text b (last_sibling b (first_child b clause)) with
+      | true  -> true
+      | false -> some_text b (next_sibling b clause)
+
+// The product that spell_type wrote for a type, perhaps with a name, before effects or
+// in parentheses, or zero. A record of the source stays what it is.
+let template_of : bytes -> bytes -> u32 -> u32 :=
+  | b s ty -> (
+    let inner := first_child b ty;
+    match node_kind b ty with
+      | _ when ty = 0                -> 0
+      | 6 when node_detail b ty = 47 -> template_of b s inner
+      | 8 when in_braces b ty        -> 0
+      | 8 -> template_of b s inner
+      | 9 when node_start b (first_child b inner) = load_word s template_labels -> ty
+      | 11 -> template_of b s (next_sibling b inner)
+      | _  -> 0
+  )
+
+// What the holes of a template hold: the second label of an element of its pieces.
+let hole_type : bytes -> bytes -> u32 -> u32 :=
+  | b s ty -> match template_of b s ty with
+    | 0 -> 0
+    | product -> (
+      let many  := next_sibling b (first_child b (first_child b product));
+      let piece := next_sibling b (first_child b many);
+      let text  := first_child b (first_child b piece);
+      next_sibling b (first_child b (next_sibling b text))
+    )
+
+// The literal becomes a template if ty is one. A literal with a text that does not read
+// stays, and the checker says what is wrong with it.
+let open_literal : bytes -> bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b s out literal ty -> (
+    let start := node_start b literal;
+    let end   := node_end   b literal;
+    let first := first_child b literal;
+    let count := node_count b first 0;
+    match true with
+      | _ when template_of b s ty = 0            -> 0
+      | _ when opened_height < tallest b first 0 -> 0
+      | _ when tight b (template_nodes + count * hole_nodes) start -> 0
+      | _ when syntax_source_limit < source_length b + (end - start) * 2 + count * 3 ->
+        syntax_fail b failed_source start
+      | _ -> (
+        let row  := new_node b tree_tuple 0 start end;
+        let from := write_pieces b s out literal first start (row + 12);
+        let text := match from with
+          | 0 -> 0
+          | _ -> fixed_text b out literal (from - 1) end;
+        match text with
+          | 0 -> 0
+          | _ -> (
+            let many   := new_node b tree_brackets 0 start end;
+            let _      := hold b many (written_row b row);
+            let pieces := given_label b s label_pieces many start end;
+            let last   := given_label b s label_last   text start end;
+            let _      := store_word b (pieces + 16) last;
+            let _      := become_product b literal pieces;
+            1
+          )
+      )
+  )
+
+// The elements of an array as the parser writes them: a tuple holds several.
+let written_row : bytes -> u32 -> u32 :=
+  | b row -> (
+    let first := first_child b row;
+    match node_count b first 0 with
+      | 0 -> 0
+      | 1 -> first
+      | _ -> hold b row first
+  )
+
+// Write a piece for each hole from this one on, at the word slot that leads to the
+// next piece, and return one more than where the text behind the last hole starts, or
+// zero if a text does not read. A piece starts at the brace of its hole.
+let write_pieces : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b s out literal hole from slot -> match hole with
+    | 0 -> from + 1
+    | _ -> (
+      let start := node_start b hole + 1;
+      let end   := node_end b hole;
+      let text  := fixed_text b out literal from (start - 1);
+      match text with
+        | 0 -> 0
+        | _ -> (
+          let fixed := given_label b s label_text text start end;
+          let held  := given_label b s label_hole (first_child b hole) start end;
+          let _     := store_word b (fixed + 16) held;
+          let piece := new_product b fixed start end;
+          let _     := store_word b slot piece;
+          write_pieces b s out literal (next_sibling b hole) end (piece + 16)
+        )
+    )
+
+// The text of a literal between two holes as a literal of its own, or zero.
+let fixed_text : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b out literal from stop -> (
+    let _ := store_word out 0 8;
+    let _ := store_word out 4 0;
+    let (reason, _) :=
+      syntax_fragment b out (node_start b literal) (node_end b literal) from stop;
+    match reason with
+      | 0 -> (
+        let start := source_length b;
+        let _     := append_byte b 34;
+        let _     := append_quoted b out 8 (load_word out 0);
+        let _     := append_byte b 34;
+        let end   := source_length b;
+        let _     := append_byte b 32;
+        new_node b tree_string 3 start end
+      )
+      | _ -> 0
+  )
+
+// The bytes of a text from i to stop as a literal spells them.
+let append_quoted : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b out i stop -> match i < stop with
+    | false -> 0
+    | true  -> (
+      let c := get (out, i);
+      let _ := match escape_letter c with
+        | 0 -> append_byte b c
+        | letter -> (
+          let _ := append_byte b 92;
+          append_byte b letter
+        );
+      append_quoted b out (i + 1) stop
+    )
+
+// What a literal writes behind a backslash for a byte, or zero for one that stands for
+// itself.
+let escape_letter : u32 -> u32 :=
+  | c -> match c with
+    | 0  -> 48
+    | 9  -> 116
+    | 10 -> 110
+    | 13 -> 114
+    | 34 -> 34
+    | 36 -> 36
+    | 92 -> 92
+    | _  -> 0
+
+let append_text : bytes -> bytes -> u32 -> u32 :=
+  | b text i -> match i < size text with
+    | false -> 0
+    | true  -> (
+      let _ := append_byte b (get (text, i));
+      append_text b text (i + 1)
+    )
+
+// The source grows by one byte. The zero behind it stays.
+let append_byte : bytes -> u32 -> u32 :=
+  | b c -> (
+    let at := source_length b;
+    let _  := put (b, syntax_source_base + at, c);
+    let _  := put (b, syntax_source_base + at + 1, 0);
+    store_word b 8 (at + 1)
+  )

@@ -275,6 +275,68 @@ let price := "x=${1.5 |> fixed 2}"
 let query := sql "select ${id}"
 ```
 
-Parse holes as expressions with ordinary inference, including nested strings. Preserve fragment order and separators. Combine static fragments at compile time. A writer may render into bounded storage without creating an intermediate owned string. SQL interpolation carries values as parameters separate from syntax. See [lexical profiles and expansion contracts][lex].
+Parse holes as expressions with ordinary inference, including nested strings. Preserve fragment order and separators. Combine static fragments at compile time. A writer may render into bounded storage without creating an intermediate owned string. SQL interpolation carries values as parameters separate from syntax, by the rule for [templates](#templates). See [lexical profiles and expansion contracts][lex].
+
+### Templates
+
+A template keeps its fixed text and its holes apart. `template h n` of `env.core.text`
+is the type of a text with n holes, each of which holds an h. It is a transparent name
+of this product:
+
+```text
+(pieces : array (text : str, hole : h) n, last : str)
+```
+
+`pieces[i].text` is the fixed text in front of hole i, `pieces[i].hole` its value and
+`last` the text behind the last hole. A library says what its templates hold in the type
+of an input, and a caller writes a literal:
+
+```lyren
+let env.core.(num.(i64, nat, u32), text.(str, template))
+let env.std.sized.(len)
+
+let value := (
+  | integer i64
+  | words   str
+)
+
+let query := (
+  | asked u32
+)
+
+let sql : {n : nat} -> template value n -> query :=
+  | t -> asked (len t.pieces)
+
+let find : i64 -> query :=
+  | id -> sql "select name from people where id = ${integer id}"
+```
+
+The function gets the text and the values in their order and never one joined text. A
+value that holds `'` or `<` stays a value, so whether it is escaped, sent apart from the
+text or refused is the choice of the library and not of each caller.
+
+1. A literal is a template where a template is expected of it. The function in front is
+   resolved first, so how a literal reads never selects an overload. Everywhere else a
+   literal means what it meant before. The word `template` gives this meaning. No name of
+   a library has any for the parser.
+2. A literal with k holes has the type `template h k`. Its fixed texts are decoded like
+   one text: escapes, framing lines and the indentation of a multiline literal belong to
+   the literal and not to a piece. The text between two holes that touch is empty, and so
+   is `last` when a hole ends the literal. A raw literal has no holes and is a template
+   with none.
+3. A hole is an ordinary expression, checked against h where it stands and evaluated once,
+   in the order of the text. A literal inside a hole follows the same rules.
+4. If the module that declares the type h also declares a function `hole`, each hole is an
+   argument of that function. Its [clauses](04-typed-clauses.md#one-lexical-overload-set)
+   say which types a hole may have and what becomes of each. The caller imports nothing
+   for it, as with the `drop` of a type. A program that wants another conversion writes
+   it in the hole.
+5. The fixed texts are constants of the program, and a template is a value of a size that
+   its type gives. It needs no storage from a provider and no destructor beside those of
+   its holes. A function that reads it at once leaves nothing of it at run time.
+
+A library may want to refuse a fixed text at compile time, such as a tag that never
+closes or a hole inside the name of one. The type leaves room for that, since the texts
+are known where the literal stands. How a library states it is not decided.
 
 [lex]: https://github.com/ubugeeei-prod/lyren/issues/77

@@ -1,0 +1,382 @@
+// SYN.LIT - chapter 14, Templates. A literal that is expected to be a template h n
+// gives its fixed texts and the values of its holes to the function in front, in their
+// order and apart from each other. Everywhere else a literal is one text.
+
+// The function sees the texts and the values, and never the text that they would make
+// together. So a quote or a sign of a value is a part of that value.
+let apart_in_order := (
+  id := "SYN.LIT.428",
+  source := raw """
+    let env.core.(
+      array.(array),
+      effect.(log),
+      mem.(ref),
+      num.(i64, nat, u32),
+      text.(str, template),
+    )
+    let env.std.sized.(len)
+
+    let part := (
+      | number i64
+      | words  str
+    )
+
+    let show : {n : nat} -> template part n -> () / log :=
+      | t ->
+        walk (ref t.pieces) (len t.pieces)
+        log t.last
+
+    let walk :
+      {n : nat} -> ref (array (text : str, hole : part) n) -> u32 -> () / log :=
+      | _ 0 -> ()
+      | pieces left ->
+        let i := len pieces - left
+        match i < len pieces with
+          | false -> ()
+          | true  ->
+            log pieces[i].text
+            told (ref pieces[i].hole)
+            walk pieces (left - 1)
+
+    let told : ref part -> () / log :=
+      | (number n) -> log "number ${n}"
+      | (words s)  -> log "words ${s}"
+
+    let main :=
+      | () -> show "select ${number 7} from ${words "a' or '1' < '2"} end"
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (
+    status := pass,
+    trace := (
+      "select ", "number 7", " from ", "words a' or '1' < '2", " end",
+    ),
+    native := pass,
+  ),
+)
+
+// Two holes that touch have an empty text between them, and a hole at the end leaves an
+// empty text behind it.
+let empty_texts := (
+  id := "SYN.LIT.429",
+  source := raw """
+    let env.core.(num.(nat, u32), text.(str, template))
+    let env.std.sized.(len)
+
+    let lengths : template u32 3 -> (u32, u32, u32, u32) :=
+      | t -> (
+        len t.pieces[0].text,
+        len t.pieces[1].text,
+        len t.pieces[2].text,
+        len t.last,
+      )
+
+    let main :=
+      | () -> lengths "ab${u32 1}${u32 2}c${u32 3}"
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (status := pass, value := "(2, 0, 1, 0)", native := pass),
+)
+
+// A literal in a hole is a template where the hole wants one, and one text where not.
+let nested_literals := (
+  id := "SYN.LIT.430",
+  source := raw """
+    let env.core.(num.(nat, u32), text.(str, template))
+    let env.std.sized.(len)
+
+    let holes : {n : nat} -> template u32 n -> u32 :=
+      | t -> len t.pieces
+
+    let size : str -> u32 :=
+      | s -> len s
+
+    let outer : template u32 2 -> u32 :=
+      | t -> 10 * t.pieces[0].hole + t.pieces[1].hole
+
+    let main :=
+      | () -> outer "a${holes "x${u32 1}${holes "${u32 3}"}y"}b${size "abc"}c"
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (status := pass, value := "23", native := pass),
+)
+
+// A raw literal has no holes, so all of it is the last text.
+let raw_literal := (
+  id := "SYN.LIT.431",
+  source := raw """
+    let env.core.(num.(nat, u32), text.(str, template))
+    let env.std.sized.(len)
+
+    let parts : {n : nat} -> template u32 n -> (u32, u32) :=
+      | t -> (len t.pieces, len t.last)
+
+    let main :=
+      | () -> parts raw "\d${x}"
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (status := pass, value := "(0, 6)", native := pass),
+)
+
+// The framing lines and the indentation belong to the literal, and a hole leaves the
+// text behind it in its line.
+let multiline_literal := (
+  id := "SYN.LIT.432",
+  source := raw """"
+    let env.core.effect.(log)
+    let env.core.num.(nat, u32)
+    let env.core.text.(str, template)
+
+    let show : template u32 2 -> () / log :=
+      | t ->
+        log t.pieces[0].text
+        log t.pieces[1].text
+        log t.last
+
+    let main :=
+      | () ->
+        show """
+          <a>
+            ${u32 1} b
+          ${u32 2}</a>
+          """
+    """",
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (
+    status := pass,
+    trace := ("<a>\\n  ", " b\\n", "</a>"),
+    native := pass,
+  ),
+)
+
+// A hole is checked against the type of the holes where it stands.
+let wrong_type := (
+  id := "SYN.LIT.433",
+  source := raw """
+    let env.core.(num.(i64, nat, u32), text.(str, template))
+
+    let last : {n : nat} -> template i64 n -> str :=
+      | t -> t.last
+
+    let main :=
+      | () -> last "a${i64 1}b${u32 2}c"
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := type_mismatch,
+    at := (line := 7, text := "u32 2"),
+    message := "Expected i64, found u32",
+  ),
+)
+
+// The type says how many holes there are.
+let too_few_holes := (
+  id := "SYN.LIT.434",
+  source := raw """
+    let env.core.(num.(u32), text.(str, template))
+
+    let last : template u32 2 -> str :=
+      | t -> t.last
+
+    let main :=
+      | () -> last "a${u32 1}b"
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := type_mismatch,
+    at := (line := 7, text := "\"a"),
+    message := "This text has one hole, and last takes two.",
+  ),
+)
+
+// The function that a name means where it stands decides. The inner show takes a text.
+let hidden_function := (
+  id := "SYN.LIT.435",
+  source := raw """
+    let env.core.(num.(nat, u32), text.(str, template))
+
+    let show : {n : nat} -> template u32 n -> str :=
+      | t -> t.last
+
+    let main :=
+      | () ->
+        let first := show "a${u32 1}b"
+        let show  :=
+          | (s : str) -> s
+        (first, show "plain")
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (status := pass, value := "(\"b\", \"plain\")", native := pass),
+)
+
+// The type of a declaration, of a result and of an input in front of a pipe count, too.
+let other_places := (
+  id := "SYN.LIT.436",
+  source := raw """
+    let env.core.(num.(nat, u32), text.(str, template))
+
+    let whole : template u32 1 := "a${u32 1}"
+
+    let made : u32 -> template u32 2 :=
+      | 0 -> "${u32 2}${u32 3}"
+      | n -> "${n}${n}"
+
+    let add : u32 -> template u32 1 -> u32 :=
+      | more t -> more + t.pieces[0].hole
+
+    let main :=
+      | () ->
+        let kept : template u32 1 := "${u32 100}"
+        let pair := made 0
+        let sum  := pair.pieces[0].hole + pair.pieces[1].hole
+        let one  := whole.pieces[0].hole
+        "${u32 1000}" |> add (sum + one + kept.pieces[0].hole)
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (status := pass, value := "1106", native := pass),
+)
+
+// The holes run once each, in the order of the text and before the function.
+let holes_in_order := (
+  id := "SYN.LIT.437",
+  source := raw """
+    let env.core.(
+      effect.(log),
+      num.(nat, u32),
+      text.(str, template),
+    )
+
+    let show : {n : nat} -> template u32 n -> str / log :=
+      | t ->
+        log "show"
+        t.last
+
+    let tick : u32 -> u32 / log :=
+      | n ->
+        log "tick ${n}"
+        n
+
+    let main :=
+      | () -> log (show "a${tick 1}b${tick 2}c")
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (
+    status := pass,
+    trace := ("tick 1", "tick 2", "show", "c"),
+    native := pass,
+  ),
+)
+
+// An escape that no text has is an error where it stands, also behind a hole.
+let wrong_escape := (
+  id := "SYN.LIT.438",
+  source := raw """
+    let env.core.(num.(u32), text.(str, template))
+
+    let last : template u32 1 -> str :=
+      | t -> t.last
+
+    let main :=
+      | () -> last "a${u32 1}b\q"
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := invalid_escape,
+    at := (line := 7, text := "\\q"),
+    message := "A text has no escape \\q.",
+  ),
+)
+
+// A hole moves an owner like any other argument, so the second one has nothing left.
+let owner_in_two_holes := (
+  id := "SYN.LIT.439",
+  source := raw """
+    let env.core.(
+      effect.(fail),
+      failure.(oom),
+      mem.(alloc),
+      num.(nat, u32),
+      text.(str, string, template),
+    )
+    let env.std.sized.(len)
+
+    let holes : {n : nat} -> template string n -> u32 :=
+      | t -> len t.pieces
+
+    let main : () -> u32 / alloc, fail oom :=
+      | () ->
+        let name : string := "abc"
+        holes "${name} and ${name}"
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := use_after_move,
+    at := (line := 16, text := "name}\""),
+    message := "The first hole has moved name.",
+  ),
+)
+
+// A unit that declares a template of its own means that one.
+let own_template := (
+  id := "SYN.LIT.440",
+  source := raw """
+    let env.core.(num.(u32), text.(str))
+
+    let template :=
+      | a -> (held : a, times : u32)
+
+    let first : template str -> str :=
+      | t -> t.held
+
+    let main :=
+      | () -> first "plain"
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := type_mismatch,
+    at := (line := 10, text := "\"plain\""),
+    message := "first takes a product and not a text.",
+  ),
+)
