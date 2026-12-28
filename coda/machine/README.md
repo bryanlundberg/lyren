@@ -369,6 +369,25 @@ the end for its width. An access at this value and a literal more is inside if t
 sum still is, and if it does not start again at zero. The fact also has to hold there: its
 block dominates that of the access. At most eight facts about one value are looked at.
 
+For a table at a fixed address, the index itself can suffice. A `load8` gives
+at most 255 and a `load16` at most 65535. A literal mask, unsigned remainder,
+unsigned quotient or logical right shift can bound an index too. The lowerer
+looks through one multiplication by a literal or left shift. If `end` is the
+first address too high for this access and `base < end`, the last safe index
+for a positive stride is `(end - 1 - base) / stride`. Multiplying the greatest
+index first could wrap. The [inside cases](../../tests/compiler/coda/graph/flat.txt)
+include a stride where index 3 gives address 2 but index 1 traps.
+
+In [CRC-32](../../lyren/std/next/checksum/crc32.lyr), each four bytes need
+eight lookups in tables of 16 words. Seven indices are remainders by 16 and
+the eighth is a quotient by 2^28. All eight comparisons with the end of
+memory go away. To check [#3829](https://github.com/ubugeeei-prod/lyren/issues/3829)
+on Apple silicon, run `./x boot`, then
+`"$(cat .work/boot-path)" build --dialect full .x/bench/std/sums.lyr --out .work/sums`.
+Compare `otool -tv .work/sums` and `/usr/bin/time -l .work/sums` on both builds.
+On an M2 Max, ten warm pairs gave median counts of 3,153 and 2,641 million
+instructions. Tables with a variable base still need a separate fact.
+
 A program that the [lifter](../lift/README.md) makes compares each address with its own
 memory first and then adds the place of that memory. So most of its accesses need only that
 one comparison. Only aarch64 asks so far. The other processors with this lowerer get the

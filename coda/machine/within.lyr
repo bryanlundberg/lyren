@@ -4,6 +4,7 @@
 //   check (lt_u s L)      s is less than L behind this
 //   switch (lt_u s L)     s is less than L in a block that only this way leads to
 //   an access at s        s is less than the end for its width behind this
+//   a table at D          a narrow index and its stride can fit above D
 //
 // A program that the lifter makes checks an address against its own memory and then adds
 // the place of that memory, so its access is at s and D more. It is inside if L - 1 + D is,
@@ -125,7 +126,7 @@ let body : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
       let _ := match code.form b at with
         | words.literal     -> constants.define b v at
         | words.pair        -> pair b at v
-        | words.acting      -> action b n at
+        | words.acting      -> action b n at v
         | words.single      -> 0
         | words.charging    -> 0
         | words.referring   -> 0
@@ -183,14 +184,20 @@ let sum : bytes -> u32 -> u32 -> u32 -> u32 :=
     cells.store b (root v) (root_of b x + 1)
   )
 
-let action : bytes -> u32 -> u32 -> u32 :=
-  | b n at -> match code.operation b at with
-    | 27 -> access b n at (end_for b one)
+let action : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b n at v -> match code.operation b at with
+    | 27 -> (
+      let _ := constants.define b v at;
+      access b n at (end_for b one)
+    )
     | 28 -> access b n at (end_for b four)
     | 31 -> cells.load b (at + 2) |> learn b n
     | 33 -> access b n at (end_for b one)
     | 34 -> access b n at (end_for b four)
-    | 40 -> access b n at (end_for b two)
+    | 40 -> (
+      let _ := constants.define b v at;
+      access b n at (end_for b two)
+    )
     | 41 -> access b n at (end_for b eight)
     | 42 -> access b n at (end_for b two)
     | 43 -> access b n at (end_for b eight)
@@ -206,9 +213,70 @@ let access : bytes -> u32 -> u32 -> (u32, u32) -> u32 :=
       let v := cells.load b (at + 2);
       match root_of b v |> known |> cells.load b |> is_inside b n v end most_looks with
         | true  -> put (b, at + 1, 1)
-        | false -> note b n v end
+        | false -> match table_fits b v end with
+          | true  -> put (b, at + 1, 1)
+          | false -> note b n v end
     )
     | _ -> 0
+
+// For base + index * stride, end already accounts for the width of the access.
+// Divide the space left above base. Multiplying the largest index could wrap and
+// give a small address even when a smaller index goes past the end.
+let table_fits : bytes -> u32 -> u32 -> bool :=
+  | b v end -> (
+    let base := offset_of b v;
+    let at   := root_of b v |> constants.definition b;
+    match true with
+      | _ when at = 0     -> false
+      | _ when base < end -> (
+        let room := end - base;
+        match kind b at with
+          | 3 when is_literal b (at + 4)  ->
+            product_fits b (at + 2) (number b (at + 4)) room
+          | 3 when is_literal b (at + 2)  ->
+            product_fits b (at + 4) (number b (at + 2)) room
+          | 11 when is_literal b (at + 4) ->
+            product_fits b (at + 2) (shift_factor b at) room
+          | _                             -> index_fits b at room
+      )
+      | _                 -> false
+  )
+
+let product_fits : bytes -> u32 -> u32 -> u32 -> bool :=
+  | b place stride room -> match stride with
+    | 0 -> true
+    | _ -> (
+      let index := cells.load b place |> constants.definition b;
+      index_fits b index ((room - 1) / stride + 1)
+    )
+
+// The index is an i32. A narrow load gives an unsigned word even when its own
+// address still needs a check. Its type byte may already carry the mark above.
+let index_fits : bytes -> u32 -> u32 -> bool :=
+  | b at room -> match at with
+    | 0 -> false
+    | _ -> match code.operation b at with
+      | 27 -> 255 < room
+      | 40 -> 65535 < room
+      | 4 when is_literal b (at + 4)  -> match number b (at + 4) with
+        | 0 -> false
+        | d -> 4294967295 / d < room
+      | 5 when is_literal b (at + 4)  -> match number b (at + 4) with
+        | 0 -> false
+        | d -> d - 1 < room
+      | 8 when is_literal b (at + 4)  -> number b (at + 4) < room
+      | 8 when is_literal b (at + 2)  -> number b (at + 2) < room
+      | 12 when is_literal b (at + 4) ->
+        4294967295 / shift_factor b at < room
+      | _                             -> false
+
+let shift_factor : bytes -> u32 -> u32 :=
+  | b at -> cells.load b (at + 4) |> constants.count b at |> power
+
+let power : u32 -> u32 :=
+  | n -> match n with
+    | 0 -> 1
+    | _ -> 2 * power (n - 1)
 
 // Whether a fact from place i of the list on says that v is below the end in block n.
 let is_inside : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> bool :=
