@@ -471,14 +471,13 @@ of the reason behind the line of `C`, then each type after a TAB:
 rejected type@39 expects	u32	string
 ```
 
-When types read alike, [homes.lyr](homes.lyr) adds homes (`age of env.demo.one`, last
-part, or `?`) and spells `f a` and `has avx2`. For a call that exceeds a written row,
-`unlisted` gives one missing effect, the name at the call and the [whole row](whole_rows.lyr)
-of the body, as in `unlisted	diverge	between	 / log, diverge`. An operation with type
-arguments stands with them, as in `ask u32`. The place is still the signature. [The
-call](writes.lyr) records the effect after substitution. [Nested computations](effects.lyr)
-save and restore that call with their row. A handler can therefore answer a request without
-its argument being blamed for an effect that escapes elsewhere. The checker falls back to
+For a call that exceeds a written row, `unlisted` gives one missing effect, the name
+at the call and the [whole row](whole_rows.lyr) of the body, as in
+`unlisted	diverge	between	 / log, diverge`. An operation with type arguments stands
+with them, as in `ask u32`. The place is still the signature. [The call](writes.lyr)
+records the effect after substitution. [Nested computations](effects.lyr) save and
+restore that call with their row. A handler can therefore answer a request without its
+argument being blamed for an effect that escapes elsewhere. The checker falls back to
 `row` when it has no such call, for instance for a failure with a payload. A type
 argument without a complete spelling leaves the effect and the row out.
 
@@ -523,19 +522,18 @@ Two loans whose regions differ are spelled alike, so their types would say nothi
 `apart` gives the names of the region that is wanted and of the one that was found, and
 `apart_bare` the first alone, where no region can be named for the other: a loan of a
 local value, one of an input or a field without a region, or one that arguments of
-different regions joined into, of which the checker keeps neither. `apart_held` gives the
-region of a loan that a function holds. `apart_between` gives two names where two types
-are compared in both directions, or two function types, and nothing tells which is
-wanted. `apart_functions` has no name. `apart_place` is for a place that is lent to
-an input of a named region, and `apart_ungiven` for a region that the result of the
-declaration names, that none of its inputs does and that no name in scope holds a loan
-of. The names are read where the comparison fails, while the signature's are in scope,
-see [apart.lyr](apart.lyr). They wait beside the reason, which the checker reads again,
-and they are told where the two types differ in regions alone, see
-[alike.lyr](alike.lyr), so none of it decides a verdict. No
-message advises to give two loans one region, since a caller may have two. `packed_place`
-is for a lent field of a packed record. [why.lyr](why.lyr) adds `escaping`, `coinciding`,
-`outsider` and `unraised`; [shown.lyr](shown.lyr) adds `not_a_proof` and `proof_short`.
+different regions joined into. `apart_held` gives the region of a loan that a function
+holds. `apart_between` gives two names where two types are compared in both directions,
+or two function types, and nothing tells which is wanted. `apart_functions` has no name.
+`apart_place` is for a place that is lent to an input of a named region, and
+`apart_ungiven` for a region that the result of the declaration names, that none of its
+inputs does and that no name in scope holds a loan of. The names are read where the
+comparison fails, while the signature's are in scope, see [apart.lyr](apart.lyr). They
+are told where two types differ in regions alone, see [alike.lyr](alike.lyr), so none of
+it decides a verdict. No message advises to give two loans one region, since a caller
+may have two. `packed_place` is for a lent field of a packed record. [why.lyr](why.lyr)
+has `escaping`, `coinciding`, `outsider` and `unraised` and [shown.lyr](shown.lyr)
+`not_a_proof` and `proof_short`. [homes.lyr](homes.lyr) parts types that read alike.
 
 A type without a spelling, or with one of more than 64 bytes, leaves its place empty.
 For an index `xs[i]` that nothing proves these are the types of `xs` and `i`, and behind
