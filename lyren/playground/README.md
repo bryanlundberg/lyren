@@ -106,6 +106,23 @@ every literal byte to about five instructions and a unit has at most
 text, so they use the small writer in [emit.lyr](emit.lyr) instead of the
 document library.
 
+## Programs of the full dialect
+
+The [Playground of the site](../../site/README.md#implementation) runs the full dialect
+with the filters of `lyr`. The offline page of this directory does not. Two filters here
+do what the driver of `lyr` does with files:
+
+| Filter | Input | Output |
+| --- | --- | --- |
+| [unit.files](unit.files) | The library, then the source | The source behind the modules of env.std that it imports, as `lyr exec` joins them |
+| [imports.files](imports.files) | The lengths of the library and of the rows, the rows of [request I](../elaborate/modules.md) of `next_groups`, then the source | The source with the imports of env.core that it lacks, as `lyr fix` writes them |
+
+The library is one file. For each module it has the path from the root, LF, the text and a
+NUL, and one more NUL ends it. The filters share [links.lyr](../cli/links.lyr),
+[joined.lyr](../cli/joined.lyr) and [import_lines.lyr](../cli/import_lines.lyr) with the
+driver. [store.lyr](store.lyr) holds the records in memory that the driver keeps in a file
+of the host.
+
 ## Examples
 
 The catalog names each example, its file and the standard input that

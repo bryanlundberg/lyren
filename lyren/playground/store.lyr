@@ -1,0 +1,160 @@
+// Records in memory, for a tool in the browser that has no files. They stand one behind
+// another in one room, a length of four bytes in front of each, and a handle is the place
+// of that length. Handle 0 is the empty record. The names are those of
+// ../build/native/records.lyr, which keeps records in a file, so a file of the driver can
+// use either.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.io.(write)
+let env.s0.mem.(alloc, bytes, get, get4, put, put4, size)
+
+// The binder gives host_scratch only to a program that has the other two as well.
+let env.deps.compiler.backends.native.process.(process_exit)
+let env.deps.compiler.backends.native.host_process.(host_close)
+let env.deps.compiler.backends.native.report_process.(host_scratch)
+
+// The first word of the room is the length of the empty record, and the second one has the
+// place where the next record goes.
+let open_store : u32 -> u32 :=
+  | room -> put4 (host_scratch (alloc room), 4, 8)
+
+// The offset of the LF or NUL that ends the line at i.
+let line_end : bytes -> u32 -> u32 :=
+  | b i -> match get (b, i) with
+    | 0  -> i
+    | 10 -> i
+    | _  -> line_end b (i + 1)
+
+let length : u32 -> u32 :=
+  | h -> length_only h
+
+let length_only : u32 -> u32 :=
+  | h -> load_word (store ()) h
+
+let store : () -> bytes :=
+  | () -> host_scratch (alloc 0)
+
+let load_word : bytes -> u32 -> u32 :=
+  | b i -> get4 (b, i)
+
+let lf : u32 -> u32 :=
+  | _ -> literal "\n"
+
+let literal : bytes -> u32 :=
+  | s -> record_bytes s 0 (size s)
+
+// A record with the bytes of b from i to end.
+let record_bytes : bytes -> u32 -> u32 -> u32 :=
+  | b i end -> (
+    let h := reserve (end - i);
+    let _ := copy_run b i (store ()) (h + 4) (end - i);
+    h
+  )
+
+let copy_run : bytes -> u32 -> bytes -> u32 -> u32 -> u32 :=
+  | a i b j n -> match n with
+    | 0 -> 0
+    | _ when n < 4 -> (
+      let _ := put (b, j, get (a, i));
+      copy_run a (i + 1) b (j + 1) (n - 1)
+    )
+    | _ -> (
+      let _ := put4 (b, j, get4 (a, i));
+      copy_run a (i + 4) b (j + 4) (n - 4)
+    )
+
+let reserve : u32 -> u32 :=
+  | n -> (
+    let b := store ();
+    let h := load_word b 4;
+    let _ := store_word b 4 (h + 4 + n);
+    let _ := store_word b h n;
+    h
+  )
+
+let store_word : bytes -> u32 -> u32 -> u32 :=
+  | b i n -> put4 (b, i, n)
+
+let cat : u32 -> u32 -> u32 -> u32 :=
+  | x y z -> append (append x y) z
+
+let append : u32 -> u32 -> u32 :=
+  | x y -> (
+    let m  := length_only x;
+    let n  := length_only y;
+    let h  := reserve (m + n);
+    let at := move_store (x + 4) (h + 4) m;
+    let _  := move_store (y + 4) at n;
+    h
+  )
+
+let move_store : u32 -> u32 -> u32 -> u32 :=
+  | from to n -> write_store to (store ()) from n
+
+// These two return the place behind what they wrote.
+let write_store : u32 -> bytes -> u32 -> u32 -> u32 :=
+  | at b i n -> (
+    let _ := copy_run b i (store ()) at n;
+    at + n
+  )
+
+let same : u32 -> u32 -> bool :=
+  | x y -> (
+    let b := store ();
+    match length_only x = length_only y with
+      | false -> false
+      | true  -> equal_chunk b (x + 4) b (y + 4) (length_only x)
+  )
+
+let equal_chunk : bytes -> u32 -> bytes -> u32 -> u32 -> bool :=
+  | a i b j n -> match n with
+    | 0 -> true
+    | _ when get (a, i) = get (b, j) -> equal_chunk a (i + 1) b (j + 1) (n - 1)
+    | _                              -> false
+
+// What stands behind the last slash of a path.
+let basename : u32 -> u32 :=
+  | h -> slice h (leaf_from (buffer h) (length_only h)) (length_only h)
+
+let slice : u32 -> u32 -> u32 -> u32 :=
+  | h i end -> record_bytes (store ()) (h + 4 + i) (h + 4 + end)
+
+// A copy of the record with one NUL behind it.
+let buffer : u32 -> bytes :=
+  | h -> (
+    let n := length_only h;
+    let b := alloc (n + 1);
+    let _ := read_store (h + 4) b 0 n;
+    b
+  )
+
+let read_store : u32 -> bytes -> u32 -> u32 -> u32 :=
+  | at b i n -> copy_run (store ()) at b i n
+
+let leaf_from : bytes -> u32 -> u32 :=
+  | b i -> match i with
+    | 0 -> 0
+    | _ when get (b, i - 1) = 47 -> i
+    | _                          -> leaf_from b (i - 1)
+
+// A tool in the browser has no error output, so it writes the reason and stops.
+let io_ensure : bool -> bytes -> u32 :=
+  | ok message -> match ok with
+    | true  -> 0
+    | false -> (
+      let _ := send message 0 (size message);
+      write 256
+    )
+
+let send : bytes -> u32 -> u32 -> u32 :=
+  | b i end -> match i < end with
+    | false -> 0
+    | true  -> (
+      let _ := write (get (b, i));
+      send b (i + 1) end
+    )
+
+let chunk : (u32, u32) -> u32 :=
+  | (n, cap) -> match n with
+    | _ when n < cap -> n
+    | _              -> cap

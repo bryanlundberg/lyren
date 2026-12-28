@@ -1,0 +1,92 @@
+// The source of a program in the Playground with the imports of env.core that it lacks, as
+// lyr fix writes them. store.lyr comes first, then the files that imports.files names.
+//
+// The input is two words of four bytes, how long the library in front of the source is and
+// how long the rows are, then the rows of request I of next_groups, and then the source:
+//
+//     env.core.num.(i32, u32)@120@80
+//
+// Behind the path stand the first use of such a word and the place where the import would
+// go, both counted from the start of the unit.
+let env.memory := 8
+
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.io.(read)
+let env.s0.mem.(alloc, bytes, get, put, size)
+
+let main : u32 -> u32 :=
+  | _ -> (
+    let _       := open_store 3145728;
+    let library := read_word 0;
+    let rows    := read_part (read_word 0);
+    let source  := read_rest (alloc 131072) 0;
+    let changed := with_imports source library (buffer rows) (length rows);
+    send (store ()) (changed + 4) (changed + 4 + length changed)
+  )
+
+let read_word : u32 -> u32 :=
+  | _ -> read 0 + read 0 * 256 + read 0 * 65536 + read 0 * 16777216
+
+let read_part : u32 -> u32 :=
+  | n -> (
+    let b := alloc n;
+    let _ := fill b 0;
+    record_bytes b 0 n
+  )
+
+let fill : bytes -> u32 -> u32 :=
+  | b i -> match size b - i with
+    | 0 -> 0
+    | _ -> (
+      let _ := put (b, i, read 0);
+      fill b (i + 1)
+    )
+
+let read_rest : bytes -> u32 -> u32 :=
+  | b i -> match read 0 with
+    | 4294967295 -> record_bytes b 0 i
+    | byte -> (
+      let _ := put (b, i, byte);
+      read_rest b (i + 1)
+    )
+
+// The rows from the last one to the first, so that the places of the others stay in front
+// of each change. A row for a place in the library is none of the program.
+let with_imports : u32 -> u32 -> bytes -> u32 -> u32 :=
+  | source library rows end -> match end with
+    | 0 -> source
+    | _ -> (
+      let from  := line_begin rows (end - 1);
+      let used  := behind_byte rows from 64;
+      let begun := behind_byte rows used 64;
+      match number_at rows used 0 < library with
+        | true  -> source
+        | false -> (
+          let names := behind_byte rows from 40;
+          let row   := import_row (rows, from, names - 2, used - 1);
+          let top   := start_in_source library (number_at rows begun 0);
+          let edit  := edit_import (buffer source) top (length source) row;
+          with_imports (edited source edit) library rows from
+        )
+    )
+
+// The imports of a program without a declaration in front of them go to its start.
+let start_in_source : u32 -> u32 -> u32 :=
+  | library place -> match library < place with
+    | true  -> place - library
+    | false -> 0
+
+let edited : u32 -> import_edit -> u32 :=
+  | source (import_edit (from, to, text, n)) ->
+    cat (slice source 0 from) (record_bytes text 0 n) (slice source to (length source))
+
+let behind_byte : bytes -> u32 -> u32 -> u32 :=
+  | b i x -> match get (b, i) - x with
+    | 0 -> i + 1
+    | _ -> behind_byte b (i + 1) x
+
+let number_at : bytes -> u32 -> u32 -> u32 :=
+  | b i n -> match get (b, i) with
+    | digit when digit - 48 < 10 -> number_at b (i + 1) (10 * n + digit - 48)
+    | _                          -> n
