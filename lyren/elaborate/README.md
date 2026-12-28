@@ -499,6 +499,11 @@ and `lacks` what a clause answers and the computation of the handler does not na
 with `*` behind a request to the host, which the row behind the result may have to
 name too, and `+` behind an operation whose entry takes types that are not known there.
 No clause may fail, so `leaves` advises to handle it there and names no row.
+`letter_has` gives a request or a failure that a letter would hold although a row of the
+function names it beside that letter, and `letter_may` the same where the effects only
+have a letter that may stand for it. The marks behind them are those of
+`lacks`. The letter pairs keep an operation without its types, so with `+` the message
+asks for them without spelling them.
 
 A type without a spelling, or with one of more than 64 bytes, leaves its place empty.
 For an index `xs[i]` that nothing proves these are the types of `xs` and `i`, and behind
