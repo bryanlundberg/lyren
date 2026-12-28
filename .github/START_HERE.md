@@ -443,14 +443,14 @@ next, add that to [crew.md](../coda/graph/crew.md). For full-dialect
 [key](../coda/graph/memo.lyr) and [remembered.txt](../tests/compiler/coda/graph/remembered.txt).
 [kept.lyr](../tests/compiler/coda/graph/kept.lyr) checks size and relocation.
 
+`fold` and `ranges` share [product bits](../coda/graph/bounds.md#bits-of-a-word).
 `ranges` combines [known bits](../coda/graph/bounds.md#bits-at-a-join)
 with path bounds for switches, binary operations, block arguments and
 [loop limits](../tests/compiler/coda/graph/loops.md).
 [Suite 52](../tests/compiler/coda/graph/README.md#passes) reads `bounds.txt`.
 `share` and `checks` [count readers](../coda/graph/use_counts.lyr) on each edge.
 [Loop copies](../coda/graph/vectors.md#loops-in-lanes) reuse block value ranges.
-`abreast` [shares tests](../tests/compiler/coda/graph/loops.md#shared-tests)
-for equal or opposite affine distances and allows equal starts in both orders.
+`abreast` [shares tests](../tests/compiler/coda/graph/loops.md#shared-tests) up to sign.
 
 The [lifter](../coda/lift/README.md) indexes function heads and marks
 loops in the two frame records. The [reader](../coda/lift/image.lyr)

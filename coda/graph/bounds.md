@@ -52,14 +52,28 @@ and `(0, 4294967295)` allows every word. A 1 in `may - must` is a free bit.
   multiply the difference by that literal. A zero difference modulo 2^32
   after scaling fixes the entire word. [The laws](../rules/README.md#proved)
   cover the arithmetic once the input congruences hold.
+- **Two variable factors.** Let x fit `(a, b)` and y fit `(c, d)`. Write
+  `x*y - a*c = (x-a)*y + a*(y-c)`. Every possible y is a sum of bits
+  from d, and every x-a is a sum of bits from b-a. The first term is
+  therefore a multiple of the lowest set bit of `(b-a)*d`. The same
+  argument with a contained in b gives `b*(d-c)` for the second term.
+  Take the common power of two as in a sum. If a product of masks
+  wraps to zero, its term vanishes modulo 2^32. Using only the required
+  bits of the factors would lose the product of their free bits.
 
 The operations on masks are pure. [ranges](ranges.lyr) can use them together
 with tighter bounds and [save bits at a join](#bits-at-a-join). The Wasm
-[address calculation](spans.lyr) uses the same rules. [fold](fold.lyr) asks
+[address calculation](spans.lyr) uses interval bounds. [fold](fold.lyr) asks
 only at `(p /u 4) * 4`. It follows at most three levels of i32 additions,
-literal products and masks. An input, a different operation or the depth
+products and masks. An input, a different operation or the depth
 limit gives no information. When `may % 4 = 0`, p is already word aligned.
 This says nothing about the size or contents of memory.
+
+[Product bits](../../tests/compiler/coda/graph/modules/product_bits.coda)
+uses two even factors in `round`. With just one even factor in `partial`,
+the product can still be 2 modulo 4. In `lookup` one factor is a
+multiple of four. The low byte of the product is at most 252, so the
+index check against 253 can go. A limit of 252 must keep it.
 
 To add a rule, check the masks against concrete results in
 [suite 52](../../tests/compiler/coda/graph/README.md#passes). Give the consumer

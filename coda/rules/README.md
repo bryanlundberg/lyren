@@ -69,6 +69,7 @@ not zero, since the program stops there otherwise.
 | `(x + y) - y` and `(x - y) + y`, also if the first one wraps | fold | `sum_undone`, `gap_undone` |
 | `(p / 4) * 4` when the low two bits of p are zero | fold | `word_address` |
 | Low bits after wrapping, adding and scaling by a multiple of 2^t | [bit facts](../graph/bit_facts.lyr) | [`keep_low`, `low_sum`, `low_scale`](fold.lyr) |
+| Low bits of a product with both factors variable | [product masks](../graph/bounds.md#bits-of-a-word) | [`low_product`](fold.lyr) |
 | `x + n < k` in the wider type | [shorter](../graph/shorter.md) | `test_moved`, if `n ≤ k` |
 | `x / n < k` | shorter | `test_scaled` |
 | `x + y - (x and y)` and `x + y - (x and y) * 2` | shorter | `or_of_sum`, `xor_of_sum` |

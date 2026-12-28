@@ -42,7 +42,7 @@ words of negative numbers, `signed_sum` adds one to the greatest number, and
 programs come last.
 
 Seven more processes check the [rules of the optimizer](../../../coda/rules/README.md)
-behind the laws of words, and 14 [rewrites](../../dependent/rules/) that are wrong. The
+behind the laws of words, and 15 [rewrites](../../dependent/rules/) that are wrong. The
 texts of a process have room for 64 KiB together, so the replay leaves the comments of laws
 and rules out and each space that keeps no two words apart.
 
@@ -54,6 +54,7 @@ and rules out and each space that keeps no two words apart.
 | `xor_once` | `x + y - (x and y)` as `xor` |
 | `seventh_short` | A factor for `x / 7` that is too far from 2^34 / 7 |
 | `extra_bit` | Doubling a number with one known low bit gives two known bits, but the claim needs three |
+| `product_bit` | Two even factors can both be 2, so their product need not be a multiple of 8 |
 | `half_long`, `right_wide` | A half that is a whole word |
 | `full_turn` | A shift by the width as a product |
 | `sign_lost` | `shr_s` as `shr_u` for a word that can have the sign |
