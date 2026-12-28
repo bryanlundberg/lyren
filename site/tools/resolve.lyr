@@ -58,7 +58,7 @@ let includes : argv -> bytes -> bool :=
 // Dependencies go on the reversed list as soon as their own imports are done.
 let sources := (
   | no_sources
-  | unit_source (bytes, bytes, bytes, bytes, sources)
+  | unit_source (bytes, bytes, bytes, bytes, argv, sources)
 )
 
 let dependency : members -> bytes -> bytes -> argv -> sources -> (argv, sources) :=
@@ -69,15 +69,15 @@ let dependency : members -> bytes -> bytes -> argv -> sources -> (argv, sources)
         let (owner, _) := locate roots path;
         let s    := read_source buf path;
         let seen := arg (name, known);
-        let (all, before, _) := follow roots buf s owner 0 seen done;
-        (all, unit_source (path, owner, name, s, before))
+        let (all, before, needs) := follow roots buf s owner 0 seen done;
+        (all, unit_source (path, owner, name, s, needs, before))
       )
 
 let follow :
   members -> bytes -> bytes -> bytes -> u32 -> argv -> sources ->
-    (argv, sources, bool) :=
+    (argv, sources, argv) :=
   | roots buf s owner i known done -> match i with
-      | _ when size s < i + 1 -> (known, done, false)
+      | _ when size s < i + 1 -> (known, done, no_args)
       | _ -> (
         let end := find_byte s i (size s) 10;
         match i with
@@ -88,12 +88,12 @@ let follow :
           | _ when starts s i "let " -> (
             let at := imports_at s i end;
             match at with
-              | 0 -> (known, done, false)
+              | 0 -> (known, done, no_args)
               | _ -> (
                 let name := imported s owner at end;
                 let (seen, before) := dependency roots buf name known done;
-                let (all, after, _) := follow roots buf s owner (end + 1) seen before;
-                (all, after, true)
+                let (all, next, rest) := follow roots buf s owner (end + 1) seen before;
+                (all, next, arg (name, rest))
               )
           )
           | _                        -> follow roots buf s owner (end + 1) known done
@@ -148,16 +148,18 @@ let order :
         | false -> (
           let (owner, name) := locate roots path;
           let s := read_source buf path;
-          let (seen, before, modular) := follow roots buf s owner 0 known done;
+          let (seen, before, needs) := follow roots buf s owner 0 known done;
           match opened with
             | true  -> (
-              let next := unit_source (path, owner, name, s, pending);
+              let next := unit_source (path, owner, name, s, needs, pending);
               order roots buf more seen before next true
             )
             | false -> (
-              let next := unit_source (path, owner, name, s, before);
+              let next := unit_source (path, owner, name, s, needs, before);
               match more with
-                | no_args -> (next, pending, modular)
+                | no_args -> match needs with
+                  | no_args -> (next, pending, false)
+                  | arg _   -> (next, pending, true)
                 | arg _   -> order roots buf more seen next pending false
             )
         )
