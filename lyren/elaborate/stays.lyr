@@ -37,7 +37,7 @@ let refuse_capture : bytes -> bool -> u32 -> u32 -> u32 :=
     | true  -> (
       let name := match direct with
         | false -> 0
-        | true  -> staying_name e since;
+        | true  -> name_with e captures_stay since;
       match name with
         | 0 -> tell_kept e 0 0 0
         | _ -> tell_kept e (binding_type e (name - 1)) 0 (binding_name e (name - 1))
@@ -66,6 +66,37 @@ let refuse_given : bytes -> u32 -> u32 -> u32 -> u32 :=
         | _ -> tell_kept e value part 0
     )
 
+// Refuse a future where nothing tells whether a name that it captures may go.
+let refuse_untold_capture : bytes -> u32 -> bool -> u32 -> u32 -> u32 :=
+  | e future direct since at -> (
+    let name := match direct with
+      | false -> 0
+      | true  -> name_with e captures_untold since;
+    match name with
+      | 0 -> refuse_unknown e future 0 at
+      | _ ->
+        refuse_unknown e (binding_type e (name - 1)) (binding_name e (name - 1)) at
+  )
+
+// Nothing tells whether a value of this type may go to another worker. node is the name
+// of a capture, or zero.
+let refuse_unknown : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | e ty node at -> refuse_sync e reason_kept_unknown ty node at
+
+// A function goes where its type does not say that it sends its own input.
+let refuse_sends : bytes -> u32 -> u32 -> u32 :=
+  | e ty at -> refuse_sync e reason_sends_input ty 0 at
+
+let refuse_sync : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | e reason ty node at -> match elaborate_failed e with
+    | true  -> unsupported e missing_sync at
+    | false -> (
+      let _ := unsupported e missing_sync at;
+      match verdict e = verdict_unsupported with
+        | true  -> note_told e reason ty 0 node
+        | false -> 0
+    )
+
 // Reject before anything is asked about the reason, so that no walk for it can change
 // the verdict. Whether this is the verdict of the unit.
 let committed : bytes -> u32 -> bool :=
@@ -77,17 +108,18 @@ let committed : bytes -> u32 -> bool :=
     )
 
 // The name, counted from one, of the capture that captures_answer chose, or zero: the
-// first row from i on that stays, among the names that the body does not bind itself.
-let staying_name : bytes -> u32 -> u32 :=
-  | e i -> match i < crossing_limit with
+// first row from i on with this answer, among the names that the body does not bind
+// itself.
+let name_with : bytes -> u32 -> u32 -> u32 :=
+  | e answer i -> match i < crossing_limit with
     | false -> 0
     | true  -> (
       let row  := load_word e (crossing_rows + i * 8);
       let name := row / 4;
       match true with
-        | _ when opposite (row % 4 = captures_stay) -> staying_name e (i + 1)
-        | _ when binding_count e < name             -> staying_name e (i + 1)
-        | _                                         -> name
+        | _ when opposite (row % 4 = answer) -> name_with e answer (i + 1)
+        | _ when binding_count e < name      -> name_with e answer (i + 1)
+        | _                                  -> name
     )
 
 // Note the value, the part of it that stays and the name of the capture as the reason
@@ -102,13 +134,18 @@ let tell_kept : bytes -> u32 -> u32 -> u32 -> u32 :=
     let reason := kept_reason e found;
     let _      := close_notes   e notes;
     let _      := close_verdict e saved;
-    let told   := match node with
+    note_told e reason ty found node
+  )
+
+let note_told : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | e reason ty part node -> (
+    let told := match node with
       | 0 -> 0
       | _ -> (node - syntax_node_base) / 20 + 1;
     let _ := store_word e told_call   told;
     let _ := store_word e told_reason reason;
     let _ := store_word e told_first  ty;
-    store_word e told_second found
+    store_word e told_second part
   )
 
 // The steps that a walk for a reason may take.

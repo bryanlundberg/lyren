@@ -265,7 +265,7 @@ let settle_argument : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
     let at    := node_start b argument;
     let along := argument_source b e argument;
     let _     := bring_answer b e domain slots argument;
-    let _     := refuse_sender e slots at;
+    let _     := refuse_sender b e slots argument;
     let sends := match true with
       | _ when opposite (around = slot_apart) -> settle_slot e slots slots along at
       | _ when slots = domain                 -> false
@@ -273,20 +273,26 @@ let settle_argument : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
     let _ := close_slots e slots around;
     match sends with
       | false -> 0
-      | true  -> send_along e along 0
+      | true  -> send_type e along 0
   )
 
 // The type of an input or a field does not say that a function there sends its own
 // input. So nobody who calls it from there would know what has to cross. The type
 // parameter of a function stands for the type of the argument, which says it.
-let refuse_sender : bytes -> u32 -> u32 -> u32 :=
-  | e slots at -> match true with
-    | _ when elaborate_failed e      -> 0
-    | _ when gives_sender e slots at -> unsupported e missing_sync at
-    | _                              -> 0
+let refuse_sender : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b e slots argument -> (
+    let at    := node_start b argument;
+    let later := match tells_sends b e argument with
+      | true  -> 0
+      | false -> at + 1;
+    match true with
+      | _ when elaborate_failed e         -> 0
+      | _ when gives_sender e slots later -> refuse_sends e slots at
+      | _                                 -> 0
+  )
 
 let gives_sender : bytes -> u32 -> u32 -> bool :=
-  | e ty at -> (
+  | e ty later -> (
     let t    := resolve e ty;
     let kind := type_kind e t;
     match true with
@@ -297,20 +303,21 @@ let gives_sender : bytes -> u32 -> u32 -> bool :=
       | _ when opposite (branch e 0)      -> true
       | _ -> (
         let first := match kind with
-          | 10 -> sends_within e (type_first e t) at
-          | _  -> gives_sender e (type_first e t) at;
+          | 10 -> sends_within e (type_first e t) later
+          | _  -> gives_sender e (type_first e t) later;
         let _ := ascend e 0;
         match first with
           | true  -> true
           | false -> match holds_second kind with
-            | true  -> gives_sender e (type_second e t) at
+            | true  -> gives_sender e (type_second e t) later
             | false -> false
       )
   )
 
-// A function that is still being checked may send its input later.
+// A function that is still being checked may send its input later. The offset of the
+// argument, counted from one, is zero for one that has told.
 let sends_within : bytes -> u32 -> u32 -> bool :=
-  | e ty at -> (
+  | e ty later -> (
     let t    := resolve e ty;
     let kind := type_kind e t;
     match kind with
@@ -322,14 +329,14 @@ let sends_within : bytes -> u32 -> u32 -> bool :=
       | _ when opposite (branch e 0)      -> true
       | _ -> (
         let _ := match kind with
-          | 10 -> link_sent e t captures_untold at
-          | _  -> 0;
-        let first := sends_within e (type_first e t) at;
+          | 10 when 0 < later -> link_sent e t captures_untold (later - 1)
+          | _                 -> 0;
+        let first := sends_within e (type_first e t) later;
         let _     := ascend e 0;
         match first with
           | true  -> true
           | false -> match holds_second kind with
-            | true  -> sends_within e (type_second e t) at
+            | true  -> sends_within e (type_second e t) later
             | false -> false
       )
   )
@@ -391,8 +398,8 @@ let settle_slot : bytes -> u32 -> u32 -> u32 -> u32 -> bool :=
       )
       | true  -> match answer with
         | 3 -> true
-        | 1 -> refuse_later e sends_staying
-        | _ -> refuse_later e sends_untold
+        | 1 -> refuse_later e slot sends_staying
+        | _ -> refuse_later e slot sends_untold
   )
 
 let made_or_input : bytes -> u32 -> u32 :=
@@ -408,8 +415,9 @@ let give_once : bytes -> u32 -> u32 -> u32 :=
     | 5 -> 0
     | _ -> reject_because e reason_once 0 rule_ownership at
 
-let refuse_later : bytes -> u32 -> bool :=
-  | e flag -> (
+let refuse_later : bytes -> u32 -> u32 -> bool :=
+  | e slot flag -> (
+    let _    := store_word e crossing_refused slot;
     let held := get (e, calls_held_so);
     let _    := match held / flag % 2 with
       | 0 -> put (e, calls_held_so, held + flag)
@@ -421,10 +429,11 @@ let refuse_later : bytes -> u32 -> bool :=
 let refuse_sent : bytes -> u32 -> u32 :=
   | e at -> (
     let held := get (e, calls_held_so);
+    let ty   := load_word e crossing_refused;
     match true with
       | _ when held % call_known < sends_staying -> 0
-      | _ when held / sends_staying % 2 = 1      -> refuse_captures e captures_stay   at
-      | _                                        -> refuse_captures e captures_untold at
+      | _ when held / sends_staying % 2 = 1 -> refuse_function e captures_stay   ty at
+      | _                                   -> refuse_function e captures_untold ty at
   )
 
 // What a call gives may hold what the call was given and what the callee keeps, so no
