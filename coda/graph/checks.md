@@ -224,6 +224,22 @@ first block may load but not write, since it runs twice then.
 The copy makes the function larger, so a loop gets only one. A loop whose number goes down,
 as the index in a walk from the end, keeps its tests.
 
+### Reusing a loop bound
+
+[spans.lyr](../machine/spans.lyr) looks for the guard again in the lowerer.
+For a start `p`, a step `s` and `n` rounds, `extend(p) + extend(n - 1) * s`
+fits in 64 bits. Its bound must leave room for the offset and the whole
+access on AArch64. For a displacement on x86-64 it must rule out wrap.
+
+The guard leads to the loop directly or through a jump with no other way in.
+The first block has one way in and one way back. Only the continuing arm
+of its test can enter the body. The body must dominate both the access and
+the way back. That way adds `s` to the address and changes the counter by
+one towards zero or an unsigned end. Hence each access takes place in the
+first `n` rounds. See the
+[counterexamples](../../tests/compiler/coda/graph/modules/counted_past.coda).
+All accesses and parts of guards share 4,096 attempts per function.
+
 ## Order
 
 `checks` comes behind `frames`, `once` and the last `line`, which take charges out of the way
