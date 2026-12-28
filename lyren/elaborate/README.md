@@ -257,7 +257,8 @@ proofs of a unit and gives it the verdict `internal` if they are in doubt.
 [current.lyr](current.lyr) what is in a place now,
 [place_paths.lyr](place_paths.lyr) which place is a part of another one and
 [starts.lyr](starts.lyr) what a new record puts there.
-[observations.lyr](observations.lyr) follows [copies of natural numbers](updates.md#evidence-across-mutation)
+[written.lyr](written.lyr) says which [number](written.md) a local got last, and
+[observations.lyr](observations.lyr) follows [copies of other places](updates.md#evidence-across-mutation)
 through stores and matches. After masks.lyr come these.
 
 1. [scope.lyr](scope.lyr) and spellings.lyr, the eleventh of the list above, find the

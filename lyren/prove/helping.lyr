@@ -1,0 +1,95 @@
+// Which cases may help with a question. A statement about what an expression gave names
+// that number behind its two parts, and it is tried only for a question about a number
+// that comes from it.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes, put4)
+let env.package.steps
+let env.package.steps.(
+  below, computed, free, no_operand, number, one_operand, pair, two_operands, unread,
+)
+
+let {package} may_help : bytes -> u32 -> u32 -> bool :=
+  | p step place -> match steps.form_of p step with
+    | 0    -> true
+    | made -> goes_into p made (steps.first p place) helping_levels
+
+// The tries that are left behind a statement, see tried_facts in goals.lyr. One about
+// what an expression gave takes none if the question is about that number, so it hides no
+// statement before it. One that only another match leads to takes a try.
+let {package} tries_behind : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | p step place tries -> match steps.form_of p step with
+    | 0    -> tries - 1
+    | made -> match may_help p step place with
+      | false -> tries
+      | true  -> match comes_from p (steps.first p place) made helping_levels with
+        | true  -> tries
+        | false -> tries - 1
+
+// How many operations or matches may lie between such a number and the question.
+let helping_levels := 8
+
+// A match may give a number that an arm of it made in turn, as the number behind an
+// inner match. So each free number names the one that it goes into, see feed.
+let goes_into : bytes -> u32 -> u32 -> u32 -> bool :=
+  | p made step levels -> match comes_from p step made helping_levels with
+    | true  -> true
+    | false -> match levels * steps.first p made with
+      | 0 -> false
+      | _ -> match steps.value_kind p made with
+        | free     -> goes_into p (steps.first p made) step (levels - 1)
+        | pair     -> match goes_into p (steps.first p made) step (levels - 1) with
+          | true  -> true
+          | false -> goes_into p (steps.second p made) step (levels - 1)
+        | unread   -> false
+        | number   -> false
+        | below    -> false
+        | computed -> false
+
+let comes_from : bytes -> u32 -> u32 -> u32 -> bool :=
+  | p step made levels -> match levels with
+    | 0 -> false
+    | _ when step = made -> true
+    | _ when made = 0    -> false
+    | _ when is_pair p made ->
+      match comes_from p step (steps.first p made) (levels - 1) with
+        | true  -> true
+        | false -> comes_from p step (steps.second p made) (levels - 1)
+    | _ when step < made    -> false
+    | _ -> match steps.operands_of p step with
+      | no_operand   -> false
+      | one_operand  -> comes_from p (steps.first p step) made (levels - 1)
+      | two_operands -> match comes_from p (steps.first p step) made (levels - 1) with
+        | true  -> true
+        | false -> comes_from p (steps.second p step) made (levels - 1)
+
+let is_pair : bytes -> u32 -> bool :=
+  | p step -> match steps.value_kind p step with
+    | pair     -> true
+    | unread   -> false
+    | number   -> false
+    | free     -> false
+    | below    -> false
+    | computed -> false
+
+// Say that a value may be the number behind a match, or a tuple of them. The first word of a free number is
+// for this, and it names the last such number. This decides only what a search tries.
+let {pub} feed : bytes -> u32 -> u32 -> u32 :=
+  | p value made -> feed_parts p value made helping_levels
+
+let feed_parts : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | p value made levels -> match levels with
+    | 0 -> 0
+    | _ -> match steps.value_kind p value with
+      | free     -> put4 (p, steps.row_of value + 4, made)
+      | pair     -> (
+        let _ := feed_parts p (steps.first p value) made (levels - 1);
+        feed_parts p (steps.second p value) made (levels - 1)
+      )
+      | computed -> (
+        let _ := feed_parts p (steps.first p value) made (levels - 1);
+        feed_parts p (steps.second p value) made (levels - 1)
+      )
+      | unread   -> 0
+      | number   -> 0
+      | below    -> 0

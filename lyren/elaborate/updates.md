@@ -77,8 +77,10 @@ error, and one of any other name an ownership error.
 
 ## Evidence across mutation
 
-For a copy of a `nat`, [observations.lyr](observations.lyr) follows the place from
-its local `mut` binding in the same sequence. A store gives the place the value
+[Written numbers](written.md) tells how a proof knows the integer in a local. For a
+`nat` in a field, and for one in a local that [written.lyr](written.lyr) cannot tell,
+as after `(i, j) := (j, i);`, [observations.lyr](observations.lyr) follows the place
+from its local `mut` binding to each copy in the same sequence. A store gives the place the value
 of its right side. A saved copy keeps its own value. For a field, a write to a
 sibling preserves it and a record written to a parent supplies new fields by
 label. Simultaneous assignment uses the values saved before any write.

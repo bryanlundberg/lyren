@@ -1,0 +1,309 @@
+// What a proof knows of a number that the program writes. A local such as
+//
+//   let i := mut (nat 2);
+//   i := k;
+//   let now := i;
+//
+// has one step from each write to the next one, so now is k. The unit has to reach the
+// number by this name alone, and then only these uses of the name keep its row:
+//
+//   an operand of arithmetic or of a comparison, or the value of a let that copies it
+//   i := e;
+//
+// Any other use may lend the number, and a write through that loan names no i. So the row
+// ends there for good, also if a write by the name follows. That is all that can write
+// it: a loan needs a use of the name, and one from before the row ends with it, since an
+// exclusive loan has one holder. A call or a write to another place changes nothing here.
+//
+// The parts of most expressions may run later, more than once or not to their end. So
+// the row ends for each number whose name stands in one of these, before its parts are
+// read. A row that is made inside is that of a local of its own.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes, slack)
+
+// Each of the two rows at written_rows of settling.lyr has a local as marks.lyr counts it
+// and its step, which is below step_limit of steps.lyr, or zero.
+let row_scale := 8192
+
+let numbers_now : bytes -> (u32, u32) :=
+  | e -> (load_word e written_rows, load_word e (written_rows + 4))
+
+let set_numbers : bytes -> (u32, u32) -> u32 :=
+  | e (first, second) -> (
+    let _ := store_word e written_rows first;
+    store_word e (written_rows + 4) second
+  )
+
+let forget_numbers : bytes -> u32 :=
+  | e -> set_numbers e (0, 0)
+
+// The place of the row of a local, or zero.
+let number_row : bytes -> u32 -> u32 :=
+  | e meaning -> match true with
+    | _ when meaning = 0 -> 0
+    | _ when load_word e written_rows / row_scale = meaning       -> written_rows
+    | _ when load_word e (written_rows + 4) / row_scale = meaning -> written_rows + 4
+    | _                                                           -> 0
+
+let forget_number : bytes -> u32 -> u32 :=
+  | e meaning -> match number_row e meaning with
+    | 0   -> 0
+    | row -> store_word e row 0
+
+// Behind an operand that may not have run: what it left as it was.
+let meet_numbers : bytes -> (u32, u32) -> u32 :=
+  | e (first, second) -> (
+    let (one, other) := numbers_now e;
+    set_numbers e (kept_row one first, kept_row other second)
+  )
+
+let kept_row : u32 -> u32 -> u32 :=
+  | now before -> match now = before with
+    | true  -> now
+    | false -> 0
+
+// Read an expression, but first end the rows of the names in it unless its parts run in
+// order and once.
+let read_in_order : bytes -> bytes -> bytes -> u32 -> u32 :=
+  | b e p node -> (
+    let _ := match node_kind b node with
+      | 1  -> 0
+      | 2  -> 0
+      | 6  -> 0
+      | 10 -> 0
+      | 17 -> 0
+      | 25 -> 0
+      | 27 -> 0
+      | _  -> lose_named b e (first_child b node);
+    read_term b e p node
+  )
+
+// End the rows of the names in this node and in those that follow it.
+let lose_named : bytes -> bytes -> u32 -> u32 :=
+  | b e node -> match true with
+    | _ when node = 0 -> 0
+    | _ when load_word e written_rows + load_word e (written_rows + 4) = 0 -> 0
+    | _ when slack () < reading_calls -> forget_numbers e
+    | _ -> (
+      let _ := match node_kind b node = tree_name with
+        | true  -> forget_number e (named_root e b node)
+        | false -> lose_named b e (first_child b node);
+      lose_named b e (next_sibling b node)
+    )
+
+// A step such as let _ := with attempt; handles what follows, which may stop early then.
+let lose_handled : bytes -> bytes -> u32 -> u32 :=
+  | b e part -> match node_detail b part with
+    | 0 -> 0
+    | _ -> lose_named b e (next_sibling b part)
+
+// The number that a name with a row gives here, or zero for any other expression.
+let written_number : bytes -> bytes -> u32 -> u32 :=
+  | b e written -> (
+    let node := unwrapped b written;
+    match number_row e (named_root e b node) with
+      | 0 -> 0
+      | _ when opposite (gives_integer b e node) -> 0
+      | row -> load_word e row % row_scale
+    )
+
+// An operator of this language takes numbers. Any other one may take a loan.
+let read_side : bytes -> bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b e p node side -> match operation_of (node_detail b node) with
+    | foreign -> read_operand b e p side
+    | _       -> read_number  b e p side
+
+// An operand of arithmetic or of a comparison takes the number and no loan.
+let read_number : bytes -> bytes -> bytes -> u32 -> u32 :=
+  | b e p written -> match written_number b e written with
+    | 0    -> read_operand b e p written
+    | step -> step
+
+// The value of a let. A name that is bound to a number has a copy, and one that is bound
+// to a loan may write the number. The value is read first, which may end rows, and then
+// the number in a new place is that of the name.
+let read_bound : bytes -> bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b e p pattern value -> match bound_name b pattern with
+    | 0 -> read_operand b e p value
+    | name when gives_integer b e name -> read_number  b e p value
+    | _                                -> read_operand b e p value
+
+// The name that a pattern is, also with a type behind it, or zero.
+let bound_name : bytes -> u32 -> u32 :=
+  | b pattern -> match pattern_ascription b pattern with
+    | 0      -> plain_name b pattern
+    | stated -> plain_name b (first_child b stated)
+
+// A let makes a row for its name if the number may change: that of let i := mut e; has
+// the value of e, and that of let n := e; the value itself.
+let start_row : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b e pattern held step -> (
+    let name    := bound_name b pattern;
+    let meaning := (name - syntax_node_base) / 20 + 1;
+    match true with
+      | _ when name = 0               -> 0
+      | _ when steady b e name        -> 0
+      | _ when 0 < held               -> add_number_row e meaning held
+      | _ when gives_integer b e name -> add_number_row e meaning step
+      | _                             -> 0
+  )
+
+let add_number_row : bytes -> u32 -> u32 -> u32 :=
+  | e meaning step -> (
+    let row := match load_word e written_rows with
+      | 0 -> written_rows
+      | _ -> written_rows + 4;
+    store_word e row (meaning * row_scale + step)
+  )
+
+// What the pattern of a let takes: a new place that nobody writes holds its number.
+let bound_step : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b e pattern held step -> match held with
+    | 0 -> step
+    | _ when steady b e (bound_name b pattern) -> held
+    | _                                        -> step
+
+// The number in a new place that let i := mut e; makes, or zero. It is known for a
+// numeral and a local, and any other e gives some number, about which the program may
+// know more. Nothing is read here, so e runs once.
+let held_number : bytes -> bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b e p pattern value -> (
+    let name := bound_name b pattern;
+    let held := lent_value b e value;
+    let form := match name with
+      | 0 -> 0
+      | _ -> written_form b e name;
+    match held with
+      | _ when form = 0 -> 0
+      | 0               -> 0
+      | _               -> number_in b e p (unwrapped b held) form
+  )
+
+let number_in : bytes -> bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b e p held form -> (
+    let number := match node_kind b held with
+      | 7 when converts_numeral b e held -> only_argument b held
+      | _                                -> held;
+    match node_kind b number with
+      | 2 when word_numeral b number -> steps.add_number p (word_value b number) form
+      | 1 when 0 < known_number b e p number -> known_number b e p number
+      | _ -> steps.add_free p form |> steps.as_result p
+  )
+
+// The form of the integer that a binder names, or that a loan with a stated type such as
+// mut nat lends, or zero.
+let written_form : bytes -> bytes -> u32 -> u32 :=
+  | b e name -> match number_form_of b e name with
+    | 0    -> lent_form b e name
+    | form -> form
+
+let lent_form : bytes -> bytes -> u32 -> u32 :=
+  | b e name -> (
+    let ty := stated_type b e name;
+    match ty with
+      | 0 -> 0
+      | _ when opposite (type_kind e ty = type_exclusive) -> 0
+      | _ -> integer_form e (resolve e (type_first e ty))
+  )
+
+let known_number : bytes -> bytes -> bytes -> u32 -> u32 :=
+  | b e p node -> match written_number b e node with
+    | 0    -> match named_root e b node with
+      | 0 -> 0
+      | meaning -> (
+        let binder := syntax_node_base + (meaning - 1) * 20;
+        match true with
+          | _ when opposite (steady b e binder)        -> 0
+          | _ when opposite (gives_integer b e binder) -> 0
+          | _                                          -> read_name b e p node
+      )
+    | step -> step
+
+// Whether a call is the name of an integer type and a numeral, as nat 2. The checker
+// gives such a numeral no type, but it fits this one, see literals.lyr.
+let converts_numeral : bytes -> bytes -> u32 -> bool :=
+  | b e node -> (
+    let head     := first_child b node;
+    let argument := only_argument b node;
+    match true with
+      | _ when argument = 0 -> false
+      | _ when opposite (marked_meaning e head = prelude_meaning) -> false
+      | _ when integer_word (word_code b head) -> word_numeral b argument
+      | _                                      -> false
+  )
+
+// x := e; reads e. Only a number with a row takes the number of another one, since a
+// place for a loan would take the loan.
+let read_given : bytes -> bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b e p place given -> match number_row e (named_root e b place) with
+    | 0 -> read_value  b e p given
+    | _ -> read_number b e p given
+
+// Whether the row of the written name is there, behind e and in front of the write.
+let rewrites_number : bytes -> bytes -> u32 -> u32 :=
+  | b e place -> match number_row e (named_root e b place) with
+    | 0 -> 0
+    | _ -> named_root e b place
+
+// Reading the place ended the row, and here it gets the new number.
+let rewrite_number : bytes -> u32 -> u32 -> u32 :=
+  | e meaning step -> match meaning with
+    | 0 -> 0
+    | _ -> (
+      let _ := forget_number e meaning;
+      add_number_row e meaning step
+    )
+
+// Behind a match a number that some arm writes is that of the arm that ran. These are the
+// rows for there: a new number for each such row, and the same row for any other one.
+let numbers_behind : bytes -> bytes -> bytes -> u32 -> (u32, u32) :=
+  | b e p arms -> (
+    let (first, second) := numbers_now e;
+    (number_behind b e p arms first, number_behind b e p arms second)
+  )
+
+let number_behind : bytes -> bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b e p arms row -> match row with
+    | 0 -> 0
+    | _ -> (
+      let meaning := row / row_scale;
+      match writes_number b e meaning arms with
+        | false -> row
+        | true  -> (
+          let binder := syntax_node_base + (meaning - 1) * 20;
+          let form   := written_form b e binder;
+          meaning * row_scale + steps.add_free p form
+        )
+    )
+
+// Whether this node or one behind it has a write by the name of the local.
+let writes_number : bytes -> bytes -> u32 -> u32 -> bool :=
+  | b e meaning node -> match true with
+    | _ when node = 0                 -> false
+    | _ when slack () < reading_calls -> true
+    | _ when writes_by_name b e meaning node -> true
+    | _ when writes_number b e meaning (written_child b node) -> true
+    | _ -> writes_number b e meaning (next_sibling b node)
+
+let writes_by_name : bytes -> bytes -> u32 -> u32 -> bool :=
+  | b e meaning node -> match node_kind b node = tree_assignment with
+    | false -> false
+    | true  -> named_root e b (unwrapped b (first_child b node)) = meaning
+
+// Behind one arm: the values that it gives the new numbers, and the rows that it did not
+// end. An arm that ends a row says nothing of it, and nobody asks for that number then.
+let arm_numbers : bytes -> (u32, u32) -> ((u32, u32), (u32, u32)) :=
+  | e (first, second) -> (
+    let (one, other) := numbers_now e;
+    let (said, left)      := arm_number one   first;
+    let (told, remaining) := arm_number other second;
+    ((said, told), (left, remaining))
+  )
+
+let arm_number : u32 -> u32 -> (u32, u32) :=
+  | now behind -> match true with
+    | _ when now * behind = 0 -> (0, 0)
+    | _ when opposite (now / row_scale = behind / row_scale) -> (0, 0)
+    | _ when now = behind -> (0, behind)
+    | _                   -> (now % row_scale, behind)

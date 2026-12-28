@@ -12,6 +12,7 @@ let env.core.num.(u32)
 let env.s0.io.(write)
 let env.s0.mem.(bytes, slack)
 let env.deps.prover.goals
+let env.deps.prover.helping
 let env.deps.prover.search
 let env.deps.prover.steps
 
@@ -124,7 +125,7 @@ let read_value : bytes -> bytes -> bytes -> u32 -> u32 :=
   | b e p written -> (
     let node := unwrapped b written;
     let _    := doubt_input b e p node;
-    let step := read_term b e p node;
+    let step := read_in_order b e p node;
     let _    := doubt_return b e p node;
     ask_refined b e p node step
   )
@@ -134,6 +135,7 @@ let read_term : bytes -> bytes -> bytes -> u32 -> u32 :=
       | _ when slack () < reading_calls -> (
         let _ := forget_lengths e p;
         let _ := forget_current e;
+        let _ := forget_numbers e;
         steps.add_unread p
       )
       | 1  -> read_name    b e p node
@@ -312,8 +314,8 @@ let read_infix : bytes -> bytes -> bytes -> u32 -> u32 :=
 
 let read_operands : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
   | b e p node left right -> (
-    let first  := read_operand b e p left;
-    let second := read_operand b e p right;
+    let first  := read_side b e p node left;
+    let second := read_side b e p node right;
     let form   := number_form_of b e node;
     let whole  := match reads_integer b e left with
       | true  -> reads_integer b e right
@@ -345,10 +347,12 @@ let read_logical : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
       | true  -> steps.hold p first
       | false -> steps.fail p first;
     let kept   := keep_current e;
+    let rows   := numbers_now e;
     let second := read_value b e p right;
     let _      := join_current e kept;
     let _      := forget_insertions e from (steps.count p);
     let told   := steps.told_within p from (steps.count p + 1) 0 0;
+    let _      := meet_numbers e rows;
     let _      := steps.close_block p;
     let _      := match told with
       | 0 -> 0
@@ -425,7 +429,9 @@ let read_plain_call : bytes -> bytes -> bytes -> u32 -> u32 :=
         | _                                 -> read_checked b e p node
       | _ when measures     -> read_length  b e p argument
       | _ when argument = 0 -> read_generic b e p node
-      | 0 when another = 0  -> match asked_of e argument with
+      | _ when converts_numeral b e node ->
+        steps.add_number p (word_value b (unwrapped b argument)) form
+      | 0 when another = 0 -> match asked_of e argument with
         | 131071 -> read_conversion b e p head argument form
         | _      -> read_typed b e p node
       | 0 -> read_generic b e p node
@@ -548,7 +554,8 @@ let read_write : bytes -> bytes -> bytes -> u32 -> u32 :=
   | b e p node -> (
     let place := unwrapped b (first_child b node);
     let moved := replacement_length b e p node place;
-    let given := read_value b e p (next_sibling b (first_child b node));
+    let given := read_given b e p place (next_sibling b (first_child b node));
+    let known := rewrites_number b e place;
     let _     := match note_of e node with
       | 0 -> note e node given
       | _ -> 0;
@@ -578,25 +585,6 @@ let read_write : bytes -> bytes -> bytes -> u32 -> u32 :=
       );
     let _ := drop_kept e kept;
     let _ := install_length b e p place moved;
+    let _ := rewrite_number e known given;
     steps.add_unread p
   )
-
-// Whether the root of a written place would keep one value for all of its uses.
-let writes_steady : bytes -> bytes -> u32 -> bool :=
-  | b e place -> match node_kind b place with
-    | 26 -> writes_steady b e (unwrapped b (first_child b place))
-    | 1  -> (
-      let meaning := marked_meaning e place;
-      match true with
-        | _ when meaning = 0 -> true
-        | _ when opposite (meaning < declared_meaning) -> true
-        | _ -> steady b e (syntax_node_base + (meaning - 1) * 20)
-    )
-    | _  -> true
-
-// Note the places that wait for a proof, one for each check from row i on.
-// Read the marks that follow the types of an image.
-let load_marks : bytes -> u32 -> u32 :=
-  | e length -> match note_base - marks_base < length with
-    | true  -> write 256
-    | false -> read_image_bytes e marks_base (marks_base + length)
