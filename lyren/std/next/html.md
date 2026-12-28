@@ -116,6 +116,7 @@ let view : ref string -> () / html message :=
 | `with (html.page title) (view ())` | A whole document, with the rules of all components in its head, each once |
 | `html.play view change start script` | What a person reads, after each `click NAME` and `type FIELD WORDS` |
 | `html.seen markup` | What a person reads in markup of this library |
+| `live.serve port title view change start` | [A page in a browser](#a-page-that-people-use) |
 
 `render` and `page` take `html ()`, so a page with buttons that nobody would hear does
 not check. A click finds the first button of that name: what is written on it, or its
@@ -141,6 +142,54 @@ let app : request -> ref u32 -> reply u32 :=
 let view : () -> () / html () :=
   | () -> with h1 (text "Hello")
 ```
+
+## A page that people use
+
+`env.std.html.live` puts a view behind a port. The program stays the same as for `play`,
+only `main` is another one:
+
+```lyren
+let env.core.mem.(ref)
+let env.core.num.(u32)
+let env.std.html.(button, html, text)
+let env.std.html.live
+
+let message := (
+  | more
+)
+
+let main :=
+  | () -> live.serve 8080 "Counter" view change 0
+
+let change : message -> ref u32 -> u32 :=
+  | more n -> n + 1
+
+let view : ref u32 -> () / html message :=
+  | n -> with button more
+    text "${n} clicks"
+```
+
+The page is one form, so no script runs in the browser. A click sends the name of the
+button and the fields, `change` makes the next state, and the browser loads the page
+again. `live.app` is the same as a program of `env.std.http`, for `http.play` and for a
+server with more pages. It answers to every name, see
+[at_hosts](http.md#which-names-it-answers-to).
+
+- All who open the page share one state, which is gone when the program ends.
+- Two buttons with one name are one button, the first. Give them different words or a
+  `label`.
+- A click goes by the name of its button and counts for the state of now. If somebody
+  else has changed the state since the page was shown, the button may mean another
+  message. If it is gone, nothing changes and the browser shows the page as it is now.
+- A field whose name starts with a colon has one more in the markup, since `:click` is
+  the name of the button in the form.
+- `live.serve` is for the browsers of this computer. It listens at 127.0.0.1 and answers
+  to `localhost`, `127.0.0.1` and `[::1]` with its own port. Any other name in `Host`
+  gets 421, so no site can make its own name lead here.
+- `live.serve_at "0.0.0.0" 8080 ["tea.example:8080"] title view change start` lets others
+  in, and says at which names.
+- A form on a page of another site gets 403. The browser says where a form comes from in
+  `Sec-Fetch-Site` or `Origin`.
 
 ## What cannot happen
 
@@ -174,8 +223,8 @@ a row of several effects, which could hide the storage.
 
 ## Not there yet
 
-- A page in a browser that changes after a click. That takes a third reader of the same
-  view, which changes the document.
+- A page that changes in the browser without loading again. That takes another reader of
+  the same view, which changes the document.
 - Other events than a click, and fields other than one line of text.
 - Media queries. And `seen` knows the five entities that are written here, no others.
 

@@ -1,0 +1,105 @@
+// env.std.html.live: a page that people use in a browser.
+//
+// The body of the page is one form. Each button sends its name and what stands in the
+// fields to the server, which makes the next state and shows the page again. No script
+// runs in the browser.
+let env.core.effect.(diverge, fail, state)
+let env.core.failure.(oom)
+let env.core.mem.(alloc, ref)
+let env.core.num.(nat, u32)
+let env.core.option.(none, option, some)
+let env.core.task.(async)
+let env.core.text.(str, string)
+let env.std.host.(exit)
+let env.std.html.clicks.(goes, stays, turn, turned)
+let env.std.html.fields
+let env.std.html.markup.(html, whole)
+let env.std.html.page.(document)
+let env.std.http
+let env.std.http.hosts.(same_host)
+let env.std.http.(field, get, missing, post, query, reply, request)
+let env.std.text
+
+// Show the page at a port of this computer, to its own browsers. All of them see the same
+// state.
+let {pub} serve :
+  u32 -> str -> (ref s -> () / (html a, alloc, fail oom, diverge)) ->
+    (a -> ref s -> s / (alloc, fail oom, diverge)) -> s ->
+    exit / io, net, async, state, alloc, fail oom, diverge :=
+  | port title view change start ->
+    http.serve_known "127.0.0.1" port (local title view change) start
+
+// What serve runs: the page for requests that name this computer and the port.
+let {pub} local :
+  str -> (ref s -> () / (html a, alloc, fail oom, diverge)) ->
+    (a -> ref s -> s / (alloc, fail oom, diverge)) -> u32 -> request -> ref s ->
+    reply s / query, field, alloc, fail oom, diverge :=
+  | title view change port asked state ->
+    http.at_localhost port (app title view change) asked state
+
+// The same at another address of this computer, for browsers that ask for one of these
+// names, as serve_at "0.0.0.0" 8080 ["tea.local:8080"].
+let {pub} serve_at :
+  {n : nat} -> string -> u32 -> array str n -> str ->
+    (ref s -> () / (html a, alloc, fail oom, diverge)) ->
+    (a -> ref s -> s / (alloc, fail oom, diverge)) -> s ->
+    exit / io, net, async, state, alloc, fail oom, diverge :=
+  | address port names title view change start ->
+    http.serve_at address port (http.at_hosts names (app title view change)) start
+
+// The same as a program of env.std.http, for http.play and for a server with more pages.
+let {pub} app :
+  str -> (ref s -> () / (html a, alloc, fail oom, diverge)) ->
+    (a -> ref s -> s / (alloc, fail oom, diverge)) -> request -> ref s ->
+    reply s / query, field, alloc, fail oom, diverge :=
+  | title view _ (get "/") state -> (
+    let (attributes, sheet, inner) := with (whole "" "" "") (view state);
+    let form := "<form method=\"post\" action=\"/\">${inner}</form>";
+    http.html (document "${title}" attributes sheet form)
+  )
+  | _ view change (post ("/", body)) state -> clicked_on view change body state
+  | _ _ _ _ _ -> missing
+
+// A form on a page of another site is refused, so nobody clicks here by a visit there.
+let clicked_on :
+  (ref s -> () / (html a, alloc, fail oom, diverge)) ->
+    (a -> ref s -> s / (alloc, fail oom, diverge)) -> string -> ref s ->
+    reply s / field, alloc, fail oom, diverge :=
+  | view change body state ->
+    match sender (field "sec-fetch-site") (field "origin") (field "host") with
+      | elsewhere -> http.wrong "a page elsewhere sent this" |> http.status 403
+      | here -> (
+        let name := fields.value_of fields.click (string.view body);
+        match pressed view change name body state with
+          | stays     -> http.moved "/"
+          | goes next -> http.moved "/" |> http.keeping next
+      )
+
+// A form without a button changes nothing.
+let pressed :
+  (ref s -> () / (html a, alloc, fail oom, diverge)) ->
+    (a -> ref s -> s / (alloc, fail oom, diverge)) -> option string -> string ->
+    ref s -> turn s / alloc, fail oom, diverge :=
+  | _ _ none _ _ -> stays
+  | view change (some name) form state -> turned view change name form state
+
+// The page that sent a form.
+let side := (
+  | here
+  | elsewhere
+)
+
+// A browser says it in Sec-Fetch-Site where the connection is safe or stays on this
+// computer. Everywhere else its Origin has to name the host that it asks. Another
+// program than a browser says neither.
+let sender : option string -> option string -> option string -> side :=
+  | (some "same-origin") _ _ -> here
+  | (some "none") _ _        -> here
+  | (some _) _ _             -> elsewhere
+  | none none _              -> here
+  | none (some _) none       -> elsewhere
+  | none (some from) (some host) -> match text.cut "://" (string.view from) with
+    | some (_, place) when same_host place (string.view host) -> here
+    | _                                                       -> elsewhere
+
+let env.module := env.std.html.live

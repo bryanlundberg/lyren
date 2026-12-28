@@ -1,0 +1,104 @@
+// A page that people use in a browser, asked without a port: first by a script, then by
+// the requests that a browser sends for a form, also for one on a page elsewhere.
+let env.core.effect.(diverge, fail)
+let env.core.failure.(oom)
+let env.core.mem.(alloc, ref)
+let env.core.text.(str, string)
+let env.std.html.(button, h1, html, input, text)
+let env.std.html.live
+let env.std.http
+let env.std.http.(field, query, reply, request)
+let env.std.io.(print)
+let env.std.testing.(expect, it, missed, suite)
+
+let message := (
+  | greet string
+  | forget
+)
+
+let main :=
+  | () -> (
+    http.play app "nobody" script |> print;
+    with suite (
+      with (it "hears the forms of its own page") (
+        after "" "Ada";
+        after "Sec-Fetch-Site: same-origin\r\n" "Ada";
+        after "Sec-Fetch-Site: none\r\n"        "Ada";
+        after "Origin: http://here:80\r\n"      "Ada";
+        after "Origin: http://HERE\r\n"         "Ada";
+        after "Origin: https://here:80\r\n"     "Ada"
+      );
+      with (it "hears no form of a page elsewhere") (
+        after "Sec-Fetch-Site: cross-site\r\n" "nobody";
+        after "Sec-Fetch-Site: same-site\r\n"  "nobody";
+        after "Sec-Fetch-Site: same-origin\r\nSec-Fetch-Site: cross-site\r\n" "nobody";
+        after "Sec-Fetch-Site: cross-site\r\nOrigin: http://here:80\r\n" "nobody";
+        after "Origin: http://there\r\n"         "nobody";
+        after "Origin: http://here:81\r\n"       "nobody";
+        after "Origin: http://here:80.there\r\n" "nobody";
+        after "Origin: null\r\n" "nobody";
+        after "Origin:\r\n" "nobody"
+      );
+      with (it "belongs to this computer and its port") (
+        named "localhost:8080"    "Ada";
+        named "127.0.0.1:8080"    "Ada";
+        named "evil.example:8080" "nobody";
+        named "localhost:8081"    "nobody"
+      )
+    )
+  )
+
+let script := """
+  GET /
+  POST / name=Ada+%26+%3CAlan%3E&%3Aclick=Greet
+  GET /
+  POST / %3Aclick=Greet&name=100%zz
+  GET /
+  POST / name=Eve&%3Aclick=Leave
+  POST / name=Eve
+  GET /
+  POST / :click=Forget
+  GET /
+  GET /other
+  """
+
+// Who the page greets after a form that came with these fields.
+let after : string -> string -> () / missed, alloc, fail oom, diverge :=
+  | fields who -> (
+    let form := "name=Ada&:click=Greet";
+    let head := "POST / HTTP/1.1\r\nHost: here:80\r\nContent-Length: 21";
+    let sent := "${head}\r\n${fields}\r\n${form}";
+    let (_, state) := http.talk app "nobody" (string.view sent |> str.bytes);
+    expect state who
+  )
+
+// The same for a form that came to this host, where live.serve shows the page.
+let named : string -> string -> () / missed, alloc, fail oom, diverge :=
+  | host who -> (
+    let head := "POST / HTTP/1.1\r\nHost: ${host}\r\nContent-Length: 21\r\n\r\n";
+    let sent := "${head}name=Ada&:click=Greet";
+    let (_, state) := http.talk here "nobody" (string.view sent |> str.bytes);
+    expect state who
+  )
+
+let here :
+  request -> ref string -> reply string / query, field, alloc, fail oom, diverge :=
+  | sent who -> live.local "Hello" view change 8080 sent who
+
+let app :
+  request -> ref string -> reply string / query, field, alloc, fail oom, diverge :=
+  | asked who -> live.app "Hello" view change asked who
+
+let change : message -> ref string -> string :=
+  | (greet name) _ -> name
+  | forget _       -> "nobody"
+
+let view : ref string -> () / html message :=
+  | who ->
+    with h1
+      text "Hello, ${who}!"
+    let name := with (input "name") ()
+    with button (greet name)
+      text "Greet"
+    with button forget
+      text "Forget"

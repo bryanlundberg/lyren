@@ -1,0 +1,84 @@
+// Names and words that could pass for another field or for the button of a form. A
+// browser sends them percent-encoded, and each line break as CR LF.
+let env.core.effect.(diverge, fail)
+let env.core.failure.(oom)
+let env.core.mem.(alloc, ref)
+let env.core.text.(str, string)
+let env.std.html
+let env.std.html.(br, button, html, input, p, text)
+let env.std.html.live
+let env.std.http
+let env.std.http.(field, query, reply, request)
+let env.std.testing.(expect, it, missed, suite)
+let env.std.text
+
+let message := (
+  | all string
+)
+
+let main :=
+  | () -> with suite (
+    with (it "keeps each field apart from the others") (
+      after "name=Ada&:click=Send" "[Ada] [] []";
+      after "name=Ada&name%09note=unused&:click=Send"     "[Ada] [unused] []";
+      after "name%09note=unused&name=Ada&:click=Send"     "[Ada] [unused] []";
+      after "note=a%0D%0Aname%09Eve&name=Ada&:click=Send" "[Ada] [] []";
+      after "name=a%26name%3DEve%2Bb+c&:click=Send"       "[a&name=Eve+b c] [] []"
+    );
+    with (it "keeps a field with the name of the button apart from it") (
+      after "::click=Ada&:click=Send" "[] [] [Ada]";
+      after ":click=Send&::click=Ada" "[] [] [Ada]"
+    );
+    with (
+      it "finds a button whose name has a line break"
+    ) (after "name=Ada&:click=Two%0D%0Alines" "two lines");
+    with (it "changes nothing without a button of the page") (
+      after "name=Ada" "start";
+      after ""         "start";
+      after ":click"   "start";
+      after ":click="  "start";
+      after ":click=send" "start";
+      after "%zz=%zz&&&=&:click=%ff" "start"
+    );
+    with (it "reads a script in the same way") (
+      let said := html.play view change "start" script;
+      expect "${text.has "[Bo] [] [Ada]" (string.view said)}" "true"
+    )
+  )
+
+let script := """
+  type :click Ada
+  type name Bo
+  click Send
+  """
+
+// What the page says after a form.
+let after : string -> string -> () / missed, alloc, fail oom, diverge :=
+  | form said -> (
+    let size := str.len (string.view form);
+    let head := "POST / HTTP/1.1\r\nHost: here\r\nContent-Length: ${size}\r\n\r\n";
+    let sent := "${head}${form}";
+    let (_, state) := http.talk app "start" (string.view sent |> str.bytes);
+    expect state said
+  )
+
+let app :
+  request -> ref string -> reply string / query, field, alloc, fail oom, diverge :=
+  | asked last -> live.app "Fields" view change asked last
+
+let change : message -> ref string -> string :=
+  | (all words) _ -> words
+
+let view : ref string -> () / html message :=
+  | last ->
+    with p
+      text "${last}"
+    let name := with (input "name")       ()
+    let note := with (input "name\tnote") ()
+    let odd  := with (input ":click")     ()
+    with button (all "[${name}] [${note}] [${odd}]")
+      text "Send"
+    with button (all "two lines")
+      text "Two"
+      br ()
+      text "lines"
