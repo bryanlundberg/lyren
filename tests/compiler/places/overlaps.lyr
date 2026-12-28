@@ -3,9 +3,9 @@ let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
 let env.s0.mem.(bytes, get4, put4)
 let env.package.compiler.native.checks.(require)
-let env.package.compiler.places.desk.(most_pairs, most_places, pair_row, pairs_base)
-let env.package.compiler.places.desk.(pairs_used, place_row, places_base, places_used)
-let env.package.compiler.places.desk.(room)
+let env.package.compiler.places.desk.(cleared, most_pairs, most_places, pair_row)
+let env.package.compiler.places.desk.(pairs_base, pairs_used, place_row, places_base)
+let env.package.compiler.places.desk.(places_used, room, states_base, states_most)
 let env.package.compiler.places.flow.(find_count, find_word, named_at)
 let env.package.compiler.places.links.(in_file)
 let env.package.compiler.places.roots.(forget_nodes, is_root, node_word, walk_count)
@@ -41,9 +41,10 @@ let {super} compared : bytes -> u32 :=
   | m -> (
     let _ := put4 (m, places_used, 0);
     let _ := put4 (m, pairs_used,  0);
+    let _ := cleared m states_base (states_base + states_most * 4);
     let _ := forget_nodes m;
     let _ := take_finds m 0;
-    pairs_from m 0 1
+    pairs_from m 0
   )
 
 let take_finds : bytes -> u32 -> u32 :=
@@ -115,16 +116,22 @@ let add_place : bytes -> u32 -> u32 -> u32 -> u32 :=
     let _     := put4 (m, at + 8, bytes_of m row start (find_word m find 2));
     let _     := put4 (m, at + 12, state);
     let _     := put4 (m, at + 16, home);
-    match has_place m place 0 with
+    let head  := states_base + (state * 31 + home) % states_most * 4;
+    let _     := put4 (m, at + 20, get4 (m, head));
+    match has_place m place (place_word m place 5) with
       | true  -> 0
-      | false -> put4 (m, places_used, place + 1)
+      | false -> (
+        let _ := put4 (m, head, place + 1);
+        put4 (m, places_used, place + 1)
+      )
   )
 
+// Whether one of the places of the bucket, from this one back, says the same.
 let has_place : bytes -> u32 -> u32 -> bool :=
   | m place other -> match other with
-    | _ when other = place              -> false
-    | _ when same_place m place other 0 -> true
-    | _                                 -> has_place m place (other + 1)
+    | 0 -> false
+    | _ when same_place m place (other - 1) 0 -> true
+    | _ -> has_place m place (place_word m (other - 1) 5)
 
 let same_place : bytes -> u32 -> u32 -> u32 -> bool :=
   | m a b i -> match i with
@@ -157,17 +164,25 @@ let at_least_one : u32 -> u32 :=
     | 0 -> 1
     | _ -> n
 
-let pairs_from : bytes -> u32 -> u32 -> u32 :=
-  | m a b -> match a + 1 < place_count m with
-    | false -> 0
-    | true  -> match b with
-      | _ when b = place_count m -> pairs_from m (a + 1) (a + 2)
-      | _ -> (
-        let _ := match shares m a b with
-          | true  -> add_pair m a b
-          | false -> 0;
-        pairs_from m a (b + 1)
-      )
+// Only places of one state can share a byte, and those are in one bucket.
+let pairs_from : bytes -> u32 -> u32 :=
+  | m b -> match place_count m - b with
+    | 0 -> 0
+    | _ -> (
+      let _ := pairs_of m b (place_word m b 5);
+      pairs_from m (b + 1)
+    )
+
+let pairs_of : bytes -> u32 -> u32 -> u32 :=
+  | m b other -> match other with
+    | 0 -> 0
+    | _ -> (
+      let a := other - 1;
+      let _ := match shares m a b with
+        | true  -> add_pair m a b
+        | false -> 0;
+      pairs_of m b (place_word m a 5)
+    )
 
 let shares : bytes -> u32 -> u32 -> bool :=
   | m a b -> (
