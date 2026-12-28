@@ -44,9 +44,10 @@ every filter showed this.
 
 Before `lift` writes a program that calls the system, it asks for each jump and call whether
 its target is the body of an import. It compared the target with each of the 41 rows of the
-table: 693,587 steps for 15,872 targets in havlak, 22 % of its work. Only 7 of these targets
-are imports. [imports.lyr](../../coda/lift/imports.lyr) now keeps the least and the greatest
-record of the table and searches only between them, where those 7 lie.
+table, and so it did later for the head of each function. For havlak that made 693,587
+steps, 22 % of the work, most of them for 15,872 targets of which 7 are imports.
+[imports.lyr](../../coda/lift/imports.lyr) now keeps the least and the greatest record of
+the table and searches only between them.
 
 `c5d017ac5` alone and with this change, valgrind 3.19 in a container on an Apple M5 Max. The
 input is the one that `lyr build` of [havlak](awfy/havlak.lyr) gives `lift`.
