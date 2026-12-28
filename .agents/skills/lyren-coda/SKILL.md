@@ -7,7 +7,8 @@ description: Use for standalone Coda IR schema, verification, lowering, optimiza
 
 Start at the repository root. Follow [project instructions](../../../AGENTS.md).
 
-Read the [format](../../../coda/graph/README.md) and the
+Read the [format](../../../coda/graph/README.md), its
+[text](../../../coda/.x/spec/wire-v2-text.md) and the
 [execution rules](../../../coda/.x/spec/semantics.md). Keep Coda usable by
 another frontend. Distinguish a valid module, a legal optimization, emitted
 bytes and runtime behavior. Never infer a verifier result from the backend
@@ -18,20 +19,22 @@ After boot on Linux x86-64, see each tool answer. On a Mac, build them as the
 
 ```bash
 lyr=$(cat .work/boot-path)
-for tool in verify evaluate compile optimize; do
+for tool in coda_asm verify evaluate compile optimize; do
   "$lyr" build "//coda/graph:$tool" --profile release
 done
 P=.work/release/coda+graph
-"$P/verify" < coda/examples/sum.json
-{ echo '100 sum 5'; cat coda/examples/sum.json; } | "$P/evaluate"
-"$P/compile" < coda/examples/sum.json > "$P/sum.wasm"
-{ echo 'report fold dead'; cat coda/examples/poly.json; } | "$P/optimize"
+"$P/coda_asm" < coda/examples/sum.coda > "$P/sum.cw"
+"$P/verify" < "$P/sum.cw"
+{ echo '100 sum 5'; cat "$P/sum.cw"; } | "$P/evaluate"
+"$P/compile" < "$P/sum.cw" > "$P/sum.wasm"
+"$P/coda_asm" < coda/examples/poly.coda > "$P/poly.cw"
+{ echo 'report fold dead'; cat "$P/poly.cw"; } | "$P/optimize"
 ```
 
-Expect a silent verifier and `return 15`. Change one operand or one input in a
-private copy to see a refusal. `P` stands for the text and `G` for the graph.
-`unsupported` and `inconclusive` are no verdict about a module, so keep them
-apart from a refusal and from a result.
+Expect a silent verifier, `return 15` and a report of the passes. Change one operand or
+one input in a private copy of the text to see a refusal. `T` stands for the text, `D`
+for the bytes of a `.cw` module and `G` for the graph. `unsupported` and `inconclusive`
+are no verdict about a module, so keep them apart from a refusal and from a result.
 
 The [suites](../../../tests/compiler/coda/README.md) read tables. Give each new
 behavior a line there:
