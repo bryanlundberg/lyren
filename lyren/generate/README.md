@@ -399,8 +399,10 @@ sum, a box, a cell, a [vec](vecs.md), a `ref string`, a `ref (box t)`, a `ref
 (vec t)`, a `mut (array t n)` or a `mut (vec t)`, which the function can only
 move, as the argument tells. In `option a` it stands for what an option may hold. The
 parts of a tuple may name several, as in `(a, b) -> (b, a)`.
-`cell a` needs an `a` that an earlier argument gave its type, as in `(x : a) (c : ref
-{r} (cell a))`. See [instances](lowering.md) for how a call chooses. Each instance is
+For [a shared loan](../../tests/compiler/placement/values/lent_cell.lyr) such as
+`ref {r} (cell (option a))`, the payload type of the option determines `a`. For
+`cell a` passed by value, an earlier argument must still determine `a`.
+See [instances](lowering.md) for how a call chooses. Each instance is
 typed at its own types, and a generic function that nothing calls is not typed at all.
 So a body that holds at one type only, as the one of `let inc := | (x : a) : a -> true`
 at `inc false`, passes here, and only the checker rejects it.
@@ -619,7 +621,8 @@ lack, a field whose type only its initializer tells,
 what [tasks and joins](lowering.md) lack, a constructor or a prelude word as a
 function, a parameter of a sum or a record that only a later argument or a later use
 tells, a type parameter that stands for a loan that the list of type parameters above
-leaves out, as `ref (array t n)`, `cell a` before an argument gives `a` its type, `decide`, an equality of anything but integers and bools or as a
+leaves out, as `ref (array t n)`, `cell a` by value before an argument gives `a` its
+type, `decide`, an equality of anything but integers and bools or as a
 value, an [attempt](lowering.md) with a match that makes an outer drop
 conditional, `==` and `!=`, since [chapter
 10](../.x/spec/10-elaboration.md#binding-update-and-equality) gives this dialect no

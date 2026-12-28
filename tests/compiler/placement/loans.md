@@ -7,6 +7,9 @@ evaluator say of them.
 | Program | Shows | Observed |
 | --- | --- | --- |
 | lent_owner | Calls borrow a list and a tree of boxes, and pass them on. | Each drops once at the end of `main`, then `value 18` |
+| lent_cell | A shared cell passes through concrete and generic calls and a pipeline. A temporary cell holds a wider option. | `value (some 37, none, some 0, some 41, some 4294967297)` |
+| lent_cell_shape | A cell of `u32` cannot supply a loan of a cell of `option a`. | unsupported instance at `c` |
+| lent_unit | A shared loan of unit takes no word. Its argument still runs once. | `log middle`, then `value 7` |
 | lent_whole | A `mut` input of a word and of a list, read through a `ref` input. | `value 66` |
 | lent_back | Functions that give a loan back, bound and lent again. | `value 18` |
 | lent_blocks | A pattern names an array and a vec of boxes in a slot. Both change, and a write drops the old box. | `heap+8 heap-5`, at the end `heap-N heap-6 heap-8 r-[2] heap-1`, then `value 472` |
@@ -53,7 +56,8 @@ evaluator say of them.
 | lent_written | A pointer that would write a list. | unsupported expression at `xs` |
 | lent_place | A function gives a `mut u32` back. | unsupported expression at `n` |
 
-The checker rejects lent_shared at the same offset and accepts the others. The
+The checker rejects lent_shared and lent_cell_shape for type at the same offsets
+as the generator's verdicts and accepts the others. The
 evaluator gives the same values, and `value 6`, `value 4`, `value 3`, `value (1, 8)`,
 `value 6` and `value 2` for lent_after, lent_place, lent_behind, lent_row_held,
 lent_field_named and lent_field_boxes, `value 2` for lent_boxes_element,

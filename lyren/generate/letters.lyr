@@ -215,8 +215,8 @@ let changes_mut_slice : bytes -> bytes -> u32 -> bool :=
   )
 
 // The first of the types that a written type has for its parts, as a tuple, result t e,
-// either t e for a sum of the unit, option (t, e), box t, vec t and ptr t do, or
-// zero. Ask with first_written.
+// either t e for a sum of the unit, option (t, e), box t, vec t, ptr t and a loan
+// of a cell do, or zero. Ask with first_written.
 let first_within : bytes -> bytes -> u32 -> u32 :=
   | g b node -> match true with
     | _ when 0 < first_part b node          -> first_part b node
@@ -225,7 +225,26 @@ let first_within : bytes -> bytes -> u32 -> u32 :=
     | _ when 0 < option_inner g b node      -> option_inner g b node
     | _ when 0 < vec_inner g b node         -> vec_inner g b node
     | _ when 0 < pointed_inner g b node     -> pointed_inner g b node
-    | _                                     -> boxed_inner g b node
+    | _ when 0 < boxed_inner g b node       -> boxed_inner g b node
+    | _                                     -> lent_cell_inner g b node
+
+// The t of ref {r} (cell t) or ref (cell t). Keep the loan around the cell so
+// that a call borrows its record even before the type of t is known.
+let lent_cell_inner : bytes -> bytes -> u32 -> u32 :=
+  | g b node -> (
+    let head   := prelude_head g b node;
+    let target := match prelude_code b head = word_ref with
+      | true  -> lent_node b head (next_sibling b head)
+      | false -> 0;
+    match target with
+      | 0 -> 0
+      | _ -> (
+        let cell := prelude_head g b (unwrapped b target);
+        match cell_word b cell with
+          | true  -> lone_argument b cell
+          | false -> 0
+      )
+  )
 
 // The argument of the prelude's box, or zero.
 let boxed_inner : bytes -> bytes -> u32 -> u32 :=
