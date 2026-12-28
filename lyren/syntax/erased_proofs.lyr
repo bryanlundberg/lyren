@@ -1,0 +1,53 @@
+// Take the proofs out of a tree, behind proofs.lyr, for a tool that runs or writes the
+// program.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes)
+
+// Take every proof out of the tree, from this node on.
+let erase_proofs : bytes -> u32 -> u32 :=
+  | b node -> match node < load_word b 20 with
+    | false -> 0
+    | true  -> (
+      let _ := match node_kind b node with
+        | 14 -> (
+          let first := behind_proofs b (first_child b node);
+          let _     := store_word b (node + 12) first;
+          drop_proofs b first
+        )
+        | 7  -> drop_evidence b (plain_argument b (next_sibling b (first_child b node)))
+        | 6 when node_detail b node = 10 -> drop_domain b node (first_child b node)
+        | _                              -> 0;
+      erase_proofs b (node + 20)
+    )
+
+let behind_proofs : bytes -> u32 -> u32 :=
+  | b pattern -> match pattern with
+    | 0 -> 0
+    | _ -> match proof_claim b pattern with
+      | 0 -> pattern
+      | _ -> match later_sibling b pattern with
+        | 0 -> next_sibling b pattern
+        | _ -> behind_proofs b (later_sibling b pattern)
+
+let drop_proofs : bytes -> u32 -> u32 :=
+  | b pattern -> match pattern with
+    | 0 -> 0
+    | _ -> (
+      let next := behind_proofs b (next_sibling b pattern);
+      let _    := set_sibling b pattern next;
+      drop_proofs b (later_sibling b pattern)
+    )
+
+// {h @ 0 : p} -> t is t where the program runs. The parser made t before the arrow, so
+// t has no proof in it any more.
+let drop_domain : bytes -> u32 -> u32 -> u32 :=
+  | b arrow domain -> match proof_claim b domain with
+    | 0 -> 0
+    | _ -> (
+      let result := next_sibling b domain;
+      let _      := store_word b arrow (load_word b result);
+      let _      := store_word b (arrow + 4) (node_start b result);
+      let _      := store_word b (arrow + 8) (node_end   b result);
+      store_word b (arrow + 12) (first_child b result)
+    )

@@ -25,9 +25,10 @@ guard where the numbers say it already.
 | `at xs i` in a function with `{k @ 0 : i < n}` | Accepted: the caller asks for it itself. |
 | `at xs 4` | `rejected evidence` at the call. |
 
-[proofs.lyr](../syntax/proofs.lyr) says what a proof is in the tree and takes it out for
-the evaluator and the generator. [claims.lyr](claims.lyr) is the checker's part. The
-settling filter asks the [prover](../prove/README.md), see [evidence.lyr](evidence.lyr).
+[proofs.lyr](../syntax/proofs.lyr) says what a proof is in the tree, and
+[erased_proofs.lyr](../syntax/erased_proofs.lyr) takes it out for the evaluator and the
+generator. [claims.lyr](claims.lyr) is the checker's part. The settling filter asks the
+[prover](../prove/README.md), see [evidence.lyr](evidence.lyr).
 
 ## What a proposition says
 

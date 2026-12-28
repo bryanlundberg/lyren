@@ -1,0 +1,57 @@
+// The order in which a run evaluates the arguments of one call, behind argument_order.lyr.
+// The checker does not need it.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes, size)
+
+// Leave the live entries in acquisition order until every argument succeeds.
+// Move each input to the front of the remaining entries. The rest stay in
+// source order, so only earlier arguments in that suffix precede this one.
+let order_given : bytes -> bytes -> u32 -> u32 -> bytes -> u32 -> u32 -> u32 :=
+  | b memory argument start widths i count -> match i + 1 < count with
+    | false -> 0
+    | true  -> (
+      let next := next_sibling b argument;
+      let from := given_position b argument next start widths (i + 1) count;
+      let step := given_width widths i;
+      let _    := insert_given memory start from step;
+      order_given b memory next (start + step) widths (i + 1) count
+    )
+
+let given_position : bytes -> u32 -> u32 -> u32 -> bytes -> u32 -> u32 -> u32 :=
+  | b chosen argument start widths i count -> match i = count with
+    | true  -> start
+    | false -> (
+      let after := match given_before b argument chosen with
+        | true  -> start + given_width widths i
+        | false -> start;
+      given_position b chosen (next_sibling b argument) after widths (i + 1) count
+    )
+
+// The evaluator has one 16-byte binding per input. The generator records
+// the size in bytes of each input's unwind entries in declaration order.
+let given_width : bytes -> u32 -> u32 :=
+  | widths i -> match size widths with
+    | 0 -> 16
+    | _ -> load_word widths (i * 4)
+
+// Insert a new block into a row of hidden bindings or unwind entries. Each
+// word moves over the same gap, leaving both blocks in their original order.
+let insert_given : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | memory to from size -> match true with
+    | _ when to = from -> 0
+    | _ when size = 0  -> 0
+    | _ -> (
+      let word := load_word memory from;
+      let _    := shift_given memory from to;
+      let _    := store_word memory to word;
+      insert_given memory (to + 4) (from + 4) (size - 4)
+    )
+
+let shift_given : bytes -> u32 -> u32 -> u32 :=
+  | memory end start -> match start < end with
+    | false -> 0
+    | true  -> (
+      let _ := store_word memory end (load_word memory (end - 4));
+      shift_given memory (end - 4) start
+    )
