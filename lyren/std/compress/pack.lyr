@@ -1,0 +1,174 @@
+// env.std.compress.pack: bytes as a DEFLATE stream of RFC 1951, which deflate.lyr
+// unpacks. The stream is one block with the fixed codes of the format, so it needs no
+// table of its own. A run of three bytes or more that stood up to 32,768 bytes before
+// becomes a length and a distance. See README.md.
+//
+// The bits of a stream go into bytes from the lowest bit on. A code goes in with its
+// highest bit first, and the bits behind a code with their lowest first. The bits that
+// do not fill a byte yet wait in the first of two numbers, and the second says how many
+// they are.
+let env.core.(
+  array.(array, slice, vec),
+  bool.(false, true),
+  effect.(fail, state),
+  failure.(oom),
+  mem.(alloc, mut, stack),
+  num.(u8, u32, u64),
+  result.(err, ok),
+  text.(bytes),
+)
+
+// Put the stream of some bytes behind the bytes of a vec.
+let {pub} stream : mut {r} (vec u8) -> bytes -> () / alloc, fail oom, state r :=
+  | xs data -> (
+    let heads := mut (stack.array u32 4096);
+    let held  := mut (stack.array u64 2);
+    // The last block, with the fixed codes.
+    put 3 3 held xs;
+    scan (slice.len data) 0 data heads held xs;
+    // The end of the block, and zeros up to a whole byte.
+    put 0 14 held xs
+  )
+
+// From a place on: a copy if the three bytes there stood before, or else the byte.
+// Each step takes a byte at least, so the number of bytes bounds the steps.
+let scan :
+  u32 -> u32 -> bytes -> mut {h} (array u32 4096) -> mut {w} (array u64 2) ->
+    mut {r} (vec u8) -> () / alloc, fail oom, state h, state r, state w :=
+  | left at data heads held xs when 0 < left ∧ at < slice.len data -> (
+    let count := found at data heads;
+    match count with
+      | 0 -> (
+        literal (u32 data[at]) held xs;
+        scan (left - 1) (at + 1) data heads held xs
+      )
+      | _ -> (
+        copy (count & 511) (count >> 9) held xs;
+        scan (left - 1) (at + (count & 511)) data heads held xs
+      )
+  )
+  | _ _ _ _ _ _ -> ()
+
+// The length of a copy for the bytes at a place, and the distance in the bits from the
+// ninth on, or 0 for none. The table keeps the last place of three bytes with the same
+// hash, and 1 more than it, so that 0 says that there was none.
+let found : u32 -> bytes -> mut {h} (array u32 4096) -> u32 / state h :=
+  | at data heads when at < 4294967040 ∧ at + 2 < slice.len data -> (
+    let key := hash (u32 data[at]) (u32 data[at + 1]) (u32 data[at + 2]);
+    match key < 4096 with
+      | false -> 0
+      | true  -> (
+        let before := heads[key];
+        heads[key] := at + 1;
+        near before at data
+      )
+  )
+  | _ _ _ -> 0
+
+let near : u32 -> u32 -> bytes -> u32 :=
+  | 0 _ _ -> 0
+  | before at data when before ≤ at ∧ at - (before - 1) ≤ 32768 -> (
+    let from := before - 1;
+    let back := at - from;
+    match same from at 0 data with
+      | n when 3 ≤ n -> (n | (back << 9))
+      | _            -> 0
+  )
+  | _ _ _ -> 0
+
+let hash : u32 -> u32 -> u32 -> u32 :=
+  | a b c -> ((a << 8) ^ (b << 4) ^ c) & 4095
+
+// How many bytes from two places on are the same, up to 258 and to the end.
+let same : u32 -> u32 -> u32 -> bytes -> u32 :=
+  | b at n data
+    when n < 258 ∧ b < at ∧ at < slice.len data ∧ n < slice.len data - at -> (
+      match data[b + n] with
+        | x when x = data[at + n] -> same b at (n + 1) data
+        | _                       -> n
+    )
+  | _ _ n _ -> n
+
+// A byte has a code of 8 bits below 144 and one of 9 bits from there on.
+let literal :
+  u32 -> mut {w} (array u64 2) -> mut {r} (vec u8) ->
+    () / alloc, fail oom, state r, state w :=
+  | byte held xs when byte < 144 -> put (turned (48  + byte) 8 0) 8 held xs
+  | byte held xs                 -> put (turned (256 + byte) 9 0) 9 held xs
+
+// A length from 3 to 258 and a distance from 1 to 32,768. Each has a code for its
+// range, and behind it the bits that say where in the range it is.
+let copy :
+  u32 -> u32 -> mut {w} (array u64 2) -> mut {r} (vec u8) ->
+    () / alloc, fail oom, state r, state w :=
+  | count back held xs -> (
+    let wide   := length_bits (count - 3);
+    let symbol := length_symbol (count - 3) wide;
+    match symbol < 24 with
+      | true  -> put (turned symbol 7 0) 7 held xs
+      | false -> put (turned (168 + symbol) 8 0) 8 held xs;
+    put (low (count - 3) wide) wide held xs;
+    let far := distance_bits (back - 1);
+    put (turned (distance_symbol (back - 1) far) 5 0) 5 held xs;
+    put (low (back - 1) far) far held xs
+  )
+
+// How many bits stand behind the symbol of a length less 3. The greatest length has a
+// symbol of its own.
+let length_bits : u32 -> u32 :=
+  | 255          -> 0
+  | l when l < 8 -> 0
+  | l            -> width l 0 - 3
+
+// The symbol less 256.
+let length_symbol : u32 -> u32 -> u32 :=
+  | 255 _          -> 29
+  | l _ when l < 8 -> 1 + l
+  | l wide         -> 1 + 4 * wide + (l >> (wide & 7))
+
+// How many bits stand behind the code of a distance less 1.
+let distance_bits : u32 -> u32 :=
+  | d when d < 4 -> 0
+  | d            -> width d 0 - 2
+
+let distance_symbol : u32 -> u32 -> u32 :=
+  | d _ when d < 4 -> d
+  | d wide         -> 2 * wide + (d >> (wide & 15))
+
+// The lowest bits of a number, so many of them.
+let low : u32 -> u32 -> u32 :=
+  | x wide -> x - ((x >> (wide & 15)) << (wide & 15))
+
+// How many bits a number has.
+let width : u32 -> u32 -> u32 :=
+  | 0 n -> n
+  | x n -> width (x >> 1) (n + 1)
+
+// The lowest bits of a code in the other order.
+let turned : u32 -> u32 -> u32 -> u32 :=
+  | _ 0 made       -> made
+  | code left made -> turned (code >> 1) (left - 1) ((made << 1) | (code & 1))
+
+// Add some bits behind those that wait, and give each whole byte to the vec. At most
+// 13 bits come at once and fewer than 8 wait, so two bytes leave at most.
+let put :
+  u32 -> u32 -> mut {w} (array u64 2) -> mut {r} (vec u8) ->
+    () / alloc, fail oom, state r, state w :=
+  | bits count held xs -> (
+    held[0] := held[0] | (u64 bits << (held[1] & 63));
+    held[1] := held[1] + u64 count;
+    given held xs;
+    given held xs
+  )
+
+let given :
+  mut {w} (array u64 2) -> mut {r} (vec u8) -> () / alloc, fail oom, state r, state w :=
+  | held xs -> match 8 ≤ held[1] with
+    | true  -> (
+      match vec.push (u8 (held[0] & 255)) xs with
+        | ok _  -> ()
+        | err _ -> fail (oom ());
+      held[0] := held[0] >> 8;
+      held[1] := held[1] - 8;
+    )
+    | false -> ()

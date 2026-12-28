@@ -1,0 +1,188 @@
+// What env.std.compress.pack writes. Each stream is unpacked again by deflate.lyr, and
+// the sizes and sums of the streams are those of streams that zlib 1.2.12 unpacked to
+// the same data, by way of Python.
+let env.core.(
+  arith.(mod),
+  array.(slice, vec),
+  effect.(attempt, diverge, fail, state),
+  failure.(oom),
+  mem.(alloc, arena, mut),
+  num.(u8, u32),
+  result.(err, ok),
+  text.(bytes, str, string),
+)
+let env.std.(
+  checksum.crc32, compress.deflate,
+  compress.deflate.(cut, damaged, flaw, too_large),
+  compress.pack, encoding.hex,
+  encoding.hex.(lower),
+  testing.(expect, it, missed, suite),
+  vec,
+)
+
+let main :=
+  | () -> with suite
+    with it "writes one block with the fixed codes"
+      written ""  "0300"
+      written "a" "4b0400"
+      written "a rose is a rose is a rose" "4b5428ca2f4e55c82c5640670100"
+      written "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" "4b24030000"
+    with it "puts the stream behind what the vec has"
+      expect (behind "0102" "a") "01024b0400"
+    with it "gives a text back"
+      whole (bytes "ab")
+      whole (bytes "abc")
+      whole (bytes "abcabc")
+      whole (bytes "ababababab")
+      whole (bytes "abcabcabcabcabcabcabcabcabcabc")
+      whole (bytes "a rose is a rose is a rose")
+      whole (bytes "日本語と日本語と日本語")
+    with it "gives a row of each length up to 300 back"
+      rows 300 0
+      rows 300 255
+    with it "gives each byte back, alone and in a row of three"
+      each 256
+    with it "packs bytes of a rule, of 2, 4, 16 and 256 values"
+      ruled 5000 1   "2377 1363661900"
+      ruled 5000 3   "3271 1447369533"
+      ruled 5000 15  "4528 123973816"
+      ruled 5000 255 "5272 4229655566"
+    with it "copies three bytes that stood up to 32,768 bytes before"
+      far 0     "6 516451471"
+      far 1     "7 1212335999"
+      far 254   "10 374511608"
+      far 255   "10 336903867"
+      far 256   "10 3542084218"
+      far 1021  "18 4163270121"
+      far 4093  "48 854368852"
+      far 6142  "68 2810403689"
+      far 8189  "88 2538975420"
+      far 12285 "128 1061082533"
+      far 16381 "168 3809752212"
+      far 24573 "248 2515434400"
+      far 32764 "326 1411736537"
+      far 32765 "326 813640569"
+    with it "copies none that stood one byte further"
+      far 32766 "326 4112219198"
+
+let written : str -> str -> () / alloc, fail oom, missed :=
+  | text wanted -> expect (behind "" text) "${wanted}"
+
+// The bytes of a vec that had some bytes and got the stream of a text.
+let behind : str -> str -> string / alloc, fail oom :=
+  | before text -> (
+    let room := arena 1000;
+    let xs   := mut (vec.empty_in room ());
+    match with (attempt hex.problem) (hex.into xs before) with
+      | ok () -> ()
+      | err _ -> fail (oom ());
+    pack.stream xs (str.bytes text);
+    hex.encode lower (vec.view xs)
+  )
+
+// The size and the sum of what deflate.lyr unpacks from the stream of some bytes are
+// those of the bytes.
+let whole : bytes -> () / alloc, fail oom, missed :=
+  | data -> expect (back data) "${slice.len data} ${crc32.of data}"
+
+let back : bytes -> string / alloc, fail oom :=
+  | data -> (
+    let room   := arena 400000;
+    let packed := mut (vec.empty_in room ());
+    pack.stream packed data;
+    let xs := mut (vec.empty_in room ());
+    match with (attempt flaw) (deflate.into 100000 xs (vec.view packed)) with
+      | ok ()   -> "${vec.len xs} ${crc32.of (vec.view xs)}"
+      | err why -> told why
+  )
+
+let told : flaw -> string :=
+  | cut        -> "cut"
+  | damaged at -> "damaged ${at}"
+  | too_large  -> "too large"
+
+// Each shorter row of one value, from so many bytes down to one.
+let rows : u32 -> u8 -> () / alloc, fail oom, state, diverge, missed :=
+  | count value -> (
+    let room := arena 4000;
+    let xs   := mut (vec.empty_in room ());
+    vec.fill value count xs;
+    shorter count (vec.view xs)
+  )
+
+let shorter : u32 -> bytes -> () / alloc, fail oom, missed :=
+  | count data when 0 < count ∧ count ≤ slice.len data -> (
+    whole data[0..count];
+    shorter (count - 1) data
+  )
+  | _ _ -> ()
+
+let each : u32 -> () / alloc, fail oom, missed :=
+  | above -> (
+    let room := arena 1000;
+    let xs   := mut (vec.empty_in room ());
+    values above xs
+  )
+
+let values : u32 -> mut {r} (vec u8) -> () / alloc, fail oom, state r, missed :=
+  | 0 _ -> ()
+  | above xs -> (
+    let byte := u8 ((above - 1) & 255);
+    vec.truncate 0 xs;
+    keep byte xs;
+    whole (vec.view xs);
+    keep byte xs;
+    keep byte xs;
+    whole (vec.view xs);
+    values (above - 1) xs
+  )
+
+let keep : u8 -> mut {r} (vec u8) -> () / alloc, fail oom, state r :=
+  | byte xs -> match vec.push byte xs with
+    | ok _  -> ()
+    | err _ -> fail (oom ())
+
+// So many bytes of the rule x -> 75 x + 74 modulo 65,537 from 1 on, of which the bits
+// of a mask stay.
+let ruled : u32 -> u32 -> str -> () / alloc, fail oom, missed :=
+  | count mask wanted -> (
+    let room := arena 40000;
+    let xs   := mut (vec.empty_in room ());
+    rule count mask 1 xs;
+    whole (vec.view xs);
+    expect (sized (vec.view xs)) "${wanted}"
+  )
+
+let rule : u32 -> u32 -> u32 -> mut {r} (vec u8) -> () / alloc, fail oom, state r :=
+  | 0 _ _ _ -> ()
+  | left mask x xs -> (
+    keep (u8 (x & mask & 255)) xs;
+    rule (left - 1) mask (mod (x * 75 + 74) 65537) xs
+  )
+
+// abc, so many z, and abc again. The z fill one place of the table, so the place of
+// the first abc stays.
+let far : u32 -> str -> () / alloc, fail oom, state, diverge, missed :=
+  | between wanted -> (
+    let room := arena 140000;
+    let xs   := mut (vec.empty_in room ());
+    let z : u8 := 122;
+    keep 97 xs;
+    keep 98 xs;
+    keep 99 xs;
+    vec.fill z between xs;
+    keep 97 xs;
+    keep 98 xs;
+    keep 99 xs;
+    whole (vec.view xs);
+    expect (sized (vec.view xs)) "${wanted}"
+  )
+
+// The size and the sum of the stream of some bytes.
+let sized : bytes -> string / alloc, fail oom :=
+  | data -> (
+    let room   := arena 100000;
+    let packed := mut (vec.empty_in room ());
+    pack.stream packed data;
+    "${vec.len packed} ${crc32.of (vec.view packed)}"
+  )
