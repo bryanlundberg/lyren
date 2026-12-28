@@ -34,6 +34,7 @@ Each of these changes to the writer made the suite fail:
 | Leave the last numeral of a `u1` in place of `_` | `last_numeral` |
 | Give the name of the second truth value nothing | `named_truth` |
 | Write a product of one part | `product_of_one` |
+| Leave the name of a record to the type around it | `record_of_a_written_type` |
 | Accept every effect | `log_requested` |
 | Divide signed numbers | `signed_division` |
 | Leave out the clauses of `new t with` | `several_clauses` |
