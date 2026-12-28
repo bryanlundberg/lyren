@@ -61,10 +61,12 @@ let blocks : bytes -> u32 -> u32 -> bool -> bool :=
 
 let switch : bytes -> u32 -> u32 -> bool -> bool :=
   | b n last moved -> (
-    let list  := flow.start b n;
-    let first := flow.first_value b n + cells.load b list;
-    let (from, v, stop) := before b (code.after_list b list) first last 0 0;
-    match is_apart b from v stop (cells.load b (last + 2)) with
+    let list    := flow.start b n;
+    let first   := flow.first_value b n + cells.load b list;
+    let subject := cells.load b (last + 2);
+    let (from, v, stop) :=
+      before b (code.after_list b list) first last subject 0 0;
+    match is_apart b from v stop subject with
       | false -> moved
       | true  -> (
         let _ := match moved with
@@ -76,7 +78,7 @@ let switch : bytes -> u32 -> u32 -> bool -> bool :=
       )
   )
 
-// Whether the switch reads a comparison of two words that has literals behind it.
+// Whether the switch reads a comparison of two words that has movable values behind it.
 let is_apart : bytes -> u32 -> u32 -> u32 -> u32 -> bool :=
   | b from v stop subject -> match from with
     | 0 -> false
@@ -92,14 +94,39 @@ let {pub} forget : bytes -> u32 :=
     cells.clear b (renamed 0) (renamed count)
   )
 
-// The place of the last instruction that is no literal, or 0 if there is none, the
-// number of its value, and the number behind the values of the block.
-let before : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> (u32, u32, u32) :=
-  | b at v stop from own -> match at with
-    | _ when at = stop -> (from, own, v)
-    | _ -> match code.is_literal b at with
-      | true  -> before b (code.after b at) (v + 1) stop from own
-      | false -> before b (code.after b at) (v + code.defined b at) stop at v
+// Find `subject` if it is a comparison in this block and every instruction behind it
+// computes one value without trapping and without reading `subject`.
+let before : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> (u32, u32, u32) :=
+  | b at v stop subject from own -> match at with
+    | _ when at = stop   -> (from, own, v)
+    | _ when v = subject ->
+      before b (code.after b at) (v + code.defined b at) stop subject at v
+    | _ when from = 0    ->
+      before b (code.after b at) (v + code.defined b at) stop subject 0 0
+    | _ -> match can_pass b at subject with
+      | true  -> before b (code.after b at) (v + 1) stop subject from own
+      | false ->
+        before b (code.after b at) (v + code.defined b at) stop subject 0 0
+
+// Whether an instruction behind `subject` computes one value without trapping or
+// reading `subject`.
+let can_pass : bytes -> u32 -> u32 -> bool :=
+  | b at subject -> match code.form b at with
+    | words.literal -> true
+    | words.pair    -> pure_pair b at subject
+    | words.single  -> match cells.load b (at + 2) = subject with
+      | true  -> false
+      | false -> true
+    | _             -> false
+
+let pure_pair : bytes -> u32 -> u32 -> bool :=
+  | b at subject -> match code.operation b at - 4 < 4 with
+    | true  -> false
+    | false -> match cells.load b (at + 2) = subject with
+      | true  -> false
+      | false -> match cells.load b (at + 4) = subject with
+        | true  -> false
+        | false -> true
 
 // Put the comparison at `from`, which has three cells, behind the literals up to the
 // ending at `stop`.
