@@ -17,10 +17,30 @@ let starts_empty : bytes -> u32 -> bool :=
 
 let begin_empty : bytes -> u32 -> u32 :=
   | e index -> (
-    let place := elaborate_open + index + 1;
-    let _     := put (e, place, with_flag (get (e, place)) place_unfilled);
-    mark_taken e index
+    let place  := elaborate_open + index + 1;
+    let _      := put (e, place, with_flag (get (e, place)) place_unfilled);
+    let _      := mark_taken e index;
+    let fields := fields_of e (resolve e (binding_type e index));
+    let count  := parts_before e fields 0 0;
+    match count with
+      | 0 -> 0
+      | _ when parted_limit < count -> 0
+      | _ -> (
+        let _ := own_rows e index;
+        empty_fields e index count 0 0
+      )
   )
+
+// Reserve the same rows as moves of the individual fields would. Each write
+// restores its own span, and a join keeps the fields absent on either path.
+let empty_fields : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | e index count i mask -> match i with
+    | _ when i = count -> put (e, parted_marks + index, mask)
+    | _ -> (
+      let part := part_numbers whole_place i count;
+      let bit  := parted_bit e index part 0 1;
+      empty_fields e index count (i + 1) (with_flag mask bit)
+    )
 
 // Whether a node is mem.uninit of the prelude. A local or a declaration takes the name
 // mem.
@@ -69,8 +89,8 @@ let known_layout : bytes -> u32 -> bool :=
     | _ when holds_kind e ty type_refined   -> false
     | _                                     -> loan_free e ty
 
-// Whether a write names a part of a local that has no value at all. Chapter 26 lets the
-// parts come one by one, which needs a record of each, so this waits.
+// A first write to a part needs a separate row for every field. Other shapes
+// and records with too many fields still need a whole first value.
 let fills_first_part : bytes -> bytes -> u32 -> bool :=
   | b e place -> (
     let root  := projected_place b e place;
