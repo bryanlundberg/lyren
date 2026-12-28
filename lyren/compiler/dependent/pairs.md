@@ -71,16 +71,17 @@ The checker reports `At component 17, expected usage, found nat.` when
 the parameter ends in `usage` and the argument ends in `nat`.
 
 [The diagnostic](display_rows.lyr) counts from one along the right side
-of the pair. It compares the saved labels and primitive types (`nat`,
-`usage`, `u32` and `bool`) without running conversion again. After sixteen
-matching fields, a parameter ending in `m : nat, usage` and an argument
-ending in `n : nat, nat` give `At component 17, expected m : nat, found n : nat.`
-If both labels are `n`, the first difference is the type at component 18.
-The same rule applies to a missing label or a change to the last label.
-The printer keeps both previews if the difference is visible or it cannot
-establish that the preceding fields agree. The
-[tests](../../../tests/compiler/evidence/rows.lyr) cover both an argument
-(E37) and a declared result (E38).
+of the pair. It compares the saved labels, the primitive types (`nat`,
+`usage`, `u32` and `bool`) and the forms of the other types without running
+conversion again. After sixteen matching fields, a parameter ending in
+`m : nat, usage` and an argument ending in `n : nat, nat` give
+`At component 17, expected m : nat, found n : nat.` If both labels are `n`,
+the first difference is the type at component 18. The same rule applies to
+a missing label or a change to the last label. A pair type that goes on
+where the other one ends differs at that component. The printer keeps both
+previews if the difference is visible or it cannot establish that the
+preceding fields agree. The [tests](../../../tests/compiler/evidence/rows.lyr)
+cover both an argument (E37) and a declared result (E38).
 
 ## Structures
 
