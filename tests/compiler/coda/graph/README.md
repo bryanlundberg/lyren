@@ -136,7 +136,7 @@ the steps of `compile`.
 | [effects](modules/effects.json) | Input, output, units and nested calls |
 | [room](modules/room.json) | What is left of the room for frames |
 | [sends](modules/sends.json) | Bytes for a stream from each end of the memory, behind waiting output and in the middle of units, and a run that ends with a status |
-| [flat](modules/flat.json), [held_places](modules/held_places.json), [held_atomics](modules/held_atomics.json), [held_vectors](modules/held_vectors.json) | Accesses of two and eight bytes, `copy` and `fill` at each end of the memory, over each other and between other actions; plus accesses of each width at the last literal that an instruction of aarch64 can hold and at the next one, where one side reads through a register what the other one wrote |
+| [flat](modules/flat.json) | Accesses of two and eight bytes, `copy` and `fill` at each end of the memory, over each other and between other actions |
 | [data](modules/data.json) | Start data at both ends of the memory, two segments that touch, and the zeros around them |
 | [scattered](modules/scattered.coda) | Segments a few bytes apart, on both sides of the distance at which [programs](../../../../coda/system/README.md#start-data) copy them apart, over the end of a page and at the end of the memory |
 | [unread](modules/unread.coda) | Start data in a module without a load |

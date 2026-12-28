@@ -320,8 +320,7 @@ before it loads or stores, unless something before it
 [says that it is inside](../../machine/README.md#accesses-that-are-inside). A word adds 3 to the address first, in 64 bits, so
 the sum cannot start again at zero. The instruction holds the size of up to 255
 pages. For a larger memory the size is in x17, less 3 for a word. An address that
-is a literal is compared when the code is written, and the access holds it if it is a multiple
-of its width and below 4,096 times that. A `check` right behind its comparison only needs the
+is a literal is compared when the code is written. A `check` right behind its comparison only needs the
 flags.
 
 [streams.lyr](streams.lyr) has a routine that takes one byte of the input and
