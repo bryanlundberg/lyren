@@ -171,21 +171,27 @@ let elaborate_awaiting : bytes -> bytes -> u32 -> u32 -> (u32, u32) :=
       | _ when 0 < written        -> true
       | _ when elaborate_failed e -> true
       | _                         -> unify e (declaration_type e index) found;
-    match waits_in b e value at name with
+    match waits_in b e value at name found with
       | false -> (kind, told_inputs b e (unwrapped b value) found)
       | true  -> generalized b e index (kind, found)
   )
 
 // Whether the input that waits at the offset, counted from one, belongs to the first
-// clause of the value, and a letter may stand for its type.
-let waits_in : bytes -> bytes -> u32 -> u32 -> u32 -> bool :=
-  | b e value at name -> match true with
-    | _ when elaborate_failed e          -> false
-    | _ when at < node_start b value + 1 -> false
-    | _ when node_end b value < at       -> false
-    | _ when 0 < load_word e untold_open -> false
-    | _ when opposite (leaves_letter e (load_word e untold_type)) -> false
-    | _ -> clause_around b e name (name + 20) = first_child b (unwrapped b value)
+// clause of the value, and a letter may stand for its type or, where no number waits,
+// for that of another input of the clause, see free_input.
+let waits_in : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> bool :=
+  | b e value at name found -> (
+    let clause := first_child b (unwrapped b value);
+    match true with
+      | _ when elaborate_failed e          -> false
+      | _ when at < node_start b value + 1 -> false
+      | _ when node_end b value < at       -> false
+      | _ when 0 < load_word e untold_open -> false
+      | _ when opposite (clause_around b e name (name + 20) = clause) -> false
+      | _ when leaves_letter e (load_word e untold_type)              -> true
+      | _ when holds_numeral e found -> false
+      | _ -> free_input b e (first_child b (first_child b clause)) found
+  )
 
 // A declaration whose inputs stay free gets type parameters for them, see letters.lyr,
 // or the verdict.
@@ -226,21 +232,6 @@ let open_arrows : bytes -> bytes -> u32 -> u32 -> u32 :=
       let codomain := open_arrows b e (next_sibling b pattern) at;
       new_type e type_arrow (fresh_meta e at) codomain 0 at
     )
-
-// Whether a part of a type may be any type, and not only one of numbers.
-let leaves_letter : bytes -> u32 -> bool :=
-  | e ty -> (
-    let t    := resolve e ty;
-    let kind := type_kind e t;
-    match true with
-      | _ when t = 0            -> false
-      | _ when kind = type_meta -> true
-      | _ when opposite (holds_part kind) -> false
-      | _ when opposite (branch e 0)      -> false
-      | _ when ascended e (leaves_letter e (type_first e t)) -> true
-      | _ when holds_second kind -> leaves_letter e (type_second e t)
-      | _                        -> false
-  )
 
 // The numerals of a declaration take their types where it ends, but a call of the
 // function may still tell the type of an input that waits.

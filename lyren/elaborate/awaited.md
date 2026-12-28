@@ -97,7 +97,12 @@ gives, or else of the first input whose type holds it. So
 `let compose := | f g x -> f (g x)` is `(g -> f) -> (x -> g) -> x -> f`.
 In `let second := | (x, y) -> y` the two names give separate parameters, so the
 [same stage](../.x/tests/inference/pipelines/inputs.lyr) can take a different pair
-at each call. A product is still one input.
+at each call. A product is still one input. An input that the body proves keeps its
+type beside one that stays free: for `limit : u32`, `let left := | n m -> n + limit` is
+`u32 -> m -> u32`, so `(left 1 true, left 2 "b")` is `(8, 9)`, and
+`let app := | n f -> f (n + limit)` is `u32 -> (u32 -> f) -> f`, see
+[INF.NAME.188–195](../.x/tests/inference/names/inferred.lyr). Where a number waits, as in
+`| n m -> n * 2`, the free one waits with it.
 
 What the body asked of an unknown goes to its parameter: `| x -> (x, x)` copies, so by
 [copied.lyr](copied.lyr) no use may put an owner there, and while the body is read
