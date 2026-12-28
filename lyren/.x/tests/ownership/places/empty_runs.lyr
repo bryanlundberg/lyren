@@ -1,0 +1,295 @@
+// MEM.PLACE - 26, Initially empty places: what fills one and what ends with it. The uses
+// that come too early stand in empty_uses.lyr.
+
+// The first write fills the place, and the next one replaces what is there.
+let later_writes := (
+  id := "MEM.PLACE.150",
+  source := raw """
+    let main :=
+      | () -> (
+        let x : u32 := mut mem.uninit;
+        x := 7;
+        x := x + 1;
+        let y := x;
+        x := 1;
+        (x, y)
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (
+    status := pass,
+    value := "(1, 8)",
+    native := pass,
+  ),
+)
+
+// A full place is lent as any other one.
+let lent_when_full := (
+  id := "MEM.PLACE.151",
+  source := raw """
+    let bump : mut u32 -> u32 / state :=
+      | m -> (
+        m := m + 5;
+        m + 0
+      )
+
+    let main :=
+      | () -> (
+        let x : u32 := mut mem.uninit;
+        x := 2;
+        bump x
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (
+    status := pass,
+    value := "7",
+    native := pass,
+  ),
+)
+
+// Each path fills the place with its own value.
+let each_arm := (
+  id := "MEM.PLACE.152",
+  source := raw """
+    let f : u32 -> u32 / state :=
+      | n -> (
+        let x : u32 := mut mem.uninit;
+        match n with
+          | 0 -> (
+            x := 2;
+          )
+          | _ -> (
+            x := 3;
+          );
+        x + 0
+      )
+
+    let main :=
+      | () -> f 0 * 100 + f 1
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (
+    status := pass,
+    value := "203",
+    native := pass,
+  ),
+)
+
+// A path that leaves does not have to fill it.
+let arm_leaves := (
+  id := "MEM.PLACE.153",
+  source := raw """
+    let f : u32 -> u32 / fail u8, state :=
+      | n -> (
+        let x : u32 := mut mem.uninit;
+        match n with
+          | 0 -> (
+            x := 2;
+          )
+          | _ -> fail (u8 1);
+        x + 0
+      )
+
+    let main :=
+      | () -> (with (attempt u8) (f 0), with (attempt u8) (f 1))
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (
+    status := pass,
+    value := "(ok 2, err 1)",
+    native := pass,
+  ),
+)
+
+// The first write drops nothing, and the place ends with the box.
+let first_owner := (
+  id := "MEM.PLACE.154",
+  source := raw """
+    let main :=
+      | () -> (
+        let b : box u32 := mut mem.uninit;
+        b := box 4;
+        match b with
+          | (box n) -> n
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (
+    status := pass,
+    value := "4",
+    drops := ("main",),
+    destroys := ("box",),
+    native := pass,
+  ),
+)
+
+// The second write drops the first box.
+let next_owner := (
+  id := "MEM.PLACE.155",
+  source := raw """
+    let main :=
+      | () -> (
+        let b : box u32 := mut mem.uninit;
+        b := box 4;
+        b := box 5;
+        match b with
+          | (box n) -> n
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (
+    status := pass,
+    value := "5",
+    drops := ("main", "main"),
+    destroys := ("box", "box"),
+    native := pass,
+  ),
+)
+
+// An empty place has nothing to drop.
+let never_full := (
+  id := "MEM.PLACE.156",
+  source := raw """
+    let main :=
+      | () -> (
+        let b : box u32 := mut mem.uninit;
+        u32 3
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (
+    status := pass,
+    value := "3",
+    drops := (),
+    native := pass,
+  ),
+)
+
+// Only the path that filled the place has a box to drop at the end.
+let full_on_a_path := (
+  id := "MEM.PLACE.157",
+  source := raw """
+    let f : u32 -> u32 / alloc, fail oom, state :=
+      | n -> (
+        let b : box u32 := mut mem.uninit;
+        match n with
+          | 0 -> (
+            b := box 4;
+          )
+          | _ -> ();
+        n + 1
+      )
+
+    let main :=
+      | () -> f 0 * 100 + f 1
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (
+    status := pass,
+    value := "102",
+    drops := ("f",),
+    destroys := ("box",),
+    native := pass,
+  ),
+)
+
+// A failure of the initializer finds the place empty, so nothing drops.
+let failed_first_write := (
+  id := "MEM.PLACE.158",
+  source := raw """
+    let get : u32 -> box u32 / alloc, fail oom, fail u8 :=
+      | 0 -> box 1
+      | _ -> fail (u8 1)
+
+    let f : u32 -> u32 / alloc, fail oom, fail u8, state :=
+      | n -> (
+        let b : box u32 := mut mem.uninit;
+        b := get n;
+        n
+      )
+
+    let main :=
+      | () -> match (with (attempt u8) (f 1)) with
+        | ok v  -> v
+        | err _ -> 77
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (
+    status := pass,
+    value := "77",
+    drops := (),
+    native := pass,
+  ),
+)
+
+// A place that was filled and moved away is an empty one again.
+let filled_again := (
+  id := "MEM.PLACE.159",
+  source := raw """
+    let handle := new u32
+
+    let eat : handle -> u32 :=
+      | (handle n) -> n
+
+    let f : u32 -> u32 / state :=
+      | n -> (
+        let h : handle := mut mem.uninit;
+        h := handle 3;
+        let a := eat h;
+        h := handle (n + 5);
+        a * 10 + eat h
+      )
+
+    let main :=
+      | () -> f 0 * 100 + f 1
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (
+    status := pass,
+    value := "3536",
+    drops := ("eat", "eat", "eat", "eat"),
+    destroys := ("handle", "handle", "handle", "handle"),
+    native := pass,
+  ),
+)

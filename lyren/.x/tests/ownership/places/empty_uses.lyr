@@ -1,0 +1,282 @@
+// MEM.PLACE - 26, Initially empty places: a use that may come before the first write. The
+// place counts as one whose value moved away, so each rule of those holds here too.
+
+// The right side runs before the write.
+let own_value := (
+  id := "MEM.PLACE.171",
+  source := raw """
+    let main :=
+      | () -> (
+        let x : u32 := mut mem.uninit;
+        x := x + 1;
+        x
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := uninitialized,
+    at := (line := 4, text := "x + 1"),
+    message := "The place may still be empty.",
+  ),
+)
+
+let read_by_loan := (
+  id := "MEM.PLACE.172",
+  source := raw """
+    let get : ref u32 -> u32 :=
+      | m -> m + 0
+
+    let main :=
+      | () -> (
+        let x : u32 := mut mem.uninit;
+        get x
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := uninitialized,
+    at := (line := 7, text := "x"),
+    message := "The place may still be empty.",
+  ),
+)
+
+let opened := (
+  id := "MEM.PLACE.173",
+  source := raw """
+    let main :=
+      | () -> (
+        let b : box u32 := mut mem.uninit;
+        match b with
+          | (box n) -> n
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := uninitialized,
+    at := (line := 4, text := "b"),
+    message := "The place may still be empty.",
+  ),
+)
+
+// mem.replace would give back a value that is not there.
+let replaced := (
+  id := "MEM.PLACE.174",
+  source := raw """
+    let main :=
+      | () -> (
+        let b : box u32 := mut mem.uninit;
+        let c := mem.replace b (box 1);
+        match c with
+          | (box n) -> n
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := uninitialized,
+    at := (line := 4, text := "b (box 1)"),
+    message := "The place may still be empty.",
+  ),
+)
+
+let swapped := (
+  id := "MEM.PLACE.175",
+  source := raw """
+    let main :=
+      | () -> (
+        let x : u32 := mut mem.uninit;
+        let y : u32 := mut 4;
+        mem.swap x y;
+        x
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := uninitialized,
+    at := (line := 5, text := "x y"),
+    message := "The place may still be empty.",
+  ),
+)
+
+// A function value takes the place where it is made, not where it runs.
+let captured := (
+  id := "MEM.PLACE.176",
+  source := raw """
+    let main :=
+      | () -> (
+        let x : u32 := mut mem.uninit;
+        let add :=
+          | () -> x + 1;
+        x := 1;
+        add ()
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := uninitialized,
+    at := (line := 5, text := "x + 1"),
+    message := "The place may still be empty.",
+  ),
+)
+
+let in_future := (
+  id := "MEM.PLACE.177",
+  source := raw """
+    let main :=
+      | () -> (
+        let x : u32 := mut mem.uninit;
+        let later := future (x + 1);
+        x := 1;
+        later.await
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := uninitialized,
+    at := (line := 4, text := "x + 1"),
+    message := "The place may still be empty.",
+  ),
+)
+
+// The step may fail before the write.
+let after_attempt := (
+  id := "MEM.PLACE.178",
+  source := raw """
+    let step : u32 -> u32 / fail u8 :=
+      | 0 -> 1
+      | _ -> fail (u8 1)
+
+    let f : u32 -> u32 / state :=
+      | n -> (
+        let x : u32 := mut mem.uninit;
+        let r := with (attempt u8) (
+          x := step n;
+          u32 1
+        );
+        x + 0
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := uninitialized,
+    at := (line := 12, text := "x + 0"),
+    message := "The place may still be empty.",
+  ),
+)
+
+let moved_away := (
+  id := "MEM.PLACE.179",
+  source := raw """
+    let handle := new u32
+
+    let eat : handle -> u32 :=
+      | (handle n) -> n
+
+    let main :=
+      | () -> (
+        let h : handle := mut mem.uninit;
+        h := handle 3;
+        let a := eat h;
+        a + eat h
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := uninitialized,
+    at := (line := 11, text := "h"),
+    message := "The place may still be empty.",
+  ),
+)
+
+let one_field := (
+  id := "MEM.PLACE.180",
+  source := raw """
+    let point := (
+      x : u32,
+      y : u32
+    )
+
+    let main :=
+      | () -> (
+        let p : point := mut mem.uninit;
+        p.x
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := uninitialized,
+    at := (line := 9, text := "p.x"),
+    message := "The place may still be empty.",
+  ),
+)
+
+// The failure runs the delayed work before the write.
+let work_on_failure := (
+  id := "MEM.PLACE.181",
+  source := raw """
+    let step : u32 -> u32 / fail u8 :=
+      | 0 -> 1
+      | _ -> fail (u8 1)
+
+    let f : u32 -> u32 / fail u8, log, state :=
+      | n -> (
+        let x : u32 := mut mem.uninit;
+        let _ := with defer (log "${x}");
+        let y := step n;
+        x := n;
+        x + y
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := uninitialized,
+    at := (line := 8, text := "x"),
+    message := "The place may still be empty.",
+  ),
+)
+
+// So may a cancellation while the function waits.
+let work_on_cancel := (
+  id := "MEM.PLACE.182",
+  source := raw """
+    let give_turn : () -> () / async
+
+    let f : u32 -> u32 / async, log, state :=
+      | n -> (
+        let x : u32 := mut mem.uninit;
+        let _ := with defer (log "${x}");
+        give_turn ();
+        x := n;
+        x
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := uninitialized,
+    at := (line := 6, text := "x"),
+    message := "The place may still be empty.",
+  ),
+)
