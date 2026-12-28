@@ -77,28 +77,24 @@ let wrong : mistake -> u32 -> a / fail problem :=
 let value : u32 -> u32 -> str -> (json, u32) / alloc, fail oom, fail problem :=
   | left at source -> (
     let data := str.bytes source;
-    match at with
-      | _ when at < slice.len data -> (
-        let next := at + 1;
-        match data[at] with
-          | 34  -> (
-            let (made, end) := quoted at source;
-            (text made, end)
-          )
-          | 91  -> array_from left at source
-          | 123 -> object_from left at source
-          | 116 -> (flag true, word 114 117 101 next data)
-          | 102 -> (flag false, word 108 115 101 (behind_one 97 next data) data)
-          | 110 -> (null, word 117 108 108 next data)
-          | 45  -> (
-            match byte_at next data with
-              | 48 -> behind_zero at next source
-              | _  -> digits_from next data at next 0 0 source
-          )
-          | 48  -> behind_zero at at source
-          | _   -> digits_from at data at at 0 0 source
+    let next := at + 1;
+    match byte_at at data with
+      | 34  -> (
+        let (made, end) := quoted at source;
+        (text made, end)
       )
-      | _                          -> wrong unfinished at
+      | 91  -> array_from left at source
+      | 123 -> object_from left at source
+      | 116 -> (flag true, word 114 117 101 next data)
+      | 102 -> (flag false, word 108 115 101 (behind_one 97 next data) data)
+      | 110 -> (null, word 117 108 108 next data)
+      | 45  -> (
+        match byte_at next data with
+          | 48 -> behind_zero at next source
+          | _  -> digits_from next data at next 0 0 source
+      )
+      | 48  -> behind_zero at at source
+      | _   -> digits_from at data at at 0 0 source
   )
 
 // The digits of a number at a place start with a 0 at from. A point or its end follows.
@@ -239,9 +235,11 @@ let four_digits : u32 -> bytes -> u32 / fail problem :=
   )
 
 let digit : u32 -> bytes -> u32 / fail problem :=
-  | at data -> match value_of (byte_at at data) with
-    | n when n < 16 -> n
-    | _             -> missing at data
+  | at data -> match byte_at at data with
+    | c when c - 48 < 10 -> u32 c - 48
+    | c when c - 65 < 6  -> u32 c - 55
+    | c when c - 97 < 6  -> u32 c - 87
+    | _                  -> missing at data
 
 // A character past U+FFFF is a pair of UTF-16, the upper half first.
 let unit_pair : u32 -> u32 -> bytes -> (u32, u32) / fail problem :=
@@ -290,11 +288,7 @@ let first_solid : u32 -> bytes -> u32 :=
   | at _ -> at
 
 let behind_digits : u32 -> bytes -> u32 :=
-  | at data when at < slice.len data -> (
-    match data[at] - 48 < 10 with
-      | true  -> behind_digits (at + 1) data
-      | false -> at
-  )
+  | at data when at < slice.len data ∧ data[at] - 48 < 10 -> behind_digits (at + 1) data
   | at _ -> at
 
 // The first byte from a place on that is a quote, a backslash or a control character.
@@ -312,12 +306,6 @@ let between : u32 -> u32 -> str -> str :=
   | from to source -> match str.slice from to source with
     | ok part -> part
     | err _   -> ""
-
-let value_of : u8 -> u32 :=
-  | c when c - 48 < 10 -> u32 c - 48
-  | c when c - 65 < 6  -> u32 c - 55
-  | c when c - 97 < 6  -> u32 c - 87
-  | _                  -> 16
 
 let array_from : u32 -> u32 -> str -> (json, u32) / alloc, fail oom, fail problem :=
   | 0 at _ -> wrong too_deep at
@@ -343,16 +331,13 @@ let items_from :
     let data := str.bytes source;
     let (x, end) := value left at source;
     let next := first_solid end data;
+    tail := cons (x, nil);
     match byte_at next data with
       | 44 -> (
-        tail := cons (x, nil);
         let later := behind_first tail;
         items_from (rest - 1) left (first_solid (next + 1) data) later source
       )
-      | 93 -> (
-        tail := cons (x, nil);
-        next + 1
-      )
+      | 93 -> next + 1
       | _  -> missing next data
   )
 
@@ -418,12 +403,8 @@ let members_from :
 
 // Hardly any place has a blank, so most of them need no call.
 let solid : u32 -> bytes -> u32 :=
-  | at data when at < slice.len data -> (
-    match 32 < data[at] with
-      | true  -> at
-      | false -> first_solid at data
-  )
-  | at _ -> at
+  | at data when at < slice.len data ∧ 32 < data[at] -> at
+  | at data -> first_solid at data
 
 let name_from : u32 -> str -> (string, u64, u32) / alloc, fail oom, fail problem :=
   | at source -> (
