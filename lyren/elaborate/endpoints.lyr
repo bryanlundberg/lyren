@@ -3,10 +3,11 @@
 // let id := | x -> x, and succ n is n + 1.
 //
 // A call is unfolded here if its function is declared, has one clause of names alone,
-// takes and gives nat and has no effect. Its body is then a term over what the call
-// passes. Any other call stays unsupported, and one with an effect is an error, since a
-// type runs nothing. Lengths and bounds go without calls: the evaluator and the
-// generator compute those again, see indices.lyr, and no program reads an endpoint.
+// takes and gives nat and has no effect but to ask storage for its digits, which a type
+// has no need of, see exact.lyr. Its body is then a term over what the call passes. Any
+// other call stays unsupported, and one with another effect is an error, since a type
+// runs nothing. Lengths and bounds go without calls: the evaluator and the generator
+// compute those again, see indices.lyr, and no program reads an endpoint.
 let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
 let env.s0.mem.(bytes)
@@ -124,6 +125,27 @@ let refused_term : bytes -> bytes -> u32 -> u32 -> u32 :=
     unsupported e missing_type_form at
   )
 
+// Whether a function does more than to compute a number.
+let runs_more : bytes -> u32 -> bool :=
+  | e row -> match row with
+    | 0 -> false
+    | _ -> opposite (stores_digits_alone e row)
+
+// Whether a row asks for the storage of digits and nothing else. A box asks for the
+// same, but no term has one.
+let stores_digits_alone : bytes -> u32 -> bool :=
+  | e row -> (
+    let digits := storage_row e;
+    let names  := names_of row;
+    match effect_bits row = effect_bits digits with
+      | false -> false
+      | true  -> match names with
+        | 0 -> false
+        | _ -> match later_names e names with
+          | 0 -> covers e digits (first_name e names)
+          | _ -> false
+  )
+
 // What the call passed for a name, or zero: a record with the name, the index and the
 // record of the next input.
 let term_given : bytes -> bytes -> u32 -> u32 -> u32 :=
@@ -233,11 +255,11 @@ let pass_terms :
       | _ when pattern + argument = 0 -> match counts_nat e t with
         | true  -> passed
         | false -> unsupported e missing_type_form at
-      | _ when opposite arrow       -> unsupported e missing_type_form at
-      | _ when 0 < type_effects e t -> reject_rule e rule_type at
-      | _ when pattern = 0          -> unsupported e missing_type_form at
-      | _ when argument = 0         -> unsupported e missing_type_form at
-      | _ when braced b pattern     -> unsupported e missing_type_form at
+      | _ when opposite arrow                 -> unsupported e missing_type_form at
+      | _ when runs_more e (type_effects e t) -> reject_rule e rule_type at
+      | _ when pattern = 0      -> unsupported e missing_type_form at
+      | _ when argument = 0     -> unsupported e missing_type_form at
+      | _ when braced b pattern -> unsupported e missing_type_form at
       | _ when opposite (node_kind b name = tree_name)  ->
         unsupported e missing_type_form at
       | _ when opposite (counts_nat e (type_first e t)) ->
