@@ -1,9 +1,11 @@
 // Write moves that happen at once as steps of x86-64, see order.lyr. A step from
 // slot to slot goes over the stack, so only a circle needs a register.
-let env.core.bool.(false, true)
+let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
 let env.s0.mem.(bytes)
 let env.package.machine.order
+
+let env.package.arch.bank
 
 let env.package.arch.encoder
 
@@ -17,17 +19,38 @@ let {pub} settle : bytes -> u32 -> u32 :=
     | 0 -> to
     | _ -> steps b 0 (order.plan b) to
 
+// A source of zero is a literal. A target is always a spot.
+let registers_only : u32 -> u32 -> bool :=
+  | from spot -> match from < bank.first_wide with
+    | true  -> spot < bank.first_wide
+    | false -> false
+
 let steps : bytes -> u32 -> u32 -> u32 -> u32 :=
   | b k last to -> match k with
     | _ when k = last -> to
     | _ -> (
       let from := order.source_of b k;
       let spot := order.target_of b k;
-      let next := match wides.is_step b from spot with
-        | false -> write_step b from spot to
-        | true  -> wides.step b (order.value_for b spot) from spot to;
+      let next := match registers_only from spot with
+        | true  -> (
+          let d := bank.register_of spot;
+          match from with
+            | 0 -> values.literal b (order.value_for b spot) d to
+            | _ -> encoder.load b (load_width b spot) d
+              (encoder.register (bank.register_of from)) to
+        )
+        | false -> match wides.is_step b from spot with
+          | false -> write_step b from spot to
+          | true  -> wides.step b (order.value_for b spot) from spot to;
       steps b (k + 1) last next
     )
+
+// A circle first saves a spot in the keeper, which has no destination
+// value in the plan. Save the whole word. Slots also need all eight bytes.
+let load_width : bytes -> u32 -> u32 :=
+  | b spot -> match spot with
+    | _ when spot = bank.keeper -> 1
+    | _                         -> order.value_for b spot |> values.load_width b
 
 let write_step : bytes -> u32 -> u32 -> u32 -> u32 :=
   | b from spot to -> (
@@ -35,7 +58,7 @@ let write_step : bytes -> u32 -> u32 -> u32 -> u32 :=
     let d := values.register_of spot;
     match from with
       | 0             -> literal b spot d to
-      | _ when d < 16 -> encoder.load  b 1 d (values.place_of from) to
+      | _ when d < 16 -> encoder.load b (load_width b spot) d (values.place_of from) to
       | _ when x < 16 -> encoder.store b 1 x (values.place_of spot) to
       | _ ->
         encoder.push_from b (values.place_of from) to

@@ -3,7 +3,7 @@
 //
 //   kind     two bits: a word or a reference, an f32, an f64 or a v128
 //   raw      two bits: arithmetic may have left a NaN with other bits in it
-//   mask     two bits: its lanes are ones or zeros
+//   mask     two bits: its lanes are ones or zeros, or the i32 tag of a word
 //   wanted   whether it is put right where it is defined
 //   late     whether it is put right before a use of its bits instead
 //
@@ -56,8 +56,17 @@ let {pub} class_of : bytes -> u32 -> class :=
 let {pub} raw : bytes -> u32 -> u32 :=
   | b v -> of b v / 4 % 4
 
+// Only a vector has a lane mask. A word can use that field to keep
+// the distinction between i32 and the other words after homes is gone.
+let narrow := 16
+
+let {pub} is_i32 : bytes -> u32 -> bool :=
+  | b v -> of b v = narrow
+
 let {pub} mask : bytes -> u32 -> u32 :=
-  | b v -> of b v / 16 % 4
+  | b v -> match kind b v with
+    | 3 -> of b v / 16 % 4
+    | _ -> 0
 
 // For a word that is only the bits of a float, see carried.lyr of the machine.
 let {pub} set_kind : bytes -> u32 -> u32 -> u32 :=
@@ -87,6 +96,11 @@ let {pub} kind_of : u32 -> u32 :=
 let {pub} has_late : bytes -> bool :=
   | b -> get (b, any_late) = 1
 
+// The low two bits still give the register class.
+let initial : u32 -> u32 :=
+  | 0    -> narrow
+  | type -> kind_of type
+
 // Note the kinds of all values, about which nothing else is known. Return how many are
 // floats or vectors.
 let {pub} begin : bytes -> u32 -> u32 :=
@@ -99,18 +113,21 @@ let kinds : bytes -> u32 -> u32 -> u32 -> u32 :=
   | b v stop found -> match v with
     | _ when v = stop -> found
     | _ -> (
-      let own := homes.type b v |> kind_of;
+      let own := homes.type b v |> initial;
       let _   := put (b, row v, own);
-      match own with
+      match own % 4 with
         | 0 -> kinds b (v + 1) stop found
         | _ -> kinds b (v + 1) stop (found + 1)
     )
 
 let {pub} note : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | b v doubtful ones waits -> (
-    let own := homes.type b v |> kind_of;
-    let _   := match waits with
+    let own := homes.type b v |> initial;
+    let tag := match own with
+      | 3 -> own + 16 * ones
+      | _ -> own;
+    let _ := match waits with
       | 0 -> 0
       | _ -> put (b, any_late, 1);
-    put (b, row v, own + 4 * doubtful + 16 * ones + 128 * waits)
+    put (b, row v, tag + 4 * doubtful + 128 * waits)
   )

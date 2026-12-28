@@ -5,6 +5,8 @@ let env.core.num.(u32)
 let env.s0.mem.(bytes)
 let env.package.graph.text
 
+let env.package.graph.marks
+
 let env.package.arch.bank
 
 let env.package.machine.seats
@@ -21,9 +23,16 @@ let env.package.arch.frame
 
 let env.package.arch.behind
 
+// The word registers, including the keeper, are the first nonzero
+// spots. Keep the usual checks for the other spots.
+let home : u32 -> seats.home :=
+  | spot -> match spot - 1 < bank.first_wide - 1 with
+    | true  -> seats.register spot
+    | false -> seats.of_word  spot
+
 // Where a spot is. A value without one is a literal, which has no place.
 let {pub} place_of : u32 -> encoder.place :=
-  | spot -> match seats.of_word spot with
+  | spot -> match home spot with
     | seats.nowhere    -> encoder.register bank.spare
     | seats.register x -> encoder.register (bank.register_of x)
     | seats.slot     n -> frame.slot n
@@ -33,7 +42,7 @@ let {pub} place : bytes -> u32 -> encoder.place :=
 
 // The register that a spot is, or 16.
 let {pub} register_of : u32 -> u32 :=
-  | spot -> match seats.of_word spot with
+  | spot -> match home spot with
     | seats.nowhere    -> 16
     | seats.register x -> bank.register_of x
     | seats.slot     _ -> 16
@@ -59,19 +68,26 @@ let {pub} move : bytes -> u32 -> u32 -> u32 -> u32 :=
     | _ when x = d -> to
     | _            -> encoder.move b 1 d x to
 
+// A load of 32 bits clears the upper half of the register. An i32
+// already has zeros there, and a low register can lose its REX prefix.
+let {pub} load_width : bytes -> u32 -> u32 :=
+  | b v -> match marks.is_i32 b v with
+    | true  -> 0
+    | false -> 1
+
 // Bring a value into a register.
 let {pub} bring : bytes -> u32 -> u32 -> u32 -> u32 :=
   | b v d to -> match v with
     | _ when constants.is_known b v -> literal b v d to
     | _ when register b v = d       -> to
-    | _                             -> encoder.load b 1 d (place b v) to
+    | _                             -> encoder.load b (load_width b v) d (place b v) to
 
 // Find a value in a register. If it has none, bring it into the given one.
 let {pub} in_register : bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
   | b v given to -> match v with
     | _ when constants.is_known b v -> (given, literal b v given to)
     | _ -> match register b v with
-      | 16 -> (given, encoder.load b 1 given (place b v) to)
+      | 16 -> (given, encoder.load b (load_width b v) given (place b v) to)
       | _  -> (register b v, to)
 
 // Find a value in any place. A literal that no instruction holds stands behind the function.
@@ -133,7 +149,7 @@ let {pub} keep : bytes -> u32 -> u32 -> u32 -> u32 :=
   | b v d to -> tables.spot b v |> settle b d to
 
 let settle : bytes -> u32 -> u32 -> u32 -> u32 :=
-  | b d to spot -> match seats.of_word spot with
+  | b d to spot -> match home spot with
     | seats.nowhere    -> to
     | seats.register _ -> to
     | seats.slot     n -> encoder.store b 1 d (frame.slot n) to

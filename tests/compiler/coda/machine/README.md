@@ -187,7 +187,12 @@ above it.
 
 [simulate.lyr](simulate.lyr) lowers a module and runs a
 [request](../../../../coda/graph/README.md#run-a-module) on the model. Its answer
-is that of the interpreter, but without fuel.
+is that of the interpreter, but without fuel. The lowerer makes
+[entries for C](../../../../coda/arch/aarch64/README.md#object-file) for the
+whole module before the model runs one export. A `check` in any function
+requires a budget that these entries do not provide. For example,
+`checks_swap` in [longer](../graph/modules/longer.json) branches to `trap`
+when either word is wrong.
 
 - All [runs of suite 51](../graph/runs.txt) that end with a result or a
   trap have to end the same way. One of them computes 532 rows of numbers.

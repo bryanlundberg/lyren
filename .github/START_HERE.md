@@ -218,6 +218,10 @@ capture table to group candidates by arrow key.
 [`fn_candidates`](../tests/compiler/coda/next/closure_programs.txt) exercises
 collisions and partial applications added during the first pass.
 
+The [x86-64 lowerer](../coda/arch/x64/README.md#registers) uses 32-bit
+register moves for i32 values. [Suite 69](../tests/compiler/coda/linux/README.md#mistakes)
+checks that a cycle of moves and a 64-bit operand keep both halves.
+
 The [Wire v2 writer](../coda/graph/wire.md#the-way-back) packs short
 operand numbers with their opcode. [Suite 86](../tests/compiler/coda/wire/sink.txt)
 checks the bytes and the refusals at the end of the section store.

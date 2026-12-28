@@ -115,6 +115,14 @@ An i32 has zeros above it in every register and slot. So an operation that takes
 result of `extend_u` takes the word itself, see [zeros.lyr](zeros.lyr). A shift of 64 bits to
 the right by 32 or more leaves zeros there as well, so the `wrap` behind it needs no code.
 
+When [values](values.lyr) or [moves](moves.lyr) brings an i32 to a register, a
+32-bit load restores those zeros. Between low registers it saves the REX prefix.
+[Marks](../../graph/marks.lyr) keeps the i32 tag in the bits that a vector uses
+for its lane mask. The low two bits still give the register class. In a parallel
+move the target spot identifies the value to copy. The temporary spot that
+breaks a cycle has no such value, so the move to it keeps the full word.
+Stores to frame slots also write all eight bytes.
+
 ## Floats and vectors
 
 A [float](../../graph/floats.md) and a [vector](../../graph/vectors.md) live in registers of

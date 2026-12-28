@@ -284,6 +284,11 @@ of it.
 NAME | OLD => NEW | MODULE | REQUEST | END
 ```
 
+On x86-64, [checks_swap](../graph/modules/longer.json) trades two i64 arguments
+at a tail call with an i32 counter. The high halves are different and nonzero.
+Saving only half a word in the temporary register traps on the first swap.
+`checks_adds` catches the same loss when loading an operand for arithmetic.
+
 A target can have tables of the same form whose changes are no mistakes. The one for riscv64,
 [riscv64_linux.reach.txt](riscv64_linux.reach.txt), lets a jump get only 2 or 4 KiB far. So
 small programs have [far jumps and islands](../../../../coda/arch/riscv64/README.md#branches)
