@@ -143,71 +143,51 @@ let coda_push_sum_payloads :
       own + coda_push_sum_payloads e f ty next chosen pvs pvc at
     )
 
+// A record call takes one group. In cfg () the group is present and its first
+// assignment is zero. The scan of lent constants needs the same list as lowering.
+let record_argument := (
+  | no_field_group
+  | field_group u32
+)
+
 // Lower a record constructor call `point (x := 1, y := 2)` or `cfg ()`.
 let lower_record_call : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
-  | b e f ty arg at -> (
-    let fields := coda_fields_of e ty;
-    let inner  := first_child b arg;
-    let given  := match inner with
-      | 0 -> 0
-      | _ when node_kind b inner = tree_tuple -> first_child b inner
-      | _                                     -> inner;
-    match true with
-      | _ when fields = 0 -> (
-        let _ := unsupported e missing_expression at;
-        (0, 0)
-      )
-      | _ when 0 < next_sibling b arg -> (
-        let _ := unsupported e missing_expression at;
-        (0, 0)
-      )
-      | _ when opposite (node_with b arg tree_group 40) -> (
-        let _ := unsupported e missing_expression at;
-        (0, 0)
-      )
-      | _ -> (
-        let mark := dr_mark f;
-        let res  := lower_record_fields b e f fields given at;
-        let _    := dr_disarm_inflight f mark;
-        res
-      )
-  )
+  | b e f ty arg at -> match coda_fields_of e ty with
+    | 0 -> (unsupported e missing_expression at, 0)
+    | fields -> match record_argument_of b arg with
+      | no_field_group    -> (unsupported e missing_expression at, 0)
+      | field_group given -> lower_record_fields b e f fields given at
+
+let record_argument_of : bytes -> u32 -> record_argument :=
+  | b arg -> match arg with
+    | 0 -> no_field_group
+    | _ when 0 < next_sibling b arg -> no_field_group
+    | _ when node_with b arg tree_group 40 -> match first_child b arg with
+      | 0 -> field_group 0
+      | inner when node_kind b inner = tree_tuple -> field_group (first_child b inner)
+      | inner -> field_group inner
+    | _                                    -> no_field_group
 
 // Lower a labeled tuple or expected-type record literal `(x := 1, y := 2)`.
 let lower_record_literal : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
   | b e f node first at -> (
-    let ty     := coda_node_type b e node;
-    let fields := coda_fields_of e ty;
-    match true with
-      | _ when 0 < fields -> (
-        let mark := dr_mark f;
-        let res  := lower_record_fields b e f fields first at;
-        let _    := dr_disarm_inflight f mark;
-        res
-      )
-      | _ when type_kind e ty = type_product -> (
+    let ty := coda_node_type b e node;
+    match coda_fields_of e ty with
+      | 0 when coda_has_product_form e ty -> (
         let mark := dr_mark f;
         let res  := lower_labeled_parts b e f first 0 0 at;
         let _    := dr_disarm_inflight f mark;
         res
       )
-      | _ when type_kind e ty = type_nominal ->
-        match type_kind e (resolve e (type_second e ty)) = type_product with
-          | true  -> (
-            let mark := dr_mark f;
-            let res  := lower_labeled_parts b e f first 0 0 at;
-            let _    := dr_disarm_inflight f mark;
-            res
-          )
-          | false -> (
-            let _ := unsupported e missing_expression at;
-            (0, 0)
-          )
-      | _ -> (
-        let _ := unsupported e missing_expression at;
-        (0, 0)
-      )
+      | 0      -> (unsupported e missing_expression at, 0)
+      | fields -> lower_record_fields b e f fields first at
   )
+
+let coda_has_product_form : bytes -> u32 -> bool :=
+  | e ty -> match type_kind e ty with
+    | kind when kind = type_nominal ->
+      type_kind e (resolve e (type_second e ty)) = type_product
+    | kind -> kind = type_product
 
 // The written values come first, in their order, and then the defaults of the fields that
 // are left out, in the order of the declaration. So a default sees each field in front of
@@ -215,8 +195,9 @@ let lower_record_literal : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> (u32,
 let lower_record_fields :
   bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
   | b e f fields given at -> (
+    let mark := dr_mark f;
     let (vs, vc, gaps) := lower_given_fields b e f fields given 0 0 0 at;
-    match true with
+    let res := match true with
       | _ when elaborate_failed e            -> (0, 0)
       | _ when ir_blk_ended f (ir_cur_blk f) -> (0, 0)
       | _ when gaps = 0 -> (vs, vc)
@@ -226,7 +207,9 @@ let lower_record_fields :
           | _ when coda_plain_fields e fields -> field_name b (field_element e fields)
           | _                                 -> 0;
         lower_omitted_fields b e f fields fields given vs 0 0 head (fields, 0) at
-      )
+      );
+    let _ := dr_disarm_inflight f mark;
+    res
   )
 
 // Count the gaps during the first label walk. One needs no binding reuse.

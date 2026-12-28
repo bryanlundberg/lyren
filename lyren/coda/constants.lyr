@@ -213,15 +213,16 @@ let fr_fields_hold_block : bytes -> u32 -> u32 -> bool :=
 // it too costs nothing that lowers today.
 let fr_computes : bytes -> bytes -> u32 -> u32 -> bool :=
   | b e node depth -> match true with
-    | _ when node = 0              -> false
-    | _ when 96 < depth            -> true
-    | _ when node_kind b node = 7  -> fr_apply_computes b e node depth
-    | _ when node_kind b node = 9  -> fr_tuple_computes b e node depth
-    | _ when node_kind b node = 17 -> fr_match_computes b e node depth
-    | _ when node_kind b node = tree_clauses -> true
-    | _ when node_kind b node = tree_text    -> 0 < first_child b node
-    | _ when node_kind b node = tree_name    -> fr_names_computed b e node depth
-    | _ -> fr_any_computes b e (first_child b node) (depth + 1)
+    | _ when node = 0   -> false
+    | _ when 96 < depth -> true
+    | _ -> match node_kind b node with
+      | kind when kind = tree_name    -> fr_names_computed b e node depth
+      | kind when kind = tree_text    -> 0 < first_child b node
+      | kind when kind = tree_apply   -> fr_apply_computes b e node depth
+      | kind when kind = tree_tuple   -> fr_tuple_computes b e node depth
+      | kind when kind = tree_clauses -> true
+      | kind when kind = tree_match   -> fr_match_computes b e node depth
+      | _ -> fr_any_computes b e (first_child b node) (depth + 1)
 
 // A match uses tree_clauses for its arms rather than a function literal, so scan its
 // subject and arm clauses instead of refusing it as a closure.
@@ -252,28 +253,17 @@ let fr_apply_computes : bytes -> bytes -> u32 -> u32 -> bool :=
     let head := first_child b node;
     let arg  := next_sibling b head;
     let ty   := coda_node_type b e node;
-    match true with
-      | _ when fr_places_parts b e head ty ->
-        match fr_defaults_compute b e (coda_fields_of e ty) (fr_record_given b arg)
-          (depth + 1) with
+    match fr_places_parts b e head ty with
+      | false -> fr_ty_holds_block e ty 0
+      | true  -> (
+        let given := match record_argument_of b arg with
+          | no_field_group    -> 0
+          | field_group first -> first;
+        match fr_defaults_compute b e (coda_fields_of e ty) given (depth + 1) with
           | true  -> true
           | false -> fr_any_computes b e arg (depth + 1)
-      | _                                  -> fr_ty_holds_block e ty 0
+      )
   )
-
-// First field assignment of a record constructor, matching lower_record_call.
-let fr_record_given : bytes -> u32 -> u32 :=
-  | b arg -> match true with
-    | _ when arg = 0                -> 0
-    | _ when 0 < next_sibling b arg -> 0
-    | _ when opposite (node_with b arg tree_group 40) -> 0
-    | _ -> (
-      let inner := first_child b arg;
-      match inner with
-        | 0 -> 0
-        | _ when node_kind b inner = tree_tuple -> first_child b inner
-        | _                                     -> inner
-    )
 
 // Scan only omitted field initializers, walking fields and given assignments
 // in lockstep as lower_omitted_fields does.
