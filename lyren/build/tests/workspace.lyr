@@ -287,12 +287,28 @@ let failed_boot : u32 -> u32 :=
 // A runner frees nothing, so what it keeps grows with the number of its cases. The
 // formatter's runner filled one MiB at 2,230 sources.
 let suite_program : u32 -> u32 -> u32 -> u32 :=
+  | work tools path -> out (must_run (suite_command work tools path) 0 0)
+
+let suite_command : u32 -> u32 -> u32 -> u32 :=
   | work tools path -> (
     let memory  := append (literal "tests/compiler/memory.lyr\t") (process_sources 0);
     let builder := literal ".x/native_host.lyr\t.x/build_steps.lyr\t.x/workspace.lyr\t";
     let runner  := stage_unit work tools "suite-runner" (cat memory builder path);
     let args    := cat tools (literal "\t") work;
-    out (must_run (cat runner (literal "\t") args) 0 0)
+    cat runner (literal "\t") args
+  )
+
+// The document suite takes a third of the time that all others need, and none of them
+// reads what it writes. So it runs beside them, in a copy of the tools, since each suite
+// writes its programs there.
+let documents_command : u32 -> u32 -> u32 :=
+  | work tools -> (
+    let own       := under work "document-tools";
+    let _         := system_call "cp\t-R\t" (cat tools (literal "\t") own);
+    let folder    := "tests/compiler/document/";
+    let documents := source_names folder "shards linked generated lowered literals";
+    let runner    := literal ".x/evidence.lyr\ttests/compiler/document/runner.lyr";
+    suite_command work own (append documents runner)
   )
 
 let run_suite : u32 -> u32 -> bytes -> u32 :=
@@ -375,11 +391,6 @@ let program_suites : u32 -> u32 -> u32 :=
     let _ := cli_suite work tools "join.lyr";
     let _ := cli_suite work tools "records.lyr";
 
-    let folder    := "tests/compiler/document/";
-    let documents := source_names folder "shards linked generated lowered literals";
-    let runner    := literal ".x/evidence.lyr\ttests/compiler/document/runner.lyr";
-    let _         := suite_program work tools (append documents runner);
-
     let coda := "coda/built.lyr\t";
     let _    := compiler_suite work tools coda "program/replay.lyr";
     let _    := compiler_suite work tools coda "files/lifted.lyr";
@@ -421,8 +432,12 @@ let main : u32 -> u32 :=
     let _    := initialize_driver 0;
     let work := arg 1;
     let (tools, driver) := build_tools work traced;
-    let _ := checkout_check driver tools;
-    let _ := assert_cli driver 0 "test\t//editor:overloads" 0 "\n";
+    let _         := checkout_check driver tools;
+    let _         := assert_cli driver 0 "test\t//editor:overloads" 0 "\n";
+    let documents := documents_command work tools;
+    let nothing   := io_result (host_open (0, 0, "/dev/null\x00"));
+    let beside    := begin_child (arguments documents 0) nothing;
+
     let _ := boot_messages work;
     let _ := boot_reuse    work;
 
@@ -444,5 +459,6 @@ let main : u32 -> u32 :=
     let _   := cache_suite driver dir tools;
     let _   := lint_cache driver dir;
     let _   := diagnostics_suite driver work;
+    let _   := out (checked_output documents (end_child beside));
     out (literal "Native workspace CLI passed.\n")
   )
