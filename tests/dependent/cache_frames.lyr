@@ -1,0 +1,198 @@
+// After lyren/std/proof/numbers.lyr and words.lyr.
+// The B0I1 index has been checked and the length words loaded. Naturals
+// label bytes. Preserve the exact order, including embedded zeroes.
+let seq :=
+  | (a : type 0) : type 0 -> (
+    | nil
+    | more (a, seq a)
+  )
+
+let stream := seq nat
+
+let length :=
+  | (xs : stream) : nat ->
+    elim (| (ys : stream) -> nat) 0 (| (p : (nat, stream)) (n : nat) -> n + 1) xs
+
+let join :=
+  | (xs ys : stream) : stream ->
+    elim (| (zs : stream) -> stream) ys (
+      | (p : (nat, stream)) (rest : stream) -> more (p.0, rest)
+    ) xs
+
+// A body has a first byte. The widths and bytes of the entire result
+// must reproduce the two inputs, including the end of the last body.
+let body   := (nat, stream)
+
+let frames := seq body
+
+let sizes :=
+  | (bs : frames) : stream ->
+    elim (| (cs : frames) -> stream) nil (
+      | (p : (body, frames)) (tail : stream) -> more (length p.0.1 + 1, tail)
+    ) bs
+
+let payload :=
+  | (bs : frames) : stream ->
+    elim (| (cs : frames) -> stream) nil (
+      | (p : (body, frames)) (tail : stream) -> more (p.0.0, join p.0.1 tail)
+    ) bs
+
+let exact :=
+  | (ns xs : stream) : type 0 -> (bs : frames, (sizes bs = ns, payload bs = xs))
+
+let total :=
+  | (ns : stream) : nat ->
+    elim (| (ms : stream) -> nat) 0 (| (p : (nat, stream)) (n : nat) -> p.0 + n) ns
+
+let zeroes :=
+  | (ns : stream) : nat ->
+    elim (| (ms : stream) -> nat) 0 (
+      | (p : (nat, stream)) (n : nat) ->
+        elim (| (k : nat) -> nat) (n + 1) (| (k r : nat) -> n) p.0
+    ) ns
+
+let joined_length := opaque
+  | (xs ys : stream) : length (join xs ys) = length xs + length ys ->
+    elim (| (zs : stream) -> length (join zs ys) = length zs + length ys) refl (
+      | (p : (nat, stream)) (ih : length (join p.1 ys) = length p.1 + length ys) -> (
+        | i -> ih i + 1
+      )
+    ) xs
+
+let measure_head := opaque
+  | (xs ys : stream) (n : nat) (e : length ys = n)
+    : length (join xs ys) + 1 = length xs + 1 + n ->
+      elim (
+        | (m : nat) (h : length ys = m) -> length (join xs ys) + 1 = length xs + 1 + m
+      ) (| i -> joined_length xs ys i + 1) e
+
+let measured := opaque
+  | (bs : frames) : length (payload bs) = total (sizes bs) ->
+    elim (| (cs : frames) -> length (payload cs) = total (sizes cs)) refl (
+      | (p : (body, frames)) (ih : length (payload p.1) = total (sizes p.1)) ->
+        measure_head p.0.1 (payload p.1) (total (sizes p.1)) ih
+    ) bs
+
+let nonempty := opaque
+  | (bs : frames) : zeroes (sizes bs) = 0 ->
+    elim (| (cs : frames) -> zeroes (sizes cs) = 0) refl (
+      | (p : (body, frames)) (ih : zeroes (sizes p.1) = 0) -> ih
+    ) bs
+
+let measure := opaque
+  | (f : stream -> nat) (xs ys : stream) (e : xs = ys) : f xs = f ys ->
+    elim (| (zs : stream) (q : xs = zs) -> f xs = f zs) refl e
+
+let counts := opaque
+  | (ns xs : stream) (p : exact ns xs) : length xs = total ns ->
+    chained (back (measure length (payload p.0) xs p.1.1)) (
+      chained (measured p.0) (measure total (sizes p.0) ns p.1.0)
+    )
+
+// A native rejection must rule out every partition, including one
+// with different bytes in an earlier frame.
+let refused :=
+  | (ns xs : stream) : type 0 -> exact ns xs -> 1 ≤ 0
+
+let trailing := opaque
+  | (ns xs : stream) (h : total ns < length xs) (p : exact ns xs) : 1 ≤ 0 ->
+    at_most (counts ns xs p) + h
+
+let truncated := opaque
+  | (ns xs : stream) (h : length xs < total ns) (p : exact ns xs) : 1 ≤ 0 ->
+    at_least (counts ns xs p) + h
+
+let zero_width := opaque
+  | (ns xs : stream) (h : 1 ≤ zeroes ns) (p : exact ns xs) : 1 ≤ 0 ->
+    h + at_least (measure zeroes (sizes p.0) ns p.1.0) + at_most (nonempty p.0)
+
+// stage_part compares the loaded word to the remaining bytes, before
+// advancing pos. The next call of split_images has the same invariant.
+let remaining := opaque
+  | (pos end : nat) (start : pos ≤ end) (cap : end < two 32)
+    : sub 32 end pos + pos = end ->
+      meaning (exact_sub 32 (itself end) (itself pos) start cap)
+
+let fits := opaque
+  | (pos end n : nat) (start : pos ≤ end) (cap : end < two 32) (ok : n ≤ sub 32 end pos)
+    : pos + n ≤ end -> at_most (remaining pos end start cap) + ok
+
+let advance := opaque
+  | (pos end n : nat) (start : pos ≤ end) (cap : end < two 32) (ok : n ≤ sub 32 end pos)
+    : add 32 pos n = pos + n ->
+      wrap_same 32 (pos + n) (fits pos end n start cap ok + cap)
+
+let in_bounds := opaque
+  | (pos end n : nat) (start : pos ≤ end) (cap : end < two 32) (ok : n ≤ sub 32 end pos)
+    : add 32 pos n ≤ end ->
+      at_most (advance pos end n start cap ok) + fits pos end n start cap ok
+
+// A left inverse proves there is at most one valid partition. Its
+// defaults on invalid input are immaterial. Only apply it with exact.
+let pop :=
+  | (xs : stream) : body ->
+    elim (| (ys : stream) -> body) (0, nil) (| (p : body) (ih : body) -> p) xs
+
+let push :=
+  | (x : nat) (p : (stream, stream)) : (stream, stream) -> (more (x, p.0), p.1)
+
+let divide_at :=
+  | (n : nat) : (stream -> (stream, stream)) ->
+    elim (| (k : nat) -> stream -> (stream, stream)) (| (xs : stream) -> (nil, xs)) (
+      | (k : nat) (prev : stream -> (stream, stream)) (xs : stream) ->
+        push (pop xs).0 (prev (pop xs).1)
+    ) n
+
+let split_join := opaque
+  | (xs ys : stream) : divide_at (length xs) (join xs ys) = (xs, ys) ->
+    elim (| (zs : stream) -> divide_at (length zs) (join zs ys) = (zs, ys)) refl (
+      | (p : body) (ih : divide_at (length p.1) (join p.1 ys) = (p.1, ys)) -> (
+        | i -> push p.0 (ih i)
+      )
+    ) xs
+
+let step :=
+  | (x : nat) (p : (stream, stream)) (rest : stream -> frames) : frames ->
+    more ((x, p.0), rest p.1)
+
+let before :=
+  | (n : nat) : nat -> elim (| (k : nat) -> nat) 0 (| (k r : nat) -> k) n
+
+let unpack :=
+  | (ns : stream) : (stream -> frames) ->
+    elim (| (ms : stream) -> stream -> frames) (| (xs : stream) -> nil) (
+      | (p : body) (rest : stream -> frames) (xs : stream) ->
+        step (pop xs).0 (divide_at (before p.0) (pop xs).1) rest
+    ) ns
+
+let trans :=
+  | {x y : frames} (e : x = y) {z : frames} (f : y = z) : x = z ->
+    elim (| (w : frames) (q : y = w) -> x = w) e f
+
+let first := opaque
+  | (b : body) (bs : frames)
+    : unpack (sizes (more (b, bs))) (payload (more (b, bs)))
+      = more (b, unpack (sizes bs) (payload bs)) -> (
+        | i -> step b.0 (split_join b.1 (payload bs) i) (unpack (sizes bs))
+      )
+
+let extend := opaque
+  | (b : body) (bs : frames) (h : unpack (sizes bs) (payload bs) = bs)
+    : more (b, unpack (sizes bs) (payload bs)) = more (b, bs) -> (| i -> more (b, h i))
+
+let round_trip := opaque
+  | (bs : frames) : unpack (sizes bs) (payload bs) = bs ->
+    elim (| (cs : frames) -> unpack (sizes cs) (payload cs) = cs) refl (
+      | (p : (body, frames)) (ih : unpack (sizes p.1) (payload p.1) = p.1) ->
+        trans (first p.0 p.1) (extend p.0 p.1 ih)
+    ) bs
+
+let from_exact := opaque
+  | (ns xs : stream) (p : exact ns xs)
+    : unpack ns xs = unpack (sizes p.0) (payload p.0) -> (
+      | i -> unpack (p.1.0 (¬i)) (p.1.1 (¬i))
+    )
+
+let decoded := opaque
+  | (ns xs : stream) (p : exact ns xs) : unpack ns xs = p.0 ->
+    trans (from_exact ns xs p) (round_trip p.0)

@@ -324,7 +324,18 @@ unique blob and its checked image for a hit, or shows the lookup cannot
 restore an image for a miss. Both assume a correct projection and lookup.
 The [native replay](../../tests/cache_batch.md#compare-native-reads-with-the-proof)
 checks concrete worker outcomes against that model, including repeated
-claims and damaged bodies. Invalid framing has separate execution tests.
+claims and damaged bodies.
+
+The [framing model](../../../../tests/dependent/cache_frames.lyr) starts
+with the loaded widths and the bytes after the table. Each nonempty body
+has a first byte. For any finite sequence of bodies, `round_trip` recovers
+them from their widths and concatenated bytes. Thus `decoded` determines
+the only possible partition. A zero width, truncation or trailing data
+rules out all such partitions. Provided the cursor starts in range and
+the total fits a u32, `advance` and `in_bounds` show that the remaining
+length check in `stage_part` keeps the next offset exact and in range.
+The replay compares native replies byte for byte. The model does not
+verify the S0 compiler, memory operations, transport or hash provider.
 
 ### Cold workspace replay
 

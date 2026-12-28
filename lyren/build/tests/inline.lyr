@@ -2,7 +2,7 @@
 // client in CI or the original package with a loopback CGI fixture.
 let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
-let env.s0.mem.(alloc, bytes, get, size)
+let env.s0.mem.(alloc, bytes, get, put, size)
 
 let product := new (key : u32, digest : u32, image : u32, name : bytes, id : u32)
 
@@ -24,6 +24,10 @@ let admission := (
   | complete packet
 )
 
+let probe  := new (dir : u32, server : u32, cmd : u32, keys : u32, hash : bytes)
+
+let sample := new (rows : u32, sizes : u32, checked : u32, bodies : u32)
+
 let main : u32 -> u32 :=
   | _ -> (
     let _      := initialize_driver 0;
@@ -34,6 +38,7 @@ let main : u32 -> u32 :=
       | 0 -> replay_driver tools work darwin
       | _ -> under tools "lyr";
     let cases  := references tools work reader darwin false;
+    let _      := check_frames cases darwin;
     let _      := trials cases;
     let _      := malformed cases;
     let pair   := under work "equal";
@@ -58,11 +63,16 @@ let replay_driver : u32 -> u32 -> bool -> u32 :=
     let _    := edit work "helper.lyr" "/usr/bin/curl" "./reply";
     let unit := file (under work "helper.lyr");
     let code := bind_unit tools "lyr-tools" unit;
-    let exe  := run_filter (under tools "link") code;
     let path := under copy "lyr-tools";
     let _    := match darwin with
-      | false -> save_mode path exe 448
+      | false -> match program_through tools "lyr-tools" code with
+        | given elf -> save_mode path elf 448
+        | refused (program, why) -> (
+          let _ := refusal_line "lyr-tools" program why;
+          fail "Could not lower the replay helper through Coda.\n"
+        )
       | true  -> (
+        let exe := run_filter (under tools "link") code;
         let _   := save (append path (literal ".o")) exe;
         let cmd := append (under tools "lyr-tools\t45\t") path;
         system_call "/bin/sh\t-c\texec \"$@\" 3>&2\tsh\t" cmd
@@ -82,18 +92,21 @@ let references : u32 -> u32 -> u32 -> bool -> bool -> clients :=
       );
     let clean := under work "clean";
     let _     := system_call "/bin/cp\t-R\t" (cat orig (literal "\t") clean);
-    let hash  := match darwin with
-      | true  -> "/usr/bin/shasum\t-a\t256"
-      | false -> "/usr/bin/sha256sum";
-    let path := under tools "lyr";
-    let a    := reference path clean hash (under work "a") "direct"  0;
-    let b    := reference path clean hash (under work "b") "through" id;
-    let c    := reference path clean hash (under work "c") "other"   2;
-    let _    := check_labels a b;
-    let _    := check_labels a c;
-    let _    := check_labels b c;
+    let hash  := hash_command darwin;
+    let path  := under tools "lyr";
+    let a     := reference path clean hash (under work "a") "direct"  0;
+    let b     := reference path clean hash (under work "b") "through" id;
+    let c     := reference path clean hash (under work "c") "other"   2;
+    let _     := check_labels a b;
+    let _     := check_labels a c;
+    let _     := check_labels b c;
     clients (work := work, driver := reader, direct := a, through := b, other := c)
   )
+
+let hash_command : bool -> bytes :=
+  | darwin -> match darwin with
+    | true  -> "/usr/bin/shasum\t-a\t256"
+    | false -> "/usr/bin/sha256sum"
 
 // Each single-target directory writer supplies one action independently
 // of the batch URL. Hash the clean image with a separate command.
@@ -139,6 +152,233 @@ let agrees : bool -> bool -> bool :=
     | false -> match y with
       | true  -> false
       | false -> true
+
+// Drive operation 60 directly. Keep the same four bytes for every
+// partition, independently of the size table and the digest claims.
+let check_frames : clients -> bool -> u32 :=
+  | cases darwin -> (
+    let clients (work := work, driver := driver, ..) := cases;
+    let dir    := under work "frames";
+    let _      := system_call "mkdir\t" dir;
+    let server := match arg 4 with
+      | 0 -> client_script dir
+      | _ -> arg 4;
+    let sh   := literal "/bin/sh\t-c\texec \"$@\" 3>&2\tsh\t";
+    let args := literal "-tools\t60\thttp://127.0.0.1:18764";
+    let p    := probe (
+      dir    := dir,
+      server := server,
+      cmd    := cat sh driver args,
+      keys   := probe_keys cases,
+      hash   := hash_command darwin,
+    );
+    verify_frames p driver dir
+  )
+
+let probe_keys : clients -> u32 :=
+  | cases -> (
+    let product (key := x, digest := fourth, ..) := item cases 0;
+    let product (key := y, ..) := item cases 1;
+    let product (key := z, ..) := item cases 2;
+    cat x y (append z fourth)
+  )
+
+let verify_frames : probe -> u32 -> u32 -> u32 :=
+  | p driver dir -> (
+    let nums  := file (literal "lyren/std/proof/numbers.lyr");
+    let words := file (literal "lyren/std/proof/words.lyr");
+    let spec  := file (literal "tests/dependent/cache_frames.lyr");
+    let data  := sequence (test_data 0) 0 (size (test_data 0));
+    let input := cat (literal "\nlet input : stream := ") data (lf 0);
+    let model := cat nums words (append spec input);
+    let pairs := width_pairs p 0;
+    let three := probe_packet p 25 "\x01\x02\x01" 0;
+    let four  := probe_masks p 0;
+    let high  := high_bytes p;
+    let unit  := cat model (cat pairs three four) high;
+    let path  := under dir "frames.lyr";
+    let _     := save path unit;
+    let check := "\tcheck\t--dependent\tframes.lyr";
+    let _     := prints driver dir check "";
+    let _     := edit dir "frames.lyr" "more ((0," "more ((1,";
+    let _     := refuses driver dir check "error[E37]";
+    let _     := save path unit;
+    let _     := edit dir "frames.lyr" "4294967295" "3";
+    let _     := refuses driver dir check "error[E37]";
+    save path unit
+  )
+
+let sequence : bytes -> u32 -> u32 -> u32 :=
+  | b i end -> match end - i with
+    | 0 -> literal "nil"
+    | _ -> cons_term (digits (get (b, i))) (sequence b (i + 1) end)
+
+let cons_term : u32 -> u32 -> u32 :=
+  | x xs -> (
+    let start := cat (literal "more (") x (literal ", ");
+    cat start xs (literal ")")
+  )
+
+let test_data : u32 -> bytes :=
+  | _ -> "\x00\x01\x02\x03"
+
+let width_pairs : probe -> u32 -> u32 :=
+  | p i -> match i with
+    | 25 -> 0
+    | _  -> (
+      let widths := alloc 2;
+      let _      := put (widths, 0, i / 5);
+      let _      := put (widths, 1, i % 5);
+      let proof  := probe_packet p i widths 0;
+      append proof (width_pairs p (i + 1))
+    )
+
+let probe_masks : probe -> u32 -> u32 :=
+  | p mask -> match mask with
+    | 16 -> 0
+    | _  -> (
+      let proof := probe_packet p (26 + mask) "\x01\x01\x01\x01" mask;
+      append proof (probe_masks p (mask + 1))
+    )
+
+let probe_packet : probe -> u32 -> bytes -> u32 -> u32 :=
+  | p id widths mask -> (
+    let trial := make_sample p widths 0 0 mask;
+    let got   := run_probe p trial (size widths);
+    let ns    := sequence widths 0 (size widths);
+    frame_proof trial id ns got (refusal_reason widths 0 0)
+  )
+
+// A valid first body must never escape when the next word is too large.
+// Write each high byte by hand so the test does not rely on store_word.
+let high_bytes : probe -> u32 :=
+  | p -> (
+    let sample (rows := rows, ..) := make_sample p "\x01\x03" 0 0 0;
+    let a := oversized p rows 42 "\x03\x01\x00\x00" "259";
+    let b := oversized p rows 43 "\x03\x00\x01\x00" "65539";
+    let c := oversized p rows 44 "\x03\x00\x00\x01" "16777219";
+    let d := oversized p rows 45 "\xff\xff\xff\xff" "4294967295";
+    cat a b (append c d)
+  )
+
+let oversized : probe -> u32 -> u32 -> bytes -> bytes -> u32 :=
+  | p rows id b n -> (
+    let sizes := append (literal "\x01\x00\x00\x00") (literal b);
+    let trial := sample (rows := rows, sizes := sizes, checked := 0, bodies := 0);
+    let got   := run_probe p trial 2;
+    let ns    := cons_term (digits 1) (cons_term (literal n) (literal "nil"));
+    frame_proof trial id ns got (literal "truncated")
+  )
+
+let run_probe : probe -> sample -> u32 -> u32 :=
+  | p trial count -> (
+    let probe (dir := dir, server := server, cmd := cmd, keys := keys, ..) := p;
+    let sample (rows := rows, sizes := sizes, ..) := trial;
+    let wire    := cat (append (literal "B0I1") rows) sizes (literal (test_data 0));
+    let path    := under dir "keys";
+    let actions := slice keys 0 (64 * count);
+    let _       := save path actions;
+    let _       := save (under server "response") wire;
+    let _       := save (under server "requests") 0;
+    let got     := must_run cmd path dir;
+    let seen    := file (under server "requests");
+    let url     := literal "http://127.0.0.1:18764/lyren-b0-v1/batch?actions=";
+    let _ := ensure (same seen (append url (key_list actions 0))) "Wrong probe URL.\n";
+    got
+  )
+
+let frame_proof : sample -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | trial id ns got why -> (
+    let name := append (literal "ns_") (digits id);
+    let def  := cat (literal "\nlet ") name (literal " : stream := ");
+    let head := cat def ns (lf 0);
+    let lhs  := cat (literal "\nlet case_") (digits id) (literal " : ");
+    let args := cat (literal " ") name (literal " input");
+    let fact := match length got with
+      | 0 -> (
+        let _  := ensure (0 < length why) "Dropped a complete packet.\n";
+        let ty := cat (literal "refused") args (literal " := ");
+        cat ty (append why args) (literal " refl\n")
+      )
+      | _ -> (
+        let _ := ensure (why = 0) "Accepted a malformed size table.\n";
+        let sample (rows := rows, checked := frames, bodies := bs, ..) := trial;
+        let expected := cat (frame_word (length rows)) rows frames;
+        let _        := ensure (same got expected) "Wrong index or checked frames.\n";
+        let ty       := cat (literal "exact") args (literal " := (");
+        let witness  := cat ty bs (literal ", (refl, refl))\n");
+        let use := cat (literal "\nlet result_") (digits id) (literal " := decoded");
+        let ref := cat (literal " case_") (digits id) (lf 0);
+        cat witness use (append args ref)
+      );
+    cat head lhs fact
+  )
+
+// Build the expected records in unwind order. Only hash in-range,
+// nonempty slices. A mismatching claim still belongs to the full index.
+let make_sample : probe -> bytes -> u32 -> u32 -> u32 -> sample :=
+  | p widths i pos mask -> match size widths - i with
+    | 0 -> sample (rows := 0, sizes := 0, checked := 0, bodies := literal "nil")
+    | _ -> (
+      let probe (keys := keys, ..) := p;
+      let n   := get (widths, i);
+      let end := pos + n;
+      let key := slice keys (64 * i) (64 * i + 64);
+      let sample (rows := rows, sizes := sizes, checked := frames, bodies := bs) :=
+        make_sample p widths (i + 1) end (mask / 2);
+      let (digest, frame, body) := match n with
+        | 0 -> (key, 0, 0)
+        | _ when size (test_data 0) < end -> (key, 0, 0)
+        | _                               -> sample_part p key pos n mask;
+      sample (
+        rows    := cat key digest rows,
+        sizes   := append (frame_word n) sizes,
+        checked := append frames frame,
+        bodies  := cons_term body bs,
+      )
+    )
+
+let sample_part : probe -> u32 -> u32 -> u32 -> u32 -> (u32, u32, u32) :=
+  | p key pos n mask -> (
+    let probe (dir := dir, hash := hash, ..) := p;
+    let part := slice (literal (test_data 0)) pos (pos + n);
+    let path := under dir "part";
+    let _    := save path part;
+    let sha  := slice (must_run (literal hash) path 0) 0 64;
+    let x    := cat (literal "(") (digits (get (test_data 0, pos))) (literal ", ");
+    let term := cat x (sequence (buffer part) 1 n) (literal ")");
+    match mask % 2 with
+      | 0 -> (sha, cat (frame_word (64 + n)) sha part, term)
+      | _ -> (
+        let _ := ensure (agrees (same sha key) false) "Same digest.\n";
+        (key, 0, term)
+      )
+  )
+
+let frame_word : u32 -> u32 :=
+  | n -> (
+    let b := alloc 4;
+    let _ := store_word b 0 n;
+    literal b
+  )
+
+let key_list : u32 -> u32 -> u32 :=
+  | keys at -> (
+    let key := slice keys at (at + 64);
+    match length keys - at with
+      | 64 -> append key (lf 0)
+      | _  -> cat key (literal ",") (key_list keys (at + 64))
+  )
+
+// An erroneous native refusal of a valid split cannot supply a proof.
+let refusal_reason : bytes -> u32 -> u32 -> u32 :=
+  | widths i total -> match size widths - i with
+    | 0 when total < size (test_data 0) -> literal "trailing"
+    | 0 when size (test_data 0) < total -> literal "truncated"
+    | 0 -> 0
+    | _ -> match get (widths, i) with
+      | 0 -> literal "zero_width"
+      | _ -> refusal_reason widths (i + 1) (total + get (widths, i))
 
 let trials : clients -> u32 :=
   | cases -> (
@@ -216,13 +456,12 @@ let encode : clients -> packet -> u32 -> u32 -> u32 -> u32 -> u32 :=
       let key := match get (keys, i) with
         | 51 -> digest
         | _  -> action;
-      let word := alloc 4;
-      let _    := store_word word 0 (length image);
       let data := match intact mask i with
         | true  -> image
         | false -> append (literal "!") (slice image 1 (length image));
-      let next := cat rows key digest;
-      encode cases plan (i + 1) next (append sizes (literal word)) (append bodies data)
+      let next   := cat rows key digest;
+      let widths := append sizes (frame_word (length image));
+      encode cases plan (i + 1) next widths (append bodies data)
     )
 
 let item : clients -> u32 -> product :=
@@ -255,7 +494,7 @@ let read_packet : clients -> u32 -> u32 -> (u32, u32) :=
     let opts := "\thttp://127.0.0.1:18764\tbuild\t--jobs\t3";
     let (_, report) := answered cli dir opts 0;
     let seen := file (under server "requests");
-    let _    := ensure (same seen (request cases)) "Expected one ordered request.\n";
+    let _    := ensure (same seen (expected_request cases)) "Wrong batch request.\n";
     (dir, report)
   )
 
@@ -269,7 +508,7 @@ let client_script : u32 -> u32 :=
     dir
   )
 
-let request : clients -> u32 :=
+let expected_request : clients -> u32 :=
   | cases -> (
     let product (key := x, ..) := item cases 0;
     let product (key := y, ..) := item cases 1;

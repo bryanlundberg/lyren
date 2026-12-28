@@ -316,13 +316,29 @@ each run. Each client keeps its packet in `response` and its checked
 judgments in `observed.lyr` for inspection. For example, case 49 has a
 second claim whose body is damaged.
 
+The first 46 requests call operation 60 directly. They use the four bytes
+0, 1, 2, 3. Test every pair of widths from 0 through 4, one three-row
+split and all 16 subsets of mismatching digests for four rows. Four more
+two-row packets set each high byte of the last width in turn or set all
+bits. Even the good first frame must be withheld on a malformed tail.
+The test requires the entire index and only the matching frames, in
+reverse row order. It lowers the private Linux helper through Coda and
+uses the process linker on Darwin.
+
+In `frames/frames.lyr` the test joins the standard number and word proofs,
+the [framing model](../../../tests/dependent/cache_frames.lyr) and a
+judgment for each reply. The checker must accept 20 exact partitions and
+26 refusals. It must reject changing a byte in the first partition and
+changing the final oversized width to 3. The remaining 67 requests go
+through the driver.
+
 ```bash
 set -eo pipefail
 work=$(dirname "$(cat .work/boot-path)")
 trial=$(mktemp -d "$PWD/.work/inline.XXXXXXXX")
 unit() {
   bash .x/join.sh tests/compiler/memory.lyr lyren/build/native/records.lyr \
-    .x/{native_host,build_steps,workspace}.lyr lyren/build/tests/{copies,inline}.lyr |
+    .x/{native_host,build_steps,workspace,coda_tools}.lyr lyren/build/tests/{copies,inline}.lyr |
     "$work/bind" | "$work/link"
 }
 if [ "$(uname)" = Darwin ]; then
@@ -337,6 +353,7 @@ else
   chmod 700 "$trial/test"
 fi
 "$trial/test" "$work/workspace-tools" "$trial" "$platform"
+grep '^let case_' "$trial/frames/frames.lyr"
 tail -12 "$trial/49/observed.lyr"
 ```
 
@@ -372,7 +389,7 @@ CGI
   test "$(cat "$server/httpd.pid")" = "$pid"
   "$trial/test" "$work/workspace-tools" "$server/work" darwin "$server/cgi"
   awk '$1 != "GET" || $2 != "/lyren-b0-v1/batch" || $3 != 200 {exit 1}
-       END {if (NR != 67) exit 1}' "$server/requests.log"
+       END {if (NR != 113) exit 1}' "$server/requests.log"
 )
 ```
 
