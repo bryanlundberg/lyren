@@ -536,11 +536,11 @@ The [passes on calls](#passes-on-calls) come first, as `inline inline loop uncal
 A program of C0 needs fewer of them. The line `all` stands for `some` with these:
 
 ```text
-ranges halt inputs inline share thread line embed uncalled fold share thread line embed inline uncalled loads given wholes fold
-share ranges dead line embed uncalled thread line loads checks gather dead line embed move uncalled inline move uncalled
-jumps move uncalled jumps move uncalled inputs share ranges dead thread frames fold given wholes once loads fold share dead
-embed uncalled thread line loads inputs fold share ranges line checks gather checks dead inputs fold dead hoist ahead seek
-assured dead share hoist line charges dead uncalled
+ranges halt inputs inline share thread line absorb uncalled fold share thread line absorb inline uncalled loads given
+wholes fold share ranges dead line absorb uncalled thread line loads checks gather dead line absorb move uncalled
+inline move uncalled jumps move uncalled jumps move uncalled inputs share ranges dead thread frames fold given wholes
+once loads fold share dead absorb uncalled thread line loads inputs fold share ranges line checks gather checks dead
+inputs fold dead hoist ahead seek assured dead share hoist line charges dead uncalled
 ```
 
 `./x boot` and [`lyr build`](../arch/x64/README.md#programs-of-lyr-build) use it. The line
@@ -604,6 +604,7 @@ These passes change how functions call each other.
 | `given` | Drops an input of a function if every call gives it the same number or nobody reads it, and the function has no [reference](references.md#in-the-passes). It gets a literal instead | [I3](../optimizations/program.md) |
 | `embed` | Writes a function with up to 20 blocks in the place of the calls to it, if it is light or [has few of them](embed.md). It may call others, but not itself, and no edge may lead back | [I1](../optimizations/program.md) |
 | `spare` | The same as `embed` for a module that [has to stay short](embed.md#a-module-that-stays-short) | [I1](../optimizations/program.md) |
+| `absorb` | Does what `embed` does, with [higher limits for a small module](embed.md#small-modules) | [I1](../optimizations/program.md) |
 | `move` | Writes a function in the place of the only call or [tail call](tails.md) to it, if nothing else needs it, or of each tail call if it only returns what it gets | [C9](../optimizations/values.md) |
 | `jumps`, `loop` | `jumps` replaces a [triangular sum](reduction.md#triangular-sum) with its closed form and other self tail calls with jumps. `loop` makes a jump where [that pays in WebAssembly](tails.md#loops) | [C9](../optimizations/values.md) |
 | `wholes` | Passes and returns [a word of 64 bits in one piece](wholes.md) where a function gets or gives its halves, and as an f64 where everybody wants a float | [I5](../optimizations/program.md) |
@@ -647,7 +648,7 @@ the rest of its code, and `ranges` knows more behind the test in front of it. Th
 literal 0 has to stand in the block of the check. So `ranges` comes first, since it
 writes one there for a test that always fails.
 
-In the report `inline`, `embed`, `spare`, `move`, `jumps` and `loop` count calls, `thread` counts
+In the report `inline`, `embed`, `spare`, `absorb`, `move`, `jumps` and `loop` count calls, `thread` counts
 edges, `once` loops, and `halt` the blocks that end earlier. `given` counts the inputs that
 a function loses, its calls that give less and the load, and `unread` the same for results. `uncalled` has a line with the
 number 1 for each function that goes. `too large` stands for a function that would

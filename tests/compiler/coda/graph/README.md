@@ -376,7 +376,7 @@ For the module `window`, [windows.lyr](windows.lyr) gives the edit to a generato
 | [woven](modules/woven.coda) | A function of 64 blocks with two edges from most, which leaves rings of numbers where the next one has its values. That one has halves of words, and `fold` once followed a ring from the instruction behind an `extend_u` without end |
 | [paired](modules/paired.coda), [paired_less](modules/paired_less.coda) | Two inputs of a block that are the halves of a word become one: in a loop, in either order, for two words that change places, with a way into the loop that has two numbers of its own, for two edges of one switch, and for a half with two partners, of which the first one takes it. Crossed halves, halves of two words, one input for both, a shift by 31, inputs of two blocks, a half that is no input and the inputs of a function stay |
 | [embedded](modules/embedded.coda), [embedded_calls](modules/embedded_calls.coda) | Functions of several blocks in the place of calls: twice in one block, with several results, a tail call, a call and a trap. One that turns, calls itself, never returns or weighs one too much stays |
-| [measured](modules/measured.coda), [measured_calls](modules/measured_calls.coda), [measured_bounds](modules/measured_bounds.coda), [measured_bounds_calls](modules/measured_bounds_calls.coda) | A light function goes into all ten calls. One of weight 16 goes into six calls and one of 11 into eight, but not into one call more, and not if an export, a tail call or a `ref` needs the function too. One with 20 blocks and one with 120 instructions go, and those with one more stay |
+| [measured](modules/measured.coda), [measured_calls](modules/measured_calls.coda), [measured_bounds](modules/measured_bounds.coda), [measured_bounds_calls](modules/measured_bounds_calls.coda) | A light function goes into all ten calls. One of weight 16 goes into six calls and one of 11 into eight, but not into one call more, and not if an export, a tail call or a `ref` needs the function too. One with 20 blocks and one with 120 instructions go, and those with one more stay. For `absorb` they all go |
 | [growth](modules/growth.coda) | Six calls to a heavier function just fit into the half that a module may grow by. With one charge less they do not, and the light calls still go |
 | [detours](modules/detours.coda), [detours_taken](modules/detours_taken.coda) | Edges with literals pass one block, two and eight, with their charges, output and a division by 0, to a case, to a default and to a place that others reach too. They stay in front of the first block of a loop, a call, a ninth operation, a 33rd instruction, a number that nobody knows and a value that is needed later |
 | [threaded](modules/threaded.coda), [threaded_after](modules/threaded_after.coda), [thread_actions](modules/thread_actions.coda) | The numbers 1 and 0 of a test decide the next switch, and the one behind it. A literal of the passed block that is needed later moves to the first block |
@@ -451,7 +451,10 @@ In the `k` cases `f0` calls a function of three blocks many times, one of two bl
 and one of a single block once. With 30 calls all fit into the 96 blocks that `embed` allows
 for `f0`. With 31 the calls of three blocks stay, and the other three still go. In the `m`
 cases one function has a single call and too much weight for the room that light ones leave.
-It goes in any case, and with one charge more in the module the light ones do, too.
+It goes in any case, and with one charge more in the module the light ones do, too. For
+`absorb` 126 calls of three blocks fit into its 384 blocks, and 127 do not. In the `a` cases
+`f0` calls a function of weight 16 ten times, which only `absorb` replaces. With 26,628
+charges the module has less than 80,000 units, and with one more `absorb` is `embed`.
 
 In the `w` cases `f0` has many stores of one literal and goes on with `f1`, which has as
 many. In Wire v2 each store names two constants, and 8,192 stores have as many as a

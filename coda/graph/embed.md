@@ -35,6 +35,10 @@ others brought. A function that took another one with it can be light enough onl
 A tail call in the function becomes a call. It takes the frame that the function had, so
 no run needs more frames.
 
+The usual order [runs it four times](../../.x/bench/optimizer.md#a-row-with-two-ends--2026-12-26)
+as `absorb`, see [below](#small-modules). Programs have small functions that call each other.
+More of them are light each time.
+
 ## How large the code gets
 
 All of these hold at once:
@@ -79,6 +83,36 @@ and saves little time. So there the function gains only 3 for the call and 2 for
 that calls others costs 8 more, and it needs a cost of at most 8 or a product of cost and copies
 of at most 48. A function with a float or a vector among its inputs and results counts as in a loop, for
 its caller would have to write all others to memory.
+## Small modules
+
+`absorb` does the same with the limits for the weight, the blocks and the length of a
+function four times as high, and the module may grow by three times its work, but to no more
+than 120,000 units. So the more a module has, the less it grows. With two thirds of that it
+grows by half, and for a larger one `absorb` is `embed`. The program of a user is that small,
+and so are the lesser tools of this repository. Its loops call functions that the generator
+wrote one for each arm, and a value of several words goes through the memory at each of these
+calls.
+
+A function always goes there up to a weight of 20 and not of 10. One that checks an index
+and writes a field weighs 12.
+
+These are millions of instructions on x86-64 on 2026-12-28, for the programs of [Are We Fast
+Yet](../../.x/bench/awfy/README.md) that change, and the bytes of all twelve. The first row is
+`embed` in the place of `absorb`:
+
+| Always up to | Most units | Times | `json` | `cd` | `havlak` | `queens` | `storage` | `towers` | Bytes |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 10 | | 1 | 626.2 | 932.6 | 1,474.0 | 973.2 | 4,743.2 | 1,159.2 | 279,692 |
+| 20 | 120,000 | 4 | 517.1 | 871.2 | 1,251.9 | 884.0 | 4,220.8 | 933.1 | 446,374 |
+| 10 | 120,000 | 4 | 504.5 | 819.1 | 1,355.6 | 884.0 | 4,259.0 | 933.1 | 447,714 |
+| 28 | 120,000 | 4 | 517.0 | 871.2 | 1,251.8 | 884.0 | 4,216.1 | 933.1 | 478,391 |
+| 20 | 80,000 | 4 | 518.4 | 932.6 | 1,231.2 | 884.0 | 4,220.8 | 933.1 | 402,859 |
+| 20 | 160,000 | 4 | 517.1 | 821.3 | 1,335.9 | 884.0 | 4,220.8 | 933.1 | 464,242 |
+| 20 | 120,000 | 2 | 553.6 | 840.6 | 1,216.8 | 884.8 | 4,485.5 | 1,011.5 | 357,320 |
+
+No row is the best for each program. `cd` and `havlak` are the largest, so there the total
+decides which weights go. With 160,000 all tools have 1.5 % more bytes than with 120,000, where
+they have 1.7 % more than with `embed`. `filter` and `lower` take 10 % fewer instructions.
 
 ## A small change can move a whole weight
 
