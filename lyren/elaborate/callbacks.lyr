@@ -455,8 +455,8 @@ let letter_input : bytes -> u32 -> u32 -> bool :=
       | false -> domain = letter
   )
 
-// How many constructors deep told_type reads an argument. The first element of a list
-// tells the type of all, so a long list needs no more.
+// How many constructors deep told_argument reads an argument. The first element of a
+// list tells the type of all, so a long list needs no more.
 let told_depth := 16
 
 // A clause value whose input only the last argument tells, see asks_type, in a call
@@ -469,16 +469,16 @@ let told_depth := 16
 // has its type already, though, so that type meets the input of map before any
 // argument, as an expected result does in meet_result, and n has a type once the clause
 // value is checked. A constructor applied to such arguments tells its type as well, as
-// cons (third, nil) does, see told_type. Chapter 42 lets the type go back, but no move
-// and no loan, and this records neither. An image may link the arguments into a ring,
-// which asks_type leaves where the type of the callee ends, so it comes before the walk
-// to the last argument, as it does in data_first.
+// cons (third, nil) does, see told.lyr. Chapter 42 lets the type go back, but no move
+// and no loan, and this records neither. An image may link the arguments into a
+// ring, which asks_type leaves where the type of the callee ends, so it comes before
+// the walk to the last argument, as it does in data_first.
 let meet_last : bytes -> bytes -> u32 -> u32 -> u32 -> bool :=
   | b e call callee given -> match asks_typed b e call with
     | false -> false
     | true  -> (
       let last := last_sibling b (first_child b call);
-      match told_type b e last told_depth with
+      match told_argument b e last told_depth with
         | 0  -> false
         | ty -> (
           let (arrow, _) := type_after b e callee given last 1;
@@ -497,115 +497,6 @@ let asks_typed : bytes -> bytes -> u32 -> bool :=
         asks_type b e ty argument (parameters_of e (declared - 1))
       )
   )
-
-// The type that an argument has before it is checked, which needs no use of it, or
-// zero. A local has the type of its binding. A constructor of a checked sum has a type
-// with unknowns of its own, as nil has list _, and applied it gives its result once
-// each argument has told its input, so cons (third, nil) is a list rule for a local
-// third of type rule. A part that tells nothing leaves its unknown open. A call whose
-// head names a nominal or a scalar type has that type, as rule (...) and u32 7 have.
-// No function is checked here before its first use, and no use is recorded.
-let told_type : bytes -> bytes -> u32 -> u32 -> u32 :=
-  | b e node depth -> (
-    let given := unwrapped b node;
-    let local := find_local b e given;
-    match true with
-      | _ when elaborate_failed e -> 0
-      | _ when 0 < local          -> binding_type e (local - 1)
-      | _ when depth = 0          -> 0
-      | _ when opposite (elaborate_step e (node_start b given)) -> 0
-      | _ when node_kind b given = tree_name  -> told_constructor b e given
-      | _ when node_kind b given = tree_apply -> told_application b e given (depth - 1)
-      | _ when node_kind b given = tree_tuple ->
-        told_tuple b e (first_child b given) 0 0 (depth - 1)
-      | _                                     -> 0
-  )
-
-// Each use of a constructor instantiates it, as constructor_value does, without the
-// questions of a task crossing, which belong to the use.
-let told_constructor : bytes -> bytes -> u32 -> u32 :=
-  | b e name -> (
-    let declared := find_declaration b e name;
-    match true with
-      | _ when declared = 0 -> 0
-      | _ when opposite (declaration_kind e (declared - 1) = kind_constructor) -> 0
-      | _ when opposite (declaration_state e (declared - 1) = 2)               -> 0
-      | _ -> (
-        let _ := next_walk e;
-        instantiate e (declaration_type e (declared - 1)) (load_word e 12)
-          (node_start b name)
-      )
-  )
-
-let told_application : bytes -> bytes -> u32 -> u32 -> u32 :=
-  | b e call depth -> (
-    let head   := first_child b call;
-    let global := match node_kind b head = tree_name with
-      | true  -> find_local b e head = 0
-      | false -> false;
-    let declared := match global with
-      | true  -> find_declaration b e head
-      | false -> 0;
-    let kind := match declared with
-      | 0 -> 0
-      | _ -> declaration_kind e (declared - 1);
-    match true with
-      | _ when opposite global         -> 0
-      | _ when kind = kind_constructor -> told_construction b e head depth
-      | _ when kind = kind_nominal     -> named_type b e head
-      | _ when declared = 0            -> named_type b e head
-      | _                              -> 0
-  )
-
-let told_construction : bytes -> bytes -> u32 -> u32 -> u32 :=
-  | b e head depth -> match told_constructor b e head with
-    | 0    -> 0
-    | made -> told_result b e made (first_argument b head) depth
-
-let told_result : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
-  | b e f argument depth -> (
-    let t := resolve e f;
-    match true with
-      | _ when argument = 0 -> t
-      | _ when opposite (type_kind e t = type_arrow) -> 0
-      | _ -> (
-        let _ := tell_input b e (type_first e t) argument depth;
-        told_result b e (type_second e t) (next_sibling b argument) depth
-      )
-  )
-
-// What an argument tells meets the input that it goes to.
-let tell_input : bytes -> bytes -> u32 -> u32 -> u32 -> bool :=
-  | b e input argument depth -> match told_part b e argument depth with
-    | 0  -> false
-    | ty -> meet_quietly e input ty
-
-// A local function that keeps its type parameters tells nothing as a part, since its
-// use gives them unknowns of their own.
-let told_part : bytes -> bytes -> u32 -> u32 -> u32 :=
-  | b e node depth -> (
-    let ty := told_type b e node depth;
-    match true with
-      | _ when ty = 0 -> 0
-      | _ when type_kind e (resolve e ty) = type_polymorphic -> 0
-      | _                                                    -> ty
-  )
-
-// A tuple without labels has a product of what its parts tell, with an unknown of its
-// own for a part that tells nothing.
-let told_tuple : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | b e part first last depth -> match true with
-    | _ when part = 0 -> first
-    | _ when node_kind b part = tree_assignment              -> 0
-    | _ when opposite (elaborate_step e (node_start b part)) -> 0
-    | _ -> (
-      let at   := node_start b part;
-      let told := match told_part b e part depth with
-        | 0  -> fresh_meta e at
-        | ty -> ty;
-      let (start, made) := with_component e first last told 0 at;
-      told_tuple b e (next_sibling b part) start made depth
-    )
 
 // The type of a local meets the input of an arrow. Passing the local to a loan input
 // lends it, so there the types of what both lend meet.
