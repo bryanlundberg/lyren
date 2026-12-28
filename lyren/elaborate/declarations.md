@@ -32,8 +32,8 @@ overload sets. The [other rules](rules.md) hold inside them.
   in `twice (| x -> x + 1)` for `twice : (u32 -> u32) -> u32`, in a field of a
   record or under a signature that is an [alias](fragment.md). If letters
   of that type stand for something that the last argument tells, as in
-  `option.map (| x -> x + 1) (some (u32 3))`, that argument is
-  [checked first](../.x/spec/42-inference.md#inference-across-an-application), though
+  `option.map (| x -> x + 1) (some (u32 3))`, that argument, or [its type](awaited.md),
+  is [checked first](../.x/spec/42-inference.md#inference-across-an-application), though
   it still runs last. `some 3` tells nothing, since its number may have any type, and
   neither does an argument between the two, such as the 0 of a `list.fold`. The later
   stages read in the source whether an input lends its argument. So a loan there needs

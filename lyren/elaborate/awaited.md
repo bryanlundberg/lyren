@@ -7,6 +7,14 @@ Where none does and the calls agree, as in
 `unsupported binder` at the first such input. [awaited.lyr](awaited.lyr) finds out which
 type to write, so that the [message](../lsp/README.md#an-input-without-a-type) can say it.
 
+A clause value passed to a function with type parameters can also take its input from
+the last argument, see [declarations](declarations.md). That argument is checked first
+unless locals stand on both sides, whose uses keep the order in which they run. Then a
+last argument that is a local gives the type of its binding before the clause value is
+checked, so `n` is a `u32` in `map (| n -> n + bonus) lengths` for `lengths : list u32`.
+No move and no loan goes back with it, as
+[INF.APP.029–033](../.x/tests/inference/application/locals.lyr) show.
+
 Before suggesting a type, the checker looks for a contradiction in a tuple
 of direct calls to the sole bare input. Boolean literals and fixed-width
 integer constructors applied to decimal words give definite argument types.

@@ -150,3 +150,67 @@ let letter_input : bytes -> u32 -> u32 -> bool :=
       | true  -> holds e domain letter
       | false -> domain = letter
   )
+
+// A clause value whose input only the last argument tells, see asks_type, in a call
+// that data_first leaves as it is written, since locals on both sides keep their uses
+// in the order in which they run, as bonus and lengths do in
+//
+//   map (| n -> n + bonus) lengths
+//
+// The clause value captures bonus before lengths goes to map. The binding of lengths
+// has its type already, though, so that type meets the input of map before any
+// argument, as an expected result does in meet_result, and n has a type once the clause
+// value is checked. Chapter 42 lets the type go back, but no move and no loan, and this
+// records neither.
+let meet_last : bytes -> bytes -> u32 -> u32 -> u32 -> bool :=
+  | b e call callee given -> (
+    let last  := last_sibling b (first_child b call);
+    let local := find_local b e (unwrapped b last);
+    match true with
+      | _ when local = 0 -> false
+      | _ when opposite (asks_typed b e call) -> false
+      | _ -> (
+        let (arrow, _) := type_after b e callee given last 1;
+        meet_argument_type e arrow (binding_type e (local - 1))
+      )
+  )
+
+let asks_typed : bytes -> bytes -> u32 -> bool :=
+  | b e call -> (
+    let declared := declared_clauses b e call;
+    match declared with
+      | 0 -> false
+      | _ -> (
+        let argument := first_argument b (first_child b call);
+        let ty       := check_declaration b e (declared - 1);
+        asks_type b e ty argument (parameters_of e (declared - 1))
+      )
+  )
+
+// The type of a local meets the input of an arrow. Passing the local to a loan input
+// lends it, so there the types of what both lend meet.
+let meet_argument_type : bytes -> u32 -> u32 -> bool :=
+  | e arrow ty -> (
+    let f      := resolve e arrow;
+    let domain := resolve e (type_first e f);
+    let held   := lent_type e domain;
+    match true with
+      | _ when opposite (type_kind e f = type_arrow) -> false
+      | _ when held = domain -> meet_quietly e ty domain
+      | _                    -> meet_quietly e (lent_type e ty) held
+  )
+
+// The argument is checked again where it stands, so a meeting that fails leaves the
+// note of the next verdict as it was.
+let meet_quietly : bytes -> u32 -> u32 -> bool :=
+  | e expected found -> (
+    let reason := load_word e noted_reason;
+    let first  := load_word e noted_first;
+    let second := load_word e noted_second;
+    match meet_early e expected found with
+      | true  -> true
+      | false -> (
+        let _ := note_reason e reason first second;
+        false
+      )
+  )
