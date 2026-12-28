@@ -96,6 +96,15 @@ replace those heights. Both start after the two frame records, and the
 four kinds of entry have disjoint numbers. The image reader checks the
 record bounds first. A call to a body still fails at the caller.
 
+A join keeps the stack of the first incoming way. Each later way
+marks the positions where its values differ from that stack. A mark
+lasts for the rest of the walk, so count each position just once and
+keep the lowest marked index. These are the number of block inputs
+and the length of the common prefix. Open the block by copying the
+saved stack and defining an input at each marked position in order.
+The [three ways through a tuple](../../tests/compiler/coda/lift/programs/incoming.lyr)
+show how the same position can differ twice.
+
 [Frame slots](values.lyr) have a prefix of at most 126 bytes, two per
 value. A walk starts with an empty prefix. A store past the end fills
 the gap with `nothing`. A read outside the prefix sees `nothing` too.

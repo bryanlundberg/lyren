@@ -81,22 +81,18 @@ let create : bytes -> u32 -> u32 :=
       | true  -> refuse b
       | false -> 0;
     let _ := cells.store b (room.ways + 2 * to) (room.join_tag + j);
+    let _ := put (b, row j + 2, 0);
+    let _ := put (b, row j + 3, n);
     let _ := cells.store b (row j + 4) n;
     let k := get (b, room.slot_bytes);
     let _ := put (b, row j + 6, k);
     let _ := cells.copy b room.slots (room.slots + k) (slots_of j);
     let _ := cells.copy b room.stack (room.stack + 2 * n) (stack_of j);
-    let _ := no_difference b j n;
+    // Round up to an even number of bytes within the 128 flags.
+    let at := differs j 0;
+    let _  := cells.clear b at (at + n + n % 2);
     j
   )
-
-let no_difference : bytes -> u32 -> u32 -> u32 :=
-  | b j k -> match k with
-    | 0 -> 0
-    | _ -> (
-      let _ := put (b, differs j (k - 1), 0);
-      no_difference b j (k - 1)
-    )
 
 let compare : bytes -> u32 -> u32 :=
   | b j -> (
@@ -122,16 +118,32 @@ let common_prefix : bytes -> u32 -> u32 :=
       )
   )
 
+// A word becomes a block input on its first disagreement. No later
+// way can undo it or add a second input at the same position.
 let compare_stack : bytes -> u32 -> u32 -> u32 :=
   | b j k -> match k with
     | 0 -> 0
     | _ -> (
-      let old := stack_of j + 2 * (k - 1) |> cells.load b;
-      let _   := match values.on_stack b (k - 1) |> values.are_same b old with
-        | true  -> 0
-        | false -> put (b, differs j (k - 1), 1);
-      compare_stack b j (k - 1)
+      let i := k - 1;
+      let _ := match get (b, differs j i) with
+        | 0 -> compare_word b j i
+        | _ -> 0;
+      compare_stack b j i
     )
+
+let compare_word : bytes -> u32 -> u32 -> u32 :=
+  | b j i -> (
+    let old := cells.load b (stack_of j + 2 * i);
+    match values.on_stack b i |> values.are_same b old with
+      | true  -> 0
+      | false -> (
+        let _ := put (b, differs j i, 1);
+        let _ := match i < first_input b j with
+          | true  -> put (b, row j + 3, i)
+          | false -> 0;
+        put (b, row j + 2, taken b j + 1)
+      )
+  )
 
 // A slot that is not the same on all ways is one that the code behind the
 // join does not read.
@@ -147,49 +159,50 @@ let compare_slots : bytes -> u32 -> u32 -> u32 :=
       compare_slots b j (k - 2)
     )
 
-// Begin the block of a join.
+// The saved stack already fits. Restore it and replace just the
+// words that need new values, in their order on the stack.
 let {pub} open : bytes -> u32 -> u32 :=
   | b j -> (
-    let n := cells.load b (row j + 4);
-    let _ := cells.load b room.blocks |> cells.store b (row j);
-    let _ := cells.load b room.opened + 1 |> cells.store b room.opened;
-    let _ := inputs b j n 0 |> out.block b;
-    let _ := cells.store b room.depth 0;
-    let _ := cells.store b room.pending values.nothing;
-    let k := get (b, row j + 6);
-    let _ := put (b, room.slot_bytes, k);
-    let _ := cells.copy b (slots_of j) (slots_of j + k) room.slots;
-    fill b j 0 n
+    let n     := cells.load b (row j + 4);
+    let _     := cells.load b room.blocks |> cells.store b (row j);
+    let _     := cells.load b room.opened + 1 |> cells.store b room.opened;
+    let count := taken b j;
+    let _     := out.block b count;
+    let _     := cells.store b room.depth n;
+    let _     := cells.store b room.pending values.nothing;
+    let k     := get (b, row j + 6);
+    let _     := put (b, room.slot_bytes, k);
+    let _     := cells.copy b (slots_of j) (slots_of j + k) room.slots;
+    let _     := cells.copy b (stack_of j) (stack_of j + 2 * n) room.stack;
+    match count with
+      | 0 -> 0
+      | _ -> fill b j (first_input b j) n
   )
-
-let inputs : bytes -> u32 -> u32 -> u32 -> u32 :=
-  | b j k count -> match k with
-    | 0 -> count
-    | _ -> count + get (b, differs j (k - 1)) |> inputs b j (k - 1)
 
 let fill : bytes -> u32 -> u32 -> u32 -> u32 :=
   | b j k n -> match k with
     | _ when k = n -> 0
     | _ -> (
-      let v := match get (b, differs j k) with
-        | 0 -> cells.load b (stack_of j + 2 * k)
-        | _ -> values.define b;
-      let _ := values.push b v;
+      let _ := match get (b, differs j k) with
+        | 0 -> 0
+        | _ -> values.define b |> cells.store b (room.stack + 2 * k);
       fill b j (k + 1) n
     )
 
 // Give the constants that go to a join their numbers.
 let {pub} ready : bytes -> u32 -> u32 :=
-  | b j -> ready_from b j (values.height b)
-
-let ready_from : bytes -> u32 -> u32 -> u32 :=
-  | b j k -> match k with
+  | b j -> match taken b j with
     | 0 -> 0
+    | _ -> ready_from b j (first_input b j) (values.height b)
+
+let ready_from : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b j stop k -> match k with
+    | _ when k = stop -> 0
     | _ -> (
       let _ := match get (b, differs j (k - 1)) with
         | 0 -> 0
         | _ -> values.on_stack b (k - 1) |> out.ready b;
-      ready_from b j (k - 1)
+      ready_from b j stop (k - 1)
     )
 
 // The block of a join, and how many inputs it has.
@@ -197,11 +210,16 @@ let {pub} block : bytes -> u32 -> u32 :=
   | b j -> cells.load b (row j)
 
 let {pub} taken : bytes -> u32 -> u32 :=
-  | b j -> inputs b j (values.height b) 0
+  | b j -> get (b, row j + 2)
+
+let first_input : bytes -> u32 -> u32 :=
+  | b j -> get (b, row j + 3)
 
 // Write what goes there.
 let {pub} operands : bytes -> u32 -> u32 :=
-  | b j -> values.height b |> operands_from b j 0
+  | b j -> match taken b j with
+    | 0 -> 0
+    | _ -> values.height b |> operands_from b j (first_input b j)
 
 let operands_from : bytes -> u32 -> u32 -> u32 -> u32 :=
   | b j k n -> match k with

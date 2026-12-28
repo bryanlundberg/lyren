@@ -30,6 +30,13 @@ numbers_zero | numbers | 1000000 < 5 0 > 5,5,0,0,0,1, | trap
 
 No line states how many units a program spends, because that changes with C0.
 
+In [incoming.lyr](programs/incoming.lyr) the three ways through the
+match leave five words on the stack. Compared with the first way,
+the second changes `d` and `e` and the last changes `b` and `e`. The
+[join](../../../../coda/lift/joins.lyr) needs three inputs, in the order
+`b`, `d`, `e`. Count `e` only once and keep the shared `c` between inputs.
+The three calls print `12345`, `12367` and `18349`.
+
 [byte_keys.lyr](programs/byte_keys.lyr) puts all 256 octets in alternating
 order from the two ends, then four pairs that sum to zero modulo 2^32.
 The total is 32640, which leaves 1 modulo 127, so it writes ASCII 65.

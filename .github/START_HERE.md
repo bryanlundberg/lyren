@@ -255,7 +255,9 @@ The sweep records the range of callers waiting for each result in the space
 of the segment counts. [`waiting`](../tests/compiler/coda/lift/programs/waiting.lyr)
 needs callers both above and below the function that returns.
 [Joins](../coda/lift/joins.lyr) keep only the prefix of frame slots
-shared by all incoming ways. The [edits to arms](../tests/compiler/coda/lift/)
+shared by all incoming ways. On the stack they count each differing
+position once and remember the first. [Three ways through a tuple](../tests/compiler/coda/lift/programs/incoming.lyr)
+test both numbers. The [edits to arms](../tests/compiler/coda/lift/)
 check for old values after a reset, a gap and a join. The [walk](../coda/lift/body.lyr)
 uses a literal offset directly unless a branch can reach the slot call
 without passing through the literal.
