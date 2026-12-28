@@ -174,6 +174,24 @@ An operation on the same two numbers is one step, however often a declaration wr
 `mod` and `rem` may differ below zero, so they are two operations for a type with a sign.
 Two numerals without a sign that divide give a numeral.
 
+### A number from an arm or from a pair
+
+Suppose [a call](../../tests/soundness/numbers/branch_gives_any_number.lyr)
+requires `i < 4`. When a match on a Boolean input gives `i` directly, the prover
+can check each arm. It proves the bound for 2 and 3. Replacing 3 with 9 gives
+a counterexample in the second arm.
+
+Now let the arms give `(2, k)` and `(3, k)` and take the result apart with
+`let (i, _)`. The reader loses the link between `i` and the arms. With the
+[pair rule from #4861](https://github.com/ubugeeei-prod/lyren/pull/4861),
+the prover treats `i` as an unknown result. Splitting the cases leaves the
+bound open even if the second pair is `(9, k)`. A value the solver picks for
+`i` need not come from either arm.
+
+A guard can supply the missing fact. In a match on a call returning a pair,
+let `(i, _) when i < 4 -> i` be the first arm and `_ -> 3` the second. The
+guard proves the bound in the first arm, and 3 satisfies it in the second.
+
 ## Limits
 
 | Limit | Value |
