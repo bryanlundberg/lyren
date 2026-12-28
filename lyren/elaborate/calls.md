@@ -29,6 +29,11 @@ Three things limit a function:
   `let later := | (x : a) -> (| () -> x)`. After `let n := later 3;` the function
   `n` may run again.
 
+An input without a written type counts as one of a type parameter as long as nothing
+tells its type, so `let later := | x -> (| () -> x)` has the same limit, see
+[the inputs that nothing tells](awaited.md). [MEM.OWN.371 and
+372](../.x/tests/ownership/owners/repeats.lyr) show both sides.
+
 Under a signature each arm tells how often the result runs, and the arm with the
 fewest calls counts. A body that calls its own function before all arms have told
 takes the result to run again, and no arm may then give another one. Each use of an
