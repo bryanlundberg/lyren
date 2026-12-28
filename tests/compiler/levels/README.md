@@ -104,7 +104,7 @@ bash .x/join.sh lyren/compiler/dependent/{dialect,arena,syntax,terms,faces}.lyr 
   lyren/compiler/dependent/{transport,glue,rows,kernel{,_paths,_sums},higher}.lyr \
   lyren/compiler/dependent/{kernel_{glue,ends,uses,calls},calls,uses,numbers,paths}.lyr \
   lyren/compiler/dependent/{univalence,modules,pairs,sums,groups,written_rows,check}.lyr \
-  lyren/compiler/dependent/{implicits,signatures,declarations,facts,display_rows}.lyr \
+  lyren/compiler/dependent/{solutions,implicits,signatures,declarations,facts,display_rows}.lyr \
   lyren/compiler/dependent/{display,specialize,executable}.lyr > cli.lyr
 # c0_wide, lower and ld the unit, then:
 printf 'Tlet observed : type 1 := type 0' | ./cli

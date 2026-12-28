@@ -1,0 +1,189 @@
+// The value of an implicit input, read off the type of an argument or the type that the
+// call has to give. Only the elaborator asks, and the kernel checks what comes out.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes)
+let env.package.dependent.arena
+let env.package.dependent.arena.(first, node, second, tag_of, third)
+let env.package.dependent.kernel_sums.(head_of, last_codomain)
+let env.package.dependent.numbers
+let env.package.dependent.substitution.(convertible, instance)
+let env.package.dependent.terms
+let env.package.dependent.terms.(carrier_at, fresh, implicit_input, rank_in, typed)
+let env.package.dependent.written_rows
+
+// The value of the implicit input key, or zero. rest is the type after key. Look at
+// wanted, the type that the call must give, or else at actual, the type of the next
+// explicit argument. Zero stands for a type that is not known. A later implicit input in
+// type u, or a family of types in type u, fixes u as the sort of its value in the scope
+// env.
+let {super} solution : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b env key rest actual wanted -> (
+    let domain := second b rest;
+    let tail   := third b rest;
+    match implicit_input b rest with
+      | false -> read_off b key rest actual wanted
+      | true  -> match key with
+        | _ when level_of b (last_codomain b domain) = key -> (
+          let value := solution b env (first b rest) tail actual wanted;
+          let rank  := family_rank b env domain value;
+          match rank with
+            | 0 -> solution b env key tail actual wanted
+            | _ -> rank
+        )
+        | _ -> solution b env key tail actual wanted
+  )
+
+let read_off : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b key rest actual wanted -> (
+    let found := matched b 0 key (last_codomain b rest) wanted;
+    match found with
+      | 0 when tag_of b rest = 11 -> matched b 0 key (second b rest) actual
+      | _                         -> found
+  )
+
+// The level of the types that a value of type domain gives, or zero.
+let {super} family_rank : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b env domain value -> match tag_of b domain with
+    | _ when value = 0 -> 0
+    | 11 -> match tag_of b value with
+      | 12 -> (
+        let input := typed b (first b value) (second b value);
+        let inner := node b 18 0 0 input env;
+        family_rank b inner (third b domain) (third b value)
+      )
+      | _  -> rank_in b (last_codomain b (terms.neutral_type b env value))
+    | _  -> terms.sort_of b env value
+
+// The value of the implicit input key at which domain, the type that an explicit input
+// asks for, becomes the type actual of its argument, or zero. A domain a takes actual
+// itself and a domain type u takes its level. Read a function or pair type through its
+// domain and then through its codomain, and a path type through its endpoints and then
+// its carrier. Two calls of one head convert only if their arguments do, so read those.
+// bound is the scope of the inputs around domain and actual, which both sides name alike.
+let {super} matched : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b bound key domain actual -> (
+    let depth  := arena.enter b;
+    let result := match tag_of b domain with
+      | _ when arena.failed b             -> 0
+      | _ when domain = key               -> written_rows.plain b actual
+      | 3 when level_of b domain = key    -> rank_in b actual
+      | 15 when level_name b domain = key -> actual
+      | 10 when head_of b domain = key    -> matched_family b bound domain actual
+      | 10 when head_of b domain = head_of b actual ->
+        matched_call b bound key domain actual
+      | 11 when tag_of b actual = 11 -> matched_function b bound key domain actual
+      | 46 when tag_of b actual = 46 -> matched_function b bound key domain actual
+      // Only the same component of the same pair is one type, as in g.carrier.
+      | 48 when tag_of b actual = 48 -> match second b domain = second b actual with
+        | true  -> matched b bound key (first b domain) (first b actual)
+        | false -> 0
+      | 36 when tag_of b actual = 36 -> matched_path b bound key domain actual
+      | 94 when tag_of b actual = 94 ->
+        matched b bound key (first b domain) (first b actual)
+      | 68 -> numbers.solved b key domain actual
+      | 70 when tag_of b actual = 70 -> matched_order b bound key domain actual
+      | _                            -> 0;
+    arena.leave b result
+  )
+
+// The level variable u of a domain type u, else zero.
+let {super} level_of : bytes -> u32 -> u32 :=
+  | b domain -> match tag_of b domain with
+    | 3 -> level_name b (first b domain)
+    | _ -> 0
+
+// The variable u of a level u, else zero.
+let level_name : bytes -> u32 -> u32 :=
+  | b rank -> match tag_of b rank with
+    | 15 when second b rank = 0 -> first b rank
+    | _                         -> 0
+
+// A row of failures is no type on its own, so no family gives one.
+let matched_family : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b bound call actual -> match written_rows.plain b actual with
+    | 0  -> 0
+    | ty -> family b bound call (terms.published b ty)
+
+// The function that gives actual at the inputs of a call, so p x against x = y makes p
+// the function | z -> z = y. The inputs have to be bound around both sides, each one
+// once. Otherwise more than one function would do.
+let family : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b bound call actual -> match tag_of b call with
+    | 10 -> (
+      let key   := second b call;
+      let input := terms.local_of b bound key;
+      match input with
+        | 0 -> 0
+        | _ when takes b (first b call) key -> 0
+        | _ ->
+          family b bound (first b call) (node b 12 0 key (second b input) actual)
+    )
+    | _  -> actual
+
+let takes : bytes -> u32 -> u32 -> bool :=
+  | b call key -> match tag_of b call with
+    | 10 when second b call = key -> true
+    | 10 -> takes b (first b call) key
+    | _  -> false
+
+let matched_call : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b bound key domain actual -> match tag_of b domain with
+    | 10 when tag_of b actual = 10 -> (
+      let found := matched_call b bound key (first b domain) (first b actual);
+      match found with
+        | 0 -> matched b bound key (second b domain) (second b actual)
+        | _ -> found
+    )
+    | _                            -> 0
+
+let matched_function : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b bound key domain actual -> (
+    let found := matched b bound key (second b domain) (second b actual);
+    match found with
+      | 0 -> matched_codomain b bound key domain actual
+      | _ -> found
+  )
+
+// Both codomains get one new input. A value that mentions it has no meaning outside of
+// them, so it is none.
+let matched_codomain : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b bound key domain actual -> (
+    let own   := node b 1 0 0 0 (third b (first b actual));
+    let input := typed b own (second b actual);
+    let inner := node b 18 0 0 input bound;
+    let here  := instance b domain own;
+    let there := instance b actual own;
+    let found := matched b inner key here there;
+    let moved := node b 12 0 own (second b actual) found;
+    match found with
+      | 0 -> 0
+      | _ when convertible b found (instance b moved (fresh b)) -> found
+      | _                                                       -> 0
+  )
+
+let matched_path : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b bound key domain actual -> (
+    let start := matched_end b bound key (second b domain) (second b actual);
+    let end   := match start with
+      | 0 -> matched_end b bound key (third b domain) (third b actual)
+      | _ -> start;
+    match end with
+      | 0 -> matched b bound key (carrier_at b domain 0) (carrier_at b actual 0)
+      | _ -> end
+  )
+
+// Only an endpoint that is the input itself or a call of it tells the value.
+let matched_end : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b bound key end actual -> match tag_of b end with
+    | _ when end = key            -> actual
+    | 10 when head_of b end = key -> family b bound end actual
+    | _                           -> 0
+
+let matched_order : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b bound key domain actual -> (
+    let found := matched b bound key (first b domain) (first b actual);
+    match found with
+      | 0 -> matched b bound key (second b domain) (second b actual)
+      | _ -> found
+  )

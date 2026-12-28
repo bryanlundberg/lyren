@@ -15,6 +15,7 @@ Each shard groups the cases that share a rule.
 | [eligible.lyr](eligible.lyr) | An unbound one-letter name in a level of a signature or clause input is a level parameter. |
 | [instances.lyr](instances.lyr) | Each use of a schema instantiates it afresh. |
 | [implicit.lyr](implicit.lyr) | An implicit input takes its type and level from the next argument. |
+| [families.lyr](families.lyr) | An implicit family of types comes from a type that binds the inputs of the family. |
 | [named.lyr](named.lyr) | A named argument fills an implicit input or a level. |
 | [runtime.lyr](runtime.lyr) | No level is a runtime value. |
 | [prefix.lyr](prefix.lyr) | Level binders form a prefix. |

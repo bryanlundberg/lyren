@@ -19,24 +19,61 @@ A positional argument fills the first explicit input. The checker infers that ar
 once, at that input's multiplier, and reads each implicit input before it off the
 argument's type. If the explicit domain is the implicit `a`, then `a` is that type. If
 the domain is `type u`, then `u` is the level of that type. A function type is read
-through its domain, then through a codomain that is the same at every input, so `(f : a
--> b)` fixes both. A domain `path x y` fixes its carrier and both endpoints. A domain
-`vec a n` is read against another call of `vec` argument by argument, so it fixes `a`
-and `n`, and so is `succ n` against `succ zero`. A level `u` in the domain of an
-implicit `{a : type u}` is the sort of `a`'s value: one above the level of a universe,
-zero for a primitive type, the level that a type variable or an applied family has, as
-`v` for `t : type v`, and for a function type the maximum of both sides, its input bound
-to its domain. So `small` fixes `a` as `type 0` and `u` as 1, and `larger` fixes `a` as
-`type 1` and `u` as 2. Each use instantiates the schema afresh.
+through its domain and then through its codomain, so `(f : a -> b)` fixes both. A domain
+`path x y` fixes its carrier and both endpoints. A domain `vec a n` is read against
+another call of `vec` argument by argument, so it fixes `a` and `n`, and so is `succ n`
+against `succ zero`. A level `u` in the domain of an implicit `{a : type u}` is the sort
+of `a`'s value: one above the level of a universe, zero for a primitive type, the level
+that a type variable or an applied family has, as `v` for `t : type v`, and for a
+function type the maximum of both sides, its input bound to its domain. So `small` fixes
+`a` as `type 0` and `u` as 1, and `larger` fixes `a` as `type 1` and `u` as 2. Each use
+instantiates the schema afresh.
 
 A filled type must inhabit its domain (E37). The argument is then checked against the
 filled domain (E37). An implicit input that no rule determines is never guessed: the
 argument reports E36. If the type of the argument's own input names it, the message has
-both types, as `Expected vec u32 (m + n), found vec u32 2`. Two numbers that no value can
-make equal are E37 instead, as `n + 1` and 0 in
-`Expected vec u32 (n + 1), found vec u32 0`. The filled values become ordinary arguments of the call, so the
-kernel rechecks them with the call's other inputs. A level can no longer be passed
-positionally to an implicit `{u : level}`. Write `(u : level)` for that.
+both types, as `Expected vec u32 (m + n), found vec u32 2`. Two numbers that no value
+can make equal are E37 instead, as `n + 1` and 0 in
+`Expected vec u32 (n + 1), found vec u32 0`. The filled values become ordinary arguments
+of the call, so the kernel rechecks them with the call's other inputs. A level can no
+longer be passed positionally to an implicit `{u : level}`. Write `(u : level)` for
+that.
+
+## Families of types
+
+An implicit input can be a family of types, or any other function. A call reads it off a
+type that binds the inputs of the family itself:
+
+```lyren
+let env.core.universe.(level, max, type)
+
+let is_prop : ∀ {u : level} -> type u -> type u :=
+  | a -> ∀ (x y : a) -> x = y
+
+let functions :
+  ∀ {u v : level} {a : type u} {b : a -> type v} -> (∀ (x : a) -> is_prop (b x)) ->
+    is_prop (∀ (x : a) -> b x) :=
+  | h f g i x -> h x (f x) (g x) i
+
+let two_inputs :
+  ∀ {a : type 0} {c : a -> a -> type 0} -> (∀ (x y : a) -> is_prop (c x y)) ->
+    is_prop (∀ (x y : a) -> c x y) :=
+  | h -> functions (| (x : a) -> functions (h x))
+```
+
+The inner call asks for `is_prop (b y)` at each `y` and gets `is_prop (c x y)`. So `b` is
+the function `| (y : a) -> c x y`, and `v` is the level of the types that it gives. The
+rule needs three things:
+
+- The family stands at inputs that the type around it binds. `b 0` against `0 = 0` tells
+  nothing, since `| n -> n = n` and `| n -> 0 = 0` both do.
+- Each input stands there once, for the same reason.
+- The value names no other input that the type binds. `b x` against `x = y` has no
+  answer if `y` is bound to the right of `x`.
+
+If one of them fails, the search goes on in the rest of the type and with the next
+argument, and in the end it gives E36. The kernel checks the function that comes out like
+a written one. [solutions.lyr](solutions.lyr) has these rules.
 
 ## Inputs that wait
 
