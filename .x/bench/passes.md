@@ -30,6 +30,23 @@ number. An Apple silicon Mac, one lowerer, the least of 5 runs, in millions of i
 
 `bounce` and `nbody` have no such comparison in a loop and stay the same.
 
+## Literal addresses on AArch64 · 2026-12-28
+
+An instruction for AArch64 holds an address up to 4,095 times the width of its access. The lowerer
+used that below 4,096 bytes only and put every other literal into a register. Since #4654 it takes [all that
+fit](../../coda/arch/aarch64/README.md#memory-and-streams). These are modules of
+[next_coda](../../lyren/coda/README.md), where `main` gives the number in place of the text. An
+Apple silicon Mac, the same optimized modules, the least of 3 runs, in millions of instructions:
+
+| Program | Before | After |
+| --- | ---: | ---: |
+| `sieve` | 1,189.1 | 1,032.5 |
+| `bounce` | 499.2 | 484.7 |
+| `nbody` | 565.5 | 549.5 |
+
+The programs of [Are We Fast Yet](awfy/README.md) that the generator for S0 makes have few such
+addresses and differ by at most 0.8 percent.
+
 ## Bits of floats on x86-64 · 2026-12-28
 
 The lowerer of `cc3ddd057` and the same with
