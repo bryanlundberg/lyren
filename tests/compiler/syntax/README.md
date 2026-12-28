@@ -476,6 +476,13 @@ group a level deeper the last on `[ | x -> (`, and the layouts before
 native heap, and 1,000 rounds leave room in the native fuel: 1,500 finish.
 A digit joined to a name, as `0x` or `9xs`, is one error token. The runner checks
 `drawn: 1000 sources, 379 complete and laid out, 591 recovered, 30 at the depth limit`.
+A process of its own draws the same rounds from the operands of literals: `"${` and `}"`,
+which open and close a hole around whatever pieces fall between them, the opening and the
+closing line of a multiline string, `"a${x}"`, and the character literals `'}'` and `'\''`.
+Most of them recover, and each complete one has to settle as above:
+`drawn: 1000 sources of literals, 134 complete and laid out, 836 recovered`. A parser that
+kept the tokens of a hole in the table fails it, on `"a${x}" "a${x}".x == ¬ "a${x}"`, while
+the expression pieces, which hold no hole, let that pass.
 A second process puts 300 of the sources between `let a:=0` and
 `let c:=|x->x`, where each must settle too, though a broken one is read for
 no levels: `drawn: 300 units, 184 laid out around a broken declaration`.
