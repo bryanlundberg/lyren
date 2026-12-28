@@ -141,7 +141,7 @@ let coda_scope_selects : bytes -> bytes -> u32 -> bool :=
 // `arena` of a constant of type `provider` has a slot of its own.
 //
 // The walk keeps the declared types that it has met in the list of coda_validate_type,
-// which is empty while a function is lowered, and empties it again.
+// which is empty whenever an arena is lowered, and empties it again.
 let coda_frame_counter : bytes -> bytes -> u32 -> u32 :=
   | e f at -> (
     let given := coda_gives_provider e f at;
@@ -187,32 +187,49 @@ let coda_holds_provider : bytes -> bytes -> u32 -> u32 -> u32 -> bool :=
         | 29 -> coda_holds_provider e f (type_first e t) (depth + 1) at
         | 30 -> coda_holds_provider e f (type_first e t) (depth + 1) at
         | 31 -> true
-        | 33 -> coda_pair_holds_provider  e f t (depth + 1) at
-        | 43 -> coda_named_holds_provider e f t (depth + 1) at
-        | 44 -> coda_pair_holds_provider  e f t (depth + 1) at
+        | 33 -> coda_pair_holds_provider      e f t (depth + 1) at
+        | 43 -> coda_named_holds_provider     e f t (depth + 1) at
+        | 44 -> coda_components_hold_provider e f t (depth + 1) at
         | 46 -> coda_holds_provider e f (type_first e t) (depth + 1) at
         | _  -> false
   )
 
 // A record, a sum or another declared type, which may name itself through a box or a
 // vector. One that the walk has met holds nothing that the walk does not find there.
+// The result and the failures share one list. A full one takes no further type, so a
+// type that it lacks then counts as holding a provider.
 let coda_named_holds_provider : bytes -> bytes -> u32 -> u32 -> u32 -> bool :=
-  | e f t depth at -> match true with
-    | _ when coda_val_record e f t -> false
-    | _ when 0 < fields_of e t     ->
-      coda_fields_hold_provider e f (fields_of e t) depth at
-    | _ when type_kind e t = 6     ->
-      coda_holds_provider e f (type_second e t) depth at
-    | _ when family_record e (type_second e t) -> false
-    | _ -> coda_ctors_hold_provider e f t
-      (first_constructor e (type_second e t)) depth at
+  | e f t depth at -> (
+    let full := load_word f coda_val_count_off = coda_val_limit;
+    match true with
+      | _ when coda_val_record e f t -> false
+      | _ when full -> true
+      | _ -> (
+        let field := fields_of e t;
+        match true with
+          | _ when 0 < field -> coda_fields_hold_provider e f field depth at
+          | _ when type_kind e t = 6 ->
+            coda_holds_provider e f (type_second e t) depth at
+          | _ when family_record e (type_second e t) -> false
+          | _ -> coda_ctors_hold_provider e f t
+            (first_constructor e (type_second e t)) depth at
+      )
+  )
 
+// A result or an either, with its two types.
 let coda_pair_holds_provider : bytes -> bytes -> u32 -> u32 -> u32 -> bool :=
   | e f t depth at -> match coda_holds_provider e f (type_first e t) depth at with
     | true  -> true
-    | false -> match type_second e t with
+    | false -> coda_holds_provider e f (type_second e t) depth at
+
+// The components of a product are walked at one depth, as the fields of a record are.
+let coda_components_hold_provider : bytes -> bytes -> u32 -> u32 -> u32 -> bool :=
+  | e f part depth at -> match coda_holds_provider e f (type_first e part) depth at with
+    | true  -> true
+    | false -> match type_second e part with
       | 0 -> false
-      | _ -> coda_holds_provider e f (type_second e t) depth at
+      | _ -> coda_components_hold_provider e f
+        (resolve e (type_second e part)) depth at
 
 let coda_fields_hold_provider : bytes -> bytes -> u32 -> u32 -> u32 -> bool :=
   | e f field depth at -> match field with

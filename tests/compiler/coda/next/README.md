@@ -246,12 +246,13 @@ Suite 75 tests [`next_coda`](../../../../lyren/coda/README.md) end-to-end.
    `counter_constant`, and made and kept in `counter_kept`. Each fills its arena after
    another call has taken the stack. `counter_beside_list` gives a list, which names
    itself and holds no provider, as `scratch_beside_list` and `scratch_beside_sums` of
-   [memory_programs.txt](memory_programs.txt) do in a library. The rows of
-   [counter_refusals.txt](counter_refusals.txt) make a counter where the result or a
-   failure can hold a provider: their own counter in each form that the checker takes,
-   also from a constant that holds it in an array or makes a second one, or only what an
-   input holds. Before the refusal they were accepted, and those that give their own
-   counter then counted in another call's frame.
+   [memory_programs.txt](memory_programs.txt) do in a library.
+   `counter_beside_four_sums` and `counter_beside_numbers` are as deep and as long as
+   the walk takes. The rows of [counter_refusals.txt](counter_refusals.txt) make a
+   counter where the result or a failure can hold a provider: their own counter in each
+   form that the checker takes, also from a constant that holds it in an array or makes
+   a second one, or only what an input holds. Before the refusal they were accepted, and
+   those that give their own counter then counted in another call's frame.
    [frames.lyr](frames.lyr) runs 10,000,000 tail calls that pass an
    array and 1,000,000 that make a cell and an array, each in 64 bytes of room, and
    1,000,000 tail calls of a generic function over an array in 192. It gives a program one
