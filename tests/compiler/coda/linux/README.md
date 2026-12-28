@@ -3,12 +3,15 @@
 [programs.lyr](programs.lyr) lowers modules to
 [programs for Linux](../../../../coda/system/README.md#linux) and starts them. What they
 write and how they end has to be what the interpreter says about the same module. There
-is one suite for each target.
+is one suite for each target. One with registers for vectors has a second suite for these
+and for AVX2, which take about as long as all other runs.
 
 | Suite | Target | Mistakes | Where CI runs it |
 | --- | --- | --- | --- |
 | 69 | [x64_linux](x64_linux.lyr) | [Table](x64_linux.wrong.txt) | In the job `native` |
+| 87 | The vectors of [x64_linux](x64_linux.lyr) | [Table](x64_linux.features.wrong.txt) | In the job `native` |
 | 74 | [aarch64_linux](aarch64_linux.lyr) | [Table](aarch64_linux.wrong.txt) | In the job `processors`, with QEMU |
+| 88 | The vectors of [aarch64_linux](aarch64_linux.lyr) | None | In the job `processors`, with QEMU |
 | 76 | [riscv64_linux](riscv64_linux.lyr) | [Table](riscv64_linux.wrong.txt) | In the job `processors`, with QEMU |
 | 77 | [loongarch64_linux](loongarch64_linux.lyr) | [Table](loongarch64_linux.wrong.txt) | In the job `processors`, with QEMU |
 | 78 | [s390x_linux](s390x_linux.lyr) | [Table](s390x_linux.wrong.txt) | In the job `processors`, with QEMU |
@@ -105,6 +108,7 @@ whose form is that of unbounded.txt.
 `has_vectors` says whether the target has registers for
 [vectors](../../../../coda/graph/vectors.md). One without them has to refuse the programs of
 [vectorless.txt](vectorless.txt), whose form is that of floatless.txt. One that has them runs
+in its second suite, for which [vectors.lyr](vectors.lyr) sets `only_vectors`:
 
 - the [runs of vectors.txt](../graph/README.md#runs), which have each operation in each shape,
 - 40 modules of grow.lyr of the kind `lanes`, where vectors, floats and words live side by

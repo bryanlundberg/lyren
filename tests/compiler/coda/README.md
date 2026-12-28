@@ -5,13 +5,14 @@ with one case in a line, so most new cases need no code.
 
 | Suite | Program | What it compares |
 | --- | --- | --- |
+| 2 | [wire/assembled.lyr](wire/assembled.lyr) | What the assembler of the [text of Wire v2](wire/README.md#the-text) makes of texts, or says about them |
 | 3 | [graph/verify.lyr](graph/verify.lyr) | The answer of the verifier to each module, and that of the compiler to modules that it does not support |
 | 51 | [graph/runs.lyr](graph/runs.lyr) | Runs in the interpreter and in the [engine of the Wasm suite](../wasm/README.md#execution-in-the-reference-engine) with stated answers |
 | 52 | [graph/passes.lyr](graph/passes.lyr) | Modules before and after the passes |
 | 55 | [machine/replay.lyr](machine/replay.lyr) | The registers, instructions, object files and runs of the lowerer for aarch64 |
 | 62 | [lift/replay.lyr](lift/replay.lyr) | Programs of C0 as images and as the modules that the lifter makes of them |
 | 64 | [machine/programs.lyr](machine/programs.lyr) | Whole programs on a model of aarch64 and macOS, and the same modules in the interpreter |
-| 69, 74, 76 to 79 | [linux/programs.lyr](linux/programs.lyr) | Whole programs for Linux on each processor, and the same modules in the interpreter |
+| 69, 74, 76 to 79, 87, 88 | [linux/programs.lyr](linux/programs.lyr) | Whole programs for Linux on each processor, and the same modules in the interpreter |
 | 75 | [next/replay.lyr](next/replay.lyr) | Next-dialect modules lowered directly to Wire v1 by `next_coda`, compared with the evaluator, optimizer, Wasm and Linux x86-64 |
 | 80 | [graph/halves.lyr](graph/halves.lyr) | Modules before and after they lose their words of 64 bits |
 | 81 | [board/programs.lyr](board/programs.lyr) | Whole programs for a board without a system, and the same modules in the interpreter |
@@ -20,7 +21,6 @@ with one case in a line, so most new cases need no code.
 | 84 | [api/replay.lyr](api/replay.lyr) | Sources in the full dialect as components of a world, with the ones of sources that have only what it needs |
 | 85 | [wire/replay.lyr](wire/replay.lyr) | What the reader of [Wire v2](wire/README.md) says about the frames and tables of modules, and what the tools do with them |
 | 86 | [wire/written.lyr](wire/written.lyr) | What the writer of [Wire v2](wire/README.md#the-way-back) makes of every module of the graph suites, and what comes back |
-| 87 | [wire/assembled.lyr](wire/assembled.lyr) | What the assembler of the [text of Wire v2](wire/README.md#the-text) makes of texts, or says about them |
 
 The pages of the [graph](graph/README.md), the [machine](machine/README.md), the
 [lifter](lift/README.md), [programs for Linux](linux/README.md),
@@ -79,9 +79,9 @@ reason. The `differs` lines have these:
 | `priced` | A literal is no instruction, so a module of Wire v2 has less work and fewer bytes of records |
 | `far_across`, `far_trap` | riscv64 writes the far jumps of an island in the order of the name numbers, which the two readers give [differently](../../../coda/graph/wire.md#the-graph-of-a-module). Both programs end the same |
 
-Nothing fails for a line that no case uses any more. Suites 74 and 76 to 79 compare only
-their own lowerer, since suite 69 gives `run` and `optimize` the same inputs. Suites 85 and
-86 give the tools modules of Wire v2 by themselves and do not use the stand-in.
+Nothing fails for a line that no case uses any more. Suites 74, 76 to 79 and 88 compare only
+their own lowerer, since suites 69 and 87 give `run` and `optimize` the same inputs. Suites
+85 and 86 give the tools modules of Wire v2 by themselves and do not use the stand-in.
 
 Outside of these suites, the [workspace fixture](../../../lyren/build/tests/coda.lyr)
 builds the tools as a package, and the
