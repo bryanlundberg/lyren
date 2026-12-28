@@ -1,4 +1,4 @@
-// Emit one function as WebAssembly. trees.lyr finds which values have locals, and the
+// Emit functions as WebAssembly. trees.lyr finds which values have locals, and the
 // inputs of a block are set where an edge leads to it. The blocks nest as shape.lyr found
 // them: the head of a loop opens a `loop`, and each join closes a `block` around the ones
 // before it.
@@ -16,6 +16,8 @@ let env.package.graph.names
 let env.package.graph.code
 
 let env.package.graph.flow
+
+let env.package.graph.restore
 
 let env.package.graph.shape
 
@@ -103,12 +105,28 @@ let enter : bytes -> part -> u32 -> u32 -> u32 -> u32 -> u32 :=
     count + 1
   )
 
+// Emit the bodies of a checked module and fill one size per function.
+// A component may have packed the live functions closer together. Survey
+// them at their new places, where the typed instructions are still intact.
+let {pub} bodies : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b at sizes to -> match at with
+    | _ when at = cells.load4 b places.code_end -> to
+    | _ -> (
+      let next := flow.survey b at;
+      let (count, reached) := restore.values b at;
+      let _ := match shape.find b count reached with
+        | shape.nested  -> 0
+        | shape.tangled -> setting.unsupported "loop with two entries";
+      let end := body b at count to;
+      let _   := cells.store4 b sizes (end - to);
+      bodies b next (sizes + 4) end
+    )
+
 // Write the locals and the code of the function whose tables are filled.
 // Return the place after them.
-let {pub} body : bytes -> u32 -> u32 -> u32 :=
-  | b function at -> (
-    let count := code.blocks b function |> cells.load b;
-    let _     := match setting.makes_nan b with
+let body : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b function count at -> (
+    let _ := match setting.makes_nan b with
       | false -> nans.skip b
       | true  -> nans.find b count;
     let _     := truths.begin b count;

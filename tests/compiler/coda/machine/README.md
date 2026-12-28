@@ -14,10 +14,13 @@ give different inputs, and [full](../graph/modules/full.coda) returns its
 27 inputs in the opposite order.
 
 For each module [revisited.lyr](revisited.lyr) saves the tables from a fresh
-check and inverts every bit in their cells. The
-[walk before lowering](../../../../coda/machine/revisit.lyr) must restore the
-homes and types of the values, every block row and the order of the reachable
-blocks. It must also find the same end of the function and charge the same price.
+check and inverts every bit in their cells before each of two walks.
+[WebAssembly](../../../../coda/graph/wasm.lyr) surveys the blocks directly.
+[Native lowering](../../../../coda/machine/revisit.lyr) records them while
+pricing the function. Both must find the same end and restore the homes and
+types of values, every block row and the order of the reachable blocks.
+In [joins](../graph/modules/joins.coda) only four of five blocks are reachable.
+The price must match a separate walk as well.
 
 [spots.txt](spots.txt) states the spots of every value.
 

@@ -37,6 +37,7 @@ of `coda/graph` and its seven programs.
 | [state.lyr](state.lyr) | The memory, the budget and the room of a run, and what each action does to them |
 | [orders.lyr](orders.lyr), [atomics.lyr](atomics.lyr) | Which orders an [atomic form](atomics.md) permits, and what it does in a run |
 | [run.lyr](run.lyr), [stack.lyr](stack.lyr), [threads.lyr](threads.lyr), [clocks.lyr](clocks.lyr), [races.lyr](races.lyr) | The interpreter, its frames, the turns and handles of [threads](threads.md), what each knows of the others, and which accesses race |
+| [restore.lyr](restore.lyr) | Dominators and value types from checked code for WebAssembly and native lowering |
 | [shape.lyr](shape.lyr) | The nesting of blocks for WebAssembly |
 | [binary.lyr](binary.lyr) | Numbers in the binary format |
 | [wasm.lyr](wasm.lyr), [wasm_types.lyr](wasm_types.lyr), [instructions.lyr](instructions.lyr), [word_ops.lyr](word_ops.lyr), [short_ops.lyr](short_ops.lyr), [real_ops.lyr](real_ops.lyr), [vector_ops.lyr](vector_ops.lyr), [atomic_ops.lyr](atomic_ops.lyr), [table.lyr](table.lyr), [nans.lyr](nans.lyr), [marks.lyr](marks.lyr) | One function as WebAssembly, the types of all, its instructions with what they take from the stack, its operations on words, those with a shorter literal, on floats and on [vectors](vectors.md#in-webassembly), its [atomic forms](atomics.md#in-webassembly), its [references](references.md#in-webassembly) with their table, and which [NaN](vectors.md#one-nan) has to be the one of Coda |

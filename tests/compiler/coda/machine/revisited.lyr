@@ -2,6 +2,7 @@
 // result to a fresh check and a separate price, with no old row to rely on.
 let env.memory := 7
 
+let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
 let env.s0.mem.(alloc, bytes)
 let env.deps.coda.graph.places
@@ -19,6 +20,8 @@ let env.deps.coda.graph.code
 let env.deps.coda.graph.flow
 
 let env.deps.coda.graph.check
+
+let env.deps.coda.graph.restore
 
 let env.deps.coda.machine.prices
 
@@ -38,24 +41,41 @@ let functions : bytes -> u32 -> u32 :=
     | _ -> (
       let next := check.function b at;
       let (_, cost) := prices.function b prices.lowering at;
-      let values  := cells.load b places.value_count;
-      let count   := code.blocks b at |> cells.load b;
-      let reached := flow.order b 0;
-      let rows    := save b places.homes (4 * values) places.other_code;
-      let order   := save b places.blocks   (16 * count)   rows;
-      let _       := save b places.sequence (2  * reached) order;
-      let _       := cells.store b places.value_count 65535;
-      let _       := cells.store b places.at_function 65535;
-      let (after, paid) := revisit.function b at;
-      let _ := equal after next;
-      let _ := equal paid  cost;
-      let _ := equal (cells.load b places.at_function) (cells.load b at);
-      let _ := equal (cells.load b places.value_count) values;
-      let _ := compare b places.homes (4 * values) places.other_code;
-      let _ := compare b places.blocks   (16 * count)   rows;
-      let _ := compare b places.sequence (2  * reached) order;
+      let _ := restored b at next cost false;
+      let _ := restored b at next cost true;
       functions b next
     )
+
+// WebAssembly surveys the checked code directly. Native lowering records
+// the same boundaries as it prices the function. Poison the rows each time.
+let restored : bytes -> u32 -> u32 -> u32 -> bool -> u32 :=
+  | b at next cost priced -> (
+    let values  := cells.load b places.value_count;
+    let count   := code.blocks b at |> cells.load b;
+    let reached := flow.order b 0;
+    let rows    := save b places.homes (4 * values) places.other_code;
+    let order   := save b places.blocks   (16 * count)   rows;
+    let _       := save b places.sequence (2  * reached) order;
+    let _       := cells.store b places.value_count 65535;
+    let _       := cells.store b places.at_function 65535;
+    let _       := match priced with
+      | false -> (
+        let _ := equal (flow.survey b at) next;
+        let (all, live) := restore.values b at;
+        let _ := equal all count;
+        equal live reached
+      )
+      | true  -> (
+        let (after, paid) := revisit.function b at;
+        let _ := equal after next;
+        equal paid cost
+      );
+    let _ := equal (cells.load b places.at_function) (cells.load b at);
+    let _ := equal (cells.load b places.value_count) values;
+    let _ := compare b places.homes (4 * values) places.other_code;
+    let _ := compare b places.blocks (16 * count) rows;
+    compare b places.sequence (2 * reached) order
+  )
 
 // The other code space is free. Save every live cell there and invert it
 // in the working tables so even a zero or a missing parent has to be written.

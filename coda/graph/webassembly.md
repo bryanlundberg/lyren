@@ -8,6 +8,13 @@ value a number and says nothing about a place. `compile`, `compile_wasi` and
 instruction. So a browser gets fewer bytes, and its first compiler, which keeps every local in
 memory, has less to do.
 
+The tables hold one function at a time. After verification, [wasm.lyr](wasm.lyr)
+finds its blocks again and [restores](restore.lyr) dominators and value types
+from the checked code. WASI and components use the same walk. A component
+[packs the functions it keeps](../component/live.lyr) before this walk, so
+the block addresses are new but the instructions and callee signatures stay
+the same.
+
 This is the loop of a function that adds the numbers of a table:
 
 ```text

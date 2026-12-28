@@ -263,11 +263,13 @@ The [Wire v2 writer](../coda/graph/wire.md#the-way-back) packs short
 operand numbers with their opcode. [Suite 86](../tests/compiler/coda/wire/sink.txt)
 checks the bytes and the refusals at the end of the section store.
 
-After the whole module passes verification, the [lowerer](../coda/machine/revisit.lyr)
-records block boundaries while pricing each function and restores value types
-from its checked instructions. A run that reads a previous answer checks each
-function again. [Suite 55](../tests/compiler/coda/machine/README.md#spots)
-compares the restored tables and cost with a separate check and price.
+After verification, [WebAssembly](../coda/graph/wasm.lyr) and the
+[native lowerer](../coda/machine/revisit.lyr) [restore](../coda/graph/restore.lyr)
+the tables of each function from its typed instructions. A native run that
+reads a previous answer checks each function again.
+[Suite 55](../tests/compiler/coda/machine/README.md#spots) compares both walks
+with a fresh check. [Suite 83](../tests/compiler/coda/component/calls.txt)
+uses the result of a call after the component has moved its callee.
 
 The [allocator](../coda/machine/needs.lyr) looks for uses from above only
 among values numbered before the last block.

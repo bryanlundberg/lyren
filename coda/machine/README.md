@@ -261,10 +261,11 @@ than is left, it [stops in front of it](turns.lyr).
 
 Every run checks the whole module first. Its tables fit one function at a
 time. On the first run, [revisit.lyr](revisit.lyr) records block boundaries
-while pricing the function. It finds the dominators before numbering values,
-since the two walks share a field of each block. The checked cells give most
-result types directly. A later run reads the rows of names from the previous
-answer after checking the module, so it checks each function again as well.
+while pricing the function. [restore.lyr](../graph/restore.lyr) finds the
+dominators before numbering values, since the two walks share a field of each
+block. The checked cells give most result types directly. A later run reads
+the rows of names from the previous answer after checking the module, so it
+checks each function again as well.
 
 The answer of a lowerer for programs is then not the program but a *rest*, which starts with
 `[`. Run it again with the same module and this answer right behind it, until the answer is

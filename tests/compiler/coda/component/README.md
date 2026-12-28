@@ -43,6 +43,10 @@ program needs, calls.txt and the runs below notice it. The lines of wrong.txt pl
 mistake of the first kind for each part that can go, and one for each question that keeps
 a part.
 
+In `call_relocated`, packing moves both `step` and `big_sum`. The caller uses
+the i64 result twice before wrapping it to i32. Restoring an i32 for the call
+would give its local the wrong type.
+
 ## Runs
 
 The [runs](../graph/runs.md) of the graph suites, the
