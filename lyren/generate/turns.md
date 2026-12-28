@@ -122,6 +122,25 @@ A return, an escaping request, a failure or cancellation runs it once,
 as [EFF.HOST.075 and 076](../.x/tests/effects/host/cleanup.lyr) check.
 No synthetic result needs an owner on the cancelled path.
 
+### Nested groups
+
+A local `join` or `race` can occupy a child slot. Its frame takes one
+round of the inner group per turn of the parent. See the order of the
+seven logs in [RUN.UNIT.220](../.x/tests/evaluation/units/child_turns.lyr).
+A forked task still takes its turns in its own scope.
+
+In a child slot word 1 distinguishes an unstarted frame (0), a paused
+frame (1) and a result (2). Bit 4 of word 3 marks a group. Cancelling
+one before its first turn drops its captures in reverse order. After a
+pause it closes its slots in argument order.
+
+The low bits of word 3 say where the result starts. An option starts
+at 6, an ordinary value at 7 and unit skips both. Word 8 counts further
+words from 9 on. [take_join](runtime_counts.lyr) moves these results into
+one product in the parent and clears each transferred drop row. A race
+moves just its winner. Both close the group before the next sibling runs.
+See [RUN.UNIT.431–442](../.x/tests/evaluation/units/nested_turns.lyr).
+
 ## Tasks that wait for the host
 
 [`pass_time`](../elaborate/host.md) submits a request and pauses. The request is a block

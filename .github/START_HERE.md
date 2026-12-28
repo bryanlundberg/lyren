@@ -119,6 +119,10 @@ check [suspended tuple components and attempts](../lyren/interpret/ownership.md#
 in both the evaluator and native code. In 297 cancellation closes the new
 handle before the old one and never enters the error arm. In 298 and 299
 the loop ends the sequence protected by `let _ := with (attempt u8);`.
+[Nested joins and races](../lyren/generate/turns.md#nested-groups) run
+one round per parent turn in [RUN.UNIT.220](../lyren/.x/tests/evaluation/units/child_turns.lyr).
+Replay [431–442](../lyren/.x/tests/evaluation/units/nested_turns.lyr) for
+result transfer and destructor order before and after the first pause.
 
 The [names of the checker](../lyren/elaborate/limits.md#local-names) are found by a row
 for each spelling, which also keeps the newest binding and the declaration. Suite 43

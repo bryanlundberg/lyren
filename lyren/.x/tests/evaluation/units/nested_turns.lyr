@@ -1,0 +1,521 @@
+// RUN.UNIT - Chapter 29. Each nested join or race takes one turn
+// per round and closes before delivering its result to the parent.
+
+// Unit contributes no word. The option contributes its tag and value,
+// followed by all three words of the second join and the last number.
+let result_words := (
+  id := "RUN.UNIT.431",
+  source := raw """
+    let give_turn : () -> () / async
+
+    let main :=
+      | () -> (
+        join (
+          join (
+            future (
+              give_turn ();
+              some (u32 3)
+            ),
+            future ()
+          ),
+          join (
+            future (u32 5, u32 7),
+            future (
+              give_turn ();
+              u32 11
+            )
+          ),
+          future (u32 13)
+        )
+      ).await
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (
+    status := pass,
+    value := "((some 3, ()), ((5, 7), 11), 13)",
+    native := pass,
+    heap := "0",
+  ),
+)
+
+// The parent and child keep their own field labels through a pause.
+let nested_labels := (
+  id := "RUN.UNIT.432",
+  source := raw """
+    let give_turn : () -> () / async
+
+    let main :=
+      | () -> (
+        let res := (
+          join (
+            a := join (
+              p := future (
+                give_turn ();
+                u32 8
+              ),
+              q := future (u32 2)
+            ),
+            b := future (u32 3)
+          )
+        ).await;
+        res.a.p + res.a.q + res.b
+      )
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (
+    status := pass,
+    value := "13",
+    native := pass,
+    heap := "0",
+  ),
+)
+
+// Both children of the first race pause twice. The fourth future wins
+// the second race in its first round, before the first race resumes.
+let second_race := (
+  id := "RUN.UNIT.433",
+  law := "R022",
+  source := raw """
+    let give_turn : () -> () / async
+
+    let main :=
+      | () -> (
+        race (
+          race (
+            future (
+              give_turn ();
+              give_turn ();
+              u32 1
+            ),
+            future (
+              give_turn ();
+              give_turn ();
+              u32 2
+            )
+          ),
+          race (
+            future (
+              give_turn ();
+              u32 3
+            ),
+            future (u32 4)
+          )
+        )
+      ).await
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (
+    status := pass,
+    value := "4",
+    native := pass,
+    heap := "0",
+  ),
+)
+
+// The losing frame closes 1 before the outer join polls the sibling.
+// The tuple returned to main owns 2 and 3.
+let release_before_sibling := (
+  id := "RUN.UNIT.434",
+  law := "R022",
+  source := raw """
+    let give_turn : () -> () / async
+
+    let token := new u32
+
+    let drop : token -> () / log :=
+      | (token n) -> log "closed ${n}"
+
+    let main :=
+      | () -> (
+        let x    := arc.new (token 1);
+        let y    := arc.new (token 2);
+        let z    := arc.new (token 3);
+        let pair := (
+          join (
+            race (
+              future (
+                give_turn ();
+                x
+              ),
+              future y
+            ),
+            future (
+              log "sibling";
+              z
+            )
+          )
+        ).await;
+        log "done";
+        u32 11
+      )
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (
+    status := pass,
+    trace := ("closed 1", "sibling", "done", "closed 3", "closed 2"),
+    drops := ("drop", "main", "drop", "main", "drop", "main"),
+    destroys := ("token", "arc", "token", "arc", "token", "arc"),
+    native := pass,
+    heap := "3",
+  ),
+)
+
+// The first join has a result and a suspended frame. The second wins.
+// Cancel the first in slot order, then drop the winning pair in reverse.
+let cancel_started := (
+  id := "RUN.UNIT.435",
+  law := "R022",
+  source := raw """
+    let give_turn : () -> () / async
+
+    let token := new u32
+
+    let drop : token -> () / log :=
+      | (token n) -> log "closed ${n}"
+
+    let main :=
+      | () -> (
+        let x    := arc.new (token 1);
+        let y    := arc.new (token 2);
+        let z    := arc.new (token 3);
+        let t    := arc.new (token 4);
+        let pair := (
+          race (
+            join (
+              future x,
+              future (
+                give_turn ();
+                y
+              )
+            ),
+            join (future z, future t)
+          )
+        ).await;
+        log "done";
+        u32 11
+      )
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (
+    status := pass,
+    trace := ("closed 1", "closed 2", "done", "closed 4", "closed 3"),
+    drops := ("drop", "main", "drop", "main", "drop", "main", "drop", "main"),
+    destroys := ("token", "arc", "token", "arc", "token", "arc", "token", "arc"),
+    native := pass,
+    heap := "4",
+  ),
+)
+
+// The first failure prevents the nested group from starting. Both
+// futures are still captures of one product and drop in reverse order.
+let cancel_unstarted := (
+  id := "RUN.UNIT.436",
+  source := raw """
+    let give_turn : () -> () / async
+
+    let token := new u32
+
+    let drop : token -> () / log :=
+      | (token n) -> log "closed ${n}"
+
+    let refuse : u32 -> u32 / fail u32 :=
+      | n -> fail n
+
+    let main :=
+      | () -> (
+        let x      := arc.new (token 1);
+        let y      := arc.new (token 2);
+        let answer := with attempt
+          (
+            join (
+              future (refuse 7),
+              join (
+                future (
+                  log "x";
+                  x
+                ),
+                future (
+                  give_turn ();
+                  log "y";
+                  y
+                )
+              )
+            )
+          ).await
+          u32 9;
+        log "after";
+        answer
+      )
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (
+    status := pass,
+    trace := ("closed 2", "closed 1", "after"),
+    drops := ("drop", "main", "drop", "main"),
+    destroys := ("token", "arc", "token", "arc"),
+    native := pass,
+    heap := "2",
+  ),
+)
+
+// The inner join completes before the sibling fails in round two.
+// Its whole result drops in reverse order. No inner slot drops it again.
+let drop_completed := (
+  id := "RUN.UNIT.437",
+  source := raw """
+    let give_turn : () -> () / async
+
+    let token := new u32
+
+    let drop : token -> () / log :=
+      | (token n) -> log "closed ${n}"
+
+    let refuse : u32 -> u32 / fail u32 :=
+      | n -> fail n
+
+    let main :=
+      | () -> (
+        let answer := with attempt
+          (
+            join (
+              join (
+                future (arc.new (token 1)),
+                future (
+                  give_turn ();
+                  arc.new (token 2)
+                )
+              ),
+              future (
+                give_turn ();
+                refuse 7
+              )
+            )
+          ).await
+          u32 0;
+        log "after";
+        u32 4
+      )
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (
+    status := pass,
+    trace := ("closed 2", "closed 1", "after"),
+    drops := ("drop", "main", "drop", "main"),
+    destroys := ("token", "arc", "token", "arc"),
+    native := pass,
+    heap := "2",
+  ),
+)
+
+// Only the last child captures a handle. The other child travels with
+// it as a group, with its own turn before the handle is released.
+let mixed_captures := (
+  id := "RUN.UNIT.438",
+  source := raw """
+    let give_turn : () -> () / async
+
+    let token := new u32
+
+    let drop : token -> () / log :=
+      | (token n) -> log "closed ${n}"
+
+    let main :=
+      | () -> (
+        let x    := arc.new (token 1);
+        let pair := (
+          join (
+            join (
+              future (u32 1),
+              future (
+                give_turn ();
+                u32 2
+              )
+            ),
+            future x
+          )
+        ).await;
+        log "done";
+        u32 11
+      )
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (
+    status := pass,
+    trace := ("done", "closed 1"),
+    drops := ("drop", "main"),
+    destroys := ("token", "arc"),
+    native := pass,
+    heap := "1",
+  ),
+)
+
+// On the path without pauses the first child wins immediately. The
+// unstarted local race still owns both of its captured handles.
+let immediate_winner := (
+  id := "RUN.UNIT.439",
+  law := "R022",
+  source := raw """
+    let token := new u32
+
+    let drop : token -> () / log :=
+      | (token n) -> log "closed ${n}"
+
+    let main :=
+      | () -> (
+        let x := arc.new (token 1);
+        let y := arc.new (token 2);
+        let z := arc.new (token 3);
+        let a := race (
+          future (
+            log "x";
+            x;
+            u32 1
+          ),
+          future (
+            log "y";
+            y;
+            u32 2
+          )
+        );
+        (
+          race (
+            future (
+              z;
+              u32 7
+            ),
+            a
+          )
+        ).await
+      )
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (
+    status := pass,
+    trace := ("closed 3", "closed 2", "closed 1"),
+    drops := ("drop", "main", "drop", "main", "drop", "main"),
+    destroys := ("token", "arc", "token", "arc", "token", "arc"),
+    native := pass,
+    heap := "3",
+  ),
+)
+
+// An unrelated fork does not give the first join a place in the task queue.
+let local_group_in_scope := (
+  id := "RUN.UNIT.440",
+  law := "R022",
+  source := raw """
+    let give_turn : () -> () / async
+
+    let main :=
+      | () -> with scope
+        let t := fork (
+          future (
+            give_turn ();
+            u32 5
+          )
+        )
+        let (x, y) := (
+          race (
+            join (future (u32 1), future (u32 2)),
+            join (
+              future (
+                give_turn ();
+                u32 3
+              ),
+              future (u32 4)
+            )
+          )
+        ).await
+        t.await + x + y
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (status := pass, value := "8", native := pass, heap := "0"),
+)
+
+// The inner race moves all words of its winning join into the outer join.
+let wide_winner := (
+  id := "RUN.UNIT.441",
+  law := "R022",
+  source := raw """
+    let give_turn : () -> () / async
+
+    let main :=
+      | () -> (
+        join (
+          race (
+            join (
+              future (
+                give_turn ();
+                u32 1
+              ),
+              future (u32 2, u32 3)
+            ),
+            join (future (u32 4), future (u32 5, u32 6))
+          ),
+          future (
+            give_turn ();
+            u32 7
+          )
+        )
+      ).await
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (status := pass, value := "((4, (5, 6)), 7)", native := pass, heap := "0"),
+)
+
+// A failure inside the inner join closes its held result before the
+// parent cancels either sibling. The attempt sees the original failure.
+let inner_failure := (
+  id := "RUN.UNIT.442",
+  source := raw """
+    let give_turn : () -> () / async
+
+    let token := new u32
+
+    let drop : token -> () / log :=
+      | (token n) -> log "closed ${n}"
+
+    let refuse : u32 -> u32 / fail u32 :=
+      | n -> fail n
+
+    let main :=
+      | () -> (
+        let x      := arc.new (token 1);
+        let y      := arc.new (token 2);
+        let z      := arc.new (token 3);
+        let answer := with attempt
+          (
+            join (
+              future (
+                give_turn ();
+                give_turn ();
+                x
+              ),
+              join (
+                future y,
+                future (
+                  give_turn ();
+                  refuse 7
+                )
+              ),
+              future (
+                give_turn ();
+                z
+              )
+            )
+          ).await
+          u32 9;
+        log "after";
+        answer
+      )
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (
+    status := pass,
+    trace := ("closed 2", "closed 1", "closed 3", "after"),
+    drops := ("drop", "main", "drop", "main", "drop", "main"),
+    destroys := ("token", "arc", "token", "arc", "token", "arc"),
+    native := pass,
+    heap := "3",
+  ),
+)

@@ -467,8 +467,8 @@ its value. Status 1 means it failed and already dropped what it held.
   row as a tuple. That of a race calls the first child alone. Only children that
   [pause](turns.md#children-that-pause) take turns. A race has the type that every
   child gives. Where the generator reads another type for one of them, as for
-  `race (future 1, future (u8 2))`, the race is unsupported `expression`. So is one
-  with a join behind its first child. A child can return a direct `rc` or
+  `race (future 1, future (u8 2))`, the race is unsupported `expression`.
+  A [nested group](turns.md#nested-groups) can also return an `rc` or
   `arc`. A join that an arm, an `attempt` or a function gives is still limited
   by the scope of its records.
 - **Recursion.** A call of a function whose typing is still running, its own or that of

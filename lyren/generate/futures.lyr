@@ -231,6 +231,11 @@ let keep_record : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
     match task < generate_task_limit with
       | false -> exceeded g exceeded_locals at
       | true  -> (
+        // A child keeps the type of its captures for unwinding even when
+        // its runnable type becomes the index of a nested group.
+        let _ := match state = child_held with
+          | true  -> store_word g record ty
+          | false -> 0;
         let _ := store_word g (record + 4)  state;
         let _ := store_word g (record + 8)  ty;
         let _ := store_word g (record + 12) operand;
@@ -297,11 +302,9 @@ let hold_product :
       | _ when generation_failed g -> count
       | _ -> (
         let part  := part_type g ty index;
-        let known := match is_task part with
-          | true  -> part
-          | false -> known_future g b part at;
-        let task := task_register g 12 + 1 + index;
-        let _    := match generation_failed g with
+        let known := known_child g b part at;
+        let task  := task_register g 12 + 1 + index;
+        let _     := match generation_failed g with
           | true  -> 0
           | false -> keep_record g task child_held known (operand + offset) argument at;
         let next := offset + words_of part;
@@ -334,9 +337,7 @@ let hold_children : bytes -> bytes -> u32 -> u32 -> u32 :=
       let value := part_value b part;
       let at    := node_start b value;
       let (ty, operand) := lower g b value;
-      let known := match is_task ty with
-        | true  -> ty
-        | false -> known_future g b ty at;
+      let known := known_child g b ty at;
       // A later argument can fail before the group takes this future.
       let held := owned_count known;
       let _    := match held with
@@ -494,7 +495,13 @@ let takes_turns : bytes -> u32 -> bool :=
   | g child -> match true with
     | _ when opposite (keeps_tasks g) -> false
     | _ when only_leaves g            -> false
-    | _                               -> is_task (load_word g (task_record child + 8))
+    | _ -> (
+      // A local group has scope zero unless it contains a forked task.
+      let ty := load_word g (task_record child + 8);
+      match is_task ty with
+        | false -> false
+        | true  -> 0 < load_word g (task_record (ty - type_task_base))
+    )
 
 let others_give : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> bool :=
   | g b child stop ty at -> match true with
@@ -504,16 +511,19 @@ let others_give : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> bool :=
       others_give g b (child + 1) stop ty at
     | _                                                                   -> false
 
-// The type of what a future or a task gives, or zero for a join or a race.
+// A group in a child slot gives the same type as at its own await.
 let child_type : bytes -> bytes -> u32 -> u32 -> u32 :=
   | g b ty at -> match true with
     | _ when is_stored ty -> part_type g ty 1
     | _ when is_task ty   -> (
-      let record := task_record (ty - type_task_base);
+      let task   := ty - type_task_base;
+      let record := task_record task;
       match load_word g (record + 4) with
-        | 0 -> child_type g b (load_word g (record + 8)) at
-        | 1 -> load_word g (record + 8)
-        | _ -> 0
+        | 0  -> child_type g b (load_word g (record + 8)) at
+        | 1  -> load_word g (record + 8)
+        | 75 -> joined_type g b task (load_word g (record + 8)) 0 at
+        | 76 -> race_type g b task (load_word g (record + 8)) at
+        | _  -> 0
     )
     | _                   -> function_type g b (shape_code g ty - 1) at
 
