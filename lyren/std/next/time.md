@@ -2,6 +2,54 @@
 
 [Library modules of the next dialect](README.md)
 
+## Time of day
+
+To move a daily alarm from 23:50 to 25 minutes later, all you need is the
+time of day. A [`clock.reading`](time/clock.lyr) has no date, offset or time zone.
+
+```text
+$ cat alarm.lyr
+let env.std.time
+let env.std.time.clock
+
+let main :=
+  | () -> match (clock.read "23:50", time.of time.minutes 25) with
+    | (ok start, some delay) -> clock.show (start |> clock.later delay)
+    | _                      -> "invalid alarm"
+$ lyr exec alarm.lyr
+value "00:15:00"
+```
+
+The field `nanoseconds` counts from midnight. Its type, `clock.within_day`,
+restricts an `i64` to 0 through 86,399,999,999,999. Use `clock.at` to build
+a reading from numbers. Even for a constant such as the last nanosecond
+of the day, the checker can leave the bound on a large literal unproved.
+`clock.at 23 59 59 999999999` gives `some` with that reading. Use
+`time.clock` when you want a duration since midnight in whole seconds.
+
+| Function | Answer |
+| --- | --- |
+| `clock.at h m s n` | A reading or `none`. Hours run from 0 to 23, minutes and seconds from 0 to 59, and nanoseconds within the second from 0 to 999,999,999 |
+| `clock.parts t` | Those four numbers in order, each a `u32` |
+| `clock.order a b` | `cmp.less`, `cmp.equal` or `cmp.greater`, with midnight first |
+| `clock.later by t`, `clock.earlier by t` | The reading after adding or subtracting a signed `time.duration`, wrapping at midnight |
+| `clock.of_local l` | The time of day in a `time.local` |
+| `clock.on d t` | A `time.local` on the `calendar.date` given, or `none` outside the range of local times |
+| `clock.read text` | A reading or a `time.problem` |
+| `clock.show t` | The time with seconds and as many groups of three fractional digits as needed |
+
+`read` takes `HH:MM` or `HH:MM:SS` in ASCII. Seconds may have a point followed
+by one to nine digits. For example, `04:05:06.7` prints as `04:05:06.700`.
+A tenth digit gives `unfit`. A wrong shape, including a trailing `Z`, gives
+`malformed`. A well-formed time outside the ranges above gives `no_such_time`.
+Only `show` builds a string.
+
+As in [Temporal.PlainTime](https://tc39.es/proposal-temporal/docs/plaintime.html),
+adding 24 hours leaves the reading unchanged. No date carries over at midnight.
+To [split and reassemble a local time](../../../tests/next/clock/local.lyr),
+use `clock.of_local l |> clock.on (time.date_of l)`. An instant needs an
+explicit offset through `time.local_at` first.
+
 ## Instants
 
 `env.std.time` has a type for each of three questions: how long something takes, when
@@ -115,6 +163,18 @@ value ("2026-02-28", "no date")
 
 ## Evidence
 
+After [boot](../../../.x/setup.md), run the example from the repository root
+in Bash with `"$(cat .work/boot-path)" exec tests/next/clock/alarm.lyr`.
+The [transcript](../../../tests/next/clock/transcript.txt) runs it and the
+[reading round trips](../../../tests/next/clock/readings.lyr),
+[invalid texts](../../../tests/next/clock/bad_clock.lyr),
+[steps across midnight](../../../tests/next/clock/midnight.lyr) and
+[local time boundaries](../../../tests/next/clock/local.lyr) in the evaluator
+and natively. The expected steps use integer addition or subtraction in
+Python before taking the remainder modulo 86,400,000,000,000. The last four
+checks reject out-of-range literals, adding two readings and taking an
+instant for a local time. See the [laws](../../.x/spec/43-operations.md#time-of-day).
+
 Java's `java.time` gave the expected lines for instants and durations.
 [texts.lyr](../../../tests/next/instants/texts.lyr) reads and shows instants,
 [lengths.lyr](../../../tests/next/instants/lengths.lyr) counts units and
@@ -140,7 +200,7 @@ Then it shows the error for a number in the place of a date.
 
 ## Limits
 
-- **The time of day.** `env.std.host` has a clock that only tells how long something took:
+- **The system clock.** `env.std.host` has a clock that only tells how long something took:
   the difference of two answers of [`now`](host.md) is a number of nanoseconds. Nothing
   asks the system which instant it is yet.
 - **Time zones.** Nothing knows the offset of a city.

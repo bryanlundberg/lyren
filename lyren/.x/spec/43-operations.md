@@ -640,6 +640,18 @@ combine x (empty ()) = x
 combine (combine x y) z = combine x (combine y z)
 ```
 
+## Time of day
+
+A [`clock.reading`](../../std/next/time.md#time-of-day) counts nanoseconds from
+midnight in [0, 86,400,000,000,000). The count determines the order.
+`at` accepts exactly the unsigned fields below 24, 60, 60 and 1,000,000,000
+respectively. Applying it to `parts t` gives `some t`. Reading the text of
+`show t` gives `ok t`. [`later d t` and `earlier d t`](../../../tests/next/clock/midnight.lyr)
+add and subtract the duration in mathematical integers, then take the nonnegative
+remainder modulo 86,400,000,000,000. For every local time `l`,
+`on (time.date_of l) (of_local l) = some l`. For any date and reading, `on`
+succeeds exactly when the combined count fits in an `i64`.
+
 ## Publishing an operation
 
 For every [inventory member](20-std-crosswalk.md), expand the canonical path, strip

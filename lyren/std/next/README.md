@@ -61,6 +61,7 @@ the module header that gives its import path.
 | [encoding/json.lyr](encoding/json.lyr) and [json/names.lyr](encoding/json/names.lyr) | `env.std.encoding.json`, see [JSON](json.md), and `env.std.encoding.json.names` below it |
 | [encoding/binary.lyr](encoding/binary.lyr) and [encoding/percent.lyr](encoding/percent.lyr) | `env.std.encoding.binary`, see [numbers in bytes](encoding.md#numbers-in-bytes), and `env.std.encoding.percent`, see [texts inside of a URL](encoding.md#texts-inside-of-a-url) |
 | [time/calendar.lyr](time/calendar.lyr) | `env.std.time.calendar`, see [dates and times](time.md) |
+| [time/clock.lyr](time/clock.lyr) | `env.std.time.clock`, see [time of day](time.md#time-of-day) |
 | [time.lyr](time.lyr) | `env.std.time`, see [dates and times](time.md#instants) |
 | [size.lyr](size.lyr) | `env.std.size`, see [sizes in bytes](size.md) |
 | [color.lyr](color.lyr) | `env.std.color`, see [colors](color.md) |
