@@ -1,29 +1,26 @@
 // env.std.math.pi: pi with as many binary digits as a program asks for, see math.md.
-//
-// Each number of digits is worked out from the series of Machin and rounded once. To
-// round an answer again can be wrong: the 24 digits of an f32 lead to other 23 digits
-// than pi has.
 let env.core.(
   arith.(div),
   array.(vec),
   effect.(fail),
   failure.(oom),
-  mem.(alloc, ref),
-  num.(u32, u64),
+  mem.(alloc),
+  num.(i64, u32, u64),
 )
 let env.std.(cmp, num.big, num.big.(big), num.limbs, num.u128.(positive))
 
-// pi * 2^(n - 2) as the nearest whole number, whose n digits are the first ones of pi.
+// pi * 2^(n - 2) as the nearest whole number. Rounding twice can change the answer.
 let {pub} digits : u32 -> big / alloc, fail oom :=
-  | n -> digits_with 16 64 n
+  | n -> digits_with 28 8 n
 
-// Work with some digits more. The sum is off by less than 2^32 for any n up to 10^8,
-// so unless both ends of that range round to one number it takes more digits still.
+// Only round when the interval lies in one rounding bin. The last attempt
+// uses 2^30 guard bits, so even twice that shift fits in u32.
 let digits_with : u32 -> u32 -> u32 -> big / alloc, fail oom :=
+  | 0 _ _ -> fail (oom ())
   | tries more n -> (
-    let sum   := scaled (n + more);
-    let half  := power_of_two (more + 1);
-    let off   := power_of_two 32;
+    let sum   := scaled n more;
+    let half  := big.of 1 |> big.doubled (more + 1);
+    let off   := big.of 3;
     let above := sum |> big.plus half;
     let low   :=
       above
@@ -33,52 +30,65 @@ let digits_with : u32 -> u32 -> u32 -> big / alloc, fail oom :=
       above
         |> big.plus off
         |> big.halved (more + 2);
-    match (tries, big.order low high) with
-      | (0, _)         -> low
-      | (_, cmp.equal) -> low
-      | (k, _)         -> digits_with (k - 1) (2 * more) n
+    match big.order low high with
+      | cmp.equal -> low
+      | _         -> digits_with (tries - 1) (2 * more) n
   )
 
-let power_of_two : u32 -> big / alloc, fail oom :=
-  | n -> (
-    let one := big.of 1;
-    one |> big.doubled n
-  )
-
-// pi * 2^n, which is 16 * atan (1 / 5) - 4 * atan (1 / 239) times 2^n.
-let scaled : u32 -> big / alloc, fail oom :=
-  | n -> (
-    let fifth := inverse_angle 5   n |> big.doubled 4;
-    let rest  := inverse_angle 239 n |> big.doubled 2;
-    fifth |> big.less rest
-  )
-
-// atan (1 / k) * 2^n, the sum of 2^n / (i * k^i) for each odd i with signs in turn.
-// The number of terms is even, and each one has 4 digits less than the one before.
-let inverse_angle : u64 -> u32 -> big / alloc, fail oom :=
-  | k n -> (
-    let first := power_of_two n |> share k;
-    let zero  := big.of 0;
-    summed (2 * div n 8 + 2) (k * k) 1 first zero zero
-  )
-
-// The next term goes to the first of both sums, which then change places.
-let summed :
-  u32 -> u64 -> u64 -> ref big -> ref big -> ref big -> big / alloc, fail oom :=
-  | 0 _ _ _ sum off -> sum |> big.less off
-  | left square i part sum off -> (
-    let next := part |> share square;
-    let term := part |> share i;
-    let sums := sum |> big.plus term;
-    summed (left - 1) square (i + 2) next off sums
-  )
-
-// x / k rounded down, for a k above 0 and an x that is not negative.
-let share : u64 -> ref big -> big / alloc, fail oom :=
-  | k x -> (
-    let by   := limbs.single k;
-    let made := limbs.over (vec.view by) (vec.view x.digits);
+// Chudnovsky gives pi = 426880 sqrt(10005) / S. Each factor has magnitude
+// below 72 / (640320^3 / 24) < 2^-47. The terms alternate and decrease even
+// with the linear factor, which grows by at most 42 each time. At the first
+// omitted term k it is below 2^57, so the tail is below 2^(57 - 47 k).
+// Both sums exceed 2^23 and the numerator is below 2^26. Taking reciprocals
+// and multiplying by the numerator thus costs less than 2^-20 times the tail.
+// For p = n + more, 47 k >= p + 48, so the scaled error is below one unit.
+// Flooring the scaled root and the quotient each costs less than one more
+// unit, since 426880 divided by the partial sum is below 1.
+let scaled : u32 -> u32 -> big / alloc, fail oom :=
+  | n more -> (
+    let count := u32 (div (u64 n + u64 more) 47) + 2;
+    let (_, q, t) := split 32 0 count;
+    let square :=
+      big.of 10005
+        |> big.doubled (2 * more)
+        |> big.doubled n
+        |> big.doubled n;
+    let root := big (side := positive, digits := limbs.root (vec.view square.digits));
+    let top  :=
+      root
+        |> big.times (big.of 426880)
+        |> big.times q;
+    let made := limbs.over (vec.view t.digits) (vec.view top.digits);
     big (side := positive, digits := made.whole)
+  )
+
+// For [a, b), p/q is the product of the signed factors and t/q the sum of
+// successive prefix products times their linear factors. The left product
+// therefore multiplies every term of the right sum.
+let split : u32 -> u32 -> u32 -> (big, big, big) / alloc, fail oom :=
+  | _ a b when b = a + 1 -> term a
+  | 0 _ _                -> fail (oom ())
+  | depth a b -> (
+    let mid := (a + b) >> 1;
+    let (p, q, t) := split (depth - 1) a mid;
+    let (r, s, u) := split (depth - 1) mid b;
+    let total := (t |> big.times s) |> big.plus (p |> big.times u);
+    (p |> big.times r, q |> big.times s, total)
+  )
+
+// k < 2^27, so the pairs of factors here fit in u64 but triples need big.
+let term : u32 -> (big, big, big) / alloc, fail oom :=
+  | 0     -> (big.of 1, big.of 1, big.of 13591409)
+  | index -> (
+    let k := u64 index;
+    let p := big.of_u64 ((6 * k - 5) * (2 * k - 1))
+      |> big.times (big.of (1 - 6 * i64 index));
+    let q :=
+      big.of_u64 (k * k)
+        |> big.times (big.of_u64 k)
+        |> big.times (big.of 10939058860032000);
+    let t := p |> big.times (big.of_u64 (13591409 + 545140134 * k));
+    (p, q, t)
   )
 
 let env.module := env.std.math.pi
