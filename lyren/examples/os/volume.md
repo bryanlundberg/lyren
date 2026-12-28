@@ -94,9 +94,19 @@ then compares all 1,216 client pixels covering the text and caret. It checks
 the two-pixel caret, cleared tail and glyph palette on each row. The
 background timer and changing status caption lie outside this rectangle.
 
-Build the full-dialect entry with the host library first in the unit
-(`lyren/std/next/host.lyr`, then `recovery_check.lyr`). Use the native
-program path from [the generator guide](../../build/next.md#native-programs).
+From the [desktop build directory](README.md#native-build-on-apple-silicon),
+select the [full dialect](../../build/next.md#dialects) for this host tool.
+The driver follows its import of the host library.
+
+```bash
+(
+  cd "$root" || exit 1
+  lyr=$(cat .work/boot-path)
+  "$lyr" build --dialect full --memory 256 lyren/examples/os/recovery_check.lyr \
+    --out "$work/recovery_check"
+)
+```
+
 With the two captures from the demo:
 
 ```text

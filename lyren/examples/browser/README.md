@@ -37,7 +37,8 @@ Use the [Mac workspace tools](../../build/native_darwin.md#build-a-mac-program)
 on PATH. Start at the repository root and stop on any build error.
 
 ```text
-src="$PWD/lyren/examples/browser"
+root=$PWD
+src="$root/lyren/examples/browser"
 sdk=$(xcrun --sdk macosx --show-sdk-path)
 mkdir -p .work
 work=$(mktemp -d "$PWD/.work/harbor.XXXXXX")
@@ -112,14 +113,18 @@ state unchanged. Trace reports the reason. See [the tour](fixtures/tour.txt).
 supply the route, departure, duration, fare and page letters. The schedule,
 booking desk and boarding pass borrow the same voyage record. Its executable
 writes five book records to stdout. The renderer reads them through the same
-parser as Harbor. To assemble for the native full-dialect pipeline, concatenate
-`lyren/std/next/host.lyr` and `crossings.lyr` in that order. Use the
-[program build](../../build/next.md#native-programs) with 256 MiB host memory.
-From the repository root, the packed-driver command for those two inputs is
+parser as Harbor. The workspace defaults to S0, so select the
+[full dialect](../../build/next.md#dialects) for the producer. Its import
+brings in the host library. From the [scratch directory](#assemble-and-run),
+build it beside the browser with the packed driver.
 
-```text
-lyr build --memory 256 lyren/std/next/host.lyr lyren/examples/browser/crossings.lyr \
-  --out .work/crossings
+```bash
+(
+  cd "$root" || exit 1
+  lyr=$(cat .work/boot-path)
+  "$lyr" build --dialect full --memory 256 lyren/examples/browser/crossings.lyr \
+    --out "$work/crossings"
+)
 ```
 
 With the producer built as `crossings` and the browser as `p`, run this from
