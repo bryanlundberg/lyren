@@ -493,7 +493,8 @@ that an arc or a weak arc in the place of that part would cross. They are asked 
 behind the verdict, by walks that leave no trace on it, see [stays.lyr](stays.lyr).
 `kept_unknown` has the same type and name where the verdict is `unsupported sync`, since
 nothing tells whether the value may go. `sends_input` gives the type of the place where a
-function goes that [sends its own input](sharing.md#functions).
+function goes that [sends its own input](sharing.md#functions), and the type of that
+input, for which a type parameter could stand.
 
 For an order that an atomic operation may not have, `order` gives what takes it, the
 success order of a failed comparison and the orders that fit. These are asked of the
