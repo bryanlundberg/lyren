@@ -528,10 +528,25 @@ the row names. Nothing waits for an answer.
 | A page of `env.std.html` is a program: an element handles the messages of its block, and attributes are lines of the block. Trees as values were not taken. A view can also be HTML in `"""`: `show` takes a [template](../lyren/elaborate/templates.md), and what a hole can hold depends on its place on the page. `env.std.sql` takes its statements in the same way. No library can refuse a fixed text at compile time yet, so a hole without a safe meaning shows the word `misplaced` | [html.md](../lyren/std/next/html.md) |
 
 A pull request whose author asks to wait stays open and is kept free of conflicts:
-[#4596](https://github.com/ubugeeei-prod/lyren/pull/4596) waits for a review that its
-author announced, [#3935](https://github.com/ubugeeei-prod/lyren/pull/3935) waits for
-measurements and [#3569](https://github.com/ubugeeei-prod/lyren/pull/3569) follows the
-steps of its design.
+[#3935](https://github.com/ubugeeei-prod/lyren/pull/3935) waits for measurements and
+[#3569](https://github.com/ubugeeei-prod/lyren/pull/3569) follows the steps of its design.
+
+### Started and not finished
+
+Written on the evening of 28 December 2026. Each pull request says what is done, what is
+missing and how to go on. Take a row by a comment there.
+
+| Work | Next step |
+| --- | --- |
+| Units of the full dialect are too small: 32,760 nodes, 32,768 tokens and 131,071 bytes with everything that they import | [#4949](https://github.com/ubugeeei-prod/lyren/issues/4949) lists each packed number that has to move first |
+| All matches of a regex can take 450 times the instructions that they took in S0 | [#5009](https://github.com/ubugeeei-prod/lyren/pull/5009) repairs it and waits for #4949 |
+| The library leaves S0 | [#4982](https://github.com/ubugeeei-prod/lyren/pull/4982) moves csv. Then `num`, the rest of `encoding`, and the order in [#4409](https://github.com/ubugeeei-prod/lyren/issues/4409) |
+| A list of clauses has its bars in its column, and a single clause needs none | Land [#4928](https://github.com/ubugeeei-prod/lyren/pull/4928), then [#5023](https://github.com/ubugeeei-prod/lyren/pull/5023) |
+| `=` compares wherever a `bool` is expected, also behind a loan | [#5024](https://github.com/ubugeeei-prod/lyren/pull/5024), [#5025](https://github.com/ubugeeei-prod/lyren/pull/5025) and [#5026](https://github.com/ubugeeei-prod/lyren/pull/5026) are drafts that never ran. #5025 accepts three guards that are refused today |
+| Every system: the suites still name programs by the paths of Debian and macOS | [#5033](https://github.com/ubugeeei-prod/lyren/issues/5033) for Linux, [#4868](https://github.com/ubugeeei-prod/lyren/issues/4868) for Windows |
+| A template and a browser read some odd fixed texts differently | [#4986](https://github.com/ubugeeei-prod/lyren/pull/4986) needs its comparison with real browsers |
+| Coda has little room for larger modules | [#5028](https://github.com/ubugeeei-prod/lyren/pull/5028) crashes on macOS with 32 MiB |
+| Missing imports are errors in files. Blocks of the guide that only show a source, code on the site outside Markdown, and editor documents without any import are not checked | [Missing imports](../lyren/build/next.md#missing-imports) |
 
 ## Land a change
 
