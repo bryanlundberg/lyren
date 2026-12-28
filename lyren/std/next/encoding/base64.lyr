@@ -128,31 +128,57 @@ let put : slice u8 -> mut {r} builder -> () / alloc, fail oom, state r :=
 
 // Take four groups (12 bytes, 16 signs) while both rows have room. The bound on
 // i leaves room for the advance in u32, so the last index cannot wrap either.
+// Keep consecutive loads and stores together so native code can check their
+// addresses together. Look up eight signs at a time to limit live values.
 // Finish with single groups and return the number of signs written.
 let write_groups :
   u32 -> u32 -> ref (array u8 64) -> bytes -> mut {s} (array u8 1024) ->
     u32 / state s :=
   | i at signs data part when at < 1009 ∧ i < 4294967284 ∧ i + 11 < slice.len data -> (
     let x := triple data[i] data[i + 1] data[i + 2];
-    part[at] := signs[(x >> 18) & 63];
-    part[at + 1] := signs[(x >> 12) & 63];
-    part[at + 2] := signs[(x >> 6) & 63];
-    part[at + 3] := signs[x & 63];
-    let y := triple data[i + 3] data[i + 4] data[i + 5];
-    part[at + 4] := signs[(y >> 18) & 63];
-    part[at + 5] := signs[(y >> 12) & 63];
-    part[at + 6] := signs[(y >> 6) & 63];
-    part[at + 7] := signs[y & 63];
-    let z := triple data[i + 6] data[i + 7] data[i + 8];
-    part[at + 8] := signs[(z >> 18) & 63];
-    part[at + 9] := signs[(z >> 12) & 63];
-    part[at + 10] := signs[(z >> 6) & 63];
-    part[at + 11] := signs[z & 63];
+    let y := triple data[i + 3] data[i + 4]  data[i + 5];
+    let z := triple data[i + 6] data[i + 7]  data[i + 8];
     let w := triple data[i + 9] data[i + 10] data[i + 11];
-    part[at + 12] := signs[(w >> 18) & 63];
-    part[at + 13] := signs[(w >> 12) & 63];
-    part[at + 14] := signs[(w >> 6) & 63];
-    part[at + 15] := signs[w & 63];
+    let (x0, x1, x2, x3) := (
+      signs[(x >> 18) & 63],
+      signs[(x >> 12) & 63],
+      signs[(x >> 6)  & 63],
+      signs[x & 63]
+    );
+    let (y0, y1, y2, y3) := (
+      signs[(y >> 18) & 63],
+      signs[(y >> 12) & 63],
+      signs[(y >> 6)  & 63],
+      signs[y & 63]
+    );
+    part[at] := x0;
+    part[at + 1] := x1;
+    part[at + 2] := x2;
+    part[at + 3] := x3;
+    part[at + 4] := y0;
+    part[at + 5] := y1;
+    part[at + 6] := y2;
+    part[at + 7] := y3;
+    let (z0, z1, z2, z3) := (
+      signs[(z >> 18) & 63],
+      signs[(z >> 12) & 63],
+      signs[(z >> 6)  & 63],
+      signs[z & 63]
+    );
+    let (w0, w1, w2, w3) := (
+      signs[(w >> 18) & 63],
+      signs[(w >> 12) & 63],
+      signs[(w >> 6)  & 63],
+      signs[w & 63]
+    );
+    part[at + 8] := z0;
+    part[at + 9] := z1;
+    part[at + 10] := z2;
+    part[at + 11] := z3;
+    part[at + 12] := w0;
+    part[at + 13] := w1;
+    part[at + 14] := w2;
+    part[at + 15] := w3;
     write_groups (i + 12) (at + 16) signs data part
   )
   | i at signs data part when at < 1021 ∧ i < 4294967293 ∧ i + 2 < slice.len data  -> (
@@ -212,17 +238,22 @@ let keep :
     | err _ -> wrong no_room at
 
 // Check 16 signs before writing any of their 12 bytes. The bound on i keeps
-// i + 16 in u32. On a short block or a bad sign, read one group at a time
+// i + 16 in u32. Load eight signs together before indexing the table, as
+// in the writer. On a short block or a bad sign, read one group at a time
 // from the same place. This keeps the complete prefix and leaves the first
 // incomplete or invalid group for read_end, including any fillers.
 let read_groups :
   u32 -> u32 -> ref (array u8 256) -> bytes -> mut {s} (array u8 768) ->
     (u32, u32) / state s :=
   | i to map src part when to < 757 ∧ i < 4294967280 ∧ i + 15 < slice.len src -> (
-    let x := pack map[src[i]] map[src[i + 1]] map[src[i + 2]] map[src[i + 3]];
-    let y := pack map[src[i + 4]]  map[src[i + 5]]  map[src[i + 6]]  map[src[i + 7]];
-    let z := pack map[src[i + 8]]  map[src[i + 9]]  map[src[i + 10]] map[src[i + 11]];
-    let w := pack map[src[i + 12]] map[src[i + 13]] map[src[i + 14]] map[src[i + 15]];
+    let (x0, x1, x2, x3) := (src[i], src[i + 1], src[i + 2], src[i + 3]);
+    let (y0, y1, y2, y3) := (src[i + 4], src[i + 5], src[i + 6], src[i + 7]);
+    let x := pack map[x0] map[x1] map[x2] map[x3];
+    let y := pack map[y0] map[y1] map[y2] map[y3];
+    let (z0, z1, z2, z3) := (src[i + 8], src[i + 9], src[i + 10], src[i + 11]);
+    let (w0, w1, w2, w3) := (src[i + 12], src[i + 13], src[i + 14], src[i + 15]);
+    let z := pack map[z0] map[z1] map[z2] map[z3];
+    let w := pack map[w0] map[w1] map[w2] map[w3];
     match (x | y | z | w) < 16777216 with
       | false -> read_singles i to map src part
       | true  -> (
