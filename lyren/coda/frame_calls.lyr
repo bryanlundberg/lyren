@@ -1,6 +1,6 @@
 let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
-let env.s0.mem.(bytes)
+let env.s0.mem.(alloc, bytes)
 
 // Prepare owned in-memory inputs for a call to `callee_ty` with `arg_n`
 // arguments `(args_s, args_c)`. Returns the updated argument vlist. A tail call also
@@ -421,16 +421,15 @@ let lower_call_args_inst :
   | b e f node first_arg fn fn_id at -> (
     let mark := dr_mark f;
     let res  := match node_detail b node = call_piped with
-      | false -> lower_args_lr_inst b e f first_arg 0 fn fn_id 0 0 0 at
+      | false -> call_prefix b e f node first_arg 0 fn fn_id at
       | true  -> (
         let last := coda_last_explicit b first_arg;
         match last = first_arg with
-          | true  -> lower_args_lr_inst b e f first_arg 0 fn fn_id 0 0 0 at
+          | true  -> call_prefix b e f node first_arg 0 fn fn_id at
           | false -> (
             let (lfn, lidx) := coda_input_of_idx b e first_arg last fn 0;
             let (ls, lc)    := lower_piped_arg b e f last lfn fn_id lidx at;
-            let (es, ec)    := lower_args_lr_inst b e f first_arg last fn fn_id
-              0 0 0 at;
+            let (es, ec)    := call_prefix b e f node first_arg last fn fn_id at;
             let out_s := ir_vlist_start f;
             let _     := ir_vlist_push_range e f es ec at;
             let _     := ir_vlist_push_range e f ls lc at;
@@ -503,13 +502,68 @@ let coda_first_may_own : bytes -> bytes -> u32 -> u32 -> u32 -> bool :=
 // that a failure there drops it. The call behind takes all that went in flight from mark
 // on, and drops it itself from then, so this disarms it.
 let lower_args_lr :
-  bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
-  | b e f arg stop fn mark at -> (
+  bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | b e f node arg stop fn mark at -> (
     let first := coda_explicit_from b arg;
-    let res   := lower_args_lr_inst b e f first stop fn 0 0 0 0 at;
+    let res   := call_prefix b e f node first stop fn 0 at;
     let _     := dr_disarm_inflight f mark;
     res
   )
+
+// A direct call can name its dictionary arguments in any order. Emit the
+// expressions in that order, then collect their value slices in input order.
+let call_prefix :
+  bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | b e f node arg stop fn fn_id at -> (
+    let pattern := match node with
+      | 0 -> 0
+      | _ -> match marked_meaning e (first_child b node) with
+        | means_declared index -> (
+          let clause := only_clause b (declaration_value e index);
+          coda_explicit_from b (first_child b (first_child b clause))
+        )
+        | _                    -> 0;
+    let n := reordered_inputs b pattern arg 0 0 false;
+    match n with
+      | 0 -> lower_args_lr_inst b e f arg stop fn fn_id 0 0 0 at
+      | _ -> (
+        let parts := alloc (n * 8);
+        let _     := lower_named_parts b e f pattern arg fn fn_id parts 0 at;
+        gather_named_parts b e f parts arg stop fn fn_id n 0 0 0 at
+      )
+  )
+
+let lower_named_parts :
+  bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> bytes -> u32 -> u32 -> u32 :=
+  | b e f pattern arg fn fn_id parts previous at -> (
+    let (p, a, i) := next_given b pattern arg previous 0 0 0 0;
+    match true with
+      | _ when a = 0 -> 0
+      | _ when opposite (dictionary_input b p) -> 0
+      | _ when opposite (ir_goes_on e f)       -> 0
+      | _ -> (
+        let ty := cl_arrow_after e fn i;
+        let (ps, pc) := lower_arg_inst b e f a ty fn_id i;
+        let _ := dr_push_arg_temp e f ty ps pc at;
+        let _ := store_word parts (i * 8) ps;
+        let _ := store_word parts (i * 8 + 4) pc;
+        lower_named_parts b e f pattern arg fn fn_id parts a at
+      )
+  )
+
+let gather_named_parts :
+  bytes -> bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 ->
+  u32 -> u32 -> u32 -> (u32, u32) :=
+  | b e f parts arg stop fn fn_id n i start count at -> match true with
+    | _ when opposite (ir_goes_on e f) -> (0, 0)
+    | _ when i = n -> lower_args_lr_inst b e f arg stop fn fn_id i start count at
+    | _ -> (
+      let ps     := load_word parts (i * 8);
+      let pc     := load_word parts (i * 8 + 4);
+      let merged := ir_collect_part e f start count ps pc at;
+      gather_named_parts b e f parts (coda_next_explicit b arg) stop
+        (resolve e (type_second e fn)) fn_id n (i + 1) merged (count + pc) at
+    )
 
 let lower_args_lr_inst :
   bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 ->

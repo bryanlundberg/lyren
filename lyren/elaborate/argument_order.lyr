@@ -1,0 +1,82 @@
+// A dictionary stays beside its input for type checking, even when the call names
+// the inputs in another order. The evaluator and both generators read them in source
+// order, then give the values to the function in input order. A filled place has
+// no effects and can share a span with another one, so break ties by node.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes)
+
+let dictionary_input : bytes -> u32 -> bool :=
+  | b pattern -> match true with
+    | _ when pattern = 0 -> false
+    | _ when node_kind b pattern = tree_name -> node_fact b pattern = name_dictionary
+    | _                                      -> false
+
+let given_before : bytes -> u32 -> u32 -> bool :=
+  | b left right -> match node_start b left = node_start b right with
+    | true  -> left < right
+    | false -> node_start b left < node_start b right
+
+// Only a prefix of two or more dictionary inputs can need a permutation.
+let reordered_inputs : bytes -> u32 -> u32 -> u32 -> u32 -> bool -> u32 :=
+  | b pattern argument last n changed -> match true with
+    | _ when argument = 0 -> match changed with
+      | true  -> n
+      | false -> 0
+    | _ when dictionary_input b pattern -> (
+      let out := match true with
+        | _ when changed  -> true
+        | _ when last = 0 -> false
+        | _               -> given_before b argument last;
+      reordered_inputs b (next_sibling b pattern) (next_sibling b argument)
+        argument (n + 1) out
+    )
+    | _ when changed -> n
+    | _              -> 0
+
+// The next argument after previous in source order, its input and its position
+// among the inputs. When none remains, return the first ordinary argument and input.
+let next_given :
+  bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> (u32, u32, u32) :=
+  | b pattern argument previous i best chosen position -> match true with
+    | _ when argument = 0 -> match chosen with
+      | 0 -> (pattern, 0, i)
+      | _ -> (best, chosen, position)
+    | _ when opposite (dictionary_input b pattern) -> match chosen with
+      | 0 -> (pattern, argument, i)
+      | _ -> (best, chosen, position)
+    | _ -> (
+      let next  := next_sibling b pattern;
+      let after := next_sibling b argument;
+      let later := match previous with
+        | 0 -> true
+        | _ -> given_before b previous argument;
+      let take := match true with
+        | _ when opposite later -> false
+        | _ when chosen = 0     -> true
+        | _                     -> given_before b argument chosen;
+      match take with
+        | true  -> next_given b next after previous (i + 1) pattern argument i
+        | false -> next_given b next after previous (i + 1) best    chosen   position
+    )
+
+// Insert a new block into a row of hidden bindings or unwind entries. Each
+// word moves over the same gap, leaving both blocks in their original order.
+let insert_given : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | memory to from size -> match true with
+    | _ when to = from -> 0
+    | _ when size = 0  -> 0
+    | _ -> (
+      let word := load_word memory from;
+      let _    := shift_given memory from to;
+      let _    := store_word memory to word;
+      insert_given memory (to + 4) (from + 4) (size - 4)
+    )
+
+let shift_given : bytes -> u32 -> u32 -> u32 :=
+  | memory end start -> match start < end with
+    | false -> 0
+    | true  -> (
+      let _ := store_word memory end (load_word memory (end - 4));
+      shift_given memory (end - 4) start
+    )
