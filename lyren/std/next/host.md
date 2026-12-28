@@ -13,6 +13,7 @@ caller.
 | `gather_input data` | `result () io_error / io, state, alloc, fail oom, diverge` | Puts the rest of the standard input into a `mut (vec u8)`, behind what it holds |
 | `write_output data`, `write_error data` | `result () io_error / io` | Writes bytes to the output or to the error stream |
 | `print text`, `print_error text` | `result () io_error / io` | The same for a text, without a line break of its own |
+| `warn text` | `() / io` | A line on the error stream. It says nothing if that is closed |
 | `variable name` | `result (option string) io_error / process` | A variable of the environment, or `none` if it is not set. It runs `printenv` |
 | `now ()` | `u64 / clock` | Nanoseconds of a clock that never goes back, for the difference of two times |
 | `random_bytes_into n data` | `result () io_error / alloc, fail oom, random, state` | Puts `n` bytes that nobody can guess behind those of `data`, a `mut (vec u8)` |
