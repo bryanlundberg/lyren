@@ -51,6 +51,7 @@ let {pub} function : bytes -> u32 -> u32 -> u32 -> u32 :=
         let _    := code.after_ending b last |> stand.open_fronts b;
         let _    := cells.clear b checked (checked + 2 * values);
         let _    := cells.clear b readers (readers + values + values % 2);
+        let _    := cells.clear b stand.spare (stand.spare + 2 * values);
         let same := again b reached 0 0;
         blocks b reached 0 same
       )
@@ -112,25 +113,78 @@ let repeated : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
         )
     )
 
-// Whether this is a check of a value that was checked before on every way.
+// A check of the same value, or of another field at the same base, may
+// already have run on every way to this instruction.
 let is_known : bytes -> u32 -> u32 -> bool :=
   | b n at -> match code.operation b at with
     | 31 -> (
-      let place  := checked + 2 * operand b (at + 2);
-      let before := cells.load b place;
-      match before with
-        | 0 -> note_check b place n
-        | _ -> match flow.dominates b (before - 1) n with
-          | true  -> true
-          | false -> note_check b place n
+      let v := operand b (at + 2);
+      match checked_above b v n with
+        | true  -> true
+        | false -> (
+          let known := covered b n v (stand.definition b v);
+          let _     := cells.store b (checked + 2 * v) (n + 1);
+          known
+        )
     )
     | _  -> false
 
-let note_check : bytes -> u32 -> u32 -> bool :=
-  | b place n -> (
-    let _ := cells.store b place (n + 1);
-    false
+let checked_above : bytes -> u32 -> u32 -> bool :=
+  | b v n -> match cells.load b (checked + 2 * v) with
+    | 0      -> false
+    | before -> flow.dominates b (before - 1) n
+
+// Keep one comparison per base in spare, as its value number plus one.
+// Test dominance before recording this check, since the very same value
+// may have been checked on another arm.
+let covered : bytes -> u32 -> u32 -> u32 -> bool :=
+  | b n v at -> match at with
+    | 0 -> false
+    | _ when is_below b at -> (
+      let (base, scale, offset) := base_of b (operand b (at + 2)) 1 0 most_steps;
+      match scale with
+        | 0 -> false
+        | _ when scale % 2 = 1 -> false
+        | _ -> (
+          let slot   := stand.spare + 2 * (base - 1);
+          let before := cells.load b slot;
+          let _      := cells.store b slot (v + 1);
+          match before with
+            | 0 -> false
+            | _ when checked_above b (before - 1) n ->
+              covers b (stand.definition b (before - 1)) at scale offset
+            | _                                     -> false
+        )
+    )
+    | _                    -> false
+
+// The largest power of two dividing the scale divides 2^32 too. Offsets
+// in the same group share the high bits even after a product or sum wraps.
+let covers : bytes -> u32 -> u32 -> u32 -> u32 -> bool :=
+  | b prior at scale offset -> (
+    let (_, times, far) := base_of b (operand b (prior + 2)) 1 0 most_steps;
+    let size := alignment scale 1;
+    match true with
+      | _ when times = scale -> match far / size = offset / size with
+        | false -> false
+        | true  -> (
+          let first := groups_below size far    (low b (cells.load b (prior + 4)));
+          let next  := groups_below size offset (low b (cells.load b (at    + 4)));
+          first < next + 1
+        )
+      | _                    -> false
   )
+
+// How many groups have this field below the exclusive limit.
+let groups_below : u32 -> u32 -> u32 -> u32 :=
+  | size field limit -> match field % size < limit % size with
+    | true  -> limit / size + 1
+    | false -> limit / size
+
+let alignment : u32 -> u32 -> u32 :=
+  | scale size -> match scale % 2 with
+    | 0 -> alignment (scale / 2) (size * 2)
+    | _ -> size
 
 let operand : bytes -> u32 -> u32 :=
   | b at -> cells.load b at |> stand.carrier b

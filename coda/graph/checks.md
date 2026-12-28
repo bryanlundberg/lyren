@@ -71,6 +71,21 @@ answer, although it had taken the [request](README.md#size-of-a-request).
 A check of a value goes if a check of the same value dominates it. `ranges` finds this too,
 but only as long as it has room for what it learns about a block.
 
+Two fields can also share a check. In
+[aligned_fields](../../tests/compiler/coda/graph/modules/aligned_fields.json),
+`16 * i + 18 < 64` implies `16 * i + 24 < 61` for unsigned words. Both addresses
+lie in the same group of 16 bytes, at offsets 2 and 8. The first check lets through
+groups 0 to 3, so the second address is at most 56. A limit of 56 would keep the
+second check. The write between them stays where it was.
+
+For a common base and scale, take the largest power of two that divides the nonzero
+scale. It divides 2^32 too, so even after wrapping, multiplying the base starts a
+group of that size. If the two added constants lie in one group, the two sums still
+lie in one group. Count how many groups each limit admits for its field, including
+the last partial group if the field fits. The later check goes only if the earlier
+one dominates it and admits at most as many groups. The pass remembers just the last
+such comparison for each base.
+
 ## One check for two
 
 `x < 65533` and `x + 4 < 65533` hold together exactly if `x < 65529`. If both checks stand in
