@@ -212,7 +212,16 @@ of 19. The runner compares the final files byte for byte. Each call
 still checks a whole file, including the prefix. The experiment
 measures calls, without caching kernel state or measuring elapsed time.
 
-[turns.lyr](turns.lyr) emits the same composition in both dialects.
+[turns.lyr](turns.lyr) runs in the full dialect and emits the same composition
+for the proof (`P`) and executable (`E`). The search selects the dialect
+explicitly because the generator sits beside S0 programs. To inspect one
+candidate, run this from the repository root after boot.
+
+```sh
+lyr=$(cat .work/boot-path)
+printf 3P | "$lyr" exec --dialect full --native tests/experiments/turns.lyr
+```
+
 [split.lyr](split.lyr) compares each executable and `vec.rotate 2`
 independently against [chapter 46](../../lyren/.x/spec/46-library-laws.md#items-in-place).
 On the eight bit triples and (2, 5, 7), one and four turns each miss
