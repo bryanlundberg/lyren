@@ -7,10 +7,11 @@ let env.core.num.(u32)
 let env.s0.mem.(bytes, get, put)
 
 // What a type says of its arenas from here on: another may be among them, a name
-// owns those that none had, the name that owned them gives them up, or they
-// outlast the program.
+// owns those that none had, the name that owned them gives them up, a write may have
+// replaced what needed them, or they outlast the program.
 let arena_change := (
   | joins_arena u32
+  | doubts_arena
   | names_arena u32
   | frees_arena u32
   | outlasts_all
@@ -19,13 +20,14 @@ let arena_change := (
 let changed : arena_change -> u32 -> u32 :=
   | change word -> match change with
     | joins_arena other -> join_arenas word other
-    | names_arena end   -> match mask_has word arena_new with
+    | doubts_arena      -> loosened word
+    | names_arena end -> match mask_has word arena_new with
       | true  -> end + arena_kept + flag_of word arena_loose
       | false -> word
-    | frees_arena end   -> match arena_ending word = end with
+    | frees_arena end -> match arena_ending word = end with
       | true  -> arena_new + flag_of word arena_loose
       | false -> word
-    | outlasts_all -> 0
+    | outlasts_all    -> 0
 
 // The same for a function or a future. One of several that a value may be need not
 // be the one whose parts the type shows, so it is loose. The arenas that it gives
@@ -35,9 +37,10 @@ let changed_apart : arena_change -> u32 -> u32 :=
     | joins_arena other -> match mask_has other arena_loose with
       | true  -> loosened (join_arenas word other)
       | false -> join_arenas word other
-    | names_arena _     -> changed change word
-    | frees_arena _     -> changed change word
-    | outlasts_all -> 0
+    | doubts_arena  -> changed change word
+    | names_arena _ -> changed change word
+    | frees_arena _ -> changed change word
+    | outlasts_all  -> 0
 
 let change_within : bytes -> u32 -> arena_change -> arena_change :=
   | e t change -> match change with
@@ -45,9 +48,10 @@ let change_within : bytes -> u32 -> arena_change -> arena_change :=
       | _ when runs_apart (type_kind e t) -> joins_arena 0
       | _ when holds_two e t              -> joins_arena (loosened other)
       | _                                 -> change
-    | names_arena _     -> change
-    | frees_arena _     -> change
-    | outlasts_all -> change
+    | doubts_arena  -> change
+    | names_arena _ -> change
+    | frees_arena _ -> change
+    | outlasts_all  -> change
 
 // Whether two parts of a type may keep an arena, so that which one does is open.
 let holds_two : bytes -> u32 -> bool :=
@@ -93,9 +97,10 @@ let unplaced : bytes -> u32 -> arena_change -> u32 -> u32 :=
       | joins_arena other -> match other with
         | 0 -> 0
         | _ -> unclear_region e reason_hidden_arena at
-      | names_arena _     -> 0
-      | frees_arena _     -> 0
-      | outlasts_all -> 0;
+      | doubts_arena  -> 0
+      | names_arena _ -> 0
+      | frees_arena _ -> 0
+      | outlasts_all  -> 0;
     t
   )
 
@@ -164,13 +169,16 @@ let placed_region : bytes -> bytes -> u32 -> u32 -> u32 -> arena_change -> u32 -
 let changed_region : bytes -> u32 -> arena_change -> u32 -> u32 :=
   | e region change at -> match change with
       | joins_arena other -> joined_region e region other at
-      | names_arena end   -> match mask_has (region_word e region) arena_new with
+      | doubts_arena    -> match region_end e region with
+        | 0 -> region
+        | _ -> region_of e (loosened (region_word e region)) 0 at
+      | names_arena end -> match mask_has (region_word e region) arena_new with
         | true  -> region_until e region end
         | false -> region
-      | frees_arena end   -> match serves_until e region end with
+      | frees_arena end -> match serves_until e region end with
         | true  -> region_until e region arena_new
         | false -> region
-      | outlasts_all -> 0
+      | outlasts_all    -> 0
 
 // The same region of an arena with another end.
 let region_until : bytes -> u32 -> u32 -> u32 :=
@@ -215,6 +223,12 @@ let marked : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
   | b e ty word at -> match word with
     | 0 -> ty
     | _ -> placed b e 0 0 ty (joins_arena word) at
+
+// placed needs a tree only for the arguments of a call.
+let less_sure : bytes -> u32 -> u32 -> u32 :=
+  | e ty at -> match load_word e region_seen with
+    | 0 -> ty
+    | _ -> placed e e 0 0 ty doubts_arena at
 
 // A value of the top level outlives every scope, and so does what it holds.
 let outlasting : bytes -> bytes -> u32 -> u32 -> u32 :=
@@ -494,6 +508,21 @@ let mark_place : bytes -> bytes -> u32 -> u32 -> u32 :=
         let ty := load_word e slot;
         store_word e slot (marked b e ty (loosened word) (node_start b node))
       )
+  )
+
+// A use that may write to a local, itself or through a loan of a cell in it, may replace
+// what it had. So from here on its type only tells which arena that may need.
+let doubt_place : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | e found how at -> (
+    let slot   := binding_row (found - 1) + 4;
+    let ty     := load_word e slot;
+    let writes := match how with
+      | 1 -> reaches_cell e ty
+      | 2 -> is_mutable e found
+      | _ -> false;
+    match writes with
+      | false -> 0
+      | true  -> store_word e slot (less_sure e ty at)
   )
 
 // The type of the value that a use of a local gives. One that owns an arena

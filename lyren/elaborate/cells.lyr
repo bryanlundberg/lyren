@@ -87,45 +87,34 @@ let check_contents : bytes -> u32 -> bool -> u32 -> u32 :=
   )
 
 // cell.replace moves its value into the cell, as cell.set does, see writes.lyr. The old
-// contents lie in the cell's own arena when it is exact, or else in any arena that
-// serves the cell. A copy lies in none.
+// contents may lie in any arena that serves the cell. A copy lies in none.
 let place_contents : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
   | b e head ty at -> match swaps_cell b head with
     | false -> ty
     | true  -> (
       let target := next_sibling b head;
-      let old    := cell_arena b e target;
       let given  := load_word e region_given;
       let _      := check_move b e target (next_sibling b target);
-      match old with
-        | 0 -> marked b e ty (loosened given) at
-        | _ -> (
-          let held := held_storage e ty;
-          let keep := match type_kind e held = type_box with
-            | true  -> type_second e held = current_region e
-            | false -> false;
-          match true with
-            | _ when held = 0 -> marked b e ty old at
-            | _ when keep     -> ty
-            | _ ->
-              under_options e ty (with_region e held (region_of e old 0 at) at) at
-        )
+      marked b e (given_back e ty at) (loosened given) at
     )
 
-let cell_arena : bytes -> bytes -> u32 -> u32 :=
-  | b e target -> (
-    let place := projected_place b e (unwrapped b target);
-    let found := find_local b e place;
-    let ty    := match found with
+// The type of old contents that surely lie in an arena of this function. The call gives
+// them, so a refusal names it and not the place where they were made.
+let given_back : bytes -> u32 -> u32 -> u32 :=
+  | e ty at -> (
+    let held   := held_storage e ty;
+    let region := match held with
       | 0 -> 0
-      | _ -> resolve e (binding_type e (found - 1));
-    let word := match true with
-      | _ when ty = 0 -> 0
-      | _ when opposite (type_kind e ty = type_cell) -> 0
-      | _ -> arena_of e (type_first e ty) % arena_kept;
-    match mask_has word arena_loose with
-      | true  -> 0
-      | false -> word
+      | _ -> type_second e held;
+    match true with
+      | _ when opposite (has_region (type_kind e held)) -> ty
+      | _ when region = current_region e                -> ty
+      | _ when region_end e region = 0 -> ty
+      | _ when opposite (type_kind e region = type_region) -> ty
+      | _ -> (
+        let own := region_of e (region_word e region) 0 at;
+        under_options e ty (with_region e held own at) at
+      )
   )
 
 // cell.set : ref (cell a) -> a -> () / state replaces the contents and

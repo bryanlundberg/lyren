@@ -306,8 +306,10 @@ unsupported `region`, also in some correct programs:
   `some r` and `some s`. A value of that type may be another provider than the type says,
   so no call takes it.
 - A match gives one of two functions that keep different arenas.
-- `cell.replace` gives a box or a vec back. It may lie in any arena that serves the
-  cell or the new contents.
+- A `mut` local, or a cell in a local, has a new value since its `let`. From the first use
+  that may write there, its type only tells which arena the value may need. That is an
+  exclusive use, or any loan of what has a cell inside. So `m` proves nothing after
+  `m := e;`, nor does what a `let`, `cell.replace m e` or a result takes from it.
 - A call that may write, in a scope of a local arena or with a value that
   keeps one, may store a box in an older cell that it is lent or, unless it
   is a declared function, in one that it captured. So may an `await`. A
