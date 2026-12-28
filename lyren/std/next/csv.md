@@ -80,6 +80,12 @@ a line end, around one that starts with a mark of UTF-8, and around an empty cel
 is alone in its row. Each row ends with a return and a line feed. Neither checks that
 the rows have one width.
 
+`add` writes the separator as one ASCII character before the next cell. If the
+builder runs out of space, it keeps the parts already written. For example,
+[write.lyr](../../../tests/next/encoding/csv/write.lyr) checks that adding `salt`
+to `tea` leaves `tea,` when the comma fits but the four letters do not.
+If the separator itself does not fit, the cell is never started.
+
 ```text
 rows sep (encode sep t) = t, if all rows of t have as many cells, and at least one
 ```
