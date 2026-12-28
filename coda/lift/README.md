@@ -66,6 +66,14 @@ depend on its type. The functions of the program follow. The module has a
 function `main` for the entry, `alloc` for the routine that takes memory, and
 `fN` for the function whose first record is N.
 
+The [record table](room.lyr) starts at zero. Its two bytes per record hold
+one of three disjoint ranges. [Finding the functions](functions.lyr) puts
+the function number at each head and a stack height at each branch target
+in the body. [Joins](joins.lyr) can then replace heights as they appear.
+The head lies outside both walks. A call now takes one lookup at its target
+even while the result counts are still changing. The image reader checks
+the record bounds first. A call to a body still fails at the caller.
+
 | In the image | In the module |
 | --- | --- |
 | A slot of a frame, a word on the stack | The value itself, without any instruction |

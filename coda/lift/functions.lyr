@@ -55,8 +55,8 @@ let unknown := 255
 
 let lost    := 254
 
-// Find the functions in an image of so many records, and how many words
-// each one takes and returns.
+// Each image starts in a fresh, zeroed buffer. A sweep covers the body
+// through the return, so the function number at its head stays in place.
 let {pub} find : bytes -> u32 -> u32 :=
   | b stop -> (
     let first := match runtime.first_function b with
@@ -64,17 +64,7 @@ let {pub} find : bytes -> u32 -> u32 :=
       | runtime.nowhere  -> refusal.record b 0;
     let n := list b stop 0 first;
     let _ := cells.store4 b room.function_count n;
-    let _ := clear b 0 stop;
-    let _ := settle b n;
-    clear b 0 stop
-  )
-
-let clear : bytes -> u32 -> u32 -> u32 :=
-  | b i stop -> (
-    let _ := cells.store b (room.ways + 2 * i) 0;
-    match i with
-      | _ when i = stop -> 0
-      | _               -> clear b (i + 1) stop
+    settle b n
   )
 
 // Return the number of functions from record i on, with the n before it.
@@ -86,6 +76,7 @@ let list : bytes -> u32 -> u32 -> u32 -> u32 :=
       | _ when n = room.most_functions -> refusal.too_large b
       | _ -> (
         let _ := takes_frame b i;
+        let _ := cells.store b (room.ways + 2 * i) (room.head_tag + n);
         let _ := body b n |> stored b |> put_shape b n;
         find_return b stop (i + 2) + 1 |> list b stop (n + 1)
       )
@@ -262,16 +253,12 @@ let {pub} hands_over : bytes -> u32 -> bool :=
     | true  -> image.operand b (i - 2) < runtime.frame_bytes
     | false -> false
 
-// The function that starts at a record. The call at i asks for it.
+// The image reader checked that to is in the image. Only a function
+// head has a number in this range. Report a bad target at its caller.
 let {pub} starting_at : bytes -> u32 -> u32 -> u32 :=
-  | b i to -> search b i to 0 (count b)
-
-let search : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | b i to low high -> (
-    let middle := (low + high) / 2;
-    match head b middle with
-      | _ when head b middle = to -> middle
-      | _ when middle = low       -> refusal.record b i
-      | _ when head b middle < to -> search b i to middle high
-      | _                         -> search b i to low    middle
+  | b i to -> (
+    let n := cells.load b (room.ways + 2 * to) - room.head_tag;
+    match n < room.most_functions with
+      | true  -> n
+      | false -> refusal.record b i
   )
