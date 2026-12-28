@@ -197,9 +197,10 @@ server with more pages. It answers to every name, see
   entities, attributes also both quotes. Only `trusted` writes a text as it is.
 - **An address runs no program.** `link` and `image` keep `http`, `https`, `mailto`,
   `tel` and addresses without a scheme. Any other becomes `about:invalid`.
-- **A style sheet stays in its element.** `css` writes each `<` as `\3c `, which is how
-  CSS escapes it, so no text ends the element. What stands in `${…}` is still CSS. It can
-  add rules and load pictures from anywhere, so a text from outside never belongs there.
+- **A style sheet stays in its element.** Only `</style` ends it, so `css` writes the `<`
+  before a slash as `\3c `, which is how CSS escapes it. What stands in `${…}` is still
+  CSS. It can add rules and load pictures from anywhere, so a text from outside never
+  belongs there.
 
 [attacks.lyr](../../../tests/next/html/attacks.lyr) puts hostile texts into each of
 these places and compares the shape of the page with that of a harmless one.
@@ -226,8 +227,6 @@ a row of several effects, which could hide the storage.
 - A page that changes in the browser without loading again. That takes another reader of
   the same view, which changes the document.
 - Other events than a click, and fields other than one line of text.
-- `<` as a comparison in a style sheet. Write `@media (max-width: 40em)` and not
-  `@media (width < 40em)`.
 - `seen` knows the five entities that are written here, no others.
 
 ## What it makes needless
