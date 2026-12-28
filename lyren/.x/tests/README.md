@@ -483,6 +483,11 @@ program that C0 rejects shows `compile`, the code and the byte of the
 runtime and program where C0 stopped, as in `compile E17 at byte 15873`,
 so the remaining units still run. A program that fails shows its exit status.
 
+To try a case by hand, give a memory size, as in
+`lyr exec --dialect full --native --memory 64 FILE`. Without one, `lyr` first asks
+`next_coda`, which also compiles programs that this generator refuses, so a right value
+there does not tell that the native run of the case passes.
+
 - A native run says `pass` under the same conditions as a run. For a value its line
   must end in `success`, then ` value ` and the claimed value. For a trace its `log`
   entries before `heap` must match the claimed events in order, allowing heap slots
