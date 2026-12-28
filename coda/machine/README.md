@@ -449,7 +449,7 @@ So the lowerer does not ask for one there, also if the module has a `room`.
 it changes no result: a program with a larger stack only gets further before it has to end.
 
 ```sh
-{ "$P/coda_asm" < coda/examples/reverse.coda; printf '[0,67108864]'; } | "$P/x64_linux" > reverse
+{ .work/release/coda+graph/coda_asm < coda/examples/reverse.coda; printf '[0,67108864]'; } | "$P/x64_linux" > reverse
 ```
 
 The system rounds the size up, to 64 KiB on Linux, to 16 KiB on macOS and to 8 bytes on a

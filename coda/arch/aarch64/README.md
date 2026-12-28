@@ -274,7 +274,7 @@ it like the tool above and assemble an [example](../../examples/reverse.coda) wi
 the [first page](../../README.md#try-it). The program writes its input backwards.
 
 ```sh
-"$P/coda_asm" < coda/examples/reverse.coda | "$P/aarch64_macos" > "$P/reverse.o"
+.work/dev/coda+graph/coda_asm < coda/examples/reverse.coda | "$P/aarch64_macos" > "$P/reverse.o"
 cc "$P/reverse.o" -o "$P/reverse"
 printf 'hello, world' | "$P/reverse"
 ```
@@ -300,7 +300,7 @@ or an ELF64 relocatable object file for a linker if the module imports a
 
 ```sh
 lyr build //coda/targets:aarch64_linux --profile dev
-"$P/coda_asm" < coda/examples/reverse.coda | "$P/aarch64_linux" > "$P/reverse"
+.work/dev/coda+graph/coda_asm < coda/examples/reverse.coda | "$P/aarch64_linux" > "$P/reverse"
 chmod +x "$P/reverse"
 ```
 
@@ -365,7 +365,7 @@ above.
 
 ```sh
 sed -E '/^  export @(move|stamp|copy|fill)$/d' tests/compiler/coda/machine/pairs.coda |
-  "$P/coda_asm" | "$P/aarch64_macos" > "$P/pairs.o"
+  .work/dev/coda+graph/coda_asm | "$P/aarch64_macos" > "$P/pairs.o"
 sdk=$(xcrun --sdk macosx --show-sdk-path)
 cc -isysroot "$sdk" "$P/pairs.o" -o "$P/pairs" && "$P/pairs"
 ```
@@ -611,7 +611,7 @@ rounds a little earlier the fastest runs took 29 and 12 ms, 2.4 times.
 Build the [program](#programs) of the module and give it a number:
 
 ```sh
-"$P/coda_asm" < coda/examples/crew.coda | "$P/aarch64_macos" > "$P/crew.o"
+.work/dev/coda+graph/coda_asm < coda/examples/crew.coda | "$P/aarch64_macos" > "$P/crew.o"
 cc "$P/crew.o" -o "$P/crew"
 printf 4 | /usr/bin/time -l "$P/crew"
 ```
