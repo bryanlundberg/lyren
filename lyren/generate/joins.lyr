@@ -14,8 +14,9 @@ let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
 let env.s0.mem.(bytes)
 
-let join_point     := 65536
+let join_point := 65536
 
+// 0 for no rounds, 1 for flat groups and 2 if any child is a group.
 let joins_register := 2740
 
 // A group retains the layout and drop action of a product. Mark the
@@ -280,7 +281,9 @@ let race_paused : bytes -> bytes -> u32 -> u32 -> (u32, u32) :=
 // Return the variable of the block once the scope has its outcome.
 let run_rounds : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
   | g b task word at -> (
-    let _     := set_pause_register g joins_register 1;
+    let _ := match pause_register g joins_register with
+      | 0 -> set_pause_register g joins_register 1
+      | _ -> 0;
     let made  := load_word g 36 + 1;
     let block := start_group g b task word at;
     let _     := unbind_from g made (load_word g 36 + 1);
@@ -370,7 +373,10 @@ let emit_child : bytes -> u32 -> u32 -> u32 -> u32 -> bool -> u32 -> u32 :=
       | false -> emit_byte g 48;
     let _ := emit_byte g 32;
     let _ := match nested with
-      | true  -> emit_decimal g (16 + first)
+      | true  -> (
+        let _ := set_pause_register g joins_register 2;
+        emit_decimal g (16 + first)
+      )
       | false -> emit_decimal g first;
     emit_text g ");"
   )
@@ -440,6 +446,9 @@ let emit_joins_runtime : bytes -> u32 :=
     | _ -> (
       let _ := emit_children_runtime g;
       let _ := emit_group_runtime    g;
+      let _ := match pause_register g joins_register with
+        | 2 -> emit_nested_runtime g
+        | _ -> 0;
       emit_rounds_runtime g
     )
 
@@ -502,8 +511,34 @@ let emit_group_runtime : bytes -> u32 :=
     emit_text g "      join_free m block (i + 1) reverse\n    )\n"
   )
 
-let emit_rounds_runtime : bytes -> u32 :=
+// Keep the transfer helpers out of units with only flat groups. Host
+// programs such as EFF.HOST.076 are near the token limit of C0.
+// Move the completed results before join_free runs. The parent owns
+// the product as one drop row. Skip the count in slot 8 on both sides.
+let emit_nested_runtime : bytes -> u32 :=
   | g -> (
+    let _ := emit_text g "\nlet take_join :=\n";
+    let _ := emit_text g "  | (m : bytes) (block parent i offset : u32) : u32 -> ";
+    let _ := emit_text g "match i = block_word m block 2 with\n";
+    let _ := emit_text g "    | true  -> block_put m parent 1 2\n    | false -> (\n";
+    let _ := emit_text g "      let child := block_word m block (i + 3);\n";
+    let _ := emit_text g "      let first := block_word m child 3 % 16;\n";
+    let _ := emit_text g "      let stop  := 9 + block_word m child 8;\n";
+    let _ := emit_text g "      let next  := move_child_words m child parent ";
+    let _ := emit_text g "first stop offset;\n";
+    let _ := emit_text g "      let _     := block_put m child 2 0;\n";
+    let _ := emit_text g "      take_join m block parent (i + 1) next\n    )\n";
+    let _ := emit_text g "\nlet move_child_words :=\n";
+    let _ := emit_text g "  | (m : bytes) (child parent i stop offset : u32) : ";
+    let _ := emit_text g "u32 -> match i with\n";
+    let _ := emit_text g "    | _ when i = stop -> offset\n";
+    let _ := emit_text g "    | 8 -> move_child_words m child parent 9 stop offset\n";
+    let _ := emit_text g "    | _ -> (\n      let dest := match offset with\n";
+    let _ := emit_text g "        | 0 -> 7\n        | _ -> offset + 8;\n";
+    let _ := emit_text g "      let _ := block_put m parent dest ";
+    let _ := emit_text g "(block_word m child i);\n";
+    let _ := emit_text g "      move_child_words m child parent (i + 1) ";
+    let _ := emit_text g "stop (offset + 1)\n    )\n";
     let _ := emit_text g "\nlet child_end :=\n";
     let _ := emit_text g "  | (m : bytes) (child status value second : u32) : u32 -> ";
     let _ := emit_text g "match status with\n";
@@ -514,7 +549,11 @@ let emit_rounds_runtime : bytes -> u32 :=
     let _ := emit_text g "          let (s, v, t) := child_pair m value i;\n";
     let _ := emit_text g "          task_end m child s v t\n        );\n";
     let _ := emit_text g "      join_free m value 0 0\n    )\n";
-    let _ := emit_text g "    | _ -> task_end m child status value second\n";
+    emit_text g "    | _ -> task_end m child status value second\n"
+  )
+
+let emit_rounds_runtime : bytes -> u32 :=
+  | g -> (
     let _ := emit_text g "\nlet join_round :=\n";
     let _ := emit_text g "  | (m : bytes) (block i waits : u32) : u32 -> match i < ";
     let _ := emit_text g "block_word m block 2 with\n";
@@ -530,8 +569,11 @@ let emit_rounds_runtime : bytes -> u32 :=
     let _ := emit_text g "              let _ := block_put m child 1 1;\n";
     let _ := emit_text g "              join_round m block (i + 1) 3\n";
     let _ := emit_text g "            )\n";
-    let _ := emit_text g "            | _ -> match child_end m child status ";
-    let _ := emit_text g "value second with\n";
+    let _ := emit_text g "            | _ -> match ";
+    let _ := match pause_register g joins_register with
+      | 2 -> emit_text g "child_end"
+      | _ -> emit_text g "task_end";
+    let _ := emit_text g " m child status value second with\n";
     let _ := emit_text g "              | 1 -> 1\n";
     let _ := emit_text g "              | _ -> match block_word m block 1 with\n";
     let _ := emit_text g "                | 0 -> join_round m block (i + 1) waits\n";

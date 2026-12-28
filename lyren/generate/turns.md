@@ -136,7 +136,7 @@ pause it closes its slots in argument order.
 
 The low bits of word 3 say where the result starts. An option starts
 at 6, an ordinary value at 7 and unit skips both. Word 8 counts further
-words from 9 on. [take_join](runtime_counts.lyr) moves these results into
+words from 9 on. [take_join](joins.lyr) moves these results into
 one product in the parent and clears each transferred drop row. A race
 moves just its winner. Both close the group before the next sibling runs.
 See [RUN.UNIT.431–442](../.x/tests/evaluation/units/nested_turns.lyr).
