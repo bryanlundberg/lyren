@@ -9,13 +9,13 @@
 // env.std.math.
 
 let env.core.arith.(bits, div, ieee)
-let env.core.array.(array)
+let env.core.array.(array, slice)
 let env.core.bool.(bool, false, true)
 let env.core.mem.(mut, ref)
 let env.core.num.(f32, f64, i32, i64, u8, u32, u64, u128)
 let env.core.option.(none, option, some)
 let env.core.result.(err, ok, result)
-let env.core.text.(str)
+let env.core.text.(bytes, str)
 let env.std.num.(problem, stray, unfinished)
 
 let {pub} env.std.num.shortest.(shown)
@@ -250,123 +250,125 @@ let first_high : u64 -> array u8 8 :=
 // the literal 1e999, and near zero a zero, both with the sign of the text. So a problem
 // is never outside.
 let {pub} parse : str -> result f64 problem :=
-  | text -> match byte 0 text with
-    | 45 -> below_zero (unsigned 1 text)
-    | 43 -> unsigned 1 text
-    | _  -> unsigned 0 text
+  | text -> (
+    let data := str.bytes text;
+    match byte 0 data with
+      | 45 -> below_zero (unsigned 1 data)
+      | 43 -> unsigned 1 data
+      | _  -> unsigned 0 data
+  )
 
 let below_zero : result f64 problem -> result f64 problem :=
   | (ok x) -> ok (signed minus x)
   | found  -> found
 
-let unsigned : u32 -> str -> result f64 problem :=
-  | at text -> (
-    let point := past_digits at text;
-    match byte point text with
-      | _ when point = at -> missing at text
+let unsigned : u32 -> bytes -> result f64 problem :=
+  | at data -> (
+    let limit := slice.len data;
+    let (point, first, count, w) := past_number at limit 0 0 0 data;
+    match byte point data with
+      | _ when point = at -> missing at data
       | 46 -> (
-        let stop := past_digits (point + 1) text;
+        let (stop, first, count, w) := past_number (point + 1) limit first count w data;
         match stop with
-          | _ when stop = point + 1 -> missing stop text
-          | _                       -> powered at stop (i64 (stop - point) - 1) text
+          | _ when stop = point + 1 -> missing stop data
+          | _ -> powered stop (i64 (stop - point) - 1) (first, count, w) data
       )
-      | _  -> powered at point 0 text
+      | _  -> powered point 0 (first, count, w) data
   )
 
-// The digits lie from at to stop, and as many of them as places behind the point.
-let powered : u32 -> u32 -> i64 -> str -> result f64 problem :=
-  | at stop places text -> match byte stop text with
-    | _ when stop = str.len text -> ok (made at stop (0 - places) text)
-    | 69  -> raised_by at stop places text
-    | 101 -> raised_by at stop places text
+// The digits end at stop, places of them behind the point.
+let powered : u32 -> i64 -> (u32, u32, u64) -> bytes -> result f64 problem :=
+  | stop places state data -> match byte stop data with
+    | _ when stop = slice.len data -> ok (made stop (0 - places) state data)
+    | 69  -> raised_by stop places state data
+    | 101 -> raised_by stop places state data
     | _   -> err (stray stop)
 
-let raised_by : u32 -> u32 -> i64 -> str -> result f64 problem :=
-  | at stop places text -> match byte (stop + 1) text with
-    | 45 -> exponent (-1) (stop + 2) at stop places text
-    | 43 -> exponent 1 (stop + 2) at stop places text
-    | _  -> exponent 1 (stop + 1) at stop places text
+let raised_by : u32 -> i64 -> (u32, u32, u64) -> bytes -> result f64 problem :=
+  | stop places state data -> match byte (stop + 1) data with
+    | 45 -> exponent (-1) (stop + 2) stop places state data
+    | 43 -> exponent 1 (stop + 2) stop places state data
+    | _  -> exponent 1 (stop + 1) stop places state data
 
-let exponent : i64 -> u32 -> u32 -> u32 -> i64 -> str -> result f64 problem :=
-  | side from at stop places text -> match past_digits from text with
-    | done when done = from -> missing from text
-    | done when done = str.len text ->
-      ok (made at stop (side * power_of from done 0 text - places) text)
+let exponent :
+  i64 -> u32 -> u32 -> i64 -> (u32, u32, u64) -> bytes -> result f64 problem :=
+  | side from stop places state data -> match past_digits from data with
+    | done when done = from -> missing from data
+    | done when done = slice.len data ->
+      ok (made stop (side * power_of from done 0 data - places) state data)
     | done -> err (stray done)
 
 // An exponent. One that is larger than the length of every text stays as it is, since
 // no digits can make up for it.
-let power_of : u32 -> u32 -> i64 -> str -> i64 :=
-  | at stop n text -> match at with
+let power_of : u32 -> u32 -> i64 -> bytes -> i64 :=
+  | at stop n data -> match at with
     | _ when stop ≤ at         -> n
     | _ when 1000000000000 < n -> n
-    | _ -> power_of (at + 1) stop (n * 10 + i64 (byte at text & 15)) text
+    | _ -> power_of (at + 1) stop (n * 10 + i64 (byte at data & 15)) data
 
-let missing : u32 -> str -> result f64 problem :=
-  | at text when at < str.len text -> err (stray at)
+let missing : u32 -> bytes -> result f64 problem :=
+  | at data when at < slice.len data -> err (stray at)
   | _ _ -> err unfinished
 
 // The first offset from at on without a digit, and the byte there, which is no digit
 // at the end of the text either.
-let past_digits : u32 -> str -> u32 :=
-  | at text -> match byte at text with
-    | _ when str.len text ≤ at -> at
-    | c when c - 48 < 10       -> past_digits (at + 1) text
-    | _                        -> at
+let past_digits : u32 -> bytes -> u32 :=
+  | at data -> match byte at data with
+    | _ when slice.len data ≤ at -> at
+    | c when c - 48 < 10         -> past_digits (at + 1) data
+    | _                          -> at
 
-let byte : u32 -> str -> u8 :=
-  | at text -> match str.get at text with
-    | some c -> c
-    | none   -> 0
+let byte : u32 -> bytes -> u8 :=
+  | at data when at < slice.len data -> data[at]
+  | _ _ -> 0
 
-// The digits from at to stop times 10^power. Up to 18 of them stay below 2^63, and so
+// The digits up to stop times 10^power. Up to 18 of them stay below 2^63, and so
 // does 5^27. With more digits or a power further from 0 long numbers take over.
-let made : u32 -> u32 -> i64 -> str -> f64 :=
-  | at stop power text -> (
-    let first := past_zeros at stop text;
-    let count := digits_from first stop 0 text;
-    let size  := i64 count + power;
+let made : u32 -> i64 -> (u32, u32, u64) -> bytes -> f64 :=
+  | stop power (first, count, w) data -> (
+    let size := i64 count + power;
     match count with
       | 0                 -> 0
       | _ when 310 < size -> 1e999
       | _ when size < -323 -> 0
       | _ when count ≤ 18 ∧ -28 < power ∧ power < 28 ->
-        short (word_from first stop 0 text) (i32 (power + 28 & 63) - 28)
-      | _ when count ≤ 800 -> long first stop count power false text
+        short w (i32 (power + 28 & 63) - 28)
+      | _ when count ≤ 800 -> long first stop count power false data
       | _ -> (
-        let cut := after 800 first stop text;
-        let odd := past_zeros cut stop text < stop;
-        long first cut 800 (size - 800) odd text
+        let cut := after 800 first stop data;
+        let odd := past_zeros cut stop data < stop;
+        long first cut 800 (size - 800) odd data
       )
   )
 
 // The first offset with a digit that is not 0, or stop.
-let past_zeros : u32 -> u32 -> str -> u32 :=
-  | at stop text -> match byte at text with
+let past_zeros : u32 -> u32 -> bytes -> u32 :=
+  | at stop data -> match byte at data with
     | _ when stop ≤ at  -> stop
     | c when c - 49 < 9 -> at
-    | _                 -> past_zeros (at + 1) stop text
-
-// How many digits lie before stop. The point is none.
-let digits_from : u32 -> u32 -> u32 -> str -> u32 :=
-  | at stop n text -> match byte at text with
-    | _ when stop ≤ at -> n
-    | 46               -> digits_from (at + 1) stop n text
-    | _                -> digits_from (at + 1) stop (n + 1) text
+    | _                 -> past_zeros (at + 1) stop data
 
 // The offset behind the next n digits, which end before stop.
-let after : u32 -> u32 -> u32 -> str -> u32 :=
-  | n at stop text -> match byte at text with
+let after : u32 -> u32 -> u32 -> bytes -> u32 :=
+  | n at stop data -> match byte at data with
     | _ when stop ≤ at -> stop
     | _ when n = 0     -> at
-    | 46               -> after n (at + 1) stop text
-    | _                -> after (n - 1) (at + 1) stop text
+    | 46               -> after n (at + 1) stop data
+    | _                -> after (n - 1) (at + 1) stop data
 
-let word_from : u32 -> u32 -> u64 -> str -> u64 :=
-  | at stop w text -> match byte at text with
-    | _ when stop ≤ at -> w
-    | 46               -> word_from (at + 1) stop w text
-    | c                -> word_from (at + 1) stop (w * 10 + u64 (c & 15)) text
+// The first offset from at on without a digit, with the first nonzero digit, their
+// count from it, and the word of the first 18 of them.
+let past_number : u32 -> u32 -> u32 -> u32 -> u64 -> bytes -> (u32, u32, u32, u64) :=
+  | at stop first count w data -> match byte at data with
+    | _ when stop ≤ at  -> (at, first, count, w)
+    | 48 when count = 0 -> past_number (at + 1) stop first count w data
+    | c when (c - 48 < 10) ∧ (count = 0)  ->
+      past_number (at + 1) stop at 1 (u64 (c & 15)) data
+    | c when (c - 48 < 10) ∧ (count < 18) ->
+      past_number (at + 1) stop first (count + 1) (w * 10 + u64 (c & 15)) data
+    | c when c - 48 < 10 -> past_number (at + 1) stop first (count + 1) w data
+    | _                  -> (at, first, count, w)
 
 // The number w below 2^63 times 10^power, for a power from -27 to 27. If w has at most
 // 52 bits and the power is at most 22, an f64 holds both w and the power of ten, so a
@@ -374,18 +376,18 @@ let word_from : u32 -> u32 -> u64 -> str -> u64 :=
 let short : u64 -> i32 -> f64 :=
   | w power -> match power with
     | _ when w < 0x10000000000000 ∧ -23 < power ∧ power < 1  ->
-      of_word w / tens 1 (u32 (0 - power & 31))
+      of_word w / ten_of (u32 (0 - power & 31))
     | _ when w < 0x10000000000000 ∧ -23 < power ∧ power < 23 ->
-      of_word w * tens 1 (u32 (power & 31))
+      of_word w * ten_of (u32 (power & 31))
     | _ when power < 0 -> (
-      let five := fives (u32 (0 - power & 31));
+      let five := five_of (u32 (0 - power & 31));
       let up   := 63 - width (u128 w);
       let down := 64 - width (u128 five);
       let (q, rest) := divided (moved w up) 0 (moved five down);
       rounded q (0 < rest) (power + down - up - 64)
     )
     | _ -> (
-      let whole := u128 w * u128 (fives (u32 (power & 31)));
+      let whole := u128 w * u128 (five_of (u32 (power & 31)));
       let over  := greatest 0 (width whole - 64);
       shortened_by (u32 (over & 127)) whole (power + over)
     )
@@ -404,16 +406,25 @@ let moved : u64 -> i32 -> u64 :=
 let times_two : u32 -> u64 -> u64 :=
   | by w -> w << (by & 63)
 
-let tens : f64 -> u32 -> f64 :=
-  | made 0 -> made
-  | made n -> tens (made * 10) (n - 1)
+let ten_of : u32 -> f64 :=
+  | n when n < 23 -> tens[n]
+  | _             -> 1e999
 
-let fives : u32 -> u64 :=
-  | n -> fives_from 1 n
+let five_of : u32 -> u64 :=
+  | n when n < 28 -> fives[n]
+  | _             -> 0
 
-let fives_from : u64 -> u32 -> u64 :=
-  | made 0 -> made
-  | made n -> fives_from (made * 5) (n - 1)
+let tens : array f64 23 := [
+  1e0, 1e1, 1e2, 1e3, 1e4, 1e5, 1e6, 1e7, 1e8, 1e9, 1e10, 1e11, 1e12, 1e13, 1e14, 1e15,
+  1e16, 1e17, 1e18, 1e19, 1e20, 1e21, 1e22
+]
+
+let fives : array u64 28 := [
+  1, 5, 25, 125, 625, 3125, 15625, 78125, 390625, 1953125, 9765625, 48828125, 244140625,
+  1220703125, 6103515625, 30517578125, 152587890625, 762939453125, 3814697265625,
+  19073486328125, 95367431640625, 476837158203125, 2384185791015625, 11920928955078125,
+  59604644775390625, 298023223876953125, 1490116119384765625, 7450580596923828125
+]
 
 let low : u128 -> u64 :=
   | n -> u64 (n & 0xffffffffffffffff)
@@ -480,12 +491,12 @@ let one_if : bool -> u128 :=
 // 5^1123, the greatest power here, 2,608. No number halfway between two neighbors has
 // more than 767 digits, so of a longer text only matters whether a digit after 800
 // others is not 0, which odd says.
-let long : u32 -> u32 -> u32 -> i64 -> bool -> str -> f64 :=
-  | at stop count tens odd text -> (
+let long : u32 -> u32 -> u32 -> i64 -> bool -> bytes -> f64 :=
+  | at stop count tens odd data -> (
     let up   := up_to 1023 tens;
     let down := up_to 1123 (0 - tens);
     let n    := words (count * 10 + up * 7) (down * 7);
-    let a    := by_fives up n (filled at stop 0 1 n (zeros ()) text);
+    let a    := by_fives up n (filled at stop 0 1 n (zeros ()) data);
     let b    := by_fives down n (times (zeros ()) 0 1 0 n);
     let wide := width_of a n;
     let deep := width_of b n;
@@ -527,19 +538,19 @@ let word : ref (array u64 44) -> u32 -> u64 :=
 
 // The digits from at to stop behind those that a has. w holds the ones that a still
 // lacks, up to 19, and m is 10 to their number.
-let filled : u32 -> u32 -> u64 -> u64 -> u32 -> array u64 44 -> str -> array u64 44 :=
-  | at stop w m n a text -> match byte at text with
+let filled : u32 -> u32 -> u64 -> u64 -> u32 -> array u64 44 -> bytes -> array u64 44 :=
+  | at stop w m n a data -> match byte at data with
     | _ when stop ≤ at -> times a m w 0 n
-    | 46               -> filled (at + 1) stop w m n a text
+    | 46               -> filled (at + 1) stop w m n a data
     | c when m = 10000000000000000000 ->
-      filled (at + 1) stop (u64 (c & 15)) 10 n (times a m w 0 n) text
-    | c -> filled (at + 1) stop (w * 10 + u64 (c & 15)) (m * 10) n a text
+      filled (at + 1) stop (u64 (c & 15)) 10 n (times a m w 0 n) data
+    | c -> filled (at + 1) stop (w * 10 + u64 (c & 15)) (m * 10) n a data
 
 let by_fives : u32 -> u32 -> array u64 44 -> array u64 44 :=
   | k n a -> match k with
     | 0             -> a
-    | _ when k < 27 -> times a (fives k) 0 0 n
-    | _             -> by_fives (k - 27) n (times a (fives 27) 0 0 n)
+    | _ when k < 27 -> times a (five_of k) 0 0 n
+    | _             -> by_fives (k - 27) n (times a (five_of 27) 0 0 n)
 
 // a * k + carry in the words from i up to n.
 let times : array u64 44 -> u64 -> u64 -> u32 -> u32 -> array u64 44 :=
