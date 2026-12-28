@@ -482,7 +482,7 @@ function write_list(i, full) {
         print unit[i] > list_to
         if (is_full(unit[i])) full = full "full " file_name(unit[i]) "\n"
     }
-    if (full != "") print full "full" > list_to
+    if (full != "") print full needs "full" > list_to
     close(list_to)
 }
 
@@ -514,7 +514,6 @@ BEGIN {
         for (i = 1; i <= units; i++) print unit[i], locate(unit[i]), package
         exit
     }
-    if (list_to != "") write_list()
     for (i = 1; i <= units; i++) ARGV[i] = unit[i]
     ARGC = units + 1
 }
@@ -591,11 +590,13 @@ END {
                     if ((name[j], module[k]) in imports) imports[name[i], module[k]] = 1
             }
             deps = ""
-            for (j = 1; j < i; j++)
-                if ((name[i], module[j]) in imports && is_full(name[j]))
-                    deps = deps " " sq(name[j]) " " sq(module[j])
+            key = file_name(name[i])
+            for (j = 1; j < i; j++) {
+                if (!((name[i], module[j]) in imports) || !is_full(name[j])) continue
+                deps = deps " " sq(name[j]) " " sq(module[j])
+                needs = needs "needs " key " " name[j] "\n"
+            }
             if (lowered != "") {
-                key = file_name(name[i])
                 kept = lowered "/" key
                 cmd = "bash .x/join.sh --store-module " sq(lowered) " " sq(tools_dir)
                 if (!exists(kept) && system(cmd " " sq(key) deps) != 0) exit 1
@@ -613,5 +614,6 @@ END {
         }
         if (modular && i < open) printf "\nlet env.module := env.%s\n\n", module[i]
     }
+    if (list_to != "") write_list()
 }
 ' "$@"

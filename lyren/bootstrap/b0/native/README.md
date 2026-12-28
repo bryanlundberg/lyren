@@ -175,8 +175,11 @@ an install without digests of its sources, so the next boot joins every text aga
 
 A text with a module of the full dialect also comes from the filters from `lsp_parse` to
 `next_module`. An install keeps what they make of each such module in `lowered`, and a
-boot lowers a module only once for all texts. After an edit of a filter it lowers these
-modules again. A text stays if all of its modules come out as before.
+boot lowers a module only once for all texts. A `needs NAME PATH` row in `unit_files`
+records each full-dialect source the writer reads to check an import of `NAME`, even
+through another module. An edit to that source invalidates the importer too. After an
+edit of a filter the boot lowers these modules again. A text stays if all of its
+modules come out as before.
 
 ### Coda in a boot
 

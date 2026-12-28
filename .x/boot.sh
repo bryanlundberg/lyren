@@ -239,6 +239,7 @@ keep_texts() {
             FNR == 1 { unit[++units] = FILENAME }
             $0 == "full" { full[FILENAME] = 1; next }
             $1 == "full" { module[$2] = 1; next }
+            $1 == "needs" { if (!($3 in stands)) changed[$2] = 1; next }
             !($0 in stands) { edited[FILENAME] = 1 }
             END {
                 n = split("lsp_parse next_groups lsp_check lsp_settle next_module", writer)
@@ -250,7 +251,8 @@ keep_texts() {
                 for (name in module) {
                     path = name
                     gsub("[+]", "/", path)
-                    if (path in stands) print (other ? "old" : "same") " " name
+                    if (path in stands && !(name in changed))
+                        print (other ? "old" : "same") " " name
                 }
             }' *))
     mkdir "$w"/{units,unit_files,lowered,slow} "$w"/slow/{lists,texts,lowered}
