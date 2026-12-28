@@ -1,0 +1,444 @@
+// Raw pointers (`ptr t`, `ptr_mut t`, chapter 23) and `with unsafe` in next_coda.
+//
+// Representation:
+//   - Both `ptr t` and `ptr_mut t` are 2 `i32` words: `(cur_addr, origin_base)`.
+//   - `origin_base` is the flat-memory base address of the origin place, with
+//     byte extent `[origin_base, origin_base + stride]` where `stride` is the
+//     Chapter 24 byte size of scalar `t`.
+//   - `cur_addr` lies in `[origin_base, origin_base + stride]`.
+//   - Chapter 24 layout is 8 bytes, 8-byte aligned (matching sysv64), stored via
+//     `coda_load_pair32` / `coda_store_pair32`.
+//   - `ptr.from_ref` on an immutable local or non-loan value parameter promotes
+//     that binder to a frame slot (`fr_flag_mut_local`) so every live place gets
+//     a unique, non-overlapping, nonzero flat-memory address reclaimed on `leave`.
+//   - `ptr.from_ref` on a by-value `ref t` parameter has no caller address in
+//     `next_coda`, so it refuses cleanly (`unsupported expression`) without
+//     creating a dangling frame pointer.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes)
+
+// Temporary bflag set before parameter/local binding for immutable locals
+// targeted by `ptr.from_ref` inside the current function.
+let fr_flag_ptr_local := 4
+
+let coda_count_ptr : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | e f t at -> (
+    let _ := coda_validate_type e f (type_first e t) at;
+    2
+  )
+
+let coda_flatten_ptr : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | e f t at -> (
+    let _  := coda_validate_type e f (type_first e t) at;
+    let n0 := ir_push_atype e f coda_i32 at;
+    n0 + ir_push_atype e f coda_i32 at
+  )
+
+// Whether a sequence step is `let _ := with unsafe;`.
+let coda_is_unsafe_binding : bytes -> bytes -> u32 -> bool :=
+  | b e step -> (
+    let patterns := first_child b step;
+    let name     := first_child b patterns;
+    let value    := next_sibling b patterns;
+    match true with
+      | _ when opposite (node_kind b step = tree_binding) -> false
+      | _ when opposite (node_detail b step = 7)          -> false
+      | _ when opposite (wildcard b name)                 -> false
+      | _ when 0 < next_sibling b name -> false
+      | _                              -> coda_is_unsafe_handler b e value
+  )
+
+// Whether `handler` in `with handler (body)` is prelude `unsafe`.
+let coda_is_unsafe_handler : bytes -> bytes -> u32 -> bool :=
+  | b e handler -> (
+    let named := unwrapped b handler;
+    match word_code b named = word_unsafe with
+      | false -> false
+      | true  -> match marked_meaning e named with
+        | means_nothing    -> true
+        | means_prelude    -> true
+        | means_local _    -> false
+        | means_declared _ -> false
+  )
+
+// Scan a function body and mark every local binder referenced directly by
+// `ptr.from_ref name` so it receives a frame slot when bound.
+let coda_ptr_mark_refs : bytes -> bytes -> bytes -> u32 -> u32 :=
+  | b e f body -> match body with
+    | 0 -> 0
+    | _ -> coda_ptr_scan_nodes b e f syntax_node_base (load_word b 20)
+      (node_start b body) (node_end b body)
+
+let coda_ptr_scan_nodes :
+  bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b e f node last start stop -> match node < last with
+    | false -> 0
+    | true  -> (
+      let _ := match true with
+        | _ when opposite (node_kind b node = tree_apply) -> 0
+        | _ when node_start b node < start                -> 0
+        | _ when stop < node_end b node -> 0
+        | _                             -> coda_ptr_mark_apply b e f node;
+      coda_ptr_scan_nodes b e f (node + 20) last start stop
+    )
+
+let coda_ptr_mark_apply : bytes -> bytes -> bytes -> u32 -> u32 :=
+  | b e f node -> (
+    let head := first_child b node;
+    let arg  := next_sibling b head;
+    match true with
+      | _ when opposite (cl_is_prelude_select b e head) -> 0
+      | _ when opposite (coda_prelude_code b e (first_child b head) = word_ptr) -> 0
+      | _ when arg = 0                -> 0
+      | _ when 0 < next_sibling b arg -> 0
+      | _ -> match pointer_call_of b (first_child b head) with
+        | points_shared    -> coda_ptr_mark_target b e f (unwrapped b arg)
+        | points_exclusive -> coda_ptr_mark_target b e f (unwrapped b arg)
+        | _                -> 0
+  )
+
+let coda_ptr_mark_target : bytes -> bytes -> bytes -> u32 -> u32 :=
+  | b e f target -> match node_kind b target = tree_name with
+    | false -> 0
+    | true  -> match marked_meaning e target with
+      | means_local binder -> fr_set_bflag f binder fr_flag_ptr_local
+      | means_declared _   -> 0
+      | means_prelude      -> 0
+      | means_nothing      -> 0
+
+// If `pat` was marked by `coda_ptr_mark_refs` and holds a supported scalar,
+// spill its words into a fresh frame slot and bind `pat` as `fr_flag_mut_local`.
+let coda_ptr_promote_local :
+  bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> bool :=
+  | b e f pat ty vs at -> (
+    let rt := resolve e ty;
+    match true with
+      | _ when opposite (coda_binds_name b e pat)                -> false
+      | _ when opposite (fr_get_bflag f pat = fr_flag_ptr_local) -> false
+      | _ when coda_ptr_stride e rt = 0 -> false
+      | _ -> (
+        let sz   := larger 1 (coda_layout_size e rt at);
+        let al   := coda_layout_align e rt at;
+        let addr := fr_alloc_slot e f (sz + 1) al at;
+        let _    := coda_layout_store e f rt addr 0 vs at;
+        let _    := fr_bind_place e f pat addr fr_flag_mut_local at;
+        true
+      )
+  )
+
+// Byte stride of a scalar pointee supported for pointer arithmetic and access,
+// matching `interpret/addresses.lyr` and Chapter 24 (`sysv64`), or 0.
+let coda_ptr_stride : bytes -> u32 -> u32 :=
+  | e ty -> (
+    let t := resolve e ty;
+    match type_kind e t with
+      | 1  -> 1
+      | 34 -> 8
+      | 35 -> 8
+      | 36 -> 0
+      | 38 when type_first e t = 0 -> 4
+      | 39 when type_first e t = 0 -> 8
+      | _ when coda_is_int e t     -> match coda_int_width e t with
+        | 8  -> 1
+        | 16 -> 2
+        | 32 -> 4
+        | 64 -> 8
+        | _  -> 0
+      | _                          -> 0
+  )
+
+// Lower `ptr.<member> ...`.
+let lower_ptr_op :
+  bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | b e f node head arg ty at ->
+    match pointer_call_of b (first_child b head) with
+      | points_shared    -> lower_ptr_origin b e f arg ty at
+      | points_exclusive -> lower_ptr_origin b e f arg ty at
+      | narrows_pointer  -> lower_ptr_as_const b e f arg at
+      | reads_pointer    -> lower_ptr_read  b e f arg  ty  at
+      | reads_unaligned  -> lower_ptr_read  b e f arg  ty  at
+      | writes_pointer   -> lower_ptr_write b e f node arg at
+      | writes_unaligned -> lower_ptr_write b e f node arg at
+      | tells_address    -> lower_ptr_address b e f arg at
+      | moves_address    -> lower_ptr_with_address b e f node arg ty at
+      | moves_elements   -> lower_ptr_offset       b e f node arg ty at
+      | maps_address     -> lower_ptr_map_address  b e f node arg ty at
+      | _                -> (unsupported e missing_expression at, 0)
+
+let lower_ptr_origin : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | b e f arg ty at -> (
+    let rt     := resolve e ty;
+    let inner  := resolve e (type_first e rt);
+    let stride := coda_ptr_stride e inner;
+    match true with
+      | _ when arg = 0                -> (unsupported e missing_expression at, 0)
+      | _ when 0 < next_sibling b arg -> (unsupported e missing_expression at, 0)
+      | _ when stride = 0             -> (unsupported e missing_type_form  at, 0)
+      | _ -> (
+        let (addr, _) := lower_place_addr b e f (unwrapped b arg) at;
+        match ir_goes_on e f with
+          | false -> (0, 0)
+          | true  -> coda_two_i32 e f addr addr at
+      )
+  )
+
+let lower_ptr_as_const : bytes -> bytes -> bytes -> u32 -> u32 -> (u32, u32) :=
+  | b e f arg at -> match true with
+    | _ when arg = 0                -> (unsupported e missing_expression at, 0)
+    | _ when 0 < next_sibling b arg -> (unsupported e missing_expression at, 0)
+    | _                             -> lower_expr b e f arg false
+
+let lower_ptr_read : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | b e f arg ty at -> match true with
+    | _ when arg = 0                -> (unsupported e missing_expression at, 0)
+    | _ when 0 < next_sibling b arg -> (unsupported e missing_expression at, 0)
+    | _ when coda_ptr_stride e ty = 0 -> (unsupported e missing_type_form  at, 0)
+    | _ -> (
+      let (vs, vc) := lower_expr b e f arg false;
+      match true with
+        | _ when opposite (ir_goes_on e f) -> (0, 0)
+        | _ when opposite (vc = 2)         -> (unsupported e missing_type_form at, 0)
+        | _ -> coda_layout_load e f ty (ir_vlist_at f vs) 0 false at
+    )
+
+let lower_ptr_write : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | b e f node arg at -> (
+    let second := match arg with
+      | 0 -> 0
+      | _ -> next_sibling b arg;
+    match true with
+      | _ when second = 0                -> (unsupported e missing_expression at, 0)
+      | _ when 0 < next_sibling b second -> (unsupported e missing_expression at, 0)
+      | _ -> (
+        let pty    := resolve e (coda_node_type b e arg);
+        let inner  := resolve e (type_first e pty);
+        let stride := coda_ptr_stride e inner;
+        match stride = 0 with
+          | true  -> (unsupported e missing_type_form at, 0)
+          | false -> (
+            let piped := node_detail b node = call_piped;
+            let (pvs, vvs) := lower_ptr_pair_args b e f arg second piped at;
+            match ir_goes_on e f with
+              | false -> (0, 0)
+              | true  -> (
+                let _ := coda_layout_store e f inner (ir_vlist_at f pvs) 0 vvs at;
+                (0, 0)
+              )
+          )
+      )
+  )
+
+let lower_ptr_address : bytes -> bytes -> bytes -> u32 -> u32 -> (u32, u32) :=
+  | b e f arg at -> match true with
+    | _ when arg = 0                -> (unsupported e missing_expression at, 0)
+    | _ when 0 < next_sibling b arg -> (unsupported e missing_expression at, 0)
+    | _ -> (
+      let pty   := resolve e (coda_node_type b e arg);
+      let inner := resolve e (type_first e pty);
+      match coda_ptr_stride e inner = 0 with
+        | true  -> (unsupported e missing_type_form at, 0)
+        | false -> (
+          let (vs, vc) := lower_expr b e f arg false;
+          match true with
+            | _ when opposite (ir_goes_on e f) -> (0, 0)
+            | _ when opposite (vc = 2) ->
+              (unsupported e missing_type_form at, 0)
+            | _ -> ir_vlist_one e f
+              (emit_unary e f op_extend_u (ir_vlist_at f vs) at) at
+        )
+    )
+
+let lower_ptr_with_address :
+  bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | b e f node arg ty at -> (
+    let second := match arg with
+      | 0 -> 0
+      | _ -> next_sibling b arg;
+    let inner  := resolve e (type_first e (resolve e ty));
+    let stride := coda_ptr_stride e inner;
+    match true with
+      | _ when second = 0                -> (unsupported e missing_expression at, 0)
+      | _ when 0 < next_sibling b second -> (unsupported e missing_expression at, 0)
+      | _ when stride = 0                -> (unsupported e missing_type_form  at, 0)
+      | _ -> (
+        let piped := node_detail b node = call_piped;
+        let (pvs, avs) := lower_ptr_pair_args b e f arg second piped at;
+        match ir_goes_on e f with
+          | false -> (0, 0)
+          | true  -> lower_ptr_check_addr e f (ir_vlist_at f (pvs + 1))
+            (ir_vlist_at f avs) stride at
+      )
+  )
+
+// Validate `base <= addr64 <= base + stride` in 64-bit unsigned arithmetic
+// without wraparound, raise `fail bounds` on refusal, and return `(wrap addr, base)`.
+let lower_ptr_check_addr : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | e f base addr64 stride at -> (
+    let base64 := emit_unary e f op_extend_u base at;
+    let diff   := emit_binary e f op_sub addr64 base64 at;
+    let limit  := emit_const64 e f stride 0 at;
+    let bad    := emit_binary e f op_lt_u limit diff at;
+    let ok     := emit_bool_not e f bad at;
+    let _      := eff_guard_failure e f ok (fixed_failure failure_bounds) at;
+    match ir_goes_on e f with
+      | false -> (0, 0)
+      | true  -> (
+        let next := emit_unary e f op_wrap addr64 at;
+        coda_two_i32 e f next base at
+      )
+  )
+
+// For a single-element place `[base, base + stride]`, mathematical-integer
+// `cur + count * stride in [base, base + stride]` holds iff:
+//   - `count == 0`, or
+//   - `count == 1` and `cur == base`, or
+//   - `count == -1` and `cur == base + stride`.
+// Any other count (including wrapping overflows like `2^62`) fails `bounds`.
+let lower_ptr_offset :
+  bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | b e f node arg ty at -> (
+    let second := match arg with
+      | 0 -> 0
+      | _ -> next_sibling b arg;
+    let inner  := resolve e (type_first e (resolve e ty));
+    let stride := coda_ptr_stride e inner;
+    match true with
+      | _ when second = 0                -> (unsupported e missing_expression at, 0)
+      | _ when 0 < next_sibling b second -> (unsupported e missing_expression at, 0)
+      | _ when stride = 0                -> (unsupported e missing_type_form  at, 0)
+      | _ -> (
+        let piped := node_detail b node = call_piped;
+        let (pvs, cvs) := lower_ptr_pair_args b e f arg second piped at;
+        match ir_goes_on e f with
+          | false -> (0, 0)
+          | true  -> lower_ptr_step e f (ir_vlist_at f pvs)
+            (ir_vlist_at f (pvs + 1)) (ir_vlist_at f cvs) stride at
+      )
+  )
+
+let lower_ptr_step : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | e f cur base count64 stride at -> (
+    let apart := emit_binary e f op_sub cur base at;
+    let is_z  := emit_binary e f op_eq count64 (emit_const64 e f 0 0 at) at;
+    let is_p1 := emit_binary e f op_eq count64 (emit_const64 e f 1 0 at) at;
+    let is_m1 := emit_binary e f op_eq count64
+      (emit_const64 e f 4294967295 4294967295 at) at;
+    let at_z   := emit_binary e f op_eq apart (emit_const32 e f 0 at) at;
+    let at_end := emit_binary e f op_eq apart (emit_const32 e f stride at) at;
+    let ok_p1  := emit_binary e f op_and is_p1 at_z   at;
+    let ok_m1  := emit_binary e f op_and is_m1 at_end at;
+    let ok     := emit_binary e f op_or is_z (emit_binary e f op_or ok_p1 ok_m1 at) at;
+    let _      := eff_guard_failure e f ok (fixed_failure failure_bounds) at;
+    match ir_goes_on e f with
+      | false -> (0, 0)
+      | true  -> (
+        let keep_a := emit_binary e f op_mul is_z apart at;
+        let step_a := emit_binary e f op_mul ok_p1 (emit_const32 e f stride at) at;
+        let new_ap := emit_binary e f op_add keep_a step_a at;
+        let next   := emit_binary e f op_add base   new_ap at;
+        coda_two_i32 e f next base at
+      )
+  )
+
+// `ptr.map_address p f`: evaluate `p` and `f` in call order, invoke `f (address p)`
+// once (inline when `f` is a lambda literal so fallible transforms work directly),
+// then check bounds against `p`'s origin.
+let lower_ptr_map_address :
+  bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | b e f node arg ty at -> (
+    let second := match arg with
+      | 0 -> 0
+      | _ -> next_sibling b arg;
+    let inner  := resolve e (type_first e (resolve e ty));
+    let stride := coda_ptr_stride e inner;
+    match true with
+      | _ when second = 0                -> (unsupported e missing_expression at, 0)
+      | _ when 0 < next_sibling b second -> (unsupported e missing_expression at, 0)
+      | _ when stride = 0                -> (unsupported e missing_type_form  at, 0)
+      | _ when node_detail b node = call_piped ->
+        (unsupported e missing_expression at, 0)
+      | _ -> (
+        let (pvs, _) := lower_expr b e f arg false;
+        match ir_goes_on e f with
+          | false -> (0, 0)
+          | true  -> (
+            let cur    := ir_vlist_at f pvs;
+            let base   := ir_vlist_at f (pvs + 1);
+            let addr64 := emit_unary e f op_extend_u cur at;
+            let fn_nd  := unwrapped b second;
+            let (nvs, _) := match node_kind b fn_nd = tree_clauses with
+              | true  -> lower_ptr_map_inline b e f fn_nd  addr64 at
+              | false -> lower_ptr_map_call   b e f second addr64 at;
+            match ir_goes_on e f with
+              | false -> (0, 0)
+              | true  -> lower_ptr_check_addr e f base (ir_vlist_at f nvs) stride at
+          )
+      )
+  )
+
+let lower_ptr_map_inline :
+  bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | b e f lam addr64 at -> (
+    let clause := only_clause b lam;
+    let pats   := match clause with
+      | 0 -> 0
+      | _ -> coda_explicit_from b (first_child b (first_child b clause));
+    match true with
+      | _ when clause = 0 -> (unsupported e missing_clause_set at, 0)
+      | _ when pats = 0   -> (unsupported e missing_clause_set at, 0)
+      | _ when 0 < coda_next_explicit b pats ->
+        (unsupported e missing_clause_set at, 0)
+      | _ when opposite (coda_plain_pattern b e pats) ->
+        (unsupported e missing_pattern (node_start b pats), 0)
+      | _ -> (
+        let mark := dr_mark f;
+        let avs  := ir_vlist_push e f addr64 at;
+        let _   := dr_bind_pattern_with b e f pats (later_scalar type_u64) avs false at;
+        let res := lower_expr b e f (clause_body b clause) false;
+        let _   := match true with
+          | _ when elaborate_failed e            -> 0
+          | _ when ir_blk_ended f (ir_cur_blk f) -> dr_set_count f mark
+          | _                                    -> dr_emit_drops_to e f mark at;
+        res
+      )
+  )
+
+let lower_ptr_map_call : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | b e f fn_node addr64 at -> (
+    let fn_ty := coda_unloan e (coda_node_type b e fn_node);
+    let (fvs, _) := lower_expr b e f fn_node false;
+    match ir_goes_on e f with
+      | false -> (0, 0)
+      | true  -> (
+        let avs := ir_vlist_push e f addr64 at;
+        match p2_is_p2_arrow e f fn_ty with
+          | true  -> p2_emit_call_ref e f (ir_vlist_at f fvs)
+            (ir_vlist_at f (fvs + 1)) avs 1 (later_scalar type_u64) false false at
+          | false -> cl_emit_dispatch_call b e f (ir_vlist_at f fvs) fn_ty 1 avs 1
+            (later_scalar type_u64) false at
+      )
+  )
+
+// Evaluate `(first, second)` in source order (`second` first when piped).
+let lower_ptr_pair_args :
+  bytes -> bytes -> bytes -> u32 -> u32 -> bool -> u32 -> (u32, u32) :=
+  | b e f first second piped at -> match piped with
+    | false -> (
+      let (vs1, _) := lower_expr b e f first false;
+      match ir_goes_on e f with
+        | false -> (0, 0)
+        | true  -> (
+          let (vs2, _) := lower_expr b e f second false;
+          (vs1, vs2)
+        )
+    )
+    | true  -> (
+      let (vs2, _) := lower_expr b e f second false;
+      match ir_goes_on e f with
+        | false -> (0, 0)
+        | true  -> (
+          let (vs1, _) := lower_expr b e f first false;
+          (vs1, vs2)
+        )
+    )
