@@ -487,8 +487,8 @@ too, which calls `read` and starts again if a signal comes first.
 [lifted.lyr](../../tests/compiler/darwin/lifted.lyr) runs these calls on both ways, and
 with a library that lets a signal come first.
 
-Only the image of a process can have more memory than 15 MiB. The last byte of its header
-is then the power of two of its bytes, from 24 for 16 MiB to 30 for 1 GiB.
+For a filter or process with more than 15 MiB the last byte of the header
+is the power of two of its bytes, from 24 for 16 MiB to 30 for 1 GiB.
 
 ### On Windows
 

@@ -134,8 +134,8 @@ let main :=
   )
 ~~~
 
-The program writes A. The number counts MiB and is a decimal from 1 to 15. It
-goes into the [image](../../../bootstrap/b0/README.md#memory), so each backend
+The program writes A. The decimal number counts MiB. It can be 1 to 15 or a
+power of two from 16 to 1,024. It goes into the [image](../../../bootstrap/b0/README.md#memory), so each backend
 reserves that much and checks every access against it. It also stops the program
 after five billion instructions for each MiB. The header is not a declaration,
 and a program cannot read the number.
