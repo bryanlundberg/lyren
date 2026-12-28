@@ -114,11 +114,19 @@ share this substitution. For instance, seeds `x` and `4*x + 3` with steps
 1 and 4 keep a difference of 3 after scaling the first input by 4. Two
 independent seeds with identical bounds need not have the same value.
 
-For ordered bounds the test `i <u limit` or `limit <u i` must send zero out
-and its default straight to the only block that jumps back. That block
-must have no other way in. Take the least and greatest limit from a literal
-or a value available before the header. A second input of the header could
-change on every visit. Report such a limit separately from the literal 0.
+For ordered bounds a switch tests an unsigned comparison. Its sole case
+must be 0 or 1. Either arm can enter the only block that jumps back.
+That block must have no other way in. Record which arm enters it so the
+body and the exit keep their own turn intervals. Take the least and greatest
+limit from a literal or a value available before the header. A second input
+of the header could change on every visit. Report such a limit separately
+from the literal 0.
+
+If false enters the body, swap the operands and include the endpoint.
+For example, when `limit <u i` is false, `i` may equal the upper limit.
+After choosing the direction, increase the upper limit and any known gap
+by one for an inclusive test. A limit that could already be the greatest
+word rules out a finite count. The test could stay true across wrap.
 
 For a descending counter, reflect each unsigned word `x` to `most - x`.
 This reverses the two endpoints of each interval and turns `limit <u i`

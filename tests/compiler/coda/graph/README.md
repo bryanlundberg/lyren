@@ -509,6 +509,14 @@ below 12 skips the body. With a gap of 11, `borrow 11` crosses zero and
 must trap. In `middle` the extreme seeds 6 and 9 land on zero but seed 7
 does not. The changing limit in `shift` must leave the exit check intact.
 
+[Inclusive guards](modules/inclusive.coda) take the body on a false
+comparison in both directions. The step of four lands on the endpoint
+after two turns in `through` and `back`, so both need a third turn.
+In `strict` the case for one enters the body. In `last` only the exit
+can fail its check. Both `top -1` and `bottom 0` must keep running past
+wrap and trap. Replacing the inclusive endpoint by its successor would
+lose the trap there.
+
 [Lane pairs](modules/lane_pairs.coda) starts two pointers from a common
 base. Check the emitted blocks for a distance of 16 bytes (no alias test)
 and 4 bytes (scalar). In `fork` one switch can supply either distance,

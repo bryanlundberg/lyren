@@ -444,9 +444,9 @@ next, add that to [crew.md](../coda/graph/crew.md). For full-dialect
 [kept.lyr](../tests/compiler/coda/graph/kept.lyr) checks size and relocation.
 
 `ranges` shares [turn counts](../coda/graph/bounds.md#scalar-evolution)
-across both directions. In [suite 52](../tests/compiler/coda/graph/README.md#passes)
+across directions and inclusive tests. In [suite 52](../tests/compiler/coda/graph/README.md#passes)
 `down 3 0` takes 153 Wasm steps after the passes, down from 186. Next, try
-inclusive loop guards. Preserve skips, changing limits and wraparound.
+loops that stop at equality. Check reachability before bounding the count.
 
 The [lifter](../coda/lift/README.md) indexes function heads and marks
 loops in the two frame records. The [reader](../coda/lift/image.lyr)
