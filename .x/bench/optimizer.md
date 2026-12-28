@@ -483,7 +483,7 @@ many wrong guesses as TAGE. What is left is spread out: no function has more tha
 ## Data for others · 2026-12-26
 
 The machine is the one above, and the compiler before is the one of `947ad9af`.
-[Checksums](../../lyren/std/next/checksum.md) and [encodings](../../lyren/std/next/json.md)
+[Checksums](../../lyren/std/checksum/README.md) and [encodings](../../lyren/std/next/json.md)
 read each byte of a long text, and four new [programs](std/README.md) showed what that costs.
 Each change was timed with the program that led to it, right after it was made. The shortest
 of 7 runs or more, in milliseconds:

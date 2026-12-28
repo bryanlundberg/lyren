@@ -572,7 +572,7 @@ encode (parse (encode v)) = encode v
 find "" v = some v
 ```
 
-The programs of each module, listed at [checksums](../../std/next/checksum.md),
+The programs of each module, listed at [checksums](../../std/checksum/README.md),
 [Base64](../../std/next/encoding.md#base64), [tables](../../std/next/csv.md) and
 [JSON](../../std/next/json.md), run these laws on their cases and compare the texts with
 those that Python, Node or Go write. None of the laws has a proof yet.

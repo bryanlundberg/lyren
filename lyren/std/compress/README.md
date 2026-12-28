@@ -66,7 +66,7 @@ the program. It fails with one of these:
 - `into` takes bytes behind the end of the stream as damage. A format that frames a
   stream, as gzip does, takes `stream` and reads on behind it.
 - A raw stream has no checksum, so damage can go unnoticed. The formats around it have
-  [one](../next/checksum.md).
+  [one](../checksum/README.md).
 
 ## How it works
 

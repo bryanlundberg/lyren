@@ -1,24 +1,61 @@
-// Adler-32, the checksum of zlib. It needs no table, and finds less damage
-// in short data than CRC-32 does.
-let env.core.num.(u32)
-let env.s0.mem.(bytes, get, size)
+// env.std.checksum.adler32: the sum of zlib, see README.md. It needs no table, and
+// finds less damage in short data than CRC-32 does.
+let env.core.arith.(mod)
+let env.core.array.(slice)
+let env.core.num.(u8, u32)
+let env.core.text.(bytes)
 
 // The sum of no bytes.
-let {pub} empty := 1
+let {pub} start : u32 := 1
 
 let {pub} of : bytes -> u32 :=
-  | data -> extend data 0 (size data) empty
+  | data -> add data start
 
-// Add data from start up to stop to the sum of the bytes before it.
-let {pub} extend : bytes -> u32 -> u32 -> u32 -> u32 :=
-  | data start stop sum -> added data stop start (sum % 65536) (sum / 65536)
+// The sum of the bytes before data and of data, from the one of those before it.
+let {pub} add : bytes -> u32 -> u32 :=
+  | data sum -> added data 0 (sum & 65535) (sum >> 16)
 
-// The low half is one more than the sum of all bytes, and the high half is
-// the sum of all low halves. Both are kept below the prime 65521.
-let added : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | data stop at low high -> match at with
-    | _ when at < stop -> (
-      let next := (low + get (data, at)) % 65521;
-      added data stop (at + 1) next ((high + next) % 65521)
-    )
-    | _                -> high * 65536 + low
+// low is one more than the sum of all bytes, and high the sum of all low. Both stay
+// below 2^32 for 5,552 bytes, so they are only then taken modulo 65521. The first
+// guard keeps at + 5552 below 2^32 as well.
+let added : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | data at low high when at < 4294961744 ∧ at + 5552 ≤ slice.len data -> (
+    let (more, sums) := run data[at..at + 5552] 0 low high;
+    added data (at + 5552) (mod more 65521) (mod sums 65521)
+  )
+  | data at low high -> (
+    let (more, sums) := run data at low high;
+    ((mod sums 65521 << 16) | mod more 65521)
+  )
+
+// Eight bytes with one look at the length, and then the rest. Two words of four bytes
+// have their even and their odd bytes in lanes of 16 bits. high gets low eight times and
+// the bytes 8, 7, 6 to 1 times, which is four times the first word and then 4, 3, 2 and 1
+// times both. No lane passes 5,100.
+let run : bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | data at low high when at < 4294967288 ∧ at + 7 < slice.len data -> (
+    let first   := word data[at] data[at + 1] data[at + 2] data[at + 3];
+    let second  := word data[at + 4] data[at + 5] data[at + 6] data[at + 7];
+    let even    := first & 0x00ff00ff;
+    let odd     := (first >> 8) & 0x00ff00ff;
+    let evens   := even + (second & 0x00ff00ff);
+    let odds    := odd + ((second >> 8) & 0x00ff00ff);
+    let falling := (evens * 0x40002 + odds * 0x30001) >> 16;
+    let more    := high + (low << 3) + (both_lanes (even + odd) << 2) + falling;
+    run data (at + 8) (low + both_lanes (evens + odds)) more
+  )
+  | data at low high -> rest data at low high
+
+let word : u8 -> u8 -> u8 -> u8 -> u32 :=
+  | a b c d -> (u32 a | (u32 b << 8) | (u32 c << 16) | (u32 d << 24))
+
+// The sum of the two halves of a word, each below 2^15.
+let both_lanes : u32 -> u32 :=
+  | x -> (x + (x << 16)) >> 16
+
+let rest : bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | data at low high when at < slice.len data -> (
+    let next := low + u32 data[at];
+    rest data (at + 1) next (high + next)
+  )
+  | _ _ low high -> (low, high)

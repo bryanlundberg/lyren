@@ -1,18 +1,70 @@
 # Checksums
 
-Sums that find damage in stored or sent bytes. Nobody has to guess anything
-to change the bytes and keep the sum, so they protect no data from people.
-The [plan](../surface.md#cryptography) says what does.
+[crc32.lyr](crc32.lyr) · [adler32.lyr](adler32.lyr) · [fnv.lyr](fnv.lyr) · [Suite](spec.lyr) · [Standard library](../README.md)
 
-| Module | Sum | `empty` |
-| --- | --- | --- |
-| [crc32](crc32.lyr) | CRC-32 of ZIP, gzip, PNG and Ethernet, Go's `crc32.IEEE` | 0 |
-| [adler32](adler32.lyr) | Adler-32 of zlib | 1 |
-| [fnv](fnv.lyr) | FNV-1a with 32 bits, a hash for tables | 2166136261 |
+A checksum is a number that goes along with data. Who gets the data takes the sum again,
+and another number tells that some of it was damaged on the way. ZIP, gzip, PNG and
+Ethernet have CRC-32 for that, and zlib has Adler-32.
 
-Each module has the same functions. Those of `crc32` take its tables first,
-which `crc32.prepare 0` makes once for all sums of a program.
+```text
+$ cat read.lyr
+let env.std.checksum.adler32
+let env.std.checksum.crc32
+let env.std.fmt.(based, zeros)
+let env.std.num.(hexadecimal)
 
-- `of data` is the sum of a whole region.
-- `extend data start stop sum` adds the bytes from `start` up to `stop` to a
-  sum. `empty` is the sum of no bytes, so a file can arrive in pieces.
+let main :=
+  | () -> (
+    let whole := str.bytes "The quick brown fox";
+    log "crc32   ${shown (crc32.of whole)}";
+    log "adler32 ${shown (adler32.of whole)}";
+    let first := crc32.of (str.bytes "The quick ");
+    log "parts   ${shown (crc32.add (str.bytes "brown fox") first)}"
+  )
+
+let shown : u32 -> string :=
+  | sum -> zeros 8 (based hexadecimal (u64 sum))
+$ lyr exec read.lyr
+crc32   b74574de
+adler32 452e0714
+parts   b74574de
+value ()
+```
+
+| Module | Sum | Of no bytes |
+| --- | --- | ---: |
+| [`env.std.checksum.crc32`](crc32.lyr) | CRC-32 with the polynomial `0xedb88320`, as Go's `crc32.IEEE` | 0 |
+| [`env.std.checksum.adler32`](adler32.lyr) | Adler-32 of RFC 1950 | 1 |
+| [`env.std.checksum.fnv`](fnv.lyr) | FNV-1a with 32 bits, a hash for tables | 2166136261 |
+
+All have the same three names:
+
+| Name | Answer |
+| --- | --- |
+| `of data` | The sum of some `bytes` |
+| `add data sum` | The sum of all bytes so far, for the one before `data` and `data` |
+| `start` | The sum of no bytes, from which `add` can begin |
+
+```text
+of data = add data start
+add y (of x) = of (x ++ y)
+```
+
+- A sum finds an accident and no fraud. Whoever changes data on purpose can choose it so
+  that the sum stays.
+- Adler-32 is the quicker one but weak for short data, since its two halves stay small
+  there. For less than a few hundred bytes take CRC-32.
+- `fnv` is no checksum for files. It finds the slot of a key in a table of the tools of
+  this repository, and `fnv.byte b h` adds a single byte. The key of a map in a program
+  wants a [hash](../next/hash.md) of 64 bits.
+
+`crc32` divides four bytes in one step, with eight tables of 16 numbers for the four
+bits at each place of a word. `adler32` adds 5,552 bytes before it takes a remainder,
+the most for which no sum passes 32 bits. It takes eight of them in one step, as two
+words with the even and the odd bytes apart. Both look at the length once for a step.
+
+The [suite](spec.lyr) compares both sums with Python's `zlib`,
+from each of the first places of a row to each one behind, and joins the sums of two
+parts at every place. [long.lyr](../../../tests/next/checksum/long.lyr) takes 300,000
+bytes with every bit set. The [transcript](../../../tests/next/checksum/transcript.txt)
+runs them.

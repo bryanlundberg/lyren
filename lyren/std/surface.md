@@ -152,7 +152,7 @@ A function on a type of numbers belongs into the module of that type, as
 | `queue` | `STAILQ` of BSD `sys/queue.h`, Haskell `Data.Sequence` | Next dialect: [`push`, `pop`, `peek` and five more](next/queue.md) | `storage`, `destructors` | alloc | small |
 | `map` | `hsearch` and `tsearch` of `search.h`, Go `maps` | Next dialect: [`insert`, `remove`, `get` and four more](next/map.md), in the order of the keys, and [`hash_map`](next/hash_map.md) and [`sorted_map`](next/sorted_map.md), which change in place. Library: [sorted and hashed word maps](collections/README.md#ordered-maps-and-sets) | `parameters`, `dictionaries`, `storage`, `views` | alloc for growth | large |
 | `set` | none, Go uses maps | Next dialect: [`insert`, `remove`, `contains` and three more](next/map.md), and [`hash_set`](next/hash_map.md) and [`sorted_set`](next/sorted_map.md), which change in place. Library: [sorted word set](collections/README.md#ordered-maps-and-sets) | as `map` | alloc for growth | small |
-| `hash` | Go `hash`, `hash/fnv`, `hash/maphash` | Library: [a word hash](collections/README.md#ordered-maps-and-sets), [FNV-1a](checksum/README.md). Next dialect: [texts, numbers and parts](next/hash.md) | `integers`, `dictionaries`, `storage` | none | medium |
+| `hash` | Go `hash`, `hash/fnv`, `hash/maphash` | Library: [a word hash](collections/README.md#ordered-maps-and-sets). Next dialect: [FNV-1a](checksum/README.md), [texts, numbers and parts](next/hash.md) | `integers`, `dictionaries`, `storage` | none | medium |
 | `intern` | Go `unique` | None | `storage`, `views` | alloc, state | small |
 
 ### Memory
@@ -245,7 +245,7 @@ A function on a type of numbers belongs into the module of that type, as
 
 | Module | Takes over | Today | Needs | Effect | Size |
 | --- | --- | --- | --- | --- | --- |
-| `checksum` | Go `hash/crc32`, `hash/crc64`, `hash/adler32` | Next dialect: [CRC-32 and Adler-32](next/checksum.md). Library: [the same](checksum/README.md) | `integers`, `storage` | none | small |
+| `checksum` | Go `hash/crc32`, `hash/crc64`, `hash/adler32` | Next dialect: [CRC-32 and Adler-32](checksum/README.md) | `integers`, `storage` | none | small |
 | `compress.deflate` | Go `compress/flate`, `compress/gzip`, `compress/zlib` | Next dialect: [unpacking](compress/README.md) | `integers`, `storage`, `io` module | caller's | large |
 | `compress.lzw` | Go `compress/lzw` | None | as above | caller's | small |
 | `compress.bzip2` | Go `compress/bzip2`, reading only | None | as above | caller's | medium |

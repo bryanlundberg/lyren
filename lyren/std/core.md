@@ -20,7 +20,7 @@ Read on 2026-12-26: the standard library of go1.27.5, `core`, `alloc` and `std` 
 | 3 | [`text.builder`](next/builder.md) | `strings.Builder`, `bytes.Buffer` | `String` | `StringBuilder`, `buffer` | A text of many parts copies the first ones again and again | done |
 | 4 | [`heap`](next/heap.md) | `container/heap` | `BinaryHeap` | `priority_queue` | Schedulers and searches for the shortest way need the least item over and over | done |
 | 5 | [`deque`](next/deque.md) | `container/ring` | `VecDeque` | `deque` | The [queue](next/queue.md) makes a cell for each item and takes from one end alone | done |
-| 6 | [`checksum`](next/checksum.md), [`encoding.base64`](next/encoding.md#base64), [`encoding.csv`](next/csv.md), [`encoding.json`](next/json.md) | `encoding/...`, `hash/crc32` | none | `encoding/...`, `json` | Programs trade data with others | done |
+| 6 | [`checksum`](checksum/README.md), [`encoding.base64`](next/encoding.md#base64), [`encoding.csv`](next/csv.md), [`encoding.json`](next/json.md) | `encoding/...`, `hash/crc32` | none | `encoding/...`, `json` | Programs trade data with others | done |
 | 7 | [`num.big`](next/big.md) | `math/big` | none | `bigint` | [Exact numbers](next/exact.md) stop at 128 bits | done |
 | 8 | [`testing.sample`](next/sample.md), [`testing.bench`](next/bench.md) | `testing/quick`, `testing.B` | none | `quickcheck`, `bench` | The programs that measure the steps above keep their own clocks | done |
 | 9 | Groups: a vec or a map of vecs, [`hash_map.push` and `change`](next/hash_map.md), [`look_chunks`, `look_runs` and `grow`](next/vec.md) | `slices.Chunk`, `slices.Grow` | `Entry`, `chunks`, `chunk_by` | `chunks`, `chunk_by`, `makei` of `array` | The neighbors of a place, the rows under a key and the cells of a row are lists in a list | done |
@@ -29,7 +29,7 @@ Read on 2026-12-26: the standard library of go1.27.5, `core`, `alloc` and `std` 
 | 12 | [`vec`](next/vec.md): `insert`, `split_off`, `extend` for items that move | `slices.Insert` | `Vec` | `insert`, `drain` of `array` | The rest of step 1 | done |
 | 13 | [`regex`](next/regex.md) | `regexp` | none | `Regex` in `string` | A search that `find` and `matches` of a [text](next/text.md) cannot say. The [library in S0](regex/README.md) shows the contract | done |
 | 14 | `net.url` | `net/url` | none | `net/url` | The [parts of a text with %](next/encoding.md#texts-inside-of-a-url) are here, the address around them is not | next |
-| 15 | `compress.deflate` | `compress/gzip` | none | `compress/gzip` | Files and answers of servers come packed, and the [checksums](next/checksum.md) of both formats are here | open |
+| 15 | `compress.deflate` | `compress/gzip` | none | `compress/gzip` | Files and answers of servers come packed, and the [checksums](checksum/README.md) of both formats are here | open |
 | 16 | `text.diff` | none for programs | none | `diff` | A test that misses could show the lines that differ | open |
 
 Steps 9 to 16 came on 2026-12-27, when the first eight were done. A step stands before
@@ -53,7 +53,7 @@ Steps 1 to 13 are on main, and none of the others has begun. The
 | Step | In S0 | To decide or to write |
 | --- | --- | --- |
 | 14, `net.url` | [`url` and `query`](net/README.md#urls): `parse`, `join`, `resolve`, the target and the host of a request, and the pairs of a query | S0 gives new texts for the parts. A record with an `option str` for each part can lend them from the text, evaluated and native |
-| 15, `compress.deflate` | [Unpacking](compress/README.md) a stream of RFC 1951 with a limit for its size | Packing, and the frames of gzip and zlib with their [checksums](next/checksum.md) |
+| 15, `compress.deflate` | [Unpacking](compress/README.md) a stream of RFC 1951 with a limit for its size | Packing, and the frames of gzip and zlib with their [checksums](checksum/README.md) |
 | 16, `text.diff` | [`changes` and `unified`](text/diff.lyr), by the search of Myers | The same on slices of lines, and whether `expect` of [testing](next/testing.md) shows it |
 
 Four repairs come next in Lyren itself, those that more programs would notice first:

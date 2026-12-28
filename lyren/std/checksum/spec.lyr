@@ -1,38 +1,77 @@
-let env.core.num.(u32)
-let env.s0.mem.(bytes)
-let env.package.checksum.adler32
+// Both sums and the hash of short texts and of damaged bytes, of each part of a row, and
+// in pieces. Python's zlib gave the numbers of the sums. The page of FNV has some of the
+// hashes, and ten lines of Python gave the others.
+let env.std.checksum.adler32
+let env.std.checksum.crc32
+let env.std.checksum.fnv
+let env.std.testing.(expect, it, missed, suite)
 
-let env.package.checksum.crc32
-
-let env.package.checksum.fnv
-
-let crc : bytes -> u32 :=
-  | data -> crc32.of (crc32.prepare 0) data
-
-let crc_after : u32 -> bytes -> u32 -> u32 -> u32 :=
-  | sum data start stop -> crc32.extend (crc32.prepare 0) data start stop sum
-
-env.test (
-    let env.test.(expect, to_be);
-
-    | it "has the published CRC-32 values"
-      | expect (crc "")  to_be 0
-      | expect (crc "a") to_be 3904355907
-      | expect (crc "123456789") to_be 3421780262
-      | expect (crc "The quick brown fox jumps over the lazy dog") to_be 1095738169
-
-    | it "has the published Adler-32 values"
-      | expect (adler32.of "")  to_be 1
-      | expect (adler32.of "a") to_be 6422626
-      | expect (adler32.of "Wikipedia") to_be 300286872
-
-    | it "has the published FNV-1a values"
-      | expect (fnv.of "")       to_be 2166136261
-      | expect (fnv.of "a")      to_be 3826002220
-      | expect (fnv.of "foobar") to_be 3214735720
-
-    | it "extends a sum by a part of a region"
-      | expect (crc_after (crc "123") "x456789" 1 7) to_be 3421780262
-      | expect (adler32.extend "xpediax" 1 6 (adler32.of "Wiki")) to_be 300286872
-      | expect (fnv.extend     "xbarx"   1 4 (fnv.of     "foo"))  to_be 3214735720
+let main :=
+  | () -> with suite (
+    with (it "gives the numbers that zlib gives") (
+      sums (bytes "")    "0 1";
+      sums (bytes "a")   "3904355907 6422626";
+      sums (bytes "abc") "891568578 38600999";
+      sums (bytes "Wikipedia")      "2913648686 300286872";
+      sums (bytes "message digest") "538287487 695534982";
+      sums (bytes "123456789")      "3421780262 152961502";
+      sums (bytes "\x00") "3523407757 65537";
+      sums (bytes "\x00\x00\x00\x00") "558161692 262145";
+      sums (bytes "\xff\xff\xff\xff") "4294967295 167379965"
+    );
+    with (it "has the published FNV-1a values") (
+      hashes (bytes "")       "2166136261";
+      hashes (bytes "a")      "3826002220";
+      hashes (bytes "foobar") "3214735720";
+      hashes (bytes "message digest") "2998989364";
+      hashes (bytes "\xff\x00\xff")   "2389488495"
+    );
+    with (
+      it "starts at each byte of a word and stops at each"
+    ) (expect "${parts crc32.of 0 0} ${parts adler32.of 0 0}" "18479 846394");
+    with (
+      it "goes on where the first part ended"
+    ) (expect "${cuts 0 row 0} of 52" "52 of 52")
   )
+
+let sums : bytes -> string -> () / missed :=
+  | data wanted -> expect "${crc32.of data} ${adler32.of data}" wanted
+
+let hashes : bytes -> string -> () / missed :=
+  | data wanted -> expect "${fnv.of data}" wanted
+
+let row : bytes :=
+  bytes "One row of some fifty letters: 0123456789 ~ \xc3\xa9 \xf0\x9f\x98\x80"
+
+// The parts from the first five places to each one behind them, as one number.
+let parts : (bytes -> u32) -> u32 -> u32 -> u32 :=
+  | sum n so_far when n < 5 -> parts sum (n + 1) (ends sum n n row so_far)
+  | _ _ so_far              -> so_far
+
+let ends : (bytes -> u32) -> u32 -> u32 -> bytes -> u32 -> u32 :=
+  | sum from to data so_far when to < 52 ∧ from ≤ to ∧ to ≤ slice.len data -> (
+    let one := mod (sum data[from..to]) 1000003;
+    ends sum from (to + 1) data (mod (so_far * 31 + one) 1000003)
+  )
+  | _ _ _ _ so_far -> so_far
+
+// A law for each place of the row: add back (of front) is the sum of both.
+let cuts : u32 -> bytes -> u32 -> u32 :=
+  | at data held when at < 52 ∧ at ≤ slice.len data -> (
+    let one := joined data[0..at] data[at..slice.len data];
+    cuts (at + 1) data (held + one)
+  )
+  | _ _ held -> held
+
+let joined : bytes -> bytes -> u32 :=
+  | front back -> (
+    let crc   := crc32.add back (crc32.of front);
+    let adler := adler32.add back (adler32.of front);
+    match crc with
+      | n when n = crc32.of row -> same adler (adler32.of row)
+      | _                       -> 0
+  )
+
+let same : u32 -> u32 -> u32 :=
+  | m n when m = n -> 1
+  | _ _            -> 0

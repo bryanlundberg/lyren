@@ -404,7 +404,7 @@ for a positive stride is `(end - 1 - base) / stride`. Multiplying the greatest
 index first could wrap. The [inside cases](../../tests/compiler/coda/graph/flat.txt)
 include a stride where index 3 gives address 2 but index 1 traps.
 
-In [CRC-32](../../lyren/std/next/checksum/crc32.lyr), each four bytes need
+In [CRC-32](../../lyren/std/checksum/crc32.lyr), each four bytes need
 eight lookups in tables of 16 words. Seven indices are remainders by 16 and
 the eighth is a quotient by 2^28. All eight comparisons with the end of
 memory go away. To check [#3829](https://github.com/ubugeeei-prod/lyren/issues/3829)

@@ -9,7 +9,7 @@ Each program here makes its input itself, does its work with
 [env.std.sorted_map](../../../lyren/std/next/sorted_map.md),
 [env.std.heap](../../../lyren/std/next/heap.md),
 [env.std.deque](../../../lyren/std/next/deque.md),
-[env.std.checksum](../../../lyren/std/next/checksum.md),
+[env.std.checksum](../../../lyren/std/checksum/README.md),
 [env.std.encoding](../../../lyren/std/next/encoding.md),
 [env.std.num.big](../../../lyren/std/next/big.md),
 [env.std.testing.sample](../../../lyren/std/next/sample.md),
