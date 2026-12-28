@@ -41,6 +41,13 @@ let indent_end : bytes -> u32 -> u32 -> u32 :=
       | 32 -> indent_end b (i + 1) end
       | _  -> i
 
+// An ordinary string that a hole leaves open at the end of its line says so from the ${
+// of that hole on. Any other string that never ends has the words of string_message.
+let report_string : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | out b start end quote -> match open_hole b start end with
+    | open_at hole -> item out b 15 hole end "Expected } to close the hole on its line"
+    | _            -> item out b 15 start end (string_message b quote end)
+
 // The lexer keeps a string it cannot finish as one error token, from its
 // raw prefix or its first quote. One quote opens a string that a line
 // break or the end of input cuts short. A run of three or more and a line
@@ -86,6 +93,115 @@ let line_start : bytes -> u32 -> u32 :=
       | 10 -> i
       | 13 -> i
       | _  -> line_start b (i - 1)
+
+// How far a reading of an ordinary string that is one error token gets: behind the end
+// of a literal or a hole, to the end of the token with the hole from an offset open, to
+// that end in the text of a literal, or to what it does not follow. The readings below
+// follow lex_text, lex_hole, lex_quote, lex_word and lex_char of the lexer, see
+// lyren/syntax/lexer.lyr, so the end of the token is the first line break that they
+// meet, or the end of input.
+let reading := (
+  | read_to u32
+  | open_at u32
+  | ran_out
+  | unread
+)
+
+// The innermost hole that the end of its line leaves open, as in "a${x" and "${x // }",
+// although the closing quote is there. A raw string has no hole, and a multiline string
+// in a hole or a quote that would end the string leaves none to tell.
+let open_hole : bytes -> u32 -> u32 -> reading :=
+  | b start end -> match quotes_end b start end - start with
+    | 1 -> text_reading b (start + 1) end 0
+    | _ -> unread
+
+// The text of an ordinary string from i to its quote: an escape takes the byte after
+// its backslash, and a hole reads to its brace. depth counts the holes around it.
+let text_reading : bytes -> u32 -> u32 -> u32 -> reading :=
+  | b i end depth -> match i with
+    | _ when end < i + 1 -> ran_out
+    | _ -> match source_byte b i with
+      | 34 -> read_to (i + 1)
+      | 92 -> text_reading b (i + 2) end depth
+      | 36 when source_byte b (i + 1) = 123 -> (
+        let found := hole_reading b i (i + 2) end 0 (depth + 1);
+        match found with
+          | read_to after -> text_reading b after end depth
+          | _             -> found
+      )
+      | _                                   -> text_reading b (i + 1) end depth
+
+// A hole from i, whose ${ stands at open. Braces nest in it, and a line comment leaves
+// it open, as does a literal in it that its line leaves open. Holes nest no deeper than
+// a tree.
+let hole_reading : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> reading :=
+  | b open i end nested depth -> match i with
+    | _ when syntax_height_limit < depth -> unread
+    | _ when end < i + 1                 -> open_at open
+    | _ -> (
+      let c := source_byte b i;
+      match c with
+        | 125 when nested = 0 -> read_to (i + 1)
+        | 125                 -> hole_reading b open (i + 1) end (nested - 1) depth
+        | 123                 -> hole_reading b open (i + 1) end (nested + 1) depth
+        | 47 when source_byte b (i + 1) = 47 -> open_at open
+        | _ -> (
+          let found := part_reading b c i end depth;
+          match found with
+            | read_to after -> hole_reading b open after end nested depth
+            | ran_out       -> open_at open
+            | _             -> found
+        )
+    )
+
+// The part of a hole from i, whose first byte is c: a literal, a name or that byte. A
+// name reads whole, so raw before a quote makes a raw string.
+let part_reading : bytes -> u32 -> u32 -> u32 -> u32 -> reading :=
+  | b c i end depth -> match c with
+    | 34 -> quoted_reading b true i end depth
+    | 39 -> plain_reading b 39 true (i + 1) end
+    | _ when starts_name c -> named_reading b i (lex_name_end b (i + 1)) end depth
+    | _                    -> read_to (i + 1)
+
+// One quote opens a string, and two are the empty one. A run of three opens a multiline
+// string, which no reading here follows.
+let quoted_reading : bytes -> bool -> u32 -> u32 -> u32 -> reading :=
+  | b cooked i end depth -> match quotes_end b i end - i with
+    | 2             -> read_to (i + 2)
+    | 1 when cooked -> text_reading b (i + 1) end depth
+    | 1             -> plain_reading b 34 false (i + 1) end
+    | _             -> unread
+
+// Text up to the next close: that of a character literal, where a backslash takes the
+// byte after it, or of a raw string, where it is text.
+let plain_reading : bytes -> u32 -> bool -> u32 -> u32 -> reading :=
+  | b close escapes i end -> match i with
+    | _ when end < i + 1 -> ran_out
+    | _ -> (
+      let c := source_byte b i;
+      match c with
+        | _ when c = close -> read_to (i + 1)
+        | 92 when escapes  -> plain_reading b close escapes (i + 2) end
+        | _                -> plain_reading b close escapes (i + 1) end
+    )
+
+let starts_name : u32 -> bool :=
+  | c -> match true with
+    | _ when c - 97 < 26 -> true
+    | _ when c - 65 < 26 -> true
+    | _                  -> c = 95
+
+// The name from i to stop, or the raw string that it starts if it is raw and a quote
+// follows behind spaces and tabs.
+let named_reading : bytes -> u32 -> u32 -> u32 -> u32 -> reading :=
+  | b i stop end depth -> (
+    let quote := indent_end b stop end;
+    match source_byte b quote with
+      | 34 when stop - i = 3 -> match spells_raw b i with
+        | true  -> quoted_reading b false quote end depth
+        | false -> read_to stop
+      | _                    -> read_to stop
+  )
 
 // Where the last character of an error token starts if no source may hold it, or the end
 // of the token. It is a control that reorders text or a byte of malformed UTF-8.
