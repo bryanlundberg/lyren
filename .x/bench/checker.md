@@ -271,12 +271,10 @@ declaration checks on unchanged leaf types and declarations:
   `coda_explicit_from` and `fields_of` calls.
 - [frame_scan.lyr](../../lyren/coda/frame_scan.lyr),
   [frame_calls.lyr](../../lyren/coda/frame_calls.lyr),
-  [providers.lyr](../../lyren/coda/providers.lyr),
-  [constants.lyr](../../lyren/coda/constants.lyr), and
-  [builder.lyr](../../lyren/coda/builder.lyr) guard partial-call bump checks when
+  [providers.lyr](../../lyren/coda/providers.lyr), and
+  [constants.lyr](../../lyren/coda/constants.lyr) guard partial-call bump checks when
   `fr_mod_bump_off` is already set, stop `fr_find_scopes` once `fr_has_scopes` is set,
-  skip `coda_node_type` on zero-argument calls in `fr_call_places`, and inline
-  `ir_blk_ended` in `ir_goes_on`.
+  and skip `coda_node_type` on zero-argument calls in `fr_call_places`.
 
 Instructions of `next_coda` in millions as x86-64 code, counted by callgrind of valgrind
 3.19 on `928b5565e8` alone and with these changes on top. All outputs and exit codes match
