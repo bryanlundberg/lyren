@@ -362,8 +362,8 @@ Static literals need no `rt_str_alloc` or runtime stores. A
 1. [memory.lyr](memory.lyr) sets the 5 MiB arena budget.
 2. [output.lyr](output.lyr) buffers Wire v1 JSON (including `"memory"` and `"room"`)
    and validates/formats names.
-3. [subst.lyr](subst.lyr) maintains the active type/index/effect/known-callee
-   substitution environment during instance lowering and scans lambda failure rows.
+3. [subst.lyr](subst.lyr) scans lambda failure rows and substitutes types, indices,
+   effects and known callees per instance, even for [marks](../elaborate/marked.lyr).
 4. [extents.lyr](../compiler/layout/extents.lyr), [layouts.lyr](../elaborate/layouts.lyr),
    [layout.lyr](layout.lyr), [layout_load.lyr](layout_load.lyr), and
    [layout_store.lyr](layout_store.lyr) implement Chapter 24 layout queries

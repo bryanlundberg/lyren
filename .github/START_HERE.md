@@ -138,6 +138,11 @@ crosses a unit and a pair in both a record and a labeled tuple.
 [Record widths](../lyren/coda/types.lyr) share the same scalar classification
 with signatures. [`fixed_words`](../tests/compiler/coda/next/float_programs.txt)
 checks both halves of wide integers across empty and nested fields.
+[Marked types](../lyren/elaborate/marked.lyr) resolve the outer link once.
+[`inst_marks`](../tests/compiler/coda/next/instance_programs.txt) checks
+substitution across two widths in Coda and
+[`marked_loan`](../tests/compiler/modules/cases/values.txt) checks the
+width under a loan in a written S0 module.
 The [frame graph](../lyren/coda/frame_graph.lyr) finds strongly connected
 components first for declarations, then for Wire calls after resolving
 their targets. Both searches keep the return path in the same table.

@@ -13,7 +13,8 @@ makes one module without them, and its text can be read beside its source:
 The writer reads the image that request `M` of the [checker](../elaborate/) writes and,
 behind it, the tree image that the checker read. It takes the type of each node and what
 each name denotes from the [marks](../elaborate/marks.lyr) and computes neither again.
-It trusts them, so let the settling filter accept the unit first.
+The [type reader](types.lyr) starts at the resolved mark and follows each
+loan through a new type link. Let the settling filter accept the unit first.
 
 ```bash
 printf I | cat - module.lyr > request && lsp_parse < request > tree

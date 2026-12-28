@@ -52,6 +52,9 @@ Suite 75 tests [`next_coda`](../../../../lyren/coda/README.md) end-to-end.
    from argument 0 to 1 must give exactly the other verified module.
    The two answers are 4 and 8. [#3986](https://github.com/ubugeeei-prod/lyren/issues/3986)
    tracks this distinction between the index proof and the source operand.
+   [`inst_marks`](instance_programs.txt) passes a grouped parameter through
+   the same two generic functions at `u8` and `u64`. Returning 4 requires
+   250 + 10 to wrap and the high word of 4294967301 to survive.
    [`inst_captures`](instance_programs.txt) specializes two nested lambdas
    at `u32` and `u64`. The outer lambda forwards both choices and uses the
    same seed twice. The inner lambda captures the sum computed by the outer

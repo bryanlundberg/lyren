@@ -102,17 +102,18 @@ let coda_subst_find_name : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
         | false -> coda_subst_find_name b e name (i + 1) n
     )
 
-// Apply the active substitution in `e` to type `ty`. When no substitution is
-// active, returns `resolve e ty` in O(1) without allocating any type record.
+// Raw type links can still lead through solved metavariables or numerals.
 let coda_subst_type : bytes -> u32 -> u32 :=
-  | e ty -> (
-    let t := resolve e ty;
-    match true with
-      | _ when t = 0 -> 0
-      | _ when opposite (coda_subst_active e) -> t
-      | _ when opposite (descend_by e 4 0)    -> t
-      | _                                     -> ascend_by e 4 (coda_subst_in e t)
-  )
+  | e ty -> coda_subst_resolved e (resolve e ty)
+
+// A marked type, like the result of resolve, is already at the end of its
+// chain. Its parameters still depend on the current instance.
+let coda_subst_resolved : bytes -> u32 -> u32 :=
+  | e t -> match true with
+    | _ when t = 0 -> 0
+    | _ when opposite (coda_subst_active e) -> t
+    | _ when opposite (descend_by e 4 0)    -> t
+    | _                                     -> ascend_by e 4 (coda_subst_in e t)
 
 let coda_subst_in : bytes -> u32 -> u32 :=
   | e t -> (
@@ -146,7 +147,7 @@ let coda_subst_fin : bytes -> u32 -> u32 :=
 let coda_subst_array : bytes -> u32 -> u32 :=
   | e t -> (
     let old_el  := resolve e (type_first e t);
-    let new_el  := coda_subst_type e old_el;
+    let new_el  := coda_subst_resolved e old_el;
     let old_len := index_of e t;
     let new_len := coda_subst_index e old_len;
     match true with
@@ -159,10 +160,10 @@ let coda_subst_array : bytes -> u32 -> u32 :=
 
 let coda_subst_applied : bytes -> u32 -> u32 :=
   | e t -> (
-    let old_a := resolve e (type_first  e t);
+    let old_a := resolve e (type_first e t);
+    let new_a := coda_subst_resolved e old_a;
     let old_f := resolve e (type_second e t);
-    let new_a := coda_subst_type e old_a;
-    let new_f := coda_subst_type e old_f;
+    let new_f := coda_subst_resolved e old_f;
     match type_kind e new_f = type_function with
       | true  -> resolve e (with_arguments e (type_second e new_f)
         (type_first e new_f) new_a 0)
@@ -180,7 +181,7 @@ let coda_subst_compound : bytes -> u32 -> u32 -> u32 :=
     let old1 := resolve e raw1;
     let new1 := match raw1 with
       | 0 -> 0
-      | _ -> coda_subst_type e old1;
+      | _ -> coda_subst_resolved e old1;
     let raw2 := type_second e t;
     let old2 := match holds_second kind with
       | true  -> resolve e raw2
@@ -188,7 +189,7 @@ let coda_subst_compound : bytes -> u32 -> u32 -> u32 :=
     let new2 := match holds_second kind with
       | true  -> match raw2 with
         | 0 -> 0
-        | _ -> coda_subst_type e old2
+        | _ -> coda_subst_resolved e old2
       | false -> raw2;
     let old_eff := type_effects e t;
     let new_eff := match latent_effects e t with
