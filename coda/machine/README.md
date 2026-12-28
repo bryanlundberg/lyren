@@ -69,7 +69,10 @@ The allocator is quick. It gives each value one spot, and no code moves it to an
 ([row G9](../optimizations/machine.md)).
 
 1. [needs.lyr](needs.lyr) lists for each block the values that it needs from
-   above. Each such need climbs from block to block up to the definition.
+   above. The checker numbers values in block order. Only values below the
+   first number of the last block can come from above anywhere. A block
+   starting at zero still contributes its outgoing edges. Each value used
+   from above climbs from block to block up to its definition.
 2. [wishes.lyr](wishes.lyr) finds the values that live across a call, and for
    each value a spot that would save a move. A value wishes the register that
    it arrives in or is passed in. An input of a block and the operand on the

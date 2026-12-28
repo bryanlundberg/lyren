@@ -39,6 +39,13 @@ the system, hide one from the frame, and lose a need, a use or a wish.
 `semantics_spill` is a row of the
 [execution scenarios](../../../../coda/.x/tests/semantics.jsonl).
 
+In [kept](../graph/modules/kept.json), block 1 starts at value 3 and uses
+value 2. The last block starts at 6 and uses 5. Losing either boundary
+breaks the first instruction that reads the value. Following just one use
+misses the return in [entries](../graph/modules/entries.json). Following just
+one way into the join in [repeated](../graph/modules/repeated.json) loses
+what the other way must bring.
+
 A mistake that no module of a line shows can still pass. So add a line with each
 new rule of the allocator, and see that it is refused.
 

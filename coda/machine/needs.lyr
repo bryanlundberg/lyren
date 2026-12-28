@@ -4,8 +4,6 @@
 // the one that has the value.
 let env.core.num.(u32)
 let env.s0.mem.(bytes, put4)
-let env.package.graph.places
-
 let env.package.graph.cells
 
 let env.package.graph.text
@@ -42,13 +40,17 @@ let {pub} function : bytes -> u32 -> u32 -> outcome :=
   | b at reached -> (
     let count := code.blocks b at |> cells.load b;
     let _     := cells.clear b (tables.block 0) (tables.block count);
-    let total := cells.load b places.value_count;
-    let _     := cells.clear b tables.newest (tables.newest + 2 * total);
+    // The checker numbers values in block order. A use from above has a
+    // smaller number than the first value of even the last block.
+    let limit := match count with
+      | 0 -> 0
+      | _ -> flow.first_value b (count - 1);
+    let _     := cells.clear b tables.newest (tables.newest + 2 * limit);
     let _     := cells.store b tables.use_count  1;
     let _     := cells.store b tables.list_count 1;
     let _     := look b reached 0 1;
     let steps := allowance.steps b;
-    let left  := values b 0 total steps;
+    let left  := values b 0 limit steps;
     match left with
       | 0 -> too_many
       | _ -> (
@@ -57,29 +59,34 @@ let {pub} function : bytes -> u32 -> u32 -> outcome :=
       )
   )
 
-// Note the uses of values from above and the ways into each block.
+// A block whose first value is zero cannot read a value from above.
+// Its ways to other blocks still count when their needs climb to it.
 let look : bytes -> u32 -> u32 -> u32 -> u32 :=
   | b reached k way_count -> match k with
     | _ when k = reached -> 0
     | _ -> (
       let n    := flow.nth b reached k;
       let last := flow.ending b n;
-      let _    := body b n (flow.start b n |> code.after_list b) last;
-      let (from, stop) := operands.at_end b last;
-      let _ := use_all b n from stop;
-      let _ := through b n last;
+      let _    := match flow.first_value b n with
+        | 0     -> 0
+        | first -> (
+          let _ := body b n first (flow.start b n |> code.after_list b) last;
+          let (from, stop) := operands.at_end b last;
+          let _ := older b n first from stop;
+          through b n last
+        );
       let (way, left) := code.first_edge b last;
       edges b n way left way_count |> look b reached (k + 1)
     )
 
-let body : bytes -> u32 -> u32 -> u32 -> u32 :=
-  | b n at last -> match at with
+let body : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b n first at last -> match at with
     | _ when at = last -> 0
     | _ -> (
       let (from, stop) := operands.of b at;
-      let _ := use_all b n from stop;
+      let _ := older b n first from stop;
       let _ := through b n at;
-      body b n stop last
+      body b n first stop last
     )
 
 let through : bytes -> u32 -> u32 -> u32 :=
@@ -88,11 +95,16 @@ let through : bytes -> u32 -> u32 -> u32 :=
     | from -> use_all b n from (from + 2)
 
 let use_all : bytes -> u32 -> u32 -> u32 -> u32 :=
-  | b n at stop -> match at with
+  | b n at stop -> older b n (flow.first_value b n) at stop
+
+let older : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b n first at stop -> match at with
     | _ when at = stop -> 0
     | _ -> (
-      let _ := cells.load b at |> use b n;
-      use_all b n (at + 2) stop
+      let _ := match cells.load b at with
+        | v when v < first -> use b n v
+        | _                -> 0;
+      older b n first (at + 2) stop
     )
 
 let edges : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
@@ -126,15 +138,13 @@ let fits : u32 -> u32 -> u32 :=
 // A use has its block and the number of another use of the same value. The
 // uses in one block come one after the other, so only the first counts.
 let use : bytes -> u32 -> u32 -> u32 :=
-  | b n v -> match v with
-    | _ when flow.first_value b n < v + 1 -> 0
-    | _ -> (
-      let newest := cells.load b (tables.newest + 2 * v);
-      match newest with
-        | 0 -> add_use b n v 0
-        | _ when cells.load b (tables.uses + 4 * newest) = n -> 0
-        | _                                                  -> add_use b n v newest
-    )
+  | b n v -> (
+    let newest := cells.load b (tables.newest + 2 * v);
+    match newest with
+      | 0 -> add_use b n v 0
+      | _ when cells.load b (tables.uses + 4 * newest) = n -> 0
+      | _                                                  -> add_use b n v newest
+  )
 
 let add_use : bytes -> u32 -> u32 -> u32 -> u32 :=
   | b n v newest -> (
@@ -153,18 +163,21 @@ let values : bytes -> u32 -> u32 -> u32 -> u32 :=
   | b v stop left -> match v with
     | _ when v = stop -> left
     | _ when left = 0 -> 0
-    | _ -> (
-      let first := cells.load b tables.list_count;
-      let _     := cells.load b (tables.newest + 2 * v) |> start b v;
-      climb b v first left |> values b (v + 1) stop
-    )
+    | _ -> match cells.load b (tables.newest + 2 * v) with
+      | 0 -> values b (v + 1) stop left
+      | newest -> (
+        let first := cells.load b tables.list_count;
+        let _     := start b v newest;
+        climb b v first left |> values b (v + 1) stop
+      )
 
 let start : bytes -> u32 -> u32 -> u32 :=
   | b v number -> match number with
     | 0 -> 0
     | _ -> (
-      let _ := cells.load b (tables.uses + 4 * number) |> need b v;
-      cells.load b (tables.uses + 4 * number + 2) |> start b v
+      let link := cells.load4 b (tables.uses + 4 * number);
+      let _    := link % 65536 |> need b v;
+      start b v (link / 65536)
     )
 
 // Every new entry sends the need on, also to entries behind it.
@@ -182,8 +195,9 @@ let up : bytes -> u32 -> u32 -> u32 -> u32 :=
     | 0               -> left
     | _ when left = 0 -> 0
     | _ -> (
-      let _ := cells.load b (tables.ways + 4 * way) |> need b v;
-      up b v (cells.load b (tables.ways + 4 * way + 2)) (left - 1)
+      let link := cells.load4 b (tables.ways + 4 * way);
+      let _    := link % 65536 |> need b v;
+      up b v (link / 65536) (left - 1)
     )
 
 let need : bytes -> u32 -> u32 -> u32 :=

@@ -231,6 +231,11 @@ The [Wire v2 writer](../coda/graph/wire.md#the-way-back) packs short
 operand numbers with their opcode. [Suite 86](../tests/compiler/coda/wire/sink.txt)
 checks the bytes and the refusals at the end of the section store.
 
+The [allocator](../coda/machine/needs.lyr) looks for uses from above only
+among values numbered before the last block.
+[Suite 55](../tests/compiler/coda/machine/README.md#wrong-allocators) checks
+the last eligible value in two blocks and links to earlier uses and incoming edges.
+
 The [lowerer](../coda/machine/operands.lyr) uses the operand offsets of the
 [Coda vocabulary](../coda/graph/vocabulary.lyr) and resumes at the end of each
 range. [Suite 3](../tests/compiler/coda/graph/README.md#operand-places) checks
