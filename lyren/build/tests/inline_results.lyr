@@ -9,10 +9,43 @@ let verify_products : u32 -> u32 -> bool -> u32 :=
     let driver := under tools "lyr";
     let _      := result_proof driver work;
     let _      := check_call_marks 0;
+    let _      := check_dispatch   0;
     let _      := check_results driver work;
     let _      := disputed_report tools work darwin;
     verify_windows tools work darwin
   )
+
+// A request can repeat a name. A proposal must still give just its first
+// occurrence, and an equally long list with a substitution must fail.
+let check_dispatch : u32 -> u32 :=
+  | _ -> (
+    let a       := literal "pure.lyr";
+    let b       := literal "//app:spec";
+    let targets := alloc 8;
+    let _       := store_word targets 0 a;
+    let _       := store_word targets 4 b;
+    let first   := target_cursor targets 2 0 (literal "pure.lyr");
+    let again   := target_cursor targets 2 first a;
+    let _       := ensure (again = 1) "Repeated request advanced the cursor.\n";
+    let _       := ensure (target_cursor targets 2 again b = 2) "Lost a target.\n";
+    let _       := ensure (target_cursor targets 2 2 b = 2) "Lost a final repeat.\n";
+    let _       := ensure (target_cursor targets 2 0 b = 3) "Reordered targets.\n";
+    let _       := ensure (target_cursor targets 1 1 b = 2) "Omitted a target.\n";
+    let _       := store_word targets 4 a;
+    let _       := ensure (target_cursor targets 2 1 a = 1) "Counted a target twice.\n";
+    let receipt := test_receipt a 0;
+    let _       := ensure (matches_receipt a 0 receipt) "Lost the file receipt.\n";
+    let _       := refuse_receipt b 0 receipt;
+    let _       := refuse_receipt a 1 receipt;
+    let _       := refuse_receipt a 0 0;
+    let _       := refuse_receipt a 0 (slice receipt 0 7);
+    refuse_receipt a 0 (append receipt receipt)
+  )
+
+let refuse_receipt : u32 -> u32 -> u32 -> u32 :=
+  | target plan receipt -> match matches_receipt target plan receipt with
+    | true  -> fail "Accepted the wrong test receipt.\n"
+    | false -> 0
 
 // A call, an internal jump and a tail jump across three functions.
 // The final call closes a cycle. Supply the marks directly so an error
@@ -94,6 +127,16 @@ let result_proof : u32 -> u32 -> u32 :=
 // check, even if every remaining result happens to agree.
 let check_plan_proof : u32 -> u32 -> u32 -> u32 :=
   | driver work model -> (
+    let rows := "row ((0, 42), row ((1, 19), finished))";
+    let _ := reject_plan driver work model rows "row ((0, 42), finished)" "error[E38]";
+    let _ := reject_plan driver work model rows
+      "row ((0, 42), row ((0, 42), finished))" "error[E37]";
+    let _ := reject_plan driver work model rows
+      "row ((1, 19), row ((0, 42), finished))" "error[E37]";
+    let _ := reject_plan driver work model rows
+      "row ((0, 42), row ((1, 19), row ((1, 19), finished)))" "error[E38]";
+    let _ := reject_plan driver work model rows
+      "row ((0, 42), row ((1, 21), finished))" "error[E37]";
     let _ := reject_plan driver work model "live u -> edge u v -> live v"
       "live u -> edge u v -> live u" "error[E37]";
     let _ := reject_plan driver work model "clean r.0 = clean j"
@@ -189,9 +232,23 @@ let check_results : u32 -> u32 -> u32 :=
     let _    := no_replay err "Restored  test result";
     let args := "\ttest\t//app:spec";
     let _    := prints writer a args success_report;
+    let _    := repeated_targets reader a;
     let _    := stale_product reader (result_workspace work "stale") args;
     let _    := library_results reader b args;
     swapped_reports store reader a
+  )
+
+// Reuse a lane, then run concurrently. The report includes no receipt bytes.
+let repeated_targets : u32 -> u32 -> u32 :=
+  | reader dir -> (
+    let one := "\ttest\tpure.lyr\t--jobs\t1\t//app:spec\tpure.lyr";
+    let two := "\ttest\t--dialect\ts0\tpure.lyr\tpure.lyr\t//app:spec\t--jobs\t2";
+    let (serial, _) := answered reader dir one 0;
+    let (parallel, _) := answered reader dir two 0;
+    let _ := ensure (same serial parallel) "Lane count changed the report.\n";
+    let _ := reports serial "== pure.lyr\nRestored  test result\nok should double";
+    let _ := reports serial "== //app:spec\n";
+    reports serial "targets: 2 passed\n"
   )
 
 // Model a broken incremental decision. The local key names today's inputs

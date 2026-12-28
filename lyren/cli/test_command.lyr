@@ -6,7 +6,7 @@
 // functions (profile.lyr). Under --coverage one report shows what all suites together
 // took (coverage.lyr), and under --mutate which changes of the code none of them
 // noticed (mutation.lyr).
-let env.core.bool.(false, true)
+let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
 let env.s0.mem.(alloc, bytes, size)
 
@@ -59,7 +59,11 @@ let read_request : u32 -> test_request -> test_request :=
     let word := option i;
     let test_request (targets, count, lanes, lock, runs) := request;
     match word_of word with
-      | last_word     -> request
+      | last_word     -> (
+        let ok := check_test_request targets count 0 2;
+        let _  := ensure ok "Test targets do not match the request.";
+        request
+      )
       | jobs_flag     -> (
         let given := lanes_given (lane_count (option (i + 1)));
         let next  := test_request (targets, count, given, lock, runs);
@@ -102,6 +106,27 @@ let read_request : u32 -> test_request -> test_request :=
         let total := add_target targets count word 0;
         let next  := test_request (targets, total, lanes, lock, runs);
         read_request (i + 1) next
+      )
+  )
+
+// Walk the original arguments again, independently of add_target and
+// the parser's cursor. Flag operands never count as targets.
+let check_test_request : bytes -> u32 -> u32 -> u32 -> bool :=
+  | targets count used i -> (
+    let word := option i;
+    match word_of word with
+      | last_word     -> used = count
+      | other_flag    -> false
+      | jobs_flag     -> check_test_request targets count used (i + 2)
+      | dialect_flag  -> check_test_request targets count used (i + 2)
+      | lcov_flag     -> check_test_request targets count used (i + 2)
+      | frozen_flag   -> check_test_request targets count used (i + 1)
+      | coverage_flag -> check_test_request targets count used (i + 1)
+      | profile_flag  -> check_test_request targets count used (i + 1)
+      | mutate_flag   -> check_test_request targets count used (i + 1)
+      | target_word   -> (
+        let next := target_cursor targets count used word;
+        check_test_request targets count next (i + 1)
       )
   )
 
@@ -278,10 +303,12 @@ let target_plans : test_mode -> bytes -> bytes -> bytes -> u32 -> bytes :=
         target_plans mode targets requests plans (i + 4)
       )
 
+// Return a receipt to a lane only after the selected runner succeeds.
+// A single target runs here and needs no comparison across processes.
 let run_target : test_mode -> u32 -> u32 -> u32 :=
   | (test_mode (source, planned, runs, dialect)) target plan -> (
     let planning (dir := dir, ..) := planned;
-    match kind_of target with
+    let _ := match kind_of target with
       | development_scope -> development target
       | labeled    -> match runs with
         | plain_runs     -> test planned source plan target
@@ -292,13 +319,15 @@ let run_target : test_mode -> u32 -> u32 -> u32 :=
         | plain_runs     -> suite dialect dir target plan
         | profiled_runs  -> inspect_file runs dialect target
         | covered_runs _ -> inspect_file runs dialect target
-        | mutated_runs _ -> inspect_file runs dialect target
+        | mutated_runs _ -> inspect_file runs dialect target;
+    test_receipt target plan
   )
 
 let test_lanes : test_mode -> bytes -> bytes -> u32 -> u32 -> u32 :=
   | mode targets plans count lanes -> (
     let _ := chosen_cases 0;
-    let (results, _) := run_lanes (tests mode) targets plans count lanes;
+    let (results, shown) := run_lanes (tests mode) targets plans count lanes;
+    let _ := ensure (shown = count) "Missing test results.";
     let test_mode (_, _, runs, _) := mode;
     let _ := match runs with
       | plain_runs                -> 0

@@ -267,6 +267,69 @@ let plan_sound := opaque
         | (j : nat) -> answer (plain clean args program initial j) (pick j)
       ) (| (j : nat) -> one_job clean args program ok initial j (pick j)) xs cert
 
+// A successful worker supplies a job identity (target and plan) and a report.
+// The parent observes the rows in slot order, regardless of finish order.
+let receipts : type 0 := (
+  | finished
+  | row ((nat, nat), receipts)
+)
+
+let reports :=
+  | (rs : receipts) : jobs ->
+    elim (| (r : receipts) -> jobs) done (
+      | (p : ((nat, nat), receipts)) (tail : jobs) -> next (p.0.1, tail)
+    ) rs
+
+let rest :=
+  | (xs : jobs) : jobs ->
+    elim (| (ys : jobs) -> jobs) done (| (p : (nat, jobs)) (tail : jobs) -> p.1) xs
+
+// A row must consume the next requested job. The equality against next
+// rules out a row past the end even though rest done is defined.
+let accounts :=
+  | (f : nat -> nat) (rs : receipts) : (jobs -> type 0) ->
+    elim (| (r : receipts) -> jobs -> type 0) (| (xs : jobs) -> xs = done) (
+      | (p : ((nat, nat), receipts)) (tail : jobs -> type 0) (xs : jobs) -> (
+        xs = next (p.0.0, rest xs),
+        (f p.0.0 = p.0.1, tail (rest xs))
+      )
+    ) rs
+
+let join_jobs := opaque
+  | (x y z : jobs) (a : x = y) (b : y = z) : x = z ->
+    elim (| (t : jobs) (h : y = t) -> x = t) a b
+
+let receipts_sound := opaque
+  | (f : nat -> nat) (rs : receipts)
+    : (∀ (xs : jobs) -> accounts f rs xs -> visit f xs = reports rs) ->
+      elim (
+        | (r : receipts) -> ∀ (xs : jobs) -> accounts f r xs -> visit f xs = reports r
+      ) (| (xs : jobs) (h : xs = done) -> | i -> visit f (h i)) (
+        | (p : ((nat, nat), receipts))
+          (ih : ∀ (ys : jobs) -> accounts f p.1 ys -> visit f ys = reports p.1)
+          (xs : jobs) (h : accounts f (row p) xs) ->
+            join_jobs (visit f xs) (visit f (next (p.0.0, rest xs)))
+              (reports (row p)) (| i -> visit f (h.0 i)) (
+              | i -> next (h.1.0 i, ih (rest xs) h.1.1 i)
+            )
+      ) rs
+
+let dispatch_sound := opaque
+  | (clean args : nat -> nat) (program : nat -> code) (ok initial : nat -> nat)
+    (pick : nat -> choice) (xs : jobs) (rs : receipts)
+    (cert : all_jobs (| (j : nat) -> allowed clean args program ok j (pick j)) xs) (
+      checked : accounts (
+        | (j : nat) -> answer (plain clean args program initial j) (pick j)
+      ) rs xs
+    ) : visit (plain clean args program initial) xs = reports rs ->
+      join_jobs (visit (plain clean args program initial) xs) (
+        visit (| (j : nat) -> answer (plain clean args program initial j) (pick j)) xs
+      ) (reports rs) (plan_sound clean args program ok initial pick xs cert) (
+        receipts_sound (
+          | (j : nat) -> answer (plain clean args program initial j) (pick j)
+        ) rs xs checked
+      )
+
 // Jobs 0 and 1 must both be accounted for. Job 0 can reuse old job 2.
 // The other job sees its caller's state and has to execute.
 let image_for :=
@@ -307,3 +370,11 @@ let check_outputs :
   visit (plain image_for arguments as_code current) requested
     = next (42, next (19, done)) :=
   refl
+
+let delivered : receipts := row ((0, 42), row ((1, 19), finished))
+
+let check_dispatch :=
+  dispatch_sound image_for arguments as_code accept current choose requested delivered (
+    (refl, ((refl, refl), (refl, refl))),
+    (refl, refl)
+  ) (refl, (refl, (refl, (refl, refl))))

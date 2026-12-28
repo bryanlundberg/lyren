@@ -40,7 +40,7 @@ relative to `lyren/build/`.
 
 Paths with `cli/` or `build/` and the command modules are relative to `lyren/`.
 In group 6 insert `body_keys.lyr`, `shared_cache.lyr`, `http_cache.lyr`,
-`cache_selection.lyr` and `test_results.lyr` in that order between
+`cache_selection.lyr`, `test_results.lyr` and `receipts.lyr` in that order between
 `packages.lyr` and `toolchain.lyr`.
 
 Join the listing with [join.sh](../../../../.x/join.sh), which empties the lines

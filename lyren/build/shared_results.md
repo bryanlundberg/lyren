@@ -165,6 +165,26 @@ targets, snapshots over 1 MiB, binaries, native suites, `--linked`,
 instrumentation and mutation runs execute normally. External tools
 inherit no cache option.
 
+## How the runner accounts for requested tests
+
+For explicit targets, [the driver](../cli/test_command.lyr) walks the original
+arguments again after parsing. Its [cursor](receipts.lyr) advances only for
+the next distinct target. A repeat has to name an earlier target. The
+cursor must finish exactly at the end of the proposed list. This check
+shares the argument classifier and byte comparison with the parser.
+
+One target runs directly. For multiple targets, even with `--jobs 1`,
+[each worker](../cli/lanes.lyr) returns the target and plan handles it
+used after the runner succeeds. The two little-endian words identify
+immutable records inherited at fork. They travel in the lane's spare
+message file, separately from the combined output. The parent reads just
+the bytes added for that turn and checks both words against the original
+slot before printing a passing report. A missing, extra or mismatched
+receipt fails the target. The parent must account for every slot before
+committing the plan. These handles never enter the shared cache.
+
+## What the proof covers
+
 The [dependent model](../../tests/dependent/cache_results.lyr) derives purity
 by composition, permits an unused definition to lack a purity proof, proves
 replay for equal inputs and preserves the current writer when reusing a
@@ -173,17 +193,25 @@ different sources given equal compiled images and equal runner inputs.
 `covers_calls` proves that root membership and closure under outgoing edges
 cover every finite call path, including paths through cycles. `plan_sound`
 proves equality of the ordered reports for an arbitrary proposal with
-evidence for each requested job. The model assumes a complete initial list,
-correct clean compilation and decoding of edges, primitive classification,
-the runner contract and the
+evidence for each requested job. `dispatch_sound` connects this theorem
+to a separate list of observed results. Each row must consume the next
+requested identity and carry its justified report. Both lists must end
+together, even when two jobs print the same text.
+
+The model starts at the ordered, deduplicated request. It assumes correct
+argument classification, discovery of implicit targets, association of
+each plan with its target, clean compilation, decoding of edges,
+primitive classification, the runner contract and the
 [key and payload correspondence](shared_cache.md#what-a-cache-hit-must-establish).
 It does not verify C0 or the filter. The [native replay](tests/inline_results.lyr)
 checks two workspaces, edits across a library boundary, a function spanning
 two read windows, swapped entries, live and dead effects, stack observation,
 changed inputs and rejected proof premises. It also removes live marks,
 pairs a current key with an obsolete B0, and uses the system digest tool
-to bind incorrect stdout to a real request. An omitted target in the
-original enumeration remains outside the theorem.
+to bind incorrect stdout to a real request. It exercises repeated targets,
+lane reuse, malformed receipts and proof failures for omitted, duplicated,
+reordered, extra and altered rows. The theorem cannot detect a test that
+was already missing from the original request.
 
 ```sh
 lyr check --dependent tests/dependent/cache_results.lyr

@@ -113,7 +113,7 @@ let end_lanes : lane_run -> u32 :=
   | (lane_run (_, _, _, _, _, state, (reader, writer), _)) -> (
     let _ := io_result (host_close reader);
     let _ := io_result (host_close writer);
-    close_lanes state 0
+    close_lanes state 0 0
   )
 
 // Start what can start, wait for one target to end and show what has no running
@@ -248,19 +248,22 @@ let records_up_to : u32 -> u32 :=
     records
   )
 
-// Close the files of all lanes. In a lane its own records stay open.
-let close_lanes : bytes -> u32 -> u32 :=
-  | state at -> match size state - at with
+// In a lane keep its own records and, for tests, the receipt file.
+let close_lanes : bytes -> u32 -> u32 -> u32 :=
+  | state at keep -> match size state - at with
     | 0 -> 0
     | _ when load_word state (at + 24) = 0 -> 0
     | _ -> (
-      let _       := io_result (host_close (load_word state (at + 8)));
-      let _       := io_result (host_close (load_word state (at + 16)));
+      let _        := io_result (host_close (load_word state (at + 8)));
+      let messages := load_word state (at + 16);
+      let _        := match messages = keep with
+        | true  -> 0
+        | false -> io_result (host_close messages);
       let records := load_word state (at + 24);
       let _       := match records with
         | _ when records = data_fd 0 -> 0
         | _                          -> io_result (host_close records);
-      close_lanes state (at + lane_size)
+      close_lanes state (at + lane_size) keep
     )
 
 let start_lane : lane_run -> u32 -> u32 -> u32 :=
@@ -297,8 +300,13 @@ let supervise : lane_run -> u32 -> u32 -> u32 :=
       | 0 -> (
         let _ := io_result (host_dup (output,   1));
         let _ := io_result (host_dup (messages, 2));
-        let _ := close_lanes state 0;
-        run_alone work handle plan lane writer
+        // Tests join stdout and stderr in output. Only their completion
+        // record goes to the other file, after run_target returns.
+        let receipt := match work with
+          | tests _ -> load_word state (at + 16)
+          | _       -> 0;
+        let _ := close_lanes state 0 receipt;
+        run_alone work handle plan lane writer receipt
       )
       | _ when pid < 2147483648 -> ending_code (host_wait pid)
       | _                       -> 2;
@@ -345,9 +353,9 @@ let end_turn : lane_work -> u32 :=
     | layouts _          -> 0
     | mutants _          -> 0
 
-let run_alone : lane_work -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | work target plan lane writer -> (
-    let _ := match work with
+let run_alone : lane_work -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | work target plan lane writer receipt -> (
+    let answer := match work with
       | tests mode -> run_target mode target plan
       | builds (planned, source, profile) -> match profile with
         | 0 -> check_product planned target plan
@@ -359,6 +367,9 @@ let run_alone : lane_work -> u32 -> u32 -> u32 -> u32 -> u32 :=
       | groups files    -> check_group files target plan
       | layouts forms   -> lay_out_group forms 1 target plan
       | mutants trial   -> try_change trial target;
+    let _ := match receipt with
+      | 0 -> 0
+      | _ -> emit_data receipt answer;
     process_exit 0
   )
 
@@ -426,7 +437,21 @@ let show_logged : lane_run -> u32 -> u32 :=
 let show_tested : lane_run -> u32 -> target_end -> u32 :=
   | run i ending -> match ending with
     | still_running   -> i
-    | target_passed   -> show_target run i 0
+    | target_passed   -> (
+      let lane_run (_, targets, plans, _, results, _, _, _) := run;
+      let receipt := load_word results (i * result_size + 8);
+      let target  := load_word targets (i * 4);
+      let plan    := load_word plans   (i * 4);
+      match matches_receipt target plan receipt with
+        | true  -> show_target run i 0
+        | false -> (
+          // Drain the remaining lanes, but never print another job's
+          // report under this target or count it as a pass.
+          let _ := store_word results (i * result_size) 2;
+          let _ := store_word results (i * result_size + 4) 0;
+          show_target run i (literal "Missing or mismatched test receipt.\n")
+        )
+    )
     | target_failed   -> show_target run i 0
     | target_killed n -> (
       let signal := cat (literal "stopped by signal ") (digits n) (lf 0);
