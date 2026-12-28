@@ -122,6 +122,7 @@ search without a bound spends the steps of `compile`.
 | [numerals](modules/numerals.json) | Literals of floats and large words on either side of an operation and a comparison, around a loop and as an answer, numbers that agree in one half, and more of them than [x86-64](../../../../coda/arch/x64/README.md#large-literals) keeps for a function |
 | [scalars](modules/scalars.json) | Floats at the boundary of an export for C, beside words, without an action |
 | [restored](modules/restored.json) | One to seven values that live across a call which can trap, and a recursion that keeps one |
+| [bits_carried](modules/bits_carried.json), [bits_words](modules/bits_words.json) | Words that are [only the bits of a float](../../../../coda/machine/README.md#words-that-are-bits-of-floats): at the ends of the memory, more of them than there are registers, on edges that swap them, with a NaN that is put right after its loop, and some that have to stay words |
 | [untouched](modules/untouched.json) | Floats that are only moved: over a call, around a loop and from a literal |
 | [made](modules/made.json) | Floats that no list of types and no literal names |
 | [packed_lanes](modules/packed_lanes.json) | More vectors than there are registers, in slots, over a call and around a loop where each changes its place, and the one NaN in a lane. A digit for each lane says what it is, or 1 where it has the bits that it should |
