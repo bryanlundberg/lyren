@@ -58,8 +58,15 @@ The [sum example](../../../../coda/examples/sum.coda) has no pairs. If
 pass the argument on. If `no_results` skips the results of instructions,
 the jump at the end of block 3 cannot pass the two new sums back to the loop.
 
+In [calls](../graph/modules/calls.coda), `sum` calls `halves` for two
+results, adds them for one result and calls `nothing` for none. If
+`no_second` gives only the first half a spot, the addition cannot read the
+other one. The sum must also survive the call that returns nothing.
+
 In [kept](../graph/modules/kept.coda), block 1 starts at value 3 and uses
-value 2. The last block starts at 6 and uses 5. Losing either boundary
+value 2. It needs 2 again on the next turn. If `too_early` frees its spot
+at the addition, the edge to block 3 loses the value. The last block
+starts at 6 and uses 5. Losing either boundary
 breaks the first instruction that reads the value. Following just one use
 misses the return in [entries](../graph/modules/entries.coda). Following just
 one way into the join in [repeated](../graph/modules/repeated.coda) loses

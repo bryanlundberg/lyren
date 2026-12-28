@@ -147,8 +147,10 @@ one register or two slots side by side, see [pairs.lyr](pairs.lyr).
 
 The lowerer has found all pairs before the allocator visits a block. Without
 pairs each spot has at most one holder at a time. The allocator can release
-all operands that end at an instruction in one walk, then check once for each
-result whether it needs a spot and whether it lives across a call. With pairs
+all operands that end at an instruction in one walk. It skips the choice
+of a spot for no results, makes it directly for one and walks the list for
+several. A call through a reference releases the reference at its last use
+even if the call has no results. With pairs
 an upper half can keep a register busy after the lower half has ended. The
 lower half must take both lifetimes into account. Both walks also release the
 reference of an indirect call when its last use is there.

@@ -250,6 +250,11 @@ among values numbered before the last block.
 [Suite 55](../tests/compiler/coda/machine/README.md#wrong-allocators) checks
 the last eligible value in two blocks and links to earlier uses and incoming edges.
 
+Without vector pairs the [allocator](../coda/machine/spots.lyr) can free a
+spot at the last use and choose a single result directly.
+[Suite 55](../tests/compiler/coda/machine/README.md#wrong-allocators) checks
+calls with zero and two results and a value needed on the next turn of a loop.
+
 The [allocator](../coda/machine/README.md#how-a-spot-is-chosen) records the
 first call in each block while collecting wishes. The search for reads across
 calls resumes behind that call. [Suite 3](../tests/compiler/coda/graph/README.md#operand-places)

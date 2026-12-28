@@ -134,15 +134,19 @@ let occupy : bytes -> u32 -> u32 :=
     )
 
 // The pairs are known before the walk starts. Without any, all operands that
-// end here can leave their spots before the results get theirs.
+// end here can leave their spots before the results get theirs. Only
+// instructions with several results need a walk over them.
 let singles : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | b at stop v i -> match at with
     | _ when at = stop -> 0
     | _ -> (
       let (from, end) := operands.of b at;
-      let _    := release b from end i;
+      let _    := release_singles b from end i;
       let next := results b at from v i;
-      let _    := choose_each b v next i at;
+      let _    := match next - v with
+        | 0 -> 0
+        | 1 -> wishes.trait_of b v |> choose b v v i at
+        | _ -> choose_each b v next i at;
       singles b end stop next (i + 1)
     )
 
@@ -175,7 +179,7 @@ let results : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | b at from v i -> (
     let _ := match operands.reference b at from with
       | 0         -> 0
-      | reference -> release b reference (reference + 2) i;
+      | reference -> release_value b (cells.load b reference) i;
     v + code.defined b at
   )
 
@@ -190,8 +194,8 @@ let release_both : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
         | false -> 0;
       let _ := match now with
         | _ when now = whole -> (
-          let _ := release b at (at + 2) i;
-          release b other (other + 2) (i + 1)
+          let _ := release_value b v i;
+          release_value b w (i + 1)
         )
         | _                  -> 0;
       release_both b whole (at + 2) stop (other + 2) i
@@ -203,24 +207,33 @@ let release_if : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | b behind at stop i -> match at with
     | _ when at = stop -> 0
     | _ -> (
-      let now := match cells.load b at |> pairs.is_behind b with
+      let v   := cells.load b at;
+      let now := match pairs.is_behind b v with
         | true  -> 1
         | false -> 0;
       let _ := match now with
-        | _ when now = behind -> release b at (at + 2) i
+        | _ when now = behind -> release_value b v i
         | _                   -> 0;
       release_if b behind (at + 2) stop i
     )
 
-let release : bytes -> u32 -> u32 -> u32 -> u32 :=
+// A call reference or one operand of a pair comes here on its own.
+let release_value : bytes -> u32 -> u32 -> u32 :=
+  | b v i -> match lasts.of b v with
+    | last when last = i -> leave b v
+    | _                  -> 0
+
+// Only the walk without pairs releases a whole range at once.
+// A last use frees its spot outright.
+let release_singles : bytes -> u32 -> u32 -> u32 -> u32 :=
   | b at stop i -> match at with
     | _ when at = stop -> 0
     | _ -> (
       let v := cells.load b at;
-      let _ := match v with
-        | _ when lasts.of b v = i -> leave b v
-        | _                       -> 0;
-      release b (at + 2) stop i
+      let _ := match lasts.of b v with
+        | last when last = i -> put (b, tables.taken + tables.spot b v, 0)
+        | _                  -> 0;
+      release_singles b (at + 2) stop i
     )
 
 // The values that instruction i defines. The inputs of a block come before
