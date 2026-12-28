@@ -99,11 +99,13 @@ value ok 0x1.47ae147ae147bp-9
   reads as many digits as the text has and rounds once. A number past the greatest one is
   infinite, and one too close to zero is a zero, both with their sign, as the literal
   `1e999` is. So `f64.parse` never says `outside`.
-- `f64.parse` reads the digits once. A number whose digits make at most 2^53, with a
-  power of ten from -22 to 22 behind them, takes one product or quotient after that, and
-  any other one with up to 19 digits takes a product with a power of five. Only a text
-  with more digits that lies very close to halfway between two numbers reads all of its
-  digits again with whole numbers of many words.
+- For up to 19 digits without a point or exponent, `f64.parse` can take a magnitude
+  below 2^52 straight to an `f64`. It puts the value in the low 52 bits of the number
+  2^52 and subtracts 2^52 before applying the sign.
+- Otherwise a number whose digits make at most 2^53, with a power of ten from -22
+  to 22 behind them, takes one product or quotient. Any other one with up to 19
+  digits takes a product with a power of five. Only a text with more digits that
+  lies very close to halfway between two numbers needs whole numbers of many words.
 
 The programs try both ends of the types
 [without](../../../tests/next/parse/parse_unsigned.lyr) and
