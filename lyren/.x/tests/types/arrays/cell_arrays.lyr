@@ -1,0 +1,154 @@
+// TYP.ARRAY - 28, Functions: arrays of cells and closures that share them.
+// shared_captures.lyr has TYP.ARRAY.366 and 367.
+
+// Two closures share an array of cells with dynamic indices and a bounds control.
+let dynamic_cell_index := (
+  id := "TYP.ARRAY.410",
+  source := raw """
+    let main :=
+      | () -> (
+        let cs := [cell (u32 10), cell 20, cell 30];
+        let w : u32 -> u32 -> () / state, fail bounds := (| i v -> cell.set cs[i] v);
+        let r : u32 -> u32 / state, fail bounds := (| i -> cell.get cs[i]);
+        let _ := with attempt bounds
+          w 0 11;
+        let _ := with attempt bounds
+          w 2 33;
+        let bad := with attempt bounds
+          r 3;
+        let _ := with attempt bounds
+          w 0 (r 0 + r 2);
+        (cell.get cs[0], cell.get cs[1], cell.get cs[2], bad)
+      )
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (status := pass, value := "(44, 20, 33, err bounds)", native := pass),
+)
+
+// Capturing an array of cells beside plain values and a plain array.
+let cells_with_plain_captures := (
+  id := "TYP.ARRAY.411",
+  source := raw """
+    let main :=
+      | () -> (
+        let pad := u8 7;
+        let xs  := [u32 3, 4];
+        let cs  := [cell (u32 1), cell 2];
+        let f : u32 -> () / state := (| n -> cell.set cs[1] (n + u32 pad + xs[1]));
+        f 88;
+        (cell.get cs[0], cell.get cs[1])
+      )
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (status := pass, value := "(1, 99)", native := pass),
+)
+
+// cell.replace on narrow (u8) and multi-word (u64) cells inside closures.
+let replace_wide_cells := (
+  id := "TYP.ARRAY.412",
+  source := raw """
+    let main :=
+      | () -> (
+        let bs := [cell (u8 1), cell 2];
+        let ws := [cell (u64 1), cell 4294967297];
+        let swap_b : u8 -> u8 / state   := (| n -> cell.replace bs[1] n);
+        let swap_w : u64 -> u64 / state := (| n -> cell.replace ws[1] n);
+        let old_b := swap_b 250;
+        let old_w := swap_w 4294967395;
+        (old_b, cell.get bs[1], old_w, cell.get ws[1])
+      )
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (
+    status := pass,
+    value := "(2, 250, 4294967297, 4294967395)",
+    native := pass,
+  ),
+)
+
+// Two closures share an array of cells holding records via cell.replace and cell.get.
+let record_cells_capture := (
+  id := "TYP.ARRAY.413",
+  source := raw """
+    let item := (
+      tag : u8,
+      n   : u32
+    )
+
+    let main :=
+      | () -> (
+        let cs := [cell (item (tag := 1, n := 10)), cell (item (tag := 2, n := 20))];
+        let w : u32 -> u32 / state := (
+          | k -> (cell.replace cs[0] (item (tag := 9, n := k))).n
+        );
+        let r : u32 -> (u8, u32) / state := (
+          | _ -> (
+            let p := cell.get cs[0];
+            (p.tag, p.n)
+          )
+        );
+        let old := w 77;
+        (old, r 0)
+      )
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (status := pass, value := "(10, (9, 77))", native := pass),
+)
+
+// A closure capturing an array of cells by shared loan cannot escape the array.
+let cell_array_escape_rejected := (
+  id := "TYP.ARRAY.414",
+  source := raw """
+    let main :=
+      | () -> (
+        let f := (
+          let cs := [cell (u32 1), cell 2];
+          (| () -> cell.get cs[1])
+        );
+        f ()
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := escaping_loan,
+    at := (line := 5, text := "(| () -> cell.get"),
+    message := "The clause would keep a loan of the local array of cells.",
+  ),
+)
+
+// An array of cells holding owned boxes, updated and swapped through shared closures.
+let boxed_cells_capture := (
+  id := "TYP.ARRAY.415",
+  source := raw """
+    let p := arena 8
+
+    let main :=
+      | () -> (
+        let cs : array (cell (box u32)) 2 := [cell (box 10), cell (box 20)];
+        let put : u32 -> () / alloc, fail oom, state := (
+          | n -> (
+            let b := with alloc p
+              box n;
+            cell.set cs[0] b
+          )
+        );
+        let swap : u32 -> u32 / alloc, fail oom, state := (
+          | n -> (
+            let b := with alloc p
+              box n;
+            let box old := cell.replace cs[1] b;
+            old
+          )
+        );
+        put 30;
+        let old := swap 40;
+        let box a := cell.replace cs[0] (box 50);
+        let box b := cell.replace cs[1] (box 60);
+        (old, a, b)
+      )
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (status := pass, value := "(20, 30, 40)", native := pass),
+)
