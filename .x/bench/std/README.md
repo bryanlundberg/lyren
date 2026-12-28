@@ -14,7 +14,7 @@ Each program here makes its input itself, does its work with
 [env.std.num.big](../../../lyren/std/next/big.md),
 [env.std.testing.sample](../../../lyren/std/next/sample.md),
 [env.std.text.scan](../../../lyren/std/next/scan.md) or
-[env.std.regex](../../../lyren/std/next/regex.md) and prints a line that depends
+[env.std.regex](../../../lyren/std/regex/README.md) and prints a line that depends
 on every item. The report times them, alone or beside the same programs in three other languages. It
 stops if two programs of one name print different lines. The numbers of `samples` are the ones that each library draws, so
 its line only says that all of them passed.

@@ -88,7 +88,7 @@ joins before its own code.
 | [ptr](ptr/README.md) | Addresses, origins, loans and device mappings |
 | [random](random/README.md) | Three seeded generators, ranges, tasks and choices |
 | [reactive](reactive/README.md) | Signal dependencies and request lifetimes |
-| [regex](regex/README.md) | Regular expressions in linear time |
+| [regex](regex/README.md) | Regular expressions in linear time, and another engine for looks and references |
 | [s0](s0/) | The words that only [S0](../.x/spec/s0/modules.md#the-words-of-the-language) has, as `read` and `alloc` |
 | [shader](shader/README.md) | GLSL ES stage interfaces and instanced rendering |
 | [sql](sql/README.md) | Typed queries and a SQLite model |

@@ -434,7 +434,7 @@ captured t x = the text of each group from 1 to count x for first t x, "" for on
 
 An offset at which no character starts counts as the next one that does. Where two ways
 lead to a match at the same place the first one wins, which `here` of `a|b` says. Go
-[finds the same](../../std/next/regex.md#how-it-is-tested).
+[finds the same](../../std/regex/README.md#how-it-is-tested).
 
 A [program](../../../tests/next/regex/laws.lyr) runs these laws for each two of thirteen
 expressions and four texts, but for the last one.

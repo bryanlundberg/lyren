@@ -184,5 +184,5 @@ The text is the last input, so each function can stand behind a `|>`. A place in
 To put a number into a text, write it into the literal: `"${sum} hours"`.
 
 :::sources
-[env.std.text](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/std/next/text.md) · [env.std.parse](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/std/next/parse.md) · [env.std.fmt](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/std/next/fmt.md) · [Regular expressions](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/std/next/regex.md)
+[env.std.text](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/std/next/text.md) · [env.std.parse](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/std/next/parse.md) · [env.std.fmt](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/std/next/fmt.md) · [Regular expressions](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/std/regex/README.md)
 :::

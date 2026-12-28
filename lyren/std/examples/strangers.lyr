@@ -1,0 +1,62 @@
+// Who asks a server and is in none of the allowed networks? The addresses stand at the
+// start of the lines of a log.
+let env.core.(
+  bool.(bool, false, true),
+  effect.(attempt, fail, log),
+  failure.(oom),
+  mem.(alloc, arena, mut, ref),
+  result.(err, ok),
+  text.(str),
+)
+let env.std.(
+  io.(println),
+  list,
+  list.(cons, list, nil),
+  net.address, net.block,
+  net.address.(address),
+  net.block.(block),
+  regex,
+  regex.(hit),
+)
+
+let desk     := arena 100000
+
+let allowed  := "10.0.0.0/8 2001:db8::/32 192.168.1.0/24"
+
+let requests := """
+  10.2.3.4 GET /
+  203.0.113.9 GET /admin
+  2001:db8::7 GET /tea
+  ::ffff:192.168.1.3 POST /
+  bad line
+  """
+
+let main :=
+  | () -> match with (attempt block.problem) (networks ()) with
+    | err why -> println (block.message why)
+    | ok nets -> (
+      let who := mut (regex.parse_in desk raw "(?m)^\S+");
+      regex.fold (| () (x : hit) -> tell nets (regex.part x requests)) () requests who
+    )
+
+let networks :
+  () ->
+    list block
+      / alloc, diverge, fail block.problem, fail oom, fail regex.problem, state :=
+  | () -> (
+    let word := mut (regex.parse_in desk raw "\S+");
+    regex.fold (
+      | nets (x : hit) -> cons (block.parse (regex.part x allowed), nets)
+    ) nil allowed word
+  )
+
+// Print an address that no network has. Other words are none.
+let tell : ref (list block) -> str -> () / log :=
+  | nets who -> match with (attempt address.problem) (address.parse who) with
+    | err _ -> ()
+    | ok it -> match list.any (has (address.unmapped it)) nets with
+      | true  -> ()
+      | false -> println who
+
+let has : address -> ref block -> bool :=
+  | it net -> block.holds net it

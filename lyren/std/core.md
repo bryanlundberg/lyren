@@ -27,7 +27,7 @@ Read on 2026-12-26: the standard library of go1.27.5, `core`, `alloc` and `std` 
 | 10 | [`text.scan`](next/scan.md): the lines and words of a file and of the standard input, one after another, and [`fs.open`](fs/README.md#a-file-piece-by-piece) | `bufio.Scanner` | `BufRead::lines` | `lexbuf`, `async/io` | Most programs read their data by lines, and one that read a file went without the passes of Coda | done |
 | 11 | [`sorted_map` and `sorted_set`](next/sorted_map.md): a map in the order of its keys that changes in place, with the next key and all between two | none | `BTreeMap`, `BTreeSet` | `sorted_map`, `sorted_set` | `hash_map` has no order, and the [map](next/map.md) that has one makes new nodes for each change | done |
 | 12 | [`vec`](next/vec.md): `insert`, `split_off`, `extend` for items that move | `slices.Insert` | `Vec` | `insert`, `drain` of `array` | The rest of step 1 | done |
-| 13 | [`regex`](next/regex.md) | `regexp` | none | `Regex` in `string` | A search that `find` and `matches` of a [text](next/text.md) cannot say. The [library in S0](regex/README.md) shows the contract | done |
+| 13 | [`regex`](regex/README.md) | `regexp` | none | `Regex` in `string` | A search that `find` and `matches` of a [text](next/text.md) cannot say | done |
 | 14 | [`net.url`](next/url.md) | `net/url` | none | `net/url` | Programs need the parts of a link to follow it | the pairs of a query left |
 | 15 | `compress.deflate` | `compress/gzip` | none | `compress/gzip` | Files and answers of servers come packed, and the [checksums](checksum/README.md) of both formats are here | open |
 | 16 | `text.diff` | none for programs | none | `diff` | A test that misses could show the lines that differ | changes and unified done |

@@ -1,334 +1,420 @@
-// A regular expression as the code of a small machine. The code is a list of
-// words. An instruction is one word that says what to do and some words behind
-// it. A way that an instruction names is counted from its own place, so a piece
-// of code means the same wherever it stands, and a repetition copies its body.
-let env.core.bool.(bool, false, true)
-let env.core.num.(u32)
-let env.s0.mem.(alloc, bytes, size)
-let env.package.encoding.little
-
-let env.package.regex.tree.(
-  again, any_case, appetite, backward, between, captured, choice, edge, endless, exact,
-  extent, forward, greedy, lazy, line_end, line_start, looks, most, no_match,
-  no_word_edge, one, repeated, sequence, shape, some_match, text_end, text_start, tree,
-  trial, tried, up_to, word_edge,
+// env.std.regex.code: the steps of an expression, see README.md.
+//
+// Bytes that no set of the expression tells apart have one class, so a machine has a
+// row of a few entries for each state and not one of 256.
+let env.core.(
+  array.(slice, vec),
+  bool.(bool, decide_bool, false, true),
+  effect.(diverge, fail, state),
+  failure.(oom),
+  mem.(alloc, mut, provider, ref),
+  num.(u32, u64, u8),
+  text.(bytes),
+  result.(err, ok),
+)
+let env.std.(
+  regex.classes.(is_word),
+  regex.tree.(
+    between, edge, least, line_end, line_start, no_word_edge, text_end, text_start,
+    trial, word_edge
+  ),
+  vec,
 )
 
-let env.package.text.characters
-
-let env.package.text.copy
-
-// What is still to write. A tree needs its body in front of what stands behind
-// it, so the rest waits in the list and trees in trees need no calls.
-let task := (
-  | tree_next   tree
-  | group_end   u32
-  | choice_end  (start : u32, others : [tree], exits : [u32])
-  | last_choice [u32]
-  | repeat_end (start : u32, body : tree, least : u32, most : most, appetite : appetite)
-  | look_end   u32
+// take goes on if the byte is in a set and fork has a first and a second way. note keeps
+// the place for the start or the end of a group, twice its number or one more. The body
+// of a look in probe is a step too, and goes on to step 0.
+let {pub} step := (
+  | done
+  | take  (u32,   u32)
+  | fork  (u32,   u32)
+  | note  (u32,   u32)
+  | pass  (edge,  u32)
+  | probe (trial, u32)
 )
 
-let {super} coding := (
-  | written bytes
-  | too_long
+// A bit for each byte.
+let {pub} set := (
+  first  : u64,
+  second : u64,
+  third  : u64,
+  fourth : u64
 )
 
-// Repeated bodies are copied, so a short text can ask for more code than there is room.
-let most_words := 40000
+let {pub} empty_set : set := set (first := 0, second := 0, third := 0, fourth := 0)
 
-// The code of a tree. The first time nothing is written, which tells how long it is.
-let {super} code_of : tree -> coding :=
-  | top ->
-    let count := emit (alloc 0) top
-    match count with
-      | _ when most_words < count -> too_long
-      | _ ->
-        let code := alloc (4 * count)
-        let _    := emit code top
-        written code
-
-// Whether a search can come to an instruction again without a character. That needs a
-// repetition without an end whose body can be empty.
-let {super} circles := (
-  | none
-  | some_circle
+// bytes has the class of each byte, then for each class what an edge asks for, and then
+// for each set a row that says which classes are in it. The last class is the one of no
+// byte, and width is how many there are. The steps that lead to step n are those of
+// into from into[n] up to into[n + 1].
+let {pub} code := (
+  entry : u32,
+  width : u32,
+  steps : vec step,
+  bytes : vec u8,
+  into  : vec u32
 )
 
-let {super} circles_in : [tree] -> circles :=
-  | trees -> match trees with
-    | [] -> none
-    | [tree (shape := item, ..), ..rest] -> match item with
-      | one _          -> circles_in rest
-      | between _      -> circles_in rest
-      | sequence items -> circles_in (turned items rest)
-      | choice items   -> circles_in (turned items rest)
-      | captured (body := body, ..) -> circles_in [body, ..rest]
-      | repeated (body := body, most := highest, ..) -> match highest with
-        | up_to _ -> circles_in [body, ..rest]
-        | endless -> circles_of body rest
-      | tried what -> match what with
-        | again _ -> circles_in rest
-        | looks (body := body, ..) -> circles_in [body, ..rest]
+let {pub} step_at : u32 -> ref code -> step :=
+  | n c when n < vec.len c.steps -> c.steps[n]
+  | _ _ -> done
 
-let circles_of : tree -> [tree] -> circles :=
-  | body rest ->
-    let tree (extent := extent (shortest := shortest, ..), ..) := body
-    match shortest with
-      | 0 -> some_circle
-      | _ -> circles_in [body, ..rest]
+// Whether every match starts where the text does.
+let {pub} starts_text : u32 -> ref code -> bool / diverge :=
+  | n c -> match step_at n c with
+    | note (_, next)           -> starts_text next c
+    | pass (text_start, _)     -> true
+    | pass (between (1, _), _) -> true
+    | _                        -> false
 
-// Write a tree into some code from a word on, and an end behind it. The answer is
-// the number of words, or some number that is too large. A search that comes to the end
-// has found a match.
-let {super} emit : bytes -> tree -> u32 :=
-  | code top -> write_tasks code [tree_next top] 0 |> put_word code 0
+let {pub} class_of : u8 -> ref code -> u32 :=
+  | byte c -> byte_in (u32 byte) c.bytes
 
-let write_tasks : bytes -> [task] -> u32 -> u32 :=
-  | code tasks at -> match tasks with
-    | [] -> at
-    | [first, ..rest] -> match at with
-      | _ when most_words < at -> at
-      | _ ->
-        let (more, after) := write_task code first rest at
-        write_tasks code more after
+// What an edge asks for: 0 for no byte, 1 for a line feed, 2 for a letter of a word, 4
+// for a byte within a character and 3 for any other one. What no edge asks for is a 3 too.
+let {pub} kind_of : u32 -> ref code -> u32 :=
+  | class c -> byte_in (256 + class) c.bytes
 
-let write_task : bytes -> task -> [task] -> u32 -> ([task], u32) :=
-  | code next rest at -> match next with
-      | tree_next this    ->
-        let tree (shape := item, ..) := this
-        write_shape code item rest at
-      | group_end number  -> (rest, put_two code 5 (2 * number + 1) at)
-      | last_choice exits -> (rest, land code exits at)
-      | choice_end (start := start, others := others, exits := exits) ->
-        let after := put_two code 7 0 at
-        let _     := put_fork code greedy 3 (after - start) start
-        choose others [at, ..exits] rest after
-      | repeat_end (start := start, body := body, least := least, most := highest,
-          appetite := hunger) ->
-        let after := match highest with
-          | endless          -> end_endless code body hunger least start at
-          | up_to times_most -> end_counted code hunger least times_most start at
-        (rest, after)
-      | look_end start ->
-        let after := put_word code 15 at
-        let _     := put_word code (after - start) (start + 2)
-        (rest, after)
+// What an edge asks for on the two sides of an offset.
+let {pub} kind_before : u32 -> bytes -> ref code -> u32 :=
+  | 0 _ c     -> outside c
+  | at data c -> kind_at (at - 1) data c
 
-let write_shape : bytes -> shape -> [task] -> u32 -> ([task], u32) :=
-  | code item rest at -> match item with
-      | one set        -> (rest, write_set code set at)
-      | between place  -> (rest, put_word code (edge_number place) at)
-      | sequence items -> (tasks_ahead (turned items []) rest, at)
-      | choice items   -> choose items [] rest at
-      | captured (number := number, body := body) ->
-        ([tree_next body, group_end number, ..rest], put_two code 5 (2 * number) at)
-      | repeated (body := body, least := least, most := highest, appetite := hunger) ->
-        let ending := repeat_end (
-          start    := at,
-          body     := body,
-          least    := least,
-          most     := highest,
-          appetite := hunger,
-        )
-        (repeat_tasks body highest ending rest, at + fork_before least)
-      | tried what -> write_trial code what rest at
+let {pub} kind_at : u32 -> bytes -> ref code -> u32 :=
+  | at data c when at < slice.len data -> kind_of (class_of data[at] c) c
+  | _ _ c -> outside c
 
-// The code of a look says how to look and where the search goes on behind it. Then
-// the code of its body comes, and an end of its own.
-let write_trial : bytes -> trial -> [task] -> u32 -> ([task], u32) :=
-  | code what rest at -> match what with
-      | again (number := number, letters := letters) -> match letters with
-        | exact    -> (rest, put_two code 16 number at)
-        | any_case -> (rest, put_two code 17 number at)
-      | looks (side := turn, wanted := answer, body := body) ->
-        let from := match turn with
-          | forward  -> 0
-          | backward -> 2
-        let kind := match answer with
-          | some_match -> from
-          | no_match   -> from + 1
-        ([tree_next body, look_end at, ..rest], put_two code 14 kind at + 1)
+// No byte has the last class.
+let outside : ref code -> u32 :=
+  | c when 0 < c.width -> kind_of (c.width - 1) c
+  | _                  -> 0
 
-let repeat_tasks : tree -> most -> task -> [task] -> [task] :=
-  | body highest ending rest -> match highest with
-      | endless -> [tree_next body, ending, ..rest]
-      | up_to times_most -> match times_most with
-        | 0 -> [ending, ..rest]
-        | _ -> [tree_next body, ending, ..rest]
+// Whether an edge is between what stands on the two sides. No place within a character
+// is one of any kind.
+let {pub} holds : edge -> (u32, u32) -> bool :=
+  | text_start (0, _) -> true
+  | text_end (_, 0)   -> true
+  | (between (a, b)) (before, after) -> (
+    let one   := a >> (before & 31);
+    let other := b >> (after & 31);
+    decide_bool (one & other & 1 = 1)
+  )
+  | line_start (before, _) when before < 2 -> true
+  | line_end (_, after) when after < 2     -> true
+  | word_edge (2, 2)    -> false
+  | word_edge (2, _)    -> true
+  | word_edge (_, 2)    -> true
+  | no_word_edge (_, 4) -> false
+  | no_word_edge (2, 2) -> true
+  | no_word_edge (2, _) -> false
+  | no_word_edge (_, 2) -> false
+  | no_word_edge _      -> true
+  | _ _                 -> false
 
-// A body that need not come at all has a fork in front of it.
-let fork_before : u32 -> u32 :=
-  | least -> match least with
-    | 0 -> 3
-    | _ -> 0
+let {pub} accepts : u32 -> u32 -> ref code -> bool :=
+  | set class c -> match byte_in (256 + c.width * (set + 1) + class) c.bytes with
+    | 0 -> false
+    | _ -> true
 
-let turned : [tree] -> [tree] -> [tree] :=
-  | items later -> match items with
-    | []              -> later
-    | [first, ..rest] -> turned rest [first, ..later]
+// The steps that lead to a step go up to into_at (n + 1).
+let {pub} into_at : u32 -> ref code -> u32 :=
+  | n c -> word_in n c.into
 
-let tasks_ahead : [tree] -> [task] -> [task] :=
-  | items later -> match items with
-    | []              -> later
-    | [first, ..rest] -> tasks_ahead rest [tree_next first, ..later]
+let byte_in : u32 -> ref (vec u8) -> u32 :=
+  | n xs when n < vec.len xs -> u32 xs[n]
+  | _ _ -> 0
 
-// Go on with the first of some choices. Each one but the last has a fork in front
-// of it and a jump behind it. The jumps wait for the end, which only the last
-// choice tells.
-let choose : [tree] -> [u32] -> [task] -> u32 -> ([task], u32) :=
-  | items exits rest at -> match items with
-      | [] -> ([last_choice exits, ..rest], at)
-      | [first, ..others] -> match others with
-        | [] -> ([tree_next first, last_choice exits, ..rest], at)
-        | [_, .._] ->
-          let ending := choice_end (start := at, others := others, exits := exits)
-          ([tree_next first, ending, ..rest], at + 3)
+let {pub} word_in : u32 -> ref (vec u32) -> u32 :=
+  | n xs when n < vec.len xs -> xs[n]
+  | _ _ -> 0
 
-let put_word : bytes -> u32 -> u32 -> u32 :=
-  | code word at ->
-    let _ := match size code with
-      | 0 -> 0
-      | _ -> little.store code word (4 * at)
-    at + 1
+let {pub} same : set -> set -> bool :=
+  | x y -> (
+    let one   := (x.first ^ y.first) | (x.second ^ y.second);
+    let other := (x.third ^ y.third) | (x.fourth ^ y.fourth);
+    decide_bool (one | other = 0)
+  )
 
-let put_two : bytes -> u32 -> u32 -> u32 -> u32 :=
-  | code first second at -> put_word code first at |> put_word code second
+let {pub} with_bytes : u32 -> u32 -> set -> set :=
+  | from to s ->
+    set (
+      first  := s.first  | bits 0   from to,
+      second := s.second | bits 64  from to,
+      third  := s.third  | bits 128 from to,
+      fourth := s.fourth | bits 192 from to
+    )
 
-let write_set : bytes -> characters.set -> u32 -> u32 :=
-  | code set at -> match set with
-    | characters.only wanted -> put_two code 1 wanted at
-    | characters.any         -> put_word code 2 at
-    | characters.among ranges  ->
-      put_two code 3 (length ranges 0) at |> put_ranges code ranges
-    | characters.except ranges ->
-      put_two code 4 (length ranges 0) at |> put_ranges code ranges
+// The bits of the 64 bytes from base on that lie from one byte to another one.
+let bits : u32 -> u32 -> u32 -> u64 :=
+  | base from to when to < base ∨ base + 63 < from -> 0
+  | base from to when from < base -> ones 0 (least (to - base) 63)
+  | base from to -> ones (from - base) (least (to - base) 63)
 
-let put_ranges : bytes -> [characters.range] -> u32 -> u32 :=
-  | code ranges at -> match ranges with
-    | [] -> at
-    | [characters.range (low, high), ..rest] ->
-      put_two code low high at |> put_ranges code rest
+let ones : u32 -> u32 -> u64 :=
+  | low high when low < 64 ∧ high < 64 -> (
+    let all : u64 := 0xffffffffffffffff;
+    (all << low) & (all >> (63 - high))
+  )
+  | _ _ -> 0
 
-let edge_number : edge -> u32 :=
-  | place -> match place with
-    | text_start   -> 8
-    | text_end     -> 9
-    | line_start   -> 10
-    | line_end     -> 11
-    | word_edge    -> 12
-    | no_word_edge -> 13
+// The code for some steps, which goes on where the entry says.
+let {pub} ready :
+  provider -> u32 -> vec step -> mut (vec set) ->
+    code / alloc, fail oom, state, diverge :=
+  | p entry steps sets -> (
+    let bytes := mut (vec.empty_in p ());
+    let into  := mut (vec.empty_in p ());
+    let count := sort_bytes p steps sets bytes;
+    turn_round steps into;
+    code (
+      entry := entry,
+      width := count + 1,
+      steps := steps,
+      bytes := bytes,
+      into  := into
+    )
+  )
 
-let land : bytes -> [u32] -> u32 -> u32 :=
-  | code exits at -> match exits with
-    | [] -> at
-    | [first, ..rest] ->
-      let _ := put_two code 7 (at - first) first
-      land code rest at
+// Give each byte its class. Two bytes share one if they are in the same sets, and the
+// edges ask for a line feed, for the letters of a word and for the bytes within a
+// character. The answer is how many classes there are beside the one of no byte.
+let sort_bytes :
+  provider -> ref (vec step) -> mut (vec set) -> mut (vec u8) ->
+    u32 / alloc, fail oom, state, diverge :=
+  | p steps sets bytes -> (
+    let size  := vec.len sets;
+    let kinds := asked 0 0 steps;
+    let line  := with_bytes 10 10 empty_set;
+    let word  :=
+      empty_set
+        |> with_bytes 48 57
+        |> with_bytes 65 90
+        |> with_bytes 95 95
+        |> with_bytes 97 122;
+    also (asks 1 kinds) line sets;
+    also (asks 2 kinds) word sets;
+    also (asks 4 kinds) (with_bytes 128 191 empty_set) sets;
+    let seen := mut (vec.empty_in p ());
+    vec.grow 256 (| (_ : u32) -> u8 0) bytes;
+    vec.grow 512 (| (_ : u32) -> 0) seen;
+    let count := parted 0 1 sets seen bytes;
+    remember 256 seen bytes;
+    kinds_from 0 count kinds seen bytes;
+    rows_from 0 0 size count sets seen bytes;
+    count
+  )
 
-// Go on in one of two ways. A search prefers the first one, which is the way
-// into the body of a repetition unless that is lazy.
-let put_fork : bytes -> appetite -> u32 -> u32 -> u32 -> u32 :=
-  | code hunger into past at -> match hunger with
-    | greedy -> put_two code 6 into at |> put_word code past
-    | lazy   -> put_two code 6 past at |> put_word code into
+// A bit for each kind that an edge tells from any other byte. What is within a character is
+// one for a place that is no edge of a word.
+let asked : u32 -> u32 -> ref (vec step) -> u32 :=
+  | n kinds steps when n < vec.len steps -> (
+    let more := match steps[n] with
+      | pass (text_start,   _)   -> 1
+      | pass (text_end,     _)   -> 1
+      | pass (line_start,   _)   -> 3
+      | pass (line_end,     _)   -> 3
+      | pass (word_edge,    _)   -> 4
+      | pass (no_word_edge, _)   -> 20
+      | pass (between (a, b), _) -> (told a | told b)
+      | _                        -> 0;
+    asked (n + 1) (kinds | more) steps
+  )
+  | _ kinds _ -> kinds
 
-// Behind the last body stands a fork that leads back to its start. If the body
-// need not come at all, a jump leads back to the fork in front of it. If such a
-// body can also be empty, both forks are needed, or else a way through it that
-// takes nothing would come before one that does not go through it.
-let end_endless : bytes -> tree -> appetite -> u32 -> u32 -> u32 -> u32 :=
-  | code (tree (extent := inside, ..)) hunger least start stop ->
-    let extent (shortest := shortest, ..) := inside
-    match least with
-      | 0 ->
-        let end := match shortest with
-          | 0 -> put_fork code hunger (start + 3 - stop) 3 stop
-          | _ -> put_two code 7 (start - stop) stop
-        let _ := put_fork code hunger 3 (end - start) start
-        end
-      | _ -> copy_body code start (stop - start) (least - 1) stop
-        |> put_fork code hunger (start - stop) 3
+// The kinds that one side of an edge tells from any other byte.
+let told : u32 -> u32 :=
+  | side -> match side & 8 with
+    | 0 -> side
+    | _ -> side ^ 31
 
-let copy_body : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | code from words count at -> match count with
-    | 0 -> at
-    | _ when most_words < at -> at
-    | _ ->
-      let _ := match size code with
-        | 0 -> 0
-        | _ -> copy.part_into code code (4 * from) (4 * (from + words)) (4 * at)
-      copy_body code from words (count - 1) (at + words)
+let asks : u32 -> u32 -> bool :=
+  | kind kinds -> match (kinds >> (kind & 31)) & 1 with
+    | 0 -> false
+    | _ -> true
 
-// The body as often as it has to come, and then as often as it may, each time
-// with a fork in front that leads to the end. A body that never comes has no
-// code, and its place is free again.
-let end_counted : bytes -> appetite -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | code hunger least highest start stop -> match least with
-      | _ when highest = 0 -> start
-      | 0 ->
-        let words := stop - start - 3
-        let end   := start + highest * (words + 3)
-        let _     := put_fork code hunger 3 (end - start) start
-        copy_options code hunger (start + 3) words end (highest - 1) stop
-      | _ ->
-        let words := stop - start
-        let next  := copy_body code start words (least - 1) stop
-        let end   := next + (highest - least) * (words + 3)
-        copy_options code hunger start words end (highest - least) next
+let also : bool -> set -> mut (vec set) -> () / alloc, fail oom, state :=
+  | true s sets -> (
+    match vec.push s sets with
+      | ok _  -> ()
+      | err _ -> fail (oom ())
+  )
+  | false _ _   -> ()
 
-let copy_options : bytes -> appetite -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | code hunger from words end count at -> match count with
-      | 0 -> at
-      | _ -> put_fork code hunger 3 (end - at) at
-        |> copy_body code from words 1
-        |> copy_options code hunger from words end (count - 1)
+// Part each class by the sets from n on. count is how many classes there are.
+let parted :
+  u32 -> u32 -> ref (vec set) -> mut (vec u32) -> mut (vec u8) ->
+    u32 / state, diverge :=
+  | n count sets seen bytes when n < vec.len sets -> (
+    let s := sets[n];
+    forget 0 seen;
+    let more := by_set 0 s 0 seen bytes;
+    parted (n + 1) more sets seen bytes
+  )
+  | _ count _ _ _ -> count
 
-// What an instruction where a search waits does with the next character.
-let {super} passage := (
-  | passes u32
-  | stuck
-)
+let forget : u32 -> mut (vec u32) -> () / state, diverge :=
+  | n seen when n < vec.len seen -> (
+    seen[n] := 0;
+    forget (n + 1) seen
+  )
+  | _ _ -> ()
 
-let {super} passage_of : bytes -> u32 -> u32 -> passage :=
-  | code at character -> match word_at code at with
-    | 1 -> match character with
-      | _ when character = word_at code (at + 1) -> passes (at + 2)
-      | _                                        -> stuck
-    | 2 -> passes (at + 1)
-    | 3 ->
-      let stop := at + 2 + 2 * word_at code (at + 1)
-      match lies_in code character stop (at + 2) with
-        | true  -> passes stop
-        | false -> stuck
-    | _ ->
-      let stop := at + 2 + 2 * word_at code (at + 1)
-      match lies_in code character stop (at + 2) with
-        | true  -> stuck
-        | false -> passes stop
+let by_set :
+  u32 -> set -> u32 -> mut (vec u32) -> mut (vec u8) -> u32 / state, diverge :=
+  | byte s count seen bytes when byte < vec.len bytes -> (
+    let old := u32 bytes[byte] * 2;
+    let key := match has byte s with
+      | true  -> old + 1
+      | false -> old;
+    let (class, more) := numbered key count seen;
+    put_byte byte class bytes;
+    by_set (byte + 1) s more seen bytes
+  )
+  | _ _ count _ _ -> count
 
-let {super} word_at : bytes -> u32 -> u32 :=
-  | code at -> little.load code (4 * at)
+let has : u32 -> set -> bool :=
+  | byte s -> (
+    let word := match byte >> 6 with
+      | 0 -> s.first
+      | 1 -> s.second
+      | 2 -> s.third
+      | _ -> s.fourth;
+    match (word >> (byte & 63)) & 1 with
+      | 0 -> false
+      | _ -> true
+  )
 
-let lies_in : bytes -> u32 -> u32 -> u32 -> bool :=
-  | code character stop at -> match true with
-    | _ when at = stop -> false
-    | _ when character < word_at code at       -> lies_in code character stop (at + 2)
-    | _ when word_at code (at + 1) < character -> lies_in code character stop (at + 2)
-    | _                                        -> true
+let put_byte : u32 -> u32 -> mut (vec u8) -> () / state :=
+  | n x bytes when n < vec.len bytes ∧ x < 256 -> (
+    bytes[n] := u8 x;
+    ()
+  )
+  | _ _ _ -> ()
 
-// The byte that every match begins with, if the code starts with one.
-let {super} opening := (
-  | begins_with u32
-  | open
-)
+// The class for a key and how many there are now.
+let numbered : u32 -> u32 -> mut (vec u32) -> (u32, u32) / state :=
+  | key count seen -> match word_in key seen with
+    | 0     -> (
+      put_word key (count + 1) seen;
+      (count, count + 1)
+    )
+    | class -> (class - 1, count)
 
-let {super} opening_of : bytes -> opening :=
-  | code -> match word_at code 0 with
-    | 1 when word_at code 1 < 128 -> begins_with (word_at code 1)
-    | _                           -> open
+let {pub} put_word : u32 -> u32 -> mut (vec u32) -> () / state :=
+  | n x xs when n < vec.len xs -> (
+    xs[n] := x;
+    ()
+  )
+  | _ _ _ -> ()
 
-let length : [characters.range] -> u32 -> u32 :=
-  | ranges sum -> match ranges with
-    | []          -> sum
-    | [_, ..rest] -> length rest (sum + 1)
+// The first byte of each class goes to its place in seen.
+let remember : u32 -> mut (vec u32) -> ref (vec u8) -> () / state, diverge :=
+  | 0 _ _ -> ()
+  | left seen bytes -> (
+    put_word (byte_in (left - 1) bytes) (left - 1) seen;
+    remember (left - 1) seen bytes
+  )
+
+let kinds_from :
+  u32 -> u32 -> u32 -> ref (vec u32) -> mut (vec u8) ->
+    () / alloc, fail oom, state, diverge :=
+  | n count kinds seen bytes when n < count -> (
+    let kind := kind_like (word_in n seen);
+    push_byte (as_asked kinds kind) bytes;
+    kinds_from (n + 1) count kinds seen bytes
+  )
+  | _ _ kinds _ bytes -> push_byte (as_asked kinds 0) bytes
+
+let as_asked : u32 -> u32 -> u8 :=
+  | kinds kind when asks kind kinds ∧ kind < 256 -> u8 kind
+  | _ _ -> 3
+
+let kind_like : u32 -> u32 :=
+  | 10 -> 1
+  | byte when is_word byte  -> 2
+  | byte when byte >> 6 = 2 -> 4
+  | _                       -> 3
+
+let {pub} push : u32 -> mut (vec u32) -> () / alloc, fail oom, state :=
+  | x xs -> match vec.push x xs with
+    | ok _  -> ()
+    | err _ -> fail (oom ())
+
+let push_byte : u8 -> mut (vec u8) -> () / alloc, fail oom, state :=
+  | x bytes -> match vec.push x bytes with
+    | ok _  -> ()
+    | err _ -> fail (oom ())
+
+let rows_from :
+  u32 -> u32 -> u32 -> u32 -> ref (vec set) -> ref (vec u32) -> mut (vec u8) ->
+    () / alloc, fail oom, state, diverge :=
+  | n class size count sets seen bytes when n < size ∧ n < vec.len sets -> (
+    let s    := sets[n];
+    let mark := match class < count with
+      | true  -> has (word_in class seen) s
+      | false -> false;
+    let bit := match mark with
+      | true  -> u8 1
+      | false -> 0;
+    push_byte bit bytes;
+    match class with
+      | _ when class = count -> rows_from (n + 1) 0 size count sets seen bytes
+      | _                    -> rows_from n (class + 1) size count sets seen bytes
+  )
+  | _ _ _ _ _ _ _ -> ()
+
+// For each step where the ones that lead to it start, and then which they are.
+let turn_round :
+  ref (vec step) -> mut (vec u32) -> () / alloc, fail oom, state, diverge :=
+  | steps into -> (
+    let size := vec.len steps;
+    vec.grow (size + 1) (| (_ : u32) -> 0) into;
+    count_from 0 steps into;
+    let total := summed 0 (size + 1) into;
+    vec.grow (total - size - 1) (| (_ : u32) -> 0) into;
+    fill_from size steps into
+  )
+
+let count_from : u32 -> ref (vec step) -> mut (vec u32) -> () / state, diverge :=
+  | n steps into when n < vec.len steps -> (
+    let (one, other) := ways steps[n];
+    put_word one   (word_in one   into + 1) into;
+    put_word other (word_in other into + 1) into;
+    count_from (n + 1) steps into
+  )
+  | _ _ _ -> ()
+
+let ways : step -> (u32, u32) :=
+  | done              -> (0xffffffff, 0xffffffff)
+  | take (_, next)    -> (next,       0xffffffff)
+  | note (_, next)    -> (next,       0xffffffff)
+  | pass (_, next)    -> (next,       0xffffffff)
+  | probe (_, next)   -> (next,       0xffffffff)
+  | fork (one, other) -> (one, other)
+
+// The end of each row in place of its length. Filling it from there leaves its start.
+let summed : u32 -> u32 -> mut (vec u32) -> u32 / state, diverge :=
+  | n so_far into when n < vec.len into -> (
+    let sum := so_far + into[n];
+    into[n] := sum;
+    summed (n + 1) sum into
+  )
+  | _ so_far _ -> so_far
+
+let fill_from : u32 -> ref (vec step) -> mut (vec u32) -> () / state, diverge :=
+  | left steps into when 0 < left ∧ left - 1 < vec.len steps -> (
+    let n := left - 1;
+    let (one, other) := ways steps[n];
+    lead_to one   n into;
+    lead_to other n into;
+    fill_from n steps into
+  )
+  | _ _ _ -> ()
+
+let lead_to : u32 -> u32 -> mut (vec u32) -> () / state :=
+  | 0xffffffff _ _ -> ()
+  | to from into   -> (
+    let place := word_in to into - 1;
+    put_word to    place into;
+    put_word place from  into
+  )

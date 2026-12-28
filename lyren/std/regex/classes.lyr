@@ -1,192 +1,266 @@
-// The characters that a regular expression spells: with a \\, as a class in
-// brackets, and in both cases.
-let env.core.bool.(bool, false, true)
-let env.core.num.(u32)
-let env.s0.mem.(bytes, get, size)
-let env.package.cmp.(larger, smaller)
-
-let env.package.encoding.hex
-
-let env.package.num.digits
-
-let env.package.regex.tree.(
-  any_case, casing, edge, exact, flaw, lone_escape, no_word_edge, open_class, text_end,
-  text_start, unknown_class, unknown_escape, word_edge, wrong_range,
+// env.std.regex.classes: the characters and classes in the text of an expression, see
+// README.md.
+let env.core.(
+  array.(vec),
+  bool.(bool, false, true),
+  effect.(diverge, fail, state),
+  failure.(oom),
+  mem.(alloc, mut),
+  num.(u32),
+  option.(none, some),
+  result.(err, ok),
+  text.(str),
+)
+let env.std.(
+  regex.tree.(
+    highest, lone_escape, mistake, open_class, problem, put, tree, unknown_class,
+    unknown_escape, wrong_range
+  ),
+  vec,
 )
 
-let env.package.text.ascii
+// Read the members of a class up to its ] and give the offset behind that. A ] in front
+// of every other member is one itself.
+let {pub} members :
+  u32 -> u32 -> str -> mut tree ->
+    u32 / alloc, fail oom, fail problem, state, diverge :=
+  | start at text t -> match byte_at at text with
+    | 256 -> wrong open_class start
+    | 93 when 0 < vec.len t.members -> at + 1
+    | 91 when byte_at (at + 1) text = 58 -> (
+      let end := name_end (at + 2) text;
+      match (byte_at end text, byte_at (end + 1) text) with
+        | (58, 93) -> ()
+        | _        -> wrong unknown_class at;
+      put_named at (between (at + 2) end text) t;
+      members start (end + 2) text t
+    )
+    | 92 when is_shorthand (byte_at (at + 1) text) -> (
+      put_shorthand (byte_at (at + 1) text) t;
+      members start (at + 2) text t
+    )
+    | _ -> (
+      let end := range_from at text t;
+      members start end text t
+    )
 
-let env.package.text.characters
+// One character, or all from one to another one.
+let range_from : u32 -> str -> mut tree -> u32 / alloc, fail oom, fail problem, state :=
+  | at text t -> (
+    let (from, after) := one_at at text;
+    match byte_at after text with
+      | c when c < 45 ∨ 45 < c -> (
+        put from from t;
+        after
+      )
+      | _ when ends_class (byte_at (after + 1) text) -> (
+        put from from t;
+        after
+      )
+      | _ -> (
+        let (to, end) := range_to at (after + 1) text;
+        match to < from with
+          | true  -> wrong wrong_range at
+          | false -> put from to t;
+        end
+      )
+  )
 
-// The set with the other case of its letters, if the pattern asks for that.
-let {super} cased : casing -> characters.set -> characters.set :=
-  | letters set -> match letters with
-      | exact    -> set
-      | any_case -> match set with
-        | characters.any           -> set
-        | characters.only   code   -> cased_letter code
-        | characters.among  ranges -> characters.among  (both_cases ranges ranges)
-        | characters.except ranges -> characters.except (both_cases ranges ranges)
+let one_at : u32 -> str -> (u32, u32) / fail problem :=
+  | at text -> match byte_at at text with
+    | 92 -> escaped at text
+    | _  -> character at text
 
-let cased_letter : u32 -> characters.set :=
-  | code -> match code < 128 with
-    | true  -> match ascii.letter code with
-      | true  ->
-        let small := ascii.to_lower code
-        let large := small - 32
-        characters.among [
-          characters.range (small, small), characters.range (large, large),
-        ]
-      | false -> characters.only code
-    | false -> characters.only code
+// The character at an offset and the offset behind it.
+let {pub} character : u32 -> str -> (u32, u32) :=
+  | at text -> match byte_at at text with
+    | c when c < 128 -> (c, at + 1)
+    | c when c < 224 -> (c & 31 |> more (at + 1) text, at + 2)
+    | c when c < 240 -> (
+      c & 15
+        |> more (at + 1) text
+        |> more (at + 2) text,
+      at + 3
+    )
+    | c -> (
+      c & 7
+        |> more (at + 1) text
+        |> more (at + 2) text
+        |> more (at + 3) text,
+      at + 4
+    )
 
-// The ranges, and for the letters of each one those of the other case.
-let both_cases : [characters.range] -> [characters.range] -> [characters.range] :=
-  | ranges done -> match ranges with
-    | [] -> done
-    | [characters.range (low, high), ..rest] ->
-      let more := across (larger low 65) (smaller high 90) 32 done
-      across (larger low 97) (smaller high 122) 4294967264 more |> both_cases rest
+let more : u32 -> str -> u32 -> u32 :=
+  | at text high -> high * 64 + (byte_at at text & 63)
 
-let across : u32 -> u32 -> u32 -> [characters.range] -> [characters.range] :=
-  | low high distance done -> match high with
-      | _ when high < low -> done
-      | _ -> [characters.range (low + distance, high + distance), ..done]
-
-// What a \ and the characters behind it stand for, or one character without it.
-let {super} mark := (
-  | character (code : u32, after : u32)
-  | shorthand (ranges : [characters.range], after : u32)
-  | position  (edge : edge, after : u32)
-  | refused   flaw
-)
-
-let digits_of : [characters.range] := [characters.range (48, 57)]
-
-let spaces_of : [characters.range] := [
-  characters.range (9, 10), characters.range (12, 13), characters.range (32, 32),
-]
-
-let words_of  : [characters.range] := [
-  characters.range (48, 57), characters.range (65, 90), characters.range (95, 95),
-  characters.range (97, 122),
-]
-
-let {super} class := (
-  | closed (ranges : [characters.range], after : u32)
-  | broken (at : u32, flaw : flaw)
-)
-
-// Read the members of a class up to its ]. A ] in front of every other member
-// is one itself.
-let {super} class_from : bytes -> u32 -> u32 -> [characters.range] -> class :=
-  | text start at done -> match member_at text start at done with
-      | wrong_member problem -> broken problem
-      | no_member            -> closed (ranges := done, after := at + 1)
-      | members (ranges := ranges, after := after) ->
-        joined ranges done |> class_from text start after
-
-let joined : [characters.range] -> [characters.range] -> [characters.range] :=
-  | more done -> match more with
-    | []              -> done
-    | [first, ..rest] -> joined rest [first, ..done]
-
-let member := (
-  | members      (ranges : [characters.range], after : u32)
-  | no_member
-  | wrong_member (at : u32, flaw : flaw)
-)
-
-let member_at : bytes -> u32 -> u32 -> [characters.range] -> member :=
-  | text start at done -> match code_at text at with
-      | 256 -> wrong_member (at := start, flaw := open_class)
-      | 91 when code_at text (at + 1) = 58 -> match characters.class_at text at with
-        | characters.unknown -> wrong_member (at := at, flaw := unknown_class)
-        | characters.known (ranges := ranges, after := after) ->
-          members (ranges := ranges, after := after)
-      | 93 -> match done with
-        | []       -> range_from text at
-        | [_, .._] -> no_member
-      | _  -> range_from text at
-
-// The byte at an index, or 256 at the end.
-let {super} code_at : bytes -> u32 -> u32 :=
-  | text at -> match at with
-    | _ when at < size text -> get (text, at)
-    | _                     -> 256
-
-let range_from : bytes -> u32 -> member :=
-  | text at -> match mark_at text at with
-    | refused problem -> wrong_member (at := at, flaw := problem)
-    | position _      -> wrong_member (at := at, flaw := unknown_escape)
-    | shorthand (ranges := ranges, after := after) ->
-      members (ranges := ranges, after := after)
-    | character (code := low, after := after) -> match code_at text after with
-      | 45 when is_range_end text (after + 1) -> range_to text at low (after + 1)
-      | _ -> members (ranges := [characters.range (low, low)], after := after)
-
-let {super} mark_at : bytes -> u32 -> mark :=
-  | text at -> match get (text, at) with
-    | 92 when at + 1 = size text -> refused lone_escape
-    | 92 -> escaped text (get (text, at + 1)) (at + 2)
-    | _  ->
-      let (code, after) := characters.decode text at
-      character (code := code, after := after)
-
-// The ranges of \D, \W and \S are those between the ranges of \d, \w and \s.
-let escaped : bytes -> u32 -> u32 -> mark :=
-  | text letter after -> match letter with
-    | 65  -> position (edge := text_start,   after := after)
-    | 66  -> position (edge := no_word_edge, after := after)
-    | 98  -> position (edge := word_edge,    after := after)
-    | 122 -> position (edge := text_end,     after := after)
-    | 68  -> shorthand (ranges := between_ranges digits_of 0 [], after := after)
-    | 83  -> shorthand (ranges := between_ranges spaces_of 0 [], after := after)
-    | 87  -> shorthand (ranges := between_ranges words_of 0 [],  after := after)
-    | 100 -> shorthand (ranges := digits_of, after := after)
-    | 115 -> shorthand (ranges := spaces_of, after := after)
-    | 119 -> shorthand (ranges := words_of,  after := after)
-    | 97  -> character (code := 7,  after := after)
-    | 102 -> character (code := 12, after := after)
-    | 110 -> character (code := 10, after := after)
-    | 114 -> character (code := 13, after := after)
-    | 116 -> character (code := 9,  after := after)
-    | 118 -> character (code := 11, after := after)
-    | 120 -> numeral_at text after
-    | _ when ascii.punctuation letter -> character (code := letter, after := after)
-    | _                               -> refused unknown_escape
+// The character that a \ at an offset and what follows stand for, and the offset behind.
+let {pub} escaped : u32 -> str -> (u32, u32) / fail problem :=
+  | at text -> match byte_at (at + 1) text with
+    | 256 -> wrong lone_escape at
+    | 97  -> (7,  at + 2)
+    | 102 -> (12, at + 2)
+    | 110 -> (10, at + 2)
+    | 114 -> (13, at + 2)
+    | 116 -> (9,  at + 2)
+    | 118 -> (11, at + 2)
+    | 120 -> numeral at text
+    | c when is_word c ∨ c < 33 ∨ 126 < c -> wrong unknown_escape at
+    | c -> (c, at + 2)
 
 // The character of \x41 or \x{1f600}.
-let numeral_at : bytes -> u32 -> mark :=
-  | text at -> match code_at text at with
-    | 123 -> match digits.read_hexadecimal text (at + 1) with
-      | digits.no_digit  _ -> refused unknown_escape
-      | digits.too_large _ -> refused unknown_escape
-      | digits.spells (word := code, stop := stop) -> match code_at text stop with
-        | 125 when code < 1114112 -> character (code := code, after := stop + 1)
-        | _                       -> refused unknown_escape
-    | _   -> match hex.byte_at text at with
-      | hex.fails  _    -> refused unknown_escape
-      | hex.stands code -> character (code := code, after := at + 2)
+let numeral : u32 -> str -> (u32, u32) / fail problem :=
+  | at text -> match byte_at (at + 2) text with
+    | 123 -> (
+      match hexadecimal 0 8 (at + 3) text with
+        | (code, end) when at + 3 < end ∧ (byte_at end text = 125) ∧ code ≤ highest -> (
+          code,
+          end + 1
+        )
+        | _ -> wrong unknown_escape at
+    )
+    | _   -> match hexadecimal 0 2 (at + 2) text with
+      | (code, end) when end = at + 4 -> (code, end)
+      | _                             -> wrong unknown_escape at
 
-let between_ranges :
-  [characters.range] -> u32 -> [characters.range] -> [characters.range] :=
-  | ranges from done -> match ranges with
-      | [] -> [characters.range (from, characters.highest), ..done]
-      | [characters.range (low, high), ..rest] ->
-        between_ranges rest (high + 1) [characters.range (from, low - 1), ..done]
+// So many digits at most.
+let hexadecimal : u32 -> u32 -> u32 -> str -> (u32, u32) :=
+  | n 0    at _    -> (n, at)
+  | n left at text -> match hex_digit (byte_at at text) with
+    | 16 -> (n, at)
+    | d  -> hexadecimal (n * 16 + d) (left - 1) (at + 1) text
 
-let is_range_end : bytes -> u32 -> bool :=
-  | text at -> match code_at text at with
-    | 93  -> false
-    | 256 -> false
-    | _   -> true
+let hex_digit : u32 -> u32 :=
+  | c when c - 48 < 10       -> c - 48
+  | c when (c | 32) - 97 < 6 -> (c | 32) - 87
+  | _                        -> 16
 
-let range_to : bytes -> u32 -> u32 -> u32 -> member :=
-  | text start low at -> match mark_at text at with
-    | refused problem -> wrong_member (at := at,    flaw := problem)
-    | position _      -> wrong_member (at := start, flaw := wrong_range)
-    | shorthand _     -> wrong_member (at := start, flaw := wrong_range)
-    | character (code := high, after := after) -> match high with
-      | _ when high < low -> wrong_member (at := start, flaw := wrong_range)
-      | _ -> members (ranges := [characters.range (low, high)], after := after)
+let ends_class : u32 -> bool :=
+  | 93  -> true
+  | 256 -> true
+  | _   -> false
+
+let range_to : u32 -> u32 -> str -> (u32, u32) / fail problem :=
+  | start at text -> match byte_at at text with
+    | 92 when is_shorthand (byte_at (at + 1) text) -> wrong wrong_range start
+    | 92 when is_edge (byte_at (at + 1) text)      -> wrong wrong_range start
+    | _                                            -> one_at at text
+
+let is_edge : u32 -> bool :=
+  | 65  -> true
+  | 66  -> true
+  | 98  -> true
+  | 122 -> true
+  | _   -> false
+
+let put_named : u32 -> str -> mut tree -> () / alloc, fail oom, fail problem, state :=
+  | at called t -> match called with
+    | "alnum"  -> (
+      put 48 57 t;
+      put_both t
+    )
+    | "alpha"  -> put_both t
+    | "blank"  -> (
+      put 9  9  t;
+      put 32 32 t
+    )
+    | "cntrl"  -> (
+      put 0   31  t;
+      put 127 127 t
+    )
+    | "digit"  -> put 48 57  t
+    | "graph"  -> put 33 126 t
+    | "lower"  -> put 97 122 t
+    | "print"  -> put 32 126 t
+    | "punct"  -> (
+      put 33  47  t;
+      put 58  64  t;
+      put 91  96  t;
+      put 123 126 t
+    )
+    | "space"  -> (
+      put 9  13 t;
+      put 32 32 t
+    )
+    | "upper"  -> put 65 90 t
+    | "xdigit" -> (
+      put 48 57  t;
+      put 65 70  t;
+      put 97 102 t
+    )
+    | _        -> wrong unknown_class at
+
+let put_both : mut tree -> () / alloc, fail oom, state :=
+  | t -> (
+    put 65 90  t;
+    put 97 122 t
+  )
+
+// Whether \ and this byte stand for a class: d, s, w or one of these large.
+let {pub} is_shorthand : u32 -> bool :=
+  | 68  -> true
+  | 83  -> true
+  | 87  -> true
+  | 100 -> true
+  | 115 -> true
+  | 119 -> true
+  | _   -> false
+
+let {pub} put_shorthand : u32 -> mut tree -> () / alloc, fail oom, state :=
+  | 100 t -> put 48 57 t
+  | 68 t  -> (
+    put 0 47 t;
+    put 58 highest t
+  )
+  | 115 t -> (
+    put 9  10 t;
+    put 12 13 t;
+    put 32 32 t
+  )
+  | 83 t  -> (
+    put 0  8       t;
+    put 11 11      t;
+    put 14 31      t;
+    put 33 highest t
+  )
+  | 119 t -> (
+    put 48 57  t;
+    put 65 90  t;
+    put 95 95  t;
+    put 97 122 t
+  )
+  | _ t   -> (
+    put 0   47      t;
+    put 58  64      t;
+    put 91  94      t;
+    put 96  96      t;
+    put 123 highest t
+  )
+
+let {pub} name_end : u32 -> str -> u32 :=
+  | at text when at < str.len text -> (
+    match is_word (byte_at at text) with
+      | true  -> name_end (at + 1) text
+      | false -> at
+  )
+  | at _ -> at
+
+// Whether a byte is a letter below 128, a digit or _.
+let {pub} is_word : u32 -> bool :=
+  | c when (c | 32) - 97 < 26 -> true
+  | c when c - 48 < 10        -> true
+  | 95 -> true
+  | _  -> false
+
+let {pub} between : u32 -> u32 -> str -> str :=
+  | from to text -> match str.slice from to text with
+    | ok part -> part
+    | err _   -> ""
+
+// The byte at an offset, or 256 at the end.
+let {pub} byte_at : u32 -> str -> u32 :=
+  | at text -> match str.get at text with
+    | some c -> u32 c
+    | none   -> 256
+
+let {pub} wrong : mistake -> u32 -> a / fail problem :=
+  | what at -> fail (problem (at := at, what := what))

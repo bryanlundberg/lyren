@@ -1,369 +1,262 @@
-// Regular expressions. A program reads an expression once and searches any
-// number of texts with it. The time for a text grows with its length times that of the
-// expression and no faster, also for all matches, so no text can stop a program. That
-// is why nothing here refers back to what a group has found or looks around: only
-// env.std.regex.backtrack does. Of the matches that start first, the one wins that a
-// search from left to right would try first, as in Perl, Go and Python.
+// env.std.regex: searches with an expression, see README.md.
 //
-// An expression owns the room that its searches need and remembers there what they
-// have learned. Each match that a search answers with is new. Two threads cannot share
-// an expression.
-let env.core.bool.(bool, false, true)
-let env.core.num.(u32)
-let env.s0.mem.(alloc, bytes, get, get4, put, size)
-let env.package.regex.automaton
-
-let env.package.regex.engine
-
-let env.package.regex.opening
-
-let env.package.regex.search
-
-let env.package.regex.states
-
-let env.package.regex.sweep
-
-let env.package.regex.syntax
-
-let env.package.regex.together
-
-let env.package.regex.tree
-
-let {pub} env.package.regex.tree.(
-  explain, flaw, lone_close, lone_escape, name_twice, nothing_to_repeat, only_by_trying,
-  open_class, open_group, too_large, unknown_class, unknown_escape, unknown_group,
-  unknown_reference, wrong_count, wrong_range,
+// A search goes once forward and once backward over the bytes that it needs, whatever
+// the expression is. It keeps what it has learned in the expression, so that is on loan
+// with mut and the next search is faster.
+let env.core.(
+  array.(slice, vec),
+  bool.(bool, decide_bool, false, true),
+  effect.(diverge, fail, state),
+  failure.(oom),
+  mem.(alloc, mut, provider, ref),
+  num.(u32, u8),
+  option.(none, option, some),
+  result.(err, ok),
+  text.(str, string),
+)
+let env.std.(
+  list.(cons, list, nil),
+  regex.code,
+  regex.code.(code),
+  regex.flow, regex.groups,
+  regex.groups.(walk),
+  regex.hits, regex.states,
+  regex.states.(machine),
+  regex.syntax, regex.tree,
+  regex.tree.(name, regular),
+  text.builder,
+  text.builder.(builder),
+  vec,
 )
 
-let env.package.text.ascii
+let {pub} env.std.regex.hits.(group, hit, part)
 
-let env.package.text.characters
-
-let env.package.text.copy
-
-let env.package.text.list.(reversed)
-
-let env.package.text.maybe
-
-let env.package.regex.walk
-
-// An expression that is ready. Only parse makes one. The word is what every match
-// starts with, as far as that is plain.
-let {pub} regex := new (
-  engine : bytes,
-  word   : bytes,
-  groups : u32,
-  names  : [(bytes, u32)],
+let {pub} env.std.regex.tree.(
+  lone_close, lone_escape, message, mistake, name_twice, not_regular, nothing_to_repeat,
+  open_class, open_group, problem, too_deep, too_large, unknown_class, unknown_escape,
+  unknown_group, unknown_reference, wrong_count, wrong_range
 )
 
-let {pub} reading := (
-  | parsed regex
-  | wrong  (at : u32, flaw : flaw)
+// An expression that is ready. Only parse_in makes one. What it holds lies in a vec of
+// one element, so a function that has some of them keeps two words of each. places has
+// the groups of the last match that groups_of was asked for.
+let {pub} regex := (
+  inside : vec parts,
+  places : vec u32
 )
 
-let {pub} parse : bytes -> reading :=
-  | text -> match syntax.parse tree.regular text with
-    | tree.wrong  problem -> wrong problem
-    | tree.parsed pattern -> compiled pattern
-
-let compiled : tree.pattern -> reading :=
-  | pattern ->
-    let tree.pattern (tree := top, groups := groups, names := names, ..) := pattern
-    match engine.engine_of states.usual pattern with
-      | engine.too_large   -> wrong (at := 0, flaw := too_large)
-      | engine.not_regular -> wrong (at := 0, flaw := only_by_trying)
-      | engine.ready room  ->
-        let word := opening.word_of top
-        let made := engine.with_word word room
-        parsed (regex (engine := made, word := word, groups := groups, names := names))
-
-// An expression for what two others both match, from the same start to the same end. It
-// has no groups, and of the matches that start first the longest one wins. Two of
-// them together can have too many states, which is a flaw as in parse.
-let {pub} both : regex -> regex -> reading :=
-  | one other -> combined together.both_match one other
-
-let combined : together.rule -> regex -> regex -> reading :=
-  | wanted one other ->
-    let regex (engine := near, ..) := one
-    let regex (engine := far, ..)  := other
-    match together.graph_of wanted near far with
-      | together.too_large -> wrong (at := 0, flaw := too_large)
-      | together.made this -> match automaton.engine_of this with
-        | engine.too_large   -> wrong (at := 0, flaw := too_large)
-        | engine.not_regular -> wrong (at := 0, flaw := only_by_trying)
-        | engine.ready room  ->
-          parsed (regex (engine := room, word := "", groups := 0, names := []))
-
-// An expression for every text that another one does not match as a whole.
-let {pub} other_than : regex -> reading :=
-  | this -> match parse "(?s:.)*" with
-    | wrong problem     -> wrong problem
-    | parsed everything -> combined together.only_first everything this
-
-// The part of a text that a group stands for. A group takes no part if the
-// match went another way, as the first one of (a)|(b) in front of b.
-let {pub} part := (
-  | taken (start : u32, stop : u32)
-  | absent
+let {pub} parts := (
+  names    : vec name,
+  groups   : u32,
+  machine  : machine,
+  walk     : walk,
+  at_start : bool
 )
 
-// Where a match starts and stops, with a part for each group.
-let {pub} hit   := new (start : u32, stop : u32, groups : [part])
+// Read an expression. What it needs lies in the memory of the provider.
+let {pub} parse_in :
+  provider -> str -> regex / alloc, fail oom, fail problem, state, diverge :=
+  | p text -> (
+    let t := syntax.read p regular text;
+    let c := flow.compile p t;
+    hold p t.names t.groups c
+  )
 
-let {pub} place := (
-  | found hit
-  | missing
-)
+// The expression for some steps. The modules beside this one make more of them.
+let {package} hold :
+  provider -> vec name -> u32 -> code -> regex / alloc, fail oom, state, diverge :=
+  | p names count c -> (
+    let at_start := code.starts_text c.entry c;
+    let inside   := mut (vec.empty_in p ());
+    let made     := parts (
+      names    := names,
+      groups   := count,
+      machine  := states.machine_in p c,
+      walk     := groups.walk_in p,
+      at_start := at_start
+    );
+    match vec.push made inside with
+      | ok _  -> regex (inside := inside, places := vec.empty_in p ())
+      | err _ -> fail (oom ())
+  )
 
-// The first match in a text, and the first one that starts at an index or
-// behind it. An index does not change what ^ and \b stand for.
-let {pub} first : regex -> bytes -> place :=
-  | expression text -> next expression text 0
+// The first match in a text.
+let {pub} first : str -> mut regex -> option hit / alloc, fail oom, state, diverge :=
+  | text x -> next 0 text x
 
-let {pub} next : regex -> bytes -> u32 -> place :=
-  | expression text at ->
-    let (start, stop) := bounds_from expression text at
-    match start with
-      | 4294967295 -> missing
-      | _          -> hit_at expression text walk.first_wins start stop |> found
+// The first match that starts at an offset or behind it. What stands in front of the
+// offset counts for the edges.
+let {pub} next :
+  u32 -> str -> mut regex -> option hit / alloc, fail oom, state, diverge :=
+  | at text x when at ≤ str.len text ∧ 0 < vec.len x.inside ->
+    next_in at text x.inside[0]
+  | _ _ _ -> none
 
-// Where the next match starts and stops, or search.no_place twice.
-let bounds_from : regex -> bytes -> u32 -> (u32, u32) :=
-  | (regex (engine := room, word := word, ..)) text at -> match at with
-      | _ when size text < at -> (search.no_place, search.no_place)
-      | _ ->
-        let stop := search.end_of room word text search.last_end at
-        match stop with
-          | 4294967295 -> (stop, stop)
-          | _          -> (search.start_of room text at stop, stop)
+let next_in : u32 -> str -> mut parts -> option hit / alloc, fail oom, state, diverge :=
+  | at text x -> match x.at_start with
+    | true when 0 < at -> none
+    | true             -> here_in at text x
+    | false -> (
+      let data := str.bytes text;
+      let low  := hits.whole_from 3 at text;
+      match states.end_from true low data x.machine with
+        | 0xffffffff -> none
+        | end -> (
+          let start := states.start_from low end data x.machine;
+          some (hit (from := start, to := end))
+        )
+    )
 
-// The match that is the whole text, also if a shorter one would come first.
-let {pub} whole : regex -> bytes -> place :=
-  | expression text ->
-    let regex (engine := room, ..) := expression
-    match search.is_whole room text with
-      | false -> missing
-      | true  -> hit_at expression text walk.every_way 0 (size text) |> found
+// The match that starts at this offset and nowhere else.
+let {pub} here :
+  u32 -> str -> mut regex -> option hit / alloc, fail oom, state, diverge :=
+  | at text x when at ≤ str.len text ∧ 0 < vec.len x.inside ->
+    here_in at text x.inside[0]
+  | _ _ _ -> none
 
-// A match with its groups, if the expression has some.
-let hit_at : regex -> bytes -> u32 -> u32 -> u32 -> hit :=
-  | expression text rule start stop ->
-    let regex (engine := room, groups := groups, ..) := expression
-    let _ := match groups with
-      | 0 -> 0
-      | _ -> search.fill_groups room text rule start stop
-    hit (start := start, stop := stop, groups := parts_of room groups [])
+let here_in : u32 -> str -> mut parts -> option hit / alloc, fail oom, state, diverge :=
+  | at text x -> match states.end_from false at (str.bytes text) x.machine with
+    | 0xffffffff -> none
+    | end        -> some (hit (from := at, to := end))
 
-// The parts of the first groups, in front of those that are there already.
-let parts_of : bytes -> u32 -> [part] -> [part] :=
-  | room groups later -> match groups with
-    | 0 -> later
-    | _ ->
-      let start := search.slot_of room (2 * groups - 2)
-      let stop  := search.slot_of room (2 * groups - 1)
-      let mine  := match start with
-        | _ when start = search.no_place -> absent
-        | _                              -> taken (start := start, stop := stop)
-      parts_of room (groups - 1) [mine, ..later]
+// The first match behind another one. An empty match right at the end of that one does
+// not count, so a loop over all matches comes to an end.
+let {pub} after :
+  hit -> str -> mut regex -> option hit / alloc, fail oom, state, diverge :=
+  | found text x -> hits.after (from text) found text x
 
-// Whether an expression matches somewhere in a text.
-let {pub} occurs : regex -> bytes -> bool :=
-  | (regex (engine := room, word := word, ..)) text ->
-    search.end_of room word text search.first_end 0 < search.no_place
+let from : str -> u32 -> mut regex -> option hit / alloc, fail oom, state, diverge :=
+  | text at x -> next at text x
 
-// All matches of a text that do not overlap. An empty one at the end of the one
-// before it does not count.
-let {pub} all : regex -> bytes -> [hit] :=
-  | expression text -> matches expression text with_groups
+// Whether a match is somewhere in a text.
+let {pub} occurs : str -> mut regex -> bool / alloc, fail oom, state, diverge :=
+  | text x -> match first text x with
+    | some _ -> true
+    | none   -> false
 
-// Whether somebody asks for the groups of the matches.
-let asked := (
-  | with_groups
-  | places_only
-)
+// Whether a match is all of a text. An expression that would rather take less can take
+// more for that.
+let {pub} whole : str -> mut regex -> bool / alloc, fail oom, state, diverge :=
+  | text x when 0 < vec.len x.inside -> (
+    let data  := str.bytes text;
+    let start := states.start_from 0 (str.len text) data x.inside[0].machine;
+    decide_bool (start = 0)
+  )
+  | _ _ -> false
 
-let matches : regex -> bytes -> asked -> [hit] :=
-  | expression text wanted ->
-    let done := all_from expression text wanted 0 search.no_place (4 * size text) []
-    hits_ahead done []
+// Give every match to step, with what it has made of those before.
+let {pub} fold :
+  (b -> hit -> b / e) -> b -> str -> mut regex ->
+    b / alloc, fail oom, state, diverge, e :=
+  | step made text x -> hits.fold (from text) step made text x
 
-// A search can read far behind the end of its match, and the next one reads the same
-// again. If they have read four times the text in vain, one pass does the rest. So the
-// time for all matches is that of some searches through the text. The answer has the
-// last match first.
-let all_from : regex -> bytes -> asked -> u32 -> u32 -> u32 -> [hit] -> [hit] :=
-  | expression text wanted at last spare done ->
-    let (start, stop) := bounds_from expression text at
-    match start with
-      | 4294967295 -> done
-      | _ ->
-        let hits := with_match expression text wanted last start stop done
-        let from := behind text start stop
-        let vain := read_behind expression stop
-        match spare with
-          | _ when spare < vain -> rest_from expression text wanted from stop hits
-          | _ -> all_from expression text wanted from stop (spare - vain) hits
+// Give the parts between the matches to step in the same way. n matches make n + 1 parts,
+// some of them empty, but an empty match at the start or the end of the text cuts
+// nothing.
+let {pub} split :
+  (b -> str -> b / e) -> b -> str -> mut regex ->
+    b / alloc, fail oom, state, diverge, e :=
+  | step made text x -> hits.split (from text) step made text x
 
-let with_match : regex -> bytes -> asked -> u32 -> u32 -> u32 -> [hit] -> [hit] :=
-  | expression text wanted last start stop done -> match start with
-      | _ when start < stop -> [hit_of expression text wanted start stop, ..done]
-      | _ when start = last -> done
-      | _                   -> [hit_of expression text wanted start stop, ..done]
+// The groups of a match in this text, for group.
+let {pub} groups_of :
+  hit -> str -> mut regex -> slice u32 / alloc, fail oom, state, diverge :=
+  | found text x -> (
+    fill_groups found text x;
+    vec.view x.places
+  )
 
-let hit_of : regex -> bytes -> asked -> u32 -> u32 -> hit :=
-  | expression text wanted start stop -> match wanted with
-      | with_groups -> hit_at expression text walk.first_wins start stop
-      | places_only -> hit (start := start, stop := stop, groups := [])
+let fill_groups : hit -> str -> mut regex -> () / alloc, fail oom, state, diverge :=
+  | found text x when 0 < vec.len x.inside -> fill_in found text x.inside[0] x.places
+  | _ _ _ -> ()
 
-// Where the next match can start. Behind an empty one that is the next character.
-let {super} behind : bytes -> u32 -> u32 -> u32 :=
-  | text start stop -> match start with
-    | _ when start < stop -> stop
-    | _                   -> character_after text stop
+let fill_in :
+  hit -> str -> mut parts -> mut (vec u32) -> () / alloc, fail oom, state, diverge :=
+  | (from := from, to := to) text x places ->
+    groups.fill (x.groups + 1) from to (str.bytes text) x.machine x.walk places
 
-let character_after : bytes -> u32 -> u32 :=
-  | text at -> match at with
-    | _ when at = size text -> at + 1
-    | _ ->
-      let (_, after) := characters.decode text at
-      after
+// What the groups of the first match have found, in their order. A group that took no
+// part has found the empty text.
+let {pub} captured :
+  str -> mut regex -> option (list string) / alloc, fail oom, state, diverge :=
+  | text x -> match first text x with
+    | none -> none
+    | some found -> (
+      let n := count x;
+      some (texts_of n (groups_of found text x) text nil)
+    )
 
-let read_behind : regex -> u32 -> u32 :=
-  | (regex (engine := room, ..)) stop -> get4 (room, search.reached) - stop
+let texts_of :
+  u32 -> slice u32 -> str -> list string -> list string / alloc, fail oom :=
+  | 0 _ _ later -> later
+  | n found text later -> (
+    let words := match group n found with
+      | some at -> part at text
+      | none    -> "";
+    texts_of (n - 1) found text (cons ("${words}", later))
+  )
 
-let rest_from : regex -> bytes -> asked -> u32 -> u32 -> [hit] -> [hit] :=
-  | expression text wanted at last done ->
-    let regex (engine := room, ..) := expression
-    match at with
-      | _ when size text < at -> done
-      | _ ->
-        sweep.from_index room text at last |> with_spans expression text wanted done
+// The number of the group with a name.
+let {pub} number_of : str -> ref regex -> option u32 / diverge :=
+  | name x when 0 < vec.len x.inside -> tree.group_of name x.inside[0].names
+  | _ _ -> none
 
-let with_spans : regex -> bytes -> asked -> [hit] -> [sweep.span] -> [hit] :=
-  | expression text wanted done found_ones -> match found_ones with
-      | [] -> done
-      | [sweep.span (start := start, stop := stop), ..rest] ->
-        let hits := [hit_of expression text wanted start stop, ..done]
-        with_spans expression text wanted hits rest
+// How many groups an expression has beside the match.
+let {pub} count : ref regex -> u32 :=
+  | x when 0 < vec.len x.inside -> x.inside[0].groups
+  | _                           -> 0
 
-let {super} hits_ahead : [hit] -> [hit] -> [hit] :=
-  | hits later -> match hits with
-    | []            -> later
-    | [one, ..rest] -> hits_ahead rest [one, ..later]
+// Add the text to a page, with another one in place of each match. In that one $1 stands
+// for what group 1 has found, $<name> for the group with this name and $$ for a dollar.
+// A group that took no part, or that is none, stands for nothing.
+let {pub} replace :
+  str -> str -> mut regex -> mut builder -> () / alloc, fail oom, state, diverge :=
+  | form text x page -> match hits.has_dollar form with
+    | true  -> hits.replace (from text) (groups_in form text) text x page
+    | false -> hits.replace (from text) (alone form) text x page
 
-// What a group has found. The group 0 is the whole match. Nothing is there for
-// a group that took no part, and for a number or a name that no group has.
-let {pub} group : u32 -> hit -> bytes -> maybe.maybe :=
-  | number (hit (start := start, stop := stop, groups := groups)) text ->
-    match number with
-      | 0 -> maybe.found (copy.slice start stop text)
-      | _ -> match part_of number groups with
-        | absent -> maybe.missing
-        | taken (start := from, stop := end) -> maybe.found (copy.slice from end text)
+let groups_in :
+  str -> str -> hit -> mut regex -> mut builder ->
+    () / alloc, fail oom, state, diverge :=
+  | form text found x page -> (
+    fill_groups found text x;
+    match 0 < vec.len x.inside with
+      | true  -> hits.write form text x.inside[0].names (vec.view x.places) page
+      | false -> ()
+  )
 
-let part_of : u32 -> [part] -> part :=
-  | number groups -> match groups with
-    | [] -> absent
-    | [one, ..rest] -> match number with
-      | 1 -> one
-      | _ -> part_of (number - 1) rest
+let alone :
+  str -> hit -> mut regex -> mut builder -> () / alloc, fail oom, state, diverge :=
+  | form _ _ page -> builder.add form page
 
-// The same for the group (?<name>...).
-let {pub} named : bytes -> regex -> hit -> bytes -> maybe.maybe :=
-  | name (regex (names := names, ..)) this text ->
-    match syntax.number_of name names with
-      | syntax.no_group     -> maybe.missing
-      | syntax.group number -> group number this text
+// Add the expression that matches this text alone to a page.
+let {pub} escape : str -> mut builder -> () / alloc, fail oom, state, diverge :=
+  | text page -> escaped 0 0 text page
 
-// A piece of what stands in place of a match: a text, or what a group has
-// found, where nothing counts as an empty text.
-let {pub} piece := (
-  | plain  bytes
-  | copied u32
-)
+let escaped :
+  u32 -> u32 -> str -> mut builder -> () / alloc, fail oom, state, diverge :=
+  | from at text page -> match str.get at text with
+    | none -> builder.add (hits.between from at text) page
+    | some byte when has_meaning byte -> (
+      builder.add (hits.between from at text) page;
+      builder.add "\\" page;
+      escaped at (at + 1) text page
+    )
+    | some _ -> escaped from (at + 1) text page
 
-// The text with some pieces in place of each match.
-let {pub} replace : regex -> [piece] -> bytes -> bytes :=
-  | expression pieces text ->
-    let hits := asked_by pieces |> matches expression text
-    put_in pieces hits text
-
-let asked_by : [piece] -> asked :=
-  | pieces -> match pieces with
-    | [] -> places_only
-    | [one, ..rest] -> match one with
-      | plain _ -> asked_by rest
-      | copied number -> match number with
-        | 0 -> asked_by rest
-        | _ -> with_groups
-
-// The same for matches that a program has already, from left to right.
-let {pub} put_in : [piece] -> [hit] -> bytes -> bytes :=
-  | pieces hits text -> replaced hits pieces text 0 [] |> reversed |> copy.concat
-
-let replaced : [hit] -> [piece] -> bytes -> u32 -> [bytes] -> [bytes] :=
-  | hits pieces text at done -> match hits with
-      | [] -> [copy.drop at text, ..done]
-      | [one, ..rest] ->
-        let hit (start := start, stop := stop, ..) := one
-        filled pieces one text [copy.slice at start text, ..done]
-          |> replaced rest pieces text stop
-
-let filled : [piece] -> hit -> bytes -> [bytes] -> [bytes] :=
-  | pieces this text done -> match pieces with
-      | [] -> done
-      | [one, ..rest] ->
-        let filling := match one with
-          | plain words   -> words
-          | copied number -> group number this text |> maybe.or_value ""
-        filled rest this text [filling, ..done]
-
-// The parts of a text between the matches. An empty match at the start or at the
-// end of the text parts nothing.
-let {pub} split : regex -> bytes -> [bytes] :=
-  | expression text -> between (matches expression text places_only) text
-
-// The same for matches that a program has already, from left to right.
-let {pub} between : [hit] -> bytes -> [bytes] :=
-  | hits text -> split_at hits text 0 [] |> reversed
-
-let split_at : [hit] -> bytes -> u32 -> [bytes] -> [bytes] :=
-  | hits text at done -> match hits with
-      | [] -> [copy.drop at text, ..done]
-      | [hit (start := start, stop := stop, ..), ..rest] -> match stop with
-        | 0 -> split_at rest text at done
-        | _ when start = size text -> split_at rest text at done
-        | _ -> split_at rest text stop [copy.slice at start text, ..done]
-
-// The expression that matches one text alone, with a \ before each sign.
-let {pub} escape : bytes -> bytes :=
-  | text ->
-    let expression := count_signs text 0 (size text) |> alloc
-    let _          := escape_into expression text 0 0
-    expression
-
-let count_signs : bytes -> u32 -> u32 -> u32 :=
-  | text at sum -> match at with
-    | _ when at = size text -> sum
-    | _ -> match is_sign (get (text, at)) with
-      | true  -> count_signs text (at + 1) (sum + 1)
-      | false -> count_signs text (at + 1) sum
-
-let is_sign : u32 -> bool :=
-  | letter -> match letter with
-    | 95 -> false
-    | _  -> ascii.punctuation letter
-
-let escape_into : bytes -> bytes -> u32 -> u32 -> u32 :=
-  | expression text from at -> match from with
-    | _ when from = size text -> at
-    | _ ->
-      let letter := get (text, from)
-      let there  := match is_sign letter with
-        | false -> at
-        | true  ->
-          let _ := put (expression, at, 92)
-          at + 1
-      let _ := put (expression, there, letter)
-      escape_into expression text (from + 1) (there + 1)
+let has_meaning : u8 -> bool :=
+  | 0x24 -> true
+  | 0x28 -> true
+  | 0x29 -> true
+  | 0x2a -> true
+  | 0x2b -> true
+  | 0x2e -> true
+  | 0x3f -> true
+  | 0x5b -> true
+  | 0x5c -> true
+  | 0x5d -> true
+  | 0x5e -> true
+  | 0x7b -> true
+  | 0x7c -> true
+  | 0x7d -> true
+  | _    -> false

@@ -184,5 +184,5 @@ Ada and Leo and Mio
 数をテキストに入れるには，`"${sum} hours"` のように直接書きます．
 
 :::sources
-[env.std.text](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/std/next/text.md) · [env.std.parse](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/std/next/parse.md) · [env.std.fmt](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/std/next/fmt.md) · [正規表現](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/std/next/regex.md)
+[env.std.text](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/std/next/text.md) · [env.std.parse](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/std/next/parse.md) · [env.std.fmt](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/std/next/fmt.md) · [正規表現](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/std/regex/README.md)
 :::

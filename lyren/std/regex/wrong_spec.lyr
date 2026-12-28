@@ -1,0 +1,116 @@
+// Texts that are no expression, and what the module says of them.
+let env.core.(
+  effect.(attempt, diverge, fail, state),
+  failure.(oom),
+  mem.(alloc, arena),
+  num.(u32),
+  result.(err, ok),
+  text.(str, string),
+)
+let env.std.(regex, regex.(problem), testing.(expect, it, missed, suite), text)
+
+let main :=
+  | () -> with suite
+    with it "knows a group that is open or closed alone"
+      refused "a(b(c)" "( has no ) at offset 1"
+      refused "(?i:d"  "( has no ) at offset 0"
+      refused "ab)"    ") has no ( at offset 2"
+      refused "a)"     ") has no ( at offset 1"
+      refused ")"      ") has no ( at offset 0"
+    with it "knows how a group starts"
+      refused "(?)"        "no group starts like this at offset 0"
+      refused "(?-)a"      "no group starts like this at offset 0"
+      refused "(?i-)a"     "no group starts like this at offset 0"
+      refused "(?i-:a)"    "no group starts like this at offset 0"
+      refused "(?--i)a"    "no group starts like this at offset 0"
+      refused "b(?i-m-s)a" "no group starts like this at offset 1"
+      refused "(?<>a)"     "no group starts like this at offset 0"
+      refused "(?P<>a)"    "no group starts like this at offset 0"
+      refused "(?P>a)"     "no group starts like this at offset 0"
+      refused "(?<a b>a)"  "no group starts like this at offset 0"
+      refused "(?<a-b>c)"  "no group starts like this at offset 0"
+      refused "(?U)a"      "no group starts like this at offset 0"
+      refused "(?P=n)"     "no group starts like this at offset 0"
+    with it "knows a name that comes twice"
+      refused "(?<a>x)(?<a>y)" "another group has this name at offset 7"
+    with it "knows a class that has no end or no such name"
+      refused "a[b" "[ has no ] at offset 1"
+      refused "["   "[ has no ] at offset 0"
+      refused "[]"  "[ has no ] at offset 0"
+      refused "[^]" "[ has no ] at offset 0"
+      refused "[]a" "[ has no ] at offset 0"
+      refused "[[:word:]]"    "no class has this name at offset 1"
+      refused "[a[:]"         "no class has this name at offset 2"
+      refused "[[:letters:]]" "no class has this name at offset 1"
+      refused "[[:^digit:]]"  "no class has this name at offset 1"
+    with it "knows a range that goes backward"
+      refused "[b-a]"      "the range has no end or ends before it starts at offset 1"
+      refused raw "[a-\d]" "the range has no end or ends before it starts at offset 1"
+      refused raw "[a-\b]" "the range has no end or ends before it starts at offset 1"
+      refused raw "[a-\z]" "the range has no end or ends before it starts at offset 1"
+      refused raw "[\w-z]" "nothing is wrong"
+    with it "knows what stands behind a \\"
+      refused raw "ab\" raw "nothing stands after \ at offset 2"
+      refused raw "\"   raw "nothing stands after \ at offset 0"
+      refused
+        raw "\x{110000}" raw "\ means nothing in front of this character at offset 0"
+      refused raw "\q"     raw "\ means nothing in front of this character at offset 0"
+      refused raw "\k"     raw "\ means nothing in front of this character at offset 0"
+      refused raw "\k<>"   raw "\ means nothing in front of this character at offset 0"
+      refused raw "\k<->"  raw "\ means nothing in front of this character at offset 0"
+      refused raw "\_"     raw "\ means nothing in front of this character at offset 0"
+      refused raw "\x{}"   raw "\ means nothing in front of this character at offset 0"
+      refused raw "\xg"    raw "\ means nothing in front of this character at offset 0"
+      refused raw "\x4:"   raw "\ means nothing in front of this character at offset 0"
+      refused raw "\x{4:}" raw "\ means nothing in front of this character at offset 0"
+    with it "knows what can come again and how often"
+      refused "*a"        "nothing stands here that can come again at offset 0"
+      refused "a**"       "nothing stands here that can come again at offset 2"
+      refused "a{1,}{2}"  "nothing stands here that can come again at offset 5"
+      refused "(+a)"      "nothing stands here that can come again at offset 1"
+      refused "|?"        "nothing stands here that can come again at offset 1"
+      refused "a{2,1}"    "a count goes up to 1000, the smaller one first at offset 1"
+      refused "a{1001}"   "a count goes up to 1000, the smaller one first at offset 1"
+      refused "a{1001,}"  "a count goes up to 1000, the smaller one first at offset 1"
+      refused "a{1000,}"  "nothing is wrong"
+      refused "a{1000}"   "nothing is wrong"
+      refused "a{3,2}"    "a count goes up to 1000, the smaller one first at offset 1"
+      refused "a{0,1000}" "nothing is wrong"
+      refused "a{2,1001}" "a count goes up to 1000, the smaller one first at offset 1"
+    with it "leaves looks and references to the other engine"
+      refused "a(?=b)"    "looks and references take more than one pass at offset 1"
+      refused raw "(a)\1" "looks and references take more than one pass at offset 3"
+      refused raw "\8"    "looks and references take more than one pass at offset 0"
+      refused "(?!a)"     "looks and references take more than one pass at offset 0"
+      refused "(?<=a)"    "looks and references take more than one pass at offset 0"
+      refused "(?<!a)"    "looks and references take more than one pass at offset 0"
+      refused
+        raw "(?<n>a)\k<n>" "looks and references take more than one pass at offset 7"
+    with it "has a limit for what an expression needs"
+      repeated 64 "(" "( has no ) at offset 63"
+      nested 64 "nothing is wrong"
+      nested 65 "groups nest too deep at offset 64"
+      refused "((a{1000}){1000}){1000}" "the expression needs too much room at offset 0"
+      repeated 65535 "a" "nothing is wrong"
+      repeated 65536 "a" "the expression needs too much room at offset 0"
+
+let refused : str -> str -> () / alloc, diverge, fail oom, missed, state :=
+  | form wanted -> (
+    let r   := arena 100000000;
+    let got := match with (attempt problem) (regex.parse_in r form) with
+      | ok _    -> "nothing is wrong"
+      | err why -> regex.message why;
+    expect "${form}: ${got}" "${form}: ${wanted}"
+  )
+
+let repeated : u32 -> str -> str -> () / alloc, diverge, fail oom, missed, state :=
+  | n part wanted -> (
+    let form := text.repeat n part;
+    refused (string.view form) wanted
+  )
+
+let nested : u32 -> str -> () / alloc, diverge, fail oom, missed, state :=
+  | n wanted -> (
+    let form := "${text.repeat n "("}a${text.repeat n ")"}";
+    refused (string.view form) wanted
+  )

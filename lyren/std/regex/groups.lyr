@@ -1,4 +1,4 @@
-// env.std.regex.groups: what the groups of a match have found, see regex.md.
+// env.std.regex.groups: what the groups of a match have found, see README.md.
 //
 // The machine that goes backward leaves its states behind. They say at each place which
 // steps lead to the end of the match, so one walk forward can take the first way of all
@@ -15,7 +15,7 @@ let env.core.(
 )
 let env.std.(
   regex.code.(
-    accepts, class_of, code, fork, holds, kind_at, kind_before, note, pass, push,
+    accepts, class_of, code, done, fork, holds, kind_at, kind_before, note, pass, push,
     step_at, take
   ),
   regex.states.(
@@ -60,24 +60,49 @@ let clear : u32 -> mut (vec u32) -> () / alloc, fail oom, state, diverge :=
     vec.grow (2 * count) (| (_ : u32) -> nowhere) places
   )
 
-// Go on from a step up to the end of the match or to the first fork: that step and its
-// offset. Where a byte or an edge does not fit it is a step that takes a byte.
+// Go on from a step up to the end of the match or to the first fork that needs more than
+// the next byte: that step and its offset. Where a byte or an edge does not fit it is a
+// step that takes a byte.
 let only_way :
   u32 -> u32 -> u32 -> bytes -> ref code -> mut (vec u32) ->
     (u32, u32) / state, diverge :=
   | n at to data c places -> match step_at n c with
     | take (bytes, next) when at < to ∧ takes bytes at data c ->
       only_way next (at + 1) to data c places
-    | note (slot, next) -> (
+    | note (slot, next)    -> (
       keep slot at places;
       only_way next at to data c places
     )
-    | pass (edge, next) -> (
+    | pass (edge, next)    -> (
       match holds edge (kind_before at data c, kind_at at data c) with
         | true  -> only_way next at to data c places
         | false -> (n, nowhere)
     )
-    | _                 -> (n, at)
+    | fork (first, second) -> (
+      match (next_at first at to data c, next_at second at to data c) with
+        | (fits, stuck) -> only_way first  at to data c places
+        | (stuck, fits) -> only_way second at to data c places
+        | _             -> (n, at)
+    )
+    | _                    -> (n, at)
+
+// What the next byte, or the end of the match, says of a way: it goes on over it, it does
+// not, or another fork comes first.
+let outlook := (
+  | fits
+  | stuck
+  | open
+)
+
+let next_at : u32 -> u32 -> u32 -> bytes -> ref code -> outlook / diverge :=
+  | n at to data c -> match step_at n c with
+    | done when at = to -> fits
+    | take (bytes, _) when at < to ∧ takes bytes at data c -> fits
+    | note (_, next) -> next_at next at to data c
+    | pass (edge, next) when holds edge (kind_before at data c, kind_at at data c) ->
+      next_at next at to data c
+    | fork _ -> open
+    | _      -> stuck
 
 let takes : u32 -> u32 -> bytes -> ref code -> bool :=
   | bytes at data c when at < slice.len data -> accepts bytes (class_of data[at] c) c
@@ -192,5 +217,3 @@ let keep : u32 -> u32 -> mut (vec u32) -> () / state :=
     ()
   )
   | _ _ _ -> ()
-
-let env.module := env.std.regex.groups

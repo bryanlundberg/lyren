@@ -567,7 +567,7 @@ of the vec and one that sees that it is UTF-8. Rust asks the last of a whole lin
 ## Searches with an expression — 2026-12-27
 
 [`finds`](std/README.md) writes a log of 7 million bytes and searches it with four
-expressions of [`env.std.regex`](../../lyren/std/next/regex.md). Three of them have 100,000
+expressions of [`env.std.regex`](../../lyren/std/regex/README.md). Three of them have 100,000
 matches or a part of that, one has none, and the dates come in another order in a new text.
 Linux x86-64, the machine of the [library probe](std/README.md), the lowest of 9 runs in
 turn and in brackets the median:

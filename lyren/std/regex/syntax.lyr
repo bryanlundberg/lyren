@@ -1,590 +1,450 @@
-// The text of a regular expression as a tree. The reader goes over the text
-// once and keeps the open groups in a list, so nesting needs no calls here. It
-// says what is wrong and where, or gives the tree and what its groups are
-// called.
-let env.core.bool.(bool, false, true)
-let env.core.num.(u32)
-let env.s0.mem.(bytes, get, size)
-let env.package.cmp.(same)
-
-let env.package.num.digits
-
-let env.package.regex.classes.(
-  broken, cased, character, class_from, closed, code_at, mark_at, position, refused,
-  shorthand,
+// env.std.regex.syntax: the text of an expression as a tree, see README.md.
+//
+// The reader goes over the text once, from left to right. It calls itself for a group and
+// for nothing else.
+let env.core.(
+  bool.(bool, decide_bool, false, true),
+  effect.(diverge, fail, state),
+  failure.(oom),
+  mem.(alloc, mut, provider, ref),
+  num.(u32),
+  option.(none, option, some),
+  result.(err, ok),
+  text.(str),
+)
+let env.std.(
+  regex.classes.(
+    between, byte_at, character, escaped, is_shorthand, members, name_end,
+    put_shorthand, wrong
+  ),
+  regex.tree.(
+    add, ahead, behind, both, class_of, edge, either, empty_in, endless, every_form,
+    forms, group, group_of, least, line_end, line_start, lone_close, looks, name,
+    name_twice, no_way, no_word_edge, node, not_regular, nothing_to_repeat, open_group,
+    place, problem, put, recalls, regular, repetition, side, some_way, text_end,
+    text_start, too_deep, tree, tried, unknown_group, unknown_reference, wanted,
+    word_edge, wrong_count
+  ),
+  vec,
 )
 
-let env.package.regex.extents.(
-  captured_of, choice_of, edge_of, one_of, repeated_of, sequence_of, tried_of,
-)
-
-let env.package.regex.tree.(
-  again, any_case, appetite, backward, between, captured, casing, choice, edge,
-  endless, every_form, exact, flaw, forms, forward, greedy, lazy, line_end, line_start,
-  lone_close, looks, most, name_twice, no_match, nothing_to_repeat, one,
-  only_by_trying, open_group, parsed, pattern, reading, regular, repeated, sequence,
-  side, some_match, text_end, text_start, tree, tried, unknown_group,
-  unknown_reference, up_to, wanted, wrong, wrong_count,
-)
-
-let env.package.text.characters
-
-let env.package.text.copy.(slice)
-
-let env.package.text.scan
+// How many groups may lie in one another. The frames of all calls share 64 KiB.
+let deepest : u32 := 64
 
 // What the letters i, m and s behind (? change from their place on.
-let manner  := new (letters : casing, lines : borders, dot : reach)
-
-let borders := (
-  | whole_text
-  | each_line
+let manner := (
+  any_case   : bool,
+  each_line  : bool,
+  over_lines : bool
 )
 
-let reach := (
-  | in_line
-  | over_lines
+// What the reader has of a group: the choices in front of the last |, the items behind
+// it but for the last one, and that one.
+let open := (
+  mode  : manner,
+  front : option u32,
+  row   : u32,
+  last  : u32,
+  stage : stage
 )
 
-// A group that waits for its ). It keeps what stands in front of it.
-let pending := new (
-  start   : u32,
-  number  : numbering,
-  mode    : manner,
-  items   : [tree],
-  choices : [tree],
+// Whether the last item can come again.
+let stage := (
+  | missing
+  | single
+  | repeated
 )
 
-let numbering := (
-  | plain
-  | numbered u32
-  | looking  (side : side, wanted : wanted)
-)
+let {pub} read :
+  provider -> forms -> str -> tree / alloc, fail oom, fail problem, state, diverge :=
+  | p takes text -> (
+    let t    := mut (empty_in p takes);
+    let mode := manner (any_case := false, each_line := false, over_lines := false);
+    let top  := items (started mode none) 0 text t;
+    t.top := top;
+    match t.at < str.len text with
+      | true  -> wrong lone_close t.at
+      | false -> t
+  )
 
-// What the reader has after some of the text: the items of the innermost
-// group since its last |, the choices in front of that, and the groups around
-// it. The last item comes first.
-let state := new (
-  at      : u32,
-  mode    : manner,
-  items   : [tree],
-  choices : [tree],
-  around  : [pending],
-  groups  : u32,
-  names   : [(bytes, u32)],
-)
+let started : manner -> option u32 -> open :=
+  | mode front ->
+    open (mode := mode, front := front, row := 0, last := 0, stage := missing)
 
-// Read an expression with the forms that an engine takes.
-let {pub} parse : forms -> bytes -> reading :=
-  | takes text ->
-    let mode := manner (letters := exact, lines := whole_text, dot := in_line)
-    state (
-      at      := 0,
-      mode    := mode,
-      items   := [],
-      choices := [],
-      around  := [],
-      groups  := 0,
-      names   := [],
-    ) |> read_all takes text
+// The rest of a group, up to its ) or the end of the text.
+let items :
+  open -> u32 -> str -> mut tree ->
+    u32 / alloc, fail oom, fail problem, state, diverge :=
+  | o depth text t -> match byte_at t.at text with
+    | 256  -> closed o t
+    | 41   -> closed o t
+    | 124  -> (
+      let front := closed o t;
+      t.at := t.at + 1;
+      items (started o.mode (some front)) depth text t
+    )
+    | sign -> (
+      let next := item sign o depth text t;
+      items next depth text t
+    )
 
-let read_all : forms -> bytes -> state -> reading :=
-  | takes text now ->
-    let (next, then) := step_of takes text now
-    match then with
-      | goes_on       -> read_all takes text next
-      | fails problem -> wrong problem
-      | ends          -> finished takes next
+let closed : open -> mut tree -> u32 / alloc, fail oom, state :=
+  | o t -> (
+    let row := joined o.row o.last t;
+    match o.front with
+      | none       -> row
+      | some front -> add (either (front, row)) t
+  )
 
-let step := (
-  | goes_on
-  | fails (at : u32, flaw : flaw)
-  | ends
-)
+let joined : u32 -> u32 -> mut tree -> u32 / alloc, fail oom, state :=
+  | 0 last _   -> last
+  | row 0    _ -> row
+  | row last t -> add (both (row, last)) t
 
-let finished : forms -> state -> reading :=
-  | takes (state (
-      items   := items,
-      choices := choices,
-      around  := around,
-      groups  := groups,
-      names   := names,
-      ..
-    )) ->
-    match around with
-      | [pending (start := start, ..), .._] -> wrong (at := start, flaw := open_group)
-      | [] -> parsed (
-        pattern (
-          tree   := body_of items choices,
-          groups := groups,
-          names  := names,
-          forms  := takes,
-        )
+// The group with what starts at the place of the reader.
+let item :
+  u32 -> open -> u32 -> str -> mut tree ->
+    open / alloc, fail oom, fail problem, state, diverge :=
+  | sign o depth text t -> match sign with
+    | 36  -> edge_here (line_or o.mode line_end text_end) o t
+    | 40  -> group_from o depth text t
+    | 42  -> again 0 endless 1 o text t
+    | 43  -> again 1 endless 1 o text t
+    | 46  -> dot o t
+    | 63  -> again 0 1 1 o text t
+    | 91  -> class_from o text t
+    | 92  -> escape_from o text t
+    | 94  -> edge_here (line_or o.mode line_start text_start) o t
+    | 123 -> count_from o text t
+    | _   -> plain o text t
+
+let line_or : manner -> edge -> edge -> edge :=
+  | mode each whole -> match mode.each_line with
+    | true  -> each
+    | false -> whole
+
+let edge_here : edge -> open -> mut tree -> open / alloc, fail oom, state :=
+  | here o t -> (
+    t.at := t.at + 1;
+    with_node (place here) o t
+  )
+
+let with_node : node -> open -> mut tree -> open / alloc, fail oom, state :=
+  | x o t -> (
+    let n := add x t;
+    with_item n o t
+  )
+
+let with_item : u32 -> open -> mut tree -> open / alloc, fail oom, state :=
+  | n o t -> (
+    let row := joined o.row o.last t;
+    open (mode := o.mode, front := o.front, row := row, last := n, stage := single)
+  )
+
+let dot : open -> mut tree -> open / alloc, fail oom, state, diverge :=
+  | o t -> (
+    t.at := t.at + 1;
+    vec.truncate 0 t.members;
+    match o.mode.over_lines with
+      | true  -> ()
+      | false -> put 10 10 t;
+    let n := class_of true false t;
+    with_item n o t
+  )
+
+let plain : open -> str -> mut tree -> open / alloc, fail oom, state, diverge :=
+  | o text t -> (
+    let (code, after) := character t.at text;
+    t.at := after;
+    with_letter code o t
+  )
+
+let with_letter : u32 -> open -> mut tree -> open / alloc, fail oom, state, diverge :=
+  | code o t -> (
+    vec.truncate 0 t.members;
+    put code code t;
+    let n := class_of false o.mode.any_case t;
+    with_item n o t
+  )
+
+// The last item again and again. A ? behind the sign, which has so many bytes, makes it
+// rather take less.
+let again :
+  u32 -> u32 -> u32 -> open -> str -> mut tree ->
+    open / alloc, fail oom, fail problem, state :=
+  | from to size o text t -> match o.stage with
+    | single -> (
+      let after := t.at + size;
+      let eager := match byte_at after text with
+        | 63 -> false
+        | _  -> true;
+      t.at := match eager with
+        | true  -> after
+        | false -> after + 1;
+      let n := repetition o.last from to eager t;
+      open (
+        mode  := o.mode,
+        front := o.front,
+        row   := o.row,
+        last  := n,
+        stage := repeated
       )
-
-// All that stands in a group. It is never a repetition itself, so another one
-// may follow the group.
-let body_of : [tree] -> [tree] -> tree :=
-  | items choices -> match choices with
-    | []       -> row_of items
-    | [_, .._] -> choice_of (ahead [row_of items, ..choices] [])
-
-// A single item stands for itself, unless it is a repetition: what stands in a group
-// can be repeated again.
-let row_of : [tree] -> tree :=
-  | items -> match items with
-    | [] -> sequence_of []
-    | [item, ..more] -> match more with
-      | [] -> match is_repeated item with
-        | true  -> sequence_of items
-        | false -> item
-      | [_, .._] -> sequence_of (ahead items [])
-
-let ahead : [tree] -> [tree] -> [tree] :=
-  | items later -> match items with
-    | []              -> later
-    | [first, ..rest] -> ahead rest [first, ..later]
-
-let step_of : forms -> bytes -> state -> (state, step) :=
-  | takes text now ->
-    let state (at := at, mode := mode, ..) := now
-    match at with
-      | _ when at = size text -> (now, ends)
-      | _ -> match get (text, at) with
-        | 36  -> (add_edge now text_end line_end, goes_on)
-        | 40  -> enter_group takes text now
-        | 41  -> leave_group now
-        | 42  -> repeat text now 0 endless (at + 1)
-        | 43  -> repeat text now 1 endless (at + 1)
-        | 46  -> (added now (one_of (dot_of mode)) (at + 1), goes_on)
-        | 63  -> repeat text now 0 (up_to 1) (at + 1)
-        | 91  -> add_class text now
-        | 92  -> add_escape takes text now
-        | 94  -> (add_edge now text_start line_start, goes_on)
-        | 123 -> add_count text now
-        | 124 -> (next_choice now, goes_on)
-        | _   -> (add_character text now, goes_on)
-
-// Add an edge of the text, or the one of a line that (?m) makes of it.
-let add_edge : state -> edge -> edge -> state :=
-  | now whole each ->
-    let state (at := at, mode := manner (lines := lines, ..), ..) := now
-    let chosen := match lines with
-      | whole_text -> whole
-      | each_line  -> each
-    added now (edge_of chosen) (at + 1)
-
-let dot_of : manner -> characters.set :=
-  | (manner (dot := dot, ..)) -> match dot with
-    | in_line    -> characters.except [characters.range (10, 10)]
-    | over_lines -> characters.any
-
-let added : state -> tree -> u32 -> state :=
-  | now item after ->
-    let state (mode := mode, items := items, ..) := now
-    moved now after mode [item, ..items]
-
-// The same group with other items, at another place of the text.
-let moved : state -> u32 -> manner -> [tree] -> state :=
-  | now at mode items ->
-    let state (choices := choices, around := around, ..) := now
-    let state (groups := groups, names := names, ..) := now
-    state (
-      at      := at,
-      mode    := mode,
-      items   := items,
-      choices := choices,
-      around  := around,
-      groups  := groups,
-      names   := names,
     )
+    | _      -> wrong nothing_to_repeat t.at
 
-let add_character : bytes -> state -> state :=
-  | text now ->
-    let state (at := at, mode := manner (letters := letters, ..), ..) := now
-    let (code, after) := characters.decode text at
-    added now (one_of (cased letters (characters.only code))) after
+let count_from :
+  open -> str -> mut tree -> open / alloc, fail oom, fail problem, state, diverge :=
+  | o text t -> match count_at (t.at + 1) text with
+    | no_count               -> plain o text t
+    | wrong_order            -> wrong wrong_count t.at
+    | counts (from, to, end) -> again from to (end - t.at) o text t
 
-let next_choice : state -> state :=
-  | (state (
-      at      := at,
-      mode    := mode,
-      items   := items,
-      choices := choices,
-      around  := around,
-      groups  := groups,
-      names   := names
-    )) ->
-    state (
-      at      := at + 1,
-      mode    := mode,
-      items   := [],
-      choices := [row_of items, ..choices],
-      around  := around,
-      groups  := groups,
-      names   := names,
-    )
-
-// Repeat the last item. A ? behind the sign makes the repetition lazy.
-let repeat : bytes -> state -> u32 -> most -> u32 -> (state, step) :=
-  | text now least limit after ->
-    let state (at := at, mode := mode, items := items, ..) := now
-    match items with
-      | [] -> (now, fails (at := at, flaw := nothing_to_repeat))
-      | [first, ..rest] -> match is_repeated first with
-        | true  -> (now, fails (at := at, flaw := nothing_to_repeat))
-        | false ->
-          let (hunger, next) := appetite_at text after
-          let item := repeated_of first least limit hunger
-          (moved now next mode [item, ..rest], goes_on)
-
-let is_repeated : tree -> bool :=
-  | (tree (shape := item, ..)) -> match item with
-    | repeated _ -> true
-    | one _      -> false
-    | between _  -> false
-    | sequence _ -> false
-    | choice _   -> false
-    | captured _ -> false
-    | tried _    -> false
-
-let appetite_at : bytes -> u32 -> (appetite, u32) :=
-  | text at -> match code_at text at with
-    | 63 -> (lazy, at + 1)
-    | _  -> (greedy, at)
-
-let add_count : bytes -> state -> (state, step) :=
-  | text now ->
-    let state (at := at, ..) := now
-    match count_at text (at + 1) with
-      | no_count    -> (add_character text now, goes_on)
-      | wrong_order -> (now, fails (at := at, flaw := wrong_count))
-      | counts (least := least, most := limit, after := after) ->
-        repeat text now least limit after
-
-// What stands behind a {. Without the form of a count it is a character like
-// the others.
-let counting := (
-  | counts (least : u32, most : most, after : u32)
+// What stands behind a {. Without the form of a count it is a character like any other.
+let count := (
+  | counts (u32, u32, u32)
   | no_count
   | wrong_order
 )
 
-let count_at : bytes -> u32 -> counting :=
-  | text at -> match digits.read_decimal text at with
-    | digits.no_digit  _ -> no_count
-    | digits.too_large _ -> wrong_order
-    | digits.spells (word := least, stop := stop) -> match code_at text stop with
-      | 125 -> checked_count least least (stop + 1)
-      | 44  -> match code_at text (stop + 1) with
-        | 125 when least < 1001 ->
-          counts (least := least, most := endless, after := stop + 2)
-        | _                     -> upper_count text least (stop + 1)
+let count_at : u32 -> str -> count :=
+  | at text -> match digits 0 at text with
+    | (_, end) when end = at -> no_count
+    | (from, end) -> match byte_at end text with
+      | 125 -> checked from from (end + 1)
+      | 44  -> (
+        match digits 0 (end + 1) text with
+          | (_, stop) when byte_at stop text ≤ 124 ∨ 125 < byte_at stop text -> no_count
+          | (_, stop) when stop = end + 1 -> without_end from (stop + 1)
+          | (to, stop) -> checked from to (stop + 1)
+      )
       | _   -> no_count
 
-let upper_count : bytes -> u32 -> u32 -> counting :=
-  | text least at -> match digits.read_decimal text at with
-    | digits.no_digit _  -> match code_at text at with
-      | 125 -> wrong_order
-      | _   -> no_count
-    | digits.too_large _ -> wrong_order
-    | digits.spells (word := limit, stop := stop) -> match code_at text stop with
-      | 125 -> checked_count least limit (stop + 1)
-      | _   -> no_count
+// The number that starts at an offset, or 100,000 for a greater one.
+let digits : u32 -> u32 -> str -> (u32, u32) :=
+  | n at text when at < str.len text -> (
+    match byte_at at text - 48 with
+      | d when d < 10 -> digits (least 100000 (n * 10 + d)) (at + 1) text
+      | _             -> (n, at)
+  )
+  | n at _ -> (n, at)
 
-let checked_count : u32 -> u32 -> u32 -> counting :=
-  | least limit after -> match true with
-    | _ when 1000 < limit  -> wrong_order
-    | _ when limit < least -> wrong_order
-    | _ -> counts (least := least, most := up_to limit, after := after)
+let checked : u32 -> u32 -> u32 -> count :=
+  | from to _ when to < from ∨ 1000 < to -> wrong_order
+  | from to end -> counts (from, to, end)
+
+let without_end : u32 -> u32 -> count :=
+  | from _ when 1000 < from -> wrong_order
+  | from end                -> counts (from, endless, end)
 
 // A ( opens a group with a number, unless a ? follows it.
-let enter_group : forms -> bytes -> state -> (state, step) :=
-  | takes text now ->
-    let state (at := at, mode := mode, groups := groups, names := names, ..) := now
-    match code_at text (at + 1) with
-      | 63 -> match look_at text (at + 2) with
-        | no_look -> enter_special text now
-        | look_for (side := turn, wanted := answer, after := after) -> match takes with
-          | regular    -> (now, fails (at := at, flaw := only_by_trying))
-          | every_form ->
-            let kind := looking (side := turn, wanted := answer)
-            (entered now after kind mode groups names, goes_on)
-      | _  ->
-        let number := groups + 1
-        (entered now (at + 1) (numbered number) mode number names, goes_on)
+let group_from :
+  open -> u32 -> str -> mut tree ->
+    open / alloc, fail oom, fail problem, state, diverge :=
+  | o depth text t -> match byte_at (t.at + 1) text with
+    | 63 -> special o depth text t
+    | _  -> numbered 1 o depth text t
 
-// The = or ! behind (? or (?<, which makes the group look ahead or back.
-let sight := (
-  | look_for (side : side, wanted : wanted, after : u32)
-  | no_look
-)
+// A group whose body starts so many bytes behind the place of the reader.
+let numbered :
+  u32 -> open -> u32 -> str -> mut tree ->
+    open / alloc, fail oom, fail problem, state, diverge :=
+  | size o depth text t -> (
+    let number := t.groups + 1;
+    t.groups := number;
+    let n := body size o.mode depth text t;
+    with_node (group (number, n)) o t
+  )
 
-let look_at : bytes -> u32 -> sight :=
-  | text at -> match code_at text at with
-    | 33 -> look_for (side := forward, wanted := no_match,   after := at + 1)
-    | 61 -> look_for (side := forward, wanted := some_match, after := at + 1)
-    | 60 -> match code_at text (at + 1) with
-      | 33 -> look_for (side := backward, wanted := no_match,   after := at + 2)
-      | 61 -> look_for (side := backward, wanted := some_match, after := at + 2)
-      | _  -> no_look
-    | _  -> no_look
+let body :
+  u32 -> manner -> u32 -> str -> mut tree ->
+    u32 / alloc, fail oom, fail problem, state, diverge :=
+  | _ _ depth _ t when depth = deepest -> wrong too_deep t.at
+  | size mode depth text t -> (
+    let start := t.at;
+    t.at := start + size;
+    let n := items (started mode none) (depth + 1) text t;
+    match byte_at t.at text with
+      | 41 -> ()
+      | _  -> wrong open_group start;
+    t.at := t.at + 1;
+    n
+  )
 
 // A group with a name, or letters that change how the text is read.
-let enter_special : bytes -> state -> (state, step) :=
-  | text now ->
-    let state (at := at, mode := mode, groups := groups, names := names, ..) := now
-    match name_at text (at + 2) with
-      | no_name  -> match flags_at text (at + 2) turns_on mode with
-        | no_flags -> (now, fails (at := at, flaw := unknown_group))
-        | for_group (mode := inner, after := after) ->
-          (entered now after plain inner groups names, goes_on)
-        | from_here (mode := inner, after := after) ->
-          let state (items := items, ..) := now
-          (moved now after inner items, goes_on)
-      | bad_name -> (now, fails (at := at, flaw := unknown_group))
-      | named (name := name, after := after) -> match number_of name names with
-        | group _  -> (now, fails (at := at, flaw := name_twice))
-        | no_group ->
-          let number := groups + 1
-          let more   := [(name, number), ..names]
-          (entered now after (numbered number) mode number more, goes_on)
+let special :
+  open -> u32 -> str -> mut tree ->
+    open / alloc, fail oom, fail problem, state, diverge :=
+  | o depth text t -> match (byte_at (t.at + 2) text, byte_at (t.at + 3) text) with
+    | (60, 33) -> looking behind no_way   4 o depth text t
+    | (60, 61) -> looking behind some_way 4 o depth text t
+    | (60, _)  -> named 3 o depth text t
+    | (80, 60) -> named 4 o depth text t
+    | (33, _)  -> looking ahead no_way   3 o depth text t
+    | (61, _)  -> looking ahead some_way 3 o depth text t
+    | _ -> match flags_at (t.at + 2) true o.mode text with
+      | no_flags -> wrong unknown_group t.at
+      | rest (mode, at)   -> (
+        t.at := at;
+        open (
+          mode  := mode,
+          front := o.front,
+          row   := o.row,
+          last  := o.last,
+          stage := o.stage
+        )
+      )
+      | inside (mode, at) -> (
+        let n := body (at - t.at) mode depth text t;
+        with_item n o t
+      )
 
-let entered : state -> u32 -> numbering -> manner -> u32 -> [(bytes, u32)] -> state :=
-  | (state (
-      at      := start,
-      mode    := mode,
-      items   := items,
-      choices := choices,
-      around  := around,
-      ..
-    )) at number inner groups names ->
-    let outer := pending (
-      start   := start,
-      number  := number,
-      mode    := mode,
-      items   := items,
-      choices := choices,
-    )
-    state (
-      at      := at,
-      mode    := inner,
-      items   := [],
-      choices := [],
-      around  := [outer, ..around],
-      groups  := groups,
-      names   := names,
+// The body of a look is like that of a group, and has no number.
+let looking :
+  side -> wanted -> u32 -> open -> u32 -> str -> mut tree ->
+    open / alloc, fail oom, fail problem, state, diverge :=
+  | side wanted size o depth text t -> match t.takes with
+    | regular    -> wrong not_regular t.at
+    | every_form -> (
+      let n    := body size o.mode depth text t;
+      let look := looks (side, wanted, n);
+      with_node (tried look) o t
     )
 
-let leave_group : state -> (state, step) :=
-  | now ->
-    let state (at := at, around := around, ..) := now
-    match around with
-      | []       -> (now, fails (at := at, flaw := lone_close))
-      | [_, .._] -> (left now, goes_on)
+let named :
+  u32 -> open -> u32 -> str -> mut tree ->
+    open / alloc, fail oom, fail problem, state, diverge :=
+  | size o depth text t -> (
+    let from := t.at + size;
+    let end  := name_end from text;
+    match byte_at end text with
+      | 62 when from < end -> ()
+      | _                  -> wrong unknown_group t.at;
+    let found := between from end text;
+    match group_of found t.names with
+      | none   -> ()
+      | some _ -> wrong name_twice t.at;
+    match vec.push (name (text := "${found}", group := t.groups + 1)) t.names with
+      | ok _  -> ()
+      | err _ -> fail (oom ());
+    numbered (end + 1 - t.at) o depth text t
+  )
 
-// The state behind the innermost group, which is an item of the one around it.
-let left : state -> state :=
-  | now ->
-    let state (items := items, choices := choices, around := around, ..) := now
-    match around with
-      | []                 -> now
-      | [waiting, ..outer] -> outside now outer waiting (body_of items choices)
-
-let outside : state -> [pending] -> pending -> tree -> state :=
-  | (state (at := at, groups := groups, names := names, ..)) outer (pending (
-      number  := number,
-      mode    := mode,
-      items   := before,
-      choices := others,
-      ..
-    )) body ->
-    let item := match number with
-      | plain         -> body
-      | numbered this -> captured_of this body
-      | looking (side := turn, wanted := answer) ->
-        tried_of (looks (side := turn, wanted := answer, body := body))
-    state (
-      at      := at + 1,
-      mode    := mode,
-      items   := [item, ..before],
-      choices := others,
-      around  := outer,
-      groups  := groups,
-      names   := names,
-    )
-
-// The number of the group with a name.
-let {super} place := (
-  | group u32
-  | no_group
-)
-
-let {super} number_of : bytes -> [(bytes, u32)] -> place :=
-  | name names -> match names with
-    | [] -> no_group
-    | [(other, number), ..rest] -> match same name other with
-      | true  -> group number
-      | false -> number_of name rest
-
-// The name in (?<name> or in (?P<name>, from the character behind the ?.
-let naming := (
-  | named (name : bytes, after : u32)
-  | bad_name
-  | no_name
-)
-
-let name_at : bytes -> u32 -> naming :=
-  | text at -> match code_at text at with
-    | 60 -> name_from text (at + 1)
-    | 80 -> match code_at text (at + 1) with
-      | 60 -> name_from text (at + 2)
-      | _  -> bad_name
-    | _  -> no_name
-
-let name_from : bytes -> u32 -> naming :=
-  | text at ->
-    let stop := scan.past_name text at
-    match code_at text stop with
-      | 62 when at < stop -> named (name := slice at stop text, after := stop + 1)
-      | _                 -> bad_name
-
-// The letters behind (? that change how the rest of the group is read, or how
-// the group that starts here is. A - turns off what follows it, so a letter has to.
-let flagging := (
-  | from_here (mode : manner, after : u32)
-  | for_group (mode : manner, after : u32)
+// The letters behind (? that change how the rest of the group is read, or how the group
+// that starts here is. A - turns off what follows it, so a letter has to.
+let flags := (
+  | rest   (manner, u32)
+  | inside (manner, u32)
   | no_flags
 )
 
-let switch := (
-  | turns_on
-  | turns_off
-)
+let flags_at : u32 -> bool -> manner -> str -> flags / diverge :=
+  | at on mode text -> match byte_at at text with
+    | 41 when byte_at (at - 1) text = 63 -> no_flags
+    | 41 -> rest (mode, at + 1)
+    | 58 -> inside (mode, at + 1)
+    | 45 when on ∧ is_letter (byte_at (at + 1) text) ->
+      flags_at (at + 1) false mode text
+    | 105 ->
+      flags_at (at + 1) on (
+        manner (
+          any_case   := on,
+          each_line  := mode.each_line,
+          over_lines := mode.over_lines
+        )
+      ) text
+    | 109 ->
+      flags_at (at + 1) on (
+        manner (
+          any_case   := mode.any_case,
+          each_line  := on,
+          over_lines := mode.over_lines
+        )
+      ) text
+    | 115 ->
+      flags_at (at + 1) on (
+        manner (
+          any_case   := mode.any_case,
+          each_line  := mode.each_line,
+          over_lines := on
+        )
+      ) text
+    | _   -> no_flags
 
-let flags_at : bytes -> u32 -> switch -> manner -> flagging :=
-  | text at turn now -> match code_at text at with
-      | 41 when get (text, at - 1) = 63 -> no_flags
-      | 41  -> from_here (mode := now, after := at + 1)
-      | 45  -> match turn with
-        | turns_off -> no_flags
-        | turns_on  -> match code_at text (at + 1) with
-          | 41 -> no_flags
-          | 58 -> no_flags
-          | _  -> flags_at text (at + 1) turns_off now
-      | 58  -> for_group (mode := now, after := at + 1)
-      | 105 -> flags_at text (at + 1) turn (with_letters now turn)
-      | 109 -> flags_at text (at + 1) turn (with_lines   now turn)
-      | 115 -> flags_at text (at + 1) turn (with_dot     now turn)
-      | _   -> no_flags
+let is_letter : u32 -> bool :=
+  | c -> (c | 32) - 97 < 26
 
-let with_letters : manner -> switch -> manner :=
-  | (manner (lines := lines, dot := dot, ..)) turn -> match turn with
-      | turns_on  -> manner (letters := any_case, lines := lines, dot := dot)
-      | turns_off -> manner (letters := exact,    lines := lines, dot := dot)
+let escape_from :
+  open -> str -> mut tree -> open / alloc, fail oom, fail problem, state, diverge :=
+  | o text t -> match byte_at (t.at + 1) text with
+    | 65  -> edge_behind text_start   o t
+    | 66  -> edge_behind no_word_edge o t
+    | 98  -> edge_behind word_edge    o t
+    | 122 -> edge_behind text_end     o t
+    | 107 when names_group (t.at + 2) text -> (
+      let end := name_end (t.at + 3) text;
+      match group_of (between (t.at + 3) end text) t.names with
+        | some number -> refer number (end + 1) o t
+        | none        -> refer 0 (end + 1) o t
+    )
+    | c when c - 49 < 9     -> (
+      let (number, end) := digits 0 (t.at + 1) text;
+      refer number end o t
+    )
+    | c when is_shorthand c -> (
+      t.at := t.at + 2;
+      vec.truncate 0 t.members;
+      put_shorthand c t;
+      let n := class_of false o.mode.any_case t;
+      with_item n o t
+    )
+    | _ -> (
+      let (code, after) := escaped t.at text;
+      t.at := after;
+      with_letter code o t
+    )
 
-let with_lines : manner -> switch -> manner :=
-  | (manner (letters := letters, dot := dot, ..)) turn -> match turn with
-      | turns_on  -> manner (letters := letters, lines := each_line,  dot := dot)
-      | turns_off -> manner (letters := letters, lines := whole_text, dot := dot)
+// Whether a name stands between < and > here.
+let names_group : u32 -> str -> bool :=
+  | at text when byte_at at text = 60 -> (
+    let end := name_end (at + 1) text;
+    decide_bool (at + 1 < end ∧ (byte_at end text = 62))
+  )
+  | _ _ -> false
 
-let with_dot : manner -> switch -> manner :=
-  | (manner (letters := letters, lines := lines, ..)) turn -> match turn with
-      | turns_on  -> manner (letters := letters, lines := lines, dot := over_lines)
-      | turns_off -> manner (letters := letters, lines := lines, dot := in_line)
+// What a group has found once more. The group has to end in front of this place.
+let refer :
+  u32 -> u32 -> open -> mut tree ->
+    open / alloc, fail oom, fail problem, state, diverge :=
+  | number after o t -> match (t.takes, vec.any (is_group number) t.nodes) with
+    | (regular, _) -> wrong not_regular t.at
+    | (_, false)   -> wrong unknown_reference t.at
+    | (_, true)    -> (
+      let once_more := recalls (number, o.mode.any_case);
+      t.at := after;
+      with_node (tried once_more) o t
+    )
 
-let add_escape : forms -> bytes -> state -> (state, step) :=
-  | takes text now -> match reference_at text (at_of now) with
-      | no_reference -> add_mark text now
-      | refers (to := wanted_group, after := after) -> match takes with
-        | regular    -> (now, fails (at := at_of now, flaw := only_by_trying))
-        | every_form -> add_reference now wanted_group after
+let is_group : u32 -> ref node -> bool :=
+  | number x -> match x with
+    | group (this, _) when this = number -> true
+    | _                                  -> false
 
-let at_of : state -> u32 :=
-  | (state (at := at, ..)) -> at
+let edge_behind : edge -> open -> mut tree -> open / alloc, fail oom, state :=
+  | here o t -> (
+    t.at := t.at + 2;
+    with_node (place here) o t
+  )
 
-// What stands behind the \ of a reference: a number, or k<name>.
-let reference := (
-  | refers (to : target, after : u32)
-  | no_reference
-)
-
-let target := (
-  | to_number u32
-  | to_name   bytes
-)
-
-let reference_at : bytes -> u32 -> reference :=
-  | text at -> match code_at text (at + 1) with
-    | 48  -> no_reference
-    | 107 -> match code_at text (at + 2) with
-      | 60 -> match name_from text (at + 3) with
-        | named (name := name, after := after) ->
-          refers (to := to_name name, after := after)
-        | bad_name -> no_reference
-        | no_name  -> no_reference
-      | _  -> no_reference
-    | _   -> match digits.read_decimal text (at + 1) with
-      | digits.no_digit  _ -> no_reference
-      | digits.too_large _ -> no_reference
-      | digits.spells (word := number, stop := stop) ->
-        refers (to := to_number number, after := stop)
-
-// Only a group that ends before the reference has found something.
-let add_reference : state -> target -> u32 -> (state, step) :=
-  | now wanted_group after ->
-    let state (at := at, mode := manner (letters := letters, ..), names := names, ..) :=
-      now
-    let number := match wanted_group with
-      | to_number this -> this
-      | to_name name   -> match number_of name names with
-        | group this -> this
-        | no_group   -> 0
-    match has_ended now number with
-      | false -> (now, fails (at := at, flaw := unknown_reference))
-      | true  ->
-        let item := tried_of (again (number := number, letters := letters))
-        (added now item after, goes_on)
-
-let has_ended : state -> u32 -> bool :=
-  | (state (around := around, groups := groups, ..)) number -> match number with
-      | 0 -> false
-      | _ when groups < number -> false
-      | _                      -> is_closed around number
-
-let is_closed : [pending] -> u32 -> bool :=
-  | around number -> match around with
-    | [] -> true
-    | [pending (number := kind, ..), ..rest] -> match kind with
-      | plain     -> is_closed rest number
-      | looking _ -> is_closed rest number
-      | numbered this -> match this with
-        | _ when this = number -> false
-        | _                    -> is_closed rest number
-
-let add_mark : bytes -> state -> (state, step) :=
-  | text now ->
-    let state (at := at, mode := manner (letters := letters, ..), ..) := now
-    match mark_at text at with
-      | refused problem -> (now, fails (at := at, flaw := problem))
-      | position (edge := here, after := after)  ->
-        (added now (edge_of here) after, goes_on)
-      | character (code := code, after := after) ->
-        let set := cased letters (characters.only code)
-        (added now (one_of set) after, goes_on)
-      | shorthand (ranges := ranges, after := after) ->
-        (added now (one_of (characters.among ranges)) after, goes_on)
-
-let add_class : bytes -> state -> (state, step) :=
-  | text now ->
-    let state (at := at, mode := manner (letters := letters, ..), ..) := now
-    let start := match code_at text (at + 1) with
-      | 94 -> at + 2
-      | _  -> at + 1
-    match class_from text at start [] with
-      | broken problem -> (now, fails problem)
-      | closed (ranges := ranges, after := after) ->
-        let set := match start with
-          | _ when start = at + 1 -> characters.among  ranges
-          | _                     -> characters.except ranges
-        (added now (one_of (cased letters set)) after, goes_on)
+let class_from :
+  open -> str -> mut tree -> open / alloc, fail oom, fail problem, state, diverge :=
+  | o text t -> (
+    let start  := t.at;
+    let others := decide_bool (byte_at (start + 1) text = 94);
+    vec.truncate 0 t.members;
+    let end := match others with
+      | true  -> members start (start + 2) text t
+      | false -> members start (start + 1) text t;
+    t.at := end;
+    let n := class_of others o.mode.any_case t;
+    with_item n o t
+  )
