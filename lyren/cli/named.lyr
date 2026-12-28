@@ -147,37 +147,53 @@ let module_before : u32 -> u32 -> u32 -> u32 :=
     | 46 -> name
     | _  -> whose
 
-// A group behind a dot, as in list.(sum := fold), takes its names from the module in front
-// of it. The rest of the line reads them once more, for the file and for inner groups.
+// A selection such as list.(sum := fold) can span lines. Resume after its closing
+// parenthesis so that even an unfinished nest of selections takes one pass.
 let note_group : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
   | b words whose i end front -> (
-    let _ := match front = whose with
-      | true  -> 0
-      | false -> note_grouped b words front (i + 1) end 0 0;
-    note_line b words whose (i + 1) end 0 whose
+    let next := match front = whose with
+      | true  -> i + 1
+      | false -> note_grouped b words whose (i + 1) end 0 front front [];
+    note_line b words whose next end 0 whose
   )
 
-// Note each word from i on up to the parenthesis that ends the group, on any line. depth
-// counts the inner ones around i. A comment may hold a parenthesis of its own.
-let note_grouped : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | b words from i end hash depth -> match i < end with
-    | false -> 0
+// Each opening parenthesis saves the enclosing module. Ordinary parentheses keep
+// that module, while a dot can introduce a different one for a word or a group.
+let note_grouped :
+  bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> [u32] -> u32 :=
+  | b words whose i end hash from front parents -> match i < end with
+    | false -> note_either words whose hash front end
     | true  -> (
       let next := word_step b i end;
       match i < next with
         | true  -> (
           let longer := hash_letter b i next hash;
-          note_grouped b words from next end longer depth
+          note_grouped b words whose next end longer from front parents
         )
         | false -> (
-          let after := note_either words from hash from (i + 1);
-          match get (b, i) with
-            | 41 when depth = 0 -> 0
-            | 41                -> note_grouped b words from after end 0 (depth - 1)
-            | 40                -> note_grouped b words from after end 0 (depth + 1)
-            | 47 when starts_comment b i end false ->
-              note_grouped b words from (feed_from b i end) end 0 depth
-            | _ -> note_grouped b words from after end 0 depth
+          let after := note_either words whose hash front (i + 1);
+          let c     := get (b, i);
+          let owner := trailing_dot from hash front;
+          match c with
+            | 41 -> match parents with
+              | [] -> after
+              | [outer, ..rest] ->
+                note_grouped b words whose after end 0 outer outer rest
+            | 40 ->
+              note_grouped b words whose after end 0 owner owner [from, ..parents]
+            | 47 when starts_comment b i end false -> (
+              let line := break_from b i end;
+              note_grouped b words whose line end 0 from owner parents
+            )
+            | _ -> (
+              let module := match c with
+                | 9  -> owner
+                | 10 -> owner
+                | 13 -> owner
+                | 32 -> owner
+                | _  -> module_before c from hash;
+              note_grouped b words whose after end 0 from module parents
+            )
         )
     )
 
