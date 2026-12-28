@@ -1,5 +1,5 @@
-// The types of `.coda` and the `type` lines. The graph has a number for each signature,
-// so a type that is written out and one that stands for it by `#k` are the same here.
+// The types of `.coda` and the `type` lines. The graph has a number for each composite
+// type, so a type that is written out and one that stands for it by `#k` are the same here.
 let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
 let env.s0.mem.(bytes, get, put)
@@ -11,9 +11,17 @@ let env.package.graph.notation
 
 let env.package.graph.signatures
 
+let env.package.graph.owned_text
+
+let env.package.graph.owned_types
+
 let env.package.graph.wire_entries
 
 let env.package.graph.words
+
+let env.package.graph.asm_grants
+
+let env.package.graph.asm_names
 
 let env.package.graph.asm_numbers
 
@@ -32,21 +40,32 @@ let {pub} most_items := 128
 let {pub} bounded : bytes -> u32 -> u32 -> u32 :=
   | b n at -> asm_text.must b (n < most_items) asm_text.too_many at
 
-// Read a type and return its number in the graph.
-let {pub} value : bytes -> u32 :=
-  | b -> value_in b asm_places.type_lists 0
+// Read an item of a list into a cell. A type of owned memory can wait until the list ends,
+// see asm_grants.lyr.
+let {pub} item : bytes -> u32 -> u32 -> u32 :=
+  | b to where -> item_in b to asm_places.type_lists 0 where
 
-// Read what stands behind the arrow of a function, and return the place of the list.
-let {pub} results : bytes -> u32 :=
-  | b -> (
-    let _ := results_in b asm_places.type_lists 0;
+// Read what stands behind the arrow of a function with so many inputs, and return the place
+// of the list.
+let {pub} results : bytes -> u32 -> u32 :=
+  | b inputs -> (
+    let _      := cells.store4 b asm_places.input_count inputs;
+    let before := cells.load4 b asm_places.letters_end;
+    let _      := results_in b asm_places.type_lists 0 asm_grants.of_results;
+    let _      := asm_names.forget b before;
     asm_places.type_lists
   )
 
-// Nothing stands from a place on.
-let value_in : bytes -> u32 -> u32 -> u32 :=
-  | b at depth -> match asm_text.here b with
-    | 35 -> bound b
+// Nothing stands from `at` on. In a list that is the cell of the item.
+let item_in : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b to at depth where -> match asm_text.here b with
+    | 35 -> (
+      let from  := asm_text.position b;
+      let type  := bound b;
+      let alone := owned_types.outcomes b type = 0;
+      let _     := asm_text.must b alone asm_text.bad_word from;
+      cells.store b to type
+    )
     | _  -> (
       let from := asm_text.position b;
       let _    := asm_text.word     b;
@@ -54,74 +73,139 @@ let value_in : bytes -> u32 -> u32 -> u32 :=
       match type with
         | _ when type = words.vector -> (
           let _ := put (b, places.vectors, 1);
-          type
+          cells.store b to type
         )
-        | _ when type < 4 -> type
+        | _ when type < 4 -> cells.store b to type
         | _ -> match asm_words.find b notation.fn_word 1 with
-          | 0 -> signature b at depth
-          | _ -> other_type b from
+          | 0 -> signature b at depth |> cells.store b to
+          | _ -> owned b to where from
     )
 
-// Types of owned memory and of shapes.
-let others := "ptr own state tree nullable "
-
-let other_type : bytes -> u32 -> u32 :=
-  | b at -> match asm_words.is_among b others with
-    | true  -> asm_text.unsupported b "unsupported profile"
-    | false -> asm_text.refuse b asm_text.bad_word at
+let owned : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b to where from -> (
+    let word := asm_words.find b notation.ptr_word 3;
+    match word < asm_words.none with
+      | true  -> asm_grants.written b word where to from
+      | false -> match asm_words.is_among b "tree nullable " with
+        | true  -> asm_text.unsupported b "unsupported profile"
+        | false -> asm_text.refuse b asm_text.bad_word from
+  )
 
 let signature : bytes -> u32 -> u32 -> u32 :=
   | b at depth -> (
     let _    := asm_text.must_fit b (depth < deepest);
     let _    := asm_text.spaces b;
-    let back := list b at (depth + 1);
+    let back := list b at (depth + 1) asm_grants.of_signature;
     let _    := asm_text.arrow b;
-    let _    := results_in b back (depth + 1);
+    let _    := results_in b back (depth + 1) asm_grants.of_unnamed;
     let type := signatures.intern b at back;
     let _    := asm_text.must_fit b (0 < type);
     type
   )
 
 // Several results or none stand in parentheses, and one stands alone. A bar behind the
-// parentheses leads to another outcome, which only owned memory has.
-let results_in : bytes -> u32 -> u32 -> u32 :=
-  | b at depth -> match asm_text.here b with
+// parentheses leads to another outcome. Then the only result is a type with all of them,
+// whose record begins here with two cells in front of the lists.
+let results_in : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b at depth where -> match asm_text.here b with
     | 40 -> (
-      let stop := list b at depth;
+      let _    := must_have b (at + 4);
+      let stop := list b (at + 4) depth where;
       match asm_text.spaces b with
-        | 124 -> asm_text.unsupported b "unsupported profile"
-        | _   -> stop
+        | 124 -> (
+          let (end, n) := outcomes b stop depth where 1;
+          let _ := owned_text.note b;
+          let _ := cells.store b at owned_types.has_outcomes;
+          let _ := cells.store b (at + 2) n;
+          let _ := owned_text.intern b at (end - at) |> cells.store b (at + 2);
+          let _ := cells.store b at 1;
+          at + 4
+        )
+        | _   -> cells.copy b (at + 4) stop at
+    )
+    | 35 -> (
+      let _ := must_have b at;
+      let _ := bound b |> cells.store b (at + 2);
+      let _ := cells.store b at 1;
+      at + 4
     )
     | _  -> (
-      let _ := value_in b (at + 2) depth |> cells.store b (at + 2);
+      let _ := must_have b at;
+      let (types, waiting) := asm_grants.begin b;
+      let _ := named b 0 where;
+      let _ := item_in b (at + 2) (at + 2) depth where;
+      let _ := asm_grants.settle b types waiting 0 where 1;
       let _ := cells.store b at 1;
       at + 4
     )
 
+// Read the outcomes behind the first ones, whose lists end at a place.
+let outcomes : bytes -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | b at depth where n -> match asm_text.spaces b with
+    | 124 -> (
+      let _    := asm_text.mark b 124;
+      let _    := asm_text.position b |> bounded b n;
+      let stop := list b at depth where;
+      outcomes b stop depth where (n + 1)
+    )
+    | _   -> (at, n)
+
+let must_have : bytes -> u32 -> u32 :=
+  | b at -> asm_text.must_fit b (at + 262 < asm_places.type_stop)
+
 // Return the place behind the list.
-let list : bytes -> u32 -> u32 -> u32 :=
-  | b at depth -> (
+let list : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b at depth where -> (
+    let _ := must_have b at;
+    let (types, waiting) := asm_grants.begin b;
     let _ := asm_text.take b 40;
     let n := match asm_text.spaces b with
       | 41 -> 0
-      | _  -> items b at 0 depth;
+      | _  -> items b at 0 depth where;
     let _ := asm_text.take b 41;
+    let _ := asm_grants.settle b types waiting 0 where n;
     let _ := cells.store b at n;
     at + 2 + 2 * n
   )
 
-let items : bytes -> u32 -> u32 -> u32 -> u32 :=
-  | b at n depth -> (
+let items : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b at n depth where -> (
     let _  := asm_text.position b |> bounded b n;
     let to := at + 2 + 2 * n;
-    let _  := value_in b to depth |> cells.store b to;
+    let _  := named b n where;
+    let _  := item_in b to to depth where;
     match asm_text.spaces b with
       | 44 -> (
         let _ := asm_text.mark b 44;
-        items b at (n + 1) depth
+        items b at (n + 1) depth where
       )
       | _  -> n + 1
   )
+
+// A result of a function can have a name for the types beside it. One without has its number.
+let {pub} named : bytes -> u32 -> u32 -> u32 :=
+  | b n where -> match where with
+    | 3 -> (
+      let at   := asm_text.position b;
+      let name := match asm_text.here b with
+        | 37 -> (
+          let _  := asm_text.next b;
+          let id := asm_names.result_id b;
+          let _  := asm_text.mark b 58;
+          let _  := asm_text.must b (is_its id n) asm_text.bad_place at;
+          let _  := asm_text.must b (asm_grants.is_new b id n) asm_text.twice at;
+          id
+        )
+        | _  -> 2 * n;
+      cells.store4 b (asm_places.result_names + 4 * n) name
+    )
+    | _ -> 0
+
+// A number has to be that of the result.
+let is_its : u32 -> u32 -> bool :=
+  | id n -> match id % 2 with
+    | 0 -> id = 2 * n
+    | _ -> true
 
 let row : u32 -> u32 :=
   | k -> asm_places.bindings + 8 * k
@@ -130,7 +214,7 @@ let count : bytes -> u32 :=
   | b -> cells.load4 b asm_places.binding_count
 
 // The type of a line further up.
-let bound : bytes -> u32 :=
+let {pub} bound : bytes -> u32 :=
   | b -> (
     let at := asm_text.position b;
     let _  := asm_text.take b 35;
@@ -142,18 +226,16 @@ let bound : bytes -> u32 :=
 // Read a line behind its word. The lines count from 0, and each has another signature.
 let {pub} line : bytes -> u32 :=
   | b -> (
-    let at := asm_text.position b;
-    let _  := asm_text.take b 35;
-    let k  := asm_numbers.index b;
-    let _  := asm_text.must b (k = count b) asm_text.bad_place at;
-    let _  := asm_text.must_fit b (k < asm_places.binding_room);
-    let _  := asm_text.binding  b;
-    let to := asm_text.position b;
-    let n  := match asm_text.here b with
-      | 35 -> asm_text.refuse_here b
-      | _  -> value b;
-    let _    := asm_text.must b (signatures.is_one n) asm_text.bad_word to;
-    let mark := asm_places.is_bound + n - signatures.first;
+    let at   := asm_text.position b;
+    let _    := asm_text.take b 35;
+    let k    := asm_numbers.index b;
+    let _    := asm_text.must b (k = count b) asm_text.bad_place at;
+    let _    := asm_text.must_fit b (k < asm_places.binding_room);
+    let _    := asm_text.binding  b;
+    let to   := asm_text.position b;
+    let n    := defined b;
+    let _    := asm_text.must b (wire_entries.is_entry b n) asm_text.bad_word to;
+    let mark := asm_places.is_bound + place_of n;
     let _    := asm_text.must b (get (b, mark) = 0) asm_text.twice at;
     let _    := put (b, mark, 1);
     let _    := cells.store b (row k) n;
@@ -161,8 +243,34 @@ let {pub} line : bytes -> u32 :=
     cells.store4 b asm_places.binding_count (k + 1)
   )
 
+// Read the type of a line, which has numbers for the places in its own list.
+let defined : bytes -> u32 :=
+  | b -> (
+    let at := asm_places.type_lists;
+    let _  := match asm_text.here b with
+      | 35 -> asm_text.refuse_here b
+      | 40 -> (
+        let from    := asm_text.position b;
+        let _       := results_in b at 0 asm_grants.of_unnamed;
+        let several := 0 < owned_types.outcomes_of b at;
+        asm_text.must b several asm_text.unexpected from
+      )
+      | _  -> (
+        let (types, waiting) := asm_grants.begin b;
+        let _ := item_in b (at + 2) (at + 4) 0 asm_grants.of_unnamed;
+        asm_grants.settle b types waiting 0 asm_grants.of_unnamed most_items
+      );
+    cells.load b (at + 2)
+  )
+
+// Which byte a type has. Those with a record stand behind the signatures.
+let place_of : u32 -> u32 :=
+  | n -> match signatures.is_one n with
+    | true  -> n - signatures.first
+    | false -> 2048 + n - owned_types.first
+
 // Refuse a line whose type the module does not have. The writer knows by now which ones
-// it has, see wire_entries.lyr.
+// it has, see wire_entries.lyr. Two lines with the same grants in another order are one type.
 let {pub} must_be_used : bytes -> u32 :=
   | b -> used_from b 0 (count b)
 
@@ -170,7 +278,11 @@ let used_from : bytes -> u32 -> u32 -> u32 :=
   | b k stop -> match k with
     | _ when k = stop -> 0
     | _ -> (
-      let is_used := 0 < wire_entries.number b (cells.load b (row k));
-      let _ := cells.load4 b (row k + 4) |> asm_text.must b is_used asm_text.unused;
+      let n    := cells.load b (row k) |> wire_entries.number b;
+      let at   := cells.load4 b (row k + 4);
+      let _    := asm_text.must b (0 < n) asm_text.unused at;
+      let mark := asm_places.is_bound + n;
+      let _    := asm_text.must b (get (b, mark) < 2) asm_text.twice at;
+      let _    := put (b, mark, 2);
       used_from b (k + 1) stop
     )

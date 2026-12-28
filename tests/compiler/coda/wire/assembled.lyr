@@ -10,7 +10,8 @@
 //   as OTHER         the bytes are those of text/OTHER.coda
 //   REFUSAL          nothing but this line, with status 1
 //
-// The last cases are texts that a table cannot hold.
+// The valid modules of suite 82 go through the text too. The last cases are texts that a
+// table cannot hold.
 let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
 let env.s0.mem.(alloc, bytes, get, put, size)
@@ -24,12 +25,15 @@ let main : u32 -> u32 :=
     let _     := in_child dir "vector" stated;
     let texts := every_line dir (own_file "text.txt") returned;
     let _     := report texts " lines about coda_dis hold for coda_asm\n";
+    let owned := every_line dir "tests/compiler/coda/ownership/cases.txt" in_text;
+    let _ := report owned " modules of suite 82 keep their bytes if they are valid\n";
     let cases := every_line dir (own_file "assembled.txt") assembled;
     let _     := report cases " texts got their answers\n";
     let _     := in_child dir "names of every length" named;
     let _     := in_child dir "a text without an end" endless;
     let _     := in_child dir "names of functions"    crowded;
     let _     := in_child dir "names with one hash"   alike;
+    let _     := in_child dir "grants of imports"     granted;
     show "no text is too long for an answer\n"
   )
 
@@ -37,11 +41,13 @@ let task := (
   | built
   | stated
   | returned
+  | in_text
   | assembled
   | named
   | endless
   | crowded
   | alike
+  | granted
 )
 
 let answer_line : bytes -> bytes -> task -> u32 :=
@@ -49,11 +55,13 @@ let answer_line : bytes -> bytes -> task -> u32 :=
     | built     -> build_tools dir
     | stated    -> makes_vector dir
     | returned  -> return_line dir line
+    | in_text   -> owned_line dir line
     | assembled -> case_line dir line
     | named     -> name_lengths dir
     | endless   -> refuses_long dir
     | crowded   -> names_beyond dir
     | alike     -> names_alike  dir
+    | granted   -> many_grants dir
 
 let build_tools : bytes -> u32 :=
   | dir -> (
@@ -96,6 +104,20 @@ let return_line : bytes -> bytes -> u32 :=
         | false -> with_request dir (part line 4) made;
       let _ := load text |> observe_file dir (append_bytes dir "dis") again 0;
       same_from_text dir (part line 1) (part line 4) text
+    )
+
+// A valid module of suite 82 has a text of the same bytes. The line has its name behind that
+// of the case, and what `verify` says about it.
+let owned_line : bytes -> bytes -> u32 :=
+  | dir line -> match same (part line 3) "valid" with
+    | false -> 0
+    | true  -> (
+      let name  := part line 1 |> append_bytes "tests/compiler/coda/ownership/modules/";
+      let input := append_bytes name ".json";
+      let module := made_by dir "convert" input "module";
+      let text   := made_by dir "dis"     input "text";
+      let made   := made_by dir "asm"     text  "made";
+      same_files made module |> require_named "other bytes"
     )
 
 // A module of Wire v1 has the same text, if it is not edited on its way.
@@ -296,13 +318,36 @@ let with_exports : bytes -> u32 -> bytes -> u32 :=
   )
 
 let exports_from : u32 -> u32 -> u32 -> u32 :=
-  | fd n count -> match n with
+  | fd n count -> numbered_from fd "export @a" "\n" n count
+
+let numbered_from : u32 -> bytes -> bytes -> u32 -> u32 -> u32 :=
+  | fd start stop n count -> match n with
     | _ when n = count -> 0
     | _ -> (
-      let line := append_bytes (append_bytes "export @a" (digits n)) "\n";
+      let line := append_bytes (append_bytes start (digits n)) stop;
       let _    := write_part fd line 0 (size line);
-      exports_from fd (n + 1) count
+      numbered_from fd start stop (n + 1) count
     )
+
+// No grant and no import may cost memory that never comes back.
+let many_grants : bytes -> u32 :=
+  | dir -> (
+    let path  := append_bytes dir "grants.coda";
+    let fd    := checked (open_file path 577 384) path;
+    let start := "  imp @a";
+    let stop  := append_bytes " = c \"x\" (ptr, state[%0: 0..8 rw, %0: 9..16 r])"
+      " \xE2\x86\x92 state[in(%0): 0..8 rw, in(%0): 9..16 r] !args\n";
+    let last := append_bytes "  export @f\n  @f() \xE2\x86\x92 () {\n"
+      "  ^0:\n    \xE2\x86\x90\n  }\n}\n";
+    let _    := write_part fd "coda 2 {\n" 0 9;
+    let _    := numbered_from fd start stop 0 2500;
+    let _    := write_part fd last 0 (size last);
+    let _    := checked (host_close fd) path;
+    let made := made_of dir path;
+    let text := made_by dir "dis" made "text";
+    let next := made_by dir "asm" text "again";
+    same_files next made |> require_named "2,500 imports have other bytes"
+  )
 
 // The tables of names find these only one behind the other. A few hundred do no harm. More
 // have to be too much before the tool has written anything, not while it writes.

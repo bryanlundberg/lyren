@@ -14,7 +14,7 @@ P=.work/release/coda+graph
 ```
 
 The text becomes the same graph that [the reader of `.cw`](wire.md) makes. So
-[check.lyr](check.lyr) decides whether the module means anything, and
+[check.lyr](check.lyr), with [owned_check.lyr](owned_check.lyr) for owned memory, decides whether the module means anything, and
 [the writer](wire.md#the-way-back) makes the bytes. One module has one form there, however
 its text is written. What `coda_dis` prints comes back as it was, with the names of values
 and blocks, and the bytes are those that it had read if this writer made them.
@@ -24,11 +24,13 @@ and blocks, and the bytes are those that it had read if this writer made them.
 | [asm_main.lyr](asm_main.lyr) | The order of reading, checking and writing |
 | [asm.lyr](asm.lyr) | The module, its declarations and exports |
 | [asm_blocks.lyr](asm_blocks.lyr) | Functions, blocks and endings |
-| [asm_code.lyr](asm_code.lyr) | Operands and instructions |
+| [asm_code.lyr](asm_code.lyr), [asm_owned.lyr](asm_owned.lyr) | Instructions, without and with owned memory |
+| [asm_operands.lyr](asm_operands.lyr) | Operands and their lists |
 | [asm_lanes.lyr](asm_lanes.lyr) | Shapes, lanes, the literals of [vectors](vectors.md), and features |
 | [asm_imports.lyr](asm_imports.lyr) | The `imp` lines |
 | [asm_types.lyr](asm_types.lyr) | Types and the `type` lines |
-| [asm_names.lyr](asm_names.lyr), [asm_named.lyr](asm_named.lyr) | The names of values and blocks, and their section |
+| [asm_grants.lyr](asm_grants.lyr) | Pointers, owners and states |
+| [asm_names.lyr](asm_names.lyr), [asm_named.lyr](asm_named.lyr) | The names of functions, values and blocks, and the section for the last two |
 | [asm_numbers.lyr](asm_numbers.lyr), [asm_floats.lyr](asm_floats.lyr) | Literals, and decimal fractions as floats |
 | [asm_strings.lyr](asm_strings.lyr) | Strings and start data |
 | [asm_words.lyr](asm_words.lyr), [notation.lyr](notation.lyr) | The words of the text, which `coda_dis` has too |
@@ -61,6 +63,24 @@ scripts in the form NFC. To decide about them needs the tables of Unicode, which
 this folder do not have, so any other one is `unsupported names`, also a name that is right.
 [The reader](wire.md) says the same about a module with such a name.
 
+## Owned memory
+
+Where the specification leaves a choice, the tool takes these:
+
+- A place names an item of its own list by name or number, also one further on. So
+  `(%s: state[%p: 0..8 r], %p: ptr)` is fine. In a block it can also name a value in front.
+- A result of a function or an import can have a name for the types beside it, as in
+  `(%p: ptr(8), own(%p, 8, alloc))`. Each outcome has its own names. They get lost, since a
+  module has no place for them. A number has to be that of the result.
+- `in(%n)` stands in results alone. `n` is the name of an input of the function, or its
+  number if it has none.
+- Neither a `type` line nor a function type has names inside, only numbers.
+- `own` and `state` without a list stand in the inputs of a block and nowhere else.
+- The grants of a state can have any order. Two `type` lines whose states only differ in
+  that are the same type, which is `T7`.
+- A `#k` for several outcomes stands right behind an arrow, without parentheses.
+- The edges of an `invoke` have the numbers of the outcomes, from 0 on, without a gap.
+
 ## Answers
 
 A refusal is one line with status 1, and nothing else is written. `T5@58` is code 5 at byte 58
@@ -77,11 +97,11 @@ of the text, which counts from 0.
 | `T7` | A second definition, or a second line for one type |
 | `T8` | Nothing defines this up to here, or nowhere in the case of a function |
 | `T9` | No type of the module is that of this `type` line |
-| `T10` | Something in the wrong order, start data outside of the memory, or a module without exports or functions |
+| `T10` | Something in the wrong order, an edge of `invoke` with another number than its outcome, start data outside of the memory, or a module without exports or functions |
 | `T11` | A string that does not end in its line, with a wrong escape, or empty start data |
 | `T12` | A call gives another number of results than names stand in front of it |
-| `T13` | An import against [the rules](imports.md), or an import as an export |
-| `T14` | More than 128 inputs or results, or more than 1,024 cases |
+| `T13` | An import against [the rules](imports.md), an import as an export, or an owner that ends with a function that is no import |
+| `T14` | More than 128 inputs, results, outcomes or grants, or more than 1,024 cases |
 
 A text with a fault can also have bytes for `T1` or a character for `T2` further on. Then
 the line says that instead. An [escape](../.x/spec/wire-v2-text.md#3-literals) in start data
@@ -97,16 +117,17 @@ These are no verdicts about a text:
 
 | Answer | Reason |
 | --- | --- |
-| `unsupported profile` | Owned memory or trees |
+| `unsupported profile` | Trees, or shared grants and other parts of F3 on owned memory |
 | `unsupported feature` | A feature in `cpu` or `!need` that the graph does not have |
 | `unsupported import`, `unsupported export` | A form that Wire v1 does not have either |
 | `unsupported names` | See above |
-| `unsupported size` | A module beyond the [limits of the graph](README.md#refusals), a text of more than 10 MiB, more than 65,535 names or 1 MiB of them, 200,000 definitions with one, 1,024 bytes in one, 4,096 digits in a number, or too much work in all |
+| `unsupported size` | A module beyond the [limits of the graph](README.md#refusals), a text of more than 10 MiB, more than 65,535 names or 1 MiB of them, 200,000 definitions with one, 1,024 bytes in one, 4,096 digits in a number, 128 KiB for the grants in one list, 4,096 places in one, or too much work in all |
 
 The [cost](asm_cost.lyr) of a text is known before the tool writes its first byte, and it
 leaves enough of the budget for the output. A module of 4 MiB as text takes half of it.
 Names that want the same slot of a table count for each other, so a few hundred of them can
-be too much. Behind 10 MiB, after too much work, or when the code of the graph is full, the
+be too much. The module then gets as much work as `verify` has for one, so what this tool
+writes is never too large to be checked. Behind 10 MiB, after too much work, or when the code of the graph is full, the
 tool stops at once. It then has not looked at the rest for `T1` and `T2`.
 
 [Suite 2](../../tests/compiler/coda/wire/README.md#the-text) has the cases.

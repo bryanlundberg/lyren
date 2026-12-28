@@ -1,6 +1,4 @@
-// The operands and instructions of `.coda`. Their cells are those of the loader of
-// `.cw`: a literal goes to the end of the code as soon as it is read, and the
-// instruction waits until it has all of them, see wire_cells.lyr.
+// The instructions of `.coda`. asm_operands.lyr has their operands.
 let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
 let env.s0.mem.(bytes, put)
@@ -18,6 +16,8 @@ let env.package.graph.notation
 
 let env.package.graph.orders
 
+let env.package.graph.owned_code
+
 let env.package.graph.wire_cells
 
 let env.package.graph.wire_places
@@ -30,6 +30,12 @@ let env.package.graph.asm_names
 
 let env.package.graph.asm_numbers
 
+let env.package.graph.asm_operands.(arguments, listed, literal_word, operand)
+
+let env.package.graph.asm_operands.(waiting_operand)
+
+let env.package.graph.asm_owned
+
 let env.package.graph.asm_places
 
 let env.package.graph.asm_text
@@ -38,99 +44,6 @@ let env.package.graph.asm_types
 
 let env.package.graph.asm_words
 
-// Read the name of a function behind its sign, and return its number in the graph. The
-// first place of each name is kept for a refusal of one that no function has.
-let {pub} function_name : bytes -> u32 :=
-  | b -> (
-    let at    := asm_text.position b;
-    let _     := asm_text.take b 64;
-    let _     := asm_text.word b;
-    let _     := lookup_cost b |> asm_text.charge b;
-    let _     := names.has_room b |> asm_text.must_fit b;
-    let known := names.count  b;
-    let n     := names.intern b;
-    let _     := match n < known with
-      | true  -> 0
-      | false -> cells.store4 b (asm_places.mentions + 4 * n) at;
-    n
-  )
-
-// Up to three walks go over the names in front of that one.
-let lookup_cost : bytes -> u32 :=
-  | b -> 2 * names.passed b * (cells.load b places.string_size + 1)
-
-// Read an operand of function k and return the number of its value in the graph.
-let {pub} operand : bytes -> u32 -> u32 :=
-  | b k -> (
-    let x := asm_text.here b;
-    match x with
-      | 37 -> (
-        let at   := asm_text.position b;
-        let _    := asm_text.next     b;
-        let name := asm_names.id      b;
-        let v    := cells.load4 b wire_places.wire_values;
-        asm_names.value b k name v at |> wire_cells.in_graph b
-      )
-      | _ when x - 97 < 26 -> (
-        let at := asm_text.position b;
-        let _  := asm_text.word     b;
-        literal_word b at
-      )
-      | _ -> (
-        let (type, low, high) := asm_numbers.literal b;
-        wire_cells.constant b type low high
-      )
-  )
-
-// A literal that begins with a word, which was read already: the bits of a float or a
-// vector.
-let literal_word : bytes -> u32 -> u32 :=
-  | b at -> (
-    let type := asm_words.must_find b notation.first_type 5 at;
-    match type with
-      | _ when type = words.vector -> asm_lanes.literal b
-      | _ -> (
-        let _ := asm_text.must b (1 < type) asm_text.bad_word at;
-        let (_, low, high) := asm_numbers.bits b type;
-        wire_cells.constant b type low high
-      )
-  )
-
-let waiting_operand : bytes -> u32 -> u32 :=
-  | b k -> operand b k |> wire_cells.put_cell b
-
-// Read operands in parentheses, and let them wait behind their count.
-let {pub} arguments : bytes -> u32 -> u32 :=
-  | b k -> (
-    let place := cells.load4 b wire_places.waiting_end;
-    let _     := wire_cells.put_cell b 0;
-    let n     := match asm_text.mark b 40 with
-      | 41 -> 0
-      | _  -> operands_from b k 0;
-    let _ := asm_text.take b 41;
-    cells.store b place n
-  )
-
-// The same without parentheses, where at least one stands.
-let {pub} open_list : bytes -> u32 -> u32 :=
-  | b k -> (
-    let place := cells.load4 b wire_places.waiting_end;
-    let _     := wire_cells.put_cell b 0;
-    operands_from b k 0 |> cells.store b place
-  )
-
-let operands_from : bytes -> u32 -> u32 -> u32 :=
-  | b k n -> (
-    let _ := asm_text.position b |> asm_types.bounded b n;
-    let _ := waiting_operand b k;
-    match asm_text.spaces b with
-      | 44 -> (
-        let _ := asm_text.mark b 44;
-        operands_from b k (n + 1)
-      )
-      | _  -> n + 1
-  )
-
 // Read an instruction with its results in front, and let the function have their names.
 let {pub} instruction : bytes -> u32 -> u32 :=
   | b k -> (
@@ -138,9 +51,17 @@ let {pub} instruction : bytes -> u32 -> u32 :=
     let n  := match asm_text.here b with
       | 37 -> binders b 0
       | _  -> 0;
-    let given := computed b k n at;
-    let _     := asm_text.must b (given = n) asm_text.results at;
-    let _     := wire_cells.finish_instruction b;
+    computed b k n at |> settled b k n at
+  )
+
+// The same without results, whose first word was read already.
+let {pub} worded : bytes -> u32 -> u32 -> u32 :=
+  | b k at -> behind_word b k at |> settled b k 0 at
+
+let settled : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b k n at given -> (
+    let _ := asm_text.must b (given = n) asm_text.results at;
+    let _ := wire_cells.finish_instruction b;
     define_from b k 0 n
   )
 
@@ -193,7 +114,7 @@ let computed : bytes -> u32 -> u32 -> u32 -> u32 :=
       let _ := asm_text.next   b;
       let _ := asm_text.spaces b;
       let _ := wire_cells.put_cell b words.making;
-      let _ := function_name b |> wire_cells.put_cell b;
+      let _ := asm_names.function_name b |> wire_cells.put_cell b;
       let _ := wire_cells.put_cell b 0;
       1
     )
@@ -209,19 +130,23 @@ let starts_with_word : bytes -> u32 -> u32 :=
     | true  -> (
       let at := asm_text.position b;
       let _  := asm_text.word     b;
-      match asm_text.here b with
-        | 35 -> literal_word b at |> infix b k
-        | _  -> match asm_words.find b (notation.first_type + words.vector) 1 with
-          | 0 -> literal_word b at |> infix b k
-          | _ -> named b k at
+      behind_word b k at
     )
+
+// The word was read already and began at an offset.
+let behind_word : bytes -> u32 -> u32 -> u32 :=
+  | b k at -> match asm_text.here b with
+    | 35 -> literal_word b at |> infix b k
+    | _  -> match asm_words.find b (notation.first_type + words.vector) 1 with
+      | 0 -> literal_word b at |> infix b k
+      | _ -> named b k at
 
 // A call gives as many results as the first one of the same function, or as that has if
 // it stands further up.
 let call : bytes -> u32 -> u32 -> u32 -> u32 :=
   | b k n at -> (
     let _ := wire_cells.put_cell b 21;
-    let f := function_name b;
+    let f := asm_names.function_name b;
     let _ := expect_results b f n at;
     let _ := wire_cells.put_cell b f;
     let _ := arguments b k;
@@ -270,26 +195,6 @@ let {pub} through : bytes -> u32 -> u32 -> u32 -> u32 :=
     let _ := cells.store4 b asm_places.has_through 1;
     n
   )
-
-// Operands behind the word or the sign of an operation. Bit i of `brackets` says that
-// one is an address.
-let listed : bytes -> u32 -> u32 -> u32 -> u32 :=
-  | b k left brackets -> match left with
-    | 0 -> 0
-    | _ -> (
-      let _ := match brackets % 2 with
-        | 0 -> waiting_operand b k
-        | _ -> (
-          let _ := asm_text.mark b 91;
-          let _ := waiting_operand b k;
-          let _ := asm_text.spaces b;
-          asm_text.take b 93
-        );
-      let _ := match left with
-        | 1 -> 0
-        | _ -> asm_text.mark b 44;
-      listed b k (left - 1) (brackets / 2)
-    )
 
 let prefixed : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | b k cell op brackets -> (
@@ -418,7 +323,7 @@ let named : bytes -> u32 -> u32 -> u32 :=
         let _ := put (b, places.threads, 1);
         let _ := wire_cells.put_cell b op;
         let _ := asm_text.spaces b;
-        let _ := function_name b |> wire_cells.put_cell b;
+        let _ := asm_names.function_name b |> wire_cells.put_cell b;
         let _ := arguments b k;
         1
       )
@@ -437,7 +342,7 @@ let named : bytes -> u32 -> u32 -> u32 :=
         let _ := asm_lanes.question b;
         1
       )
-      | words.formless -> asm_text.refuse b asm_text.bad_word at
+      | words.formless -> asm_owned.instruction b k op
   )
 
 // The operation of the word that was read last.
@@ -457,10 +362,18 @@ let operation : bytes -> u32 -> u32 :=
 let parking_word : bytes -> u32 -> u32 :=
   | b at -> (
     let k := asm_words.find b notation.wait_word 2;
+    match k < asm_words.none with
+      | true  -> words.wait + k
+      | false -> owned_word b at
+  )
+
+let owned_word : bytes -> u32 -> u32 :=
+  | b at -> (
+    let k := asm_words.find b notation.first_owned 12;
     let _ := match k < asm_words.none with
       | true  -> 0
       | false -> foreign b at;
-    words.wait + k
+    owned_code.first + k
   )
 
 // The number of a lane stands behind the vector that has it, and belongs to the cell of
@@ -496,11 +409,9 @@ let on_vectors : bytes -> u32 -> u32 -> u32 :=
   )
 
 // Instructions that the format has and the graph does not.
-let of_memory := "slot free off addr ld st cpy_at fill_at cpy_in cpy_out "
+let of_owners := "ald_at ast_at armw_at acas_at share unshare "
 
-let of_owners := "split merge ald_at ast_at armw_at acas_at share unshare invoke "
-
-let of_trees  := "empty pack null some unpack if_some alloc "
+let of_trees  := "empty pack null some unpack if_some "
 
 let foreign : bytes -> u32 -> u32 :=
   | b at -> match is_foreign b with
@@ -509,8 +420,7 @@ let foreign : bytes -> u32 -> u32 :=
 
 let is_foreign : bytes -> bool :=
   | b ->
-    asm_words.is_among b of_memory
-      |> or (asm_words.is_among b of_owners)
+    asm_words.is_among b of_owners
       |> or (asm_words.is_among b of_trees)
       |> or (asm_words.is_among b "vld vst ")
 

@@ -26,9 +26,11 @@ arguments, so the request is part of the input. Another line that begins with `a
 | --- | --- |
 | [dis_main.lyr](dis_main.lyr) | The request, the checks and the two passes |
 | [dis.lyr](dis.lyr) | The module, its data, exports, functions and blocks |
-| [dis_code.lyr](dis_code.lyr) | Instructions and endings |
+| [dis_code.lyr](dis_code.lyr), [dis_owned.lyr](dis_owned.lyr) | Instructions and endings, without and with owned memory |
+| [dis_lists.lyr](dis_lists.lyr) | Operands, their lists and edges |
 | [dis_imports.lyr](dis_imports.lyr) | The `imp` lines |
-| [dis_types.lyr](dis_types.lyr) | The order of the types and the `type` lines |
+| [dis_types.lyr](dis_types.lyr) | The types and the `type` lines, in the order that [wire_entries.lyr](wire_entries.lyr) finds |
+| [dis_grants.lyr](dis_grants.lyr) | Pointers, owners and states |
 | [dis_names.lyr](dis_names.lyr) | The names of values and blocks |
 | [dis_numbers.lyr](dis_numbers.lyr) | Integer and float literals |
 | [dis_out.lyr](dis_out.lyr) | Output and its limit |
@@ -60,6 +62,19 @@ A reader of the text can rely on them.
 - A function that needs features has them in front of its `{`, as in
   `@wide(%0: v128) → i32 !need(x64.avx2) {`.
 
+## Owned memory
+
+- A `type` line has an alignment, an owner, a state or outcomes too, and the places in it
+  are numbers: `%0` is an item of the same list and `in(%0)` an input of the function. So a
+  function with outcomes ends in `→ #7`, and no result gets a name.
+- `ptr`, `own`, `state` and `state[]` are words. `ptr(1)` is printed as `ptr`.
+- In the inputs of a block, a type that names a value in front of the block stands where it
+  is used, since no line can have it. Its places have the names of the values:
+  `^1(%4: state[%0: 0..%3 × 8 rw])`.
+- The grants of a state stand in the order of the module, see
+  [its grants](../.x/spec/wire-v2-records.md#types-and-grants). Two equal ones are one.
+- An `imp` line has its outcomes in place, since they stand beside `choose`.
+
 ## Modules of Wire v1
 
 The text has no `const`, so each use of a constant is a literal, and a constant that
@@ -78,7 +93,7 @@ The tool prints nothing else then. It adds these:
 | --- | --- |
 | `unsupported profile` | A profile that the reader does not take |
 | `unsupported request` | See above |
-| `unsupported size` | More work than the [limit](#the-limit) allows |
+| `unsupported size` | More work than the [limit](#the-limit) allows, or types that take more than 1.5 MiB in the module |
 
 The tool goes over a module once without output and then again with it, so this answer
 never follows a part of the text.

@@ -5,7 +5,8 @@
 
 Status: approved ([ADR-084](decisions.md#adr-084)), partly implemented.
 [`coda_dis`](../../graph/dis.md) prints this notation and
-[`coda_asm`](../../graph/asm.md) reads it, both without owned memory, trees and vectors.
+[`coda_asm`](../../graph/asm.md) reads it, both without trees and without F3 on owned
+memory.
 
 `.coda` is the lossless, 1:1 human-readable surface notation for
 [Wire v2 `.cw`](wire-v2-binary.md). It aligns with Lyren's Unicode-first symbol

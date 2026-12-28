@@ -1,4 +1,4 @@
-// The names of values and blocks in `.coda`. Each spelling stands once for the whole
+// The names of values, blocks and functions in `.coda`. Each spelling stands once for the whole
 // module, with what it names in the function at hand. A mark says which function that
 // was, so nothing of a function outlives it. A row has sixteen bytes:
 //
@@ -12,6 +12,8 @@ let env.s0.mem.(bytes, get, put)
 let env.package.graph.places
 
 let env.package.graph.cells
+
+let env.package.graph.names
 
 let env.package.graph.asm_places
 
@@ -50,6 +52,34 @@ let {pub} id : bytes -> u32 :=
         2 * (probe b start (hash * 2654435769)) + 1
       )
   )
+
+// Read what stands behind `%` in front of a result or in its type. That is no value, so it
+// gets no row. It returns twice its number, or twice the place of its letters plus one, and
+// they stay until `forget`.
+let {pub} result_id : bytes -> u32 :=
+  | b -> (
+    let x := asm_text.here b;
+    match x with
+      | _ when x - 48 < 10 -> 2 * asm_numbers.index b
+      | _ -> (
+        let start := cells.load4 b asm_places.letters_end;
+        let _     := match starts_name b x with
+          | true  -> 0
+          | false -> asm_text.refuse_here b;
+        let _ := letters_from b start start 0;
+        let _ := cells.store4 b asm_places.letters_end (end_of b start + 1);
+        2 * start + 1
+      )
+  )
+
+let {pub} is_same_result : bytes -> u32 -> u32 -> bool :=
+  | b one other -> match one % 2 + other % 2 with
+    | 2 -> cells.is_same b (one / 2) (other / 2)
+    | _ -> one = other
+
+// Forget all letters behind a place that `letters_end` had.
+let {pub} forget : bytes -> u32 -> u32 :=
+  | b before -> cells.store4 b asm_places.letters_end before
 
 let starts_name : bytes -> u32 -> bool :=
   | b x -> match x with
@@ -219,3 +249,24 @@ let find : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
         | false -> 0;
       cells.load b (to + 2)
     )
+
+// Read the name of a function behind its sign, and return its number in the graph. The
+// first place of each name is kept for a refusal of one that no function has.
+let {pub} function_name : bytes -> u32 :=
+  | b -> (
+    let at    := asm_text.position b;
+    let _     := asm_text.take b 64;
+    let _     := asm_text.word b;
+    let _     := lookup_cost b |> asm_text.charge b;
+    let _     := names.has_room b |> asm_text.must_fit b;
+    let known := names.count  b;
+    let n     := names.intern b;
+    let _     := match n < known with
+      | true  -> 0
+      | false -> cells.store4 b (asm_places.mentions + 4 * n) at;
+    n
+  )
+
+// Up to three walks go over the names in front of that one.
+let lookup_cost : bytes -> u32 :=
+  | b -> 2 * names.passed b * (cells.load b places.string_size + 1)

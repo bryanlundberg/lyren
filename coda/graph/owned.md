@@ -8,8 +8,9 @@
 It holds them to the rules of the [graph](README.md#refusals), to those below and to the
 [rules of ownership](../.x/spec/memory.md). A fault gets its `P`, `G` or `F` code.
 [`convert`](wire.md#the-way-back) does the same and then writes the module in the other
-format. Every other tool still answers `unsupported profile` at the end of a module with
-F2. That is no verdict.
+format, and [`coda_dis`](dis.md#owned-memory) and [`coda_asm`](asm.md#owned-memory) print
+and read its text. Every other tool still answers `unsupported profile` at the end of a
+module with F2. That is no verdict.
 
 ## Rules of the graph
 

@@ -17,6 +17,12 @@ let env.package.graph.names
 
 let env.package.graph.notation
 
+let env.package.graph.owned_code
+
+let env.package.graph.owned_text
+
+let env.package.graph.owned_types
+
 let env.package.graph.parts.(append)
 
 let env.package.graph.signatures
@@ -27,11 +33,17 @@ let env.package.graph.wire_places
 
 let env.package.graph.asm_code
 
+let env.package.graph.asm_grants
+
 let env.package.graph.asm_lanes
 
 let env.package.graph.asm_names
 
 let env.package.graph.asm_numbers
+
+let env.package.graph.asm_operands
+
+let env.package.graph.asm_owned
 
 let env.package.graph.asm_places
 
@@ -48,13 +60,13 @@ let most_cases := 1024
 let {pub} function : bytes -> u32 -> u32 :=
   | b k -> (
     let at        := asm_text.position b;
-    let f         := asm_code.function_name b;
+    let f         := asm_names.function_name b;
     let _         := asm_text.must_not b (names.is_declared b f) asm_text.twice at;
     let start     := cells.load4 b places.code_end;
     let _         := names.declare b f start;
-    let taken     := inputs b;
-    let _         := asm_text.arrow    b;
-    let given     := asm_types.results b;
+    let taken     := inputs b k asm_grants.of_function;
+    let _         := asm_text.arrow b;
+    let given     := asm_types.results b taken;
     let _         := append b f;
     let _         := copy_list b given;
     let _         := cells.load b given |> signatures.note_results b;
@@ -74,6 +86,7 @@ let {pub} function : bytes -> u32 -> u32 :=
     let _      := connect b k 0 count;
     let length := cells.load4 b places.code_end - start;
     let _      := asm_text.must_fit b (length < places.function_room + 1);
+    let _      := owned_types.must_stand_apart b;
     asm_text.line b
   )
 
@@ -90,24 +103,26 @@ let copy : bytes -> u32 -> u32 -> u32 :=
 
 // Read the inputs into tables, since the results stand in front of them in the cells.
 // Return how many there are.
-let inputs : bytes -> u32 :=
-  | b -> (
+let inputs : bytes -> u32 -> u32 -> u32 :=
+  | b k where -> (
+    let (types, waiting) := asm_grants.begin b;
     let n := match asm_text.mark b 40 with
       | 41 -> 0
-      | _  -> inputs_from b 0;
+      | _  -> inputs_from b 0 where;
     let _ := asm_text.take b 41;
+    let _ := asm_grants.settle b types waiting k where n;
     n
   )
 
-let inputs_from : bytes -> u32 -> u32 :=
-  | b n -> (
+let inputs_from : bytes -> u32 -> u32 -> u32 :=
+  | b n where -> (
     let _ := asm_code.read_binder b n;
     let _ := asm_text.mark b 58;
-    let _ := asm_types.value b |> cells.store b (asm_places.binder_types + 2 * n);
+    let _ := asm_types.item b (asm_places.binder_types + 2 * n) where;
     match asm_text.spaces b with
       | 44 -> (
         let _ := asm_text.mark b 44;
-        inputs_from b (n + 1)
+        inputs_from b (n + 1) where
       )
       | _  -> n + 1
   )
@@ -165,7 +180,7 @@ let label : bytes -> u32 -> u32 -> u32 :=
       | _ -> (
         let _     := wire_cells.begin_block b;
         let taken := match asm_text.spaces b with
-          | 40 -> inputs b
+          | 40 -> inputs b k asm_grants.of_block
           | _  -> 0;
         let _ := append b taken;
         let _ := copy b asm_places.binder_types (asm_places.binder_types + 2 * taken);
@@ -192,8 +207,25 @@ let body : bytes -> u32 -> u32 -> u32 :=
       | 61   -> tail b k n
       | 8869 -> trap b n
       | 33   -> trap b n
+      | 97   -> word b k n
+      | 105  -> word b k n
       | _    -> (
         let _ := asm_code.instruction b k;
+        let _ := asm_text.line b;
+        body b k n
+      )
+  )
+
+// An `alloc` or an `invoke` is an ending too, but other words can begin like them.
+let word : bytes -> u32 -> u32 -> u32 :=
+  | b k n -> (
+    let at := asm_text.position b;
+    let _  := asm_text.word     b;
+    match asm_words.find b notation.alloc_word 2 with
+      | 0 -> allocate b k n
+      | 1 -> invoke b k n
+      | _ -> (
+        let _ := asm_code.worded b k at;
         let _ := asm_text.line b;
         body b k n
       )
@@ -211,12 +243,18 @@ let finish : bytes -> u32 -> u32 :=
 let return : bytes -> u32 -> u32 -> u32 :=
   | b k n -> (
     let _ := asm_text.back b;
-    let _ := wire_cells.put_cell b 22;
+    let _ := match asm_text.here b with
+      | 35 -> (
+        let _ := owned_text.note b;
+        let _ := asm_text.take b 35;
+        let _ := wire_cells.put_cell b owned_code.return_as;
+        let _ := asm_numbers.index b |> wire_cells.put_index b;
+        asm_text.spaces b
+      )
+      | _  -> wire_cells.put_cell b 22;
     let _ := match asm_text.is_at_end b with
       | true  -> wire_cells.put_cell b 0
-      | false -> match asm_text.here b with
-        | 35 -> asm_text.unsupported b "unsupported profile"
-        | _  -> asm_code.open_list   b k;
+      | false -> asm_operands.open_list b k;
     finish b n
   )
 
@@ -234,8 +272,8 @@ let tail : bytes -> u32 -> u32 -> u32 :=
       | 40 -> asm_code.through b k 64 0
       | _  -> (
         let _ := wire_cells.put_cell b 25;
-        let _ := asm_code.function_name b |> wire_cells.put_cell b;
-        asm_code.arguments b k
+        let _ := asm_names.function_name b |> wire_cells.put_cell b;
+        asm_operands.arguments b k
       );
     finish b n
   )
@@ -245,6 +283,73 @@ let trap : bytes -> u32 -> u32 :=
     let _ := asm_text.trap b;
     let _ := wire_cells.put_cell b 26;
     finish b n
+  )
+
+let allocate : bytes -> u32 -> u32 -> u32 :=
+  | b k n -> (
+    let _ := owned_text.note b;
+    let _ := wire_cells.put_cell b owned_code.allocate;
+    let _ := asm_text.spaces b;
+    let _ := asm_operands.waiting_operand b k;
+    let _ := asm_owned.alignment b;
+    let _ := asm_text.mark b 44;
+    let _ := asm_operands.waiting_operand b k;
+    let _ := asm_text.mark b 123;
+    let _ := called_edge b k notation.ok_word;
+    let _ := asm_text.mark b 44;
+    let _ := called_edge b k notation.err_word;
+    let _ := asm_text.spaces b;
+    let _ := asm_text.take b 125;
+    finish b n
+  )
+
+let called_edge : bytes -> u32 -> u32 -> u32 :=
+  | b k name -> (
+    let _ := asm_words.one_of b name 1;
+    let _ := asm_text.arm b;
+    edge b k
+  )
+
+// Each outcome has an edge, in the order of their numbers. The cells of all but the last
+// have a word in front, so the last one moves over its own.
+let invoke : bytes -> u32 -> u32 -> u32 :=
+  | b k n -> (
+    let _ := owned_text.note b;
+    let _ := match asm_text.spaces b with
+      | 40 -> asm_code.through b k owned_code.invoke_ref 0
+      | _  -> (
+        let _ := wire_cells.put_cell b owned_code.invoke;
+        let _ := asm_names.function_name b |> wire_cells.put_cell b;
+        asm_operands.arguments b k
+      );
+    let _     := asm_text.mark b 123;
+    let place := cells.load4 b wire_places.waiting_end;
+    let _     := wire_cells.put_cell b 0;
+    let _     := invoked b k 0 |> cells.store b place;
+    let _     := asm_text.take b 125;
+    finish b n
+  )
+
+let invoked : bytes -> u32 -> u32 -> u32 :=
+  | b k i -> (
+    let at   := asm_text.position b;
+    let _    := asm_types.bounded b i at;
+    let _    := asm_text.must b (asm_numbers.index b = i) asm_text.bad_order at;
+    let _    := asm_text.arm b;
+    let from := cells.load4 b wire_places.waiting_end;
+    let _    := wire_cells.put_word b 0;
+    let _    := edge b k;
+    match asm_text.spaces b with
+      | 44 -> (
+        let _ := asm_text.mark b 44;
+        invoked b k (i + 1)
+      )
+      | _  -> (
+        let stop := cells.load4 b wire_places.waiting_end;
+        let _    := cells.copy b (from + 4) stop from
+          |> cells.store4 b wire_places.waiting_end;
+        i + 1
+      )
   )
 
 // A block and what it gets, which can be nothing without parentheses.
@@ -259,7 +364,7 @@ let edge : bytes -> u32 -> u32 :=
     let _  := cells.store4 b asm_places.edge_count (i + 1);
     let _  := wire_cells.put_cell b i;
     match asm_text.spaces b with
-      | 40 -> asm_code.arguments b k
+      | 40 -> asm_operands.arguments b k
       | _  -> wire_cells.put_cell b 0
   )
 
@@ -267,7 +372,7 @@ let switch : bytes -> u32 -> u32 -> u32 :=
   | b k n -> (
     let _     := asm_text.mark b 63;
     let _     := wire_cells.put_cell b 24;
-    let _     := asm_code.operand b k |> wire_cells.put_cell b;
+    let _     := asm_operands.operand b k |> wire_cells.put_cell b;
     let _     := asm_text.mark b 123;
     let place := cells.load4 b wire_places.waiting_end;
     let _     := wire_cells.put_cell b 0;

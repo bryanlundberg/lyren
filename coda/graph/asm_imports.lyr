@@ -11,15 +11,25 @@ let env.package.graph.boundary
 
 let env.package.graph.names
 
+let env.package.graph.code
+
+let env.package.graph.owned_text
+
+let env.package.graph.owned_types
+
 let env.package.graph.notation
 
 let env.package.graph.parts.(append)
 
 let env.package.graph.words
 
-let env.package.graph.asm_code
+let env.package.graph.asm_grants
+
+let env.package.graph.asm_names
 
 let env.package.graph.asm_numbers
+
+let env.package.graph.asm_places
 
 let env.package.graph.asm_strings
 
@@ -33,7 +43,7 @@ let env.package.graph.asm_words
 let {pub} line : bytes -> u32 :=
   | b -> (
     let at    := asm_text.position b;
-    let n     := asm_code.function_name b;
+    let n     := asm_names.function_name b;
     let _     := asm_text.must_not b (names.is_declared b n) asm_text.twice at;
     let _     := cells.load4 b places.code_end |> names.declare b n;
     let _     := asm_text.mark b 61;
@@ -43,16 +53,20 @@ let {pub} line : bytes -> u32 :=
     let args  := asm_text.position b;
     let count := inputs b;
     let _ := asm_text.must b (boundary.has_lengths b 0 count) asm_text.bad_import args;
-    let _ := asm_text.arrow b;
-    let given := result b;
-    let _     := boundary.give_only b given;
-    let fits  := boundary.fits_call b count given;
-    let _     := asm_text.must b fits asm_text.bad_import from;
-    let _     := asm_text.spaces b;
-    let reach := its_reach b;
-    let stack := its_stack b;
-    let _     := boundary.place b n count given 0 reach stack;
-    let _     := pour b boundary.from stop;
+    let _ := asm_text.arrow    b;
+    let words_at := asm_text.position b;
+    let _        := cells.store4 b asm_places.input_count asm_places.unnamed;
+    let last     := cells.load4 b asm_places.letters_end;
+    let (first, other, several) := results b;
+    let _      := asm_names.forget b last;
+    let choice := its_choice b;
+    let given  := chosen b choice first other several words_at;
+    let fits   := boundary.fits_call b count given;
+    let _      := asm_text.must b fits asm_text.bad_import from;
+    let reach  := its_reach b;
+    let stack  := its_stack b;
+    let _      := boundary.place b n count given choice reach stack;
+    let _      := pour b boundary.from stop;
     let _ := cells.load b places.import_count + 1 |> cells.store b places.import_count;
     cells.load4 b places.code_end |> cells.store4 b places.functions
   )
@@ -103,10 +117,12 @@ let service : bytes -> u32 :=
   | b -> (
     let at := asm_text.position b;
     let _  := asm_text.word     b;
-    let _  := match asm_words.is_among b "environment_size environment_copy " with
-      | true  -> asm_text.unsupported b "unsupported import"
-      | false -> 0;
-    words.argc + asm_words.must_find b notation.argc_word 4 at
+    let n  := asm_words.find b notation.argc_word 4;
+    match n < asm_words.none with
+      | true  -> words.argc + n
+      | false -> match asm_words.is_among b "environment_size environment_copy " with
+        | true  -> asm_text.unsupported b "unsupported import"
+        | false -> asm_text.refuse b asm_text.bad_word at
   )
 
 // Read a string as a list of letters, and return the place behind it. A symbol has to
@@ -144,10 +160,12 @@ let must_be : bytes -> boundary.spelling -> u32 -> bool -> u32 :=
 
 let inputs : bytes -> u32 :=
   | b -> (
+    let (types, waiting) := asm_grants.begin b;
     let n := match asm_text.mark b 40 with
       | 41 -> 0
       | _  -> inputs_from b 0;
     let _ := asm_text.take b 41;
+    let _ := asm_grants.settle b types waiting 0 asm_grants.of_signature n;
     n
   )
 
@@ -165,32 +183,53 @@ let inputs_from : bytes -> u32 -> u32 :=
   )
 
 let input : bytes -> u32 -> u32 :=
-  | b n -> (
-    let at   := asm_text.position    b;
-    let _    := asm_text.dotted_word b;
-    let kind := asm_words.find b notation.flat_read 3;
-    match kind with
-      | 0 -> range b n words.r
-      | 1 -> range b n words.rw
-      | 2 -> hidden b n
-      | _ -> (
-        let word := scalar b at;
-        match words.is_narrow word with
-          | true  -> boundary.input b n word 0
-          | false -> boundary.input b n word (word - words.first_type)
-      )
+  | b n -> match asm_text.here b with
+    | 35 -> (
+      let (word, type) := bound b;
+      boundary.input b n word type
+    )
+    | _  -> (
+      let at   := asm_text.position    b;
+      let _    := asm_text.dotted_word b;
+      let kind := asm_words.find b notation.flat_read 3;
+      match kind with
+        | 0 -> range b n words.r
+        | 1 -> range b n words.rw
+        | 2 -> hidden b n
+        | _ -> (
+          let word := item b (boundary.types + 2 * n) asm_grants.of_signature at;
+          cells.store b (boundary.row n) word
+        )
+    )
+
+// The type of a line further up, which has to be one of owned memory, behind its word in the
+// graph.
+let bound : bytes -> (u32, u32) :=
+  | b -> (
+    let at     := asm_text.position b;
+    let type   := asm_types.bound   b;
+    let family := owned_types.family b type - owned_types.pointer;
+    let _      := asm_text.must b (family < 3) asm_text.bad_word at;
+    (words.ptr + family, type)
   )
 
-// The type of a value or a narrower number of foreign code, by its word in the graph.
-let scalar : bytes -> u32 -> u32 :=
-  | b at -> (
-    let type := asm_words.find b notation.first_type 4;
+// Read the type of an input or a result behind its first word into a cell, and return the
+// word in the graph. A number of foreign code can be narrower than its type.
+let item : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b to where at -> (
+    let owned := asm_words.find b notation.ptr_word   3;
+    let type  := asm_words.find b notation.first_type 4;
     match type with
-      | _ when type < 4 -> words.first_type + type
+      | _ when owned < 3 -> (
+        let _ := asm_grants.written b owned where to at;
+        words.ptr + owned
+      )
+      | _ when type < 4  -> (
+        let _ := cells.store b to type;
+        words.first_type + type
+      )
       | _ -> (
-        let _ := match asm_words.is_among b "ptr own state " with
-          | true  -> asm_text.unsupported b "unsupported profile"
-          | false -> 0;
+        let _ := cells.store b to 0;
         words.first_narrow + asm_words.must_find b notation.first_narrow 4 at
       )
   )
@@ -236,46 +275,181 @@ let range : bytes -> u32 -> u32 -> u32 :=
     asm_text.take b 93
   )
 
-// Return the word for the only result, or 0. Another list behind a bar is an outcome,
-// which only owned memory has.
-let result : bytes -> u32 :=
+// Read the results into the tables of boundary.lyr. Return the word for what foreign code
+// gives in the first list, or 0, that in a second outcome, and whether there is one.
+let results : bytes -> (u32, u32, bool) :=
+  | b -> match asm_text.here b with
+    | 40 -> (
+      let first := outcome b (boundary.several + 4);
+      match asm_text.spaces b with
+        | 124 -> (
+          let _     := asm_text.mark b 124;
+          let other := boundary.second b |> outcome b;
+          let _     := match asm_text.spaces b with
+            | 124 -> asm_text.refuse_here b
+            | _   -> 0;
+          (first, other, true)
+        )
+        | _   -> (
+          let _ := alone b (boundary.several + 4);
+          (first, 0, false)
+        )
+    )
+    | 35 -> (
+      let at    := asm_text.position b;
+      let type  := asm_types.bound   b;
+      let place := owned_types.outcomes b type;
+      match place with
+        | 0 -> (
+          let family := owned_types.family b type - owned_types.pointer;
+          let _      := asm_text.must b (family < 3) asm_text.bad_word at;
+          let _      := cells.store b boundary.results 1;
+          let _      := cells.store b (boundary.results + 2) type;
+          (boundary.given_by (words.ptr + family), 0, false)
+        )
+        | _ -> unfolded b place at
+    )
+    | _  -> (
+      let given := outcome_of_one b;
+      (given, 0, false)
+    )
+
+// The first list is the only one, so it goes where the results of an import are.
+let alone : bytes -> u32 -> u32 :=
+  | b list ->
+    cells.copy b list (list + 2 + 2 * cells.load b list) boundary.results
+
+// The two lists of a type with outcomes.
+let unfolded : bytes -> u32 -> u32 -> (u32, u32, bool) :=
+  | b place at -> (
+    let _     := asm_text.must b (cells.load b place = 2) asm_text.bad_import at;
+    let last  := code.after_list b (place + 2);
+    let stop  := code.after_list b last;
+    let _     := asm_text.must b (stop - place < 520) asm_text.bad_import at;
+    let _     := cells.copy b (place + 2) stop (boundary.several + 4);
+    let first := foreign_in b (place + 2) at;
+    let other := foreign_in b last at;
+    (first, other, true)
+  )
+
+let foreign_in : bytes -> u32 -> u32 -> u32 :=
+  | b list at -> foreign_from b (list + 2) (code.after_list b list) 0 at
+
+let foreign_from : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b from stop so_far at -> match from with
+    | _ when from = stop -> so_far
+    | _ -> (
+      let type := cells.load b from;
+      let word := match type < 4 with
+        | true  -> words.first_type + type
+        | false -> (
+          let family := owned_types.family b type - owned_types.pointer;
+          let _      := asm_text.must b (family < 3) asm_text.bad_import at;
+          boundary.given_by (words.ptr + family)
+        );
+      foreign_from b (from + 2) stop (only_one b so_far word at) at
+    )
+
+// Foreign code gives one result at most.
+let only_one : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b so_far word at -> match so_far with
+    | 0 -> word
+    | _ -> (
+      let _ := asm_text.must b (word = 0) asm_text.bad_import at;
+      so_far
+    )
+
+let outcome_of_one : bytes -> u32 :=
   | b -> (
-    let at := asm_text.position b;
-    match asm_text.here b with
-      | 40 -> (
-        let word := match asm_text.mark b 40 with
-          | 41 -> 0
-          | _  -> its_word b;
-        let _ := match asm_text.spaces b with
-          | 44 -> asm_text.refuse b asm_text.bad_import at
-          | _  -> asm_text.take b 41;
-        match asm_text.spaces b with
-          | 124 -> asm_text.unsupported b "unsupported profile"
-          | _   -> word
+    let (types, waiting) := asm_grants.begin b;
+    let given := result b boundary.results 0 0;
+    let _     := asm_grants.settle b types waiting 0 asm_grants.of_results 1;
+    let _     := cells.store b boundary.results 1;
+    given
+  )
+
+// Read a list in parentheses to a place.
+let outcome : bytes -> u32 -> u32 :=
+  | b list -> (
+    let (types, waiting) := asm_grants.begin b;
+    let _     := cells.store b list 0;
+    let given := match asm_text.mark b 40 with
+      | 41 -> 0
+      | _  -> results_from b list 0 0;
+    let _ := asm_text.take b 41;
+    let _ := cells.load b list
+      |> asm_grants.settle b types waiting 0 asm_grants.of_results;
+    given
+  )
+
+let results_from : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b list n so_far -> (
+    let _     := asm_text.position b |> asm_types.bounded b n;
+    let given := result b list n so_far;
+    let _     := cells.store b list (n + 1);
+    match asm_text.spaces b with
+      | 44 -> (
+        let _ := asm_text.mark b 44;
+        results_from b list (n + 1) given
       )
-      | _  -> its_word b
+      | _  -> given
   )
 
-let its_word : bytes -> u32 :=
-  | b -> (
-    let at := asm_text.position b;
-    let _  := asm_text.word     b;
-    scalar b at
+let result : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b list n so_far -> (
+    let to   := list + 2 + 2 * n;
+    let _    := asm_types.named b n asm_grants.of_results;
+    let at   := asm_text.position b;
+    let word := match asm_text.here b with
+      | 35 -> (
+        let (word, type) := bound b;
+        let _ := cells.store b to type;
+        word
+      )
+      | _  -> (
+        let _ := asm_text.word b;
+        item b to asm_grants.of_results at
+      );
+    only_one b so_far (boundary.given_by word) at
   )
 
-// Only outcomes have something to choose, so no word stands in front.
+// What says which outcome there is stands behind both of them.
+let its_choice : bytes -> u32 :=
+  | b -> match asm_text.spaces b with
+    | 99 -> (
+      let _ := asm_words.one_of b notation.choose_word 1;
+      let _ := asm_text.spaces b;
+      let n := asm_words.one_of b notation.first_choice 3;
+      let _ := asm_text.spaces b;
+      words.zero + n
+    )
+    | _  -> 0
+
+// Put the type of two outcomes together. Return the word for what foreign code gives.
+let chosen : bytes -> u32 -> u32 -> u32 -> bool -> u32 -> u32 :=
+  | b choice first other several at -> match several with
+    | false -> (
+      let _ := asm_text.must b (choice = 0) asm_text.bad_import at;
+      first
+    )
+    | true  -> (
+      let fits := boundary.can_choose b choice first other;
+      let _    := asm_text.must b fits asm_text.bad_import at;
+      let _    := owned_text.note b;
+      let type := boundary.several_size b |> owned_text.intern b boundary.several;
+      boundary.only_type b type first other
+    )
+
 let its_reach : bytes -> u32 :=
   | b -> (
     let _  := asm_text.take b 33;
     let at := asm_text.position b;
     let _  := asm_text.word     b;
-    match asm_words.is_among b "args " with
-      | true  -> words.args
-      | false -> match asm_words.is_among b "memory " with
-        | true  -> words.memory
-        | false -> match asm_words.is_among b "all " with
-          | true  -> words.all
-          | false -> asm_text.refuse b asm_text.bad_word at
+    match asm_words.find b notation.memory_word 1 with
+      | 0 -> words.memory
+      | _ -> match asm_words.must_find b notation.reach_words 2 at with
+        | 0 -> words.args
+        | _ -> words.all
   )
 
 // How many bytes of the stack the code takes, in brackets, or 0 without a word for it.
@@ -284,12 +458,12 @@ let its_stack : bytes -> u32 :=
     let _ := asm_text.spaces b;
     match asm_text.here b with
       | 33 -> (
-        let at := asm_text.position b;
-        let _  := asm_text.take b 33;
-        let _  := asm_text.word b;
-        let _  := asm_text.must b (asm_words.is_among b "stack ") asm_text.bad_word at;
-        let _  := asm_text.must b (boundary.has_stack b) asm_text.bad_import at;
-        let _  := asm_text.take b 40;
+        let at    := asm_text.position b;
+        let _     := asm_text.take b 33;
+        let _     := asm_text.word b;
+        let _     := asm_words.must_find b notation.stack_name 1 at;
+        let _     := asm_text.must b (boundary.has_stack b) asm_text.bad_import at;
+        let _     := asm_text.take b 40;
         let place := asm_text.position b;
         let n     := asm_numbers.word  b;
         let _     := asm_text.must b (0 < n) asm_text.bad_number place;

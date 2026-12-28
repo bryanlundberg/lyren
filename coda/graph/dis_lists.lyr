@@ -1,0 +1,109 @@
+// The operands and lists of coda_dis. A value of the graph has a row in a table: twice its
+// number in the module, or twice the place of its literal plus one. The text has a literal
+// where the value is used.
+let env.core.num.(u32)
+let env.s0.mem.(bytes, get)
+let env.package.graph.cells
+
+let env.package.graph.code
+
+let env.package.graph.names
+
+let env.package.graph.dis_places
+
+let env.package.graph.dis_out
+
+let env.package.graph.notation
+
+let env.package.graph.dis_numbers
+
+let env.package.graph.dis_names
+
+let {pub} set_row : bytes -> u32 -> u32 -> u32 :=
+  | b v row -> cells.store4 b (dis_places.values + 4 * v) row
+
+// Write the operand that is value v of the graph.
+let {pub} operand : bytes -> u32 -> u32 :=
+  | b v -> (
+    let row := cells.load4 b (dis_places.values + 4 * v);
+    match row % 2 with
+      | 0 -> dis_names.value b (row / 2)
+      | _ -> literal b (row / 2)
+  )
+
+let literal : bytes -> u32 -> u32 :=
+  | b at -> match code.operation b at with
+    | 0 -> (
+      let high := code.high b at;
+      let low  := cells.load4 b (at + 2);
+      dis_numbers.literal b (code.type b at) low high
+    )
+    | _ -> dis_numbers.vector b (at + 2)
+
+// Operands from one place up to another with commas between them. Bit k of `brackets`
+// says that operand k is an address.
+let {pub} operands : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b at stop brackets k -> match at with
+    | _ when at = stop -> 0
+    | _ -> (
+      let _ := dis_out.separate b k;
+      let _ := match brackets % 2 with
+        | 0 -> cells.load b at |> operand b
+        | _ -> (
+          let _ := dis_out.emit b 91;
+          let _ := cells.load b at |> operand b;
+          dis_out.emit b 93
+        );
+      operands b (at + 2) stop (brackets / 2) (k + 1)
+    )
+
+// A list behind its count, in parentheses.
+let {pub} arguments : bytes -> u32 -> u32 :=
+  | b list -> (
+    let _ := dis_out.emit b 40;
+    let _ := operands b (list + 2) (code.after_list b list) 0 0;
+    dis_out.emit b 41
+  )
+
+let {pub} function_name : bytes -> u32 -> u32 :=
+  | b n -> (
+    let _ := dis_out.emit b 64;
+    text_at b (names.spelling b n)
+  )
+
+let text_at : bytes -> u32 -> u32 :=
+  | b at -> match get (b, at) with
+    | 0 -> 0
+    | _ -> (
+      let _ := dis_out.emit b (get (b, at));
+      text_at b (at + 1)
+    )
+
+let {pub} through : bytes -> u32 -> u32 -> u32 :=
+  | b at list -> (
+    let _ := dis_out.emit b 40;
+    let _ := cells.load b at |> operand b;
+    let _ := dis_out.emit b 41;
+    arguments b list
+  )
+
+// A block and what it gets, without parentheses if that is nothing.
+let {pub} edge : bytes -> u32 -> u32 :=
+  | b at -> (
+    let _ := cells.load b at |> dis_names.block b;
+    match cells.load b (at + 2) with
+      | 0 -> 0
+      | _ -> arguments b (at + 2)
+  )
+
+let {pub} arm : bytes -> u32 -> u32 :=
+  | b at -> (
+    let _ := dis_out.spaced b notation.arm;
+    edge b at
+  )
+
+let {pub} dotted : bytes -> u32 -> u32 :=
+  | b word -> (
+    let _ := dis_out.emit b 46;
+    dis_out.say b word
+  )

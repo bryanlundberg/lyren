@@ -1,0 +1,384 @@
+// The types of owned memory in `.coda`. A place in one can name an input further on in the
+// same list. So the record of a type waits until its list ends, and only then the type gets
+// its number, see owned_types.lyr. A waiting type has a row of twelve bytes: its record, the
+// bytes of that, and the cell for its number. So has a place: its cells, what stands behind
+// `%`, and where. The first cell of a bound counts one more than that of a place.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes)
+let env.package.graph.places
+
+let env.package.graph.cells
+
+let env.package.graph.names
+
+let env.package.graph.notation
+
+let env.package.graph.owned_text
+
+let env.package.graph.owned_types
+
+let env.package.graph.wire_cells
+
+let env.package.graph.wire_places
+
+let env.package.graph.asm_names
+
+let env.package.graph.asm_numbers
+
+let env.package.graph.asm_places
+
+let env.package.graph.asm_text
+
+let env.package.graph.asm_words
+
+// What the list of a type is: inputs of a function, or of another block, or results of a
+// function with names or without. The types of a `type` line and of a signature inside of
+// another type have no names, only numbers.
+let {pub} of_signature := 0
+
+let {pub} of_function  := 1
+
+let {pub} of_block     := 2
+
+let {pub} of_results   := 3
+
+let {pub} of_unnamed   := 4
+
+// No list has more.
+let most_items := 128
+
+// Get ready for a list. `settle` takes what this returns.
+let {pub} begin : bytes -> (u32, u32) :=
+  | b -> (cells.load4 b asm_places.type_count, cells.load4 b asm_places.place_count)
+
+// Read what stands behind `ptr`, `own` or `state`, which has a number from 0 on. The cell at
+// `to` gets the type, now or when the list ends.
+let {pub} written : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b word where to at -> (
+    let _ := owned_text.note b;
+    match word with
+      | 0 -> match asm_text.spaces b with
+        | 40 -> aligned b to
+        | _  -> cells.store b to owned_types.pointer
+      | 1 -> match asm_text.spaces b with
+        | 40 -> owner b where to
+        | _  -> bare b where to owned_types.owner at
+      | _ -> match asm_text.spaces b with
+        | 91 -> state b where to
+        | _  -> bare b where to owned_types.state at
+  )
+
+// Only a block can leave out what an owner or a state has.
+let bare : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b where to type at -> (
+    let _ := asm_text.must b (where = of_block) asm_text.bad_word at;
+    cells.store b to type
+  )
+
+let aligned : bytes -> u32 -> u32 :=
+  | b to -> (
+    let _ := asm_text.mark b 40;
+    let n := asm_numbers.amount b 2147483647;
+    let _ := asm_text.spaces b;
+    let _ := asm_text.take b 41;
+    match n with
+      | 1 -> cells.store b to owned_types.pointer
+      | _ -> (
+        let at := room b 6;
+        let _  := cells.store b at owned_types.is_pointer;
+        let _  := cells.store4 b (at + 2) n;
+        wait b at 6 to
+      )
+  )
+
+let end_of : bytes -> u32 :=
+  | b -> match cells.load4 b asm_places.owned_end with
+    | 0 -> asm_places.owned_records
+    | _ -> cells.load4 b asm_places.owned_end
+
+// The place of the next record, which has at most so many bytes.
+let room : bytes -> u32 -> u32 :=
+  | b most -> (
+    let at := end_of b;
+    let _  := asm_text.must_fit b (at + most < asm_places.owned_stop + 1);
+    at
+  )
+
+let wait : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b at length to -> (
+    let n   := cells.load4 b asm_places.type_count;
+    let _   := asm_text.must_fit b (n < asm_places.type_room);
+    let row := type_row n;
+    let _   := cells.store4 b row at;
+    let _   := cells.store4 b (row + 4) length;
+    let _   := cells.store4 b (row + 8) to;
+    let _   := cells.store4 b asm_places.type_count (n + 1);
+    cells.store4 b asm_places.owned_end  (at + length)
+  )
+
+let type_row : u32 -> u32 :=
+  | n -> asm_places.waiting_types + 12 * n
+
+let place_row : u32 -> u32 :=
+  | n -> asm_places.waiting_places + 12 * n
+
+let owner : bytes -> u32 -> u32 -> u32 :=
+  | b where to -> (
+    let _  := asm_text.mark b 40;
+    let at := room b 18;
+    let _  := cells.store b at owned_types.is_owner;
+    let _  := place b where (at + 2) 0;
+    let _  := asm_text.mark b 44;
+    let _  := amount b where (at + 6);
+    let _  := asm_text.mark b 44;
+    let _  := ending b (at + 14);
+    let _  := asm_text.spaces b;
+    let _  := asm_text.take b 41;
+    wait b at 18 to
+  )
+
+// What ends the object: `alloc`, `slot` or an import.
+let ending : bytes -> u32 -> u32 :=
+  | b to -> match asm_text.here b with
+    | 64 -> (
+      let _ := cells.store b to owned_types.by_import;
+      asm_names.function_name b |> cells.store b (to + 2)
+    )
+    | _  -> (
+      let from := asm_text.position b;
+      let _    := asm_text.word     b;
+      match asm_words.find b notation.alloc_word 1 with
+        | 0 -> cells.store4 b to owned_types.by_free
+        | _ -> (
+          let _ := asm_words.must_find b notation.first_owned 1 from;
+          cells.store4 b to owned_types.by_slot
+        )
+    )
+
+let grant_size := 24
+
+let state : bytes -> u32 -> u32 -> u32 :=
+  | b where to -> match asm_text.mark b 91 with
+    | 93 -> (
+      let _ := asm_text.take b 93;
+      cells.store b to owned_types.no_grants
+    )
+    | _  -> (
+      let at := room b (4 + most_items * grant_size);
+      let _  := cells.store b at owned_types.is_state;
+      let n  := grants b where at 0;
+      let _  := asm_text.take b 93;
+      let _  := cells.store b (at + 2) n;
+      wait b at (4 + grant_size * n) to
+    )
+
+let grants : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b where at n -> (
+    let from := asm_text.position b;
+    let _    := asm_text.must b (n < most_items) asm_text.too_many from;
+    let _    := grant b where (at + 4 + grant_size * n);
+    match asm_text.spaces b with
+      | 44 -> (
+        let _ := asm_text.mark b 44;
+        grants b where at (n + 1)
+      )
+      | _  -> n + 1
+  )
+
+let grant : bytes -> u32 -> u32 -> u32 :=
+  | b where to -> (
+    let _ := place b where to 0;
+    let _ := asm_text.mark b 58;
+    let _ := amount b where (to + 4);
+    let _ := asm_text.spaces b;
+    let _ := asm_text.take b 46;
+    let _ := asm_text.take b 46;
+    let _ := asm_text.spaces b;
+    let _ := amount b where (to + 12);
+    let _ := asm_text.spaces b;
+    mode b |> cells.store4 b (to + 20)
+  )
+
+let mode : bytes -> u32 :=
+  | b -> (
+    let at := asm_text.position    b;
+    let _  := asm_text.dotted_word b;
+    match asm_words.find b notation.first_mode 3 with
+      | 0 -> owned_types.reads
+      | 1 -> owned_types.changes
+      | 2 -> owned_types.writes
+      | _ -> match asm_words.is_among b "shared.r shared.rw " with
+        | true  -> asm_text.unsupported b "unsupported profile"
+        | false -> asm_text.refuse b asm_text.bad_word at
+  )
+
+// A number of bytes, or the word at a place times a number.
+let amount : bytes -> u32 -> u32 -> u32 :=
+  | b where to -> match asm_text.here b - 48 < 10 with
+    | true  -> (
+      let _ := cells.store4 b to 0;
+      asm_numbers.amount b 2147483647 |> cells.store4 b (to + 4)
+    )
+    | false -> (
+      let _  := place b where to 1;
+      let _  := asm_text.times    b;
+      let at := asm_text.position b;
+      let n  := asm_numbers.amount b 2147483647;
+      let _  := asm_text.must b (0 < n) asm_text.bad_number at;
+      cells.store4 b (to + 4) n
+    )
+
+// Read a place into two cells. The first one gets `more` beside the kind of the place.
+let place : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b where to more -> match asm_text.here b with
+    | 37 -> (
+      let at   := asm_text.position b;
+      let _    := asm_text.next     b;
+      let name := match where with
+        | 3 -> asm_names.result_id b
+        | _ -> asm_names.id b;
+      let _ := cells.store b to more;
+      wait_for b to name at
+    )
+    | _  -> (
+      let at := asm_text.position b;
+      let _  := asm_words.one_of b notation.in_word 1;
+      let _  := asm_text.must b (of_block < where) asm_text.bad_word at;
+      let _  := asm_text.mark b 40;
+      let k  := input b where;
+      let _  := asm_text.spaces b;
+      let _  := asm_text.take b 41;
+      let _  := cells.store b to (more + owned_types.given);
+      cells.store b (to + 2) k
+    )
+
+let wait_for : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b to name at -> (
+    let n   := cells.load4 b asm_places.place_count;
+    let _   := asm_text.must_fit b (n < asm_places.place_room);
+    let row := place_row n;
+    let _   := cells.store4 b row to;
+    let _   := cells.store4 b (row + 4) name;
+    let _   := cells.store4 b (row + 8) at;
+    cells.store4 b asm_places.place_count (n + 1)
+  )
+
+// An input of the function from one of its results. Without names it is a number, and the
+// verifier knows how many inputs there are.
+let input : bytes -> u32 -> u32 :=
+  | b where -> (
+    let at    := asm_text.position b;
+    let _     := asm_text.take b 37;
+    let name  := asm_names.id b;
+    let count := cells.load4 b asm_places.input_count;
+    match either (where = of_unnamed) (count = asm_places.unnamed) with
+      | true  -> (
+        let _ := asm_text.must b (name % 2 = 0) asm_text.unknown at;
+        name / 2
+      )
+      | false -> (
+        let k := listed b of_function name 0 count;
+        let _ := asm_text.must b (k < count) asm_text.unknown at;
+        k
+      )
+  )
+
+let either : bool -> bool -> bool :=
+  | a c -> match a with
+    | true  -> true
+    | false -> c
+
+// The number of the item with a name in a list of so many, or that count.
+let listed : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b where name i count -> match i with
+    | _ when i = count -> count
+    | _ -> match is_item b where name i with
+      | true  -> i
+      | false -> listed b where name (i + 1) count
+
+let is_item : bytes -> u32 -> u32 -> u32 -> bool :=
+  | b where name i -> match where with
+    | 0 -> name = 2 * i
+    | 3 -> cells.load4 b (asm_places.result_names + 4 * i)
+      |> asm_names.is_same_result b name
+    | 4 -> name = 2 * i
+    | _ -> cells.load4 b (asm_places.binders + 8 * i) = name
+
+// Whether none of the results in front of number i has its name.
+let {pub} is_new : bytes -> u32 -> u32 -> bool :=
+  | b name i -> listed b of_results name 0 i = i
+
+// End a list of so many items: look up all places that wait since `begin`, and give each type
+// its number. The inputs of a block can also name a value of function k in front of it.
+let {pub} settle : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b first_type first_place k where count -> (
+    let types := cells.load4 b asm_places.type_count;
+    let stop  := cells.load4 b asm_places.place_count;
+    let _     := places_from b first_place stop k where count;
+    let _     := match first_type < types with
+      | false -> 0
+      | true  -> (
+        let _ := types_from b first_type types;
+        cells.load4 b (type_row first_type) |> cells.store4 b asm_places.owned_end
+      );
+    let _ := cells.store4 b asm_places.type_count first_type;
+    cells.store4 b asm_places.place_count first_place
+  )
+
+let types_from : bytes -> u32 -> u32 -> u32 :=
+  | b n stop -> match n with
+    | _ when n = stop -> 0
+    | _ -> (
+      let row := type_row n;
+      let _   := cells.load4 b (row + 4)
+        |> owned_text.intern b (cells.load4 b row)
+        |> cells.store b (cells.load4 b (row + 8));
+      types_from b (n + 1) stop
+    )
+
+let places_from : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b n stop k where count -> match n with
+    | _ when n = stop -> 0
+    | _ -> (
+      let row  := place_row n;
+      let to   := cells.load4 b row;
+      let name := cells.load4 b (row + 4);
+      let at   := cells.load4 b (row + 8);
+      let i    := listed b where name 0 count;
+      let _    := match i < count with
+        | true  -> cells.store b (to + 2) i
+        | false -> (
+          let _    := asm_text.must b (where = of_block) asm_text.unknown at;
+          let next := cells.load4 b wire_places.wire_values;
+          let v    := asm_names.value b k name next at;
+          let _    := cells.store b to (cells.load b to + owned_types.defined);
+          wire_cells.in_graph b v |> cells.store b (to + 2)
+        );
+      places_from b (n + 1) stop k where count
+    )
+
+// Refuse an owner that ends with something else than an import, once all names are known.
+let {pub} end_by_imports : bytes -> u32 :=
+  | b -> end_from b 0
+
+let end_from : bytes -> u32 -> u32 :=
+  | b n -> match n < owned_types.count b with
+    | false -> 0
+    | true  -> (
+      let at := owned_types.nth b n;
+      let _  := match cells.load b at with
+        | _ when cells.load b at = owned_types.is_owner -> its_end b (at + 14)
+        | _                                             -> 0;
+      end_from b (n + 1)
+    )
+
+let its_end : bytes -> u32 -> u32 :=
+  | b at -> match cells.load b at with
+    | _ when cells.load b at = owned_types.by_import -> (
+      let f         := cells.load b (at + 2);
+      let is_import := names.code b f < cells.load4 b places.functions;
+      cells.load4 b (asm_places.mentions + 4 * f)
+        |> asm_text.must b is_import asm_text.bad_import
+    )
+    | _                                              -> 0

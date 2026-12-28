@@ -1,0 +1,105 @@
+// Pointers, owners and states in coda_dis. wire_grants.lyr puts the grants in the order of
+// the module and gives each place its number there. A place in a list is `%0`, and `in(%0)`
+// an input of the function. In the inputs of a block a place is the name of a value.
+let env.core.num.(u32)
+let env.s0.mem.(bytes)
+let env.package.graph.cells
+
+let env.package.graph.owned_types
+
+let env.package.graph.wire_grants
+
+let env.package.graph.wire_space
+
+let env.package.graph.notation
+
+let env.package.graph.dis_lists
+
+let env.package.graph.dis_names
+
+let env.package.graph.dis_out
+
+// Write a type that has a record. The first input of its block has the number `next`, which
+// is 0 for a type that stands anywhere else.
+let {pub} write_type : bytes -> u32 -> u32 -> u32 :=
+  | b type next -> (
+    let at := owned_types.record b type;
+    match cells.load b at with
+      | _ when cells.load b at = owned_types.is_pointer -> (
+        let _ := dis_out.say b notation.ptr_word;
+        let _ := dis_out.emit b 40;
+        let _ := cells.load4 b (at + 2) |> dis_out.decimal b;
+        dis_out.emit b 41
+      )
+      | _ when cells.load b at = owned_types.is_owner   -> owner b at next
+      | _                                               -> state b at next
+  )
+
+let owner : bytes -> u32 -> u32 -> u32 :=
+  | b at next -> (
+    let row := wire_space.keys;
+    let _   := dis_out.say b notation.own_word;
+    let _   := dis_out.emit b 40;
+    let _   := wire_grants.place b next (at + 2) |> place b next;
+    let _   := dis_out.separate b 1;
+    let _   := wire_grants.amount b next (at + 6) row;
+    let _   := amount b next row;
+    let _   := dis_out.separate b 1;
+    let _   := match cells.load b (at + 14) with
+      | _ when cells.load b (at + 14) = owned_types.by_free ->
+        dis_out.say b notation.alloc_word
+      | _ when cells.load b (at + 14) = owned_types.by_slot ->
+        dis_out.say b notation.first_owned
+      | _ -> cells.load b (at + 16) |> dis_lists.function_name b;
+    dis_out.emit b 41
+  )
+
+let state : bytes -> u32 -> u32 -> u32 :=
+  | b at next -> (
+    let count := wire_grants.sorted b at next;
+    let _     := dis_out.say b notation.state_word;
+    let _     := dis_out.emit b 91;
+    let _     := grants b next 0 count;
+    dis_out.emit b 93
+  )
+
+let grants : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b next k count -> match k with
+    | _ when k = count -> 0
+    | _ -> (
+      let row := wire_space.keys + wire_grants.row_size * k;
+      let _   := dis_out.separate b k;
+      let _   := cells.load4 b row |> place b next;
+      let _   := dis_out.emit b 58;
+      let _   := dis_out.space b;
+      let _   := amount b next (row + 4);
+      let _   := dis_out.emit b 46;
+      let _   := dis_out.emit b 46;
+      let _   := amount b next (row + 16);
+      let _   := dis_out.space b;
+      let _   := dis_out.say b (notation.first_mode + cells.load4 b (row + 28));
+      grants b next (k + 1) count
+    )
+
+// A place by its number in the module.
+let place : bytes -> u32 -> u32 -> u32 :=
+  | b next x -> match x % 4 with
+    | 0 -> dis_names.place b next (x / 4)
+    | 2 -> dis_names.value b (next - 1 - x / 4)
+    | _ -> (
+      let _ := dis_out.say b notation.in_word;
+      let _ := dis_out.emit b 40;
+      let _ := dis_names.place b 0 (x / 4);
+      dis_out.emit b 41
+    )
+
+let amount : bytes -> u32 -> u32 -> u32 :=
+  | b next row -> (
+    let _ := match cells.load4 b row with
+      | 0 -> 0
+      | _ -> (
+        let _ := cells.load4 b (row + 4) |> place b next;
+        dis_out.spaced b notation.times
+      );
+    cells.load4 b (row + 8) |> dis_out.decimal b
+  )

@@ -1,0 +1,119 @@
+// The operands of `.coda`. Their cells are those of the loader of `.cw`: a literal goes to
+// the end of the code as soon as it is read, and the instruction waits until it has all of
+// them, see wire_cells.lyr.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes)
+let env.package.graph.cells
+
+let env.package.graph.notation
+
+let env.package.graph.wire_cells
+
+let env.package.graph.wire_places
+
+let env.package.graph.words
+
+let env.package.graph.asm_lanes
+
+let env.package.graph.asm_names
+
+let env.package.graph.asm_numbers
+
+let env.package.graph.asm_text
+
+let env.package.graph.asm_types
+
+let env.package.graph.asm_words
+
+// Read an operand of function k and return the number of its value in the graph.
+let {pub} operand : bytes -> u32 -> u32 :=
+  | b k -> (
+    let x := asm_text.here b;
+    match x with
+      | 37 -> (
+        let at   := asm_text.position b;
+        let _    := asm_text.next     b;
+        let name := asm_names.id      b;
+        let v    := cells.load4 b wire_places.wire_values;
+        asm_names.value b k name v at |> wire_cells.in_graph b
+      )
+      | _ when x - 97 < 26 -> (
+        let at := asm_text.position b;
+        let _  := asm_text.word     b;
+        literal_word b at
+      )
+      | _ -> (
+        let (type, low, high) := asm_numbers.literal b;
+        wire_cells.constant b type low high
+      )
+  )
+
+// A literal that begins with a word, which was read already: the bits of a float or a
+// vector.
+let {pub} literal_word : bytes -> u32 -> u32 :=
+  | b at -> (
+    let type := asm_words.must_find b notation.first_type 5 at;
+    match type with
+      | _ when type = words.vector -> asm_lanes.literal b
+      | _ -> (
+        let _ := asm_text.must b (1 < type) asm_text.bad_word at;
+        let (_, low, high) := asm_numbers.bits b type;
+        wire_cells.constant b type low high
+      )
+  )
+
+let {pub} waiting_operand : bytes -> u32 -> u32 :=
+  | b k -> operand b k |> wire_cells.put_cell b
+
+// Read operands in parentheses, and let them wait behind their count.
+let {pub} arguments : bytes -> u32 -> u32 :=
+  | b k -> (
+    let place := cells.load4 b wire_places.waiting_end;
+    let _     := wire_cells.put_cell b 0;
+    let n     := match asm_text.mark b 40 with
+      | 41 -> 0
+      | _  -> operands_from b k 0;
+    let _ := asm_text.take b 41;
+    cells.store b place n
+  )
+
+// The same without parentheses, where at least one stands.
+let {pub} open_list : bytes -> u32 -> u32 :=
+  | b k -> (
+    let place := cells.load4 b wire_places.waiting_end;
+    let _     := wire_cells.put_cell b 0;
+    operands_from b k 0 |> cells.store b place
+  )
+
+let operands_from : bytes -> u32 -> u32 -> u32 :=
+  | b k n -> (
+    let _ := asm_text.position b |> asm_types.bounded b n;
+    let _ := waiting_operand b k;
+    match asm_text.spaces b with
+      | 44 -> (
+        let _ := asm_text.mark b 44;
+        operands_from b k (n + 1)
+      )
+      | _  -> n + 1
+  )
+
+// Operands behind the word or the sign of an operation. Bit i of `brackets` says that
+// one is an address.
+let {pub} listed : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b k left brackets -> match left with
+    | 0 -> 0
+    | _ -> (
+      let _ := match brackets % 2 with
+        | 0 -> waiting_operand b k
+        | _ -> (
+          let _ := asm_text.mark b 91;
+          let _ := waiting_operand b k;
+          let _ := asm_text.spaces b;
+          asm_text.take b 93
+        );
+      let _ := match left with
+        | 1 -> 0
+        | _ -> asm_text.mark b 44;
+      listed b k (left - 1) (brackets / 2)
+    )

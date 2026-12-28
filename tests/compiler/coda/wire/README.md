@@ -84,6 +84,9 @@ each file of [text](text/) that a line of text.txt names. The result has to be t
 the module of that line, from builder.lyr or `convert`, and `coda_dis` has to print the file
 from them again. The text of CW01 has to give the bytes of cw01.hex.
 
+The valid modules of [suite 82](../ownership/README.md) go the same way: the text that
+`coda_dis` prints has to give the bytes of `convert`.
+
 A line of [assembled.txt](assembled.txt) is `NAME | TEXT | EDITS | ANSWER`:
 
 - TEXT is a file of text/ without its extension, and EDITS is as above. `~` and two digits
@@ -94,4 +97,5 @@ A line of [assembled.txt](assembled.txt) is `NAME | TEXT | EDITS | ANSWER`:
 - Anything else is the whole refusal, and nothing may stand beside it.
 
 At the end stand names of 1,024 and 1,025 bytes, a text of 10 MiB and one with a byte more,
-4,097 names of functions, and names that all want the same slot of a table.
+4,097 names of functions, names that all want the same slot of a table, and 2,500 imports
+with 10,000 grants.
