@@ -75,6 +75,8 @@ rule for rows can find the fault, as in the other
 | 15 | An input that is a pair of two numbers | 0, K |
 | 16 | An input that is a pair whose second component has a row | 1, E38@4 and LF |
 | 17 | `log` as a level with its number, which is no numeral | 1, E38@4 and LF |
+| 18 | A clause for `(a : type 0)` that gives `u32 -> u32 / fail a` | 0, K |
+| 19–20 | The same clause with `a @ 0` and `a @ 1` in it and in its type | 1, E38@4 and LF |
 
-Without the premise that it is about, each of 4 to 11, 13, 16 and 17 gives K. No rule
+Without the premise that it is about, each of 4 to 11, 13, 16, 17, 19 and 20 gives K. No rule
 derives a type for the codomain of 12.
