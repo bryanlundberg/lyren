@@ -63,7 +63,9 @@ let dr_entry_base    := dr_fn_table_base + 2048
 
 let dr_snap_base     := dr_entry_base + 8192
 
-let own_known_base   := dr_snap_base  + 8192
+let part_table_base  := dr_snap_base  + 8192
+
+let own_known_base   := part_table_base + 256
 
 // Each group of four declarations has one byte of permanent answers
 // and a halfword of visits for the most recent search to touch it.
@@ -304,6 +306,7 @@ let dr_push_raw : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u3
         let _   := store_word f (row + 16) vc;
         let _   := store_word f (row + 20) 1;
         let _   := store_word f (row + 24) 0;
+        let _   := store_word f (row + 28) 0;
         let _   := store_word f dr_count_off (n + 1);
         n + 1
       )
@@ -385,8 +388,10 @@ let dr_promote_walk : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32
         | _ when binder = 0 -> 0
         | _ when dr_ast_mentions_kids b e node binder 0 -> (
           let faddr := fr_alloc_slot e f 4 4 at;
-          let _     := emit_store32 e f faddr (emit_const32 e f state at) at;
-          let _     := store_word f (row + 20) 2;
+          let (left, taken) := part_begin e f row at;
+          let _ := emit_store32 e f faddr (emit_const32 e f left at) at;
+          let _ := store_word f (row + 20) 2;
+          let _ := store_word f (row + 28) taken;
           store_word f (row + 24) faddr
         )
         | _                                             -> 0;
@@ -484,6 +489,7 @@ let dr_emit_one : bytes -> bytes -> u32 -> u32 -> u32 :=
     match state with
       | 0 -> 0
       | 1 -> dr_emit_entry_body e f kind ty vs vc at
+      | 3 -> part_drop e f row 0 faddr at
       | _ -> (
         let flg    := emit_load32 e f faddr at;
         let drop_b := ir_new_block e f 0 0 at;
@@ -492,8 +498,10 @@ let dr_emit_one : bytes -> bytes -> u32 -> u32 -> u32 :=
         let _      := ir_push_case e f 0 skip_b 0 0 at;
         let _      := ir_end_switch f flg cs 1 drop_b 0 0;
         let _      := ir_enter_block f drop_b;
-        let _      := dr_emit_entry_body e f kind ty vs vc at;
-        let _      := ir_end_jump f skip_b 0 0;
+        let _      := match load_word f (row + 28) with
+          | 0     -> dr_emit_entry_body e f kind ty vs vc at
+          | taken -> part_drop e f row flg taken at;
+        let _ := ir_end_jump f skip_b 0 0;
         ir_enter_block f skip_b
       )
   )
@@ -553,7 +561,7 @@ let dr_find_fn : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
       | false -> dr_find_fn e f t (i + 1) cnt
 
 let dr_entry_row : u32 -> u32 :=
-  | i -> dr_entry_base + i * 28
+  | i -> dr_entry_base + i * 32
 
 let dr_fn_row : u32 -> u32 :=
   | i -> dr_fn_table_base + i * 8

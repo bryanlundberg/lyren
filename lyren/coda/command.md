@@ -78,4 +78,4 @@ processor:
   [long_ints.lyr](long_ints.lyr) has the other operations.
 - `tail := element (n, empty)`, where `tail` is a `mut` of a sum with nodes, and a name with
   `mut` in an arm of a sum. In `some (n : mut u32)` it is fine.
-- A part that moves out of its owner.
+- A [part](parts.lyr) that moves out of a record with more than 31 parts that own something.

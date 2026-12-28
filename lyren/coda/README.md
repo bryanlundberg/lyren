@@ -391,12 +391,13 @@ Static literals need no `rt_str_alloc` or runtime stores. A
    the pages of the module.
 10. [drops.lyr](drops.lyr) and [drop_emit.lyr](drop_emit.lyr) keep the owners of a function,
    the flags of those that only one arm moves, `box p` patterns and the drops of a failure,
-   and emit one `rt_drop_<k>` for each type. An entry stands for a whole value, so a field
-   or an element that owns requests and moves out of its owner refuses with `unsupported
-   memory@<offset>`. A name that lost its value keeps its entry, since an assignment can
-   fill the place again, also in one arm of a `match` only. `lower_lent` drops at the end of
-   the scope what is made for a loan. [owned_types.lyr](owned_types.lyr) finds the types
-   that own, [nodes.lyr](nodes.lyr) has the nodes of a [command](command.md#nodes) and
+   and emit one `rt_drop_<k>` for each type. An entry stands for a whole value, and
+   [parts.lyr](parts.lyr) keeps a mask of the fields that have moved out of it. An element
+   that owns requests and moves out of an array refuses with `unsupported memory@<offset>`.
+   A name that lost its value keeps its entry, since an assignment can fill the place again,
+   also in one arm of a `match` only. `lower_lent` drops at the end of the scope what is
+   made for a loan. [owned_types.lyr](owned_types.lyr) finds the types that own,
+   [nodes.lyr](nodes.lyr) has the nodes of a [command](command.md#nodes) and
    [owner_cycles.lyr](owner_cycles.lyr) finds the types that hold themselves. Each
    declaration starts at most one search per module. Keep its answer in two bits. Every four
    declarations share a visit mask and the index of the last root to touch it. A new root

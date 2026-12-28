@@ -1,0 +1,199 @@
+// Parts that move out of a value one by one, as `pair.left` where it is taken. The value
+// has one entry on the drop stack of drops.lyr. What it owns are its leaves: the parts in
+// it, also of the records and tuples inside, that own heap requests and are no record. A
+// mask has a bit for each leaf that is still there.
+//
+//   state 1   all leaves are there
+//   state 2   a flag in the frame has the mask, and row + 28 the leaves that some branch takes
+//   state 3   row + 24 is the mask
+let env.core.bool.(false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes)
+
+let part_limit := 31
+
+// Take the node of a field whose value owns something. The entry that has it keeps the rest.
+// An element of an array has no entry of its own.
+let lower_taken_part : bytes -> bytes -> bytes -> u32 -> bool -> u32 -> (u32, u32) :=
+  | b e f node tail at -> match node_kind b node with
+    | 30 -> (unsupported e missing_memory at, 0)
+    | _  -> (
+      let (vs, vc) := lower_node_wrap b e f node false at;
+      match true with
+        | _ when opposite (ir_goes_on e f) -> (0, 0)
+        | _ when part_take e f vs vc (load_word f dr_count_off) at ->
+          finish_tail e f (vs, vc) tail
+        | _ -> (unsupported e missing_memory at, 0)
+    )
+
+// Find the entry whose words have these among them, and take their leaves out of it.
+let part_take : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> bool :=
+  | e f vs count n at -> match n with
+    | 0 -> false
+    | _ -> (
+      let row  := dr_entry_row (n - 1);
+      let from := load_word f (row + 12);
+      let last := from + load_word f (row + 16);
+      let held := match true with
+        | _ when opposite (load_word f row = dr_kind_val) -> false
+        | _ when load_word f (row + 20) = 0               -> false
+        | _ when vs < from -> false
+        | _                -> vs + count < last + 1;
+      match held with
+        | false -> part_take e f vs count (n - 1) at
+        | true  -> (
+          let leaves := part_fill e f (load_word f (row + 4)) at;
+          let mask   := part_mask f (vs - from) (vs - from + count) 0 leaves;
+          match mask with
+            | 0 -> false
+            | _ -> (
+              let _ := part_leave e f row mask (part_full leaves) at;
+              true
+            )
+        )
+    )
+
+let part_leave : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | e f row mask whole at -> match load_word f (row + 20) with
+    | 2     -> (
+      let flag := load_word f (row + 24);
+      let left := emit_const32 e f (4294967295 - mask) at;
+      let _    := store_word f (row + 28) (part_or (load_word f (row + 28)) mask);
+      let had  := emit_load32 e f flag at;
+      emit_store32 e f flag (emit_binary e f op_and had left at) at
+    )
+    | state -> (
+      let before := match state with
+        | 1 -> whole
+        | _ -> load_word f (row + 24);
+      let after := part_without before mask;
+      let _     := store_word f (row + 24) after;
+      match after with
+        | 0 -> store_word f (row + 20) 0
+        | _ -> store_word f (row + 20) 3
+    )
+
+// The mask with which an entry goes into a branch, and the leaves that are gone.
+let part_begin : bytes -> bytes -> u32 -> u32 -> (u32, u32) :=
+  | e f row at -> match load_word f (row + 20) with
+    | 0     -> (0, 0)
+    | state -> match load_word f row = dr_kind_val with
+      | false -> (1, 0)
+      | true  -> (
+        let whole := part_full (part_fill e f (load_word f (row + 4)) at);
+        match state with
+          | 1 -> (whole, 0)
+          | _ -> (
+            let left := load_word f (row + 24);
+            (left, part_without whole left)
+          )
+      )
+
+// Drop the leaves that are left of an entry. The flag is 0 if the mask is known.
+let part_drop : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | e f row flag mask at -> (
+    let leaves := part_fill e f (load_word f (row + 4)) at;
+    part_drop_from e f (load_word f (row + 12)) flag mask leaves at
+  )
+
+// The last leaf goes first. With a flag the mask has the leaves that a branch may have taken.
+let part_drop_from : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | e f vs flag mask k at -> match k with
+    | 0 -> 0
+    | _ -> (
+      let i     := k - 1;
+      let at_v  := vs + load_word f (part_row i);
+      let ty    := load_word f (part_row i + 4);
+      let count := coda_flat_count e f ty at;
+      let named := coda_has_bit mask (coda_pow2 i);
+      let _     := match flag with
+        | 0 -> match named with
+          | true  -> dr_drop_value e f ty at_v count at
+          | false -> 0
+        | _ -> match named with
+          | false -> dr_drop_value e f ty at_v count at
+          | true  -> (
+            let bit  := emit_const32 e f (coda_pow2 i) at;
+            let drop := ir_new_block e f 0 0 at;
+            let next := ir_new_block e f 0 0 at;
+            let _    := host_when e f (emit_binary e f op_and flag bit at) drop next;
+            let _    := ir_enter_block f drop;
+            let _    := dr_drop_value e f ty at_v count at;
+            let _    := ir_end_jump f next 0 0;
+            ir_enter_block f next
+          );
+      part_drop_from e f vs flag mask i at
+    )
+
+let part_row : u32 -> u32 :=
+  | i -> part_table_base + 8 * i
+
+let part_full : u32 -> u32 :=
+  | leaves -> coda_pow2 leaves - 1
+
+let part_mask : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | f from stop i leaves -> match i < leaves with
+    | false -> 0
+    | true  -> (
+      let place := load_word f (part_row i);
+      let rest  := part_mask f from stop (i + 1) leaves;
+      match true with
+        | _ when place < from -> rest
+        | _ when place < stop -> rest + coda_pow2 i
+        | _                   -> rest
+    )
+
+// The bits of one mask or the other, and those of the first one that the other lacks.
+let part_or : u32 -> u32 -> u32 :=
+  | a z -> a + part_without z a
+
+let part_without : u32 -> u32 -> u32 :=
+  | a z -> match a with
+    | 0 -> 0
+    | _ -> (
+      let bit := match a % 2 with
+        | 0 -> 0
+        | _ -> 1 - z % 2;
+      bit + 2 * part_without (a / 2) (z / 2)
+    )
+
+// Write a row for each leaf: how many words of the value are in front of it, and its type.
+let part_fill : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | e f ty at -> (
+    let (_, leaves) := part_walk e f ty 0 0 at;
+    leaves
+  )
+
+// Return the words and the leaves up to the end of a part.
+let part_walk : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | e f ty words leaves at -> (
+    let t      := resolve e ty;
+    let behind := words + coda_flat_count e f t at;
+    match true with
+      | _ when elaborate_failed e               -> (behind, leaves)
+      | _ when opposite (dr_type_owns e f t at) -> (behind, leaves)
+      | _ when type_kind e t = type_product -> (
+        let (next, more) := part_walk e f (type_first e t) words leaves at;
+        match type_second e t with
+          | 0    -> (next, more)
+          | rest -> part_walk e f rest next more at
+      )
+      | _ when 0 < coda_fields_of e t ->
+        part_walk_fields e f (coda_fields_of e t) words leaves at
+      | _ when type_kind e t = type_nominal ->
+        part_walk e f (type_second e t) words leaves at
+      | _ when part_limit < leaves + 1 -> (exhausted e limit_bindings at, leaves)
+      | _ -> (
+        let _ := store_word f (part_row leaves) words;
+        let _ := store_word f (part_row leaves + 4) t;
+        (behind, leaves + 1)
+      )
+  )
+
+let part_walk_fields : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | e f field words leaves at -> match field with
+    | 0 -> (words, leaves)
+    | _ -> (
+      let (next, more) := part_walk e f (field_type e field) words leaves at;
+      part_walk_fields e f (next_field e field) next more at
+    )
