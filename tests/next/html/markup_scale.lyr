@@ -1,0 +1,202 @@
+// Regression tests for env.std.html.markup accumulation, initial values,
+// empty chunks, CSS deduplication, and exact html effect event order.
+let env.core.(
+  arith.(mod),
+  num.(u32),
+  text.(string),
+)
+let env.std.(
+  html.(class, css, div, html, id, li, render, text, trusted, ul),
+  html.markup.(attribute, element, look, made, told, whole, within),
+  testing.(expect, it, missed, suite),
+)
+
+let main :=
+  | () -> with suite
+    with it "preserves non-empty initial whole arguments"
+      non_empty_whole ()
+    with it "preserves non-empty initial within arguments"
+      non_empty_within ()
+    with it "handles empty chunks without losing siblings"
+      empty_chunks ()
+    with it "accumulates many sibling elements in exact order"
+      many_siblings ()
+    with it "accumulates many attributes in exact order"
+      many_attributes ()
+    with it "deduplicates look CSS while keeping order and stripping </"
+      css_dedup ()
+    with it "emits one made event per element, text, and trusted call"
+      exact_events ()
+
+let non_empty_whole : () -> () / missed :=
+  | () -> (
+    let (attrs, sheet, inner) := with whole " data-a=\"1\"" "</.a { }\n</" "<p>0</p>"
+      whole_body ();
+    expect attrs " data-a=\"1\" class=\"b\"";
+    expect sheet ".a { }\n.b { }\n";
+    expect inner "<p>0</p><li>1</li>"
+  )
+
+let whole_body : () -> () / html () :=
+  | () -> (
+    class "b";
+    css ".a { }";
+    css ".b { }";
+    css ".b { }";
+    with li
+      text "1"
+  )
+
+let non_empty_within : () -> () / missed :=
+  | () -> (
+    let (attrs, sheet, inner) := with whole "" "" ""
+      inner_with_init ();
+    expect attrs "";
+    expect sheet "";
+    expect inner "[ data-x=\"0\" id=\"x\"|start<b>mid</b>]"
+  )
+
+let inner_with_init : () -> () / html () :=
+  | () -> (
+    let (attrs, inner, ()) := with within " data-x=\"0\"" "start"
+      within_body ();
+    trusted "[${attrs}|${inner}]"
+  )
+
+let within_body : () -> () / html () :=
+  | () -> (
+    id "x";
+    with element "b"
+      text "mid"
+  )
+
+let empty_chunks : () -> () / missed :=
+  | () -> (
+    let out := with render
+      empty_body ();
+    expect out "<div>ok</div>"
+  )
+
+let empty_body : () -> () / html () :=
+  | () -> (
+    text "";
+    trusted "";
+    told (attribute "");
+    with div
+      empty_div ();
+    text ""
+  )
+
+let empty_div : () -> () / html () :=
+  | () -> (
+    told (attribute "");
+    text "";
+    text "ok";
+    trusted ""
+  )
+
+let many_siblings : () -> () / missed :=
+  | () -> (
+    let page := with render
+      with ul
+        emit_items 120;
+    let wanted := "<ul>${expected_items 120 ""}</ul>";
+    expect page wanted
+  )
+
+let emit_items : u32 -> () / html () :=
+  | 0 -> ()
+  | n -> (
+    with li
+      text "i${n}";
+    emit_items (n - 1)
+  )
+
+let expected_items : u32 -> string -> string :=
+  | 0 acc -> acc
+  | n acc -> expected_items (n - 1) "${acc}<li>i${n}</li>"
+
+let many_attributes : () -> () / missed :=
+  | () -> (
+    let page := with render
+      with div
+        emit_attrs 100
+        text "x";
+    let wanted := "<div${expected_attrs 100 ""}>x</div>";
+    expect page wanted
+  )
+
+let emit_attrs : u32 -> () / html () :=
+  | 0 -> ()
+  | n -> (
+    class "c${n}";
+    emit_attrs (n - 1)
+  )
+
+let expected_attrs : u32 -> string -> string :=
+  | 0 acc -> acc
+  | n acc -> expected_attrs (n - 1) "${acc} class=\"c${n}\""
+
+let css_dedup : () -> () / missed :=
+  | () -> (
+    let (_, sheet, _) := with whole "" "" ""
+      emit_looks 24;
+    let wanted := """
+      .r0 { color: red }
+      .r5 { color: red }
+      .r4 { color: red }
+      .r3 { color: red }
+      .r2 { color: red }
+      .r1 { color: red }
+
+      """;
+    expect sheet "${wanted}";
+    let (_, bare, _) := with whole "" "</raw\n</a</b" ""
+      look_c ();
+    expect bare "raw\nabc\n"
+  )
+
+let look_c : () -> () / html () :=
+  | () -> told (look "c")
+
+let emit_looks : u32 -> () / html () :=
+  | 0 -> ()
+  | n -> (
+    let k := mod n 6;
+    css ".r${k} { color: red }";
+    emit_looks (n - 1)
+  )
+
+let exact_events : () -> () / missed :=
+  | () -> (
+    let log := with spy ""
+      spy_body ();
+    let wanted := """
+      made:a&lt;b
+      made:<i>c</i>
+      made:<div class="k">d<li>e</li></div>
+
+      """;
+    expect log "${wanted}"
+  )
+
+let spy_body : () -> () / html () :=
+  | () -> (
+    text "a<b";
+    trusted "<i>c</i>";
+    with div
+      spy_div ()
+  )
+
+let spy_div : () -> () / html () :=
+  | () -> (
+    class "k";
+    text "d";
+    with li
+      text "e"
+  )
+
+let spy : string -> (() -> () / (html a, e)) -> string / e :=
+  | log (html (made more) k) -> k "${log}made:${more}\n" ""
+  | log (html _ k)           -> k log ""
+  | log _ -> log
