@@ -425,9 +425,10 @@ its value. Status 1 means it failed and already dropped what it held.
   function that the arrow does not settle, as `same` in `apply same 3`, stays open. Its
   type keeps what it has learned, and it meets the arrow again after the last argument,
   as does `apply same` in `apply (apply same) 3`. One that is still open then is
-  unsupported `instance`. So is one that a binding names without an arrow, as in `let f
-  := same;`: the checker finds the one type of all its uses, which may make a `u8` of a
-  numeral, and the generator does not look ahead.
+  unsupported `instance`. A binding that names one without an arrow, as `let f := same;`
+  or `let held := pair (first (box 1));`, keeps it open, and each use finds its
+  instance. The checker gives the local one type for all of its uses, and its answers
+  give the numerals of those uses that type, so all the instances are one.
 - **One function for a result.** Code that a call reaches is known, so a match whose arms
   give two functions gives a value of a [place](stored.md#arms-that-give-different-functions).
   A recursive function that gives a function is typed until its passes agree: a call of

@@ -67,7 +67,8 @@ A local that writes no type, as `let same := | x -> x;`, is the same function, s
 the binding. `opens_letter` keeps it open where its clauses name a letter, as an input
 without a type does, and the checker told no type for the local. A local whose type
 the checker told keeps that type. An input without a type takes an owner as a written
-letter does, so `use (| x -> x)` may hand `f` a box.
+letter does, so `use (| x -> x)` may hand `f` a box. `let g := f;` of such an input or
+local stays open too, see `bind_kept`, and each use of `g` finds its instance.
 
 ## Not yet
 
@@ -78,7 +79,5 @@ letter does, so `use (| x -> x)` may hand `f` a box.
   constructor parameters applied as `f a` are supported.
 - A name for such a type, as `let poly := {a : type} -> a -> a`, is unsupported
   `declaration`.
-- `let g := f;` of such an input or local is unsupported `instance`, as for any generic
-  function.
 
 The [programs](../../tests/compiler/placement/polymorphic.md) show most of these.
