@@ -1,0 +1,114 @@
+// Synthetic clocks at the Unix epoch. A transition from -00:30 to +00:30
+// skips midnight. Reversing it gives midnight twice.
+let env.core.effect.(fail, log)
+let env.core.failure.(oom)
+let env.core.mem.(alloc, ref)
+let env.core.num.(i64)
+let env.core.result.(err, ok, result)
+let env.core.text.(string)
+let env.std.list.(cons, nil)
+let env.std.time
+let env.std.time.calendar
+let env.std.time.zone
+
+let main : () -> () / log, alloc, fail oom :=
+  | () -> (
+    midnight (-30) 30;
+    midnight 30 (-30);
+    skipped_date ();
+    fixed ();
+    ends ()
+  )
+
+let midnight : i64 -> i64 -> () / log, alloc, fail oom :=
+  | old new -> (
+    let region := change 0 (minutes old) (minutes new);
+    day region;
+    wall region (-1800000000001);
+    wall region (-1800000000000);
+    wall region 1799999999999;
+    wall region 1800000000000;
+    let zero := time.local (nanoseconds := 0,);
+    log (shown (zone.resolve zone.compatible region zero))
+  )
+
+let change : i64 -> time.duration -> time.duration -> zone.rules / alloc, fail oom :=
+  | n initial after -> (
+    let t    := time.instant (nanoseconds := n,);
+    let next := zone.transition (at := t, offset := after);
+    zone.changing (initial, cons (next, nil))
+  )
+
+let minutes : i64 -> time.duration :=
+  | n -> time.duration (nanoseconds := n * 60000000000,)
+
+let day : ref zone.rules -> () / log :=
+  | region -> (
+    let d := calendar.date (day := 0,);
+    log (shown (zone.start_of_day region d));
+    match zone.day_length region d with
+      | ok length -> log "${time.whole time.minutes length} minutes"
+      | err _     -> log "no length"
+  )
+
+let wall : ref zone.rules -> i64 -> () / log :=
+  | region n -> (
+    let local := time.local (nanoseconds := n,);
+    log (shown (zone.resolve zone.reject region local))
+  )
+
+let shown : result zone.zoned zone.problem -> string :=
+  | (ok z)             -> "${z.instant.nanoseconds} -> ${z.local.nanoseconds}"
+  | (err zone.gap)     -> "gap"
+  | (err zone.overlap) -> "overlap"
+  | (err zone.unfit)   -> "unfit"
+  | (err zone.invalid_rules) -> "invalid rules"
+
+// At 10:00 UTC the calendar jumps from 31 December to 2 January.
+let skipped_date : () -> () / log, alloc, fail oom :=
+  | () -> (
+    let region := change 36000000000000 (minutes (-600)) (minutes 840);
+    day region
+  )
+
+let fixed : () -> () / log :=
+  | () -> (
+    let east := zone.fixed (minutes 345);
+    let west := zone.fixed (minutes (-210));
+    day east;
+    wall east 1;
+    wall west (-1)
+  )
+
+// Both ends of the local and instant types. A failed projection of a distant
+// transition must not hide a valid reading at the other end.
+let ends : () -> () / log, alloc, fail oom :=
+  | () -> (
+    let low  := -9223372036854775808;
+    let high := 9223372036854775807;
+    let east := time.duration (nanoseconds := 1,);
+    let west := time.duration (nanoseconds := -1,);
+    let one  := zone.fixed east;
+    let back := zone.fixed west;
+    wall one  low;
+    wall back high;
+    wall one (low + 1);
+    wall back (high - 1);
+    let first := time.instant (nanoseconds := low,);
+    let last  := time.instant (nanoseconds := high,);
+    log (shown (zone.at one  last));
+    log (shown (zone.at back first));
+    let late  := change high (minutes 0) east;
+    let early := change low west (minutes 0);
+    wall late  low;
+    wall early high;
+    wall late  high;
+    let limit := time.local (nanoseconds := high,);
+    log (shown (zone.resolve zone.earlier late limit));
+    log (shown (zone.resolve zone.later   late limit));
+    let final_date := calendar.date (day := 9223372036854775807,);
+    log (shown (zone.start_of_day one final_date));
+    match zone.day_length one (calendar.date (day := 106751,)) with
+      | err zone.unfit -> log "no next midnight"
+      | _              -> log "unexpected length"
+  )

@@ -1,0 +1,97 @@
+// Invalid schedules fail as a whole, even for a lookup before the first change.
+let env.core.effect.(fail, log)
+let env.core.failure.(oom)
+let env.core.mem.(alloc, ref)
+let env.core.num.(i64)
+let env.core.result.(err, ok, result)
+let env.core.text.(str)
+let env.std.list.(cons, nil)
+let env.std.time
+let env.std.time.calendar
+let env.std.time.zone
+
+let main : () -> () / log, alloc, fail oom :=
+  | () -> (
+    offsets ();
+    shifts ();
+    order ();
+    invalid_tail ()
+  )
+
+let offsets : () -> () / log, alloc, fail oom :=
+  | () -> (
+    log "offsets";
+    test (zone.changing (duration 0, nil));
+    test (zone.fixed (duration (-86399999999999)));
+    test (zone.fixed (duration 86399999999999));
+    test (zone.fixed (duration (-86400000000000)));
+    test (zone.fixed (duration 86400000000000));
+    test (zone.fixed (duration (-9223372036854775808)))
+  )
+
+let test : ref zone.rules -> () / log :=
+  | region -> (
+    let t := time.instant (nanoseconds := -1,);
+    log (verdict (zone.at region t))
+  )
+
+let verdict : result a zone.problem -> str :=
+  | (ok _) -> "valid"
+  | (err zone.invalid_rules) -> "invalid"
+  | (err _) -> "wrong error"
+
+let duration : i64 -> time.duration :=
+  | n -> time.duration (nanoseconds := n,)
+
+let shifts : () -> () / log, alloc, fail oom :=
+  | () -> (
+    log "shifts";
+    shift 1 1;
+    shift 1 (-86399999999999);
+    shift 2 (-86399999999999);
+    shift (-2) 86399999999999;
+    shift 0 9223372036854775807;
+    shift 86400000000000 0
+  )
+
+let shift : i64 -> i64 -> () / log, alloc, fail oom :=
+  | a b -> (
+    let changes := cons (change 0 b, nil);
+    test (zone.changing (duration a, changes))
+  )
+
+let change : i64 -> i64 -> zone.transition :=
+  | n ahead -> (
+    let t := time.instant (nanoseconds := n,);
+    zone.transition (at := t, offset := duration ahead)
+  )
+
+let order : () -> () / log, alloc, fail oom :=
+  | () -> (
+    log "order";
+    pair 0 172800000000000;
+    pair 0 172799999999999;
+    pair 0 0;
+    pair 172800000000000     0;
+    pair 9223372036854775806 9223372036854775807;
+    pair (-9223372036854775808) 9223372036854775807
+  )
+
+let pair : i64 -> i64 -> () / log, alloc, fail oom :=
+  | first last -> (
+    let changes := cons (change first 1, cons (change last 0, nil));
+    test (zone.changing (duration 0, changes))
+  )
+
+let invalid_tail : () -> () / log, alloc, fail oom :=
+  | () -> (
+    let changes := cons (change 1 1, cons (change 172800000000001 1, nil));
+    let region  := zone.changing (duration 0, changes);
+    let wall    := time.local (nanoseconds := 0,);
+    let date    := calendar.date (day := 0,);
+    log "invalid tail";
+    test region;
+    log (verdict (zone.resolve zone.compatible region wall));
+    log (verdict (zone.start_of_day region date));
+    log (verdict (zone.day_length   region date))
+  )

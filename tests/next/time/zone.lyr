@@ -1,0 +1,82 @@
+// The 2024 changes in New York and on Lord Howe Island, supplied as data.
+// JavaScript Temporal gave the UTC instants, offsets and local minutes.
+let env.core.effect.(fail, log)
+let env.core.failure.(oom)
+let env.core.mem.(alloc, ref)
+let env.core.num.(i64, u32)
+let env.core.option.(none, some)
+let env.core.result.(err, ok, result)
+let env.core.text.(str, string)
+let env.std.list.(cons, nil)
+let env.std.time
+let env.std.time.calendar
+let env.std.time.zone
+
+let main : () -> () / log, alloc, fail oom :=
+  | () -> (
+    let spring  := ("2024-03-10T07:00:00Z", "2024-03-10", 2, 30);
+    let fall    := ("2024-11-03T06:00:00Z", "2024-11-03", 1, 30);
+    let april   := ("2024-04-06T15:00:00Z", "2024-04-07", 1, 45);
+    let october := ("2024-10-05T15:30:00Z", "2024-10-06", 2, 15);
+    season (-300) (-240) spring fall;
+    season 660 630 april october
+  )
+
+// Each example pairs a UTC change with a date and a time on the wall.
+let season :
+  i64 -> i64 -> (str, str, u32, u32) -> (str, str, u32, u32) ->
+    () / log, alloc, fail oom :=
+  | a b (first, date, hour, minute) (last, other, h, m) -> (
+    let offsets := (time.of time.minutes a, time.of time.minutes b);
+    match (offsets, time.read first, time.read last) with
+      | ((some initial, some middle), ok start, ok end) -> (
+        let there  := zone.transition (at := start, offset := middle);
+        let back   := zone.transition (at := end,   offset := initial);
+        let region := zone.changing (initial, cons (there, cons (back, nil)));
+        readings region start;
+        readings region end;
+        day region date  hour minute;
+        day region other h    m
+      )
+      | _                                               -> log "invalid example"
+  )
+
+// One nanosecond before the change and the first instant with the new offset.
+let readings : ref zone.rules -> time.instant -> () / log :=
+  | region t -> (
+    let tick := time.duration (nanoseconds := 1,);
+    match t |> time.earlier tick with
+      | some prior -> log (shown (zone.at region prior))
+      | none       -> log "no prior instant";
+    log (shown (zone.at region t))
+  )
+
+let day : ref zone.rules -> str -> u32 -> u32 -> () / log :=
+  | region text h m -> match (calendar.read text, time.clock h m 0) with
+    | (ok d, some passed) -> (
+      match (zone.day_length region d, time.at passed d) with
+        | (ok length, some wall) -> (
+          log "${text} ${time.whole time.minutes length} minutes";
+          choices region wall
+        )
+        | _                      -> log "no day"
+    )
+    | _                   -> log "invalid date"
+
+let choices : ref zone.rules -> time.local -> () / log :=
+  | region wall -> (
+    log (shown (wall |> zone.resolve zone.compatible region));
+    log (shown (wall |> zone.resolve zone.earlier    region));
+    log (shown (wall |> zone.resolve zone.later      region));
+    log (shown (wall |> zone.resolve zone.reject     region))
+  )
+
+let shown : result zone.zoned zone.problem -> string :=
+  | (ok z) -> (
+    let ahead := time.whole time.minutes z.offset;
+    let past  := time.since_midnight z.local;
+    "${time.show z.instant} ${ahead} ${time.whole time.minutes past}"
+  )
+  | (err zone.gap)     -> "gap"
+  | (err zone.overlap) -> "overlap"
+  | (err _)            -> "invalid"

@@ -1,0 +1,203 @@
+// env.std.time.zone: a clock whose offset from UTC can change. The caller supplies
+// the changes. Every lookup checks the whole table, even past the time in question.
+// Building the list can allocate. Lookups borrow it and ask nothing of the host.
+let env.core.bool.(bool, false, true)
+let env.core.effect.(attempt, fail)
+let env.core.mem.(ref)
+let env.core.num.(i64)
+let env.core.option.(none, some)
+let env.core.result.(err, ok, result)
+let env.std.list.(cons, list, nil)
+let env.std.time
+let env.std.time.calendar
+
+// The first instant with the new offset. A positive offset is east of UTC.
+let {pub} transition := (
+  at     : time.instant,
+  offset : time.duration,
+)
+
+// Either one offset forever, or the initial offset and all the changes in order.
+let {pub} rules := (
+  | fixed    time.duration
+  | changing (time.duration, list transition)
+)
+
+// A reading keeps the actual offset, so the two visits to a repeated time stay
+// distinct. The caller keeps the rules.
+let {pub} zoned := (
+  instant : time.instant,
+  offset  : time.duration,
+  local   : time.local,
+)
+
+let {pub} problem := (
+  | invalid_rules
+  | unfit
+  | gap
+  | overlap
+)
+
+// What a clock shows at an instant. The new offset applies at the transition itself.
+let {pub} at : ref rules -> time.instant -> result zoned problem :=
+  | region t when valid region -> project region t
+  | _ _ -> err invalid_rules
+
+let project : ref rules -> time.instant -> result zoned problem :=
+  | region t -> (
+    let ahead := offset_at region t;
+    match time.local_at ahead t with
+      | some wall -> ok (zoned (instant := t, offset := ahead, local := wall,))
+      | none      -> err unfit
+  )
+
+let offset_at : ref rules -> time.instant -> time.duration :=
+  | (fixed ahead) _               -> copied ahead
+  | (changing (first, changes)) t -> current t first changes
+
+let current :
+  time.instant -> ref time.duration -> ref (list transition) -> time.duration :=
+  | t ahead (cons (next, rest)) when next.at.nanoseconds ≤ t.nanoseconds ->
+    current t next.offset rest
+  | _ ahead _ -> copied ahead
+
+let copied : ref time.duration -> time.duration :=
+  | d -> time.duration (nanoseconds := d.nanoseconds,)
+
+// Each offset is less than a day in either direction. A change moves the clock
+// by at most a day. Two days between changes keep the affected wall times apart
+// and leave room to shift a skipped time in either direction.
+let valid : ref rules -> bool :=
+  | (fixed ahead) -> fits ahead
+  | (changing (first, changes)) when fits first -> ordered first changes
+  | _                                           -> false
+
+let day : i64 := 86400000000000
+
+let fits : ref time.duration -> bool :=
+  | d -> (0 - day < d.nanoseconds) ∧ (d.nanoseconds < day)
+
+let ordered : ref time.duration -> ref (list transition) -> bool :=
+  | _ nil -> true
+  | ahead (cons (next, rest)) -> match step ahead next.offset ∧ spaced next.at rest with
+    | true  -> ordered next.offset rest
+    | false -> false
+
+let step : ref time.duration -> ref time.duration -> bool :=
+  | before after when before.nanoseconds = after.nanoseconds -> false
+  | before after when fits after -> (
+    let shift := after.nanoseconds - before.nanoseconds;
+    (0 - day ≤ shift) ∧ (shift ≤ day)
+  )
+  | _ _ -> false
+
+let spaced : ref time.instant -> ref (list transition) -> bool :=
+  | _ nil -> true
+  | t (cons (next, _)) -> (
+    let wait := time.duration (nanoseconds := 2 * day,);
+    match t |> time.later wait with
+      | some first -> first.nanoseconds ≤ next.at.nanoseconds
+      | none       -> false
+  )
+
+// Which instant to take when the clock skips a time or shows it twice.
+let {pub} policy := (
+  | compatible
+  | earlier
+  | later
+  | reject
+)
+
+// Project the chosen instant again. In a gap the clock shows a different time.
+let {pub} resolve : policy -> ref rules -> time.local -> result zoned problem :=
+  | how region wall when valid region ->
+    selected region (choose how wall (possibilities region wall))
+  | _ _ _ -> err invalid_rules
+
+let selected : ref rules -> result time.instant problem -> result zoned problem :=
+  | region (ok t) -> project region t
+  | _ (err why)   -> err why
+
+let mapping := (
+  | unique   time.duration
+  | skipped  (time.duration, transition)
+  | repeated (time.duration, time.duration)
+)
+
+// In an overlap the old offset gives the earlier instant. In a gap it carries
+// the clock forward by the size of the gap. Compatible always uses that offset.
+let choose : policy -> time.local -> mapping -> result time.instant problem :=
+  | _ wall (unique ahead)            -> instant_at ahead wall
+  | reject _ (skipped  _)            -> err gap
+  | reject _ (repeated _)            -> err overlap
+  | earlier wall (skipped (_, next)) -> instant_at next.offset wall
+  | later wall (repeated (_, after)) -> instant_at after  wall
+  | _ wall (skipped (before, _))     -> instant_at before wall
+  | _ wall (repeated (before, _))    -> instant_at before wall
+
+let instant_at : time.duration -> time.local -> result time.instant problem :=
+  | ahead wall -> match time.instant_at ahead wall with
+    | some t -> ok t
+    | none   -> err unfit
+
+let possibilities : ref rules -> time.local -> mapping :=
+  | (fixed ahead) _ -> unique (copied ahead)
+  | (changing (first, changes)) wall -> locate wall (copied first) changes
+
+// Compare with both readings of the transition. Between them the clock either
+// jumps over the requested time or comes back to it.
+let locate : time.local -> time.duration -> ref (list transition) -> mapping :=
+  | _ ahead nil -> unique ahead
+  | wall ahead (cons (next, rest)) -> (
+    match (before wall next.at ahead, before wall next.at next.offset) with
+      | (true, true)   -> unique ahead
+      | (false, false) -> locate wall next.offset rest
+      | (false, true)  -> skipped (ahead, next)
+      | (true, false)  -> repeated (ahead, next.offset)
+  )
+
+// A reading past the high end comes after every wall time. One below the low
+// end comes before them all.
+let before : time.local -> time.instant -> time.duration -> bool :=
+  | wall t ahead -> match time.local_at ahead t with
+    | some limit -> wall.nanoseconds < limit.nanoseconds
+    | none       -> 0 < ahead.nanoseconds
+
+// The first reading on or after this date. Where midnight lies in a gap, the
+// day starts at the transition itself, even if the gap began the night before.
+let {pub} start_of_day : ref rules -> calendar.date -> result zoned problem :=
+  | region date when valid region -> start region date
+  | _ _ -> err invalid_rules
+
+let start : ref rules -> calendar.date -> result zoned problem :=
+  | region date -> (
+    let zero := time.duration (nanoseconds := 0,);
+    match date |> time.at zero with
+      | some wall -> first_reading region wall (possibilities region wall)
+      | none      -> err unfit
+  )
+
+let first_reading : ref rules -> time.local -> mapping -> result zoned problem :=
+  | region _ (skipped (_, next)) -> project region next.at
+  | region wall other            -> selected region (choose earlier wall other)
+
+// The elapsed duration between two day starts. A wholly skipped date has zero.
+let {pub} day_length : ref rules -> calendar.date -> result time.duration problem :=
+  | region date when valid region -> with attempt (
+    let first := (start    region date)?;
+    let last  := (next_day region date)?;
+    (distance first.instant last.instant)?
+  )
+  | _ _ -> err invalid_rules
+
+let next_day : ref rules -> calendar.date -> result zoned problem :=
+  | region date -> match calendar.add_days 1 date with
+    | some next -> start region next
+    | none      -> err unfit
+
+let distance : time.instant -> time.instant -> result time.duration problem :=
+  | first last -> match time.between first last with
+    | some d -> ok d
+    | none   -> err unfit
+
+let env.module := env.std.time.zone
