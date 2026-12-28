@@ -138,9 +138,9 @@ byte and waits for the next. No memory may be writable and executable, and
 SIGTERM must end the program. Another one writes into its own code. At last the
 loader has to refuse damaged objects.
 
-The host checks that it inherits no descriptor beyond stderr. If the caller of
-the replay holds one open, such as a lock, the suite ends with
-`expected exit 127`.
+The host checks that it inherits no descriptor beyond stderr. The caller of the
+replay may hold some open, such as a lock, so the replay closes 3 to 15 before it
+starts a suite.
 
 ## Calls through Coda
 
