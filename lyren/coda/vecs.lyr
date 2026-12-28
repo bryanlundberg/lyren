@@ -33,7 +33,7 @@ let lower_arena_new : bytes -> bytes -> bytes -> u32 -> u32 -> (u32, u32) :=
     )
 
 // Lower `vec.empty_in`, `vec.len`, `vec.capacity`, `vec.view`,
-// `vec.pop`, and `vec.push`.
+// `vec.pop`, `vec.truncate`, `vec.push`, and `vec.append`.
 let lower_vec_op :
   bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
   | b e f node head arg at -> (
@@ -44,11 +44,11 @@ let lower_vec_op :
       | gives_capacity -> lower_vec_measure b e f arg  8   at
       | gives_view     -> lower_vec_view b e f arg at
       | pops           -> lower_vec_pop  b e f arg at
-      | cuts           -> (unsupported e missing_expression at, 0)
+      | cuts           -> lower_vec_truncate b e f node arg at
       | trades_parts   -> (unsupported e missing_expression at, 0)
       | moves_parts    -> (unsupported e missing_expression at, 0)
-      | pushes         -> lower_vec_push b e f node arg at
-      | appends        -> (unsupported e missing_expression at, 0)
+      | pushes         -> lower_vec_push   b e f node arg at
+      | appends        -> lower_vec_append b e f node arg at
       | no_member      -> (unsupported e missing_expression at, 0)
   )
 
@@ -156,24 +156,84 @@ let lower_vec_pop_ir : bytes -> bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
     coda_finish_join e f join_blk (1 + ec) at
   )
 
-// Lower `vec.push e xs : result () (t, alloc_error)`.
-let lower_vec_push : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
-  | b e f node val_arg at -> (
-    let vec_arg := match val_arg with
+// Lower `vec.truncate n xs : ()`. The last item goes first.
+let lower_vec_truncate :
+  bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | b e f node count_arg at -> match second_vec b e count_arg at with
+    | no_vec -> (0, 0)
+    | vec_of (vec_arg, elem) -> (
+      let (count, vptr) := match node_detail b node = call_piped with
+        | true  -> (
+          let vp := lower_scalar b e f vec_arg at;
+          (lower_scalar b e f count_arg at, vp)
+        )
+        | false -> (
+          let n := lower_scalar b e f count_arg at;
+          (n, lower_scalar b e f vec_arg at)
+        );
+      match ir_goes_on e f with
+        | false -> (0, 0)
+        | true  -> lower_vec_truncate_ir e f vptr count elem at
+    )
+
+let lower_vec_truncate_ir :
+  bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | e f vptr count elem at -> (
+    let cut_blk  := ir_new_block e f 0 0 at;
+    let done_blk := ir_new_block e f 0 0 at;
+    let len_p    := heap_addr_at e f vptr 4 at;
+    let len      := emit_load32 e f len_p at;
+    let longer   := emit_binary e f op_lt_u count len at;
+    let _        := ir_end_test e f longer cut_blk 0 0 done_blk 0 0;
+    let _        := ir_enter_block f cut_blk;
+    let _        := match dr_type_owns e f elem at with
+      | false -> 0
+      | true  -> (
+        let buf := emit_load32 e f vptr at;
+        dr_drop_seq_loop e f elem buf len (down_to count) (heap_type_bytes e f elem at)
+          at
+      );
+    let _ := emit_store32 e f len_p count at;
+    let _ := ir_end_jump f done_blk 0 0;
+    let _ := ir_enter_block f done_blk;
+    (0, 0)
+  )
+
+// The vec of an operation that takes it behind another input, and its element type.
+let second_input := (
+  | no_vec
+  | vec_of (u32, u32)
+)
+
+let second_vec : bytes -> bytes -> u32 -> u32 -> second_input :=
+  | b e first at -> (
+    let vec_arg := match first with
       | 0 -> 0
-      | _ -> next_sibling b val_arg;
+      | _ -> next_sibling b first;
     let vt := match vec_arg with
       | 0 -> 0
       | _ -> coda_unloan e (coda_node_type b e vec_arg);
     match true with
-      | _ when vec_arg = 0                -> (unsupported e missing_expression at, 0)
-      | _ when 0 < next_sibling b vec_arg -> (unsupported e missing_expression at, 0)
+      | _ when vec_arg = 0                -> refused_vec e missing_expression at
+      | _ when 0 < next_sibling b vec_arg -> refused_vec e missing_expression at
       | _ when opposite (type_kind e vt = type_vec) ->
-        (unsupported e missing_type_form at, 0)
-      | _ when own_never_ends e f vt at -> (unsupported e missing_memory at, 0)
-      | _ -> lower_vec_push_eval b e f node val_arg vec_arg
-        (resolve e (type_first e vt)) at
+        refused_vec e missing_type_form at
+      | _ -> vec_of (vec_arg, resolve e (type_first e vt))
   )
+
+let refused_vec : bytes -> u32 -> u32 -> second_input :=
+  | e reason at -> (
+    let _ := unsupported e reason at;
+    no_vec
+  )
+
+// Lower `vec.push e xs : result () (t, alloc_error)`.
+let lower_vec_push : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | b e f node val_arg at -> match second_vec b e val_arg at with
+    | no_vec -> (0, 0)
+    | vec_of (vec_arg, elem) -> match own_never_ends e f elem at with
+      | true  -> (unsupported e missing_memory at, 0)
+      | false -> lower_vec_push_eval b e f node val_arg vec_arg elem at
 
 let lower_vec_push_eval :
   bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
@@ -247,42 +307,46 @@ let lower_vec_push_grow :
     lower_vec_store_slot e f str_blk join_blk vptr len_p len elem evs ec stride at
   )
 
-// Grow a full vec: check capacity & provider budget, request new buffer
-// BEFORE touching provider or freeing old buffer, roll back cleanly on OOM,
-// copy existing bytes with `copy`, and free old buffer via `rt_req_free`.
+// The slots double.
 let lower_vec_alloc_copy :
   bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 ->
     u32 -> u32 -> u32 :=
   | e f grow_blk str_blk join_blk vptr len cap evs ec stride al at -> (
-    let ref_blk  := ir_new_block e f 0 0 at;
-    let bud_blk  := ir_new_block e f 0 0 at;
+    let ref_blk := ir_new_block e f 0 0 at;
+    let bud_blk := ir_new_block e f 0 0 at;
+    let _       := ir_enter_block f grow_blk;
+    let ok_dbl  := emit_binary e f op_lt_u cap (emit_const32 e f 2147483648 at) at;
+    let _       := ir_end_test e f ok_dbl bud_blk 0 0 ref_blk 0 0;
+    let _       := ir_enter_block f bud_blk;
+    let is_z    := emit_binary e f op_eq cap (emit_const32 e f 0 at) at;
+    let new_cap := emit_binary e f op_or (emit_binary e f op_add cap cap at) is_z at;
+    let new_buf := coda_vec_regrow e f ref_blk vptr len cap new_cap stride al at;
+    let _       := ir_end_jump f str_blk (ir_vlist_push e f new_buf at) 1;
+    let _       := ir_enter_block f ref_blk;
+    coda_emit_tagged_jump e f 0 evs ec join_blk at
+  )
+
+// Give a vec `new_cap` slots, more than it has, and go on behind that with the new
+// buffer. A refusal goes to `ref_blk`: the buffer is requested BEFORE the provider pays
+// or the old buffer goes, so the vec is as it was then.
+let coda_vec_regrow :
+  bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | e f ref_blk vptr len cap new_cap stride al at -> (
     let alc_blk  := ir_new_block e f 0 0 at;
     let move_blk := ir_new_block e f 0 0 at;
     let copy_blk := ir_new_block e f 0 0 at;
     let upd_blk  := ir_new_block e f 0 0 at;
-    let _        := ir_enter_block f grow_blk;
-    let ok_dbl   := emit_binary e f op_lt_u cap (emit_const32 e f 2147483648 at) at;
-    let _        := ir_end_test e f ok_dbl bud_blk 0 0 ref_blk 0 0;
-    let _        := ir_enter_block f bud_blk;
-    let is_z     := emit_binary e f op_eq cap (emit_const32 e f 0 at) at;
-    let new_cap  := emit_binary e f op_or (emit_binary e f op_add cap cap at) is_z at;
     let prov_p   := emit_load32 e f (heap_addr_at e f vptr 12 at) at;
     let left     := emit_load32 e f prov_p at;
     let no_room  := emit_binary e f op_lt_u left new_cap at;
     let _        := ir_end_test e f no_room ref_blk 0 0 alc_blk 0 0;
     let _        := ir_enter_block f alc_blk;
     let new_buf  := req_emit_alloc_dyn e f new_cap stride al at;
-    let cs1      := ir_case_start f;
-    let _        := ir_push_case e f 0 ref_blk 0 0 at;
-    let _        := ir_end_switch f new_buf cs1 1 move_blk 0 0;
-    let _        := ir_enter_block f ref_blk;
-    let _        := coda_emit_tagged_jump e f 0 evs ec join_blk at;
+    let _        := ir_end_test e f new_buf move_blk 0 0 ref_blk 0 0;
     let _        := ir_enter_block f move_blk;
     let _        := emit_store32 e f prov_p (emit_binary e f op_sub left new_cap at) at;
     let old_buf  := emit_load32 e f vptr at;
-    let cs2      := ir_case_start f;
-    let _        := ir_push_case e f 0 upd_blk 0 0 at;
-    let _        := ir_end_switch f cap cs2 1 copy_blk 0 0;
+    let _        := ir_end_test e f cap copy_blk 0 0 upd_blk 0 0;
     let _        := ir_enter_block f copy_blk;
     let cpy_len  := emit_binary e f op_mul len (emit_const32 e f stride at) at;
     let _        := emit_copy e f new_buf old_buf cpy_len at;
@@ -291,7 +355,7 @@ let lower_vec_alloc_copy :
     let _        := ir_enter_block f upd_blk;
     let _        := emit_store32 e f vptr new_buf at;
     let _        := emit_store32 e f (heap_addr_at e f vptr 8 at) new_cap at;
-    ir_end_jump f str_blk (ir_vlist_push e f new_buf at) 1
+    new_buf
   )
 
 let lower_vec_store_slot :
@@ -309,6 +373,118 @@ let lower_vec_store_slot :
     let _        := coda_push_zero_words e f elem at;
     let _        := ir_end_jump f join_blk ok_vs (1 + ec);
     coda_finish_join e f join_blk (1 + ec) at
+  )
+
+// Lower `vec.append part xs : result () alloc_error`. One request makes room for all
+// items of the part, so a refusal adds none. The part is no slice of xs itself, whose
+// loan is exclusive.
+let lower_vec_append :
+  bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | b e f node part_arg at -> match second_vec b e part_arg at with
+    | no_vec -> (0, 0)
+    | vec_of (vec_arg, elem) -> (
+      let ((pvs, pvc), vptr) := match node_detail b node = call_piped with
+        | true  -> (
+          let vp := lower_scalar b e f vec_arg at;
+          (lower_lent b e f part_arg false, vp)
+        )
+        | false -> (
+          let part := lower_lent b e f part_arg false;
+          (part, lower_scalar b e f vec_arg at)
+        );
+      let stride := heap_type_bytes e f elem at;
+      match true with
+        | _ when opposite (ir_goes_on e f) -> (0, 0)
+        | _ when opposite (pvc = 2)        -> (unsupported e missing_type_form at, 0)
+        | _ when dr_type_owns e f elem at  -> (unsupported e missing_memory    at, 0)
+        | _ when stride = 0 -> lower_vec_append_zst e f vptr
+          (ir_vlist_at f (pvs + 1)) at
+        | _ when coda_count_values e elem at < 2 ->
+          (unsupported e missing_type_form at, 0)
+        | _ -> lower_vec_append_ir e f vptr (ir_vlist_at f pvs)
+          (ir_vlist_at f (pvs + 1)) stride (coda_layout_align e elem at) at
+    )
+
+// Items without a size need no request. Only their count can be too large.
+let lower_vec_append_zst : bytes -> bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | e f vptr count at -> (
+    let join_blk := ir_new_i32_block e f 1;
+    let ref_blk  := ir_new_block e f 0 0 at;
+    let fit_blk  := ir_new_block e f 0 0 at;
+    let wide_blk := ir_new_block e f 0 0 at;
+    let put_blk  := ir_new_block e f 0 0 at;
+    let len_p    := heap_addr_at e f vptr 4 at;
+    let cap_p    := heap_addr_at e f vptr 8 at;
+    let len      := emit_load32 e f len_p at;
+    let need     := emit_binary e f op_add  len  count at;
+    let wraps    := emit_binary e f op_lt_u need len   at;
+    let _        := ir_end_test e f wraps ref_blk 0 0 fit_blk 0 0;
+    let _        := ir_enter_block f fit_blk;
+    let _        := ir_end_test e f count wide_blk 0 0 put_blk 0 0;
+    let _        := ir_enter_block f wide_blk;
+    let _        := emit_store32 e f cap_p (emit_const32 e f 4294967295 at) at;
+    let _        := ir_end_jump f put_blk 0 0;
+    let _        := ir_enter_block f put_blk;
+    let _        := emit_store32 e f len_p need at;
+    let _        := coda_emit_tagged_jump e f 1 0 0 join_blk at;
+    let _        := ir_enter_block f ref_blk;
+    let _        := coda_emit_tagged_jump e f 0 0 0 join_blk at;
+    coda_finish_join e f join_blk 1 at
+  )
+
+let lower_vec_append_ir :
+  bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | e f vptr part count stride al at -> (
+    let join_blk := ir_new_i32_block e f 1;
+    let ref_blk  := ir_new_block e f 0 0 at;
+    let grow_blk := ir_new_block e f 0 0 at;
+    let put_blk  := ir_new_block e f 0 0 at;
+    let len_p    := heap_addr_at e f vptr 4 at;
+    let len      := emit_load32 e f len_p at;
+    let cap      := emit_load32 e f (heap_addr_at e f vptr 8 at) at;
+    let need     := emit_binary e f op_add  len  count at;
+    let free     := emit_binary e f op_sub  cap  len   at;
+    let full     := emit_binary e f op_lt_u free count at;
+    let _        := ir_end_test e f full grow_blk 0 0 put_blk 0 0;
+    let _        := ir_enter_block f grow_blk;
+    let _        := lower_vec_append_grow e f ref_blk vptr len cap need stride al at;
+    let _        := ir_end_jump f put_blk 0 0;
+    let _        := ir_enter_block f put_blk;
+    let _        := lower_vec_copy_items e f vptr len part count stride at;
+    let _        := emit_store32 e f len_p need at;
+    let _        := coda_emit_tagged_jump e f 1 0 0 join_blk at;
+    let _        := ir_enter_block f ref_blk;
+    let _        := coda_emit_tagged_jump e f 0 0 0 join_blk at;
+    coda_finish_join e f join_blk 1 at
+  )
+
+// Ask for as many slots as the items need, and for twice those of now at least. That
+// does not wrap, since a buffer has 64 MiB at most.
+let lower_vec_append_grow :
+  bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | e f ref_blk vptr len cap need stride al at -> (
+    let fit_blk := ir_new_block e f 0 0 at;
+    let ask_blk := ir_new_i32_block e f 1;
+    let wraps   := emit_binary e f op_lt_u need len at;
+    let _       := ir_end_test e f wraps ref_blk 0 0 fit_blk 0 0;
+    let _       := ir_enter_block f fit_blk;
+    let twice   := emit_binary e f op_add  cap   cap  at;
+    let less    := emit_binary e f op_lt_u twice need at;
+    let _       := ir_end_test e f less ask_blk (ir_vlist_push e f need at) 1
+      ask_blk (ir_vlist_push e f twice at) 1;
+    let _       := ir_enter_block     f ask_blk;
+    let new_cap := ir_blk_args_vstart f ask_blk;
+    coda_vec_regrow e f ref_blk vptr len cap new_cap stride al at
+  )
+
+// The slots behind `len` take the items as bytes, since those of a slice lie alike.
+let lower_vec_copy_items :
+  bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | e f vptr len part count stride at -> (
+    let buf   := emit_load32 e f vptr at;
+    let whole := emit_binary e f op_mul count (emit_const32 e f stride at) at;
+    let dst   := coda_elem_addr e f buf len stride at;
+    emit_copy e f dst part whole at
   )
 
 // Lower general `len xs` (word_len = 90) for arrays, slices, vecs, and texts.

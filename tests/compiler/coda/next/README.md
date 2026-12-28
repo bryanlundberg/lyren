@@ -189,8 +189,9 @@ Suite 75 tests [`next_coda`](../../../../lyren/coda/README.md) end-to-end.
    [request_programs.txt](request_programs.txt),
    [moved_programs.txt](moved_programs.txt),
    [provider_programs.txt](provider_programs.txt),
-   [counter_programs.txt](counter_programs.txt) and
-   [payload_programs.txt](payload_programs.txt) runs through
+   [counter_programs.txt](counter_programs.txt),
+   [payload_programs.txt](payload_programs.txt) and
+   [vec_programs.txt](vec_programs.txt) runs through
    `next_coda` Program mode (`P`), `//coda/graph:verify`, `//coda/graph:optimize` (`all`),
    `//coda/graph:verify`, `//coda/graph:compile_wasi`, and `//coda/targets:x64_linux`,
    executes natively, and compares exact stdout, stderr and exit status against the
@@ -262,6 +263,13 @@ Suite 75 tests [`next_coda`](../../../../lyren/coda/README.md) end-to-end.
    `fail_payload_left_the_frame` of [failure_programs.txt](failure_programs.txt) did in a
    library. `payload_between_columns` fails between two calls, and `verify` refused its
    module while the second call wrote over the types of the block that ends the copy.
+   [vec_programs.txt](vec_programs.txt) holds `vec.append` and `vec.truncate`.
+   `parts_append` shows by the capacity which slots a part asks for, and `parts_refused`
+   that a refusal adds no item and costs no slot. `parts_kinds` has items with a gap
+   behind them and items without a size, `parts_order` logs which input runs first,
+   also behind a pipe, and fails in one. `parts_turns` cuts vecs whose items own a
+   box or a vec. Its 20,000 turns in one page notice an item that is not dropped,
+   and one that is dropped though it stays.
    [frames.lyr](frames.lyr) runs 10,000,000 tail calls that pass an
    array and 1,000,000 that make a cell and an array, each in 64 bytes of room, and
    1,000,000 tail calls of a generic function over an array in 192. It gives a program one

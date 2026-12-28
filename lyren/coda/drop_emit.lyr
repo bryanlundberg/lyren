@@ -138,7 +138,7 @@ let dr_drop_vec : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
     let cap    := emit_load32 e f (heap_addr_at e f vptr 8 at) at;
     let _      := match dr_type_owns e f elem at with
       | false -> 0
-      | true  -> dr_drop_seq_loop e f elem buf len stride at;
+      | true  -> dr_drop_seq_loop e f elem buf len down_to_none stride at;
     let _ := match stride with
       | 0 -> 0
       | _ -> req_emit_free_dyn e f buf cap stride al at;
@@ -159,25 +159,36 @@ let dr_drop_array : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
     let _      := ir_end_switch f aptr cs 1 live_b 0 0;
     let _      := ir_enter_block f live_b;
     let _      := dr_drop_seq_loop e f elem aptr (emit_const32 e f len at)
-      stride at;
+      down_to_none stride at;
     let _ := ir_end_jump f done_b 0 0;
     ir_enter_block f done_b
   )
 
-let dr_drop_seq_loop : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | e f elem buf len stride at -> (
+// How many of the first items stay where the last ones go.
+let kept_items := (
+  | down_to_none
+  | down_to u32
+)
+
+// Drop items from `len - 1` on, the last one first. More than `len` never stay.
+let dr_drop_seq_loop :
+  bytes -> bytes -> u32 -> u32 -> u32 -> kept_items -> u32 -> u32 -> u32 :=
+  | e f elem buf len kept stride at -> (
     let hdr_b  := ir_new_i32_block e f 1;
     let body_b := ir_new_block e f 0 0 at;
     let exit_b := ir_new_block e f 0 0 at;
     let _      := ir_end_jump f hdr_b (ir_vlist_push e f len at) 1;
     let _      := ir_enter_block     f hdr_b;
     let rem    := ir_blk_args_vstart f hdr_b;
-    let cs     := ir_case_start f;
-    let _      := ir_push_case e f 0 exit_b 0 0 at;
-    let _      := ir_end_switch f rem cs 1 body_b 0 0;
-    let _      := ir_enter_block f body_b;
-    let idx    := emit_binary e f op_sub rem (emit_const32 e f 1 at) at;
-    let eaddr  := coda_elem_addr e f buf idx stride at;
+    let more   := match kept with
+      | down_to_none -> rem
+      | down_to n    -> emit_binary e f op_sub rem n at;
+    let cs    := ir_case_start f;
+    let _     := ir_push_case e f 0 exit_b 0 0 at;
+    let _     := ir_end_switch f more cs 1 body_b 0 0;
+    let _     := ir_enter_block f body_b;
+    let idx   := emit_binary e f op_sub rem (emit_const32 e f 1 at) at;
+    let eaddr := coda_elem_addr e f buf idx stride at;
     let (evs, evc) := coda_layout_load e f elem eaddr 0 false at;
     let _ := dr_drop_value e f elem evs evc at;
     let _ := ir_end_jump f hdr_b (ir_vlist_push e f idx at) 1;

@@ -1,0 +1,271 @@
+=== parts_append
+// One request makes room for all items of a part: exactly those needed for an empty
+// vec, and at least twice the slots of now for any other. The capacity shows it.
+let state_of : ref (vec u32) -> (u32, u32, u32) / diverge :=
+  | xs -> (vec.len xs, vec.capacity xs, folded (vec.view xs) 0 7)
+
+let folded : slice u32 -> u32 -> u32 -> u32 / diverge :=
+  | xs i acc when i < slice.len xs -> folded xs (i + 1) (acc * 31 + xs[i])
+  | _ _ acc -> acc
+
+let main :
+  () -> ((u32, u32, u32), (u32, u32, u32), (u32, u32, u32), (u32, u32, u32), u32) /
+    alloc, state, diverge, fail bounds :=
+  | () -> (
+    let r  := arena 64;
+    let ys := [u32 3, 1, 4, 1, 5, 9, 2, 6];
+    let xs : vec u32 := mut (vec.empty_in r ());
+    let _ := vec.append ys[2..2] xs;
+    let start := vec.capacity xs;
+    let _ := vec.append ys[1..6] xs;
+    let a := state_of xs;
+    let _ := vec.append ys[7..8] xs;
+    let b := state_of xs;
+    let _ := vec.append ys[0..4] xs;
+    let c := state_of xs;
+    let _ := vec.append ys[0..8] xs;
+    let _ := vec.append ys[0..8] xs;
+    (a, b, c, state_of xs, start)
+  )
+
+=== parts_refused
+// A provider that refuses leaves length, capacity, items and its own slots as they
+// were, also behind items of an earlier part, and serves a smaller request then.
+let given : slice u64 -> mut (vec u64) -> u32 / alloc, state :=
+  | part xs -> match vec.append part xs with
+    | ok _  -> 1
+    | err _ -> 0
+
+let sum : slice u64 -> u32 -> u64 -> u64 / diverge :=
+  | xs i acc when i < slice.len xs -> sum xs (i + 1) (acc * 10 + xs[i])
+  | _ _ acc -> acc
+
+let main :
+  () -> ((u32, u32, u32), (u32, u32, u64), (u32, u32, u32), (u32, u32, u64)) /
+    alloc, state, diverge, fail bounds :=
+  | () -> (
+    let r  := arena 9;
+    let ys := [u64 1, 2, 3, 4, 5, 6];
+    let xs : vec u64 := mut (vec.empty_in r ());
+    let zs : vec u64 := mut (vec.empty_in r ());
+    let first  := (given ys[0..3] xs, given ys[0..5] xs, given ys[3..3] xs);
+    let before := (vec.len xs, vec.capacity xs, sum (vec.view xs) 0 0);
+    let second := (given ys[0..5] zs, given ys[5..6] xs, given ys[5..6] zs);
+    let ws : vec u64 := mut (vec.empty_in r ());
+    let _     := given ys[4..5] ws;
+    let after := (vec.len zs + vec.len ws, vec.capacity zs,
+      sum (vec.view zs) 0 0 + sum (vec.view xs) 0 0);
+    (first, before, second, after)
+  )
+
+=== parts_kinds
+// Items with a gap behind them and items without a size lie in a slice as in a
+// buffer. Those without a size ask the provider for nothing.
+let pair := (wide : u64, small : u8,)
+
+let bytes_of : slice u8 -> u32 -> u32 -> u32 / diverge :=
+  | xs i acc when i < slice.len xs -> bytes_of xs (i + 1) (acc * 3 + u32 xs[i])
+  | _ _ acc -> acc
+
+let main : () -> ((u64, u32), (u32, u32, u32), u32, u32) /
+  alloc, state, diverge, fail bounds :=
+  | () -> (
+    let r := arena 40;
+    let pairs := [
+      pair (wide := 4294967297, small := 3),
+      pair (wide := 4294967301, small := 250)
+    ];
+    let ps : vec pair := mut (vec.empty_in r ());
+    let _ := vec.append pairs[1..2] ps;
+    let _ := vec.append pairs[0..2] ps;
+    let p := match vec.pop ps with
+      | some it -> (it.wide, u32 it.small)
+      | none    -> (0, 0);
+    let units := [(), (), ()];
+    let empty_arena := arena 0;
+    let us : vec () := mut (vec.empty_in empty_arena ());
+    let _ := vec.append units[0..0] us;
+    let empty := vec.capacity us;
+    let _ := vec.append units[0..3] us;
+    let _ := vec.append units[1..3] us;
+    let bs : vec u8 := mut (vec.empty_in r ());
+    let _ := vec.append (str.bytes "a\u{e9}!") bs;
+    let _ := vec.append (str.bytes "") bs;
+    (p, (vec.len us, vec.capacity us, empty),
+      bytes_of (vec.view bs) 0 0, vec.len bs)
+  )
+
+=== parts_truncate
+// The items behind the first n go, with what they own, and the slots stay. A count from
+// the length on changes nothing.
+let filled : u32 -> mut (vec (box u32)) -> () / alloc, state, fail oom, diverge :=
+  | n xs -> match n with
+    | 0 -> ()
+    | _ -> (
+      let _ := vec.push (box (n * 3)) xs;
+      filled (n - 1) xs
+    )
+
+let inside : ref (box u32) -> u32 :=
+  | (box n) -> n
+
+let boxed : ref (vec (box u32)) -> u32 -> u32 -> u32 / diverge :=
+  | xs i acc -> match i < vec.len xs with
+    | false -> acc
+    | true  -> boxed xs (i + 1) (acc * 7 + inside xs[i])
+
+let main : () -> (u32, u32, u32, u32, u32, u32) / alloc, state, fail oom, diverge :=
+  | () -> (
+    let r := arena 64;
+    let xs : vec (box u32) := mut (vec.empty_in r ());
+    filled 9 xs;
+    vec.truncate 9 xs;
+    vec.truncate 4294967295 xs;
+    let whole := vec.len xs;
+    vec.truncate 4 xs;
+    let a := boxed xs 0 0;
+    filled 3 xs;
+    let b := boxed xs 0 0;
+    vec.truncate 0 xs;
+    vec.truncate 0 xs;
+    let empty := vec.len xs;
+    filled 2 xs;
+    (whole, a, b, empty, boxed xs 0 0, vec.capacity xs)
+  )
+
+=== parts_order
+// The first input runs first, and a pipe runs the vec first. An input that fails
+// leaves the vec and drops what waits.
+let said : u32 -> u32 / log :=
+  | n -> (
+    let _ := match n with
+      | 1 -> log "one"
+      | 2 -> log "two"
+      | _ -> log "other";
+    n
+  )
+
+let row := (kept : box u32, items : vec u32,)
+
+let broken : u32 -> u32 / fail u32 :=
+  | n -> match n with
+    | 0 -> fail 7
+    | _ -> n
+
+let cut : u32 -> mut row -> u32 / state, fail u32 :=
+  | n it -> (
+    vec.truncate (broken n) it.items;
+    vec.len it.items
+  )
+
+let more : u32 -> slice u32 -> mut row -> u32 / alloc, state, fail u32, fail bounds :=
+  | n part it -> (
+    let spare := vec.append part[0..broken n] it.items;
+    vec.len it.items
+  )
+
+let code : result u32 u32 -> u32 :=
+  | ok n  -> n
+  | err e -> e + 100
+
+let main : () -> (u32, u32, u32, u32, u32) /
+  alloc, state, log, fail oom, fail bounds :=
+  | () -> (
+    let r  := arena 16;
+    let it := mut (row (kept := box 5, items := vec.empty_in r ()));
+    let ys := [u32 8, 9, 10];
+    let _ := vec.append ys[0..said 2] it.items;
+    let _ := it.items |> vec.append ys[said 1..3];
+    let a := vec.len it.items;
+    let b := code (with (attempt u32) (more 0 ys[0..3] it));
+    let c := code (with (attempt u32) (more 3 ys[0..3] it));
+    let d := code (with (attempt u32) (cut 0 it));
+    it.items |> vec.truncate (said 2);
+    (a, b, c, d, code (with (attempt u32) (cut 1 it)))
+  )
+
+=== parts_turns
+// Items that own go once, also from vecs in a vec, behind a failing count and
+// before new ones take their slots. A block that goes back twice or never ends the
+// turns of the run in one page.
+let filled :
+  u32 -> u32 -> mut (vec (box u32)) -> () / alloc, state, fail oom, diverge :=
+  | n x xs -> match n with
+    | 0 -> ()
+    | _ -> (
+      let _ := vec.push (box (x + n)) xs;
+      filled (n - 1) x xs
+    )
+
+let inside : ref (box u32) -> u32 :=
+  | (box n) -> n
+
+let total : ref (vec (box u32)) -> u32 -> u32 -> u32 / diverge :=
+  | xs i acc -> match i < vec.len xs with
+    | false -> acc
+    | true  -> total xs (i + 1) (acc + inside xs[i])
+
+let broken : u32 -> u32 / fail u32 :=
+  | n -> match n with
+    | 0 -> fail 7
+    | _ -> n
+
+let failing : u32 -> u32 / alloc, state, fail oom, fail u32, diverge :=
+  | n -> (
+    let r := arena 8;
+    let xs : vec (box u32) := mut (vec.empty_in r ());
+    filled 3 n xs;
+    vec.truncate 2 xs;
+    vec.truncate (broken 0) xs;
+    n
+  )
+
+let nested : u32 -> u32 / alloc, state, fail oom, diverge :=
+  | n -> (
+    let r := arena 32;
+    let rows : vec (vec (box u32)) := mut (vec.empty_in r ());
+    let a : vec (box u32) := mut (vec.empty_in r ());
+    let b : vec (box u32) := mut (vec.empty_in r ());
+    filled 3 n a;
+    filled 2 n b;
+    let _ := vec.push a rows;
+    let _ := vec.push b rows;
+    vec.truncate 1 rows;
+    let (x, y) := (box n, box (n + 1));
+    match vec.pop rows with
+      | some row -> total row 0 0 + inside y - inside x
+      | none     -> 0
+  )
+
+let copied : u32 -> u32 / alloc, state, fail bounds :=
+  | n -> (
+    let r := arena 60;
+    let ys := [n, n + 1, n + 2, n + 3];
+    let xs : vec u32 := mut (vec.empty_in r ());
+    let _ := vec.append ys[0..4] xs;
+    let _ := vec.append ys[0..4] xs;
+    let _ := vec.append ys[0..4] xs;
+    vec.truncate 10 xs;
+    vec.len xs + xs[9]
+  )
+
+let code : result u32 u32 -> u32 :=
+  | ok n  -> n
+  | err e -> e
+
+let turn : u32 -> u32 -> u32 / alloc, state, fail oom, fail bounds, diverge :=
+  | n sum -> match n with
+    | 0 -> sum
+    | _ -> (
+      let a := code (with (attempt u32) (failing n));
+      let r := arena 8;
+      let xs : vec (box u32) := mut (vec.empty_in r ());
+      filled 5 n xs;
+      vec.truncate 2 xs;
+      filled 1 n xs;
+      let b := total xs 0 0;
+      turn (n - 1) (sum + mod (a + b + nested n + copied n) 1000)
+    )
+
+let main : () -> u32 / alloc, state, fail oom, fail bounds, diverge :=
+  | () -> turn 30 0
