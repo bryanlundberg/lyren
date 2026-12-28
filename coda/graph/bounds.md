@@ -114,11 +114,18 @@ share this substitution. For instance, seeds `x` and `4*x + 3` with steps
 1 and 4 keep a difference of 3 after scaling the first input by 4. Two
 independent seeds with identical bounds need not have the same value.
 
-For ordered bounds the test `i <u limit` must send zero out and its default
-straight to the only block that jumps back. That block must have no other
-way in. The counter needs a positive unsigned step. Take the least and
-greatest limit from a literal or a value available before the header.
-A second input of the header could change on every visit.
+For ordered bounds the test `i <u limit` or `limit <u i` must send zero out
+and its default straight to the only block that jumps back. That block
+must have no other way in. Take the least and greatest limit from a literal
+or a value available before the header. A second input of the header could
+change on every visit. Report such a limit separately from the literal 0.
+
+For a descending counter, reflect each unsigned word `x` to `most - x`.
+This reverses the two endpoints of each interval and turns `limit <u i`
+into `most - i <u most - limit`. Negate the step and take the gap from the
+limit to the seed. The same increasing progression now detects underflow
+as an overflow. Only the turn count uses the reflected values. All inputs
+keep their original seeds and steps.
 
 Below a given limit the last body index is `seed + n * step` for
 `n = (limit - 1 - seed) / step` rounded down. For one seed, check the

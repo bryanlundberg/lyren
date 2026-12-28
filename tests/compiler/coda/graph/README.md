@@ -502,6 +502,13 @@ the body can still trap on exit. Keep the checks against a doubling input
 in `drift` and an independent input in `mixed`. In `cross` the differences
 are 3, 1 and -1, so the third unsigned check must trap.
 
+[Descending counters](modules/descending.coda) steps down by three from
+`[23, 26]` toward `[5, 8]`. Five to seven turns leave the byte index at
+least at 20 on exit and at most at 24 in the body. In `slice` a start
+below 12 skips the body. With a gap of 11, `borrow 11` crosses zero and
+must trap. In `middle` the extreme seeds 6 and 9 land on zero but seed 7
+does not. The changing limit in `shift` must leave the exit check intact.
+
 [Lane pairs](modules/lane_pairs.coda) starts two pointers from a common
 base. Check the emitted blocks for a distance of 16 bytes (no alias test)
 and 4 bytes (scalar). In `fork` one switch can supply either distance,

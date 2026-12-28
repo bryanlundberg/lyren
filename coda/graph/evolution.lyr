@@ -1,7 +1,7 @@
 // Scalar evolution for i32 block inputs. A single jump back supplies the
 // next value. Its affine form tells which low bits are invariant even if
 // the arithmetic wraps. Ordered bounds need a separate proof below.
-let env.core.bool.(false, true)
+let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
 let env.s0.mem.(bytes)
 let env.package.graph.places
@@ -94,7 +94,7 @@ let {pub} header : bytes -> u32 -> u32 -> u32 -> u32 :=
       | _                                  -> 0
   )
 
-// Only a switch on i <u limit with case zero leaving and the default
+// An unsigned comparison with case zero leaving and the default
 // entering the unique latch. No side entry can bypass the test.
 let guard : bytes -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
   | b h first last next -> (
@@ -118,28 +118,44 @@ let bound : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
   | b h first last next d -> match stand.is_operation b d 16 with
     | false -> (0, 0)
     | true  -> (
-      let v := cells.load b (d + 2);
-      match v - first with
+      let x := cells.load b (d + 2);
+      let y := cells.load b (d + 4);
+      match x - first with
         | i when i < last - first ->
-          counter b h v (cells.load b (next + 2 * i)) (cells.load b (d + 4))
-        | _                       -> (0, 0)
+          counter b h x (cells.load b (next + 2 * i)) y false
+        | _ -> match y - first with
+          | i when i < last - first ->
+            counter b h y (cells.load b (next + 2 * i)) x true
+          | _                       -> (0, 0)
     )
 
-let counter : bytes -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
-  | b h v next k -> match affine.increment b v next with
+// Reflect limit <u i as (most - i) <u (most - limit). The endpoints
+// exchange places and the step changes sign. Only the trip calculation
+// sees this coordinate. The saved inputs keep their original steps.
+let counter : bytes -> u32 -> u32 -> u32 -> u32 -> bool -> (u32, u32) :=
+  | b h v next k down -> match affine.increment b v next with
     | affine.unknown    -> (0, 0)
     | affine.fixed step -> (
-      let (low, high) := limit b h k;
+      let (low, high, changing) := limit b h k;
       let first := notes.least    b v;
       let last  := notes.greatest b v;
       let gap   := match first with
         | _ when first = last -> affine.unknown
         | _ when low = high   -> affine.unknown
+        | _ when down         -> on_entry b h (v + 1, 1, 0) (affine.form b k)
         | _                   -> on_entry b h (affine.form b k) (v + 1, 1, 0);
-      match gap with
-        | affine.fixed d -> bounds.turns_at_gap last step d high
-        | affine.unknown -> bounds.turns first last step low high
+      let top := bounds.most;
+      match true with
+        | _ when changing -> (0, 0)
+        | _ when down     ->
+          trips (top - last) (top - first) (0 - step) (top - high) (top - low) gap
+        | _               -> trips first last step low high gap
     )
+
+let trips : u32 -> u32 -> u32 -> u32 -> u32 -> affine.distance -> (u32, u32) :=
+  | first last step low high gap -> match gap with
+    | affine.fixed d -> bounds.turns_at_gap last step d high
+    | affine.unknown -> bounds.turns first last step low high
 
 // Both the guard and the comparisons in the loop use this jump to
 // recover the initial expressions. Count edges, not predecessors.
@@ -155,19 +171,19 @@ let on_entry : bytes -> u32 -> (u32, u32, u32) -> (u32, u32, u32) -> affine.dist
 
 // A literal may be defined in the header. Any other bound must be
 // available on entry: another input's seed does not bound later visits.
-let limit : bytes -> u32 -> u32 -> (u32, u32) :=
+let limit : bytes -> u32 -> u32 -> (u32, u32, bool) :=
   | b h v -> match stand.is_i32_literal b v with
     | true  -> (
       let n := stand.word_of b v;
-      (n, n)
+      (n, n, false)
     )
     | false -> (
       let k := stand.resolve b v;
       match stand.meaning_of k with
-        | stand.known -> (stand.low b k, stand.low b k)
+        | stand.known -> (stand.low b k, stand.low b k, false)
         | stand.other_value -> match homes.block b k with
-          | block when block = h -> (0, 0)
-          | _                    -> (notes.least b k, notes.greatest b k)
+          | block when block = h -> (0, 0, true)
+          | _                    -> (notes.least b k, notes.greatest b k, false)
     )
 
 let inputs : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
