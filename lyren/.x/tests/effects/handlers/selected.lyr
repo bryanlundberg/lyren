@@ -3,8 +3,10 @@
 // with attempt e (body) does, and every other one leaves the scope. Two such handlers
 // are of one type where their types e unify, and attempt, which takes every failure,
 // is of another. The handler expression runs before the handler exists, so its own
-// failures leave too. The evaluator and the generator make no handler of a type yet,
-// so a run that makes one stays pending. EFF.HANDLE.191 in values.lyr is the first.
+// failures leave too. A function of the type a -> attempt a gives each call a handler
+// of the type that the call takes for a. The evaluator and the generator make no
+// handler of a type yet, so a run that makes one stays pending. EFF.HANDLE.191 in
+// values.lyr is the first.
 
 let other_failure := (
   id := "EFF.HANDLE.222",
@@ -429,9 +431,8 @@ let attempt_of_char := (
   ),
 )
 
-// Pending: catcher n should give attempt u32. The type that catcher keeps does not take
-// the type of n in place of a yet, so the checker leaves the effects of the scope
-// unsupported.
+// catcher has the type a -> attempt a, and each call takes for a the type of its
+// argument: catcher n gives attempt u32.
 let generic_selector := (
   id := "EFF.HANDLE.238",
   source := raw """
@@ -451,12 +452,113 @@ let generic_selector := (
       )
     """,
   check := (
-    status := pending,
+    status := pass,
+    checker := next,
     verdict := accept,
   ),
   execute := (
     status := pending,
     value := "17",
     native := pending,
+  ),
+)
+
+// The control of EFF.HANDLE.238: catcher flag gives attempt bool, which takes no fail
+// u32.
+let generic_other := (
+  id := "EFF.HANDLE.239",
+  source := raw """
+    let risky : bool -> u32 / fail u32 :=
+      | true  -> fail 7
+      | false -> 1
+
+    let catcher :=
+      | (x : a) -> attempt a
+
+    let main : () -> u32 :=
+      | () -> (
+        let flag : bool := true;
+        match with (catcher flag) (risky true) with
+          | ok k  -> k
+          | err _ -> 10
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := effect,
+    at := (line := 8, text := ": () -> u32"),
+    message := "catcher flag takes fail bool, and fail u32 leaves main.",
+  ),
+)
+
+// Each call of catcher has an a of its own: the inner handler takes fail bool and the
+// outer one fail u32.
+let generic_nested := (
+  id := "EFF.HANDLE.240",
+  source := raw """
+    let risky : u32 -> u32 / (fail u32, fail bool) :=
+      | 0 -> fail 7
+      | 1 -> fail true
+      | n -> n
+
+    let catcher :=
+      | (x : a) -> attempt a
+
+    let main : () -> u32 :=
+      | () -> (
+        let n    : u32  := 3;
+        let flag : bool := true;
+        match with (catcher n) (with (catcher flag) (risky 1)) with
+          | ok (ok  k) -> k
+          | ok (err _) -> 1
+          | err e      -> e + 10
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (
+    status := pending,
+    value := "1",
+    native := pending,
+  ),
+)
+
+let generic_arms := (
+  id := "EFF.HANDLE.241",
+  source := raw """
+    let risky : bool -> u32 / fail u32 :=
+      | true  -> fail 7
+      | false -> 1
+
+    let catcher :=
+      | (x : a) -> attempt a
+
+    let wide : u32 -> bool :=
+      | n -> n > 2
+
+    let main : () -> u32 :=
+      | () -> (
+        let n    : u32  := 3;
+        let flag : bool := true;
+        let h := match wide 3 with
+          | true  -> catcher n
+          | false -> catcher flag;
+        match with h (risky true) with
+          | ok k  -> k
+          | err e -> e + 10
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := type_mismatch,
+    at := (line := 17, text := "flag"),
+    message := "The first arm gives attempt u32, so a is u32, and flag is a bool.",
   ),
 )

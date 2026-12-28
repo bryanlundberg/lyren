@@ -117,10 +117,12 @@ What the [checker](README.md) asks of effect rows, handlers and failures.
   whose type keeps `e` and is spelled `attempt e`: `with h (e)` takes the failures of
   that type alone, every other one leaves the scope, and two such handlers are of one
   type where their types `e` unify, see
-  [EFF.HANDLE.222–238](../.x/tests/effects/handlers/selected.lyr). A public binding
-  whose handler takes a private type exposes it. A generic function that gives
-  `attempt a` is unsupported where a call would fix `a`. A function takes `e` as its
-  last input, see
+  [EFF.HANDLE.222–241](../.x/tests/effects/handlers/selected.lyr). A public binding
+  whose handler takes a private type exposes it. A function of the type
+  `a -> attempt a` gives each call the handler of what that call takes for `a`, see
+  `renewed_attempt`. Where that type is unknown at the scope, as for a number that
+  nothing fixes yet, the scope is unsupported. A function takes `e` as its last input,
+  see
   [handlers of a program](handlers.md). A known value that is no handler, as `u32 3` in
   `with (u32 3) (e)`, is a type error at it. An `alloc p` scope has the
   type and effects of `e`, see storage. An `attempt` scope gives

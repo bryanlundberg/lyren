@@ -595,8 +595,8 @@ records over a [constructor](declarations.md#higher-kinds), type parameters of
 several clauses without a pattern, of clause values and of values other than
 functions, copy and drop obligations on a parameter, the group filter's
 certificates in the checker, `cell.get` and `cell.replace` of contents that may
-hold a loan or a function, the obligation `sync`, written future types, a kept `attempt` of several failure types, `attempt a` that
-a generic function gives, a task in any value but a product, the regions of providers,
+hold a loan or a function, the obligation `sync`, written future types, a kept `attempt` of several failure types, `attempt a` where
+`a` is a number that nothing fixes, a task in any value but a product, the regions of providers,
 randomness, usage annotations, linear values in parts, captures and awaits,
 [destructors](declarations.md#destructors) beyond locals and direct unary calls,
 [extractors](guards.md#extractors) in the last arm, inside another pattern and from
