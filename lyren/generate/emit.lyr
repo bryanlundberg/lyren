@@ -47,7 +47,7 @@ let emit_text : bytes -> bytes -> u32 :=
         emit_from g text 0 stop
       | _ -> (
         let _ := store_word g 12 (used + stop);
-        copy_text g text 0 stop (generate_output_base + used)
+        copy_between text g 0 (generate_output_base + used) stop
       )
   )
 
@@ -64,21 +64,36 @@ let emit_all : bytes -> bytes -> u32 -> u32 -> u32 :=
       | _ when generate_output_limit < end + laid -> emit_from g from start stop
       | _ -> (
         let _ := store_word g 12 end;
-        copy_text g from start stop (generate_output_base + used)
+        copy_between from g start (generate_output_base + used) (stop - start)
       )
   )
 
-let copy_text : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
-  | g from i stop to -> match true with
-    | _ when i + 3 < stop -> (
-      let _ := store_word g to (load_word from i);
-      copy_text g from (i + 4) stop (to + 4)
+// With overlapping ranges the destination must start at or below the source.
+// A move upwards starts at the other end, in move_up.
+let copy_between : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | from to source target count -> match true with
+    | _ when 15 < count -> (
+      let _ := store_word to target (load_word from source);
+      let _ := store_word to (target + 4)  (load_word from (source + 4));
+      let _ := store_word to (target + 8)  (load_word from (source + 8));
+      let _ := store_word to (target + 12) (load_word from (source + 12));
+      copy_between from to (source + 16) (target + 16) (count - 16)
     )
-    | _ when i < stop     -> (
-      let _ := put (g, to, get (from, i));
-      copy_text g from (i + 1) stop (to + 1)
+    | _ when 3 < count  -> (
+      let _ := store_word to target (load_word from source);
+      copy_between from to (source + 4) (target + 4) (count - 4)
     )
-    | _                   -> 0
+    | _ when 0 < count  -> (
+      let _ := put (to, target, get (from, source));
+      let _ := match 1 < count with
+        | true  -> put (to, target + 1, get (from, source + 1))
+        | false -> 0;
+      let _ := match count with
+        | 3 -> put (to, target + 2, get (from, source + 2))
+        | _ -> 0;
+      0
+    )
+    | _                 -> 0
 
 let output_size : bytes -> u32 :=
   | g -> load_word g 12
@@ -94,10 +109,8 @@ let cut_output : bytes -> u32 -> u32 -> u32 :=
 let move_output : bytes -> u32 -> u32 -> u32 -> u32 :=
   | g to from stop -> match from < stop with
     | false -> 0
-    | true  -> (
-      let _ := put (g, generate_output_base + to, get (g, generate_output_base + from));
-      move_output g (to + 1) (from + 1) stop
-    )
+    | true  -> copy_between g g
+      (generate_output_base + from) (generate_output_base + to) (stop - from)
 
 let emit_decimal : bytes -> u32 -> u32 :=
   | g n -> (
