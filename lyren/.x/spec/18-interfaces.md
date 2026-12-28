@@ -174,9 +174,11 @@ A program imports the general name, and the type of the data chooses the
 implementation. The data comes last, so a nested call can be a pipeline:
 
 ```lyren
-let env.core.array.(slice)
-let env.core.mem.(ref)
-let env.core.num.(u8)
+let env.core.(
+  array.(slice),
+  mem.(ref),
+  num.(u8),
+)
 let env.std.sized.(len)
 
 let payload : ref (slice u8) -> index :=

@@ -10,9 +10,7 @@ the module.
 
 ```text
 $ cat guests.lyr
-let env.std.cmp.(by, texts, words)
-let env.std.vec
-let env.std.vec.(found, gap)
+let env.std.(cmp.(by, texts, words), vec, vec.(found, gap))
 
 let r     := arena 100000
 

@@ -10,9 +10,7 @@ between two keys. A look for one key takes longer there than in a hash map. The
 
 ```text
 $ cat words.lyr
-let env.std.cmp.(ordering, texts)
-let env.std.sorted_map
-let env.std.sorted_map.(sorted_map)
+let env.std.(cmp.(ordering, texts), sorted_map, sorted_map.(sorted_map))
 
 let r := arena 100000
 

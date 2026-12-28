@@ -5,8 +5,7 @@
 ## 関数の型からエフェクトを読み取る {#section-1}
 
 ```lyren
-let env.core.arith.(div)
-let env.core.num.(u32)
+let env.core.(arith.(div), num.(u32))
 
 let rate : () -> u32 / rate
 

@@ -8,13 +8,11 @@
 
 [プロジェクトを開く](https://github.com/ubugeeei-prod/lyren/tree/main/lyren/examples/server)
 
-```lyren
+```lyren full
 // A poll that anybody can ask over HTTP. app says what each request means, and main puts
 // it behind a port.
-let env.core.mem.(ref)
-let env.core.num.(u32)
-let env.std.http
-let env.std.http.(get, missing, post, reply, request)
+let env.core.(mem.(ref), num.(u32))
+let env.std.(http, http.(get, missing, post, reply, request))
 
 let votes := (
   tea    : u32,
@@ -61,8 +59,7 @@ no milk here
 `app` はポートを開かず，ファイルにも書き込まないので，テストからも呼び出せます．`main` を次のものに替えると，テキストの 1 行を 1 つのリクエストとして読みます．そのプログラムが [script.lyr](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/examples/server/script.lyr) です．
 
 ```lyren
-let env.std.http
-let env.std.io.(print)
+let env.std.(http, io.(print))
 
 let main :=
   | () -> http.play app (votes (tea := 0, coffee := 0)) requests |> print

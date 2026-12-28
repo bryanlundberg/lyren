@@ -230,9 +230,11 @@ to io_uring can take its place, since the requests stay the same.
 the program:
 
 ```lyren full
-let env.core.effect.(diverge)
-let env.core.num.(u32)
-let env.core.task.(fork, future, scope)
+let env.core.(
+  effect.(diverge),
+  num.(u32),
+  task.(fork, future, scope),
+)
 
 let count : u32 -> u32 -> u32 / diverge :=
   | (n : u32) (s : u32) -> match n with
@@ -311,9 +313,11 @@ A task with `net` in its row waits in a loop of its own, with its own `epoll`, `
 their callers from one port:
 
 ```lyren full
-let env.core.effect.(diverge)
-let env.core.mem.(ref)
-let env.core.task.(async, fork, future, scope)
+let env.core.(
+  effect.(diverge),
+  mem.(ref),
+  task.(async, fork, future, scope),
+)
 let env.std.net.tcp
 
 let serve : ref tcp.listener -> () / async, net, diverge :=

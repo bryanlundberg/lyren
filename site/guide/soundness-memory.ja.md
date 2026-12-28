@@ -25,8 +25,7 @@ let work : one -> u32 :=
 [配列の例](https://github.com/ubugeeei-prod/lyren/blob/main/tests/soundness/ownership/array_owner_moved_under_loan.lyr) で，`peek` は `ref (box u32)` を受け取り，中の数を返します．`eat` は配列全体を値で受け取り，2 つの数を足します．`main` の次の部分を追います．
 
 ```lyren
-let env.core.mem.(box)
-let env.core.num.(u32)
+let env.core.(mem.(box), num.(u32))
 
 let main :=
   | () ->
@@ -53,8 +52,7 @@ let main :=
 アリーナは他の値に記憶領域を提供します．[array_owner_leaves_arena](https://github.com/ubugeeei-prod/lyren/blob/main/tests/soundness/ownership/array_owner_leaves_arena.lyr) で局所的なアリーナを使うのは 2 個目のボックスだけです．
 
 ```lyren
-let env.core.mem.(alloc, arena, box)
-let env.core.num.(u32)
+let env.core.(mem.(alloc, arena, box), num.(u32))
 
 let main :=
   | () ->

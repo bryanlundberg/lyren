@@ -20,12 +20,13 @@ When absence needs an explanation, [result.from_option](https://github.com/ubuge
 
 [ports.lyr](https://github.com/ubugeeei-prod/lyren/blob/main/tests/next/parse/ports.lyr) checks each field independently. [text.split](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/std/next/text.lyr) calls the step even for the empty field after the last comma. Here the accumulator is `()` because the step logs its answer.
 
-```lyren
-let env.core.effect.(log)
-let env.core.result.(err, ok)
-let env.core.text.(str)
-let env.std.parse
-let env.std.text
+```lyren full
+let env.core.(
+  effect.(log),
+  result.(err, ok),
+  text.(str),
+)
+let env.std.(parse, text)
 
 let main :=
   | () -> text.split "," told () "80, 8080, 80a, 65536,"
@@ -54,8 +55,7 @@ Trimming leaves 80 and 8080 valid. In `80a`, `stray 2` locates the first invalid
 For a size computed in `u32`, [num.arithmetic](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/std/next/num/arithmetic.lyr) provides operations with `fail overflow`. This excerpt from [bitmap.lyr](https://github.com/ubugeeei-prod/lyren/blob/main/tests/next/arithmetic/bitmap.lyr) charges four bytes per pixel and 54 for the header.
 
 ```lyren
-let env.core.effect.(fail)
-let env.core.num.(u32)
+let env.core.(effect.(fail), num.(u32))
 
 let bitmap : u32 -> u32 -> u32 / fail overflow :=
   | width height ->

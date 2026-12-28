@@ -212,8 +212,7 @@ lookup. A name of S0 has only lowercase letters, digits and underscores. So a fu
 with another name, as `readFile` or `α`, is `lrx_` and the offset of that name.
 
 ```lyren full
-let env.core.num.(u32)
-let env.core.text.(bytes)
+let env.core.(num.(u32), text.(bytes))
 
 let lr_sample :=
   | (m : bytes) : (u32, u32, u32) -> (
@@ -325,8 +324,7 @@ matches an option of a word, and its `payload none` reports `value 0`
 natively too. An option is a value, never a slot:
 
 ```lyren full
-let env.core.num.(u32)
-let env.core.text.(bytes)
+let env.core.(num.(u32), text.(bytes))
 
 let lr_payload : bytes -> u32 -> u32 -> (u32, u32, u32) :=
   | m v1 v2 -> (

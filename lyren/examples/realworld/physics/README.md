@@ -79,9 +79,11 @@ A world is an array of its bodies and an array of its pairs, both of zeros.
 larger ones.
 
 ```lyren full
-let env.core.bool.(true)
-let env.core.mem.(mut, stack)
-let env.core.num.(u32)
+let env.core.(
+  bool.(true),
+  mem.(mut, stack),
+  num.(u32),
+)
 
 let fall :=
   | () ->

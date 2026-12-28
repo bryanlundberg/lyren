@@ -7,8 +7,7 @@ Tono is a solver that writes a proof for its answer. In this example it gets the
 Start with the four bytes in the [Lyren prover example](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/prove/README.md). The function returns the byte just after position `i`.
 
 ```lyren
-let env.core.array.(array)
-let env.core.num.(u8, u32)
+let env.core.(array.(array), num.(u8, u32))
 
 let xs : array u8 4 := [10, 20, 30, 40]
 

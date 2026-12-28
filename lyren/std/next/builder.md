@@ -8,8 +8,7 @@ it has in the end. A builder keeps free room behind its bytes and copies only th
 
 ```text
 $ cat halves.lyr
-let env.std.text.builder
-let env.std.text.builder.(builder)
+let env.std.(text.builder, text.builder.(builder))
 
 let r := arena 100000
 

@@ -81,8 +81,7 @@ text.
 
 ```text
 $ cat page.lyr
-let env.std.net.address
-let env.std.net.block
+let env.std.(net.address, net.block)
 
 let main :=
   | () -> (

@@ -8,8 +8,7 @@ text alone and never asks the disk, so it answers for files that do not exist.
 
 ```text
 $ cat outputs.lyr
-let env.std.fs.path
-let env.std.text
+let env.std.(fs.path, text)
 
 let main :=
   | () -> (

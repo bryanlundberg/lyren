@@ -20,10 +20,12 @@ An update to region r has effect `state r`. Hide it at a function boundary only 
 ### Typed failure composition
 
 ```lyren
-let env.core.effect.(attempt)
-let env.core.num.(u8, u16, u32)
-let env.core.result.(result)
-let env.core.unit.(unit)
+let env.core.(
+  effect.(attempt),
+  num.(u8, u16, u32),
+  result.(result),
+  unit.(unit),
+)
 
 let combine :=
   | (read : unit -> result u8 u16 / io) (parse : u8 -> result u8 u32) -> (
@@ -56,8 +58,7 @@ type. It cannot inhabit a pure proof or install an unchecked assumption.
 with fresh binders and the standard resolved operations. Local names cannot redirect the expansion.
 
 ```lyren
-let env.core.effect.(fail)
-let env.core.result.(err, ok)
+let env.core.(effect.(fail), result.(err, ok))
 
 let propagate :=
   | input -> match input with

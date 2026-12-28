@@ -43,8 +43,7 @@ A [local function](../elaborate/declarations.md#local-functions) with letters of
 stays open in the same way, and each use finds its instance:
 
 ```lyren full
-let env.core.bool.(bool, true)
-let env.core.num.(u32)
+let env.core.(bool.(bool, true), num.(u32))
 
 let main : () -> (u32, bool) :=
   | () -> (

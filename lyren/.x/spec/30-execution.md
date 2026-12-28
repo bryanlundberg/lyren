@@ -176,11 +176,13 @@ uses ordinary lexical lookup. These unit constructors carry no data.
 ### Indexing
 
 ```lyren
-let env.core.array.(array)
-let env.core.effect.(fail)
-let env.core.failure.(bounds)
-let env.core.mem.(ref)
-let env.core.num.(fin, nat, u8, u32)
+let env.core.(
+  array.(array),
+  effect.(fail),
+  failure.(bounds),
+  mem.(ref),
+  num.(fin, nat, u8, u32),
+)
 
 let byte_at :=
   | {n @ 0 : nat} (xs : ref (array u8 n)) (i : fin n) : u8 -> xs[i]
@@ -207,10 +209,12 @@ A slice knows its length at runtime, and `slice.len` gives it. What the program
 compares with that length proves an index, so nothing is checked again:
 
 ```lyren
-let env.core.array.(slice)
-let env.core.bool.(decide_bool)
-let env.core.num.(u8, u32)
-let env.core.text.(bytes)
+let env.core.(
+  array.(slice),
+  bool.(decide_bool),
+  num.(u8, u32),
+  text.(bytes),
+)
 
 let count : u8 -> bytes -> u32 -> u32 -> u32 :=
   | wanted text i n when i < slice.len text ∧ decide_bool (text[i] = wanted) ->

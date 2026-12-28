@@ -5,8 +5,7 @@ A function can ask its caller for a value. In the full dialect, the type records
 ## Trace the request {#section-1}
 
 ```lyren
-let env.core.arith.(div)
-let env.core.num.(u32)
+let env.core.(arith.(div), num.(u32))
 
 let rate : () -> u32 / rate
 

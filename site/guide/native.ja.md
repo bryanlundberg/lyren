@@ -7,10 +7,12 @@ Lyren の `full` モードで，パケットの先頭 2 バイトから長さを
 呼び出し側は配列の一部をスライスとして渡します．引数の型 `ref (slice u8)` は，そのスライスを借用して読み取ることを表します．戻り値の `option u16` で，長さが 0 の場合と，ヘッダーが短くて長さを読み取れない場合を区別できます．
 
 ```lyren
-let env.core.array.(slice)
-let env.core.mem.(ref)
-let env.core.num.(u8, u16)
-let env.core.option.(none, option, some)
+let env.core.(
+  array.(slice),
+  mem.(ref),
+  num.(u8, u16),
+  option.(none, option, some),
+)
 
 let length : ref (slice u8) -> option u16 :=
  // ^?

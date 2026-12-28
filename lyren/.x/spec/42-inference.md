@@ -51,8 +51,7 @@ is not a separate generalization boundary. Parentheses that merely group
 the prefix have no effect.
 
 ```lyren
-let env.core.bool.(bool, true)
-let env.core.num.(u8, u32)
+let env.core.(bool.(bool, true), num.(u8, u32))
 
 let apply : (a -> b) -> a -> b :=
   | f x -> f x
@@ -99,8 +98,7 @@ is required.
    selection. Invalidate that selection when its support disappears.
 
 ```lyren
-let env.core.bool.(bool)
-let env.core.num.(u8, u32)
+let env.core.(bool.(bool), num.(u8, u32))
 
 let ambiguous : bool := apply pick 7
 
@@ -198,8 +196,7 @@ any eligible natural parameter, including erased parameters. No array,
 matrix, SIMD or library name receives special treatment.
 
 ```lyren
-let env.core.array.(array)
-let env.core.num.(nat, u8)
+let env.core.(array.(array), num.(nat, u8))
 
 let shape := {n @ 0 : nat} -> array u8 (2 * n) -> array u8 n
 
@@ -329,11 +326,13 @@ A wrapper with a new body is checked in its own package.
 For example, suppose a producer exports a read with the inferred type
 
 ```lyren
-let env.core.array.(array)
-let env.core.effect.(fail)
-let env.core.failure.(bounds)
-let env.core.mem.(ref)
-let env.core.num.(u8, u32)
+let env.core.(
+  array.(array),
+  effect.(fail),
+  failure.(bounds),
+  mem.(ref),
+  num.(u8, u32),
+)
 
 let read : ref (array u8 4) -> u32 -> u8 / fail bounds
 ```

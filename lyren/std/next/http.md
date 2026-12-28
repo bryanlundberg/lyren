@@ -6,10 +6,8 @@ With `env.std.http` a program is one pure function: from a request and a state t
 reply. The library reads the bytes, writes them, and keeps the state.
 
 ```lyren
-let env.core.mem.(ref)
-let env.core.num.(u32)
-let env.std.http
-let env.std.http.(get, missing, post, reply, request)
+let env.core.(mem.(ref), num.(u32))
+let env.std.(http, http.(get, missing, post, reply, request))
 
 let votes := (
   tea    : u32,
@@ -117,10 +115,8 @@ both for one site. Only the name in `Host` still tells them apart, so a program 
 the names that are its own:
 
 ```lyren
-let env.core.mem.(ref)
-let env.core.num.(u32)
-let env.std.http
-let env.std.http.(get, missing, reply, request)
+let env.core.(mem.(ref), num.(u32))
+let env.std.(http, http.(get, missing, reply, request))
 
 let main :=
   | () -> http.serve 8080 (http.at_localhost 8080 app) 0

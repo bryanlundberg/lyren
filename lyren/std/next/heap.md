@@ -10,9 +10,7 @@ them in order.
 
 ```text
 $ cat errands.lyr
-let env.std.cmp.(by, words)
-let env.std.heap
-let env.std.heap.(heap)
+let env.std.(cmp.(by, words), heap, heap.(heap))
 
 let r := arena 100000
 

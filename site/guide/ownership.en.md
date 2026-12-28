@@ -5,9 +5,11 @@ Read the same book twice, then hand it over. A change to one parameter type dete
 ## Read the signatures {#section-1}
 
 ```lyren
-let env.core.mem.(ref)
-let env.core.num.(u32)
-let env.core.text.(string)
+let env.core.(
+  mem.(ref),
+  num.(u32),
+  text.(string),
+)
 
 let book := (
   title : string,

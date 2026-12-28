@@ -36,7 +36,6 @@ nothing.
 ```text
 $ cat rook.lyr
 let env.std.num.u64
-
 // The squares of a chessboard that a rook on a1 attacks: its file and its rank.
 let rook : u64 :=
   72340172838076673 ^ 255

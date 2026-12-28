@@ -146,8 +146,7 @@ texts whose case does not matter, such as the names in a header or in a host.
 
 ```text
 $ cat header.lyr
-let env.std.text
-let env.std.text.ascii
+let env.std.(text, text.ascii)
 
 let main :=
   | () -> match text.cut ":" "Content-Type: text/html; charset=utf-8" with
@@ -203,8 +202,7 @@ bytes. A character is one scalar value of Unicode, given as its number.
 
 ```text
 $ cat column.lyr
-let env.std.text
-let env.std.text.utf8
+let env.std.(text, text.utf8)
 
 let main :=
   | () -> mark "naïve" "ein naïve Idee, très naïve"
@@ -304,8 +302,7 @@ a mark below the line. The offset comes from `text.find` or from the problem `st
 
 ```text
 $ cat todo.lyr
-let env.std.text
-let env.std.text.place
+let env.std.(text, text.place)
 
 let source : string := """
   Read the names.

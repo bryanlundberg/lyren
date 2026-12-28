@@ -11,7 +11,6 @@ for every number, and none can fail. Where IEEE 754 has no number for an answer,
 ```text
 $ cat years.lyr
 let env.std.math
-
 // How many years an amount takes to double at a yearly rate.
 let doubled : f64 -> f64 :=
   | rate -> math.log 2 / math.log1p rate |> math.ceil
@@ -51,8 +50,7 @@ inverses, and the angle toward a point:
 
 ```text
 $ cat bearing.lyr
-let env.std.math
-let env.std.math.angle
+let env.std.(math, math.angle)
 
 let degrees : f64 -> f64 :=
   | a -> a * 180 / math.pi
@@ -207,10 +205,7 @@ computes both. `env.std.math.term` holds a formula, which has a text, too.
 ```text
 $ cat slopes.lyr
 // The slope of x * x + 3 * x + 1 at 2 in both ways.
-let env.std.math.term
-let env.std.math.term.(name, number)
-let env.std.num.dual
-let env.std.num.dual.(dual, still)
+let env.std.(math.term, math.term.(name, number), num.dual, num.dual.(dual, still))
 
 let up : dual -> dual :=
   | x ->

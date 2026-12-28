@@ -6,11 +6,8 @@ With `env.std.html` a page is a function that says what stands on it. An element
 block, a component is a function, and a click is a value of your own type.
 
 ```lyren
-let env.core.mem.(ref)
-let env.core.num.(u32)
-let env.std.html
-let env.std.html.(button, h1, html, li, progress, text, ul)
-let env.std.io.(print)
+let env.core.(mem.(ref), num.(u32))
+let env.std.(html, html.(button, h1, html, li, progress, text, ul), io.(print))
 
 let votes := (
   tea    : u32,
@@ -91,8 +88,7 @@ type `() / html a` and fits into every page.
 `input` answers, so a message is whole when its button is written:
 
 ```lyren
-let env.core.mem.(ref)
-let env.core.text.(string)
+let env.core.(mem.(ref), text.(string))
 let env.std.html.(button, html, input, p, placeholder, text)
 
 let message := (
@@ -125,12 +121,8 @@ not check. A click finds the first button of that name: what is written on it, o
 [env.std.http](http.md) sends a page to a browser:
 
 ```lyren
-let env.core.mem.(ref)
-let env.core.num.(u32)
-let env.std.html
-let env.std.html.(h1, html, text)
-let env.std.http
-let env.std.http.(get, missing, reply, request)
+let env.core.(mem.(ref), num.(u32))
+let env.std.(html, html.(h1, html, text), http, http.(get, missing, reply, request))
 
 let main :=
   | () -> http.serve 8080 app 0
@@ -149,10 +141,8 @@ let view : () -> () / html () :=
 only `main` is another one:
 
 ```lyren
-let env.core.mem.(ref)
-let env.core.num.(u32)
-let env.std.html.(button, html, text)
-let env.std.html.live
+let env.core.(mem.(ref), num.(u32))
+let env.std.(html.(button, html, text), html.live)
 
 let message := (
   | more

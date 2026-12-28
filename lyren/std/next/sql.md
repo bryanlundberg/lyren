@@ -8,8 +8,7 @@ of the syntax.
 
 ```text
 $ cat find.lyr
-let env.std.sql
-let env.std.sql.(integer, statement, words)
+let env.std.(sql, sql.(integer, statement, words))
 
 let find : i64 -> string -> statement / alloc, fail oom :=
   | age name ->

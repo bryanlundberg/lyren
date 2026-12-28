@@ -8,9 +8,7 @@ one out look at a few items alone: at most six of 31, and nine of 100.
 
 ```text
 $ cat phones.lyr
-let env.std.cmp.(by, ordering, texts)
-let env.std.list
-let env.std.tree
+let env.std.(cmp.(by, ordering, texts), list, tree)
 
 let entry := (
   name  : string,

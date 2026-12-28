@@ -6,14 +6,15 @@
 three items of an array or a vec, and no function here copies one of them.
 
 ```lyren
-let env.core.array.(slice)
-let env.core.bool.(bool)
-let env.core.effect.(log)
-let env.core.mem.(ref)
-let env.core.num.(u32)
-let env.core.text.(string)
-let env.std.io.(println)
-let env.std.slice
+let env.core.(
+  array.(slice),
+  bool.(bool),
+  effect.(log),
+  mem.(ref),
+  num.(u32),
+  text.(string),
+)
+let env.std.(io.(println), slice)
 
 let person := (
   name  : string,

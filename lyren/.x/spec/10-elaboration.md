@@ -111,8 +111,7 @@ dynamic inputs. `decide_bool p` projects the tag. No implicit proposition-to-Boo
 conversion applies outside a guard. Never run search at runtime to choose the procedure.
 
 ```lyren
-let env.core.bool.(decide_bool, false, true)
-let env.core.num.(nat)
+let env.core.(bool.(decide_bool, false, true), num.(nat))
 
 let is_zero :=
   | (n : nat) when n = 0 -> true
@@ -408,9 +407,11 @@ For example, the caller supplies a length reader and an operation that
 returns exactly the requested number of bytes on success.
 
 ```lyren
-let env.core.array.(array)
-let env.core.num.(nat, u8)
-let env.core.unit.(unit)
+let env.core.(
+  array.(array),
+  num.(nat, u8),
+  unit.(unit),
+)
 
 let packet :
   (unit -> nat / io) -> ((k : nat) -> array u8 k / io) ->
@@ -517,9 +518,11 @@ renaming or inserting implicit arguments. A zero is neither a default
 value nor a requirement that the argument be known at compile time.
 
 ```lyren
-let env.core.array.(array)
-let env.core.mem.(ref)
-let env.core.num.(nat, u8)
+let env.core.(
+  array.(array),
+  mem.(ref),
+  num.(nat, u8),
+)
 
 let at :=
   | {n @ 0 : nat} (xs : ref (array u8 n)) (i : nat) {h @ 0 : i < n} : u8 -> xs[i]

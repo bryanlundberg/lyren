@@ -46,9 +46,7 @@ let spent := copy.concat [
 
 ```lyren
 let env.core.num.(u32)
-let env.std.encoding.csv
-let env.std.io.print
-let env.std.text.table
+let env.std.(encoding.csv, io.print, text.table)
 
 let main : u32 -> u32 :=
   | _ -> match csv.parse csv.comma spent with

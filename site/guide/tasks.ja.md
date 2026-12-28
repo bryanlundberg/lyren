@@ -7,9 +7,11 @@
 完全版の方言の [tasks.lyr](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/compiler/examples/next/tasks.lyr) を開きます．上半分を隠して，最後の宣言から読んでみましょう．
 
 ```lyren
-let env.core.effect.(log)
-let env.core.num.(u32)
-let env.core.text.(string)
+let env.core.(
+  effect.(log),
+  num.(u32),
+  text.(string),
+)
 
 let work : string -> u32 -> u32 / log :=
   | name n ->
@@ -52,8 +54,7 @@ let main :=
 `lyr check lyren/compiler/examples/next/reject/tasks.lyr` を実行します．[拒否される例](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/compiler/examples/next/reject/tasks.lyr) では，スコープのブロックがどこで終わるかに注目してください．
 
 ```lyren
-let env.core.num.(u32)
-let env.core.task.(fork, future, scope)
+let env.core.(num.(u32), task.(fork, future, scope))
 
 let main :=
   | () ->

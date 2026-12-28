@@ -6,11 +6,9 @@ An `option` holds a value or nothing. A `result` holds a value or the reason why
 
 Save this as `parts.lyr`.
 
-```lyren
-let env.core.option.(none, some)
-let env.core.text.(str, string)
-let env.std.io.(println)
-let env.std.text
+```lyren full
+let env.core.(option.(none, some), text.(str, string))
+let env.std.(io.(println), text)
 
 let main :=
   | () ->
@@ -41,9 +39,7 @@ A time without minutes means the full hour. `option.or_value` takes the pair to 
 
 ```lyren
 let env.core.text.(str, string)
-let env.std.io.(println)
-let env.std.option
-let env.std.text
+let env.std.(io.(println), option, text)
 
 let main :=
   | () ->
@@ -67,11 +63,9 @@ If the option holds a pair, `option.or_value` gives that one. If it holds nothin
 
 `parse.natural 23` reads a number from 0 to 23. It gives a `result`, so the program can say what is wrong with `7x`:
 
-```lyren
-let env.core.result.(err, ok)
-let env.core.text.(str, string)
-let env.std.io.(println)
-let env.std.parse
+```lyren full
+let env.core.(result.(err, ok), text.(str, string))
+let env.std.(io.(println), parse)
 
 let main :=
   | () ->
@@ -97,16 +91,14 @@ let told : str -> string :=
 
 The clock needs an hour and a minute, and each of them can be wrong. A `match` inside a `match` would work, but `?` is shorter:
 
-```lyren
-let env.core.effect.(attempt, fail)
-let env.core.num.(u64)
-let env.core.result.(err, ok)
-let env.core.text.(str, string)
-let env.std.io.(println)
-let env.std.option
-let env.std.parse
-let env.std.parse.(problem)
-let env.std.text
+```lyren full
+let env.core.(
+  effect.(attempt, fail),
+  num.(u64),
+  result.(err, ok),
+  text.(str, string),
+)
+let env.std.(io.(println), option, parse, parse.(problem), text)
 
 let main :=
   | () ->
@@ -144,7 +136,7 @@ lyr check forgotten.lyr
 ```
 
 ```text
-forgotten.lyr:19:13  error[N30] Some values match nothing here, such as err _. Add | err _ -> and its result
+forgotten.lyr:17:13  error[N30] Some values match nothing here, such as err _. Add | err _ -> and its result
   |   | time -> match with (attempt problem) (minutes time) with
   |             ^
 ```

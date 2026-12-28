@@ -9,8 +9,7 @@ what waits here has the effect `async`, so the other
 
 ```text
 $ cat both.lyr
-let env.std.host.(command, tool, with_argument)
-let env.std.process
+let env.std.(host.(command, tool, with_argument), process)
 
 let sleeps : string -> command :=
   | seconds -> tool "sleep" |> with_argument seconds
@@ -61,13 +60,14 @@ This makes the eleven goals of an array, up to four at a time, and stops at the 
 that fails:
 
 ```lyren
-let env.core.arith.(mod)
-let env.core.effect.(diverge, fail, state)
-let env.core.num.(u32)
-let env.core.result.(ok)
-let env.core.task.(async)
-let env.std.host.(tool, with_argument)
-let env.std.process
+let env.core.(
+  arith.(mod),
+  effect.(diverge, fail, state),
+  num.(u32),
+  result.(ok),
+  task.(async),
+)
+let env.std.(host.(tool, with_argument), process)
 
 let make_all : () -> () / async, process, state, fail u32, diverge :=
   | () -> process.spread 4 11 (| i -> goal i)

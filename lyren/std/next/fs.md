@@ -9,10 +9,10 @@ can touch a file. An `err` holds an [`io_error`](host.md) of `env.std.host`.
 
 ```text
 $ cat backup.lyr
-let env.std.fs
-let env.std.fs.path
-let env.std.host.(argument, exit, failure, io_error, print_error, reason, success)
-
+let env.std.(
+  fs, fs.path,
+  host.(argument, exit, failure, io_error, print_error, reason, success),
+)
 // Copy a file into the directory kept, which is made if it is missing.
 let main : () -> exit / fs.read, fs.write, io :=
   | () -> match argument 0 with
@@ -70,8 +70,7 @@ nanoseconds of the second.
 `entries` folds, so it needs no list. This one counts the directories:
 
 ```lyren
-let env.core.num.(u32)
-let env.core.text.(str)
+let env.core.(num.(u32), text.(str))
 
 let folders : fs.listing -> u32 :=
   | found -> fs.entries counted 0 found
@@ -93,17 +92,16 @@ it only reads, which is an effect error.
 bytes:
 
 ```lyren
-let env.core.array.(vec)
-let env.core.effect.(diverge, fail, state)
-let env.core.failure.(oom)
-let env.core.mem.(alloc, arena, mut, ref)
-let env.core.num.(u8, u32)
-let env.core.result.(err, ok, result)
-let env.core.text.(string)
-let env.std.checksum.crc32
-let env.std.fs
-let env.std.host.(io_error)
-let env.std.vec
+let env.core.(
+  array.(vec),
+  effect.(diverge, fail, state),
+  failure.(oom),
+  mem.(alloc, arena, mut, ref),
+  num.(u8, u32),
+  result.(err, ok, result),
+  text.(string),
+)
+let env.std.(checksum.crc32, fs, host.(io_error), vec)
 
 // The checksum of a file of any size.
 let sum_of :

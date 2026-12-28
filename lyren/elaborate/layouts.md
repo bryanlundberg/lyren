@@ -59,8 +59,7 @@ silently.
 hides it.
 
 ```lyren full
-let env.core.mem.(mem)
-let env.core.num.(u8, u16, u32)
+let env.core.(mem.(mem), num.(u8, u16, u32))
 
 let header := (
   magic   : u32,

@@ -8,9 +8,7 @@ where they can say it.
 
 ```text
 $ cat dates.lyr
-let env.std.regex
-let env.std.regex.(hit, regex)
-let env.std.text.builder
+let env.std.(regex, regex.(hit, regex), text.builder)
 
 let r := arena 1000000
 

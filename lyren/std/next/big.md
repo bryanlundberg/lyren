@@ -10,8 +10,7 @@ below say.
 $ cat primes.lyr
 // The number of Fermat after 65537 is no prime, although nobody saw it for 90 years. A
 // prime p gives 1 for 3 to the power p - 1, divided by p.
-let env.std.num.big
-let env.std.num.big.(big)
+let env.std.(num.big, num.big.(big))
 
 let main :=
   | () -> (

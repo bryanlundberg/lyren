@@ -8,9 +8,7 @@ for the loops that would be written again and again.
 
 ```text
 $ cat voters.lyr
-let env.std.cmp.(by, texts, then, words)
-let env.std.list
-let env.std.list.(cons, nil)
+let env.std.(cmp.(by, texts, then, words), list, list.(cons, nil))
 
 let person := (
   name : string,

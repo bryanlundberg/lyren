@@ -45,8 +45,7 @@ string is still there after the call:
 ```text
 $ cat twice.lyr
 let env.std.io.(println)
-let env.core.num.(u32)
-let env.core.text.(string)
+let env.core.(num.(u32), text.(string))
 
 let shout : string -> string / log :=
   | name -> (

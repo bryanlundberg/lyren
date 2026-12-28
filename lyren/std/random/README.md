@@ -62,7 +62,6 @@ let env.std.list.(build)
 let env.std.random
 
 let env.std.random.items
-
 // The winner among so many tickets, which are numbered from 100 on.
 let winner : u32 -> random.source -> string / diverge, alloc, fail :=
   | tickets s -> match items.choice (build tickets numbered) s with

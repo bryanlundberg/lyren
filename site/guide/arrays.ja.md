@@ -7,8 +7,7 @@
 [arrays.lyr](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/compiler/examples/next/arrays.lyr) を開き，`main` の下にある表を書き写します．それぞれの数の上に，左端を 0 として順に位置を書き込んでください．
 
 ```lyren
-let env.core.array.(array)
-let env.core.num.(u8)
+let env.core.(array.(array), num.(u8))
 
 let days : array u8 12 := [31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31]
 ```
@@ -22,8 +21,7 @@ let days : array u8 12 := [31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31]
 ファイルの末尾にある関数を書き写します．まず 1 を渡して，ガードの条件が成り立つ節を追ってみましょう．
 
 ```lyren
-let env.core.num.(u8, u32)
-let env.core.option.(none, option, some)
+let env.core.(num.(u8, u32), option.(none, option, some))
 
 let in_month : u32 -> option u8 :=
   | m when m < 12 -> some days[m]
@@ -54,8 +52,7 @@ let in_some_month : u32 -> u8 :=
 先頭にプログラムの入り口を書き足して完成させます．日数を調べる 2 か所を別々に追ってください．
 
 ```lyren
-let env.core.effect.(log)
-let env.core.option.(none, some)
+let env.core.(effect.(log), option.(none, some))
 
 let main :=
   | () ->

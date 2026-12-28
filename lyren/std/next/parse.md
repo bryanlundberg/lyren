@@ -8,8 +8,7 @@ check.
 
 ```text
 $ cat ports.lyr
-let env.std.parse
-let env.std.text
+let env.std.(parse, text)
 
 let main :=
   | () -> text.split "," told () "80, 8080, 80a, 65536,"
@@ -77,9 +76,7 @@ of the library.
 
 ```text
 $ cat scale.lyr
-let env.std.num.f64
-let env.std.num.i8
-let env.std.parse
+let env.std.(num.f64, num.i8, parse)
 
 let main :=
   | () -> (

@@ -74,9 +74,11 @@ Check [a named path](02-language.md#projections-and-pipelines) and its fresh cla
 the same place judgment. For example, given a noncopyable name and a copyable flag,
 
 ```lyren
-let env.core.bool.(bool)
-let env.core.mem.(box, mut, ref)
-let env.core.num.(u8)
+let env.core.(
+  bool.(bool),
+  mem.(box, mut, ref),
+  num.(u8),
+)
 
 let person := (
   name   : box u8,
@@ -144,8 +146,7 @@ A match or a clause may look at a value through a loan. Its subject has the
 type `ref {r} t` or `mut {r} t`, and its patterns are those of `t`:
 
 ```lyren
-let env.core.mem.(ref)
-let env.core.num.(u32)
+let env.core.(mem.(ref), num.(u32))
 
 let list := (
   | nil
@@ -185,9 +186,11 @@ An operator on numbers only reads its operands. So an operand may be a shared lo
 of a number, and the operator takes the number that it shows:
 
 ```lyren
-let env.core.bool.(bool)
-let env.core.mem.(ref)
-let env.core.num.(u32)
+let env.core.(
+  bool.(bool),
+  mem.(ref),
+  num.(u32),
+)
 
 let compare : ref u32 -> ref u32 -> bool :=
   | x y -> x < y
@@ -427,10 +430,12 @@ program point to the value a legal load would return. Track that connection only
 justified. A mutable place cannot occur as a live index in a type.
 
 ```lyren
-let env.core.array.(array)
-let env.core.bool.(bool, false, true)
-let env.core.mem.(mut, ref)
-let env.core.num.(nat, u8)
+let env.core.(
+  array.(array),
+  bool.(bool, false, true),
+  mem.(mut, ref),
+  num.(nat, u8),
+)
 
 let select :=
   | (xs : ref (array u8 4)) (flag : bool) -> (

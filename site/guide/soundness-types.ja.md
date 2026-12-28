@@ -27,8 +27,7 @@ choose(true, 255 + 1, 7)
 [次期方言の例](https://github.com/ubugeeei-prod/lyren/blob/main/tests/soundness/types/cover_guarded_payload.lyr) は両方の構成子を書いても `rejected coverage` を期待します．
 
 ```lyren
-let env.core.num.(u32)
-let env.core.option.(none, option, some)
+let env.core.(num.(u32), option.(none, option, some))
 
 let below : option u32 -> u32 :=
   | some n when n < 9 -> n
@@ -48,8 +47,7 @@ let below : option u32 -> u32 :=
 [エフェクト規則](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/elaborate/effects.md) では対応する矢印の適用が完了した時点で効果が生じ得ます．[部分適用の例](https://github.com/ubugeeei-prod/lyren/blob/main/tests/soundness/effects/effect_of_partial_call_twin.lyr) を追います．
 
 ```lyren
-let env.core.effect.(log)
-let env.core.num.(u32)
+let env.core.(effect.(log), num.(u32))
 
 let late : u32 -> u32 -> u32 / log :=
   | n m -> (

@@ -35,8 +35,7 @@ The next example uses S0, the small language that runs in the browser. Start wit
 ## Read one clause at a time {#input}
 
 ```lyren
-let env.core.bool.(bool, false, true)
-let env.core.num.(u32)
+let env.core.(bool.(bool, false, true), num.(u32))
 
 let signal : bool -> u32 :=
  // ^?
@@ -69,8 +68,7 @@ Replace the inner expression by 45. What remains is `write 45`. This is the poin
 A bar begins a clause. Read across the arrow from what arrives to what the program does next. These lines come from three separate contexts.
 
 ```lyren
-let env.core.bool.(true)
-let env.core.option.(some)
+let env.core.(bool.(true), option.(some))
 
 | true        -> 43
 | some n      -> n

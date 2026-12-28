@@ -16,9 +16,11 @@ seeds are always the same, so the next run draws it again.
 ## What a program looks like
 
 ```lyren full
-let env.core.mem.(mut, ref)
-let env.core.num.(u32)
-let env.core.task.(future)
+let env.core.(
+  mem.(mut, ref),
+  num.(u32),
+  task.(future),
+)
 
 let work :=
   | (h0 : one) (h1 : mut two) (h2 : ref three) : u32 -> (

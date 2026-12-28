@@ -11,7 +11,6 @@ the program says how. A step gives its answer, or the cause for which there is n
 ```text
 $ cat cake.lyr
 let env.std.num.rational
-
 // What is left of a cake once a third and two ninths of it are eaten.
 let left : () -> rational.ratio / fail rational.cause :=
   | () -> (
@@ -82,8 +81,7 @@ step gives the narrowest interval with each answer, so bounds stay bounds.
 ```text
 $ cat area.lyr
 // A plate of 3/2 by 7/3, where each side is measured to 1/20.
-let env.std.num.interval
-let env.std.num.rational
+let env.std.(num.interval, num.rational)
 
 let main :=
   | () -> with attempt
@@ -129,8 +127,7 @@ places.
 ```text
 $ cat bill.lyr
 // A bill of three meals at 12.90 with 8.1 percent of tax, shared by four.
-let env.std.num.decimal
-let env.std.num.decimal.(cause, decimal, half_from_zero)
+let env.std.(num.decimal, num.decimal.(cause, decimal, half_from_zero))
 
 let bill : () -> decimal / fail cause :=
   | () -> (

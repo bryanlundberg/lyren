@@ -10,9 +10,7 @@ they keep their keys in an order, and an insert gives a new map. A
 
 ```text
 $ cat words.lyr
-let env.std.hash
-let env.std.hash_map
-let env.std.hash_map.(hash_map)
+let env.std.(hash, hash_map, hash_map.(hash_map))
 
 let r := arena 100000
 

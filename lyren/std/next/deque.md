@@ -9,8 +9,7 @@ last steps that a program can undo and for a window that moves over a long input
 
 ```text
 $ cat history.lyr
-let env.std.deque
-let env.std.deque.(deque)
+let env.std.(deque, deque.(deque))
 
 let r := arena 100000
 

@@ -8,10 +8,12 @@ them give two answers in one pass:
 
 ```text
 $ cat season.lyr
-let env.std.algebra.(gather, largest, monoid, pairs, sum)
-let env.std.cmp.(by, ordering, reversed, texts, then, words)
-let env.std.list
-let env.std.list.(cons, nil)
+let env.std.(
+  algebra.(gather, largest, monoid, pairs, sum),
+  cmp.(by, ordering, reversed, texts, then, words),
+  list,
+  list.(cons, nil),
+)
 
 let player := (
   name  : string,

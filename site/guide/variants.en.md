@@ -49,8 +49,7 @@ A `sound` is one of these: a rest with a number, or a tone with a pitch. Build o
 The value comes out where its case is named. A clause can also ask for one particular value, and the first clause that fits is taken.
 
 ```lyren
-let env.core.num.(u32)
-let env.core.text.(string)
+let env.core.(num.(u32), text.(string))
 
 let spoken : sound -> string :=
   | rest 1 -> "a short rest"
@@ -130,8 +129,7 @@ let tune := (
 `tune` is a sum. Its case `play` holds the product `note`, and the last two cases hold a pair of tunes. A type may use its own name like this, and a function that follows the type calls itself in the same places.
 
 ```lyren
-let env.core.mem.(ref)
-let env.core.num.(u32)
+let env.core.(mem.(ref), num.(u32))
 
 let length : ref tune -> u32 :=
   | rest n          -> n
@@ -151,8 +149,7 @@ One after the other, the lengths add up. Together, the longer one decides. `ref 
 Which note opens a tune? A tune of rests has none, so the answer is a sum again. `option` is in the library: `none`, or `some` with a value.
 
 ```lyren
-let env.core.mem.(ref)
-let env.core.option.(none, option, some)
+let env.core.(mem.(ref), option.(none, option, some))
 
 let opening : ref tune -> option note :=
   | rest _          -> none
@@ -170,8 +167,7 @@ let opening : ref tune -> option note :=
 [tune.lyr](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/compiler/examples/next/tune.lyr) has all of these and a function `score` that writes a tune down.
 
 ```lyren
-let env.core.io.(println)
-let env.core.option.(none, some)
+let env.core.(io.(println), option.(none, some))
 
 let main :=
   | () ->

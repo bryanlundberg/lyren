@@ -9,8 +9,7 @@ No type needs a function for it.
 
 ```text
 $ cat middle.lyr
-let env.std.testing.(it, missed, suite)
-let env.std.testing.sample.(draw, each, up_to)
+let env.std.(testing.(it, missed, suite), testing.sample.(draw, each, up_to))
 
 let greatest : u64 := 0xffffffffffffffff
 
@@ -60,13 +59,14 @@ A function that draws is a generator, so there is no type of generators to learn
 `draw` in its row, and `match`, a loop and other functions work in it as anywhere else:
 
 ```lyren
-let env.core.bool.(false, true)
-let env.core.effect.(diverge, fail, state)
-let env.core.failure.(oom)
-let env.core.mem.(alloc, mut)
-let env.core.num.(u32)
-let env.std.testing.sample.(draw)
-let env.std.text.builder.(builder)
+let env.core.(
+  bool.(false, true),
+  effect.(diverge, fail, state),
+  failure.(oom),
+  mem.(alloc, mut),
+  num.(u32),
+)
+let env.std.(testing.sample.(draw), text.builder.(builder))
 
 let word : u32 -> mut {r} builder -> () / draw, alloc, fail oom, state r, diverge :=
   | 0 _ -> ()

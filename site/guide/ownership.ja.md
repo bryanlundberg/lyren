@@ -5,9 +5,11 @@
 ## 引数の型を読む {#section-1}
 
 ```lyren
-let env.core.mem.(ref)
-let env.core.num.(u32)
-let env.core.text.(string)
+let env.core.(
+  mem.(ref),
+  num.(u32),
+  text.(string),
+)
 
 let book := (
   title : string,

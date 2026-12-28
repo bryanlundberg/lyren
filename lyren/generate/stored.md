@@ -5,8 +5,7 @@ a result or an array, and how it calls one from there. [Function
 values](lowering.md) that a function only takes or gives need none of this.
 
 ```lyren full
-let env.core.num.(u32)
-let env.core.text.(string)
+let env.core.(num.(u32), text.(string))
 
 let pass := (
   name : string,
@@ -191,8 +190,7 @@ there as many again, so a local literal of a table is short. A [constant
 table](arrays.md#constant-tables) that the unit declares takes no names:
 
 ```lyren full
-let env.core.array.(array)
-let env.core.num.(u32)
+let env.core.(array.(array), num.(u32))
 
 let passes : array pass 2 := [
   pass (name := "inc", run := inc),

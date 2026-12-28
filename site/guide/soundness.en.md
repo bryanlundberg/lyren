@@ -7,10 +7,12 @@ A program that passes the checker can still fail when it runs, in the ways that 
 Soundness asks whether the conclusions you draw from acceptance hold when the program runs. In this [next-dialect example](https://github.com/ubugeeei-prod/lyren/blob/main/tests/soundness/numbers/divide_unhandled.lyr), read the result all the way past the slash.
 
 ```lyren
-let env.core.arith.(div)
-let env.core.effect.(fail)
-let env.core.failure.(zero_divisor)
-let env.core.num.(u32)
+let env.core.(
+  arith.(div),
+  effect.(fail),
+  failure.(zero_divisor),
+  num.(u32),
+)
 
 let main : () -> u32 / fail zero_divisor :=
   | () -> half 0

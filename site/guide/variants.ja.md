@@ -49,8 +49,7 @@ let sound := (
 持たせた値は，その場合の名前を書いたところで取り出せます．特定の値だけを受け取る節も書けます．上から見て最初に当てはまった節が選ばれます．
 
 ```lyren
-let env.core.num.(u32)
-let env.core.text.(string)
+let env.core.(num.(u32), text.(string))
 
 let spoken : sound -> string :=
   | rest 1 -> "a short rest"
@@ -130,8 +129,7 @@ let tune := (
 `tune` は直和です．`play` は直積の `note` を持ち，最後の二つは曲を二つずつ持ちます．このように，型は自分自身の名前を使えます．型の形に沿って関数を書くと，同じ場所で自分自身を呼ぶことになります．
 
 ```lyren
-let env.core.mem.(ref)
-let env.core.num.(u32)
+let env.core.(mem.(ref), num.(u32))
 
 let length : ref tune -> u32 :=
   | rest n          -> n
@@ -151,8 +149,7 @@ let longer : u32 -> u32 -> u32 :=
 曲の最初の音はどれでしょうか．休符だけの曲には音がありません．つまり，この答えも直和です．ライブラリの `option` は，`none` か，値を持つ `some` のどちらか一つです．
 
 ```lyren
-let env.core.mem.(ref)
-let env.core.option.(none, option, some)
+let env.core.(mem.(ref), option.(none, option, some))
 
 let opening : ref tune -> option note :=
   | rest _          -> none
@@ -170,8 +167,7 @@ let opening : ref tune -> option note :=
 [tune.lyr](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/compiler/examples/next/tune.lyr) には，ここまでの宣言と，曲を文字で書き表す関数 `score` があります．
 
 ```lyren
-let env.core.io.(println)
-let env.core.option.(none, some)
+let env.core.(io.(println), option.(none, some))
 
 let main :=
   | () ->

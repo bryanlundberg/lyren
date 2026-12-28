@@ -8,8 +8,7 @@ text another form: groups of digits, a sign, zeros in front or a column.
 
 ```text
 $ cat sizes.lyr
-let env.std.fmt
-let env.std.num
+let env.std.(fmt, num)
 
 let main :=
   | () -> (

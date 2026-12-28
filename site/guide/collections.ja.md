@@ -32,13 +32,14 @@
 
 [イテレータの関数](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/std/next/iter.lyr) は各段階の処理を組み替えます．左からの畳み込みを担当するのは入力側です．次は [steps.lyr](https://github.com/ubugeeei-prod/lyren/blob/main/tests/next/iter/steps.lyr) の全文です．
 
-```lyren
-let env.core.bool.(bool)
-let env.core.effect.(log)
-let env.core.mem.(ref)
-let env.core.num.(u32)
-let env.std.iter.(filtering, mapping)
-let env.std.list.(cons, fold, nil)
+```lyren full
+let env.core.(
+  bool.(bool),
+  effect.(log),
+  mem.(ref),
+  num.(u32),
+)
+let env.std.(iter.(filtering, mapping), list.(cons, fold, nil))
 
 let keep : ref u32 -> bool :=
   | x -> x + 0 < 5

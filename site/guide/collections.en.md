@@ -32,13 +32,14 @@ In [tried.lyr](https://github.com/ubugeeei-prod/lyren/blob/main/tests/next/list/
 
 The [iterator functions](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/std/next/iter.lyr) adapt a step. The source supplies the left fold. Here is [steps.lyr](https://github.com/ubugeeei-prod/lyren/blob/main/tests/next/iter/steps.lyr) in full.
 
-```lyren
-let env.core.bool.(bool)
-let env.core.effect.(log)
-let env.core.mem.(ref)
-let env.core.num.(u32)
-let env.std.iter.(filtering, mapping)
-let env.std.list.(cons, fold, nil)
+```lyren full
+let env.core.(
+  bool.(bool),
+  effect.(log),
+  mem.(ref),
+  num.(u32),
+)
+let env.std.(iter.(filtering, mapping), list.(cons, fold, nil))
 
 let keep : ref u32 -> bool :=
   | x -> x + 0 < 5

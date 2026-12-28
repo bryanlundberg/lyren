@@ -11,9 +11,7 @@ twice.
 ```text
 $ cat phones.lyr
 // A phone book: insert tells what stood there before, and look goes in order.
-let env.std.cmp.(ordering, texts)
-let env.std.map
-let env.std.map.(map, added, replaced)
+let env.std.(cmp.(ordering, texts), map, map.(map, added, replaced))
 
 let main :=
   | () -> (
@@ -98,9 +96,7 @@ No other function of the library does that by itself.
 ```text
 $ cat squares.lyr
 // square writes a line for each time that it runs.
-let env.std.cmp
-let env.std.memo
-let env.std.memo.(memo)
+let env.std.(cmp, memo, memo.(memo))
 
 let square : ref u32 -> u32 / log :=
   | n -> (

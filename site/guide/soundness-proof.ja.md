@@ -26,8 +26,7 @@ let right : ∀ (n : nat) -> n < n -> true = false :=
 この[次期方言の例](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/prove/README.md)では，ガードから得た事実を使えるのはその分岐の中だけです．
 
 ```lyren
-let env.core.array.(array)
-let env.core.num.(u8, u32)
+let env.core.(array.(array), num.(u8, u32))
 
 let xs : array u8 4 := [10, 20, 30, 40]
 

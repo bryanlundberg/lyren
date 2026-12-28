@@ -8,10 +8,7 @@ memory of the longest one, and no line is copied out of it.
 
 ```text
 $ cat errors.lyr
-let env.std.fs
-let env.std.host.(argument, io_error, reason)
-let env.std.text
-let env.std.text.scan
+let env.std.(fs, host.(argument, io_error, reason), text, text.scan)
 
 let desk := arena 1000000
 
@@ -70,15 +67,15 @@ A `scanner` holds what has come and nobody has taken yet. Each function takes an
 This adds up the numbers in what it reads:
 
 ```lyren
-let env.core.effect.(diverge, fail, state)
-let env.core.failure.(oom)
-let env.core.mem.(alloc, mut)
-let env.core.num.(u64)
-let env.core.option.(none, some)
-let env.core.result.(err, ok, result)
-let env.std.host.(io_error, read_input_into)
-let env.std.parse
-let env.std.text.scan
+let env.core.(
+  effect.(diverge, fail, state),
+  failure.(oom),
+  mem.(alloc, mut),
+  num.(u64),
+  option.(none, some),
+  result.(err, ok, result),
+)
+let env.std.(host.(io_error, read_input_into), parse, text.scan)
 
 let total :
   u64 -> mut scan.scanner ->

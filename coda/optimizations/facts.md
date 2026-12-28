@@ -81,10 +81,12 @@ unsupported today, because it reads no storage under a pure signature.
 | Prior work | [Stacked Borrows][stacked], which gives such optimizations a dynamic meaning for Rust |
 
 ```lyren full
-let env.core.bool.(bool)
-let env.core.effect.(state)
-let env.core.mem.(cell, mut, ref)
-let env.core.num.(u32)
+let env.core.(
+  bool.(bool),
+  effect.(state),
+  mem.(cell, mut, ref),
+  num.(u32),
+)
 
 let slot := (
   value : u32,

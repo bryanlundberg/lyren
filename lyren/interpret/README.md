@@ -422,8 +422,7 @@ the scopes, and EFF.FAIL.264 and 265 take tuples.
 both.
 
 ```lyren full
-let env.core.effect.(attempt, fail, log)
-let env.core.num.(u32)
+let env.core.(effect.(attempt, fail, log), num.(u32))
 
 let handle := new u32
 

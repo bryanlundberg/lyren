@@ -122,8 +122,7 @@ loan. The same holds for an [option or a result](holders.md#places). A box or a 
 slot has one record, and only where the scope writes it by `b := e;`.
 
 ```lyren full
-let env.core.mem.(box, mut)
-let env.core.num.(u32)
+let env.core.(mem.(box, mut), num.(u32))
 
 let pair := (
   left  : box u32,

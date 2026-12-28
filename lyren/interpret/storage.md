@@ -10,8 +10,7 @@ RUN.STORE cases of [boxes](../.x/tests/evaluation/units/storage.lyr) and
 the [execution suite](../../tests/compiler/execution/) observe them.
 
 ```lyren full
-let env.core.mem.(box)
-let env.core.num.(u32)
+let env.core.(mem.(box), num.(u32))
 
 let first  := new u32
 

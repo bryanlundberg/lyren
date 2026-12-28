@@ -610,9 +610,11 @@ its value. Status 1 means it failed and already dropped what it held.
   a leaf of `r` in any cell:
 
   ```lyren full
-  let env.core.effect.(state)
-  let env.core.mem.(alloc, cell, ref)
-  let env.core.num.(u32)
+  let env.core.(
+    effect.(state),
+    mem.(alloc, cell, ref),
+    num.(u32),
+  )
 
   let swap : ref {q} (cell t) -> u32 / state q :=
     | c ->

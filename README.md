@@ -83,10 +83,12 @@ Two tasks square their arguments. Both are started before either result is
 awaited. The enclosing scope owns their lifetimes.
 
 ```lyren full
-let env.core.effect.(log)
-let env.core.num.(u32)
-let env.core.task.(fork, future, scope)
-let env.core.text.(string)
+let env.core.(
+  effect.(log),
+  num.(u32),
+  task.(fork, future, scope),
+  text.(string),
+)
 
 let main :=
   | () -> with scope

@@ -8,10 +8,7 @@ Ethernet have CRC-32 for that, and zlib has Adler-32.
 
 ```text
 $ cat read.lyr
-let env.std.checksum.adler32
-let env.std.checksum.crc32
-let env.std.fmt.(based, zeros)
-let env.std.num.(hexadecimal)
+let env.std.(checksum.adler32, checksum.crc32, fmt.(based, zeros), num.(hexadecimal))
 
 let main :=
   | () -> (

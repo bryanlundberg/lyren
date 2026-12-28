@@ -9,8 +9,7 @@ or two quotes for one in it.
 
 ```text
 $ cat read.lyr
-let env.std.encoding.csv
-let env.std.num.u32
+let env.std.(encoding.csv, num.u32)
 
 let main :=
   | () -> (

@@ -122,10 +122,12 @@ inferred contract shows both. A written one must name them, or the constructor
 is an error there, since nothing at `cons (x, xs)` looks like a request.
 
 ```lyren
-let env.core.effect.(fail)
-let env.core.failure.(oom)
-let env.core.mem.(alloc)
-let env.core.num.(u32)
+let env.core.(
+  effect.(fail),
+  failure.(oom),
+  mem.(alloc),
+  num.(u32),
+)
 
 let list := (
   | nil

@@ -76,8 +76,7 @@ outside this profile. No silent fallback to preview1.
 A function of another language has a signature and a body that names its symbol:
 
 ```lyren
-let env.core.num.(u8, u32)
-let env.core.ptr.(ptr, unsafe)
+let env.core.(num.(u8, u32), ptr.(ptr, unsafe))
 
 let ly_add : u32 -> u32 -> u32 := foreign (
   symbol     := "ly_add",
@@ -131,8 +130,7 @@ A row is an upper bound. So a wrapper tells its callers that it reaches the outs
 its own signature names the effect, although its body asks nobody:
 
 ```lyren
-let env.core.num.(u32)
-let env.core.ptr.(unsafe)
+let env.core.(num.(u32), ptr.(unsafe))
 
 let ly_put : u32 -> u32 / unsafe := foreign (
   symbol     := "ly_put",

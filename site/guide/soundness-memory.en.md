@@ -25,8 +25,7 @@ Here `one` wraps a number in an owned value. The signature of `shut` takes that 
 In [the array example](https://github.com/ubugeeei-prod/lyren/blob/main/tests/soundness/ownership/array_owner_moved_under_loan.lyr), `peek` takes a `ref (box u32)` and returns the number inside. The function `eat` takes the entire array by value and adds the two numbers. Trace these lines from the body of `main`.
 
 ```lyren
-let env.core.mem.(box)
-let env.core.num.(u32)
+let env.core.(mem.(box), num.(u32))
 
 let main :=
   | () ->
@@ -53,8 +52,7 @@ A loan can also survive a return. In [result_kept_in_cell](https://github.com/ub
 An arena supplies storage for other values. In [array_owner_leaves_arena](https://github.com/ubugeeei-prod/lyren/blob/main/tests/soundness/ownership/array_owner_leaves_arena.lyr) only the second box uses the local arena.
 
 ```lyren
-let env.core.mem.(alloc, arena, box)
-let env.core.num.(u32)
+let env.core.(mem.(alloc, arena, box), num.(u32))
 
 let main :=
   | () ->

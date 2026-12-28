@@ -8,8 +8,7 @@ at.
 
 ```text
 $ cat tickets.lyr
-let env.std.queue
-let env.std.queue.(first, nobody)
+let env.std.(queue, queue.(first, nobody))
 
 let main :=
   | () -> (

@@ -7,8 +7,7 @@ Look up the number of days in a month. Two functions in this full-dialect progra
 Open [arrays.lyr](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/compiler/examples/next/arrays.lyr) and copy the table below `main`. Write a position above each number, starting with 0.
 
 ```lyren
-let env.core.array.(array)
-let env.core.num.(u8)
+let env.core.(array.(array), num.(u8))
 
 let days : array u8 12 := [31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31]
 ```
@@ -22,8 +21,7 @@ January occupies position 0 and February occupies position 1. Check your numberi
 Copy the last function. Start with 1 and trace only the clause whose guard succeeds.
 
 ```lyren
-let env.core.num.(u8, u32)
-let env.core.option.(none, option, some)
+let env.core.(num.(u8, u32), option.(none, option, some))
 
 let in_month : u32 -> option u8 :=
   | m when m < 12 -> some days[m]
@@ -54,8 +52,7 @@ Compare the guarded call on 9. It keeps position 9 and gives `some 31` for Octob
 Complete the file by putting the entry point first. Trace each lookup independently.
 
 ```lyren
-let env.core.effect.(log)
-let env.core.option.(none, some)
+let env.core.(effect.(log), option.(none, some))
 
 let main :=
   | () ->

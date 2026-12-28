@@ -7,9 +7,11 @@
 [failures.lyr](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/compiler/examples/next/failures.lyr) の末尾を開き，いちばん小さな操作から書き写します．まずは 6 と 3 を二進数で紙に並べて，どちらが半分にできるかを調べます．
 
 ```lyren
-let env.core.effect.(fail)
-let env.core.num.(u32)
-let env.core.text.(string)
+let env.core.(
+  effect.(fail),
+  num.(u32),
+  text.(string),
+)
 
 let halve : u32 -> u32 / fail string :=
   | n -> match n & 1 with
@@ -26,9 +28,11 @@ let halve : u32 -> u32 / fail string :=
 `halve` の上に次の定義を置きます．両方の型で，スラッシュの後ろを読んでみましょう．どちらの関数も，成功すれば `u32` を返し，失敗したときには `string` で理由を伝えます．
 
 ```lyren
-let env.core.effect.(fail)
-let env.core.num.(u32)
-let env.core.text.(string)
+let env.core.(
+  effect.(fail),
+  num.(u32),
+  text.(string),
+)
 
 let quarter : u32 -> u32 / fail string :=
   | n -> halve (halve n)
@@ -64,9 +68,11 @@ let main :=
 `main` と `quarter` の間に，残っていた `told` の定義を入れます．先ほど書き留めた 2 つの値が，それぞれどの節に進むかを追います．
 
 ```lyren
-let env.core.num.(u32)
-let env.core.result.(err, ok, result)
-let env.core.text.(string)
+let env.core.(
+  num.(u32),
+  result.(err, ok, result),
+  text.(string),
+)
 
 let told : result u32 string -> string :=
   | ok n      -> "a quarter is ${n}"

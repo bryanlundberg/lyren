@@ -9,10 +9,7 @@ arguments say.
 ```text
 $ cat page.lyr
 // The program of the page: the options of a command, then what three lines say.
-let env.std.flags
-let env.std.flags.(setting, switch)
-let env.std.list
-let env.std.list.(cons, list, nil)
+let env.std.(flags, flags.(setting, switch), list, list.(cons, list, nil))
 
 let main :=
   | () -> (

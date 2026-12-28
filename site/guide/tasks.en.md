@@ -7,9 +7,11 @@ Compute two squares and add them. Keep a separate record of what each task print
 Open [tasks.lyr](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/compiler/examples/next/tasks.lyr) in the full dialect. Cover the top half and read the last declaration first.
 
 ```lyren
-let env.core.effect.(log)
-let env.core.num.(u32)
-let env.core.text.(string)
+let env.core.(
+  effect.(log),
+  num.(u32),
+  text.(string),
+)
 
 let work : string -> u32 -> u32 / log :=
   | name n ->
@@ -52,8 +54,7 @@ The answer is 5. The second wait retrieves 9 even though you have already collec
 Run `lyr check lyren/compiler/examples/next/reject/tasks.lyr`. The [rejected program](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/compiler/examples/next/reject/tasks.lyr) depends on where the block of its scope ends.
 
 ```lyren
-let env.core.num.(u32)
-let env.core.task.(fork, future, scope)
+let env.core.(num.(u32), task.(fork, future, scope))
 
 let main :=
   | () ->

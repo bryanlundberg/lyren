@@ -54,8 +54,7 @@ let or : a -> option a -> a :=
 `main` に戻り，`grow` のすぐ下に次の行を入れて本体を仕上げます．新しい 2 つの `let` は，`grow` を定義した行と字下げをそろえます．
 
 ```lyren
-let env.core.num.(u32)
-let env.core.option.(none, some)
+let env.core.(num.(u32), option.(none, some))
 
 let main :=
   | () ->

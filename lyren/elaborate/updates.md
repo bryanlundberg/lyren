@@ -82,10 +82,12 @@ error, and one of any other name an ownership error.
 26](../.x/spec/26-destruction.md#initially-empty-places):
 
 ```lyren full
-let env.core.bool.(bool, false, true)
-let env.core.effect.(state)
-let env.core.mem.(mem, mut)
-let env.core.num.(u32)
+let env.core.(
+  bool.(bool, false, true),
+  effect.(state),
+  mem.(mem, mut),
+  num.(u32),
+)
 
 let pick : bool -> u32 / state :=
   | flag -> (
@@ -145,8 +147,7 @@ without a copy. The places may stand in nested products, as in `(x, (p.y, z)) :=
 ## Functions in a place
 
 ```lyren full
-let env.core.mem.(mut)
-let env.core.num.(u32)
+let env.core.(mem.(mut), num.(u32))
 
 let main :=
   | () -> (
@@ -192,8 +193,7 @@ the value has an exclusive loan of `x`, or of the field or the element that it w
 from where it is made to its last use.
 
 ```lyren full
-let env.core.mem.(mut)
-let env.core.num.(u32)
+let env.core.(mem.(mut), num.(u32))
 
 let main :=
   | () -> (

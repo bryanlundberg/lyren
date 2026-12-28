@@ -8,10 +8,7 @@ happens then. Here somebody has looked already, and the type remembers it.
 
 ```text
 $ cat youngest.lyr
-let env.std.cmp.(by, texts, words)
-let env.std.list
-let env.std.list.(cons, nil)
-let env.std.non_empty
+let env.std.(cmp.(by, texts, words), list, list.(cons, nil), non_empty)
 
 let person := (
   name : string,

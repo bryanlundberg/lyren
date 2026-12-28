@@ -54,8 +54,7 @@ Use `or` to get a number. Its first argument supplies a fallback. The two occurr
 Complete the body of `main` immediately below `grow`. Keep the two local bindings at the same indentation as `grow`.
 
 ```lyren
-let env.core.num.(u32)
-let env.core.option.(none, some)
+let env.core.(num.(u32), option.(none, some))
 
 let main :=
   | () ->

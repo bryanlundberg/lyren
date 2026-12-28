@@ -36,11 +36,13 @@ The [trusted base](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/compil
 In [proved_index_then_cut](https://github.com/ubugeeei-prod/lyren/blob/main/tests/soundness/code/proved_index_then_cut.lyr), the vec holds 1 and 2 and the index is 1. The first arm wins because 1 is less than 2.
 
 ```lyren
-let env.core.array.(vec)
-let env.core.effect.(fail, state)
-let env.core.failure.(bounds)
-let env.core.mem.(mut)
-let env.core.num.(u32)
+let env.core.(
+  array.(vec),
+  effect.(fail, state),
+  failure.(bounds),
+  mem.(mut),
+  num.(u32),
+)
 
 let f : mut (vec u32) -> u32 -> u32 / state, fail bounds :=
   | xs i when i < vec.len xs -> (

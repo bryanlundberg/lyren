@@ -115,9 +115,11 @@ A declaration of the kind `effect` names a row. Its name stands for the entries 
 that row wherever an effect may stand, also in another row:
 
 ```lyren
-let env.core.effect.(effect, fail, log)
-let env.core.num.(u16)
-let env.core.text.(string)
+let env.core.(
+  effect.(effect, fail, log),
+  num.(u16),
+  text.(string),
+)
 
 let web : effect := (io, fail u16)
 
@@ -169,10 +171,8 @@ An operation is a function that has a type and no value. A `let` may end after
 its type if that is a function type whose last result has a row:
 
 ```lyren
-let env.core.result.(result)
-let env.core.text.(string)
-let env.std.fs
-let env.std.host.(io_error)
+let env.core.(result.(result), text.(string))
+let env.std.(fs, host.(io_error))
 
 let read_file : string -> result string io_error / fs.read
 
@@ -326,8 +326,7 @@ column is the call of an operation with one more name for the *rest* of the
 computation. Any other pattern there matches the final value:
 
 ```lyren
-let env.core.num.(u32)
-let env.core.result.(err, ok, result)
+let env.core.(num.(u32), result.(err, ok, result))
 
 let give : u32 -> (() -> a / (ask, e)) -> a / e :=
   | n -> (

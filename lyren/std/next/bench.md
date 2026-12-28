@@ -7,9 +7,7 @@ nanosecond to some seconds. Is a change worth it, and which of two ways is short
 
 ```text
 $ cat hashes.lyr
-let env.std.hash
-let env.std.testing.bench
-let env.std.vec
+let env.std.(hash, testing.bench, vec)
 
 let main :=
   | () -> (

@@ -26,8 +26,7 @@ A hypothesis comes from a binder. An [opaque definition](https://github.com/ubug
 In this [next-dialect example](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/prove/README.md), the guard supplies a fact only inside its arm.
 
 ```lyren
-let env.core.array.(array)
-let env.core.num.(u8, u32)
+let env.core.(array.(array), num.(u8, u32))
 
 let xs : array u8 4 := [10, 20, 30, 40]
 

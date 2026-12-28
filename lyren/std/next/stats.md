@@ -9,8 +9,7 @@ one pass, and keeps none of them.
 $ cat grades.lyr
 // The marks of a class. They are all that there are, so the variance is that of the
 // whole.
-let env.std.stats
-let env.std.stats.(sample, whole)
+let env.std.(stats, stats.(sample, whole))
 
 let main :=
   | () -> (

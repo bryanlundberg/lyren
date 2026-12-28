@@ -464,9 +464,11 @@ temporarily own a second, unpublished prefix. Storage policy changes where slots
 from. It leaves element ownership, iteration order and the meaning of insertion alone.
 
 ```lyren
-let env.core.array.(vec)
-let env.core.mem.(mut)
-let env.core.num.(u8)
+let env.core.(
+  array.(vec),
+  mem.(mut),
+  num.(u8),
+)
 let env.std.vec.(fixed, try_push, push, reserve, spare, put, finish)
 
 let bounded :=

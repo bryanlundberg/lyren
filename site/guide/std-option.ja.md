@@ -6,11 +6,9 @@
 
 次のプログラムを `parts.lyr` として保存します．
 
-```lyren
-let env.core.option.(none, some)
-let env.core.text.(str, string)
-let env.std.io.(println)
-let env.std.text
+```lyren full
+let env.core.(option.(none, some), text.(str, string))
+let env.std.(io.(println), text)
 
 let main :=
   | () ->
@@ -41,9 +39,7 @@ value ()
 
 ```lyren
 let env.core.text.(str, string)
-let env.std.io.(println)
-let env.std.option
-let env.std.text
+let env.std.(io.(println), option, text)
 
 let main :=
   | () ->
@@ -67,11 +63,9 @@ option に組があれば，`option.or_value` はそれを返します．なけ�
 
 `parse.natural 23` は 0 から 23 までの数を読みます．`result` を返すので，`7x` のどこが間違っているかを表示できます．
 
-```lyren
-let env.core.result.(err, ok)
-let env.core.text.(str, string)
-let env.std.io.(println)
-let env.std.parse
+```lyren full
+let env.core.(result.(err, ok), text.(str, string))
+let env.std.(io.(println), parse)
 
 let main :=
   | () ->
@@ -97,16 +91,14 @@ let told : str -> string :=
 
 時計には時と分が必要で，どちらも間違っているかもしれません．`match` の中に `match` を書いてもよいのですが，`?` のほうが短くなります．
 
-```lyren
-let env.core.effect.(attempt, fail)
-let env.core.num.(u64)
-let env.core.result.(err, ok)
-let env.core.text.(str, string)
-let env.std.io.(println)
-let env.std.option
-let env.std.parse
-let env.std.parse.(problem)
-let env.std.text
+```lyren full
+let env.core.(
+  effect.(attempt, fail),
+  num.(u64),
+  result.(err, ok),
+  text.(str, string),
+)
+let env.std.(io.(println), option, parse, parse.(problem), text)
 
 let main :=
   | () ->
@@ -144,7 +136,7 @@ lyr check forgotten.lyr
 ```
 
 ```text
-forgotten.lyr:19:13  error[N30] Some values match nothing here, such as err _. Add | err _ -> and its result
+forgotten.lyr:17:13  error[N30] Some values match nothing here, such as err _. Add | err _ -> and its result
   |   | time -> match with (attempt problem) (minutes time) with
   |             ^
 ```

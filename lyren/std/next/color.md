@@ -8,7 +8,6 @@ out on another one, mixes two of them and turns them into hue, saturation and li
 ```text
 $ cat label.lyr
 let env.std.color
-
 // Black or white, whichever one reads better on a color.
 let label_on : ref color.rgb -> string :=
   | back -> (

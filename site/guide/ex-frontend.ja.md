@@ -10,11 +10,12 @@
 
 ```lyren
 // A poll as a web page. view says what stands on it, and change what a click does.
-let env.core.mem.(ref)
-let env.core.num.(u32)
-let env.core.text.(string)
-let env.std.html.(button, css, h1, html, li, progress, text, ul)
-let env.std.html.live
+let env.core.(
+  mem.(ref),
+  num.(u32),
+  text.(string),
+)
+let env.std.(html.(button, css, h1, html, li, progress, text, ul), html.live)
 
 let votes := (
   tea    : u32,
@@ -76,8 +77,7 @@ http://127.0.0.1:8080/
 `view` と `change` にはブラウザが要らないので，テストからも呼び出せます．`main` を次のものに替えると，台本がボタンをクリックします．そのプログラムが [script.lyr](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/examples/frontend/script.lyr) です．
 
 ```lyren
-let env.std.html
-let env.std.io.(print)
+let env.std.(html, io.(print))
 
 let main :=
   | () -> html.play view change (votes (tea := 0, coffee := 0)) script |> print

@@ -10,11 +10,12 @@ A click sends a form to the program. The program counts the vote and answers wit
 
 ```lyren
 // A poll as a web page. view says what stands on it, and change what a click does.
-let env.core.mem.(ref)
-let env.core.num.(u32)
-let env.core.text.(string)
-let env.std.html.(button, css, h1, html, li, progress, text, ul)
-let env.std.html.live
+let env.core.(
+  mem.(ref),
+  num.(u32),
+  text.(string),
+)
+let env.std.(html.(button, css, h1, html, li, progress, text, ul), html.live)
 
 let votes := (
   tea    : u32,
@@ -76,8 +77,7 @@ Two buttons appear, each with a bar and a count. Click one, and the page shows t
 `view` and `change` do not need a browser, so a test can call them too. With this `main` in place of the first one, a script clicks the buttons. [script.lyr](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/examples/frontend/script.lyr) is that program:
 
 ```lyren
-let env.std.html
-let env.std.io.(print)
+let env.std.(html, io.(print))
 
 let main :=
   | () -> html.play view change (votes (tea := 0, coffee := 0)) script |> print

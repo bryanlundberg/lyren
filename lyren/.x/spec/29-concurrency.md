@@ -43,9 +43,11 @@ what may cross.
   and what a task makes for itself need not be send, even across an await:
 
 ```lyren
-let env.core.mem.(cell)
-let env.core.num.(u32)
-let env.core.task.(fork, future, scope)
+let env.core.(
+  mem.(cell),
+  num.(u32),
+  task.(fork, future, scope),
+)
 
 let main :=
   | () -> with scope
@@ -67,8 +69,7 @@ let main :=
   `n` is a `u32` and is known before the block starts:
 
 ```lyren
-let env.core.num.(u32)
-let env.core.task.(async, fork, future, scope)
+let env.core.(num.(u32), task.(async, fork, future, scope))
 
 let total : u32 -> u32 / async :=
   | workers -> with scope workers
@@ -156,10 +157,12 @@ A consumed handle cannot be polled, submitted or used in another slot.
   overflow storage under the [resource contract](31-cost.md).
 
 ```lyren
-let env.core.effect.(attempt)
-let env.core.num.(u8, u16, u32)
-let env.core.result.(result)
-let env.core.task.(future, join)
+let env.core.(
+  effect.(attempt),
+  num.(u8, u16, u32),
+  result.(result),
+  task.(future, join),
+)
 
 let collect :=
   | (x : result u8 u16) (y : result u8 u32) ->

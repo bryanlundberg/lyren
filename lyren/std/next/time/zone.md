@@ -11,16 +11,15 @@ At 07:00 UTC this clock jumps from just before 02:00 to 03:00. A meeting set for
 02:30 moves to 03:30 with `compatible`. That is 07:30 UTC.
 
 ```lyren full
-let env.core.effect.(fail)
-let env.core.failure.(oom)
-let env.core.mem.(alloc, ref)
-let env.core.option.(none, some)
-let env.core.result.(err, ok)
-let env.core.text.(string)
-let env.std.list.(cons, nil)
-let env.std.time
-let env.std.time.calendar
-let env.std.time.zone
+let env.core.(
+  effect.(fail),
+  failure.(oom),
+  mem.(alloc, ref),
+  option.(none, some),
+  result.(err, ok),
+  text.(string),
+)
+let env.std.(list.(cons, nil), time, time.calendar, time.zone)
 
 let main : () -> string / alloc, fail oom :=
   | () -> (

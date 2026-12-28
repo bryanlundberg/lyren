@@ -298,9 +298,11 @@ place, as [chapter 08](../.x/spec/08-recursion.md#stable-projections) asks. A pl
 size as any other value until something may write there:
 
 ```lyren full
-let env.core.effect.(state)
-let env.core.mem.(mut)
-let env.core.num.(u32)
+let env.core.(
+  effect.(state),
+  mem.(mut),
+  num.(u32),
+)
 
 let double : mut list -> u32 / state :=
   | nil -> 0

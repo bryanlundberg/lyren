@@ -35,8 +35,7 @@ Lyren は，関数型のシステムプログラミング言語です．たと�
 ## 関数を一節ずつ読む {#input}
 
 ```lyren
-let env.core.bool.(bool, false, true)
-let env.core.num.(u32)
+let env.core.(bool.(bool, false, true), num.(u32))
 
 let signal : bool -> u32 :=
  // ^?
@@ -69,8 +68,7 @@ write 10
 `|` で節が始まり，`->` を境に，受け取るものから計算へ読み進めます．次の三行はそれぞれ別の場所から取り出した節です．
 
 ```lyren
-let env.core.bool.(true)
-let env.core.option.(some)
+let env.core.(bool.(true), option.(some))
 
 | true        -> 43
 | some n      -> n

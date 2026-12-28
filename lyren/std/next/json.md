@@ -8,10 +8,12 @@ writes values as such texts.
 
 ```text
 $ cat read.lyr
-let env.std.encoding.json
-let env.std.encoding.json.(items, json, members, text, whole)
-let env.std.list
-let env.std.list.(cons, list, nil)
+let env.std.(
+  encoding.json,
+  encoding.json.(items, json, members, text, whole),
+  list,
+  list.(cons, list, nil),
+)
 
 let source : str := raw """
   {"id": 7, "tags": ["new", "caf\u00e9"], "sum": 1.50}

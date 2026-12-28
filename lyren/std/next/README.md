@@ -220,8 +220,7 @@ functions ran.
 No function joins two options, since a match reads both:
 
 ```lyren
-let env.core.num.(u32)
-let env.core.option.(none, option, some)
+let env.core.(num.(u32), option.(none, option, some))
 
 let sum : option u32 -> option u32 -> option u32 :=
   | x y -> match (x, y) with
@@ -256,8 +255,7 @@ has the signatures and the laws.
 
 ```text
 $ cat shop.lyr
-let env.std.result
-let env.std.result.(err, ok)
+let env.std.(result, result.(err, ok))
 
 let main :=
   | () -> order 2
@@ -331,9 +329,7 @@ let via : {
 
 ```text
 $ cat admit.lyr
-let env.std.container
-let env.std.option
-let env.std.result
+let env.std.(container, option, result)
 
 let user := (
   name : string,
@@ -385,8 +381,7 @@ and the laws.
 
 ```text
 $ cat gear.lyr
-let env.std.num.(overflow, too_large)
-let env.std.num.u64
+let env.std.(num.(overflow, too_large), num.u64)
 
 let ratio : u64 -> u64 -> (u64, u64) :=
   | front back -> match u64.gcd front back with
@@ -441,8 +436,7 @@ them hides what it computes. `env.std.num.arithmetic` has `plus`, `less` and `ti
 a `u32` that fail with an `overflow` instead:
 
 ```lyren
-let env.core.effect.(fail)
-let env.core.num.(u32)
+let env.core.(effect.(fail), num.(u32))
 
 let bitmap : u32 -> u32 -> u32 / fail overflow :=
   | width height ->

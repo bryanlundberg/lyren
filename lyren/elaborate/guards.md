@@ -177,10 +177,12 @@ By [chapter 26](../.x/spec/26-destruction.md#patterns-through-a-loan) a match on
 looks at the value through it and moves nothing out.
 
 ```lyren full
-let env.core.effect.(diverge, fail, state)
-let env.core.failure.(oom)
-let env.core.mem.(alloc, mut)
-let env.core.num.(u32)
+let env.core.(
+  effect.(diverge, fail, state),
+  failure.(oom),
+  mem.(alloc, mut),
+  num.(u32),
+)
 
 let append : mut list -> u32 -> () / state, alloc, fail oom, diverge :=
   | xs n -> match xs with

@@ -231,9 +231,7 @@ Base64 with 64 signs to a line, and a line with `-----END` and the same label.
 
 ```text
 $ cat page.lyr
-let env.std.encoding.base64
-let env.std.encoding.hex
-let env.std.encoding.pem
+let env.std.(encoding.base64, encoding.hex, encoding.pem)
 
 let main :=
   | () -> (
@@ -362,8 +360,7 @@ two hexadecimal digits.
 ```text
 $ cat page.lyr
 // The program of the page: a name goes into a query, and two queries are read.
-let env.std.encoding.hex
-let env.std.encoding.percent
+let env.std.(encoding.hex, encoding.percent)
 
 let main :=
   | () -> (

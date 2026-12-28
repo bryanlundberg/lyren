@@ -36,9 +36,8 @@ The transcript ends this run with `value ()` and status zero. The last two messa
 
 Here is the entry point from the full example. The helper `read` appears below.
 
-```lyren
-let env.core.effect.(log)
-let env.core.text.(str)
+```lyren full
+let env.core.(effect.(log), text.(str))
 let env.std.encoding.hex
 
 let main :=
@@ -56,11 +55,13 @@ Try changing `hex.lower` to `hex.upper` on paper. The first line becomes `48C3A9
 
 ## Turn a failure into a message {#failure}
 
-```lyren
-let env.core.effect.(attempt)
-let env.core.mem.(alloc)
-let env.core.result.(err, ok)
-let env.core.text.(str, string)
+```lyren full
+let env.core.(
+  effect.(attempt),
+  mem.(alloc),
+  result.(err, ok),
+  text.(str, string),
+)
 let env.std.encoding.hex
 
 let read : str -> string / alloc :=
@@ -96,16 +97,17 @@ The next example holds three packed texts of its own.
 
 [page.lyr](https://github.com/ubugeeei-prod/lyren/blob/main/tests/next/compress/page.lyr) gives each of them to this function.
 
-```lyren
-let env.core.array.(vec)
-let env.core.effect.(attempt, fail)
-let env.core.failure.(oom)
-let env.core.io.(println)
-let env.core.mem.(alloc, arena, mut)
-let env.core.result.(err, ok)
-let env.core.text.(bytes, str, string)
-let env.std.compress.deflate
-let env.std.compress.deflate.(flaw)
+```lyren full
+let env.core.(
+  array.(vec),
+  effect.(attempt, fail),
+  failure.(oom),
+  io.(println),
+  mem.(alloc, arena, mut),
+  result.(err, ok),
+  text.(bytes, str, string),
+)
+let env.std.(compress.deflate, compress.deflate.(flaw))
 
 let tell : bytes -> () / alloc, fail oom, log :=
   | packed -> (

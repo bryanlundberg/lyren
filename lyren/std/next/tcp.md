@@ -8,9 +8,7 @@ everything here has `net`. An `err` holds an [`io_error`](host.md) of `env.std.h
 
 ```text
 $ cat answer.lyr
-let env.std.net.tcp
-let env.std.host.(io_error)
-
+let env.std.(net.tcp, host.(io_error))
 // Answer one caller with the bytes that it sent.
 let main :=
   | () -> tcp.listen "127.0.0.1" 7000 (
