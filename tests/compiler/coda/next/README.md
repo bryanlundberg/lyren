@@ -231,7 +231,10 @@ Suite 75 tests [`next_coda`](../../../../lyren/coda/README.md) end-to-end.
    references off, so it stands on its own. `req_ended_arguments` fails in an
    argument or an operand of each of those calls, behind a box that waits for the
    call, and drops it. It also fails behind the first call of a piped
-   over-application, and in the cell of a piped `set` or `replace`. In
+   over-application, and in the cell of a piped `set` or `replace`.
+   `req_discarded_attempts` names nothing that its attempts give, and would keep four
+   boxes in most turns. `stress_caught_boxes` in [frames.lyr](frames.lyr) does the same
+   with a box that a failure carries, which the evaluator does not catch yet. In
    `frame_loan_of_a_loan` an input `ref (mut a)` takes the exclusive loan itself, also through
    `|>` and a held function. In `text_static` a program logs, compares, reads and gives
    literals. `text_beside_frames` keeps two of them beside the slot of a provider, a

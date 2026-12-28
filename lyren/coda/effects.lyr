@@ -469,7 +469,10 @@ let eff_deliver_error : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32
     let _ := dr_emit_drops_keep e f (dr_get_eff_mark f idx) at;
     match true with
       | _ when target = 0    -> eff_return_fail e f err_ty held at
-      | _ when flags % 2 = 1 -> ir_end_jump f target 0 0
+      | _ when flags % 2 = 1 -> (
+        let _ := dr_drop_value e f err_ty evs evc at;
+        ir_end_jump f target 0 0
+      )
       | _ -> (
         let (ivs, ivc) := match flags / 4 % 2 = 1 with
           | true  -> eff_inject_caught e f err_to err_ty evs evc at
@@ -605,15 +608,15 @@ let lower_attempt_run :
             | _ -> lower_sequence b e f rest trailing ok_ty false
           | _ -> lower_expr b e f body false;
         let caught := eff_pop_reached f;
-        lower_attempt_finish e f err_ty join_blk res_cnt bvs bvc
+        lower_attempt_finish e f ok_ty err_ty join_blk res_cnt bvs bvc
           caught discard tail at
       )
   )
 
 let lower_attempt_finish :
-  bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> bool -> bool -> bool -> u32 ->
-    (u32, u32) :=
-  | e f err_ty join_blk res_cnt bvs bvc caught discard tail at ->
+  bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> bool -> bool -> bool ->
+    u32 -> (u32, u32) :=
+  | e f ok_ty err_ty join_blk res_cnt bvs bvc caught discard tail at ->
     match elaborate_failed e with
       | true  -> (0, 0)
       | false -> (
@@ -623,9 +626,12 @@ let lower_attempt_finish :
           | false -> dr_set_count f mark
           | true  -> dr_emit_drops_to e f mark at;
         let (vs, vc) := match true with
-          | _ when discard -> (0, 0)
-          | _ when normal  -> eff_build_ok_val e f err_ty bvs bvc at
-          | _              -> (0, 0);
+          | _ when opposite normal -> (0, 0)
+          | _ when discard -> (
+            let _ := dr_drop_value e f ok_ty bvs bvc at;
+            (0, 0)
+          )
+          | _              -> eff_build_ok_val e f err_ty bvs bvc at;
         // Only a failure delivered to this handler needs the reserved join.
         // An escape to an outer handler may already have ended the block.
         let result := match caught with
