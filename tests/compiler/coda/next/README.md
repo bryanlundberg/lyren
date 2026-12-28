@@ -225,10 +225,14 @@ Suite 75 tests [`next_coda`](../../../../lyren/coda/README.md) end-to-end.
    behind a scope has to come from the surrounding provider again, after the body in
    `prov_served`, after a failure that leaves it in `prov_left_by_failure`, after an inner
    scope in `prov_nested` and after a `?` and each arm of a match in `prov_other_exits`.
-   `prov_order` logs what runs before a request is refused, `prov_spent` asks for a slot
-   that a dropped box or a failed `box.init` has spent, and `prov_owned` drops a box behind
-   the scope that served it beside a vector with a provider of its own. A constant in
-   `prov_constant` counts for all of its scopes, and `prov_to_main` ends with `oom`.
+   `prov_order` logs what runs before a request is refused, also before that of an outer
+   box, and `prov_spent` asks for a slot that a dropped box or a failed `box.init` has
+   spent, or a failed `box` has not. `prov_owned` drops a box behind the scope that served
+   it beside a vector with a provider of its own. A constant in `prov_constant` counts for
+   all of its scopes, and `prov_to_main` ends with `oom`. `prov_values` calls lambdas and
+   partial applications on the other side of a scope than they were made on, `prov_generic`
+   boxes in instances, `prov_recursion` calls itself from the body and `prov_deep_unreached`
+   has the deepest body that the scan can meet.
    [counter_programs.txt](counter_programs.txt) counts in arenas whose counter is not
    in the frame of a function that has ended: passed down in `counter_passed_down`, given
    back from an input in `counter_given_back`, given by a function for a constant in
