@@ -2,6 +2,11 @@
 // the NaN that arithmetic makes: an engine may choose its sign and its lower bits, and Coda
 // has one. So a value is compared with itself, and what differs becomes that NaN. nans.lyr
 // finds where that is necessary.
+//
+// For a vector the choice costs more than the arithmetic, since the next operation waits for
+// it. So a vector that has to be put right waits in slots.lyr until an instruction reads the
+// bits of one of them or the block ends. Then one test asks for all that wait, and a branch
+// that is hardly ever taken puts them right.
 let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
 let env.s0.mem.(bytes)
@@ -31,7 +36,54 @@ let {pub} set_right : bytes -> u32 -> u32 -> u32 -> u32 :=
     | false -> slots.keep b value at
     | true  -> match slots.home b value with
       | 0 -> slots.keep b value at
-      | _ -> one_nan b kind value at
+      | _ when kind < words.vector -> one_nan b kind value at
+      | _ -> (
+        let next := match slots.is_full b with
+          | true  -> settle_below b value at
+          | false -> slots.keep b value at;
+        let _ := slots.add_doubt b value;
+        next
+      )
+
+// The value is on the stack, and those that wait are put right below it.
+let settle_below : bytes -> u32 -> u32 -> u32 :=
+  | b value at -> settle b at |> slots.keep b value
+
+// Put the vectors right that wait.
+let {pub} settle : bytes -> u32 -> u32 :=
+  | b at -> match slots.doubts b with
+    | 0     -> at
+    | count -> (
+      let next := differ b 0 count at
+        |> binary.byte b 253
+        |> binary.byte b 83
+        |> binary.byte b 4
+        |> binary.byte b 64
+        |> put_right b;
+      binary.byte b 11 next
+    )
+
+// A mask of the lanes that hold a NaN in one of the vectors.
+let differ : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b i count at -> match i with
+    | _ when i = count -> at
+    | _ -> (
+      let v    := slots.doubt b i;
+      let next := slots.fetch b v at
+        |> slots.fetch  b v
+        |> binary.byte b 253
+        |> binary.byte b (60 + 6 * marks.raw b v);
+      let all := match i with
+        | 0 -> next
+        | _ -> binary.byte b 253 next |> binary.byte b 80;
+      differ b (i + 1) count all
+    )
+
+// Each one that gets its local back waits no more.
+let put_right : bytes -> u32 -> u32 :=
+  | b at -> match slots.doubts b with
+    | 0     -> at
+    | count -> slots.doubt b (count - 1) |> no_nan b at |> put_right b
 
 // A type is a number: 0 for i32, 1 for i64, 2 for f32 and 3 for f64.
 let {pub} instruction : u32 -> u32 -> u32 -> u32 :=
@@ -73,34 +125,35 @@ let {pub} makes_nan : u32 -> bool :=
     | words.to_u      -> false
 
 // Set the local to the float on the stack, or to the NaN of Coda if that is one. Only a NaN
-// differs from itself. A vector of f32 is of the kind 4 here and one of f64 of the kind 5.
+// differs from itself.
 let one_nan : bytes -> u32 -> u32 -> u32 -> u32 :=
   | b kind value at -> (
     let kept := slots.keep b value at |> slots.fetch b value;
-    match kind with
-      | _ when kind < words.vector -> (
-        let nan := match words.is_wide kind with
-          | true  -> constants.float b kind 0 2146959360 kept
-          | false -> constants.float b kind 2143289344 0 kept;
-        slots.fetch b value nan
-          |> slots.fetch  b value
-          |> binary.byte b (79 + 6 * kind)
-          |> binary.byte b 27
-          |> slots.keep b value
-      )
-      | _ -> (
-        let equal := 65 + 6 * (kind - words.vector);
-        let nan   := match kind with
-          | 4 -> twice b 2143289344 2143289344 kept
-          | _ -> twice b 0 2146959360 kept;
-        slots.fetch b value nan
-          |> slots.fetch  b value
-          |> binary.byte b 253
-          |> binary.byte b equal
-          |> binary.byte b 253
-          |> binary.byte b 82
-          |> slots.keep b value
-      )
+    let nan  := match words.is_wide kind with
+      | true  -> constants.float b kind 0 2146959360 kept
+      | false -> constants.float b kind 2143289344 0 kept;
+    slots.fetch b value nan
+      |> slots.fetch  b value
+      |> binary.byte b (79 + 6 * kind)
+      |> binary.byte b 27
+      |> slots.keep b value
+  )
+
+// The same for each lane of a vector that has its local.
+let no_nan : bytes -> u32 -> u32 -> u32 :=
+  | b at value -> (
+    let lanes := marks.raw b value;
+    let kept  := slots.fetch b value at;
+    let nan   := match lanes with
+      | 1 -> twice b 2143289344 2143289344 kept
+      | _ -> twice b 0 2146959360 kept;
+    slots.fetch b value nan
+      |> slots.fetch  b value
+      |> binary.byte b 253
+      |> binary.byte b (59 + 6 * lanes)
+      |> binary.byte b 253
+      |> binary.byte b 82
+      |> slots.keep b value
   )
 
 // `v128.const` with the same eight bytes twice.
@@ -120,7 +173,24 @@ let {pub} before : bytes -> u32 -> u32 -> u32 -> u32 :=
     | false -> at
     | true  -> (
       let (_, from, stop) := code.operands b place;
-      inputs b place value from stop 0 at
+      let next := inputs b place value from stop 0 at;
+      match any_doubted b place value from stop 0 with
+        | true  -> settle b next
+        | false -> next
+    )
+
+// Whether the instruction reads the bits of a vector that waits.
+let any_doubted : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> bool :=
+  | b place value from stop k -> match from + 2 * k with
+    | _ when from + 2 * k = stop -> false
+    | _ -> (
+      let x    := cells.load b (from + 2 * k);
+      let asks := match slots.is_doubted b x with
+        | true  -> nans.reads_bits b place k x value
+        | false -> false;
+      match asks with
+        | true  -> true
+        | false -> any_doubted b place value from stop (k + 1)
     )
 
 let inputs : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
@@ -142,7 +212,7 @@ let {pub} before_end : bytes -> u32 -> u32 -> u32 :=
     | false -> at
     | true  -> (
       let (_, from, stop) := code.last_operands b last;
-      repair_all b from stop at
+      repair_all b from stop at |> settle b
     )
 
 let repair_all : bytes -> u32 -> u32 -> u32 -> u32 :=
@@ -154,7 +224,7 @@ let repair_all : bytes -> u32 -> u32 -> u32 -> u32 :=
 let {pub} before_edge : bytes -> u32 -> u32 -> u32 -> u32 :=
   | b way first at -> match nans.is_active b with
     | false -> at
-    | true  -> edge_inputs b (way + 4) (code.after_edge b way) first at
+    | true  -> edge_inputs b (way + 4) (code.after_edge b way) first at |> settle b
 
 let edge_inputs : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | b from stop input at -> match from with
@@ -166,13 +236,21 @@ let edge_inputs : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
       edge_inputs b (from + 2) stop (input + 1) next
     )
 
-// Only an input of a block waits until here.
+// Only an input of a block waits until here. A vector waits on for the one test of all.
 let repair : bytes -> u32 -> u32 -> u32 :=
   | b x at -> match marks.late b x with
     | 0 -> at
-    | _ -> (
-      let kind := match homes.type b x with
-        | _ when homes.type b x = words.vector -> words.vector - 1 + marks.late b x
-        | _                                    -> homes.type b x;
-      slots.fetch b x at |> one_nan b kind x
+    | _ -> match homes.type b x with
+      | _ when homes.type b x = words.vector -> let_wait b x at
+      | kind -> slots.fetch b x at |> one_nan b kind x
+
+let let_wait : bytes -> u32 -> u32 -> u32 :=
+  | b x at -> match slots.is_doubted b x with
+    | true  -> at
+    | false -> (
+      let next := match slots.is_full b with
+        | true  -> settle b at
+        | false -> at;
+      let _ := slots.add_doubt b x;
+      next
     )

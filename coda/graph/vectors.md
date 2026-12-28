@@ -127,6 +127,13 @@ instead, so that a loop does not do it in each round. That needs a NaN that arit
 made on every way there, since one from the memory may have other bits that count. A number
 alone and a lane follow the same rule.
 
+In WebAssembly a choice behind each vector would cost more than its arithmetic, since the next
+operation waits for it. There a vector that has to be put right waits until an instruction
+reads its bits or the block ends. Then one test asks whether any lane of up to eight such
+vectors differs from itself, and only a branch behind it has the choices. So a loop that
+computes first and stores then has one test a round. The [tables](slots.lyr) forget a vector
+whose local gets another value, since nobody can read it any more.
+
 ## On x86-64 and aarch64
 
 `//coda/targets:x64_linux` keeps a vector in one of 14 registers `xmm` or in a slot of 16

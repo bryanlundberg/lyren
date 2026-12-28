@@ -29,17 +29,24 @@ let row : u32 -> u32 :=
 
 // Six numbers of four bytes: the first local of each of the five types, and 0 for the inputs
 // of the function. Then the local that was set last, and the end of that instruction.
-let firsts       := row places.value_room
+let firsts   := row places.value_room
 
-let last_set     := firsts + 24
+let last_set := firsts + 24
 
-let last_end     := last_set + 4
+let last_end := last_set + 4
 
-let {pub} extent := last_end + 4
+// The vectors that wait to be put right together: how many there are, and then two bytes for
+// each value. See real_ops.lyr.
+let doubtful     := last_end + 4
+
+let most_doubts  := 8
+
+let {pub} extent := doubtful + 4 + 2 * most_doubts
 
 let {pub} begin : bytes -> u32 -> u32 :=
   | b count -> (
     let _ := cells.store4 b last_end 0;
+    let _ := cells.store4 b doubtful 0;
     cells.clear b table (row count)
   )
 
@@ -162,8 +169,50 @@ let {pub} keep : bytes -> u32 -> u32 -> u32 :=
 let {pub} keep_at : bytes -> u32 -> u32 -> u32 :=
   | b where at -> (
     let n    := number_of b where;
+    let _    := forget b n 0 (doubts b);
     let next := binary.set_local b n at;
     let _    := cells.store4 b last_set n;
     let _    := cells.store4 b last_end next;
     next
   )
+
+let {pub} doubts : bytes -> u32 :=
+  | b -> cells.load4 b doubtful
+
+let {pub} is_full : bytes -> bool :=
+  | b -> doubts b = most_doubts
+
+let doubt_row : u32 -> u32 :=
+  | i -> doubtful + 4 + 2 * i
+
+let {pub} doubt : bytes -> u32 -> u32 :=
+  | b i -> cells.load b (doubt_row i)
+
+let {pub} add_doubt : bytes -> u32 -> u32 :=
+  | b v -> (
+    let count := doubts b;
+    let _     := cells.store b (doubt_row count) v;
+    cells.store4 b doubtful (count + 1)
+  )
+
+let {pub} is_doubted : bytes -> u32 -> bool :=
+  | b v -> is_among b v (doubts b)
+
+let is_among : bytes -> u32 -> u32 -> bool :=
+  | b v left -> match left with
+    | 0 -> false
+    | _ -> match doubt b (left - 1) with
+      | _ when doubt b (left - 1) = v -> true
+      | _                             -> is_among b v (left - 1)
+
+// A value whose local gets another one has no use any more. So nobody can tell what it was.
+let forget : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b n i count -> match i with
+    | _ when i = count -> 0
+    | _ -> match local b (doubt b i) with
+      | _ when local b (doubt b i) = n -> (
+        let _ := doubt b (count - 1) |> cells.store b (doubt_row i);
+        let _ := cells.store4 b doubtful (count - 1);
+        forget b n i (count - 1)
+      )
+      | _                              -> forget b n (i + 1) count

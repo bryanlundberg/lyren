@@ -118,6 +118,7 @@ the steps of `compile`.
 | [untouched](modules/untouched.json) | Floats that are only moved: over a call, around a loop and from a literal |
 | [made](modules/made.json) | Floats that no list of types and no literal names |
 | [packed_lanes](modules/packed_lanes.json) | More vectors than there are registers, in slots, over a call and around a loop where each changes its place, and the one NaN in a lane. A digit for each lane says what it is, or 1 where it has the bits that it should |
+| [repaired_lanes](modules/repaired_lanes.json) | Vectors whose NaN is [put right](../../../../coda/graph/vectors.md#one-nan) by one test in WebAssembly: several of both shapes, more than can wait, one whose local gets a value from the memory before that, and one that both ways of a switch store |
 | [vectors_carried](modules/vectors_carried.json) | A vector that is only loaded and stored, so nothing else says that the module has [fewer pages](../../../../coda/graph/vectors.md#in-the-interpreter) |
 | [twos](modules/twos.json) | Operations on vectors in twos, which [AVX2](../../../../coda/arch/x64/README.md#avx2) can do at once: with the operands in one register, in halves of two, turned or shared, more pairs than there are registers, over a call and around a loop, loads and stores side by side and with a gap, and sums with factors |
 | [features](modules/features.json) | Functions that [need a feature](../../../../coda/graph/features.md) behind each kind of guard |
@@ -308,7 +309,8 @@ module [vectors](modules/vectors.json) and the results come from a program in Py
 computes lane by lane with integers and with `struct` for the floats. They run in the
 interpreter, before and after the passes. The engine does not know the instructions, so the
 module has an export `every_row` that compares all of these results itself, and
-[lane_tests.lyr](../../../../.x/lane_tests.lyr) runs it in Wasmtime.
+[lane_tests.lyr](../../../../.x/lane_tests.lyr) runs it in Wasmtime. The same goes for
+[repaired_lanes](modules/repaired_lanes.json).
 
 Those of [features.txt](features.txt) call functions that
 [need a feature](../../../../coda/graph/features.md). A request with `+x86_64.avx2` takes the
