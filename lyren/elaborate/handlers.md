@@ -74,6 +74,10 @@ unit gets wrong.
   its arms must call the rest exactly once. Two calls in one arm would take
   the same suspended values twice. The checker reports the second use there, as in
   [EFF.HANDLE.195–196](../.x/tests/effects/handlers/after.lyr).
+  A call before the match or in its subject counts in every arm. As with
+  [other moves](rules.md), a call in even one arm prevents a later call
+  after the match. The checker points to that later call, as in
+  [EFF.HANDLE.205–209](../.x/tests/effects/handlers/promises.lyr).
 - The rest is a name like any other. A pattern inside the clause that binds it hides it
   there, so a call of that name is no call of the rest, as in
   [inner_names.lyr](../../tests/next/handlers/inner_names.lyr).

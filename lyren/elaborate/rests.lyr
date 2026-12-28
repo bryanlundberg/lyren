@@ -85,55 +85,82 @@ let rest_uses : bytes -> u32 -> u32 -> u32 :=
       own + rest_uses b (next_sibling b node) rest
     )
 
-// How many calls of the rest an expression makes on each path.
-let sure_calls : bytes -> u32 -> u32 -> u32 :=
-  | b node rest -> (
+// Carry the most calls on any one path to this point. Once a path
+// calls twice, keep the second head so a use in another arm cannot take
+// its place in the diagnostic.
+let rest_calls := (
+  | fresh_rest
+  | used_rest
+  | repeated_rest u32
+)
+
+let path_calls : bytes -> u32 -> u32 -> rest_calls -> rest_calls :=
+  | b node rest calls -> (
     let first := first_child b node;
     match node_kind b node with
-      | 6  -> match node_detail b node with
-        | 11 -> sure_calls b first rest
-        | 17 -> sure_calls b first rest
-        | _  -> sure_parts b first rest 0
-      | 7  -> match node_kind b first = tree_name with
-        | false -> sure_parts b first rest 0
-        | true  -> match is_rest b first rest with
-          | true  -> sure_parts b (next_sibling b first) rest 1
-          | false -> sure_parts b (next_sibling b first) rest 0
-      | 8  -> sure_parts b first rest 0
-      | 9  -> sure_parts b first rest 0
-      | 10 -> sure_parts b first rest 0
-      | 17 -> sure_calls b first rest
-      | 22 -> sure_parts b (next_sibling b first) rest 0
-      | 31 -> sure_parts b first rest 0
-      | _  -> 0
+      | 6 -> match node_detail b node with
+        | 11 -> path_calls b first rest calls
+        | 17 -> path_calls b first rest calls
+        | _  -> calls_in_parts b first rest calls
+      | 7 when node_kind b first = tree_name -> (
+        let next := match is_rest b first rest with
+          | false -> calls
+          | true  -> match calls with
+            | fresh_rest -> used_rest
+            | _          -> repeated_rest first;
+        calls_in_parts b (next_sibling b first) rest next
+      )
+      | 7  -> calls_in_parts b first rest calls
+      | 8  -> calls_in_parts b first rest calls
+      | 9  -> calls_in_parts b first rest calls
+      | 10 -> calls_in_parts b first rest calls
+      | 17 -> (
+        let subject := path_calls b first rest calls;
+        let arm     := first_child b (next_sibling b first);
+        match subject with
+          | repeated_rest _ -> subject
+          | _               -> calls_in_arms b arm rest subject subject
+      )
+      | 22 -> calls_in_parts b (next_sibling b first) rest calls
+      | 31 -> calls_in_parts b first rest calls
+      | _  -> calls
   )
 
-let sure_parts : bytes -> u32 -> u32 -> u32 -> u32 :=
-  | b part rest calls -> match part with
-    | 0 -> calls
-    | _ -> sure_parts b (next_sibling b part) rest (calls + sure_calls b part rest)
+let calls_in_parts : bytes -> u32 -> u32 -> rest_calls -> rest_calls :=
+  | b part rest calls -> match calls with
+    | repeated_rest _ -> calls
+    | _ -> match part with
+      | 0 -> calls
+      | _ -> calls_in_parts b (next_sibling b part) rest (path_calls b part rest calls)
 
-// The place of a later use of the rest: what is left to skip, and the place once
-// nothing is.
-let find_use : bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
-  | b node rest skip -> match node with
-    | 0 -> (skip, 0)
+// All arms start after the same subject. A call in one arm does not
+// reach its siblings. After the match, as with other moves, a call in
+// any arm counts. The guard was checked by trace_rest_guard.
+let calls_in_arms : bytes -> u32 -> u32 -> rest_calls -> rest_calls -> rest_calls :=
+  | b arm rest subject most -> match arm with
+    | 0 -> most
     | _ -> (
-      let (left, at) := match node_kind b node with
-        | 1 when opposite (is_rest b node rest) -> (skip, 0)
-        | 1 when skip = 0 -> (0, node)
-        | 1               -> (skip - 1, 0)
-        | _               -> find_use b (first_child b node) rest skip;
-      match at with
-        | 0 -> find_use b (next_sibling b node) rest left
-        | _ -> (left, at)
+      let body := last_sibling b (first_child b arm);
+      let next := next_sibling b arm;
+      match path_calls b body rest subject with
+        | repeated_rest head -> repeated_rest head
+        | fresh_rest         -> calls_in_arms b next rest subject most
+        | used_rest          -> calls_in_arms b next rest subject used_rest
     )
 
-let place_of_use : bytes -> u32 -> u32 -> u32 -> u32 :=
-  | b node rest skip -> (
-    let (_, at) := find_use b node rest skip;
-    node_start b at
-  )
+// The first mention, including a use that is not a call.
+let find_use : bytes -> u32 -> u32 -> u32 :=
+  | b node rest -> match node with
+    | 0 -> 0
+    | _ -> (
+      let at := match node_kind b node with
+        | 1 when is_rest b node rest -> node
+        | 1 -> 0
+        | _ -> find_use b (first_child b node) rest;
+      match at with
+        | 0 -> find_use b (next_sibling b node) rest
+        | _ -> at
+    )
 
 // Turn the ends of the clause into the answer, or say what is wrong with its rest.
 let settle_rest : bytes -> u32 -> u32 -> u32 -> u32 :=
@@ -251,8 +278,8 @@ let trace_name : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
 // its place. Search only the condition, since the body may resume.
 let trace_rest_guard : bytes -> u32 -> u32 -> u32 -> u32 :=
   | b condition rest other -> (
-    let _ := trace_slots b condition rest other 0;
-    let (_, use) := find_use b condition rest 0;
+    let _   := trace_slots b condition rest other 0;
+    let use := find_use b condition rest;
     match use with
       | 0 -> 0
       | _ -> spoil b (word_unkept + 1024) (node_start b use)
