@@ -73,14 +73,6 @@ let {pub} path_bytes : bytes -> reading / alloc, fail oom, diverge :=
     | err why -> wrong why
     | ok made -> parsed (path made)
 
-let slash : u32 -> bytes -> u32 :=
-  | at data when at < slice.len data -> (
-    match data[at] with
-      | 47 -> at
-      | _  -> slash (at + 1) data
-  )
-  | at _ -> at
-
 // Split before reading escapes and classes. Only a complete ** is special.
 let names :
   u32 -> list name -> bytes -> list name / alloc, fail oom, fail problem, diverge :=
@@ -94,6 +86,14 @@ let names :
       | _ when stop < slice.len data -> names (stop + 1) made data
       | _                            -> list.reverse made
   )
+
+let slash : u32 -> bytes -> u32 :=
+  | at data when at < slice.len data -> (
+    match data[at] with
+      | 47 -> at
+      | _  -> slash (at + 1) data
+  )
+  | at _ -> at
 
 // Look ahead for punctuation. Zero is never one of the signs.
 let byte : u32 -> bytes -> u8 :=
@@ -156,23 +156,31 @@ let members :
   | open at stop done data when at < stop -> (
     match byte at data with
       | 93 when populated done -> (done, at + 1)
-      | 91 when byte (at + 1) data = 58 -> (
-        match characters.class_at at data with
-          | none               -> fail (problem (at := at, flaw := unknown_class))
-          | some (more, after) -> members open after stop (list.append done more) data
-      )
       | _ -> (
-        let (low, start) := character at stop data;
-        let (high, after) := upper low start stop data;
-        match high with
-          | _ when high < low -> fail (problem (at := at, flaw := backwards))
-          | _ -> (
-            let span := range (low := low, high := high);
-            members open after stop (cons (span, done)) data
-          )
+        let (more, after) := member at stop done data;
+        members open after stop more data
       )
   )
   | open _ _ _ _ -> fail (problem (at := open, flaw := open_class))
+
+let member :
+  u32 -> u32 -> list range -> bytes ->
+    (list range, u32) / alloc, fail oom, fail problem :=
+  | at _ done data when (byte at data = 91) ∧ (byte (at + 1) data = 58) -> (
+    match characters.class_at at data with
+      | none               -> fail (problem (at := at, flaw := unknown_class))
+      | some (more, after) -> (list.append done more, after)
+  )
+  | at stop done data -> (
+    let (low, start) := character at stop data;
+    let (high, after) := upper low start stop data;
+    match high with
+      | _ when high < low -> fail (problem (at := at, flaw := backwards))
+      | _ -> (
+        let span := range (low := low, high := high);
+        (cons (span, done), after)
+      )
+  )
 
 let populated : ref (list range) -> bool :=
   | nil -> false
