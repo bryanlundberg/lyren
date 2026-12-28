@@ -24,6 +24,8 @@ insufficient. No new keyword or user-selectable safety switch is involved.
   or reject. Preserve [partial cleanup](26-destruction.md#exit-paths).
   A destructor cannot panic to discharge an obligation. Require a stack
   bound or a safe capacity protocol that can report failure before growth.
+  [Chapter 31](31-cost.md#stack-capacity) says what shows the bound of a
+  recursion, and that the protocol reports a failure of the row.
 * A program entry must handle remaining failures or map them to a declared
   host result such as a process status. Reject implicit abort handlers.
   A foreign boundary must cover memory safety and terminal behavior in

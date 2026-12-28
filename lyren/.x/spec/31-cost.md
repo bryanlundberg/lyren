@@ -149,6 +149,28 @@ adaptation and retained borrows permit the claimed reuse. A zero-growth
 cycle still charges its largest local peak. Constant stack says nothing
 about termination, work or heap use.
 
+The count n of the recurrence comes from one of two sources, for every
+recursive component whose transfers keep a frame.
+
+1. A shown bound. The component has a measure of
+   [recursion on numbers](08-recursion.md#recursion-on-numbers), the
+   distance of a number to its bound, and at every entry of the component
+   the checker knows a ceiling of that distance: from a proof in scope, as
+   `{h @ 0 : n < 8}`, or from the type of the number. Then n is that
+   ceiling. The row says nothing of the stack, and the program asks
+   nothing when it runs. The build adds S(n) to the stack of the program,
+   and makes no program if a stated limit is less. A ceiling whose peak no
+   stack of the target holds shows no bound. So termination alone shows
+   none: `factorial : u64 -> u64` ends and can nest 2^64 calls.
+2. A failure in the row. Without a shown bound each transfer goes through
+   the capacity protocol below, and the row of every function of the
+   component names the failure that the protocol reports. A caller handles
+   it as any other failure, and owed cleanup runs. A recursion over data
+   belongs here, as the depth of a tree that an input gives.
+
+With neither, reject the component and name it. The end of the process is
+no outcome of `diverge`.
+
 A [capacity protocol](30-execution.md#panic-free-safe-code) must decide
 before growth, including before touching a new frame. Reserve enough
 capacity to report failure and complete already owed cleanup under the
@@ -158,8 +180,9 @@ fits, or equivalent overflow-safe arithmetic. A failed request creates
 no callee frame or callee-owned obligation. Effects of already evaluated
 arguments stand. Clean them up according to the actual transfer point.
 Never use a second fallible growth request as the only failure path.
-Without a proved bound or sufficient protocol reject the call. A dynamic
-check cannot establish a promise to complete within a fixed budget.
+Without a [shown bound](#stack-capacity) or sufficient protocol reject the
+call. A dynamic check cannot establish a promise to complete within a fixed
+budget.
 
 [Reference observations](../tests/models.md#resource-models) distinguish
 counted retention and discharge, peak composition and exact capacity.

@@ -103,7 +103,9 @@ argument. A checked well-founded proof may justify other total recursion.
 If certification fails, a runtime definition may carry diverge where
 allowed. It cannot reduce during conversion or discharge a proof goal.
 Reject a requested total signature that cannot be justified. A tail call
-and a finite stack estimate are independent of termination.
+and a finite stack estimate are independent of termination. A
+[stack bound](31-cost.md#stack-capacity) counts the distance of
+[recursion on numbers](#recursion-on-numbers), once it has a ceiling.
 
 ## Recursion on numbers
 
