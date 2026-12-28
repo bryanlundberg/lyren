@@ -129,6 +129,9 @@ from uses of the place, so such a clause value is unsupported 5.
   value is made: the clause value or the future then owns the handle,
   moves like a resource, and drops it when it is dropped, even if it
   never runs, as 28-computation asks of abandonment before invocation.
+  Taking the newest capture can leave an earlier one in place. A
+  [last call](calls.md#calls-in-last-position) must keep the frame that
+  will drop it, as in [MEM.OWN.374](../.x/tests/ownership/owners/repeats.lyr).
   The body's consuming use takes the handle out, once: a second call
   finds it moved, invalid 1. Several owners may move in, and
   28-computation builds them in the order of the body's first uses and
