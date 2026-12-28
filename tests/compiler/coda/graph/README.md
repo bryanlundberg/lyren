@@ -116,6 +116,7 @@ search without a bound spends the steps of `compile`.
 | [floats](modules/floats.json) | Each [operation on floats](../../../../coda/graph/floats.md) with each type. The bits of a NaN through memory, an edge and a call, a sum over a loop, and endless loops of the operations that take long |
 | [numerals](modules/numerals.json) | Literals of floats on either side of an operation and a comparison, around a loop and as an answer, numbers that agree in one half, and more of them than [x86-64](../../../../coda/arch/x64/README.md#literals-of-floats) keeps for a function |
 | [scalars](modules/scalars.json) | Floats at the boundary of an export for C, beside words, without an action |
+| [weighed](modules/weighed.json) | More words than there are registers. A loop reads two of them in each turn, and four blocks behind it read each of the others once |
 | [restored](modules/restored.json) | One to seven values that live across a call which can trap, and a recursion that keeps one |
 | [untouched](modules/untouched.json) | Floats that are only moved: over a call, around a loop and from a literal |
 | [made](modules/made.json) | Floats that no list of types and no literal names |
