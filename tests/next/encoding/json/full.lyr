@@ -1,0 +1,73 @@
+// A program of 16 MiB has 262,144 slots, and each item takes two. A list that does not
+// fit gives back those that it had, so the next one that fits is read.
+let env.std.encoding.json
+let env.std.encoding.json.(items, json, members)
+let env.std.list
+let env.std.text
+let env.std.text.builder
+let env.std.text.builder.(builder)
+
+let room := arena 4000000
+
+let main :=
+  | () -> (
+    log (read "["  "0,"         100000 "0]");
+    log (read "["  "0,"         150000 "0]");
+    log (read "["  "0,"         100000 "0]");
+    log (read "["  "0,"         100000 "x]");
+    log (read "["  "0,"         100000 "0]");
+    log (read "[[" "0,"         150000 "0]]");
+    log (read "["  "{\"a\":0}," 90000  "0]");
+    log (read "["  "{\"a\":0}," 50000  "0]");
+    let source := "[${text.repeat 100000 "0,"}0]";
+    let held   := with (attempt json.problem) (json.parse (string.view source));
+    log (named 20000);
+    log (named 40000);
+    log (named 20000);
+    log (named 40000);
+    log (named 20000);
+    match held with
+      | ok x  -> log "${count x} items"
+      | err _ -> ()
+  )
+
+let read : str -> str -> u32 -> str -> string / alloc, fail oom :=
+  | front part n back -> (
+    let source := "${front}${text.repeat n part}${back}";
+    tried (string.view source)
+  )
+
+let tried : str -> string / alloc, fail oom :=
+  | source -> match with (attempt oom) (told source) with
+    | ok said -> said
+    | err _   -> "no room"
+
+let told : str -> string / alloc, fail oom :=
+  | source -> match with (attempt json.problem) (json.parse source) with
+    | ok x    -> "${count x} items"
+    | err why -> json.message why
+
+let count : ref json -> u32 :=
+  | items xs   -> list.size xs
+  | members xs -> list.size xs
+  | _          -> 0
+
+// The same for an object of n names and one more. The program holds a long array then,
+// since the names of an object alone fill the space for texts and blocks first.
+let named : u32 -> string / alloc, fail oom, state :=
+  | n -> (
+    let page := mut (builder.empty_in room);
+    builder.add "{" page;
+    add_names n page;
+    builder.add "\"\":0}" page;
+    tried (builder.view page)
+  )
+
+let add_names : u32 -> mut {r} builder -> () / alloc, fail oom, state r :=
+  | 0 _    -> ()
+  | n page -> (
+    builder.add "\"" page;
+    builder.add_u64 (u64 n) page;
+    builder.add "\":0," page;
+    add_names (n - 1) page
+  )

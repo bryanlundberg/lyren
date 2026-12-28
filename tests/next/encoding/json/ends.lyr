@@ -1,0 +1,105 @@
+// Arrays and objects of many lengths: all of them come back in their order, and damage
+// at the end of one is found at its place.
+let env.std.encoding.json
+let env.std.testing.(expect, it, missed, suite)
+let env.std.text.builder
+let env.std.text.builder.(builder)
+
+let room := arena 4000000
+
+let main :=
+  | () -> with suite (
+    with (it "keeps the items in their order")        (each_size items_kept);
+    with (it "keeps the members in their order")      (each_size members_kept);
+    with (it "finds the end of a text in a list")     (each_size cut_short);
+    with (it "finds what stands behind the last one") (each_size stray_end);
+    with (it "finds the last name a second time")     (each_size named_twice)
+  )
+
+let each_size : (u32 -> () / e) -> () / e :=
+  | check -> (
+    check 1;
+    check 2;
+    check 16;
+    check 17;
+    check 31;
+    check 32;
+    check 33;
+    check 64;
+    check 65;
+    check 200
+  )
+
+let items_kept : u32 -> () / missed, alloc, fail oom, state :=
+  | n -> (
+    let text := listed "[" "" n "]";
+    expect (told (string.view text)) "${string.view text}"
+  )
+
+let members_kept : u32 -> () / missed, alloc, fail oom, state :=
+  | n -> (
+    let text := listed "{" "\"k" n "}";
+    expect (told (string.view text)) "${string.view text}"
+  )
+
+let cut_short : u32 -> () / missed, alloc, fail oom, state :=
+  | n -> (
+    let xs := listed "[" ""    n "";
+    let ys := listed "{" "\"k" n "";
+    expect (
+      told (string.view xs)
+    ) "ends too early at offset ${str.len (string.view xs)}";
+    expect (
+      told (string.view ys)
+    ) "ends too early at offset ${str.len (string.view ys)}"
+  )
+
+let stray_end : u32 -> () / missed, alloc, fail oom, state :=
+  | n -> (
+    let stray := "has a byte that does not belong there at offset";
+    let xs    := listed "[" ""    n ",]";
+    let ys    := listed "{" "\"k" n " 1}";
+    expect (told (string.view xs)) "${stray} ${str.len (string.view xs) - 1}";
+    expect (told (string.view ys)) "${stray} ${str.len (string.view ys) - 2}"
+  )
+
+let named_twice : u32 -> () / missed, alloc, fail oom, state :=
+  | n -> (
+    let front := listed "{" "\"k" n ",";
+    let text  := "${front}\"k${n}\":0}";
+    let at    := str.len (string.view front);
+    expect (told (string.view text)) "has a second value for a name at offset ${at}"
+  )
+
+// The numbers from 1 to n, each behind its name if there is one.
+let listed : str -> str -> u32 -> str -> string / alloc, fail oom, state :=
+  | front name n back -> (
+    let page := mut (builder.empty_in room);
+    builder.add front page;
+    add_listed name 1 n page;
+    builder.add back page;
+    builder.text page
+  )
+
+let add_listed :
+  str -> u32 -> u32 -> mut {r} builder -> () / alloc, fail oom, state r :=
+  | _ _ 0 _ -> ()
+  | name i left page -> (
+    match name with
+      | "" -> ()
+      | _  -> (
+        builder.add name page;
+        builder.add_u64 (u64 i) page;
+        builder.add "\":" page
+      );
+    builder.add_u64 (u64 i) page;
+    match left with
+      | 1 -> ()
+      | _ -> builder.add "," page;
+    add_listed name (i + 1) (left - 1) page
+  )
+
+let told : str -> string / alloc, fail oom :=
+  | source -> match with (attempt json.problem) (json.parse source) with
+    | ok x    -> json.encode  x
+    | err why -> json.message why

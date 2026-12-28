@@ -86,3 +86,27 @@ Every run matched the expected output above.
 
 The timing covers reading, parsing, lookup, addition and printing the totals.
 It excludes input generation, compilation and any discovery of files.
+
+## Append each member once, through Coda · 28 December 2026
+
+The reader used to put the items of an array and the members of an object in front of a
+list and then turn it round, so it made each cell twice. It now writes each one where
+the list ends, through a loan of that place.
+
+`lyr build` made each program twice through Coda on an Apple M3 Pro running macOS
+27.2.1. Only `std/encoding/json.lyr` in the installed library differed, and the first
+build used the one of `c5cb7a96c`. After one warm-up per binary, nine pairs alternated
+which ran first. The host was busy, with a load average from 168 to 188, so the
+instructions say more than the cycles. Every run printed the same text.
+[documents.lyr](std/documents.lyr) reads one text with 100,000 objects and writes it
+again.
+
+| Median of 9 | Before | Appending |
+| --- | ---: | ---: |
+| `json_lines`, instructions retired | 4.709 billion | 4.207 billion |
+| `json_lines`, cycles | 771 million | 670 million |
+| `json_lines`, maximum resident set | 2,195,456 bytes | 2,211,840 bytes |
+| `documents`, instructions retired | 3.994 billion | 3.744 billion |
+| `documents`, cycles | 740 million | 688 million |
+
+The executables have as many bytes as before.

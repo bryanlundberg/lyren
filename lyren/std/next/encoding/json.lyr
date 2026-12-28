@@ -289,14 +289,16 @@ let byte_at : u32 -> bytes -> u8 :=
   | at data when at < slice.len data -> data[at]
   | _ _ -> 0
 
+// Hardly any place has a blank, so the bytes above it come first.
 let first_solid : u32 -> bytes -> u32 :=
   | at data when at < slice.len data -> (
     match data[at] with
-      | 32 -> first_solid (at + 1) data
-      | 9  -> first_solid (at + 1) data
-      | 10 -> first_solid (at + 1) data
-      | 13 -> first_solid (at + 1) data
-      | _  -> at
+      | c when 32 < c -> at
+      | 32            -> first_solid (at + 1) data
+      | 9             -> first_solid (at + 1) data
+      | 10            -> first_solid (at + 1) data
+      | 13            -> first_solid (at + 1) data
+      | _             -> at
   )
   | at _ -> at
 
@@ -308,26 +310,40 @@ let array_from : u32 -> u32 -> str -> (json, u32) / alloc, fail oom, fail proble
     match byte_at from data with
       | 93 -> (items nil, from + 1)
       | _  -> (
-        let (made, end) := items_from (str.len source) (left - 1) from nil source;
-        (items (list.reverse made), end)
+        let made : list json := mut nil;
+        let end := items_from (str.len source) (left - 1) from made source;
+        (items made, end)
       )
   )
 
-// Each item has a byte at least, so no text runs out of rest before its end.
+// Each item has a byte at least, so no text runs out of rest before its end. The list
+// ends at tail, which is nil until the next item goes there.
 let items_from :
-  u32 -> u32 -> u32 -> list json -> str ->
-    (list json, u32) / alloc, fail oom, fail problem :=
+  u32 -> u32 -> u32 -> mut {r} (list json) -> str ->
+    u32 / alloc, fail oom, fail problem, state r :=
   | 0 _ at _ source -> missing at (str.bytes source)
-  | rest left at made source -> (
+  | rest left at tail source -> (
     let data := str.bytes source;
     let (x, end) := value left at source;
     let next := first_solid end data;
     match byte_at next data with
-      | 44 ->
-        items_from (rest - 1) left (first_solid (next + 1) data) (cons (x, made)) source
-      | 93 -> (cons (x, made), next + 1)
+      | 44 -> (
+        tail := cons (x, nil);
+        let later := behind_first tail;
+        items_from (rest - 1) left (first_solid (next + 1) data) later source
+      )
+      | 93 -> (
+        tail := cons (x, nil);
+        next + 1
+      )
       | _  -> missing next data
   )
+
+// The end of a list behind its first item, for the next one to go there.
+let behind_first : mut {r} (list a) -> mut {r} (list a) :=
+  | xs -> match xs with
+    | cons (_, (later : mut (list a))) -> later
+    | nil -> xs
 
 let object_from : u32 -> u32 -> str -> (json, u32) / alloc, fail oom, fail problem :=
   | 0 at _ -> wrong too_deep at
@@ -337,10 +353,8 @@ let object_from : u32 -> u32 -> str -> (json, u32) / alloc, fail oom, fail probl
     match byte_at from data with
       | 125 -> (members nil, from + 1)
       | _   -> (
-        let (made, end, seen) := members_from (
-          str.len source
-        ) (left - 1) from 0 nil source;
-        let made := list.reverse made;
+        let made : list (string, json) := mut nil;
+        let (end, seen) := members_from (str.len source) (left - 1) from 0 made source;
         match seen with
           | all when all = twice -> all_new from made data
           | _                    -> ();
@@ -362,12 +376,12 @@ let all_new :
   )
 
 // Each member has a byte at least. seen has a bit for each of the names, see mark_of,
-// and all bits once two names have the same one.
+// and all bits once two names have the same one. The list ends at tail, as for items.
 let members_from :
-  u32 -> u32 -> u32 -> u64 -> list (string, json) -> str ->
-    (list (string, json), u32, u64) / alloc, fail oom, fail problem :=
+  u32 -> u32 -> u32 -> u64 -> mut {r} (list (string, json)) -> str ->
+    (u32, u64) / alloc, fail oom, fail problem, state r :=
   | 0 _ at _ _ source -> missing at (str.bytes source)
-  | rest left at seen made source -> (
+  | rest left at seen tail source -> (
     let data := str.bytes source;
     let (name, end) := name_from at source;
     let mark := mark_of (string.view name);
@@ -377,11 +391,13 @@ let members_from :
     let colon := first_solid end data;
     let (x, end) := value left (behind 58 colon data) source;
     let next := first_solid end data;
-    let made := cons ((name, x), made);
+    tail := cons ((name, x), nil);
     match byte_at next data with
-      | 44  ->
-        members_from (rest - 1) left (first_solid (next + 1) data) seen made source
-      | 125 -> (made, next + 1, seen)
+      | 44  -> (
+        let later := behind_first tail;
+        members_from (rest - 1) left (first_solid (next + 1) data) seen later source
+      )
+      | 125 -> (next + 1, seen)
       | _   -> missing next data
   )
 

@@ -95,7 +95,7 @@ A value is one of seven kinds, so a `match` over it is complete:
   a `.0` where none of them shows that it is one, so its kind comes back too. JSON has
   no word for a NaN and for infinite numbers, and `encode` writes `null`.
 - **Depth.** The calls of a program [share 64,512 bytes](../../generate/program.md), and
-  a text from a stranger should not take them all. About 215 levels would fit if nothing
+  a text from a stranger should not take them all. About 230 levels would fit if nothing
   else waited. The evaluator reads about 12. A value that a program builds may nest
   deeper, and `encode` then ends with the full stack.
 - **Loans.** What `member`, `item` and `find` give lends the value. To keep a part take
@@ -106,10 +106,11 @@ A value is one of seven kinds, so a `match` over it is complete:
   Only parts with a tilde need decoding. See the
   [JSON Lines probe](../../../.x/bench/json_lines.md).
 
-A text without an escape is copied once, in one piece. An object with up to 16 names
-compares each one with those before. For more it keeps
-[their hashes](encoding/json/names.lyr), so the time grows with the text. If two of
-these hashes meet, somebody chose the names for that. Then the names go into a
+A text without an escape is copied once, in one piece. Each item and each member goes
+straight to the end of its list, so a list is built once and its length takes nothing
+from the stack. An object with up to 16 names compares each one with those before. For
+more it keeps [their hashes](encoding/json/names.lyr), so the time grows with the text.
+If two of these hashes meet, somebody chose the names for that. Then the names go into a
 [tree](tree.md), and n of them take n log n comparisons at most.
 
 ```text
@@ -122,5 +123,8 @@ The [cases](../../../tests/next/encoding/json/cases.lyr) have each kind of damag
 its place, the [numbers](../../../tests/next/encoding/json/numbers.lyr) agree with Node,
 and [find.lyr](../../../tests/next/encoding/json/find.lyr) follows the pointers of the
 RFC. [long.lyr](../../../tests/next/encoding/json/long.lyr) has an object of 20,000
-names and one whose names all want the same place. The
+names and one whose names all want the same place.
+[ends.lyr](../../../tests/next/encoding/json/ends.lyr) damages lists of up to 200 items
+at their ends, and [full.lyr](../../../tests/next/encoding/json/full.lyr) reads one that
+the heap has no room for. The
 [transcript](../../../tests/next/encoding/json/transcript.txt) runs them.
