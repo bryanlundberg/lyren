@@ -190,6 +190,10 @@ that have nothing but what a world needs.
 Any construct outside the supported fragment exits with status 1 and prints one
 refusal line (`unsupported <reason>@<offset>`) with no partial JSON on stdout.
 
+A partial application is `unsupported memory` if it would hold a value made for a
+`ref` or `mut` input, as in `add (box 40)`, which it may outlive. `lyr build` then uses
+the S0 generator where that takes the unit. Library mode has no other way.
+
 ## Supported fragment
 
 | Next dialect | Coda Wire v1 |
