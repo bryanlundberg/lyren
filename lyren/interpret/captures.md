@@ -86,8 +86,9 @@ from uses of the place, so such a clause value is unsupported 5.
 - When the uses only copy parts of an owner out, the capture keeps a copy of the
   record or the array without what owns something, so the clause may outlive the owner. A
   name for a loan of an element counts like the owner, since both end together. An element of
-  an array counts if every index is a numeral. With any other index, and for an element of
-  a vector, the capture keeps the view, as the checker has it. That copy is the
+  an array counts if every index is a numeral, and the element that it names tells whether
+  it owns something, since `none` may stand beside a `some` with a box. With any other
+  index, and for an element of a vector, the capture keeps the view, as the checker has it. That copy is the
   copy that chapter 28 asks for where a borrowed capture would escape.
   A slice and a loan of a whole array keep their view in any case. Neither owns what it
   shows, and the records of the elements stay after the array has gone, so a run gives
