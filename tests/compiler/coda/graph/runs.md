@@ -5,7 +5,8 @@ ANSWER`, a [request](../../../../coda/graph/README.md#run-a-module) to the inter
 and the whole answer. The answers were worked out from the rules by hand, including the
 fuel: `sum 5` takes two transitions before its loop, five a round and two after it.
 
-The lines of [actions.txt](actions.txt) have the same form. Their modules have
+The lines of [actions.txt](actions.txt) and
+[remaining_actions.txt](remaining_actions.txt) have the same form. Their modules have
 [actions](../../../../coda/graph/README.md#actions) and run in both the interpreter and
 the WebAssembly engine, except requests with a budget of their own (whose compiled
 modules use the default budget). [Suite 64](../machine/README.md#programs) starts them
