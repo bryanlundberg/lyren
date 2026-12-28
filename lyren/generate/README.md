@@ -384,9 +384,9 @@ A letter that no declaration names, as `a` in `(x : a)`, is a type parameter in 
 inputs, the result and the signature of a function with one clause. It stands for a
 number type, `bool`, `str`, `string`, unit, `provider`, an option, a tuple, a record, a
 sum, a box, a cell, a [vector](vectors.md), a `ref string`, a `ref (box t)`, a `ref
-(vector t)` or a `mut (array t n)`, which the function can only move, as the argument
-tells. In `option a` it stands for what an option may hold. The parts of a tuple may
-name several, as in `(a, b) -> (b, a)`.
+(vector t)`, a `mut (array t n)` or a `mut (vector t)`, which the function can only
+move, as the argument tells. In `option a` it stands for what an option may hold. The
+parts of a tuple may name several, as in `(a, b) -> (b, a)`.
 `cell a` needs an `a` that an earlier argument gave its type, as in `(x : a) (c : ref
 {r} (cell a))`. See [instances](lowering.md) for how a call chooses. Each instance is
 typed at its own types, and a generic function that nothing calls is not typed at all.
