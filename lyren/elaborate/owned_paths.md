@@ -24,6 +24,13 @@ The caller acquires the owner when the call succeeds. Passing the function
 as a value, returning a local through an arbitrary expression and returning
 an owner from `main` have no such plan.
 
+An owner inside of a `result` or an `option` has none either, so its type is
+`unsupported destructor`. An owned [connection](../std/next/tcp.md) needs one,
+since a call may be refused. RUN.PROG.424 is pending and says what has to
+happen: the arm that names the owner ends it once, and the arm of an error
+ends nothing. The plan is made before type checking and within one module,
+while such an owner comes out of a type that only the checker knows.
+
 For a final match on a Boolean name with unguarded Boolean or wildcard
 patterns, [owned_inputs.lyr](owned_inputs.lyr) gives each arm the incoming
 owner. A transfer hands it on. An arm that keeps it runs its cleanup even
