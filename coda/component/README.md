@@ -161,7 +161,8 @@ world.
 | `W9@NAME` | The module imports the function, and the world does not. `read` and `write` stand for the streams |
 | `W10@NAME` | The function has a string, and the module has no memory |
 | `P...`, `G...` | The [module](../graph/README.md) is wrong. N counts from the start of the world here too |
-| `unsupported ...` | As for [`compile`](../graph/README.md#compile-a-module), for what stays |
+| `unsupported size` | The [work](../graph/README.md#refusals) for the whole module and one unit for every 200 bytes of start data are more than 780,000, or what stays is too large for [`compile`](../graph/README.md#compile-a-module) in another way |
+| Other `unsupported ...` | As for [`compile`](../graph/README.md#compile-a-module), for what stays |
 
 ## Files
 

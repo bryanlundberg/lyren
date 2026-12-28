@@ -12,6 +12,7 @@ a line, which starts with `NAME | WORLD | MODULE | EDIT`:
   extension. A module that is a [text of Wire v2](../../../../coda/graph/asm.md) goes through
   `coda_asm`, and the suite works on the Wire v1 that `convert` makes of it, see
   [texts.lyr](../texts.lyr).
+  The name `limit` stands for what [limits.lyr](../graph/limits.lyr) writes for the EDIT.
 - EDIT is `-` for the module as it is, or `OLD => NEW` for a change of the file. In a text of
   Wire v2, `//` as NEW leaves a declaration out. The new text has to be valid, or `coda_asm`
   refuses it in place of the tool.
