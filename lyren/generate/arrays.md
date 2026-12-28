@@ -87,15 +87,16 @@ skips empty slots. See [runtime_elements.lyr](runtime_elements.lyr) and the
   an array by value owns a copy, and a use of that function, as a call, copies what it
   owns. [moves.lyr](moves.lyr) decides which it is. If the function also writes the
   array, it borrows it instead, and each use by value there makes a copy, see
-  `copies_lent` in [lending.lyr](lending.lyr). A clause that reads a field by value, as
-  in `total p.xs`, holds a copy of the field alone, so it may outlive `p`. An element of
-  an array of arrays, as `m[1]`, is still unsupported there. An option, a tuple, a
-  result, a sum or a record with an array in it copies as well. It moves where the use
-  is surely the last one: nothing behind it names the value, and no other local in scope
-  may lead into it. Any other use by value copies its words and the blocks of its
-  arrays, see [value_copies.lyr](value_copies.lyr). A sum of the unit with an array lies
-  in a slot. Its copy is a call of a helper, one for each such sum, as in `copy_u2 m
-  v6`. The helper gives a constructor with a payload a slot and blocks of its own. A
+  `copies_lent` in [lending.lyr](lending.lyr). The same holds for a value with arrays in
+  it, such as a record, if the function writes any part. A clause that reads a field by
+  value, as in `total p.xs`, holds a copy of the field alone, so it may outlive `p`. An
+  element of an array of arrays, as `m[1]`, is still unsupported there. An option, a
+  tuple, a result, a sum or a record with an array in it copies as well. It moves where
+  the use is surely the last one: nothing behind it names the value, and no other local
+  in scope may lead into it. Any other use by value copies its words and the blocks of
+  its arrays, see [value_copies.lyr](value_copies.lyr). A sum of the unit with an array
+  lies in a slot. Its copy is a call of a helper, one for each such sum, as in `copy_u2
+  m v6`. The helper gives a constructor with a payload a slot and blocks of its own. A
   match on a local that is named later copies the sum only if an arm names an owner in
   it. Any other match reads it where it is.
 - **Cells.** The cell holds the array's block directly. `cell.get` copies the
