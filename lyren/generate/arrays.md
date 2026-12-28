@@ -32,9 +32,10 @@ let main :=
   `2 * size`. A copying element has a type that reaches
   no provider: a number, a `fin`, `bool`, `()`, `str`, `string`, a
   [function](stored.md) or an option, a tuple or a record of these. An owning element
-  can be a `box t`, an `option (box t)` or a record or tuple of one word that copies and
-  then a box, as `(n : u32, b : box u32)`, or an array of these at any depth. A type
-  letter in `array a n` binds the element type and the instance still checks the length.
+  can be a `box t`, an `option (box t)`, a record or tuple of one word that copies and
+  then a box, as `(n : u32, b : box u32)`, an array of these at any depth, or a
+  `cell t`. A type letter in `array a n` binds the element type and the instance still
+  checks the length.
 - An array and a `fin` may be the type of an input, of a result and of a
   binding, and `ref (array t n)` that of an input. A constructor, a [box](holders.md), a
   tuple and an option may hold an array. A cell may hold one whose elements
@@ -59,14 +60,15 @@ The binding releases the block after those calls. No source-level index
 can request this transfer. The evaluator clears the slot before the call
 so its structural walk does not destroy that value a second time.
 
-For boxes, the block itself owns the slots. Each finished element waits on the
-unwind stack until the entire literal succeeds. Failure or cancellation drops
-only those elements, last first. The evaluator restores the same prefix when a
+For boxes and cells, the block itself owns the elements. Each finished element waits on
+the unwind stack until the entire literal succeeds. Failure or cancellation drops only
+those elements, last first. The evaluator restores the same prefix when a
 [task resumes](../interpret/ownership.md#turns-of-tasks).
-The block header records the stride, one word for a box or two with an option
-tag or the word in front of the box. `block_drop` walks back by that stride and
-skips empty slots. See [runtime_elements.lyr](runtime_elements.lyr) and the
-[event order tests](../../tests/compiler/placement/lists/array.txt).
+The block header records the drop kind: stride one for a box, stride two with an option
+tag or the word in front of the box, or kind 3 for a cell. `block_drop` walks back
+through the block, skipping empty entries, and drops boxes with `slot_drop` or cells
+through the per-unit `drop_cell_word` hook. See [runtime_elements.lyr](runtime_elements.lyr)
+and the [event order tests](../../tests/compiler/placement/lists/array.txt).
 
 - **Literals.** `[x, y, z]` runs its elements from left to right. They wait
   on the unwind stack until the last one ran, and only then `block_new` makes
@@ -84,8 +86,8 @@ skips empty slots. See [runtime_elements.lyr](runtime_elements.lyr) and the
   written before, and parts such as `xs[a..b]` that `vec.append` took, which keeps a
   copy of them. An element or a part in the same call as the use counts as a name, as the
   call may lend it. Other uses of copying elements make a block with `block_copy`.
-  An array of boxes moves as a whole. A mutable local retains its empty block for
-  a later write, and the destination takes all the slots. A function value that uses
+  An array of boxes or cells moves as a whole. A mutable local retains its empty block
+  for a later write, and the destination takes all the elements. A function value that uses
   an array by value owns a copy, and a use of that function, as a call, copies what it
   owns. [moves.lyr](moves.lyr) decides which it is. If the function also writes the
   array, it borrows it instead, and each use by value there makes a copy, see
@@ -115,7 +117,7 @@ skips empty slots. See [runtime_elements.lyr](runtime_elements.lyr) and the
   drops it with `block_drop`. It is no slot of a provider: making one requests
   nothing, prints nothing and counts under neither `no_heap` nor `no_alloc`. An
   array that main gives prints as its literal, as in `value [7, 5, 12]`.
-- **The last call.** An array without boxes ends before the call that ends its
+- **The last call.** An array without boxes or cells ends before the call that ends its
   body or arm, and a loop that makes one in each turn keeps no frame. It
   ends after the call if an owner with an event, as a box, lives beside it, or if the
   call takes what may lead into a block or a text that ends there. An argument counts by
