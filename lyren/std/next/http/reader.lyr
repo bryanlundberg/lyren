@@ -5,18 +5,18 @@
 
 let env.core.(
   array.(slice),
-  bool.(false, true),
+  bool.(bool, false, true),
   effect.(attempt, diverge, fail),
   failure.(oom),
   mem.(alloc),
-  num.(u32),
+  num.(u8, u32),
   option.(none, option, some),
   result.(err, ok),
   text.(bytes, str, string),
 )
 let env.std.(
   encoding.hex, encoding.percent, http.grammar,
-  http.grammar.(breaks, fits),
+  http.grammar.(breaks, fits, token),
   http.refusal.(
     bad_field, bad_length, coded_body, expects, large_body, late, long_head, new_method,
     no_host, no_path, no_request, no_text, old_version, refusal
@@ -85,14 +85,48 @@ let {pub} news_of : u32 -> bytes -> news / alloc, fail oom, diverge :=
       | n when n < 3          -> waiting (0, n + 1)
       | n -> waiting (n - 3, n + 1)
 
-// The offset behind the empty line that ends a head.
+// The offset behind the empty line that ends a head, scanning with a Horspool step on
+// the fourth byte of the window and stopping at head_limit.
 let head_end : bytes -> u32 -> option u32 :=
-  | data i when i < slice.len data ∧ 3 < slice.len data - i -> (
-    match (data[i], data[i + 1], data[i + 2], data[i + 3]) with
-      | (13, 10, 13, 10) -> some (i + 4)
-      | _                -> head_end data (i + 1)
+  | data i when head_limit ≤ slice.len data -> (
+    let capped := data[0..head_limit];
+    head_end_in capped i
   )
+  | data i -> head_end_in data i
+
+let head_end_in : bytes -> u32 -> option u32 :=
+  | data i when i < slice.len data ∧ 3 < slice.len data - i ->
+    head_end_at (slice.len data - i) data i
   | _ _ -> none
+
+let head_end_at : u32 -> bytes -> u32 -> option u32 :=
+  | left data i when 0 < left ∧ i < slice.len data ∧ 7 < slice.len data - i -> (
+    let b3 := data[i + 3];
+    match b3 - 10 < 4 with
+      | false -> (
+        match data[i + 7] - 10 < 4 with
+          | false -> head_end_at (left - 1) data (i + 8)
+          | true  -> head_end_at (left - 1) data (i + 4)
+      )
+      | true  -> match b3 with
+        | 10 when (data[i + 1] = 10) ∧ (data[i + 2] = 13) ∧ (data[i] = 13) ->
+          some (i + 4)
+        | 10 -> head_end_at (left - 1) data (i + 2)
+        | 13 -> head_end_at (left - 1) data (i + 1)
+        | _  -> head_end_at (left - 1) data (i + 4)
+  )
+  | left data i when 0 < left ∧ i < slice.len data ∧ 3 < slice.len data - i -> (
+    let b := data[i + 3];
+    match b - 10 < 4 with
+      | false -> head_end_at (left - 1) data (i + 4)
+      | true  -> match b with
+        | 10 when (data[i + 1] = 10) ∧ (data[i + 2] = 13) ∧ (data[i] = 13) ->
+          some (i + 4)
+        | 10 -> head_end_at (left - 1) data (i + 2)
+        | 13 -> head_end_at (left - 1) data (i + 1)
+        | _  -> head_end_at (left - 1) data (i + 4)
+  )
+  | _ _ _ -> none
 
 // The request whose head has n bytes.
 let whole : u32 -> bytes -> news / alloc, fail oom, diverge :=
@@ -200,9 +234,33 @@ let split_target :
     | none               -> (decoded target, nil)
     | some (path, query) -> (decoded path, pairs query)
 
+let token_kind := (
+  | plain_ok
+  | has_plus
+  | has_percent
+  | has_both
+  | bad_control
+)
+
 // The text that a part of the target stands for. A control in it would reach the log or
 // a field of the reply, so it is refused.
 let decoded : str -> string / alloc, fail refusal :=
+  | part -> match scan_decoded 0 (str.bytes part) with
+    | plain_ok    -> "${part}"
+    | has_percent -> decode_percent part
+    | _           -> fail no_path
+
+let scan_decoded : u32 -> bytes -> token_kind :=
+  | at data when at < slice.len data -> (
+    let c := data[at];
+    match c with
+      | 37 -> has_percent
+      | _ when value_byte c -> scan_decoded (at + 1) data
+      | _                   -> bad_control
+  )
+  | _ _ -> plain_ok
+
+let decode_percent : str -> string / alloc, fail refusal :=
   | part -> match with (attempt hex.problem) (percent.text part) with
     | err _    -> fail no_path
     | ok plain -> match grammar.value (string.view plain) with
@@ -220,21 +278,98 @@ let paired :
     | none               -> cons ((unplussed part, ""), made)
     | some (name, value) -> cons ((unplussed name, unplussed value), made)
 
-// A form writes a blank as a plus.
+// A form writes a blank as a plus. Skip replacement and percent-decoding when neither
+// byte appears in the token.
 let unplussed : str -> string / alloc, fail refusal :=
-  | part -> (
-    let spaced := text.replace "+" " " part;
-    decoded (string.view spaced)
-  )
+  | part -> match scan_unplussed 0 false false (str.bytes part) with
+    | plain_ok    -> "${part}"
+    | has_plus    -> text.replace "+" " " part
+    | has_percent -> decode_percent part
+    | has_both    -> (
+      let spaced := text.replace "+" " " part;
+      decode_percent (string.view spaced)
+    )
+    | bad_control -> fail no_path
 
-// Read one line. The last two are empty, since the head ends with two line ends.
+let scan_unplussed : u32 -> bool -> bool -> bytes -> token_kind :=
+  | at saw_plus saw_percent data when at < slice.len data -> (
+    let c := data[at];
+    match c with
+      | 37 -> scan_unplussed (at + 1) saw_plus true        data
+      | 43 -> scan_unplussed (at + 1) true     saw_percent data
+      | _ when value_byte c -> scan_unplussed (at + 1) saw_plus saw_percent data
+      | _                   -> bad_control
+  )
+  | _ false false _ -> plain_ok
+  | _ true false _  -> has_plus
+  | _ false true _  -> has_percent
+  | _ true true _   -> has_both
+
+// Read one line in a single pass over the name and the value. The last two lines are
+// empty, since the head ends with two line ends.
 let noted : notes -> str -> notes / fail refusal, alloc, fail oom, diverge :=
   | so_far ""   -> so_far
-  | so_far line -> match text.cut ":" line with
-    | none -> fail bad_field
-    | some (name, value) -> match (grammar.name name, grammar.value value) with
-      | (fits, fits) -> taken (ascii.lower name) (text.trim value) so_far
-      | _            -> fail bad_field
+  | so_far line -> (
+    let data := str.bytes line;
+    let (colon, has_upper) := scan_name 0 false data;
+    let start := skip_blanks_start (colon + 1) data;
+    let stop  := skip_blanks_end start (slice.len data) data;
+    let value := part_of start stop line;
+    match grammar.value value with
+      | breaks -> fail bad_field
+      | fits   -> (
+        let raw_name := part_of 0 colon line;
+        let name     := match has_upper with
+          | true  -> ascii.lower raw_name
+          | false -> "${raw_name}";
+        taken name value so_far
+      )
+  )
+
+let scan_name : u32 -> bool -> bytes -> (u32, bool) / fail refusal :=
+  | at has_upper data when at < slice.len data -> (
+    let c := data[at];
+    match c with
+      | 58 when 0 < at     -> (at, has_upper)
+      | 58                 -> fail bad_field
+      | _ when c - 97 < 26 -> scan_name (at + 1) has_upper data
+      | _ when c - 65 < 26 -> scan_name (at + 1) true      data
+      | _ when c - 48 < 10 -> scan_name (at + 1) has_upper data
+      | 45                 -> scan_name (at + 1) has_upper data
+      | _ -> match grammar.class_of c with
+        | token -> scan_name (at + 1) has_upper data
+        | _     -> fail bad_field
+  )
+  | _ _ _ -> fail bad_field
+
+let skip_blanks_start : u32 -> bytes -> u32 :=
+  | at data when at < slice.len data -> (
+    match data[at] with
+      | 32 -> skip_blanks_start (at + 1) data
+      | 9  -> skip_blanks_start (at + 1) data
+      | _  -> at
+  )
+  | at _ -> at
+
+let skip_blanks_end : u32 -> u32 -> bytes -> u32 :=
+  | start stop data when start < stop ∧ stop - 1 < slice.len data -> (
+    match data[stop - 1] with
+      | 32 -> skip_blanks_end start (stop - 1) data
+      | 9  -> skip_blanks_end start (stop - 1) data
+      | _  -> stop
+  )
+  | _ stop _ -> stop
+
+let value_byte : u8 -> bool :=
+  | c when c - 32 < 95 -> true
+  | 9              -> true
+  | c when 127 < c -> true
+  | _              -> false
+
+let part_of : u32 -> u32 -> str -> str :=
+  | from to text -> match str.slice from to text with
+    | ok found -> found
+    | err _    -> ""
 
 let taken : string -> str -> notes -> notes / fail refusal, alloc, fail oom, diverge :=
   | name value so_far -> (

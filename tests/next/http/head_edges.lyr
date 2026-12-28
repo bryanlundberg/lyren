@@ -1,0 +1,314 @@
+// Edge cases for HTTP byte grammar, head_end overlapping CRLF windows, query/path
+// fast paths, and header line single-pass scanning.
+let env.core.(
+  array.(slice),
+  bool.(bool, decide_bool, false, true),
+  effect.(diverge, fail),
+  failure.(oom),
+  mem.(alloc, ref),
+  num.(u8, u32),
+  result.(err, ok),
+  text.(str, string),
+)
+let env.std.(
+  http.grammar,
+  http.grammar.(beyond, blank, breaks, control, delimiter, fits, token),
+  http.message.(bare, lined),
+  http.reader.(asked, closes, get, head, news_of, refused, stays, waiting),
+  http.refusal.(bad_field, no_host, no_path, refusal),
+  http.writer.(reason, written),
+  list.(cons, list, nil),
+  testing.(expect, it, missed, suite),
+)
+
+let main :=
+  | () -> with suite
+    with it "classifies all 256 byte values identically to RFC 9110"
+      expect "${check_all_bytes 0 0}" "0"
+    with it "validates value across all 4-byte lanes and UTF-8 bytes"
+      check_value_lanes ()
+    with it "finds every overlapping CR/LF pattern in head_end"
+      check_head_patterns ()
+    with it "decodes plain, plus, percent, and mixed paths and queries"
+      check_query_decoding ()
+    with it "preserves exact refusal reasons for headers and decoded controls"
+      check_refusals ()
+    with it "formats 200, 204, 304, HEAD, and unknown status replies"
+      check_writer ()
+
+let oracle_class : u8 -> grammar.class :=
+  | 9               -> blank
+  | 32              -> blank
+  | 127             -> control
+  | c when c   < 32 -> control
+  | c when 127 < c  -> beyond
+  | 33              -> token
+  | 35              -> token
+  | 36              -> token
+  | 37              -> token
+  | 38              -> token
+  | 39              -> token
+  | 42              -> token
+  | 43              -> token
+  | 45              -> token
+  | 46              -> token
+  | 124             -> token
+  | 126             -> token
+  | c when c - 48 < 10 -> token
+  | c when c - 65 < 26 -> token
+  | c when c - 94 < 29 -> token
+  | _                  -> delimiter
+
+let class_id : grammar.class -> u32 :=
+  | control   -> 0
+  | blank     -> 1
+  | delimiter -> 2
+  | token     -> 3
+  | beyond    -> 4
+
+let verdict_eq : grammar.verdict -> grammar.verdict -> bool :=
+  | fits fits     -> true
+  | breaks breaks -> true
+  | _ _           -> false
+
+let oracle_name : u8 -> grammar.verdict :=
+  | c -> match oracle_class c with
+    | token -> fits
+    | _     -> breaks
+
+let oracle_value : u8 -> grammar.verdict :=
+  | c -> match oracle_class c with
+    | control -> breaks
+    | _       -> fits
+
+let oracle_target : u8 -> grammar.verdict :=
+  | 35 -> breaks
+  | c  -> match oracle_class c with
+    | token     -> fits
+    | delimiter -> fits
+    | _         -> breaks
+
+let check_ascii_byte : u8 -> u32 :=
+  | c -> (
+    let buf := [c];
+    match str.from_utf8 buf[0..1] with
+      | err _ -> 1
+      | ok s  -> (
+        let ok_n := verdict_eq (grammar.name   s) (oracle_name   c);
+        let ok_v := verdict_eq (grammar.value  s) (oracle_value  c);
+        let ok_t := verdict_eq (grammar.target s) (oracle_target c);
+        match (ok_n, ok_v, ok_t) with
+          | (true, true, true) -> 0
+          | _                  -> 1
+      )
+  )
+
+let check_all_bytes : u32 -> u32 -> u32 / diverge :=
+  | 256 bad -> bad
+  | i bad when i < 256 -> (
+    let c       := u8 i;
+    let cls_bad := match decide_bool (
+      class_id (grammar.class_of c) = class_id (oracle_class c)
+    ) with
+      | true  -> 0
+      | false -> 1;
+    let ascii_bad := match i < 128 with
+      | true  -> check_ascii_byte c
+      | false -> 0;
+    check_all_bytes (i + 1) (bad + cls_bad + ascii_bad)
+  )
+  | _ bad -> bad
+
+let check_value_lanes : () -> () / missed, alloc, fail oom :=
+  | () -> (
+    expect "${is_fits (grammar.name "")}"        "false";
+    expect "${is_fits (grammar.value "")}"       "true";
+    expect "${is_fits (grammar.target "")}"      "true";
+    expect "${is_fits (grammar.value "abcd")}"   "true";
+    expect "${is_fits (grammar.value "a\tbcd")}" "true";
+    expect "${is_fits (grammar.value "ab\tcd")}" "true";
+    expect "${is_fits (grammar.value "abc\td")}" "true";
+    expect "${is_fits (grammar.value "abcd\t")}" "true";
+    expect "${is_fits (grammar.value "a\u{e9}b")}" "true";
+    expect "${is_fits (grammar.value "\u{80}\u{7ff}\u{800}\u{1f600}")}" "true";
+    expect "${is_fits (grammar.value "\u{0}bcd")}"   "false";
+    expect "${is_fits (grammar.value "a\u{0}cd")}"   "false";
+    expect "${is_fits (grammar.value "ab\u{0}d")}"   "false";
+    expect "${is_fits (grammar.value "abc\u{0}")}"   "false";
+    expect "${is_fits (grammar.value "abcd\u{7f}")}" "false";
+    expect "${is_fits (grammar.value "abcd\nef")}"   "false";
+    expect "${is_fits (grammar.value "abcd\ref")}"   "false";
+    expect "${is_fits (grammar.target "/a/b?c=1")}"  "true";
+    expect "${is_fits (grammar.target "/a#frag")}"   "false";
+    expect "${is_fits (grammar.target "/a b")}"      "false";
+    expect "${is_fits (grammar.target "/\u{e9}")}"   "false"
+  )
+
+let is_fits : grammar.verdict -> bool :=
+  | fits   -> true
+  | breaks -> false
+
+let expect_asked : str -> u32 -> () / missed, alloc, fail oom, diverge :=
+  | raw want -> (
+    let data := str.bytes raw;
+    match news_of 0 data with
+      | asked (_, _, used) -> expect "${used}" "${want}"
+      | refused why        -> expect "refused:${refusal_name why}" "asked:${want}"
+      | waiting _          -> expect "waiting" "asked:${want}"
+  )
+
+let expect_asked_prefix : str -> u32 -> () / missed, alloc, fail oom, diverge :=
+  | raw want -> (
+    let data := str.bytes raw;
+    match news_of 0 data with
+      | asked (_, _, used) -> (
+        expect "${used}" "${want}";
+        match used < slice.len data with
+          | true  -> expect "ok"     "ok"
+          | false -> expect "at_end" "before_end"
+      )
+      | refused why -> expect "refused:${refusal_name why}" "asked:${want}"
+      | waiting _   -> expect "waiting" "asked:${want}"
+  )
+
+let expect_bad_field : str -> () / missed, alloc, fail oom, diverge :=
+  | raw -> (
+    let data := str.bytes raw;
+    match news_of 0 data with
+      | refused bad_field -> expect "bad_field" "bad_field"
+      | refused why       -> expect "refused:${refusal_name why}" "bad_field"
+      | asked (_, _, _)   -> expect "asked"   "bad_field"
+      | waiting _         -> expect "waiting" "bad_field"
+  )
+
+let expect_wait : str -> () / missed, alloc, fail oom, diverge :=
+  | raw -> (
+    let data := str.bytes raw;
+    match news_of 0 data with
+      | waiting (_, least) when slice.len data < least -> expect "ok"  "ok"
+      | _                                              -> expect "bad" "ok"
+  )
+
+let expect_piped : str -> u32 -> () / missed, alloc, fail oom, diverge :=
+  | raw want -> (
+    let next := "GET /next HTTP/1.1\r\nHost: b\r\n\r\n";
+    let both := "${raw}${next}";
+    expect_asked_prefix (string.view both) want
+  )
+
+let check_head_patterns : () -> () / missed, alloc, fail oom, diverge :=
+  | () -> (
+    expect_bad_field "GET / HTTP/1.1\r\nHost: a\r\nX: \r\r\n\r\n";
+    expect_bad_field "GET / HTTP/1.1\r\nHost: a\r\nX: \r\n\r\r\n\r\n";
+    expect_bad_field "GET / HTTP/1.1\r\nHost: a\r\nX: \n\r\n\r\n";
+    expect_bad_field "GET / HTTP/1.1\r\nHost: a\r\nX: \r\n\n\r\n\r\n";
+    expect_bad_field "GET / HTTP/1.1\r\nHost: a\r\nX: \r\r\r\r\n\r\n";
+    expect_bad_field "GET / HTTP/1.1\r\nHost: a\r\nX: \n\n\n\r\n\r\n";
+    expect_bad_field "GET / HTTP/1.1\r\nHost: a\r\nX: \u{b}Y\u{c}\r\n\r\n";
+    expect_asked "GET / HTTP/1.1\r\nHost: a\r\nX: a\r\n\r\n"        33;
+    expect_asked "GET / HTTP/1.1\r\nHost: a\r\nX: aa\r\n\r\n"       34;
+    expect_asked "GET / HTTP/1.1\r\nHost: a\r\nX: aaa\r\n\r\n"      35;
+    expect_asked "GET / HTTP/1.1\r\nHost: a\r\nX: aaaa\r\n\r\n"     36;
+    expect_asked "GET / HTTP/1.1\r\nHost: a\r\nX: aaaaa\r\n\r\n"    37;
+    expect_asked "GET / HTTP/1.1\r\nHost: a\r\nX: aaaaaa\r\n\r\n"   38;
+    expect_asked "GET / HTTP/1.1\r\nHost: a\r\nX: aaaaaaa\r\n\r\n"  39;
+    expect_asked "GET / HTTP/1.1\r\nHost: a\r\nX: aaaaaaaa\r\n\r\n" 40;
+    expect_piped "GET / HTTP/1.1\r\nHost: a\r\n\r\n" 27;
+    expect_piped "GET / HTTP/1.1\r\nHost: a\r\n\r\n\r\n\r\n" 27;
+    expect_piped "GET / HTTP/1.1\r\nHost: a\r\nX:\r\nY:\r\n\r\n"    35;
+    expect_piped "GET / HTTP/1.1\r\nHost: a\r\nX: a\r\n\r\n"        33;
+    expect_piped "GET / HTTP/1.1\r\nHost: a\r\nX: aa\r\n\r\n"       34;
+    expect_piped "GET / HTTP/1.1\r\nHost: a\r\nX: aaa\r\n\r\n"      35;
+    expect_piped "GET / HTTP/1.1\r\nHost: a\r\nX: aaaa\r\n\r\n"     36;
+    expect_piped "GET / HTTP/1.1\r\nHost: a\r\nX: aaaaa\r\n\r\n"    37;
+    expect_piped "GET / HTTP/1.1\r\nHost: a\r\nX: aaaaaa\r\n\r\n"   38;
+    expect_piped "GET / HTTP/1.1\r\nHost: a\r\nX: aaaaaaa\r\n\r\n"  39;
+    expect_piped "GET / HTTP/1.1\r\nHost: a\r\nX: aaaaaaaa\r\n\r\n" 40;
+    expect_wait "GET / HTTP/1.1\r\nHost: a\r\nX: \r\n\n\r\n";
+    expect_wait "GET / HTTP/1.1\r\nHost: a\r\nX: \r\n\r";
+    expect_wait "GET / HTTP/1.1\r\nHost: a\r\nX: \n\r\n";
+    expect_wait "GET /";
+    expect_wait "ab";
+    expect_wait ""
+  )
+
+let query_text : ref (list (string, string)) -> string :=
+  | nil -> ""
+  | (cons ((k, v), nil))  -> "${k}=${v}"
+  | (cons ((k, v), rest)) -> "${k}=${v}&${query_text rest}"
+
+let check_query_decoding : () -> () / missed, alloc, fail oom, diverge :=
+  | () -> (
+    let raw_top :=
+      "GET /plain/path?a=1&b=hello+world&c=x%2Fy&d=1+2%2B3&e&f= HTTP/1.1\r\n";
+    let raw := "${raw_top}Host: a\r\nlowercase:  hi  \t \r\nempty:   \t \r\n\r\n";
+    match news_of 0 (str.bytes (string.view raw)) with
+      | asked (top, "", _) -> (
+        expect "${top.path}" "/plain/path";
+        expect (query_text (ref top.query)) "a=1&b=hello world&c=x/y&d=1 2+3&e=&f=";
+        expect (field_val "lowercase" (ref top.fields)) "hi";
+        expect (field_val "empty"     (ref top.fields)) ""
+      )
+      | _                  -> expect "bad" "ok";
+    let enc := "GET /a%20b?k=v%20w HTTP/1.1\r\nHost: a\r\n\r\n";
+    match news_of 0 (str.bytes enc) with
+      | asked (top, "", _) -> (
+        expect "${top.path}" "/a b";
+        expect (query_text (ref top.query)) "k=v w"
+      )
+      | _                  -> expect "bad" "ok"
+  )
+
+let field_val : str -> ref (list (string, string)) -> string :=
+  | _ nil -> "<missing>"
+  | want (cons ((k, v), rest)) -> match decide_bool (string.view k = want) with
+    | true  -> "${v}"
+    | false -> field_val want rest
+
+let refusal_name : refusal -> str :=
+  | bad_field -> "bad_field"
+  | no_path   -> "no_path"
+  | no_host   -> "no_host"
+  | _         -> "other"
+
+let expect_refused : str -> string -> () / missed, alloc, fail oom, diverge :=
+  | raw want -> match news_of 0 (str.bytes raw) with
+    | refused why -> expect "${refusal_name why}" want
+    | _           -> expect "not_refused" want
+
+let check_refusals : () -> () / missed, alloc, fail oom, diverge :=
+  | () -> (
+    expect_refused "GET / HTTP/1.1\r\nHost: a\r\nX:   \u{0}  \r\n\r\n" "bad_field";
+    expect_refused "GET / HTTP/1.1\r\nHost: a\r\nX: a\u{7f}\r\n\r\n"   "bad_field";
+    expect_refused "GET / HTTP/1.1\r\nHost: a\r\nX: a\nb\r\n\r\n"      "bad_field";
+    expect_refused "GET / HTTP/1.1\r\nHost: a\r\nX: a\rb\r\n\r\n"      "bad_field";
+    expect_refused "GET / HTTP/1.1\r\nHost: a\r\n: v\r\n\r\n"     "bad_field";
+    expect_refused "GET / HTTP/1.1\r\nHost: a\r\nnocolon\r\n\r\n" "bad_field";
+    expect_refused "GET / HTTP/1.1\r\nHost:   \t \r\n\r\n"        "no_host";
+    expect_refused "GET /?x=a+%00 HTTP/1.1\r\nHost: a\r\n\r\n"    "no_path";
+    expect_refused "GET /?x=a+%0D HTTP/1.1\r\nHost: a\r\n\r\n"    "no_path";
+    expect_refused "GET /?x=%1f HTTP/1.1\r\nHost: a\r\n\r\n"      "no_path";
+    expect_refused "GET /?x=%7f HTTP/1.1\r\nHost: a\r\n\r\n"      "no_path";
+    expect_refused "GET /?x=%2 HTTP/1.1\r\nHost: a\r\n\r\n"       "no_path";
+    expect_refused "GET /?x=%zz HTTP/1.1\r\nHost: a\r\n\r\n"      "no_path";
+    expect_refused "GET /?x=%c0%af HTTP/1.1\r\nHost: a\r\n\r\n"   "no_path"
+  )
+
+let check_writer : () -> () / missed, alloc, fail oom :=
+  | () -> (
+    let ok200 := bare 200 "hi" |> lined "Content-Type" "text/plain";
+    expect (
+      written get stays (ref ok200)
+    ) "HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nContent-Length: 2\r\n\r\nhi";
+    let head_top  := "HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\n";
+    let head_want := "${head_top}Content-Length: 2\r\nConnection: close\r\n\r\n";
+    expect (written head closes (ref ok200)) head_want;
+    let no204 := bare 204 "ignored";
+    expect (written get stays (ref no204)) "HTTP/1.1 204 No Content\r\n\r\n";
+    let nm304 := bare 304 "ignored";
+    expect (
+      written get closes (ref nm304)
+    ) "HTTP/1.1 304 Not Modified\r\nConnection: close\r\n\r\n";
+    expect (reason 418) "Other";
+    expect (reason 431) "Request Header Fields Too Large"
+  )
