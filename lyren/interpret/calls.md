@@ -80,5 +80,21 @@ end it. The value of the loop has the type that each of its clauses writes.
 The frame stays until the call ends when something in it lasts as long: a resource
 or a future that it owns, an arena, or a place that a pointer reads. The frame
 also stays for an immediate call that owns captures. The call then
-runs in a frame of its own, one level deeper, and so does every call that is not in
-last position, as `count` in `1 + count (n - 1)`.
+runs in a frame of its own, one level deeper.
+
+## Waiting for an integer
+
+In `1 + count (n - 1)`, the addition still needs the result of `count`.
+The first time through, the evaluator keeps the frame. If it reaches the
+same operation again while the first one is waiting, and the operation
+ends the body, [operators.lyr](operators.lyr) can give the frame to the
+right operand. The call must name a declaration whose signature gives
+the same integer scalar of at most 64 bits, without an effect row.
+The usual checks for leftover arguments and owners still apply.
+
+Each waiting operation keeps its node and the left value in one arena record.
+[frames.lyr](frames.lyr) applies them from the innermost out, so subtraction
+keeps its order and each result wraps at its own width. Steps and values
+still bound the run. [RUN.PROG.006, 737 and 738](../.x/tests/evaluation/programs/numbers.lyr)
+cover a thousand additions, locals in a match and mutual recursion.
+Calls with `/ diverge` keep the [ordinary depth bound](../../tests/compiler/execution/cases/depth_sum_over.lyr).

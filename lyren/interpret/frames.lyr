@@ -107,24 +107,21 @@ let leave_to_frame : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
 let enter_frame : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | b v index base captures body written open -> (
     let (floor, running, outer) := swap_frame v base (index + 1) captures;
-    let (result, types)         := run_body b v base body written 0 open not_given;
+    let (result, returns)         := run_body b v base body written 0 open not_given;
     let _ := swap_frame v floor running outer;
-    end_frame b v written types result
+    end_frame b v written returns result
   )
 
 let end_frame : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
-  | b v written types result -> match paused v result with
+  | b v written returns result -> match paused v result with
     | true  -> result
-    | false -> (
-      let _ := write_types b v types result;
-      written_as b v written result
-    )
+    | false -> written_as b v written (finish_body b v returns result)
 
-// The calls in last position run in this loop. Each clause may write the type of
-// the one result, so types holds those that the frame met, once each. A body that
-// goes on after a pause has its value already, which is given.
+// A tail call leaves zero. A call that ends the right operand of an integer
+// operation can also take over the frame, leaving a record for finish_body.
+// A body that goes on after a pause has its value already, which is given.
 let run_body : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
-  | b v base body written types open given -> (
+  | b v base body written returns open given -> (
     let result := match given = not_given with
       | true  -> (
         let _     := put4 (v, run_last, body);
@@ -138,23 +135,29 @@ let run_body : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> (u32,
     let next := load_word v run_next;
     match next with
       | 0 when paused v result ->
-        (pause_frame b v base body written types result (node_start b body), 0)
+        (pause_frame b v base body written returns result (node_start b body), 0)
       | 0 -> (
         let _ := release b v base (node_start b body);
-        (result, types)
+        (result, returns)
       )
       | _ -> (
-        let from  := load_word v (run_next + 12);
-        let count := run_binding_count v;
-        let _     := put4 (v, 40, load_word v (run_next + 4));
-        let _     := put4 (v, 64, load_word v (run_next + 8));
-        let _     := put4 (v, run_next, 0);
-        let _     := move_bindings v from count base;
-        let ty    := clause_result b next;
-        let after := clause_body   b next;
+        let from    := load_word v (run_next + 12);
+        let count   := run_binding_count v;
+        let _       := put4 (v, 40, load_word v (run_next + 4));
+        let _       := put4 (v, 64, load_word v (run_next + 8));
+        let _       := put4 (v, run_next, 0);
+        let _       := move_bindings v from count base;
+        let ty      := clause_result b next;
+        let after   := clause_body   b next;
+        let pending := match result with
+          | 0 -> returns
+          | _ -> (
+            let _ := put4 (v, result + 8, returns);
+            result
+          );
         let known := match ty = written with
-          | true  -> types
-          | false -> add_type v ty types types (node_start b after);
+          | true  -> pending
+          | false -> add_type v ty pending pending (node_start b after);
         run_body b v base after written known open not_given
       )
   )
@@ -164,22 +167,33 @@ let begin_body : bytes -> bytes -> u32 -> u32 :=
   | b v body ->
     put (v, run_begun_base + node_start b body, 1)
 
-// A written type that a frame met holds its node and the next one.
-let value_written := 49
+// A frame keeps its result types and operations in return order. An operation
+// holds the left operand in the third word and starts a fresh set of types.
+let value_return := 49
 
 let add_type : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | v ty at types place -> match at with
-    | _ when ty = 0 -> types
-    | 0             -> new_value v value_written ty types 0 place
-    | _ when value_first v at = ty -> types
-    | _                            -> add_type v ty (value_second v at) types place
+  | v ty at returns place -> match at with
+    | _ when ty = 0 -> returns
+    | 0             -> new_value v value_return ty returns 0 place
+    | _ when 0 < value_third v at  -> new_value v value_return ty returns 0 place
+    | _ when value_first v at = ty -> returns
+    | _                            -> add_type v ty (value_second v at) returns place
 
-let write_types : bytes -> bytes -> u32 -> u32 -> u32 :=
-  | b v types result -> match types with
-    | 0 -> 0
+let finish_body : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b v returns result -> match returns with
+    | 0 -> result
+    | _ when run_halted v -> 0
     | _ -> (
-      let _ := written_as b v (value_first v types) result;
-      write_types b v (value_second v types) result
+      let node  := value_first v returns;
+      let value := match value_third v returns with
+        | 0     -> written_as b v node result
+        | first -> (
+          let at    := node_start b node;
+          let width := value_second v first;
+          let _     := settled_known v result width at;
+          operate v (node_detail b node) first result width at
+        );
+      finish_body b v (value_second v returns) value
     )
 
 // The arguments and the names of the clause are the only bindings that are left.

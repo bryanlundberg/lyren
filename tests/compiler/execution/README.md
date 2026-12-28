@@ -148,7 +148,8 @@ Each case changes one thing next to a row or another case.
 | [tail_values](cases/tail_values.lyr) | tail_loop | So do 100 clause values and partial applications that call each other in last position. |
 | [tail_owner](cases/tail_owner.lyr) | tail_loop | A frame that owns a handle stays until the call in last position ends, and drops it then: `drops use,hold`. |
 | [depth_calls](cases/depth_calls.lyr) | depth_within | Calls that each add to the value of the next one end with `limit 7`, where they used to run out of the evaluator's frames and print nothing. |
-| [depth_sum](cases/depth_sum.lyr) | depth_calls | 40 calls, each of which adds to the value of the next one, are the most that fit: 39. |
+| [depth_mutual](cases/depth_mutual.lyr) | depth_calls | Two functions with `/ diverge` take turns on the same input and reach `limit 7` with additions waiting. |
+| [depth_sum](cases/depth_sum.lyr) | depth_calls | With `/ diverge`, 40 calls fit and give 39. |
 | [depth_sum_over](cases/depth_sum_over.lyr) | depth_sum | One call more ends with `limit 7`. |
 | [depth_operand](cases/depth_operand.lyr) | depth_calls | So do calls that each are the left operand of an addition. |
 | [depth_records](cases/depth_records.lyr) | record_failure | Records whose initializers construct the next one, 40 deep, and keep its field end with `limit 7` too. |

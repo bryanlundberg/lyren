@@ -33,9 +33,18 @@ let computes : bytes -> u32 -> bool :=
 let evaluate_numbers : bytes -> bytes -> u32 -> u32 :=
   | b v node -> (
     let at := node_start b node;
-    let (first, second, width) := operands b v (first_child b node) at;
+    // Only a recursive visit needs an arena record. Distinct calls keep
+    // their ordinary depth and step accounting.
+    let active := known_number v node;
+    let last   := match active with
+      | 0 -> 0
+      | _ -> last_node v node;
+    let _ := keep_number v node 1;
+    let (first, second, width) := number_inputs b v (first_child b node) at last;
+    let _ := keep_number v node active;
     match true with
-      | _ when run_halted v -> 0
+      | _ when run_halted v             -> 0
+      | _ when 0 < load_word v run_next -> new_value v value_return node 0 first at
       | _ when value_kind v first = value_u32    ->
         operate_scalars v (node_detail b node) first second width at
       | _ when value_kind v first = value_bool   ->
@@ -63,7 +72,10 @@ let operate_scalars : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
 // only a guard and decide_bool ask for, also takes two truth values, which
 // show no scalar.
 let operands : bytes -> bytes -> u32 -> u32 -> (u32, u32, u32) :=
-  | b v left at -> (
+  | b v left at -> number_inputs b v left at 0
+
+let number_inputs : bytes -> bytes -> u32 -> u32 -> u32 -> (u32, u32, u32) :=
+  | b v left at last -> (
     let right   := next_sibling b left;
     let written := addition_width b v left;
     let first   := read_operand v (evaluate b v left take_consume) at;
@@ -76,6 +88,12 @@ let operands : bytes -> bytes -> u32 -> u32 -> (u32, u32, u32) :=
     let runs := match shown with
       | 0 -> opposite (run_halted v)
       | _ -> runs_word shown;
+    let _ := match last with
+      | 0 -> 0
+      | _ when opposite (kept_word shown)     -> 0
+      | _ when value_kind v first = value_u32 ->
+        hand_operand b v right (inside_parentheses b right) shown
+      | _                                     -> 0;
     let second := match runs with
       | false -> 0
       | true  -> read_operand v (evaluate b v right take_consume) at;
@@ -93,10 +111,31 @@ let operands : bytes -> bytes -> u32 -> u32 -> (u32, u32, u32) :=
       | _ when opposite known -> lacking v lacking_expression at
       | _ -> (
         let _ := settled_known v first width at;
-        settled_known v second width at
+        match second with
+          | 0 -> 0
+          | _ -> settled_known v second width at
       );
     (first, second, width)
   )
+
+// Only a call with a plain integer result can leave just the operation behind.
+// A slash on that result keeps effectful calls under the usual depth bound.
+let hand_operand : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b v right call shown -> match node_kind b call = tree_apply with
+    | false -> 0
+    | true  -> (
+      let head := first_child b call;
+      match true with
+        | _ when opposite (node_kind b head = tree_name) -> 0
+        | _ when local_place b v head -> 0
+        | _ -> (
+          let ty     := declared_type b v (lookup_declaration b v head);
+          let result := after_arrows b ty (first_argument b head);
+          match scalar_width b v result = shown with
+            | true  -> store_word v run_last right
+            | false -> 0
+        )
+    )
 
 // An operand that no scalar reached yet takes that of its operation.
 let settled_operand : bytes -> u32 -> u32 -> u32 -> u32 :=
