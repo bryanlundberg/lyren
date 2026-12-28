@@ -40,6 +40,11 @@ does a word of 32 bits that an edge brings to one of these, since an f32 can hav
 anything above it. [wishes.lyr](wishes.lyr) then asks for one spot for both sides of
 `bits` and `from_bits`.
 
+A call leaves no register for floats alone. So a word that an instruction makes and that
+lives across a call stays a word, which can have a register that calls leave alone. An
+input of a block can still be carried, and so can what an edge brings to a carried input,
+as a sum that goes round a loop with a call in it.
+
 Two kinds of values may have no spot. One is a literal that every instruction
 can hold in itself, or that only goes to a place where a move writes it. The
 other is a comparison whose only use is the switch or the `check` right behind

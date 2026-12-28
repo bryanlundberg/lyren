@@ -459,6 +459,30 @@ The instructions of one program stayed within 0.4 %. The ranges of cycles overla
 the instructions are what these numbers show. fannkuch-redux, binary trees, heapsort,
 the sieve and two programs on text moved by less than 1 %. All wrote the same bytes.
 
+A call leaves no float register alone, so a carried word that lived across one would take
+a slot. On 28 December 2026 loops that keep 1, 2 and 8 such words over a call ran 3 000 000
+turns each, lowered by the lowerer at `f3c912f23`, by one that carried every word, and by
+this one, which keeps a word that an instruction makes a word across a call. In millions of
+retired instructions on an Apple M5 Max:
+
+| Words over the call | Before | All carried | This one |
+| --- | ---: | ---: | ---: |
+| 1, only moved | 44.8 | 47.9 | 41.7 |
+| 2, only moved | 56.7 | 62.9 | 50.8 |
+| 8, only moved | 135.0 | 152.8 | 110.9 |
+| 1, computed with | 62.8 | 59.8 | 57.1 |
+| 2, computed with | 93.2 | 86.9 | 80.8 |
+| 8, computed with | 279.0 | 248.9 | 231.4 |
+
+Where the word is an input of the block at the head of the loop and is computed with,
+the instructions moved by 3 % at most and the cycles for one and two words fell from 54
+to 55 million to 23 to 24 million, so such an input is still carried.
+
+So is a word that is computed in front of the call and that an edge takes to such an
+input. As a word, the eighth one found no register that the call leaves alone. It went
+from a float register through x16 into a slot and came back into a float register, and a
+loop with eight such words took 63 million cycles for 55.7 million before.
+
 ## Measurement
 
 The following medians are from an Apple M5 Pro on 25 December 2026,

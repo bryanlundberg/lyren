@@ -327,7 +327,8 @@ NAME | OLD => NEW | MODULE | REQUEST | ANSWER
 
 The first form is that of programs.txt, where the request starts with the way.
 [wrong_programs.txt](wrong_programs.txt) has the second form and puts a mistake
-into the lowerer, as [above](#wrong-lowerers). [program_modes.txt](program_modes.txt) is for
+into the lowerer, as [above](#wrong-lowerers). Its answer can be `unsupported instruction`,
+which the wrong lowerer then says in place of a program. [program_modes.txt](program_modes.txt) is for
 programs what [modes.txt](#wrong-lowerers) is for exports. [reach.txt](reach.txt) has that form
 too, but its change is no mistake: branches with a condition reach only 512 bytes,
 so those to a trap take the long form that a module needs with 1 MiB of code.
