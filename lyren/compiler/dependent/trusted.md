@@ -129,6 +129,7 @@ a test and on what holds for all terms here: a substitution keeps a type and an 
 | `verify_binding` | Does the cell extend the previous scope with the written name and the intended local? |
 | `verify_written` | Does the key carry the quantity on this binder, resolved before the binder enters scope? |
 | `fresh_key`, `assigned` | Does a renewed key keep its flags and take exactly the usage that the environment supplies? |
+| `verify_argument`, `verify_call` | Did the binding or saved call keep the argument supplied by its caller? |
 | `visit_children`, `visit_argument`, `require_visit` | Did synthesis reach the required children of this expression? |
 | `verify_lookup` | Did a written name find the nearest spelling and an inserted variable its own key? |
 | `verify_context` | Is the active multiplier still the one requested on entry? |
@@ -290,6 +291,29 @@ An untyped input inherits its usage from the signature. For a declared
 function, `verify_value` compares the resulting type with that signature
 by conversion, which includes the input usages.
 
+## Argument bindings
+
+Suppose f takes a usage p and then an input at p. In `f q x`, a
+lookup of p can return zero because the cell for p already holds zero
+in place of q. Compare the cell with the caller's inputs before using
+it. The check reads the stored fields and needs no new records.
+
+For an argument binding (25), [`verify_argument`](kernel_calls.lyr)
+requires the key of the original binder, the argument itself and the
+previous environment. A single substitution starts with an empty tail.
+This check also covers the kernel's pending arguments on a neutral
+call, the bindings collected for a delayed call and the final binding
+when replay opens a prefix. For a saved call (32), `verify_call`
+requires the original head, including any prefix, and the argument.
+The result slot must still be empty. [Replay](#delayed-unfolding)
+checks the attached evidence later.
+
+Opening a type with result `nat` or `usage` needs no binding. Neither
+type can mention the input. Even with no room for a new record, these
+two results still open. A result such as `forall (v @ p : nat) -> nat`
+needs the substitution and can run out of room. See the
+[controls and mutations](../../../tests/compiler/evidence/usages.md#argument-bindings).
+
 ## Symbolic substitution
 
 Suppose f has type `forall (p : usage) (v @ p : nat) -> nat`.
@@ -345,8 +369,10 @@ a unit that should fail.
   levels, implicit arguments and the arm of an overload.
 - **Usage.** The kernel checks [written quantities](#written-quantities)
   at binding time and [symbolic substitution](#symbolic-substitution)
-  on renewal. It still trusts the parser's grouping and the construction
-  of the environment supplied to the lookup.
+  on renewal. It checks [argument bindings](#argument-bindings) against
+  their callers. It still trusts the parser's grouping, the choice of
+  binder and argument before the call, and environments built for
+  other purposes such as renaming under a binder.
   It checks when a source key may carry an inferred zero.
   It does not require every eligible input to have one. Both name
   searches rely on positions, lengths and `same_bytes`.

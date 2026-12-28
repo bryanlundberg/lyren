@@ -21,7 +21,10 @@ let {super} replay : bytes -> u32 -> u32 -> u32 -> u32 :=
       | 19 when arena.at_pos b entry = redex -> (
         let env := match head = first b redex with
           | true  -> redex
-          | false -> node b 25 0 (first b head) arg 0;
+          | false -> (
+            let cell := node b 25 0 (first b head) arg 0;
+            verify_argument b head arg 0 cell
+          );
         let normal := first b entry;
         match substitution.compare_open b env (third b head) 0 normal with
           | true  -> kernel.verify_typed b scope normal (second b entry)
@@ -61,3 +64,24 @@ let saved_body : bytes -> u32 -> u32 :=
   | b prev -> match tag_of b prev with
     | 92 -> third b (third b prev)
     | _  -> third b prev
+
+// A fresh key can agree with a wrong binding. Check the cell against
+// the original binder and argument before any substitution reads it.
+let {super} verify_argument : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b binder arg tail cell -> match tag_of b cell with
+    | 25 when first b cell = first b binder -> verify_fields b arg tail cell
+    | _                                     -> arena.reject b 38 0
+
+// A saved call holds its head instead of a key. Its last field stays
+// empty until the result and scope are ready to attach.
+let {super} verify_call : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b head arg cell -> match tag_of b cell with
+    | 32 when first b cell = head -> verify_fields b arg 0 cell
+    | _                           -> arena.reject b 38 0
+
+let verify_fields : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b arg tail cell -> match second b cell with
+    | value when value = arg -> match third b cell = tail with
+      | true  -> cell
+      | false -> arena.reject b 38 0
+    | _                      -> arena.reject b 38 0

@@ -7,13 +7,14 @@ let env.s0.mem.(bytes)
 let env.package.dependent.arena
 let env.package.dependent.arena.(first, mark_braces, node, second, third)
 let env.package.dependent.check.(infer)
+let env.package.dependent.kernel_calls.(verify_argument, verify_call)
 let env.package.dependent.kernel_uses.(
   enter_binding, enter_levels, fresh_key, switch_scope
 )
 let env.package.dependent.kernel_uses.(
   verify_scope, verify_written, visit_argument, visit_children
 )
-let env.package.dependent.substitution.(subst)
+let env.package.dependent.substitution.(instance, subst)
 let env.package.dependent.terms.(globals, inserted_locals, level, typed)
 let env.package.dependent.uses
 let env.package.dependent.tests.mutations.(copy_specimen, source_local)
@@ -35,9 +36,11 @@ let {super} copy_case : bytes -> u32 -> u32 :=
 
 let {super} tamper : bytes -> u32 -> u32 -> u32 :=
   | b id entry -> match id with
-    | _ when 61 < id -> change_written b id (first b entry)
-    | _ when 25 < id -> change_erasure b id entry
-    | _              -> change_scope   b id entry
+    | _ when 131 < id -> without_room b id (first b entry)
+    | _ when 109 < id -> change_argument b id (first b entry)
+    | _ when 61 < id  -> change_written  b id (first b entry)
+    | _ when 25 < id  -> change_erasure b id entry
+    | _               -> change_scope   b id entry
 
 let change_scope : bytes -> u32 -> u32 -> u32 :=
   | b id entry -> (
@@ -312,4 +315,68 @@ let copied_name : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
         | 0 -> fresh_key b env v expected
         | _ -> fresh_key b env v wrong;
     arena.store32 b 20 save
+  )
+
+// Bind the first input q to r. A wrong binding of q to zero could
+// agree with every later lookup, so compare with the caller here.
+let change_argument : bytes -> u32 -> u32 -> u32 :=
+  | b id head -> (
+    let save  := arena.load32 b 20;
+    let q     := first b head;
+    let next  := third b head;
+    let r     := first b next;
+    let zero  := second b (first b (third b next));
+    let other := fresh_key b 0 q 0;
+    let tail  := node b 25 0 r other 0;
+    let cell  := node b 25 0 q r     0;
+    let _     := match id with
+      | 111             -> verify_argument b head r 0    (node b 25 0 q     zero 0)
+      | 113             -> verify_argument b head r 0    (node b 25 0 other r    0)
+      | 114             -> verify_argument b head r tail (node b 25 0 q     r    tail)
+      | 115             -> verify_argument b head r tail cell
+      | 117             -> verify_argument b head r 0 (node b 25 0 q r tail)
+      | 119             -> verify_argument b head r 0 (node b 32 0 q r 0)
+      | 121             -> verify_argument b head r 0 0
+      | _ when id < 122 -> verify_argument b head r 0 cell
+      | _               -> change_call b id head r zero tail;
+    // These calls have no result to replay. Keep only the verdict.
+    arena.store32 b 20 save
+  )
+
+let change_call : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b id head arg zero tail -> (
+    let next   := third b head;
+    let prefix := node b 92 0 head arg next;
+    let call   := node b 32 0 head arg 0;
+    match id with
+      | 123 -> verify_call b head   arg (node b 32 0 head   zero 0)
+      | 125 -> verify_call b head   arg (node b 32 0 next   arg  0)
+      | 127 -> verify_call b head   arg (node b 32 0 head   arg  tail)
+      | 129 -> verify_call b head   arg (node b 25 0 head   arg  0)
+      | 130 -> verify_call b prefix arg (node b 32 0 prefix arg  0)
+      | 131 -> verify_call b prefix arg call
+      | _   -> verify_call b head   arg call
+  )
+
+// Open a function type with no room for another binding. Only the
+// last result, forall (v @ q : nat) -> nat, needs to replace q.
+let without_room : bytes -> u32 -> u32 -> u32 :=
+  | b id head -> (
+    let save   := arena.load32 b 20;
+    let q      := first b head;
+    let r      := first b (third b head);
+    let nat    := node b 34 0 0 0 0;
+    let v      := node b 1  0 0 q 0;
+    let result := match id with
+      | 132 -> nat
+      | 133 -> second b head
+      | _   -> node b 11 0 v nat nat;
+    let ty  := node b 11 0 q (second b head) result;
+    let _   := arena.store32 b 20 (arena.blocks b);
+    let got := instance b ty r;
+    let _   := arena.store32 b 20 save;
+    match true with
+      | _ when arena.failed b -> 0
+      | _ when got = result   -> 0
+      | _                     -> write 256
   )

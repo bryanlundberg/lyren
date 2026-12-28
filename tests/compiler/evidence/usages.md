@@ -356,6 +356,44 @@ The healthy checker gives E49@73 and accepts `x @ q` instead.
 The faulty build must give E38@0 in both cases. Keeping `x @ 0`
 and changing `v @ p` to `v @ 0` must pass in both builds.
 
+## Argument bindings
+
+The [scopes probe](../../../lyren/compiler/dependent/tests/cases.scopes.lyr)
+binds q to r. Each even byte from 110 to 130 checks a correct record and
+gives K. The following byte changes one part before
+[`verify_argument` or `verify_call`](../../../lyren/compiler/dependent/trusted.md#argument-bindings)
+reads it and must give E38@0. The probe restores the cursor before
+replay since the synthetic calls have no result.
+
+| Bytes | Change in the second run |
+| --- | --- |
+| 110–111 | Put a literal zero in the binding instead of r |
+| 112–113 | Use a fresh key with the same spelling as q |
+| 114–115 | Lose the previous binding |
+| 116–117 | Attach an extra binding |
+| 118–119 | Mark the binding as a call |
+| 120–121 | Omit the entire binding |
+| 122–123 | Save a call with zero in place of r |
+| 124–125 | Save the next lambda as the head |
+| 126–127 | Fill the result slot before substitution |
+| 128–129 | Mark the call as a binding |
+| 130–131 | Drop the prefix of a delayed call |
+
+Bytes 132–134 leave no space for another arena record. Open a function
+type with input q and argument r. The results `nat` and `usage` must
+each keep their identity and give K. The result
+`forall (v @ q : nat) -> nat` still needs a binding. Expect E39@94,
+the original allocation error at the end of the source.
+
+In a test build of `substitution.instance`, when the binder's domain
+has tag 35, write a new `node b 2 0 0 0 0` instead of `arg` into the
+cell of tag 25. Keep the original `arg` for verification. Check
+`let main := | (q : usage) (f : forall (p : usage) (v @ p : nat) -> nat) (x @ 0 : nat) -> f q x`.
+Expect E49@73 in the healthy build and E38@0 with the fault. The
+healthy build accepts `x @ q` instead. The faulty one must still give
+E38@0. With `v @ 0`, the binding is unused, but a wrong argument
+must still give E38@0.
+
 ## Normal form sharing
 
 The kernel keeps the count of each part in a cell, since records are shared. Without
