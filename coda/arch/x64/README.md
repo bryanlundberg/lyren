@@ -347,6 +347,11 @@ code. It is paid before a call, a tail call, input and output, and on an edge to
 block that starts with another debt. A function may return with a debt that its
 callers know. One with a [reference](#references) to it returns with none.
 
+The subtraction branches to the handler if the result is negative. Where a short
+`jl` reaches an earlier `jl` to that handler, it can go there instead. Neither jump
+changes the flags. Only a direct branch serves as a target, so even the last payment
+in a long run of them takes at most two jumps to leave the program.
+
 Nobody can see the difference. Output waits for the payment. A trap with an open
 debt goes over a stub that pays first, and if the units are not there, the run had
 ended before the trap. A function has room for the stubs of 64 debts behind its code. A

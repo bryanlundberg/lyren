@@ -262,6 +262,7 @@ let returns : bytes -> u32 -> u32 -> u32 -> u32 :=
 // it, and the other edges pay the difference or give it back.
 let {pub} plan : bytes -> u32 -> u32 :=
   | b reached -> (
+    let _ := cells.store4 b tables.out_of_units (cells.load4 b tables.exhausted);
     let _ := cells.store4 b trap_count 0;
     let _ := forget b reached 0;
     let _ := cells.store b (of_block 0) 0;
@@ -376,8 +377,21 @@ let {pub} spend : bytes -> u32 -> u32 -> u32 :=
 let pay : bytes -> u32 -> u32 -> u32 :=
   | b n to -> match n with
     | 0 -> to
-    | _ ->
-      take b n to |> jumps.to_known b (branches.jump_if encoder.less) tables.exhausted
+    | _ -> take b n to |> if_exhausted b
+
+// A taken jl leaves the flags alone, so an earlier jl takes the same
+// branch. Remember only a direct one to keep the way out to two jumps.
+let if_exhausted : bytes -> u32 -> u32 :=
+  | b to -> (
+    let jump := branches.jump_if encoder.less;
+    let at   := cells.load4 b tables.out_of_units;
+    match branches.near at to with
+      | true  -> branches.back b jump at to
+      | false -> (
+        let _ := cells.store4 b tables.out_of_units to;
+        jumps.to_known b jump tables.exhausted to
+      )
+  )
 
 let take : bytes -> u32 -> u32 -> u32 :=
   | b n to -> match n with

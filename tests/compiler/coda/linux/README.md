@@ -53,7 +53,10 @@ for a long input or output of one byte. The module [edges](../graph/modules/edge
 writes a word and reads its bytes, and divides the smallest numbers by -1. The module
 [streaks](../graph/modules/streaks.coda) moves [several bytes at
 once](../../../../coda/arch/x64/README.md#streaks) until the units end between two of them, and
-goes over the ends of both buffers. A module `limit EDIT` comes from
+goes over the ends of both buffers. Its last functions stand far enough from the
+x86-64 handler for a short branch to reach only an earlier branch to it. `short`
+runs out there before writing C. `even` pays and finishes with AB.
+A module `limit EDIT` comes from
 [limits.lyr](../graph/limits.lyr). It is large in one way, and a lowerer has to come to its end
 within its own budget. The largest one, `tests_many`, takes several runs and shows whether
 the [prices](../../../../coda/machine/README.md#prices) are still high enough. In
