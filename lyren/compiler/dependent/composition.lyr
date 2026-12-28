@@ -8,7 +8,7 @@
 // section 3.4. The composition along a line of types is made of it and a transport.
 let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
-let env.s0.mem.(bytes)
+let env.s0.mem.(bytes, get, slack)
 let env.package.dependent.arena
 let env.package.dependent.arena.(first, node, second, tag_of, third)
 let env.package.dependent.faces
@@ -19,7 +19,9 @@ let env.package.dependent.kernel_sums
 let env.package.dependent.kernel_sums.(arguments, head_of, indices, renewed)
 let env.package.dependent.kernel_sums.(declared_after, type_at, with_last)
 let env.package.dependent.rows
-let env.package.dependent.substitution.(apply, compare_open, convertible, instance)
+let env.package.dependent.substitution.(
+  application_key, apply, compare_open, convertible, instance
+)
 let env.package.dependent.substitution.(point, project, subst)
 let env.package.dependent.terms.(carrier_at, fresh, primitive_type)
 let env.package.dependent.transport.(inputs, line_of, may_not_choose, moved)
@@ -370,3 +372,121 @@ let {super} same_sides : bytes -> u32 -> u32 -> u32 -> u32 -> bool :=
         | true  -> same_sides b left (third b x) right (third b y)
         | false -> false
     | _                                           -> false
+
+// Compare a path body without rebuilding it at a fresh dimension. Both
+// faces have already agreed. A miss asks same_points to open both bodies
+// as usual. Only the ordered graph can drop an inner pair of keys.
+let {super} same_body : bytes -> u32 -> u32 -> bool :=
+  | b x y -> match get (b, 25) with
+    | 0 when tag_of b x = 64 -> match tag_of b y with
+      | 64 -> under_dimension b 0 0 x y
+      | _  -> false
+    | _                      -> false
+
+let under_dimension : bytes -> u32 -> u32 -> u32 -> u32 -> bool :=
+  | b root env x y -> (
+    let i := first b x;
+    let j := first b y;
+    match tag_of b i with
+      | 1 when tag_of b j = 1 -> (
+        let next  := node b 25 0 i j env;
+        let start := match root with
+          | 0 -> next
+          | _ -> root;
+        matching b start next (third b x) (third b y)
+      )
+      | _                     -> false
+  )
+
+// Ignore a pair only when both parts predate their respective keys.
+let matching : bytes -> u32 -> u32 -> u32 -> u32 -> bool :=
+  | b root env x y -> match true with
+    | _ when arena.failed b -> false
+    | _ when env = 0 -> match x = y with
+      | true  -> true
+      | false -> match_record b root env x y
+    | _ when x < first b env -> match y < second b env with
+      | true  -> matching b root (third b env) x y
+      | false -> match_record b root env x y
+    | _                      -> match_record b root env x y
+
+// A shared box can occur on many sides. Save only a successful match,
+// with the right record as result. The nonempty pairing is fresh and
+// never passed to substitution. Its key includes the kernel round.
+// The spare word of the first pair counts visits, including those to
+// uncached shapes. Stop this attempt on a large tree or a short stack.
+// Neither limit decides conversion.
+let match_record : bytes -> u32 -> u32 -> u32 -> u32 -> bool :=
+  | b root env x y -> (
+    let visits := arena.at_pos b root;
+    let kind   := tag_of b x;
+    match true with
+      | _ when visits = 16384 -> false
+      | _ when slack () < 2 * arena.walk_reserve -> false
+      | _ when 0 < kind - tag_of b y             -> false
+      | _ when kind = 1 -> paired b env x y
+      | _ -> (
+        let _ := arena.store32 b (root + 4) (visits + 1);
+        match env with
+          | 0 -> match_fields b root env x y kind
+          | _ -> match_shared b root env x y kind
+      )
+  )
+
+// Each private cell pairs two keys. Neither key may capture an outer
+// dimension. In particular, comparing an atom to itself still needs this
+// lookup if one of the two paths binds its key.
+let paired : bytes -> u32 -> u32 -> u32 -> bool :=
+  | b env x y -> match env with
+    | 0 -> x = y
+    | _ when first b env = x  -> second b env = y
+    | _ when second b env = y -> false
+    | _                       -> paired b (third b env) x y
+
+let match_shared : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> bool :=
+  | b root env x y kind -> (
+    let key := application_key b env;
+    match arena.kept b x key kind = y with
+      | true  -> true
+      | false -> match match_fields b root env x y kind with
+        | false -> false
+        | true  -> (
+          let _ := arena.keep b x key kind y;
+          true
+        )
+  )
+
+// Compare only these normal forms. An application has two children,
+// an atom has an endpoint, and the face of a path is outside its binder.
+// Different orders of equivalent face lists go through ordinary conversion.
+let match_fields : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> bool :=
+  | b root env x y kind -> match kind with
+    | 10 -> match_two b root env x y
+    | 54 when second b x = second b y -> match paired b env (first b x) (first b y) with
+      | false -> false
+      | true  -> matching b root env (third b x) (third b y)
+    | 55 -> match_two b root env x y
+    | 64 -> match matching b root env (second b x) (second b y) with
+      | false -> false
+      | true  -> under_dimension b root env x y
+    | 78 -> under_dimension b root env x y
+    | 36 -> match_three b root env x y
+    | 51 -> match_three b root env x y
+    | 53 -> match_three b root env x y
+    | 61 -> match_three b root env x y
+    | 65 -> match_three b root env x y
+    | 66 -> match_three b root env x y
+    | 76 -> match_three b root env x y
+    | 77 -> match_three b root env x y
+    | _ when kind - 84 < 4 -> match_three b root env x y
+    | _                    -> false
+
+let match_two : bytes -> u32 -> u32 -> u32 -> u32 -> bool :=
+  | b root env x y -> match matching b root env (first b x) (first b y) with
+    | false -> false
+    | true  -> matching b root env (second b x) (second b y)
+
+let match_three : bytes -> u32 -> u32 -> u32 -> u32 -> bool :=
+  | b root env x y -> match match_two b root env x y with
+    | false -> false
+    | true  -> matching b root env (third b x) (third b y)

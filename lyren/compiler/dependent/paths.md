@@ -333,9 +333,13 @@ let start : ∀ (a : type 0) -> itself a 0 = a :=
 - **Values move.** `transport (ua f g s c d) x` is f x. [An
   example](../examples/dependent/carry.lyr) takes a light to a flag, a flag back and a
   function on lights to one on flags. Chapter 47 has
-  [the rule](../../.x/spec/47-glued-types.md#transport-along-glued-types). A law about
-  such a function moves only through an [opaque](README.md#opaque-definitions) lemma so
-  far. The direct proof ends in E39.
+  [the rule](../../.x/spec/47-glued-types.md#transport-along-glued-types). The example
+  also moves the proof that switching twice returns the input. It leaves
+  `law_moves` transparent. When comparing two paths with matching faces,
+  [conversion](substitution.lyr) first tries to [pair their bound
+  dimensions](composition.lyr) and compare the shared parts in place. A match
+  is good only under the same pairing and in the same kernel round. On a miss
+  it still opens the paths at a fresh dimension.
 - **Joined paths.** A path joined to another one between types is a box of types. A value
   moves along it by both maps, as [an example](../examples/dependent/joined.lyr) shows for
   lights and flags. Such a box prints as a glued type too. Its sides have a line of types
