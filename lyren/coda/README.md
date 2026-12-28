@@ -29,7 +29,9 @@ function of `()` returning a printable value type or an
 internally, and emits only `"main"` (`() -> ()`) as the module's export:
 
 - A normal printable result writes `value <result>\n` to stdout via Wire v1
-  `write` actions and decimal-printing helpers, matching `lyr exec`.
+  `write` actions and decimal-printing helpers, matching `lyr exec`. An array prints in
+  a loop, and the generated wrapper gives `main` the room for its elements, in a result
+  or a failure.
 - An `exit` result calls the F0 process service `rt_exit` (`["start", "exit"]`)
   with `0` (`success`) or the `u8` status (`failure code`), without printing a
   value or requiring `"memory"`.

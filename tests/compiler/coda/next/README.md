@@ -184,6 +184,7 @@ Suite 75 tests [`next_coda`](../../../../lyren/coda/README.md) end-to-end.
    to standalone Linux x86-64 binaries with `//coda/targets:x64_linux`, executed
    natively, and compared with `//coda/graph:evaluate`.
 4. Every program in [entry_programs.txt](entry_programs.txt),
+   [entry_array_programs.txt](entry_array_programs.txt),
    [text_programs.txt](text_programs.txt),
    [frame_programs.txt](frame_programs.txt),
    [request_programs.txt](request_programs.txt),
@@ -197,7 +198,8 @@ Suite 75 tests [`next_coda`](../../../../lyren/coda/README.md) end-to-end.
    `//coda/graph:verify`, `//coda/graph:compile_wasi`, and `//coda/targets:x64_linux`,
    executes natively, and compares exact stdout, stderr and exit status against the
    Lyren reference evaluator (`P`), covering normal values, `main : () -> exit`
-   entries lowered through the F0 `["start", "exit"]` import, uncaught
+   entries lowered through the F0 `["start", "exit"]` import, arrays in results and in
+   failures, uncaught
    prelude/user failures (`main failed with ...\n` via `send` on stream 2 and
    `stop 1`, which WebAssembly lacks), layouts, and frames with cells, arrays, `mut`
    places and closures, and boxes, vecs and providers with their drops: at the end of a

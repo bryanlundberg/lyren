@@ -1,7 +1,7 @@
 // Program mode ("P") value printing: checks printable result/failure types,
 // computes required decimal/bool runtime helpers, and lowers value-formatting
 // IR into the CFG/SSA builder `f` for scalars, tuples, labeled products,
-// `new t`, records, record families, `option`, `result`, `(a | b)`, copy sums,
+// `new t`, records, record families, arrays, `option`, `result`, `(a | b)`, copy sums,
 // and prelude failures (`oom`, `zero_divisor`, `bounds`, `invalid_shift`,
 // `out_of_range`). Formatting matches `lyren/interpret/observe.lyr` byte-for-byte.
 //
@@ -41,6 +41,7 @@ let coda_can_print_in : bytes -> u32 -> u32 -> bool :=
     | 43 -> coda_can_print_sum   e t at
     | 44 -> coda_can_print_tuple e t at
     | 45 -> true
+    | 46 when closed_index (index_of e t) -> coda_can_print e (type_first e t) at
     | 65 -> true
     | _  -> coda_is_int e t
 
@@ -144,6 +145,7 @@ let coda_emit_print_val :
           w1
         )
         | 45 -> word
+        | 46 -> coda_emit_print_array b e f t word to_err at
         | 65 -> (
           let _ := coda_print_write_text e f to_err
             (coda_failure_name (type_first e t)) 0 at;
@@ -408,6 +410,45 @@ let coda_emit_print_fields :
           | _ -> coda_print_write_text e f to_err ", " 0 at;
         coda_emit_print_fields b e f next w1 to_err at
       )
+
+// An array is the address of its elements, so one loop prints it, however long it is.
+// The block of the loop gets the number of the elements that are still to come.
+let coda_emit_print_array :
+  bytes -> bytes -> bytes -> u32 -> u32 -> bool -> u32 -> u32 :=
+  | b e f t word to_err at -> (
+    let elem   := resolve e (type_first e t);
+    let length := emit_const32 e f (index_of e t) at;
+    let stride := coda_layout_size e elem at;
+    let _      := coda_print_byte e f to_err 91 at;
+    let head_b := ir_new_i32_block e f 1;
+    let next_b := ir_new_block e f 0 0 at;
+    let more_b := ir_new_block e f 0 0 at;
+    let show_b := ir_new_block e f 0 0 at;
+    let done_b := ir_new_block e f 0 0 at;
+    let _      := ir_end_jump f head_b (ir_vlist_push e f length at) 1;
+    let _      := ir_enter_block     f head_b;
+    let left   := ir_blk_args_vstart f head_b;
+    let left_c := ir_case_start f;
+    let _      := ir_push_case e f 0 done_b 0 0 at;
+    let _      := ir_end_switch f left left_c 1 next_b 0 0;
+    let _      := ir_enter_block f next_b;
+    let index  := emit_binary e f op_sub length left at;
+    let first  := ir_case_start f;
+    let _      := ir_push_case e f 0 show_b 0 0 at;
+    let _      := ir_end_switch f index first 1 more_b 0 0;
+    let _      := ir_enter_block f more_b;
+    let _      := coda_print_write_text e f to_err ", " 0 at;
+    let _      := ir_end_jump f show_b 0 0;
+    let _      := ir_enter_block f show_b;
+    let place  := coda_elem_addr e f (ir_vlist_at f word) index stride at;
+    let (vs, _) := coda_layout_load e f elem place 0 false at;
+    let _    := coda_emit_print_val b e f elem vs false to_err at;
+    let less := emit_binary e f op_sub left (emit_const32 e f 1 at) at;
+    let _    := ir_end_jump f head_b (ir_vlist_push e f less at) 1;
+    let _    := ir_enter_block f done_b;
+    let _    := coda_print_byte e f to_err 93 at;
+    word + 1
+  )
 
 let coda_print_open_paren : bytes -> bytes -> bool -> bool -> u32 -> u32 :=
   | e f parens to_err at -> match parens with
