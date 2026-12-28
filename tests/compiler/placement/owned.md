@@ -67,7 +67,8 @@ show the boxes alone.
 
 The checker accepts these but owning_kinds and owning_cell, whose cell in a field is an
 unsupported `type` there, and owning_region, owning_boxed_region and
-owning_mutual_region, unsupported `region`. The evaluator gives the same values.
+owning_mutual_region, which it rejects for `region` as the generator does, since the
+type of a sum notes the arena of its box or slot. The evaluator gives the same values.
 
 ## Fields with a default
 

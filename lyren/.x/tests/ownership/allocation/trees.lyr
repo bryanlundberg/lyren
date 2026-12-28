@@ -1,0 +1,170 @@
+// MEM.ALLOC - chapter 25, Regions and checking: forbid escape from a local
+// region. A constructor of a recursive sum takes its slot from the provider
+// around it, so a tree built in a local arena keeps that arena, alone or as
+// the child of a node in another one. Each rejection names the value that
+// would leave the sequence that binds the arena, or the scope of an arena
+// without a name. Inside it the tree may be read, and its slots go back to
+// the arena, the parent first, also when a request fails.
+
+let rehomed := (
+  id := "MEM.ALLOC.575",
+  source := raw """
+    let tree := (
+      | leaf u32
+      | node (tree, tree)
+    )
+
+    let r := arena 2
+
+    let main :=
+      | () -> (
+        let a := arena 1;
+        let x := with (alloc a) (leaf 1);
+        with (alloc r) (x)
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := region,
+    at := (line := 12, text := "with (alloc r)"),
+    message := "A scope of r moves no slot, so x still lives in a, which ends first.",
+  ),
+)
+
+let local_child := (
+  id := "MEM.ALLOC.576",
+  source := raw """
+    let tree := (
+      | leaf u32
+      | node (tree, tree)
+    )
+
+    let r := arena 2
+
+    let main :=
+      | () -> (
+        let a := arena 1;
+        with (alloc r) (node (with (alloc a) (leaf 1), leaf 2))
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := region,
+    at := (line := 11, text := "with (alloc r)"),
+    message := "The node lives in r, but its first child lives in a, which ends first.",
+  ),
+)
+
+// An arena without a name ends with the scope of its handler.
+let scope_tree := (
+  id := "MEM.ALLOC.577",
+  source := raw """
+    let tree := (
+      | leaf u32
+      | node (tree, tree)
+    )
+
+    let main :=
+      | () -> with (alloc (arena 1)) (leaf 1)
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := region,
+    at := (line := 7, text := "with (alloc"),
+    message := "The leaf lives in the arena of the scope, which ends with it.",
+  ),
+)
+
+// The control of MEM.ALLOC.575: only a number leaves the arena.
+let read_inside := (
+  id := "MEM.ALLOC.578",
+  source := raw """
+    let tree := (
+      | leaf u32
+      | node (tree, tree)
+    )
+
+    let main :=
+      | () -> (
+        let a := arena 3;
+        let t := with (alloc a) (node (leaf 4, leaf 5));
+        match t with
+          | node (leaf m, _) -> m
+          | _                -> 0
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (
+    status := pass,
+    value := "4",
+    native := pass,
+  ),
+)
+
+// Two slots hold the leaves, so the node fails, and both leaves go back to a.
+let failed_inside := (
+  id := "MEM.ALLOC.579",
+  source := raw """
+    let tree := (
+      | leaf u32
+      | node (tree, tree)
+    )
+
+    let main :=
+      | () -> (
+        let a := arena 2;
+        match with attempt (with (alloc a) (node (leaf 4, leaf 5))) with
+          | ok _  -> 1
+          | err _ -> 0
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (
+    status := pass,
+    value := "0",
+    native := pass,
+  ),
+)
+
+// sample takes its slots from the provider of its caller. A call only may keep
+// what serves it, so the checker cannot tell this escape yet.
+let ambient_tree := (
+  id := "MEM.ALLOC.580",
+  source := raw """
+    let tree := (
+      | leaf u32
+      | node (tree, tree)
+    )
+
+    let sample :=
+      | () -> node (leaf 1, leaf 2)
+
+    let main :=
+      | () -> (
+        let a := arena 3;
+        let _ := with (alloc a);
+        sample ()
+      )
+    """,
+  check := (
+    status := pending,
+    verdict := reject,
+    rule := region,
+    at := (line := 13, text := "sample ()"),
+    message := "sample builds the tree in a, which ends with the sequence.",
+  ),
+)

@@ -44,11 +44,15 @@ These ways out are rejected for `region`, at the scope or the call that
 serves the box, the pattern that takes it out of a value or the result
 that leaves the local arena:
 
-- A scope gives a box that it makes as its value, alone or in an option.
+- A scope gives a box that it makes as its value, alone or in an option, or a
+  tree that a constructor built in the scope's own arena.
 - A sequence gives a value that still needs an arena owned by one of its
   locals. The arena recorded for the result must be definite and end with
   that binding. [Opening the outer box](../.x/tests/ownership/allocation/owners.lyr)
   keeps the dependency of an inner box. Returning just its number is safe.
+  A sum notes that arena beside its kind, so a
+  [tree](../.x/tests/ownership/allocation/trees.lyr) that a constructor built in
+  the arena leaves it too, alone or as the child of a node in another one.
 - A sequence gives the handler `alloc p` of such an arena, directly or through
   a local or the arms of a match. The handler keeps the arena whether or not a
   scope installs it, and [chapter 28](../.x/spec/28-computation.md#handler-values)
@@ -231,7 +235,9 @@ unsupported `region`, also in some correct programs:
   value, a text or unit, as the box that a function returns, unless its body
   requests nothing.
 - A sequence or an arm gives a value that may keep the arena of one of its names,
-  as `(let p := arena 1; build p)` does.
+  as `(let p := arena 1; build p)` does. So does a call that builds a tree under
+  `let _ := with (alloc p);`, as MEM.ALLOC.580 shows: a call only may keep what
+  serves it.
 - A write moves the box into an older cell that a later expression names
   again. That one may move the cell or overwrite the box before the arena
   ends. No place marks the end of an arena yet, so the checker cannot

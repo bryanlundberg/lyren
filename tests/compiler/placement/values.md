@@ -607,13 +607,13 @@ drops the old contents in the running call, worked out by hand. Nor does it
 read the recursion of cell_cycle.
 
 The checker leaves generic_tail, turn, growth and cycle unsupported, whose recursion
-nothing certifies, and generic_moved, region and foreign, and accepts every other
-generic program. The evaluator gives the values and logs above for generic_same, signed,
-unit, option, names, unused, unread, product, named, deep, piped, cell, plain, lent,
-field and guessed, and values for generic_braces, none, result, many, literal and loan,
-whose verdicts are the generator's own. It gives 9 for generic_owned and fails with
-`oom` for generic_failure, as the programs do. The events of both come from the rules of
-[lowering](../../../lyren/generate/lowering.md).
+nothing certifies, and generic_moved and foreign, rejects generic_region as the
+generator does and accepts every other generic program. The evaluator gives the values
+and logs above for generic_same, signed, unit, option, names, unused, unread, product,
+named, deep, piped, cell, plain, lent, field and guessed, and values for generic_braces,
+none, result, many, literal and loan, whose verdicts are the generator's own. It gives 9
+for generic_owned and fails with `oom` for generic_failure, as the programs do. The
+events of both come from the rules of [lowering](../../../lyren/generate/lowering.md).
 
 The checker accepts every closure program but six. It leaves closure_tail and
 closure_growth unsupported, whose recursion nothing certifies, closure_failure and
