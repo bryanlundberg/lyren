@@ -1,0 +1,285 @@
+// EFF.STAGE - a function that calls itself at another type. A clause of the build is one
+// more such type, see EFF.STAGE.627. Each type has an instance of its own, which is
+// compiled while the one that asks for it still is. Growing types end in a refusal, see
+// generic_widening in tests/compiler/placement/values.md.
+
+// Both clauses of the build run, each in an instance of its own: 8 + 10 + 15 + 10.
+let called_letters := (
+  id := "EFF.STAGE.629",
+  source := raw """
+    let scale : u32 -> u32 -> u32 :=
+      | k -> (| x -> x * k)
+
+    let at_five : (u32 -> u32) -> u32 :=
+      | f -> f 5
+
+    let inc : u32 -> u32 :=
+      | x -> x + 1
+
+    let repeat : u32 -> a -> (a -> u32) -> u32 :=
+      | n v g -> match n with
+        | 0 -> g v
+        | 2 -> g v + repeat (n - 1) (comptime (scale 3)) at_five
+        | _ -> g v + repeat (n - 1) (comptime (scale 2)) at_five
+
+    let main : () -> (u32, u32) :=
+      | () -> (repeat 0 (u32 7) inc, repeat 3 (u32 7) inc)
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (status := pass, value := "(8, 43)", native := pass),
+)
+
+// What stands around the inner call keeps its type and its value, though the inner one
+// has other types for the same names.
+let kept_locals := (
+  id := "EFF.STAGE.630",
+  source := raw """
+    let ends : (u32, bool, u32) -> u32 :=
+      | (x, _, z) -> x + z
+
+    let five : u8 -> u32 :=
+      | _ -> 5
+
+    let walk : u32 -> a -> (a -> u32) -> u32 :=
+      | n v g -> match n with
+        | 0 -> g v
+        | _ -> (
+          let p := (v, n);
+          let o := some v;
+          let k := n * 3;
+          let r := walk (n - 1) (k, true, k) ends;
+          let (w, m) := p;
+          let q := match o with
+            | some u -> g u
+            | none   -> 0;
+          r * 100 + g w + q + m + k
+        )
+
+    let main : () -> u32 :=
+      | () -> walk 2 (u8 7) five
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (status := pass, value := "62818", native := pass),
+)
+
+// Two functions call each other, each at types that the other one chose.
+let mutual_letters := (
+  id := "EFF.STAGE.631",
+  source := raw """
+    let of_bool : bool -> u32 :=
+      | true  -> 100
+      | false -> 10
+
+    let of_pair : (u32, u32) -> u32 :=
+      | (x, y) -> x * y
+
+    let ping : u32 -> a -> (a -> u32) -> u32 :=
+      | n v g -> match n with
+        | 0 -> g v
+        | _ -> g v + pong (n - 1) (n < 3) of_bool
+
+    let pong : u32 -> b -> (b -> u32) -> u32 :=
+      | n v g -> match n with
+        | 0 -> g v
+        | _ -> g v + ping (n - 1) (u32 7, n) of_pair
+
+    let same : u32 -> u32 :=
+      | x -> x
+
+    let main : () -> u32 :=
+      | () -> ping 5 (u32 1) same
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (status := pass, value := "163", native := pass),
+)
+
+// ping 5 goes on at true and at 7 by turns, so it comes back to an instance that is
+// still being compiled.
+let returning_letters := (
+  id := "EFF.STAGE.632",
+  source := raw """
+    let ping : u32 -> a -> u32 :=
+      | n v -> match n with
+        | 0 -> 1
+        | _ -> pong (n - 1) true + 10
+
+    let pong : u32 -> b -> u32 :=
+      | n v -> match n with
+        | 0 -> 2
+        | _ -> ping (n - 1) (u32 7) + 100
+
+    let main : () -> (u32, u32) :=
+      | () -> (ping 5 (u32 1), pong 4 (u32 0))
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (status := pass, value := "(232, 222)", native := pass),
+)
+
+// Tail calls between two instances run in constant depth, see R044.
+let exchanged_letters := (
+  id := "EFF.STAGE.633",
+  source := raw """
+    let turn : u32 -> a -> b -> u32 :=
+      | n x y -> match n with
+        | 0 -> 7
+        | _ -> turn (n - 1) y x
+
+    let main : () -> u32 :=
+      | () -> turn 100000 (u32 0) true
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (status := pass, value := "7", native := pass),
+)
+
+// A sum changes its argument, not only a bare letter.
+let widened_sum := (
+  id := "EFF.STAGE.634",
+  source := raw """
+    let tree :=
+      | a -> (
+        | leaf a
+        | pair (a, a)
+      )
+
+    let of_bool : bool -> u32 :=
+      | true  -> 10
+      | false -> 1
+
+    let same : u32 -> u32 :=
+      | x -> x
+
+    let total : tree a -> (a -> u32) -> u32 :=
+      | t g -> match t with
+        | leaf x      -> g x
+        | pair (x, y) -> g x + g y
+
+    let walk : u32 -> tree a -> (a -> u32) -> u32 :=
+      | n t g -> match n with
+        | 0 -> total t g
+        | _ -> walk (n - 1) (pair (true, n < 2)) of_bool * 100 + total t g
+
+    let main : () -> u32 :=
+      | () -> walk 3 (leaf (u32 4)) same
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (status := pass, value := "20111104", native := pass),
+)
+
+// The length of an array is an input of the instance too.
+let widened_length := (
+  id := "EFF.STAGE.635",
+  source := raw """
+    let sum : {n : nat} -> u32 -> array u32 n -> u32 :=
+      | k xs -> match k with
+        | 0 -> 3
+        | _ -> sum (k - 1) [u32 1, 2, 3] + k
+
+    let main : () -> u32 :=
+      | () -> sum 3 [u32 1]
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (status := pass, value := "9", native := pass),
+)
+
+// The inner instance owns a box, where the outer one has a word.
+let widened_owner := (
+  id := "EFF.STAGE.636",
+  source := raw """
+    let open_box : box u32 -> u32 :=
+      | b -> (
+        let box n := b;
+        n
+      )
+
+    let walk : provider -> u32 -> a -> (a -> u32) -> u32 / alloc, fail oom :=
+      | r n v g -> match n with
+        | 0 -> g v
+        | _ -> (
+          let rest := walk r (n - 1) (with (alloc r) (box n)) open_box;
+          g v * 10 + rest
+        )
+
+    let main :=
+      | () -> (
+        let r := arena 8;
+        walk r 3 (u32 7) (| x -> x)
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (status := pass, value := "121", native := pass),
+)
+
+// The innermost call fails while each of the others still holds a box.
+let failed_owner := (
+  id := "EFF.STAGE.637",
+  source := raw """
+    let walk : provider -> u32 -> a -> (a -> u32) -> u32 / alloc, fail oom, fail u32 :=
+      | r n v g -> match n with
+        | 0 -> (
+          let k := g v;
+          fail k
+        )
+        | _ -> (
+          let kept := with alloc r
+            box (n * 10);
+          let rest := walk r (n - 1) (with (alloc r) (box n)) opened;
+          let box k := kept;
+          rest + k + g v
+        )
+
+    let opened : box u32 -> u32 :=
+      | b -> (
+        let box n := b;
+        n
+      )
+
+    let same : u32 -> u32 :=
+      | x -> x
+
+    let main :=
+      | () -> (
+        let r := arena 8;
+        match with attempt (walk r 2 (u32 7) same) with
+          | ok x  -> x
+          | err _ -> 77
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (status := pass, value := "77", native := pass),
+)

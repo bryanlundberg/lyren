@@ -380,10 +380,10 @@ its value. Status 1 means it failed and already dropped what it held.
   reads the letter from its arguments, see `gives_letter_loan`. A loan of another owner
   gives none: it holds no region here, so two that the checker tells apart in `(x : a)
   (y : a)` would pass as one type. For `mut a` the [place](pointers.lyr) that the
-  argument names tells what `a` is. A call that needs a further instance of a function
-  while one of its instances is still being typed, as `grow (leaf n) (n - 1)` inside
-  `grow : a -> u32 -> u32`, is unsupported recursion at that call: its types could grow
-  without end, which nothing here bounds but limit 14. Before the arguments the type
+  argument names tells what `a` is. A call may need another instance while one is still
+  being typed, as `turn y x (n - 1)` in `turn`. It takes one that has its types. Those of
+  `grow (some x) (n - 1)` grow without end, so a thirteenth within the others is
+  unsupported recursion, unless limit 10 comes first. Before the arguments the type
   around a call tells, as `str` does in `greet (same "hey")` for `greet : str -> str`.
   [Sums](sums.md) have instances too.
 - **Function values.** Chapter 28 asks for direct application of known code

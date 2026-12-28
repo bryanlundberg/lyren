@@ -443,29 +443,35 @@ let close_row : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
     match true with
       | _ when row = 0             -> code - 1
       | _ when generation_failed g -> 0
-      | _ -> find_instance g b (code_value g code) row (unit_count g) at
+      | _ -> find_instance g b (code_value g code) row (unit_count g) 0 at
   )
 
-// Search the instances from index on. A call that needs a further instance
-// of a function while one of its instances is being typed is polymorphic
-// recursion, whose types could grow without end.
-let find_instance : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | g b value row index at -> (
+// A call in an instance may ask for another one of the same function, as in repeat
+// (n - 1) (scale 2) under repeat 3 0. Most such recursions come back to types that
+// they had before, but in grow (n - 1) (some v) the types grow without end.
+let generate_widening_limit := 12
+
+// Search the instances from index on. The call gets the one that has its row, also if
+// that is still being lowered. open counts the others of the function that are.
+let find_instance : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | g b value row index open at -> (
     let ours := match index < declared_count g with
       | true  -> declared_value g index = value
       | false -> false;
     let same := match ours with
       | false -> false
       | true  -> same_row g b row (declared_next g index) 0;
+    let around := match ours with
+      | false -> open
+      | true  -> match being_lowered g index with
+        | true  -> open + 1
+        | false -> open;
     match true with
-      | _ when index = declared_count g -> make_instance g value row at
-      | _ when same          -> index
-      | _ when opposite ours -> find_instance g b value row (index + 1) at
-      | _ when being_lowered g index ->
-        match closed_callback_swap g b row (declared_next g index) 0 with
-          | true  -> find_instance g b value row (index + 1) at
-          | false -> lacking g lacking_recursion at
-      | _                            -> find_instance g b value row (index + 1) at
+      | _ when same -> index
+      | _ when index < declared_count g ->
+        find_instance g b value row (index + 1) around at
+      | _ when open < generate_widening_limit -> make_instance g value row at
+      | _                                     -> lacking g lacking_recursion at
   )
 
 let make_instance : bytes -> u32 -> u32 -> u32 -> u32 :=

@@ -331,8 +331,8 @@ The [value programs](README.md#value-programs), output, checks and evaluation.
 | generic_none | `unwrap none true`, an option of a bool. | unsupported instance at `true` |
 | generic_result | A parameter that no argument gives a type. | unsupported instance at `a` |
 | generic_field | `tree a` at a bool. | `heap+1 heap-1`, then `value 1` |
-| generic_turn | A call of `turn` with its inputs' types exchanged, inside `turn`. | unsupported recursion at `turn` |
-| generic_growth | A call whose type grows each time. | unsupported recursion at `grow` |
+| generic_turn | A call of `turn` with its inputs' types exchanged, inside `turn`. | `value 7` |
+| generic_growth | A call at `tree u32` inside `grow` at `u32`, which is the last type. | `heap+3 heap+2 heap+1 heap-1 heap-2 heap-3`, then `value 7` |
 | generic_key | A loan of a value with two parameters, where the call around tells the first one before the argument does. | `value (3, 4)` |
 | generic_many | More than 512 instances of generic functions. | limit 14 |
 | generic_foreign | A field of a letter that is no parameter of its sum. | unsupported instance at `b` |
