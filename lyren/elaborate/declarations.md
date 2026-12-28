@@ -426,10 +426,11 @@ let lift : {f : type -> type} -> ((a -> b) -> f a -> f b) -> (a -> b) -> f a -> 
   in a list at the head. Solving the head gives each of them its type at once,
   so the [settling filter](README.md) reads no open application.
 - **Levels.** A universe (kind 84) holds zero or a rigid level parameter. Two
-  universes agree only at the same level. Instantiating a function whose
-  type contains a named universe is unsupported `generic`. A named level
-  beside a constructor, as in `{f : type u -> type u}`
-  or `{a : type u}` with an `f` in scope, is unsupported `binder`.
+  universes agree only at the same level. Instantiating a function whose type contains
+  a named universe is unsupported `generic`. A named level beside a constructor, as in
+  `{f : type u -> type u}` or `{a : type u}` with an `f` in scope, is unsupported
+  `binder`. What stands for `a` or below `f` keeps to `type 0` like
+  [any other type](#polymorphic-inputs).
 - **Other stages.** The [group filter](README.md#recursive-groups) reads a
   name in braces as a binder, and the name before `:=` as that of a parameter,
   so neither is a reference to a declaration. The
@@ -633,9 +634,8 @@ let main :=
   a `t` of type `{a : type} -> f a -> g a` the call `use t` tells the
   constructors that `use` leaves open. The same holds for a parameter such as
   `{f : type -> type}` in the type of the input.
-- **Loans in options.** In `{a : type} -> option a -> option a`, a call can
-  choose a loan or a slice for `a`. The clause takes the whole option in
-  either case. The [result](../../tests/soundness/ownership/polymorphic_option_written.lyr)
+- **Loans in options.** In `{a : type} -> option a -> option a`, a call can choose a
+  loan or a slice for `a`. The clause takes the whole option in either case. The [result](../../tests/soundness/ownership/polymorphic_option_written.lyr)
   or a [failure](../../tests/soundness/effects/polymorphic_option_raised.lyr)
   that carries the loan keeps it live. The checker allows this for each
   parameter that occurs in at least one input and only as the direct element
@@ -643,20 +643,24 @@ let main :=
   [`option a -> a -> option a`](../../tests/soundness/types/polymorphic_option_bare.lyr)
   a loan for `a` is still unsupported `region`. Later stages need a written
   type to tell that the second input lends, and a clause value can omit it.
-- **One level.** A type with a polymorphic input lives above the types that
-  `{a : type 0}` ranges over. `id use` stays unsupported `generic`. Passing
-  `type 0` itself directly for such an `a` is a type error since it lives in `type 1`.
-- **Representation.** The record of a polymorphic type, kind 57, holds the
-  function type and the newest of its parameters. To open one, each parameter
-  gets an unknown or, for an argument, a parameter that no signature has, and
-  the function type is copied around it. After an argument the checker looks
-  through all records and payloads from before it for such a parameter, which
-  costs a step for each 1,024 records.
+- **Two levels.** A type that binds a type, as `({a : type 0} -> a -> a) -> u32`, lives
+  above the types that `{b : type 0}` ranges over, and so does a record or a sum that
+  holds one. In the place of such a `b` it is a type error with the reason `high`,
+  [whether it is written or inferred](universes.lyr). Where the checker does not know the
+  level the answer is unsupported `generic`. The level of `{a : type}` is open. If the
+  body puts `a` in the place of a `{b : type 0}`, it is zero for each use of that
+  function, also for a use above it. `option t` takes any `t`.
+- **Representation.** The record of a polymorphic type, kind 57, holds the function type
+  and the newest of its parameters. To open one, each parameter gets an unknown or, for
+  an argument, a parameter that no signature has, and the function type is copied around
+  it. After an argument the checker looks through all records and payloads from before
+  it for such a parameter, which costs a step for each 1,024 records.
 - **Other stages.** The [reference evaluator](../interpret/) and
   [generator](../generate/) both run the [identity
   callback](../../tests/soundness/ownership/polymorphic_option_written_twin.lyr) at a
   truth value and a shared loan in the same clause. The evaluator still reports
-  `unsupported 3` for a slice kept in an option, as in `f (some xs[0..2])`. parameters,
-  a name that the signature has already and a named region. So is a function that takes
-  a polymorphic input over `type` where one over `type 0` is asked for, or the other way
-  round, since this checker compares no levels.
+  `unsupported 3` for a slice kept in an option, as in `f (some xs[0..2])`.
+- **Unsupported.** A level or an effect as a parameter, more than 16 parameters, a name
+  that the signature has already and a named region. So is a function that takes a
+  polymorphic input over `type` where one over `type 0` is asked for, or the other way
+  round, since nothing compares the levels of two parameters.

@@ -6,7 +6,7 @@
 // A new kind of type gets a row in universe_from. Without one nothing is known of it.
 let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
-let env.s0.mem.(bytes)
+let env.s0.mem.(bytes, get, put)
 
 // In a signature a universe is rigid. Its first word is zero or the level
 // parameter shared with other occurrences, including those in braces.
@@ -70,9 +70,10 @@ let universe_from : bytes -> u32 -> u32 -> home_level :=
     let first  := type_first  e t;
     let second := type_second e t;
     match kind with
-      | _ when low_leaf kind                 -> lives_low
-      | _ when seen e t walk                 -> lives_low
-      | _ when opposite (elaborate_step e 0) -> lives_unknown
+      | _ when low_leaf kind -> lives_low
+      | _ when is_letter e t -> letter_level e t walk
+      | _ when seen e t (walk % asks_letters) -> lives_low
+      | _ when opposite (elaborate_step e 0)  -> lives_unknown
       | 6  -> last_universe e second walk
       | 16 -> fields_universe e first walk
       | 27 -> last_universe e first walk
@@ -80,6 +81,8 @@ let universe_from : bytes -> u32 -> u32 -> home_level :=
         | 0 -> declared_universe e second walk
         | argument -> higher (earlier_universe e argument walk)
           (declared_universe e second walk)
+      // What a use gives to a parameter such as {f : type -> type}.
+      | 49 -> last_universe e second walk
       | 44 -> match second with
         | 0    -> last_universe e first walk
         | rest -> higher (earlier_universe e first walk)
@@ -96,15 +99,14 @@ let universe_from : bytes -> u32 -> u32 -> home_level :=
       | _                        -> lives_unknown
   )
 
-// Scalars, texts, vecs of the processor and the parameters of a declaration, whose
-// signature writes type 0 for them.
+// Scalars, texts and vecs of the processor.
 let low_leaf : u32 -> bool :=
   | kind -> match kind with
-    | _ when kind < type_nominal       -> true
-    | _ when kind < type_str           -> false
-    | _ when kind < type_layout_of     -> true
-    | _ when kind < type_fin           -> kind = type_alloc
-    | _ when kind < type_parameter + 1 -> true
+    | _ when kind < type_nominal   -> true
+    | _ when kind < type_str       -> false
+    | _ when kind < type_layout_of -> true
+    | _ when kind < type_fin       -> kind = type_alloc
+    | _ when kind < type_parameter -> true
     | 45 -> true
     | 50 -> true
     | 53 -> true
@@ -192,3 +194,73 @@ let payloads_universe : bytes -> u32 -> u32 -> u32 -> home_level :=
       | 0    -> own
       | next -> higher own (payloads_universe e index next walk)
   )
+
+// A parameter {b : type 0} stands for types of level zero alone, so what a use puts
+// there has to live there:
+//
+//   let same : {b : type 0} -> b -> b := | x -> x
+//
+// takes no value whose type binds a type. The unknown of each use gets a note, and what
+// it stands for has to keep to it, as for a copy in copied.lyr. The level of a parameter
+// {a : type} is open. Where a body puts it in the place of b, it is zero from then on,
+// and the uses of that function keep to it as well.
+//
+// The sort of a parameter leaves room in its byte for two marks: one for this, and one
+// for a level that the signature names, which is no zero.
+let mark_low   := 8
+
+let mark_named := 16
+
+// On top of the number of a walk that asks the letters it meets to live in level zero.
+let asks_letters := 256
+
+let owes_low : bytes -> u32 -> bool :=
+  | e t -> match type_kind e t with
+    | 11 -> has_note e t note_low
+    | 42 -> match get (e, t + 1) with
+      | 1    -> true
+      | sort -> mask_has sort mark_low
+    | _  -> false
+
+// Where a type lives that stands for this parameter or unknown, as far as that has to
+// be low.
+let keeps_low : bytes -> u32 -> u32 -> home_level :=
+  | e noted ty -> match owes_low e noted with
+    | false -> lives_low
+    | true  -> universe_from e ty (number_walk e + asks_letters)
+
+// A signature that states a level writes type 0 for its parameters itself.
+let letter_level : bytes -> u32 -> u32 -> home_level :=
+  | e t walk -> match type_kind e t with
+    | _ when asks_letters < walk -> brought_low e t
+    | 42 -> lives_low
+    | _  -> lives_unknown
+
+// Ask a parameter or an unknown to live in level zero from now on. Nobody would see the
+// mark of a parameter that no declaration keeps.
+let brought_low : bytes -> u32 -> home_level :=
+  | e t -> match true with
+    | _ when owes_low e t -> lives_low
+    | _ when type_kind e t = type_meta -> (
+      let _ := add_note e t note_low;
+      lives_low
+    )
+    | _ when is_no_type e t -> lives_low
+    | _ when mask_has (get (e, t + 1)) mark_named -> lives_above
+    | _ when opened_for_all e t            -> lives_unknown
+    | _ when has_note e t note_hidden      -> lives_unknown
+    | _ when opposite (elaborate_step e 0) -> lives_unknown
+    | _ -> (
+      let _ := put (e, t + 1, get (e, t + 1) + mark_low);
+      match follow_links e (load_word e copy_links) t with
+        | true  -> lives_low
+        | false -> lives_unknown
+    )
+
+// Whether a parameter is a level, an index or a usage, which are no types.
+let is_no_type : bytes -> u32 -> bool :=
+  | e parameter -> match parameter_sort e parameter with
+    | 2 -> true
+    | 4 -> true
+    | 5 -> true
+    | _ -> false

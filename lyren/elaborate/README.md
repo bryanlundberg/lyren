@@ -478,7 +478,8 @@ may stand for it. The marks behind them are those of `lacks`. The letter pairs k
 operation without its types, so with `+` the message asks for them without spelling
 them. `no_dictionary` and `two_dictionaries` give the type of the dictionary that a call
 leaves out, `same_dictionary` that of a second canonical one, and `foreign_dictionary`
-that of one in a module that does not own it.
+that of one in a module that does not own it. `high` gives a type that stands in the
+place of a `{b : type 0}` and lives above it.
 
 Two loans whose regions differ are spelled alike, so their types would say nothing.
 `apart` gives the names of the region that is wanted and of the one that was found, and
