@@ -344,7 +344,7 @@ See [stage trees](../tests/inference/pipelines/stages.lyr),
 
 - `()` is unit. A type may also name it by the prelude word `unit`, as in `unit -> nat`, which is the type `()`. The word names no value. `(x)` groups. `(x, y)` is a positional product. In labeled products the field assignment binds a component. A trailing comma can mark a singleton field.
 - `(e; f)` is `(let () := e; f)`. It evaluates e, which has type `()`, and evaluates f only on normal completion. The result is f's result. `(e; f;)` appends unit. Any other type before the semicolon is an error. `(let _ := e; f)` discards such a value on purpose, which still incurs its effects and destruction obligations. The checker of the next dialect takes any type there for now. On lines of their own the steps [need no signs](03-syntax.md#layout-of-sequences).
-- Ordinary application, operands and explicitly supplied fields evaluate once, left to right. Rearranging physical fields never changes the order of effects. A semicolon after a match sequences outside it. Group a multi-step arm as `(log x; use x)`. Group an inner match when another arm could belong to either match.
+- Ordinary application, operands and the components of a product evaluate once, left to right. A spread is a component, so it reads all fields that it gives [where it stands](#labels-spread-and-assignment). Rearranging physical fields never changes the order of effects. A semicolon after a match sequences outside it. Group a multi-step arm as `(log x; use x)`. Group an inner match when another arm could belong to either match.
 - Evaluate a match subject once. Try arms in source order. Test a pattern before its guard. Only a successful guard commits moves and selects its body. A failed extractor proceeds to the next arm. Require an exhaustive set of alternatives after refinement. Guarded clauses alone do not cover an input without a coverage argument. An impossible indexed constructor needs an impossibility justification.
 - Use guarded clauses and matches for conditionals. There is no dedicated `if`/`else` form. [Guards](06-guards.md) permit pure computation and shared inspection. Trace guard entry in the evaluator for R146.
 
@@ -401,7 +401,15 @@ Write both sides even when they have the same spelling. In expressions
 These rules supersede the draft call, reordering and shorthand examples
 R158, R160, R161 and R165 wherever they conflict.
 
-A leading `..` at a component spreads a value. Positional spread preserves order. Named spread retains labels and order. Check the resulting sequence after resolving overrides. An override replaces its original slot. Allow one explicit override, require resolution of competing sources and preserve unused owned fields in the source where partial moves are legal. Spread cannot expose hidden representation. Recompute dependent implicit fields from the replacement. A spread field already present is not a missing default.
+A leading `..` at a component spreads a value. Positional spread preserves order. Named spread retains labels and order. Check the resulting sequence after resolving overrides. An override replaces its original slot, and still runs where the source has it. Allow one explicit override, require resolution of competing sources and preserve unused owned fields in the source where partial moves are legal. Spread cannot expose hidden representation. Recompute dependent implicit fields from the replacement. A spread field already present is not a missing default.
+
+A spread reads the fields that it gives at its own place in the source. It never
+reads a field that an override replaces. For `p := (x := 1, y := 2, z := 3)`,
+`(..p, y := (p.z := 9; 7))` is `(x := 1, y := 7, z := 3)`. A field that does not
+copy moves at the spread, so an override after it can no longer use that field.
+It may use the field that it replaces, which stays in `p`. A loan that the
+spread takes along is alive while the override runs, so the override cannot
+write to what it lends.
 
 [Field updates](26-destruction.md#field-updates) select writable places.
 The order of separate writes is independent of declaration order.

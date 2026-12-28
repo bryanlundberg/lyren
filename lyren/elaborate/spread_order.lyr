@@ -1,0 +1,196 @@
+// The components of a product run in the order of the source, chapter 02, and a spread
+// reads all that it gives where it stands. What replaces a component takes its place in
+// front of later ones, so the pass binds those first if that runs something:
+//
+//   (..p, y := e)      is      (let c := p.z; (x := p.x, y := e, z := c))
+//
+// where p has x, y and z. So e finds an owner that stood in p.z moved, and a write to
+// p.z in it comes too late for the product. Nothing reads p.y.
+//
+// A component in front of the last spread that is read early may run something, too.
+// Then each one up to that spread is bound, in the order of the source, but for numbers
+// and texts, which nothing changes.
+//
+// The name of a component of a spread is a part of the source from the dots on, and that
+// of another one is the component itself, as y := e. No name spells either.
+//
+// The call of a record takes its product as it is written, so point (..p, y := e) becomes
+// (let c := p.z; point (x := p.x, y := e, z := c)).
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes, put)
+
+// The components of product stand in their places, and a fact marks those of a spread.
+let read_in_order : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b s product dots -> (
+    let part  := first_child b product;
+    let limit := latest_read b part 0 0;
+    match true with
+      | _ when limit = 0 -> 0
+      | _ when tight b (node_count b part 0 * 4 + 2) dots -> 0
+      | _ -> (
+        let start := node_start b product;
+        let end   := node_end   b product;
+        let made  := copy_node b product;
+        let group := new_node b tree_group 40 start end;
+        let _     := store_word s spread_dots dots;
+        let _     := store_word s spread_end (dots + 2);
+        let all   := runs_before b part limit;
+        let _     := bind_reads b s part 0 limit all (product + 12) group;
+        let _     := store_word b (made + 16) 0;
+        let _     := measure_node b made;
+        let _     := hold b group made;
+        let _     := put (b, product, tree_sequence);
+        let _     := put (b, product + 1, 0);
+        store_word s spread_made product
+      )
+  )
+
+// Where the last spread stands of which a component comes after one that runs later, or
+// zero. runs is where the last component stands that runs something. A product with a
+// component without a label is an error of its own.
+let latest_read : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b part runs limit -> match true with
+    | _ when part = 0 -> limit
+    | _ when opposite (node_kind b part = tree_assignment) -> 0
+    | _ -> (
+      let start := node_start b part;
+      let reads := match true with
+        | _ when opposite (node_fact b part = component_spread) -> limit
+        | _ when start < runs -> match limit < start with
+          | true  -> start
+          | false -> limit
+        | _                   -> limit;
+      latest_read b (next_sibling b part) (run_later b part runs) reads
+    )
+
+// Where the last component stands that runs something, now that part is behind.
+let run_later : bytes -> u32 -> u32 -> u32 :=
+  | b part runs -> match true with
+    | _ when node_fact b part = component_spread     -> runs
+    | _ when runs_nothing b (component_value b part) -> runs
+    | _                                              -> node_start b part
+
+let component_value : bytes -> u32 -> u32 :=
+  | b part -> next_sibling b (first_child b part)
+
+let runs_before : bytes -> u32 -> u32 -> bool :=
+  | b part limit -> match true with
+    | _ when part = 0 -> false
+    | _ when node_fact b part = component_spread     ->
+      runs_before b (next_sibling b part) limit
+    | _ when opposite (node_start b part < limit)    -> false
+    | _ when runs_nothing b (component_value b part) ->
+      runs_before b (next_sibling b part) limit
+    | _                                              -> true
+
+// Bind the components that stand between from and limit in the source, the first ones
+// first. slot leads to the next binding, and the group with the product comes last.
+let bind_reads :
+  bytes -> bytes -> u32 -> u32 -> u32 -> bool -> u32 -> u32 -> u32 :=
+  | b s part from limit all slot group -> (
+    let start := next_start b part from (limit + 1);
+    match start < limit + 1 with
+      | false -> store_word b slot group
+      | true  -> (
+        let last := bind_at b s part start 0 all slot;
+        bind_reads b s part (start + 1) limit all last group
+      )
+  )
+
+let next_start : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b part from least -> (
+    let start := node_start b part;
+    match true with
+      | _ when part = 0      -> least
+      | _ when start < from  -> next_start b (next_sibling b part) from least
+      | _ when start < least -> next_start b (next_sibling b part) from start
+      | _                    -> next_start b (next_sibling b part) from least
+  )
+
+// Bind the components that stand at start and have to be, see latest_read for runs.
+let bind_at : bytes -> bytes -> u32 -> u32 -> u32 -> bool -> u32 -> u32 :=
+  | b s part start runs all slot -> match part with
+    | 0 -> slot
+    | _ -> (
+      let last := match true with
+        | _ when opposite (node_start b part = start) -> slot
+        | _ when node_fact b part = component_spread  -> match true with
+          | _ when all          -> bind_field b s part slot
+          | _ when start < runs -> bind_field b s part slot
+          | _                   -> slot
+        | _ when opposite all -> slot
+        | _ when is_literal b (component_value b part) -> slot
+        | _ -> bind_component b part start (node_end b part) slot;
+      bind_at b s (next_sibling b part) start (run_later b part runs) all last
+    )
+
+let is_literal : bytes -> u32 -> bool :=
+  | b value -> match node_kind b value with
+    | 2 -> true
+    | 3 -> true
+    | _ -> false
+
+let bind_field : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b s part slot -> (
+    let end := load_word s spread_end + 1;
+    let _   := store_word s spread_end end;
+    bind_component b part (load_word s spread_dots) end slot
+  )
+
+// The component gets the name from start to end for its value.
+let bind_component : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b part start end slot -> (
+    let value   := component_value b part;
+    let binding := bind_operand b start end value 0;
+    let name    := new_node b tree_name 1 start end;
+    let _       := store_word b (first_child b part + 16) name;
+    let _       := store_word b slot binding;
+    binding + 16
+  )
+
+// The bindings of a product that is the one argument of a declaration go around the call.
+// The group behind them becomes the call, and the node of the call the group.
+let call_behind : bytes -> bytes -> u32 -> u32 :=
+  | b s call -> (
+    let head     := first_child b call;
+    let argument := match node_kind b call = tree_apply with
+      | true  -> sole_argument b (next_sibling b head)
+      | false -> 0;
+    let bound := match argument with
+      | 0 -> 0
+      | _ -> first_child b argument;
+    match true with
+      | _ when bound = 0 -> 0
+      | _ when opposite (bound = load_word s spread_made) -> 0
+      | _ when opposite (names_declaration b s head)      -> 0
+      | _ -> (
+        let made := last_sibling b (first_child b bound);
+        let _    := hold b argument (first_child b made);
+        let _    := store_word b made (load_word b call);
+        let _    := store_word b (made + 4) (node_start b call);
+        let _    := store_word b (made + 8) (node_end   b call);
+        let _    := hold b made head;
+        let _    := measure_node b bound;
+        let _    := put (b, call, tree_group);
+        let _    := put (b, call + 1, 40);
+        let _    := put (b, call + 3, 0);
+        let _    := hold b call bound;
+        0
+      )
+  )
+
+let sole_argument : bytes -> u32 -> u32 :=
+  | b argument -> match next_sibling b argument with
+    | 0 -> argument
+    | _ -> 0
+
+let names_declaration : bytes -> bytes -> u32 -> bool :=
+  | b s head -> match node_kind b head = tree_name with
+    | false -> false
+    | true  -> (
+      let source := binder_of b s head;
+      match load_word s spread_how with
+        | 0 -> 0 < source
+        | _ -> false
+    )

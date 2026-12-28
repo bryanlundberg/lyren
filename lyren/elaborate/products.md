@@ -125,10 +125,19 @@ the generator read a product without a spread:
 | --- | --- |
 | `(..p, y := e)` with `p := (x := 1, y := 2)` | `(x := p.x, y := e)` |
 | `point (..p, y := e)` with a `p` of the record `point` | `point (x := p.x, y := e)` |
-| `(..p, 0)` with `p := (2, 1)` | `(let (a, b) := p; (a, b, 0))` with names that no source spells |
+| `(..p, x := e)` with the same `p` | `(let b := p.y; (x := e, y := b))` |
+| `point (..p, x := e)` | `(let b := p.y; point (x := e, y := b))` |
+| `(..p, 0)` with `p := (2, 1)` | `(let (a, b) := p; (a, b, 0))` |
+
+No source spells `a` and `b`, the names that the filter gives.
 
 - A component after the spread replaces the one of its label in its place, so nothing
   reads or moves that field of `p`.
+- All components run in the order of the source, and a spread reads its fields where it
+  stands. So the fields of `p` behind the place of `e` are read before `e` runs, see
+  [spread_order.lyr](spread_order.lyr). An owner among them has moved, and `e` cannot
+  use it any more. If `e` is a name, a path, a number or a text, nothing runs and the
+  product stays as in the first two rows.
 - Two spreads with one label are an error at the second, unless a component after both
   has that label. So are two components that replace one label, one that stands out of
   the order of the labels and one that stands before the spread of its label.
