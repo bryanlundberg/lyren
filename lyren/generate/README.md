@@ -69,7 +69,7 @@ output and a verdict. These files follow.
 | | [tuples.lyr](tuples.lyr) lowers `(e, f)` and an arm that takes every value of a product, and writes the helper that prints one. [owners.lyr](owners.lyr) drops and takes apart those that [own something](owners.md). |
 | | [records.lyr](records.lyr) constructs a record and reads its fields, and [field_moves.lyr](field_moves.lyr) moves one out of a local. |
 | | [room.lyr](room.lyr) writes the places in the [machine](program.md) that the size of its memory decides. |
-| | [sealed.lyr](sealed.lyr) makes the constructor clauses of `new t with` a function and calls it. [clause_groups.lyr](clause_groups.lyr) makes the same match of a declaration's clauses that only guards choose among, each of one input `(p : t)` with the same `t`. |
+| | [sealed.lyr](sealed.lyr) makes the constructor clauses of `new t with` a function and calls it. [clause_groups.lyr](clause_groups.lyr) makes the same match of a declaration's clauses that only guards choose among, each of one input `(p : t)` with the same `t` or of one tuple `(p : t, q : u)` with the same types. |
 | | [built.lyr](built.lyr) makes a function of a constructor that is a value, as `round` in `ap round 7`. |
 | | [options.lyr](options.lyr) lowers `some e` and `none`, finds the type of a `none` and prints an option or a result. |
 | | [results.lyr](results.lyr) lowers `ok e` and `err e` of a [result](results.md). [holders.lyr](holders.lyr) drops and takes apart [options and results with owners](holders.md). |
@@ -611,8 +611,9 @@ handler's input as in `let x := with h;`, a written type of a
 local provider, as in `let p : provider := arena 3;`, inputs of handler type, a value
 of `layout t`, constructor clauses that take values of several types, as in
 `new u32 with | (n : u8) -> 1 | (n : u32) -> n`,
-several clauses without a pattern but for those of one input `(p : t)` with one `t`,
-see [clause_groups.lyr](clause_groups.lyr), what [function values](lowering.md) and
+several clauses without a pattern but for those of one input `(p : t)` or one tuple
+`(p : t, q : u)` whose types agree, see [clause_groups.lyr](clause_groups.lyr), what
+[function values](lowering.md) and
 [their places](stored.md#not-yet) lack, what [products with owners](owners.md#not-yet)
 lack, a field whose type only its initializer tells,
 what [tasks and joins](lowering.md) lack, a constructor or a prelude word as a
