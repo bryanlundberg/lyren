@@ -31,6 +31,11 @@ Each component of a [returned product](../.x/tests/ownership/sharing/contents.ly
 does the same, even inside another product or a consuming argument such as
 `box (x, y)`. The label in `x := y` names a field. A call in a component
 still follows its input, so `(arc.downgrade x, y)` lends `x` and moves `y`.
+
+Each [match arm and nested clause](../.x/tests/ownership/owners/repeats.lyr)
+has its own result. In `match take with | b when b -> h | _ -> handle 2`
+the first arm moves `h` to the caller. If the guard fails, the clause
+keeps `h` and drops it when the clause value goes out of scope.
 In a [nested future](../.x/tests/ownership/sharing/joins.lyr)
 the inner body determines which expression returns the owner. The outer
 body still determines which local names are in scope.

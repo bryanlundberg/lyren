@@ -295,3 +295,101 @@ let kept_after_return := (
     native := pass,
   ),
 )
+
+// Only the first call of choose gives h to read. On the second call the
+// guard fails and choose drops the handle that the clause still owns.
+let returned_arm := (
+  id := "MEM.OWN.375",
+  source := raw """
+    let handle := new u32
+
+    let read : handle -> u32 :=
+      | (handle n) -> n
+
+    let choose : bool -> u32 :=
+      | flag -> (
+        let h    := handle 5;
+        let held :=
+          | (take : bool) -> match take with
+            | b when b -> h
+            | _        -> handle 2;
+        read (held flag)
+      )
+
+    let main :=
+      | () -> (choose true, choose false)
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (
+    status := pass,
+    value := "(5, 2)",
+    drops := ("read", "read", "choose"),
+    destroys := ("handle", "handle", "handle"),
+    native := pass,
+  ),
+)
+
+// Even a call that takes the other arm uses up the clause.
+let arm_twice := (
+  id := "MEM.OWN.376",
+  source := raw """
+    let handle := new u32
+
+    let read : handle -> u32 :=
+      | (handle n) -> n
+
+    let main :=
+      | () -> (
+        let h    := handle 5;
+        let held :=
+          | (take : bool) -> match take with
+            | b when b -> h
+            | _        -> handle 2;
+        read (held false) + read (held true)
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := use_after_move,
+    at := (line := 13, text := "held true"),
+    message := "One arm gives away h, so held can run only once.",
+  ),
+)
+
+// The outer clause passes h to the inner one, which returns it to read.
+let returned_clause := (
+  id := "MEM.OWN.377",
+  source := raw """
+    let handle := new u32
+
+    let read : handle -> u32 :=
+      | (handle n) -> n
+
+    let main :=
+      | () -> (
+        let h    := handle 5;
+        let held :=
+          | () -> (| () -> h);
+        let run := held ();
+        read (run ())
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (
+    status := pass,
+    value := "5",
+    drops := ("read",),
+    destroys := ("handle",),
+    native := pass,
+  ),
+)

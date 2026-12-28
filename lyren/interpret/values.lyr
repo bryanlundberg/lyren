@@ -431,12 +431,10 @@ let use_here : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
     | _ when k = 0    -> 0
     | _               -> position_use b v head (k - 1) node
 
-// The use of the name among the nodes from at on, joined to the use seen
-// so far. Each level of nesting takes one native frame, and the siblings
-// none. When head is an application's head, each argument may be in
-// parentheses, and one in braces is a type, which has no position. A
-// pattern, kind 14, uses nothing unless it spells the name. In x.y the select is the head. After let of the
-// name itself the siblings mean that local.
+// Join the uses from at on to those seen so far. Siblings share a native frame.
+// Arguments may be in parentheses. A type in braces has no position. In x.y
+// the select is the head. A pattern (14) uses nothing unless it spells the
+// name. After let of the name itself the siblings mean that local.
 let use_walk :
   bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | b v at name node body head k depth seen -> (
@@ -474,16 +472,20 @@ let use_walk :
         element_use b v place name node (depth + 1)
       | _ when starts_part b name place -> joined_use (part_use b v place head k node)
         (use_indices b v place name node depth)
-      | _ when node_kind b place = tree_apply    ->
+      | _ when node_kind b place = tree_apply ->
         call_use b v inner name node (depth + 1)
       // A consuming input takes the product as a whole, as in box (x, y).
       // Only its returned components move. A loan still goes through use_here.
-      | _ when node_kind b place = tree_tuple    -> (
+      | _ when node_kind b place = tree_tuple -> (
         let result := match use_here b v head k node with
           | 2 -> place
           | _ -> body;
         use_walk b v inner name node result 0 0 (depth + 1) 1
       )
+      // Each match arm or nested clause (13) has its own result. Walk its
+      // pattern and guard in the same scope, outside that result.
+      | _ when node_kind b place = 13 ->
+        use_walk b v inner name node (clause_body b place) 0 0 (depth + 1) 1
       | _ when node_kind b place = tree_select   ->
         use_walk b v inner name node body place 0 (depth + 1) 1
       | _ when node_kind b place = tree_sequence ->
