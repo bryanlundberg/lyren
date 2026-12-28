@@ -58,6 +58,15 @@ for the numbers that it learns last. It says whether everything fits before it w
 first byte, so a refusal stands alone. The tables take 5 MiB, for which it asks only behind
 a `2`.
 
+During the walk, [wire.lyr](wire.lyr) gives each distinct 32-bit word one
+row. Constants at a regular spacing can land in just a few initial slots.
+On a collision the search moves from `s` to `5 * s + d` modulo 32,768,
+with an odd `d` from the word's hash. One move changes the slot by an odd
+number. Doubling a run of `n` moves multiplies the displacement by
+`1 + 5^n`, which is 2 modulo 4. So the search returns after 32,768 moves
+but not after half as many. It visits every slot, and at most 16,384
+are occupied. Only the key in the row decides equality.
+
 Once the last body is written, the [tables](wire_tables.lyr) can use the
 space of the [record index](room.lyr). Already ordered keys need no work
 after one scan. For fewer than 256 entries a heap avoids the setup of

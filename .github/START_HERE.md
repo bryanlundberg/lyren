@@ -254,6 +254,9 @@ checks the four kinds of entry and the inputs of calls with unknown results.
 The sweep records the range of callers waiting for each result in the space
 of the segment counts. [`waiting`](../tests/compiler/coda/lift/programs/waiting.lyr)
 needs callers both above and below the function that returns.
+The [constant search](../coda/lift/wire.lyr) uses an odd increment per
+key. [Four colliding words](../tests/compiler/coda/lift/programs/collisions.lyr)
+exercise the wrap from the last slot to the first and repeated lookups.
 After the last body, the [Wire v2 tables](../coda/lift/wire_tables.lyr)
 borrow that space for four stable passes over large tables.
 [`byte_keys`](../tests/compiler/coda/lift/programs/byte_keys.lyr) checks

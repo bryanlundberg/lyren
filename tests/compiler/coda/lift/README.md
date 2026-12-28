@@ -38,6 +38,14 @@ The larger words exercise all four bytes of the
 Compare the binary module with conversion from JSON to catch an ordering
 error even when the sum stays the same.
 
+[collisions.lyr](programs/collisions.lyr) adds the same four words twice.
+Their zigzag keys times 2654435761 modulo 2^32 are `0xfffe0002`,
+`0xfffe4002`, `0xfffe8002` and `0xfffec002`. Each starts in slot 32767
+with increment 5, so the [search](../../../../coda/lift/wire.lyr) wraps
+to 0 and continues at 5 and 30. The reverse order finds the same rows.
+The sum modulo 2^32 is 3234527880, which leaves 12 modulo 26 and gives
+ASCII 77. Conversion from JSON checks the rows even if the sum agrees.
+
 [joined.lyr](programs/joined.lyr) has two sums that become an `and`,
 [multiplied.lyr](programs/multiplied.lyr) one product that becomes a `mul` of 64 bits, and
 [powers.lyr](programs/powers.lyr) one power of two that becomes a `shl`. All have others
