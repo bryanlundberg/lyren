@@ -117,6 +117,7 @@ the steps of `compile`.
 | [numerals](modules/numerals.json) | Literals of floats and large words on either side of an operation and a comparison, around a loop and as an answer, numbers that agree in one half, and more of them than [x86-64](../../../../coda/arch/x64/README.md#large-literals) keeps for a function |
 | [scalars](modules/scalars.json) | Floats at the boundary of an export for C, beside words, without an action |
 | [weighed](modules/weighed.json) | More words than there are registers. A loop reads two of them in each turn, and four blocks behind it read each of the others once |
+| [weights_reset](modules/weights_reset.json) | Two functions keep eight words across a call. A different word is returned twice in each function. |
 | [exit_weight](modules/exit_weight.json) | One word more than AArch64 has registers for. An early-return exit between the loop header and its back-edge reads one word four times, while the loop body reads the rest twice; only the exit-only word goes to a slot |
 | [lightest](modules/lightest.json) | One word more than AArch64 has registers for, which has fewer uses than each of the others. So it is the one that goes to a slot |
 | [restored](modules/restored.json) | One to seven values that live across a call which can trap, and a recursion that keeps one |

@@ -28,7 +28,7 @@ let {pub} of : bytes -> u32 -> u32 :=
 
 // How many loops begin at block k of the order, how many end there, and the earliest block
 // in the order that k can reach through a back-edge (or `reached` if none). needs.lyr had
-// its ways in the first two cells; debts.lyr expects the third to stay 0 afterwards.
+// its ways in the first two cells. debts.lyr expects the third to stay 0 afterwards.
 let begins : u32 -> u32 :=
   | k -> tables.block k + 2
 
@@ -38,14 +38,23 @@ let ends : u32 -> u32 :=
 let earliest : u32 -> u32 :=
   | k -> tables.block k + 6
 
-let {pub} function : bytes -> u32 -> u32 :=
-  | b reached -> (
-    let count := cells.load b places.value_count;
-    let _     := cells.clear b (row 0) (row count);
-    let _     := forget b 0 reached;
-    let _     := loops b reached reached;
-    blocks b reached 0 0
-  )
+// Only a choice between a register and a slot reads weights. Until the
+// first such choice the two loop counts of block zero hold the address
+// of the function. A function starts in places.code, so zero is free.
+let {pub} begin : bytes -> u32 -> u32 :=
+  | b at -> cells.store4 b (begins 0) at
+
+let {pub} ensure : bytes -> u32 :=
+  | b -> match cells.load4 b (begins 0) with
+    | 0  -> 0
+    | at -> (
+      let reached := flow.order b 0;
+      let count   := code.blocks b at |> cells.load b;
+      let _       := forget b 0 reached;
+      let _       := loops b reached reached;
+      let _       := blocks b reached count 0 0;
+      cells.store4 b (begins 0) 0
+    )
 
 let forget : bytes -> u32 -> u32 -> u32 :=
   | b k reached -> match k with
@@ -90,8 +99,12 @@ let back : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
 let count_one : bytes -> u32 -> u32 :=
   | b cell -> cells.load b cell + 1 |> cells.store b cell
 
-let blocks : bytes -> u32 -> u32 -> u32 -> u32 :=
-  | b reached k around -> match k with
+// A definition precedes every use in visit order. Give the whole block
+// its initial weights before adding uses. Its values are consecutive in
+// block number order, which can differ from visit order and includes
+// unreachable blocks.
+let blocks : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b reached count k around -> match k with
     | _ when k = reached -> 0
     | _ -> (
       let n     := flow.nth b reached k;
@@ -103,16 +116,18 @@ let blocks : bytes -> u32 -> u32 -> u32 -> u32 :=
         | _                -> weight_at depth;
       let list := flow.start b n;
       let v    := flow.first_value b n;
-      let next := v + cells.load b list;
+      let next := match n with
+        | _ when n + 1 = count -> cells.load b places.value_count
+        | _                    -> flow.first_value b (n + 1);
       let last := flow.ending b n;
       let _    := defined b more v next;
-      let _    := body b more (code.after_list b list) last next;
+      let _    := body b more (code.after_list b list) last;
       let (from, stop) := operands.at_end b last;
       let _ := used b more from stop;
       let _ := through b more last;
       let (way, left) := code.first_edge b last;
       let _ := edges b more way left;
-      blocks b reached (k + 1) (depth - cells.load b (ends k))
+      blocks b reached count (k + 1) (depth - cells.load b (ends k))
     )
 
 let weight_at : u32 -> u32 :=
@@ -123,16 +138,14 @@ let weight_at : u32 -> u32 :=
     | 3 -> 27
     | _ -> 81
 
-let body : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | b more at stop v -> match at with
+let body : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b more at stop -> match at with
     | _ when at = stop -> 0
     | _ -> (
       let (from, end) := operands.of b at;
-      let _    := used b more from end;
-      let _    := through b more at;
-      let next := v + code.defined b at;
-      let _    := defined b more v next;
-      body b more end stop next
+      let _ := used b more from end;
+      let _ := through b more at;
+      body b more end stop
     )
 
 let through : bytes -> u32 -> u32 -> u32 :=
@@ -157,12 +170,14 @@ let used : bytes -> u32 -> u32 -> u32 -> u32 :=
       used b more (at + 2) stop
     )
 
+// A weight fits in sixteen bits. Fill two adjacent cells with one store.
 let defined : bytes -> u32 -> u32 -> u32 -> u32 :=
-  | b more v stop -> match v with
-    | _ when v = stop -> 0
+  | b more v stop -> match stop - v with
+    | 0 -> 0
+    | 1 -> cells.store b (row v) more
     | _ -> (
-      let _ := add b more v;
-      defined b more (v + 1) stop
+      let _ := put4 (b, row v, more * 65537);
+      defined b more (v + 2) stop
     )
 
 let add : bytes -> u32 -> u32 -> u32 :=

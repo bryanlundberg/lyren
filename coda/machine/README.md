@@ -92,14 +92,18 @@ The allocator is quick. It gives each value one spot, and no code moves it to an
    operand comes before these if the operand ends there, and so does that of the second one if
    the two can change sides. If they cannot, any other free register is better than the second
    one, since that has to wait until the first operand is in its place.
-5. If all of these are taken, [weights.lyr](weights.lyr) says how many instructions use
-   each value, where one in a loop counts three times (blocks between a loop header and its
-   back-edge that cannot reach any edge back to or before themselves, such as early exits or
-   traps, count as outside the loop). Each value has a weight for each
-   instruction of its life then. The value takes the register of the one that has the least,
-   if that is less than its own. That one gets a slot instead, for its whole life: a slot
-   that nothing has had before, so it is free in all earlier places as well. If there is no
-   such value or slot, the new one gets a slot.
+5. The first search for a register to take from another value asks
+   [weights.lyr](weights.lyr) to count definitions and uses for the function.
+   Until then the loop counts of block zero hold the function's address.
+   In visit order each block can give all its values their initial weight
+   before any use adds to it. Each loop multiplies the weight by three up
+   to 81. Blocks between a loop header and its back edge that cannot reach
+   any edge back to or before themselves count as outside the loop.
+   Divide the weight by the estimated lifetime in instructions. The new
+   value can take the register of the one with the lowest weight per
+   instruction if that is less than its own. The displaced value needs a
+   slot for its whole life, so the allocator picks one that has never been
+   used. If there is no such value or slot, the new one gets a slot.
 
 A long loop reads many values from outside once or twice, and they keep their registers all
 the time. What it makes itself often has fewer uses, but only needs a register for a moment.

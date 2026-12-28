@@ -19,9 +19,15 @@ give different inputs, and [full](../graph/modules/full.json) returns its
 NAME | MODULE | ANSWER
 ```
 
-"; " stands between the lines of the answer. A change of the choice changes
-these lines. Look at the new ones: a value should have the register that it
-arrives in or goes to, and only `slots`, `lightest_stays`, `loops_weigh` and `exit_not_weighed` have values in slots.
+"; " stands between the lines of the answer. When a line changes, check whether
+a value gets the register that it arrives in or goes to. Only `slots`,
+`lightest_stays`, `loops_weigh`, `exit_not_weighed` and `fresh_weights` use slots.
+
+In [weights_reset](../graph/modules/weights_reset.json), eight words live across
+a call and seven registers can keep them. Each word has one definition and
+one use. Returning a word twice raises its weight from two to three. In `left`
+this saves value 0 and sends 1 to the stack. In `right` it saves 1 and sends 0
+to the stack. The intervening function `idle` needs no weights.
 
 ## Wrong allocators
 
