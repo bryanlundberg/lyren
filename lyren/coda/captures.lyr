@@ -144,15 +144,32 @@ let cl_mark_list : bytes -> u32 -> u32 -> u32 :=
       cl_mark_list b (next_sibling b node) scope
     )
 
-// Storing an array inline copies the elements. A writer or a returned loan
-// would need the original place instead.
+// An environment keeps the address of a cell, but the contents of any other place that
+// a value holds in the frame. Then neither side sees what the other writes there later.
 let cl_can_hold : bytes -> bytes -> u32 -> u32 -> u32 -> bool :=
   | e f last ty at -> (
-    let t := resolve e ty;
+    let t    := resolve e ty;
+    let kind := type_kind e t;
+    let (_, _, places) := fr_owned_stats e t at;
     match true with
-      | _ when coda_type_hands_on e t at             -> true
-      | _ when opposite (type_kind e t = type_array) -> false
-      | _ when mask_has (effect_bits (type_effects e last)) effect_state -> false
-      | _ when fr_ty_carries_borrow e f (type_second e last) 0           -> false
-      | _ -> closed_index (index_of e t)
+      | _ when kind = type_cell  -> true
+      | _ when kind = type_array -> match true with
+        | _ when opposite (copies_as_read e t)          -> false
+        | _ when opposite (closed_index (index_of e t)) -> false
+        | _                                             -> cl_takes_copy e f last
+      | _ when opposite (coda_type_hands_on e t at) -> false
+      | _ when places = 0 -> true
+      | _                 -> cl_takes_copy e f last
+  )
+
+// Whether a function cannot tell a copy of a place from the place: it surely neither
+// writes nor reads a cell, which are both state, and its result lends nothing. A letter
+// in its effects may stand for state.
+let cl_takes_copy : bytes -> bytes -> u32 -> bool :=
+  | e f last -> (
+    let effects := type_effects e last;
+    match true with
+      | _ when mask_has (effect_bits effects) effect_state -> false
+      | _ when 0 < names_of effects -> false
+      | _ -> opposite (fr_ty_carries_borrow e f (type_second e last) 0)
   )

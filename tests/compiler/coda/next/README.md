@@ -371,7 +371,8 @@ Suite 75 tests [`next_coda`](../../../../lyren/coda/README.md) end-to-end.
    and are called after another function has used the frame.
 5. Every module in [refusals.txt](refusals.txt), in
    [partial_refusals.txt](partial_refusals.txt), which has some of partial
-   applications, and in [counter_refusals.txt](counter_refusals.txt) is accepted by
+   applications, in [closure_refusals.txt](closure_refusals.txt), whose closures would
+   lose a write in a copy, and in [counter_refusals.txt](counter_refusals.txt) is accepted by
    `lsp_settle` and refused cleanly by `next_coda` with exit 1 and the expected
    verdict and source offset. In `callback_width` the last input is a `u128`. It is a
    leaf for [frame planning](../../../../lyren/coda/ref_plan.lyr) but too
