@@ -48,16 +48,21 @@ body of `let x :=` and runs the target.
 [declarations](program_preamble.lyr) is the `fuzz_program` tool, the
 generator of `native`. It draws programs that own boxes: three steps of six
 statements, run in a loop. The statements make, give back, lend, change and
-consume boxes through functions, closures, record fields, partial and
-over-application, pipes, tail calls, options, results, tuples, records with
-defaults, arrays, sums, cells and `mut` places. Some move a box in one arm of a
-match only, and some fail inside `attempt` while they hold one. Log lines show
-the order in which the two sides ran.
+consume boxes through functions, closures, closures in record fields, partial
+and over-application, pipes, tail calls, options, results, tuples, arrays,
+sums, cells and `mut` places. Records with defaults hold numbers. Some
+statements move a box in one arm of a match only, and some fail inside
+`attempt` while they hold one. Log lines show the order in which the two sides
+ran.
 
 Each statement is drawn from what its step can reach, so that the checker
-accepts it, and from a seed of its own. Closures that capture a box, closures
-whose type has `alloc` or `fail`, and returned closures that capture are not
-drawn, since `next_coda` does not take them.
+accepts it, and from a seed of its own. Some forms are not drawn:
+
+- An operand is an atom: the turn, a small number or an earlier result.
+- No owner outlives its step.
+- A box holds a `u32` only, and no record owns a box.
+- `next_coda` does not take closures that capture a box, closures whose type
+  has `alloc` or `fail`, or returned closures that capture.
 
 ## Native programs
 
@@ -71,16 +76,20 @@ The program has two pages of memory. Two things make a wrong drop visible:
 
 - Behind each statement it makes two new boxes and mixes both into its result,
   so a block that was given back twice gives a wrong number.
-- `main` holds five arrays of 16 KiB in boxes while the loop runs, so there is
-  room for less than one lost box of each of its 900 turns, and a lost box ends
-  the run with `oom`. The evaluator has no such limit, and its limit on steps
-  allows about a thousand turns.
+- `main` holds arrays in boxes while the loop runs: five of 16 KiB and one each
+  of 8, 2 and 1 KiB. About 300 bytes of the heap are left, so a box that is
+  lost in one turn of six ends a run of 300 turns with `oom`. The evaluator has
+  no such limit.
+
+The evaluator has to give a value: a drawn program catches all that it can fail
+with but `oom`, so another end of an accepted program is a failure by itself.
+The native program gets 5 seconds of processor time.
 
 A failing program is made smaller first: each statement that it fails without
-is left out, and it runs three turns if that is enough. Both answers of the
-smaller program go to stderr with its source. The report also counts the
-programs that `lyr check` refuses and those that a side does not take, so that
-a target that skips everything is noticed:
+in the same way is left out, and it runs three turns if that is enough. Its
+source and both answers go to stderr. The report also counts the programs that
+`lyr check` refuses and those that a side does not take, so that a target that
+skips everything is noticed:
 
 ```text
 $ lyr fuzz native --runs 64
@@ -105,7 +114,7 @@ Each target filter is the one `lyr` uses, installed beside it.
 | `lsp_parse` | exits 0 with an `LTI4` tree image | exits nonzero with one `L` line, `L<reason>@<offset>` |
 | `lsp_check` | the parse passes, and `lsp_check` and `lsp_settle` exit 0 with one verdict line | the parse stops at a limit |
 | `fmt_next` | exits 0, and the layout lays out to itself | exits nonzero with one line that starts with the name of the limit, such as `Depth` |
-| `native` | both sides give the same status and stdout | the evaluator or `lyr check` ends with status 3 |
+| `native` | the evaluator gives a value, and the native program gives the same stdout and status | the evaluator or `lyr check` ends with status 3 |
 
 Anything else fails: a trap without its line, a signal, a second line,
 an image without its tag, or a layout that moves when formatted again.
