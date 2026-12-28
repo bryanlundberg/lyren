@@ -45,17 +45,28 @@ only a suggestion. So no unit is accepted because of one, and `elaborate_whole` 
 sure of that behind the last declaration. The checks that the settling filter would make
 are dropped from the input on, since a type in them may be a suggestion too.
 
-One input waits for no type, though. A signature-free function of one clause and one
-input whose body tells nothing of its type, as `let same := | x -> x`, takes any type
-there, and [chapter 10](../.x/spec/10-elaboration.md#which-names-can-be-omitted) infers
-`a -> a` from the body. So the unknown becomes a type parameter, as the letter of
-`| (x : a) : a -> x` does, and each use instantiates it: `(same true, same (u32 3))` is
-`(true, 3)`. What the body asked of the unknown goes to the parameter: `| x -> (x, x)`
-copies, so by [copied.lyr](copied.lyr) no use may put an owner there. A local function
-takes a parameter of its own the same way, see [local_types.lyr](local_types.lyr), but
-not yet where it copies the input, since no use of a local sees that note. An input that
-a call borrows still needs a written type for now, and so does a second input, see
-[INF.NAME.053–069](../.x/tests/inference/names/inferred.lyr).
+A signature-free function of one clause whose inputs are names waits for no type,
+though. It takes any type where its body leaves its type open, and
+[chapter 10](../.x/spec/10-elaboration.md#which-names-can-be-omitted) infers the type
+from the body: `let same := | x -> x` is `a -> a`, `let swap := | x y -> (y, x)` is
+`a -> b -> (b, a)` and `let apply := | f x -> f x` is `(a -> b) -> a -> b`. So each
+unknown of the type becomes a type parameter in [letters.lyr](letters.lyr), as a letter
+of `| (x : a) : a -> x` does, and each use instantiates them:
+`(same true, same (u32 3))` is `(true, 3)`. A parameter has the name of the input that it
+is the type of, or else of the input that gives it in the end, as `f` gives what `apply`
+gives, or else of the first input whose type holds it. So
+`let compose := | f g x -> f (g x)` is `(g -> f) -> (x -> g) -> x -> f`.
+
+What the body asked of an unknown goes to its parameter: `| x -> (x, x)` copies, so by
+[copied.lyr](copied.lyr) no use may put an owner there, and while the body is read
+[calls.lyr](calls.lyr) counts an unknown as a parameter already. An input that is a
+function has no effects, as in `(a -> b) -> a -> b`, so `apply` takes no function that
+logs. Write `(a -> b / e) -> a -> b / e` for one that does. A local function takes
+parameters of its own the same way, see [local_types.lyr](local_types.lyr), but not yet
+where it copies an input, since no use of a local sees that note. A number whose type a
+use may tell and a first input that a call borrows still need a written type for now, see
+[INF.NAME.053–072](../.x/tests/inference/names/inferred.lyr) and
+[INF.NAME.073–082](../.x/tests/inference/names/functions.lyr).
 
 | Use of the input | Suggested type |
 | --- | --- |

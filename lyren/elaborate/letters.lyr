@@ -1,0 +1,144 @@
+// The type parameters that a signature-free function takes for what its body leaves
+// open, see awaited.md. awaited.lyr asks for them at the end of a declaration and
+// local_types.lyr at the end of a local.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes)
+
+// A signature-free function of one clause, as one of
+//
+//   let same  := | x -> x
+//   let first := | x y -> x
+//   let apply := | f x -> f x
+//
+// takes any types where its body leaves its type open, and chapter 10 infers a -> a,
+// a -> b -> a and (a -> b) -> a -> b. So each unknown of the type found becomes a type
+// parameter, as a letter in | (x : a) : a -> x makes one, and each use gives it a type
+// of its own. What the body asked of an unknown goes to its parameter: | x -> (x, x)
+// asks that it copies, see copied.lyr, and while the body was read an unknown counted
+// as a parameter already, see calls.lyr. A number still waits, since a use may tell
+// its type, and so does a first input that a call borrows. True where the type has its
+// parameters.
+let give_letters : bytes -> bytes -> u32 -> u32 -> bool :=
+  | b e value found -> (
+    let clause  := first_child b (unwrapped   b value);
+    let first   := first_child b (first_child b clause);
+    let general := match true with
+      | _ when 0 < next_sibling b clause               -> false
+      | _ when 0 < load_word e untold_reads            -> false
+      | _ when opposite (named_inputs b e first found) -> false
+      | _ when holds_numeral e found -> false
+      | _                            -> name_letters b e first found;
+    let _ := match general with
+      | true  -> clear_words e untold_at (untold_checks + 4)
+      | false -> 0;
+    general
+  )
+
+// Whether each input from this one on is a name, which a parameter can take. The
+// arrows of the type found bound the walk, as they do the ones below.
+let named_inputs : bytes -> bytes -> u32 -> u32 -> bool :=
+  | b e input ty -> (
+    let t := resolve e ty;
+    match true with
+      | _ when input = 0 -> true
+      | _ when opposite (type_kind e t = type_arrow) -> false
+      | _ when opposite (node_kind b (input_place b input) = tree_name) -> false
+      | _ -> named_inputs b e (next_sibling b input) (type_second e t)
+  )
+
+// Whether a part of a type is a number whose type a use may still tell. The check comes
+// before any parameter, so a refusal names the type of an input as it was.
+let holds_numeral : bytes -> u32 -> bool :=
+  | e ty -> (
+    let t    := resolve e ty;
+    let kind := type_kind e t;
+    match true with
+      | _ when t = 0               -> false
+      | _ when kind = type_numeral -> true
+      | _ when opposite (holds_part kind) -> false
+      | _ when opposite (branch e 0)      -> false
+      | _ when ascended e (holds_numeral e (type_first e t)) -> true
+      | _ when holds_second kind -> holds_numeral e (type_second e t)
+      | _                        -> false
+  )
+
+// A parameter has the name of an input, so a type shows where it comes from: first of
+// the input that it is the type of, then of the input that gives it in the end, as f in
+// apply, and then of the first input whose type holds it. So compose := | f g x ->
+// f (g x) takes (g -> f) -> (x -> g) -> x -> f, and twice := | f x -> f (f x) takes
+// (x -> x) -> x -> x.
+let name_letters : bytes -> bytes -> u32 -> u32 -> bool :=
+  | b e first found -> match true with
+    | _ when opposite (whole_letters b e first found)  -> false
+    | _ when opposite (result_letters b e first found) -> false
+    | _ -> part_letters b e first first found
+
+// Give each input whose type is an unknown a parameter of its own name.
+let whole_letters : bytes -> bytes -> u32 -> u32 -> bool :=
+  | b e input ty -> (
+    let t := resolve e ty;
+    match true with
+      | _ when input = 0 -> true
+      | _ when opposite (type_kind e t = type_arrow) -> false
+      | _ -> match letter_for b e input (type_first e t) with
+        | false -> false
+        | true  -> whole_letters b e (next_sibling b input) (type_second e t)
+  )
+
+// Then each input that is a function names what it gives once it has all its inputs,
+// see final_result in loan_types.lyr.
+let result_letters : bytes -> bytes -> u32 -> u32 -> bool :=
+  | b e input ty -> (
+    let t := resolve e ty;
+    match true with
+      | _ when input = 0 -> true
+      | _ when opposite (type_kind e t = type_arrow) -> false
+      | _ -> (
+        let domain := resolve e (type_first e t);
+        let given  := match type_kind e domain = type_arrow with
+          | true  -> letter_for b e input (final_result e domain)
+          | false -> true;
+        match given with
+          | false -> false
+          | true  -> result_letters b e (next_sibling b input) (type_second e t)
+      )
+  )
+
+// Last each unknown left in the type of an input, and in what the function gives, which
+// takes the name of the first input.
+let part_letters : bytes -> bytes -> u32 -> u32 -> u32 -> bool :=
+  | b e first input ty -> (
+    let t := resolve e ty;
+    match true with
+      | _ when input = 0 -> letters_in b e first t
+      | _ when opposite (type_kind e t = type_arrow) -> false
+      | _ when letters_in b e input (type_first e t) ->
+        part_letters b e first (next_sibling b input) (type_second e t)
+      | _                                            -> false
+  )
+
+// Each unknown in a type becomes a parameter with the name of the input.
+let letters_in : bytes -> bytes -> u32 -> u32 -> bool :=
+  | b e input ty -> (
+    let t    := resolve e ty;
+    let kind := type_kind e t;
+    match true with
+      | _ when t = 0            -> true
+      | _ when kind = type_meta -> letter_for b e input t
+      | _ when opposite (holds_part kind) -> true
+      | _ when opposite (branch e 0)      -> false
+      | _ when opposite (ascended e (letters_in b e input (type_first e t))) -> false
+      | _ when holds_second kind -> letters_in b e input (type_second e t)
+      | _                        -> true
+  )
+
+// An unknown type becomes a parameter named after the input. Another type stays.
+let letter_for : bytes -> bytes -> u32 -> u32 -> bool :=
+  | b e input ty -> (
+    let t    := resolve e ty;
+    let name := input_place b input;
+    match type_kind e t = type_meta with
+      | true  -> unify e t (introduce e name sort_type (node_start b name))
+      | false -> true
+  )
