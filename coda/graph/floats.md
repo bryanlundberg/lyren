@@ -77,18 +77,32 @@ transition, and so more [steps](README.md#run-a-module):
 
 ## In the passes
 
-The passes compute nothing with floats and use no law for them. x + 0 is not x for -0, x - x
-is not 0 for an infinity, and another order of a sum rounds elsewhere.
+An operation keeps its rounding point. Adding zero can change the sign of
+zero, subtracting a value from itself can give a NaN and another order of a
+sum can round elsewhere.
 
 | Pass | With floats |
 | --- | --- |
-| `fold` | Leaves each operation, also on literals |
+| `fold` | [Doubles](#twice-a-float) by addition when one factor is exactly 2 |
 | `share` | Keeps the first of two operations with the same operands in the same order, and the same types |
 | `dead` | Drops an operation that nothing uses, but not `to_u` and `to_s`, which may trap |
 | `charges` | Joins no charges over a `to_u` or `to_s` |
 | `hoist` | Moves invariant float operations except `to_u` and `to_s` |
 
 All others move or copy a float as they do a word.
+
+### Twice a float
+
+For either width, `x × 2`, `2 × x` and `x + x` round the same exact result
+once. This includes subnormal results and overflow. Both operations keep the
+sign of zero and of infinity and produce the same canonical NaN for any NaN.
+They take the same two interpreter steps.
+
+[Fold](fold.lyr) recognises the bits of positive 2, including the zero low
+word for `f64`. The writer names the other value twice. Its definition runs
+once. The next pass waits for the new code so [share](share.lyr) can see
+equal sums and [dead](dead.lyr) can drop a literal with no other use.
+See [twice](../../tests/compiler/coda/graph/modules/twice.coda).
 
 ### A number computed once per loop
 

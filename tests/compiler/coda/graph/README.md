@@ -139,6 +139,7 @@ the steps of `compile`.
 | [imports](modules/imports.coda) | An import of each origin, with each type at the boundary |
 | [floats](modules/floats.coda) | Each [operation on floats](../../../../coda/graph/floats.md) with each type. The bits of a NaN through memory, an edge and a call, a sum over a loop, and endless loops of the operations that take long |
 | [numerals](modules/numerals.coda) | Literals of floats and large words on either side of an operation and a comparison, around a loop and as an answer, numbers that agree in one half, and more of them than [x86-64](../../../../coda/arch/x64/README.md#large-literals) keeps for a function |
+| [twice](modules/twice.coda), [twice_less](modules/twice_less.coda) | Doubling a float with 2 on either side, with its bits in a word and with the next larger number or a negative factor that must stay |
 | [scalars](modules/scalars.coda) | Floats at the boundary of an export for C, beside words, without an action |
 | [weighed](modules/weighed.coda) | More words than there are registers. A loop reads two of them in each turn, and four blocks behind it read each of the others once |
 | [weights_reset](modules/weights_reset.coda) | Two functions keep eight words across a call. A different word is returned twice in each function. |
