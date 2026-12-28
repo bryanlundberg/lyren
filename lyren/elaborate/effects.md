@@ -113,8 +113,14 @@ What the [checker](README.md) asks of effect rows, handlers and failures.
   signature. `attempt` is a value too: `let h := attempt;` installs nothing, and
   `with h (e)` handles every failure of `e`, as does a handler that a call gives,
   while a failure of that call stays outside, see
-  [EFF.HANDLE.180–190](../.x/tests/effects/handlers/values.lyr). `attempt e` as a
-  value is unsupported. A function takes `e` as its last input, see
+  [EFF.HANDLE.180–190](../.x/tests/effects/handlers/values.lyr). So is `attempt e`,
+  whose type keeps `e` and is spelled `attempt e`: `with h (e)` takes the failures of
+  that type alone, every other one leaves the scope, and two such handlers are of one
+  type where their types `e` unify, see
+  [EFF.HANDLE.222–238](../.x/tests/effects/handlers/selected.lyr). A public binding
+  whose handler takes a private type exposes it. A generic function that gives
+  `attempt a` is unsupported where a call would fix `a`. A function takes `e` as its
+  last input, see
   [handlers of a program](handlers.md). A known value that is no handler, as `u32 3` in
   `with (u32 3) (e)`, is a type error at it. An `alloc p` scope has the
   type and effects of `e`, see storage. An `attempt` scope gives

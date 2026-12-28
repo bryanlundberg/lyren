@@ -358,20 +358,43 @@ let synth_scope : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
       | _ when named = word_scope   -> tasks_within b e node written expected
       | 11 -> unsupported e missing_expression at
       | 32 -> storage_within b e found written how at
-      | 86 -> attempt_within b e handler body how expected at
+      | 86 -> value_within b e found handler body how expected at
       | _  -> reject_rule e rule_type (node_start b handler)
   )
 
 // The handler attempt as a value, chapter 28: making, binding or passing it installs
-// nothing, and with h (body) installs it as with attempt (body) does, so that it takes
-// every failure of the body. It holds nothing, so it copies. Its kind is its own: a char,
-// type_char, is no handler, and a handler no char.
+// nothing, and with h (body) installs it as with attempt (body) does. Its first word
+// holds the type e of attempt e, which takes the failures of that type alone, or zero
+// for attempt, which takes every failure. It holds nothing, so it copies. Its kind is
+// its own: a char, type_char, is no handler, and a handler no char.
 let type_attempt := 86
 
-// Whether a call is attempt e, the handler of the failures of one type. No type holds
-// such a handler yet, so attempt e is unsupported as a value.
+// Whether a call is attempt e, the handler of the failures of one type.
 let selects_failure : bytes -> bytes -> u32 -> bool :=
   | b e head -> prelude_head b e (unwrapped b head) word_attempt
+
+// attempt e as a value, as in let h := attempt u32;. Its type keeps the type that
+// type_of_tree gives for e, whose failures failure_of names. A tree that is no type has
+// its verdict already.
+let attempt_value : bytes -> bytes -> u32 -> u32 :=
+  | b e node -> (
+    let chosen := attempted_type b node;
+    let at     := node_start b node;
+    match chosen with
+      | 0 -> unsupported e missing_type_form at
+      | _ -> match type_of_tree b e chosen with
+        | 0      -> 0
+        | picked -> new_type e type_attempt picked 0 0 at
+  )
+
+// Two handlers attempt are of one type where both take every failure, or both take
+// those of types that unify.
+let attempts_agree : bytes -> u32 -> u32 -> bool :=
+  | e left right -> match true with
+    | _ when left + right = 0 -> true
+    | _ when left = 0         -> false
+    | _ when right = 0        -> false
+    | _                       -> unify e left right
 
 // The prelude word of the handler that a scope names, or zero for any other
 // expression.
@@ -414,6 +437,25 @@ let attempt_within : bytes -> bytes -> u32 -> protected -> u32 -> u32 -> u32 -> 
     let caught := match chosen with
       | 0 -> effect_fail
       | _ -> type_of_tree b e chosen |> failure_of;
+    catching b e caught handler body how expected at
+  )
+
+// with h (body) for a value h of type_attempt, which takes the failures of the type in
+// its first word, or every failure.
+let value_within :
+  bytes -> bytes -> u32 -> u32 -> protected -> u32 -> u32 -> u32 -> u32 :=
+  | b e found handler body how expected at -> (
+    let picked := type_first e found;
+    let caught := match picked with
+      | 0 -> effect_fail
+      | _ -> failure_of picked;
+    catching b e caught handler body how expected at
+  )
+
+// The scope of a handler attempt that takes the failures that caught names.
+let catching :
+  bytes -> bytes -> u32 -> u32 -> protected -> u32 -> u32 -> u32 -> u32 :=
+  | b e caught handler body how expected at -> (
     let wanted := resolve e expected;
     let result := match wanted with
       | 0 -> false

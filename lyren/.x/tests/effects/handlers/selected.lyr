@@ -1,0 +1,462 @@
+// EFF.HANDLE - 28, Handler values: attempt e is a value whose type keeps the type e of
+// the failures that it takes. with h (body) takes those failures of the body alone, as
+// with attempt e (body) does, and every other one leaves the scope. Two such handlers
+// are of one type where their types e unify, and attempt, which takes every failure,
+// is of another. The handler expression runs before the handler exists, so its own
+// failures leave too. The evaluator and the generator make no handler of a type yet,
+// so a run that makes one stays pending. EFF.HANDLE.191 in values.lyr is the first.
+
+let other_failure := (
+  id := "EFF.HANDLE.222",
+  source := raw """
+    let risky : bool -> u32 / fail bool :=
+      | true  -> fail true
+      | false -> 1
+
+    let main : () -> u32 :=
+      | () -> (
+        let h := attempt u32;
+        match with h (risky true) with
+          | ok n  -> n
+          | err e -> e + 10
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := effect,
+    at := (line := 5, text := ": () -> u32"),
+    message := "h takes fail u32, and fail bool leaves main.",
+  ),
+)
+
+let one_of_two := (
+  id := "EFF.HANDLE.223",
+  source := raw """
+    let risky : u32 -> u32 / (fail u32, fail bool) :=
+      | 0 -> fail 7
+      | 1 -> fail true
+      | n -> n
+
+    let main : () -> u32 :=
+      | () -> (
+        let h := attempt u32;
+        match with h (risky 0) with
+          | ok n  -> n
+          | err e -> e + 10
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := effect,
+    at := (line := 6, text := ": () -> u32"),
+    message := "h takes fail u32, and fail bool leaves main.",
+  ),
+)
+
+// The control of EFF.HANDLE.223: main says that fail bool leaves it.
+let passes_on := (
+  id := "EFF.HANDLE.224",
+  source := raw """
+    let risky : u32 -> u32 / (fail u32, fail bool) :=
+      | 0 -> fail 7
+      | 1 -> fail true
+      | n -> n
+
+    let main : () -> u32 / fail bool :=
+      | () -> (
+        let h := attempt u32;
+        match with h (risky 0) with
+          | ok n  -> n
+          | err e -> e + 10
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (
+    status := pending,
+    value := "17",
+    native := pending,
+  ),
+)
+
+// k takes no fail u32, so it passes 7 on to h.
+let nested_selectors := (
+  id := "EFF.HANDLE.225",
+  source := raw """
+    let risky : u32 -> u32 / (fail u32, fail bool) :=
+      | 0 -> fail 7
+      | 1 -> fail true
+      | n -> n
+
+    let main : () -> u32 :=
+      | () -> (
+        let h := attempt u32;
+        let k := attempt bool;
+        match with h (with k (risky 0)) with
+          | ok (ok  n) -> n
+          | ok (err _) -> 1
+          | err e      -> e + 10
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (
+    status := pending,
+    value := "17",
+    native := pending,
+  ),
+)
+
+let arms_differ := (
+  id := "EFF.HANDLE.226",
+  source := raw """
+    let risky : bool -> u32 / fail u32 :=
+      | true  -> fail 7
+      | false -> 1
+
+    let wide : u32 -> bool :=
+      | n -> n > 2
+
+    let main : () -> u32 :=
+      | () -> (
+        let h := match wide 3 with
+          | true  -> attempt u32
+          | false -> attempt bool;
+        match with h (risky true) with
+          | ok n  -> n
+          | err e -> e + 10
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := type_mismatch,
+    at := (line := 12, text := "attempt bool"),
+    message := "attempt bool is no attempt u32.",
+  ),
+)
+
+let every_and_one := (
+  id := "EFF.HANDLE.227",
+  source := raw """
+    let risky : bool -> u32 / fail u32 :=
+      | true  -> fail 7
+      | false -> 1
+
+    let wide : u32 -> bool :=
+      | n -> n > 2
+
+    let main : () -> u32 :=
+      | () -> (
+        let h := match wide 3 with
+          | true  -> attempt u32
+          | false -> attempt;
+        match with h (risky true) with
+          | ok n  -> n
+          | err e -> e + 10
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := type_mismatch,
+    at := (line := 12, text := "attempt"),
+    message := "attempt takes every failure, and attempt u32 those of u32.",
+  ),
+)
+
+// The control of EFF.HANDLE.226: both arms make attempt u32, and k copies h.
+let same_selector := (
+  id := "EFF.HANDLE.228",
+  source := raw """
+    let risky : bool -> u32 / fail u32 :=
+      | true  -> fail 7
+      | false -> 1
+
+    let wide : u32 -> bool :=
+      | n -> n > 2
+
+    let main : () -> u32 :=
+      | () -> (
+        let h := match wide 3 with
+          | true  -> attempt u32
+          | false -> attempt u32;
+        let k     := h;
+        let first := match with h (risky true) with
+          | ok n  -> n
+          | err e -> e + 10;
+        let second := match with k (risky false) with
+          | ok n  -> n
+          | err e -> e + 10;
+        first + second
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (
+    status := pending,
+    value := "18",
+    native := pending,
+  ),
+)
+
+// let _ := with h protects the rest of the sequence.
+let rest_of_sequence := (
+  id := "EFF.HANDLE.229",
+  source := raw """
+    let risky : bool -> u32 / fail u32 :=
+      | true  -> fail 7
+      | false -> 1
+
+    let main : () -> result u32 u32 :=
+      | () -> (
+        let h := attempt u32;
+        let _ := with h;
+        risky true
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (
+    status := pending,
+    value := "err 7",
+    native := pending,
+  ),
+)
+
+let rest_other := (
+  id := "EFF.HANDLE.230",
+  source := raw """
+    let risky : bool -> u32 / fail u32 :=
+      | true  -> fail 7
+      | false -> 1
+
+    let main : () -> result u32 bool :=
+      | () -> (
+        let h := attempt bool;
+        let _ := with h;
+        risky true
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := effect,
+    at := (line := 5, text := ": () -> result u32 bool"),
+    message := "h takes fail bool, and fail u32 leaves main.",
+  ),
+)
+
+let given_by_call := (
+  id := "EFF.HANDLE.231",
+  source := raw """
+    let risky : bool -> u32 / fail u32 :=
+      | true  -> fail 7
+      | false -> 1
+
+    let catcher :=
+      | () -> attempt u32
+
+    let main : () -> u32 :=
+      | () -> match with (catcher ()) (risky true) with
+        | ok n  -> n
+        | err e -> e + 10
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (
+    status := pending,
+    value := "17",
+    native := pending,
+  ),
+)
+
+// catcher true fails before any handler exists, so the handler that it would give
+// takes nothing of it.
+let handler_fails_first := (
+  id := "EFF.HANDLE.232",
+  source := raw """
+    let risky : bool -> u32 / fail u32 :=
+      | true  -> fail 7
+      | false -> 1
+
+    let catcher :=
+      | (stop : bool) -> match stop with
+        | true  -> fail 3
+        | false -> attempt u32
+
+    let main : () -> u32 :=
+      | () -> match with (catcher true) (risky false) with
+        | ok n  -> n
+        | err e -> e + 10
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := effect,
+    at := (line := 10, text := ": () -> u32"),
+    message := "The failure of catcher true leaves main.",
+  ),
+)
+
+// The control of EFF.HANDLE.232: the failure leaves pick, skips its body and reaches
+// the attempt of main. The evaluator runs it, since no handler of a type is made.
+let handler_fails_outside := (
+  id := "EFF.HANDLE.233",
+  source := raw """
+    let risky : bool -> u32 / fail u32 :=
+      | true  -> fail 7
+      | false -> 1
+
+    let catcher :=
+      | (stop : bool) -> match stop with
+        | true  -> fail 3
+        | false -> attempt u32
+
+    let pick : bool -> u32 / fail u32 :=
+      | stop -> match with (catcher stop) (risky false) with
+        | ok n  -> n
+        | err e -> e + 10
+
+    let main : () -> u32 :=
+      | () -> match with attempt (pick true) with
+        | ok n  -> n
+        | err e -> e + 100
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (
+    status := pass,
+    value := "103",
+    native := pending,
+  ),
+)
+
+// Chapter 18: whoever sees expose has to see hidden, whose failures its handler takes,
+// as LIB.MOD.047 has for a value.
+let private_selector := (
+  id := "EFF.HANDLE.234",
+  source := raw """
+    let hidden := new u16
+
+    let {pub} expose :=
+      | () -> attempt hidden
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := private_name,
+    at := (line := 3, text := "expose"),
+    message := "The inferred type names hidden, which is private.",
+  ),
+)
+
+// The control of EFF.HANDLE.234: shown is public.
+let public_selector := (
+  id := "EFF.HANDLE.235",
+  source := raw """
+    let {pub} shown := new u16
+
+    let {pub} expose :=
+      | () -> attempt shown
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+)
+
+let spelled_inside := (
+  id := "EFF.HANDLE.236",
+  source := raw """
+    let target :=
+      | () -> some (attempt (option u32))
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    context := "",
+    verdict := accept,
+    inferred := "() -> option (attempt (option u32))",
+  ),
+)
+
+// A handler of a type is no char, as EFF.HANDLE.221 has for attempt.
+let attempt_of_char := (
+  id := "EFF.HANDLE.237",
+  source := raw """
+    let main : () -> u32 :=
+      | () -> (
+        let c : char := attempt u32;
+        3
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := type_mismatch,
+    at := (line := 3, text := "attempt u32"),
+    message := "attempt u32 is a handler, not a char.",
+  ),
+)
+
+// Pending: catcher n should give attempt u32. The type that catcher keeps does not take
+// the type of n in place of a yet, so the checker leaves the effects of the scope
+// unsupported.
+let generic_selector := (
+  id := "EFF.HANDLE.238",
+  source := raw """
+    let risky : bool -> u32 / fail u32 :=
+      | true  -> fail 7
+      | false -> 1
+
+    let catcher :=
+      | (x : a) -> attempt a
+
+    let main : () -> u32 :=
+      | () -> (
+        let n : u32 := 3;
+        match with (catcher n) (risky true) with
+          | ok k  -> k
+          | err e -> e + 10
+      )
+    """,
+  check := (
+    status := pending,
+    verdict := accept,
+  ),
+  execute := (
+    status := pending,
+    value := "17",
+    native := pending,
+  ),
+)
