@@ -4,6 +4,30 @@ let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
 let env.s0.mem.(bytes, get)
 
+// A value binder is outside the generic scheme. Its third word stays below
+// every type address until subst_index_type supplies that particular value.
+let rigid_index := 2
+
+let new_rigid_index : bytes -> u32 -> u32 -> u32 :=
+  | e name at -> new_type e (type_parameter + sort_index * 256) name 0 rigid_index at
+
+// Compare binders before unification can let a bound index escape into
+// an outer unknown through either the domain or the result.
+// An annotated clause has its own domain, but its result can already
+// refer to the signature's binder through the clause goal.
+let arrow_inputs_agree : bytes -> u32 -> u32 -> bool :=
+  | e left right -> (
+    let a := dependent_input e left;
+    let b := dependent_input e right;
+    match true with
+      | _ when a = b -> inputs_agree e left right
+      | _ when a = 0 -> false
+      | _ when b = 0 -> match type_uses_param e (type_second e right) a with
+        | true  -> inputs_agree e left right
+        | false -> false
+      | _            -> 0 < unsupported e missing_binder_type nowhere
+  )
+
 // The sort_index parameter of a stable immutable nat local, or zero.
 let local_index : bytes -> bytes -> u32 -> u32 :=
   | b e node -> match node_kind b node = tree_name with
@@ -30,7 +54,7 @@ let note_nat_local : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
       | _ when elaborate_failed e -> 0
       | _ when 0 < state          -> 0
       | _ when integer_form e ty = integer_exact -> (
-        let param := new_type e (type_parameter + sort_index * 256) name 0 0 at;
+        let param := new_rigid_index e name at;
         set_local_index e index param
       )
       | _                                        -> 0
@@ -45,8 +69,8 @@ let named_nat_input : bytes -> bytes -> u32 -> u32 -> u32 :=
       | false -> bind_input b e name ty
       | true  -> (
         let at    := node_start b name;
-        let param := new_type e (type_parameter + sort_index * 256) name 0 0 at;
-        let dom   := new_named_nat e param at;
+        let param := new_rigid_index e name  at;
+        let dom   := new_named_nat   e param at;
         let index := push_binding b e name dom;
         let _     := open_binding e index;
         let _     := set_local_index e index param;
@@ -62,8 +86,8 @@ let named_nat_domain : bytes -> bytes -> u32 -> u32 -> (u32, u32) :=
       | false -> (domain, push_binding b e name domain + 1)
       | true  -> (
         let at    := node_start b name;
-        let param := new_type e (type_parameter + sort_index * 256) name 0 0 at;
-        let dom   := new_named_nat e param at;
+        let param := new_rigid_index e name  at;
+        let dom   := new_named_nat   e param at;
         let index := push_binding b e name dom;
         let _     := set_local_index e index param;
         (dom, index + 1)
@@ -81,7 +105,7 @@ let expression_index : bytes -> bytes -> u32 -> u32 :=
     match node_kind b node with
       | 1 when 0 < local_index b e node -> index_at e (local_index b e node)
       | 2 when closed_numeral b node    -> digits_of b node
-      | _ -> record_index (new_type e (type_parameter + sort_index * 256) 0 0 0 at)
+      | _                               -> record_index (new_rigid_index e 0 at)
   )
 
 let closed_numeral : bytes -> u32 -> bool :=
@@ -105,14 +129,16 @@ let subst_index_type : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
       made
     )
 
-// Substitute an argument into the codomain of a dependent arrow (k : nat) -> R.
-let apply_dependent : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
-  | b e arrow argument at -> (
-    let param := dependent_nat_param e (type_first e arrow);
-    let body  := type_second e arrow;
-    match param with
-      | 0 -> body
-      | _ -> subst_index_type e body param (expression_index b e argument) at
+// Substitute one value for every occurrence, including both ends of a path.
+let applied_arrow : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b e arrow argument head -> (
+    let body := pass_arrow b e arrow head;
+    match dependent_input e arrow with
+      | 0     -> body
+      | param -> (
+        let index := expression_index b e argument;
+        subst_index_type e body param index (node_start b head)
+      )
   )
 
 // Whether a product component x : nat is referenced by a later component, making
