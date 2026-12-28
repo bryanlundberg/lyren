@@ -17,8 +17,8 @@ let tokens_random : bytes -> bytes -> u32 -> u32 -> u32 :=
       let _      := syntax_reset b length;
       let _      := lex_tokens b 0 length;
       let _      := match length with
-        | _ when syntax_failed b             -> check_fail "random" "limit failure"
-        | _ when tokens_ordered b 0 0 length -> 0
+        | _ when syntax_failed b -> check_fail "random" "limit failure"
+        | _ when tokens_ordered b 0 0 length false -> 0
         | _ -> check_fail "random" "token table out of order";
       tokens_random b alphabet (count - 1) next
     )
@@ -42,49 +42,74 @@ let tokens_draw : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
       tokens_draw b alphabet (i + 1) length next
     )
 
+// What lies between two tokens: trivia alone, a byte that no trivia has, or trivia
+// up to a comment that is still open where the next token starts.
+let trivia_gap := (
+  | gap_closed
+  | gap_broken
+  | gap_open
+)
+
 // Each token starts where the trivia after the one before it ends and
 // spans at least one byte, until the end token, kind 0. Every string
 // token, kind 3, is well-formed UTF-8, and so is every character literal,
-// kind 29, which also starts and ends with a single quote.
-let tokens_ordered : bytes -> u32 -> u32 -> u32 -> bool :=
-  | b i previous n -> match i with
+// kind 29, which also starts and ends with a single quote. Only an error
+// token, kind 4, may stand in a comment, which then reads on after it.
+let tokens_ordered : bytes -> u32 -> u32 -> u32 -> bool -> bool :=
+  | b i previous n commented -> match i with
     | _ when i = token_count b -> false
     | _ -> (
       let start := token_start b i;
       let end   := token_end   b i;
+      let gap   := match commented with
+        | true  -> tokens_comment b previous start
+        | false -> tokens_trivia  b previous start;
+      let (fits, open) := match gap with
+        | gap_broken -> (false, false)
+        | gap_closed -> (true,  false)
+        | gap_open   -> (true,  true);
       match token_kind b i with
         | _ when start < previous -> false
-        | _ when opposite (tokens_trivia b previous start) -> false
+        | _ when opposite fits    -> false
         | 0 -> tokens_last b i n
         | _ when end < start + 1 -> false
         | 3 when opposite (tokens_formed b start end)  -> false
         | 29 when opposite (tokens_quoted b start end) -> false
-        | _                                            -> tokens_ordered b (i + 1) end n
+        | 4           -> tokens_ordered b (i + 1) end n open
+        | _ when open -> false
+        | _           -> tokens_ordered b (i + 1) end n false
     )
 
 // Only spaces, tabs, line breaks, line comments of well-formed UTF-8 and a
 // byte order mark at the start of the source lie between two tokens.
-let tokens_trivia : bytes -> u32 -> u32 -> bool :=
+let tokens_trivia : bytes -> u32 -> u32 -> trivia_gap :=
   | b i end -> match i with
     | _ when i < end -> match source_byte b i with
       | 9  -> tokens_trivia b (i + 1) end
       | 10 -> tokens_trivia b (i + 1) end
       | 13 -> tokens_trivia b (i + 1) end
       | 32 -> tokens_trivia b (i + 1) end
-      | 47 when source_byte b (i + 1) = 47 -> (
-        let stop := tokens_comment_end b i end;
-        match stop with
-          | _ when tokens_formed b i stop -> tokens_trivia b stop end
-          | _                             -> false
-      )
-      | _ when tokens_marked b i -> tokens_trivia b 3 end
-      | _                        -> false
-    | _              -> true
+      | 47 when source_byte b (i + 1) = 47 -> tokens_comment b i end
+      | _ when tokens_marked b i           -> tokens_trivia  b 3 end
+      | _                                  -> gap_broken
+    | _              -> gap_closed
 
+// The text of a line comment from i, also the rest of one after an error token.
+let tokens_comment : bytes -> u32 -> u32 -> trivia_gap :=
+  | b i end -> (
+    let stop := tokens_comment_end b i end;
+    match stop with
+      | _ when opposite (tokens_formed b i stop) -> gap_broken
+      | _ when stop = end -> gap_open
+      | _                 -> tokens_trivia b stop end
+  )
+
+// A comment ends before LF or CR, so a token right after its text stands in it.
 let tokens_comment_end : bytes -> u32 -> u32 -> u32 :=
   | b i end -> match i with
     | _ when i = end              -> i
     | _ when source_byte b i = 10 -> i
+    | _ when source_byte b i = 13 -> i
     | _                           -> tokens_comment_end b (i + 1) end
 
 // ef bb bf at offset 0.

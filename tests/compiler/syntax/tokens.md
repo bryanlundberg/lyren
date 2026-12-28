@@ -132,17 +132,17 @@ over the end of input read past it and failed `escape_at_end` at the
 token limit.
 
 Six read malformed UTF-8 in line comments, which the source profile
-diagnoses like any other byte outside UTF-8. In `// c<ff>d` the comment
-ends before `ff`, which is one error token, and `d` lexes as code.
-`é` and U+1F600 stay in a comment.
+diagnoses like any other byte outside UTF-8. In `// c<ff>d` the byte is
+one error token and the comment reads on, so `d` stays in it, as it would
+without the byte. `é` and U+1F600 stay in a comment.
 `e2 82` cut short by the end and the overlong `c0 80` in a `///` comment
 are an error token per byte, and the CRLF after them is trivia again. A
-quote after the error opens a string, so the rest of the line never
-hides in the comment. In a hole the hole reads on after the comment, so
-the literal's error token ends right after the malformed byte, as after
-any other in a hole, and the rest of the literal is one more. The main
-lexer kept each of these bytes in its comment and fails
-`comment_malformed`.
+quote after the error stays in the comment too. In a hole the literal's
+error token ends right after the malformed byte, as after any other in a
+hole, and the rest of the literal is one more. The main lexer kept each
+of these bytes in its comment and fails `comment_malformed`, and the one
+that lexed the rest of the line as code after the byte read `d` as a
+name and the quote as an open string.
 
 Four more split literals at such bytes, after the cases of line comments
 in holes. The rest of a multiline string after the byte stays in the
@@ -188,7 +188,9 @@ arithmetic; since the draw picks single bytes, most multibyte sequences arrive
 cut. A character literal must also start and end with a single quote, so a
 lexer whose literal stopped before its closing quote fails the oracle, which
 the draws before the quotes joined the alphabet let pass. None may reach a limit. The
-main lexer, which left malformed bytes in comments, fails the comment check. A
+main lexer, which left malformed bytes in comments, fails the comment check. Only an
+error token may stand where a comment has not ended, before LF or CR, and the comment
+reads on after it, so the lexer that went on as code there fails the oracle too. A
 lexer that took `$` for trivia fails the oracle too, and so would one that
 looped on an empty token or overran the source. The well-formedness check
 found that an escape took the byte after a backslash unchecked, so `"\<ff>"`
@@ -203,6 +205,14 @@ byte does. `reordering_each` has all twelve in one string, `reordering_beside` t
 characters next to them, which stay text, and `reordering_escaped` the escape. The
 lexer without the rule read each string as one token.
 
+The last two read on in a comment past what no source may hold. Three quotes after
+U+202E in a comment open no multiline string, so `let g := 2` on the next line
+keeps its tokens, where the lexer that went on as code after the character made
+the rest of the input one error token. In a hole a comment with `ff` hides the rest
+of its line, so the hole is open at the line break and the literal's last error
+token ends there, where that lexer closed the hole at the brace and read the name
+after the literal as code.
+
 ## Replay
 
 The program needs no layout or tree printer, so it is built from the
@@ -215,6 +225,6 @@ other byte fails. The runner compares the summary lines of the halves
 with [tokens.out](tokens.out):
 
 ```text
-tokens: 135 cases, 1 edit, 2000 random
+tokens: 137 cases, 1 edit, 2000 random
 tokens: 8000 holes and 15000 lines in one literal, 10000 unclosed
 ```

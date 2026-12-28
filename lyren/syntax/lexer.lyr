@@ -16,6 +16,13 @@ let text_spelling := (
   | raw
 )
 
+// A line comment stands between tokens or in a hole of a literal, whose error
+// tokens start at register 36.
+let comment_place := (
+  | between_tokens
+  | in_literal
+)
+
 // The table ends with one end token at n, the source length or the end of a
 // hole, also when trivia runs on past the line break that left a hole open.
 let lex_tokens : bytes -> u32 -> u32 -> u32 :=
@@ -63,27 +70,33 @@ let lex_trivia : bytes -> u32 -> u32 -> u32 :=
       | 9  -> lex_trivia b (i + 1) n
       | 13 -> lex_trivia b (i + 1) n
       | 47 when source_byte b (i + 1) = 47 ->
-        lex_trivia b (lex_comment_end b (i + 2) n) n
+        lex_trivia b (lex_comment_end b (i + 2) n between_tokens) n
       | _                                  -> i
   )
 
-// A line comment ends before its line break, at the end of input or before what no
-// source may hold, see lex_source_end, which then lexes as an error token of its own.
-let lex_comment_end : bytes -> u32 -> u32 -> u32 :=
-  | b i n -> (
+// A line comment ends before its line break or at the end of input. What no source
+// may hold in it ends an error token right after it, as in a literal, and the
+// comment reads on, so its text never opens a literal or lexes as code.
+let lex_comment_end : bytes -> u32 -> u32 -> comment_place -> u32 :=
+  | b i n place -> (
     let c := source_byte b i;
     match c with
       | 10             -> i
       | 13             -> i
       | _ when i = n   -> n
-      | _ when c < 128 -> lex_comment_end b (i + 1) n
-      | _ -> (
-        let end := lex_source_end b i;
-        match end with
-          | _ when end = i -> i
-          | _              -> lex_comment_end b end n
-      )
+      | _ when c < 128 -> lex_comment_end b (i + 1) n place
+      | _              -> lex_comment_end b (lex_comment_scalar b i place) n place
   )
+
+// The end of the scalar at i in a comment, see lex_scalar_end. Between tokens an
+// error token there holds that scalar alone.
+let lex_comment_scalar : bytes -> u32 -> comment_place -> u32 :=
+  | b i place -> match place with
+    | in_literal     -> lex_scalar_end b i
+    | between_tokens -> (
+      let _ := store_word b 36 i;
+      lex_scalar_end b i
+    )
 
 // Four ASCII codes as one little-endian word. Reading the word after a
 // short name stays inside the arena because the token table follows the
@@ -379,7 +392,7 @@ let lex_hole : bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
         | 125                 -> lex_hole b (i + 1) n (nested - 1)
         | 123                 -> lex_hole b (i + 1) n (nested + 1)
         | 47 when source_byte b (i + 1) = 47 ->
-          lex_hole b (lex_comment_end b i n) n nested
+          lex_hole b (lex_comment_end b i n in_literal) n nested
         | 34 -> (
           let (kind, end) := lex_quote b i n cooked;
           lex_hole b (lex_embedded b kind end) n nested

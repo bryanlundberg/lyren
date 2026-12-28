@@ -28,10 +28,10 @@ let tokens_listed : bytes -> u32 :=
     let out   := alloc 32768;
     let _     := check_require "words" (tokens_words 0) "a packed word differs";
     let cases := tokens_cases b out 0;
-    let _     := check_require "tokens" (cases = 135) "expected 135 cases";
+    let _     := check_require "tokens" (cases = 137) "expected 137 cases";
     let _     := tokens_edit b out;
     let _     := tokens_random b (tokens_alphabet 0) 2000 1;
-    check_put "tokens: 135 cases, 1 edit, 2000 random\n"
+    check_put "tokens: 137 cases, 1 edit, 2000 random\n"
   )
 
 // The lexer spells its keyword words and the byte order mark as literals.
@@ -220,20 +220,21 @@ let tokens_escaped : u32 -> (bytes, bytes, bytes) :=
     | 80 -> ("block_ff", "\"\"\"\n\\\xff\n\"\"\"", "error 0 6, error 6 10, end 10 10")
     | _  -> tokens_comments i
 
-// A line comment ends before a byte outside valid UTF-8, which is one error
-// token, as each byte of a cut or overlong sequence is, and lexing goes on
-// as code after it. Valid scalars stay in the comment. In a hole the hole
-// reads on after the comment, so the literal's error token ends right after
-// that byte, as after any other in a hole.
+// A byte outside valid UTF-8 in a line comment is one error token, as each
+// byte of a cut or overlong sequence is, and the comment reads on after it
+// to its line break, so none of its text lexes as code. Valid scalars stay
+// in the comment. In a hole the byte ends the literal's error token right
+// after it, as any other in a hole does, and the comment still hides the
+// rest of its line, see tokens_comment_lines.
 let tokens_comments : u32 -> (bytes, bytes, bytes) :=
   | i -> match i with
-    | 81 -> ("comment_malformed", "// c\xffd", "error 4 5, name 5 6, end 6 6")
+    | 81 -> ("comment_malformed", "// c\xffd", "error 4 5, end 6 6")
     | 82 -> ("comment_scalars", "// \xc3\xa9\xf0\x9f\x98\x80\nx",
       "name 10 11, end 11 11")
     | 83 -> ("comment_cut", "x // \xe2\x82", "name 0 1, error 5 6, error 6 7, end 7 7")
     | 84 -> ("doc_overlong", "/// \xc0\x80\r\nlet",
       "error 4 5, error 5 6, let 8 11, end 11 11")
-    | 85 -> ("comment_resumes", "// \xff \"q", "error 3 4, error 5 7, end 7 7")
+    | 85 -> ("comment_reads_on", "// \xff \"q", "error 3 4, end 7 7")
     | 86 -> ("hole_comment", "\"${a // \xff}\"", "error 0 9, error 9 11, end 11 11")
     | _  -> tokens_sound_marks i
 
@@ -368,7 +369,7 @@ let tokens_split : u32 -> (bytes, bytes, bytes) :=
 let tokens_reordering : u32 -> (bytes, bytes, bytes) :=
   | i -> match i with
     | 126 -> ("reordering_comment", "a // b\xe2\x80\xaec\n",
-      "name 0 1, error 6 9, name 9 10, end 11 11")
+      "name 0 1, error 6 9, end 11 11")
     | 127 -> ("reordering_string", "\"a\xe2\x80\xaeb\" c",
       "error 0 5, error 5 7, name 8 9, end 9 9")
     | 128 -> ("reordering_raw", "raw \"\xd8\x9c\"", "error 0 7, error 7 8, end 8 8")
@@ -383,6 +384,19 @@ let tokens_reordering : u32 -> (bytes, bytes, bytes) :=
     | 134 -> ("reordering_beside",
       "\"\xd8\x9b\xe2\x80\x90\xe2\x80\xa9\xe2\x80\xaf\xe2\x81\xa5\xe2\x81\xaa\"",
       "string 0 19, end 19 19")
+    | _   -> tokens_comment_lines i
+
+// The text of a comment after an error token in it is no code: three quotes there
+// open no multiline string, so the declaration on the next line keeps its tokens. In
+// a hole the comment hides the rest of its line, so the hole is open at the line
+// break and the literal's last error token ends there, also before a name.
+let tokens_comment_lines : u32 -> (bytes, bytes, bytes) :=
+  | i -> match i with
+    | 135 -> ("comment_quotes", "// \xe2\x80\xae \"\"\"\nlet g := 2",
+      "error 3 6, let 11 14, name 15 16, := 17 19, number 20 21, end 21 21")
+    | 136 -> ("hole_comment_line", "\"${a // \xff}\" b\nlet g := 2",
+      check_join "error 0 9, error 9 13, "
+        "let 14 17, name 18 19, := 20 22, number 23 24, end 24 24")
     | _   -> ("", "", "")
 
 // A string of all twelve.

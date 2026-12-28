@@ -127,11 +127,11 @@ so `"a<ff>b" c` is `"a<ff>`, `b"` and the name `c`, and the closing line
 of a multiline string never opens another. A backslash never takes a
 byte above 127, so the scalar after it is checked whole: `"\é"` stays a
 string, whose escape text.lyr rejects, and `"\<ff>"` ends an error token.
-Whitespace and `//` line comments separate tokens. A comment ends before
-a byte outside valid UTF-8, which is one error token, so malformed input
-in a comment never parses as a complete tree, and lexing resumes there
-as code. A byte order mark that starts the source is trivia too.
-Anywhere else U+FEFF is one error token.
+Whitespace and `//` line comments separate tokens. A byte outside valid
+UTF-8 in a comment is one error token, so malformed input in a comment
+never parses as a complete tree, and the comment reads on to its line
+break, so none of its text lexes as code. A byte order mark that starts
+the source is trivia too. Anywhere else U+FEFF is one error token.
 
 A character that reorders the text around it, such as U+202E, is refused as a
 malformed byte is, but as a whole. `lex_source_end` in [names.lyr](names.lyr) is
