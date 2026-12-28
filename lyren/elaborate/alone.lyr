@@ -1,0 +1,292 @@
+// Functions that have a place alone: a clause value that writes what it captured, and a
+// prefix that was given an exclusive loan. Their calls may follow one another. But no two
+// may overlap, neither may one start while another one runs, nor may a loan that one gave
+// be in use then. Where a local holds such a function, lend_environment checks each call.
+// An input that takes it says nothing of that, so its type has to rule an overlap out, or
+// it counts as a function that runs once, see calls.md.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes, get, put)
+
+// Whether the calls of a clause value, whose loans stand from row base on, may overlap.
+let alone_closure : bytes -> u32 -> u32 -> bool -> bool :=
+  | e base ty trusted -> match true with
+    | _ when gives_exclusive e base -> true
+    | _ when opposite (updates_captured e base held_by_value) -> false
+    | _ when gives_loan e base -> true
+    | _                        -> calls_back e ty trusted
+
+// The same for a prefix of this type that was given an exclusive loan and still takes so
+// many inputs before its body runs. The body may keep the loan in what it gives, or in
+// storage that an input lends. An input whose type is a parameter or not known yet may
+// lead to such storage too.
+let alone_prefix : bytes -> u32 -> u32 -> bool :=
+  | e ty inputs -> (
+    let arrow := resolve e ty;
+    match true with
+      | _ when opposite (type_kind e arrow = type_arrow)            -> true
+      | _ when opposite (free_of e (type_first e arrow) a_link)     -> true
+      | _ when opposite (free_of e (type_first e arrow) a_function) -> true
+      | _ when pauses e (type_effects e arrow) -> true
+      | _ when inputs < 2 -> opposite (loan_free e (type_second e arrow))
+      | _ when opposite (elaborate_step e 0) -> true
+      | _ -> alone_prefix e (type_second e arrow) (inputs - 1)
+  )
+
+// Whether others may run before a call with these effects has ended: a task, or the clause
+// of an operation. An effect that is still open may become one of these.
+let pauses : bytes -> u32 -> bool :=
+  | e word -> waits_for_others e word false
+
+let waits_for_others : bytes -> u32 -> bool -> bool :=
+  | e word trusted -> match row_has word effect_async with
+    | true  -> true
+    | false -> match trusted with
+      | true  -> false
+      | false -> names_pause e (names_of word)
+
+let names_pause : bytes -> u32 -> bool :=
+  | e names -> match names with
+    | 0 -> false
+    | _ when is_operation (first_name e names) -> true
+    | _ when solvable e (first_name e names)   -> true
+    | _                                        -> names_pause e (later_names e names)
+
+// Whether a clause value of this type may be called again before a call of it has ended:
+// by a function that an input brings, or by whoever runs while the call waits. Nobody
+// who runs then has a function that is trusted to its callee, see trusts_callee.
+let calls_back : bytes -> u32 -> bool -> bool :=
+  | e ty trusted -> (
+    let t := resolve e ty;
+    match type_kind e t with
+      | 10 -> match true with
+        | _ when brings_calls e (type_first e t)               -> true
+        | _ when waits_for_others e (type_effects e t) trusted -> true
+        | _ when opposite (elaborate_step e 0)                 -> true
+        | _ -> calls_back e (type_second e t) trusted
+      | 12 -> true
+      | _  -> false
+  )
+
+// A type parameter hides no function that could do so. What makes a value of it from a
+// function would be a callback, whose result holds none, see ask_callback. An unknown
+// that the body left open is as good as a parameter.
+let brings_calls : bytes -> u32 -> bool :=
+  | e input -> match type_kind e (resolve e input) = type_meta with
+    | true  -> false
+    | false -> opposite (shows_none e input a_function)
+
+// A function that a declared one takes, as vec.each does, is only called while that one
+// runs, if neither another input nor the result has room for it. Where its effects are a
+// parameter there, the callee cannot answer them either: who does is outside and has no
+// way to the function. calls_told is the declared type of the callee from the next
+// argument on, or zero without that trust, and input_told that of the input whose
+// argument is being checked. A dictionary may wait for the arguments behind it, so a
+// callee that takes one gets no trust.
+let calls_told := 145700
+
+let input_told := 145704
+
+let told_callee : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b e head argument -> match find_local b e head with
+    | 0 -> (
+      let declared := find_declaration b e head;
+      match declared with
+        | 0 -> 0
+        | _ when opposite (declaration_state e (declared - 1) = 2) -> 0
+        | _ when 0 < dictionary_patterns b e (declared - 1)        -> 0
+        | _ -> (
+          let ty := declaration_type e (declared - 1);
+          match hands_none_on e ty (count_arguments b argument 0) with
+            | true  -> ty
+            | false -> 0
+        )
+    )
+    | _ -> 0
+
+// An argument goes into the first input of the callee. A pipeline checks its input, which
+// is the last one, before the others.
+let pass_told : bytes -> bytes -> u32 -> u32 -> bool :=
+  | b e callee argument -> (
+    let told := load_word e calls_told;
+    let own  := load_word e input_told;
+    let _    := store_word e input_told (told_input e told);
+    let fits := pass_argument b e callee argument;
+    let _    := store_word e input_told own;
+    let _    := store_word e calls_told (told_behind e told);
+    fits
+  )
+
+let pass_piped : bytes -> bytes -> u32 -> u32 -> bool :=
+  | b e callee input -> (
+    let told := load_word e calls_told;
+    let _    := store_word e calls_told 0;
+    let fits := pass_told b e callee input;
+    let _    := store_word e calls_told told;
+    fits
+  )
+
+// Whether a call with so many arguments is complete and no function gets out of it.
+let hands_none_on : bytes -> u32 -> u32 -> bool :=
+  | e ty given -> (
+    let t := resolve e ty;
+    match type_kind e t = type_arrow with
+      | false -> match given with
+        | 0 -> opposite (keeps_functions e t)
+        | _ -> false
+      | true  -> match true with
+        | _ when given = 0 -> false
+        | _ when row_has (type_effects e t) effect_async   -> false
+        | _ when opposite (elaborate_step e 0)             -> false
+        | _ when opposite (only_called e (type_first e t)) -> false
+        | _ -> hands_none_on e (type_second e t) (given - 1)
+  )
+
+// Whether an input is no function and holds none, or is one that neither takes nor gives
+// another one.
+let only_called : bytes -> u32 -> bool :=
+  | e ty -> (
+    let t := resolve e ty;
+    match type_kind e t = type_arrow with
+      | false -> opposite (keeps_functions e t)
+      | true  -> match true with
+        | _ when opposite (elaborate_step e 0)      -> false
+        | _ when keeps_functions e (type_first e t) -> false
+        | _                                         -> only_called e (type_second e t)
+  )
+
+// The word of the input that takes the next argument.
+let told_input : bytes -> u32 -> u32 :=
+  | e told -> match told with
+    | 0 -> 0
+    | _ -> match type_kind e (resolve e (type_first e told)) = type_arrow with
+      | true  -> resolve e (type_first e told)
+      | false -> 0
+
+let told_behind : bytes -> u32 -> u32 :=
+  | e told -> match told with
+    | 0 -> 0
+    | _ -> resolve e (type_second e told)
+
+// Whether the clause value that a goal expects is the argument of such an input.
+let trusts_callee : bytes -> clause_goal -> bool :=
+  | e goal -> match goal with
+    | goal_function target -> (
+      let told  := load_word e input_told;
+      let asked := load_word e calls_domain / 16 * 16;
+      match told with
+        | 0 -> false
+        | _ when opposite (resolve e target = asked) -> false
+        | _                                          -> opposite (answers_for e told)
+    )
+    | _                    -> false
+
+// Whether the callee may answer an operation of an input of this type, or run it as a
+// task: its declared type then names that.
+let answers_for : bytes -> u32 -> bool :=
+  | e ty -> (
+    let t    := resolve e ty;
+    let word := type_effects e t;
+    match true with
+      | _ when opposite (type_kind e t = type_arrow) -> false
+      | _ when opposite (elaborate_step e 0)         -> true
+      | _ when row_has word effect_async             -> true
+      | _ when names_operation e (names_of word)     -> true
+      | _                                            -> answers_for e (type_second e t)
+  )
+
+let names_operation : bytes -> u32 -> bool :=
+  | e names -> match names with
+    | 0 -> false
+    | _ when is_operation (first_name e names) -> true
+    | _ -> names_operation e (later_names e names)
+
+// The word calls_kept holds a number, the bit of an exclusive loan beside it until the
+// type of the prefix is known, and from here on how many inputs a declared function
+// still takes. Until it has those, a prefix only retains what it was given.
+let calls_inputs := 256
+
+// What two arguments leave to the prefix that holds both. The later word knows how many
+// inputs are missing.
+let both_kept : u32 -> u32 -> u32 :=
+  | first second -> (
+    let runs := newer (first % runs_alone) (second % runs_alone);
+    let lent := newer (first / runs_alone % 2) (second / runs_alone % 2);
+    runs + lent * runs_alone + second / calls_inputs * calls_inputs
+  )
+
+// The word behind one more argument, whose input held supplies. The callee leaves rest.
+let kept_behind : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | e rest held word -> (
+    let kept := match word < calls_inputs with
+      | true  -> word
+      | false -> word - calls_inputs;
+    match holds_supplied (runs_of e rest) with
+      | true  -> both_kept held kept
+      | false -> known_runs e rest + kept / calls_inputs * calls_inputs
+  )
+
+// The number of a prefix of this type that was left with the word kept.
+let runs_left : bytes -> u32 -> u32 -> u32 :=
+  | e arrow kept -> match kept / runs_alone % 2 with
+    | 0 -> kept % runs_alone
+    | _ -> match alone_prefix e arrow (kept / calls_inputs) with
+      | true  -> runs_once
+      | false -> kept % runs_alone
+
+// How many inputs the clauses take of the declaration that a head names, or zero. What
+// a local or any other value does with its first argument, no one sees here.
+let awaited_inputs : bytes -> bytes -> u32 -> u32 :=
+  | b e head -> match find_local b e head with
+    | 0 -> (
+      let declared := find_declaration b e head;
+      let value    := match declared with
+        | 0 -> 0
+        | _ -> declaration_value e (declared - 1);
+      match true with
+        | _ when value < syntax_node_base -> 0
+        | _ when opposite (node_kind b value = tree_clauses) -> 0
+        | _ -> least_awaited b (first_child b value) (runs_alone - 1)
+    )
+    | _ -> 0
+
+let least_awaited : bytes -> u32 -> u32 -> u32 :=
+  | b clause least -> match clause with
+    | 0 -> least
+    | _ -> (
+      let first := first_child b (first_child b clause);
+      let count := explicit_count b (explicit_from b first) 0;
+      let less  := match count < least with
+        | true  -> count
+        | false -> least;
+      least_awaited b (next_sibling b clause) less
+    )
+
+let explicit_count : bytes -> u32 -> u32 -> u32 :=
+  | b pattern count -> match pattern with
+    | 0 -> count
+    | _ -> explicit_count b (explicit_from b (next_sibling b pattern)) (count + 1)
+
+let is_alone : bytes -> u32 -> bool :=
+  | e ty -> match type_kind e ty with
+    | 10 -> mask_has (get (e, ty + 3)) runs_alone
+    | 12 -> mask_has (get (e, ty + 3)) runs_alone
+    | _  -> false
+
+let alone_of : bytes -> u32 -> u32 :=
+  | e ty -> match is_alone e ty with
+    | true  -> runs_alone
+    | false -> 0
+
+let mark_alone : bytes -> u32 -> u32 :=
+  | e ty -> match type_kind e ty with
+    | 10 -> set_alone e ty
+    | 12 -> (
+      let _ := set_alone e ty;
+      let _ := set_alone e (type_first e ty);
+      mark_alone e (type_second e ty)
+    )
+    | _  -> 0
+
+let set_alone : bytes -> u32 -> u32 :=
+  | e ty -> put (e, ty + 3, with_flag (get (e, ty + 3)) runs_alone)

@@ -151,7 +151,7 @@ start with `lyren/syntax/arena.lyr`, [tree.lyr](tree.lyr) and the first six of t
 29. [guards.lyr](guards.lyr) checks arms, and [joins.lyr](joins.lyr) joins types.
 30. [forms.lyr](forms.lyr) reads the type that a tree denotes, and
     [holes.lyr](holes.lyr) refuses a lone `_` in the place of a value.
-31. [calls.lyr](calls.lyr) and [limits.lyr](limits.lyr) tell
+31. [calls.lyr](calls.lyr), [limits.lyr](limits.lyr) and [alone.lyr](alone.lyr) tell
     [how often a function may run](calls.md).
 32. [kinds.lyr](kinds.lyr) binds the type parameters that braces name, and
     [polymorphic.lyr](polymorphic.lyr) reads the types of

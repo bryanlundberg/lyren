@@ -40,14 +40,10 @@ takes the result to run again, and no arm may then give another one. Each use of
 alias of a function type, as `let step := u32 -> u32`, has a number of its own.
 
 A shared loan of a place limits nothing here, since [kept loans](loans.md) already follow
-it. An exclusive loan of a place allows repeated sequential calls when the prefix's final
-result is loan-free, and limits the prefix to one call whenever that result may hold a
-loan. A clause value that gives an exclusive loan of a captured place, or updates a
-captured place while giving any loan, may still be called in turn on its local (typed or
-untyped), where `lend_environment` checks each call, but counts as running once when
-passed to an input, stored in a field or matched where the callee does not track its
-environment. A new value that an input only lends is an owner that the prefix holds,
-since no place has it, so its one call ends it:
+it. A prefix that was given an exclusive loan has that place alone, and so has a clause
+value that writes what it captured. [Overlapping calls](#overlapping-calls) says when such
+a function may run again. A new value that an input only lends is an owner that the prefix
+holds, since no place has it, so its one call ends it:
 
 ```lyren full
 let env.core.(mem.(ref), num.(u32))
@@ -78,6 +74,45 @@ both fields copy. An owner supplied by
 [the type argument](../../tests/soundness/ownership/held_record_argument.lyr) or
 held in [a fixed field](../../tests/soundness/ownership/held_record_field.lyr)
 limits it to one call.
+
+## Overlapping calls
+
+A function that has a place alone may be called again only when nothing of the call
+before is left. A local that holds a clause value has each call checked where it stands.
+An input, a field and a prefix have no such check, so there the
+[type](alone.lyr) of the function has to rule an overlap out, or the function counts as
+one that runs once:
+
+| What the type shows | Why two calls may overlap |
+| --- | --- |
+| A result that may hold a loan | The loan of the first call is alive in the second |
+| An input of a prefix with a cell that has room for a loan | The first call may leave the loan there |
+| An input that holds a function | It may call the function that is running |
+| An operation of the program, or `async` | Another clause or task runs while the call waits |
+
+So `fold 3 (add x)` with `add : mut u32 -> u32 -> u32 / state` may call the prefix three
+times. In `add x`, all that is left behind is a number. A declared function only retains
+its arguments until it has as many as its clauses take, so `add3 x` for a function of
+three inputs may run again as well. What a local does with its first argument is not
+known here: a result that is a function counts as one that keeps the loan. A clause value
+counts by its body as well: one that writes a captured place and gives a loan runs once,
+whatever its type is. The attacks named `mut_prefix_` and `writer_called_` in
+[tests/soundness/ownership](../../tests/soundness/ownership) have a program for each row
+beside a twin that is accepted.
+
+A clause value may ask an operation if it goes straight to an input of a declared
+function, as in `vec.each (| x -> …) xs`. That call must have all its arguments, and
+neither another input nor the result may have room for a function. So only `vec.each`
+can call the clause value, and it stands still while an operation waits. Its type must not
+name the operation either, since it might answer that itself. In
+[writer_waits_in_prefix](../../tests/soundness/ownership/writer_waits_in_prefix.lyr) and
+[writer_waits_in_result](../../tests/soundness/ownership/writer_waits_in_result.lyr) the
+clause value gets out of such a call.
+
+A type parameter as the input of a prefix may hide such a cell, so that prefix runs once
+too. For a clause value it hides nothing that could call it: a function that made a value
+of that type from another function would be a callback whose result holds a function,
+which no input [accepts](loans.md).
 
 ## Inputs
 
@@ -149,6 +184,12 @@ the function as a value. So is `lazy` in the type of a field or of a result.
   argument.
 - The uses of a [polymorphic input](declarations.md#polymorphic-inputs) are not
   counted, so there a function that runs once is unsupported `generic` as well.
+- A local function that was given an exclusive loan and still takes two arguments runs
+  once, as `g x` for `let g := add3;`. The clause value `| a b -> add3 x a b` may run
+  again.
+- A clause value that writes a captured place and asks an operation of the program runs
+  once, also where the function that calls it is polymorphic in its effects and so could
+  not answer the operation.
 - A function that a call gives counts as holding all that the call was given, also
   an owner that the body dropped. So it may be rejected where it could run again.
 - A function that calls itself and gives a function that runs once is unsupported

@@ -37,7 +37,7 @@ let results_agree : bytes -> u32 -> u32 -> bool :=
     let found  := resolve e (type_second e right);
     let asks   := match runs_of e wanted with
       | 1 when opposite (holds_supplied (runs_of e found)) ->
-        rerun e wanted (newer (runs_brought e left wanted) (known_runs e left))
+        rerun e wanted (newer (runs_brought e left wanted wanted) (known_runs e left))
       | _                                                  -> type_second e left;
     let gives := match runs_of e wanted with
       | 1 -> type_second e right
@@ -45,19 +45,21 @@ let results_agree : bytes -> u32 -> u32 -> bool :=
       | 7 -> type_second e right
       | 9 -> type_second e right
       | _ when holds_supplied (runs_of e found) ->
-        rerun e found (newer (runs_brought e left wanted) (known_runs e right))
+        rerun e found (newer (runs_brought e left wanted found) (known_runs e right))
       | _                                       -> type_second e right;
     unify e asks gives
   )
 
-// How often a function may run that holds what an input of the left arrow supplies,
-// where its result is wanted. A parameter that is still open settles on that.
-let runs_brought : bytes -> u32 -> u32 -> u32 :=
-  | e left wanted -> (
+// How often a function of the type arrow may run that holds what an input of the left
+// arrow supplies, where its result is wanted. A parameter that is still open settles on
+// that. Behind a type that nothing has told yet, the argument that tells it says so.
+let runs_brought : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | e left wanted arrow -> (
     let input := resolve e (type_first e left);
     match true with
+      | _ when type_kind e input = type_meta -> runs_held
       | _ when opposite (runs_of e input = runs_shape) ->
-        runs_supplied e input wanted 0
+        runs_left e arrow (runs_supplied e input 0)
       | _ when runs_of e wanted = runs_again -> set_runs e input runs_again
       | _                                    -> runs_once
   )
@@ -120,20 +122,18 @@ let hold_owner : bytes -> u32 -> u32 :=
 // What a prefix holds of an input of this type. told is the word of calls_taken for the
 // argument, which tells more of a function than the type does. No place holds a new
 // owner that the argument lends, so it belongs to the prefix, whose call ends it. A
-// shared loan of a place ends with the prefix and limits nothing. An exclusive loan of
-// a place allows repeated sequential calls when the final result is loan-free, and
-// limits the prefix to one call whenever the result may hold a loan.
-let runs_supplied : bytes -> u32 -> u32 -> u32 -> u32 :=
-  | e domain rest told -> (
+// shared loan of a place ends with the prefix and limits nothing. What an exclusive one
+// means depends on all that the prefix still takes, see end_calls.
+let runs_supplied : bytes -> u32 -> u32 -> u32 :=
+  | e domain told -> (
     let ty    := resolve e domain;
     let taken := told % 256;
     let lent  := told / 256;
     match type_kind e ty with
-      | 8 when 0 < lent -> lent - 1
-      | 9 when 0 < lent -> lent - 1
-      | 8               -> runs_again
-      | 9 when loan_free e (final_result e rest) -> runs_again
-      | 9                 -> runs_once
+      | 8 when 0 < lent   -> lent - 1
+      | 9 when 0 < lent   -> lent - 1 + runs_alone
+      | 8                 -> runs_again
+      | 9                 -> runs_alone
       | 10 when 0 < taken -> taken - 1
       | _                 -> runs_owning e ty
   )
@@ -446,37 +446,3 @@ let hold_prefix : bytes -> u32 -> u32 :=
       | 6 -> set_runs e t runs_held
       | _ -> 0
   )
-
-// A clause value that gives an exclusive loan of a captured place, or updates a
-// captured place while giving any loan, may still be called in turn on its local,
-// where lend_environment checks each call, but cannot satisfy a multi-call function
-// type where the callee does not track its environment.
-let alone_closure : bytes -> u32 -> bool :=
-  | e base -> match true with
-    | _ when gives_exclusive e base                -> true
-    | _ when updates_captured e base held_by_value -> gives_loan e base
-    | _                                            -> false
-
-let is_alone : bytes -> u32 -> bool :=
-  | e ty -> match type_kind e ty with
-    | 10 -> mask_has (get (e, ty + 3)) runs_alone
-    | 12 -> mask_has (get (e, ty + 3)) runs_alone
-    | _  -> false
-
-let alone_of : bytes -> u32 -> u32 :=
-  | e ty -> match is_alone e ty with
-    | true  -> runs_alone
-    | false -> 0
-
-let mark_alone : bytes -> u32 -> u32 :=
-  | e ty -> match type_kind e ty with
-    | 10 -> set_alone e ty
-    | 12 -> (
-      let _ := set_alone e ty;
-      let _ := set_alone e (type_first e ty);
-      mark_alone e (type_second e ty)
-    )
-    | _  -> 0
-
-let set_alone : bytes -> u32 -> u32 :=
-  | e ty -> put (e, ty + 3, with_flag (get (e, ty + 3)) runs_alone)
