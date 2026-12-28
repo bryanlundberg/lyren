@@ -253,7 +253,9 @@ the last eligible value in two blocks and links to earlier uses and incoming edg
 The [allocator](../coda/machine/README.md#how-a-spot-is-chosen) records the
 first call in each block while collecting wishes. The search for reads across
 calls resumes behind that call. [Suite 3](../tests/compiler/coda/graph/README.md#operand-places)
-checks all four call forms. Suite 55 checks the recorded result range.
+checks all four call forms. Both walks take one result per literal or plain
+word operation. [Suite 55](../tests/compiler/coda/machine/README.md) checks
+both operands across a call and the recorded result range.
 
 [Register weights](../coda/machine/weights.lyr) are computed on the first
 search for a register to take from another value. [Suite 55](../tests/compiler/coda/machine/README.md#spots)

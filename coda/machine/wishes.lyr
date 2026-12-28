@@ -37,37 +37,30 @@ let {pub} trait := (
   | crossing
 )
 
-let {pub} trait_of : bytes -> u32 -> trait :=
-  | b v -> match get (b, tables.traits + v) with
+let trait_from : u32 -> trait :=
+  | mark -> match mark with
     | 0 -> unneeded
     | 1 -> needed
     | _ -> crossing
 
-// The most that one of two values asks for.
+let {pub} trait_of : bytes -> u32 -> trait :=
+  | b v -> get (b, tables.traits + v) |> trait_from
+
+// The marks have the same order as the requirements on the spot.
 let {pub} either : bytes -> u32 -> u32 -> trait :=
-  | b v w -> match trait_of b v with
-    | unneeded -> trait_of b w
-    | crossing -> crossing
-    | needed   -> match trait_of b w with
-      | unneeded -> needed
-      | needed   -> needed
-      | crossing -> crossing
-
-let rank : trait -> u32 :=
-  | it -> match it with
-    | unneeded -> 0
-    | needed   -> 1
-    | crossing -> 2
-
-// A value never asks for less than before.
-let raise : bytes -> u32 -> trait -> u32 :=
-  | b v to -> (
-    let place := tables.traits + v;
-    let next  := rank to;
-    match next with
-      | _ when get (b, place) < next -> put (b, place, next)
-      | _                            -> 0
+  | b v w -> (
+    let left  := get (b, tables.traits + v);
+    let right := get (b, tables.traits + w);
+    let most  := match left < right with
+      | true  -> right
+      | false -> left;
+    trait_from most
   )
+
+// Until the second walk, a value either needs a spot or has no mark.
+// Only that later walk can raise the mark to crossing.
+let need_spot : bytes -> u32 -> u32 :=
+  | b v -> put (b, tables.traits + v, 1)
 
 let {pub} function : bytes -> u32 -> u32 -> u32 :=
   | b at reached -> (
@@ -199,24 +192,31 @@ let look : bytes -> u32 -> u32 -> u32 :=
       look b reached (k + 1)
     )
 
+// Each plain instruction defines one value. Its operands, if any,
+// begin just after the opcode and type.
 let body : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | b at stop v here -> match at with
     | _ when at = stop -> 0
+    | _ when code.operation b at |> words.is_plain -> (
+      let _ := constants.define b v at;
+      let _ := match code.operation b at with
+        | 0 -> 0
+        | op when words.is_single op -> need_held b (at + 2)
+        | _                          -> pair b at;
+      body b (code.after_fixed b at) stop (v + 1) here
+    )
     | _ -> (
       let (following, next) := code.step b at v;
       let _ := define b at v (next - v);
       let _ := match code.form b at with
-        | words.literal  -> 0
-        | words.pair     -> pair b at
-        | words.single   -> need_held b (at + 2)
-        | words.calling  -> call b here at v next
-        | words.acting   -> acting b at
-        | words.charging -> 0
-        | words.on_vectors  -> (
+        | words.calling    -> call b here at v next
+        | words.acting     -> acting b at
+        | words.charging   -> 0
+        | words.on_vectors -> (
           let (from, end) := operands.of b at;
           moved b from end
         )
-        | words.on_floats   -> (
+        | words.on_floats  -> (
           let (from, end) := operands.of b at;
           let _ := match code.operation b at |> words.floating_of with
             | words.bits      -> alike b v (cells.load b from)
@@ -224,8 +224,8 @@ let body : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
             | _               -> 0;
           moved b from end
         )
-        | words.referring   -> 0
-        | words.testing     -> 0
+        | words.referring  -> 0
+        | words.testing    -> 0
         | words.calling_ref -> (
           let _ := need b (at + 2);
           call b here at v next
@@ -236,7 +236,7 @@ let body : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
         )
         | words.spawning -> call b here at v next
         | words.joining  -> call b here at v next
-        | words.formless -> 0;
+        | _              -> 0;
       body b following stop next here
     )
 
@@ -307,10 +307,7 @@ let need_held : bytes -> u32 -> u32 :=
     | false -> need b operand
 
 let need : bytes -> u32 -> u32 :=
-  | b operand -> (
-    let v := cells.load b operand;
-    raise b v needed
-  )
+  | b operand -> cells.load b operand |> need_spot b
 
 // An action never needs a spot for a literal. A byte of a stream comes and goes
 // through a routine, which keeps the return address on the frame but leaves
@@ -363,9 +360,9 @@ let stored : bytes -> u32 -> u32 :=
 let need_moved : bytes -> u32 -> u32 :=
   | b v -> match v with
     | _ when constants.is_known b v -> match constants.is_kept b v with
-      | true  -> raise b v needed
+      | true  -> need_spot b v
       | false -> 0
-    | _                             -> raise b v needed
+    | _                             -> need_spot b v
 
 // Operands that go to the first registers.
 let passed : bytes -> u32 -> u32 -> u32 -> u32 :=
@@ -439,6 +436,8 @@ let cross : bytes -> u32 -> u32 -> u32 :=
       cross b reached (k + 1)
     )
 
+// Plain instructions leave the call bound alone. The cells behind
+// a literal header are its bits, never operands.
 let behind_call : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | b at stop v bound -> match at with
     | _ when at = stop -> (
@@ -447,6 +446,13 @@ let behind_call : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
       let _ := cross_called b (operands.reference b at from) v bound;
       let (way, left) := code.first_edge b at;
       cross_edges b way left v bound
+    )
+    | _ when code.operation b at |> words.is_plain -> (
+      let end := code.after_fixed b at;
+      let _   := match code.operation b at with
+        | 0 -> 0
+        | _ -> cross_all b (at + 2) end v bound;
+      behind_call b end stop (v + 1) bound
     )
     | _ -> (
       let (from, end) := operands.of b at;

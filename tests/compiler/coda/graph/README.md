@@ -111,6 +111,7 @@ the steps of `compile`.
 | [crossing](modules/crossing.coda) | A branch that joins the other one halfway |
 | [entries](modules/entries.coda) | A loop with two entries |
 | [calls](modules/calls.coda) | Calls with several results, tail calls, both types and a switch |
+| [across_words](modules/across_words.coda) | A wrap and a high product use [both inputs](../machine/README.md) after a call with two results |
 | [moves](modules/moves.coda) | An edge that swaps two values, recursion, and division |
 | [basics](modules/basics.coda) | One operation in each function, and a call |
 | [late](modules/late.coda) | A function with 17 inputs behind the one that calls it |

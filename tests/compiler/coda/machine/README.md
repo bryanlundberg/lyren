@@ -23,6 +23,12 @@ NAME | MODULE | ANSWER
 a value gets the register that it arrives in or goes to. Only `slots`,
 `lightest_stays`, `loops_weigh`, `exit_not_weighed` and `fresh_weights` use slots.
 
+In [across_words](../graph/modules/across_words.coda), `after` reads its first
+input in a `wrap` and its second on the right of `mul_high_u`. Both have to
+survive the call to `split` in x19 and x20. Its two results can stay in x0
+and x1. The [wrong allocator](refused.txt) `lost_second` sees only the first
+operand and loses the right one at the call.
+
 In [weights_reset](../graph/modules/weights_reset.coda), eight words live across
 a call and seven registers can keep them. Each word has one definition and
 one use. Returning a word twice raises its weight from two to three. In `left`

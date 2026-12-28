@@ -108,7 +108,9 @@ The allocator is quick. It gives each value one spot, and no code moves it to an
    first operand, a value passes its wish back to an operand whose spot it can
    inherit without a copy. The first walk records where to resume after
    the first `call`, `call_ref`, `spawn` or `join` in each block and the range
-   of results it makes. The second walk starts there. A read of a value
+   of results it makes. During this walk a value only asks for a spot or
+   has no mark, so asking twice writes the same mark. Only the second walk
+   can mark a value as crossing. It starts behind the first call. A read of a value
    defined before the latest call crosses that call. The results of the
    call itself can cross only a later one. The records fit in the 32 KiB
    that held the ways into blocks, before the weights take that space.
@@ -150,8 +152,10 @@ pairs each spot has at most one holder at a time. The allocator can release
 all operands that end at an instruction in one walk, then check once for each
 result whether it needs a spot and whether it lives across a call. With pairs
 an upper half can keep a register busy after the lower half has ended. The
-lower half must take both lifetimes into account. Both walks also release the
-reference of an indirect call when its last use is there.
+lower half must take both lifetimes into account. The marks for no spot, any
+spot and a spot preserved by calls are 0, 1 and 2. The larger of the two marks
+gives the requirement for the pair. Both walks also release the reference of
+an indirect call when its last use is there.
 
 ## Witness
 
