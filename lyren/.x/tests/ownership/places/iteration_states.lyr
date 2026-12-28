@@ -25,7 +25,8 @@ let transfer := (
     value := "5",
     drops := ("go",),
     destroys := ("box",),
-    native := pending,
+    native := pass,
+    heap := "1",
   ),
 )
 
@@ -114,7 +115,7 @@ let duty_done := (
     value := "1",
     drops := ("go", "go"),
     destroys := ("handle", "handle"),
-    native := pending,
+    native := pass,
   ),
 )
 
@@ -140,7 +141,7 @@ let tail_match := (
   execute := (
     status := pass,
     value := "9",
-    native := pending,
+    native := pass,
   ),
 )
 
@@ -175,7 +176,7 @@ let nearest_loop := (
   execute := (
     status := pass,
     value := "10",
-    native := pending,
+    native := pass,
   ),
 )
 
@@ -203,7 +204,8 @@ let failure := (
     value := "9",
     drops := ("go",),
     destroys := ("box",),
-    native := pending,
+    native := pass,
+    heap := "1",
   ),
 )
 
@@ -417,5 +419,212 @@ let missing_arm := (
     rule := missing_case,
     at := (line := 2, text := "loop"),
     message := "Only zero has an arm.",
+  ),
+)
+
+// Only the first call evaluates the initial expression. The arm that
+// returns a value continues the sequence outside the loop exactly once.
+let initial_once := (
+  id := "MEM.PLACE.276",
+  source := raw """
+    let initial : u32 -> u32 / log :=
+      | n -> (
+        log "start";
+        n
+      )
+
+    let go : u32 -> u32 / log, diverge :=
+      | n -> (
+        let x := loop (initial n) with
+          | 0 -> 7
+          | k -> (
+            log "turn";
+            next (k - 1)
+          );
+        log "end";
+        x + 1
+      )
+
+    let main :=
+      | () -> go 2
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (
+    status := pass,
+    trace := ("start", "turn", "turn", "end"),
+    drops := (),
+    native := pass,
+    heap := "0",
+  ),
+)
+
+// The first arm transfers control. The second fixes the result type.
+let transition_first := (
+  id := "MEM.PLACE.277",
+  source := raw """
+    let go : bool -> u32 / diverge :=
+      | b -> loop b with
+        | true  -> next false
+        | false -> 42
+
+    let main :=
+      | () -> go true
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (
+    status := pass,
+    value := "42",
+    native := pass,
+  ),
+)
+
+// Keep the original input beside the two words that change each turn.
+let captured_input := (
+  id := "MEM.PLACE.278",
+  source := raw """
+    let go : u32 -> (u32, u32) / diverge :=
+      | n -> loop (n, u32 0) with
+        | (0, x) -> (n, x)
+        | (k, a) -> next (k - 1, a + k)
+
+    let main :=
+      | () -> go 100
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (
+    status := pass,
+    value := "(100, 5050)",
+    native := pass,
+  ),
+)
+
+// The first transition replaces box 7 with box 2. On the second one,
+// dec fails after allocating box 1. Both the partial and current states
+// still need their drops.
+let partial_state := (
+  id := "MEM.PLACE.279",
+  source := raw """
+    let dec : u32 -> u32 / fail u8 :=
+      | 1 -> fail (u8 1)
+      | k -> k - 1
+
+    let go : u32 -> u32 / diverge, alloc, fail oom, fail u8 :=
+      | n -> loop (box 7, n) with
+        | (_, 0) -> 0
+        | (b, k) -> next (box k, dec k)
+
+    let main : () -> u32 / diverge, alloc, fail oom :=
+      | () -> match (with (attempt u8) (go 2)) with
+        | ok n  -> n
+        | err _ -> 9
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (
+    status := pass,
+    value := "9",
+    drops := ("go", "go", "go"),
+    destroys := ("box", "box", "box"),
+    native := pass,
+    heap := "3",
+  ),
+)
+
+// Each next closes the local handle. The outer handle lives until go
+// returns, after the step that follows the loop.
+let drop_each_turn := (
+  id := "MEM.PLACE.280",
+  source := raw """
+    let token := new u32
+
+    let drop : token -> () / log :=
+      | (token n) -> log "closed ${n}"
+
+    let go : u32 -> u32 / diverge, log, alloc, fail oom :=
+      | n -> (
+        let y := arc.new (token 7);
+        let r := loop n with
+          | 0 -> 11
+          | k -> (
+            let z := arc.new (token k);
+            log "turn";
+            next (k - 1)
+          );
+        log "done";
+        r
+      )
+
+    let main :=
+      | () -> go 2
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (
+    status := pass,
+    trace := ("turn", "closed 2", "turn", "closed 1", "done", "closed 7"),
+    drops := ("drop", "go", "drop", "go", "drop", "go"),
+    destroys := ("token", "arc", "token", "arc", "token", "arc"),
+    native := pass,
+    heap := "3",
+  ),
+)
+
+// Both calls take a back edge. Only the second moves y into the
+// returning arm, which closes it before the caller logs "done".
+let drop_on_selected_exit := (
+  id := "MEM.PLACE.281",
+  source := raw """
+    let token := new u32
+
+    let drop : token -> () / log :=
+      | (token n) -> log "closed ${n}"
+
+    let go : u32 -> u32 / diverge, log, alloc, fail oom :=
+      | n -> (
+        let y := arc.new (token 7);
+        let r := loop n with
+          | 0 -> 11
+          | 1 -> (
+            let z := y;
+            22
+          )
+          | k -> next (k - 2);
+        log "done";
+        r
+      )
+
+    let main :=
+      | () -> go 2 + go 3
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (
+    status := pass,
+    trace := ("done", "closed 7", "closed 7", "done"),
+    drops := ("drop", "go", "drop", "go"),
+    destroys := ("token", "arc", "token", "arc"),
+    native := pass,
+    heap := "2",
   ),
 )

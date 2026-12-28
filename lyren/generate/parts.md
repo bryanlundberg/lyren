@@ -55,6 +55,30 @@ The first number is the one of the function among the declarations.
   [late.lyr](late.lyr).
 - **More than eight drops** in one place are one sum of calls, which takes one name.
 
+## Loop states
+
+[iterations.lyr](iterations.lyr) gives a synchronous
+[`loop`](../elaborate/updates.md#loop-headers) a part of its own.
+The caller evaluates the initial state once. The part takes the outer
+words its arms use, followed by the state. A value returns to the caller.
+`next` evaluates the new state, drops what the arm still owns and calls
+the same part in tail position. It passes the outer words unchanged.
+A nested loop has its own part and its own boundary for drops.
+
+An outer mutable place keeps its cell even when the arm moves its box.
+The next turn can refill the cell before the move runs again. When an
+arm can move an outer owner, the generator uses the tracking cells of
+[`attempt`](perhaps.lyr). The caller starts a cell with one and the arm
+clears it on a move. The caller reads the cell before handling success
+or failure, so an owner left in place lives until its own scope ends. See
+[MEM.PLACE.236](../.x/tests/ownership/places/iterations.lyr) and
+[280–281](../.x/tests/ownership/places/iteration_states.lyr).
+
+The state can be a number, a boolean, unit or a product. The new state
+must keep its word count and the same set of region providers. Functions
+that suspend inside the loop still need a way to resume in the part.
+See the [state cases](../.x/tests/ownership/places/iteration_states.lyr).
+
 ## Names of a step
 
 C0 counts every name that a `let` binds, `_` as well. So a call whose value has no second

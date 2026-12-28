@@ -100,7 +100,12 @@ The checker joins [loop back edges](../lyren/elaborate/updates.md#loop-headers)
 separately from exits. Replay [MEM.PLACE.231–242](../lyren/.x/tests/ownership/places/iterations.lyr)
 for moves and loans, [243–257](../lyren/.x/tests/ownership/places/iteration_states.lyr)
 for state transfer and [258–275](../lyren/.x/tests/ownership/places/iteration_loans.lyr)
-for shared and exclusive loans in the state. Native lowering remains open.
+for shared and exclusive loans in the state. [Native loops](../lyren/generate/parts.md#loop-states)
+also run [276–281](../lyren/.x/tests/ownership/places/iteration_states.lyr)
+for evaluation order, a leading transition, a captured input and failure
+while constructing a new state. The last two cases check destructor order
+at each transition and on two exits with different moves.
+Suspension and cancellation in 250–252 still need native support.
 
 The [names of the checker](../lyren/elaborate/limits.md#local-names) are found by a row
 for each spelling, which also keeps the newest binding and the declaration. Suite 43

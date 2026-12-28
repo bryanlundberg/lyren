@@ -188,8 +188,9 @@ The checker requires `diverge` for a transition. A state cannot carry a
 counted input's usage obligation. A loop inside cancellation cleanup is
 unsupported. See the
 [transfer cases](../.x/tests/ownership/places/iteration_states.lyr) for
-failure, suspension and cancellation in the reference evaluator. Native
-generation does not yet lower loops.
+failure, suspension and cancellation in the reference evaluator.
+[Native loops](../generate/parts.md#loop-states) support synchronous
+transitions, including cleanup on failure.
 
 ## Several places at once
 

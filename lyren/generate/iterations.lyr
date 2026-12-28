@@ -1,0 +1,221 @@
+// A loop is a part of the enclosing function. Its first call evaluates
+// the initial state once. Its tail calls pass the same outer words and
+// the new state. Only an ordinary arm returns to the enclosing function.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes)
+
+// One register and 25 rows of six words. Row zero stays empty. A
+// helper remembers its part number, capture width, state type, unwind
+// floor, providers and enclosing function.
+let iteration_depth := 58360
+
+let iteration_row : bytes -> u32 :=
+  | g -> iteration_depth + 4 + load_word g iteration_depth * 24
+
+let inside_iteration : bytes -> bool :=
+  | g -> match load_word g iteration_depth with
+    | 0 -> false
+    | _ -> load_word g (iteration_row g + 20) = load_word g 92
+
+let captured_place : bytes -> u32 -> bool :=
+  | g index -> match inside_iteration g with
+    | false -> false
+    | true  -> match local_entry g index with
+      | 0     -> false
+      | entry -> entry < load_word g (iteration_row g + 12) + 1
+
+let lower_transition : bytes -> bytes -> u32 -> u32 -> (u32, u32) :=
+  | g b node transition -> (
+    let input := match_input b node;
+    let after := sibling_of b input;
+    let at    := node_start b node;
+    match true with
+      | _ when input = 0              -> not_lowered g at
+      | _ when 0 < node_detail b node -> not_lowered g at
+      | _ when transition = 2 -> match after with
+        | 0 -> lower_next g b input at
+        | _ -> not_lowered g at
+      | _ when after = 0 -> not_lowered g at
+      | _ when opposite (node_kind b after = tree_clauses) -> not_lowered g at
+      | _ when 0 < next_sibling b after -> not_lowered g at
+      | _ when load_word g iteration_depth = generate_nesting_limit ->
+        failed_pair (exceeded g exceeded_nesting at)
+      | _ when pauses_itself g -> not_lowered g at
+      | _ -> (
+        let (ty, operand) := match_subject g b input;
+        match true with
+          | _ when generation_failed g -> (0, 0)
+          | _ when number_type ty      -> lower_loop g b node input ty operand
+          | _ when ty = type_bool      -> lower_loop g b node input ty operand
+          | _ when has_parts ty        -> lower_loop g b node input ty operand
+          | _                          -> not_lowered g at
+      )
+  )
+
+// As with attempt, an exit can move an outer owner on some paths only.
+// Discover those moves, then emit the part again with one cell per owner.
+// Even failure must read the cells before unwinding the caller.
+let lower_loop : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | g b node input state initial -> (
+    let at      := node_start b node;
+    let first   := unwind_count g;
+    let counted := steps_counted g;
+    let around  := open_given g 0;
+    let from    := given_word g 4;
+    let _       := set_given g 8 (local_count g);
+    let pushed  := push_enclose_mark g;
+    let saved   := enter_attempt g first;
+    let outer   := saved % 65536;
+    let once    := iteration_part g b node input state initial;
+    let (ty, status) := match true with
+      | _ when generation_failed g -> once
+      | _ when has_needed_watch g from outer 0 -> (
+        let _ := clear_needed_watch g from outer first;
+        once
+      )
+      | _ when opposite (has_needed_watch g from first outer) -> once
+      | _ when opposite pushed -> not_lowered g at
+      | _ when opposite (can_watch_rows g from outer first) -> not_lowered g at
+      | _ -> (
+        let _     := restore_enclose_mark g;
+        let _     := restore_enclose_rows g from;
+        let _     := alloc_watched_rows g from outer first at;
+        let _     := enter_attempt g first;
+        let again := iteration_part g b node input state initial;
+        let _     := bind_watched_rows g from outer first at;
+        let _     := clear_watched_range g from outer first;
+        again
+      );
+    let _ := enter_attempt g saved;
+    let _ := pop_enclose_mark g pushed;
+    let _ := close_given g around;
+    match true with
+      | _ when generation_failed g -> (0, 0)
+      | _ -> (
+        let _ := match counted < steps_counted g with
+          | true  -> check_step g status at
+          | false -> 0;
+        let (given, landed) := landed_value g ty status (status + 1) false at;
+        let _ := reach_places g landed false;
+        (given, landed)
+      )
+  )
+
+// Leave the helper's text behind its caller, as lower_part does. Restore
+// the caller's operands before reading the cells and checking the status.
+let iteration_part : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | g b node input state initial -> (
+    let at    := node_start b node;
+    let first := unwind_count g;
+    let (status, value) := open_group g false at;
+    let kept    := keep_words   g;
+    let cells   := keep_watched g;
+    let rows    := keep_aliases g;
+    let count   := plan_part g b (next_sibling b input) first;
+    let number  := part_word g 8;
+    let words   := words_of state;
+    let regions := value_region g state initial;
+    let _       := emit_next g number;
+    let _       := emit_values g b initial words;
+    let start   := output_size g;
+    let _       := rename_words g first;
+    let floor   := unwind_floor g;
+    let marked  := load_word g 100;
+    let before  := given_word g 24;
+    let _       := store_word g 32 first;
+    let _       := set_given g 24 0;
+    let _       := match marked = input with
+      | true  -> 0
+      | false -> store_word g 112 0;
+    let (ty, operand) := match generate_variable_limit < count + words with
+      | true  -> failed_pair (exceeded g exceeded_variables at)
+      | false -> (
+        let _ := open_text g b number (count + words) at;
+        let _ := clear_origins g (count + 1) (count + words + 1);
+        let _ := reach_words g (count + 1) words regions;
+        let (ty, result) := iteration_body g b node input state count regions;
+        let _ := finish_group g b ty result 0;
+        let _ := close_text g;
+        (ty, result)
+      );
+    let past     := left_since g first before;
+    let returned := value_region g ty operand;
+    let _        := note_places g ty operand;
+    let _        := restore_words g kept;
+    let _        := restore_watched g cells 1;
+    let _        := restore_aliases g rows;
+    let _        := lay_text g start;
+    let _        := store_word g 32  floor;
+    let _        := store_word g 100 marked;
+    match true with
+      | _ when generation_failed g -> (0, 0)
+      | _ when past                -> not_lowered g at
+      | _ when is_result ty        -> not_lowered g at
+      | _ -> (
+        let _ := emit_byte g 59;
+        let _ := set_region g value returned;
+        (ty, status)
+      )
+  )
+
+let iteration_body :
+  bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | g b node input state count regions -> (
+    let first  := loop_arms b input;
+    let held   := held_entries g;
+    let depth  := load_word g iteration_depth;
+    let _      := store_word g iteration_depth (depth + 1);
+    let base   := iteration_row g;
+    let _      := store_word g base (part_word g 8);
+    let _      := store_word g (base + 4) count;
+    let _      := store_word g (base + 8) state;
+    let _      := store_word g (base + 12) (unwind_count g);
+    let _      := store_word g (base + 16) regions;
+    let _      := store_word g (base + 20) (load_word g 92);
+    let _      := store_word g 100 first;
+    let result := choose_value g b node input first state (count + 1);
+    let _      := store_word g iteration_depth depth;
+    let from   := given_word g 4;
+    match true with
+      | _ when 0 < unwatched_rows g from -> not_lowered g (node_start b node)
+      | _ when held_entries g + given_word g 0 - from = held -> result
+      | _ -> not_lowered g (node_start b node)
+  )
+
+// Compute the new state before ending this arm. Its words have left
+// their old owners, so only the remaining live entries need cleanup.
+let lower_next : bytes -> bytes -> u32 -> u32 -> (u32, u32) :=
+  | g b input at -> (
+    let frame   := iteration_row g;
+    let number  := load_word g frame;
+    let count   := load_word g (frame + 4);
+    let state   := load_word g (frame + 8);
+    let floor   := load_word g (frame + 12);
+    let regions := load_word g (frame + 16);
+    match true with
+      | _ when opposite (inside_iteration g)                -> not_lowered g at
+      | _ when opposite (load_word g 100 = input)           -> not_lowered g at
+      | _ when 0 < count_entries g floor (unwind_floor g) 0 -> not_lowered g at
+      | _ -> (
+        let _ := expect g b input state;
+        let (ty, operand) := match_subject g b input;
+        match true with
+          | _ when generation_failed g -> (0, 0)
+          | _ when ty = type_never     -> not_lowered g at
+          | _ when checked_type g b input ty state = 0            -> (0, 0)
+          | _ when opposite (words_of ty = words_of state)        -> not_lowered g at
+          | _ when opposite (value_region g ty operand = regions) -> not_lowered g at
+          | _ -> (
+            let _ := drop_down g (unwind_count g) floor at;
+            let _ := forget_above g floor;
+            let _ := emit_line      g 0;
+            let _ := emit_part_name g number;
+            let _ := emit_text      g " m";
+            let _ := emit_values g b 1 count;
+            let _ := emit_values g b operand (words_of state);
+            let _ := store_word g 104 1;
+            (type_never, 0)
+          )
+      )
+  )

@@ -65,6 +65,7 @@ These files follow.
 | | [expressions.lyr](expressions.lyr) lowers names, literals, groups and sequences, and emits the steps that can fail. |
 | | [locals.lyr](locals.lyr) lowers the elements of a sequence and binds its names, and [openings.lyr](openings.lyr) a binding by pattern. |
 | | [parts.lyr](parts.lyr) goes on with a long sequence in [another function](parts.md). |
+| | [iterations.lyr](iterations.lyr) passes [loop states](parts.md#loop-states) to a part that calls itself. |
 | | [values.lyr](values.lyr) makes one value of the words that wait and hands on those that a step has no room for. [aliases.lyr](aliases.lyr) numbers words that stand elsewhere, so a value of them takes no names, and [late.lyr](late.lyr) lets a call read words without names. |
 | | [tuples.lyr](tuples.lyr) lowers `(e, f)` and an arm that takes every value of a product, and writes the helper that prints one. [owners.lyr](owners.lyr) drops and takes apart those that [own something](owners.md). |
 | | [records.lyr](records.lyr) constructs a record and reads its fields, and [field_moves.lyr](field_moves.lyr) moves one out of a local. |
