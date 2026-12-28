@@ -249,6 +249,10 @@ Not checked yet: unsupported expression. A text shows numbers, texts and bool, a
 A text shows numbers, texts and bool, and this is a function, u32 -> u32. An input may be missing
 ```
 
+The core has the names `option`, `result`, `slice`, `vec` and `str`, but not all functions of
+modules such as `env.std.option`. So `option.map` without the import of its module is N31,
+and `. Import the module with let env.std.option` follows.
+
 ### An input without a type
 
 Where nothing tells the type of an input, the source has to write it. So N31 names the
