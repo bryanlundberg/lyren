@@ -11,7 +11,7 @@ const top = [
   ['', 'The fabric of computation', '計算の織物'],
   ['playground/', 'Playground', 'プレイグラウンド'],
   ['ui/', 'UI components', 'UI コンポーネント'],
-  ['contributors/', 'Contributors', 'コントリビューター']
+  ['contributors/', 'Core Team', 'コアチーム']
 ]
 const plate = read('art/sky.bin')
 

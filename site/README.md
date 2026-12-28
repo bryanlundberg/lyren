@@ -181,27 +181,41 @@ without the last slash.
 
 ## Add a contributor
 
-The [shared header](ui/shell.lyr) links to Contributors in both languages.
-At 1100 px and below the same link appears in the menu. The home footer
-also keeps its link. After a build, run
-`node --test --test-name-pattern="primary navigation" site/tests/ui.mjs`
-to check the links and current page in both languages.
+The [header](ui/shell.lyr) and [home footer](ui/home.lyr) link to Core Team
+at `/contributors/` and its Japanese edition at `/ja/contributors/`. The title
+also supplies the [social preview](#social-previews). In [people.lyr](ui/people.lyr),
+put the project lead and maintainers in `team` and everyone else in
+`contributors`. Keep the roster in sync with the
+[role table](../.github/CONTRIBUTING.md#roles-and-review).
+The display order and labels are independent of repository permissions.
 
-[people.lyr](ui/people.lyr) lists the people shown on `/contributors/` and
-`/ja/contributors/` in display order. Each entry gives a GitHub name, a display
-label, a short biography in both languages and three commits. Check that the
-commits support the biography and credit the person as author or co-author.
-[contributors.lyr](ui/contributors.lyr) renders each entry in both languages.
+Describe concrete changes in both languages. Find examples with
+`gh pr list --state merged --author LOGIN`. For each example, check
+`git merge-base --is-ancestor ID origin/main` after fetching main, then
+`git show --format=full ID`. Use a unique commit prefix and check the author
+or co-author on the change itself. A PR can end with an unrelated follow-up.
+The link by author may omit co-authored commits.
 
-Keep the roster in sync with the [role table](../.github/CONTRIBUTING.md#roles-and-review).
-The page has its own order and labels. They do not determine repository permissions.
-Update the [build test](tests/people.lyr) with the intended display order and
-labels. It checks both pages against the roster and verifies each person's
-GitHub link, avatar and localized label.
+Use the public links in `gh api users/LOGIN` and `gh api users/LOGIN/social_accounts`
+or the person's own site. Add `sponsor` only for a public GitHub Sponsors listing.
+[The renderer](ui/contributors.lyr) links each name to GitHub and includes
+the name in the accessible label of every profile link. Avatars load remotely.
+[_headers](public/_headers) allows GitHub avatars and only mizchi's specific
+X image on these two paths. If the image changes, update its URL and both
+policies together. Keep the default image policy same-origin.
 
-The picture is the avatar on GitHub. The page loads it from there, so it changes with the
-profile and no copy stands in the repository. [_headers](public/_headers) allows images of
-`avatars.githubusercontent.com` on these two pages alone.
+Update the [roster test](tests/people.lyr) and [profile checks](tests/ui.mjs)
+for any change to membership, handles or sponsorship. After a
+[site build](#build-from-this-checkout), run from the repository root in Bash
+
+```bash
+node --test --test-name-pattern='primary navigation|profiles|image policy' site/tests/ui.mjs
+node --test site/tests/preview.mjs
+```
+
+Both commands should exit 0. If the title or links differ, check the generated
+HTML in both languages and rebuild after correcting the source. At 320 px
+check that profile links wrap and the biography spans the width below the avatar.
 
 ## Implementation
 

@@ -35,7 +35,7 @@ test('keyboard selection keeps tabs, visible panels and focus synchronized', asy
   app.dispose()
 })
 
-for (const [root, label] of [['', 'Contributors'], ['ja/', 'コントリビューター']]) {
+for (const [root, label] of [['', 'Core Team'], ['ja/', 'コアチーム']]) {
   test(`primary navigation and home footer link to ${label}`, () => {
     const href = `/${root}contributors/`
     const link = `<a href="${href}">${label}</a>`
@@ -59,3 +59,56 @@ for (const [root, label] of [['', 'Contributors'], ['ja/', 'コントリビュ�
     }
   })
 }
+
+const team = ['ubugeeei', 'mizchi', 'wogikaze', 't3tra-dev']
+const contributors = ['ryoppippi', 'kazupon', 'wattanx', 'naokihaba', 'takymt', 'tanahiro2010']
+const handles = { 't3tra-dev': 't3tra_x', wattanx: 'pontaxx', takymt: 'tarte_engineer' }
+const photo = 'https://pbs.twimg.com/profile_images/2507664307/viccruw2m1zb0xkkisil_400x400.jpeg'
+
+for (const ja of [false, true]) {
+  const root = ja ? 'ja/' : ''
+  const title = ja ? 'コアチーム' : 'Core Team'
+  const others = ja ? 'コントリビューター' : 'Contributors'
+  const sponsor = ja ? 'スポンサーになる' : 'Sponsor'
+
+  test(`${title} groups profiles and links only public Sponsors listings`, () => {
+    const html = file(root + 'contributors/index.html')
+    assert.ok(html.includes(`<title>${title} &middot; Lyren</title>`))
+    assert.ok(html.includes(`<h1>${title}</h1>`))
+    const sections = html.split(`<h2 class="others">${others}</h2>`)
+    assert.equal(sections.length, 2)
+    for (const [section, names, level] of [[sections[0], team, 2], [sections[1], contributors, 3]]) {
+      const entries = section.split(`<h${level}><a href="https://github.com/`).slice(1)
+      assert.equal(entries.length, names.length)
+      for (const [i, name] of names.entries()) {
+        const entry = entries[i]
+        assert.ok(entry.startsWith(name + '">'), name)
+        const image = name === 'mizchi' ? photo : `https://avatars.githubusercontent.com/${name}?s=192`
+        assert.ok(entry.includes(`<img src="${image}"`), name)
+        const profiles = entry.match(/<ul class="profiles">([\s\S]*?)<\/ul>/)[1]
+        const links = [...profiles.matchAll(/<a href="(https:[^"]+)"\s+aria-label="([^"]+)">([^<]+)<\/a>/g)]
+        assert.equal(links.length, profiles.match(/<a /g).length)
+        for (const [, , label, text] of links) assert.equal(label, text + ' · ' + name)
+        assert.ok(links.some(([, href, , text]) =>
+          href === 'https://x.com/' + (handles[name] ?? name) && text === 'X'), name)
+        const sponsors = links.filter(([, href]) => href.startsWith('https://github.com/sponsors/'))
+        assert.deepEqual(sponsors.map(([, href, , text]) => [href, text]),
+          name === 'takymt' ? [] : [[`https://github.com/sponsors/${name}`, sponsor]])
+        assert.ok(entry.includes(`/commits/main/?author=${name}"`))
+        assert.ok(entry.match(/\/lyren\/commit\/[a-f0-9]{12}"/g).length >= 4)
+      }
+    }
+    assert.equal(html.match(/href="https:\/\/github.com\/sponsors\//g).length, 9)
+  })
+}
+
+test('only the two team pages extend the default image policy', () => {
+  const headers = readFileSync(new URL('../public/_headers', import.meta.url), 'utf8')
+  const rules = headers.trim().split('\n\n').filter(rule => rule.includes('Content-Security-Policy'))
+  const policy = rules[0].split('\n')[1]
+  assert.ok(policy.includes("img-src 'self';"))
+  const images = `img-src 'self' https://avatars.githubusercontent.com ${photo};`
+  const extended = policy.replace("img-src 'self';", images)
+  assert.deepEqual(rules.slice(1), ['/contributors/', '/ja/contributors/'].map(path =>
+    path + '\n  ! Content-Security-Policy\n' + extended))
+})
