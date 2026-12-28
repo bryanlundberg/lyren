@@ -333,6 +333,15 @@ runner compares the summary line with [holes.out](holes.out),
 `holes: 34 cases, 2 layouts at a fixed point`. The step budget and
 the token limit of holes run with the other [limits](#limits) in their own process.
 
+[nested.lyr](nested.lyr) pins the place of every node of six literals, as its kind,
+its first byte and the byte after its last, written from rule 17 before the parser ran:
+a multiline string whose hole holds a string whose hole holds a multiline string with
+escapes around it, the same nesting over CRLF, `\${` beside a hole, and three broken
+ones, where `ff` and U+202E each end an error token right after them and a hole open at
+its line break keeps a missing close there, while the declaration after each keeps its
+place. A lexer that ended the error token after the first byte of U+202E fails
+`reordering`. The runner checks `nested: 6 literals, every node at its place`.
+
 [edits.lyr](edits.lyr) follows `syntax_edit` at the tree level, without the
 layout. It deletes the inner closing brace of `let s := "${f {x}}"`,
 which leaves the hole open, so the literal is one error token while

@@ -1,0 +1,112 @@
+// The spans of literals that nest. A hole holds a string whose hole holds a
+// multiline string, escapes stand beside holes, and a byte outside valid UTF-8,
+// a character that reorders text or a line break inside a hole breaks a
+// literal. Each case lists every node of its tree in source order, as its
+// kind, its first byte and the byte after its last, written from the rules of
+// lyren/syntax/README.md and lyren/.x/spec/03-syntax.md before the parser ran:
+// a hole spans ${ to its closing brace, a nested string keeps its own quotes,
+// and a broken literal ends an error token right after the byte that breaks it,
+// so the declaration after it keeps its place.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(alloc, bytes, get, size)
+
+let main : u32 -> u32 :=
+  | _ -> (
+    let b     := alloc syntax_parse_size;
+    let cases := nested_cases b 0;
+    let _     := check_require "nested" (cases = 6) "expected 6 cases";
+    check_put "nested: 6 literals, every node at its place\n"
+  )
+
+let nested_cases : bytes -> u32 -> u32 :=
+  | b i -> (
+    let (id, head, tail, status, nodes, more) := nested_case i;
+    match size id with
+      | 0 -> i
+      | _ -> (
+        let root   := syntax_parse_text b (check_join head tail);
+        let listed := check_join nodes more;
+        let _      := check_status id (syntax_complete b) status;
+        let next   := nested_walk b id listed root 0;
+        let _      := check_require id (next = size listed) "the tree has fewer nodes";
+        nested_cases b (i + 1)
+      )
+  )
+
+// A literal in two pieces of source and its nodes in two pieces of a list: 20 is
+// the unit, 18 a declaration, 1 a name, 2 a number, 3 a string, 4 an error, 5 a
+// missing node, 7 an application and 35 a hole.
+let nested_case : u32 -> (bytes, bytes, bytes, parse_status, bytes, bytes) :=
+  | i -> match i with
+    | 0 -> (
+      "three_deep", "let s := \"\"\"\n  a ${\"b${f \"\"\"\n    c ${1} \\n\n",
+      "    \"\"\"}d\"} e\\t\\u{1F600}\\$\n  \"\"\"\n", parses,
+      "20 0-76 18 0-75 1 4-5 3 9-75 35 17-54 3 19-53 ",
+      "35 21-51 7 23-50 1 23-24 3 25-50 35 35-39 2 37-38"
+    )
+    | 1 -> (
+      "crlf", "let s := \"\"\"\r\n", "  ${\"x${1}\"} \\u{41}\r\n  \"\"\"", parses,
+      "20 0-40 18 0-40 1 4-5 3 9-40 ", "35 16-26 3 18-25 35 20-24 2 22-23"
+    )
+    | 2 -> (
+      "escaped_hole", "let s := ", "\"\\${x}${y}\\u{41}\"", parses,
+      "20 0-26 18 0-26 1 4-5 ", "3 9-26 35 15-19 1 17-18"
+    )
+    | _ -> nested_broken i
+
+// Broken literals. A byte ff and U+202E each end the first error token right
+// after them, and the rest of the literal up to its closing line is a second
+// one. A hole that its line break leaves open keeps its expression and a
+// missing close there. Each declaration after them keeps its place.
+let nested_broken : u32 -> (bytes, bytes, bytes, parse_status, bytes, bytes) :=
+  | i -> match i with
+    | 3 -> (
+      "malformed", "let s := \"\"\"\n  a ${\"b${f \"\"\"\n    c ${1} \xff x\n",
+      "    \"\"\"}d\"} e\n  \"\"\"\nlet g := 2\n", recovers,
+      "20 0-75 18 0-63 1 4-5 7 9-63 4 9-41 ", "4 41-63 18 64-74 1 68-69 2 73-74"
+    )
+    | 4 -> (
+      "reordering", "let s := \"\"\"\n  a ${\"b${f \"\"\"\n    c ${1} \xe2\x80\xae x\n",
+      "    \"\"\"}d\"} e\n  \"\"\"\nlet g := 2\n", recovers,
+      "20 0-77 18 0-65 1 4-5 7 9-65 4 9-43 ", "4 43-65 18 66-76 1 70-71 2 75-76"
+    )
+    | 5 -> (
+      "open_hole", "let s := \"\"\"\n  a ${x\n", "  \"\"\"\nlet g := 2", recovers,
+      "20 0-37 18 0-26 1 4-5 3 9-26 35 17-20 1 19-20 ",
+      "5 20-20 18 27-37 1 31-32 2 36-37"
+    )
+    | _ -> ("", "", "", parses, "", "")
+
+// Compare node, then the nodes below it in source order, with the list from
+// offset i on. Return the offset where the list goes on.
+let nested_walk : bytes -> bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b id nodes node i -> (
+    let _ := check_require id (i < size nodes) "the tree has more nodes";
+    let (kind, dash)  := nested_number nodes i 0;
+    let (start, gap)  := nested_number nodes (dash + 1) 0;
+    let (end, after)  := nested_number nodes (gap + 1) 0;
+    let _    := check_require id (node_kind  b node = kind)  "another kind";
+    let _    := check_require id (node_start b node = start) "another start";
+    let _    := check_require id (node_end   b node = end)   "another end";
+    let next := match after with
+      | _ when after < size nodes -> after + 1
+      | _                         -> after;
+    nested_children b id nodes (first_child b node) next
+  )
+
+let nested_children : bytes -> bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b id nodes child i -> match child with
+    | 0 -> i
+    | _ -> (
+      let next := nested_walk b id nodes child i;
+      nested_children b id nodes (next_sibling b child) next
+    )
+
+// The decimal number from i on, and the offset of the byte after it.
+let nested_number : bytes -> u32 -> u32 -> (u32, u32) :=
+  | text i value -> match i with
+    | _ when i = size text -> (value, i)
+    | _ when get (text, i) - 48 < 10 ->
+      nested_number text (i + 1) (value * 10 + get (text, i) - 48)
+    | _                              -> (value, i)
