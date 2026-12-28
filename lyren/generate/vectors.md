@@ -39,7 +39,13 @@ value (2, 2, 7, 11)
 - **Making one.** `vector.empty_in r ()` requests nothing and keeps `r`, which serves
   each buffer, whatever `alloc p` is around the push. A written type, a call or the
   first element tells what the elements are. So does a call that takes the place of the
-  vector, since its function fills the input again or hands it on.
+  vector, since its function fills the input again or hands it on. A clause that holds
+  the loan of such a vector learns them from a call or a push inside it, if they copy,
+  as in MEM.ALLOC.293 and 575 of
+  [callbacks.lyr](../.x/tests/ownership/allocation/callbacks.lyr). The owner outside
+  keeps its type, and a read of an element there is unsupported. Elements with owners
+  told only there are unsupported, since the owner would not drop them. See
+  [open_vectors.lyr](open_vectors.lyr).
 - **Growing.** A push takes the element, then lends the vector. A full vector of the
   capacity c asks its provider for 2c slots at once, and an empty one for 1. The new
   buffer is there before the old one goes, so a refused push changes nothing. An arena
