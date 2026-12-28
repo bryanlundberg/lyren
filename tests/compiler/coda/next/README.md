@@ -307,6 +307,9 @@ Suite 75 tests [`next_coda`](../../../../lyren/coda/README.md) end-to-end.
    the index fails. Each turn reads 3 from the untouched element and 4 and 5
    from two fresh boxes. A double drop aliases the boxes, and a leak exhausts
    the page before 20,000 turns can give 345 × 20,000 = 6,900,000.
+   `exchange_fields` writes cells in the fields of types that `new` makes, one behind
+   two of them. A turn that fails gives the length 3 of the old vec, and one that ends
+   gives 3 + 4 + 3 + 1, so 20,000 of each give 311 × 20,000 = 6,220,000 in one page.
    [frames.lyr](frames.lyr) runs 10,000,000 tail calls that pass an
    array and 1,000,000 that make a cell and an array, each in 64 bytes of room, and
    1,000,000 tail calls of a generic function over an array in 192. It gives a program one

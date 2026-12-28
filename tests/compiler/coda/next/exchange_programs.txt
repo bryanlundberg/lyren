@@ -152,6 +152,77 @@ let turn : u32 -> u32 -> u32 / alloc, state, fail oom, fail bounds, diverge :=
 let main : () -> u32 / alloc, state, fail oom, fail bounds, diverge :=
   | () -> turn 30 0
 
+=== exchange_fields
+// Cells in the fields of types that new makes. A turn writes each of them, takes the old
+// contents out, fails once behind a write and drops the rest with its record. The path
+// p.xs also names a place behind mut.
+let inner := new (
+  slot : cell (vec u32),
+  k    : u32
+)
+
+let outer := new (
+  b     : u8,
+  inner : inner,
+  held  : cell (box u32)
+)
+
+let row := new (
+  h  : u8,
+  xs : vec u32
+)
+
+let grow : mut row -> u32 -> () / alloc, state :=
+  | p n -> (
+    vec.push n p.xs;
+    p.h := 3;
+  )
+
+let filled : provider -> u32 -> vec u32 / alloc, state :=
+  | r n -> (
+    let xs : vec u32 := mut (vec.empty_in r ());
+    vec.push n xs;
+    vec.push 2 xs;
+    vec.push 3 xs;
+    xs
+  )
+
+let work : u32 -> bool -> u32 / alloc, state, fail oom, fail u32 :=
+  | n stops -> (
+    let r := arena 60;
+    let v := outer (
+      b     := 1,
+      inner := inner (slot := cell (vec.empty_in r ()), k := n),
+      held  := cell (box n)
+    );
+    cell.set v.inner.slot (filled r n);
+    cell.set v.held (box (n + 1));
+    let old := cell.replace v.inner.slot (filled r (n + 1));
+    let _ := match stops with
+      | true  -> fail (vec.len old)
+      | false -> 0;
+    let box m := cell.replace v.held (box 7);
+    let w := mut (row (h := 1, xs := cell.replace v.inner.slot (vec.empty_in r ())));
+    grow w 5;
+    vec.len old + vec.len w.xs + u32 w.h + (m - v.inner.k)
+  )
+
+let code : result u32 u32 -> u32 :=
+  | ok n  -> n
+  | err e -> e
+
+let turn : u32 -> u32 -> u32 / alloc, state, fail oom, diverge :=
+  | n sum -> match n with
+    | 0 -> sum
+    | _ -> (
+      let a := code (with (attempt u32) (work n true));
+      let b := code (with (attempt u32) (work n false));
+      turn (n - 1) (sum + 100 * a + b)
+    )
+
+let main : () -> u32 / alloc, state, fail oom, diverge :=
+  | () -> turn 30 0
+
 === exchange_bounds
 // Each positive index fails after the pipe has made its box. The element stays
 // live. Two fresh boxes would share a block if the pipe's box went back twice.
