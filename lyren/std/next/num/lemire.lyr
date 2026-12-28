@@ -14,7 +14,7 @@
 // with a power of five falls short. Only those that texts need most are ready.
 // tests/next/floats/float_table.lyr rebuilds all 651 with whole numbers of any length.
 let env.core.(
-  arith.(bits, div, mod),
+  arith.(bits),
   array.(array),
   bool.(false, true),
   num.(f64, i64, u32, u64, u128),
@@ -33,6 +33,8 @@ let {pub} nearest : u64 -> i64 -> f64 :=
 let {pub} shifted : u64 -> u32 -> f64 :=
   | w n -> match w with
     | _ when w ≤ 0x20000000000000 ∧ n < 23 -> exactly w / tens[n]
+    | _ when 0x20000000000000 < w ∧ n < 28 ->
+      multiplied_near w (351 - n) (27 - n) (highest_large w)
     | _                                    -> multiplied w ((351 - n) & 1023)
 
 // Here at is q + 22: one quotient below 22 and one product from there on.
@@ -57,32 +59,108 @@ let exactly : u64 -> f64 :=
   | w when w < 0x10000000000000 -> bits.f64 (w + 0x4330000000000000) - 0x1p52
   | w -> bits.f64 (w + 0x4320000000000000)
 
-// Here at is q + 351, and w has its highest 1 moved to the top. A second product with
-// the lower half of the power is only needed where the bits that decide are all 1.
+// Here at is q + 351, and w has its highest 1 moved to the top. The lower half of
+// the power is only loaded or rebuilt where the bits that decide are all 1.
 let multiplied : u64 -> u32 -> f64 :=
   | w at -> (
-    let top   := highest w;
-    let m     := u128 (w << ((63 - top) & 63));
-    let five  := power_at at;
-    let first := m * (five >> 64);
-    let made  := match first >> 64 & 511 with
-      | 511 -> first + (m * (five & 0xffffffffffffffff) >> 64)
-      | _   -> first;
-    rounded at (tens_bits at + u32 (u64 (made >> 127) & 1) + top) made
+    let top := highest w;
+    let i   := at - 324;
+    match i with
+      | _ when i < 28 -> multiplied_near w at i top
+      | _             -> multiplied_rebuilt w at top
   )
 
-// The place of the highest 1 of a w above 0, from the exponent of an f64 that holds
-// the upper bits of w exactly. This takes fewer steps than u64.leading_zeros.
+let multiplied_near : u64 -> u32 -> u32 -> u32 -> f64 :=
+  | w at i top -> match i with
+    | _ when i < 28 -> (
+      let m        := w << ((63 - top) & 63);
+      let first    := u128 m * u128 near_uppers[i];
+      let first_hi := u64 (first >> 64);
+      let first_lo := u64 (first & 0xffffffffffffffff);
+      let tb       := tens_bits at;
+      match first_hi & 511 with
+        | 511 -> (
+          let extra := u64 ((u128 m * u128 near_lowers[i]) >> 64);
+          let low   := first_lo + extra;
+          let high  := carried first_hi low first_lo;
+          rounded at (tb + u32 (high >> 63) + top) high low
+        )
+        | _   -> rounded at (tb + u32 (first_hi >> 63) + top) first_hi first_lo
+    )
+    | _             -> 0
+
+let multiplied_rebuilt : u64 -> u32 -> u32 -> f64 :=
+  | w at top -> (
+    let m        := w << ((63 - top) & 63);
+    let tb       := tens_bits at;
+    let upper    := rebuilt_upper at tb;
+    let first    := u128 m * u128 upper;
+    let first_hi := u64 (first >> 64);
+    let first_lo := u64 (first & 0xffffffffffffffff);
+    match first_hi & 511 with
+      | 511 -> (
+        let extra := u64 ((u128 m * u128 (rebuilt_lower at tb)) >> 64);
+        let low   := first_lo + extra;
+        let high  := carried first_hi low first_lo;
+        rounded at (tb + u32 (high >> 63) + top) high low
+      )
+      | _   -> rounded at (tb + u32 (first_hi >> 63) + top) first_hi first_lo
+  )
+
+let carried : u64 -> u64 -> u64 -> u64 :=
+  | high low before when low < before -> high + 1
+  | high _ _ -> high
+
+// The place of the highest 1 of a w above 0, using constant shifts and the 16-entry
+// nibble table without integer-to-float crossings. For w = 0 it keeps the old
+// exponent result (0 - 1023 mod 2^32) so degenerate shifted 0 n calls stay exact.
 let highest : u64 -> u32 :=
-  | w when w < 0x10000000000000 -> u32 (bits.u64 (exactly w) >> 52 & 2047) - 1023
-  | w -> u32 (bits.u64 (exactly (w >> 12)) >> 52 & 2047) - 1011
+  | w when w < 0x10000000000000 -> highest_small w
+  | w -> highest_large w
+
+let highest_small : u64 -> u32 :=
+  | 0 -> 0xfffffc01
+  | w -> match u32 (w >> 32) with
+    | 0    -> highest_u32 (u32 (w & 0xffffffff))
+    | high -> 32 + highest_u32 high
+
+// For w >= 2^52, only the top 12 bits determine the leading bit position.
+let highest_large : u64 -> u32 :=
+  | w -> (
+    let h := u32 (w >> 52);
+    match h with
+      | _ when 255 < h -> 60 + log2_nib (h >> 8)
+      | _ when 15 < h  -> 56 + log2_nib (h >> 4)
+      | _              -> 52 + log2_nib h
+  )
+
+let highest_u32 : u32 -> u32 :=
+  | x -> match x with
+    | _ when 65535 < x -> 16 + highest_16 (x >> 16)
+    | _                -> highest_16 x
+
+let highest_16 : u32 -> u32 :=
+  | x -> match x with
+    | _ when 255 < x -> 8 + log2_byte (x >> 8)
+    | _              -> log2_byte x
+
+let log2_byte : u32 -> u32 :=
+  | x -> match x with
+    | _ when 15 < x -> 4 + log2_nib (x >> 4)
+    | _             -> log2_nib x
+
+// floor(log2 x) for 1 <= x <= 15, packed two bits per entry in 0xffffaa50.
+let log2_nib : u32 -> u32 :=
+  | x -> (
+    let table : u32 := 0xffffaa50;
+    table >> ((x * 2) & 31) & 3
+  )
 
 // The product has 127 or 128 bits, and the f64 takes the highest 54 of them: one more
 // than it keeps, to round by. e is the field of the exponent plus 144. A number below
 // the normal ones keeps fewer bits.
-let rounded : u32 -> u32 -> u128 -> f64 :=
-  | at e made -> (
-    let high := u64 (made >> 64);
+let rounded : u32 -> u32 -> u64 -> u64 -> f64 :=
+  | at e high low -> (
     let by   := u32 (high >> 63) + 9;
     let kept := high >> (by & 63);
     match e with
@@ -95,12 +173,9 @@ let rounded : u32 -> u32 -> u128 -> f64 :=
         // Halfway between two numbers the even one wins. w * 10^q can only be exactly
         // halfway for a q from -4 to 23, which is an at from 347 to 374.
         let even := match kept & 3 with
-          | 1
-            when u64 (made & 0xffffffffffffffff) ≤ 1
-              ∧ 347 ≤ at
-              ∧ at ≤ 374
-              ∧ (kept << (by & 63) = high) -> kept - 1
-          | _ -> kept;
+          | 1 when low ≤ 1 ∧ 347 ≤ at ∧ at ≤ 374 ∧ (kept << (by & 63) = high) ->
+            kept - 1
+          | _                                                                 -> kept;
         // The highest bit of the digits counts into the exponent, also where rounding
         // up takes them to 2^53.
         match (u64 (e - 145 & 4095) << 52) + ((even + (even & 1)) >> 1) with
@@ -131,21 +206,69 @@ let power_at : u32 -> u128 :=
       | _             -> rebuilt at
   )
 
-let rebuilt : u32 -> u128 :=
-  | at -> (
-    let i  := div at 27;
-    let by := mod at 27;
+// For every q in [-342, 308] outside [-27, 0], the lower half plus spare never carries
+// into bit 64, and for by = 0 we have high_hi = 0 and down = 0, so the same 64-bit
+// shifts handle every exponent branchlessly without a variable 128-bit shift.
+let rebuilt_upper : u32 -> u32 -> u64 :=
+  | at tb -> (
+    let i  := div_27 at;
+    let by := at - i * 27;
     match i with
       | _ when i < 25 ∧ by < 27 -> (
-        let five  := u128 fives[by];
-        let low   := u128 lowers[i] * five;
-        let high  := u128 uppers[i] * five + (low >> 64);
-        let down  := tens_bits at - tens_bits (at - by) - by;
-        let upper := high << ((64 - down) & 127);
-        upper + u128 (u64 (low & 0xffffffffffffffff) >> (down & 63)) + u128 (spare at)
+        let five    := u128 fives[by];
+        let low_hi  := (u128 lowers[i] * five) >> 64;
+        let high    := u128 uppers[i] * five + low_hi;
+        let high_lo := u64 (high & 0xffffffffffffffff);
+        let high_hi := u64 (high >> 64);
+        let down    := tb - tens_bits (at - by) - by;
+        (high_lo >> (down & 63)) | (high_hi << ((64 - down) & 63))
       )
       | _                       -> 0
   )
+
+let rebuilt_lower : u32 -> u32 -> u64 :=
+  | at tb -> (
+    let i  := div_27 at;
+    let by := at - i * 27;
+    match i with
+      | _ when i < 25 ∧ (by = 0) -> lowers[i] + spare at
+      | _ when i < 25 ∧ by < 27  -> (
+        let five    := u128 fives[by];
+        let low     := u128 lowers[i] * five;
+        let high_lo := u64 ((u128 uppers[i] * five + (low >> 64)) & 0xffffffffffffffff);
+        let down    := tb - tens_bits (at - by) - by;
+        let low_lo  := u64 (low & 0xffffffffffffffff);
+        (high_lo << ((64 - down) & 63)) + (low_lo >> (down & 63)) + spare at
+      )
+      | _                        -> 0
+  )
+
+let rebuilt : u32 -> u128 :=
+  | at -> (
+    let i  := div_27 at;
+    let by := at - i * 27;
+    match i with
+      | _ when i < 25 ∧ (by = 0) -> (u128 uppers[i] << 64) + u128 (lowers[i] + spare at)
+      | _ when i < 25 ∧ by < 27  -> (
+        let five    := u128 fives[by];
+        let low     := u128 lowers[i] * five;
+        let high    := u128 uppers[i] * five + (low >> 64);
+        let high_lo := u64 (high & 0xffffffffffffffff);
+        let high_hi := u64 (high >> 64);
+        let down    := tens_bits at - tens_bits (at - by) - by;
+        let r       := (64 - down) & 63;
+        let upper   := (high_lo >> (down & 63)) | (high_hi << r);
+        let lower   := (high_lo << r)
+          + (u64 (low & 0xffffffffffffffff) >> (down & 63))
+          + spare at;
+        (u128 upper << 64) + u128 lower
+      )
+      | _                        -> 0
+  )
+
+// Exact for 0 <= at <= 3276 (2428 * 27 = 65556 = 65536 + 20); here at <= 1023.
+let div_27 : u32 -> u32 :=
+  | at -> (at * 2428) >> 16
 
 let spare : u32 -> u64 :=
   | at -> match at >> 5 with

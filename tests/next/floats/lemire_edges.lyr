@@ -1,0 +1,143 @@
+// Focused edge-case checks for env.std.num.lemire: all 651 power_of_five entries
+// (digest plus out-of-range guards), tie-branch cases where the lower half changes
+// the rounded f64, exact halfways in q in [-4, 23], subnormals, overflow, underflow,
+// w boundaries, multiples of 27 (by = 0), extreme q (including 2^32 - 342), and
+// shifted across n = 0..25 and degenerate w = 0 / n = 400.
+let env.core.(
+  arith.(bits),
+  array.(array),
+  effect.(log),
+  num.(f64, i64, u32, u64, u128),
+)
+let env.std.(io.(println), num.lemire)
+
+let main : () -> u32 / log :=
+  | () -> (
+    println "powers ${powers_digest 651 (-342) 0}";
+    println "powers_out ${powers_out ()}";
+    println "ties ${check_ties 8 0}";
+    println "halfways ${check_halfways ()}";
+    println "bounds ${check_bounds ()}";
+    println "by_zero ${check_by_zero 24 (-324) 0}";
+    println "extreme_q ${check_extreme_q ()}";
+    println "shifted_w0 ${check_shifted 26 0 0 0}";
+    println "shifted_w1 ${check_shifted 26 1 0 0}";
+    println "shifted_53 ${check_shifted 26 0x20000000000000 0 0}";
+    println "shifted_53p1 ${check_shifted 26 0x20000000000001 0 0}";
+    println "shifted_max ${check_shifted 26 0xffffffffffffffff 0 0}";
+    println "shifted_n400 ${bits.u64 (lemire.shifted 0 400)}";
+    0
+  )
+
+let mix : u64 -> u64 -> u64 :=
+  | acc x -> (acc * 1099511628211) ^ x
+
+let powers_digest : u32 -> i64 -> u64 -> u64 :=
+  | 0 _ acc -> acc
+  | n q acc -> (
+    let p  := lemire.power_of_five q;
+    let hi := u64 (p >> 64);
+    let lo := u64 (p & 0xffffffffffffffff);
+    powers_digest (n - 1) (q + 1) (mix (mix acc hi) lo)
+  )
+
+let powers_out : () -> u64 :=
+  | () -> (
+    let a := lemire.power_of_five (-343);
+    let b := lemire.power_of_five 309;
+    let c := lemire.power_of_five (-9223372036854775807 - 1);
+    let d := lemire.power_of_five 9223372036854775807;
+    let e := lemire.power_of_five 4294966954;
+    let s := a | b | c | d | e;
+    u64 (s >> 64) | u64 (s & 0xffffffffffffffff)
+  )
+
+// Cases where (first >> 64 & 511) == 511 and the lower half flips the final f64 bit,
+// covering both near (q in [-27, 0]) and rebuilt (q = -300, 100) exponents.
+let tie_ws : array u64 8 := [
+  9761833667302266475, 9265030333407953340, 9245890034991628528, 9366079850047079921,
+  9486269665102531314, 9227031211552014375, 9259400833873740160, 9345813651723912473,
+]
+
+let tie_qs : array i64 8 := [-300, -27, -10, -10, -10, -4, -1, 100]
+
+let check_ties : u32 -> u64 -> u64 :=
+  | 0 acc -> acc
+  | n acc -> (
+    let i := 8 - n;
+    match i with
+      | _ when i < 8 -> (
+        let x := bits.u64 (lemire.nearest tie_ws[i] tie_qs[i]);
+        check_ties (n - 1) (mix acc x)
+      )
+      | _            -> acc
+  )
+
+let check_halfways : () -> u64 :=
+  | () -> (
+    let a  := bits.u64 (lemire.nearest 5629499534213120625 (-4));
+    let b  := bits.u64 (lemire.nearest 5629499534213121875 (-4));
+    let c  := bits.u64 (lemire.nearest 45035996273704965   (-1));
+    let d  := bits.u64 (lemire.nearest 45035996273704975   (-1));
+    let e  := bits.u64 (lemire.nearest 9007199254740993 0);
+    let f  := bits.u64 (lemire.nearest 9007199254740995 0);
+    let g  := bits.u64 (lemire.nearest 1 23);
+    let h1 := mix (mix (mix a b) c) d;
+    let h2 := mix (mix h1 e) f;
+    mix h2 g
+  )
+
+let check_bounds : () -> u64 :=
+  | () -> (
+    let a  := bits.u64 (lemire.nearest 0 0);
+    let b  := bits.u64 (lemire.nearest 0 (-342));
+    let c  := bits.u64 (lemire.nearest 0 308);
+    let d  := bits.u64 (lemire.nearest 0xffffffffffffffff 308);
+    let e  := bits.u64 (lemire.nearest 0xffffffffffffffff (-342));
+    let f  := bits.u64 (lemire.nearest 0x000fffffffffffff (-23));
+    let g  := bits.u64 (lemire.nearest 0x0010000000000000 (-23));
+    let h  := bits.u64 (lemire.nearest 0x0020000000000000 22);
+    let i  := bits.u64 (lemire.nearest 0x0020000000000001 22);
+    let j  := bits.u64 (lemire.nearest 1 (-324));
+    let k  := bits.u64 (lemire.nearest 24703282292062328 (-340));
+    let l  := bits.u64 (lemire.nearest 24703282292062327 (-340));
+    let m  := bits.u64 (lemire.nearest 17976931348623158 292);
+    let n  := bits.u64 (lemire.nearest 17976931348623159 292);
+    let p1 := mix (mix (mix a  b) c) d;
+    let p  := mix (mix (mix p1 e) f) g;
+    let q1 := mix (mix (mix h  i) j) k;
+    let q  := mix (mix (mix q1 l) m) n;
+    mix p q
+  )
+
+let check_by_zero : u32 -> i64 -> u64 -> u64 :=
+  | 0 _ acc -> acc
+  | n q acc -> (
+    let a := bits.u64 (lemire.nearest 1234567890123456789 q);
+    let b := bits.u64 (lemire.nearest 0x0010000000000000  q);
+    let p := lemire.power_of_five q;
+    let c := u64 (p >> 64) ^ u64 (p & 0xffffffffffffffff);
+    check_by_zero (n - 1) (q + 27) (mix (mix (mix acc a) b) c)
+  )
+
+let check_extreme_q : () -> u64 :=
+  | () -> (
+    let min_q := -9223372036854775807 - 1;
+    let max_q := 9223372036854775807;
+    let a     := bits.u64 (lemire.nearest 1 min_q);
+    let b     := bits.u64 (lemire.nearest 1 max_q);
+    let c     := bits.u64 (lemire.nearest 1 (-343));
+    let d     := bits.u64 (lemire.nearest 1 309);
+    let e     := bits.u64 (lemire.nearest 1 4294966954);
+    let f     := bits.u64 (lemire.nearest 0xffffffffffffffff 4294966954);
+    let g     := bits.u64 (lemire.nearest 1 (-342));
+    let h     := bits.u64 (lemire.nearest 1 308);
+    let r1    := mix (mix (mix a  b) c) d;
+    let r2    := mix (mix (mix r1 e) f) g;
+    mix r2 h
+  )
+
+let check_shifted : u32 -> u64 -> u32 -> u64 -> u64 :=
+  | 0 _ _ acc    -> acc
+  | left w n acc ->
+    check_shifted (left - 1) w (n + 1) (mix acc (bits.u64 (lemire.shifted w n)))
