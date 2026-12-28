@@ -42,6 +42,17 @@ chmod 700 "$work/report"
 
 The last number is how many times each program runs. The report stops at a wrong answer.
 
+To check that a round still does all its work, try these changes in separate
+scratch copies and build each with `lyr build --dialect full`.
+
+- In [sieve.lyr](sieve.lyr), change the 125 batches of 40 flags to 124 or 126.
+  Both must print `Sieve 0`. An extra batch leaves the first 5,000 flags and the
+  count of 669 primes unchanged.
+- Copy [som.lyr](som.lyr) beside [json.lyr](json.lyr). In `benchmark`, give
+  `letters` alone a separate `arena 256`. With [request.json](request.json) on
+  standard input, expect `Json 0`. The reader can still count 156 operations
+  when the arena refuses to store part of a string.
+
 The other languages stand beside these programs if you build them first. Take those whose
 compiler you have. A column stays empty without its program.
 
