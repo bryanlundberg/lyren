@@ -8,11 +8,13 @@ let env.package.io.print
 let env.package.num.digits.(decimal)
 let env.package.text.copy.(concat)
 
-let env.runner.artifacts.event.(asks, ends, opens)
+let env.runner.artifacts.act
+let env.runner.artifacts.contracts.(lost, proves, route, supports, witness)
+let env.runner.artifacts.event.(asks, commits, ends, flushes, opens, writes)
 let env.runner.artifacts.object.(object)
 let env.runner.artifacts.product.(entry, product)
 let env.runner.artifacts.run
-let env.runner.notes.(count)
+let env.runner.notes.(both, count, once)
 
 let translation  := 1
 
@@ -24,6 +26,8 @@ let kernel       := 8
 
 let operand      := 16
 
+let arithmetic   := [translation, first_check, second_check, operand]
+
 // An empty list of withdrawals leaves both routes open. With no record of
 // the dependencies we cannot decide whether either route is still sound.
 let routes := (
@@ -31,30 +35,60 @@ let routes := (
   | recorded (bool, bool)
 )
 
+// Masks with a surviving proof, individual leases and target checks saved.
+let totals := new (u32, u32, u32)
+
 let {pub} show : u32 -> u32 :=
   | _ -> (
     let _ := print.line "beside artifacts_proof: withdraw inputs of two proofs";
     let _ := match withdraw translation unknown with
       | unknown    -> print.line "  holds unavailable trace stays unknown"
       | recorded _ -> print.line "  fails unavailable trace stays unknown";
-    let kept := compare 1 0 (recorded (true, true));
-    concat ["  retained the guarantee in ", decimal kept, " of 32 cases"] |> print.line
+    let _ := match interrupted (key arithmetic 0) (key arithmetic first_check) with
+      | true  -> print.line "  holds only committed evidence can be leased"
+      | false -> print.line "  fails only committed evidence can be leased";
+    let totals (kept, leased, saved) := compare 1 0 (recorded (true, true));
+    let _ := concat [
+      "  retained the guarantee in ", decimal kept, " of 32 cases",
+    ] |> print.line;
+    let _ := concat [
+      "  leases on ", decimal leased, " of 64 proof queries",
+    ] |> print.line;
+    concat [
+      "  can skip ", decimal saved, " of 6912 target checks, ",
+      decimal (6912 - saved), " need rechecking",
+    ] |> print.line
+  )
+
+// Start cold and publish one proof. The next build flushes a replacement
+// but ends without committing. The same object under a new key still misses.
+let interrupted : product -> product -> bool :=
+  | old changed -> (
+    let plan := run.timeline (
+      name := "unfinished proof", scenario := "", budget := 10,
+      events := [
+        opens 1, asks (1, old), writes (1, old), flushes (1, old), commits 1,
+        opens 2, asks (2, changed), writes (2, changed), flushes (2, changed), ends 2,
+        opens 3, asks (3, old), asks (3, changed), ends 3,
+      ],
+    );
+    let run.run (turns, _) := run.replay plan;
+    let notes := run.notes turns;
+    once notes (act.miss old)
+      |> both (once notes (act.lease old))
+      |> both (once notes (act.install changed))
+      |> both (count (act.miss changed) notes = 2)
+      |> both (count (act.lease changed) notes = 0)
   )
 
 // Fork at each input. Only the branch that loses it updates the routes.
-let compare : u32 -> u32 -> routes -> u32 :=
+let compare : u32 -> u32 -> routes -> totals :=
   | bit mask remaining -> match bit with
-    | 32 -> (
-      let expected := fresh mask;
-      match remaining with
-        | recorded (local, other) -> match local with
-          | true  -> check mask expected true
-          | false -> check mask expected other
-        | unknown -> mismatch mask
-    )
+    | 32 -> check mask remaining (fresh mask)
     | _  -> (
-      let kept := compare (bit * 2) mask remaining;
-      kept + compare (bit * 2) (mask + bit) (withdraw bit remaining)
+      let totals (a, b, c) := compare (bit * 2) mask remaining;
+      let totals (x, y, z) := compare (bit * 2) (mask + bit) (withdraw bit remaining);
+      totals (a + x, b + y, c + z)
     )
 
 // Reverse dependencies. Losing a shared input invalidates both routes.
@@ -67,19 +101,20 @@ let withdraw : u32 -> routes -> routes :=
       | _ when bit = kernel       -> recorded (local, false)
       | _                         -> recorded (false, false)
 
-// Independently rebuild both keys from the inputs each proof reads. A lease
-// on either of the original entries suffices.
-let fresh : u32 -> bool :=
+// Rebuild each key from the inputs its proof reads. The same pair of
+// lookups serves all choices of law with these two dependency lists.
+let fresh : u32 -> routes :=
   | mask -> (
-    let local := [translation, first_check, second_check, operand];
     let other := [translation, kernel, operand];
+    let left  := key arithmetic mask;
+    let right := key other mask;
     let case_ := run.timeline (
       name := "withdrawal", scenario := "", budget := 10,
-      entries := [entry (key local 0, 1), entry (key other 0, 1)],
-      events  := [opens 1, asks (1, key local mask), asks (1, key other mask), ends 1],
+      entries := [entry (key arithmetic 0, 1), entry (key other 0, 1)],
+      events  := [opens 1, asks (1, left), asks (1, right), ends 1],
     );
     let run.run (turns, _) := run.replay case_;
-    0 < count "lease " (run.notes turns)
+    replies left right (run.notes turns)
   )
 
 let key : [u32] -> u32 -> product :=
@@ -92,17 +127,89 @@ let revisions : [u32] -> u32 -> bytes :=
       decimal bit, "=", decimal (mask / bit % 2), "/", revisions rest mask,
     ]
 
-let check : u32 -> bool -> bool -> u32 :=
-  | mask expected found -> match expected with
-    | true  -> match found with
-      | true  -> 1
-      | false -> mismatch mask
-    | false -> match found with
-      | true  -> mismatch mask
-      | false -> 0
+// A missing or contradictory answer is not evidence of a miss.
+let replies : product -> product -> [bytes] -> routes :=
+  | left right notes -> (
+    let pair   := once notes (act.lease left);
+    let single := once notes (act.lease right);
+    let a      := different pair   (once notes (act.miss left));
+    let b      := different single (once notes (act.miss right));
+    match both a b with
+      | true  -> recorded (pair, single)
+      | false -> unknown
+  )
 
-let mismatch : u32 -> u32 :=
+let different : bool -> bool -> bool :=
+  | a b -> match a with
+    | false -> b
+    | true  -> match b with
+      | true  -> false
+      | false -> true
+
+// Compare each lease with incremental invalidation, even when the other
+// proof would suffice. Neither route alone identifies the other's law.
+let check : u32 -> routes -> routes -> totals :=
+  | mask expected found -> match expected with
+    | unknown -> mismatch mask
+    | recorded (a, b) -> match found with
+      | unknown -> mismatch mask
+      | recorded (pair, single) -> match true with
+        | _ when different a pair   -> mismatch mask
+        | _ when different b single -> mismatch mask
+        | _ -> (
+          let leases := amount pair + amount single;
+          let kept   := amount (0 < leases);
+          totals (kept, leases, targets mask pair single 0 0)
+        )
+
+let mismatch : u32 -> totals :=
   | mask -> (
     let _ := concat ["  fails withdrawal mask ", decimal mask] |> print.line;
-    0
+    totals (0, 0, 0)
   )
+
+let amount : bool -> u32 :=
+  | true  -> 1
+  | false -> 0
+
+// Six choices of each source law and of the target. Compare the decision
+// from the leases with a search over all 27 functions. Stop at the first
+// disagreement for this mask.
+let targets : u32 -> bool -> bool -> u32 -> u32 -> u32 :=
+  | mask pair single row saved -> match row with
+    | 216 -> saved
+    | _   -> (
+      let a     := row / 36;
+      let b     := row / 6 % 6;
+      let goal  := row % 6;
+      let reuse := supports (available pair a) (available single b) goal;
+      match different reuse (recheck pair single a b goal) with
+        | false -> targets mask pair single (row + 1) (saved + amount reuse)
+        | true  -> (
+          let _ := concat [
+            "  fails laws ", decimal a, " and ", decimal b, " for ", decimal goal,
+            " at mask ", decimal mask,
+          ] |> print.line;
+          0
+        )
+    )
+
+let available : bool -> u32 -> route :=
+  | leased law -> match leased with
+    | true  -> proves law
+    | false -> lost
+
+// Law 5 imposes no restriction. If both proofs are lost even a request
+// for law 5 must be checked again.
+let recheck : bool -> bool -> u32 -> u32 -> u32 -> bool :=
+  | pair single a b goal -> match amount pair + amount single with
+    | 0 -> false
+    | _ -> (
+      let x := match pair with
+        | true  -> a
+        | false -> 5;
+      let y := match single with
+        | true  -> b
+        | false -> 5;
+      witness x y goal 0 = 27
+    )

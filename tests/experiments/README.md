@@ -287,6 +287,15 @@ including 208 without sufficient evidence. Losing translation or operand
 evidence invalidates both routes. These counts describe only this finite
 model. The production cache is unchanged.
 
+[Suite 59](../compiler/models/README.md) runs the same [implication and
+witness checks](contracts.lyr) with the [cache model](../../lyren/.x/tests/models.md#cache-model).
+Run the [native replay](../compiler/native/README.md#run-chosen-suites)
+with `--only "59" 1` on Linux x86-64. The [listing](../compiler/models/artifacts.txt)
+records six leases in 64 queries. Dropping the second arithmetic check
+from the key wrongly preserves the arithmetic proof at masks 4 and 12.
+At mask 4 the kernel proof still survives, so counting only masks with
+at least one lease would hide that error.
+
 ## [4078](https://github.com/ubugeeei-prod/lyren/issues/4078) · Assumptions and linear combinations
 
 [rules.lyr](rules.lyr) models a context by two natural-valued functions

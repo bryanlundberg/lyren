@@ -194,13 +194,28 @@ observation model. The client only reads the signature. A miss calls for
 rechecking and a lease permits reuse. Adjacent cases keep every input fixed,
 change the signature or change the observation model.
 
-The [withdrawal check](../runner/artifacts/withdrawals.lyr) compares incremental
-invalidation with fresh cache queries for all 32 subsets of five inputs.
-One proof uses two arithmetic checks and another uses a kernel. Both depend
-on the same translation and operand check. With those two shared inputs
-intact, the kernel suffices in four cases and the arithmetic checks alone in
-one more. An unavailable dependency record leaves the answer unknown.
-These dependencies describe a hypothetical load.
+The [withdrawal check](../runner/artifacts/withdrawals.lyr) changes the
+evidence keys for a hypothetical load. A cold build publishes one proof.
+The next build flushes a replacement under a new key but ends without
+committing. A third build must obtain a lease on the old key and a miss
+on the replacement, even though both point to the same object.
+
+Separately, start with two proofs in the manifest. For each subset of five
+inputs compare incremental invalidation with the lease or miss on **each**
+rebuilt key. Mask bits 1 and 16 change the shared translation and operand
+check. Bits 2 and 4 change the arithmetic checks and bit 8 changes the
+kernel. The arithmetic key survives masks 0 and 8. The kernel key survives
+0, 2, 4 and 6. An unavailable dependency record leaves the answer unknown.
+
+For each of these 32 pairs of answers, vary the guarantees and the target
+as in [experiment 4077](../../../tests/experiments/README.md#4077--reuse-under-changes-of-contract).
+The dependency lists stay fixed across the 216 choices, so each pair of
+queries runs once. A lease permits using only the guarantee of that proof.
+The [shared checks](../../../tests/experiments/contracts.lyr) compare inclusion
+of allowed observations with a fresh search for a refuting function.
+Both checks run on every decision. Of 6,912 target checks, 652 could be
+skipped and 6,260 would remain. These counts give no timing or hit rate
+for the production cache.
 
 Its [store](../runner/artifacts/store.lyr) has a disk with one manifest and
 objects, and a memory with the builds that are open. A timeline gives the
