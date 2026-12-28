@@ -134,6 +134,17 @@ at 281 takes it, so a second test at 282 has no condition. In `short_call`
 the call at 281 needs two words even while the result of `count` is
 unknown. In both cases a halt on the other path at 291 makes it clear
 whether the sweep caught the missing inputs at the first opportunity.
+In `short_known_call` the same call at 253 has only the character from
+252, and the result count is already known. The error must come before
+the halt at 254.
+
+Two cuts of [byte_keys](programs/byte_keys.lyr) end the first function
+at 309 and start a second one at 310. Its 204 literals at 312 through
+515 are its results. Four calls in the first function leave 816 words.
+In `full_literal`, three more words and a fifth call at 257 bring the
+height to 1,023. The literal at 258 exceeds the limit. In `full_call`
+four more words precede the fifth call, so the call itself at 258
+would leave 1,024 words.
 
 In [waiting](programs/waiting.lyr), `shared` waits for `step`, which waits
 for `letter`. When `shared` can return, `middle` and `left` still have their

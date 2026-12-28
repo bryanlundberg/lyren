@@ -103,6 +103,14 @@ replace those heights. Both start after the two frame records, and the
 four kinds of entry have disjoint numbers. The image reader checks the
 record bounds first. A call to a body still fails at the caller.
 
+The sweep stores a height of `h` words as `h + 1`. Zero means there is
+no known path. For a known effect that takes `t` words and gives `g`,
+the remaining `h - t` must fit in the interval from zero up to but
+excluding `1024 - g`. One unsigned comparison checks both ends. A
+shortfall wraps near 2^32 since no call takes more than 63 inputs.
+Results fit below 254, so subtracting their count from 1024 is safe.
+An unknown result needs only the input check before waiting.
+
 A join keeps the stack of the first incoming way. Each later way
 marks the positions where its values differ from that stack. A mark
 lasts for the rest of the walk, so count each position just once and

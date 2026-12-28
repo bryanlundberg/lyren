@@ -225,6 +225,7 @@ let wake : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
 
 // Follow the records from i to stop. before is the height of the stack plus
 // one, or 0 if no known way leads there. Return what it is at stop.
+// Handle literals and calls here. A literal needs only room for one more word.
 let scan : bytes -> u32 -> u32 -> u32 -> u32 :=
   | b i stop before -> (
     let marked := cells.load b (room.ways + 2 * i);
@@ -234,19 +235,22 @@ let scan : bytes -> u32 -> u32 -> u32 -> u32 :=
     match now with
       | _ when i = stop -> now
       | 0               -> scan b (i + 1) stop 0
-      | _               -> pass b i stop now |> scan b (i + 1) stop
+      | _ -> match image.code_at b i with
+        | 1    -> match now < room.most_words with
+          | true  -> scan b (i + 1) stop (now + 1)
+          | false -> refusal.record b i
+        | 14   -> routine b i now (image.operand b i) |> scan b (i + 1) stop
+        | code -> pass b i stop now code |> scan b (i + 1) stop
   )
 
 // The height behind record i, or 0 if the code does not go on there or if
 // nothing is known about the function that it calls.
 //
-// Use the opcodes of lyren/bootstrap/b0/README.md directly. Only the
-// body walk needs to tell the binary operations (5 to 11)
-// apart. They all take two words and give one here.
-let pass : bytes -> u32 -> u32 -> u32 -> u32 :=
-  | b i stop now -> match image.code_at b i with
+// The remaining opcodes of lyren/bootstrap/b0/README.md. The binary
+// operations (5 to 11) all take two words and give one here.
+let pass : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b i stop now code -> match code with
     | 0  -> refusal.record b i
-    | 1  -> change b i now 0 1
     | 2  -> change b i now 1 0
     | 3  -> change b i now 1 2
     | 4  -> change b i now 2 2
@@ -264,7 +268,6 @@ let pass : bytes -> u32 -> u32 -> u32 -> u32 :=
       let _    := mark b i stop (image.operand b i) left;
       left
     )
-    | 14 -> routine b i now (image.operand b i)
     | 15 -> now
     | 16 -> change b i now 1 1
     | 17 -> change b i now 2 0
@@ -290,23 +293,27 @@ let routine : bytes -> u32 -> u32 -> u32 -> u32 :=
     | runtime.allocate   -> change b i now 1 2
     | runtime.function   -> called b i now to
 
+// An unknown result stops the sweep on this path, but only a call
+// that already has its inputs can wait.
 let called : bytes -> u32 -> u32 -> u32 -> u32 :=
   | b i now to -> (
-    let n := starting_at b i to;
-    match change b i now (inputs b n) (results b n) with
-      | 0      -> wait b n
-      | height -> height
+    let n     := starting_at b i to;
+    let takes := inputs b n;
+    let gives := results b n;
+    match gives with
+      | _ when gives = unknown -> match takes < now with
+        | true  -> wait b n
+        | false -> refusal.record b i
+      | _                      -> change b i now takes gives
   )
 
-// A call needs its inputs even when the result is still unknown.
-// The stack has now - 1 words, so it must be that takes < now.
+// After taking the inputs, now - 1 - takes words remain. Too few
+// inputs wrap this unsigned difference far above the stack limit.
+// Known results fit in a byte, so the upper bound cannot wrap.
 let change : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | b i now takes gives -> match takes < now with
+  | b i now takes gives -> match now - takes - 1 < room.most_words - gives with
+    | true  -> now - takes + gives
     | false -> refusal.record b i
-    | true  -> match gives with
-      | _ when gives = unknown -> 0
-      | _ when room.most_words < now - takes + gives -> refusal.record b i
-      | _                                            -> now - takes + gives
 
 // Whether a jump calls another function. It stands behind the end of the frame,
 // so that function returns to the caller of this one. A frame begins with a
