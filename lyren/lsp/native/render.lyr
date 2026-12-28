@@ -3,22 +3,39 @@
 // image when the parse succeeded, and writes the whole reply. The image
 // that the diagnostics of this snapshot kept is that parse's, so only a
 // snapshot without one, as after a limit, parses again. Read the request
-// byte before consume reuses it for the ID's length.
+// byte before consume reuses it for the ID's length. What asks for types has
+// another input, see typed.lyr.
 let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
 let env.s0.mem.(alloc, bytes, get, size)
 
-let outline_input : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
-  | server label data snapshot tree -> (
+let outline_input : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | server label data uri snapshot tree -> (
     let image := match tree with
       | 0 -> output_of (next_on_text server label next_parse_tool 73 snapshot)
       | _ -> tree;
-    let fd := io_result (host_memfd label);
-    let _  := transfer (data_fd 0) (data + 4) fd 0 1;
-    let _  := packet fd (consume data 1);
-    let _  := emit_data fd image;
-    fd
+    let request := first_byte data;
+    let query   := consume data 1;
+    match request with
+      | _ when asks_types server label request query image ->
+        (24, typed_input server label request query uri snapshot image)
+      | _ -> (
+        let fd := io_result (host_memfd label);
+        let _  := send_byte fd request;
+        let _  := packet fd query;
+        let _  := emit_data fd image;
+        (query_mode request, fd)
+      )
   )
+
+// Hints are about types. A hover and the edits are so at a name of a pattern without
+// one, where neither a literal nor an error stands.
+let asks_types : bytes -> bytes -> u32 -> u32 -> u32 -> bool :=
+  | server label request query image -> match request with
+    | 78 -> true
+    | 65 -> at_untyped_name server label request query image
+    | 72 -> at_untyped_name server label request query image
+    | _  -> false
 
 // A next-dialect filter on the snapshot text, after its request byte if
 // it takes one.

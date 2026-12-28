@@ -315,8 +315,39 @@ URI over 4,096 bytes have none.
 | N29 | A declaration or a use of an operator that breaks a rule of its [groups and patterns](../elaborate/notation.md#what-the-errors-say). It stands alone too |
 
 A limit publishes that error alone, since a failed parse has no tree. A
-snapshot shows at most 200 syntax errors. Inlay hints answer `null` for a
-next-dialect source, whose types the editor does not read yet.
+snapshot shows at most 200 syntax errors.
+
+### Types that a pattern leaves out
+
+A name that a pattern binds without a type has one that the checker found, and
+[lsp_types](pattern_types.lyr) shows it by the rules of
+[inferred input hints](../.x/spec/32-toolchain.md#inferred-input-hints). It covers the inputs
+of clauses, the arms of a `match` and a `let` that takes a value apart, inside products,
+labels and what a constructor holds. A name with a type and `_` get nothing.
+
+* An inlay hint, for a client that asked for them, stands behind the name: `: u32` after
+  `y` in `| (x : u8, y) -> x`.
+* Hover shows `y : u32`. If the type can be written there, the text goes on with how, and
+  what of the pattern has to stay, as `Insert y : u32 here. Keep one positional product
+  input.` [pattern_advice.lyr](pattern_advice.lyr) has the words.
+* A code action of the kind `refactor.rewrite` writes the type. A part of a product and a
+  name in a group of its own get ` : u32` behind them, any other name parentheses, so
+  `b := y` becomes `b := (y : u32)`. Only text in front of the name and behind it is added.
+
+The advice and the action come only if the edit holds. The server puts it into a copy of
+the unit and checks that. The copy has to be accepted, and each name, number and
+declaration needs the type that it had. Otherwise the type is shown alone, as for these:
+
+| Pattern | Shown | Why nothing offers to write it |
+| --- | --- | --- |
+| `size xs` below `(n : nat) -> array u8 n -> nat` | `xs : array u8 size` | The checker takes [no local as a length](../elaborate/indices.md#what-is-refused) in the type of an input. The type names the length as the clause does, since the `n` of the signature does not reach there |
+| `_ xs` below the same type | `xs : array u8 _` | The length has no name here |
+| `a` below `a -> a`, for the input `a` | `a : a` | The type would name the input itself |
+
+A document that [imports](#imports) is checked as one unit with its files, which
+`lyr lsp joined` gives. A unit over 96 KiB goes without its comments, so its places are
+not those of the document, and it shows no types. Neither does a document that the
+checker rejects, since the checker leaves no types then.
 
 Definition, references and highlights follow the names of a next-dialect
 source. [occurrences.lyr](occurrences.lyr) finds them with the
@@ -360,7 +391,8 @@ declaration of `item`, and a letter there gives `null`. The result that a clause
 writes itself can name its inputs, as in `| (n : nat) : n = n -> refl`. So a type there
 that is called like an input leads to the input, although the checker reads the type.
 
-Hover over a string literal shows its contents as the
+Hover over a name of a pattern shows [its type](#types-that-a-pattern-leaves-out). Hover
+over a string literal shows its contents as the
 [syntax library](../syntax/README.md#literal-contents) reads them, in
 plain text over the UTF-16 range of the token: the counts of bytes and
 scalars, then the contents spelled as a literal. Escapes are decoded and
@@ -468,7 +500,8 @@ there a position in the name selects the call first. A request names at most
 64 positions, each inside the text and off a surrogate pair, or it fails with
 InvalidParams. A parse limit or a configuration gives `null`.
 
-`textDocument/codeAction` offers quick fixes.
+`textDocument/codeAction` offers quick fixes and, at a name of a pattern, to
+[write its type](#types-that-a-pattern-leaves-out).
 For each missing node inside the requested range whose token has one
 spelling, a fix inserts it at the node's position: `->` after a header,
 the `)`, `]` or `}` of a group, `:=` after a name, the comma of a one-field
@@ -526,7 +559,7 @@ framing of `common.lyr` and `response.lyr`.
   for diagnostics and the rows of dependent hover. The [CLI filter][checker] links the same
   checker with the specializer and has its own request protocol.
 
-Next-dialect sources need six more filters, and a list beside the sources
+Next-dialect sources need seven more filters, and a list beside the sources
 [names the files of each](../elaborate/README.md#add-a-file). `lsp_parse` is the
 [parse filter](../elaborate/parse.files). `lsp_syntax` has the files of
 [syntax.files](syntax.files), so it loads the tree image that `lsp_parse` writes
@@ -535,7 +568,8 @@ and never parses. `lsp_hover` starts with the same three files and is
 [group filter](../elaborate/recursion.md) in [occurrences.files](occurrences.files),
 where [occurrences.lyr](occurrences.lyr) takes the place of the filter's entry
 [grouping.lyr](../elaborate/grouping.lyr) and writes down what each name stands
-for. [query.lyr](query.lyr) holds
+for. `lsp_types` is [pattern_types.files](pattern_types.files): it reads what request M of
+the checker writes and spells types as the checker does. [query.lyr](query.lyr) holds
 what these share: the reply envelope, UTF-16 positions and the search for
 the node at an offset. Each filter defines the result of its own
 requests. `lsp_check` and `lsp_settle` are the
@@ -585,19 +619,22 @@ Operation 18 runs like 15 for a session without flag 8, and the
 renderer then drops all related information.
 Operation 16 asks for an outline: a request
 byte, S for symbols, R for folding ranges, P for selection ranges, A
-for quick fixes, H for hover, D for a definition, L for highlights, U for
+for quick fixes, N for inlay hints, H for hover, D for a definition, L for highlights, U for
 references or W for these with the declaration, then the JSON-encoded
 request ID. For P
 the byte offset of each position follows the ID, and for D, H, L, U and W that
 of the cursor, each after a tab. For A the offsets of both ends of the range
-follow. For A, D, L, U and W the JSON-encoded URI comes last, after a tab.
+follow, and for N the first and last requested lines. For A, D, L, U and W the
+JSON-encoded URI comes last, after a tab.
 The host sends `lsp_hover` for H, `lsp_names` for D, L, U and W and
 `lsp_syntax` for the others that
 byte, the rest as a packet and the tree image if the parse succeeded,
 and its output is the whole reply. The image is the one that the
 snapshot's diagnostics kept, so a query parses only a snapshot without
 one, as [the native host](native/README.md#resource-and-failure-behavior)
-describes. The six next-dialect filters lie beside
+describes. For N, and for H and A at a name of a pattern without a type, `lsp_types`
+answers instead, from what [typed.lyr](native/typed.lyr) asks the checker. The seven
+next-dialect filters lie beside
 `lsp_server`, and only the child that runs one builds its path, so the
 long-lived host allocates no path per request.
 Operation 9 drops the snapshot.

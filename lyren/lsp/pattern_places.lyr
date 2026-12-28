@@ -1,0 +1,345 @@
+// The names that patterns bind and the place of each: which input of which clause, in
+// which product and behind which label. A name with a written type is left out, and so
+// is _, which binds nothing. The walk follows the source, so it meets the names in
+// their order.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes, get)
+
+// What the walk is after: whether a name is at the cursor, which needs no types, that
+// name with its type, or a hint for each name on the wanted lines.
+let walk_probes := 0
+
+let walk_finds  := 1
+
+let walk_hints  := 2
+
+// The words of a walk. The first three are a cursor for position_of. Then come the aim
+// and the first and last wanted offset or line. The name that it found follows with its
+// place: what the source has around the name, how many inputs the clause takes and
+// which one this is, how many products are open around the name, the commas of these,
+// the parts of the innermost one and the label. Then come the inputs of the clause that
+// the walk is in, the root, the number of hints and where the document starts in its
+// unit. The last part has the text of a type. That of the found name ends at found_end,
+// and it is written on the way, since a later clause names a length anew.
+let walk_aim     := 12
+
+let walk_first   := 16
+
+let walk_last    := 20
+
+let found_name   := 24
+
+let found_form   := 28
+
+let found_inputs := 32
+
+let found_input  := 36
+
+let found_depth  := 40
+
+let found_commas := 44
+
+let found_parts  := 48
+
+let found_label  := 52
+
+let walk_taken   := 56
+
+let walk_index   := 60
+
+let walk_root    := 64
+
+let walk_shown   := 68
+
+let walk_base    := 72
+
+let walk_start   := 76
+
+let found_end    := 80
+
+let walk_text    := 84
+
+let walk_size    := spelling_size
+
+// An annotation needs parentheses of its own, unless a group or a comma ends it.
+let form_grouped := 0
+
+let form_bare    := 1
+
+// Whose pattern it is. The arms of a match and a let take a value apart, so they have
+// no inputs. Several clauses with one input are arms that the parse filter made, and in
+// | some x -> x they have the head and what it holds side by side.
+let site_clause := 0
+
+let site_value  := 1
+
+let site_lone   := 2
+
+let walk_patterns : bytes -> bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b e w node site -> match node with
+    | 0 -> 0
+    | _ -> (
+      let _ := walk_patterns_in b e w node site;
+      walk_patterns b e w (next_sibling b node) site
+    )
+
+// let x := e gives a name to a value and takes nothing apart, and its type would stand
+// behind the name without parentheses, so it is left out.
+//
+// The parts of a signature hang below the names of a clause, so the walk leaves out
+// what is below a name and the type and the result behind it.
+let walk_patterns_in : bytes -> bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b e w node site -> (
+    let first := first_child b node;
+    match node_kind b node with
+      | 1  -> 0
+      | 15 -> 0
+      | 19 -> 0
+      | 14 -> (
+        let _ := store_word w walk_start (node_start b node);
+        walk_inputs b e w (first_input b node) site
+      )
+      | 13 -> walk_patterns b e w first site
+      | 12 -> walk_patterns b e w first site
+      | 17 -> match node_detail b node with
+        | 0 -> (
+          let _ := walk_patterns_in b e w first site_clause;
+          walk_patterns b e w (next_sibling b first) site_value
+        )
+        | _ -> match node_kind b (first_child b first) = tree_tuple with
+          | true  -> walk_patterns b e w first site_clause
+          | false -> walk_patterns b e w first site_lone
+      | 22 -> (
+        let _ := match node_kind b (first_child b first) = tree_name with
+          | true  -> 0
+          | false -> walk_patterns_in b e w first site_value;
+        walk_patterns b e w (next_sibling b first) site_clause
+      )
+      | _  -> walk_patterns b e w first site_clause
+  )
+
+// The parse filter puts the inputs of several clauses into a product that nobody wrote,
+// which starts where its first part does.
+let first_input : bytes -> u32 -> u32 :=
+  | b patterns -> (
+    let input := first_child b patterns;
+    let inner := first_child b input;
+    match true with
+      | _ when opposite (node_with b input tree_group 40) -> input
+      | _ when opposite (node_kind b inner = tree_tuple)  -> input
+      | _ when node_start b input < node_start b inner    -> input
+      | _                                                 -> first_child b inner
+  )
+
+let walk_inputs : bytes -> bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b e w first site -> (
+    let parts := count_siblings b first 0;
+    let count := match site with
+      | 0                -> parts
+      | 2 when parts = 1 -> 1
+      | _                -> 0;
+    let _ := match load_word w walk_aim with
+      | 0 -> 0
+      | _ -> name_lengths b e w first;
+    let _ := store_word w walk_taken count;
+    walk_input b e w first 1
+  )
+
+let count_siblings : bytes -> u32 -> u32 -> u32 :=
+  | b node count -> match node with
+    | 0 -> count
+    | _ -> count_siblings b (next_sibling b node) (count + 1)
+
+// A type names a length by the input of the signature that gives it. The clause has
+// names of its own, so from here on the record of such an input has the pattern that
+// takes it, and spelling.lyr writes that one.
+let name_lengths : bytes -> bytes -> bytes -> u32 -> u32 :=
+  | b e w input -> match input with
+    | 0 -> 0
+    | _ -> (
+      let name := bound_part b input;
+      let ty   := match marked_type b e name with
+        | 0     -> marked_type b e input
+        | found -> found;
+      let length := match ty with
+        | 0 -> 0
+        | _ -> dependent_nat_param e ty;
+      let _ := match length with
+        | 0 -> 0
+        | _ when load_word w walk_root < name -> store_word e (length + 4) nameless_node
+        | _                                   -> store_word e (length + 4) name;
+      name_lengths b e w (next_sibling b input)
+    )
+
+// A name longer than any spelling, so a type that needs it has none. It stands in the
+// record in front of the nodes, which no tree uses.
+let nameless_node : u32 := syntax_node_base - 20
+
+// The sort of a parameter that stands for a length, see lyren/elaborate/kinds.lyr.
+let length_sort := 4
+
+// No clause sees the names in the parentheses of its signature, so a length has none
+// until a pattern takes that input. Those in braces reach the clause.
+let hide_lengths : bytes -> bytes -> u32 -> u32 :=
+  | b e record -> match record < load_word e 12 with
+    | false -> 0
+    | true  -> (
+      let name   := type_first e record;
+      let length := match type_kind e record = type_parameter with
+        | true  -> get (e, record + 1) = length_sort
+        | false -> false;
+      let _ := match length with
+        | false -> 0
+        | true  -> match given_input b (node_start b name) with
+          | true  -> store_word e (record + 4) nameless_node
+          | false -> 0;
+      hide_lengths b e (record + 16)
+    )
+
+// Whether the group of a name opens with a parenthesis, as (n m : nat) does.
+let given_input : bytes -> u32 -> bool :=
+  | b at -> match at with
+    | 0 -> false
+    | _ -> match source_byte b (at - 1) with
+      | 40  -> true
+      | 123 -> false
+      | _   -> given_input b (at - 1)
+
+// The name in (n) or (n : t), or the pattern itself.
+let bound_part : bytes -> u32 -> u32 :=
+  | b node -> match node_kind b node with
+    | 8 when 0 < first_child b node -> bound_part b (first_child b node)
+    | 11 -> first_child b node
+    | _  -> node
+
+let walk_input : bytes -> bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b e w input index -> match input with
+    | 0 -> 0
+    | _ -> (
+      let _ := store_word w walk_index index;
+      let _ := walk_part b e w input form_grouped 0 (0, 0, 0);
+      walk_input b e w (next_sibling b input) (index + 1)
+    )
+
+// A part of a pattern: the products open around it, their commas and the parts of the
+// innermost one.
+let walk_part :
+  bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> (u32, u32, u32) -> u32 :=
+  | b e w part form label around -> (
+    let inner := first_child b part;
+    match node_kind b part with
+      | 1 -> match true with
+        | _ when typed_in_source b w part form -> 0
+        | _ when shows_name b e w part         -> meet_name b e w part form label around
+        | _                                    -> 0
+      | 7 -> (
+        let taken := load_word w walk_taken;
+        let from  := load_word w walk_start;
+        let _     := store_word w walk_taken 0;
+        let _     := store_word w walk_start (node_end b inner);
+        let _     := walk_payload b e w (next_sibling b inner);
+        let _     := store_word w walk_start from;
+        store_word w walk_taken taken
+      )
+      | 8 when node_kind b inner = tree_tuple -> (
+        let (depth, commas, _) := around;
+        let first := first_child b inner;
+        let parts := count_siblings b first 0;
+        let own   := match parts with
+          | 1 -> 1
+          | _ -> parts - 1;
+        walk_parts b e w first (depth + 1, commas + own, parts)
+      )
+      | 8 when inner = 0 -> 0
+      | 8                -> walk_part b e w inner form_bare label around
+      | 25 -> (
+        let from := load_word w walk_start;
+        let _    := store_word w walk_start (node_end b inner);
+        let _    := walk_part b e w (next_sibling b inner) form_grouped inner around;
+        store_word w walk_start from
+      )
+      | _  -> 0
+  )
+
+// The parse filter takes the group and the type off an input of several clauses, as of
+// (x : u8). So such a name stands in no group of the tree, but the source has an open
+// parenthesis between it and the start of its pattern.
+let typed_in_source : bytes -> bytes -> u32 -> u32 -> bool :=
+  | b w name form -> match form with
+    | 0 -> 0 < open_groups b (load_word w walk_start) (node_start b name) 0
+    | _ -> false
+
+let open_groups : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b at end open -> match at < end with
+    | false -> open
+    | true  -> match source_byte b at with
+      | 40               -> open_groups b (at + 1) end (open + 1)
+      | 41 when 0 < open -> open_groups b (at + 1) end (open - 1)
+      | _                -> open_groups b (at + 1) end open
+
+let walk_parts : bytes -> bytes -> bytes -> u32 -> (u32, u32, u32) -> u32 :=
+  | b e w part around -> match part with
+    | 0 -> 0
+    | _ -> (
+      let _ := walk_part b e w part form_bare 0 around;
+      walk_parts b e w (next_sibling b part) around
+    )
+
+// What a constructor holds is a value of its own.
+let walk_payload : bytes -> bytes -> bytes -> u32 -> u32 :=
+  | b e w part -> match part with
+    | 0 -> 0
+    | _ -> (
+      let _ := walk_part b e w part form_grouped 0 (0, 0, 0);
+      walk_payload b e w (next_sibling b part)
+    )
+
+// Whether a name of a pattern binds something and stands in the source. The parse
+// filter makes its own nodes behind the root, the cleanup of an owner gives the place
+// of its bar to an input that is _, and a constructor denotes a declaration.
+let shows_name : bytes -> bytes -> bytes -> u32 -> bool :=
+  | b e w name -> match true with
+    | _ when wildcard b name              -> false
+    | _ when load_word w walk_root < name -> false
+    | _ when opposite (one_word b (node_start b name) (node_end b name)) -> false
+    | _ when load_word w walk_aim = walk_probes -> true
+    | _ when marked_type b e name = 0           -> false
+    | _ -> match marked_meaning e name with
+      | means_nothing    -> true
+      | means_local _    -> false
+      | means_declared _ -> false
+      | means_prelude    -> false
+
+let one_word : bytes -> u32 -> u32 -> bool :=
+  | b at end -> match at < end with
+    | false -> true
+    | true  -> match source_byte b at with
+      | 124 -> false
+      | _ when source_byte b at < 48 -> false
+      | _                            -> one_word b (at + 1) end
+
+let meet_name :
+  bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> (u32, u32, u32) -> u32 :=
+  | b e w name form label around -> match load_word w walk_aim with
+    | 2 -> say_hint b e w name
+    | _ when opposite (at_cursor b w name) -> 0
+    | _ -> (
+      let (depth, commas, parts) := around;
+      let _ := store_word w found_name name;
+      let _ := store_word w found_form form;
+      let _ := store_word w found_inputs (load_word w walk_taken);
+      let _ := store_word w found_input  (load_word w walk_index);
+      let _ := store_word w found_depth  depth;
+      let _ := store_word w found_commas commas;
+      let _ := store_word w found_parts  parts;
+      let _ := store_word w found_label  label;
+      match load_word w walk_aim with
+        | 0 -> 0
+        | _ -> store_word w found_end (spell_node_type b e w name)
+    )
+
+let at_cursor : bytes -> bytes -> u32 -> bool :=
+  | b w name -> match load_word w walk_first < node_start b name with
+    | true  -> false
+    | false -> load_word w walk_last < node_end b name + 1

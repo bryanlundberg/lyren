@@ -1,0 +1,147 @@
+// What the editor asks about the types that a source in the full dialect leaves out:
+// request N for hints, H for a hover and A for the edit that writes one. The checker
+// writes the types of a snapshot, and lsp_types words the reply, see
+// ../pattern_types.lyr. For H and A the edit goes to the checker first, and only one
+// that leaves the unit accepted with the same types is shown.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes)
+
+// The tree image of a unit and what the checker made of it, with the types. The
+// document starts at this offset of the unit, behind the files that it imports.
+let typed_unit := (
+  | untyped
+  | typed (u32, u32, u32)
+)
+
+let typed_input : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | server label request query uri snapshot image -> (
+    let unit := match repair_count image with
+      | _ when image = 0 -> untyped
+      | 0                -> unit_types server label uri snapshot image
+      | _                -> untyped;
+    let known := match unit with
+      | untyped -> 0
+      | typed _ -> match request with
+        | 78 -> 1
+        | _ when edit_holds server label request query unit -> 2
+        | _                                                 -> 1;
+    let fd := io_result (host_memfd label);
+    let _  := send_byte fd request;
+    let _  := packet fd query;
+    let _  := send_byte fd known;
+    let _  := send_unit fd unit;
+    fd
+  )
+
+let send_unit : u32 -> typed_unit -> u32 :=
+  | fd unit -> match unit with
+    | untyped -> 0
+    | typed (start, marked, image) -> (
+      let _ := send_word fd start;
+      let _ := emit_data fd marked;
+      emit_data fd image
+    )
+
+let send_word : u32 -> u32 -> u32 :=
+  | fd word -> (
+    let b := scratch 0;
+    let _ := store_word b 12 word;
+    write_all fd b 12 4
+  )
+
+// Whether a pattern has a name without a type at the cursor. The tree alone tells that,
+// and an editor asks for fixes wherever the cursor goes, so the checker need not run.
+let at_untyped_name : bytes -> bytes -> u32 -> u32 -> u32 -> bool :=
+  | server label request query image -> match repair_count image with
+    | _ when image = 0 -> false
+    | 0 -> (
+      let fd := io_result (host_memfd label);
+      let _  := send_byte fd 66;
+      let _  := send_byte fd request;
+      let _  := packet fd query;
+      let _  := emit_data fd image;
+      0 < length_of (output_of (invoke_next server label next_types_tool fd))
+    )
+    | _ -> false
+
+let length_of : u32 -> u32 :=
+  | record -> match record with
+    | 0 -> 0
+    | _ -> length record
+
+// A document that imports has its types in the unit of all its files, which the driver
+// joins. It gives no unit whose end is not the text of the document.
+let unit_types : bytes -> bytes -> u32 -> u32 -> u32 -> typed_unit :=
+  | server label uri snapshot image -> match types_of server label 0 image with
+    | typed found -> typed found
+    | untyped     -> (
+      let joined := output_of (ask_driver server label driver_joined_tool uri snapshot);
+      let text   := length snapshot - 4;
+      let joint  := length_of joined;
+      match joint with
+        | _ when text < joint -> checked_unit server label (joint - text) joined
+        | _                   -> untyped
+    )
+
+let checked_unit : bytes -> bytes -> u32 -> u32 -> typed_unit :=
+  | server label start text -> (
+    let image := next_answer server label next_parse_tool 73 text 0;
+    match repair_count image with
+      | _ when image = 0 -> untyped
+      | 0                -> types_of server label start image
+      | _                -> untyped
+  )
+
+// Request M of the checker. An image that starts with LTM1 has types, and the word
+// behind that is 0 for a unit without a verdict.
+let types_of : bytes -> bytes -> u32 -> u32 -> typed_unit :=
+  | server label start image -> (
+    let marked := next_answer server label next_check_tool 77 image 0;
+    match length_of marked with
+      | _ when length_of marked < 8 -> untyped
+      | _ -> match is (slice marked 0 8) "LTM1\x00\x00\x00\x00" with
+        | true  -> typed (start, marked, image)
+        | false -> untyped
+  )
+
+// The edit has to leave a unit that the checker accepts, in which each name, number and
+// declaration has the type that it had.
+let edit_holds : bytes -> bytes -> u32 -> u32 -> typed_unit -> bool :=
+  | server label request query unit -> (
+    let fd     := io_result (host_memfd label);
+    let _      := send_byte fd 69;
+    let _      := send_byte fd request;
+    let _      := packet fd query;
+    let _      := send_unit fd unit;
+    let edited := output_of (invoke_next server label next_types_tool fd);
+    match length_of edited with
+      | 0 -> false
+      | _ -> (
+        let after := checked_unit server label 0 edited;
+        match accepted_types server label after with
+          | true  -> (
+            let before := summary server label unit;
+            match before with
+              | 0 -> false
+              | _ -> same before (summary server label after)
+          )
+          | false -> false
+      )
+  )
+
+let accepted_types : bytes -> bytes -> typed_unit -> bool :=
+  | server label unit -> match unit with
+    | untyped -> false
+    | typed (_, marked, image) -> (
+      let verdict := next_answer server label next_settle_tool 67 marked image;
+      match verdict with
+        | 0 -> false
+        | _ -> is verdict "accepted\n"
+    )
+
+let summary : bytes -> bytes -> typed_unit -> u32 :=
+  | server label unit -> match unit with
+    | untyped -> io_fail "No types to compare.\n"
+    | typed (_, marked, image) ->
+      next_answer server label next_types_tool 83 marked image

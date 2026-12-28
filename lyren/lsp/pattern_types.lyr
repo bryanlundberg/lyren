@@ -1,0 +1,371 @@
+// What the checker found out about the names that patterns bind, for the editor: the
+// filter lsp_types. It shows the types that source leaves out and offers to write one.
+//
+// A request starts with its byte. B, E and S serve the host, which asks them before it
+// tells H or A whether the edit holds, see typed_reply in native/typed.lyr:
+//
+//   N   the hints of the wanted lines
+//   H   the type of the name at the cursor and how to write it
+//   A   the edit that writes it
+//   B   1 if a name without a type is at the cursor, and else nothing
+//   E   the unit after that edit, or nothing
+//   S   the type of each name and number and of each declaration, a line each
+//
+// Behind B and E stands the byte of the request that they serve. Then comes the packet
+// of the router: the JSON-encoded request ID, the offsets or lines, each after a tab,
+// and for A the URI. N, H and A go on with a byte, 0 if the unit has no types, 1 if it
+// has and 2 if the edit holds. All but B and S go on with the word that says where the
+// document starts in its unit. The image of request M of the checker and the tree image
+// end the input, for B the tree image alone, and with the byte 0 neither.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.io.(read, write)
+let env.s0.mem.(alloc, bytes, size)
+
+// spelling.lyr can spell a type for a message alone, with a _ for what it cannot tell.
+// Source needs the whole type, so this word stays 0 and nothing asks for such a row.
+let spelled_loosely : u32 := marked_arena_size
+
+let types_arena_size : u32 := marked_arena_size + 4
+
+let spell_whole_row : bytes -> bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b e out i word -> 0
+
+// The inputs that a target leaves erased, which only print_target reads.
+let zero_row : u32 -> u32 :=
+  | index -> spelled_loosely
+
+let main : u32 -> u32 :=
+  | _ -> (
+    let request := read 0;
+    let b       := alloc spelled_tree_size;
+    match request with
+      | 66 -> probe b (read 0)
+      | 69 -> say_edited b (read 0)
+      | 83 -> say_summary b
+      | 65 -> query_reply b request
+      | 72 -> query_reply b request
+      | 78 -> query_reply b request
+      | _  -> write 256
+  )
+
+// Whether a name without a type is at the cursor. Its tree tells that.
+let probe : bytes -> u32 -> u32 :=
+  | b request -> (
+    let w    := alloc walk_size;
+    let left := read_image_word 0;
+    let _    := read_wanted w request (skip_id left) |> drain;
+    let root := load_tree b;
+    let e    := alloc 0;
+    let _    := walk_from b e w root walk_probes;
+    match load_word w found_name with
+      | 0 -> 0
+      | _ -> write 49
+  )
+
+let skip_id : u32 -> u32 :=
+  | left -> match left with
+    | 0 -> 0
+    | _ -> match read 0 with
+      | 9 -> left - 1
+      | _ -> skip_id (left - 1)
+
+// Keep the two offsets or lines of a request, and return the bytes behind them. A hover
+// has only its cursor, which is in front of the last byte of the name.
+let read_wanted : bytes -> u32 -> u32 -> u32 :=
+  | w request left -> (
+    let (first, behind) := read_number left 0;
+    let _ := store_word w walk_first first;
+    match request with
+      | 72 -> (
+        let _ := store_word w walk_last (first + 1);
+        behind
+      )
+      | _  -> (
+        let (last, rest) := read_number behind 0;
+        let _ := store_word w walk_last last;
+        rest
+      )
+  )
+
+let walk_from : bytes -> bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b e w root aim -> (
+    let _ := store_word w walk_aim  aim;
+    let _ := store_word w walk_root root;
+    match root with
+      | 0 -> 0
+      | _ -> walk_patterns b e w (first_child b root) site_clause
+  )
+
+// The rest of a reply.
+let query_result : bytes -> u32 -> u32 -> u32 :=
+  | b request left -> (
+    let w    := alloc walk_size;
+    let rest := read_wanted w request left;
+    let uri  := alloc rest;
+    let _    := read_into uri 0 rest;
+    match read 0 with
+      | 0     -> say_nothing request
+      | known -> (
+        let e    := alloc types_arena_size;
+        let root := load_unit b e w request;
+        match request with
+          | 78 -> say_hints b e w root
+          | _  -> (
+            let end := find_type b e w root;
+            match request with
+              | _ when end = 0   -> say_nothing request
+              | 72               -> say_hover b w end (known = 2)
+              | _ when known = 2 -> say_action b w uri end
+              | _                -> say_nothing request
+          )
+      )
+  )
+
+// Load a unit with its types. The offsets of a request count from where the document
+// starts in it, and lines do so in position_of.
+let load_unit : bytes -> bytes -> bytes -> u32 -> u32 :=
+  | b e w request -> (
+    let base := read_image_word 0;
+    let _    := elaborate_reset e;
+    let root := load_marked b e;
+    let _    := store_word b (nameless_node + 4) 0;
+    let _    := store_word b (nameless_node + 8) spelling_size;
+    let _    := hide_lengths b e elaborate_type_base;
+    let _    := store_word w walk_base base;
+    let _    := match request with
+      | 78 -> 0
+      | _  -> (
+        let _ := store_word w walk_first (load_word w walk_first + base);
+        store_word w walk_last (load_word w walk_last + base)
+      );
+    root
+  )
+
+// A list of edits is empty, and any other reply null.
+let say_nothing : u32 -> u32 :=
+  | request -> match request with
+    | 65 -> say_text "[]"   0
+    | _  -> say_text "null" 0
+
+// The place behind the type of the name at the cursor, or 0.
+let find_type : bytes -> bytes -> bytes -> u32 -> u32 :=
+  | b e w root -> (
+    let _ := walk_from b e w root walk_finds;
+    load_word w found_end
+  )
+
+let hint_limit  := 4096
+
+let label_limit := 40
+
+let say_hints : bytes -> bytes -> bytes -> u32 -> u32 :=
+  | b e w root -> (
+    let _ := write 91;
+    let _ := walk_from b e w root walk_hints;
+    write 93
+  )
+
+// The files that a document imports stand in front of it, and their names have no place
+// in it.
+let say_hint : bytes -> bytes -> bytes -> u32 -> u32 :=
+  | b e w name -> match node_start b name < load_word w walk_base with
+    | true  -> 0
+    | false -> (
+      let (line, column) := document_position b w (node_end b name);
+      match true with
+        | _ when line < load_word w walk_first       -> 0
+        | _ when load_word w walk_last < line        -> 0
+        | _ when load_word w walk_shown = hint_limit -> 0
+        | _ -> match spell_node_type b e w name with
+          | 0   -> 0
+          | end -> say_label w end line column
+    )
+
+// Spell the type of a node into the walk. Return the place behind it, or 0 for a type
+// without a spelling. Each type gets all the steps, so many of them do not run out.
+let spell_node_type : bytes -> bytes -> bytes -> u32 -> u32 :=
+  | b e w node -> match marked_type b e node with
+    | 0  -> 0
+    | ty -> spell_afresh b e w ty
+
+let spell_afresh : bytes -> bytes -> bytes -> u32 -> u32 :=
+  | b e w ty -> (
+    let _   := store_word e 32 0;
+    let _   := store_word e 40 0;
+    let end := spell_type b e w walk_text ty place_whole;
+    match elaborate_failed e with
+      | false -> end
+      | true  -> (
+        let _ := clear_words e verdict_kind (verdict_kind + 12);
+        0
+      )
+  )
+
+let say_label : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | w end line column -> (
+    let shown := load_word w walk_shown;
+    let _     := store_word w walk_shown (shown + 1);
+    let _     := match shown with
+      | 0 -> 0
+      | _ -> write 44;
+    let _ := say_text "{\"position\":" 0;
+    let _ := say_point line column;
+    let _ := say_text ",\"label\":\": " 0;
+    let _ := match end - walk_text < label_limit + 1 with
+      | true  -> print_spelling w walk_text end
+      | false -> (
+        let _ := print_spelling w walk_text (scalar_cut w (walk_text + label_limit));
+        say_text "\\u2026" 0
+      );
+    say_text "\",\"kind\":1,\"paddingLeft\":true}" 0
+  )
+
+// A long type is cut in front of a scalar.
+let scalar_cut : bytes -> u32 -> u32 :=
+  | w i -> match get (w, i) / 64 with
+    | 2 -> scalar_cut w (i - 1)
+    | _ -> i
+
+// The line and column in the document of an offset of its unit. The names of a pipeline
+// do not come in the order of the source, so a cursor behind the offset starts again
+// where the document does, and not at the files in front of it.
+let document_position : bytes -> bytes -> u32 -> (u32, u32) :=
+  | b w offset -> (
+    let base := load_word w walk_base;
+    let here := load_word w 0;
+    let _    := match true with
+      | _ when here < base   -> restart_cursor w base
+      | _ when offset < here -> restart_cursor w base
+      | _                    -> 0;
+    position_of b w offset
+  )
+
+let restart_cursor : bytes -> u32 -> u32 :=
+  | w base -> (
+    let _ := store_word w 0 base;
+    let _ := store_word w 4 0;
+    store_word w 8 0
+  )
+
+let say_hover : bytes -> bytes -> u32 -> bool -> u32 :=
+  | b w end holds -> (
+    let name := load_word w found_name;
+    let _    := say_text "{\"contents\":{\"kind\":\"plaintext\",\"value\":\"" 0;
+    let _    := print_source b (node_start b name) (node_end b name);
+    let _    := say_text " : " 0;
+    let _    := print_spelling w walk_text end;
+    let _    := match holds with
+      | false -> 0
+      | true  -> (
+        let _ := say_text "\\n\\n" 0;
+        say_advice b w end
+      );
+    let _ := say_text "\"},\"range\":" 0;
+    let _ := say_document_range b w (node_start b name) (node_end b name);
+    write 125
+  )
+
+let say_document_range : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b w start end -> (
+    let (line, column) := document_position b w start;
+    let (last, stop)   := document_position b w end;
+    say_range line column last stop
+  )
+
+// Both ends of the name are an edit of their own, so what is between them stays.
+let say_action : bytes -> bytes -> bytes -> u32 -> u32 :=
+  | b w uri end -> (
+    let name := load_word w found_name;
+    let _    := say_text "[{\"title\":\"Insert " 0;
+    let _    := say_annotated b w end;
+    let _    := say_text "\",\"kind\":\"refactor.rewrite\",\"edit\":{\"changes\":{" 0;
+    let _    := say_text uri  0;
+    let _    := say_text ":[" 0;
+    let _    := match load_word w found_form with
+      | 0 -> (
+        let _ := say_insertion b w (node_start b name);
+        say_text "(\"}," 0
+      )
+      | _ -> 0;
+    let _ := say_insertion b w (node_end b name);
+    let _ := say_annotation w end;
+    let _ := say_closing w;
+    say_text "\"}]}}}]" 0
+  )
+
+let say_insertion : bytes -> bytes -> u32 -> u32 :=
+  | b w at -> (
+    let _ := say_text "{\"range\":" 0;
+    let _ := say_document_range b w at at;
+    say_text ",\"newText\":\"" 0
+  )
+
+// The whole unit after the edit, for the checker.
+let say_edited : bytes -> u32 -> u32 :=
+  | b request -> (
+    let w    := alloc walk_size;
+    let left := read_image_word 0;
+    let _    := read_wanted w request (skip_id left) |> drain;
+    let e    := alloc types_arena_size;
+    let root := load_unit b e w request;
+    let end  := find_type b e w root;
+    match end with
+      | 0 -> 0
+      | _ -> (
+        let name := load_word w found_name;
+        let _    := print_source b 0 (node_start b name);
+        let _    := say_annotated b w end;
+        print_source b (node_end b name) (source_length b)
+      )
+  )
+
+// The type of each name and number of the source, then that of each declaration. The
+// edit adds a type and no value, so the unit after it has the same lines unless it
+// means something else. A type without a spelling stands as an empty line.
+let say_summary : bytes -> u32 :=
+  | b -> (
+    let w := alloc walk_size;
+    let e := alloc types_arena_size;
+    let _ := elaborate_reset e;
+    let _ := load_marked b e;
+    let _ := say_node_types b e w syntax_node_base;
+    say_declared_types b e w 0
+  )
+
+let say_node_types : bytes -> bytes -> bytes -> u32 -> u32 :=
+  | b e w node -> match node < load_word b 20 with
+    | false -> 0
+    | true  -> (
+      let _ := match true with
+        | _ when 2 < node_kind b node     -> 0
+        | _ when marked_type b e node = 0 -> 0
+        | _ -> (
+          let _ := match marked_meaning e node with
+            | means_declared index -> say_decimal index
+            | means_nothing        -> 0
+            | means_local _        -> 0
+            | means_prelude        -> 0;
+          say_line w (spell_node_type b e w node)
+        );
+      say_node_types b e w (node + 20)
+    )
+
+let say_line : bytes -> u32 -> u32 :=
+  | w end -> (
+    let _ := match end with
+      | 0 -> 0
+      | _ -> print_spelling w walk_text end;
+    write 10
+  )
+
+let say_declared_types : bytes -> bytes -> bytes -> u32 -> u32 :=
+  | b e w index -> match declaration_count e - index with
+    | 0 -> 0
+    | _ -> (
+      let end := match declaration_type e index with
+        | 0  -> 0
+        | ty -> spell_afresh b e w ty;
+      let _ := say_line w end;
+      say_declared_types b e w (index + 1)
+    )

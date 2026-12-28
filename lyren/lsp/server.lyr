@@ -254,7 +254,7 @@ let asked : message -> next.reader -> u32 -> bytes -> u32 :=
       | _ when unanswered request dialect  -> success request "null"
       | _ when query_kind_of request < 4   ->
         query request text uri (query_kind_of request)
-      | _ when hint_request request -> hint_query request text
+      | _ when hint_request request -> hint_query request dialect text
       | _                           -> format_request request dialect
 
 let math_reply : message -> bytes -> u32 :=
@@ -338,12 +338,12 @@ let symbols : (bytes, u32, u32, u32, u32, bytes, u32, u32) -> u32 :=
         symbols (text, start, n, line, col, table, end + 1, found)
       )
 
-// Neither a .config.lyr nor a next-dialect source has facts to show yet.
-// next.hover and next.names answer the queries of a next-dialect source before this.
+// A .config.lyr has no facts to show yet. next.hover and next.names answer the queries
+// of a next-dialect source before this, but for its hints.
 let unanswered : message -> next.reader -> bool :=
   | request dialect -> match dialect with
     | next.configuration -> fact_request request
-    | next.next_dialect  -> fact_request request
+    | next.next_dialect  -> false
     | next.first_dialect -> false
 
 let fact_request : message -> bool :=
@@ -417,21 +417,29 @@ let query_flags : message -> u32 -> u32 :=
 
 // Inlay hints read every row of the snapshot. Their cursor word holds
 // only the flags, and the first and last requested lines follow the
-// request ID, each after a tab.
-let hint_query : message -> bytes -> u32 :=
-  | request text -> match line_at "/params/range/start" request with
+// request ID, each after a tab. Those of the next dialect have no cursor word.
+let hint_query : message -> next.reader -> bytes -> u32 :=
+  | request dialect text -> match line_at "/params/range/start" request with
       | no_number   -> invalid_range request
       | whole first -> match line_at "/params/range/end" request with
         | no_number  -> invalid_range request
         | whole last -> (
-          let _ := rows_operation text |> write;
-          let _ := packet.write_word (query_flags request 4 * 131072);
-          let _ := identifier request;
+          let _ := match dialect with
+            | next.next_dialect  -> next.hint_head request
+            | next.first_dialect -> row_hints request text
+            | next.configuration -> row_hints request text;
           let _ := write 9;
           let _ := print.decimal first;
           let _ := write 9;
           print.decimal last
         )
+
+let row_hints : message -> bytes -> u32 :=
+  | request text -> (
+    let _ := rows_operation text |> write;
+    let _ := packet.write_word (query_flags request 4 * 131072);
+    identifier request
+  )
 
 let line_at : bytes -> message -> number :=
   | pointer request -> match value_at pointer request with
@@ -508,7 +516,8 @@ let capabilities : message -> u32 -> u32 :=
     let _ := print.text ",\"documentSymbolProvider\":true";
     let _ := print.text ",\"foldingRangeProvider\":true";
     let _ := print.text ",\"selectionRangeProvider\":true";
-    let _ := print.text ",\"codeActionProvider\":{\"codeActionKinds\":[\"quickfix\"]}";
+    let _ := print.text ",\"codeActionProvider\":{\"codeActionKinds\":[\"quickfix\"";
+    let _ := print.text ",\"refactor.rewrite\"]}";
     let _ := print.text ",\"documentFormattingProvider\":true";
     print.text ",\"hoverProvider\":true}}}"
   )

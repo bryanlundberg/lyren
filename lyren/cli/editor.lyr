@@ -1,13 +1,14 @@
 // The server of lyr lsp knows no workspaces. It starts lyr again with one of
-// four requests, the first one for each document that a client opens and the others
-// for a snapshot that imports. The last one is for the full dialect and those before it
-// for S0:
+// five requests, the first one for each document that a client opens and the others
+// for a snapshot that imports. The last two are for the full dialect and those before
+// them for S0:
 //
 //   lyr lsp dialect  print full or s0, or what is wrong, with status 1
 //   lyr lsp check    print nothing, or what is wrong, with status 1, for a
 //                    configuration, too
 //   lyr lsp types    print the rows of lyr types
 //   lyr lsp unit     print nothing, or a row for each finding, with status 1
+//   lyr lsp joined   print the unit, which ends in the text, or nothing
 //
 // Some editors start every server with --stdio, so lyr lsp --stdio is lyr lsp.
 //
@@ -21,6 +22,7 @@ let editor_request := (
   | shows_errors
   | shows_rows
   | shows_unit
+  | shows_joined
   | starts_server
 )
 
@@ -38,6 +40,7 @@ let request_named : u32 -> editor_request :=
     | _ when matches word "check"   -> shows_errors
     | _ when matches word "types"   -> shows_rows
     | _ when matches word "unit"    -> shows_unit
+    | _ when matches word "joined"  -> shows_joined
     | _                             -> starts_server
 
 let editor_command : u32 -> u32 :=
@@ -51,6 +54,7 @@ let editor_command : u32 -> u32 :=
     | shows_errors  -> check_snapshot 0
     | shows_rows    -> out (single_types (snapshot_unit 0))
     | shows_unit    -> check_shown 0
+    | shows_joined  -> join_shown 0
     | starts_server -> (
       let _ := match word with
         | 0 -> 0
@@ -83,12 +87,29 @@ let snapshot_unit : u32 -> single :=
 // nothing of a program, so the comptime expressions wait for lyr check.
 let check_shown : u32 -> u32 :=
   | _ -> (
+    let (files, _) := shown_files 0;
+    let _ := accepted_unit files (joined_source files) for_editor;
+    0
+  )
+
+let shown_files : u32 -> (bytes, u32) :=
+  | _ -> (
     let (path, text) := snapshot 0;
     let named := alloc 4;
     let _     := store_word named 0 path;
-    let files := unit_from named text;
-    let _     := accepted_unit files (joined_source files) for_editor;
-    0
+    (unit_from named text, text)
+  )
+
+// A long unit goes without its comments, so no place in the text is one in the unit.
+let join_shown : u32 -> u32 :=
+  | _ -> (
+    let (files, text) := shown_files 0;
+    let unit  := joined_source files;
+    let start := length unit - length text;
+    match true with
+      | _ when length unit < length text -> 0
+      | _ when same (slice unit start (length unit)) text -> out unit
+      | _                                                 -> 0
   )
 
 // Who reads the findings of a unit.
@@ -103,6 +124,7 @@ let reader_of_unit : u32 -> unit_reader :=
     | shows_dialect -> a_terminal
     | shows_errors  -> a_terminal
     | shows_rows    -> a_terminal
+    | shows_joined  -> a_server
     | starts_server -> a_terminal
 
 // Print the rows with places in the text of the editor, which is the last file. What is

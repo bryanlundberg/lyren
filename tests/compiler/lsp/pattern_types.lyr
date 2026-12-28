@@ -1,0 +1,404 @@
+// The types that patterns leave out, in next-dialect sessions over the wire: the hints,
+// the hover and the edit that writes one. Join the record store, client.lyr,
+// documents.lyr, next_client.lyr, next_hover.lyr and this file, and pass the absolute
+// tool directory.
+let env.core.num.(u32)
+let env.s0.mem.(bytes)
+
+let main : u32 -> u32 :=
+  | _ -> (
+    let _    := initialize_driver 0;
+    let _    := io_ensure (argc 0 = 2) "Usage: lsp_types_tests /absolute/tool/dir\n";
+    let path := tool (arg 1, "lsp");
+    let _    := product_types path;
+    let _    := nested_types path;
+    let _    := successive_types path;
+    let _    := payload_types path;
+    let _    := inner_types path;
+    let _    := lengths path;
+    let _    := changed_types path;
+    let _    := places_without path;
+    let _    := joined_types path;
+    let _    := waiting_messages path;
+    out (literal "Pattern type tests passed.\n")
+  )
+
+// A label stays in front of its pattern, and a part of a product needs no parentheses.
+let product_types : bytes -> u32 :=
+  | path -> (
+    let c      := typing_client path;
+    let labels := "let f : (a : u8, b : u32) -> u8 :=\\n";
+    let _      := starts c labels "  | (a := (x : u8), b := y) -> x";
+    let _      := exact (hints_of c 0 1) (hinted (type_hint 1 26 "u32"));
+    let kept   := "Insert b := (y : u32). Keep the field name b.";
+    let _      := said_type c (1, 25, 26) "y : u32" kept;
+    let _      := offered c 1 25 "(y : u32)" (grouped 1 25 26 "u32");
+    let _      := now c 2 labels "  | (a := (x : u8), b := (y : u32)) -> x";
+    let _      := exact (hints_of c 0 1) (hinted 0);
+    let pair   := "let f : (u8, u32) -> u8 :=\\n";
+    let _      := now c 3 pair "  | (x : u8, y) -> x";
+    let advice := "Insert y : u32 here. Keep one positional product input.";
+    let _      := said_type c (1, 13, 14) "y : u32" advice;
+    let _      := offered c 1 14 "y : u32" (inserted 1 14 " : u32");
+    let _      := now c 4 pair "  | (x : u8, y : u32) -> x";
+    let _      := now c 5 "let f : (u8,) -> u8 :=\\n" "  | (x,) -> x";
+    let _      := offered c 1 5 "x : u8" (inserted 1 6 " : u8");
+    let _      := now c 6 "let f : (u8,) -> u8 :=\\n" "  | (x : u8,) -> x";
+    finish c 0
+  )
+
+// Only the innermost product counts for the edit, and all commas around the name stay.
+let nested_types : bytes -> u32 :=
+  | path -> (
+    let c    := typing_client path;
+    let two  := "let f : (u8, (u16, u32)) -> u16 :=\\n";
+    let _    := starts c two "  | (x : u8, (y, z : u32)) -> y";
+    let both := "Insert at the nested binder only. Preserve both commas.";
+    let _    := said_type c (1, 14, 15) "y : u16" both;
+    let _    := offered c 1 14 "y : u16" (inserted 1 15 " : u16");
+    let _    := now c 2 two "  | (x : u8, (y : u16, z : u32)) -> y";
+    let four := "let f : (u8, (u16, (u32, u64, bool))) -> u16 :=\\n";
+    let _    := now c 3 four "  | (_, (b, (_, d, _))) -> b";
+    let _    := exact (hints_of c 1 1)
+      (hinted (comma (type_hint 1 10 "u16") (type_hint 1 17 "u64")));
+    let every := "Insert at the nested binder only. Preserve all four commas.";
+    let _     := said_type c (1, 16, 17) "d : u64" every;
+    let names := "let f : (x : u8, y : (l : u8, r : u16)) -> u16 :=\\n";
+    let _     := now c 4 names "  | (x := a, y := (l := b, r := c)) -> c";
+    let kept  := "Insert r := (c : u16). Keep the field name r.";
+    let _     := said_type c (1, 32, 33) "c : u16" kept;
+    let _     := offered c 1 32 "(c : u16)" (grouped 1 32 33 "u16");
+    let _     := now c 5 names "  | (x := a, y := (l := b, r := (c : u16))) -> c";
+    finish c 0
+  )
+
+let successive_types : bytes -> u32 :=
+  | path -> (
+    let c     := typing_client path;
+    let four  := "let f : u8 -> u16 -> u32 -> u64 -> u8 :=\\n";
+    let _     := starts c four "  | a b c d -> a";
+    let one   := "Insert (c : u32) only. Preserve four successive inputs.";
+    let _     := said_type c (1, 8, 9) "c : u32" one;
+    let _     := offered c 1 8 "(c : u32)" (grouped 1 8 9 "u32");
+    let _     := now c 2 four "  | a b (c : u32) d -> a";
+    let mixed := "let f : u8 -> (u16, u32) -> u16 :=\\n";
+    let _     := now c 3 mixed "  | x (y : u16, z) -> y";
+    let pair  := "The second input is one pair. Do not split it.";
+    let _     := said_type c (1, 16, 17) "z : u32" pair;
+    let _     := offered c 1 16 "z : u32" (inserted 1 17 " : u32");
+    let _     := now c 4 mixed "  | x (y : u16, z : u32) -> y";
+    let _     := now c 5 mixed "  | 0 (y, _) -> y\\n  | _ (_, z) -> 1";
+    let _     := said_type c (2, 10, 11) "z : u32" pair;
+    let _     := now c 6 "let f : (u8 -> u8 / log) -> u8 :=\\n" "  | (g) -> 0";
+    let _     := offered c 1 5 "g : u8 -> u8 / log" (inserted 1 6 " : u8 -> u8 / log");
+    finish c 0
+  )
+
+// What a constructor holds is no input, also where it needs no parentheses.
+let payload_types : bytes -> u32 :=
+  | path -> (
+    let c     := typing_client path;
+    let sum   := "let f : option u8 -> u8 :=\\n  | none   -> 0\\n";
+    let _     := starts c sum "  | some v -> v";
+    let _     := said_type c (2, 9, 10) "v : u8" "Insert (v : u8).";
+    let _     := offered c 2 9 "(v : u8)" (grouped 2 9 10 "u8");
+    let _     := now c 2 sum "  | some (v : u8) -> v";
+    let parts := "let f : (option (u8, bool), u8) -> u8 :=\\n  | (none, d) -> d\\n";
+    let _ := now c 3 parts "  | (some (y, true), _) -> y\\n  | (some (y, _), _) -> y";
+    let _ := said_type c (2, 11, 12) "y : u8" "Insert y : u8 here.";
+    let _ := offered c 2 11 "y : u8" (inserted 2 12 " : u8");
+    let record := "let point := new (x : u32, y : u32)\\n\\nlet f : point -> u32 :=\\n";
+    let _      := now c 4 record "  | (point (x := a, y := b)) -> a";
+    let _      := offered c 3 17 "(a : u32)" (grouped 3 17 18 "u32");
+    let _      := now c 5 record "  | (point (x := (a : u32), y := b)) -> a";
+    finish c 0
+  )
+
+// The clauses of an argument, the arms of a match and a let that takes a value apart.
+let inner_types : bytes -> u32 :=
+  | path -> (
+    let c    := typing_client path;
+    let head := "let k : (u8 -> u8 -> u8) -> u8 :=\\n  | _ -> 0\\n\\n";
+    let _    := starts c head "let m : () -> u8 :=\\n  | () -> k (| x y -> x)";
+    let _    := exact (hints_of c 4 4)
+      (hinted (comma (type_hint 4 16 "u8") (type_hint 4 18 "u8")));
+    let _     := offered c 4 15 "(x : u8)" (grouped 4 15 16 "u8");
+    let pair  := "let f : (u8, u16) -> u8 :=\\n";
+    let _     := now c 2 pair "  | (p : (u8, u16)) -> (let (q, r) := p; q)";
+    let _     := said_type c (1, 32, 33) "r : u16" "Insert r : u16 here.";
+    let start := "let f : option u8 -> u8 :=\\n  | (o : option u8) -> match o with\\n";
+    let _     := now c 3 start "    | none -> 0\\n    | some v -> v";
+    let _     := said_type c (3, 11, 12) "v : u8" "Insert (v : u8).";
+    finish c 0
+  )
+
+// A type names the length by the name that the clause gives it. The checker takes no
+// such type in a clause yet, so nothing offers to write one. Without a name there the
+// type stays away, since the name of the signature means nothing in the clause.
+let lengths : bytes -> u32 :=
+  | path -> (
+    let c     := typing_client path;
+    let given := "let f : (n : nat) -> array u8 n -> nat :=\\n";
+    let _     := starts c given "  | size xs -> size";
+    let _     := said c (1, 9, 11) "xs : array u8 size";
+    let _     := exact (fixes_at c 1 9) (fixed 0);
+    let two   := "let f : (n : nat) -> (m : nat) -> (array u8 n, fin m) -> nat :=\\n";
+    let _     := now c 2 two "  | m n (xs, ys) -> m";
+    let _     := said c (1, 9,  11) "xs : array u8 m";
+    let _     := said c (1, 13, 15) "ys : fin n";
+    let _     := now c 3 given "  | _ xs -> 0";
+    let _     := said c (1, 6, 8) "xs : array u8 _";
+    let open  := "let f : {n : nat} -> array u8 n -> u8 :=\\n";
+    let _     := now c 4 open "  | xs -> 0";
+    let _     := offered c 1 4 "(xs : array u8 n)" (grouped 1 4 6 "array u8 n");
+    let _     := now c 5 open  "  | (xs : array u8 n) -> 0";
+    let _     := now c 6 given "  | (size : nat) xs -> size";
+    let _     := exact (hints_of c 0 1) (hinted 0);
+    let _     := now c 7 given "  | 0 xs -> 0\\n  | k ys -> k";
+    let _     := said c (1, 6, 8) "xs : array u8 0";
+    let _     := said c (2, 6, 8) "ys : array u8 k";
+    finish c 0
+  )
+
+// The answers follow the snapshot. One with an error has no types, not even old ones.
+let changed_types : bytes -> u32 :=
+  | path -> (
+    let c     := typing_client path;
+    let _     := starts c "let f : (u8, u32) -> u8 :=\\n" "  | (x, y : u32) -> x";
+    let first := "Insert x : u8 here. Keep one positional product input.";
+    let _     := said_type c (1, 5, 6) "x : u8" first;
+    let wide  := "let f : (u16, u32) -> u8 :=\\n  | (x, y : u32) -> x";
+    let _     := change c "x" 2 (replacement wide);
+    let _     := contains (receive c) "\"code\":\"N30\"";
+    let _     := exact (hints_of c 0 1) (reply_with "i" (literal "null"));
+    let _     := exact (hover_at c "7" (point (1, 5))) (hover_null "7");
+    let _     := now c 3 "let f : (u16, u32) -> u16 :=\\n" "  | (x, y : u32) -> x";
+    let _     := exact (hints_of c 0 1) (hinted (type_hint 1 6 "u16"));
+    let _     := change c "x" 4 (replacement "let f : u8 -> u8 :=\\n  | x -> (x");
+    let _     := contains (receive c) "\"code\":\"N5\"";
+    let _     := exact (hints_of c 0 1) (reply_with "i" (literal "null"));
+    let _     := contains (fixes_at c 1 11) "\"title\":\"Insert )\"";
+    finish c 0
+  )
+
+// A name in a body, _, a constructor, a name with a type and one that a let gives to a
+// whole value are no places for the edit. A letter that is also the name has none that
+// means the same.
+let places_without : bytes -> u32 :=
+  | path -> (
+    let c     := typing_client path;
+    let pair  := "let f : (option u8, u8) -> u8 :=\\n";
+    let _     := starts c pair "  | (_, x) -> x";
+    let _     := exact (fixes_at c 1 5)  (fixed 0);
+    let _     := exact (fixes_at c 1 13) (fixed 0);
+    let _     := exact (hover_at c "7" (point (1, 9))) (hover_null "7");
+    let _     := now c 2 pair "  | (none, _) -> 0\\n  | (_, x : u8) -> x";
+    let _     := exact (hints_of c 0 2) (hinted 0);
+    let _     := exact (fixes_at c 1 5) (fixed  0);
+    let _     := exact (fixes_at c 2 8) (fixed  0);
+    let _     := now c 3 "let f : a -> a :=\\n" "  | a -> a";
+    let _     := said c (1, 4, 5) "a : a";
+    let _     := exact (fixes_at c 1 4) (fixed 0);
+    let _     := now c 4 "let f : (a, b) -> (b, a) :=\\n" "  | (x, y) -> (y, x)";
+    let _     := offered c 1 5 "x : a" (inserted 1 6 " : a");
+    let more  := "let f : u32 -> u32 -> u32 :=\\n  | (x : u32) n when n = 0 -> x\\n";
+    let _     := now c 5 more "  | (y : u32) _ -> y";
+    let _     := exact (hints_of c 0 2) (hinted (type_hint 1 15 "u32"));
+    let steps := "let f : u8 -> u8 :=\\n  | (x : u8) -> (\\n    let y := x;\\n";
+    let _     := now c 6 steps "    let z : u8 := y;\\n    z\\n  )";
+    let _     := exact (hints_of c 0 5) (hinted 0);
+    let owner := "let doc := new u32\\n\\nlet drop : doc -> () :=\\n  | _ -> ()\\n\\n";
+    let _     := now c 7 owner "let f : doc -> u32 :=\\n  | _ -> 2";
+    let _     := exact (hints_of c 0 7) (hinted 0);
+    finish c 0
+  )
+
+// An import puts other files in front of the document. Its places stay its own, also of
+// names that the walk meets out of order, and a column counts UTF-16 units.
+let joined_types : bytes -> u32 :=
+  | path -> (
+    let c    := typing_client path;
+    let head := "let env.std.option\\n\\nlet f : (option u8, u8) -> u8 :=\\n";
+    let _    := starts c head "  | (\xc3\xa9, d) -> option.or_value d \xc3\xa9";
+    let _    := exact (hints_of c 0 3)
+      (hinted (comma (type_hint 3 6 "option u8") (type_hint 3 9 "u8")));
+    let keep  := " : option u8 here. Keep one positional product input.";
+    let wide  := next_bytes (append (literal "Insert \xc3\xa9") (literal keep));
+    let _     := said_type c (3, 5, 6) "\xc3\xa9 : option u8" wide;
+    let _     := offered c 3 8 "d : u8" (inserted 3 9 " : u8");
+    let _     := now c 2 head "  | (\xc3\xa9, d : u8) -> option.or_value d \xc3\xa9";
+    let piped := "  | (x : option u8) -> x\\n    |> option.map (| n -> n + 1)\\n";
+    let last  := "    |> option.map (| m -> m + 1)";
+    let map   := "let env.std.option\\n\\nlet f : option u8 -> option u8 :=\\n";
+    let _     := now c 3 map (next_bytes (append (literal piped) (literal last)));
+    let known := hints_of c 0 5;
+    let _     := contains known (next_bytes (type_hint 4 22 "u8"));
+    let _     := contains known (next_bytes (type_hint 5 22 "u8"));
+    finish c 0
+  )
+
+// The server takes one message after the other. So an edit that comes while it works
+// out the types waits, the answer before it is that of the older version, and the one
+// behind it knows the edit. A request that the client takes back has its answer all the
+// same, which the protocol allows, and the next one gets its own.
+let waiting_messages : bytes -> u32 :=
+  | path -> (
+    let c       := typing_client path;
+    let old     := "let f : (u8, u32) -> u32 :=\\n  | (x, y) -> 0";
+    let _       := starts c old "";
+    let new     := "let f : (u16, bool) -> u32 :=\\n  | (left, y) -> 0";
+    let _       := submit c (hints_query  "1" 0 1);
+    let _       := submit c (action_query "2" 1 5);
+    let _       := change c "x" 2 (replacement new);
+    let _       := submit c (hints_query  "3" 0 1);
+    let _       := submit c (action_query "4" 1 5);
+    let eight   := comma (type_hint 1 6 "u8") (type_hint 1 9 "u32");
+    let _       := exact (receive c) (reply_with "1" (listed eight));
+    let first   := action_item "x : u8" (inserted 1 6 " : u8");
+    let _       := exact (receive c) (reply_with "2" (listed first));
+    let _       := exact (receive c) (next_published "x" 2 0);
+    let wide    := comma (type_hint 1 9 "u16") (type_hint 1 12 "bool");
+    let _       := exact (receive c) (reply_with "3" (listed wide));
+    let renamed := action_item "left : u16" (inserted 1 9 " : u16");
+    let _       := exact (receive c) (reply_with "4" (listed renamed));
+
+    let _ := submit c (hints_query "5" 0 1);
+    let _ := submit c (cancelled "5");
+    let _ := submit c (action_query "6" 1 5);
+    let _ := submit c (cancelled "6");
+    let _ := submit c (hints_query "7" 1 1);
+    let _ := exact (receive c) (reply_with "5" (listed wide));
+    let _ := exact (receive c) (reply_with "6" (listed renamed));
+    let _ := exact (receive c) (reply_with "7" (listed wide));
+
+    let _ := submit c (hints_query "8" 0 1);
+    let _ := submit c (append (document ("didClose", "x", "")) (literal "}}}"));
+    let _ := submit c (hints_query "9" 0 1);
+    let _ := exact (receive c) (reply_with "8" (listed wide));
+    let _ := contains (receive c) "\"diagnostics\":[]";
+    let _ := contains (receive c) "-32602";
+    finish c 0
+  )
+
+let cancelled : bytes -> u32 :=
+  | id -> (
+    let rpc  := literal "{\"jsonrpc\":\"2.0\",\"method\":\"$/cancelRequest\"";
+    let head := append rpc (literal ",\"params\":{\"id\":\"");
+    cat head (literal id) (literal "\"}}")
+  )
+
+let typing_client : bytes -> client :=
+  | path -> (
+    let c     := launch path;
+    let reply := next_initialize c "{\"dialect\":\"full\",\"inlayHints\":true}";
+    let _     := contains reply "\"refactor.rewrite\"";
+    c
+  )
+
+// Open or replace the document with a source that the checker accepts.
+let starts : client -> bytes -> bytes -> u32 :=
+  | c head body -> (
+    let _ := open_document c "x" "1" (append (literal head) (literal body));
+    exact (receive c) (next_published "x" 1 0)
+  )
+
+let now : client -> u32 -> bytes -> bytes -> u32 :=
+  | c version head body -> (
+    let _ := change c "x" version (next_text (append (literal head) (literal body)));
+    exact (receive c) (next_published "x" version 0)
+  )
+
+let hints_of : client -> u32 -> u32 -> u32 :=
+  | c first last -> (
+    let _ := submit c (hints_query "i" first last);
+    receive c
+  )
+
+let hints_query : bytes -> u32 -> u32 -> u32 :=
+  | id first last -> (
+    let range := span (point (first, 0), point (last, 0));
+    asked_of "inlayHint" id range "}}"
+  )
+
+// A request about a range of the document, whose parameters end in rest.
+let asked_of : bytes -> bytes -> u32 -> bytes -> u32 :=
+  | method id range rest -> (
+    let named := cat (literal "\"id\":\"") (literal id) (literal "\",");
+    let head  := document (method, "x", next_bytes named);
+    cat head (literal "},\"range\":") (append range (literal rest))
+  )
+
+let type_hint : u32 -> u32 -> bytes -> u32 :=
+  | line column label -> (
+    let place := append (literal "{\"position\":") (point (line, column));
+    let shown := cat (literal ",\"label\":\": ") (literal label) (literal "\"");
+    cat place shown (literal ",\"kind\":1,\"paddingLeft\":true}")
+  )
+
+let hinted : u32 -> u32 :=
+  | items -> reply_with "i" (listed items)
+
+let listed : u32 -> u32 :=
+  | items -> cat (literal "[") items (literal "]")
+
+let comma : u32 -> u32 -> u32 :=
+  | first second -> cat first (literal ",") second
+
+let reply_with : bytes -> u32 -> u32 :=
+  | id result -> (
+    let rpc  := literal "{\"jsonrpc\":\"2.0\",\"id\":\"";
+    let head := cat rpc (literal id) (literal "\"");
+    cat head (append (literal ",\"result\":") result) (literal "}")
+  )
+
+// A hover over a name from one column to another.
+let said : client -> (u32, u32, u32) -> bytes -> u32 :=
+  | c (line, start, end) value -> (
+    let range := span (point (line, start), point (line, end));
+    exact (hover_at c "7" (point (line, start))) (hover_reply "7" value range)
+  )
+
+let said_type : client -> (u32, u32, u32) -> bytes -> bytes -> u32 :=
+  | c place ty advice -> (
+    let text := cat (literal ty) (literal "\\n\\n") (literal advice);
+    said c place (next_bytes text)
+  )
+
+let fixes_at : client -> u32 -> u32 -> u32 :=
+  | c line column -> (
+    let _ := submit c (action_query "f" line column);
+    receive c
+  )
+
+let action_query : bytes -> u32 -> u32 -> u32 :=
+  | id line column -> (
+    let range := span (point (line, column), point (line, column));
+    asked_of "codeAction" id range ",\"context\":{\"diagnostics\":[]}}}"
+  )
+
+let fixed : u32 -> u32 :=
+  | items -> reply_with "f" (listed items)
+
+let offered : client -> u32 -> u32 -> bytes -> u32 -> u32 :=
+  | c line column title edits ->
+    exact (fixes_at c line column) (fixed (action_item title edits))
+
+let action_item : bytes -> u32 -> u32 :=
+  | title edits -> (
+    let named := cat (literal "{\"title\":\"Insert ") (literal title) (literal "\"");
+    let kind  := literal ",\"kind\":\"refactor.rewrite\",\"edit\":{\"changes\":{\"x\":";
+    append (cat named kind (listed edits)) (literal "}}}")
+  )
+
+let inserted : u32 -> u32 -> bytes -> u32 :=
+  | line column text -> (
+    let place := span (point (line, column), point (line, column));
+    let head  := append (literal "{\"range\":") place;
+    cat head (literal ",\"newText\":\"") (append (literal text) (literal "\"}"))
+  )
+
+let grouped : u32 -> u32 -> u32 -> bytes -> u32 :=
+  | line start end ty -> (
+    let closed := next_bytes (cat (literal " : ") (literal ty) (literal ")"));
+    comma (inserted line start "(") (inserted line end closed)
+  )

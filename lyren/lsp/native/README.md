@@ -4,7 +4,7 @@
 framed replies directly to standard output. Diagnostics about the transport
 go to standard error. Start it by absolute path with no arguments for
 ordinary checks. Use a trusted, private workspace tool directory. A
-session needs only the fixed sibling executables below, and the five
+session needs only the fixed sibling executables below, and the seven
 filters of the full dialect only for a source in it. The driver `lyr` beside them
 says which dialect a document has, unless the client chose one, and reads the files of
 a snapshot [that imports](../README.md#imports). In the full dialect it does so if
@@ -29,6 +29,7 @@ in the order of its README.
 | `lsp_syntax` | `lsp/syntax.files` |
 | `lsp_hover` | `lsp/hover.files` |
 | `lsp_names` | `lsp/occurrences.files` |
+| `lsp_types` | `lsp/pattern_types.files` |
 | `lsp_check` | `elaborate/check.files` |
 | `lsp_settle` | `elaborate/settle.files` |
 | `next_groups` | `elaborate/groups.files`, for `lyr check` alone |
@@ -63,6 +64,7 @@ lyren/lsp/native/memory.lyr
 lyren/lsp/native/framing.lyr
 lyren/lsp/native/documents.lyr
 lyren/lsp/native/filters.lyr
+lyren/lsp/native/typed.lyr
 lyren/lsp/native/render.lyr
 lyren/lsp/native/session.lyr
 ```
@@ -125,6 +127,12 @@ For `lsp_names_tests`, append `client.lyr`, `documents.lyr`, `next_client.lyr` a
 asks for definitions, references and highlights of locals, declarations, operations,
 imports and signatures, and at places that have none.
 
+For `lsp_types_tests`, append `client.lyr`, `documents.lyr`, `next_client.lyr`,
+`next_hover.lyr` and [pattern_types.lyr](../../../tests/compiler/lsp/pattern_types.lyr) to
+another copy of the prefix. It asks for the hints, the hover and the edit at names of
+patterns, puts the edit into the document and requires no finding there. It also asks at
+places that have none and after a change that leaves an error.
+
 For `lsp_import_tests`, append `client.lyr`, `documents.lyr` and
 [imports.lyr](../../../tests/compiler/lsp/imports.lyr) to another copy of the
 prefix. Its second argument is the absolute path of a copy of
@@ -183,7 +191,8 @@ two filters to test UTF-16 locations and malformed rows. Run
 `Configuration LSP tests passed.`, `"$dir/lsp_next_tests" "$dir"`, which prints
 `Next-dialect LSP tests passed.`, and `"$dir/lsp_hover_tests" "$dir"`,
 which prints `Next-dialect hover tests passed.` `"$dir/lsp_names_tests" "$dir"`
-prints `Next-dialect name tests passed.` From the root of the
+prints `Next-dialect name tests passed.` and `"$dir/lsp_types_tests" "$dir"`
+`Pattern type tests passed.` From the root of the
 repository, `"$dir/lsp_warm_tests" "$dir" tests/compiler/lsp/traces.txt`
 prints how many traces, edits and answers it compared. A number after the
 path draws other traces. If two replies differ, the program prints the edits,
@@ -264,8 +273,8 @@ The [record store](../../build/native/records.lyr) holds packets in an anonymous
 file. The dense index retains four offsets per open document: its URI, its
 snapshot, the answer of `lyr lsp dialect` and, for a snapshot in the full dialect
 that parsed, the tree image that `lsp_parse` wrote for its diagnostics. Outline, selection and quick fix
-requests send that image to `lsp_syntax`, hover requests to `lsp_hover` and
-those about a name to `lsp_names`, instead of parsing the same snapshot again,
+requests send that image to `lsp_syntax`, hover requests to `lsp_hover`,
+those about a name to `lsp_names` and those about a type to the checker and `lsp_types`, instead of parsing the same snapshot again,
 and only a snapshot without one, as after a parse limit, parses per request. A new snapshot drops the image of the old one. Lookup
 compares URI bytes linearly. Closing swaps in the last entry. At a request
 boundary the host copies only live records, images included, when
@@ -278,6 +287,12 @@ both files.
 On a source of 500 one-line declarations (18.5 KB, a 158 KB image), 50
 hovers and 50 quick fix requests took 5.9 s on Darwin arm64 when each
 parsed and 2.1 s when each read the kept image, about 57 and 18 ms apiece.
+
+Hints for a module of 500 to 660 lines of the standard library took about 160 million
+instructions and 60 ms, as much as the diagnostics of one edit. Nearly all of that is the
+checker, once for the snapshot, however many hints there are. The edit is checked for a
+hover or an action at a name of a pattern alone, never for a hint, and that takes about
+330 million instructions and 130 ms. An action elsewhere stops after the tree.
 
 Child input and output use separate anonymous files. The host checks the
 wait status before publishing a reply. It discards output over 16 MiB after
