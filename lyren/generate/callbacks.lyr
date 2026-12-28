@@ -158,21 +158,38 @@ let closed_unit_function : bytes -> u32 -> bool :=
 
 // Read the domain without running an operand. The ordinary call still owns
 // evaluation, including a pipeline input that must run before the first argument.
+//
+// An argument such as a call tells its type only once it ran. If it is the only one,
+// nothing else of the call runs before it. So it runs, and the call takes the clause for
+// the value that waits.
 let call_overload :
   bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
   | g b ty code start early node -> (
     let at     := node_start b node;
+    let alone  := runs_alone b start;
     let wanted := match true with
       | _ when 0 < ty    -> 0
       | _ when start = 0 -> 0
+      | _ when early = 0 -> told_domain g b (unwrapped b start)
+      | _ when alone     -> unwind_operand g (early + 1)
       | _                -> told_domain g b (unwrapped b start);
     let selected := match select_overload g b code wanted at with
       | 0 when wanted = 0 -> literal_overload g b code start at
       | found             -> found;
+    let ran := match selected + early + wanted with
+      | 0 when alone -> run_early g b start 0 0 at
+      | _            -> 0;
     match selected with
-      | 0 -> failed_pair (lacking g lacking_input at)
-      | _ -> call_defined g b 0 0 selected start early node
+      | 0 when 0 < ran -> call_overload g b ty code start ran node
+      | 0              -> failed_pair (lacking g lacking_input at)
+      | _              -> call_defined g b 0 0 selected start early node
   )
+
+let runs_alone : bytes -> u32 -> bool :=
+  | b start -> match true with
+    | _ when start = 0 -> false
+    | _ when node_with b start tree_group 123 -> false
+    | _                                       -> next_sibling b start = 0
 
 // What the first argument tells of its type before it runs: the type of an explicit
 // numeric conversion, that of the local which it names, or that of a field of a local
