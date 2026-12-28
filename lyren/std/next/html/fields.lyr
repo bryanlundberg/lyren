@@ -2,13 +2,16 @@
 // form: name=Ada&city=K%C3%B6ln. It stays in that spelling until somebody asks for a
 // field, so no name and no value can pass for another field.
 let env.core.(
+  array.(slice),
+  bool.(bool, false, true),
   effect.(attempt),
   mem.(alloc),
+  num.(u32),
   option.(none, option, some),
   result.(err, ok),
-  text.(str, string),
+  text.(bytes, str, string),
 )
-let env.std.(encoding.hex, encoding.percent, option, text)
+let env.std.(encoding.hex, encoding.percent, text)
 
 // The name under which a button sends its own.
 let {pub} click := ":click"
@@ -16,9 +19,9 @@ let {pub} click := ":click"
 // The name of a field in a form. A colon in front belongs to this library, so a field
 // that has one gets another.
 let {pub} sent_name : str -> string :=
-  | name -> match text.drop_start ":" name with
-    | none   -> "${name}"
-    | some _ -> ":${name}"
+  | name -> match str.get 0 name with
+    | some 58 -> ":${name}"
+    | _       -> "${name}"
 
 // The form with one more field, which hides an older one of the same name.
 let {pub} typed_in : str -> str -> string -> string :=
@@ -29,29 +32,93 @@ let {pub} typed_in : str -> str -> string -> string :=
 
 // What the first field with this name in the form holds.
 let {pub} value_of : str -> str -> option string / alloc :=
-  | name form -> text.split "&" (first_in name) none form
+  | name form -> value_from (str.len form) 0 name form
 
-let first_in : str -> option string -> str -> option string / alloc :=
-  | name none pair -> value_in name pair
-  | _ found _      -> found
-
-let value_in : str -> str -> option string / alloc :=
-  | name pair -> (
-    let (field, words) := text.cut "=" pair |> option.or_value (pair, "");
-    let known := read field;
-    match string.view known with
-      | same when same = name -> some (read words)
-      | _                     -> none
+// The search from the field at an offset on. Each & takes a byte, so left, which counts
+// the bytes down, is not 0 before the last field.
+let value_from : u32 -> u32 -> str -> str -> option string / alloc :=
+  | left from name form -> (
+    let data := str.bytes form;
+    let sign := plain_end from data;
+    let stop := name_end sign data;
+    let end  := field_end stop data;
+    match is_named (part from sign form) (part from stop form) name with
+      | true            -> some (read (part (stop + 1) end form))
+      | _ when left = 0 -> none
+      | _ when end < slice.len data -> value_from (left - 1) (end + 1) name form
+      | _                           -> none
   )
 
-// The words behind their spelling. One that is broken stays as it is. A browser sends
-// each line break as CR LF.
+// Whether a name in a form stands for this one. start is what it has before the first
+// byte that read may change. That stays in every case, also if the rest is broken, so a
+// name with another start needs no copy.
+let is_named : str -> str -> str -> bool / alloc :=
+  | start field name when str.len start = str.len field -> text.equal field name
+  | start field name -> (
+    match text.starts start name with
+      | false -> false
+      | true  -> (
+        let known := read field;
+        text.equal (string.view known) name
+      )
+  )
+
+// The first offset from at on where a name ends or has a byte that read may change.
+let plain_end : u32 -> bytes -> u32 :=
+  | at data when at < slice.len data -> (
+    match data[at] with
+      | 13 -> at
+      | 37 -> at
+      | 38 -> at
+      | 43 -> at
+      | 61 -> at
+      | _  -> plain_end (at + 1) data
+  )
+  | at _ -> at
+
+// The first offset from at on that has a = or a &, or the end.
+let name_end : u32 -> bytes -> u32 :=
+  | at data when at < slice.len data -> (
+    match data[at] with
+      | 38 -> at
+      | 61 -> at
+      | _  -> name_end (at + 1) data
+  )
+  | at _ -> at
+
+// The first offset from at on that has a &, or the end.
+let field_end : u32 -> bytes -> u32 :=
+  | at data when at < slice.len data -> (
+    match data[at] with
+      | 38 -> at
+      | _  -> field_end (at + 1) data
+  )
+  | at _ -> at
+
+// Each cut stands beside a sign of one byte or at an end of the form. A field without a
+// = has its words behind its own end, and the second arm makes them empty.
+let part : u32 -> u32 -> str -> str :=
+  | from stop form -> match str.slice from stop form with
+    | ok found -> found
+    | err _    -> ""
+
+// The words behind their spelling. One that is broken stays as it is, with its line
+// breaks. A browser sends each of those as CR LF.
 let read : str -> string / alloc :=
-  | words -> (
-    let spaced := text.replace "+" " " words;
-    match with (attempt hex.problem) (percent.text (string.view spaced)) with
-      | ok plain -> text.replace "\r\n" "\n" (string.view plain)
-      | err _    -> spaced
-  )
+  | words -> match text.has "+" words with
+    | true  -> unescaped (text.replace "+" " " words)
+    | false -> unescaped "${words}"
+
+let unescaped : string -> string / alloc :=
+  | words -> match text.has "%" (string.view words) with
+    | false -> with_feeds words
+    | true  -> match with (attempt hex.problem) (percent.text (string.view words)) with
+      | ok plain -> with_feeds plain
+      | err _    -> words
+
+let with_feeds : string -> string :=
+  | words -> match text.has "\r\n" (string.view words) with
+    | true  -> text.replace "\r\n" "\n" (string.view words)
+    | false -> words
 
 let env.module := env.std.html.fields

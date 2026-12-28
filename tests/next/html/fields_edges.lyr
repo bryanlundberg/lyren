@@ -1,0 +1,115 @@
+// Which field of a form a name finds and how its words read, also where the spelling is
+// broken, and which button a click finds on a page with many of them.
+let env.core.(
+  effect.(diverge, fail),
+  failure.(oom),
+  mem.(alloc, ref),
+  num.(u32),
+  option.(none, option, some),
+  text.(str, string),
+)
+let env.std.(
+  html.clicks.(goes, stays, turn, turned),
+  html.fields.(sent_name, typed_in, value_of),
+  html.markup.(asked, called, html, told, waits),
+  testing.(expect, it, missed, suite),
+)
+
+let main :=
+  | () -> with suite
+    with it "puts a colon in front of a name that has one"
+      expect (sent_name "")        ""
+      expect (sent_name "name")    "name"
+      expect (sent_name "a:b")     "a:b"
+      expect (sent_name ":")       "::"
+      expect (sent_name ":click")  "::click"
+      expect (sent_name "::click") ":::click"
+    with it "takes the first field of a name"
+      holds "a" "a=1&a=2"       "[1]"
+      holds "a" "b=0&%61=1&a=2" "[1]"
+      holds "a" "a&a=2"         "[]"
+      holds "a" "ab=1&b=2&A=3"  "none"
+      holds "b" "ab=1&b=2"      "[2]"
+      holds ":x"  (typed_in ":x" "new & old" "%3A%3Ax=1") "none"
+      holds "::x" (typed_in ":x" "new & old" "%3A%3Ax=1") "[new & old]"
+    with it "keeps empty and bare fields apart"
+      holds ""  ""        "[]"
+      holds "a" ""        "none"
+      holds ""  "a=1"     "none"
+      holds ""  "a=1&"    "[]"
+      holds ""  "a=1&&=2" "[]"
+      holds ""  "a=1&=2"  "[2]"
+      holds "a" "&&a"     "[]"
+      holds "a" "a="      "[]"
+      holds "a" "a=b=c&a=d" "[b=c]"
+    with it "reads the spelling of names and words"
+      holds "a" "a=1+2%2B3+"        "[1 2+3 ]"
+      holds "a" "a=K%C3%B6ln%26%3D" "[Köln&=]"
+      holds "ö" "o=1&%C3%b6=2"      "[2]"
+      holds "ö" "ö=ü" "[ü]"
+      holds "a b"  "a=1&a+c=2&a+b=3"      "[3]"
+      holds "a+b"  "a+b=1&a%2Bb=2"        "[2]"
+      holds "a%62" "ab=1&a%62=2&a%2562=3" "[3]"
+      holds "a" "a=1%0D%0A2\r\n3\r4\n5%0D" "[1\n2\n3\r4\n5\r]"
+      holds "a\nb"   "a%0D%0Ab=1" "[1]"
+      holds "a\nb"   "a\r\nb=1"   "[1]"
+      holds "a\r\nb" "a\r\nb=1"   "none"
+    with it "leaves line breaks alone where a % is broken"
+      holds "a"     "a=1+2%zz\r\n3"   "[1 2%zz\r\n3]"
+      holds "a"     "a=1+2%41%0D%0A%" "[1 2%41%0D%0A%]"
+      holds "a"     "a=%ff+\r\n"      "[%ff \r\n]"
+      holds "%zz b" "%zz+b=1"         "[1]"
+      holds "%\r\n" "%\r\n=1"         "[1]"
+      holds "%\n"   "%\r\n=1"         "none"
+    with it "finds a button among many"
+      click "b60" "" "60:"
+      click "b31" "" "31:"
+      click "b1"  "" "1:"
+      click "b61" "" "stays"
+      click "b"   "" "stays"
+      click ""    "" "stays"
+    with it "takes the first button of a name"
+      click "even" "" "60:"
+      click "odd"  "" "59:"
+    with it "gives the view what stands in the fields"
+      click "b2" "::own=c&:own=x&name=a+b" "2:a bc"
+      click "b2" "name=%zz%0D&name=b" "2:%zz%0D"
+
+let holds : str -> string -> string -> () / missed, alloc :=
+  | name form wanted -> expect (shown (value_of name (string.view form))) wanted
+
+let shown : option string -> string :=
+  | none       -> "none"
+  | some words -> "[${words}]"
+
+let click : string -> string -> string -> () / missed, alloc, fail oom, diverge :=
+  | name form wanted -> expect (after (turned view change name form "")) wanted
+
+let after : turn string -> string :=
+  | stays      -> "stays"
+  | goes state -> state
+
+let change : string -> ref string -> string :=
+  | message _ -> message
+
+let view : ref string -> () / html string :=
+  | _ -> (
+    let name := html (asked "name");
+    let own  := html (asked ":own");
+    buttons 60 "${name}${own}"
+  )
+
+// Each button says its own name and one that it shares with every other one.
+let buttons : u32 -> string -> () / html string :=
+  | 0 _     -> ()
+  | n words -> (
+    let number := html (waits "${n}:${words}");
+    told (called ("${number}", "b${n}"));
+    told (called (number, parity n));
+    buttons (n - 1) words
+  )
+
+let parity : u32 -> string :=
+  | n -> match n & 1 with
+    | 0 -> "even"
+    | _ -> "odd"
