@@ -1,0 +1,184 @@
+# Arguments and files
+
+This page reads the arguments of a program, keeps a shopping list in a file and counts the lines of several files.
+
+## Read an argument {#argument}
+
+Save this as `greet.lyr`.
+
+```lyren
+let env.core.option.(none, some)
+let env.std.(host.(argument), io.(println))
+
+let main :=
+  | () -> match argument 0 with
+    | some name -> println "Hello, ${name}"
+    | none      -> println "Who are you?"
+```
+
+What stands behind `--` goes to the program. `--native` builds it first, since only a native program can read arguments and files.
+
+```sh
+lyr exec --native greet.lyr -- Ada
+```
+
+```text
+Hello, Ada
+```
+
+`argument 0` is the first one. There may be none, so the answer is an [option](/learn/std-option/).
+
+## Keep a list in a file {#file}
+
+This program adds an item to a shopping list, shows the list or clears it. The list is in the file `shop.txt`.
+
+```lyren full
+let env.core.(
+  effect.(log),
+  mem.(ref),
+  num.(u32),
+  option.(none, some),
+  result.(err, ok, result),
+  text.(str, string),
+)
+let env.std.(fs, host.(argument, io_error, missing, reason), io.(println), text)
+
+let main :=
+  | () -> match (argument 0, argument 1) with
+    | (none, _)               -> show ()
+    | (some "add", some item) -> add item
+    | (some "clear", none)    -> clear ()
+    | _                       -> println "shop [add ITEM | clear]"
+
+let show : () -> () / fs.read, log :=
+  | () -> match fs.read_to_string "shop.txt" with
+    | ok items    ->
+      let count := text.lines numbered 0 (string.view items)
+      println "${count} to buy"
+    | err missing -> println "nothing to buy"
+    | err cause   -> println (reason cause)
+
+let numbered : u32 -> str -> u32 / log :=
+  | before item ->
+    println "${before + 1}. ${item}"
+    before + 1
+
+let add : ref string -> () / fs.write, log :=
+  | item -> fs.append_text "shop.txt" "${item}\n" |> told
+
+let clear : () -> () / fs.write, log :=
+  | () -> fs.remove_file "shop.txt" |> told
+
+let told : result () io_error -> () / log :=
+  | ok _      -> println "done"
+  | err cause -> println (reason cause)
+```
+
+```sh
+lyr exec --native shop.lyr -- add milk
+```
+
+```text
+done
+```
+
+```sh
+lyr exec --native shop.lyr -- add bread
+```
+
+```text
+done
+```
+
+```sh
+lyr exec --native shop.lyr
+```
+
+```text
+1. milk
+2. bread
+2 to buy
+```
+
+`main` looks at two arguments at once, and each line of the `match` is one way to call the program. `fs.append_text` makes the file if there is none.
+
+Each step with a file gives a result. `missing` is no failure here, as nobody has written a list yet. For any other cause, `reason` gives a text to print.
+
+The type of a function says what it does to the disk: `show` has `fs.read` and cannot write.
+
+## Read several files {#many}
+
+This program counts the lines of each file that you name.
+
+```lyren full
+let env.core.(
+  effect.(log),
+  mem.(ref),
+  result.(err, ok),
+  text.(string),
+)
+let env.std.(
+  fs,
+  host.(arguments, exit, failure, reason, success, warn),
+  io.(println),
+  list, text,
+)
+
+let main :=
+  | () -> arguments () |> list.look counted success
+
+let counted : exit -> ref string -> exit / fs.read, io, log :=
+  | status path -> match fs.read_to_string path with
+    | ok all    ->
+      println "${path} has ${text.count "\n" (string.view all)} lines"
+      status
+    | err cause ->
+      warn "${path}: ${reason cause}"
+      failure 1
+```
+
+```sh
+lyr exec --native lines.lyr -- mon.txt tue.txt wed.txt
+```
+
+```text
+mon.txt has 3 lines
+tue.txt has 2 lines
+wed.txt: there is no such file
+```
+
+`arguments ()` gives a [list](/learn/std-list/), and `list.look` carries the status from file to file. A `main` that gives `failure 1` leaves with the status 1, so a script notices that a file was missing. `warn` writes to the error stream and keeps the output clean.
+
+## Functions for files {#files}
+
+| Name | Type | What it does |
+| --- | --- | --- |
+| `fs.read_to_string` | `ref string -> result string io_error / fs.read` | Reads a whole file as a text |
+| `fs.write_text` | `ref string -> ref string -> result () io_error / fs.write` | Makes a text the whole file |
+| `fs.append_text` | `ref string -> ref string -> result () io_error / fs.write` | Puts a text at the end of a file |
+| `fs.exists` | `ref string -> bool / fs.read` | Whether something stands there |
+| `fs.metadata` | `ref string -> result facts io_error / fs.read` | Its kind, its size and its last change |
+| `fs.copy` | `ref string -> ref string -> result () io_error / fs.read, fs.write` | Copies a file |
+| `fs.rename` | `ref string -> ref string -> result () io_error / fs.write` | Moves it or gives it another name |
+| `fs.remove_file` | `ref string -> result () io_error / fs.write` | Removes a file |
+| `fs.create_dir_all` | `ref string -> result () io_error / fs.read, fs.write` | Makes a folder and those above it |
+| `fs.read_dir` | `ref string -> result listing io_error / fs.read` | What stands in a folder, for `fs.entries` |
+| `path.join` | `str -> str -> string` | Puts a name behind a folder |
+| `path.name` | `str -> str` | The last part of a path |
+
+An `io_error` says why something did not work, such as `missing`, `denied` or `full`.
+
+## Functions for the program {#program}
+
+| Name | Type | What it does |
+| --- | --- | --- |
+| `host.arguments` | `() -> list string / alloc, fail oom, io` | All arguments as a list |
+| `host.variable` | `ref string -> result (option string) io_error / process` | A variable of the environment |
+| `host.warn` | `ref string -> () / io` | Writes a line to the error stream |
+| `host.reason` | `io_error -> string` | What went wrong, in words |
+
+`env.std.flags` reads options such as `--seed 4`. A file that is too large for the memory goes through [`env.std.text.scan`](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/std/next/scan.md), line by line.
+
+:::sources
+[env.std.fs](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/std/next/fs.md) · [env.std.fs.path](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/std/next/path.md) · [env.std.host](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/std/next/host.md) · [env.std.process](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/std/next/process.md)
+:::
