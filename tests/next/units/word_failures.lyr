@@ -1,0 +1,74 @@
+// Errors of several words leave tasks, joins and calls, and handlers answer with
+// several words.
+let env.std.list
+let env.std.state.(get, put, run)
+let env.std.writer.(collect, tell)
+
+let big : u32 -> u64 / fail u64 :=
+  | 0 -> fail (u64 123456789012345)
+  | n -> u64 n * 4294967303
+
+let in_task : u32 -> u32 -> (u64, u64) / async, fail u64 :=
+  | workers n -> with (scope workers) (
+    let a := fork (future (big (n + 1)));
+    let b := fork (future (big n));
+    (a.await, b.await)
+  )
+
+let in_join : u32 -> u32 -> (u64, u64) / async, fail u64 :=
+  | workers n -> with (scope workers) (
+    let first  := future (big (n + 1));
+    let second := future (big n);
+    let both   := join (first, second);
+    both.await
+  )
+
+let held : u32 -> u64 / get u64, put u64 :=
+  | 0 -> get ()
+  | n -> (
+    let was := get ();
+    put (was * 3 + 4294967297);
+    held (n - 1)
+  )
+
+let kept : u32 -> u64 / tell u64 :=
+  | 0 -> 77
+  | n -> (
+    tell (u64 n * 4294967311);
+    kept (n - 1)
+  )
+
+let shown : ref (result (u64, u64) u64) -> () / log :=
+  | ok (a, b) -> log "ok ${a} ${b}"
+  | err e     -> log "err ${e}"
+
+let one : ref u64 -> () / log :=
+  | n -> log "told ${n}"
+
+let failing : u32 -> u32 -> () / log, async :=
+  | workers n -> (
+    let a := with attempt (in_task workers n);
+    shown a;
+    let b := with attempt (in_join workers n);
+    shown b
+  )
+
+let handled : u32 -> () / log, alloc, fail oom :=
+  | n -> (
+    let (a, s) := with (run (u64 n)) (held n);
+    let (b, said) := with collect (kept n);
+    list.each one said;
+    log "${a} ${s} ${b}"
+  )
+
+let main : () -> u64 / log, alloc, async, fail oom, fail u64 :=
+  | () -> (
+    failing 1 0;
+    failing 1 2;
+    failing 3 0;
+    failing 3 2;
+    handled 0;
+    handled 3;
+    big 3;
+    big 0
+  )
