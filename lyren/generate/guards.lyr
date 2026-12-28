@@ -2,12 +2,17 @@
 // in the evaluator. It is pure, so nothing moves before an arm is found. It sees what
 // its pattern binds of the subject, and it runs in a group of its own that gives one
 // word, so a long row of guarded arms nests nothing and shares its variables.
-//
-// The guard slot of an arm, or zero, and the arm's body after it.
 let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
 let env.s0.mem.(bytes, get, put)
 
+// The body of an arm, after its guard if it has one.
+let arm_body : bytes -> u32 -> u32 :=
+  | b clause -> match arm_guard b clause with
+    | 0 -> sibling_of b (child_of  b clause)
+    | _ -> sibling_of b (arm_guard b clause)
+
+// The guard slot of an arm, or zero.
 let arm_guard : bytes -> u32 -> u32 :=
   | b clause -> (
     let slot := sibling_of b (child_of b clause);
@@ -15,11 +20,6 @@ let arm_guard : bytes -> u32 -> u32 :=
       | true  -> slot
       | false -> 0
   )
-
-let arm_body : bytes -> u32 -> u32 :=
-  | b clause -> match arm_guard b clause with
-    | 0 -> sibling_of b (child_of  b clause)
-    | _ -> sibling_of b (arm_guard b clause)
 
 // Whether an arm from clause on has a guard.
 let some_guard : bytes -> u32 -> bool :=
@@ -29,8 +29,8 @@ let some_guard : bytes -> u32 -> bool :=
     | _                             -> some_guard b (sibling_of b clause)
 
 // S0 selects an arm by one word. The arms of a match with a guard and those on a wide
-// integer are tried here in their order, and the number of the first one that matches is
-// that word. The last arm matches what is left.
+// integer are tried here in their order, and the number of the first one that matches
+// is that word. The last arm matches what is left.
 let number_arms : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
   | g b ty operand first -> (
     let _ := emit_text g "match true with";
@@ -155,30 +155,30 @@ let hold_guard : bytes -> bool -> u32 :=
     outer
   )
 
-let names_copy : bytes -> bytes -> u32 -> bool :=
-  | g b ty -> match load_word g generate_guard_names = guard_binds with
-      | true  -> arrays_own g b ty 0 0 32
-      | false -> false
-
-// A name for an owner of one word that stays where it is. The entry of one that copies
-// is none on the unwind stack: local_storage and 65,535.
-let local_shown := 327679
-
-let copies_shown : bytes -> u32 -> bool :=
-  | g index -> load_word g (local_record index + 12) = local_shown
-
-let push_shown : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | g b name ty operand at -> match names_copy g b ty with
-    | true  -> push_local g b name ty operand local_shown at
-    | false -> push_local g b name (loan_type ty) operand 0 at
-
-// The same for the word at a place of the value in handle.
+// A name for the word at a place of the value in handle, as push_shown binds one.
 let show_word : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | g b name ty handle place at -> (
     let value := read_word g b handle place at;
     let _     := set_region g value (region_of g handle);
     push_shown g b name ty value at
   )
+
+// A name for an owner of one word that stays where it is. The entry of one that copies
+// is none on the unwind stack: local_storage and 65,535.
+let local_shown := 327679
+
+let push_shown : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | g b name ty operand at -> match names_copy g b ty with
+    | true  -> push_local g b name ty operand local_shown at
+    | false -> push_local g b name (loan_type ty) operand 0 at
+
+let names_copy : bytes -> bytes -> u32 -> bool :=
+  | g b ty -> match load_word g generate_guard_names = guard_binds with
+      | true  -> arrays_own g b ty 0 0 32
+      | false -> false
+
+let copies_shown : bytes -> u32 -> bool :=
+  | g index -> load_word g (local_record index + 12) = local_shown
 
 // The guard with the names of its arm, as its type and its word.
 let lower_named : bytes -> bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
