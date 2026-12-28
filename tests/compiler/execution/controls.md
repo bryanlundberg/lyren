@@ -319,6 +319,8 @@ Each of these changes made the replay fail when its cases were added.
   then completes.
 - Dropping the result of a child that is done as part of its parent. Cases ptr_child_held
   and ptr_child_beside then complete.
+- Marking the origins of each place that a pause takes away, also of one that moved.
+  Case ptr_child_moved then stops as `unsupported 5`.
 - Not marking the origins of a place that a pause takes away. Cases ptr_child_paused
   and ptr_child_narrowed then end `invalid 8`, and the second one alone if only the
   origin itself is asked and none above it.

@@ -115,6 +115,6 @@ even where no other child uses that place:
   table then, so each origin of the place has a mark until they are back. Without it such
   a place would look as if it had ended.
 
-A place that did end stays `invalid 8`, also if its child was cancelled. The
-`ptr_child` cases of the [execution suite](../../tests/compiler/execution/README.md)
-show each of these stops.
+A place that did end stays `invalid 8`, also if its child was cancelled or if the place
+moved before the pause. The `ptr_child` cases of the
+[execution suite](../../tests/compiler/execution/README.md) show each of these stops.

@@ -83,6 +83,16 @@ let bind_place : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
     index
   )
 
+// Whether the binding at index is a marked place that still owns its storage.
+let owns_place : bytes -> u32 -> bool :=
+  | v index -> (
+    let state := run_binding_state v index;
+    match true with
+      | _ when opposite (get (v, run_binding_row index + 9) = 1) -> false
+      | _ when state = held_owner -> true
+      | _                         -> state = held_lent
+  )
+
 // The marked place below i that still owns the storage, plus one, or zero.
 // Every eighth place that the search passes takes a step.
 let owner_of : bytes -> u32 -> u32 -> u32 :=
@@ -90,17 +100,13 @@ let owner_of : bytes -> u32 -> u32 -> u32 :=
     | 0 -> 0
     | _ -> (
       let index := i - 1;
-      let state := run_binding_state v index;
       let _     := match i % 8 with
         | 0 -> take_steps v 1
         | _ -> 0;
-      let marked := get (v, run_binding_row index + 9) = 1;
-      let other  := opposite (run_binding_value v index = storage);
       match true with
-        | _ when other              -> owner_of v storage index
-        | _ when opposite marked    -> owner_of v storage index
-        | _ when state = held_owner -> i
-        | _ when state = held_lent  -> i
+        | _ when opposite (run_binding_value v index = storage) ->
+          owner_of v storage index
+        | _ when owns_place v index -> i
         | _                         -> owner_of v storage index
     )
 
@@ -198,12 +204,12 @@ let node_kept : bytes -> u32 -> bool :=
       | _ -> true
 
 // A pause takes the binding at index away, with kept 1, or has bound it again, with 0.
+// A place that ended before, as one that moved, keeps no mark, so it stays ended.
 let note_kept : bytes -> u32 -> u32 -> u32 :=
-  | v index kept -> match run_marked v mark_pointers with
-    | false -> 0
-    | true  -> match get (v, run_binding_row index + 9) with
-      | 0 -> 0
-      | _ -> mark_kept v (newest_node v) (run_binding_value v index) kept
+  | v index kept -> match true with
+    | _ when opposite (run_marked v mark_pointers) -> 0
+    | _ when opposite (owns_place v index)         -> 0
+    | _ -> mark_kept v (newest_node v) (run_binding_value v index) kept
 
 let mark_kept : bytes -> u32 -> u32 -> u32 -> u32 :=
   | v at storage kept -> match at with

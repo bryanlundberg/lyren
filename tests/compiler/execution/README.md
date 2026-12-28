@@ -472,6 +472,7 @@ Each case changes one thing next to a row or another case.
 | [ptr_child_narrowed](cases/ptr_child_narrowed.lyr) | ptr_child_paused | The narrowed pointer is newer than the pause and names the same place: `unsupported 5`. |
 | [ptr_child_resumed](cases/ptr_child_resumed.lyr) | ptr_child_paused | The child that holds `y` reads it itself once it goes on. |
 | [ptr_child_finished](cases/ptr_child_finished.lyr) | ptr_child_paused | Without the turn `y` has ended before the second child starts: `invalid 8`. |
+| [ptr_child_moved](cases/ptr_child_moved.lyr) | ptr_child_paused | `x` moved before the turn, so its place ended although its child has paused: `invalid 8`. |
 | [ptr_child_cancelled](cases/ptr_child_cancelled.lyr) | ptr_child_finished | The race cancels the paused child, and its place ends: `invalid 8`. |
 | [ptr_child_dangling](cases/ptr_child_dangling.lyr) | ptr_ended_input | `y` ended before the turn. The places of the other task do not revive it: `invalid 8`. |
 | [ptr_child_stale](cases/ptr_child_stale.lyr) | ptr_owner_read | The task reads `y` itself before its turn, which ends `p` for good: `invalid 9`. |
