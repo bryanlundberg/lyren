@@ -134,7 +134,7 @@ the steps of `compile`.
 | [atomic_each](modules/atomic_each.json) | Each operation of a read-modify-write and a compare-and-swap with each width, one value as every input, and more values around them than registers |
 | [fullest](modules/fullest.json) | The last bytes of the largest memory that the interpreter keeps |
 | [ordered](modules/ordered.json) | Atomic forms and fences in front of each pass, see [below](#passes) |
-| [threads](modules/threads.json), [crews](modules/crews.json) | [Threads](../../../../coda/graph/threads.md) with each way to use a handle, the orders that hand on a word, each kind of race, the room, the streams and the ends of a run. The second one has inputs of each type with and without a register, recursion in a thread, more threads than a tool can have at a time, streams that several threads use, and ends while others wait or run |
+| [threads](modules/threads.json), [crews](modules/crews.json) | [Threads](../../../../coda/graph/threads.md) with each way to use a handle, the orders that hand on a word, each kind of race, the room, the streams and the ends of a run. The second one has inputs of each type with and without a register, recursion in a thread, more threads than a tool can have at a time, streams that several threads use, a float and a vector over a `join`, and ends while others wait or run |
 | [pointed](modules/pointed.json) | A reference that no list of types names |
 | [through](modules/through.json) | A reference that is used twice, over a call and in blocks below its own |
 | [indirect](modules/indirect.json) | Calls through references right where the units or the room end, with inputs in other places and on the stack, and cycles of them whose charges show no bound |

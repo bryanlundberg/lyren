@@ -222,7 +222,10 @@ Each program runs 20 times as it is and 20 times after all passes, but for that 
 which the passes make too large for a lowerer. [threads.wrong.txt](threads.wrong.txt)
 has mistakes in the lowerer, in the form of [wrong_programs.txt](../coda/machine/README.md#programs). Each has to
 end as its line says. Their programs get the locks of [spoiling.c](spoiling.c), which change
-every register that they may, since those of macOS leave floats and vectors alone.
+every register that they may, since those of macOS leave floats and vectors alone. `hum` and
+`summed` of [crews](../coda/graph/modules/crews.json) run with these locks too: they hold a float
+and a vector over a `write` and over a `join`. A lowerer that leaves one in its register over a
+`join` refuses its own code, so that mistake has no line in the table.
 
 No test shows that a row of the table stops once it has had all its handles. That takes
 2^24 threads in one row.
