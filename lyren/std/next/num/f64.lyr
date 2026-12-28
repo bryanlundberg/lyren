@@ -17,6 +17,7 @@ let env.core.result.(err, ok, result)
 let env.core.text.(str)
 let env.std.num.(problem, stray, unfinished)
 let env.std.num.exact_f64
+let env.std.num.lemire
 
 let {pub} env.std.num.shortest.(shown)
 
@@ -260,38 +261,66 @@ let below_zero : result f64 problem -> result f64 problem :=
   | found  -> found
 
 let unsigned : u32 -> str -> result f64 problem :=
-  | at text -> (
-    let point := past_digits at text;
-    match byte point text with
-      | _ when point = at -> missing at text
-      | 46 -> (
-        let stop := past_digits (point + 1) text;
-        match stop with
-          | _ when stop = point + 1 -> missing stop text
-          | _                       -> powered at stop (i64 (stop - point) - 1) text
-      )
-      | _  -> powered at point 0 text
-  )
+  | at text -> in_front at 0 at text
 
-// The digits lie from at to stop, and as many of them as places behind the point.
-let powered : u32 -> u32 -> i64 -> str -> result f64 problem :=
-  | at stop places text -> match byte stop text with
-    | _ when stop = str.len text -> ok (exact_f64.value at stop (0 - places) text)
-    | 69  -> raised_by at stop places text
-    | 101 -> raised_by at stop places text
+// The scan keeps the digits as a number w below 10^19 and the power of ten that belongs
+// behind it, and cut tells whether digits were left out. Zeros in front leave w at 0, so
+// they never count. These are the digits in front of the point, from the offset from on.
+let in_front : u32 -> u64 -> u32 -> str -> result f64 problem :=
+  | at w from text -> match byte at text with
+    | c when at < str.len text ∧ c - 48 < 10 ∧ w < 1000000000000000000 ->
+      in_front (at + 1) (w * 10 + u64 (c & 15)) from text
+    | c when c - 48 < 10 -> (
+      let stop := past_digits at text;
+      pointed stop (i64 (stop - at)) w true text
+    )
+    | _ when at = from   -> missing at text
+    | _                  -> pointed at 0 w false text
+
+// Where digits in front of the point were left out, w has no room for those behind it.
+let pointed : u32 -> i64 -> u64 -> bool -> str -> result f64 problem :=
+  | at power w cut text -> match byte at text with
+    | 46 when cut -> (
+      let stop := past_digits (at + 1) text;
+      match stop with
+        | _ when stop = at + 1 -> missing stop text
+        | _                    -> powered stop power w true text
+    )
+    | 46 -> behind (at + 1) w (at + 1) text
+    | _  -> powered at power w cut text
+
+// The digits behind the point, from the offset from on. Each one that w takes lowers
+// the power of ten.
+let behind : u32 -> u64 -> u32 -> str -> result f64 problem :=
+  | at w from text -> match byte at text with
+    | c when at < str.len text ∧ c - 48 < 10 ∧ w < 1000000000000000000 ->
+      behind (at + 1) (w * 10 + u64 (c & 15)) from text
+    | _ -> (
+      let stop := past_digits at text;
+      match stop with
+        | _ when stop = from -> missing from text
+        | _                  -> powered stop (0 - i64 (at - from)) w (at < stop) text
+    )
+
+// The digits end at stop.
+let powered : u32 -> i64 -> u64 -> bool -> str -> result f64 problem :=
+  | stop power w cut text -> match byte stop text with
+    | _ when stop = str.len text -> ok (made stop power w cut text)
+    | 69  -> raised_by stop power w cut text
+    | 101 -> raised_by stop power w cut text
     | _   -> err (stray stop)
 
-let raised_by : u32 -> u32 -> i64 -> str -> result f64 problem :=
-  | at stop places text -> match byte (stop + 1) text with
-    | 45 -> exponent (-1) (stop + 2) at stop places text
-    | 43 -> exponent 1 (stop + 2) at stop places text
-    | _  -> exponent 1 (stop + 1) at stop places text
+let raised_by : u32 -> i64 -> u64 -> bool -> str -> result f64 problem :=
+  | stop power w cut text -> match byte (stop + 1) text with
+    | 45 -> exponent (-1) (stop + 2) stop power w cut text
+    | 43 -> exponent 1 (stop + 2) stop power w cut text
+    | _  -> exponent 1 (stop + 1) stop power w cut text
 
-let exponent : i64 -> u32 -> u32 -> u32 -> i64 -> str -> result f64 problem :=
-  | side from at stop places text -> match past_digits from text with
+let exponent : i64 -> u32 -> u32 -> i64 -> u64 -> bool -> str -> result f64 problem :=
+  | side from stop power w cut text -> match past_digits from text with
     | done when done = from -> missing from text
     | done when done = str.len text ->
-      ok (exact_f64.value at stop (side * power_of from done 0 text - places) text)
+      ok (made stop (side * power_of from done 0 text + power) w cut text)
     | done -> err (stray done)
 
 // An exponent. One that is larger than the length of every text stays as it is, since
@@ -301,6 +330,20 @@ let power_of : u32 -> u32 -> i64 -> str -> i64 :=
     | _ when stop ≤ at         -> n
     | _ when 1000000000000 < n -> n
     | _ -> power_of (at + 1) stop (n * 10 + i64 (byte at text & 15)) text
+
+// The number that w * 10^power says. With digits left out it lies from there to below
+// (w + 1) * 10^power. Both ends round to the same f64 for all but texts very close to
+// halfway between two numbers, and these read all of their digits again. The digits end
+// at stop, and w has 19 of them.
+let made : u32 -> i64 -> u64 -> bool -> str -> f64 :=
+  | stop power w cut text -> (
+    let low := lemire.nearest w power;
+    match cut with
+      | false -> low
+      | true  -> match bits.u64 (lemire.nearest (w + 1) power) with
+        | high when high = bits.u64 low -> low
+        | _                             -> exact_f64.value 0 stop (power + 19) text
+  )
 
 let missing : u32 -> str -> result f64 problem :=
   | at text when at < str.len text -> err (stray at)

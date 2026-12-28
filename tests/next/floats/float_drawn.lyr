@@ -1,0 +1,120 @@
+// f64.parse against env.std.num.exact_f64, which reads all digits with whole numbers
+// of many words. A linear congruential generator draws the texts. A line tells how
+// many of them the two read differently.
+let env.core.arith.(div, mod)
+let env.std.num.exact_f64
+let env.std.num.f64
+
+let main :=
+  | () -> (
+    log "any power ${drawn any 4000 1 0}";
+    log "near the point ${drawn near 4000 2 0}";
+    log "least numbers ${drawn tiny 1000 3 0}";
+    log "past 19 digits ${drawn longer 2000 4 0}";
+    log "halfway below one ${drawn quotient 2000 5 0}";
+    log "halfway above one ${drawn product 2000 6 0}";
+    u32 0
+  )
+
+// What kind of text a number of the generator stands for.
+let kind := (
+  | any
+  | near
+  | tiny
+  | longer
+  | quotient
+  | product
+)
+
+let drawn : kind -> u32 -> u64 -> u32 -> u32 / alloc, fail oom, fail zero_divisor :=
+  | asked n seed found -> match n with
+    | 0 -> found
+    | _ -> (
+      let following := next seed;
+      drawn asked (n - 1) following (found + one asked following)
+    )
+
+let one : kind -> u64 -> u32 / alloc, fail oom, fail zero_divisor :=
+  | any seed      -> any_power seed
+  | near seed     -> near_point seed
+  | tiny seed     -> least_numbers seed
+  | longer seed   -> long_digits seed
+  | quotient seed -> below_one seed
+  | product seed  -> above_one seed
+
+let next : u64 -> u64 :=
+  | seed -> seed * 6364136223846793005 + 1442695040888963407
+
+// From 1 to 19 digits.
+let digits : u64 -> u64 / fail zero_divisor :=
+  | seed -> next seed >> mod (seed >> 32) 61
+
+// Powers of ten from -345 to 310.
+let any_power : u64 -> u32 / alloc, fail oom, fail zero_divisor :=
+  | seed -> (
+    let q := i64 (mod (seed >> 40) 656) - 345;
+    differs "${digits seed}" q
+  )
+
+let near_point : u64 -> u32 / alloc, fail oom, fail zero_divisor :=
+  | seed -> (
+    let q := i64 (mod (seed >> 40) 61) - 30;
+    differs "${digits seed}" q
+  )
+
+let least_numbers : u64 -> u32 / alloc, fail oom, fail zero_divisor :=
+  | seed -> (
+    let q := i64 (mod (seed >> 40) 40) - 345;
+    differs "${digits seed}" q
+  )
+
+let long_digits : u64 -> u32 / alloc, fail oom, fail zero_divisor :=
+  | seed -> (
+    let q    := i64 (mod (seed >> 40) 600) - 320;
+    let more := next seed;
+    differs "${seed >> 1 | 0x4000000000000000}${more >> 1}" q
+  )
+
+// (2m + 1) / 2^k for an m of 53 bits and a k from 1 to 3 is halfway between two
+// numbers, and its digits are those of (2m + 1) * 5^k with a power of -k.
+let below_one : u64 -> u32 / alloc, fail oom, fail zero_divisor :=
+  | seed -> (
+    let odd := seed >> 11 | 0x20000000000001;
+    let (five, q) : (u64, i64) := match mod (seed >> 3) 3 with
+      | 0 -> (5, -1)
+      | 1 -> (25, -2)
+      | _ -> (125, -3);
+    beside (odd * five) q
+  )
+
+// An odd multiple of 5^q of 54 bits, times 2^t, is w with w * 10^q halfway.
+let above_one : u64 -> u32 / alloc, fail oom, fail zero_divisor :=
+  | seed -> (
+    let q    := mod (seed >> 40) 23 + 1;
+    let five := fives q 1;
+    let odd  := odd_between (div 0x20000000000000 five) (seed >> 3);
+    beside (odd << mod (seed >> 20) 8) (i64 q)
+  )
+
+let fives : u64 -> u64 -> u64 :=
+  | 0 made -> made
+  | n made -> fives (n - 1) (made * 5)
+
+// An odd number above least and below twice least, or 1 for a least of 0.
+let odd_between : u64 -> u64 -> u64 / fail zero_divisor :=
+  | 0 _     -> 1
+  | least x -> (least + mod x least | 1)
+
+// The halfway number and the two with a last digit more and less.
+let beside : u64 -> i64 -> u32 / alloc, fail oom :=
+  | w q -> differs "${w - 1}" q + differs "${w}" q + differs "${w + 1}" q
+
+let differs : string -> i64 -> u32 / alloc, fail oom :=
+  | head q -> (
+    let size := str.len (string.view head);
+    let text := "${head}e${q}";
+    let want := exact_f64.value 0 size (i64 size + q) (string.view text);
+    match f64.parse (string.view text) with
+      | ok x when bits.u64 x = bits.u64 want -> 0
+      | _                                    -> 1
+  )

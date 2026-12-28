@@ -51,5 +51,13 @@ Three programs show it: the [edges](../../../tests/next/floats/float_edges.lyr) 
 the [scales, steps and conversions](../../../tests/next/floats/float_moves.lyr), both
 against Python's `math` module, and the [laws](../../../tests/next/floats/float_laws.lyr) on
 2,000 numbers each. [shown_many.lyr](../../../tests/next/floats/shown_many.lyr) writes
-150,000 numbers with the digits that Node gives them. The
-[transcript](../../../tests/next/floats/transcript.txt) runs them all as native programs.
+150,000 numbers with the digits that Node gives them.
+
+Three more try `f64.parse`. [float_parse.lyr](../../../tests/next/floats/float_parse.lyr)
+reads a text for each way to a number, and Python's `float` gives the same bits.
+[float_drawn.lyr](../../../tests/next/floats/float_drawn.lyr) holds 15,000 drawn texts
+against the path that reads every digit with whole numbers of many words, and
+[float_table.lyr](../../../tests/next/floats/float_table.lyr) rebuilds the powers of
+five that the faster path multiplies with. The
+[transcript](../../../tests/next/floats/transcript.txt) runs all of them as native
+programs, and `float_parse.lyr` in the evaluator too.
