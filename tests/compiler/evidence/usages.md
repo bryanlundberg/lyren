@@ -447,6 +447,43 @@ all three pass. With it all three give E38@0. In separate builds
 replace just the left or right cell's argument in `kernel_calls.bind_both`
 by that zero. Each fault must still give E38@0.
 
+## Function eta
+
+The [scopes probe](../../../lyren/compiler/dependent/tests/cases.scopes.lyr)
+leaves no space for another record before it compares the two sides.
+Bytes 154 and 156 compare `| x -> f x` with f in both orders and give K.
+Bytes 155 and 157 change the head or argument. Byte 158 uses a partial
+application as the function and 159 uses x itself. All four need a fresh
+key and give E39@94.
+
+Bytes 160–173 check [the two uses of the new input](../../../lyren/compiler/dependent/trusted.md#function-eta).
+Even bytes give K with a nonempty application cache field. Odd bytes
+give E38@0.
+
+| Bytes | Change |
+| --- | --- |
+| 160–161 | Give both sides zero instead of the new variable |
+| 162–163 | Give only the application zero |
+| 164–165 | Apply a different function |
+| 166–167 | Use a binding as the application |
+| 168–169 | Put zero in the clause's binding alone |
+| 170–171 | Reuse the clause's old variable on both sides |
+| 172–173 | Allocate a numeral at the address of the new variable |
+
+Check these sources separately, each on one line without a trailing LF.
+
+- `let main := | (f : nat -> nat) : (| (x : nat) -> f 0) = f -> refl`
+  gives E38@61. With `f x` it passes. In a test build of
+  `kernel_calls.same_at_input`, set `arg` to `node b 2 0 0 0 0`.
+  The first check must give E38@0. The second still passes without
+  making an argument.
+- `let main := | (f : nat -> nat -> nat) (n : nat) : f n = (| (x : nat) -> f n n) -> refl`
+  gives E38@82. With `f n x` it passes. In a separate build use
+  `second b fn` in place of `fresh b` when fn has tag 10. Both checks
+  must give E38@0, including with the two sides exchanged.
+
+See also the [source cases](../../../lyren/.x/tests/evidence/functions/eta.lyr).
+
 ## Normal form sharing
 
 The kernel keeps the count of each part in a cell, since records are shared. Without

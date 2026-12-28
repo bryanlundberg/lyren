@@ -35,8 +35,10 @@ sums with paths,
 [usages](usages.md) and [cases.scopes.lyr](../../../lyren/compiler/dependent/tests/cases.scopes.lyr)
 that of [active scopes](usages.md#active-scope-and-call-arguments),
 [inferred erasure](usages.md#inferred-erasure), [written quantities](usages.md#written-quantities),
-[argument bindings](usages.md#argument-bindings) and
-[renaming under a binder](usages.md#renaming-under-a-binder).
+[argument bindings](usages.md#argument-bindings),
+[renaming under a binder](usages.md#renaming-under-a-binder),
+[comparing two binders](usages.md#comparing-two-binders) and
+[function eta](usages.md#function-eta).
 After a successful recheck the probe changes the graph and checks it again. Each
 rejection hides all occurrences and every run must restore the original arena cursor.
 

@@ -96,6 +96,7 @@ same rules in code of its own. So a fault here lets damaged records pass, but no
 The elaborator also calls `chooses` in kernel_uses.lyr with all of kernel_ends.lyr.
 It also asks the kernel to check [bindings, visits, lookups and multipliers](#source-demand)
 while it has the lexical scope and the source bytes.
+Both halves use [function eta](#function-eta) in kernel_calls.lyr.
 Only glued types need kernel_glue.lyr and glue.lyr. So a unit without `ua` that joins no
 paths between types rests on neither.
 
@@ -343,6 +344,22 @@ It checks each binding against its own original key, that parameter
 and its own outer environment before either body opens. See the
 [comparison probes](../../../tests/compiler/evidence/usages.md#comparing-two-binders).
 
+## Function eta
+
+Agreement at zero does not make `| x -> f 0` equal to f. The
+[rule](../../.x/spec/12-kernel.md#eta-for-functions) compares the two
+at an input that neither could have named. In `| x -> f x`, if f and
+x are distinct variables and x is an ordinary input, opening both
+sides would give the same application. That case needs no new records.
+
+Otherwise [`same_at_input`](kernel_calls.lyr) saves the arena cursor
+before asking for a fresh key. The record at that address must be a
+variable. The call must apply the original function to that variable
+or its level wrapper. The binding must map the clause's key to the
+same argument and have no tail. Checking only that both sides use the
+same argument would allow both to use an older variable. See the
+[controls and mutations](../../../tests/compiler/evidence/usages.md#function-eta).
+
 ## Symbolic substitution
 
 Suppose f has type `forall (p : usage) (v @ p : nat) -> nat`.
@@ -401,9 +418,9 @@ a unit that should fail.
   on renewal. It checks [argument bindings](#argument-bindings) against
   their callers and [renaming](#renaming-under-a-binder) in
   `substitution.rebind`. It checks [both renamings](#comparing-two-binders)
-  in `substitution.same_binder`. It still trusts the parser's grouping,
-  the choice of binder, domain and argument, the supply of fresh keys
-  and other environments such as the one for function eta.
+  in `substitution.same_binder` and the fresh input for [function eta](#function-eta).
+  It still trusts the parser's grouping, the choice of binder, domain
+  and argument, the supply of fresh keys elsewhere and the arena cursor.
   It checks when a source key may carry an inferred zero.
   It does not require every eligible input to have one. Both name
   searches rely on positions, lengths and `same_bytes`.

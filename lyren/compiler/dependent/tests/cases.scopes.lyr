@@ -8,7 +8,7 @@ let env.package.dependent.arena
 let env.package.dependent.arena.(first, mark_braces, node, second, third)
 let env.package.dependent.check.(infer)
 let env.package.dependent.kernel_calls.(
-  bind_both, verify_argument, verify_call, verify_parameter
+  bind_both, verify_argument, verify_call, verify_eta, verify_parameter
 )
 let env.package.dependent.kernel_uses.(
   enter_binding, enter_levels, fresh_key, switch_scope
@@ -16,7 +16,7 @@ let env.package.dependent.kernel_uses.(
 let env.package.dependent.kernel_uses.(
   verify_scope, verify_written, visit_argument, visit_children
 )
-let env.package.dependent.substitution.(instance, subst)
+let env.package.dependent.substitution.(convertible, instance, subst)
 let env.package.dependent.terms.(fresh, globals, inserted_locals, level, typed)
 let env.package.dependent.uses
 let env.package.dependent.tests.mutations.(copy_specimen, source_local)
@@ -38,6 +38,8 @@ let {super} copy_case : bytes -> u32 -> u32 :=
 
 let {super} tamper : bytes -> u32 -> u32 -> u32 :=
   | b id entry -> match id with
+    | _ when 159 < id -> change_eta b id (first b entry)
+    | _ when 153 < id -> eta_room b id
     | _ when 149 < id -> compare_usages b id (first b entry)
     | _ when 136 < id -> change_parameter b id (first b entry)
     | _ when 134 < id -> rename_usage b id (first b entry)
@@ -471,3 +473,60 @@ let check_names : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
       | true  -> 0
       | false -> write 256
     | _                             -> write 256
+
+// With no space for a fresh key, only direct forwarding can succeed.
+// Change the function or argument, use a partial call, or reuse x as f.
+let eta_room : bytes -> u32 -> u32 :=
+  | b id -> (
+    let save := arena.load32 b 20;
+    let f    := fresh b;
+    let x    := fresh b;
+    let nat  := node b 34 0 0 0 0;
+    let fn   := match id with
+      | 158 -> node b 10 0 f (node b 2 0 0 nat 0) 0
+      | 159 -> x
+      | _   -> f;
+    let head := match id with
+      | 155 -> fresh b
+      | _   -> fn;
+    let arg := match id with
+      | 157 -> node b 2 0 0 nat 0
+      | _   -> x;
+    let body   := node b 10 0 head arg 0;
+    let clause := node b 12 0 x    nat body;
+    let _      := arena.store32 b 20 (arena.blocks b);
+    let same   := match id with
+      | 156 -> convertible b fn     clause
+      | _   -> convertible b clause fn;
+    let _ := arena.store32 b 20 save;
+    match true with
+      | _ when arena.failed b -> 0
+      | _ when same           -> 0
+      | _                     -> write 256
+  )
+
+// Both sides can agree on the wrong input. A cached application
+// can also have a nonempty last field, unlike a saved call.
+let change_eta : bytes -> u32 -> u32 -> u32 :=
+  | b id clause -> (
+    let f     := fresh b;
+    let start := arena.load32 b 20;
+    let key   := match id with
+      | 171 -> first b clause
+      | 173 -> node b 2 0 0 0 0
+      | _   -> fresh b;
+    let zero := zero_usage b clause;
+    let arg  := match id with
+      | 161 -> zero
+      | _   -> key;
+    let cell := node b 25 0 (first b clause) arg 0;
+    let call := match id with
+      | 163 -> node b 10 0 f zero 0
+      | 165 -> node b 10 0 (fresh b) arg 0
+      | 167 -> node b 25 0 f arg 0
+      | _   -> node b 10 0 f arg cell;
+    let env := match id with
+      | 169 -> node b 25 0 (first b clause) zero 0
+      | _   -> cell;
+    verify_eta b clause f start env call
+  )
