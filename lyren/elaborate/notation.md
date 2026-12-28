@@ -123,6 +123,7 @@ so these units are `unsupported tree` as well:
 - A binding of `sum`, `left` or another descriptor changes its meaning, with any scope,
   as `let {self} sum := top`.
 - A top-level pattern that is no name may bind such a name.
+- A constructor may be named `precedence`. Its values are no groups.
 
 [Groups](../.x/tests/inference/operators/groups.lyr) has the rejections and [group
 scopes](../.x/tests/inference/operators/group_scopes.lyr) the valid units. With a comma,
