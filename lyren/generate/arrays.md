@@ -559,6 +559,16 @@ that it adds, whose own instance has theirs. This filter looks for none itself, 
 without the table such a call is unsupported `instance`, and so is one whose number no
 word holds. No instance takes a word for `n`.
 
+[Closed indices](../.x/spec/42-inference.md#closed-indices) compute with
+naturals. Both filters use [checked arithmetic](indices/words.lyr) for
+written bounds. The generator also uses it in [uses.lyr](uses.lyr) to
+sum the terms of an inferred length.
+A negative difference or a result above the largest `u32` gives `none`.
+Before instantiation the placeholders in [indices.lyr](indices.lyr) count
+only for equality, so arithmetic on those words still wraps.
+[Suite 41](../../tests/compiler/placement/lists/index.txt) sends bounds
+straight to the generator, even those that fail checking.
+
 ## Runtime
 
 A block holds the elements of an array behind a header, and its room without the header

@@ -34,9 +34,11 @@ filters, since one unit would not fit C0: the collect filter reads the image and
 the table of the unit's declarations, and the generator reads the image and that table
 and writes the program. The lists [collect.files](collect.files) and
 [generate.files](generate.files) [name their files](../elaborate/README.md#add-a-file).
-The generator puts the full-dialect [function phases](phases/phases.lyr)
-first, so the imports of the written S0 precede the declarations of this
-single unit. Both tools use the parser's arena, the tree loader and
+The sequential bootstrap builds `next_module` before either filter. It lowers
+[index arithmetic](indices/words.lyr) for both filters and
+[function phases](phases/phases.lyr) for the generator. Keep these full-dialect
+files first so their imports precede the S0 declarations in each joined unit.
+Both tools use the parser's arena, the tree loader and
 [shared.files](shared.files):
 [arena.lyr](arena.lyr), which holds the registers, tables, limits and verdicts,
 [names.lyr](names.lyr), which finds names and reads numerals and the prelude's words,

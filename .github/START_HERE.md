@@ -189,6 +189,11 @@ The [reactive library](../lyren/std/reactive/README.md#checked-transitions)
 checks request settlement and notification consumption. Run
 `lyr test //std/web:client_spec` for stale replies and repeated notifications.
 
+Both generator filters use
+[checked index arithmetic](../lyren/generate/arrays.md#lengths-that-a-call-finds).
+[Suite 41](../tests/compiler/placement/lists/index.txt) exercises array lengths
+and `fin` bounds without a prior check.
+
 The [frame graph](../lyren/coda/frame_graph.lyr) finds strongly connected
 components first for declarations, then for Wire calls after resolving
 their targets. Both searches keep the return path in the same table.

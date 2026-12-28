@@ -269,6 +269,13 @@ To add a program, write `values/NAME.lyr` and, unless it is refused, `values/NAM
 Put its line into `lists/WORD.txt`, where WORD is the name up to the first underscore, at
 its place in the order of the names. A new word gets a new file, which the replay finds.
 
+The [index programs](lists/index.txt) exercise
+[type indices](../../../lyren/generate/arrays.md#lengths-that-a-call-finds)
+without running the checker. `index_closed` reads the last of three elements
+using equivalent bounds. `index_negative`, `index_product` and `index_sum`
+ask for a `fin` bound of −1, 2³² and 2³² respectively. The generator must
+refuse each at the start of the expression.
+
 ## Depth of a drop
 
 A type that names itself allows a value as deep as the slots reach. The value
