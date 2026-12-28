@@ -554,7 +554,8 @@ the kernel requires zero uses for `@ 0`, one for `@ 1` and the same parameter fo
 Order proofs have no value to consume. [Runtime uses](../../compiler/dependent/trusted.md#source-demand)
 must agree with counts and lookups. The kernel checks
 [written quantities](../../compiler/dependent/trusted.md#written-quantities),
-[argument bindings](../../compiler/dependent/trusted.md#argument-bindings)
+[argument bindings](../../compiler/dependent/trusted.md#argument-bindings),
+[renaming under a binder](../../compiler/dependent/trusted.md#renaming-under-a-binder)
 and [substitution](../../compiler/dependent/trusted.md#symbolic-substitution).
 It also checks scope extensions, active scope at synthesis, local results,
 selected visits, argument products and restored multipliers.

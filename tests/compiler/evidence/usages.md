@@ -385,7 +385,7 @@ each keep their identity and give K. The result
 `forall (v @ q : nat) -> nat` still needs a binding. Expect E39@94,
 the original allocation error at the end of the source.
 
-In a test build of `substitution.instance`, when the binder's domain
+In a test build of `kernel_calls.bind_argument`, when the binder's domain
 has tag 35, write a new `node b 2 0 0 0 0` instead of `arg` into the
 cell of tag 25. Keep the original `arg` for verification. Check
 `let main := | (q : usage) (f : forall (p : usage) (v @ p : nat) -> nat) (x @ 0 : nat) -> f q x`.
@@ -393,6 +393,37 @@ Expect E49@73 in the healthy build and E38@0 with the fault. The
 healthy build accepts `x @ q` instead. The faulty one must still give
 E38@0. With `v @ 0`, the binding is unused, but a wrong argument
 must still give E38@0.
+
+## Renaming under a binder
+
+In the [scopes probe](../../../lyren/compiler/dependent/tests/cases.scopes.lyr),
+open `forall (r q : usage) (v @ q : nat) -> nat` at zero. Byte 135
+leaves room for the binding of r and the fresh key for q. The next
+binding must fail with E39@94. Byte 136 leaves six records, enough
+for both bindings, two fresh keys and two function types. It requires
+the usage of v to be the new q and gives K.
+
+Bytes 137–149 check [the replacement for q](../../../lyren/compiler/dependent/trusted.md#renaming-under-a-binder).
+Even bytes give K. Odd bytes give E38@0.
+
+| Bytes | Domain | Correct value | Wrong value |
+| --- | --- | --- | --- |
+| 137–141 | usage | Fresh key | Zero, old key or a level |
+| 142–149 | level | Fresh key at offset zero | Bare key, old base, offset one or a nonempty last field |
+
+In a test build of `substitution.rebind`, pass `node b 2 0 0 0 0`
+instead of `parameter b key domain` to `rebind_body` for domain
+tag 35. Check
+`let main := | (q : usage) (f : forall (n : nat) (p : usage) (v @ p : nat) -> nat) (x @ 0 : nat) -> f 1 q x`
+and then replace `x @ 0` by `x @ q`.
+Expect E49@83 then acceptance in the healthy build and E38@0 twice
+with the fault. Remove `(n : nat) ` and the argument `1 ` to bypass
+that renaming. Both builds must give E49@73 then accept.
+
+To check stack use, replace `(n : nat) ` with 180 inputs `(a0 : nat) `
+through `(a179 : nat) ` and supply 180 copies of `1 ` before q.
+Request D gives E39@4 at the declaration. Moving the limit to the
+kernel changes the offset to the end of the unit.
 
 ## Normal form sharing
 

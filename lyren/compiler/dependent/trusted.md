@@ -314,6 +314,21 @@ two results still open. A result such as `forall (v @ p : nat) -> nat`
 needs the substitution and can run out of room. See the
 [controls and mutations](../../../tests/compiler/evidence/usages.md#argument-bindings).
 
+## Renaming under a binder
+
+Suppose f takes a number, a usage p and an input at p. Opening the
+type at the number gives p a fresh key. If the old p maps to zero,
+every later lookup can agree on zero and let `f 1 q x` erase x.
+
+Before substituting in the body, [`verify_parameter`](kernel_calls.lyr)
+requires the fresh key itself. For a level it requires a level record
+with that key, offset zero and an empty last field. This also checks
+the value returned directly when the body is the old variable. When
+the body needs a binding, [`bind_argument`](#argument-bindings) checks
+the old key, the verified value and the previous environment. The
+[scopes probe](../../../tests/compiler/evidence/usages.md#renaming-under-a-binder)
+checks the result and the space needed to open the type.
+
 ## Symbolic substitution
 
 Suppose f has type `forall (p : usage) (v @ p : nat) -> nat`.
@@ -370,9 +385,10 @@ a unit that should fail.
 - **Usage.** The kernel checks [written quantities](#written-quantities)
   at binding time and [symbolic substitution](#symbolic-substitution)
   on renewal. It checks [argument bindings](#argument-bindings) against
-  their callers. It still trusts the parser's grouping, the choice of
-  binder and argument before the call, and environments built for
-  other purposes such as renaming under a binder.
+  their callers and [renaming](#renaming-under-a-binder) in
+  `substitution.rebind`. It still trusts the parser's grouping,
+  the choice of binder, domain and argument, and other environments
+  such as the two renamings used to compare open terms.
   It checks when a source key may carry an inferred zero.
   It does not require every eligible input to have one. Both name
   searches rely on positions, lengths and `same_bytes`.

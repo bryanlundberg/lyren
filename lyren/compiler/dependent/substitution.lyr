@@ -11,7 +11,7 @@ let env.package.dependent.composition
 let env.package.dependent.composition.(side)
 let env.package.dependent.faces
 let env.package.dependent.glue
-let env.package.dependent.kernel_calls.(verify_argument)
+let env.package.dependent.kernel_calls.(bind_argument, verify_parameter)
 let env.package.dependent.kernel_sums.(subst_induction, subst_link)
 let env.package.dependent.kernel_uses.(fresh_key)
 let env.package.dependent.rows
@@ -28,10 +28,7 @@ let {super} instance : bytes -> u32 -> u32 -> u32 :=
       | kind when kind - 1  < 2 -> atomic_instance b body key arg
       | kind when kind - 5  < 4 -> atomic_instance b body key arg
       | kind when kind - 34 < 2 -> subst b 0 body
-      | _ -> (
-        let cell := node b 25 0 key arg 0;
-        subst b (verify_argument b binder arg 0 cell) body
-      )
+      | _                       -> subst b (bind_argument b binder arg 0) body
   )
 
 // Keep the depth charge for a neutral, literal or scalar. Opening nat
@@ -118,40 +115,46 @@ let subst_maximum : bytes -> u32 -> u32 -> u32 :=
         | false -> maximum b a c)
   )
 
+// Copy only under a binding that can occur in this term. In a shared
+// arrow w -> w, w is older than the arrow's key, so opening the arrow
+// with a fresh key keeps w.
 let subst_checked : bytes -> u32 -> u32 -> u32 -> u32 :=
   | b env term kind -> (
     let active := relevant b env term;
     match active with
       | 0 -> term
       | _ -> (
-        let _     := arena.enter b;
-        let key   := application_key b active;
-        let found := arena.kept b term key kind;
-        arena.leave b (match found with
-          | 0 -> subst_composite b active term kind |> arena.keep b term key kind
-          | _ -> found)
+        let _ := arena.enter b;
+        // Binders always need fresh keys and never cache a substitution.
+        arena.leave b (match kind with
+          | 11 -> rebind b active term kind
+          | 12 -> rebind b active term kind
+          | 17 -> rebind b active term kind
+          | 46 -> rebind b active term kind
+          | _  -> (
+            let key   := application_key b active;
+            let found := arena.kept b term key kind;
+            match found with
+              | 0 -> subst_composite b active term kind |> arena.keep b term key kind
+              | _ -> found
+          ))
       )
   )
 
 let replacement : bytes -> u32 -> u32 -> u32 :=
   | b env key -> second b (faces.binding b env key)
 
-// Copy an application, binder, path or pair only under a binding that can
-// occur in it. In a shared arrow w -> w, w is older than the arrow's
-// key, so opening the arrow, as conversion does with a fresh key,
-// keeps w.
+// The remaining composite terms carry three fields unless a rule
+// below needs to compute with them or keep a non-term field.
 let subst_composite : bytes -> u32 -> u32 -> u32 -> u32 :=
   | b env term kind -> match kind with
     | 10 -> subst_application b env term
-    | 36 -> subst_fields      b env term
     | 39 -> subst_elimination b env term
-    | 47 -> subst_fields      b env term
     | 48 -> project b (subst b env (first b term)) (second b term)
     | 51 -> subst_induction b env term
     | 53 -> subst_link      b env term
     | 64 -> subst_points    b env term
     | 65 -> subst_point     b env term
-    | 66 -> subst_fields    b env term
     | 68 -> (
       let count   := second b term;
       let product := arithmetic.times b (subst b env (first b term)) count;
@@ -160,15 +163,10 @@ let subst_composite : bytes -> u32 -> u32 -> u32 -> u32 :=
     | 69 -> arithmetic.times b
       (subst b env (first b term))
       (subst b env (second b term))
-    | 70 -> subst_fields b env term
     | 71 -> arithmetic.recur b
       (subst b env (first b term))
       (subst b env (second b term))
       (subst b env (third b term))
-    | 72 -> subst_fields    b env term
-    | 73 -> subst_fields    b env term
-    | 74 -> subst_fields    b env term
-    | 75 -> subst_fields    b env term
     | 76 -> subst_transport b env term
     | 77 -> composition.composed b
       (subst b env (first b term))
@@ -178,8 +176,6 @@ let subst_composite : bytes -> u32 -> u32 -> u32 -> u32 :=
       let sides := subst_sides b env (third b term);
       glue.glued b (subst b env (first b term)) sides
     )
-    | 85 -> subst_fields b env term
-    | _ when kind - 94 < 2 -> subst_fields b env term
     | 86 -> glue.element b
       (subst b env (first b term))
       (subst b env (second b term))
@@ -188,7 +184,7 @@ let subst_composite : bytes -> u32 -> u32 -> u32 -> u32 :=
       (subst b env (first b term))
       (subst b env (second b term))
       (subst_sides b env (third b term))
-    | _  -> rebind b env term kind
+    | _  -> subst_fields b env term
 
 let subst_application : bytes -> u32 -> u32 -> u32 :=
   | b env term -> (
@@ -369,24 +365,28 @@ let rebind : bytes -> u32 -> u32 -> u32 -> u32 :=
     let key  := fresh_key b env old usage;
     let body := match arena.repeated_domain b term with
       | true  -> domain
-      | false -> rebind_body b env old (parameter b key domain) (third b term);
+      | false -> rebind_body b env term key (parameter b key domain);
     node b kind 0 key domain body
   )
 
+// Only a level binder can have a level after substitution. Check
+// the parameter against the original domain before entering the body.
 let rebind_body : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | b env old value body -> (
-    let kind := tag_of b body;
-    match kind with
+  | b env term key param -> (
+    let old   := first b term;
+    let body  := third b term;
+    let value := verify_parameter b key (second b term) param;
+    match tag_of b body with
       | 0                 -> 0
       | 1 when body = old -> value
       | 1                 -> subst_var b env body
       | 2                 -> body
       | 67                -> body
-      | _ when kind - 5 < 4 -> body
-      | _ when body < old   -> match get (b, 25) with
+      | kind when kind - 5 < 4 -> body
+      | _ when body < old -> match get (b, 25) with
         | 0 when relevant b env body = 0 -> body
-        | _                              -> subst b (node b 25 0 old value env) body
-      | _                   -> subst b (node b 25 0 old value env) body
+        | _ -> subst b (bind_argument b term value env) body
+      | _                 -> subst b (bind_argument b term value env) body
   )
 
 let {super} parameter : bytes -> u32 -> u32 -> u32 :=
