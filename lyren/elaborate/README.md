@@ -494,6 +494,11 @@ and `lost_rest` at a name for the rest of an operation that never comes back.
 [handlers.lyr](handlers.lyr) tells them apart by the detail of the word that it leaves.
 `spends` gives the type and the name of what a clause uses up from outside, though each
 request runs it again.
+`leaves` gives the failures of a clause, or else the operation that never comes back,
+and `lacks` what a clause answers and the computation of the handler does not name,
+with `*` behind a request to the host, which the row behind the result may have to
+name too, and `+` behind an operation whose entry takes types that are not known there.
+No clause may fail, so `leaves` advises to handle it there and names no row.
 
 A type without a spelling, or with one of more than 64 bytes, leaves its place empty.
 For an index `xs[i]` that nothing proves these are the types of `xs` and `i`, and behind

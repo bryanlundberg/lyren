@@ -67,7 +67,7 @@ let task_reason_words : u32 -> bytes :=
   | _ -> "kept kept_arc kept_weak order "
 
 let clause_reason_words : u32 -> bytes :=
-  | _ -> "resumed dropped hole_rest lost_rest spends "
+  | _ -> "resumed dropped hole_rest lost_rest spends leaves lacks "
 
 let print_reason : bytes -> bytes -> u32 :=
   | b e -> (
@@ -110,6 +110,11 @@ let print_reason : bytes -> bytes -> u32 :=
             let _ := print_captured b e;
             print_clause_of b (load_word e told_second)
           )
+          | 104 -> (
+            let _ := print_leaving b e first;
+            print_clause_of b (load_word e told_second)
+          )
+          | 105 -> print_marked b e first
           | 53  -> (
             let _ := write 9;
             let _ := print_decimal first;
@@ -144,12 +149,7 @@ let print_unlisted : bytes -> bytes -> u32 -> u32 -> u32 :=
   | b e name found -> (
     let _ := match is_operation name with
       | true  -> print_entry b e name
-      | false -> (
-        let _ := write 9;
-        match is_request name with
-          | true  -> print_text (request_text (name - first_request)) 0
-          | false -> print_text (effect_word_of name) 0
-      );
+      | false -> print_asked b e name;
     let _ := print_call b e;
     match may_add b e name found with
       | true  -> print_row b e found
@@ -158,6 +158,83 @@ let print_unlisted : bytes -> bytes -> u32 -> u32 -> u32 :=
         write 45
       )
   )
+
+// A TAB and what a name of a row asks for: an operation, a request to the host or
+// another effect.
+let print_asked : bytes -> bytes -> u32 -> u32 :=
+  | b e name -> match true with
+    | _ when is_operation name -> print_entry b e name
+    | _ -> (
+      let _ := write 9;
+      match is_request name with
+        | true  -> print_text (request_text (name - first_request)) 0
+        | false -> print_text (effect_word_of name) 0
+    )
+
+// As print_asked, and behind another TAB a mark where the words have to say more: * for
+// a request to the host and + for an operation whose entry lacks its types here.
+let print_marked : bytes -> bytes -> u32 -> u32 :=
+  | b e name -> (
+    let _ := print_asked b e name;
+    match true with
+      | _ when is_request name      -> print_mark 42
+      | _ when has_arguments e name -> print_mark 43
+      | _                           -> 0
+  )
+
+let print_mark : u32 -> u32 :=
+  | mark -> (
+    let _ := write 9;
+    write mark
+  )
+
+// Whether a row names this operation with types that this name of it does not have.
+let has_arguments : bytes -> u32 -> bool :=
+  | e name -> match is_operation name with
+    | false -> false
+    | true  -> match is_applied name with
+      | true  -> false
+      | false -> (
+        let index := (name - first_operation) % operation_span - 1;
+        let row   := row_behind e (declaration_type e index);
+        is_applied (first_name e (names_of row))
+      )
+
+// What may take a clause out of its handler: its failures, else the first operation
+// that never comes back.
+let print_leaving : bytes -> bytes -> u32 -> u32 :=
+  | b e word -> match row_has word effect_fail with
+    | false -> print_lost b e (names_of word)
+    | true  -> (
+      let _   := write 9;
+      let _   := store_word e spelled_loosely 1;
+      let out := alloc spelling_size;
+      print_short_row out (spell_failure b e out 1 (payloads_of e word))
+    )
+
+let print_lost : bytes -> bytes -> u32 -> u32 :=
+  | b e names -> match names with
+    | 0 -> 0
+    | _ when is_lost (first_name e names) -> print_lost_entry b e (first_name e names)
+    | _                                   -> print_lost b e (later_names e names)
+
+// A TAB and an operation that never comes back, with its types where they have a
+// spelling of a readable length and by its name alone elsewhere, since no row is
+// advised with it.
+let print_lost_entry : bytes -> bytes -> u32 -> u32 :=
+  | b e name -> (
+    let _   := write 9;
+    let out := alloc spelling_size;
+    let end := spell_entry b e out 1 name;
+    match true with
+      | _ when end = 0 -> print_plain_entry b e out name
+      | _ when shown_type_limit < end - 1 -> print_plain_entry b e out name
+      | _                                 -> print_spelling out 1 end
+  )
+
+let print_plain_entry : bytes -> bytes -> bytes -> u32 -> u32 :=
+  | b e out name ->
+    print_short_row out (spell_node b out 1 (operation_node e name))
 
 // Whether the reader can add this effect to the row. Else a - stands for the row.
 let may_add : bytes -> bytes -> u32 -> u32 -> bool :=
@@ -213,12 +290,15 @@ let print_row : bytes -> bytes -> u32 -> u32 :=
       let _   := write 9;
       let _   := store_word e spelled_loosely 1;
       let out := alloc spelling_size;
-      let end := spell_effects b e out 1 row;
-      match true with
-        | _ when end = 0 -> 0
-        | _ when shown_type_limit < end - 1 -> 0
-        | _                                 -> print_spelling out 1 end
+      print_short_row out (spell_effects b e out 1 row)
     )
+
+// What a spelling that ends at end holds, unless there is none or it is too long.
+let print_short_row : bytes -> u32 -> u32 :=
+  | out end -> match true with
+    | _ when end = 0 -> 0
+    | _ when shown_type_limit < end - 1 -> 0
+    | _                                 -> print_spelling out 1 end
 
 // The first row of effects along the results of a function type, or zero.
 let row_behind : bytes -> u32 -> u32 :=
