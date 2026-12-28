@@ -326,8 +326,22 @@ The [native replay](../../tests/cache_batch.md#compare-native-reads-with-the-pro
 checks concrete worker outcomes against that model, including repeated
 claims and damaged bodies.
 
-The [framing model](../../../../tests/dependent/cache_frames.lyr) takes
-the request count and a validated index. For up to four rows, `header_size`
+The [index proof](../../../../tests/dependent/cache_index.lyr) starts
+with complete 64-byte actions whose total length fits a u32. The wrapping
+count guard admits exactly two through four actions. Ordinary replies with
+at most that many rows and inline replies with a nonempty payload take
+different length branches. The tag must match all four bytes of `B0I1`.
+Its first byte cannot start a lowercase hexadecimal field.
+
+For each byte, `digit_sound` and `digit_complete` equate the two unsigned
+subtraction tests with the ASCII ranges for digits and lowercase a through f.
+For an index of 128 bytes per row, `index_fields` gives two checked fields
+per row and the alphabet of every byte. Conversely, `index_complete` splits
+any such ASCII stream into checked fields that concatenate to the original
+bytes. The replay tests how the native slices implement this split.
+
+The [framing model](../../../../tests/dependent/cache_frames.lyr) uses
+the request count and index length. For up to four rows, `header_size`
 computes the payload offset and `table_access` bounds the last byte of
 each word. The two wrapping subtractions in `inline_images` pass exactly
 when the payload has 1 through 8,388,608 bytes (`accepted` and `admissible`).

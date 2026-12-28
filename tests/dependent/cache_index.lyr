@@ -1,0 +1,341 @@
+// After cache_frames.lyr. Operation 60 takes one complete 64-byte
+// action per request slot. Its first comparison is unsigned subtraction.
+let count_guard :=
+  | (k : nat) : type 0 -> sub 32 (64 * k) 128 ≤ 128
+
+let count_low := opaque
+  | (k : nat) (ok : count_guard k) : 128 ≤ 64 * k -> no_borrow (64 * k) 128 refl ok
+
+let count_high := opaque
+  | (k : nat) (bound : 64 * k < two 32) (ok : count_guard k) : 64 * k ≤ 256 ->
+    at_least (remaining 128 (64 * k) (count_low k ok) bound) + ok
+
+let request_count := opaque
+  | (k : nat) (bound : 64 * k < two 32) (ok : count_guard k) : (2 ≤ k, k ≤ 4) -> (
+    otherwise 2 k (| (lt : k < 2) -> 64 * lt + count_low k ok),
+    otherwise k 4 (| (gt : 4 < k) -> 64 * gt + count_high k bound ok)
+  )
+
+let allowed_count := opaque
+  | (k : nat) (lo : 2 ≤ k) (hi : k ≤ 4) : count_guard k ->
+    at_most (remaining 128 (64 * k) (64 * lo) (64 * hi)) + 64 * hi
+
+// A nonempty payload must take the inline route. Ordinary replies
+// contain at most k rows. A row has two 64-byte fields.
+let inline_route := opaque
+  | (k n : nat) (group : k ≤ 4) (bound : n < two 32) (ok : body_guard n (header k))
+    : 2 * (64 * k) < n ->
+      at_least (header_size k group)
+        + (accepted n (header k) (header_bound k group) bound ok).0
+
+let rows_route := opaque
+  | (m k : nat) (h : m ≤ k) : 128 * m ≤ 2 * (64 * k) -> 128 * h
+
+// digest_digits uses two wrapping subtractions. The reference uses
+// inclusive ASCII intervals and therefore has no word operations.
+let ascii :=
+  | (v : nat) : type 0 -> (
+    | numeral (48 ≤ v, v ≤ 57)
+    | letter  (97 ≤ v, v ≤ 102)
+  )
+
+let either :=
+  | (a b : type 0) : type 0 -> (
+    | by_number a
+    | by_letter b
+  )
+
+let native_digit :=
+  | (v : nat) : type 0 -> either (sub 32 v 48 < 10) (sub 32 v 97 < 6)
+
+let ascii_number := opaque
+  | (v : nat) (bound : v < 256) (h : sub 32 v 48 < 10) : ascii v ->
+    numeral (
+      no_borrow v 48 refl h,
+      at_least (remaining 48 v (no_borrow v 48 refl h) bound) + h
+    )
+
+let ascii_letter := opaque
+  | (v : nat) (bound : v < 256) (h : sub 32 v 97 < 6) : ascii v ->
+    letter (
+      no_borrow v 97 refl h,
+      at_least (remaining 97 v (no_borrow v 97 refl h) bound) + h
+    )
+
+let digit_sound := opaque
+  | (v : nat) (bound : v < 256) (h : native_digit v) : ascii v ->
+    elim (
+      | (x : native_digit v) -> ascii v
+    ) (ascii_number v bound) (ascii_letter v bound) h
+
+let digit_complete := opaque
+  | (v : nat) (h : ascii v) : native_digit v ->
+    elim (| (x : ascii v) -> native_digit v) (
+      | (p : (48 ≤ v, v ≤ 57)) -> by_number (at_most (remaining 48 v p.0 p.1) + p.1)
+    ) (
+      | (p : (97 ≤ v, v ≤ 102)) -> by_letter (at_most (remaining 97 v p.0 p.1) + p.1)
+    ) h
+
+// An empty helper reply for a one-byte substitution must exclude
+// both intervals. The harness supplies the inequalities as witnesses.
+let outside := opaque
+  | (v : nat) (bound : v < 256) (a : (48 ≤ v, v ≤ 57) -> 1 ≤ 0)
+    (b : (97 ≤ v, v ≤ 102) -> 1 ≤ 0) (h : native_digit v) : 1 ≤ 0 ->
+      elim (| (x : ascii v) -> 1 ≤ 0) a b (digit_sound v bound h)
+
+let before_zero := opaque
+  | (v : nat) (h : v < 48) : (native_digit v -> 1 ≤ 0) ->
+    outside v h (| (p : (48 ≤ v, v ≤ 57)) -> h + p.0) (
+      | (p : (97 ≤ v, v ≤ 102)) -> h + p.0
+    )
+
+let between := opaque
+  | (v : nat) (lo : 57 < v) (hi : v < 97) : (native_digit v -> 1 ≤ 0) ->
+    outside v hi (| (p : (48 ≤ v, v ≤ 57)) -> lo + p.1) (
+      | (p : (97 ≤ v, v ≤ 102)) -> hi + p.0
+    )
+
+let after_f := opaque
+  | (v : nat) (lo : 102 < v) (hi : v < 256) : (native_digit v -> 1 ≤ 0) ->
+    outside v hi (| (p : (48 ≤ v, v ≤ 57)) -> lo + p.1) (
+      | (p : (97 ≤ v, v ≤ 102)) -> lo + p.1
+    )
+
+// The exact four-byte tag. In particular B cannot start an ordinary
+// lowercase action. Equality of the little-endian values is sufficient
+// because the four original bytes can be recovered from either value.
+let magic : octets := (66, (48, (73, 49)))
+
+let magic_bytes : valid_bytes magic := (refl, (refl, (refl, refl)))
+
+let tag_equal := opaque
+  | (b : octets) (ok : valid_bytes b) (e : little b = little magic) : b = magic ->
+    elim (
+      | (x : octets) (q : bytes_of (little magic) = x) -> x = magic
+    ) (recover magic magic_bytes (little magic) refl) (recover b ok (little magic) e)
+
+let tag_value := opaque
+  | (b : octets) (e : b = magic) : little b = little magic -> (| i -> little (e i))
+
+let smaller_tag := opaque
+  | (b : octets) (h : little b < little magic) (e : b = magic) : 1 ≤ 0 ->
+    h + at_least (tag_value b e)
+
+let larger_tag := opaque
+  | (b : octets) (h : little magic < little b) (e : b = magic) : 1 ≤ 0 ->
+    h + at_most (tag_value b e)
+
+let tag_not_action : native_digit magic.0 -> 1 ≤ 0 := between 66 refl refl
+
+let every :=
+  | (p : nat -> type 0) (xs : stream) : type 0 ->
+    elim (| (ys : stream) -> type 0) (0 = 0) (
+      | (v : body) (ih : type 0) -> (p v.0, ih)
+    ) xs
+
+let checked_digit :=
+  | (v : nat) : type 0 -> (v < 256, native_digit v)
+
+let to_ascii := opaque
+  | (v : nat) (h : checked_digit v) : ascii v -> digit_sound v h.0 h.1
+
+let ascii_bound := opaque
+  | (v : nat) (h : ascii v) : v < 256 ->
+    elim (| (c : ascii v) -> v < 256) (| (p : (48 ≤ v, v ≤ 57)) -> p.1) (
+      | (p : (97 ≤ v, v ≤ 102)) -> p.1
+    ) h
+
+let to_checked := opaque
+  | (v : nat) (h : ascii v) : checked_digit v -> (ascii_bound v h, digit_complete v h)
+
+let convert_all := opaque
+  | (p q : nat -> type 0) (f : ∀ (v : nat) -> p v -> q v) (xs : stream)
+    : (every p xs -> every q xs) ->
+      elim (| (ys : stream) -> every p ys -> every q ys) (| (e : 0 = 0) -> refl) (
+        | (v : body) (ih : every p v.1 -> every q v.1) (h : every p (more v)) -> (
+          f v.0 h.0,
+          ih h.1
+        )
+      ) xs
+
+let join_ascii := opaque
+  | (xs ys : stream) (right : every ascii ys)
+    : (every ascii xs -> every ascii (join xs ys)) ->
+      elim (
+        | (zs : stream) -> every ascii zs -> every ascii (join zs ys)
+      ) (| (e : 0 = 0) -> right) (
+        | (v : body) (ih : every ascii v.1 -> every ascii (join v.1 ys))
+          (h : every ascii (more v)) -> (h.0, ih h.1)
+      ) xs
+
+// A successful valid_fields scan consumes a complete 64-byte block
+// per step. Concatenation preserves every byte, even across block edges.
+let field  := (xs : stream, (length xs = 64, every checked_digit xs))
+
+let fields := seq field
+
+let checked_field :=
+  | (xs : stream) (width : length xs = 64) (digits : every ascii xs) : field -> (
+    xs,
+    (width, convert_all ascii checked_digit to_checked xs digits)
+  )
+
+let flatten :=
+  | (fs : fields) : stream ->
+    elim (| (gs : fields) -> stream) nil (
+      | (v : (field, fields)) (rest : stream) -> join v.0.0 rest
+    ) fs
+
+let field_count :=
+  | (fs : fields) : nat ->
+    elim (| (gs : fields) -> nat) 0 (| (v : (field, fields)) (n : nat) -> n + 1) fs
+
+let scan_length := opaque
+  | (fs : fields) : length (flatten fs) = 64 * field_count fs ->
+    elim (| (gs : fields) -> length (flatten gs) = 64 * field_count gs) refl (
+      | (v : (field, fields)) (ih : length (flatten v.1) = 64 * field_count v.1) ->
+        chained (joined_length v.0.0 (flatten v.1)) (joined v.0.1.0 ih)
+    ) fs
+
+let scan_sound := opaque
+  | (fs : fields) : every ascii (flatten fs) ->
+    elim (| (gs : fields) -> every ascii (flatten gs)) refl (
+      | (v : (field, fields)) (ih : every ascii (flatten v.1)) ->
+        join_ascii v.0.0 (flatten v.1) ih (
+          convert_all checked_digit ascii to_ascii v.0.0 v.0.1.1
+        )
+    ) fs
+
+let exact_fields := opaque
+  | (fs : fields) (n : nat) (h : length (flatten fs) = 64 * n) : field_count fs = n ->
+    same_number (field_count fs) n (
+      otherwise (field_count fs) n (
+        | (lt : n < field_count fs) -> 64 * lt + at_least (scan_length fs) + at_most h
+      )
+    ) (
+      otherwise n (field_count fs) (
+        | (gt : field_count fs < n) -> 64 * gt + at_most (scan_length fs) + at_least h
+      )
+    )
+
+let index_fields := opaque
+  | (fs : fields) (k : nat) (h : length (flatten fs) = 128 * k)
+    : (field_count fs = 2 * k, every ascii (flatten fs)) -> (
+      exact_fields fs (2 * k) h,
+      scan_sound fs
+    )
+
+// Conversely, construct a complete scan from the raw ASCII bytes.
+// Splitting a prefix preserves both lengths, both alphabets and the
+// byte-for-byte concatenation. No padding or discarded suffix is allowed.
+let block :=
+  | (n : nat) : type 0 -> (xs : stream, (length xs = n, every ascii xs))
+
+let partition :=
+  | (n m : nat) (xs : stream) : type 0 -> (
+    a : block n,
+    (b : block m, join a.0 b.0 = xs)
+  )
+
+let extend_block :=
+  | (n x : nat) (ok : ascii x) (p : block n) : block (n + 1) -> (
+    more (x, p.0),
+    (succeeding p.1.0, (ok, p.1.1))
+  )
+
+let same_head :=
+  | (x : nat) {xs ys : stream} (h : xs = ys) : more (x, xs) = more (x, ys) -> (
+    | i -> more (x, h i)
+  )
+
+let grow_prefix := opaque
+  | (n m x : nat) (xs : stream) (ok : ascii x) (p : partition n m xs)
+    : partition (n + 1) m (more (x, xs)) -> (
+      extend_block n x ok p.0,
+      (p.1.0, same_head x p.1.1)
+    )
+
+let cut_from :=
+  | (n m : nat) (xs : stream) : type 0 ->
+    length xs = n + m -> every ascii xs -> partition n m xs
+
+let cutting_at :=
+  | (n : nat) : type 0 -> ∀ (m : nat) (xs : stream) -> cut_from n m xs
+
+let cut_empty := opaque
+  | (n m : nat) (h : 0 = n + 1 + m) (ok : 0 = 0) : partition (n + 1) m nil ->
+    elim (| (impossible : n + 1 + m ≤ 0) -> partition (n + 1) m nil) (at_least h)
+
+let split_rest := opaque
+  | (n m : nat) (prev : cutting_at n) (p : body) (h : length (more p) = n + 1 + m)
+    (ok : every ascii (more p)) : partition (n + 1) m (more p) ->
+      grow_prefix n m p.0 p.1 ok.0 (
+        prev m p.1 (same_number (length p.1) (n + m) (at_most h) (at_least h)) ok.1
+      )
+
+let next_cut := opaque
+  | (n : nat) (prev : cutting_at n) (m : nat) (xs : stream) : cut_from (n + 1) m xs ->
+    elim (cut_from (n + 1) m) (cut_empty n m) (
+      | (p : body) (ih : cut_from (n + 1) m p.1) -> split_rest n m prev p
+    ) xs
+
+let whole :=
+  | (m : nat) (p : block m) : partition 0 m p.0 -> ((nil, (refl, refl)), (p, refl))
+
+let cut_zero := opaque
+  | (m : nat) (xs : stream) (h : length xs = m) (ok : every ascii xs)
+    : partition 0 m xs -> whole m (xs, (h, ok))
+
+let cut_total := opaque
+  | (n : nat) : cutting_at n -> elim cutting_at cut_zero next_cut n
+
+let scanned :=
+  | (xs : stream) : type 0 -> (fs : fields, flatten fs = xs)
+
+let scanner :=
+  | (k : nat) : type 0 ->
+    ∀ (xs : stream) -> length xs = 64 * k -> every ascii xs -> scanned xs
+
+let blank : stream := nil
+
+let empty_stream := opaque
+  | (xs : stream) : (length xs ≤ 0 -> blank = xs) ->
+    elim (| (ys : stream) -> length ys ≤ 0 -> blank = ys) (| (h : 0 ≤ 0) -> refl) (
+      | (p : body) (ih : length p.1 ≤ 0 -> blank = p.1) (h : length (more p) ≤ 0) ->
+        elim (| (e : length p.1 + 1 ≤ 0) -> blank = more p) h
+    ) xs
+
+let scan_zero := opaque
+  | (xs : stream) (h : length xs = 0) (ok : every ascii xs) : scanned xs -> (
+    nil,
+    empty_stream xs (at_most h)
+  )
+
+let with_prefix := opaque
+  | (front xs ys zs : stream) (e : xs = ys) (h : join front ys = zs)
+    : join front xs = zs ->
+      elim (
+        | (t : stream) (q : join front ys = t) -> join front xs = t
+      ) (| i -> join front (e i)) h
+
+let cons_field := opaque
+  | (k : nat) (xs : stream) (p : partition 64 (64 * k) xs) (r : scanned p.1.0.0)
+    : scanned xs -> (
+      more (checked_field p.0.0 p.0.1.0 p.0.1.1, r.0),
+      with_prefix p.0.0 (flatten r.0) p.1.0.0 xs r.1 p.1.1
+    )
+
+let scan_rest := opaque
+  | (k : nat) (prev : scanner k) (xs : stream) (p : partition 64 (64 * k) xs)
+    : scanned xs -> cons_field k xs p (prev p.1.0.0 p.1.0.1.0 p.1.0.1.1)
+
+let scan_complete := opaque
+  | (k : nat) : scanner k ->
+    elim scanner scan_zero (
+      | (j : nat) (prev : scanner j) (xs : stream) (h : length xs = 64 * (j + 1))
+        (ok : every ascii xs) -> scan_rest j prev xs (cut_total 64 (64 * j) xs h ok)
+    ) k
+
+let index_complete := opaque
+  | (k : nat) (xs : stream) (h : length xs = 128 * k) (ok : every ascii xs)
+    : scanned xs -> scan_complete (2 * k) xs h ok

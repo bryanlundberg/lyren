@@ -344,8 +344,22 @@ ordinary index through the complete header without a body (48 packets).
 Three two-row packets carry matching bodies totaling one byte below
 8 MiB, exactly 8 MiB and one byte over. All fit the transport limit.
 Only the first two may return frames. The checker must reject raising
-the accepted boundary by one byte. The remaining 67 requests go through
-the driver.
+the accepted boundary by one byte.
+
+Before the next GET, 12 malformed key lists must produce neither a URL
+nor output. The next 293 requests check the index. Try 12 ordinary or
+oversized replies, corrupt each end of all eight fields (16 packets),
+then try the exact tag and change each tag byte to 0 or 255 (9 packets).
+Finally, try every byte value once, moving through the 256 action bytes
+of a four-row index. Keep the digests, widths and bodies fixed.
+
+For the tag and alphabet cases the native output selects an acceptance
+or refusal in `frames/index.lyr`. The [index proof](../../../tests/dependent/cache_index.lyr)
+must agree. Only the exact tag and the 16 lowercase hexadecimal characters
+pass. On success require the entire changed index and all checked frames
+byte for byte. The checker must reject a false tag inequality and an
+uppercase A claimed as a lowercase letter. The remaining 67 requests
+exercise the driver, bringing the total to 457.
 
 ```bash
 set -eo pipefail
@@ -354,7 +368,7 @@ trial=$(mktemp -d "$PWD/.work/inline.XXXXXXXX")
 unit() {
   bash .x/join.sh tests/compiler/memory.lyr lyren/build/native/records.lyr \
     .x/{native_host,build_steps,workspace,coda_tools}.lyr \
-    lyren/build/tests/{copies,inline,inline_words}.lyr |
+    lyren/build/tests/{copies,inline,inline_words,inline_index}.lyr |
     "$work/bind" | "$work/link"
 }
 if [ "$(uname)" = Darwin ]; then
@@ -406,7 +420,7 @@ CGI
   test "$(cat "$server/httpd.pid")" = "$pid"
   "$trial/test" "$work/workspace-tools" "$server/work" darwin "$server/cgi"
   awk '$1 != "GET" || $2 != "/lyren-b0-v1/batch" || $3 != 200 {exit 1}
-       END {if (NR != 164) exit 1}' "$server/requests.log"
+       END {if (NR != 457) exit 1}' "$server/requests.log"
 )
 ```
 

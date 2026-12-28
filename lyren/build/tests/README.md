@@ -313,6 +313,13 @@ reads each width as four bytes and again with the native word load.
 The proof must account for both readings. Another 51 packets exercise
 the size guard, including every short inline header and the 8 MiB limit.
 
+[inline_index.lyr](inline_index.lyr) checks that 12 malformed key lists
+produce no request. It then exercises ordinary replies, the boundaries
+of each index field, the four tag positions and all 256 byte values in
+action fields. The native reply selects which claim the checker must
+verify against the [index model](../../../tests/dependent/cache_index.lyr).
+The helper checks syntax here. The driver checks which action a row names.
+
 For each well-framed build the test projects claims from the fixture and reads the
 actual outcome from the driver's ordered JSON records and files. It appends
 three equalities and their proofs to a copy of the model. A hit identifies

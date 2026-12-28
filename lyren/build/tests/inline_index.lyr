@@ -1,0 +1,176 @@
+// Exercise the real operation 60 with one changed byte at a time.
+// Preserve all digest claims and bodies during the alphabet sweep.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(get, put)
+
+let verify_index : probe -> u32 -> u32 -> u32 -> u32 :=
+  | p driver dir model -> (
+    let spec  := file (literal "tests/dependent/cache_index.lyr");
+    let trial := make_sample p "\x01\x01\x01\x01" 0 0 0;
+    let sample (rows := rows, ..) := trial;
+    let _        := bad_requests p;
+    let _        := plain_cases p rows;
+    let _        := field_edges p trial rows 0;
+    let tags     := tag_cases p trial rows 0;
+    let alphabet := digit_cases p trial rows 0;
+    let unit     := cat model spec (append tags alphabet);
+    let path     := under dir "index.lyr";
+    let _        := save path unit;
+    let check    := "\tcheck\t--dependent\tindex.lyr";
+    let _        := prints driver dir check "";
+    let _        := edit dir "index.lyr" "smaller_tag (0," "smaller_tag (66,";
+    let _        := refuses driver dir check "error[E37]";
+    let _        := save path unit;
+    let wrong    := "digit_complete 65 (letter (refl, refl))";
+    let _        := edit dir "index.lyr" "between 65 refl refl" wrong;
+    let _        := refuses driver dir check "error[E37]";
+    save path unit
+  )
+
+// Reject incomplete, undersized and oversized lists before any GET.
+// Check bad syntax separately at otherwise accepted sizes.
+let bad_requests : probe -> u32 :=
+  | p -> (
+    let probe (keys := keys, ..) := p;
+    let _ := unsent p 0;
+    let _ := unsent p (slice keys 0 64);
+    let _ := unsent p (slice keys 0 127);
+    let _ := unsent p (slice keys 0 129);
+    let _ := unsent p (slice keys 0 191);
+    let _ := unsent p (slice keys 0 193);
+    let _ := unsent p (slice keys 0 255);
+    let _ := unsent p (append keys (literal "0"));
+    let _ := unsent p (append keys (slice keys 0 64));
+    let _ := unsent p (replace_at (slice keys 0 128) 0  65);
+    let _ := unsent p (replace_at (slice keys 0 192) 64 0);
+    unsent p (replace_at keys 255 255)
+  )
+
+let unsent : probe -> u32 -> u32 :=
+  | p keys -> (
+    let (got, seen) := exchange p keys 0;
+    let _ := ensure (length_only seen = 0) "Sent malformed action keys.\n";
+    ensure (length_only got = 0) "Answered malformed action keys.\n"
+  )
+
+let replace_at : u32 -> u32 -> u32 -> u32 :=
+  | data at v -> (
+    let b := buffer data;
+    let _ := put (b, at, v);
+    record_bytes b 0 (length_only data)
+  )
+
+// Up to 512 bytes can be ordinary rows. The tag itself cannot
+// turn an index-sized prefix into a complete inline response.
+let plain_cases : probe -> u32 -> u32 :=
+  | p rows -> (
+    let _ := ordinary_rows p rows 1;
+    let _ := plain_refusal p (append rows (literal "0"));
+    let _ := plain_refusal p (append rows (slice rows 0 128));
+    let _ := plain_refusal p (replace_at rows 511 65);
+    plain_refusal p (append (literal "B0I1") (slice rows 4 512))
+  )
+
+let ordinary_rows : probe -> u32 -> u32 -> u32 :=
+  | p rows n -> match n with
+    | 5 -> 0
+    | _ -> (
+      let good := slice rows 0 (128 * n);
+      let got  := send_probe p 4 good;
+      let _    := ensure (same got good) "Ordinary index changed.\n";
+      let _    := plain_refusal p (slice good 0 (128 * n - 1));
+      ordinary_rows p rows (n + 1)
+    )
+
+let plain_refusal : probe -> u32 -> u32 :=
+  | p wire -> (
+    let got := send_probe p 4 wire;
+    ensure (length_only got = 0) "Accepted a malformed ordinary reply.\n"
+  )
+
+// Neither a bad action nor a bad digest may leave a partial reply.
+let field_edges : probe -> sample -> u32 -> u32 -> u32 :=
+  | p trial rows at -> match at with
+    | 512 -> 0
+    | _   -> (
+      let first := replace_at rows at 0;
+      let last  := replace_at rows (at + 63) 65;
+      let tag   := literal "B0I1";
+      let _     := require_empty (index_trial p trial tag first);
+      let _     := require_empty (index_trial p trial tag last);
+      field_edges p trial rows (at + 64)
+    )
+
+let require_empty : bool -> u32 :=
+  | accepted -> match accepted with
+    | true  -> fail "Accepted a malformed index field.\n"
+    | false -> 0
+
+let index_trial : probe -> sample -> u32 -> u32 -> bool :=
+  | p trial tag rows -> (
+    let sample (sizes := sizes, checked := frames, ..) := trial;
+    let head := cat tag rows sizes;
+    let got  := send_probe p 4 (append head (literal (test_data 0)));
+    match length_only got with
+      | 0 -> false
+      | _ -> (
+        let expected := cat (frame_word 512) rows frames;
+        let _        := ensure (same got expected) "Wrong inline index or frames.\n";
+        true
+      )
+  )
+
+// NUL and 255 at each position, followed by the exact four-byte tag.
+let tag_cases : probe -> sample -> u32 -> u32 -> u32 :=
+  | p trial rows i -> match i with
+    | 9 -> 0
+    | _ -> (
+      let good := literal "B0I1";
+      let tag  := match i with
+        | 8 -> good
+        | _ -> replace_at good (i / 2) (255 * (i % 2));
+      let ok  := index_trial p trial tag rows;
+      let law := match ok with
+        | true  -> literal "tag_equal "
+        | false -> match i % 2 with
+          | 0 -> literal "smaller_tag "
+          | _ -> literal "larger_tag ";
+      let evidence := match ok with
+        | true  -> literal " (refl, (refl, (refl, refl))) refl\n"
+        | false -> literal " refl\n";
+      let name := cat (literal "\nlet tag_") (digits i) (literal " := ");
+      let fact := cat law (byte_tuple (buffer tag) 0 3) evidence;
+      cat name fact (tag_cases p trial rows (i + 1))
+    )
+
+// Vary every possible octet, visiting every action byte once across
+// the four rows. An action is a syntactic field at this stage. The
+// driver resolves it against the requested keys later.
+let digit_cases : probe -> sample -> u32 -> u32 -> u32 :=
+  | p trial rows v -> match v with
+    | 256 -> 0
+    | _   -> (
+      let at      := 128 * (v / 64) + v % 64;
+      let changed := replace_at rows at v;
+      let ok      := index_trial p trial (literal "B0I1") changed;
+      let x       := digits (get (buffer changed, at));
+      let name    := cat (literal "\nlet byte_") x (literal " := ");
+      let fact    := judge_digit ok v x;
+      cat name fact (digit_cases p trial rows (v + 1))
+    )
+
+// The reply chooses the obligation. Even a one-byte disagreement
+// with the reference ASCII intervals makes refl ill-typed.
+let judge_digit : bool -> u32 -> u32 -> u32 :=
+  | ok v x -> match ok with
+    | true  -> (
+      let claim := match v with
+        | _ when v < 97 -> literal " (numeral (refl, refl))\n"
+        | _             -> literal " (letter (refl, refl))\n";
+      cat (literal "digit_complete ") x claim
+    )
+    | false -> match v with
+      | _ when v < 48 -> cat (literal "before_zero ") x (literal " refl\n")
+      | _ when v < 97 -> cat (literal "between ")     x (literal " refl refl\n")
+      | _             -> cat (literal "after_f ")     x (literal " refl refl\n")
