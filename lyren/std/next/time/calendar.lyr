@@ -8,12 +8,13 @@
 // A step past the first or the last day of the type, some 25 thousand million million
 // years away, gives none. Hours, time zones and texts are not in here.
 let env.core.arith.(checked, div, mod)
+let env.core.array.(slice)
 let env.core.bool.(bool, false, true)
 let env.core.mem.(ref)
 let env.core.num.(i64, u32)
 let env.core.option.(none, option, some)
 let env.core.result.(err, ok, result)
-let env.core.text.(str, string)
+let env.core.text.(bytes, str, string)
 
 // The days since 1 January 1970, which is day 0.
 let {pub} date    := (day : i64,)
@@ -58,16 +59,40 @@ let {pub} month_length : i64 -> u32 -> option u32 :=
 // One leap day in every fourth year, but not in a hundredth one, if that is no four
 // hundredth.
 let leap_days : i64 -> u32 :=
-  | year -> match year with
-    | y when mod y 400 = 0 -> 1
-    | y when mod y 100 = 0 -> 0
-    | y when mod y 4   = 0 -> 1
-    | _                    -> 0
+  | year -> match year & 3 with
+    | 0 -> (
+      match mod year 100 with
+        | 0 -> (
+          match mod year 400 with
+            | 0 -> 1
+            | _ -> 0
+        )
+        | _ -> 1
+    )
+    | _ -> 0
 
 // Years start in March here, so the leap day comes last, and an era is 400 of them with
 // 146,097 days. Counting eras from the side of 1970 keeps each step between day 0 and
 // the day itself, so a step passes the type only if the day does.
 let counted : i64 -> u32 -> u32 -> option date :=
+  | year month day -> match (-1000000000000 ≤ year) ∧ (year ≤ 1000000000000) with
+    | true  -> counted_fast year month day
+    | false -> counted_slow year month day
+
+// Between those years the day stays far from both ends of the type, so plain arithmetic
+// is safe; counted_slow keeps the checked steps near the ends.
+let counted_fast : i64 -> u32 -> u32 -> option date :=
+  | year month day -> (
+    let start := year - before_march month;
+    let eras  := div start 400;
+    let place := days_before (start - eras * 400) + i64 (days_since_march month + day);
+    let full  := match 1970 ≤ year with
+      | true  -> (eras - 5) * 146097 + place + 11016
+      | false -> (eras - 3) * 146097 + place - 281178;
+    some (date (day := full,))
+  )
+
+let counted_slow : i64 -> u32 -> u32 -> option date :=
   | year month day -> match checked.sub year (before_march month) with
     | none -> none
     | some start -> (
@@ -97,17 +122,35 @@ let before_march : u32 -> i64 :=
 // The days from 1 March to the first of a month, whose lengths follow each other as 31,
 // 30, 31, 30, 31 from March and again from August.
 let days_since_march : u32 -> u32 :=
-  | month -> div (mod (month + 9) 12 * 153 + 2) 5
+  | month -> match month with
+    | 1  -> 306
+    | 2  -> 337
+    | 3  -> 0
+    | 4  -> 31
+    | 5  -> 61
+    | 6  -> 92
+    | 7  -> 122
+    | 8  -> 153
+    | 9  -> 184
+    | 10 -> 214
+    | 11 -> 245
+    | 12 -> 275
+    | _  -> 0
 
-// The year, the month from 1 to 12 and the day of the month.
+// The year, the month from 1 to 12 and the day of the month. The remainder is
+// d.day - quotient * 146097, which saves a division. A shift of the first era is below
+// two eras, so the second era is a comparison.
 let {pub} parts : ref date -> (i64, u32, u32) :=
   | d -> (
-    let shifted := mod d.day 146097 + 135080;
-    let era     := div d.day 146097 + 4 + div shifted 146097;
-    let place   := u32 (mod shifted 146097);
-    let whole   := place - div place 1460 + div place 36524 - div place 146096;
-    let year    := div whole 365;
-    let day     := place - (year * 365 + div year 4 - div year 100);
+    let quotient := div d.day 146097;
+    let shifted  := d.day - quotient * 146097 + 135080;
+    let place    := u32 (mod shifted 146097);
+    let era      := match 146097 ≤ shifted with
+      | true  -> quotient + 5
+      | false -> quotient + 4;
+    let whole := place - div place 1460 + div place 36524 - div place 146096;
+    let year  := div whole 365;
+    let day   := place - (year * 365 + div year 4 - div year 100);
     civil (era * 400 + i64 year) day
   )
 
@@ -294,45 +337,96 @@ let {pub} problem := (
 // The date in a text of the form that show gives, with nothing before or after it. A
 // year behind a sign has four digits or more, as other programs put zeros before it.
 let {pub} read : str -> result date problem :=
-  | s -> match (year_in s, dashed (str.len s - 6) s, dashed (str.len s - 3) s) with
-    | (some year, some month, some day) -> dated year month day
-    | _                                 -> err malformed
+  | s -> (
+    let data := str.bytes s;
+    match slice.len data with
+      | 10            -> plain data
+      | n when 10 < n -> signed data n
+      | _             -> err malformed
+  )
+
+// The standard form, ten bytes with the two minuses fixed.
+let plain : bytes -> result date problem :=
+  | data when slice.len data = 10 -> (
+    let a := data[0] - 48;
+    let b := data[1] - 48;
+    let c := data[2] - 48;
+    let d := data[3] - 48;
+    let e := data[5] - 48;
+    let f := data[6] - 48;
+    let g := data[8] - 48;
+    let h := data[9] - 48;
+    match true with
+      | _
+        when (data[4] = 45)
+          ∧ (data[7] = 45)
+          ∧ (a < 10)
+          ∧ (b < 10)
+          ∧ (c < 10)
+          ∧ (d < 10)
+          ∧ (e < 10)
+          ∧ (f < 10)
+          ∧ (g < 10)
+          ∧ (h < 10) ->
+            dated (
+              i64 a * 1000 + i64 b * 100 + i64 c * 10 + i64 d
+            ) (u32 e * 10 + u32 f) (u32 g * 10 + u32 h)
+      | _ -> err malformed
+  )
+  | _                             -> err malformed
+
+// A signed year of four digits or more, then the same month and day. The year is read as
+// a positive magnitude before the minus, so -0000 is 0 and the least i64 is malformed.
+let signed : bytes -> u32 -> result date problem :=
+  | data n when (n = slice.len data) ∧ (10 < n) -> (
+    let count := n - 7;
+    match data[0] with
+      | 43 -> in_tail data (year_digits count 1 0 data)
+      | 45 -> (
+        match year_digits count 1 0 data with
+          | some year -> in_tail data (some (0 - year))
+          | none      -> err malformed
+      )
+      | _  -> err malformed
+  )
+  | _ _ -> err malformed
+
+let in_tail : bytes -> option i64 -> result date problem :=
+  | data year when 10 < slice.len data -> (
+    let last := slice.len data - 1;
+    let m0   := data[last - 4] - 48;
+    let m1   := data[last - 3] - 48;
+    let d0   := data[last - 1] - 48;
+    let d1   := data[last] - 48;
+    match (
+      year,
+      data[last - 5],
+      data[last - 2],
+      (m0 < 10) ∧ (m1 < 10) ∧ (d0 < 10) ∧ (d1 < 10)
+    ) with
+      | (some y, 45, 45, true) -> dated y (u32 m0 * 10 + u32 m1) (u32 d0 * 10 + u32 d1)
+      | _                      -> err malformed
+  )
+  | _ _ -> err malformed
+
+// The digits of a year from an offset on, as a number from 0 to the greatest i64.
+let year_digits : u32 -> u32 -> i64 -> bytes -> option i64 :=
+  | 0 _ sum _ -> some sum
+  | n at sum data when at < slice.len data -> (
+    let d := data[at] - 48;
+    match d < 10 with
+      | false -> none
+      | true when sum < 922337203685477580 ->
+        year_digits (n - 1) (at + 1) (sum * 10 + i64 d) data
+      | true when (sum = 922337203685477580) ∧ d ≤ 7 ->
+        year_digits (n - 1) (at + 1) (sum * 10 + i64 d) data
+      | true -> none
+  )
+  | _ _ _ _ -> none
 
 let dated : i64 -> u32 -> u32 -> result date problem :=
   | year month day -> match on year month day with
     | some d -> ok d
     | none   -> err no_such_day
-
-// The month and the day take six places, and a sign takes one. 43 is a plus and 45 a
-// minus.
-let year_in : str -> option i64 :=
-  | s -> match (str.get 0 s, str.len s) with
-    | (some 43, n) when 10 < n -> digits (n - 7) 1 0 s
-    | (some 45, n) when 10 < n -> negated (digits (n - 7) 1 0 s)
-    | (_, 10) -> digits 4 0 0 s
-    | _       -> none
-
-let negated : option i64 -> option i64 :=
-  | found -> match found with
-    | some n -> some (0 - n)
-    | none   -> none
-
-// The number of two digits behind the minus at a place.
-let dashed : u32 -> str -> option u32 :=
-  | at s -> match (str.get at s, digits 2 (at + 1) 0 s) with
-    | (some 45, some n) -> some (u32 (mod n 100))
-    | _                 -> none
-
-// The number that so many digits from a place on add to the one before them, or none if
-// another character stands there or the number passes the type. 48 is a 0 and 57 a 9.
-let digits : u32 -> u32 -> i64 -> str -> option i64 :=
-  | 0 _ sum _  -> some sum
-  | n at sum s -> match (str.get at s, checked.mul sum 10) with
-    | (some c, some tens) when (48 ≤ c) ∧ (c ≤ 57) -> (
-      match checked.add tens (i64 c - 48) with
-        | some more -> digits (n - 1) (at + 1) more s
-        | none      -> none
-    )
-    | _                                            -> none
 
 let env.module := env.std.time.calendar
