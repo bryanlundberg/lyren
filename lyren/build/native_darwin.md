@@ -418,8 +418,8 @@ image, [lift](../../coda/lift/README.md) reads that as a module, the
 [program](../../coda/arch/aarch64/README.md#programs) writes the object file.
 [coda_tools.lyr](../../.x/coda_tools.lyr) has these steps and the list of the
 passes, also for [Linux](../../coda/arch/x64/README.md#the-tools-of-a-boot). The
-driver, the editor and the language server call the host. They still take `bind` and
-`link`.
+driver, the editor and the language server call the host. They go through Coda behind
+an `M`, and `link` takes one that Coda refuses.
 
 Before the first filter, `bind` and `link` make Coda's lifter, its lowerer and `c0_wide`.
 These make all four without the passes, and then those make themselves again with
@@ -466,12 +466,12 @@ with Coda.
 
 ### How the boot is built
 
-The builder runs `bind` and `link` for each program that calls the host, so
-[boot.sh](../../.x/boot.sh) builds the two as buffered processes, with a plain
-pair for this alone. The seed lowers that pair. The plain
-programs write to a pipe, where a system call per byte costs little. On a file
-it takes most of the time of a boot. `bind` has the
-[wide layout](../bootstrap/c0/core/README.md#units-with-more-tokens), which the
+The builder runs `bind` for host-calling programs (through Coda behind an `M`) and
+`link` for Coda's tools or refusals (workers, signals, sockets, unsupported imports),
+so [boot.sh](../../.x/boot.sh) builds both as buffered processes, with a plain pair
+for this alone. The seed lowers that pair. The plain programs write to a pipe, where
+a system call per byte costs little. On a file it takes most of a boot. `bind` has
+the [wide layout](../bootstrap/c0/core/README.md#units-with-more-tokens), which the
 next dialect's filters need. It writes the same table as the ordinary layout
 for every unit that fits both. The Linux bootstrap checks that all other units
 fit the ordinary limits.

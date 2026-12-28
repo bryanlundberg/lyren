@@ -1,0 +1,224 @@
+// The cases of started.lyr, which run as those of looks.lyr do, see lifted.lyr. Each
+// one has a new directory with a file `seven`. Both programs have to give these
+// answers, except where a pipe that nobody reads sends a signal.
+let env.core.num.(u32)
+let env.s0.mem.(bytes)
+
+let processes : place -> u32 -> u32 :=
+  | at _ -> (
+    let started := under (arg 2) "started";
+    let again   := again_by_coda at started "started";
+    let _       := every_process at started 0;
+    let _       := every_process at again   0;
+    let _       := processes_again at started "started-linked";
+    let _       := processes_again at again   "started-again";
+    let _       := broken_pipes at started again;
+    let _       := behind_memory at 0;
+    let _       := self_tables at 0;
+    alone_process at 0
+  )
+
+let every_process : place -> u32 -> u32 -> u32 :=
+  | at program i -> match i with
+    | 30 -> 0
+    | _  -> (
+      let (script, expected) := process_at i;
+      let _ := says_there at program (literal script) (literal expected);
+      every_process at program (i + 1)
+    )
+
+// The letters stand for the cases of started.lyr.
+let process_at : u32 -> (bytes, bytes) :=
+  | i -> match i with
+    | 0  -> ("exec \"$0\" a", "1\n\n")
+    | 1  -> ("exec \"$0\" b", "1\n\n")
+    | 2  -> ("exec \"$0\" c", "0\n\n2 abc")
+    | 3  -> ("exec \"$0\" d", "0\n\n1 abc")
+    | 4  -> ("exec \"$0\" e", "3\n\n")
+    | 5  -> ("exec \"$0\" f", "1\n\n")
+    | 6  -> ("exec \"$0\" g", "0\n\n3 0 3 0 99 ")
+    | 7  -> ("ulimit -n 4; exec \"$0\" h", "0\n\n-24 0 ")
+    | 8  -> ("exec \"$0\" i 3>&- 4>&-", "0\n\n1 2 -9 ")
+    | 9  -> ("exec \"$0\" j 'x y' ''", "0\n\n1 0 0 0 1 1 ")
+    | 10 -> ("exec \"$0\" J", "1\n\n")
+    | _  -> started_at i
+
+let started_at : u32 -> (bytes, bytes) :=
+  | i -> match i with
+    | 11 -> ("exec \"$0\" k", "0\n\n1792 -10 -10 ")
+    | 12 -> ("exec \"$0\" l", "0\n\n-2 -13 -63 ")
+    | 13 -> ("exec \"$0\" m", "1\n\n")
+    | 14 -> ("exec \"$0\" n", "1\n\n")
+    | 15 -> ("exec \"$0\" o", "1\n\n")
+    | 16 -> ("exec \"$0\" p", "1\n\n")
+    | 17 -> ("exec \"$0\" q", "0\n\n[one][][two words]")
+    | 18 -> ("SEEN=one exec \"$0\" r", "0\n\n")
+    | 19 -> ("exec env -i SEEN=one EMPTY= \"$0\" s", "0\n\n-2 SEEN=one\nEMPTY=\n")
+    | 20 -> ("exec \"$0\" u 3>&- 4>&- 5>&- 6>&- 7>&-", "0\n\n-9 -9 -9 0 ")
+    | 21 -> ("exec \"$0\" v 3>&-", "0\n\n4 4 1 3 98 4 ")
+    | 22 -> ("exec \"$0\" z 3>&- 4>&- 5>&-", "1\n\n-9 -29 -22 ")
+    | 23 -> ("exec \"$0\" A", "0\n\n0 -35 0 0 -9 ")
+    | 24 -> (
+      "p=$(\"$0\" B 2>e); [ \"$p\" = \"$0\" ] && cat e >&2 || echo \"$p\"",
+      "0\n\n-22 -22 "
+    )
+    | 25 -> ("printf abcdefg > in; exec \"$0\" C < in", "0\n\n97 2 100 101 102 103 -1 ")
+    | 26 -> ("exec \"$0\" D", "3\n\nlyr: IO error\n")
+    | 27 -> ("exec \"$0\" w 2>&-", "9\n\n")
+    | 28 -> (
+      "exec \"$0\" E \"$(head -c 350000 /dev/zero | tr '\\0' a)\"",
+      "0\n\n1 0 0 "
+    )
+    | _  -> ("exec \"$0\" ?", "2\n\n")
+
+// With started.c, see there. The sequence is the one of `interrupted` in started.lyr,
+// and the last seek is beyond 2 GiB, which ends the program.
+let processes_again : place -> u32 -> bytes -> u32 :=
+  | at program name -> (
+    let place (own := own, ..) := at;
+    let source := literal ".o\ttests/compiler/darwin/started.c";
+    let asked  := compiled (append program source) (under own name);
+    let calls  := append (literal "122 -4 42 waitpid 2 42 0 1280 dup2 2 5 6 6 ")
+      (literal "flock 2 7 6 0 flock 3 7 6 0 -4 lseek 2 8 4294967295 1 5 -4 0 ");
+    let closed := literal "close 3 close 4 -12 0 ";
+    let pipes  := cat (literal "pipe 2 fcntl 3 2 1 ") closed (cat
+      (literal "pipe 3 fcntl 3 2 1 fcntl 4 2 1 ") closed
+      (literal "pipe 4 fcntl 3 2 1 fcntl 4 2 1 3 4 "));
+    let files := append (literal "-4 fileno 1 fcntl 9 67 0 fclose 1 -12 ")
+      (literal "fileno 1 fcntl 9 67 0 fclose 1 8 ");
+    let runs := cat (literal "execve /x [/x] [a] [b c] sentinel -2 ")
+      (literal "execve /x [/x] [a] inherited -2 ")
+      (literal "proc_pidpath 1 4096 5 lseek 3 8 0 0 ");
+    let wanted := append calls (cat pipes files runs);
+    let script := literal "printf z > z; SEEN=one exec \"$0\" t < z";
+    says_there at asked script (append (literal "1\n\n") wanted)
+  )
+
+// The lifted program leaves SIGPIPE as it is, as a program of Coda for Linux does, so
+// a signal ends it where the process linker's one gets -32 and goes on. It hands the
+// same on to a program that it starts. A closed stdout stops no start.
+let broken_pipes : place -> u32 -> u32 -> u32 :=
+  | at linked lifted -> (
+    let sends := "./piped default \"$0\" w; echo $?";
+    let _     := says at linked sends "0\n32\n\n";
+    let _     := says at lifted sends "0\n141\n\n";
+    let _     := says at linked "exec ./piped ignored \"$0\" w" "32\n\n";
+    let _     := says at lifted "exec ./piped ignored \"$0\" w" "32\n\n";
+    let _     := says at linked "exec ./piped default \"$0\" x" "7\n\n";
+    let _     := says at lifted "exec ./piped default \"$0\" x" "7\n\n";
+    let child := "perl -e '$SIG{PIPE}=q(DEFAULT); exec @ARGV' \"$0\" y; echo $?";
+    let _     := says at linked child "0\n0\n\nignored\n";
+    says at lifted child "0\n141\n\n"
+  )
+
+// A range that wraps around or ends one byte behind the memory of the program is a trap,
+// also where the module has pages there. The last 16 bytes are still in the memory, and
+// zeros, so behind.lyr goes on and finds no program without a name.
+let behind_memory : place -> u32 -> u32 :=
+  | at _ -> (
+    let _ := stays_inside at 16;
+    stays_inside at 13
+  )
+
+// The import of behind.lyr with this number gets each range. Its table has 21 imports.
+let stays_inside : place -> u32 -> u32 :=
+  | at import -> (
+    let table := file (append (under (arg 2) "behind") (literal ".lrp"));
+    let sized := "\x10\x00\x00\x00";
+    let _     := moved_in at table (21, import) (0 - 6) sized "1\n\n";
+    let _     := moved_in at table (21, import) 1048561 sized "1\n\n";
+    moved_in at table (21, import) 1048560 sized "2\n\n"
+  )
+
+// Programs with one of the calls and nothing else that can fail, so that each has to
+// ask for all that its call needs.
+let alone_process : place -> u32 -> u32 :=
+  | at i -> match i with
+    | 11 -> 0
+    | _  -> (
+      let (name, script, expected) := single_at i;
+      let program := under (arg 2) name;
+      let _       := says at program script expected;
+      let _       := says at (again_by_coda at program name) script expected;
+      alone_process at (i + 1)
+    )
+
+let single_at : u32 -> (bytes, bytes, bytes) :=
+  | i -> match i with
+    | 0 -> ("pipe", "ulimit -n 4; exec \"$0\"", "24\n\n")
+    | 1 -> ("dup",  "exec \"$0\"", "9\n\n")
+    | 2 -> ("fork", "exec \"$0\"", "5\n\n")
+    | 3 -> ("exec", "exec \"$0\"", "2\n\n")
+    | 4 -> ("wait", "exec \"$0\"", "10\n\n")
+    | 5 -> ("memfd", "exec \"$0\" 3>&-", "4\n\n")
+    | 6 -> ("seek",    "exec \"$0\"", "9\n\n")
+    | 7 -> ("command", "exec \"$0\"", "2\n\n")
+    | 8 -> ("lock",    "exec \"$0\"", "9\n\n")
+    | 9 -> (
+      "argument",
+      "exec \"$0\" \"$(head -c 350000 /dev/zero | tr '\\0' a)\"",
+      "10\n\n"
+    )
+    | _ -> ("byte", "printf z > z; exec \"$0\" < z", "122\n\n")
+
+// host_arg (4294967295, alloc 4096) returns -EINVAL on LRP2, LRP3 and LRP6 (and Coda
+// must not import getpid or proc_pidpath there), and the executable path on LRP4, LRP5
+// and LRP7, matching link on every table shape.
+let self_tables : place -> u32 -> u32 :=
+  | at i -> match i with
+    | 6 -> 0
+    | _ -> (
+      let (name, tag, has_path) := self_case i;
+      let linked := under (arg 2) name;
+      let table  := file (append linked (literal ".lrp"));
+      let _      := expect (slice table 0 4) (literal tag) name;
+      let lifted := through_coda at table |> published at name;
+      let module := append (literal "FM") table |> filtered at "lift";
+      let _      := check_self_imports module name   has_path;
+      let _      := check_self_run     at     linked has_path;
+      let _      := check_self_run     at     lifted has_path;
+      self_tables at (i + 1)
+    )
+
+let self_case : u32 -> (bytes, bytes, bool) :=
+  | i -> match i with
+    | 0 -> ("self-lrp2", "LRP2", false)
+    | 1 -> ("self-lrp3", "LRP3", false)
+    | 2 -> ("self-lrp6", "LRP6", false)
+    | 3 -> ("self-lrp4", "LRP4", true)
+    | 4 -> ("self-lrp5", "LRP5", true)
+    | _ -> ("self-lrp7", "LRP7", true)
+
+let check_self_imports : u32 -> bytes -> bool -> u32 :=
+  | module name wanted -> (
+    let _ := expect (truth_text (has_text module "getpid")) (truth_text wanted) name;
+    expect (truth_text (has_text module "proc_pidpath")) (truth_text wanted) name
+  )
+
+let check_self_run : place -> u32 -> bool -> u32 :=
+  | at program wanted -> match wanted with
+    | false -> says at program "exec \"$0\"" "22\n\n"
+    | true  -> says at program "p=$(\"$0\"); [ \"$p\" = \"$0\" ]" "0\n\n"
+
+let truth_text : bool -> u32 :=
+  | value -> match value with
+    | false -> literal "false"
+    | true  -> literal "true"
+
+let has_text : u32 -> bytes -> bool :=
+  | whole word -> has_from (buffer whole) (length whole) (buffer (literal word))
+    (length (literal word)) 0
+
+let has_from : bytes -> u32 -> bytes -> u32 -> u32 -> bool :=
+  | data total word count i -> match total < i + count with
+    | true  -> false
+    | false -> match matches_at data word count i 0 with
+      | true  -> true
+      | false -> has_from data total word count (i + 1)
+
+let matches_at : bytes -> bytes -> u32 -> u32 -> u32 -> bool :=
+  | data word count i j -> match j = count with
+    | true  -> true
+    | false -> match get (data, i + j) = get (word, j) with
+      | false -> false
+      | true  -> matches_at data word count i (j + 1)

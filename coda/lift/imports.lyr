@@ -278,6 +278,17 @@ let is_on_mac : import -> bool :=
     | open_below     -> true
     | unlink_below   -> true
     | rmdir_below    -> true
+    | same_argument  -> true
+    | choose_stream  -> true
+    | make_pipe      -> true
+    | split          -> true
+    | second_number  -> true
+    | replace        -> true
+    | await_end      -> true
+    | memory_file    -> true
+    | seek_file      -> true
+    | run_command    -> true
+    | lock_file      -> true
     | _              -> false
 
 let offered : bytes -> u32 -> answer :=
@@ -294,6 +305,21 @@ let offered : bytes -> u32 -> answer :=
 let {pub} can_share : bytes -> bool :=
   | b -> count b = 45
 
+// Whether host_arg of 4294967295 asks macOS for the path of the program. LRP4, LRP5
+// and the tables from LRP7 on do so, as darwin_process.lyr does; LRP2, LRP3 and LRP6
+// give -EINVAL.
+let {pub} has_own_path : bytes -> bool :=
+  | b -> match on_mac b with
+    | false -> false
+    | true  -> (
+      let n := count b;
+      match n with
+        | 21            -> true
+        | 25            -> true
+        | _ when 32 < n -> true
+        | _             -> false
+    )
+
 // Whether the program starts a worker.
 let {pub} has_workers : bytes -> bool :=
   | b -> asks b 41
@@ -307,12 +333,14 @@ let {pub} called : bytes -> u32 -> u32 :=
       | cannot -> refusal.import b k
 
 // Whether the program calls a function of the library whose failure has a reason. Those
-// from 6 on open, read, write and close, those from 21 on change files and folders or
-// look at them, and those from 38 on do so below an open folder.
+// from 6 on open, read, write, close and start other programs, 16 and 17 have a file
+// without a place, 19 starts a command, 20 locks, those from 21 on change files and
+// folders or look at them, and those from 38 on do so below an open folder.
 let {pub} can_fail : bytes -> bool :=
   | b -> match on_mac b with
     | false -> false
-    | true  -> 0 < asked_from b 6 10 + asked_from b 21 33 + asked_from b 38 41
+    | true  -> 0 < asked_from b 6 15 + asked_from b 16 18 + asked_from b 19 33
+      + asked_from b 38 41
 
 // How many of the imports from k on the program calls.
 let asked_from : bytes -> u32 -> u32 -> u32 :=
@@ -324,12 +352,10 @@ let asked_from : bytes -> u32 -> u32 -> u32 :=
 // the system for each one. So a program that also reads slices would miss what the buffer
 // holds, and one that closes its input would still get that. This is so for whatever
 // tells how far the input has been read, waits for more of it or gives it to another
-// program or a worker. A module for Linux asks for each byte, too, if the program has
-// such an import.
+// program or a worker. A module asks for each byte, too, if the program has such an
+// import.
 let {pub} reads_at_once : bytes -> bool :=
-  | b -> match on_mac b with
-    | true  -> false
-    | false -> 0 < get (b, room.by_bytes) * asks_for_input b
+  | b -> 0 < get (b, room.by_bytes) * asks_for_input b
 
 let asks_for_input : bytes -> u32 :=
   | b -> (
@@ -341,20 +367,6 @@ let asks_for_input : bytes -> u32 :=
     let last  := get (b, asked + 36) + get (b, asked + 37) + get (b, asked + 41);
     here + other + more + waits + last
   )
-
-// A module for macOS has no such function, so the program is refused then.
-let {pub} must_read_one_way : bytes -> u32 :=
-  | b -> match get (b, room.mac) * get (b, room.by_bytes) with
-    | 0 -> 0
-    | _ -> (
-      let _ := must_be_unused b 7;
-      must_be_unused b 9
-    )
-
-let must_be_unused : bytes -> u32 -> u32 :=
-  | b k -> match get (b, room.asked + k) with
-    | 0 -> 0
-    | _ -> refusal.import b k
 
 // Whether the program calls import k.
 let {pub} asks : bytes -> u32 -> bool :=

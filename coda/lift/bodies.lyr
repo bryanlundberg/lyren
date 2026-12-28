@@ -2,11 +2,13 @@
 // linux_process.lyr and linux_files.lyr of lyren/compiler/backends/native do in machine
 // code: it traps if a range leaves its bytes or a path does not end with a NUL, asks
 // again if a signal came first, and gives the low word of the answer. One that calls
-// the library of macOS does what darwin_host.lyr and darwin_files.lyr there do. So only
-// an open, also below a folder, a read and a write start again there if a signal came
-// first. The imports that start other programs are in starts.lyr, those that wait in
-// waits.lyr and those of sockets in sockets.lyr. workers.lyr has those of workers, and
-// the test in front of each import that a worker may not call.
+// the library of macOS does what darwin_host.lyr, darwin_files.lyr and
+// darwin_process.lyr there do. So only an open, also below a folder, a read, a write, a
+// second number, a lock and a wait start again there if a signal came first. The
+// imports that start other programs are in starts.lyr, those that wait in waits.lyr and
+// those of sockets in sockets.lyr. workers.lyr has those of workers, and the test in
+// front of each import that a worker may not call, and reasons.lyr what a failure of
+// macOS gives.
 //
 // The inputs are the values from 0 on, bytes as their place and their length.
 let env.core.bool.(false, true)
@@ -23,6 +25,8 @@ let env.package.lift.codes
 let env.package.lift.out
 
 let env.package.lift.calls
+
+let env.package.lift.reasons.(errno, fail, reason_of, retry, settle)
 
 let env.package.lift.starts
 
@@ -69,7 +73,7 @@ let {pub} write_blocks : bytes -> u32 -> imports.import -> u32 :=
       | imports.same_argument  -> compare_argument b
       | imports.choose_stream  -> starts.choose_stream b
       | imports.make_pipe      -> starts.make_pipe     b
-      | imports.split          -> starts.fork b
+      | imports.split          -> once b names.fork 0 (0, 0, 0, 0)
       | imports.await_end      -> starts.wait b
       | imports.replace        -> starts.execute b false
       | imports.run_command    -> starts.execute b true
@@ -101,19 +105,9 @@ let give_slice : bytes -> u32 :=
 
 let inside : bytes -> u32 :=
   | b -> (
-    let _ := in_memory b 3 4;
+    let _ := starts.in_memory b 3 4;
     calls.inside b (1, 2) (3, 4)
   )
-
-// On macOS all of the bytes have to be in the memory, or a place in them could start
-// again at zero.
-let in_memory : bytes -> u32 -> u32 -> u32 :=
-  | b place length -> match imports.on_mac b with
-    | false -> 0
-    | true  -> (
-      let memory := image.memory b |> out.literal b;
-      calls.within b memory place length
-    )
 
 // The low words of the seconds and of the nanoseconds. The system writes them to the
 // room of the frames, where nothing of a module lies but the end of its memory. The
@@ -155,11 +149,34 @@ let copy_argument : bytes -> u32 :=
     let _      := calls.invoke b names.arg_copy 3 (0, 1, 2, 0);
     let _      := calls.gives b length;
     let _      := calls.block b;
-    out.literal b 4294967274 |> calls.gives b
+    match imports.has_own_path b with
+      | false -> no_argument b
+      | true  -> path_of_itself b
   )
 
-// Whether the argument with a number has just these bytes. The system takes none with more
-// than 131,072, and as many are behind the memory of the program.
+let no_argument : bytes -> u32 :=
+  | b -> out.literal b 4294967274 |> calls.gives b
+
+// macOS has no /proc/self/exe, so in LRP4, LRP5 and from LRP7 on a program asks for
+// its own path with the index 4294967295 and room for 4,096 bytes, as darwin_host.lyr
+// does. The answer is what proc_pidpath says, which is 0 for a failure.
+let path_of_itself : bytes -> u32 :=
+  | b -> (
+    let index := out.literal b 4294967295;
+    let room  := out.literal b 4096;
+    let first := calls.two b codes.eq 0 index;
+    let last  := calls.two b codes.eq 2 room;
+    let next  := calls.coming b;
+    let _     := calls.two b codes.and first last |> calls.choose b next (next + 1);
+    let _     := calls.block b;
+    let _     := no_argument b;
+    let _     := calls.block b;
+    let own   := calls.call b names.getpid 0 (0, 0, 0, 0);
+    calls.call b names.proc_pidpath 3 (own, 1, 2, 0) |> calls.gives b
+  )
+
+// Whether the argument with a number has just these bytes. A copy of it goes behind the
+// memory of the program, which has room for the longest one, see starts.lyr.
 let compare_argument : bytes -> u32 :=
   | b -> (
     let length := calls.call b names.arg_size 1 (0, 0, 0, 0);
@@ -266,16 +283,6 @@ let transfer : bytes -> u32 -> u32 -> u32 :=
     calls.two b codes.eq answer failed |> reason_of b given |> retry b again
   )
 
-// Go back to a block if a signal came first, or else fail.
-let retry : bytes -> u32 -> u32 -> u32 :=
-  | b again why -> (
-    let early := out.literal b 4;
-    let next  := calls.coming b;
-    let _     := calls.two b codes.eq why early |> calls.choose b next again;
-    let _     := calls.block b;
-    fail b why
-  )
-
 // Nobody closes a file twice, since a signal can come first and the file be closed.
 let close_file : bytes -> u32 :=
   | b -> (
@@ -283,36 +290,6 @@ let close_file : bytes -> u32 :=
     match imports.on_mac b with
       | false -> calls.narrow b answer
       | true  -> settle b answer
-  )
-
-// Give the answer of a function of the library, or its reason for a -1.
-let settle : bytes -> u32 -> u32 :=
-  | b answer -> (
-    let failed := out.literal b 4294967295;
-    calls.two b codes.eq answer failed |> reason_of b answer |> fail b
-  )
-
-// A function of the library gives -1 if it fails, and any other answer goes to the
-// caller. Go on in a block with the reason. It comes to where the time does.
-let reason_of : bytes -> u32 -> u32 -> u32 :=
-  | b answer failed -> (
-    let next   := calls.coming b;
-    let _      := calls.choose b next (next + 1) failed;
-    let _      := calls.block b;
-    let _      := calls.gives b answer;
-    let _      := calls.block b;
-    let from   := calls.call b names.error 0 (0, 0, 0, 0);
-    let at     := out.literal b 16;
-    let length := out.long_literal b 4;
-    let _      := calls.invoke b names.memcpy 3 (at, from, length, 0);
-    calls.one b codes.load32 at
-  )
-
-// Give the reason below zero, as Linux does.
-let fail : bytes -> u32 -> u32 :=
-  | b why -> (
-    let zero := out.literal b 0;
-    calls.two b codes.sub zero why |> calls.gives b
   )
 
 // Bytes that are not empty become the ones that every later call gives back. Their place
@@ -371,7 +348,7 @@ let with_paths : bytes -> u32 -> u32 :=
 // The byte in front of the second part is a NUL whose index is below most.
 let parted : bytes -> u32 -> u32 :=
   | b most -> (
-    let _     := in_memory b 1 2;
+    let _     := starts.in_memory b 1 2;
     let index := out.literal b 1 |> calls.two b codes.sub 0;
     let _     := calls.two b codes.lt_u index most |> calls.holds b;
     let _     := calls.two b codes.add 1 index
@@ -509,23 +486,83 @@ let folder_on_mac : bytes -> u32 :=
   )
 
 // A file without a place. The 1 closes it when another program takes the place of this
-// one.
+// one. On macOS no call gets the name, so only the module can see that it is in the
+// memory.
 let with_name : bytes -> u32 :=
   | b -> (
-    let _     := calls.ends b 0 1;
-    let flags := out.literal b 1;
-    calls.ask b names.memfd_create 3 (0, 1, flags, 0) |> calls.narrow b
+    let _ := calls.ends b 0 1;
+    let _ := starts.in_memory b 0 1;
+    match imports.on_mac b with
+      | false -> (
+        let flags := out.literal b 1;
+        calls.ask b names.memfd_create 3 (0, 1, flags, 0) |> calls.narrow b
+      )
+      | true  -> temporary_file b
   )
 
-// A position is below 2 GiB, so that it and each error are one word.
-let seek : bytes -> u32 :=
+// macOS has no file without a place but one of tmpfile, whose name is gone. One
+// descriptor keeps it: 67 is F_DUPFD_CLOEXEC there, which closes it when another
+// program takes the place of this one. The name of the bytes goes nowhere.
+let temporary_file : bytes -> u32 :=
   | b -> (
-    let answer := calls.ask b names.lseek 3 (0, 1, 2, 0);
-    let limit  := out.long_literal b 2147483647;
-    let _      := calls.two b codes.lt_s limit answer |> calls.is_zero b;
-    calls.narrow b answer
+    let file := calls.call b names.tmpfile 0 (0, 0, 0, 0);
+    let none := out.long_literal b 0;
+    let next := calls.coming b;
+    let _    := calls.two b codes.eq file none |> calls.choose b (next + 1) next;
+    let _    := calls.block b;
+    let _    := errno b |> fail b;
+    let _    := calls.block b;
+    close_on_exec b file
+  )
+
+// Keep one descriptor of a FILE and close the FILE, whatever comes of that. The reason
+// for no descriptor is read before fclose, which may change errno.
+let close_on_exec : bytes -> u32 -> u32 :=
+  | b file -> (
+    let number := calls.call b names.fileno 1 (file, 0, 0, 0);
+    let wanted := out.literal b 67;
+    let zero   := out.literal b 0;
+    let copy   := calls.call b names.fcntl 3 (number, wanted, zero, 0);
+    let failed := out.literal b 4294967295;
+    let next   := calls.coming b;
+    let _      := calls.two b codes.eq copy failed |> calls.choose b next (next + 1);
+    let _      := calls.block b;
+    let _      := calls.jump_with b (next + 2) copy;
+    let _      := calls.block b;
+    let why    := errno b;
+    let _      := calls.two b codes.sub zero why |> calls.jump_with b (next + 2);
+    let _      := out.block b 1;
+    let answer := calls.input b;
+    let _      := calls.call b names.fclose 1 (file, 0, 0, 0);
+    calls.gives b answer
+  )
+
+// A position is below 2 GiB, so that it and each error are one word. The position that
+// C takes is an off_t of 64 bits on macOS.
+let seek : bytes -> u32 :=
+  | b -> match imports.on_mac b with
+    | false -> (
+      let answer := calls.ask b names.lseek 3 (0, 1, 2, 0);
+      let _      := below_2_gib b answer;
+      calls.narrow b answer
+    )
+    | true  -> (
+      let position := calls.one b codes.extend_u 1;
+      let answer   := calls.call b names.lseek 3 (0, position, 2, 0);
+      let _        := below_2_gib b answer;
+      let given    := calls.one b codes.wrap answer;
+      let failed   := out.long_literal b 4294967295;
+      calls.two b codes.eq answer failed |> reason_of b given |> fail b
+    )
+
+let below_2_gib : bytes -> u32 -> u32 :=
+  | b answer -> (
+    let limit := out.long_literal b 2147483647;
+    calls.two b codes.lt_s limit answer |> calls.is_zero b
   )
 
 // A descriptor and a number that says what to do with it.
 let ordered : bytes -> u32 -> u32 :=
-  | b name -> calls.ask b name 2 (0, 1, 0, 0) |> calls.narrow b
+  | b name -> match imports.on_mac b with
+    | false -> once b name 2 (0, 1, 0, 0)
+    | true  -> until_quiet b name 2 (0, 1, 0, 0)

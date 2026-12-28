@@ -6,6 +6,9 @@
 // WORK. Coda comes first, see darwin_coda.lyr. After that up to JOBS workers take
 // the tools from a queue. A tool of the install PREVIOUS stays if it would come out the
 // same, see reuse.lyr. Only the final symlink exposes a complete package.
+//
+// Filters and the programs that call the system go through Coda. If it refuses one,
+// `link` takes it and the packer says so.
 let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
 let env.s0.mem.(bytes, get)
@@ -156,8 +159,8 @@ let apple_process : place -> standing -> digest -> bytes -> u32 -> u32 :=
         let _      := building name;
         let object := match kind with
           | digested         -> filter_object at name unit
-          | digested_process -> process_object at name unit
-          | undigested       -> process_object at name unit;
+          | digested_process -> called_object at name unit
+          | undigested       -> called_object at name unit;
         let path := link_object at dir name object;
         let _    := linked name;
         match kind with
@@ -165,14 +168,6 @@ let apple_process : place -> standing -> digest -> bytes -> u32 -> u32 :=
           | digested_process -> identify path
           | undigested       -> path
       )
-  )
-
-// A process calls the host, and only `link` knows how.
-let process_object : place -> bytes -> u32 -> u32 :=
-  | at name unit -> (
-    let place (work := work, ..) := at;
-    let table := compile_unit (literal name) (under work "bind") unit;
-    run_filter (under work "link") table
   )
 
 let filter_object : place -> bytes -> u32 -> u32 :=
@@ -187,6 +182,32 @@ let filter_object : place -> bytes -> u32 -> u32 :=
           process_object at name unit
         )
     )
+
+// The same program through Coda. The table that bind puts in front of the image says
+// where each call of the system starts, and the M asks lift for the calls of macOS.
+let called_object : place -> bytes -> u32 -> u32 :=
+  | at name unit -> (
+    let place (work := work, way := way, ..) := at;
+    match way with
+      | by_link -> process_object at name unit
+      | by_coda -> (
+        let image := compile_unit (literal name) (under work "bind") unit;
+        match object_through (coda_dir work) name (append (literal "M") image) with
+          | given object -> object
+          | refused (program, why) -> (
+            let _ := refusal_line name program why;
+            run_filter (under work "link") image
+          )
+      )
+  )
+
+// The object of a program that calls the system, by way of bind and link.
+let process_object : place -> bytes -> u32 -> u32 :=
+  | at name unit -> (
+    let place (work := work, ..) := at;
+    let table := compile_unit (literal name) (under work "bind") unit;
+    run_filter (under work "link") table
+  )
 
 // Keep the actual bound input, including generated declarations and imports, for the
 // next boot.

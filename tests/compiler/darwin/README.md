@@ -196,8 +196,28 @@ mode, the order of two paths and the -2 for the folder where the program runs ar
 stated. The other ten programs of [alone](alone) call one of these functions each and
 get an empty path, with the same three places for the bytes.
 
-The lifter has to refuse [mixed.lyr](mixed.lyr), which reads one byte of its input and
-then a slice. The program of the process linker gets the bytes right behind the first.
+[mixed.lyr](mixed.lyr) reads one byte of its input and then a slice. The program of the
+process linker gets the bytes right behind the first, and so does the one of Coda, which
+reads that byte with a function that keeps none ahead. With [started.c](started.c) it goes
+on behind a signal that comes first.
+
+[started.lyr](started.lyr) has the calls that start other programs and those around them,
+also as two programs with the cases of [processes.lyr](processes.lyr): pipes and second
+numbers with their close-on-exec flags, `fork`, `wait`, `exec` with no variables and a
+command with all of them, files without a place, positions, locks, compared arguments,
+the choice of a stream, the path of the program and bytes that are read one at a time.
+An argument of 350,000 bytes is compared, too, and a range that leaves the memory of the
+program traps although the module has pages behind it.
+With [started.c](started.c) the first call of each function fails with `EINTR`. Only a
+read, `dup2`, `flock` and `waitpid` go on, as in the program of the process linker. The same file
+gives answers that only the words of 64 bits tell apart, checks what `fcntl` and
+`execve` get, and lets `fcntl` fail, after which a pipe closes both ends and a file closes
+its `FILE`. The two programs differ for `SIGPIPE`: the one of Coda leaves it as it is, so
+it ends the program and the ones that it starts get it, where the one of the process linker
+ignores it. A closed standard output stops neither from starting another program. Eleven
+programs of [alone](alone) call one of the new functions each, so each has to declare all
+that its call needs. [behind.lyr](behind.lyr) gets the ranges, for a file without a place
+and for `execve`.
 
 At last `lyr build` makes programs of [named.lyr](named.lyr), [writes.lyr](writes.lyr)
 and [listed.lyr](listed.lyr) in the full dialect. They have to take the way through Coda.

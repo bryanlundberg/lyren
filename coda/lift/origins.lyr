@@ -56,6 +56,7 @@ let all : bytes -> pass -> u32 -> u32 -> u32 :=
 //   r, x       the place of bytes that it writes, as many as input 3 or 4 says
 //   m, e, y    the place of 8, of 12 and of 16 bytes that it reads
 //   n, a       the place of 32 and of 120 bytes that it writes
+//   z, o       the place of no bytes that it writes and that it reads
 //   l          an i64
 let opened := "3iih"
 
@@ -80,6 +81,7 @@ let origin : bytes -> pass -> imports.import -> u32 -> u32 :=
     | imports.copy_argument  ->
       service b how names.arg_end argc "" "i" n
         |> argument b how (imports.asks b 1)
+        |> own_path b how
     | imports.same_argument  -> argument b how false n
     | imports.clock     -> match imports.on_mac b with
       | true  -> library b how names.clock_gettime "it" "i" n
@@ -102,14 +104,20 @@ let origin : bytes -> pass -> imports.import -> u32 -> u32 :=
     | imports.open_below    -> either b how names.openat     257 below  below  "i" n
     | imports.unlink_below  -> either b how names.unlinkat   263 below  below  "i" n
     | imports.rmdir_below   -> either b how names.rmdirat    263 below  below  "i" n
-    | imports.memory_file   -> system b how names.memfd_create 319 "1hi"  n
-    | imports.seek_file     -> system b how names.lseek        8   "iii"  n
-    | imports.lock_file     -> system b how names.flock        73  "ii"   n
-    | imports.second_number -> system b how names.dup2         33  "ii"   n
-    | imports.make_pipe     -> system b how names.pipe2        293 "vi"   n
-    | imports.split         -> system b how names.fork         57  ""     n
-    | imports.await_end     -> system b how names.wait4        61  "iwil" n
-    | imports.replace       -> start b how n
+    | imports.memory_file   -> match imports.on_mac b with
+      | false -> system b how names.memfd_create 319 "1hi" n
+      | true  -> temporary_file b how n
+    | imports.seek_file     -> either b how names.lseek 8  "iii" "ili" "l" n
+    | imports.lock_file     -> either b how names.flock 73 "ii"  "ii"  "i" n
+    | imports.second_number -> either b how names.dup2  33 "ii"  "ii"  "i" n
+    | imports.make_pipe     -> match imports.on_mac b with
+      | false -> system b how names.pipe2 293 "vi" n
+      | true  -> pipe_on_mac b how n
+    | imports.split     -> either b how names.fork 57 "" "" "i" n
+    | imports.await_end -> match imports.on_mac b with
+      | false -> system b how names.wait4 61 "iwil" n
+      | true  -> library b how names.waitpid "iwi" "i" n
+    | imports.replace   -> start b how n
     | imports.run_command   -> match imports.asks b 13 with
       | true  -> variables b how n
       | false -> start b how n |> variables b how
@@ -150,11 +158,46 @@ let argument : bytes -> pass -> bool -> u32 -> u32 :=
 // What starts another program needs where the memory is, and a file for the variables. The
 // system reads through the addresses in a list, so it reaches all of the memory.
 let start : bytes -> pass -> u32 -> u32 :=
-  | b how n -> place b how n |> all_reaching b how names.execve 59 "1hll"
+  | b how n -> match imports.on_mac b with
+    | false -> place b how n |> all_reaching b how names.execve 59 "1hll"
+    | true  ->
+      library b how names.mremap "zol" "l" n
+        |> library_reaching b how names.execve "1hll" "i"
 
-// The call that says where the memory is.
+// The call of Linux that says where the memory is.
 let place : bytes -> pass -> u32 -> u32 :=
   | b how n -> system b how names.mremap 25 "klll" n
+
+// What copy_argument needs on macOS to say where the program is.
+let own_path : bytes -> pass -> u32 -> u32 :=
+  | b how n -> match imports.has_own_path b with
+    | false -> n
+    | true  ->
+      library b how names.getpid "" "i" n
+        |> library b how names.proc_pidpath "iqi" "i"
+
+// make_pipe closes both ends if it cannot set their flags, and close_file may have
+// asked for close before.
+let pipe_on_mac : bytes -> pass -> u32 -> u32 :=
+  | b how n -> (
+    let after := library b how names.pipe "v" "i" n
+      |> library b how names.fcntl "iii" "i";
+    match imports.asks b 9 with
+      | true  -> after
+      | false -> library b how names.close "i" "i" after
+  )
+
+// The calls of macOS for a file without a place, where make_pipe may have asked for
+// fcntl before.
+let temporary_file : bytes -> pass -> u32 -> u32 :=
+  | b how n -> (
+    let after := library b how names.tmpfile "" "l" n
+      |> library b how names.fileno "l" "i";
+    let last := match imports.asks b 10 with
+      | true  -> after
+      | false -> library b how names.fcntl "iii" "i" after;
+    library b how names.fclose "l" "i" last
+  )
 
 // The same, unless an import that starts another program has asked for that.
 let place_once : bytes -> pass -> u32 -> u32 :=
@@ -188,7 +231,14 @@ let of_shared : bytes -> pass -> u32 -> u32 :=
       |> system b how names.share_word 2050 "i"
       |> system b how names.share_out  2051 filled
 
+// Where the list of the variables is, a file of them on Linux and _NSGetEnviron on
+// macOS.
 let variables : bytes -> pass -> u32 -> u32 :=
+  | b how n -> match imports.on_mac b with
+    | true  -> library b how names.environ "" "l" n
+    | false -> variables_of_linux b how n
+
+let variables_of_linux : bytes -> pass -> u32 -> u32 :=
   | b how n -> (
     let after := match imports.asks b 6 with
       | true  -> n
@@ -207,9 +257,15 @@ let single : bytes -> pass -> u32 -> u32 :=
     | false -> n
     | true  -> match imports.asks b 7 with
       | true  -> n
-      | false -> match imports.asks b 19 with
-        | true  -> n
-        | false -> system b how names.input 0 filled n
+      | false -> read_byte b how n
+
+// On Linux a command reads its variables, which declares read, too.
+let read_byte : bytes -> pass -> u32 -> u32 :=
+  | b how n -> match imports.on_mac b with
+    | true  -> library b how names.input "iql" "l" n
+    | false -> match imports.asks b 19 with
+      | true  -> n
+      | false -> system b how names.input 0 filled n
 
 // A call of Linux with this number, or the function of the library for the same.
 let either
@@ -275,9 +331,18 @@ let reaching : bytes -> pass -> u32 -> u32 -> bytes -> u32 -> u32 -> u32 :=
 // macOS leaves as many for those that it calls itself, see coda/system/stack.lyr.
 let library_stack := 32768
 
-// A function of C. The 4 says that the bytes of the stack follow.
+// A function of C.
 let library : bytes -> pass -> u32 -> bytes -> bytes -> u32 -> u32 :=
-  | b how name args results n -> (
+  | b how name args results n -> library_with b how name args results 0 n
+
+// The same for one that reaches all of the memory, whatever its inputs say.
+let library_reaching : bytes -> pass -> u32 -> bytes -> bytes -> u32 -> u32 :=
+  | b how name args results n -> library_with b how name args results 1 n
+
+// The 4 says that the bytes of the stack follow, and 2 more that the call reaches all
+// of the memory.
+let library_with : bytes -> pass -> u32 -> bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b how name args results far n -> (
     let _ := match how with
       | numbered -> (
         let _ := names.symbol name |> wire.mention b;
@@ -288,7 +353,7 @@ let library : bytes -> pass -> u32 -> bytes -> bytes -> u32 -> u32 :=
         let _ := wire.byte b 0;
         let _ := names.symbol name |> named b;
         let _ := packed_types b args results;
-        let _ := wire.byte b 4;
+        let _ := wire.byte b (4 + 2 * far);
         wire.number b library_stack
       );
     n + 1
@@ -343,6 +408,8 @@ let pack_type : bytes -> u32 -> u32 :=
     | 121 -> record b 5 16
     | 110 -> record b 6 32
     | 97  -> record b 6 120
+    | 122 -> record b 6 0
+    | 111 -> record b 5 0
     | _   -> range b 5 (letter - 48)
 
 let scalar : bytes -> u32 -> u32 :=

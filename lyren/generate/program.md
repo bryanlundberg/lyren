@@ -213,10 +213,13 @@ that needs neither S0 nor B0. The size does.
 
 On a Mac the lifter gets `2FM` and `FM` instead, and `aarch64_macos` writes the object. A
 program that reads its input, its arguments or the clock, opens, makes, removes or
-renames files, lists a folder or asks for facts about a file has a
-[module there](../../coda/lift/README.md#on-macos). One that starts another program or a
-worker, or waits, goes to `link`. The
+renames files, lists a folder, asks for facts about a file or starts other programs has a
+[module there](../../coda/lift/README.md#on-macos). One that starts a worker, waits for a
+signal or several descriptors, or uses a socket goes to `link`. The
 [lifter](../../coda/lift/README.md#on-macos) says so with `unsupported import N`.
+A program there that starts another one or calls `select_output` leaves `SIGPIPE` as it
+is, by default `SIG_DFL`, where one of `link` ignores it, see
+[Other programs on macOS](../../coda/lift/README.md#other-programs-on-macos).
 
 ## Speed
 

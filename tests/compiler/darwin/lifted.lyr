@@ -1,8 +1,8 @@
-// The calls that the lifter of Coda has for macOS, see coda/lift/bodies.lyr.
-// streams.lyr, opened.lyr, looks.lyr and changed.lyr become programs twice, by the
-// process linker and through Coda, and both have to answer as the cases state. The
-// arguments are the directory of a boot, the one with the programs and a fresh one, all
-// absolute.
+// The calls that the lifter of Coda has for macOS, see coda/lift/bodies.lyr and
+// coda/lift/starts.lyr. streams.lyr, opened.lyr, looks.lyr, changed.lyr and started.lyr
+// become programs twice, by the process linker and through Coda, and both have to
+// answer as the cases state. The arguments are the directory of a boot, the one with
+// the programs and a fresh one, all absolute.
 let env.core.bool.(false, true)
 let env.core.num.(u32)
 let env.s0.mem.(alloc, bytes, get, put)
@@ -23,7 +23,7 @@ let main : u32 -> u32 :=
     let piped  := literal "tests/compiler/darwin/piped.c";
     let _      := compiled piped (under (arg 3) "piped");
     let _      := both at linked lifted 0;
-    let _      := one_way at (under (arg 2) "mixed");
+    let _      := mixed_input at (under (arg 2) "mixed");
     let first  := interrupted at linked "linked";
     let second := interrupted at lifted "again";
     let _      := signals at first;
@@ -43,6 +43,7 @@ let main : u32 -> u32 :=
     let _      := every_look at again 0;
     let _      := looks_again at again "looks-again";
     let _      := changes at 0;
+    let _      := processes at 0;
     let _      := alone at 0;
     let _      := aliases at;
     let _      := fcntl_calls at;
@@ -157,17 +158,22 @@ let compiled : u32 -> u32 -> u32 :=
   )
 
 // The program of the linker reads one byte of its input at a time, so the slice gets
-// the next ones. Coda would have them in a buffer, and the lifter refuses the program.
-let one_way : place -> u32 -> u32 :=
+// the next ones. So does the one of Coda, whose module reads the byte with `take` and
+// keeps none, also if a signal comes first.
+let mixed_input : place -> u32 -> u32 :=
   | at linked -> (
-    let place (tools := tools, own := own) := at;
-    let _      := says at linked "exec \"$0\" < seven"     "0\n1\n2345";
-    let _      := says at linked "printf 1234567 | \"$0\"" "0\n1\n2345";
-    let path   := under own "input";
-    let table  := file (append linked (literal ".lrp"));
-    let _      := save path (append (literal "FM") table);
-    let actual := observed (under tools "lift") path own;
-    expect actual (literal "1\nunsupported import 7\n\n") "a mixed input"
+    let lifted := again_by_coda at linked "mixed";
+    let _      := both_mixed at linked;
+    let _      := both_mixed at lifted;
+    let source := literal ".o\ttests/compiler/darwin/started.c";
+    let early  := compiled (append lifted source) (under (arg 3) "mixed-early");
+    says at early "exec \"$0\" < seven" "0\n1\n2345"
+  )
+
+let both_mixed : place -> u32 -> u32 :=
+  | at program -> (
+    let _ := says at program "exec \"$0\" < seven" "0\n1\n2345";
+    says at program "printf 1234567 | \"$0\"" "0\n1\n2345"
   )
 
 // A read goes on behind a signal, and a close does not.
@@ -440,12 +446,18 @@ let import_at : u32 -> u32 :=
 
 let moved : place -> u32 -> u32 -> u32 -> bytes -> bytes -> u32 :=
   | at table import start sized expected -> (
+    let count := match 32 < import with
+      | true  -> 41
+      | false -> 33;
+    moved_in at table (count, import) start sized expected
+  )
+
+// The same for a table with so many imports.
+let moved_in : place -> u32 -> (u32, u32) -> u32 -> bytes -> bytes -> u32 :=
+  | at table (count, import) start sized expected -> (
     let swaps   := literal "\x04\x00\x00\x00\x00\x04\x00\x00\x00\x00";
     let second  := append (literal "\x01") (literal sized);
     let records := cat (literal "\x01") (word_text start) (append second swaps);
-    let count   := match 32 < import with
-      | true  -> 41
-      | false -> 33;
     on_both at (with_slice table records count import) "moved" expected
   )
 

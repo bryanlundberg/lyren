@@ -3,8 +3,10 @@
 // machine code, see bodies.lyr.
 //
 // Another program gets its arguments as a list of addresses, which `mremap` helps to know,
-// see calls.lyr. The lists stand behind the memory of the program, where no value of it
-// leads.
+// see calls.lyr. macOS has none, so there a `memcpy` of no bytes gives the address of
+// its place. The lists stand behind the memory of the program, where no value of it
+// leads. On macOS each function does what darwin_process.lyr and darwin_host.lyr of
+// lyren/compiler/backends/native do.
 let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
 let env.s0.mem.(bytes, get, size)
@@ -24,10 +26,14 @@ let env.package.lift.out
 
 let env.package.lift.calls
 
+let env.package.lift.reasons.(errno, retry, settle)
+
 let env.package.lift.workers
 
-// What the start of the memory has behind the reserved slice of bodies.lyr: the stream of
-// single bytes less one, such a byte, where the memory is for the machine, and a text.
+// What the start of the memory has behind the reserved slice of bodies.lyr, without
+// overlap: the stream of single bytes less one at 40, such a byte at 44, where the
+// memory is for the machine at 48, then at 56 the place in a folder that
+// __getdirentries64 of macOS writes, see bodies.lyr, and a text from 64 on.
 let stream := 40
 
 let octet  := 44
@@ -36,20 +42,37 @@ let origin := 48
 
 let line   := 64
 
-// The arguments have at most 32,768 bytes, so their list has at most 32,769 places. The
-// system takes at most 6 MiB of variables, with a place for each of them.
+// The arguments have at most 32,768 bytes, so their list has at most 32,769 places.
+// Linux takes at most 6 MiB of variables, with a place for each of them. macOS keeps
+// the variables in a list of its own, so a module for it has no pages for them.
 let list_pages     := 5
 
 let variable_pages := 97
 
-let argument_pages := 2
+// What compare_argument copies. Linux passes on no argument with more than 131,072
+// bytes. macOS limits only all of them together, to 1 MiB, which also holds the lists.
+let argument_pages     := 2
+
+let mac_argument_pages := 16
 
 // How many pages of the module stand behind the memory of the program.
 let {pub} pages : bytes -> u32 :=
+  | b -> match imports.on_mac b with
+    | false -> pages_on_linux b
+    | true  -> pages_on_mac   b
+
+let pages_on_linux : bytes -> u32 :=
   | b -> match starts b with
     | true  -> list_pages + variable_pages
     | false -> match imports.asks b 1 with
       | true  -> argument_pages
+      | false -> 0
+
+let pages_on_mac : bytes -> u32 :=
+  | b -> match imports.asks b 1 with
+    | true  -> mac_argument_pages
+    | false -> match starts b with
+      | true  -> list_pages
       | false -> 0
 
 // Whether the program can start another one.
@@ -64,13 +87,24 @@ let {pub} behind_memory : bytes -> u32 :=
     | 0 -> image.memory b
     | _ -> 65536 * cells.load4 b room.asked_pages
 
-// The answer is the number of the other process, and 0 in that one.
-let {pub} fork : bytes -> u32 :=
-  | b -> calls.ask b names.fork 0 (0, 0, 0, 0) |> calls.narrow b
+// On macOS all of the bytes have to be in the memory of the program, or a place in them
+// could start again at zero or lie in the pages behind it.
+let {pub} in_memory : bytes -> u32 -> u32 -> u32 :=
+  | b place length -> match imports.on_mac b with
+    | false -> 0
+    | true  -> (
+      let memory := image.memory b |> out.literal b;
+      calls.within b memory place length
+    )
 
 // The system writes both ends to the room of the frames. An error is the first of them,
 // and the second one is 0.
 let {pub} make_pipe : bytes -> u32 :=
+  | b -> match imports.on_mac b with
+    | false -> pipe_of_linux b
+    | true  -> pipe_of_mac   b
+
+let pipe_of_linux : bytes -> u32 :=
   | b -> (
     let zero   := out.literal b 0;
     let at     := out.literal b 16;
@@ -87,8 +121,66 @@ let {pub} make_pipe : bytes -> u32 :=
     calls.gives_both b answer zero
   )
 
+// macOS has no pipe2, so each end gets FD_CLOEXEC, which is 1, with F_SETFD, which is
+// 2. Both ends are loaded before the reason goes to their place. A failure closes both.
+let pipe_of_mac : bytes -> u32 :=
+  | b -> (
+    let zero   := out.literal b 0;
+    let at     := out.literal b 16;
+    let answer := calls.call b names.pipe 1 (at, 0, 0, 0);
+    let failed := out.literal b 4294967295;
+    let next   := calls.coming b;
+    let _      := calls.two b codes.eq answer failed |> calls.choose b (next + 1) next;
+    let _      := calls.block b;
+    let why    := errno b;
+    let _      := calls.two b codes.sub zero why |> no_pipe b zero;
+    let _      := calls.block b;
+    let from   := calls.one b codes.load32 at;
+    let to     := out.literal b 20 |> calls.one b codes.load32;
+    let set    := out.literal b 2;
+    let flag   := out.literal b 1;
+    let first  := calls.call b names.fcntl 3 (from, set, flag, 0);
+    let then   := calls.coming b;
+    let _      := calls.choose b then (then + 2) first;
+    let _      := calls.block b;
+    let second := calls.call b names.fcntl 3 (to, set, flag, 0);
+    let _      := calls.choose b (then + 1) (then + 2) second;
+    let _      := calls.block b;
+    let _      := calls.gives_both b from to;
+    let _      := calls.block b;
+    let reason := errno b;
+    let _      := calls.call b names.close 1 (from, 0, 0, 0);
+    let _      := calls.call b names.close 1 (to,   0, 0, 0);
+    calls.two b codes.sub zero reason |> no_pipe b zero
+  )
+
+let no_pipe : bytes -> u32 -> u32 -> u32 :=
+  | b zero why -> calls.gives_both b why zero
+
 // The status of a process that has ended, as the system has it.
 let {pub} wait : bytes -> u32 :=
+  | b -> match imports.on_mac b with
+    | false -> wait_of_linux b
+    | true  -> wait_of_mac   b
+
+let wait_of_mac : bytes -> u32 :=
+  | b -> (
+    let at     := out.literal b 16;
+    let zero   := out.literal b 0;
+    let again  := calls.coming b;
+    let _      := calls.jump b again;
+    let _      := calls.block b;
+    let answer := calls.call b names.waitpid 3 (0, at, zero, 0);
+    let failed := out.literal b 4294967295;
+    let next   := calls.coming b;
+    let _      := calls.two b codes.eq answer failed |> calls.choose b next (next + 1);
+    let _      := calls.block b;
+    let _      := calls.one b codes.load32 at |> calls.gives b;
+    let _      := calls.block b;
+    errno b |> retry b again
+  )
+
+let wait_of_linux : bytes -> u32 :=
   | b -> (
     let at     := out.literal      b 16;
     let kind   := out.literal      b 0;
@@ -178,16 +270,26 @@ let fail : bytes -> u32 :=
   )
 
 // The function that reads a byte and no more, see imports.lyr. The answer behind the last
-// one is 4294967295.
+// one is 4294967295. macOS starts again if a signal comes first.
 let {pub} take : bytes -> u32 :=
   | b -> (
-    let _      := out.function b names.take 0 1;
-    let _      := calls.begin b 0;
-    let _      := only_the_first b;
-    let zero   := out.literal b 0;
-    let at     := out.literal b octet;
-    let one    := out.literal b 1;
-    let answer := calls.call b names.input 3 (zero, at, one, 0)
+    let _     := out.function b names.take 0 1;
+    let _     := calls.begin b 0;
+    let _     := only_the_first b;
+    let zero  := out.literal b 0;
+    let at    := out.literal b octet;
+    let one   := out.literal b 1;
+    let count := match imports.on_mac b with
+      | false -> one
+      | true  -> out.long_literal b 1;
+    let again := calls.coming b;
+    let _     := match imports.on_mac b with
+      | false -> 0
+      | true  -> (
+        let _ := calls.jump b again;
+        calls.block b
+      );
+    let answer := calls.call b names.input 3 (zero, at, count, 0)
       |> calls.one b codes.wrap;
     let next := calls.coming b;
     let _    := calls.two b codes.eq answer one |> calls.choose b (next + 1) next;
@@ -198,8 +300,21 @@ let {pub} take : bytes -> u32 :=
     let _    := calls.block b;
     let _    := out.literal b 4294967295 |> calls.gives b;
     let _    := calls.block b;
-    let _    := fail b;
+    let _    := match imports.on_mac b with
+      | false -> 0
+      | true  -> unless_interrupted b again;
+    let _ := fail b;
     out.finish b
+  )
+
+// Go back to a block if a signal came first, and go on behind if not.
+let unless_interrupted : bytes -> u32 -> u32 :=
+  | b again -> (
+    let why   := errno b;
+    let early := out.literal b 4;
+    let next  := calls.coming b;
+    let _     := calls.two b codes.eq why early |> calls.choose b next again;
+    calls.block b
   )
 
 // Store a text with zeros behind it, up to a multiple of four bytes. Return its place.
@@ -228,25 +343,70 @@ let byte_of : bytes -> u32 -> u32 :=
 // The bytes hold the arguments, each with a NUL behind it. The first one is the path of
 // the program, too. The answer is an error, since the program does not come back
 // otherwise. A module without a `send` ignores the signal of a pipe that nobody reads, and
-// the other program would take that over. So this has one of no bytes.
+// the other program would take that over. So this has one of no bytes. On macOS even
+// that fails on a pipe that nobody reads, and ends the program, so it goes to the
+// stream -1, which the system has not.
 let {pub} execute : bytes -> bool -> u32 :=
   | b with_variables -> (
-    let _      := calls.ends b 0 1;
-    let first  := out.literal b 0;
-    let to     := out.literal b 1;
-    let _      := calls.three b codes.send to first first;
-    let zero   := out.long_literal b 0;
-    let start  := calls.start_of_memory b zero;
-    let place  := out.literal b origin;
-    let _      := out.pair b codes.store64 place start;
-    let end    := calls.two b codes.add 0 1;
-    let list   := behind_memory b |> out.literal b;
-    let _      := calls.invoke b names.vector 3 (0, end, list, 0);
-    let others := match with_variables with
-      | false -> zero
-      | true  -> variables b start zero;
-    let vector := calls.one b codes.extend_u list |> calls.two b codes.add start;
-    calls.call b names.execve 4 (0, 1, vector, others) |> calls.narrow b
+    let _     := calls.ends b 0 1;
+    let _     := in_memory b 0 1;
+    let first := out.literal b 0;
+    let to    := match imports.on_mac b with
+      | false -> out.literal b 1
+      | true  -> out.literal b 4294967295;
+    let _     := calls.three b codes.send to first first;
+    let zero  := out.long_literal b 0;
+    let start := match imports.on_mac b with
+      | false -> calls.start_of_memory b zero
+      | true  -> start_on_mac b zero;
+    let place := out.literal b origin;
+    let _     := out.pair b codes.store64 place start;
+    let end   := calls.two b codes.add 0 1;
+    let list  := behind_memory b |> out.literal b;
+    match imports.on_mac b with
+      | false -> (
+        let _      := calls.invoke b names.vector 3 (0, end, list, 0);
+        let others := match with_variables with
+          | false -> zero
+          | true  -> variables b start zero;
+        start_program b start list others |> calls.narrow b
+      )
+      | true  -> (
+        let last   := calls.call b names.vector 3 (0, end, list, 0);
+        let others := match with_variables with
+          | false -> address b start last
+          | true  -> variables_on_mac b;
+        start_program b start list others |> settle b
+      )
+  )
+
+let start_program : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b start list others -> (
+    let vector := address b start list;
+    calls.call b names.execve 4 (0, 1, vector, others)
+  )
+
+// The address of a place of the memory for the machine.
+let address : bytes -> u32 -> u32 -> u32 :=
+  | b start at -> calls.one b codes.extend_u at |> calls.two b codes.add start
+
+// memcpy gives back its target, here no bytes at the start of the memory.
+let start_on_mac : bytes -> u32 -> u32 :=
+  | b zero -> (
+    let first := out.literal b 0;
+    let other := out.literal b 16;
+    calls.call b names.mremap 3 (first, other, zero, 0)
+  )
+
+// The list of the variables of this program, which _NSGetEnviron says where to find. C
+// keeps it outside of the memory, so memcpy brings its address to address 16.
+let variables_on_mac : bytes -> u32 :=
+  | b -> (
+    let from   := calls.call b names.environ 0 (0, 0, 0, 0);
+    let at     := out.literal b 16;
+    let length := out.long_literal b 8;
+    let _      := calls.invoke b names.memcpy 3 (at, from, length, 0);
+    calls.one b codes.load64 at
   )
 
 // The variables of this program, as the system keeps them in a file. Return the address of
@@ -289,9 +449,14 @@ let variables : bytes -> u32 -> u32 -> u32 :=
 
 // The function that lists where each string starts between two places, and a zero behind
 // that. Each string ends with a NUL. Its inputs are both places and that of the list.
+// On macOS it gives the place of the zero, which is the list of no variables, as
+// darwin_host.lyr has it.
 let {pub} list_strings : bytes -> u32 :=
   | b -> (
-    let _     := out.function b names.vector 3 0;
+    let results := match imports.on_mac b with
+      | false -> 0
+      | true  -> 1;
+    let _     := out.function b names.vector 3 results;
     let _     := calls.begin b 3;
     let place := out.literal b origin;
     let start := calls.one b codes.load64 place;
@@ -323,6 +488,8 @@ let {pub} list_strings : bytes -> u32 :=
     let _     := calls.block b;
     let zero  := out.long_literal b 0;
     let _     := out.pair b codes.store64 to zero;
-    let _     := out.give b 0;
+    let _     := match imports.on_mac b with
+      | false -> out.give b 0
+      | true  -> calls.gives b to;
     out.finish b
   )

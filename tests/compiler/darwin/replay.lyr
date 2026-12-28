@@ -96,7 +96,8 @@ let suite_at : place -> u32 -> (bytes, u32, u32) :=
       )
       | 9  -> (
         let paths := fields boot dir;
-        let files := darwin_files "lifted.lyr\ttests/compiler/darwin/changes.lyr";
+        let cases := darwin_files "lifted.lyr\ttests/compiler/darwin/changes.lyr";
+        let files := append cases (literal "\ttests/compiler/darwin/processes.lyr");
         ("lifted", files, fields paths (own_directory at "lifted"))
       )
       | 10 -> thread_suite at "threads"        "\tstated"
@@ -251,6 +252,7 @@ let fixtures : place -> u32 :=
     let _     := native_program at "unlinkat" (darwin_file "alone/unlinkat.lyr");
     let _     := native_program at "rmdirat"  (darwin_file "alone/rmdirat.lyr");
     let _     := native_program at "mixed"    (darwin_file "mixed.lyr");
+    let _     := process_fixtures at 0;
     let _     := plain_program at "images" (darwin_file "images.lyr");
     let _     := plain_program at "words"  (darwin_file "words.lyr");
     let _     := plain_program at "bound"  (darwin_file "bound.lyr");
@@ -258,6 +260,75 @@ let fixtures : place -> u32 :=
     let _     := wide_program at "assemble" "coda/graph/asm_main.lyr";
     let _     := joined at "lowerer" "coda/targets/aarch64_macos.files";
     plain_program at "cases" (append (literal calls) (literal "darwin_cases.lyr"))
+  )
+
+// The programs of processes.lyr.
+let process_fixtures : place -> u32 -> u32 :=
+  | at _ -> (
+    let _ := native_program at "started"  (darwin_file "started.lyr");
+    let _ := native_program at "pipe"     (darwin_file "alone/pipe.lyr");
+    let _ := native_program at "dup"      (darwin_file "alone/dup.lyr");
+    let _ := native_program at "fork"     (darwin_file "alone/fork.lyr");
+    let _ := native_program at "exec"     (darwin_file "alone/exec.lyr");
+    let _ := native_program at "wait"     (darwin_file "alone/wait.lyr");
+    let _ := native_program at "memfd"    (darwin_file "alone/memfd.lyr");
+    let _ := native_program at "seek"     (darwin_file "alone/seek.lyr");
+    let _ := native_program at "command"  (darwin_file "alone/command.lyr");
+    let _ := native_program at "lock"     (darwin_file "alone/lock.lyr");
+    let _ := native_program at "behind"   (darwin_file "behind.lyr");
+    let _ := native_program at "argument" (darwin_file "alone/argument.lyr");
+    let _ := self_fixtures at 0;
+    native_program at "byte" (darwin_file "alone/byte.lyr")
+  )
+
+// Programs that call host_arg (4294967295, alloc 4096) with each Darwin table shape:
+// LRP2, LRP3 and LRP6 return -EINVAL; LRP4, LRP5 and LRP7 return the executable path.
+let self_fixtures : place -> u32 -> u32 :=
+  | at _ -> (
+    let clock := append (literal "let host_monotonic : u32 -> (u32, u32) :=\n")
+      (literal "  | _ -> (write 256, 0)\n");
+    let lock  := self_import (literal "report_process.(host_lock)\n");
+    let spawn := self_import (literal "thread_process.(host_spawn)\n");
+    let stat  := self_import (literal "file_process.(host_stat)\n");
+    let _     := self_program at "self-lrp2" (literal "");
+    let _     := self_program at "self-lrp3" clock;
+    let _     := self_program at "self-lrp4" lock;
+    let _     := self_program at "self-lrp5" (append lock spawn);
+    let _     := self_program at "self-lrp6" (append stat clock);
+    self_program at "self-lrp7" (append lock stat)
+  )
+
+let self_import : u32 -> u32 :=
+  | rest -> append (literal "let env.deps.compiler.backends.native.") rest
+
+let self_program : place -> bytes -> u32 -> u32 :=
+  | at name extra -> (
+    let place (boot := boot, tools := tools, dir := dir, ..) := at;
+    let path := under dir name;
+    let host := self_import (literal "host_process.(host_arg, host_write)\n");
+    let exit := self_import (literal "process.(process_exit)\n");
+    let head := cat (literal "let env.memory := 1\nlet env.core.bool.(false, true)\n")
+      (literal "let env.core.num.(u32)\nlet env.s0.io.(write)\n")
+      (literal "let env.s0.mem.(alloc, bytes)\n");
+    let src  := append path (literal ".src.lyr");
+    let body := cat
+      (literal "let main : u32 -> u32 :=\n  | _ -> (\n")
+      (literal "    let room := alloc 4096;\n")
+      (literal "    let n := host_arg (4294967295, room);\n");
+    let tail := cat
+      (literal "    match 2147483647 < n with\n")
+      (literal "      | true -> process_exit (0 - n)\n")
+      (literal "      | false -> (let _ := host_write (1, 0, n, room); 0)\n  )\n");
+    let _     := save src (cat (append head host) exit (cat extra body tail));
+    let join  := "bash .x/join.sh --tools \"$1\" \"$2\" | ";
+    let clean := "sed '/^let env\\.module := env\\.\\./d'";
+    let cmd   := cat (literal "/bin/sh\t-c\t") (literal join) (literal clean);
+    let args  := cat cmd (literal "\t_\t") tools;
+    let unit  := append path (literal ".lyr");
+    let _     := save unit (finished (cat args (literal "\t") src) 0);
+    let table := append path (literal ".lrp");
+    let _     := save table (finished (under boot "bind") unit);
+    published at name (finished (under boot "link") table)
   )
 
 let darwin_file : bytes -> u32 :=

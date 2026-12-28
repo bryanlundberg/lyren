@@ -1,0 +1,284 @@
+// The calls that the lifter of Coda has for macOS beside those of files and folders,
+// see lifted.lyr and processes.lyr. The argument is a letter for a case. Each case
+// writes its answers to stderr, or the program ends in the call. With started.c the
+// case `t` makes calls that a signal can stop, and `U` is for this program when `u`
+// starts it again.
+let env.memory := 1
+
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.io.(read, write)
+let env.s0.mem.(alloc, bytes, get, put, size)
+let env.deps.compiler.backends.native.host_process.(host_arg, host_close, host_dup)
+let env.deps.compiler.backends.native.host_process.(host_exec, host_fork, host_open)
+let env.deps.compiler.backends.native.host_process.(host_pipe, host_read, host_wait)
+let env.deps.compiler.backends.native.host_process.(host_write)
+let env.deps.compiler.backends.native.process.(arg_is, process_exit, select_output)
+let env.deps.compiler.backends.native.report_process.(host_command, host_lock)
+let env.deps.compiler.backends.native.report_process.(host_memfd, host_seek)
+let env.package.compiler.darwin.say.(say)
+
+let main : u32 -> u32 :=
+  | _ -> (
+    let name := alloc 1;
+    let _    := host_arg (1, name);
+    let _    := streams (get (name, 0));
+    process_exit 0
+  )
+
+// Single bytes, pipes and the arguments.
+let streams : u32 -> u32 :=
+  | letter -> match letter with
+    | 97  -> say (select_output 0)
+    | 98  -> say (select_output 3)
+    | 99  -> (
+      let _ := say (select_output 2);
+      spelled 0
+    )
+    | 100 -> (
+      let _ := host_dup (2, 1);
+      let _ := say (select_output 1);
+      spelled 0
+    )
+    | 101 -> (
+      let _ := select_output 2;
+      let _ := host_close 2;
+      write 97
+    )
+    | 102 -> (
+      let _ := select_output 2;
+      write 256
+    )
+    | 103 -> piped 0
+    | 104 -> (
+      let (from, to) := host_pipe 0;
+      let _ := say from;
+      say to
+    )
+    | 105 -> (
+      let (from, to) := host_pipe 0;
+      let _ := say (host_dup (to, 1));
+      let _ := host_write (1, 0, 2, "de");
+      let _ := say (host_read (from, 0, 9, alloc 9));
+      say (host_dup (99, 1))
+    )
+    | 106 -> (
+      let _ := say (truth (arg_is (1, "j")));
+      let _ := say (truth (arg_is (1, "jj")));
+      let _ := say (truth (arg_is (1, "")));
+      let _ := say (truth (arg_is (1, "j\x00")));
+      let _ := say (truth (arg_is (2, "x y")));
+      say (truth (arg_is (3, "")))
+    )
+    | 74  -> say (truth (arg_is (9, "")))
+    | _   -> programs letter
+
+let truth : bool -> u32 :=
+  | b -> match b with
+    | false -> 0
+    | true  -> 1
+
+let spelled : u32 -> u32 :=
+  | _ -> (
+    let _ := write 97;
+    let _ := host_write (2, 0, 1, "b");
+    write 99
+  )
+
+let piped : u32 -> u32 :=
+  | _ -> (
+    let (from, to) := host_pipe 0;
+    let _    := say (host_write (to, 0, 3, "abc"));
+    let _    := say (host_close to);
+    let room := alloc 4;
+    let _    := say (host_read (from, 0, 4, room));
+    let _    := say (host_read (from, 0, 4, room));
+    say (get (room, 2))
+  )
+
+// Processes and programs.
+let programs : u32 -> u32 :=
+  | letter -> match letter with
+    | 107 -> (
+      let pid := host_fork 0;
+      match pid with
+        | 0 -> process_exit 7
+        | _ -> (
+          let _ := say (host_wait pid);
+          let _ := say (host_wait 4294967295);
+          say (host_wait 1)
+        )
+    )
+    | 108 -> (
+      let _ := say (host_exec "/no/such\x00a\x00");
+      let _ := say (host_exec "/\x00");
+      say (host_exec (long 32767))
+    )
+    | 109 -> say (host_exec "")
+    | 110 -> say (host_exec "/usr/bin/true")
+    | 111 -> say (host_exec (long 32768))
+    | 112 -> say (host_command "/usr/bin/true")
+    | 113 -> to_errors "/usr/bin/printf\x00[%s]\x00one\x00\x00two words\x00"
+    | 114 -> to_errors "/usr/bin/env\x00"
+    | 115 -> (
+      let _ := say (host_command "/no\x00");
+      let _ := host_dup (2, 1);
+      say (host_command "/usr/bin/env\x00")
+    )
+    | _   -> files letter
+
+let to_errors : bytes -> u32 :=
+  | args -> (
+    let _ := host_dup (2, 1);
+    say (host_exec args)
+  )
+
+// A path of so many letters and a zero octet.
+let long : u32 -> bytes :=
+  | n -> filled (alloc (n + 1)) n
+
+let filled : bytes -> u32 -> bytes :=
+  | path n -> match n with
+    | 0 -> path
+    | _ -> (
+      let _ := put (path, n - 1, 97);
+      filled path (n - 1)
+    )
+
+// Files without a place, positions, locks and the path of the program.
+let files : u32 -> u32 :=
+  | letter -> match letter with
+    | 116 -> interrupted 0
+    | 117 -> descriptors 0
+    | 85  -> (
+      let _ := say (host_close 3);
+      let _ := say (host_close 4);
+      let _ := say (host_close 6);
+      say (host_close 7)
+    )
+    | 118 -> (
+      let fd   := host_memfd "a\x00";
+      let _    := say fd;
+      let _    := say (host_write (fd, 0, 4, "abcd"));
+      let _    := say (host_seek (fd, 1, 0));
+      let room := alloc 4;
+      let _    := say (host_read (fd, 0, 4, room));
+      let _    := say (get (room, 0));
+      say (host_seek (fd, 0, 2))
+    )
+    | 119 -> process_exit (0 - host_write (2, 0, 1, "x"))
+    | 120 -> (
+      let (from, to) := host_pipe 0;
+      let _ := host_close from;
+      let _ := host_dup (to, 1);
+      say (host_exec "/bin/sh\x00-c\x00exit 7\x00")
+    )
+    | 121 -> to_errors "/bin/sh\x00-c\x00kill -PIPE $$; echo ignored\x00"
+    | 122 -> (
+      let _ := say (host_seek (99, 0, 0));
+      let (from, _) := host_pipe 0;
+      let _  := say (host_seek (from, 0, 1));
+      let fd := host_open (0, 0, "seven\x00");
+      let _  := say (host_seek (fd, 0, 7));
+      say (host_seek (fd, 4294967295, 0))
+    )
+    | 65  -> (
+      let fd    := host_open (0, 0, "seven\x00");
+      let other := host_open (0, 0, "seven\x00");
+      let _     := say (host_lock (fd,    6));
+      let _     := say (host_lock (other, 6));
+      let _     := say (host_lock (fd,    8));
+      let _     := say (host_lock (other, 6));
+      say (host_lock (99, 2))
+    )
+    | 66  -> (
+      let room := alloc 4096;
+      let n    := host_arg (4294967295, room);
+      let _    := host_write (1, 0, n, room);
+      let _    := say (host_arg (4294967295, alloc 4095));
+      say (host_arg (4294967295, ""))
+    )
+    | 67  -> octets 0
+    | 68  -> (
+      let _ := host_close 0;
+      read 0
+    )
+    | 69  -> compared 0
+    | _   -> process_exit 2
+
+// An argument of 350,000 bytes, then the same bytes but for the last one, and another
+// argument with fewer bytes.
+let compared : u32 -> u32 :=
+  | _ -> (
+    let text := filled (alloc 350000) 350000;
+    let _    := say (truth (arg_is (2, text)));
+    let _    := put (text, 349999, 98);
+    let _    := say (truth (arg_is (2, text)));
+    say (truth (arg_is (1, text)))
+  )
+
+// The pipe takes 3 and 4 and the file 6, since 5 was that of its FILE. 7 is a second
+// number that stays.
+let descriptors : u32 -> u32 :=
+  | _ -> (
+    let (from, _) := host_pipe 0;
+    let _    := host_memfd "kept\x00";
+    let _    := host_dup (from, 7);
+    let n    := host_arg (0, "");
+    let args := alloc (n + 3);
+    let _    := host_arg (0, args);
+    let _    := put (args, n + 1, 85);
+    say (host_exec args)
+  )
+
+// Bytes that are read one at a time, with slices and another process between them.
+let octets : u32 -> u32 :=
+  | _ -> (
+    let _ := say (read 0);
+    let _ := say (host_read (0, 0, 2, alloc 2));
+    let _ := say (read    0);
+    let _ := say (another 0);
+    let _ := say (read    0);
+    let _ := say (read    0);
+    say (read 0)
+  )
+
+let another : u32 -> u32 :=
+  | _ -> (
+    let pid := host_fork 0;
+    match pid with
+      | 0 -> read 0 |> process_exit
+      | _ -> host_wait pid / 256
+  )
+
+// Each call of started.c ends once as if a signal came first, and some fail for another
+// reason.
+let interrupted : u32 -> u32 :=
+  | _ -> (
+    let _ := say (read      0);
+    let _ := say (host_fork 0);
+    let _ := say (host_fork 0);
+    let _ := say (host_wait 42);
+    let _ := say (host_dup  (5, 6));
+    let _ := say (host_lock (7, 6));
+    let _ := say (host_lock (7, 6));
+    let _ := say (host_seek (8, 4294967295, 1));
+    let _ := say (host_seek (8, 4294967295, 1));
+    let _ := both (host_pipe 0);
+    let _ := both (host_pipe 0);
+    let _ := both (host_pipe 0);
+    let _ := both (host_pipe 0);
+    let _ := say (host_memfd   "m\x00");
+    let _ := say (host_memfd   "m\x00");
+    let _ := say (host_memfd   "m\x00");
+    let _ := say (host_exec    "/x\x00a\x00b c\x00");
+    let _ := say (host_command "/x\x00a\x00");
+    let _ := say (host_arg (4294967295, alloc 4096));
+    say (host_seek (8, 0, 0))
+  )
+
+let both : (u32, u32) -> u32 :=
+  | (from, to) -> (
+    let _ := say from;
+    say to
+  )

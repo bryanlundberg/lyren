@@ -331,8 +331,8 @@ changes nothing and gives the address of the page. The lists stand behind the me
 program, for which the module has 102 pages more: 5 for the arguments, which have at most
 32,768 octets, and 97 for the variables, of which Linux passes on no more than 6 MiB. The
 import says `"reach":"memory"`, since the system reads through the addresses. An
-`arg_is` alone needs two pages there, as an argument has at most 131,072 octets. A page
-that no call uses costs nothing.
+`arg_is` alone needs two pages there, as Linux passes on no argument with more than
+131,072 octets. A page that no call uses costs nothing.
 
 The process linker asks the system for each single byte. Coda keeps those that a program
 writes until a call of the system, and [reads ahead](../system/README.md#imports). Another
@@ -377,12 +377,21 @@ macOS promises nothing about the numbers of its calls. Behind an `M` the module 
 
 | Import | In the module |
 | --- | --- |
-| 0, 4, 5 and 18 | The same as for Linux |
+| 0, 1, 4, 5 and 18 | The same as for Linux. For 5, in LRP4, LRP5 and from LRP7 on, the index 4294967295 with room for 4,096 bytes gives the path of the program with `getpid` and `proc_pidpath` |
+| 3, `select_output` | The same as for Linux, with [`send`](#other-programs-on-macos) |
 | 6, `host_open` | `open` with the flags of macOS, again if a signal comes first |
 | 7, `host_read` | `read`, again if a signal comes first |
 | 8, `host_write` | `write`, again if a signal comes first |
 | 9, `host_close` | `close`, once |
+| 10, `host_pipe` | `pipe`, then `fcntl` with `F_SETFD` and `FD_CLOEXEC` for each end. If one fails, both are closed |
+| 11, `host_fork` | `fork`, once |
+| 12, `host_dup` | `dup2`, again if a signal comes first |
+| 13 and 19, `host_exec` and `host_command` | `memcpy` of no bytes for the address of the memory, `_NSGetEnviron` for the variables, and `execve`, once |
+| 14, `host_wait` | `waitpid`, again if a signal comes first |
 | 15, `host_monotonic` | `clock_gettime` with the number 6, and a `check` of the 0 |
+| 16, `host_memfd` | `tmpfile`, `fileno`, then `fcntl` with `F_DUPFD_CLOEXEC`, which gives a descriptor of its own, and `fclose` |
+| 17, `host_seek` | `lseek` with a position of 64 bits, once |
+| 20, `host_lock` | `flock`, again if a signal comes first |
 | 21 to 27, folders, modes, removing, `rename` and links | `mkdir`, `chmod`, `unlink`, `rmdir`, `rename`, `link` and `symlink`, once |
 | 28 and 29, `host_stat` and `host_lstat` | `stat` and `lstat`, once. The first byte of the record becomes 4, the place of the mode |
 | 30, `host_readlink` | `readlink`, once |
@@ -426,10 +435,29 @@ output that waits has gone out before the first one.
 does not read what was there, and no module does, so the 8 bytes at address 56 serve
 every call. The descriptor itself knows where the next one goes on.
 
-`send` would lose that reason, and a module with one leaves `SIGPIPE` as it is. A module
-for macOS has none, so its program [ignores the
-signal](../system/README.md#how-a-program-ends) and a pipe that nobody reads is an error
-of the write, as in a program of the process linker.
+`send` would lose that reason, so a slice goes to the system with `write`. A module
+without a `send` [ignores `SIGPIPE`](../system/README.md#how-a-program-ends), and a pipe
+that nobody reads is an error of the write, as in a program of the process linker.
+
+#### Other programs on macOS
+
+A module that calls `select_output` or starts another program has a `send`, as for Linux.
+It leaves `SIGPIPE` as it is, so a pipe that nobody reads ends the program, and a program
+that it starts gets the signal as this one had it. A program of the process linker of a Mac
+ignores it and gets -32 instead. The `send` of no bytes in front of `execve` goes to the
+stream -1: on macOS a `write` of no bytes to a pipe that nobody reads still fails and sends
+the signal, so a closed output would end the program before it starts the other one.
+
+macOS has no `mremap`. `memcpy` gives back its target, so a copy of no bytes to address 0
+says where the memory is. The lists stand behind the memory as for Linux, and the module
+has 5 pages for them, and none for the variables: `_NSGetEnviron` gives the address of the
+list that C keeps, which `memcpy` brings to address 16. `host_exec` passes on no variables,
+as the process linker does: its list of them is the zero behind the arguments.
+[`started.lyr`](../../tests/compiler/darwin/started.lyr) runs these calls on both ways.
+
+macOS has no limit for one argument, only one of 1 MiB for all of them together with the
+variables. So a module with `arg_is` has 16 pages behind the memory, which also hold the
+lists.
 
 Each import states a `stack` of 32 KiB. That is as much as the
 [lowerer](../system/stack.lyr) leaves for the functions that it calls itself, and a
@@ -437,10 +465,12 @@ program [makes sure of it](../system/README.md#the-stack-of-c) when it starts.
 
 Any other import is `unsupported import N`. The lifter looks through all calls first,
 so a program that only has one in its table is fine, as each generated program has all
-of them there. One that starts another program or a worker goes to the
-[process linker](../../lyren/generate/program.md#through-coda). So does one that reads
-single bytes with `read` and also calls import 7 or 9, since the module has no `take`
-there. No program of the full dialect reads single bytes.
+of them there. One that starts a worker, waits for more than one descriptor or a signal,
+or uses a socket goes to the
+[process linker](../../lyren/generate/program.md#through-coda).
+
+A program that reads single bytes beside one of those calls has the function `take` here,
+too, which calls `read` and starts again if a signal comes first.
 
 [lifted.lyr](../../tests/compiler/darwin/lifted.lyr) runs these calls on both ways, and
 with a library that lets a signal come first.
@@ -494,6 +524,7 @@ stands before it.
 | [imports.lyr](imports.lyr) | The request in front of an image, the table in front of a process, and which of these the module needs |
 | [bodies.lyr](bodies.lyr), [calls.lyr](calls.lyr) | The blocks of each import, and the words for blocks that no walk finds |
 | [starts.lyr](starts.lyr) | The imports that start another program, and the functions for single bytes beside them |
+| [reasons.lyr](reasons.lyr) | What the blocks for [macOS](#on-macos) do with a failure |
 | [waits.lyr](waits.lyr), [sockets.lyr](sockets.lyr) | The imports that wait, and the one for sockets |
 | [workers.lyr](workers.lyr) | Those of [workers](#workers), and the tests in front of the others |
 | [runtime.lyr](runtime.lyr) | The 246 records of C0 and what a call of each routine costs |
