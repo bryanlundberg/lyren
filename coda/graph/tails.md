@@ -25,13 +25,15 @@ else goes to the place of that. It may have loops and tail calls itself.
   are the results, and a tail call of the function becomes a call.
 
 No code stands twice once [`uncalled`](README.md#passes-on-calls) has dropped the old one,
-so no function is too large for it. Three things stop it:
+so there is no limit on instructions alone. Four things stop it:
 
 - The function around the call may have at most 96 blocks then, as for
   [`embed`](embed.md#how-large-the-code-gets). The passes on one function cost more for more
   blocks. If its calls bring more, only the functions with the fewest blocks go.
 - A function without a `return` and without a tail call never comes back. No way would lead
   to what stands behind its call, so it stays.
+- At an ordinary call the two frames would share their slots. The values that can
+  live at once have to [fit together](#values-over-a-call).
 - What it costs has to [fit in the request](#what-a-move-costs).
 
 A function that only returns what it gets goes to each tail call, whoever else needs it.
@@ -58,6 +60,33 @@ function that has taken others with it is too heavy for that pass.
 
 [Tools and programs](../../.x/bench/calls.md#functions-with-a-single-call--2026-12-28)
 get 2.8 and 3.7 percent smaller by what goes to its only call, and most of them faster.
+
+## Values over a call
+
+A caller can keep 120 loads until after a call, and the callee can have 120 of
+its own ([#4559](https://github.com/ubugeeei-prod/lyren/issues/4559)). Each
+function fits by itself. Together they can run a lowerer out of slots.
+
+For an ordinary call, `move` asks whether the sum of the two peaks fits the
+[smallest frame](../machine/README.md#where-values-live), with 200 slots.
+It allows two slots per value if the module has vectors. A tail call needs no
+such test. The caller has finished.
+
+Usually even the total number of values fits. Otherwise the pass computes a
+bound once per function. A value read outside its block counts throughout the
+function. Within a block, a value counts from its definition through its last
+use. One walk records those uses, including edge arguments. A walk in value
+order counts how many lives start and end before each definition. The sum of
+the peaks can leave a call in place even when few values actually cross it.
+This estimates pressure before register allocation. The lowerer still checks
+the allocation it makes.
+
+In `v100` of [apart.lyr](../../tests/compiler/coda/graph/apart.lyr), `f0` keeps
+100 reads over its call of `f1` until the next block. `f1` keeps 100 more. Both have a
+final unused read, so there are 202 values but only 200 live at once after the
+move. With 101 reads each the call stays. With 120 the call must also stay through `all`.
+The [Darwin threads suite](../../tests/compiler/darwin/README.md#programs-with-threads)
+lowers and runs a chain of such calls.
 
 ## What a move costs
 

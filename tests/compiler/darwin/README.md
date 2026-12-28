@@ -218,8 +218,9 @@ has one thread, so nothing else runs this code. It compares with two tables:
   100,000 calls, a tree of 4,095 calls that all want threads, and 256 threads at once. In the
   module of [bound.lyr](bound.lyr) a thread needs more of the stack than `main`.
 
-Each program runs 20 times as it is and 20 times after all passes, but for that of bound.lyr,
-which the passes make too large for a lowerer. [threads.wrong.txt](threads.wrong.txt)
+Each program runs 20 times as it is and 20 times after all passes. In `bound`
+each of 30 functions keeps 190 loads. [Moving](../../../coda/graph/tails.md#values-over-a-call)
+two into one would run the lowerer out of slots. [threads.wrong.txt](threads.wrong.txt)
 has mistakes in the lowerer, in the form of [wrong_programs.txt](../coda/machine/README.md#programs). Each has to
 end as its line says. Their programs get the locks of [spoiling.c](spoiling.c), which change
 every register that they may, since those of macOS leave floats and vectors alone. `hum` and

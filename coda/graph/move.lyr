@@ -1,5 +1,5 @@
 // Write a function in the place of the only call or tail call to it, if nothing else needs
-// it. No code stands twice then, so it can be of any size, and its blocks can also turn.
+// it. No code stands twice then, and its blocks can also turn.
 //
 // A function that only returns what it gets goes to each tail call. The function there
 // calls nothing more then, so inline.lyr can take it.
@@ -58,6 +58,11 @@ let brought_by : u32 -> u32 :=
 // that the caller goes on behind.
 let needs := brought_by (most_grown + 1)
 
+// The number of values, replaced on demand by a bound on how many live at once
+// plus measured. Both describe the function before it takes any others.
+let width : u32 -> u32 :=
+  | f -> needs + places.name_room + 4 * f
+
 // So much of the request is left for this pass and those behind it.
 let {pub} choose : bytes -> u32 -> u32 :=
   | b left -> (
@@ -104,39 +109,42 @@ let measure : bytes -> u32 -> u32 -> u32 :=
   | b left sum -> match left with
     | 0 -> sum
     | _ -> (
-      let k     := left - 1;
-      let at    := starts.at b k;
-      let list  := code.blocks b at;
-      let count := measure_blocks b (list + 2) (cells.load b list) 0;
-      let cost  := by_instruction * count + by_work * starts.effort b k + by_function;
-      let _     := names.set_values b (cells.load b at) cost;
+      let k    := left - 1;
+      let at   := starts.at b k;
+      let list := code.blocks b at;
+      let (count, values) := measure_blocks b (list + 2) (cells.load b list) 0 0;
+      let f    := cells.load b at;
+      let _    := cells.store4 b (width f) values;
+      let cost := by_instruction * count + by_work * starts.effort b k + by_function;
+      let _    := names.set_values b f cost;
       measure b k (sum + cost)
     )
 
-let measure_blocks : bytes -> u32 -> u32 -> u32 -> u32 :=
-  | b at left count -> match left with
-    | 0 -> count
+let measure_blocks : bytes -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | b at left count v -> match left with
+    | 0 -> (count, v)
     | _ -> (
-      let (last, more) := measure_body b (code.after_list b at) count;
+      let first := v + cells.load b at;
+      let (last, more, next) := measure_body b (code.after_list b at) count first;
       let _ := match code.operation b last with
         | 25 -> need b (cells.load b (last + 2)) 1
         | _  -> 0;
-      measure_blocks b (code.after_ending b last) (left - 1) more
+      measure_blocks b (code.after_ending b last) (left - 1) more next
     )
 
-// Return where the ending is, and add the instructions in front of it to the count.
-let measure_body : bytes -> u32 -> u32 -> (u32, u32) :=
-  | b at count -> (
-    let next := code.after b at;
+// Return where the ending is, counting both instructions and values on the way.
+let measure_body : bytes -> u32 -> u32 -> u32 -> (u32, u32, u32) :=
+  | b at count v -> (
+    let (next, more) := code.step b at v;
     match next with
-      | _ when next = at -> (at, count)
+      | _ when next = at -> (at, count, v)
       | _ -> (
         let _ := match code.operation b at with
           | 21 -> need b (cells.load b (at + 2)) 3
           | 62 -> need b (cells.load b (at + 2)) 2
           | 70 -> need b (cells.load b (at + 2)) 2
           | _  -> 0;
-        measure_body b next (count + 1)
+        measure_body b next (count + 1) more
       )
   )
 
@@ -264,13 +272,134 @@ let calls : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> (u32, u32, u32) :=
         let next := code.after b open;
         let f    := cells.load b (open + 2);
         let some := match code.operation b open with
-          | 21 -> stand.guest b f
+          | 21 -> at_call b f
           | _  -> 0;
         let _ := note b some (brought some);
         calls b next last (count + one some) (load + cost_of b f some)
           (guests + brought some)
       )
   )
+
+// Leave room for a spill of every value in the smallest frame. A module
+// with vectors may need two slots per value.
+let slots := 200
+
+// Only an ordinary call makes the two frames live together. Its mark belongs
+// to this call alone, so the count and the rewrite see the same decision.
+let at_call : bytes -> u32 -> u32 :=
+  | b f -> match stand.guest b f with
+    | 0 -> 0
+    | mark when get (b, needs + f) = 3 -> (
+      let host := stand.name b;
+      let room := slots / (1 + get (b, places.vectors));
+      match true with
+        | _ when cells.load4 b (width host) + cells.load4 b (width f) < room + 1 -> mark
+        | _ when peak b host + peak b f < room + 1 -> mark
+        | _ -> (
+          let _ := names.set_mark b f 0;
+          0
+        )
+    )
+    | mark -> mark
+
+// A large function need not keep many values at once. When the counts alone
+// cannot settle a call, find a bound once for each function.
+let measured := places.value_room + 1
+
+// Two words per value in the scratch space of this pass. The last position
+// can be the one past the final value, so ending has one more entry.
+let beyond := places.value_room + 1
+
+let last_use : u32 -> u32 :=
+  | v -> width places.name_room + 4 * v
+
+let ending : u32 -> u32 :=
+  | v -> last_use places.value_room + 4 * v
+
+let peak : bytes -> u32 -> u32 :=
+  | b f -> match cells.load4 b (width f) with
+    | count when places.value_room < count -> count - measured
+    | count -> (
+      let _    := cells.clear b (last_use 0) (last_use count);
+      let _    := cells.clear b (ending 0) (ending (count + 1));
+      let list := names.code b f |> code.blocks b;
+      let _    := uses b (list + 2) (cells.load b list) 0;
+      let most := sweep b 0 count 0 0 0;
+      let _    := cells.store4 b (width f) (measured + most);
+      most
+    )
+
+// Within a block, number a use by how many values precede it. An operand
+// from another block counts for the whole function, even around a loop.
+let uses : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b at left first -> match left with
+    | 0 -> 0
+    | _ -> (
+      let v := first + cells.load b at;
+      let (last, next) := reads b (code.after_list b at) first v;
+      let (apart, from, stop) := code.last_operands b last;
+      let _ := operands b first next apart from stop;
+      let (way, count) := code.first_edge b last;
+      let _ := edges b first next way count;
+      uses b (code.after_ending b last) (left - 1) next
+    )
+
+let reads : bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | b at first v -> (
+    let (next, more) := code.step b at v;
+    match next with
+      | _ when next = at -> (at, v)
+      | _ -> (
+        let (apart, from, stop) := code.operands_to b at next;
+        let _ := operands b first v apart from stop;
+        reads b next first more
+      )
+  )
+
+let edges : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b first v way left -> match left with
+    | 0 -> 0
+    | _ -> (
+      let _ := operands b first v 0 (way + 4) (code.after_edge b way);
+      let (next, rest) := code.next_edge b way left;
+      edges b first v next rest
+    )
+
+let operands : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b first v apart at stop -> match at with
+    | _ when at = stop -> match apart with
+      | 0 -> 0
+      | _ -> read_at b first v (cells.load b apart)
+    | _ -> (
+      let _ := read_at b first v (cells.load b at);
+      operands b first v apart (at + 2) stop
+    )
+
+let read_at : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b first v w -> match w - first < v - first with
+    | false -> cells.store4 b (last_use w) beyond
+    | true  -> match cells.load4 b (last_use w) with
+      | last when last = beyond -> 0
+      | _                       -> cells.store4 b (last_use w) v
+
+// A local stops counting at the first definition after its last use. Schedule that
+// subtraction when the value first counts, and keep the greatest total.
+let sweep : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b v count live most across -> match v with
+    | _ when v = count -> most + across
+    | _ -> (
+      let rest := live - cells.load4 b (ending v);
+      match cells.load4 b (last_use v) with
+        | 0 -> sweep b (v + 1) count rest most across
+        | last when last = beyond -> sweep b (v + 1) count rest most (across + 1)
+        | last -> (
+          let _    := cells.store4 b (ending last) (cells.load4 b (ending last) + 1);
+          let high := match most < rest + 1 with
+            | true  -> rest + 1
+            | false -> most;
+          sweep b (v + 1) count (rest + 1) high across
+        )
+    )
 
 let one : u32 -> u32 :=
   | guest -> match guest with
