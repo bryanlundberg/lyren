@@ -42,9 +42,9 @@ early, fill the stack, and use all pages. Those with the module
 a tail call that would trap or go on. The module [filled](../graph/modules/filled.coda)
 fills the buffer of the output more than once, and
 [copied](../graph/modules/copied.coda) that of the input. The line has `A times 300000`
-for a long input or output of one byte. The module [edges](../graph/modules/edges.json)
+for a long input or output of one byte. The module [edges](../graph/modules/edges.coda)
 writes a word and reads its bytes, and divides the smallest numbers by -1. The module
-[streaks](../graph/modules/streaks.json) moves [several bytes at
+[streaks](../graph/modules/streaks.coda) moves [several bytes at
 once](../../../../coda/arch/x64/README.md#streaks) until the units end between two of them, and
 goes over the ends of both buffers. A module `limit EDIT` comes from
 [limits.lyr](../graph/limits.lyr). It is large in one way, and a lowerer has to come to its end
@@ -73,8 +73,8 @@ case of [#4066](https://github.com/ubugeeei-prod/lyren/issues/4066). Only
 program must return without writing anything.
 
 Two modules are about the [bound of the stack](../../../../coda/machine/README.md#the-bound-of-the-stack).
-[wide](../graph/modules/wide.json) nests as many calls as its room admits, which take more
-than 8 MiB, and then one more. [nested](../graph/modules/nested.json) goes round with tail
+[wide](../graph/modules/wide.coda) nests as many calls as its room admits, which take more
+than 8 MiB, and then one more. [nested](../graph/modules/nested.coda) goes round with tail
 calls that hold no charge. [unbounded.txt](unbounded.txt) has the requests to both that no
 lowerer may make a program of, and the line that says why:
 
@@ -123,7 +123,7 @@ in its second suite, for which [vectors.lyr](vectors.lyr) sets `only_vectors`:
 - 40 modules of grow.lyr of the kind `lanes`, where vectors, floats and words live side by
   side, also over calls, edges and in slots,
 - the lines of [vectors.txt](vectors.txt) here, in the form of programs.txt. They call the
-  module [packed_lanes](../graph/modules/packed_lanes.json).
+  module [packed_lanes](../graph/modules/packed_lanes.coda).
 
 Every target runs [features.txt](../graph/runs.md), whose functions
 [need AVX2](../../../../coda/graph/features.md) behind a test. `asks` says whether the
@@ -136,7 +136,7 @@ take, and [features.lyr](features.lyr) gives them more to do:
 - 60 modules of grow.lyr of the kind `pairs` go through it, and 20 of each of the kinds `lanes`
   and `real`, before and after all passes.
 - The lines of [features.txt](features.txt) here, in the form of programs.txt, call the modules
-  [twos](../graph/modules/twos.json) and [packed_lanes](../graph/modules/packed_lanes.json)
+  [twos](../graph/modules/twos.coda) and [packed_lanes](../graph/modules/packed_lanes.coda)
   this way.
 - `TARGET.features.wrong.txt` has [mistakes](#mistakes) in what only such a function has. A
   processor without AVX2 runs none of that code, so the suite leaves them out there and
@@ -155,7 +155,7 @@ the programs of [atomicless.txt](atomicless.txt), which have each of them. One t
 [runs of atomics.txt](../graph/runs.md) and the lines of [atomics.txt](atomics.txt) here,
 where the units end right before a trap. If it also `binds` imports, it runs
 [contended.txt](contended.txt) from the module
-[contended](../graph/modules/contended.json), where two processes share the memory and meet
+[contended](../graph/modules/contended.coda), where two processes share the memory and meet
 before they begin:
 
 - `count` changes ten words 20000 times in each process, one with each operation and some with
@@ -191,9 +191,9 @@ Every target has the lines of programs.txt with
 The file of a target says whether it `binds` [imports](../../../../coda/system/README.md#imports).
 A target that does runs [imports.txt](imports.txt), whose form is that of flat.txt. The
 interpreter cannot run these programs, so each END is worked out by hand from what the
-system call has to do. They call the module [system](../graph/modules/system.json), which has
+system call has to do. They call the module [system](../graph/modules/system.coda), which has
 the numbers of x86-64. `call_numbers` lists those of another target. The module
-[process](../graph/modules/process.json) calls the
+[process](../graph/modules/process.coda) calls the
 [services of the process](../../../../coda/graph/imports.md#services-of-the-process), with its
 own list `process_numbers`, which `contended` takes as well, plus `edit_module` for
 target-specific ABI adjustments such as big-endian words and `old_mmap` on s390x. Every program gets three arguments behind its name: an empty one,
@@ -206,8 +206,8 @@ refuse the programs of [unbound.txt](unbound.txt), and every other one that of
 `has_workers` says whether the lowerer starts
 [workers](../../../../coda/arch/x64/README.md#workers) itself, as only the one for x86-64 does.
 It runs the lines of [workers.txt](workers.txt), which have the form of flat.txt and call the
-module [workers](../graph/modules/workers.json) or
-[worker_pages](../graph/modules/worker_pages.json):
+module [workers](../graph/modules/workers.coda) or
+[worker_pages](../graph/modules/worker_pages.coda):
 
 - `ends` starts one worker, joins it and writes its status, the length of its result and five
   bytes of that. `leaves` joins nobody, and the worker writes later than the program ends.
@@ -227,13 +227,13 @@ of floatless.txt. In these an import has other inputs, or stands beside one of C
 The file of a target also says whether a program with imports of C goes to a linker, in
 `links`. Such a target has the runs of [linked.lyr](linked.lyr). On `x64_linux` they take
 `/usr/bin/cc`, which compiles [callee.c](../linked/callee.c) and links it with the object
-file of the module [symbols](../graph/modules/symbols.json):
+file of the module [symbols](../graph/modules/symbols.coda):
 
 - [symbols.txt](symbols.txt) has lines `NAME | REQUEST | END`, where the end can be a
   `signal`. Each END follows from what the C code does. On a Mac
   [coda_native.lyr](../../../../lyren/build/tests/coda_native.lyr) runs the same lines.
 - [stacks.txt](stacks.txt) has lines `NAME | KIB | REQUEST | END` for the module
-  [stacks](../graph/modules/stacks.json), whose imports state
+  [stacks](../graph/modules/stacks.coda), whose imports state
   [how much of the stack](../../../../coda/system/README.md#the-stack-of-c) they take. The
   program gets a stack of KIB, from `ulimit -s` or from QEMU. It ends with the line for a
   full stack before it calls anything, or C finds what it needs.
@@ -284,12 +284,12 @@ of it.
 NAME | OLD => NEW | MODULE | REQUEST | END
 ```
 
-On x86-64, [checks_swap](../graph/modules/longer.json) trades two i64 arguments
+On x86-64, [checks_swap](../graph/modules/longer.coda) trades two i64 arguments
 at a tail call with an i32 counter. The high halves are different and nonzero.
 Saving only half a word in the temporary register traps on the first swap.
 `checks_adds` catches the same loss when loading an operand for arithmetic.
 
-In [bits_carried](../graph/modules/bits_carried.json), `later` makes the bits
+In [bits_carried](../graph/modules/bits_carried.coda), `later` makes the bits
 of 1.0, calls `less` in the next block and reads those bits in a third.
 The word can stay in a saved register over the call. When `from_bits` moves
 it to a float register, `word_over_call_cut_short` moves only the low

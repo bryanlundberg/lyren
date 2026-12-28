@@ -4,7 +4,7 @@ This page follows two optimization passes of Coda. The first removes a compariso
 
 ## Read the original branch {#branch}
 
-A pass examines a module and rewrites parts of it. Start with `is_zero` in [turned.json](https://github.com/ubugeeei-prod/lyren/blob/main/tests/compiler/coda/graph/modules/turned.json). If the numbers in the edges are unfamiliar, review the loop in [Coda IR](/learn/coda/). Here is the entry block.
+A pass examines a module and rewrites parts of it. Start with `is_zero` in [turned.json](https://github.com/ubugeeei-prod/lyren/blob/main/tests/compiler/coda/graph/modules/turned.coda). If the numbers in the edges are unfamiliar, review the loop in [Coda IR](/learn/coda/). Here is the entry block.
 
 ```text
 {"args":["i32"],"body":[["const","i32",0],["eq",0,1]],"end":["switch",2,[[0,1,0]],[2]]}
@@ -16,7 +16,7 @@ The easy mistake is to read the zero in the case as a test for x equal to zero. 
 
 ## Let the switch do the comparison {#fold}
 
-The `fold` pass recognizes a [shorter test](https://github.com/ubugeeei-prod/lyren/blob/main/coda/graph/shorter.md). It can switch directly on x if it also exchanges the destinations. Once the switch stops reading the comparison, `dead` can remove both the comparison and its zero constant. Find the new entry in [turned_less.json](https://github.com/ubugeeei-prod/lyren/blob/main/tests/compiler/coda/graph/modules/turned_less.json).
+The `fold` pass recognizes a [shorter test](https://github.com/ubugeeei-prod/lyren/blob/main/coda/graph/shorter.md). It can switch directly on x if it also exchanges the destinations. Once the switch stops reading the comparison, `dead` can remove both the comparison and its zero constant. Find the new entry in [turned_less.json](https://github.com/ubugeeei-prod/lyren/blob/main/tests/compiler/coda/graph/modules/turned_less.coda).
 
 ```text
 {"args":["i32"],"body":[],"end":["switch",0,[[0,2]],[1,0]]}
@@ -64,7 +64,7 @@ The comparison has lost its role in choosing a destination, but it still supplie
 
 ## Follow a byte through memory {#loads}
 
-Open [loads.json](https://github.com/ubugeeei-prod/lyren/blob/main/tests/compiler/coda/graph/modules/loads.json) and [loads_after.json](https://github.com/ubugeeei-prod/lyren/blob/main/tests/compiler/coda/graph/modules/loads_after.json). In `forward_byte`, a store puts 65 at the given address. Two loads read it, with a `write` between them. That action sends a byte to output and leaves memory alone. The [loads pass](https://github.com/ubugeeei-prod/lyren/blob/main/coda/graph/loads.lyr) can reuse 65 twice. At address 0 the function prints `A` and returns 130.
+Open [loads.json](https://github.com/ubugeeei-prod/lyren/blob/main/tests/compiler/coda/graph/modules/loads.coda) and [loads_after.json](https://github.com/ubugeeei-prod/lyren/blob/main/tests/compiler/coda/graph/modules/loads_after.coda). In `forward_byte`, a store puts 65 at the given address. Two loads read it, with a `write` between them. That action sends a byte to output and leaves memory alone. The [loads pass](https://github.com/ubugeeei-prod/lyren/blob/main/coda/graph/loads.lyr) can reuse 65 twice. At address 0 the function prints `A` and returns 130.
 
 Now read `trunc_byte`. The store takes 300, but only its low byte reaches memory. The first load gives 44 because 300 minus 256 is 44. Reusing 300 twice would give 600. The pass keeps the first load and uses its result twice in `["add",2,2]`, giving 88.
 

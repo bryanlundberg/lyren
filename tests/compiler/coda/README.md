@@ -20,7 +20,7 @@ with one case in a line, so most new cases need no code.
 | 83 | [component/replay.lyr](component/replay.lyr) | Components with the ones of modules that have only what their world reaches, and runs in the engine of the Wasm suite |
 | 84 | [api/replay.lyr](api/replay.lyr) | Sources in the full dialect as components of a world, with the ones of sources that have only what it needs |
 | 85 | [wire/replay.lyr](wire/replay.lyr) | What the reader of [Wire v2](wire/README.md) says about the frames and tables of modules, and what the tools do with them |
-| 86 | [wire/written.lyr](wire/written.lyr) | What the writer of [Wire v2](wire/README.md#the-way-back) makes of every module of the graph suites, and what comes back |
+| 86 | [wire/written.lyr](wire/written.lyr) | What the assembler, the printer and the writer of [Wire v2](wire/README.md#the-way-back) make of every module of the graph suites, and what comes back from Wire v1 |
 
 The pages of the [graph](graph/README.md), the [machine](machine/README.md), the
 [lifter](lift/README.md), [programs for Linux](linux/README.md),
@@ -41,15 +41,18 @@ line at all.
 
 ## Both formats
 
-A tool that takes a module answers the same for Wire v1 and [Wire v2](../../../coda/graph/wire.md).
-The suites above check this with their own cases. After building its tools, a suite names
-those that read a module in `in_both_formats`, and [both.lyr](both.lyr) stands in for each.
-It gives the tool its input as it is, and again with the module translated by `convert`,
-also in front of what a program reads and of the rest of a lowerer. Of the turns of a
-lowerer it compares the program in the end, since a rest names its module. So a turn in the
-middle that takes the last rest of the same module translates nothing. The suite gets the
-answer of the first run, so its own expectations stay as they are. A module in an answer
-has to be the one of Wire v2 too.
+The modules of the tables are texts of [Wire v2](../../../coda/graph/wire.md), and each tool
+gets what [the assembler](graph/README.md) makes of them. Only the programs that write a
+large or a drawn module still give Wire v1. A tool has to answer the same for both formats
+of these. After building its tools, a suite names those that read a module in
+`in_both_formats`, and [both.lyr](both.lyr) stands in for each. It gives the tool its input
+as it is, and a module of Wire v1 again as `convert` translates it, also in front of what a
+program reads and of the rest of a lowerer. Of the turns of a lowerer it compares the
+program in the end, since a rest names its module. So a turn in the middle that takes the
+last rest of the same module translates nothing. The suite gets the answer of the first
+run, so its own expectations stay as they are. A module in an answer has to be the one of
+Wire v2 too.
+
 `wrap` is not compared: it reads and writes the text of a module. `dis` stands in front of
 it and [roomy.lyr](graph/roomy.lyr) behind it, so the program of a run is always a module of
 Wire v2. That is the assembler with the budget of `verify`, since `asm` refuses the text of
@@ -80,8 +83,6 @@ reason. The `differs` lines have these:
 | --- | --- |
 | `text_byte_after` | Something stands behind the module, so both refuse it, each at an offset of its own format |
 | `moved_many` | A function would have more literals than [the reader of Wire v2](../../../coda/graph/wire.md#the-way-back) takes, so it stays as it was |
-| `halted_waits`, `thread_send_store` | Two threads take other turns, since a literal is no step |
-| `priced` | A literal is no instruction, so a module of Wire v2 has less work and fewer bytes of records |
 
 Nothing fails for a line that no case uses any more. Suites 62, 75 and 84 have only modules
 of Wire v2, since `lift` and `next_coda` write nothing else. Suites 74, 76 to 79 and 88 compare only

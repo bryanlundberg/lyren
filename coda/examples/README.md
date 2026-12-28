@@ -65,7 +65,7 @@ first two pages against the files that the suites read.
 | --- | --- |
 | `area` | A call to `twice` with a constant argument |
 | `sum` | A jump that updates both inputs of a loop |
-| `poly` | The [WASI tests](../../.x/wasi/README.md) run [the Wire v2 module](../../.x/wasi/poly.coda) to check x squared plus two for every integer from -32768 through 32767 |
+| `poly` | The [WASI tests](../../.x/wasi/README.md) run [the Wire v2 module](poly.coda) to check x squared plus two for every integer from -32768 through 32767 |
 | `reverse` | Two loops over the same page, one reading and one writing |
 | `save` | [Eight results](../arch/aarch64/README.md#one-function) from a function of C0 |
 | `crew` | [Threads](../graph/threads.md) that share the work of adding 16,000,000 words |

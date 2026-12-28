@@ -1,0 +1,78 @@
+// Modules of the graph suites with an EDIT of a table. A suite that edits none does without this
+// file, since the source of a suite has an end.
+let env.core.bool.(false, true)
+let env.core.num.(u32)
+let env.s0.mem.(alloc, bytes, get, put, size)
+
+// The path of a module. `limit`, `apart`, `stretched` and `crowded` are programs that write
+// JSON for the request EDIT. Any other name stands for a text here, which EDIT changes.
+let module_file : bytes -> bytes -> bytes -> bytes :=
+  | dir name edit -> (
+    let made := append_bytes dir "module.json";
+    match true with
+      | _ when same name "limit"     -> written dir "limits"    edit made
+      | _ when same name "apart"     -> written dir "apart"     edit made
+      | _ when same name "stretched" -> written dir "stretched" edit made
+      | _ when same name "crowded"   -> written dir "crowded"   edit made
+      | _ when same edit "-"         -> module_path dir name
+      | _ -> module_path dir name |> with_edit dir edit (text_path name)
+  )
+
+// `OLD => NEW` edits TEXT, the text of MODULE, and `in @f: OLD => NEW` what stands in it
+// from the function f on. `json OLD => NEW` edits the JSON of MODULE, for a mistake that no
+// text can hold. `\n` stands for a line break.
+let with_edit : bytes -> bytes -> bytes -> bytes -> bytes :=
+  | dir edit text module -> match starts_with edit "json " with
+    | true  -> (
+      let made := append_bytes dir "edited.json";
+      let _    := run dir (append_bytes dir "convert") module made 0;
+      slice edit 5 (size edit) |> edited_file made made
+    )
+    | false ->
+      edited_file text (append_bytes dir "edited.coda") edit |> wire_of dir "edited.cw"
+
+let edited_file : bytes -> bytes -> bytes -> bytes :=
+  | from to edit -> (
+    let _ := load from |> edited_text edit |> save to;
+    to
+  )
+
+let edited_text : bytes -> bytes -> bytes :=
+  | edit text -> (
+    let (old, new) := sides_of edit;
+    match starts_with old "in @" with
+      | false -> edited text (with_breaks old) (with_breaks new)
+      | true  -> (
+        let stop := find old 58 0;
+        let head := append_bytes (append_bytes "\n  " (slice old 3 stop)) "(";
+        let at   := place_of text head 0;
+        let line := slice old (stop + 2) (size old) |> with_breaks;
+        edited (slice text at (size text)) line (with_breaks new)
+          |> append_bytes (slice text 0 at)
+      )
+  )
+
+// Edit the program that module_as_program left in DIR.
+let edited_program : bytes -> bytes -> bytes -> bytes :=
+  | dir edit module -> with_edit dir edit (append_bytes dir "program.coda") module
+
+let with_breaks : bytes -> bytes :=
+  | text -> (
+    let made := alloc (size text);
+    slice made 0 (broken text made 0 0)
+  )
+
+// Copy the text from I on to K, and return the end of the copy.
+let broken : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | text made i k -> match size text - i with
+    | 0 -> k
+    | 1 -> letter_to made k (get (text, i))
+    | _ -> match stands_at text "\\n" i 0 with
+      | true  -> letter_to made k 10 |> broken text made (i + 2)
+      | false -> get (text, i) |> letter_to made k |> broken text made (i + 1)
+
+let letter_to : bytes -> u32 -> u32 -> u32 :=
+  | made k byte -> (
+    let _ := put (made, k, byte);
+    k + 1
+  )

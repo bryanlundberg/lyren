@@ -66,7 +66,7 @@ P=.work/release/coda+graph
 
 ## 課題　2 つの入力を入れ替える {#swap}
 
-[moves.json](https://github.com/ubugeeei-prod/lyren/blob/main/tests/compiler/coda/graph/modules/moves.json) の `swap` は，残りの回数と，1 と 2 の組を持ってループに入ります．値 4 と値 5 がこの組で，値 7 は回数を 1 減らした結果です．次のジャンプを読んで，1 周後と 2 周後に返す組を予想してください．
+[moves.json](https://github.com/ubugeeei-prod/lyren/blob/main/tests/compiler/coda/graph/modules/moves.coda) の `swap` は，残りの回数と，1 と 2 の組を持ってループに入ります．値 4 と値 5 がこの組で，値 7 は回数を 1 減らした結果です．次のジャンプを読んで，1 周後と 2 周後に返す組を予想してください．
 
 ```text
 ["jump",[1,7,5,4]]
@@ -75,7 +75,7 @@ P=.work/release/coda+graph
 [ループの実行](#run)で用意したツールで両方の予想を確かめます．
 
 ```text
-M=tests/compiler/coda/graph/modules/moves.json
+M=tests/compiler/coda/graph/modules/moves.coda
 { echo '100 swap 1'; cat "$M"; } | "$P/evaluate"
 { echo '100 swap 2'; cat "$M"; } | "$P/evaluate"
 ```

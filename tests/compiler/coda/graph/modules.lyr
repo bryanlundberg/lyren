@@ -4,27 +4,43 @@ let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
 let env.s0.mem.(alloc, bytes, get, put, size)
 
-// The path of a module, which is DIR/module.json unless it stays as it is.
-let module_file : bytes -> bytes -> bytes -> bytes :=
-  | dir name edit -> (
-    let made := append_bytes dir "module.json";
-    match true with
-      | _ when same name "limit"     -> written dir "limits"    edit made
-      | _ when same name "apart"     -> written dir "apart"     edit made
-      | _ when same name "stretched" -> written dir "stretched" edit made
-      | _ when same name "crowded"   -> written dir "crowded"   edit made
-      | _ when same edit "-"         -> module_path dir name
-      | _ -> (
-        let (old, new) := sides_of edit;
-        let _ := edited (module_path dir name |> load) old new |> save made;
-        made
-      )
+// Leave the module with a function `main` that does what the request asks for.
+let run_as_program : bytes -> bytes -> bytes -> bytes :=
+  | dir name request -> module_as_program dir (module_path dir name) request
+
+// `wrap` reads and writes the text of a module.
+let module_as_program : bytes -> bytes -> bytes -> bytes :=
+  | dir from request -> (
+    let command := command_of request;
+    let rest    := slice command (find command 32 0) (size command);
+    let text    := append_bytes dir "plain.coda";
+    let _       := run dir (append_bytes dir "dis") (ordered dir from) text 0;
+    let whole   := with_request dir (append_bytes "1" rest) text;
+    let program := append_bytes dir "program.coda";
+    let _       := run dir (append_bytes dir "wrap") whole program 0;
+    wire_of dir "program.cw" program
   )
 
 let sides_of : bytes -> (bytes, bytes) :=
   | edit -> (
     let arrow := place_of edit " => " 0;
     (slice edit 0 arrow, slice edit (arrow + 4) (size edit))
+  )
+
+// Assemble a text. `roomy` checks the module, and `loose` does not. So a wrong module gets
+// as far as the tool that has to refuse it.
+let wire_of : bytes -> bytes -> bytes -> bytes :=
+  | dir leaf text -> (
+    let module := append_bytes dir leaf;
+    let error  := append_bytes dir "stderr";
+    let pid := spawn (arg (append_bytes dir "roomy", no_args)) text module error false;
+    let _   := match wait_process pid with
+      | failed _   -> fail text
+      | signaled _ -> fail text
+      | exited n   -> match n with
+        | 0 -> 0
+        | _ -> run dir (append_bytes dir "loose") text module 0;
+    module
   )
 
 // The module that one of the programs here writes for a request.
@@ -36,40 +52,31 @@ let written : bytes -> bytes -> bytes -> bytes -> bytes :=
     made
   )
 
-// An example, a module made of rows, or a file of the graph suites.
+// A module made of rows, or one of a text here, which is assembled once. Only the reader of
+// JSON meets the unknown instruction of `unknown`.
 let module_path : bytes -> bytes -> bytes :=
   | dir name -> match true with
-    | _ when same name "sum"     -> "coda/examples/sum.json"
-    | _ when same name "poly"    -> "coda/examples/poly.json"
-    | _ when same name "save"    -> "coda/examples/save.json"
     | _ when same name "numbers" -> append_bytes dir "numbers.json"
     | _ when same name "wrong"   -> append_bytes dir "wrong.json"
     | _ when same name "far"     -> append_bytes dir "far.json"
-    | _                          -> static_module dir name
+    | _ when same name "unknown" -> graph_file "modules/unknown.json"
+    | _ -> (
+      let leaf := append_bytes "of." (append_bytes name ".cw");
+      let path := append_bytes dir leaf;
+      match is_there path with
+        | true  -> path
+        | false -> text_path name |> wire_of dir leaf
+    )
 
-let static_module : bytes -> bytes -> bytes :=
-  | dir name -> (
-    let leaf := append_bytes "modules/" name |> graph_file;
-    let text := append_bytes leaf ".coda";
-    match is_there text with
-      | false -> append_bytes leaf ".json"
-      | true  -> graph_copy dir text (append_bytes "graph-" name)
-  )
-
-// Cases run one at a time in a fresh directory per suite. Assemble an
-// unedited fixture once. The stand-ins in both.lyr need its Wire v1 copy
-// to exercise both readers. Edits and generated modules have other paths.
-let graph_copy : bytes -> bytes -> bytes -> bytes :=
-  | dir text name -> (
-    let wire := append_bytes dir (append_bytes name ".json");
-    match is_there wire with
-      | true  -> wire
-      | false -> (
-        let _ := match is_there (append_bytes dir "asm") with
-          | true  -> 0
-          | false -> build_graph dir "asm";
-        from_text dir text name
-      )
+// An example, or a file of the graph suites.
+let text_path : bytes -> bytes :=
+  | name -> (
+    let leaf := append_bytes name ".coda";
+    match true with
+      | _ when same name "sum"  -> append_bytes "coda/examples/" leaf
+      | _ when same name "poly" -> append_bytes "coda/examples/" leaf
+      | _ when same name "save" -> append_bytes "coda/examples/" leaf
+      | _                       -> append_bytes "modules/" leaf |> graph_file
   )
 
 let graph_file : bytes -> bytes :=
@@ -130,10 +137,20 @@ let behind : bytes -> u32 -> bytes :=
 // The tools that make a program of a run, see module_as_program.
 let build_wrap : bytes -> u32 :=
   | dir -> (
-    let _ := build_wide dir "tests/compiler/coda/machine/wrap.lyr" "wrap";
-    let _ := build_graph dir "convert";
-    let _ := build_graph dir "dis";
-    build_wide dir (graph_file "roomy.lyr") "roomy"
+    let _ := build_texts dir;
+    build_wide dir "tests/compiler/coda/machine/wrap.lyr" "wrap"
+  )
+
+// The tools that turn a module from one form into another, see wire_of and with_edit.
+let build_texts : bytes -> u32 :=
+  | dir -> (
+    let _     := build_graph dir "convert";
+    let _     := build_graph dir "dis";
+    let _     := build_wide dir (graph_file "roomy.lyr") "roomy";
+    let check := "owned_check.module b left";
+    let unit  := write_edited dir "roomy.lyr" check "left" "loose";
+    let _     := compile_wide dir unit "loose";
+    0
   )
 
 // A tool of coda/graph, whose last file is LEAF_main.lyr. The interpreter is too long for
@@ -231,71 +248,15 @@ let command_of : bytes -> bytes :=
       | _                          -> slice request 0 (stop - 1)
   )
 
-// Leave the module with a function `main` that does what the request asks for.
-let run_as_program : bytes -> bytes -> bytes -> bytes :=
-  | dir name request -> module_as_program dir (module_path dir name) request
-
-// `wrap` reads and writes the text of a module.
-let module_as_program : bytes -> bytes -> bytes -> bytes :=
-  | dir from request -> (
-    let command := command_of request;
-    let rest    := slice command (find command 32 0) (size command);
-    let text    := append_bytes dir "plain.coda";
-    let _       := run dir (append_bytes dir "dis") (ordered dir from) text 0;
-    let whole   := with_request dir (append_bytes "1" rest) text;
-    let program := append_bytes dir "program.coda";
-    let _       := run dir (append_bytes dir "wrap") whole program 0;
-    roomy_module dir "program.cw" program
-  )
-
-let roomy_module : bytes -> bytes -> bytes -> bytes :=
-  | dir leaf text -> (
-    let module := append_bytes dir leaf;
-    let _      := run dir (append_bytes dir "roomy") text module 0;
-    module
-  )
-
-// Edit the text of the program that module_as_program left in DIR. `json OLD => NEW` edits
-// its JSON, for a mistake that no text can hold.
-let edited_program : bytes -> bytes -> bytes -> bytes :=
-  | dir edit module -> match starts_with edit "json " with
-    | true  -> (
-      let path := append_bytes dir "program.json";
-      let _    := run dir (append_bytes dir "convert") module path 0;
-      slice edit 5 (size edit) |> edited_file path
+// The text of a module of Wire v2, or a module of JSON as it is.
+let readable : bytes -> bytes -> bytes :=
+  | dir path -> match first_byte path with
+    | 67 -> (
+      let text := append_bytes dir "answer.coda";
+      let _    := run dir (append_bytes dir "dis") path text 0;
+      text
     )
-    | false ->
-      edited_file (append_bytes dir "program.coda") edit |> roomy_module dir "program.cw"
-
-// `\n` stands for a line break on both sides of the edit.
-let edited_file : bytes -> bytes -> bytes :=
-  | path edit -> (
-    let (old, new) := sides_of edit;
-    let text := edited (load path) (with_breaks old) (with_breaks new);
-    let _    := save path text;
-    path
-  )
-
-let with_breaks : bytes -> bytes :=
-  | text -> (
-    let made := alloc (size text);
-    slice made 0 (broken text made 0 0)
-  )
-
-// Copy the text from I on to K, and return the end of the copy.
-let broken : bytes -> bytes -> u32 -> u32 -> u32 :=
-  | text made i k -> match size text - i with
-    | 0 -> k
-    | 1 -> letter_to made k (get (text, i))
-    | _ -> match stands_at text "\\n" i 0 with
-      | true  -> letter_to made k 10 |> broken text made (i + 2)
-      | false -> get (text, i) |> letter_to made k |> broken text made (i + 1)
-
-let letter_to : bytes -> u32 -> u32 -> u32 :=
-  | made k byte -> (
-    let _ := put (made, k, byte);
-    k + 1
-  )
+    | _  -> path
 
 let starts_with : bytes -> bytes -> bool :=
   | text words -> match size text < size words with

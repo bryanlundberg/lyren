@@ -18,11 +18,11 @@ pay_exact | effects | 100/40 pay 3 > ABC | return 3; spent 40
 ```
 
 The lines of [sends.txt](sends.txt) have this form as well. Their module
-[sends](modules/sends.json) uses `send` and `stop`, which the engine and the model of
+[sends](modules/sends.coda) uses `send` and `stop`, which the engine and the model of
 aarch64 do not have. So suite 51 asks only the interpreter, also after the passes and
 with halves, and [suite 69](../linux/README.md) starts them as programs.
 
-Those of [flat.txt](flat.txt) have it too, for the module [flat](modules/flat.json) with
+Those of [flat.txt](flat.txt) have it too, for the module [flat](modules/flat.coda) with
 `load16`, `load64`, `store16`, `store64`, `copy` and `fill`. The interpreter and the engine
 run them. Each run is also wrapped as a program for WASI, whose scratch page lies right behind
 the memory, so a range that leaves the memory has to trap there without the help of the
@@ -34,8 +34,8 @@ an end of the memory. The suite also builds it with a copy that overwrites bytes
 reads them, and it has to notice that.
 
 Those of [data.txt](data.txt) read the [start data](../../../../coda/graph/data.md) of
-[data](modules/data.json), [scattered](modules/scattered.coda) and
-[byte_sum](modules/byte_sum.json) and go all of these ways, too. The suite also gives
+[data](modules/data.coda), [scattered](modules/scattered.coda) and
+[byte_sum](modules/byte_sum.coda) and go all of these ways, too. The suite also gives
 the interpreter the longest segment that it can keep and one with a byte more. The
 programs for [Linux](../linux/README.md) and [macOS](../machine/README.md) have start
 data as well, and the one for a [board](../board/README.md) is refused.
@@ -87,19 +87,21 @@ writes the byte, but the flag changes from 1 to 0.
 order and every pair of them. The tables of refusals have lines for these forms as well.
 
 Those of [vectors.txt](vectors.txt) compute with
-[vectors](../../../../coda/graph/vectors.md), each operation in each shape that it has. The
-module [vectors](modules/vectors.json) and the results come from a program in Python that
-computes lane by lane with integers and with `struct` for the floats. They run in the
-interpreter, before and after the passes. The engine does not know the instructions, so the
-module has an export `every_row` that compares all of these results itself, and
+[vectors](../../../../coda/graph/vectors.md), each operation in each shape that it has:
+the [arithmetic](modules/vectors.coda), what gives or takes a [mask](modules/vector_masks.coda)
+and what works on [single lanes](modules/vector_lanes.coda). The modules and the results
+come from a program in Python that computes lane by lane with integers and with `struct`
+for the floats. They run in the interpreter, before and after the passes. The engine does
+not know the instructions, so the last module and [vector_rows](modules/vector_rows.coda)
+have an export `every_row` that compares these results itself, and
 [lane_tests.lyr](../../../../.x/lane_tests.lyr) runs it in Wasmtime. The same goes for
-[repaired_lanes](modules/repaired_lanes.json).
+[repaired_lanes](modules/repaired_lanes.coda).
 
 The lines `abreast_*` and `across_*` run loops before and after they
 [become vectors](../../../../coda/graph/vectors.md#loops-in-lanes). The old loops are here as well,
 since data.txt also goes to processors that have no floats.
 
-In [lane_traps](modules/lane_traps.json) the first round divides by zero in the
+In [lane_traps](modules/lane_traps.coda) the first round divides by zero in the
 body or takes a remainder by zero in the header. Neither result has a user.
 [passes.txt](passes.txt) requires `abreast` to keep both loops unchanged. For a
 memory of 65,536 pages, [lane_tests.lyr](../../../../.x/lane_tests.lyr) runs
@@ -113,7 +115,7 @@ way for a processor that has it. The other ones go the ways of floats.txt too, s
 has a feature.
 
 The lines `repair_*` of floats.txt show where a [NaN](../../../../coda/graph/vectors.md#one-nan)
-is put right. The module [repairs](modules/repairs.json) sends the NaN of an operation and one
+is put right. The module [repairs](modules/repairs.coda) sends the NaN of an operation and one
 with other bits to each kind of use, through blocks, a loop and a swap. The engine sets the
 sign of each NaN that it makes, so a missing repair changes the answer.
 
@@ -125,9 +127,9 @@ writes anything. All lowerers have a line in their tables of refusals.
 engine gives them the [module `host`](../../wasm/README.md#execution-in-the-reference-engine),
 whose functions give an input back or call the export `back`. A `*` in front of an export
 runs it twice in one instance, and the answer is that of the second run. The module
-[library](modules/library.json) holds the rules of an instance, [host](modules/host.json) the
-types of words, [host_floats](modules/host_floats.json) those of floats and
-[spans](modules/spans.json) both sides of the end of a range. The engine has no
+[library](modules/library.coda) holds the rules of an instance, [host](modules/host.coda) the
+types of words, [host_floats](modules/host_floats.coda) those of floats and
+[spans](modules/spans.coda) both sides of the end of a range. The engine has no
 host that goes on after a trap of an export, so no line shows that the call around it ends.
 
 [numbers.json](numbers.json) has 532 results of the operations. They come from Python,

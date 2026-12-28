@@ -8,9 +8,9 @@
 
 The suite builds the allocator and looks at the spots that it chooses. The
 modules are those of the [graph](../graph/modules/), and `sum` is
-the [example](../../../../coda/examples/sum.json). Two were written for this
-suite: [kept](../graph/modules/kept.json) has a loop whose two ways back
-give different inputs, and [full](../graph/modules/full.json) returns its
+the [example](../../../../coda/examples/sum.coda). Two were written for this
+suite: [kept](../graph/modules/kept.coda) has a loop whose two ways back
+give different inputs, and [full](../graph/modules/full.coda) returns its
 27 inputs in the opposite order.
 
 [spots.txt](spots.txt) states the spots of every value.
@@ -23,7 +23,7 @@ NAME | MODULE | ANSWER
 a value gets the register that it arrives in or goes to. Only `slots`,
 `lightest_stays`, `loops_weigh`, `exit_not_weighed` and `fresh_weights` use slots.
 
-In [weights_reset](../graph/modules/weights_reset.json), eight words live across
+In [weights_reset](../graph/modules/weights_reset.coda), eight words live across
 a call and seven registers can keep them. Each word has one definition and
 one use. Returning a word twice raises its weight from two to three. In `left`
 this saves value 0 and sends 1 to the stack. In `right` it saves 1 and sends 0
@@ -45,7 +45,7 @@ the system, hide one from the frame, and lose a need, a use or a wish.
 `semantics_spill` is a row of the
 [execution scenarios](../../../../coda/.x/tests/semantics.jsonl).
 
-In [hash](../graph/modules/hash.json), the two inputs of `rotate` occupy
+In [hash](../graph/modules/hash.coda), the two inputs of `rotate` occupy
 `x0` and `x1`. The first constant takes `x14`, the last free register.
 `last_free_unmarked` records its use at index zero in the frame table. The
 witness must report W3 at that constant even though it defines just one
@@ -53,16 +53,16 @@ value. The `even_spots_unmarked` case hides `x1` at spot 2, the last of
 the two inputs, while `x0` and `x14` still have their frame entries.
 The `inputs_together` case needs W2 for a collision between block inputs.
 
-The [sum example](../../../../coda/examples/sum.json) has no pairs. If
+The [sum example](../../../../coda/examples/sum.coda) has no pairs. If
 `no_block_inputs` skips the inputs, the jump at the end of block 0 cannot
 pass the argument on. If `no_results` skips the results of instructions,
 the jump at the end of block 3 cannot pass the two new sums back to the loop.
 
-In [kept](../graph/modules/kept.json), block 1 starts at value 3 and uses
+In [kept](../graph/modules/kept.coda), block 1 starts at value 3 and uses
 value 2. The last block starts at 6 and uses 5. Losing either boundary
 breaks the first instruction that reads the value. Following just one use
-misses the return in [entries](../graph/modules/entries.json). Following just
-one way into the join in [repeated](../graph/modules/repeated.json) loses
+misses the return in [entries](../graph/modules/entries.coda). Following just
+one way into the join in [repeated](../graph/modules/repeated.coda) loses
 what the other way must bring.
 
 In block 1 of `kept`, the addition reads value 2 for the last time in
@@ -70,14 +70,14 @@ the block. Block 3 can lead back to that addition. Ignoring the needs
 of successors frees its register too early, which the witness catches
 at the edge out of block 1.
 
-In [hash](../graph/modules/hash.json), `mix` uses its first input between
+In [hash](../graph/modules/hash.coda), `mix` uses its first input between
 two calls to `rotate`. Recording only the last call loses that input. In
 block 2 of `ways` in [through](../graph/modules/through.coda), the product
 immediately before the call must survive it. Starting the result range one
 value too early loses the product.
 
 The first call is recorded by form. The search for later calls asks
-`words.leaves`. In [referred_less](../graph/modules/referred_less.json),
+`words.leaves`. In [referred_less](../graph/modules/referred_less.coda),
 `shared` returns the result of its first indirect call after making another.
 Missing the second call loses that result.
 
@@ -233,7 +233,7 @@ is that of the interpreter, but without fuel. The lowerer makes
 [entries for C](../../../../coda/arch/aarch64/README.md#object-file) for the
 whole module before the model runs one export. A `check` in any function
 requires a budget that these entries do not provide. For example,
-`checks_swap` in [longer](../graph/modules/longer.json) branches to `trap`
+`checks_swap` in [longer](../graph/modules/longer.coda) branches to `trap`
 when either word is wrong.
 
 - All [runs of suite 51](../graph/runs.txt) that end with a result or a
@@ -283,9 +283,9 @@ stopped. It shows that a run notices the mistake.
 `words_refused` makes the [aarch64 lowerer](../../../../coda/arch/aarch64/lower.lyr)
 refuse a function when it skips the search for
 [words that hold floats](../../../../coda/machine/README.md#words-that-are-bits-of-floats).
-The first function of [calls](../graph/modules/calls.json) has only words.
+The first function of [calls](../graph/modules/calls.coda) has only words.
 With the usual lowerer, `pick -1` returns 11. The function `upper` in
-[bits_words](../graph/modules/bits_words.json) has a single float input.
+[bits_words](../graph/modules/bits_words.coda) has a single float input.
 `carried_upper` checks that the search runs even for that one float.
 
 The lines of [modes.txt](modes.txt) have the same form. Each makes the instruction that reads
@@ -356,7 +356,7 @@ line for the user is no answer.
 counts a unit. So the lowerer
 [compares each address](../../../../coda/arch/aarch64/outside.md).
 
-In [debts](../graph/modules/debts.json), `last` leaves 69 units for `many`.
+In [debts](../graph/modules/debts.coda), `last` leaves 69 units for `many`.
 The 69th check can trap, but the 70th must report exhaustion. Both lie
 beyond the 64 cached debts. In `reuse`, the first and last checks have
 the same debt and stand over 512 bytes apart. With the shortened reach
@@ -365,7 +365,7 @@ earlier code. A successful one reaches a call that runs out of units.
 In `spin` nothing in the loop ever spends another unit.
 
 [callee.lyr](callee.lyr) stands for the [functions of C](../linked/callee.c) that the module
-[symbols](../graph/modules/symbols.json) imports. It takes the inputs from the registers and
+[symbols](../graph/modules/symbols.coda) imports. It takes the inputs from the registers and
 the packed bytes of the stack where a compiler for macOS puts them, and leaves garbage above
 a narrow result. A call from the stack of the program instead of the first one stops the run.
 [depth.lyr](depth.lyr) remembers how far a program has tried the first stack. A step of more

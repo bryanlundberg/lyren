@@ -72,7 +72,7 @@ A check of a value goes if a check of the same value dominates it. `ranges` find
 but only as long as it has room for what it learns about a block.
 
 Two fields can also share a check. In
-[aligned_fields](../../tests/compiler/coda/graph/modules/aligned_fields.json),
+[aligned_fields](../../tests/compiler/coda/graph/modules/aligned_fields.coda),
 `16 * i + 18 < 64` implies `16 * i + 24 < 61` for unsigned words. Both addresses
 lie in the same group of 16 bytes, at offsets 2 and 8. The first check lets through
 groups 0 to 3, so the second address is at most 56. A limit of 56 would keep the

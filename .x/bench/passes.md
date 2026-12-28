@@ -12,7 +12,7 @@ with two low bits known to be zero, [fold](../../coda/graph/fold.lyr) now
 cancels the unsigned division by four and multiplication by four. The
 [rule](../../coda/rules/fold.lyr) is about the address alone. A load still
 needs the [same memory state](../../coda/graph/checks.md#what-a-load-knows).
-The [tests](../../tests/compiler/coda/graph/modules/field_words.json) include
+The [tests](../../tests/compiler/coda/graph/modules/field_words.coda) include
 a store one byte into a word, where rounding changes the address.
 
 On an M2 Max with macOS 26.6.2, take the input of `optimize` from

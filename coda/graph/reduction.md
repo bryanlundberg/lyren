@@ -37,6 +37,8 @@ Each turn checks p = start + i against a constant cap before the load at
 base + p. The loop has no store, call or charge. In the new loop, i never
 exceeds len. Advancing by four only when len - i is at least four preserves
 this invariant. The original loop handles the remaining zero to three bytes.
+Literals may stand anywhere in the body, since Wire v2 has one in front of
+each use, and they do not count as instructions of the shape.
 
 For a group, p < cap - 3 implies that all four relative offsets fit without
 wrapping. Otherwise at least one check fails before any further observable
@@ -141,7 +143,7 @@ literals below 4,096, also as shifts. The pass asks that nothing else reads `s`,
 `dead` can drop it. The new product uses the same literal as the scaled base. If the
 factors combine, the new literal also stands in front of the loop. After `dead` the
 sum and product thus cost two instructions even if the old literal was outside the
-loop. See [scaled_return](../../tests/compiler/coda/graph/modules/scaled_return.json).
+loop. See [scaled_return](../../tests/compiler/coda/graph/modules/scaled_return.coda).
 
 A literal around the sum goes the same way, as in `k + (base + i)`. The address of an element
 is such a sum if a program has its memory behind something else: k is the place of the memory

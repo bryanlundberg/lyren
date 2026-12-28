@@ -80,7 +80,7 @@ The upper half is 0 for sure behind an `extend_u`, a mask below 2^32 and a `shr_
 or more. The last two rows may have shifts by k or products and quotients, and the sum
 in either order. The code has to say k: a count that only the run knows leaves both
 halves as they are. Every condition has a
-[module](../../tests/compiler/coda/graph/modules/packed.json) that breaks it alone, and
+[module](../../tests/compiler/coda/graph/modules/packed.coda) that breaks it alone, and
 that stays as it is.
 
 ## Halves that a block gets
@@ -109,13 +109,13 @@ An edge that has the halves from elsewhere puts them together itself, as a rule 
 way into the loop. Without any edge that has the whole word nothing changes, since that
 would only move work. An input that failed once as a lower half is not tried with
 another upper half, so the search takes no longer than the edges and the instructions
-are many. The [functions](../../tests/compiler/coda/graph/modules/paired.json) of the
+are many. The [functions](../../tests/compiler/coda/graph/modules/paired.coda) of the
 suite show both orders, two words that change places, a switch with two edges to one
 block, and what stays as it is: crossed halves, halves of two words, one input for both,
 inputs of two blocks and those of the function itself.
 
 Two edges can give the same lower half but different upper halves.
-[The middle case](../../tests/compiler/coda/graph/modules/paired_prefix.json)
+[The middle case](../../tests/compiler/coda/graph/modules/paired_prefix.coda)
 is the only edge that gives both halves of one word. The default gives
 the same lower half. To keep both edges for this search, [inputs](inputs.lyr)
 records its shortcut separately. The shortcut table is free for the mates
@@ -141,7 +141,7 @@ block 1 (n v)                         block 1 (n f)
 
 Two operations go for each turn, and one `bits` stays if something still reads the word. An
 input that no edge gives from `bits` stays a word, since that would only move the work. The
-[functions](../../tests/compiler/coda/graph/modules/viewed.json) of the suite show both
+[functions](../../tests/compiler/coda/graph/modules/viewed.coda) of the suite show both
 widths, two floats that change places, a NaN with other bits and what stays as it is.
 
 ## Literals

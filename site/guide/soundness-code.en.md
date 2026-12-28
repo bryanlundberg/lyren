@@ -66,7 +66,7 @@ For [other corpora](https://github.com/ubugeeei-prod/lyren/blob/main/tests/compi
 
 Look separately at Coda's [loads pass](https://github.com/ubugeeei-prod/lyren/blob/main/coda/graph/loads.lyr). Within one basic block it remembers an address, access width and value. A matching earlier access establishes that the same bytes fit in fixed memory. A call can change memory, so it clears the facts. A store discards earlier facts even when the address has a different name.
 
-In [alias_clobber](https://github.com/ubugeeei-prod/lyren/blob/main/tests/compiler/coda/graph/modules/loads.json#L20-L22), store 11 at address 0, store 22 at a second address, then read a word at 0. The [action cases](https://github.com/ubugeeei-prod/lyren/blob/main/tests/compiler/coda/graph/actions.txt#L192-L198) expect 22 when the second address is 0 and 11 when it is 4. The [expected rewrite](https://github.com/ubugeeei-prod/lyren/blob/main/tests/compiler/coda/graph/modules/loads_after.json#L20-L22) keeps the load. Replacing it with 11 would pass the disjoint case alone.
+In [alias_clobber](https://github.com/ubugeeei-prod/lyren/blob/main/tests/compiler/coda/graph/modules/loads.coda#L20-L22), store 11 at address 0, store 22 at a second address, then read a word at 0. The [action cases](https://github.com/ubugeeei-prod/lyren/blob/main/tests/compiler/coda/graph/actions.txt#L192-L198) expect 22 when the second address is 0 and 11 when it is 4. The [expected rewrite](https://github.com/ubugeeei-prod/lyren/blob/main/tests/compiler/coda/graph/modules/loads_after.coda#L20-L22) keeps the load. Replacing it with 11 would pass the disjoint case alone.
 
 ## Check the rewrite and its behavior {#evidence}
 
@@ -78,6 +78,6 @@ In [A compiler with a proof](/learn/ex-compiler/#kernel), check a theorem about 
 
 ## Exercise — one address, two widths {#exercise}
 
-In [narrow_to_wide](https://github.com/ubugeeei-prod/lyren/blob/main/tests/compiler/coda/graph/modules/loads.json#L32-L34), a byte load and a four-byte load start at the same address in a 65536-byte memory. If the first succeeds at 65535, may the optimizer assume the second succeeds? What is the last start where both fit?
+In [narrow_to_wide](https://github.com/ubugeeei-prod/lyren/blob/main/tests/compiler/coda/graph/modules/loads.coda#L32-L34), a byte load and a four-byte load start at the same address in a 65536-byte memory. If the first succeeds at 65535, may the optimizer assume the second succeeds? What is the last start where both fit?
 
 The byte consumes the last available position. The word would also need positions 65536 through 65538, so the [expected outcome](https://github.com/ubugeeei-prod/lyren/blob/main/tests/compiler/coda/graph/actions.txt#L195-L198) is a trap. Both fit at 65532. Even there, one byte tells us nothing about the other three. A proof of access and a proof of equal values answer different questions. Continue with [The trusted kernel](/learn/soundness-kernel/) to see which judgments get checked again.

@@ -249,7 +249,7 @@ two into one would run the lowerer out of slots. [threads.wrong.txt](threads.wro
 has mistakes in the lowerer, in the form of [wrong_programs.txt](../coda/machine/README.md#programs). Each has to
 end as its line says. Their programs get the locks of [spoiling.c](spoiling.c), which change
 every register that they may, since those of macOS leave floats and vectors alone. `hum` and
-`summed` of [crews](../coda/graph/modules/crews.json) run with these locks too: they hold a float
+`summed` of [crews](../coda/graph/modules/crews.coda) run with these locks too: they hold a float
 and a vector over a `write` and over a `join`. A lowerer that leaves one in its register over a
 `join` refuses its own code, so that mistake has no line in the table.
 
@@ -267,7 +267,7 @@ The other checks are scripts, since the order of the threads or the time matters
 - With [refusing.c](refusing.c) the system refuses memory, the guard page or the thread. Then a
   `spawn` gives 0 and a later one works again. If it refuses the attributes for new threads or
   their size, or if a join fails, the run ends with status 1.
-- In [foreign_threads.json](foreign_threads.json) two threads are in a function of C that takes 20
+- In [foreign_threads.coda](foreign_threads.coda) two threads are in a function of C that takes 20
   MiB of its stack, and a third one looks at the arguments of the process.
 - A module with [`wait` and `wake`](../../../coda/graph/threads.md#sleep) gets no program.
 - The [example](../../../coda/examples/crew.json) adds 16,000,000 numbers with one thread, two, four and

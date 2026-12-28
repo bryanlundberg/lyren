@@ -60,12 +60,11 @@ let build_draw : place -> u32 :=
     direct_program at (literal "draw") (compile_filter tools "draw" paths)
   )
 
-// `convert` gives Wire v2 of a module that a test has in JSON, since the boot reads
-// nothing else. The others make a program of a run, see with_main.
+// `convert` gives Wire v2 of a module that a program writes in JSON, since the boot reads
+// nothing else. The others make a module of a text, see assembled and with_main.
 let build_filters : place -> u32 :=
   | at -> (
     let _ := build_filter at "convert" "coda/graph/convert_main.lyr";
-    let _ := build_filter at "dis"     "coda/graph/dis_main.lyr";
     let _ := build_filter at "asm"     "coda/graph/asm_main.lyr";
     build_filter at "wrap" "tests/compiler/coda/machine/wrap.lyr"
   )
@@ -402,12 +401,21 @@ let made_here : place -> bytes -> u32 -> step :=
 let check_references : place -> u32 :=
   | at -> (
     let place (coda := coda, ..) := at;
-    let module := literal "tests/compiler/coda/graph/modules/called.json" |> file
-      |> in_wire at;
-    let _ := calls_agree at module;
+    let module := assembled at "called";
+    let _      := calls_agree at module;
     match through_all coda "called" module with
       | given better           -> calls_agree at better
       | refused (program, why) -> refuses_calls program why
+  )
+
+// A module of the graph suites, and its text.
+let assembled : place -> bytes -> u32 :=
+  | at name -> graph_text name |> filtered at "asm"
+
+let graph_text : bytes -> u32 :=
+  | name -> (
+    let folder := literal "tests/compiler/coda/graph/modules/";
+    cat folder (literal name) (literal ".coda") |> file
   )
 
 let refuses_calls : bytes -> u32 -> u32 :=
@@ -432,11 +440,10 @@ let calls_agree : place -> u32 -> u32 :=
 let check_atomics : place -> u32 :=
   | at -> (
     let place (coda := coda, kind := kind, ..) := at;
-    let source := literal "tests/compiler/coda/graph/modules/together.json" |> file;
     match kind with
       | linux -> 0
       | mac (_, _) -> (
-        let module := in_wire at source;
+        let module := assembled at "together";
         let _      := forks_agree at module;
         match through_all coda "together" module with
           | given better           -> forks_agree at better
@@ -515,8 +522,8 @@ let link_one : place -> allowance -> u32 -> u32 :=
       | true  -> slice row (arrow + 2) (second - 1)
       | false -> 0;
     let source := match stack with
-      | unlimited -> literal "tests/compiler/coda/graph/modules/symbols.json" |> file
-      | limited   -> literal "tests/compiler/coda/graph/modules/stacks.json"  |> file;
+      | unlimited -> graph_text "symbols"
+      | limited   -> graph_text "stacks";
     let module := with_main at command source;
     let end    := slice row (second + 2) (length row);
     match object_of coda module with
@@ -535,9 +542,8 @@ let link_one : place -> allowance -> u32 -> u32 :=
 
 // Give the module a `main` that does what the command asks for.
 let with_main : place -> u32 -> u32 -> u32 :=
-  | at command module ->
-    filtered at "dis" module |> cat command (lf 0) |> filtered at "wrap"
-      |> filtered at "asm"
+  | at command text ->
+    cat command (lf 0) text |> filtered at "wrap" |> filtered at "asm"
 
 let next_bar : bytes -> u32 -> u32 :=
   | b i -> match get (b, i) with
@@ -597,9 +603,8 @@ let check_exports : place -> u32 :=
         let files  := literal "coda/targets/exports.files";
         let image  := compile_filter tools "exports" files;
         let lower  := direct_program at (literal "exports") image;
-        let module := literal "tests/compiler/coda/graph/modules/restored.json" |> file;
         let object := under work "restored.o";
-        let _      := run_filter lower module |> save object;
+        let _      := assembled at "restored" |> run_filter lower |> save object;
         let caller := literal "tests/compiler/coda/linked/caller.c\t";
         let exe    := under work "restored";
         let ends   := cat object (literal "\t-o\t") exe;
@@ -615,11 +620,10 @@ let check_exports : place -> u32 :=
 // reuses one frame across tail calls.
 let check_stack : place -> u32 :=
   | at -> (
-    let wide   := literal "tests/compiler/coda/graph/modules/wide.json"   |> file;
-    let nested := literal "tests/compiler/coda/graph/modules/nested.json" |> file;
-    let _      := stack_ends at wide "wide_ok"   "1 most 300000" 0;
-    let _      := stack_ends at wide "wide_trap" "1 most 300001" 1;
-    stack_ends at nested "nested_tail" "1 spins 3000000" 0
+    let wide := graph_text "wide";
+    let _    := stack_ends at wide "wide_ok"   "1 most 300000" 0;
+    let _    := stack_ends at wide "wide_trap" "1 most 300001" 1;
+    stack_ends at (graph_text "nested") "nested_tail" "1 spins 3000000" 0
   )
 
 let stack_ends : place -> u32 -> bytes -> bytes -> u32 -> u32 :=

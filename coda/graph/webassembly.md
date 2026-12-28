@@ -92,9 +92,9 @@ and some modules of the tests, in bytes:
 | Physics in the plane | 58,982 | 30,430 |
 | Physics in space | 96,830 | 56,815 |
 | [sum](../examples/sum.json) | 84 | 74 |
-| [hash](../../tests/compiler/coda/graph/modules/hash.json) | 219 | 150 |
-| [calls](../../tests/compiler/coda/graph/modules/calls.json) | 307 | 257 |
-| [floats](../../tests/compiler/coda/graph/modules/floats.json) | 2,107 | 1,774 |
+| [hash](../../tests/compiler/coda/graph/modules/hash.coda) | 219 | 150 |
+| [calls](../../tests/compiler/coda/graph/modules/calls.coda) | 307 | 257 |
+| [floats](../../tests/compiler/coda/graph/modules/floats.coda) | 2,107 | 1,774 |
 
 Before, all values but [literals](wire.md#constants-in-webassembly) had a local. The first two
 also ask for [no room](frames.md#room-that-surely-is-there) any more, which is a tenth of their

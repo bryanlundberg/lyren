@@ -176,8 +176,8 @@ to for the calls of `r74`. The module `r160` exceeds the budget before any pass 
 `check_floats` runs the reference rows of
 [floats](../../../coda/graph/floats.md) as programs of this machine, since no filter has
 floats. `check_references` does the same for [references](../../../coda/graph/references.md)
-with [one module](../../../tests/compiler/coda/graph/modules/called.json). On a Mac
-`check_atomics` runs [another one](../../../tests/compiler/coda/graph/modules/together.json),
+with [one module](../../../tests/compiler/coda/graph/modules/called.coda). On a Mac
+`check_atomics` runs [another one](../../../tests/compiler/coda/graph/modules/together.coda),
 whose two processes change the same words with
 [atomic forms](../../../coda/graph/atomics.md#on-a-processor).
 

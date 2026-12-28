@@ -66,7 +66,7 @@ If you instead see `P4` after reformatting the file, check field order. Wire v1 
 
 ## Exercise — swap two inputs {#swap}
 
-In [moves.json](https://github.com/ubugeeei-prod/lyren/blob/main/tests/compiler/coda/graph/modules/moves.json), the function `swap` starts its loop with a count and the pair 1 and 2. Values 4 and 5 hold the pair. Value 7 is the decremented count. Predict the two results after one round and after two by reading the jump.
+In [moves.json](https://github.com/ubugeeei-prod/lyren/blob/main/tests/compiler/coda/graph/modules/moves.coda), the function `swap` starts its loop with a count and the pair 1 and 2. Values 4 and 5 hold the pair. Value 7 is the decremented count. Predict the two results after one round and after two by reading the jump.
 
 ```text
 ["jump",[1,7,5,4]]
@@ -75,7 +75,7 @@ In [moves.json](https://github.com/ubugeeei-prod/lyren/blob/main/tests/compiler/
 Using the tools from [the loop example](#run), check both predictions.
 
 ```text
-M=tests/compiler/coda/graph/modules/moves.json
+M=tests/compiler/coda/graph/modules/moves.coda
 { echo '100 swap 1'; cat "$M"; } | "$P/evaluate"
 { echo '100 swap 2'; cat "$M"; } | "$P/evaluate"
 ```

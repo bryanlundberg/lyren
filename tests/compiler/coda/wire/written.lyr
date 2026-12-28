@@ -1,27 +1,22 @@
 // Suite 86 holds the writer of Wire v2 to what the graph says. Each module of the graph
-// suites goes through both formats. The lines of written.txt are
-// `NAME | RESULT`, where RESULT says what comes back:
+// suites and of the examples is a text, and `dis` has to print the same text for what `asm`
+// makes of it. This module also goes to Wire v1 and back.
+//
+// The examples still have a file of Wire v1. The lines of written.txt are `NAME | RESULT`,
+// where RESULT says what comes back from it:
 //
 //   file             the bytes of the file
-//   text             the text that `write` prints. The file has another layout.
-//   moved            that text with each literal in front of its use, since Wire v2 has
-//                    them only as operands. moved.lyr does this without the graph.
-//   moved 0 2 1      the same with the blocks in this order. In Wire v2 a block stands
-//                    behind those that dominate it. Each function has an order behind `; `,
-//                    and those behind the last keep theirs.
-//   ! REFUSAL        nothing, and `convert` says why
-//   coda             the file is NAME.coda, a text of Wire v2. The module that `coda_asm`
-//                    makes of it goes to Wire v1 and back. Suite 2 has its text.
+//   moved            the text that `write` prints with each literal in front of its use,
+//                    since Wire v2 has them only as operands. moved.lyr does this without
+//                    the graph.
 //
-// A result is the first of these that holds. The module of Wire v2 also has to be valid,
-// the same after a second round and after `write`, and the passes and `narrow` have to make
-// the same of it as of the text.
+// Each module of Wire v2 has to be valid, the same after a second round and after `write`,
+// and the passes and `narrow` have to make the same of it as of the text of Wire v1.
 //
 // The lines of kept.txt are `NAME | MODULE | EDITS | WITHOUT`. A module of builder.lyr that
 // goes to Wire v1 and back has to have the same bytes, with the edits WITHOUT too for what
 // the graph does not keep. Those of most.txt are `NAME | WRITER | REQUEST | RESULT` for
-// modules that reach a limit. The runs of the graph suites have to give their answers from
-// modules of Wire v2.
+// modules that reach a limit.
 let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
 let env.s0.mem.(alloc, bytes, get, size)
@@ -37,15 +32,14 @@ let main : u32 -> u32 :=
     let _     := in_child dir "every file has a line" listed;
     let files := every_line dir (own_file "written.txt") returned;
     let _     := report files " files went to Wire v2 and back\n";
+    let _     := in_child dir "every text" gathered;
+    let texts := every_line dir (append_bytes dir "texts") reprinted;
+    let _     := report texts " texts came back from Wire v2\n";
     let _     := in_child dir "vector" stated;
     let kept  := every_line dir (own_file "kept.txt") round_made;
     let _     := report kept " modules of Wire v2 came back from Wire v1\n";
     let most  := every_line dir (own_file "most.txt") limited;
     let _     := report most " modules near a limit got their answers\n";
-    let words := "runs flat data floats references atomics actions sends threads ";
-    let names := append_bytes words "vectors features";
-    let runs  := with_runs dir names;
-    let _     := report runs " runs got the same answers from Wire v2\n";
     let _     := in_child dir "unordered blocks"   unordered;
     let _     := in_child dir "unsorted constants" unsorted;
     let _     := in_child dir "a refusal without a request" alone;
@@ -57,10 +51,11 @@ let task := (
   | at_limit
   | listed
   | returned
+  | gathered
+  | reprinted
   | stated
   | round_made
   | limited
-  | evaluated
   | unordered
   | unsorted
   | alone
@@ -72,19 +67,17 @@ let answer_line : bytes -> bytes -> task -> u32 :=
     | at_limit   -> sink_line dir line
     | listed     -> all_listed dir
     | returned   -> file_line dir line
+    | gathered   -> gather_texts dir
+    | reprinted  -> text_line dir line
     | stated     -> makes_vector dir
     | round_made -> kept_line dir line
     | limited    -> limit_line dir line
-    | evaluated  -> run_line dir line
-    | unordered -> (
-      let old := "match needs_none b n with";
-      notices dir old "match true with" "byte_sum_grouped"
-    )
-    | unsorted  -> (
+    | unordered  -> notices dir "match needs_none b n with" "match true with"
+    | unsorted -> (
       let old := "wire_order.sort b wire_order.of_constants order count";
-      notices dir old "0" "byte_sum_grouped"
+      notices dir old "0"
     )
-    | alone     -> refused_alone dir
+    | alone    -> refused_alone dir
 
 let build_tools : bytes -> u32 :=
   | dir -> (
@@ -96,12 +89,10 @@ let build_tools : bytes -> u32 :=
     let _ := build_writer dir "limits";
     let _ := build_graph  dir "convert";
     let _ := build_graph  dir "asm";
+    let _ := build_graph  dir "dis";
     let _ := build_graph  dir "check";
-    let _ := build_graph  dir "run";
     let _ := build_graph  dir "halves";
-    let _ := build_graph  dir "optimize";
-    let _ := build_rows dir;
-    modules_of_numbers dir
+    build_graph dir "optimize"
   )
 
 let sink_line : bytes -> bytes -> u32 :=
@@ -117,82 +108,62 @@ let sink_line : bytes -> bytes -> u32 :=
 let literal_files : u32 -> bytes :=
   | _ -> own_file "literals.lyr" |> append_bytes (graph_file "output.lyr ")
 
-// A new module of the graph suites or of the examples needs a line in written.txt.
+// A new example of Wire v1 needs a line in written.txt.
 let all_listed : bytes -> u32 :=
   | dir -> (
-    let lines := own_file "written.txt" |> load |> append_bytes "\n";
-    let _     := folder_listed dir lines (graph_file "modules") "\n";
-    folder_listed dir lines "coda/examples" "\nexamples/"
-  )
-
-let folder_listed : bytes -> bytes -> bytes -> bytes -> u32 :=
-  | dir lines folder front -> (
     let names := append_bytes dir "names";
-    let error := append_bytes dir "stderr";
-    let empty := own_file "written.txt";
-    let ls    := spawn (arg ("/bin/ls", arg (folder, no_args))) empty names error false;
-    let _     := expect_exit ls 0 "ls";
-    names_listed lines (load names) front 0
+    let _     := arg ("coda/examples", named "*.json") |> found_in dir names;
+    let lines := own_file "written.txt" |> load |> append_bytes "\n";
+    names_listed lines (load names) 0
   )
 
-// Other files are no modules, and neither is `unknown`, which has an instruction that no
-// reader knows.
-let names_listed : bytes -> bytes -> bytes -> u32 -> u32 :=
-  | lines names front at -> match at with
+let gather_texts : bytes -> u32 :=
+  | dir -> (
+    let folders := arg (graph_file "modules", arg ("coda/examples", named "*.coda"));
+    found_in dir (append_bytes dir "texts") folders
+  )
+
+let named : bytes -> argv :=
+  | pattern -> arg ("-name", arg (pattern, no_args))
+
+// Write the paths of the files that `find` finds with these words.
+let found_in : bytes -> bytes -> argv -> u32 :=
+  | dir names words -> (
+    let error := append_bytes dir "stderr";
+    let args  := arg ("/usr/bin/env", arg ("find", words));
+    let find  := spawn args "/dev/null" names error false;
+    expect_exit find 0 "find"
+  )
+
+// The name of a line has neither the `coda/` in front nor the ending.
+let names_listed : bytes -> bytes -> u32 -> u32 :=
+  | lines names at -> match at with
     | _ when at = size names -> 0
     | _ -> (
       let stop := find names 10 at;
-      let name := slice names at stop;
-      let _    := match is_module name with
-        | false -> 0
-        | true  -> (
-          let stem := slice name 0 (find name 46 0) |> append_bytes front;
-          place_of lines (append_bytes stem " |") 0
-        );
-      names_listed lines names front (stop + 1)
-    )
-
-let is_module : bytes -> bool :=
-  | name -> match same name "unknown.json" with
-    | true  -> false
-    | false -> (
-      let ending := slice name (find name 46 0) (size name);
-      match same ending ".json" with
-        | true  -> true
-        | false -> same ending ".coda"
+      let name := slice names (at + 5) (stop - 5) |> append_bytes "\n";
+      let _    := place_of lines (append_bytes name " |") 0;
+      names_listed lines names (stop + 1)
     )
 
 let file_line : bytes -> bytes -> u32 :=
   | dir line -> (
-    let file   := part line 0 |> fixture;
-    let result := part line 1;
-    let tool   := append_bytes dir "convert";
-    match true with
-      | _ when get (result, 0) = 33 ->
-        slice result 2 (size result) |> lines_of |> observe_file dir tool file 1
-      | _ when same result "coda"   -> part line 0 |> text_comes_back dir
-      | _ -> (
-        let second := result_of dir "convert" file   "second";
-        let back   := result_of dir "convert" second "back";
-        let _      := comes_back dir result file back;
-        let _      := stays dir second back;
-        same_passes dir second back
-      )
-  )
-
-let text_comes_back : bytes -> bytes -> u32 :=
-  | dir name -> (
-    let text   := append_bytes "modules/" (append_bytes name ".coda") |> graph_file;
-    let second := result_of dir "asm" text (binary_name name);
+    let file   := append_bytes "coda/" (append_bytes (part line 0) ".json");
+    let second := result_of dir "convert" file   "second";
     let back   := result_of dir "convert" second "back";
+    let _      := comes_back dir (part line 1) file back;
     let _      := stays dir second back;
     same_passes dir second back
   )
 
-let fixture : bytes -> bytes :=
-  | name -> match find name 47 0 = size name with
-    | true  -> append_bytes "modules/" (append_bytes name ".json") |> graph_file
-    | false -> append_bytes "coda/" (append_bytes name ".json")
+let text_line : bytes -> bytes -> u32 :=
+  | dir text -> (
+    let second := result_of dir "asm" text "second";
+    let _      := result_of dir "dis" second "text" |> identical text;
+    let back   := result_of dir "convert" second "back";
+    let _      := stays dir second back;
+    same_passes dir second back
+  )
 
 // The path of what a tool writes for an input.
 let result_of : bytes -> bytes -> bytes -> bytes -> bytes :=
@@ -206,20 +177,11 @@ let comes_back : bytes -> bytes -> bytes -> bytes -> u32 :=
   | dir result file back -> match same result "file" with
     | true  -> identical file back
     | false -> (
+      let _    := require (same result "moved") result;
       let _    := differs file back "the file itself comes back";
       let text := result_of dir "optimize" (with_request dir "write" file) "text";
-      match same result "text" with
-        | true  -> identical text back
-        | false -> (
-          let _       := differs text back "the text itself comes back";
-          let line    := find result 32 0;
-          let _       := require (same (slice result 0 line) "moved") result;
-          let request := match line with
-            | _ when line = size result -> alloc 0
-            | _                         -> slice result (line + 1) (size result);
-          let wanted := result_of dir "moved" (with_request dir request text) "wanted";
-          identical wanted back
-        )
+      let _    := differs text back "the text itself comes back";
+      result_of dir "moved" (with_request dir "" text) "wanted" |> identical back
     )
 
 let differs : bytes -> bytes -> bytes -> u32 :=
@@ -352,69 +314,15 @@ let refused_alone : bytes -> u32 :=
       |> observe_file dir (append_bytes dir "optimize") input 1
   )
 
-// Return how many lines of the tables with these names say what the module returns.
-let with_runs : bytes -> bytes -> u32 :=
-  | dir names -> (
-    let stop  := find names 32 0;
-    let lines := append_bytes (slice names 0 stop) ".txt" |> graph_file |> load;
-    let count := runs_from dir lines 0 0;
-    match size names - stop with
-      | 0 -> count
-      | _ -> count + with_runs dir (slice names (stop + 1) (size names))
-  )
-
-let runs_from : bytes -> bytes -> u32 -> u32 -> u32 :=
-  | dir lines at count -> match at with
-    | _ when at = size lines -> count
-    | _ -> (
-      let stop := find lines 10 at;
-      let line := slice lines at stop;
-      match is_kept line with
-        | false -> runs_from dir lines (stop + 1) count
-        | true  -> (
-          let _ := in_child dir line evaluated;
-          runs_from dir lines (stop + 1) (count + 1)
-        )
-    )
-
-// Only a literal of Wire v1 is an instruction. So a run of Wire v2 costs less, and where
-// two threads race they take other turns. An answer about the budget or about such a race
-// does not hold.
-let is_kept : bytes -> bool :=
-  | line -> match same (part line 0) "thread_send_store" with
-    | true  -> false
-    | false -> (
-      let answer := part line 3;
-      match get (answer, 0) with
-        | 114 -> find answer 59 0 = size answer
-        | 115 -> find answer 59 0 = size answer
-        | 116 -> find answer 59 0 = size answer
-        | _   -> false
-    )
-
-// Keep the bytes checked by text_comes_back for every run of this fixture.
-let binary_name : bytes -> bytes :=
-  | name -> append_bytes "graph-" (append_bytes name ".cw")
-
-let run_line : bytes -> bytes -> u32 :=
-  | dir line -> (
-    let request := part line 2;
-    let name    := part line 1;
-    let binary  := append_bytes dir (binary_name name);
-    let second  := match is_there binary with
-      | true  -> binary
-      | false -> result_of dir "convert" (module_path dir name) "second";
-    let input := with_request dir request second;
-    output_of request (part line 3)
-      |> observe_file dir (append_bytes dir "run") input 0
-  )
-
-// The reader has to refuse what a writer with this mistake makes of a module.
-let notices : bytes -> bytes -> bytes -> bytes -> u32 :=
-  | dir old new name -> (
-    let unit   := write_edited dir "convert.lyr" old new "wrong";
+// The reader has to refuse what a writer with this mistake makes of a module. The pass puts
+// a new block behind one that it dominates.
+let notices : bytes -> bytes -> bytes -> u32 :=
+  | dir old new -> (
+    let unit   := write_edited dir "optimize.lyr" old new "wrong";
     let _      := compile_wide dir unit "wrong";
-    let second := result_of dir "wrong" (fixture name) "second";
+    let module := result_of dir "asm" (text_path "byte_sum") "right";
+    let input  := with_request dir "write hoist" module;
+    let second := result_of dir "wrong" input "second";
     let status := status_of dir (append_bytes dir "check") second "found";
     require (status = 1) "a wrong writer was not noticed"
   )

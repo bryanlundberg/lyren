@@ -27,7 +27,7 @@ a line, which starts with `NAME | WORLD | MODULE | EDIT`:
 
 ## What stays
 
-[shown.json](../graph/modules/shown.json) has something of everything: seven exports,
+[shown.json](../graph/modules/shown.coda) has something of everything: seven exports,
 functions that call each other and that nobody calls, imports of a host and of Linux,
 start data, a reference and an atomic form. Each world takes a part of it. The modules
 `shown_sums`, `shown_peek`, `shown_chosen` and `shown_step` were reduced by hand to what

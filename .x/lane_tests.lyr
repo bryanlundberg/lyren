@@ -8,15 +8,24 @@ let assemble_fixtures : u32 -> u32 :=
   | dir -> (
     let _     := command dir (lyr "build\t//coda/graph:coda_asm\t--profile\trelease");
     let _     := command dir (lyr "build\t//coda/graph:coda_dis\t--profile\trelease");
-    let poly  := join dir (literal ".x/wasi/poly.coda");
+    let poly  := join dir (literal "coda/examples/poly.coda");
     let wrong := join dir (literal "wrong.coda");
     let _     := save wrong (file poly);
     let _     := edit_file wrong "%0 \xc3\x97 %0" "%0 + %0";
+    let full  := join dir (literal "full.coda");
+    let _     := graph_text dir "abreast" |> file |> save full;
+    let _     := edit_file full "\n  memory 1\n" "\n  memory 65536\n";
     let _     := assemble dir poly  "poly.cw";
     let _     := assemble dir wrong "wrong.cw";
+    let _     := assemble dir full  "full.cw";
     let _ := assemble dir (join dir (literal ".x/wasi/isolated.coda")) "isolated.cw";
-    let _ := assemble dir (join dir (literal ".x/wasi/full.coda"))     "full.cw";
     command dir (literal "sha256sum\t-c\t.x/wasi/inputs.sha256")
+  )
+
+let graph_text : u32 -> bytes -> u32 :=
+  | dir name -> (
+    let folder := literal "tests/compiler/coda/graph/modules/";
+    cat folder (literal name) (literal ".coda") |> join dir
   )
 
 let assemble : u32 -> u32 -> bytes -> u32 :=
@@ -43,20 +52,28 @@ let wire_tool : u32 -> bytes -> u32 -> u32 :=
 // Each module compares its own results with those that they should be.
 let vector_suite : u32 -> u32 :=
   | dir -> (
-    let _ := vector_module dir "tests/compiler/coda/graph/modules/vectors.json";
-    let _ := vector_module dir "tests/compiler/coda/graph/modules/repaired_lanes.json";
+    let _ := vector_module dir "vector_rows";
+    let _ := vector_module dir "vector_lanes";
+    let _ := vector_module dir "repaired_lanes";
     wrapping_stores dir
   )
 
 let vector_module : u32 -> bytes -> u32 :=
   | dir name -> (
-    let input  := join dir (literal name);
+    let input  := graph_module dir name;
     let status := capture_in (literal ".work/release/coda+graph/compile") input dir;
     let _      := ensure (status = 0) "Vector compilation failed.\n";
     let _      := save (join dir (literal "vectors.wasm")) (stream 1);
     let prefix := literal "wasmtime\trun\t-C\tcache=n\t--invoke\tevery_row\t";
     let answer := command dir (append prefix (literal "vectors.wasm"));
     ensure (is answer "0\n") "A vector instruction disagrees.\n"
+  )
+
+// The path of a module of the graph suites, assembled for the next tool.
+let graph_module : u32 -> bytes -> u32 :=
+  | dir name -> (
+    let _ := assemble dir (graph_text dir name) "graph.cw";
+    join dir (literal "graph.cw")
   )
 
 // The interpreter cannot hold 65,536 pages. In Wasmtime, clear writes the

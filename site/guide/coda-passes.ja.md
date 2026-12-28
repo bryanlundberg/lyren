@@ -4,7 +4,7 @@ Coda の最適化パスを 2 つ取り上げます．1 つ目はゼロとの比�
 
 ## 元の分岐を読む {#branch}
 
-最適化パスはモジュールを調べ，その一部を書き換えます．まず [turned.json](https://github.com/ubugeeei-prod/lyren/blob/main/tests/compiler/coda/graph/modules/turned.json) の `is_zero` を読みます．分岐に並ぶ数字の読み方は [Coda の中間表現](/ja/learn/coda/)のループで確認できます．次が入口のブロックです．
+最適化パスはモジュールを調べ，その一部を書き換えます．まず [turned.json](https://github.com/ubugeeei-prod/lyren/blob/main/tests/compiler/coda/graph/modules/turned.coda) の `is_zero` を読みます．分岐に並ぶ数字の読み方は [Coda の中間表現](/ja/learn/coda/)のループで確認できます．次が入口のブロックです．
 
 ```text
 {"args":["i32"],"body":[["const","i32",0],["eq",0,1]],"end":["switch",2,[[0,1,0]],[2]]}
@@ -16,7 +16,7 @@ Coda の最適化パスを 2 つ取り上げます．1 つ目はゼロとの比�
 
 ## 比較を分岐に任せる {#fold}
 
-`fold` は，この判定を[短く書ける形](https://github.com/ubugeeei-prod/lyren/blob/main/coda/graph/shorter.md)だと見抜きます．分岐の行き先を入れ替えれば，`switch` で直接 x を調べられます．比較の結果を使う命令がなくなるので，次の `dead` で比較と定数のゼロを両方とも消せます．[turned_less.json](https://github.com/ubugeeei-prod/lyren/blob/main/tests/compiler/coda/graph/modules/turned_less.json) で書き換え後の入口を探してみましょう．
+`fold` は，この判定を[短く書ける形](https://github.com/ubugeeei-prod/lyren/blob/main/coda/graph/shorter.md)だと見抜きます．分岐の行き先を入れ替えれば，`switch` で直接 x を調べられます．比較の結果を使う命令がなくなるので，次の `dead` で比較と定数のゼロを両方とも消せます．[turned_less.json](https://github.com/ubugeeei-prod/lyren/blob/main/tests/compiler/coda/graph/modules/turned_less.coda) で書き換え後の入口を探してみましょう．
 
 ```text
 {"args":["i32"],"body":[],"end":["switch",0,[[0,2]],[1,0]]}
@@ -64,7 +64,7 @@ M=tests/compiler/coda/graph/modules
 
 ## メモリに書いた 1 バイトを追う {#loads}
 
-[loads.json](https://github.com/ubugeeei-prod/lyren/blob/main/tests/compiler/coda/graph/modules/loads.json) と [loads_after.json](https://github.com/ubugeeei-prod/lyren/blob/main/tests/compiler/coda/graph/modules/loads_after.json) を開きます．`forward_byte` は指定されたアドレスに 65 を書き込み，そこから 2 回読みます．途中の `write` は出力に 1 バイトを送り，メモリの内容は変えません．そこで [loads パス](https://github.com/ubugeeei-prod/lyren/blob/main/coda/graph/loads.lyr)は，どちらの読み込みにも 65 を再利用できます．アドレス 0 なら `A` を出力して 130 を返します．
+[loads.json](https://github.com/ubugeeei-prod/lyren/blob/main/tests/compiler/coda/graph/modules/loads.coda) と [loads_after.json](https://github.com/ubugeeei-prod/lyren/blob/main/tests/compiler/coda/graph/modules/loads_after.coda) を開きます．`forward_byte` は指定されたアドレスに 65 を書き込み，そこから 2 回読みます．途中の `write` は出力に 1 バイトを送り，メモリの内容は変えません．そこで [loads パス](https://github.com/ubugeeei-prod/lyren/blob/main/coda/graph/loads.lyr)は，どちらの読み込みにも 65 を再利用できます．アドレス 0 なら `A` を出力して 130 を返します．
 
 次は `trunc_byte` です．`store8` に渡す値は 300 ですが，メモリに残るのは下位 1 バイトです．最初に読み出す値は 300 から 256 を引いた 44 です．300 をそのまま 2 回使うと答えが 600 になってしまいます．そこで最初の読み込みを残し，その結果を `["add",2,2]` で 2 回使って 88 を得ます．
 

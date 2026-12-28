@@ -66,7 +66,7 @@ let f : mut (vec u32) -> u32 -> u32 / state, fail bounds :=
 
 ここからは Coda の [loads パス](https://github.com/ubugeeei-prod/lyren/blob/main/coda/graph/loads.lyr) を個別に見ます．一つの基本ブロック内でアドレス，アクセス幅，値を記録します．同じアドレスに同じ幅でアクセスできたなら，固定長のメモリにその範囲が収まると分かります．関数呼び出しはメモリを書き換える可能性があるため，記録を消します．書き込みがあれば，アドレスを表す名前が違っていても以前の記録を捨てます．
 
-[alias_clobber](https://github.com/ubugeeei-prod/lyren/blob/main/tests/compiler/coda/graph/modules/loads.json#L20-L22) ではアドレス 0 に 11 を，次のアドレスに 22 を書いてから 0 のワードを読みます．[実行例](https://github.com/ubugeeei-prod/lyren/blob/main/tests/compiler/coda/graph/actions.txt#L192-L198) の期待値は，2 回目のアドレスが 0 なら 22，4 なら 11 です．[変換後の期待形](https://github.com/ubugeeei-prod/lyren/blob/main/tests/compiler/coda/graph/modules/loads_after.json#L20-L22) は読み取りを残します．11 に置き換える誤りは，領域が重ならない例だけでは見つかりません．
+[alias_clobber](https://github.com/ubugeeei-prod/lyren/blob/main/tests/compiler/coda/graph/modules/loads.coda#L20-L22) ではアドレス 0 に 11 を，次のアドレスに 22 を書いてから 0 のワードを読みます．[実行例](https://github.com/ubugeeei-prod/lyren/blob/main/tests/compiler/coda/graph/actions.txt#L192-L198) の期待値は，2 回目のアドレスが 0 なら 22，4 なら 11 です．[変換後の期待形](https://github.com/ubugeeei-prod/lyren/blob/main/tests/compiler/coda/graph/modules/loads_after.coda#L20-L22) は読み取りを残します．11 に置き換える誤りは，領域が重ならない例だけでは見つかりません．
 
 ## 変換後の形と振る舞いを調べる {#evidence}
 
@@ -78,6 +78,6 @@ let f : mut (vec u32) -> u32 -> u32 / state, fail bounds :=
 
 ## 練習問題 — 同じアドレスで幅が違う場合 {#exercise}
 
-[narrow_to_wide](https://github.com/ubugeeei-prod/lyren/blob/main/tests/compiler/coda/graph/modules/loads.json#L32-L34) は 65536 バイトのメモリの同じ位置から，1 バイトと 4 バイトを読みます．65535 で最初の読み取りが成功したら，次も成功すると仮定できるでしょうか．両方が収まる最後の開始位置はどこでしょうか．
+[narrow_to_wide](https://github.com/ubugeeei-prod/lyren/blob/main/tests/compiler/coda/graph/modules/loads.coda#L32-L34) は 65536 バイトのメモリの同じ位置から，1 バイトと 4 バイトを読みます．65535 で最初の読み取りが成功したら，次も成功すると仮定できるでしょうか．両方が収まる最後の開始位置はどこでしょうか．
 
 最初の読み取りで末尾の 1 バイトを使います．ワードにはさらに 65536 から 65538 までが必要なので，[期待する結果](https://github.com/ubugeeei-prod/lyren/blob/main/tests/compiler/coda/graph/actions.txt#L195-L198) はトラップです．65532 なら両方が収まります．それでも最初の 1 バイトから残りの 3 バイトの値は分かりません．アクセスできることと，読み出す値が等しいことには別々の根拠が必要です．[信頼の基盤とカーネル](/ja/learn/soundness-kernel/) では，どの判定が再検査されるかを見ます．

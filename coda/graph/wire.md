@@ -184,8 +184,8 @@ A module with owned memory has some more forms in the text that Wire v2 writes i
 
 Wire v1 has no words for [trees](roots.md), so only `coda_asm` writes them.
 
-[written.txt](../../tests/compiler/coda/wire/written.txt) says for each module of the
-repository which of these holds.
+[written.txt](../../tests/compiler/coda/wire/written.txt) says for each example in Wire v1
+whether it comes back as it was.
 
 The writer uses the graph up: it leaves the number of each literal in its cells. It has read
 the whole graph before the first byte goes out, so an answer from below stands alone. It

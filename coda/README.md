@@ -216,7 +216,7 @@ On the matching host, run `"$D/letters"`. It prints `ABC` without a newline.
 
 - [Sum a sequence](graph/README.md) with block inputs, check the exact fuel
   cost and compare the bytes before and after two passes.
-- [Run a polynomial](../.x/wasi/README.md) in Wasmtime from its [Wire v2 source](../.x/wasi/poly.coda).
+- [Run a polynomial](../.x/wasi/README.md) in Wasmtime from its [Wire v2 source](examples/poly.coda).
 - [Read and write memory](examples/README.md#memory-bounds) at the last byte of a page.
 - [Run the examples](examples/README.md) that reverse input and share work among
   threads. The [suites](../tests/compiler/coda/README.md) explain how to add a case.

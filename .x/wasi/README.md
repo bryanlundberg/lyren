@@ -8,10 +8,10 @@ source. The compiler and optimizer read the resulting `.cw` files directly.
 
 | Input | Independent observation in Wasmtime |
 | --- | --- |
-| [poly.coda](poly.coda) | The [caller](../../tests/compiler/coda/polynomial.lyr) checks x² + 2 for every signed 16-bit input. |
+| [poly.coda](../../coda/examples/poly.coda) | The [caller](../../tests/compiler/coda/polynomial.lyr) checks x² + 2 for every signed 16-bit input. |
 | `wrong.coda` | Replacing the product with a sum in a scratch copy must make that caller trap. |
 | [isolated.coda](isolated.coda) | With the argument service present, a store at 65536 must still trap just beyond the one user page. |
-| [full.coda](full.coda) | With 65,536 pages, `clear(-4, 8, 1)` must return 2021960035 before and after `abreast`. The first word is at the end of memory and the next seven wrap to zero. |
+| `full.coda` | [abreast](../../tests/compiler/coda/graph/modules/abreast.coda) with 65,536 pages instead of one: `clear(-4, 8, 1)` must return 2021960035 before and after `abreast`. The first word is at the end of memory and the next seven wrap to zero. |
 
 [inputs.sha256](inputs.sha256) pins the canonical bytes from the **old** inputs.
 At `e96853f79`, run [convert](../../coda/graph/wire.md#the-way-back) on the
@@ -22,13 +22,3 @@ Compare each result with the assembled bytes and compare the two Wasm outputs
 with `cmp` before updating a fixture. Use `compile_wasi` for the isolated store
 and `compile` for the others. Check the optimized module separately by printing
 and reassembling it byte for byte. Its code may change as the pass evolves.
-
-## Remaining inputs
-
-The same driver still reads five shared graph fixtures in Wire v1.
-Move `vectors`, `repaired_lanes` and `wasi_start` with their graph tests,
-then `wasi_io` and `shown` with the component tests. For the latter pair
-prepend the same WIT bytes directly to the assembled module. Keep the runtime
-answers, the checks on embedded glue and the negative Wire v1 cases in their
-own suites. The [migration order](../../coda/.x/spec/roadmap.md#the-order-of-phase-5)
-leaves the shared reader and printer until the last consumer has moved.

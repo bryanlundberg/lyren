@@ -86,7 +86,7 @@ flips only the sign bit. When one side is a literal, [scales.lyr](scales.lyr)
 undoes the flip on that literal and compares the other word directly with it
 using signed order. The sum must be in this block with no other reader, and
 the recovered literal must fit in 12 unsigned bits. The
-[tests](../../../tests/compiler/coda/graph/modules/compared.json) include a
+[tests](../../../tests/compiler/coda/graph/modules/compared.coda) include a
 sum that an edge still needs and a comparison on 64 bits. Both keep the sum.
 
 For [#3829](https://github.com/ubugeeei-prod/lyren/issues/3829), build

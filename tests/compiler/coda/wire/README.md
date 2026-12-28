@@ -68,16 +68,15 @@ whole, and the other gets `unsupported size` alone. So does an example behind
 
 ## The way back
 
-Suite 86 runs [written.lyr](written.lyr). For a `coda` row it assembles the
-[graph fixture](../graph/README.md) once, takes it through Wire v1 and back
-and runs the original assembled bytes for each request. Other rows start in
-Wire v1 and go through Wire v2 and back with `convert`. If the text has
-something that Wire v2 [cannot say](../../../../coda/graph/wire.md#the-way-back),
-the row says what changes.
+Suite 86 runs [written.lyr](written.lyr). It finds each text of the
+[graph suites](../graph/README.md) and of the [examples](../../../../coda/examples/README.md)
+by itself. `coda_dis` has to print the same bytes for what `coda_asm` makes of the text.
+This module goes to Wire v1 and back with `convert`. The files that are still in Wire v1
+start there, and a line says what comes back.
 
 | Table | A line | What it states |
 | --- | --- | --- |
-| [written.txt](written.txt) | `NAME \| RESULT` | What comes back for a module of the graph suites or an example. The head of written.lyr has the results |
+| [written.txt](written.txt) | `NAME \| RESULT` | What comes back for an example in Wire v1: its bytes, or `moved` |
 | [kept.txt](kept.txt) | `NAME \| MODULE \| EDITS \| WITHOUT` | A module of builder.lyr that comes back from Wire v1 with the same bytes. WITHOUT is `-` or more edits, which take out what the graph does not keep |
 | [most.txt](most.txt) | `NAME \| WRITER \| REQUEST \| RESULT` | A module at a limit: `back`, `twice` for one that `optimize` does not take yet, or the refusal of `convert`. WRITER is [limits.lyr](../graph/limits.lyr) or [literals.lyr](literals.lyr) |
 
@@ -88,50 +87,35 @@ numbers, then a bar and the expected hex bytes or `unsupported size`.
 Each width has a case that fits and one short by a byte. A byte in front
 of the write has to keep its value.
 
-A new module without a line in written.txt fails the suite, and so does a line with a weaker
-result than the one that holds. Most lines are `moved`: a literal of the text has several
-uses, none, or stands further up. [moved.lyr](moved.lyr) puts the literals in front of their
-uses in the text alone, without the graph, and the result has to be the same bytes.
-Some lines also give the order of the blocks of each function. A pass can put a
-new block behind one that it dominates.
+A new example in Wire v1 without a line in written.txt fails the suite, and so does a line
+with a weaker result than the one that holds. In `crew` a literal has several uses.
+[moved.lyr](moved.lyr) puts the literals in front of their uses in the text alone, without
+the graph, and the result has to be the same bytes.
 
-In [late_parents](../graph/modules/late_parents.json) blocks 0, 1 and 2
-keep their places. Nothing reaches block 2. These three blocks define
-seven values in the graph, including three literals, so the next value
-in the module is 4. The path to block 3 goes through 5 then 6. The
-[writer](../../../../coda/graph/wire_layout.lyr) has to put both before
-3 and keep the sum from block 0 for block 3 and the literal 3 for block 4.
-The next function, `through`, puts block 3 fourth again.
-The [runs](../graph/runs.txt) check the result 7x + 20 on two inputs.
+The graph does not ask for a block to stand behind those that dominate it, but the format
+does. A text has them in order, so only the passes leave work for the
+[writer](../../../../coda/graph/wire_layout.lyr), which moves such blocks and numbers the
+values again. [passes.txt](../graph/passes.txt) compares each result with a file: `hoist` for
+[byte_sum](../graph/modules/byte_sum.coda), `abreast`, `across` and `ahead` for the modules
+of these names, `assured` for [fitting](../graph/modules/fitting.coda) and `seek` for
+[sought](../graph/modules/sought.coda). In the last two a block takes two others with it.
 
-In [cycle_flags](../graph/modules/cycle_flags.json) `wide` keeps its
+In [cycle_flags](../graph/modules/cycle_flags.coda) `wide` keeps its
 processor requirement and has a loop and a call, so its flags are
-32 + 64 + 128. The next function, `main`, needs the place of block 1
-for block 2. Its three instructions move ahead of an empty block.
-The literal in block 0 contributes none. A call and a loop give
-64 + 128. In `keep` nothing reaches the loop, so its flags are zero.
-The body and directory must agree. The runs start the sum at 1 and
+32 + 64 + 128. In `main` a call and a loop give 64 + 128. In `keep`
+nothing reaches the loop, so its flags are zero. The assembler and the
+writer both have to find these. The runs start the sum at 1 and
 add the numbers down to zero. [most.txt](most.txt) checks a block
 of 65,535 charges and the refusal of the next charge.
 
-In [function_places](../graph/modules/function_places.json) an import
+In [function_places](../graph/modules/function_places.coda) an import
 takes number 0. The [index](../../../../coda/graph/starts.lyr) starts
 at `main`, which calls function 3 before 2. The two cases of the switch
 each pass one value, the default passes two. The next block starts
-right after that pair and has only a return. The text must come back
-byte for byte. [most.txt](most.txt) fills all 4,096 rows of the index
+right after that pair and has only a return. [most.txt](most.txt) fills all 4,096 rows of the index
 and checks the refusal of one more function.
 
-In [literal_slots](../graph/modules/literal_slots.json) `seed` leaves
-eight literals that nobody uses. In the same places `main` has its input,
-both results of `pair`, two inputs of a block, a sum, the literal 3 and
-another block input. Only the literal in place 6 goes into the table
-from `main`. It serves twice in the next block. Two calls of `seed` give
-no results, so counting one value for each call would give one too many
-even with the two results of `pair`. The body has six instructions and
-nine values in Wire v2. Its result is 6x + 18.
-
-For each module of written.txt the bytes of Wire v2 also have to be valid, the same after
+For each of these modules the bytes of Wire v2 also have to be valid, the same after
 one more round and after `write`, and all passes and `narrow` have to make the same module
 from both formats. `convert` writes the bytes of cw01.hex from the text of that module.
 
@@ -146,17 +130,10 @@ in the middle case. The request `r65536` in
 [most.txt](most.txt) puts zero last in a full table. The other 65,535
 row numbers all have to fit in the space for a merge.
 
-The result `coda` stands for a module that is a text of Wire v2, NAME.coda. Suite 86 assembles
-it and holds the Wire v1 of it to the same.
-
-The runs of the graph suites give the same answers from Wire v2, but for two kinds that the
-suite leaves out. A `const` is a step in Wire v1 only, so answers about the budget differ.
-`thread_send_store` is a race, and its threads take other turns with fewer steps.
-
-Then two writers with a mistake have to be noticed: one that keeps the blocks in the order
-of the graph, and one that does not sort the constants. At last `optimize` folds a module
-that then has too many constants while passes are left. The refusal stands alone, without
-the request for these passes.
+Then two writers with a mistake have to be noticed after `write hoist`: one that keeps the
+blocks in the order of the graph, and one that does not sort the constants. At last
+`optimize` folds a module that then has too many constants while passes are left. The
+refusal stands alone, without the request for these passes.
 
 ## The text
 
@@ -166,8 +143,7 @@ the module of that line, from builder.lyr or `convert`, and `coda_dis` has to pr
 from them again. The text of CW01 has to give the bytes of cw01.hex. The lines of
 assembled.txt from `shape_spaces` on are about [trees](../../../../coda/graph/roots.md#in-the-text).
 
-The valid modules of [suite 82](../ownership/README.md) are texts too, and so are those of the
-graph suites with the result `coda` in written.txt. `coda_dis` has to print each one again,
+The valid modules of [suite 82](../ownership/README.md) are texts too. `coda_dis` has to print each one again,
 from the bytes of `coda_asm` and from the Wire v1 that `convert` makes of them, and that
 has to give the same bytes on its way back. Print a new one with `coda_dis`.
 
