@@ -241,6 +241,10 @@ supplies a value from a sibling block and must give G1.
 [compile.txt](compile.txt) has the same form for the
 [compiler](../../../../coda/graph/README.md#compile-a-module). It also refuses what the
 verifier refuses, and says so before it says that a module is unsupported.
+The 4,096 functions of `functions_most` fill every row used first for a
+function address and then for a body size. The next name exceeds the limit.
+In [wasi_late_ref](wasi.txt), only the last function takes a reference to
+the first one. The call through that reference writes the final `B`.
 
 ## Operand places
 

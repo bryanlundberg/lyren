@@ -273,6 +273,12 @@ reads a previous answer checks each function again.
 with a fresh check. [Suite 83](../tests/compiler/coda/component/calls.txt)
 uses the result of a call after the component has moved its callee.
 
+[WebAssembly](../coda/graph/webassembly.md#one-place-for-many-functions)
+keeps function addresses in the size table until it writes the bodies.
+[Suite 3](../tests/compiler/coda/graph/compile.txt) fills all 4,096 rows.
+[wasi_late_ref](../tests/compiler/coda/graph/wasi.txt) takes a reference to
+the first function in the last one.
+
 The [allocator](../coda/machine/needs.lyr) looks for uses from above only
 among values numbered before the last block.
 [Suite 55](../tests/compiler/coda/machine/README.md#wrong-allocators) checks

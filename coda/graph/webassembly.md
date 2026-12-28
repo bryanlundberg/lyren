@@ -208,6 +208,12 @@ room, or in which a function gives back another number than it took.
 
 ## One place for many functions
 
+[The first scan](setting.lyr) keeps the address of each defined function in
+the row that will hold its body size. Once all references and imports are
+known, [one walk over those rows](room_inputs.lyr) numbers the functions
+and writes their types in order. Neither step needs to read the bodies
+again. [Emission](wasm.lyr) replaces each address with a byte count.
+
 | What | Where it stands |
 | --- | --- |
 | A number of 64 bits, a float or a vector in several functions | In a global that nobody can change, if that needs fewer bytes. A word stays in the code, for a global would be a load each time. See [pool.lyr](pool.lyr) |

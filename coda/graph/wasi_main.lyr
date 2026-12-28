@@ -85,7 +85,7 @@ let main : u32 -> u32 :=
     let adapts      := first = 97;
     let n           := behind_request adapts first |> checked_module b;
     let main_name   := checked_main b;
-    let _           := setting.scan b;
+    let count       := setting.scan b sizes;
     let _           := most_whole < n |> setting.be_brief b;
     let _           := room_inputs.choose b;
     let _           := truths.choose b;
@@ -96,16 +96,14 @@ let main : u32 -> u32 :=
     let streams     := reads + writes;
     let has_scratch := wasi_start.need_scratch b;
     let imported    := host_type.number b (streams + wasi_start.wasm_imports b);
-    let count       := number b (imports.stop b) imported - imported;
     let _           := wasi_start.bind b streams imported count;
-    let main_fn     := names.mark b main_name;
     let pages       := cells.load4 b places.memory;
     let grows       := match has_scratch with
       | 0 -> adapts
       | _ -> true;
     let _ := user_limit pages grows
       |> setting.set_io b (imported + count) (imported + count + reads);
-    emit_module b count reads writes has_scratch grows imported main_fn pages
+    emit_module b count reads writes has_scratch grows imported main_name pages
   )
 
 let page := 65536
@@ -126,7 +124,7 @@ let rest_of : bytes -> u32 -> u32 :=
 
 let emit_module :
   bytes -> u32 -> u32 -> u32 -> u32 -> bool -> u32 -> u32 -> u32 -> u32 :=
-  | b count reads writes has_scratch grows imported main_fn pages -> (
+  | b count reads writes has_scratch grows imported main_name pages -> (
     let streams     := reads + writes;
     let has_io      := nonzero streams;
     let helpers     := wasi_start.helper_count b;
@@ -136,7 +134,7 @@ let emit_module :
     let host_types  := start_types + wasi_start.type_count b;
     let first_ref   := host_types + wasi_start.user_wasm b;
     let _           := wasm_types.first_place types
-      |> function_types b (imports.stop b)
+      |> room_inputs.function_types b sizes imported count
       |> io_types b reads writes has_io
       |> wasi_start.types b
       |> host_type.types b
@@ -144,6 +142,7 @@ let emit_module :
     let foreign   := wasm_types.section b (first_ref + signatures.number b) types;
     let functions := import_section b reads writes imported (count + streams)
       start_types host_types foreign;
+    let main_fn  := names.mark b main_name;
     let memories := function_section b count reads writes start_types
       (main_fn - imported) functions;
     let tables  := setting.checked memories |> table.section b;
@@ -235,39 +234,6 @@ let user_limit : u32 -> bool -> u32 :=
   | pages grows -> match grows with
     | false -> 0
     | true  -> pages * page
-
-// Number the module's functions in the order of the text, behind imports.
-let number : bytes -> u32 -> u32 -> u32 :=
-  | b at n -> match at with
-    | _ when at = cells.load4 b places.code_end -> n
-    | _ -> (
-      let name := cells.load b at;
-      let _    := names.set_mark b name n;
-      let _    := table.enter b name n;
-      number b (after_function b at) (n + 1)
-    )
-
-let after_function : bytes -> u32 -> u32 :=
-  | b at -> (
-    let list := code.blocks b at;
-    after_blocks b (list + 2) (cells.load b list)
-  )
-
-let after_blocks : bytes -> u32 -> u32 -> u32 :=
-  | b at left -> match left with
-    | 0 -> at
-    | _ -> (
-      let next := code.after_list b at |> code.ending b |> code.after_ending b;
-      after_blocks b next (left - 1)
-    )
-
-let function_types : bytes -> u32 -> u32 -> u32 :=
-  | b at to -> match at with
-    | _ when at = cells.load4 b places.code_end -> to
-    | _ ->
-      setting.checked to
-        |> room_inputs.function_type b at
-        |> function_types b (after_function b at)
 
 let io_types : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | b reads writes has_io to ->

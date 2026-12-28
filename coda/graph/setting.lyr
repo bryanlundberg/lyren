@@ -95,16 +95,18 @@ let {pub} writer : bytes -> u32 :=
 let {pub} limit : bytes -> u32 :=
   | b -> cells.load4 b (flags + 8)
 
-// Find which actions and charges the module uses so the sections only include
-// the imports and globals that it needs.
-let {pub} scan : bytes -> u32 :=
-  | b -> (
-    let _ := cells.store4 b flags 0;
-    let _ := put (b, flags + 12, 0);
-    let _ := put (b, counting, 0);
-    let _ := be_brief b false;
-    let _ := imports.stop b |> scan_functions b;
-    set_io b 0 (has_read b) 0
+// Find the actions and charges and return the number of defined functions.
+// Each needs a distinct name, so the size table has a row for each one.
+// Until bodies are written, use those four bytes for the function's place.
+let {pub} scan : bytes -> u32 -> u32 :=
+  | b sizes -> (
+    let _     := cells.store4 b flags 0;
+    let _     := put (b, flags + 12, 0);
+    let _     := put (b, counting, 0);
+    let _     := be_brief b false;
+    let count := imports.stop b |> scan_functions b sizes 0;
+    let _     := set_io b 0 (has_read b) 0;
+    count
   )
 
 // Configure the helper function indices for read and write, and an optional
@@ -116,12 +118,14 @@ let {pub} set_io : bytes -> u32 -> u32 -> u32 -> u32 :=
     cells.store4 b (flags + 8) end_of_memory
   )
 
-let scan_functions : bytes -> u32 -> u32 :=
-  | b at -> match at with
-    | _ when at = cells.load4 b places.code_end -> 0
+let scan_functions : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b sizes count at -> match at with
+    | _ when at = cells.load4 b places.code_end -> count
     | _ -> (
+      let _    := cells.store4 b (sizes + 4 * count) at;
       let list := code.blocks b at;
-      scan_blocks b (cells.load b list) (list + 2) |> scan_functions b
+      scan_blocks b (cells.load b list) (list + 2)
+        |> scan_functions b sizes (count + 1)
     )
 
 let scan_blocks : bytes -> u32 -> u32 -> u32 :=
