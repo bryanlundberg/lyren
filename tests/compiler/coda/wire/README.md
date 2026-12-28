@@ -14,7 +14,7 @@ graphs.txt on give modules to the tools themselves.
 | [cases.txt](cases.txt) | `NAME \| MODULE \| EDITS \| BYTES \| ANSWER` | `framed`, which is silence, or the whole refusal |
 | [dumps.txt](dumps.txt) | The same | What the tables have, with `; ` between the lines |
 | [owned.txt](owned.txt) | `NAME \| MODULE \| EDITS \| BYTES \| VERDICT \| ANSWER` | For a module with [owned memory](../../../../coda/graph/wire.md#owned-memory) what `verify` says, and the cells of the imports, of the functions and of each type with a record. MODULE can be a `.json` file of [text](text/) |
-| [numbers.txt](numbers.txt) | `KIND \| BYTES \| ANSWER` | Integers of up to 32 bits (`u`), signed (`s`) and of up to 64 bits (`w`) as two halves |
+| [numbers.txt](numbers.txt) | `KIND \| BYTES \| ANSWER` | Integers of up to 32 bits (`u`, or `t` with a copy of the bytes), signed (`s`) and of up to 64 bits (`w`) as two halves |
 | [graphs.txt](graphs.txt) | `NAME \| MODULE \| EDITS \| BYTES \| ANSWER` | What `verify` says: `valid`, which is silence, or the whole refusal |
 | [runs.txt](runs.txt) | `NAME \| MODULE \| EDITS \| REQUEST \| ANSWER` | What `evaluate` says, with a request as in [runs.txt](../graph/README.md#runs) of suite 51 |
 | [unchecked.txt](unchecked.txt) | `NAME \| REQUEST \| ANSWER` | What `evaluate` without the rules of ownership says about the module of that line in graphs.txt. It has to notice by itself what would [reach memory that is gone](../../../../coda/graph/roots.md#in-the-interpreter) |
@@ -28,6 +28,15 @@ graphs.txt on give modules to the tools themselves.
   the module is built. So the lengths and the directory fit the change.
 - BYTES is `-`, `OFFSET BYTE` for one byte that changes afterwards, or `cut OFFSET`. The
   offset is decimal and the byte has two digits.
+
+In [cw01.hex](cw01.hex) the string count takes bytes 20 through 23.
+[Four cuts](cases.txt) give D1 at the first missing byte. A three-byte
+frame must also give D1 at 23 even with the next section right there.
+In [numbers.txt](numbers.txt) the bytes `02 02` give 128. Behind them
+`fe 01` would give 127 in two bytes, so D3 points back to byte 2.
+With `t`, [frames.lyr](frames.lyr) prints the retained bytes as decimal
+numbers. The final four bytes of `10 00 00 00 02` form a word that has
+to be in the copy too.
 
 [places.lyr](places.lyr) has no table. It says how each
 [place of a table](../../../../coda/graph/wire.md#places-in-a-boot) in coda/graph follows

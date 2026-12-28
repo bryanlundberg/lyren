@@ -80,21 +80,52 @@ let {pub} fixed2 : bytes -> u32 :=
     x + 256 * byte b
   )
 
+// A whole word in the frame needs one position update. While copying
+// bytes to a table, or at a short frame, keep each step of byte.
 let {pub} fixed4 : bytes -> u32 :=
   | b -> (
-    let x := fixed2 b;
-    x + 65536 * fixed2 b
+    let at := position b;
+    match cells.load4 b wire_places.tape with
+      | 0 when 3 < left b -> (
+        let low  := input_pair at;
+        let high := input_pair (at + 2);
+        let _    := cells.store4 b places.position (at + 4);
+        low + 65536 * high
+      )
+      | _ -> (
+        let low := fixed2 b;
+        low + 65536 * fixed2 b
+      )
   )
+
+// The frame has room, but the input can end at any byte of the word.
+let input_pair : u32 -> u32 :=
+  | at -> (
+    let x := input_byte at;
+    x + 256 * input_byte (at + 1)
+  )
+
+let input_byte : u32 -> u32 :=
+  | at -> match read 0 with
+    | x when x < 256 -> x
+    | _              -> refuse 1 at
 
 // An integer of up to 32 bits. The zeros at the end of its first byte say how many bytes
 // follow, and the bits above the lowest 1 are the lowest ones of the number. Another form
 // than the shortest one is refused at the first byte.
 let {pub} number : bytes -> u32 :=
   | b -> (
-    let at := position b;
-    let x  := byte b;
+    let x := byte b;
+    match x % 2 with
+      | 1 -> x / 2
+      | _ -> longer b x
+  )
+
+// Only a longer or malformed integer needs the place of its first byte.
+let longer : bytes -> u32 -> u32 :=
+  | b x -> (
+    let at := position b - 1;
     match x with
-      | _ when x % 2 = 1   -> x / 2
       | _ when x % 4 = 2   -> x / 4 + 64 * byte   b |> shortest at 128
       | _ when x % 8 = 4   -> x / 8 + 32 * fixed2 b |> shortest at 16384
       | _ when x % 16 = 8  -> (

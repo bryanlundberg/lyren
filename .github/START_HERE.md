@@ -299,6 +299,10 @@ For [Wire v2](../coda/graph/wire.md#the-graph-of-a-module), the
 [reader](../coda/graph/wire_cells.lyr) writes simple operations directly
 after their literals. [A subtraction](../tests/compiler/coda/wire/wrapped.txt)
 checks operand order, both halves of a charge and the place of a refusal.
+The [integer reader](../coda/graph/wire.lyr) advances once for a whole
+word when the frame has room and no copy is needed.
+[Suite 85](../tests/compiler/coda/wire/README.md) checks each cut of the
+string count and the bytes kept while reading a five-byte integer.
 The [writer](../coda/graph/wire_order.lyr) reuses the constant slots
 to merge runs of row numbers.
 [Suite 86](../tests/compiler/coda/wire/README.md#the-way-back) checks

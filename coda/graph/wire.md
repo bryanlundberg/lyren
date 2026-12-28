@@ -61,6 +61,15 @@ These files write a module, and use the numbers and orders of the reader:
 takes the first byte, which a tool has read to tell the format, and leaves the byte behind
 the module as the next one of the input.
 
+For a fixed word of four bytes, [wire.lyr](wire.lyr) advances the
+position once if the frame has room and no table needs a copy.
+The input itself can still end at any byte. A short frame or a copy
+for a type or a name takes one byte at a time. For a variable length
+integer of up to 32 bits, an odd first byte gives the answer at once.
+Only the other forms need the first offset to report a bad encoding.
+[Suite 85](../../tests/compiler/coda/wire/README.md) checks the offsets
+and the bytes of a copy.
+
 The tables take the second space for code and what each tool needs alone. Tools count on
 zeros there, so reader.lyr wipes them once the module is read. It wipes each table as far
 as the reader has written, since wiping all of their 2.7 MB took most of the time of a
