@@ -160,8 +160,10 @@ The [value programs](README.md#value-programs), output, checks and evaluation.
 | int_below | The pattern `(-1)` of such an `n`. | unsupported expression at the pattern |
 | int_masked | `n & u8 1` of such an `n`. | unsupported expression at `u8` |
 | int_count | `n << 40` of such an `n`. | unsupported expression at `40` |
-| int_width | `u24 3`. | unsupported name at `u24` |
-| int_parameter | An input of a sum at `u24`, whose field wraps to 0. | unsupported name at `u24` |
+| int_width | `u24 3`. | `value 3` |
+| int_parameter | An input of a sum at `u24`, whose field wraps to 0. | `value true` |
+| int_beyond | `u129 3`. | unsupported name at `u129` |
+| int_unbounded | `n + n` of an `int` that nothing bounds. | unsupported expression at the sum |
 | int_piped | Numerals as the inputs of pipelines, typed by the last input of the stage. | one log, then `value -1500` |
 | wide_wrap | `+`, `-` and `*` of a `u64` and an `i64` with a carry, a borrow, every part of a product and a wrap. | seven logs, then `value 9223372036854775807` |
 | wide_order | Orders that either half decides, signed and unsigned. | `value true` |
@@ -259,7 +261,7 @@ The [value programs](README.md#value-programs), output, checks and evaluation.
 | name_input | An input and a result of the type `f64`. | `value 0x1p-1` |
 | name_held | An input of a sum at `f32`, whose field rounds. | `value 16777216` |
 | name_passed | `arena` as a value. | unsupported name at `arena` |
-| name_exact | An input of the type `int`. | unsupported name at `int` |
+| name_exact | An input of the type `int`. | `value 1` |
 | name_member | `add 3`, a member without its family. | rejected scope at `add` |
 | name_value | `some` as a type. | rejected scope at `some` |
 | float_rounded | Ties, a number just above one, and the ends of both ranges, as bits. | `value "yyyyy yyyyy"` |
@@ -502,13 +504,13 @@ programs, int_option, int_hex and int_field, whose runs give the same values
 and logs, does not read the recursion of int_tail, and rejects int_wide,
 int_negative, int_mixed and int_arm at the generator's offsets, or at the
 parenthesis before one, and int_cover at its `match`.
-int_word and int_twice are unsupported there too, and so are int_outside,
-already at its `let`, int_below and int_count. It accepts int_bits, int_not
-and int_shift, whose runs give the same values, and int_width, int_two,
-int_guessed, int_masked and int_parameter, whose runs give 3, 3, 4, 1 and `true`.
-It accepts int_arms_open, int_subject_open and int_payload_open, whose runs give
-1, `false` and 4, and rejects int_arms_written at the same offset. It accepts
-int_alone and int_hole, whose runs give `false` and `"x=4294967296"`.
+int_word and int_twice are unsupported there too, and so are int_outside, already at its
+`let`, int_below and int_count. It accepts int_bits, int_not and int_shift, whose runs
+give the same values, and int_width, int_two, int_guessed, int_masked, int_parameter,
+int_beyond and int_unbounded, whose runs give 3, 3, 4, 1, `true`, 3 and 2. It accepts
+int_arms_open, int_subject_open and int_payload_open, whose runs give 1, `false` and 4,
+and rejects int_arms_written at the same offset. It accepts int_alone and int_hole,
+whose runs give `false` and `"x=4294967296"`.
 It accepts sum_model, sum_order and sum_piped, whose runs give the same values
 and logs, and sum_width, whose run gives `none`. It rejects sum_right at the
 same offset and sum_hidden for type at `add`, since a `u32` has no such field,
@@ -579,14 +581,12 @@ pattern_below, pattern_binders, pattern_payload, pattern_spare and the
 recursion of pattern_deep unsupported. It accepts pattern_deeper and
 pattern_steps, whose runs give 0 and 9999, since the limits are the
 generator's own.
-It accepts pattern_subject, whose run gives the same value.
-It accepts clause_numeral, clause_list, clause_between, clause_order,
-clause_piped, clause_log and clause_pair, whose runs give the same values and
-logs. It rejects clause_missing at the same offset.
-The checker accepts name_float, float_relation, name_input, name_held and
-name_passed, whose run gives a function, which prints as `other`. It leaves
-name_exact unsupported and rejects name_member and name_value at the same
-offsets.
+It accepts pattern_subject, whose run gives the same value. It accepts clause_numeral,
+clause_list, clause_between, clause_order, clause_piped, clause_log and clause_pair,
+whose runs give the same values and logs. It rejects clause_missing at the same offset.
+The checker accepts name_float, float_relation, name_input, name_held, name_exact and
+name_passed, whose run gives a function, which prints as `other`. It rejects
+name_member and name_value at the same offsets.
 
 It accepts float_rounded, float_order, float_least, float_whole, float_infinity,
 float_passed, float_sum, float_arithmetic, float_invalid and float_quotient, whose

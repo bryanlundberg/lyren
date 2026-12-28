@@ -493,9 +493,10 @@ so the remaining units still run. A program that fails shows its exit status.
   literal, decoded, rendered and spelled as the evaluator decodes, renders and
   spells it, with holes of an integer or a text, as in
   `native heap 0 success value "hello Lyren", native pass` for
-  RUN.UNIT.002. Integers of 8, 16, 32, 64 and 128 bits run, as the `u8` hole of
-  RUN.UNIT.020 and the `u128` of RUN.NUM.549, and those of other widths stay
-  `pending`.
+  RUN.UNIT.002. Integers of 1 to 128 bits run, as the `u8` hole of RUN.UNIT.020, the
+  `i33` of TYP.ARITH.081 and the `u128` of RUN.NUM.549, and so does a `nat` or an `int`
+  whose [range is known](../../generate/exact.md), as in TYP.ARITH.009. Wider ones
+  stay `pending`.
 
 ## The dependent checker
 

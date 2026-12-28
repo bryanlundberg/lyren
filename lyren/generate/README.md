@@ -4,8 +4,8 @@ This library translates a complete next-dialect unit from the [syntax
 library](../syntax/) to S0 source, which C0 compiles to B0 and the native backends to
 machine code. It covers the fragment that [construction in
 place](../.x/spec/25-placement.md) needs: recursive sums, constructors, functions of
-typed inputs that may call themselves, local bindings, integers of 8, 16, 32, 64 and 128
-bits, `bool`, unit, providers as values, preallocated providers and the [first-class
+typed inputs that may call themselves, local bindings, integers of 1 to 128 bits,
+`bool`, unit, providers as values, preallocated providers and the [first-class
 handlers](../.x/spec/28-computation.md#handler-values) `alloc p` and `attempt` with
 their scopes `with h (e)` and `let _ := with h;`. The generated program requests each
 payload slot from the selected provider, in evaluation order, and undoes what it holds
@@ -100,6 +100,7 @@ These files follow.
 | | [guards.lyr](guards.lyr) runs the [guards](guards.md) of match arms and numbers the arms that they choose. |
 | | [bits.lyr](bits.lyr) lowers `&`, `\|`, `^`, `~`, `<<` and `>>` of integers and writes the helpers they call. |
 | | [integers.lyr](integers.lyr) gives a numeral the type it is checked against and lowers what integers beside `u32` need. |
+| | [exact.lyr](exact.lyr) finds the bits that a sum of `nat` or `int` can have and lowers those that fit inline. |
 | | [conversions.lyr](conversions.lyr) lowers an integer type applied to a number, as the checker proved it. |
 | | [told.lyr](told.lyr) keeps the types that the checker found for the parameters of operations, for the elements of array literals and for values at build time, and makes the instances of the operations. |
 | | [captures.lyr](captures.lyr) makes the error of an attempt around failures of several types, in the order that the checker found. |
@@ -356,19 +357,20 @@ x` reads `x` from `v2`, as [Lowering](lowering.md) describes for options.
 Any of these may have a [module](../elaborate/modules.md) of its
 own and write its binding scope, as `let {pub} f := ...` does.
 
-An input's type is `u8`, `u16`, `u32`, `u64`, `u128`, `i8`, `i16`, `i32`, `i64`, `i128`,
+An input's type is an integer of 1 to 128 bits, as `u8`, `i33` or `u128`, `nat`, `int`,
 `f32`, `f64`, `float 32`, `float 64`, `bool`, `str`, `string`, `option t`, `provider`, a
 cell `cell t` or `atomic t`, a box `box t` of anything but unit, `rc t`, `arc t`, `mutex
 t`, `guard t` or a declared sum, applied or not, or the input is `()`, which matches
 unit. A loan is `ref t` or `ref {r} t`, or `mut t` of anything but a cell. The prelude's
 other types take no argument, so `str u32` is unsupported, as the checker reads it. A
-`u64`, an `i64` and an `f64` take two words, a `u128` and an `i128` four, an option one
-more than what it holds, unit none and any other input one. The inputs of a function
-hold at most 14 owners, wherever they lie among the words. An option, a result or a sum
-in line that owns something counts as one, and so does a provider. The types `array t
-n`, `slice t` and `fin n`, the literal `[x, y]`, the index `xs[i]` and the range
-`xs[a..b]` have [a page of their own](arrays.md), and so have [`result t e`, `ok x`,
-`err x`, `fail e` and `x?`](results.md) and [`vector t`](vectors.md).
+`u64`, an `i64` and an `f64` take two words, any other integer as many as its bits need,
+a [`nat` or an `int`](exact.md) five, an option one more than what it holds, unit none
+and any other input one. The inputs of a function hold at most 14 owners, wherever they
+lie among the words. An option, a result or a sum in line that owns something counts as
+one, and so does a provider. The types `array t n`, `slice t` and `fin n`, the literal
+`[x, y]`, the index `xs[i]` and the range `xs[a..b]` have [a page of their
+own](arrays.md), and so have [`result t e`, `ok x`, `err x`, `fail e` and
+`x?`](results.md) and [`vector t`](vectors.md).
 
 The parts of a tuple type, `(t, u)` or `(t,)`, and the fields of a record, as `let point
 := (x : u32, y : u32)`, are numbers, `bool`, `()`, `str`, `string`, options, results,
@@ -566,9 +568,9 @@ a binding without the rest it scopes over, stays an unsupported tree.
 
 A name that no local, declaration or word of this generator gives a meaning is rejected
 for `scope`, as `missing 3` is, at the same offset where the checker rejects it. A word
-of the [prelude](../elaborate/words.lyr) that this generator does not read yet, as `nat`
-or `await`, is unsupported `name` instead, never out of scope, and so is an integer type
-of another width, as `u24`. The parse filter leaves the code of its prelude word with
+of the [prelude](../elaborate/words.lyr) that this generator does not read yet, as
+`await`, is unsupported `name` instead, never out of scope, and so is an integer type of
+more than 128 bits, as `u129`. The parse filter leaves the code of its prelude word with
 each name, so a new word is unsupported here without a list to extend. Only a word that
 means nothing where it stands, as `add` alone or `some` as a type, stays out of scope. A
 type parameter that no argument gives a type, as `a` in `let empty := | () : option a ->
@@ -629,7 +631,8 @@ and what [arrays](arrays.md), [vectors](vectors.md#not-yet), [results](results.m
 [owners in them](holders.md#not-yet) lack are missing, and so are a [long block](parts.md) as a value that moves an owner from outside,
 a `none` whose type only a later arm or argument tells, a report of a value other than a
 number, a bool, unit, text or an option, a result, a product, an array or a sum of
-these, the other prelude words that the checker reads, as `nat`, an integer with a
+these, a sum of `nat` or `int` that nothing bounds, a quotient of two integers of 33 to
+127 bits but 64, the other prelude words that the checker reads, an integer with a
 point or an exponent, a box of `()`, a
 match whose arms do not all give a text literal where a `str` is checked, a hole of another type than an integer or a
 text, as a bool, and freeing a built text. Recursion through a

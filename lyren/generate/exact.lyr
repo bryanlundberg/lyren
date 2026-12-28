@@ -1,0 +1,69 @@
+// nat and int, the exact numbers of chapter 15. A program keeps one inline, in as many
+// words as exact_bits needs, which holds every number of the fixed widths up to 128 bits
+// and what a few steps compute from them. So a sum, a difference or a product needs a
+// range that the source shows, and one that could leave these words is unsupported: it
+// would ask for storage, and it never wraps.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes)
+
+// a + b, a - b or a * b at node, whose operands are first and second.
+let exact_operation :
+  bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | g b node ty first second -> (
+    let at   := node_start b node;
+    let room := match signed_integer ty with
+      | true  -> exact_bits - 1
+      | false -> exact_bits;
+    match room < magnitude_bits g b node with
+      | true  -> not_lowered g at
+      | false -> wide_operation g b ty (node_detail b node) first second at
+  )
+
+// How many bits the number of an expression has at most, apart from its sign. What the
+// source does not tell may fill the words of its type.
+let magnitude_bits : bytes -> bytes -> u32 -> u32 :=
+  | g b written -> match generation_descend g (node_start b written) with
+    | false -> exact_bits
+    | true  -> generation_ascend g (magnitude_within g b (unwrapped b written))
+
+let magnitude_within : bytes -> bytes -> u32 -> u32 :=
+  | g b node -> (
+    let left  := child_of b node;
+    let named := explicit_number g b node;
+    match true with
+      | _ when numeral_node b node -> spelled_bits b (unsigned_number b node)
+      | _ when node_kind b node = tree_infix -> (
+        let first  := magnitude_bits g b left;
+        let second := magnitude_bits g b (sibling_of b left);
+        match node_detail b node with
+          | 42 -> first + second
+          | 43 -> larger first second + 1
+          | 45 -> larger first second + 1
+          | _  -> exact_bits
+      )
+      | _ when named = 0                 -> exact_bits
+      | _ when opposite (is_exact named) -> integer_bits named
+      | _ -> (
+        let argument := sibling_of b left;
+        let source   := noted_mark g b argument;
+        match true with
+          | _ when source = 0      -> magnitude_bits g b argument
+          | _ when is_exact source -> magnitude_bits g b argument
+          | _                      -> integer_bits source
+      )
+  )
+
+// The bits that so many digits can fill: four for one in hex and less than 10 / 3 for a
+// decimal one. The x of a hex numeral counts as a digit. A longer numeral counts as one
+// that is too great, so that no sum of such counts wraps.
+let spelled_bits : bytes -> u32 -> u32 :=
+  | b number -> (
+    let digits := node_end b number - node_start b number;
+    let bits   := match source_byte b (node_start b number + 1) with
+      | 120 -> digits * 4
+      | _   -> digits * 10 / 3 + 1;
+    match digits < exact_bits with
+      | true  -> bits
+      | false -> exact_bits * 4
+  )

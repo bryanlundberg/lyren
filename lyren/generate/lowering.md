@@ -120,6 +120,8 @@ its value. Status 1 means it failed and already dropped what it held.
   stands as its words, `lr_f m 3 0 0 0`, which the generator reads from its
   digits. To show a number the program writes its words into the machine, where
   `divide_words` divides them by ten once for each digit.
+- **Other widths and exact numbers.** An `i33`, a `nat` and an `int` have
+  [a page of their own](exact.md).
 - **Values of several words.** An option uses the status and the first word of a
   group for its two words. A wide integer and a function value that holds more
   have no word that is free to mean a failure, and the type of a group is not

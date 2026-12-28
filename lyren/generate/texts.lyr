@@ -257,6 +257,7 @@ let hole_values : bytes -> bytes -> u32 -> u32 :=
     | _ -> (
       let expression := first_child b hole;
       let at         := node_start b expression;
+      let _          := shorten_numeral g b (unwrapped b expression);
       let exact      := computed_numerals b expression;
       let before     := unwind_count g;
       let (ty, operand) := match grows_text g b hole with
@@ -275,6 +276,20 @@ let hole_values : bytes -> bytes -> u32 -> u32 :=
       let _ := push_unwind g (made * unwind_text) operand at;
       hole_values g b (next_sibling b hole)
     )
+
+// A numeral reads the same at every type that holds it, so an int alone in a hole is a
+// word if it fits one.
+let shorten_numeral : bytes -> bytes -> u32 -> u32 :=
+  | g b node -> match node_kind b node = tree_number with
+    | false -> 0
+    | true  -> match expected_type g b node = type_int with
+      | false -> 0
+      | true  -> (
+        let (status, _) := literal_value b (node_start b node) (node_end b node) 0;
+        match status with
+          | 0 -> put (b, node + 2, type_mark g type_word 0)
+          | _ -> 0
+      )
 
 // The fragment before a hole, then the hole's value, whose type is the entry of the
 // unwind stack, and so on, then the last fragment. A fragment is under its hole's
@@ -325,12 +340,13 @@ let put_fragments : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
 // its minus. One of more than two words asks for a helper.
 let hole_step : u32 -> bytes :=
   | ty -> match true with
-    | _ when ty = type_str     -> "part_put m"
-    | _ when is_text ty        -> "text_put m"
-    | _ when ty = type_bool    -> "put_bool m"
-    | _ when 2 < words_of ty   -> ""
-    | _ when ty = type_u64     -> "put_wide m"
-    | _ when ty = type_i64     -> "put_wide_signed m"
+    | _ when ty = type_str   -> "part_put m"
+    | _ when is_text ty      -> "text_put m"
+    | _ when ty = type_bool  -> "put_bool m"
+    | _ when 2 < words_of ty -> ""
+    | _ when words_of ty = 2   -> match signed_integer ty with
+      | true  -> "put_wide_signed m"
+      | false -> "put_wide m"
     | _ when signed_integer ty -> "put_signed m"
     | _                        -> "put_decimal m"
 
