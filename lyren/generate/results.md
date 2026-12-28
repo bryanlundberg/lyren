@@ -110,7 +110,8 @@ without a type stays unsupported.
   result of a function carry it, also of `| (x : a) -> attempt a`, and `with h (body)`
   takes the failures of type `e` as above. `e` is a number, a bool, a text or one of
   the five failures below there, and each type has a code of its own, so a handler of
-  one never takes another.
+  one never takes another. Such a handler and `attempt` reach no provider either, so a
+  part of a tuple or a record and what a clause value captures may be one.
 - `oom`, `zero_divisor` and the other three failures of the language are types without
   a word. The machine notes which one a step raised, and `err` keeps none. `box`
   and the constructors of a sum that holds itself ask for storage in the type of the
@@ -139,5 +140,6 @@ a bare `fail` in a row, an initializer of a field that raises, and a kept attemp
 around a call of the function that it is in where no row tells the type. A kept attempt
 right around a division counts its divisor as one that may be zero, also where the
 checker proved it, and so does a call of a function without a signature. A handler
-`attempt e` of another `e`, as `attempt (ref t)` or `attempt (option u32)`, and such a
-handler in a product or in what a clause value captures.
+`attempt e` of another `e`, as `attempt (ref t)` or `attempt (option u32)`, and the
+handler `alloc p` in a product or in what a clause value captures, since it reaches what
+`p` reaches.
