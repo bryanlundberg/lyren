@@ -447,13 +447,14 @@ let declares_field : bytes -> bytes -> u32 -> u32 -> bool :=
       | _                               -> 0 < explicit_field b first member
   )
 
-// An input whose clause gives it no polymorphic type has one type for all its uses. The
-// clause alone may prove that none fits.
+// An input for which no use states a polymorphic type has one type for all its uses.
+// The clause alone may prove that none fits.
 let bind_untold : bytes -> bytes -> u32 -> u32 -> u32 :=
   | b e name clause -> match self_call b e name clause (name + 20) with
     | 0 when incompatible_calls b e name clause ->
       reject_rule e rule_type (node_start b name)
-    | 0    -> await_type b e name 0
+    | 0 -> await_type b e name 0
+    | _ when unread_demand b e name clause (name + 20) -> await_type b e name 0
     | call -> reject_rule e rule_type (node_start b call)
 
 // The first call from the record at on that passes the input to itself, as x x, or zero.
@@ -480,6 +481,59 @@ let passes_itself : bytes -> u32 -> u32 -> bool :=
     | 0 -> false
     | _ when names_input b name (unwrapped b argument) -> true
     | _ -> passes_itself b name (next_sibling b argument)
+
+// Whether a call from the record at on passes the input whole to a function that may
+// state a polymorphic type there, which stated_domain does not read: a local, an input
+// or a call as the head, and an input whose type names a parameter of its function.
+let unread_demand : bytes -> bytes -> u32 -> u32 -> u32 -> bool :=
+  | b e name clause on -> match true with
+    | _ when on = clause -> false
+    | _ when opposite (elaborate_step e (node_start b name)) -> true
+    | _ when opposite (node_kind b on = tree_apply) ->
+      unread_demand b e name clause (on + 20)
+    | _ -> (
+      let head  := first_child b on;
+      let first := explicit_from b (next_sibling b head);
+      match true with
+        | _ when names_input b name (unwrapped b head)   ->
+          unread_demand b e name clause (on + 20)
+        | _ when may_demand b e name clause head first 0 -> true
+        | _ -> unread_demand b e name clause (on + 20)
+    )
+
+let may_demand : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> bool :=
+  | b e name clause head argument place -> match argument with
+      | 0 -> false
+      | _ -> (
+        let open := match names_input b name (unwrapped b argument) with
+          | true  -> opposite (takes_one_type b e name clause head place)
+          | false -> false;
+        let next := next_sibling b argument;
+        match open with
+          | true  -> true
+          | false -> may_demand b e name clause head next (place + 1)
+      )
+
+// Whether a declared function is known to take an input that is not polymorphic.
+let takes_one_type : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> bool :=
+  | b e name clause head place -> match declared_callee b e name clause head with
+    | 0 -> false
+    | declared -> (
+      let domain := input_at e (check_declaration b e (declared - 1)) place;
+      match true with
+        | _ when domain = 0 -> false
+        | _ when type_kind e (resolve e domain) = type_meta -> false
+        | _ -> opposite (polymorphic e domain)
+    )
+
+// The declaration that the head of a call names, counted from one, or zero. No name in
+// the clause around the input hides it.
+let declared_callee : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b e name clause head -> match true with
+    | _ when opposite (node_kind b head = tree_name) -> 0
+    | _ when 0 < find_local b e head                 -> 0
+    | _ when binds_from b e head clause 0 (name + 20) -> 0
+    | _                                               -> find_declaration b e head
 
 // Suggestions can depend on a later caller. Only the clause itself can prove that
 // its calls have no common monomorphic input, after whole-function demands failed.

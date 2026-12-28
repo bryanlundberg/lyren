@@ -7,7 +7,7 @@ Where none does and the calls agree, as in
 `unsupported binder` at the first such input. [awaited.lyr](awaited.lyr) finds out which
 type to write, so that the [message](../lsp/README.md#an-input-without-a-type) can say it.
 
-The clauses of a declaration without a signature are
+The clauses of a declaration of the unit without a signature are
 [one function](../.x/spec/04-typed-clauses.md#one-lexical-overload-set) if their inputs
 admit one common type. So `_` is a `nat` in `| (n : nat) when n = 0 -> true | _ -> false`,
 and the parse filter writes that beside it. At each position some clause has to write a
@@ -27,7 +27,10 @@ Before suggesting a type, the checker looks for a contradiction in the clause. A
 that passes the input to itself, as `x x`, is a type error at that call: all uses share
 one type there, and the type of `x` would contain itself. A signature or a whole-function
 use that states a polymorphic type for `x` lets the same call check, as
-[TYP.TERM.015 and 016](../.x/tests/types/terms/steps.lyr) show.
+[TYP.TERM.015 and 016](../.x/tests/types/terms/steps.lyr) show. The checker reads such a
+use only where the function is declared in the unit. If the clause passes `x` whole to a
+local, to another input or to what a call gives, that function may state the type, so
+nothing is proved and the input stays `unsupported binder`.
 
 The other contradiction is in a tuple of direct calls to the sole bare input. Boolean literals and fixed-width
 integer constructors applied to decimal words give definite argument types.
