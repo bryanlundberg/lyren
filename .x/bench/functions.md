@@ -77,6 +77,49 @@ were twice as long, so the times only show that nothing became slower.
 
 What is left is flat as well, with 9 % in `fuse` and at most 4 % in any other function.
 
+## Parentheses in the two generator filters · 2026-12-28
+
+Both filters [look through parentheses](../../lyren/generate/declarations.lyr)
+when reading expressions and written types. Most nodes need no work. Matching
+the kind directly lets the common case return without calling `opposite`.
+Only parentheses around a single child require another step.
+
+Callgrind 3.19 counted instructions on x86-64 Linux in Docker on an Apple M5 Max.
+The same compiler built both filters from `107eb1640` with and without this
+change. The first nine pairs of requests came from cold builds with
+`lyr build --dialect full`. The rest used the parser image for collection.
+For these last ten inputs the generator read `V` for the cycle and `P` with
+16 MiB for the [programs](../../tests/compiler/program/replay.lyr) and
+`let main := | () -> 42`. Each count was the same in three serial pairs with
+alternating order. Exit status and both streams matched, including the
+generator's refusal of Hello.
+
+| Input | SHA-256 of requests, collect / generate | `next_collect` instructions | `next_generate` instructions |
+| --- | --- | ---: | ---: |
+| [JSON numbers](../../tests/next/encoding/json/numbers.lyr) | `55b2c486b58a` / `7d3ad6cd36c0` | 31,779,626 → 31,595,864 (−0.58 %) | 186,638,425 → 181,333,925 (−2.84 %) |
+| [Hash groups](../../tests/next/hash_maps/groups.lyr) | `9074efe18d09` / `a0f3dff2ded5` | 16,740,921 → 16,664,337 (−0.46 %) | 53,584,572 → 51,448,219 (−3.99 %) |
+| [Map, few entries](../../tests/next/map/few.lyr) | `6fd98668068b` / `ad8a7735d783` | 3,831,531 → 3,810,617 (−0.55 %) | 60,631,532 → 57,858,703 (−4.57 %) |
+| [Heap walks](../../tests/next/heaps/walks.lyr) | `7fa7fe678e97` / `684f391ae644` | 4,887,962 → 4,863,370 (−0.50 %) | 12,429,685 → 12,010,094 (−3.38 %) |
+| [Regex captures](../../tests/next/regex/captured.lyr) | `8006dfb33dbb` / `596c6457388d` | 72,608,936 → 72,324,558 (−0.39 %) | 386,197,136 → 377,068,710 (−2.36 %) |
+| [Map, many entries](../../tests/next/map/many.lyr) | `9d20950dade5` / `230d4cba9834` | 4,146,565 → 4,121,962 (−0.59 %) | 62,843,427 → 59,977,591 (−4.56 %) |
+| [Heap laws](../../tests/next/heaps/laws.lyr) | `c7d3ac0a5efb` / `f5af1c2aaacb` | 10,196,721 → 10,148,229 (−0.48 %) | 26,927,659 → 25,955,097 (−3.61 %) |
+| [Nested hash maps](../../tests/next/hash_maps/nested.lyr) | `a66624c3029f` / `f2b28a3eaf56` | 13,416,779 → 13,357,617 (−0.44 %) | 32,915,083 → 31,861,643 (−3.20 %) |
+| [Hello, refused](../../tests/next/hello.lyr) | `4bda6f0415d2` / `2661c678bf87` | 168,542 → 168,205 (−0.20 %) | 353,356 → 351,047 (−0.65 %) |
+| [drafts](../../tests/compiler/program/drafts.lyr) | `c3ddbf15f0cf` / `f0b21b0531e5` | 894,914 → 888,752 (−0.69 %) | 5,167,476 → 5,051,759 (−2.24 %) |
+| [spread](../../tests/compiler/program/spread.lyr) | `2590b094cb00` / `c4e8d415a61c` | 1,003,443 → 994,473 (−0.89 %) | 5,692,823 → 5,578,244 (−2.01 %) |
+| [placed](../../tests/compiler/program/placed.lyr) | `e33170a9487a` / `d29fcf0c5ccf` | 628,708 → 622,644 (−0.96 %) | 2,939,499 → 2,859,467 (−2.72 %) |
+| [constants](../../tests/compiler/program/constants.lyr) | `f819435eeb91` / `c3192dc927cc` | 234,511 → 233,185 (−0.57 %) | 1,001,080 → 976,735 (−2.43 %) |
+| [placed_vecs](../../tests/compiler/program/placed_vecs.lyr) | `91ededb0170d` / `2caf34ea6d8b` | 1,758,316 → 1,743,550 (−0.84 %) | 6,468,634 → 6,339,373 (−2.00 %) |
+| [levels](../../tests/compiler/program/levels.lyr) | `689224cdca2e` / `899753fb207d` | 731,339 → 726,031 (−0.73 %) | 2,868,866 → 2,775,881 (−3.24 %) |
+| [fitting](../../tests/compiler/program/fitting.lyr) | `7d98f274d7b5` / `ebc76e9f6730` | 246,801 → 245,641 (−0.47 %) | 1,068,602 → 1,054,195 (−1.35 %) |
+| [refined](../../tests/compiler/program/refined.lyr) | `26bc327d183d` / `263c908a9023` | 289,245 → 286,995 (−0.78 %) | 644,854 → 635,779 (−1.41 %) |
+| Return 42 | `28d989fe03b5` / `ddf6fb15be30` | 122,245 → 122,197 (−0.039 %) | 260,939 → 260,841 (−0.038 %) |
+| [Recursive cycle](../../tests/compiler/placement/values/cycle_nine.lyr) | `ee8a05f64aa3` / `e6d561812202` | 222,592 → 221,397 (−0.54 %) | 832,771 → 815,230 (−2.11 %) |
+
+The x86-64 executable grew by 128 bytes for generation and shrank by 96
+bytes for collection. Each unit lost two C0 instructions before compaction
+and 17 tokens.
+
 ## Moving the output of `next_generate` · 2026-12-28
 
 A draft saves text in the arena for a second pass. An array literal can put a
