@@ -165,6 +165,19 @@ These take more, because SSE2 lacks them:
 | `shuffle` of groups of four bytes | One to three of `shufps`, `pshufd` and `unpcklps`, see [shuffles.lyr](shuffles.lyr) |
 | Any other `shuffle` | The longest pieces, out of the memory. `pshufb` would do it, with SSSE3 |
 
+### Words that are the bits of a float
+
+An access has words and no floats, so a float in the memory goes through `from_bits` and
+`bits`. A word that has no other use
+[gets a register for floats](../../machine/README.md#words-that-are-bits-of-floats):
+`load64` and `store64` of it are `movsd`, those of 32 bits are `movss`, with the same test of
+the address, and `bits` and `from_bits` move it between two such registers or are nothing at
+all. An `f32` can have anything above it, so a store of one writes four bytes and no more. A
+NaN that still waits for its repair gets it before `bits`, as for any other use of the bits.
+
+The [lowerer](lower.lyr) looks for these words before the
+[distances](distances.lyr), which take the table with the types of the values.
+
 ### Large literals
 
 No instruction on floats holds a literal. But one can read its second operand at a distance

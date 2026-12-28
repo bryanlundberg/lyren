@@ -53,25 +53,25 @@ let env.package.arch.compute
 
 let {pub} instruction : bytes -> u32 -> u32 -> u32 -> u32 :=
   | b at v to -> match code.operation b at |> words.action_of with
-      | words.load8     -> load b at v one  (distances.of b at) to
-      | words.load32    -> load b at v four (distances.of b at) to
+      | words.load8     -> load b at v one (distances.of b at) to
+      | words.load32    -> load_kind b at v four to
       | words.input     ->
         debts.settle b 0 to |> take b |> values.hand_over b v bank.spare
       | words.room_left -> rooms.settle b to |> values.hand_over b v bank.room
       | words.check     -> check b at to
       | words.output    -> debts.settle b 0 to |> give b (cells.load b (at + 2))
-      | words.store8    -> store b at one  (distances.of b at) to
-      | words.store32   -> store b at four (distances.of b at) to
+      | words.store8    -> store b at one (distances.of b at) to
+      | words.store32   -> store_kind b at four to
       | words.sending   -> send b at to |> values.hand_over b v bank.spare
       | words.stopping  ->
         debts.settle b 0 to
           |> values.bring b (cells.load b (at + 2)) bank.spare
           |> jumps.to_known b branches.jump tables.stop
-      | words.load16    -> load b at v two   (distances.of b at) to
-      | words.load64    -> load b at v eight (distances.of b at) to
+      | words.load16    -> load b at v two (distances.of b at) to
+      | words.load64    -> load_kind b at v eight to
       | words.load128   -> load_wide b at v (distances.of b at) to
-      | words.store16   -> store b at two   (distances.of b at) to
-      | words.store64   -> store b at eight (distances.of b at) to
+      | words.store16   -> store b at two (distances.of b at) to
+      | words.store64   -> store_kind b at eight to
       | words.store128  -> store_wide b at v (distances.of b at) to
       | words.copying   -> ask b at tables.copy to
       | words.filling   -> ask b at tables.fill to
@@ -142,6 +142,32 @@ let is_in_register : bytes -> u32 -> bool :=
   | b v -> match constants.is_known b v with
     | true  -> false
     | false -> values.register b v < 16
+
+// A word that is only the bits of a float has the kind of one, see carried.lyr of the
+// machine. Then the access goes to an xmm register or comes from there.
+let load_kind : bytes -> u32 -> u32 -> width -> u32 -> u32 :=
+  | b at v many to -> match marks.kind b v with
+    | _ when marks.kind b v = marks.word -> load b at v many (distances.of b at) to
+    | _ -> (
+      let d := wides.target b v;
+      let (from, next) := reach_at b at many to;
+      wides.load b (marks.kind b v) d from next |> wides.keep b v d
+    )
+
+let store_kind : bytes -> u32 -> width -> u32 -> u32 :=
+  | b at many to -> (
+    let v := cells.load b (at + 4);
+    match marks.kind b v with
+      | _ when marks.kind b v = marks.word -> store b at many (distances.of b at) to
+      | _ -> (
+        let (target, then) := reach_at b at many to;
+        let (x, next) := wides.in_register b v wides.second then;
+        wides.store b (marks.kind b v) x target next
+      )
+  )
+
+let reach_at : bytes -> u32 -> width -> u32 -> (encoder.place, u32) :=
+  | b at many to -> reach b (cells.load b (at + 2)) many (distances.of b at) to
 
 // The access has to happen even if nobody reads the result, since it can trap.
 let {pub} load : bytes -> u32 -> u32 -> width -> u32 -> u32 -> u32 :=

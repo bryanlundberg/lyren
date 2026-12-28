@@ -30,7 +30,8 @@ call puts what it passes: words and wide values each take the first registers of
 
 ### Words that are bits of floats
 
-[aarch64](../arch/aarch64/README.md#words-that-are-the-bits-of-a-float) asks
+[aarch64](../arch/aarch64/README.md#words-that-are-the-bits-of-a-float) and
+[x86-64](../arch/x64/README.md#words-that-are-the-bits-of-a-float) ask
 [carried.lyr](carried.lyr) for the words that are only the bits of a float. Such a word
 comes from `bits`, `load32`, `load64` or an edge and goes only to `from_bits`,
 `store32`, `store64` or an edge. It gets the kind of the float, so it lives where floats
