@@ -25,12 +25,34 @@ let {pub} find : bytes -> u32 -> u32 :=
     let count := code.blocks b function |> cells.load b;
     let _     := flow.survey  b function;
     let _     := flow.analyse b count;
-    let _     := cells.clear b wire_space.numbers (wire_space.numbers + 2 * count);
-    let _     := place_from b 0 count 0;
-    let _     := first_values b 0 count 0;
-    let _     := number_from b 0 count 0;
+    let _     := in_order b 0 count 0 0;
     count
   )
+
+// If every parent so far stands earlier, the first n blocks have the
+// same order in both places. Count values of the graph (v) and of the
+// module (w) together. Only v counts literals.
+let in_order : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b n count v w -> match n with
+    | _ when n = count -> 0
+    | _ when ready b n -> (
+      let _ := place b n n;
+      let (next, more) := number_block b n v w;
+      in_order b (n + 1) count next more
+    )
+    | _ -> (
+      // Keep the first n places. Only the rest need both walks.
+      let at := wire_space.numbers + 2 * n;
+      let _  := cells.clear b at (wire_space.numbers + 2 * count);
+      let _  := place_from b n count n;
+      let _  := first_values b n count v;
+      number_from b n count w
+    )
+
+let ready : bytes -> u32 -> bool :=
+  | b n -> match has_parent b n with
+    | true  -> flow.parent b n < n
+    | false -> true
 
 // The block of the graph that is number k in the module.
 let {pub} block : bytes -> u32 -> u32 :=
@@ -62,17 +84,25 @@ let climb : bytes -> u32 -> u32 -> u32 -> u32 :=
   )
 
 // The entry and a block that no path reaches have none above them.
-let needs_none : bytes -> u32 -> bool :=
+let has_parent : bytes -> u32 -> bool :=
   | b n -> match n with
-    | 0 -> true
-    | _ -> match flow.order b n with
-      | 0 -> true
-      | _ -> flow.parent b n |> is_placed b
+    | 0 -> false
+    | _ -> 0 < flow.order b n
+
+let needs_none : bytes -> u32 -> bool :=
+  | b n -> match has_parent b n with
+    | true  -> flow.parent b n |> is_placed b
+    | false -> true
+
+let place : bytes -> u32 -> u32 -> u32 :=
+  | b n placed -> (
+    let _ := cells.store b (wire_space.sequence + 2 * placed) n;
+    cells.store b (wire_space.numbers + 2 * n) (placed + 1)
+  )
 
 let descend : bytes -> u32 -> u32 -> u32 :=
   | b n placed -> (
-    let _    := cells.store b (wire_space.sequence + 2 * placed) n;
-    let _    := cells.store b (wire_space.numbers + 2 * n) (placed + 1);
+    let _    := place b n placed;
     let next := cells.load b (wire_space.chain + 2 * n);
     match next with
       | _ when next = none -> placed + 1
@@ -120,14 +150,18 @@ let number_from : bytes -> u32 -> u32 -> u32 -> u32 :=
   | b k count w -> match k with
     | _ when k = count -> 0
     | _ -> (
-      let n     := block b k;
-      let at    := flow.start b n;
-      let v     := flow.first_value b n;
-      let given := cells.load b at;
-      let _     := define b v given w;
-      body b (code.after_list b at) (flow.ending b n) (v + given) (w + given)
-        |> number_from b (k + 1) count
+      let n := block b k;
+      let (_, more) := number_block b n (flow.first_value b n) w;
+      number_from b (k + 1) count more
     )
+
+let number_block : bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | b n v w -> (
+    let at    := flow.start b n;
+    let given := cells.load b at;
+    let _     := define b v given w;
+    body b (code.after_list b at) (flow.ending b n) (v + given) (w + given)
+  )
 
 let define : bytes -> u32 -> u32 -> u32 -> u32 :=
   | b v left w -> match left with
@@ -137,9 +171,9 @@ let define : bytes -> u32 -> u32 -> u32 -> u32 :=
       define b (v + 1) (left - 1) (w + 1)
     )
 
-let body : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+let body : bytes -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
   | b at stop v w -> match at with
-    | _ when at = stop -> w
+    | _ when at = stop -> (v, w)
     | _ -> (
       let (next, after) := code.step b at v;
       match code.is_literal b at with

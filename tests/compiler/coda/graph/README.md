@@ -86,6 +86,7 @@ search without a bound spends the steps of `compile`.
 | Module | Shows |
 | --- | --- |
 | [joins](modules/joins.json) | Two branches that meet, and a block that nothing reaches |
+| [late_parents](modules/late_parents.json) | Two dominators that [move together](../wire/README.md#the-way-back) behind an unreachable block |
 | [crossing](modules/crossing.json) | A branch that joins the other one halfway |
 | [entries](modules/entries.json) | A loop with two entries |
 | [calls](modules/calls.json) | Calls with several results, tail calls, both types and a switch |

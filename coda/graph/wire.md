@@ -163,6 +163,16 @@ these two hold:
   for the other order. The writer takes the blocks in their order and puts those that
   dominate one, and have no place yet, right in front of it.
 
+The [writer](wire_layout.lyr) numbers values in both orders together
+until it finds a block whose immediate dominator stands later. Before
+that point every chain of dominators goes to earlier blocks, so none
+can change place. The entry and unreachable blocks have no parent.
+At the first change of order, the writer keeps the block numbers so
+far and clears only the remaining places. For those blocks it finds
+the first value of each in graph order, then numbers the values in
+module order. The two counts can already differ where the walks part,
+since a literal has a number only in the graph.
+
 A module with owned memory has some more forms in the text that Wire v2 writes in one way:
 
 - The grants of a state come back in the order of their numbers, and a grant that stands

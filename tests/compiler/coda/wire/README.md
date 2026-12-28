@@ -81,9 +81,19 @@ v2 [cannot say](../../../../coda/graph/wire.md#the-way-back), and then a line sa
 A new module without a line in written.txt fails the suite, and so does a line with a weaker
 result than the one that holds. Most lines are `moved`: a literal of the text has several
 uses, none, or stands further up. [moved.lyr](moved.lyr) puts the literals in front of their
-uses in the text alone, without the graph, and the result has to be the same bytes. Two
-lines have an order of blocks for each function too, since a pass puts new blocks behind
-the others there, also those that dominate them.
+uses in the text alone, without the graph, and the result has to be the same bytes.
+Some lines also give the order of the blocks of each function. A pass can put a
+new block behind one that it dominates.
+
+In [late_parents](../graph/modules/late_parents.json) blocks 0, 1 and 2
+keep their places. Nothing reaches block 2. These three blocks define
+seven values in the graph, including three literals, so the next value
+in the module is 4. The path to block 3 goes through 5 then 6. The
+[writer](../../../../coda/graph/wire_layout.lyr) has to put both before
+3 and keep the sum from block 0 for block 3 and the literal 3 for block 4.
+Between the two walks of `main`, the function `through` puts block 3
+fourth again. That place must be free when `main` needs it for block 5.
+The [runs](../graph/runs.txt) check the result 7x + 20 on two inputs.
 
 For each module of written.txt the bytes of Wire v2 also have to be valid, the same after
 one more round and after `write`, and all passes and `narrow` have to make the same module

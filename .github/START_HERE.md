@@ -307,6 +307,10 @@ The [writer](../coda/graph/wire_order.lyr) reuses the constant slots
 to merge runs of row numbers.
 [Suite 86](../tests/compiler/coda/wire/README.md#the-way-back) checks
 four runs and the largest left side of a merge.
+The [block order](../coda/graph/wire_layout.lyr) lets the writer count
+values in both formats together until a dominator stands too late.
+[A function](../tests/compiler/coda/graph/modules/late_parents.json) checks
+the two counts where a pair of blocks moves ahead.
 The [dependent specializer](../lyren/compiler/dependent/specialize.md#executing-on-real-inputs)
 drops written zero inputs from calls to supplied operations. The S0 wrapper
 takes the remaining scalars in order.
