@@ -85,26 +85,31 @@ let names_declared : bytes -> bytes -> u32 -> bool :=
       | means_prelude    -> false
       | means_nothing    -> false
 
-// A call of a declared function or of a function value gives a value of its own. So does
-// mem.replace, since lower_replace copies the old array before it writes to the place.
+// A call of a declared function or of a function value gives a value of its own.
 let calls_for_new : bytes -> bytes -> u32 -> u32 -> bool :=
   | b e node ty -> match type_kind e ty with
-    | 8 -> false
-    | 9 -> false
-    | _ -> (
+    | 8    -> false
+    | 9    -> false
+    | kind -> (
       let head := first_child b node;
       match names_declared b e head with
         | true  -> true
         | false -> match cl_is_prelude_select b e head with
-          | true  -> first_child b head |> gives_old_contents b
+          | true  -> first_child b head |> gives_old_contents b kind
           | false -> type_kind e (coda_unloan e (coda_node_type b e head)) = type_arrow
     )
 
-let gives_old_contents : bytes -> u32 -> bool :=
-  | b member -> match exchange_member_of b member with
+// Both lower_replace and lower_cell_write save the old array in a fresh slot
+// before the store. cell.get still points into the cell and needs its copy.
+let gives_old_contents : bytes -> u32 -> u32 -> bool :=
+  | b kind member -> match exchange_member_of b member with
     | replaces_contents  -> true
     | exchanges_contents -> false
-    | no_exchange        -> false
+    | no_exchange -> match cell_member_of b member with
+      | swaps_contents    -> kind = type_array
+      | copies_contents   -> false
+      | stores_contents   -> false
+      | no_cell_operation -> false
 
 // A value that is its words may be handed on. One that is the address of memory that
 // can change has one owner, and a second address of it would show the writes through

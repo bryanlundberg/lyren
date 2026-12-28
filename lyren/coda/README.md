@@ -630,6 +630,16 @@ hands on the place that it lends, since a copy would end with its frame. One tha
 owner too, but its place can get a new value, and arrays and cells are written where they
 are. So `lower_moves_array` gives what moves out of such a place memory of its own.
 
+For a [cell](../.x/spec/21-resources.md), the two reads differ. When the checked
+result of `cell.replace` is an array, [lower_cell_write](heap.lyr) saves it in a
+fresh frame slot before the store. The caller can take that slot. The address
+from `cell.get` still points into the cell, so a value taken there needs a copy.
+In [cell_snapshot](../../tests/compiler/coda/next/union_programs.txt) the seven
+arrays of 37,449 words use all 1,048,572 bytes available for slots. [One more
+word per array](../../tests/compiler/coda/next/refusals.txt) still fails at the
+last read. [cell_snapshot_order](../../tests/compiler/coda/next/entry_array_programs.txt)
+checks which write the replacement sees through a pipe.
+
 [Suite 75](../../tests/compiler/coda/next/replay.lyr) verifies lowered modules
 with `//coda/graph:verify`, evaluates them with `//coda/graph:evaluate`, cross-checks them
 against the Lyren reference evaluator, compiles them to WebAssembly and Linux
