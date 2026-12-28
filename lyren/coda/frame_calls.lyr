@@ -10,6 +10,8 @@ let fr_prepare_call_args :
   | e f callee_ty arg_n args_s args_c is_tail at -> (
     let (raw_b, _, sc) := fr_arrows_in_stats e callee_ty arg_n 0 1 0 at;
     match sc with
+      | _ when elaborate_failed e   -> (args_s, args_c)
+      | _ when fr_max_bytes < raw_b -> (unsupported e missing_memory at, 0)
       | 0 when is_tail -> (
         let _ := dr_emit_drops_keep e f 0 at;
         (args_s, args_c)
@@ -74,6 +76,7 @@ let fr_mat_call_arrows :
     (u32, u32) :=
   | e f ty k vs vc i dst_base off overlap at -> match k with
     | 0 -> (vs, off)
+    | _ when elaborate_failed e -> (vs, off)
     | _ -> (
       let arrow := resolve e ty;
       let dom   := resolve e (type_first e arrow);
@@ -88,6 +91,7 @@ let fr_rewrite_call_addrs :
     (u32, u32) :=
   | e f ty k vs vc i dst_base off at -> match k with
     | 0 -> (vs, off)
+    | _ when elaborate_failed e -> (vs, off)
     | _ -> (
       let arrow := resolve e ty;
       let dom   := resolve e (type_first e arrow);
@@ -103,6 +107,7 @@ let fr_rw_parts :
     let t := resolve e ty;
     let (_, _, sc) := fr_owned_stats e t at;
     match sc with
+      | _ when elaborate_failed e -> (vs, off)
       | 0 -> (vs, off)
       | _ -> match type_kind e t with
         | 6 when 0 < fields_of e t ->
@@ -125,13 +130,17 @@ let fr_rw_slot :
   bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 ->
     (u32, u32) :=
   | e f sz al vs vc i dst_base off at -> (
-    let aoff := round_up off al;
-    let dst  := heap_addr_at e f dst_base aoff at;
-    let made := ir_vlist_start f;
-    let _    := ir_vlist_push_range e f vs i at;
-    let _    := ir_vlist_push e f dst at;
-    let _    := ir_vlist_push_range e f (vs + i + 1) (vc - i - 1) at;
-    (made, aoff + round_up sz al)
+    let (aoff, next) := fr_slot_advance e off sz al at;
+    match elaborate_failed e with
+      | true  -> (vs, off)
+      | false -> (
+        let dst  := heap_addr_at e f dst_base aoff at;
+        let made := ir_vlist_start f;
+        let _    := ir_vlist_push_range e f vs i at;
+        let _    := ir_vlist_push e f dst at;
+        let _    := ir_vlist_push_range e f (vs + i + 1) (vc - i - 1) at;
+        (made, next)
+      )
   )
 
 let fr_rw_pair :
