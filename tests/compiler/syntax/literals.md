@@ -201,6 +201,12 @@ stray `ff` and a line short of the closing indentation, which the lexer ends
 early, a hole inside the bounds and bounds that run backwards or past the
 literal.
 
+Five byte literals ask syntax_byte_origin and syntax_byte_piece, where `\xHH`
+writes one octet: R208's `\x00\x7f\xff`, R207's `\u{1f600}`, which writes four,
+and `a\xFF\n` list their pieces and octets, which syntax_byte_contents must write
+too, and `\xf` with one digit and `\q` fail at their backslash for both queries
+while syntax_byte_contents gives no octets.
+
 A ZX81 generator then draws 500 literals, ordinary, raw and multiline in turn,
 from the pieces of the fragments program and four more, `\u{1F600}`,
 `\u{3042}`, U+3042 written out and a surrogate escape, which text rejects, and
@@ -214,11 +220,12 @@ answer in constant call depth, and the framing line break after it writes
 nothing. On Apple silicon the program takes 0.05 s. Copies of origins.lyr that
 kept the framing line break, counted three bytes of UTF-8 as four, kept the
 closing indentation or hid a failure behind origin_beyond fail `R215`,
-`scalars`, `R215` and `late_escape`. The runner compares the summary with
-[origins.out](origins.out):
+`scalars`, `R215` and `late_escape`, one that counted two octets for `\xHH`
+fails `R208`, and one that read `\xHH` in text fails `byte_escape`. The runner
+compares the summary with [origins.out](origins.out):
 
 ```text
-origins: 17 cases, 8 refusals, 500 drawn literals with 4490 pieces and 135 refused fragments, 10000 scalars and 3000 lines
+origins: 17 cases, 8 refusals, 5 byte literals, 500 drawn literals with 4490 pieces and 135 refused fragments, 10000 scalars and 3000 lines
 ```
 
 ## Characters

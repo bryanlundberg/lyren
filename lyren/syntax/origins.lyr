@@ -5,7 +5,8 @@
 // break that a multiline string keeps. The other pieces write nothing: the
 // opening quotes with raw before them or the line break after a run, the
 // closing indentation at the start of a line, the spaces of a blank line, the
-// framing line break and the closing quote or line.
+// framing line break and the closing quote or line. The octets of a byte literal
+// lead back the same way, an escape \xHH among their pieces.
 //
 // The pieces of a fragment follow one another without a gap from its start
 // to its stop, so the piece that wrote a byte holds its own first source
@@ -47,15 +48,36 @@ let syntax_origin : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> (u32, literal_pi
 let syntax_piece : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> (u32, literal_piece) :=
   | b start end from stop p -> origin_walk b start end from stop (source_offset p)
 
-// Walk the fragment as syntax_fragment decodes it: an ordinary string inside
-// its quotes, a multiline string by its lines. Bounds that leave the literal
-// fail as they do there.
+// The same two answers for the byte literal from start to end, the string after
+// the name bytes, as syntax_byte_contents reads it: \xHH writes one octet there. A
+// byte literal has no holes, so the whole literal is its one fragment, and k counts
+// its octets.
+let syntax_byte_origin : bytes -> u32 -> u32 -> u32 -> (u32, literal_piece) :=
+  | b start end k ->
+    origin_read b start end start end contents_bytes start (text_offset k)
+
+let syntax_byte_piece : bytes -> u32 -> u32 -> u32 -> (u32, literal_piece) :=
+  | b start end p ->
+    origin_read b start end start end contents_bytes start (source_offset p)
+
+// Walk the fragment as syntax_fragment decodes it, a raw string after raw and the
+// spaces behind it, any other as text.
 let origin_walk :
   bytes -> u32 -> u32 -> u32 -> u32 -> origin_query -> (u32, literal_piece) :=
-  | b start end from stop query -> (
-    let (mode, quote) := match source_byte b start with
-      | 114 -> (contents_raw, contents_after_prefix b (start + 3))
-      | _   -> (contents_textual, start);
+  | b start end from stop query -> match source_byte b start with
+    | 114 -> (
+      let quote := contents_after_prefix b (start + 3);
+      origin_read b start end from stop contents_raw quote query
+    )
+    | _   -> origin_read b start end from stop contents_textual start query
+
+// Read the literal whose quotes start at quote in mode: an ordinary string inside
+// its quotes, a multiline string by its lines. Bounds that leave the literal fail
+// as they do in syntax_fragment.
+let origin_read :
+  bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> origin_query ->
+    (u32, literal_piece) :=
+  | b start end from stop mode quote query -> (
     let width := contents_run b quote - quote;
     match width with
       | _ when from < start          -> (fragment_bounds, origin_empty from 0)
@@ -138,13 +160,13 @@ let origin_scalar : bytes -> u32 -> u32 -> (u32, u32) :=
     )
     | _ when mode = contents_raw          -> (i + 1, 1)
     | 36 when source_byte b (i + 1) = 123 -> (0, 0)
-    | 92 -> origin_escape b i
+    | 92 -> origin_escape b i mode
     | _  -> (i + 1, 1)
 
 // An escape writes the byte that it names, or its scalar as UTF-8, as
-// contents_escape reads it.
-let origin_escape : bytes -> u32 -> (u32, u32) :=
-  | b i -> (
+// contents_escape reads it. Only a byte literal takes \xHH.
+let origin_escape : bytes -> u32 -> u32 -> (u32, u32) :=
+  | b i mode -> (
     let e := source_byte b (i + 1);
     match e with
       | _ when contents_simple e < 256 -> (i + 2, 1)
@@ -154,7 +176,8 @@ let origin_escape : bytes -> u32 -> (u32, u32) :=
           | 0 -> (0, 0)
           | _ -> (next, origin_width scalar)
       )
-      | _                                    -> (0, 0)
+      | 120 when mode = contents_bytes -> origin_octet b (i + 2)
+      | _                              -> (0, 0)
   )
 
 // The bytes that contents_scalar writes for a scalar.
@@ -164,6 +187,13 @@ let origin_width : u32 -> u32 :=
     | _ when x < 2048  -> 2
     | _ when x < 65536 -> 3
     | _                -> 4
+
+// \xHH names one octet with exactly two digits from i, as contents_octet reads it.
+let origin_octet : bytes -> u32 -> (u32, u32) :=
+  | b i -> match true with
+    | _ when 15 < contents_digit (source_byte b i)       -> (0, 0)
+    | _ when 15 < contents_digit (source_byte b (i + 1)) -> (0, 0)
+    | _                                                  -> (i + 2, 1)
 
 // Why the text fails at i, told by its first byte as fragment_text tells it.
 let origin_failure : bytes -> u32 -> u32 :=

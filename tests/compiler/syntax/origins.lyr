@@ -24,9 +24,11 @@ let main : u32 -> u32 :=
     let _        := check_require "origins" (cases = 17) "expected 17 cases";
     let refusals := origins_refusals b out 0;
     let _        := check_require "origins" (refusals = 8) "expected 8 refusals";
+    let octets   := origins_octet_cases b out 0;
+    let _        := check_require "origins" (octets = 5) "expected 5 byte literals";
     let (literals, pieces, refused) := origins_drawn b out alone 500 3 0 0 0;
     let _ := origins_long b;
-    let _ := check_put "origins: 17 cases, 8 refusals, ";
+    let _ := check_put "origins: 17 cases, 8 refusals, 5 byte literals, ";
     let _ := check_count literals;
     let _ := check_put " drawn literals with ";
     let _ := check_count pieces;
@@ -34,6 +36,13 @@ let main : u32 -> u32 :=
     let _ := check_count refused;
     check_put " refused fragments, 10000 scalars and 3000 lines\n"
   )
+
+// What a case reads: the text of a fragment of a string, or the octets of a byte
+// literal, where \xHH writes one.
+let origins_form := (
+  | text_reading
+  | octet_reading
+)
 
 let origins_cases : bytes -> bytes -> u32 -> u32 :=
   | b out i -> (
@@ -53,10 +62,11 @@ let origins_cases : bytes -> bytes -> u32 -> u32 :=
         let (reason, _) := syntax_fragment b out start end from stop;
         let _ := check_require id (reason = fragment_decoded) "the fragment fails";
         let _ := check_require id (check_holds out text (size text)) "the text differs";
-        let (last, length) := origins_listed b id start end from stop listed 0 from 0;
+        let (last, length) :=
+          origins_listed text_reading b id start end from stop listed 0 from 0;
         let _ := check_require id (last = stop) "the pieces end before the fragment";
         let _ := check_require id (length = size text) "the pieces write too much";
-        let _ := origins_past b id start end from stop length;
+        let _ := origins_past text_reading b id start end from stop length;
         origins_cases b out (i + 1)
       )
   )
@@ -158,19 +168,21 @@ let origins_bounds : bytes -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
 // and with its text from first on. Return where the last one ends and how
 // long the text is.
 let origins_listed :
-  bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> bytes -> u32 -> u32 -> u32 ->
-    (u32, u32) :=
-  | b id start end from stop listed i at first -> match i with
+  origins_form -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> bytes -> u32 -> u32 ->
+    u32 -> (u32, u32) :=
+  | form b id start end from stop listed i at first -> match i with
     | _ when i < size listed -> (
       let (low, dash)   := origins_number listed i 0;
       let (high, slash) := origins_number listed (dash + 1) 0;
       let (count, gap)  := origins_number listed (slash + 1) 0;
+      let piece  := (low, high, first, count);
       let _      := check_require id (low = at) "a gap before a piece";
-      let places := origins_places b start end from stop low high first count low;
+      let places := origins_places form b start end from stop piece low;
       let _      := check_require id places "a source byte leads elsewhere";
-      let led    := origins_bytes b start end from stop low high first count first;
+      let led    := origins_bytes form b start end from stop piece first;
       let _      := check_require id led "a byte of the text leads elsewhere";
-      origins_listed b id start end from stop listed (gap + 1) high (first + count)
+      let next   := first + count;
+      origins_listed form b id start end from stop listed (gap + 1) high next
     )
     | _                      -> (at, first)
 
@@ -181,31 +193,53 @@ let origins_number : bytes -> u32 -> u32 -> (u32, u32) :=
       origins_number text (i + 1) (value * 10 + get (text, i) - 48)
     | _                              -> (value, i)
 
-// Whether each source byte from p up to high leads to the piece from low to
-// high, which writes count bytes from first on.
+// Whether each source byte from p up to its end leads to the piece, its span from
+// low to high and its count bytes from first on.
 let origins_places :
-  bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> bool :=
-  | b start end from stop low high first count p -> match p with
-    | _ when p < high -> (
-      let found := syntax_piece b start end from stop p;
-      match origins_is found low high first count with
-        | true  -> origins_places b start end from stop low high first count (p + 1)
-        | false -> false
-    )
-    | _               -> true
+  origins_form -> bytes -> u32 -> u32 -> u32 -> u32 -> (u32, u32, u32, u32) -> u32 ->
+    bool :=
+  | form b start end from stop piece p -> (
+    let (low, high, first, count) := piece;
+    match p with
+      | _ when p < high -> (
+        let found := origins_place_at form b start end from stop p;
+        match origins_is found low high first count with
+          | true  -> origins_places form b start end from stop piece (p + 1)
+          | false -> false
+      )
+      | _               -> true
+  )
 
-// Whether each byte of the text from k on that the same piece writes leads
-// back to it.
+// Whether each byte from k on that the same piece writes leads back to it.
 let origins_bytes :
-  bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> bool :=
-  | b start end from stop low high first count k -> match k with
-    | _ when k < first + count -> (
-      let found := syntax_origin b start end from stop k;
-      match origins_is found low high first count with
-        | true  -> origins_bytes b start end from stop low high first count (k + 1)
-        | false -> false
-    )
-    | _                        -> true
+  origins_form -> bytes -> u32 -> u32 -> u32 -> u32 -> (u32, u32, u32, u32) -> u32 ->
+    bool :=
+  | form b start end from stop piece k -> (
+    let (low, high, first, count) := piece;
+    match k with
+      | _ when k < first + count -> (
+        let found := origins_origin_of form b start end from stop k;
+        match origins_is found low high first count with
+          | true  -> origins_bytes form b start end from stop piece (k + 1)
+          | false -> false
+      )
+      | _                        -> true
+  )
+
+// The piece at the source byte p, of the fragment of a string from from to stop
+// or of the whole byte literal from start to end.
+let origins_place_at :
+  origins_form -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> (u32, literal_piece) :=
+  | form b start end from stop p -> match form with
+    | text_reading  -> syntax_piece b start end from stop p
+    | octet_reading -> syntax_byte_piece b start end p
+
+// The piece that wrote byte k, of the text or of the octets.
+let origins_origin_of :
+  origins_form -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> (u32, literal_piece) :=
+  | form b start end from stop k -> match form with
+    | text_reading  -> syntax_origin b start end from stop k
+    | octet_reading -> syntax_byte_origin b start end k
 
 // Whether an answer names the piece from low to high that writes count bytes
 // from first on.
@@ -220,13 +254,14 @@ let origins_is : (u32, literal_piece) -> u32 -> u32 -> u32 -> u32 -> bool :=
 
 // Past the pieces nothing answers: neither the byte after the text nor the
 // source byte at the stop or the one before the start.
-let origins_past : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | b id start end from stop length -> (
-    let after  := syntax_origin b start end from stop length;
+let origins_past :
+  origins_form -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | form b id start end from stop length -> (
+    let after  := origins_origin_of form b start end from stop length;
     let _      := check_require id (origins_beyond after length) "a byte past the text";
-    let ending := syntax_piece b start end from stop stop;
+    let ending := origins_place_at form b start end from stop stop;
     let _      := check_require id (origins_beyond ending length) "the source at stop";
-    let before := syntax_piece b start end from stop (from - 1);
+    let before := origins_place_at form b start end from stop (from - 1);
     check_require id (origins_beyond before length) "the source before the start"
   )
 
@@ -281,6 +316,68 @@ let origins_refuses : (u32, literal_piece) -> u32 -> u32 -> bool :=
     | _ when opposite (why = reason) -> false
     | _ when opposite (place = at)   -> false
     | _                              -> past = at
+
+// Byte literals, each the string after the name bytes from offset 6 on, read as
+// syntax_byte_contents reads them, with \xHH as one octet. A case that the text
+// rules accept lists its pieces and octets like the cases of strings, and one
+// that they refuse names why and where, which neither query passes.
+let origins_octet_cases : bytes -> bytes -> u32 -> u32 :=
+  | b out i -> (
+    let (id, source, listed, octets, failure, place) := origins_octet_case i;
+    match size id with
+      | 0 -> i
+      | _ -> (
+        let _      := syntax_parse_text b source;
+        let end    := size source;
+        let found  := syntax_byte_contents b out 6 end;
+        let agreed := match failure with
+          | 0 -> found
+          | _ -> opposite found;
+        let _ := check_require id agreed "the decoder differs";
+        let _ := match failure with
+          | 0 -> origins_octets b out id end listed octets
+          | _ -> origins_octet_refusal b id end failure place;
+        origins_octet_cases b out (i + 1)
+      )
+  )
+
+// R208's three octets, R207's scalar, which takes four, and a letter, \xFF and \n.
+// \x with one digit and \q are escapes that a byte literal refuses too.
+let origins_octet_case : u32 -> (bytes, bytes, bytes, bytes, u32, u32) :=
+  | i -> match i with
+    | 0 -> (
+      "R208", "bytes \"\\x00\\x7f\\xff\"", "6-7/0 7-11/1 11-15/1 15-19/1 19-20/0",
+      "\x00\x7f\xff", 0, 0
+    )
+    | 1 -> (
+      "R207", "bytes \"\\u{1f600}\"", "6-7/0 7-16/4 16-17/0", "\xf0\x9f\x98\x80", 0, 0
+    )
+    | 2 -> (
+      "octets", "bytes \"a\\xFF\\n\"", "6-7/0 7-8/1 8-12/1 12-14/1 14-15/0",
+      "a\xff\n", 0, 0
+    )
+    | 3 -> ("short_octet", "bytes \"\\xf\"", "", "", fragment_escape, 7)
+    | 4 -> ("unknown",     "bytes \"\\q\"",  "", "", fragment_escape, 7)
+    | _ -> ("", "", "", "", 0, 0)
+
+let origins_octets : bytes -> bytes -> bytes -> u32 -> bytes -> bytes -> u32 :=
+  | b out id end listed octets -> (
+    let held := check_holds out octets (size octets);
+    let _    := check_require id held "the octets differ";
+    let (last, length) :=
+      origins_listed octet_reading b id 6 end 6 end listed 0 6 0;
+    let _ := check_require id (last = end) "the pieces end before the literal";
+    let _ := check_require id (length = size octets) "the pieces write too much";
+    origins_past octet_reading b id 6 end 6 end length
+  )
+
+let origins_octet_refusal : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b id end failure place -> (
+    let by_octet := syntax_byte_origin b 6 end 0;
+    let _        := check_require id (origins_refuses by_octet failure place) "octet";
+    let by_place := syntax_byte_piece b 6 end 6;
+    check_require id (origins_refuses by_place failure place) "place"
+  )
 
 // Draw literals in turn, ordinary, raw and multiline, and check each fragment
 // against the decoder. Return the literals that parse, the pieces of the
@@ -389,8 +486,9 @@ let origins_alone :
       | 0 -> next
       | _ -> contents_scan b alone at at next mode;
     let held   := output_start + written;
-    let places := origins_places b start end from stop at next written length at;
-    let led    := origins_bytes  b start end from stop at next written length written;
+    let piece  := (at, next, written, length);
+    let places := origins_places text_reading b start end from stop piece at;
+    let led    := origins_bytes  text_reading b start end from stop piece written;
     match true with
       | _ when opposite (scanned = next)               -> false
       | _ when opposite (output_length alone = length) -> false

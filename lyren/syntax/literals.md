@@ -144,6 +144,13 @@ before `a` write nothing as the closing indentation, the line feed after `a`
 writes byte 1, and the two spaces after the indentation of the next line write
 bytes 2 and 3.
 
+`syntax_byte_origin b start end k` and `syntax_byte_piece b start end p` answer
+the same for the byte literal from `start` to `end`, the string after the name
+`bytes`, as `syntax_byte_contents` reads it. A byte literal has no holes, so the
+whole literal is its one fragment, and `\xHH` is a piece that writes one octet.
+So the octet 2 of R208's `bytes "\x00\x7f\xff"` comes from its `\xff`, and the
+`\u{1f600}` of R207 writes four.
+
 - Offsets in the text count from the first byte of the fragment. A literal
   without holes has one fragment, so there they are offsets of its contents.
 - Each query walks the whole fragment by the rules of the decoder, one step
