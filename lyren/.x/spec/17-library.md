@@ -81,7 +81,7 @@ Each of these modules is a file of [std/core](../../std/core/), as `env.core.num
 | `env.core.num` | `u8`, `u16`, `u32`, `u64`, `u128`, `i8`, `i16`, `i32`, `i64`, `i128`, `uint`, `int`, `f32`, `f64`, `float`, `rational`, `nat`, `succ`, `fin` |
 | `env.core.option` | `option`, `some`, `none` |
 | `env.core.path` | `path`, `transport`, `ua`, `glue`, `unglue` |
-| `env.core.proof` | `refl`, `elim`, `refine` |
+| `env.core.proof` | `refl`, `elim`, `refine`, `decide`, `yes`, `no` |
 | `env.core.ptr` | `ptr`, `ptr_mut`, `unsafe` |
 | `env.core.result` | `result`, `ok`, `err`, `inl`, `inr` |
 | `env.core.simd` | `simd`, `select_lanes` |

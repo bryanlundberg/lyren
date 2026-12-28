@@ -114,7 +114,7 @@ The programs beside the scenarios of the [replay](README.md).
 | [decided_cell](cases/decided_cell.lyr) | decided | So is one that writes a cell from outside, since the decision is a computation of its own. |
 | [decided_order](cases/decided_order.lyr) | decided | A comparison as the proposition is unsupported. |
 | [decided_text](cases/decided_text.lyr) | decided | An equality of texts compares their bytes: the run gives `false`. |
-| [decided_witness](cases/decided_witness.lyr) | decided | `decide`, whose value holds a witness, is unsupported, never an unknown name. |
+| [decided_witness](cases/decided_witness.lyr) | decided | `decide`, whose value holds a witness, is unsupported behind a `let`. Only the match right at it reads one. |
 | [path_value](cases/path_value.lyr) | decided | An equality bound as a value is a type: unsupported. |
 | [path_mixed](cases/path_mixed.lyr) | path_value | After a truth value an equality on the right of `∧` is a type error. |
 | [path_matched](cases/path_matched.lyr) | decided | A match of an equality with `true` and `false` takes it for a truth value: a type error. |

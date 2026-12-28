@@ -159,7 +159,7 @@ have the rules for [guards and patterns](guards.md) and for
   unsupported, since a decision is total and pure and a proposition
   consumes nothing. So are orders alone such as `a < b`, which chapter 10
   states propositions with and this fragment reads as a truth value there,
-  `decide`, whose value holds a witness, and `x = y` as any other value.
+  and `x = y` as any other value. See [decisions](propositions.md#decisions) for `decide`.
   `==` and `!=` belong to the first dialect: they are operator errors at
   the operator, in a guard and anywhere else.
 - **Truth values.** `a ∧ b`, `a ∨ b` and `¬a` take and give a `bool`.

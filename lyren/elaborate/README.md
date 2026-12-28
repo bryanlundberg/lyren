@@ -61,6 +61,7 @@ start with `lyren/syntax/arena.lyr`, [tree.lyr](tree.lyr) and the first six of t
    [copies.lyr](copies.lyr) tells which values copy, and [copied.lyr](copied.lyr)
    which type parameters a function copies. [loanless.lyr](loanless.lyr) tells
    which ones hold no loan, and [sent.lyr](sent.lyr) which ones go to a handler.
+   [decided.lyr](decided.lyr) holds the type of a decision and of the name of a proof.
    [lengths.lyr](lengths.lyr) reads the index of an array or a `fin`: a number,
    or an input `n` of a declaration, and [carriers.lyr](carriers.lyr) the type that a
    refinement selects from. [tags.lyr](tags.lyr) counts the states of a sum.
@@ -118,7 +119,8 @@ start with `lyren/syntax/arena.lyr`, [tree.lyr](tree.lyr) and the first six of t
     against a type meets it before its arguments.
 21. [operators.lyr](operators.lyr) checks the infix operators on integers
     and truth values and `¬`, and [conditions.lyr](conditions.lyr) what a guard
-    or `decide_bool` [states](guards.md#guards).
+    or `decide_bool` [states](guards.md#guards). [decisions.lyr](decisions.lyr) checks
+    [`decide`](propositions.md#decisions) and its patterns `yes` and `no`.
 22. [exact.lyr](exact.lyr) checks what `nat` and `int` take less than a type
     of a fixed width, gives numerals alone their default and tells which exact numbers
     may request storage.
@@ -240,7 +242,8 @@ proofs of a unit and gives it the verdict `internal` if they are in doubt.
 7. [bounds.lyr](bounds.lyr) checks what an array may hold and that an index is
    below the length, by its type or by a proof. It decides what becomes of a place
    without a proof.
-8. [spelling.lyr](spelling.lyr) spells the type of the declaration `target`.
+8. [spelling.lyr](spelling.lyr) spells the type of the declaration `target`, with
+   [spelled_sums.lyr](spelled_sums.lyr) for `(a | b)` and a decision.
 9. [extents.lyr](../compiler/layout/extents.lyr) does the arithmetic of
    layouts, and [layouts.lyr](layouts.lyr) walks the types that a source
    writes with it. The evaluator and the generator join both files too.

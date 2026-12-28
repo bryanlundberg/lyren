@@ -96,7 +96,8 @@ quotient `a / b` of floating numbers, a bit operation `a & b`, `(a | b)`,
 [an input](rules.md), an array `[7, 5, 12]`, its element `xs[i]`, its slice
 `xs[a..b]`, or `mut xs[a..b]` for an exclusive one, a comparison
 with `<`, `>`, `≤` or `≥`, a conjunction `a ∧ b`, a disjunction `a ∨ b`, a
-negation `¬a`, the decision `decide_bool (a = b)`, `()`, a parenthesized
+negation `¬a`, the decision `decide_bool (a = b)` or, right behind `match`,
+[`decide (a = b)`](propositions.md#decisions), `()`, a parenthesized
 expression, a product `(a, b)` or `(a,)`, a sequence `(a; b)`, a clause value
 such as `(| (h : ref handle) -> true)`, a future `future e`, `join (f, g)` or
 `race (f, g)`, a task `fork f`, the postfix await `f.await`, the propagation

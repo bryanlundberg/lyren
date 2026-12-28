@@ -78,6 +78,7 @@ Nothing, or a proof by the name of the input, behind the arguments:
 - `f 3 {h := refl}`. `refl` shows what both sides count to.
 - `f i {h := k}` for an input `k` of the caller that is a proof. The name may differ, and
   `k` may say more than `h` asks for.
+- `f i {h := k}` where `k` is a [witness](#decisions) that an arm around the call names.
 - `f 3 {h := positive 2}` for a [lemma](#lemmas) `positive`.
 
 What is written stands for itself. A guard around the call does not help `refl`, and a
@@ -134,6 +135,39 @@ let head :=
 
 [RUN.PROG.226–227](../.x/tests/evaluation/programs/proofs.lyr) and
 [440–453](../.x/tests/evaluation/programs/lemmas.lyr) show each rule.
+
+## Decisions
+
+`decide p` runs the decision of `p` and gives `yes h` with a proof `h` of `p` or `no k`
+with a proof `k` of `¬p`, by
+[chapter 10](../.x/spec/10-elaboration.md#decidable-guards-and-relation-laws):
+
+```lyren
+let env.core.num.(u32)
+let env.core.proof.(decide, no, yes)
+
+let known :=
+  | (n : u32) {h @ 0 : n = 3} : u32 -> n
+
+let ask : u32 -> u32 :=
+  | i -> match decide (i = 3) with
+    | yes h -> known i {h := h}
+    | no _  -> 0
+```
+
+- `p` is what `decide_bool` takes, see [Equality](rules.md). Its sums wrap as those of a
+  guard do, so `h` proves nothing about an exact sum that the program did not compute.
+- An arm knows what was decided, also with `_` in the place of the proof.
+- `h` and `k` are proofs, so a use of one as a value is `rejected usage`.
+- The match has to stand right at the decision. One that a `let` names, a function returns
+  or a product holds is unsupported `expression`, and so are `yes` and `no` as values. No
+  type says yet of which values such a decision speaks.
+- When the program runs only the choice is left, as with `decide_bool`.
+
+`yes` and `no` have this meaning only before a payload. Alone each is a name like any
+other, and a declaration of the unit hides all three words.
+[RUN.PROG.221](../.x/tests/evaluation/programs/proofs.lyr) and
+[460–473](../.x/tests/evaluation/programs/decisions.lyr) show each rule.
 
 ## Not supported yet
 

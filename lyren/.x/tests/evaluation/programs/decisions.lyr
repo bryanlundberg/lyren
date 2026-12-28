@@ -1,0 +1,324 @@
+// RUN.PROG - 10: decide gives yes with a proof or no with a refutation, and a match reads
+// which one. RUN.PROG.221 in proofs.lyr is the same without a name for either.
+
+// yes h names a proof of what was decided.
+let named_witness := (
+  id := "RUN.PROG.460",
+  source := raw """
+    let known :=
+      | (n : u32) {h @ 0 : n = 3} : u32 -> n
+
+    let ask : u32 -> u32 :=
+      | i -> match decide (i = 3) with
+        | yes h -> known i {h := h}
+        | no _  -> 7
+
+    let main :=
+      | () -> (ask 3, ask 4)
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (
+    status := pass,
+    value := "(3, 7)",
+    native := pass,
+  ),
+)
+
+// no k names a proof of the opposite.
+let named_refutation := (
+  id := "RUN.PROG.461",
+  source := raw """
+    let other :=
+      | (n : u32) {h @ 0 : ¬(n = 3)} : u32 -> n
+
+    let ask : u32 -> u32 :=
+      | i -> match decide (i = 3) with
+        | yes _ -> 7
+        | no k  -> other i {h := k}
+
+    let main :=
+      | () -> (ask 3, ask 4)
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (
+    status := pass,
+    value := "(7, 4)",
+    native := pass,
+  ),
+)
+
+let refutation_for_proof := (
+  id := "RUN.PROG.462",
+  source := raw """
+    let known :=
+      | (n : u32) {h @ 0 : n = 3} : u32 -> n
+
+    let ask : u32 -> u32 :=
+      | i -> match decide (i = 3) with
+        | yes _ -> 7
+        | no k  -> known i {h := k}
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := endpoint_mismatch,
+    at := (line := 7, text := "k}"),
+    message := "k shows that i is not 3.",
+  ),
+)
+
+// A witness speaks of the values that were compared, not of others.
+let witness_of_another := (
+  id := "RUN.PROG.463",
+  source := raw """
+    let known :=
+      | (n : u32) {h @ 0 : n = 3} : u32 -> n
+
+    let ask : u32 -> u32 -> u32 :=
+      | i j -> match decide (i = 3) with
+        | yes h -> known j {h := h}
+        | no _  -> 7
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := endpoint_mismatch,
+    at := (line := 6, text := "h}"),
+    message := "Nobody compared j.",
+  ),
+)
+
+// An arm knows what was decided without a name for it.
+let unnamed_witness := (
+  id := "RUN.PROG.464",
+  source := raw """
+    let known :=
+      | (n : u32) {h @ 0 : n = 3} : u32 -> n
+
+    let ask : u32 -> u32 :=
+      | i -> match decide (i = 3) with
+        | no _  -> 7
+        | yes _ -> known i
+
+    let main :=
+      | () -> (ask 3, ask 4)
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (
+    status := pass,
+    value := "(3, 7)",
+    native := pass,
+  ),
+)
+
+let other_arm := (
+  id := "RUN.PROG.465",
+  source := raw """
+    let known :=
+      | (n : u32) {h @ 0 : n = 3} : u32 -> n
+
+    let ask : u32 -> u32 :=
+      | i -> match decide (i = 3) with
+        | yes _ -> 7
+        | no _  -> known i
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := missing_evidence,
+    at := (line := 7, text := "known i"),
+    message := "In this arm i is not 3.",
+  ),
+)
+
+// A match has an arm for each side, as for any other sum.
+let one_arm := (
+  id := "RUN.PROG.466",
+  source := raw """
+    let ask : u32 -> u32 :=
+      | i -> match decide (i = 3) with
+        | yes _ -> 1
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := missing_case,
+    at := (line := 2, text := "match"),
+    message := "A number other than 3 has no arm.",
+  ),
+)
+
+// A proof is no value of the running program.
+let read_witness := (
+  id := "RUN.PROG.467",
+  source := raw """
+    let ask : u32 -> u32 :=
+      | i -> match decide (i = 3) with
+        | yes h -> h
+        | no _  -> 0
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := erased_use,
+    at := (line := 3, text := "-> h"),
+    message := "Nobody passes h when the program runs.",
+  ),
+)
+
+// ok and err belong to a result, which holds what a program computed.
+let other_constructors := (
+  id := "RUN.PROG.468",
+  source := raw """
+    let ask : u32 -> u32 :=
+      | i -> match decide (i = 3) with
+        | ok _  -> 1
+        | err _ -> 0
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := pattern_shape,
+    at := (line := 3, text := "ok _"),
+    message := "A decision is yes or no.",
+  ),
+)
+
+// A proposition may join others. Texts are equal by their bytes.
+let decided_together := (
+  id := "RUN.PROG.469",
+  source := raw """
+    let both : u32 -> ref string -> u32 :=
+      | n name -> match decide ((n = 1) ∧ (string.view name = "a")) with
+        | yes _ -> 1
+        | no _  -> 0
+
+    let main :=
+      | () -> (both 1 (ref "a"), both 1 (ref "b"), both 2 (ref "a"))
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (
+    status := pass,
+    value := "(1, 0, 0)",
+    native := pass,
+  ),
+)
+
+// A truth value is no proposition, by chapter 10.
+let decided_truth := (
+  id := "RUN.PROG.470",
+  source := raw """
+    let ask : bool -> u32 :=
+      | ready -> match decide ready with
+        | yes _ -> 1
+        | no _  -> 0
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := type_mismatch,
+    at := (line := 2, text := "ready with"),
+    message := "ready is a bool. Match it with true and false.",
+  ),
+)
+
+// An arm may have a guard, and the next one takes the rest of its side.
+let guarded_side := (
+  id := "RUN.PROG.471",
+  source := raw """
+    let ask : u32 -> u32 -> u32 :=
+      | a b -> match decide (a = b) with
+        | yes _ when a < 2 -> 1
+        | yes _            -> 2
+        | no _             -> 0
+
+    let main :=
+      | () -> (ask 1 1, ask 2 2, ask 1 2)
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (
+    status := pass,
+    value := "(1, 2, 0)",
+    native := pass,
+  ),
+)
+
+// A program may give the three words a meaning of its own.
+let own_decision := (
+  id := "RUN.PROG.472",
+  source := raw """
+    let answer := (
+      | yes u32
+      | no  u32
+    )
+
+    let decide : u32 -> answer :=
+      | 0 -> no 7
+      | n -> yes n
+
+    let main :=
+      | () -> match decide 5 with
+        | yes n -> n
+        | no n  -> n
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (
+    status := pass,
+    value := "5",
+    native := pass,
+  ),
+)
+
+// Without a payload yes and no are names like any other.
+let plain_names := (
+  id := "RUN.PROG.473",
+  source := raw """
+    let pick : u32 -> bool -> u32 :=
+      | yes true -> yes
+      | no _     -> no + 1
+
+    let main :=
+      | () -> (pick 1 true, pick 3 false)
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (
+    status := pass,
+    value := "(1, 4)",
+    native := pass,
+  ),
+)
