@@ -552,7 +552,7 @@ asks about a value seldom changes. The first use finds the answer, and later one
 
 | Table | Row | Answers |
 | --- | --- | --- |
-| [facts.lyr](facts.lyr) | two words for a node | the declaration of a name, where its local stands in the frame, a scalar, the value of a numeral, the form of a [call](calls.lyr) or of a [selection](selections.lyr) |
+| [facts.lyr](facts.lyr) | two words for a node | the declaration of a name, where its local stands in the frame, a scalar, the value of a numeral, the form of a [call](calls.lyr) or of a [selection](selections.lyr), whether an arm of a match has a guard |
 | [shapes.lyr](shapes.lyr) | a byte for a node | what the head of a pattern names, how an input takes its argument and whether an expression reads a value that stays in its place |
 | [plain.lyr](plain.lyr) | a word for each of 32,768 values | whether something in the value moves or drops, whether it has an array and whether a number or a declared sum still needs type information |
 | [plain.lyr](plain.lyr) | two words for each of 512 values | that nothing in the value was dropped yet |
@@ -567,6 +567,10 @@ the new part, or `count_drop` for a resource. In a unit that names `ptr` or `ptr
 whose writes reach a place by any way, the run keeps no answers about values. On the
 programs of [these measurements](../../.x/bench/evaluator.md) a run takes 0.2 to 0.9 of
 the time that it took without them.
+
+An answer may replace a search, but the steps of the search stay: `pass_search` takes those
+of the one that finds no local with the name of a prelude word. A walk of a value takes
+steps only while no answer is kept, so leave out neither its first question nor its order.
 
 ### Steps
 

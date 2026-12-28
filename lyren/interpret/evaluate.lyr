@@ -21,11 +21,11 @@ let evaluate : bytes -> bytes -> u32 -> u32 -> u32 :=
 
 let evaluate_node : bytes -> bytes -> u32 -> u32 -> u32 :=
   | b v node how -> match node_kind b node with
-    | 1 when marks_loan v node -> evaluate_marked b v node how
-    | 1 -> taken_apart b v node how (evaluate_name b v node how)
-    | 2 -> numeral_value b v node
-    | 7 when 0 < asking_word b node -> evaluate_asking b v node
-    | 7  -> evaluate_apply  b v node
+    | 1  -> match marks_loan v node with
+      | false -> taken_apart b v node how (named_place b v node how)
+      | true  -> evaluate_marked b v node how
+    | 2  -> numeral_value b v node
+    | 7  -> evaluate_call b v node
     | 8  -> evaluate_group b v node how
     | 6  -> evaluate_infix b v node
     | 17 -> evaluate_match b v node
@@ -93,19 +93,24 @@ let names_constant : bytes -> bytes -> u32 -> bool :=
 //
 // Most values hold nothing that could move. A place in any state but that of a moved
 // one gives such a value as it is, unless a loan can write it. An update marks such a
-// place in the byte behind its state, and a unit with pointers follows each use.
+// place in the byte behind its state, and a unit with pointers follows each use. A use
+// that only lends any other value of such a place gives it too, as long as it lives.
 let take_binding : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
   | b v index how at -> (
     let state := load_word v (run_binding_row index + 8);
     let value := run_binding_value v index;
-    let rests := match state with
+    let plain := match state with
       | 3                -> false
       | _ when 6 < state -> false
-      | _ when run_marked v mark_pointers -> false
-      | _                                 -> rests_plain v value;
-    match rests with
-      | true  -> value
+      | _                -> opposite (run_marked v mark_pointers);
+    match plain with
       | false -> take_held b v index how at
+      | true  -> match rests_plain v value with
+        | true  -> value
+        | false -> match state with
+          | _ when how = take_consume       -> take_held b v index how at
+          | 2 when dropped_resource v value -> broken v broken_dangling at
+          | _                               -> value
   )
 
 let take_held : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
@@ -202,13 +207,7 @@ let made_declared : bytes -> bytes -> u32 -> u32 -> u32 :=
 let written_as : bytes -> bytes -> u32 -> u32 -> u32 :=
   | b v written result -> match holds_settled v result with
     | true  -> result
-    | false -> (
-      let width := scalar_width b v written;
-      match true with
-        | _ when width = 0 -> size_parts b v written 0 0 result result
-        | _ when opposite (unsettled_number v result) -> result
-        | _ -> settled v result width (node_start b written)
-    )
+    | false -> settled_as b v written result
 
 // A declaration's function, constructor or top-level value is made at its
 // first use, and every later use shares it, so reading a top-level value
@@ -269,22 +268,19 @@ let lend_global : bytes -> u32 -> u32 -> u32 -> u32 :=
       | true  -> broken v broken_moved at
       | false -> value
 
-// A local wins over a capture, and a capture over a declaration.
-let evaluate_name : bytes -> bytes -> u32 -> u32 -> u32 :=
+// What a name gives without a mark of the checker, see evaluate_name for one with it. A
+// local wins over a capture, and a capture over a declaration.
+let named_place : bytes -> bytes -> u32 -> u32 -> u32 :=
   | b v node how -> (
     let at       := node_start b node;
     let found    := local_use b v node;
     let captured := match found with
       | 0 -> lookup_capture b v node (load_word v 64)
       | _ -> 0;
-    let value := match true with
+    match true with
       | _ when 0 < found    -> take_binding b v (found - 1) how at
       | _ when 0 < captured -> take_capture v captured how at
-      | _                   -> lend_global v (global_value b v node) how at;
-    let word := load_word v (scalar_row node);
-    match integer_word word with
-      | true  -> converted v value word at
-      | false -> value
+      | _                   -> lend_global v (global_value b v node) how at
   )
 
 let evaluate_group : bytes -> bytes -> u32 -> u32 -> u32 :=
@@ -294,7 +290,7 @@ let evaluate_group : bytes -> bytes -> u32 -> u32 -> u32 :=
     let _     := hand_open v (open_node v node) inner;
     match true with
       | _ when inner = 0 -> shared_value shared_unit
-      | _ when stage_mark b node = stage_value   -> stage_use b v node
+      | _ when node_fact b node = stage_value    -> stage_use b v node
       | _ when node_kind b inner = tree_sequence -> local_sequence b v inner
       | _ when node_kind b inner = tree_tuple    -> product_value b v inner
       | _                                        -> evaluate b v inner how
@@ -310,18 +306,17 @@ let discard : bytes -> bytes -> u32 -> u32 -> u32 :=
 // The expression inside parentheses around a single expression, or the
 // node itself, as the checker reads a place.
 let inside_parentheses : bytes -> u32 -> u32 :=
-  | b node -> (
-    let inner  := first_child b node;
-    let single := match inner with
-      | 0 -> false
-      | _ -> next_sibling b inner = 0;
-    match true with
-      | _ when opposite (node_kind b node = tree_group) -> node
-      | _ when opposite (node_detail b node = 40)       -> node
-      | _ when opposite single -> node
-      | _ when node_kind b inner = tree_sequence -> node
-      | _                                        -> inside_parentheses b inner
-  )
+  | b node -> match node_kind b node = tree_group with
+    | false -> node
+    | true  -> (
+      let inner := first_child b node;
+      match inner with
+        | 0 -> node
+        | _ when opposite (node_detail b node = 40) -> node
+        | _ when 0 < next_sibling b inner           -> node
+        | _ when node_kind b inner = tree_sequence  -> node
+        | _                                         -> inside_parentheses b inner
+    )
 
 // An argument lent from a place, a part of one or a capture stays with
 // its owner, in parentheses and in a scope too, and a top-level value has

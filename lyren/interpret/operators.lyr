@@ -36,16 +36,21 @@ let evaluate_numbers : bytes -> bytes -> u32 -> u32 :=
     let (first, second, width) := operands b v (first_child b node) at;
     match true with
       | _ when run_halted v -> 0
+      | _ when value_kind v first = value_u32    ->
+        operate_scalars v (node_detail b node) first second width at
       | _ when value_kind v first = value_bool   ->
         truth_value (holds_boolean v second (value_first v first))
       | _ when value_kind v first = value_string ->
         operate_texts b v (node_detail b node) first second at
       | _ when holds_lanes v first ->
         operate_lanes v (node_detail b node) first second at
-      | _ when float_word width    ->
-        operate_floats v (node_detail b node) first second width at
-      | _ -> operate v (node_detail b node) first second width at
+      | _ -> operate_scalars v (node_detail b node) first second width at
   )
+
+let operate_scalars : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | v operator first second width at -> match float_word width with
+    | true  -> operate_floats v operator first second width at
+    | false -> operate v operator first second width at
 
 // The values of two numbers, left and the node after it, and the prelude
 // word of their scalar. The left operand runs first, then the right one.
@@ -76,13 +81,17 @@ let operands : bytes -> bytes -> u32 -> u32 -> (u32, u32, u32) :=
       | _ when run_halted v -> 0
       | _ when 0 < shown    -> shown
       | _                   -> value_second v second;
-    let _ := match true with
+    let known := match shown with
+      | 0 -> runs_word width
+      | _ -> runs;
+    let _ := match value_kind v first with
       | _ when run_halted v -> 0
-      | _ when value_kind v first = value_bool   -> 0
-      | _ when value_kind v first = value_string -> 0
+      | 1 -> 0
+      | 3 -> 0
+      | _ when opposite known -> lacking v lacking_expression at
       | _ -> (
-        let _ := settled_operand v first width at;
-        settled_operand v second width at
+        let _ := settled_known v first width at;
+        settled_known v second width at
       );
     (first, second, width)
   )
@@ -91,9 +100,14 @@ let operands : bytes -> bytes -> u32 -> u32 -> (u32, u32, u32) :=
 let settled_operand : bytes -> u32 -> u32 -> u32 -> u32 :=
   | v value width at -> match runs_word width with
     | false -> lacking v lacking_expression at
-    | true  -> match unsettled_number v value with
-      | true  -> settled v value width at
-      | false -> 0
+    | true  -> settled_known v value width at
+
+// The same for a scalar that the evaluator is known to run.
+let settled_known : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | v value width at -> match value_kind v value with
+    | 2 when 0 < value_second v value -> 0
+    | _ when unsettled_number v value -> settled v value width at
+    | _                               -> 0
 
 // What the operator gives for two numbers of the scalar that the word width
 // names. A number is wrapped at its width, if it has one, and carries its scalar
@@ -174,8 +188,8 @@ let fixed : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
     let bits   := word_bits word;
     let signed := signed_word word;
     match true with
-      | _ when opposite (kept_word word) -> lacking v lacking_expression at
-      | _ when bits < 33 -> (
+      | _ when 63 < bits - 1 -> lacking v lacking_expression at
+      | _ when bits < 33     -> (
         let (kept, upper) := extended low bits signed;
         new_value v value_u32 kept word upper at
       )
