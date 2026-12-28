@@ -354,7 +354,7 @@ differences).
 
 Parsing a full-dialect source unit in `lsp_parse` repeated full-tree scans for seven
 desugaring passes, read source bytes one at a time, scanned pure-ASCII units again for
-combining marks, and wrote token and node headers byte by byte:
+combining marks, and wrote token and node headers byte by byte.
 
 - [extractors.lyr](../../lyren/elaborate/extractors.lyr) adds a single conservative
   prescan (`scan_forms`) before the seven passes of `write_forms` (`open_templates`,
@@ -371,11 +371,12 @@ combining marks, and wrote token and node headers byte by byte:
   `spells_lazy` to scan `tree_apply` nodes directly.
 - [leaves.lyr](../../lyren/elaborate/leaves.lyr) dispatches `write_fact` on `node_kind`
   before reading spans and guards `find_prelude` on `length - 2 < 12` (all real prelude
-  words have length 2..13); [link.lyr](../../lyren/elaborate/link.lyr) skips empty child
-  recursion in `link_tree` and skips `imported_as` when `load_word l 4 = import_base`.
+  words have length 2..13). [link.lyr](../../lyren/elaborate/link.lyr) skips empty child
+  lists in `link_one`. When a module has no imports, `imported_as` returns zero before
+  hashing the name.
 - [parse_requests.lyr](../../lyren/elaborate/parse_requests.lyr) batches source reads four
   bytes at a time via `put4` while tracking whether any non-ASCII byte appeared, skipping
-  `number_names` on pure-ASCII units; [parse.lyr](../../lyren/elaborate/parse.lyr) unrolls
+  `number_names` on pure-ASCII units. [parse.lyr](../../lyren/elaborate/parse.lyr) unrolls
   `write_arena_bytes` to 16 bytes per iteration.
 - [groups.lyr](../../lyren/syntax/groups.lyr),
   [tokens.lyr](../../lyren/syntax/tokens.lyr),
@@ -384,24 +385,27 @@ combining marks, and wrote token and node headers byte by byte:
   into one `store_word`, write token margin directly in `add_token_margin`, and split
   `block_handler_step` out of `block_handler`.
 
-Instructions of `lsp_parse` in millions as x86-64 code, counted by callgrind of valgrind
-3.19 on `639fc20dcd` alone and with these changes on top. All `LTI4` outputs and exit
-codes match byte for byte:
+Callgrind 3.19 counted x86-64 instructions on `d7ea5da602` and with this change.
+Each filter read the same saved `I` request, with the request byte included in the
+SHA-256 prefix. Each ran once in turn. All seven returned the same `LTI4` bytes and
+exit status. The counts in millions describe the filter alone.
 
 | Workload | Mode | Input, SHA-256 | Instructions | Change |
 | --- | --- | --- | ---: | ---: |
-| [flat physics engine](../../lyren/examples/realworld/physics/flat_native.lyr) | `I` | `8aea96a2a7a4` | 75.62 → 60.47 | −20.0 % |
-| [encoding/json/numbers](../../tests/next/encoding/json/numbers.lyr) | `I` | `aacf1b6204f2` | 61.29 → 51.03 | −16.7 % |
-| [hash_maps/groups](../../tests/next/hash_maps/groups.lyr) | `I` | `d3e7c9847c73` | 22.17 → 17.79 | −19.8 % |
-| [havlak](awfy/havlak.lyr) | `I` | `458b1f233ad2` | 20.26 → 16.18 | −20.2 % |
-| [map/few](../../tests/next/map/few.lyr) | `I` | `dab90f49006d` | 10.52 → 8.24 | −21.7 % |
-| [heaps/walks](../../tests/next/heaps/walks.lyr) | `I` | `074b1c12fc4b` | 8.73 → 7.03 | −19.4 % |
-| [hello](../../tests/next/hello.lyr) (tiny control) | `I` | `550de5265418` | 0.214 → 0.173 | −19.2 % |
+| [flat physics engine](../../lyren/examples/realworld/physics/flat_native.lyr) | `I` | `8aea96a2a7a4` | 75.78 → 60.40 | −20.3 % |
+| [encoding/json/numbers](../../tests/next/encoding/json/numbers.lyr) | `I` | `aacf1b6204f2` | 61.53 → 51.12 | −16.9 % |
+| [hash_maps/groups](../../tests/next/hash_maps/groups.lyr) | `I` | `d3e7c9847c73` | 22.26 → 17.81 | −20.0 % |
+| [havlak](awfy/havlak.lyr) | `I` | `458b1f233ad2` | 20.34 → 16.18 | −20.4 % |
+| [map/few](../../tests/next/map/few.lyr) | `I` | `dab90f49006d` | 10.58 → 8.26 | −21.9 % |
+| [heaps/walks](../../tests/next/heaps/walks.lyr) | `I` | `074b1c12fc4b` | 8.76 → 7.03 | −19.7 % |
+| [hello](../../tests/next/hello.lyr) (tiny control) | `I` | `550de5265418` | 0.219 → 0.175 | −20.0 % |
 
-The x86-64 `lsp_parse` binary grows by 4.8 KiB from 540,113 B (527.5 KiB) to 545,072 B
-(532.3 KiB; limit 560 KiB). Shared syntax tools stay under their ceilings: `lsp_syntax`
-is 313.6 KiB (limit 320 KiB) and `fmt_next` is 254.5 KiB (limit 272 KiB). Across all 13,204 tracked `.lyr` files, both builds matched
-byte for byte in exit status and output across all 26,408 paired runs (`I` and `E`:
-13,201 `LTI4` `I` passes, 11,503 `E` passes, 0 differences), plus 100 explicit boundary,
-NFC/combining-mark, `R` rereading, metadata-shadowing, and zero-repair aliased-import
-controls (`let env.core.*.(alias := keyword)`) with 0 differences.
+The x86-64 `lsp_parse` binary grows from 542,905 to 547,256 bytes (534.4 KiB of
+560 KiB). `lsp_syntax` stays at 321,221 bytes (313.7 KiB of 320 KiB) and `fmt_next`
+shrinks by 128 bytes to 259,144 (253.1 KiB of 272 KiB).
+
+The two builds gave the same exit status, standard output and standard error for each
+of 13,355 tracked `.lyr` files in both modes. Of the 26,710 pairs, 13,352 produced an
+`LTI4` image in `I` and 11,650 succeeded in `E`. Another 100 controls matched at the
+source limit, at combining marks and partial words, on rereading with `R` and on
+shadowed keywords and aliased imports.
