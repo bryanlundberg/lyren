@@ -132,6 +132,16 @@ A product may be the payload of a constructor of a
 [declared sum](declarations.md). Its components may name the sum itself, as in
 `node (u32, list)`, but none may hold a loan or a cell.
 
+A later component of a product with labels may name an earlier `nat` component as
+an index, as in `(n : nat, i : fin n)` or `(n : nat, xs : array u8 n, i : fin n)`.
+Each label comes into scope only for the components that follow it, shadowing any
+outer binding of the same name. Construction substitutes the supplied natural into
+later component types, and pattern matching opens each dependent component with a
+fresh natural parameter, as [dependent.lyr](../.x/tests/types/products/dependent.lyr)
+shows. Projecting `p.n` yields plain `nat`; projecting a component whose type
+depends on an earlier label, borrowing a depended-on label exclusively, or
+destructuring a `mut` loan of a dependent product remains `unsupported`.
+
 ## Spreads
 
 `(..p, y := e)` has the components of `p` and `y`, as
@@ -197,8 +207,9 @@ lends is unsupported while the value lives. A default in `new (w : u8, h : u8 :=
 unsupported in the type itself.
 
 An update of a component is unsupported. So are moving a component that does
-not copy out of `p`, a product with labels on only some components, a type
-whose component names an earlier label, as `(n : nat, i : fin n)`, and a component
+not copy out of `p`, a product with labels on only some components, projecting a
+component whose type depends on an earlier label of the product, destructuring a
+`mut` loan of a dependent product, and a component
 that states its type in a constant with a signature, as `x : u8 := 1` in
 `let p : (x : u8,) := (x : u8 := 1,)`, since no chapter says what it means there.
 

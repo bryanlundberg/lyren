@@ -60,7 +60,7 @@ let dependent_input : bytes -> u32 -> u32 :=
 let named_behind : bytes -> u32 -> u32 -> u32 :=
   | e ty param -> match true with
     | _ when holds e (type_second e ty) param      -> param
-    | _ when type_effects e ty = 0                 -> 0
+    | _ when latent_effects e ty = 0               -> 0
     | _ when fails_with e ty param (number_walk e) -> param
     | _                                            -> 0
 
@@ -109,14 +109,42 @@ let pairs_agree : bytes -> u32 -> u32 -> bool :=
     | false -> 0 < unsupported e missing_binder_type nowhere
 
 // The type of a pair that a pattern takes apart. Two pairs of one type may start with
-// different numbers, so the later components name one that is new. It has the name of the
-// type for the editor, which finds it through the first component.
+// different numbers, so every dependent component introduces a fresh number for the
+// components behind it. It keeps the name of the type for the editor, which finds it
+// through that component.
 let opened_pair : bytes -> u32 -> u32 -> u32 :=
   | e ty at -> match type_kind e ty = type_product with
     | false -> ty
-    | true  -> match dependent_input e ty with
-      | 0     -> ty
-      | param -> rebound e ty param (new_rigid_index e (type_first e param) at) at
+    | true  -> match branch e at with
+      | false -> ty
+      | true  -> ascend e (opened_component e ty at)
+
+let opened_component : bytes -> u32 -> u32 -> u32 :=
+  | e ty at -> (
+    let head := type_first  e ty;
+    let rest := type_second e ty;
+    match rest with
+      | 0 -> ty
+      | _ -> match dependent_input e ty with
+        | 0     -> (
+          let later := opened_component e rest at;
+          match later = rest with
+            | true  -> ty
+            | false -> new_type e (noted_word e ty) head later (component_label e ty) at
+        )
+        | param -> (
+          let number := new_rigid_index e (type_first e param) at;
+          let fresh  := subst_index_type e rest param (record_index number) at;
+          let later  := match elaborate_failed e with
+            | true  -> 0
+            | false -> opened_component e fresh at;
+          let domain := resolve e head;
+          let kind   := type_kind  e domain;
+          let form   := type_first e domain;
+          let bound  := new_named_integer e kind form number at;
+          new_type e (noted_word e ty) bound later (component_label e ty) at
+        )
+  )
 
 // The number that an arrow or a product binds, whether or not the rest names it.
 let bound_number : bytes -> u32 -> u32 :=
