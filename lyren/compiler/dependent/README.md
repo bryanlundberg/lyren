@@ -344,8 +344,8 @@ reflexivity from symmetry and transitivity alone. The [deduction
 cases](../../.x/tests/evidence/relations/deductions.lyr) check these and apply the laws
 to implication on `type 0` and to Leibniz equality on `u32`, deducing `same 2 3` from
 `same 1 2` and `same 1 3`. The fragment has no `prop`, so a relation takes its values in
-`type u`. `elim` gives induction over a [declared sum](sums.md), but not over `nat`.
-Each input of a `∀` needs a type.
+`type u`. `elim` gives induction over a [declared sum](sums.md) and over
+[`nat`](numbers.md). Each input of a `∀` needs a type.
 
 ## Opaque definitions
 

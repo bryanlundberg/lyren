@@ -20,6 +20,10 @@ a module gives its name, here `path`, and one with a list gives the names in it.
 - **One unit.** The [linker](../../build/interfaces/) puts the modules in front of the file and
   closes each with a header, `let env.module := env.std.proof.path`. The checker reads the
   joined unit, so the kernel sees every definition of every module.
+- **Words.** `nat`, `refl`, `elim`, `type` and the others come from the
+  [modules of `env.core`](../../.x/spec/17-library.md#declared-words). The checker knows
+  them without a file, so such an import costs nothing. A word still works without one, and
+  `lyr fix --dependent FILE` writes the imports that a proof lacks.
 - **Scope.** A module sees its own names and those that it imports. The same name can
   mean something else in another one. A name that nothing brings is unknown (E32), and
   one that has a second meaning in its module is a duplicate (E33).

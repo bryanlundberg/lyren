@@ -6,7 +6,7 @@
 // word with each code: its row plus one and its place there. Then come a byte for each
 // word of each row, whether the module being read lacks it, and for each row the first use
 // of such a word plus one. Last come the rows themselves, each with a zero at its end,
-// since every call of core_row takes memory.
+// since every call of core_row takes memory, and the kind of file that was asked for.
 let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
 let env.s0.io.(write)
@@ -20,7 +20,16 @@ let needed_first := needed_words + core_rows * 32
 
 let needed_rows  := needed_first + core_rows * 4
 
-let needed_size  := 256 + core_rows * 132
+let needed_asks  := needed_rows  + core_rows * 96
+
+let needed_size  := 256 + core_rows * 132 + 4
+
+// Some words belong to the dependent checker alone. In a program such a name, as max or
+// path, is one that the file forgot to import from elsewhere.
+let needed_kind := (
+  | asks_program
+  | asks_proof
+)
 
 let row_place : u32 -> u32 :=
   | row -> needed_rows + row * 96
@@ -93,6 +102,7 @@ let mark_word : bytes -> bytes -> u32 -> u32 :=
     let code := node_fact b name;
     let cell := needed_codes + code % 128 * 2;
     let _    := match get (g, cell) with
+      | _ when belongs_elsewhere b g name code -> put (g, cell, 0)
       | _ when 127 < code -> put (g, cell, 0)
       | _ when code = 0   -> find_row b g name cell 0
       | 0                 -> find_row b g name cell 0
@@ -105,6 +115,18 @@ let mark_word : bytes -> bytes -> u32 -> u32 :=
         | false -> 0
         | true  -> mark_missing g (row - 1) at (node_start b name)
   )
+
+let belongs_elsewhere : bytes -> bytes -> u32 -> u32 -> bool :=
+  | b g name code -> match asked_kind g with
+    | asks_proof   -> false
+    | asks_program -> match code with
+      | 0 -> spells_one b name proof_words 0
+      | _ -> false
+
+let asked_kind : bytes -> needed_kind :=
+  | g -> match load_word g needed_asks with
+    | 0 -> asks_program
+    | _ -> asks_proof
 
 let mark_missing : bytes -> u32 -> u32 -> u32 -> u32 :=
   | g row at place -> (
@@ -145,12 +167,12 @@ let part_end : bytes -> u32 -> u32 :=
     | 32 -> at + 1
     | _  -> part_end g (at + 1)
 
-// Request I writes a line for each module of env.core with words that a module of the unit
-// uses and does not import, as env.core.num.(i32, u32)@120@80. Behind them stand the first
-// use of one and where the last declaration in front of the module ends, behind which its
-// imports stand.
-let needed_lines : bytes -> bytes -> bytes -> u32 -> u32 :=
-  | b e g root -> match root with
+// Requests I and P write a line for each module of env.core with words that a module of the
+// unit uses and does not import, as env.core.num.(i32, u32)@120@80. Behind them stand the
+// first use of one and where the last declaration in front of the module ends, behind which
+// its imports stand. P is for a proof.
+let needed_lines : bytes -> bytes -> bytes -> needed_kind -> u32 -> u32 :=
+  | b e g kind root -> match root with
     | 0 -> 0
     | _ when opposite (syntax_complete b) -> 0
     | _ when node_detail b root = 0       -> 0
@@ -158,6 +180,9 @@ let needed_lines : bytes -> bytes -> bytes -> u32 -> u32 :=
       let _ := elaborate_reset e;
       let _ := group_reset g;
       let _ := load_rows g 0;
+      let _ := match kind with
+        | asks_program -> store_word g needed_asks 0
+        | asks_proof   -> store_word g needed_asks 1;
       let _ := declare_each b e (first_child b root);
       let _ := classify_declarations b e g;
       let _ := forget_verdict e;

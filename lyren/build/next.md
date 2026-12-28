@@ -207,6 +207,9 @@ let main :=
 - If the file has an import of that module already, the words join it. An import with a
   scope such as `{pub}` stays as it is, since what joins it would be public too.
 - A name that a declaration or a local has is no word there, so nothing is imported for it.
+- `lyr fix --dependent proof.lyr` is for a proof, whose words are more: `elim`, `max`,
+  `path`, `transport`, `ua`, `glue` and `unglue`. In a program such a name is one that the
+  file forgot to import from elsewhere, so nothing is written for it.
 - A file with an error of its syntax stays as it is, and `lyr check` says what is wrong.
 
 A word without an import is still accepted. That will be an error once all files have

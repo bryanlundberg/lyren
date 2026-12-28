@@ -1,7 +1,8 @@
 // lyr fix [--write|--check] FILE... repairs what has one repair in files of the full
 // dialect. So far that is an import of env.core that is missing. next_groups says which
 // words a file uses, and import_lines.lyr where the line goes. A file with an error of its
-// syntax stays as it is, and lyr check says what is wrong.
+// syntax stays as it is, and lyr check says what is wrong. --dependent in front of the rest
+// is for proofs, which have more words, as elim and path.
 //
 // As with lyr fmt, one FILE without an option goes to stdout as it would be, --write
 // changes files in place, and --check exits with 1 if one would change. Both name it.
@@ -10,22 +11,35 @@ let env.core.num.(u32)
 let env.s0.mem.(alloc, bytes)
 
 let fix_command : u32 -> u32 :=
-  | _ -> (
-    let (choice, at) := dialect_option 2;
+  | _ -> match matches (option 2) "--dependent" with
+    | true  -> fix_from of_proof 3
+    | false -> (
+      let (choice, at) := dialect_option 2;
+      fix_from (of_program choice) at
+    )
+
+// What a file holds. The words of a proof are more than those of a program.
+let fix_kind := (
+  | of_program dialect_choice
+  | of_proof
+)
+
+let fix_from : fix_kind -> u32 -> u32 :=
+  | kind at -> (
     let first := option at;
     match first with
       | 0 -> wants "a source file"
-      | _ when matches first "--write" -> fix_files choice rewrites (at + 1) 0
-      | _ when matches first "--check" -> fix_files choice compares (at + 1) 0
+      | _ when matches first "--write" -> fix_files kind rewrites (at + 1) 0
+      | _ when matches first "--check" -> fix_files kind compares (at + 1) 0
       | _ -> match option (at + 1) with
-        | 0 -> out (repaired choice first (source_file first))
+        | 0 -> out (repaired kind first (source_file first))
         | _ -> second_file first (option (at + 1))
   )
 
 // Each file has a process of its own, since the driver frees no memory before it ends and
 // the unit of a file can take a MiB.
-let fix_files : dialect_choice -> format_mode -> u32 -> u32 -> u32 :=
-  | choice mode at moved -> (
+let fix_files : fix_kind -> format_mode -> u32 -> u32 -> u32 :=
+  | kind mode at moved -> (
     let path := option at;
     match path with
       | 0 when at < 4 -> wants "a source file"
@@ -37,9 +51,9 @@ let fix_files : dialect_choice -> format_mode -> u32 -> u32 -> u32 :=
       | _ -> (
         let pid  := io_result (host_fork 0);
         let more := match pid with
-          | 0 -> process_exit (fix_file choice mode path)
+          | 0 -> process_exit (fix_file kind mode path)
           | _ -> moved_by (io_result (host_wait pid));
-        fix_files choice mode (at + 1) (moved + more)
+        fix_files kind mode (at + 1) (moved + more)
       )
   )
 
@@ -55,10 +69,10 @@ let moved_by : u32 -> u32 :=
     | _ when 0 < status % 128          -> process_exit 1
     | _                                -> process_exit (status / 256)
 
-let fix_file : dialect_choice -> format_mode -> u32 -> u32 :=
-  | choice mode path -> (
+let fix_file : fix_kind -> format_mode -> u32 -> u32 :=
+  | kind mode path -> (
     let source := source_file path;
-    let fixed  := repaired choice path source;
+    let fixed  := repaired kind path source;
     match same source fixed with
       | true  -> 0
       | false -> (
@@ -71,14 +85,17 @@ let fix_file : dialect_choice -> format_mode -> u32 -> u32 :=
   )
 
 // The source with its repairs. The file is the root of a unit of its own.
-let repaired : dialect_choice -> u32 -> u32 -> u32 :=
-  | choice path source -> (
-    let _ := match dialect_of choice path with
-      | in_full -> 0
-      | in_s0   -> (
-        let reason := literal " is in S0. lyr fix is for the full dialect.";
-        fatal 0 0 (append path reason)
-      );
+let repaired : fix_kind -> u32 -> u32 -> u32 :=
+  | kind path source -> (
+    let request := match kind with
+      | of_proof -> "P"
+      | of_program dialect -> match dialect_of dialect path with
+        | in_full -> "I"
+        | in_s0   -> (
+          let reason := literal " is in S0. lyr fix is for the full dialect.";
+          let _      := fatal 0 0 (append path reason);
+          ""
+        );
     let named := alloc 4;
     let _     := store_word named 0 path;
     let files := unit_from named 0;
@@ -86,7 +103,7 @@ let repaired : dialect_choice -> u32 -> u32 -> u32 :=
     let image := match ask "lsp_parse" "I" [unit] with
       | finished tree -> tree
       | stopped line  -> refuse files (framed "f" line unit) "";
-    let rows := match ask "next_groups" "I" [image] with
+    let rows := match ask "next_groups" request [image] with
       | finished lines -> lines
       | stopped _      -> explain files (framed "v" 0 image);
     let (texts, start) := root_texts files (joined_parts files) 0 0;

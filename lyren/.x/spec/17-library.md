@@ -73,14 +73,15 @@ Each of these modules is a file of [std/core](../../std/core/), as `env.core.num
 | `env.core.arith` | `div`, `mod`, `quot`, `rem`, `fma`, `fast`, `checked`, `overflowing`, `saturating`, `ieee`, `bits` |
 | `env.core.array` | `array`, `slice`, `vec` |
 | `env.core.bool` | `bool`, `true`, `false`, `decide_bool` |
-| `env.core.effect` | `log`, `state`, `fail`, `diverge`, `attempt` |
+| `env.core.effect` | `effect`, `log`, `state`, `fail`, `diverge`, `attempt` |
 | `env.core.failure` | `oom`, `zero_divisor`, `bounds`, `invalid_shift`, `out_of_range` |
 | `env.core.io` | `print`, `println`, `debug` |
 | `env.core.lazy` | `lazy` |
 | `env.core.mem` | `ref`, `mut`, `cell`, `box`, `alloc`, `provider`, `arena`, `stack`, `mem`, `drop`, `linear` |
 | `env.core.num` | `u8`, `u16`, `u32`, `u64`, `u128`, `i8`, `i16`, `i32`, `i64`, `i128`, `uint`, `int`, `f32`, `f64`, `float`, `rational`, `nat`, `succ`, `fin` |
 | `env.core.option` | `option`, `some`, `none` |
-| `env.core.proof` | `refl`, `refine` |
+| `env.core.path` | `path`, `transport`, `ua`, `glue`, `unglue` |
+| `env.core.proof` | `refl`, `elim`, `refine` |
 | `env.core.ptr` | `ptr`, `ptr_mut`, `unsafe` |
 | `env.core.result` | `result`, `ok`, `err`, `inl`, `inr` |
 | `env.core.simd` | `simd`, `select_lanes` |
@@ -88,10 +89,11 @@ Each of these modules is a file of [std/core](../../std/core/), as `env.core.num
 | `env.core.task` | `async`, `future`, `join`, `race`, `scope`, `fork` |
 | `env.core.text` | `string`, `str`, `bytes` |
 | `env.core.unit` | `unit`, `never` |
+| `env.core.universe` | `type`, `level`, `usage`, `max` |
 
-Only syntax needs no import: the keywords, `env`, `new`, `foreign`, `layout` and its
-modifiers, and the sorts `type`, `level`, `usage` and `effect`. A word behind a dot, as
-`await` in `job.await`, belongs to the type in front of it. The words that
+Only syntax needs no import: the keywords, `env`, `new`, `opaque`, `foreign`, `layout` and
+its modifiers. A word behind a dot, as `await` in `job.await`, belongs to the type in front
+of it. The words that
 [declare an operator](02-language.md#declaring-operator-groups), as `precedence` and `sum`,
 have their meaning in that declaration alone.
 
