@@ -43,6 +43,7 @@ laid out and may pass 88 columns, so it is no `.lyr` source of the tree.
 | Aligned layout limit | Two declarations and a comment whose layout takes 131,071 bytes aligned, then 131,072, and the two with 8,191 and then 8,192 lines | The aligned layout, then the layout without alignment, each the same again |
 | Marks of the alignment | The two declarations with a zero byte in a comment, then with a byte 254 and a byte 255 in a broken declaration | The layout without alignment, the same again |
 | Crowded line | `let x := f` and 10,920 groups `(a)` on one line, three tokens below the limit | A layout within the filter's fuel and the width pass's step budget that formats to itself |
+| Batch | 512 declarations whose body starts at an error token, twice in one `fmt_next` | The layout of one, twice, within the repair limit |
 | Dialect | [sample.in](sample.in) in a workspace that names no dialect, and `lyr help fmt` | [sample.s0](sample.s0), the layout by the rules of S0, and the usage |
 | Arguments | `--dialect` after the file, no file, an extra argument, `--dialect` with `--blocks` | The lines in the [transcript of wrong command lines](../../usage/transcript.txt) |
 | Missing file | A path that does not exist, in both dialects, then an empty file | `lyr: Missing source file PATH`, then nothing |
