@@ -3,7 +3,7 @@
 let env.core.(
   array.(slice, vec),
   bool.(true),
-  effect.(attempt, fail, state),
+  effect.(attempt, diverge, fail, state),
   failure.(oom),
   mem.(alloc, arena, mut),
   num.(u8, u32),
@@ -20,6 +20,8 @@ let env.std.(
     bad_limit, bad_name, find, last_column, number, numeric, one, primary, problem,
     relation
   ),
+  encoding.hex,
+  encoding.hex.(lower),
   testing.(expect, it, missed, suite),
   vec,
 )
@@ -62,6 +64,49 @@ let main :=
       found "malformed 11" "SSELECT 1\u{0}\u{3}\u{2}\u{0}"
       found "malformed 10" "SSELECT 1\u{0}\u{0}\u{0}"
       found "malformed 1"  "M\u{2}\u{0}\u{0}\u{0}CREATE TABLE \"t\"\u{0}"
+    with it "gives the place of the SQL of a DELETE, of an UPDATE and of each migration"
+      expect (parts removed)   "440100000025000000010900000000000000"
+      expect (parts renamed)   "44010000002f000000023600000001000000010300000000000000"
+      expect (parts migration) "4d05000000ab0000004db600000040000000"
+      checked
+        "4d0100000043524541544520494e4445582069004d02000000435245415445205441424c45207400"
+        "4d050000000e0000004d190000000e000000"
+    with it "writes each byte of a number and of a place past 65,535"
+      checked "5353454c454354203100017856341200" "530100000008000000017856341200000000"
+      expect (long 70000 2) "530100000008000000020f00000070110100028411010001000000"
+      wrote by_far (written (looking 305419896))
+    with it "takes a plan of one byte for a plan that ends early"
+      checked "53" "malformed 1"
+    with it "refuses SQL that does not end, that has a byte past 127 or another verb"
+      checked "5353454c4543542031" "malformed 9"
+      checked "4444454c4554452046524f4d20800000" "malformed 13"
+      checked "4444454c4554452046524f4d207f0000" "44010000000d000000"
+      checked "5353454c4543540000"     "malformed 1"
+      checked "5353454c454b5420310000" "malformed 1"
+      checked "4453454c45435420310000" "malformed 1"
+      checked "4d0100000044524f50205441424c45207400" "malformed 5"
+    with it "refuses values that end early and a text without room for the last zero"
+      checked "5353454c454354203100"       "malformed 10"
+      checked "5353454c45435420310003"     "malformed 11"
+      checked "5353454c454354203100010100" "malformed 10"
+      checked "5353454c454354203100020100" "malformed 10"
+      checked "5353454c4543542031000200000000" "malformed 15"
+      checked "5353454c4543542031000203000000616263" "malformed 15"
+      checked
+        "5353454c454354203100020300000061626300" "530100000008000000020f00000003000000"
+    with it "refuses a migration without its version or with another byte behind it"
+      checked "4d435245415445205441424c45207400" "malformed 1"
+      checked "4d0100" "malformed 1"
+      checked "4d01000000435245415445205441424c45207400" "4d050000000e000000"
+      checked
+        "4d01000000435245415445205441424c452074004d0300000043524541544520494e444558206900"
+        "malformed 21"
+      checked "4d01000000435245415445205441424c4520740058" "malformed 20"
+      checked "4d01000000435245415445205441424c452074004d" "malformed 21"
+    with it "takes no byte behind z or behind 9 for a part of a name"
+      wrote "bad name" (named "a{")
+      wrote "bad name" (named "a:")
+      wrote "bad name" (named "{")
 
 // An operation of the example model with fixed values.
 let operation := (
@@ -123,6 +168,70 @@ let found : str -> str -> () / alloc, fail oom, missed :=
       | err (malformed at) -> expect "malformed ${at}" "${wanted}"
   )
 
+let parts : str -> string / alloc, fail oom :=
+  | plan -> seen (str.bytes plan)
+
+// The same for a plan that is written as hexadecimal digits.
+let checked : str -> str -> () / alloc, fail oom, missed :=
+  | digits wanted -> (
+    let plan := mut (vec.empty_in desk ());
+    match with (attempt hex.problem) (hex.into plan digits) with
+      | ok () -> expect (seen (vec.view plan)) "${wanted}"
+      | err _ -> expect "no hexadecimal digits" "${wanted}"
+  )
+
+// A SELECT with a text of so many letters a and then so many texts "b" less one.
+let long : u32 -> u32 -> string / alloc, fail oom, state, diverge :=
+  | width texts -> (
+    let room := arena 400000;
+    let plan := mut (vec.empty_in room ());
+    keep (str.bytes "SSELECT 1\u{0}\u{2}") plan;
+    word width plan;
+    let letter : u8 := 97;
+    vec.fill letter width plan;
+    more (texts - 1) plan;
+    keep (str.bytes "\u{0}") plan;
+    seen (vec.view plan)
+  )
+
+let more : u32 -> mut {r} (vec u8) -> () / alloc, fail oom, state r :=
+  | 0 _  -> ()
+  | n xs -> (
+    keep (str.bytes "\u{2}\u{1}\u{0}\u{0}\u{0}b") xs;
+    more (n - 1) xs
+  )
+
+let word : u32 -> mut {r} (vec u8) -> () / alloc, fail oom, state r :=
+  | n xs -> (
+    push (u8 (n & 255)) xs;
+    push (u8 (n >> 8  & 255)) xs;
+    push (u8 (n >> 16 & 255)) xs;
+    push (u8 (n >> 24)) xs
+  )
+
+let push : u8 -> mut {r} (vec u8) -> () / alloc, fail oom, state r :=
+  | b xs -> match vec.push b xs with
+    | ok _  -> ()
+    | err _ -> fail (oom ())
+
+let keep : bytes -> mut {r} (vec u8) -> () / alloc, fail oom, state r :=
+  | part xs -> match vec.append part xs with
+    | ok _  -> ()
+    | err _ -> fail (oom ())
+
+// What inspect finds in a plan, as hexadecimal digits, or why it refuses the plan.
+let seen : bytes -> string / alloc, fail oom :=
+  | plan -> (
+    let inspected := with attempt flaw
+      let xs := mut (vec.empty_in desk ())
+      inspect plan xs
+      xs;
+    match inspected with
+      | ok xs              -> hex.encode lower (vec.view xs)
+      | err oversized      -> "oversized"
+      | err (malformed at) -> "malformed ${at}"
+  )
+
 // The wanted text when the bytes are the same, or else where they part.
 let compared : bytes -> str -> string :=
   | got wanted -> match parted got (str.bytes wanted) 0 with
@@ -154,6 +263,15 @@ let by_id := string.view by_id_made
 let by_id_made := (
   let p0 := "SSELECT \"id\", \"name\", \"active\" FROM \"projects\" WHERE \"id\" = ";
   let p1 := "? ORDER BY \"id\" LIMIT ?\u{0}\u{1}*\u{0}\u{0}\u{0}\u{1}\u{1}\u{0}";
+  let p2 := "\u{0}\u{0}\u{0}";
+  "${p0}${p1}${p2}"
+)
+
+let by_far := string.view by_far_made
+
+let by_far_made := (
+  let p0 := "SSELECT \"id\", \"name\", \"active\" FROM \"projects\" WHERE \"id\" = ";
+  let p1 := "? ORDER BY \"id\" LIMIT ?\u{0}\u{1}xV4\u{12}\u{1}\u{1}\u{0}";
   let p2 := "\u{0}\u{0}\u{0}";
   "${p0}${p1}${p2}"
 )
