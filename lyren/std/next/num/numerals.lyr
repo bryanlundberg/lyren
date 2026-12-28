@@ -68,7 +68,7 @@ let tens : u32 -> u32 -> vector (vector u64) / alloc, fail oom :=
     let first := mut (limbs.single 1);
     raise size first;
     limbs.keep first made;
-    squares (k - 1) made;
+    squares (k - 1) size made;
     made
   )
 
@@ -79,13 +79,33 @@ let raise : u32 -> mut {r} (vector u64) -> () / alloc, fail oom, state r :=
     raise (n - 1) zs
   )
 
-let squares : u32 -> mut {r} (vector (vector u64)) -> () / alloc, fail oom, state r :=
-  | n made when 0 < n ∧ 0 < vector.len made -> (
-    let next := limbs.square (vector.view made[vector.len made - 1]);
+let squares :
+  u32 -> u32 -> mut {r} (vector (vector u64)) -> () / alloc, fail oom, state r :=
+  | n count made when 0 < n ∧ 0 < vector.len made -> (
+    let power := vector.view made[vector.len made - 1];
+    let next  := square (zero_limbs count) power;
     limbs.keep next made;
-    squares (n - 1) made
+    squares (n - 1) (2 * count) made
   )
-  | _ _ -> ()
+  | _ _ _ -> ()
+
+// 10^(19 * count) has 19 * count low zero bits. Widen before multiplying.
+let zero_limbs : u32 -> u32 :=
+  | count -> u32 ((u64 count * 19) >> 6)
+
+// Each low zero limb of the power contributes two to its square.
+let square : u32 -> slice u64 -> vector u64 / alloc, fail oom :=
+  | skip power when skip < slice.len power ->
+    limbs.square power[skip..slice.len power] |> shifted (2 * skip)
+  | _ power -> limbs.square power
+
+let shifted : u32 -> vector u64 -> vector u64 / alloc, fail oom :=
+  | n xs when 0 < vector.len xs -> (
+    let made := mut (limbs.zeros n);
+    limbs.append (vector.view xs) made;
+    made
+  )
+  | _ xs -> xs
 
 // Put the parts of xs behind the others. They are at most size * 2^k.
 let split :
@@ -96,8 +116,9 @@ let split :
     match limbs.order xs power with
       | cmp.less -> split (k - 1) size powers xs made
       | _ -> (
-        let halves := xs |> limbs.over power;
-        let end    := vector.len made + (size << (k - 1 & 31));
+        let count  := size << (k - 1 & 31);
+        let halves := cut (zero_limbs count) power xs;
+        let end    := vector.len made + count;
         split (k - 1) size powers (vector.view halves.rest) made;
         limbs.pad (end - vector.len made) made;
         split (k - 1) size powers (vector.view halves.whole) made
@@ -107,6 +128,18 @@ let split :
     let last := limbs.parts ten_to_19 xs;
     limbs.append (vector.view last) made
   )
+
+// For B = 2^(64 * skip), divide x = a * B + b by power = d * B.
+// If a = q * d + r then the quotient is q and the rest is r * B + b.
+let cut : u32 -> slice u64 -> slice u64 -> limbs.division / alloc, fail oom :=
+  | skip power xs when skip < slice.len power ∧ skip ≤ slice.len xs -> (
+    let high := xs[skip..slice.len xs] |> limbs.over power[skip..slice.len power];
+    let rest := mut (limbs.copied xs[0..skip]);
+    limbs.append (vector.view high.rest) rest;
+    limbs.trim rest;
+    limbs.division (whole := high.whole, rest := rest)
+  )
+  | _ power xs -> xs |> limbs.over power
 
 // The parts have 19 digits, but the last one stands first and has no zeros in front.
 let by_parts : vector u64 -> string / alloc, fail oom :=
@@ -256,12 +289,20 @@ let halved :
       | n when n < end - at -> (
         let low  := halved (k - 1) size powers (end - n) end text;
         let high := halved (k - 1) size powers at (end - n) text;
-        let up   := vector.view high |> limbs.times (vector.view powers[k - 1]);
+        let up   := scaled (n >> 6) (vector.view powers[k - 1]) (vector.view high);
         limbs.plus (vector.view low) (vector.view up)
       )
       | _                   -> halved (k - 1) size powers at end text
   )
   | _ _ _ at end text -> one_by_one at end text
+
+// Multiply by the nonzero end of the power and put back its low zero limbs.
+let scaled : u32 -> slice u64 -> slice u64 -> vector u64 / alloc, fail oom :=
+  | skip power xs when skip < slice.len power ->
+    xs
+      |> limbs.times power[skip..slice.len power]
+      |> shifted skip
+  | _ power xs -> xs |> limbs.times power
 
 let one_by_one : u32 -> u32 -> str -> vector u64 / alloc, fail oom :=
   | at end text -> (

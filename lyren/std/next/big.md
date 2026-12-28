@@ -127,7 +127,10 @@ The module and what it is made of have about 13,400 of the 32,768
 - **Decimal texts.** A power of ten cuts the number or its text in two, and each half
   again, until a piece has at most 32 parts of 19 decimal digits. That makes O(log n)
   levels, and each one takes products and divisions of all n digits together. The powers
-  are made once for all levels. Zeros in front of a text are only read.
+  are made once for all levels. A power `10^k` has exactly k low zero bits. Squares,
+  products and divisions skip the whole 64-bit digits among them. For example, a cut
+  at `10^323` leaves the lowest five digits of the number in the remainder unchanged.
+  Zeros in front of a text are only read.
 - **Powers over a number.** `power_in` takes up to 6 bits of the exponent at once. For
   that it first makes a table with up to 63 powers of `x`, one product and one division
   for each, and then needs one of both for a group of bits. An exponent below 32 bits
