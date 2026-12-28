@@ -1,0 +1,84 @@
+// Elements that hold no loan of anybody. A vec keeps what goes into it past the call
+// that put it there, so an element that may hold a loan would need the region of the
+// vec, see keeps_element in vecs.lyr. A text literal without holes is a str over
+// immutable program storage and lives as long as the program, chapters 14 and 26, so
+// any vec may keep one, as it keeps a number. So may a tuple, a record or a constructor
+// of such parts, a local of a type without room for a loan and a name of the top level
+// or of the prelude, whose value lives as long as the program too.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes)
+
+// What a vec keeps of the value of a node. Only an element type whose loans can all be
+// texts asks for the value, see a_place in loan_types.lyr: a value can hold no other
+// loan that a vec could keep without its region, nor a provider or a future.
+let vec_keeps : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b e value element at -> match true with
+    | _ when opposite (free_of e element a_place)   -> keeps_element e element at
+    | _ when holds_no_owner b e (unwrapped b value) -> 0
+    | _                                             -> keeps_element e element at
+
+// Whether the value of a node holds no loan of anybody. Each node takes a step and a
+// level of the walk, see branch in allowance.lyr.
+let holds_no_owner : bytes -> bytes -> u32 -> bool :=
+  | b e node -> match branch e 0 with
+    | false -> false
+    | true  -> ascended e (owns_nothing b e node)
+
+let owns_nothing : bytes -> bytes -> u32 -> bool :=
+  | b e node -> match node_kind b node with
+    | 1  -> names_no_owner b e node
+    | 2  -> true
+    | 3  -> first_child b node = 0
+    | 7  -> constructs_from_nothing b e (first_child b node)
+    | 8  -> parts_own_nothing b e (first_child b node)
+    | 9  -> parts_own_nothing b e (first_child b node)
+    | 25 -> field_owns_nothing b e node
+    | 37 -> true
+    | _  -> false
+
+// A local holds no loan where its type has room for none. Any other name is a
+// constructor, or a value or a function of the top level or of the prelude.
+let names_no_owner : bytes -> bytes -> u32 -> bool :=
+  | b e node -> match find_local b e node with
+    | 0     -> true
+    | found -> loan_free e (binding_type e (found - 1))
+
+// A call constructs where its head names a constructor of the unit, a record or
+// another nominal type, or some, ok, err, inl or inr of the prelude. Any other function
+// may give a loan of what it reads, which no table shows.
+let constructs_from_nothing : bytes -> bytes -> u32 -> bool :=
+  | b e head -> match constructor_head b e head with
+    | true  -> parts_own_nothing b e (next_sibling b head)
+    | false -> false
+
+let constructor_head : bytes -> bytes -> u32 -> bool :=
+  | b e head -> match true with
+    | _ when opposite (node_kind b head = tree_name) -> false
+    | _ when 0 < find_local b e head                 -> false
+    | _ -> match find_declaration b e head with
+      | 0 -> prelude_constructor (word_code b head)
+      | n -> constructor_kind (declaration_kind e (n - 1))
+
+// The code 1 is some, see words.lyr.
+let prelude_constructor : u32 -> bool :=
+  | code -> match code = 1 with
+    | true  -> true
+    | false -> result_word code
+
+let constructor_kind : u32 -> bool :=
+  | kind -> match kind = kind_constructor with
+    | true  -> true
+    | false -> kind = kind_nominal
+
+let parts_own_nothing : bytes -> bytes -> u32 -> bool :=
+  | b e part -> match true with
+    | _ when part = 0 -> true
+    | _ when opposite (holds_no_owner b e part) -> false
+    | _ -> parts_own_nothing b e (next_sibling b part)
+
+// The value of a field of a record, name := value. An update is no part.
+let field_owns_nothing : bytes -> bytes -> u32 -> bool :=
+  | b e node -> match node_detail b node = role_update with
+    | true  -> false
+    | false -> holds_no_owner b e (next_sibling b (first_child b node))

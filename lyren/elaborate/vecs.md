@@ -121,6 +121,13 @@ let main :=
 - **Elements.** An element stays in the vec past the call that put it there.
   One that may hold a loan, a future or a provider, also in a record, a sum or a
   cell, is unsupported, since the type of the vec has no place for its region.
+  Where the only loans that the type has room for are texts, a value that holds no
+  loan of anybody goes in anyway: a text literal without holes, which lives as long as
+  the program, a number, a local without room for a loan, a name of the top level, and
+  a tuple, a record or a constructor of these, as in `vec.push (entry (key := 1, name
+  := "a")) xs` or `xs[0] := "b";`. A view of a string, a local text and the result of
+  any other call stay unsupported. See [unowned.lyr](unowned.lyr) and the
+  [texts](../.x/tests/ownership/allocation/vec_texts.lyr).
 - **Vecs of vecs.** A `vec (vec t)` owns the vecs in it, and so does one
   whose elements are records, options or sums with vecs. Each vec has the arena of
   its own provider, which must last as long as the vec that it goes into. `vec.push
