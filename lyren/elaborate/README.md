@@ -486,6 +486,10 @@ For an order that an atomic operation may not have, `order` gives what takes it,
 success order of a failed comparison and the orders that fit. These are asked of the
 rules in [atomics.lyr](atomics.lyr) themselves, so the text cannot part from them.
 
+In a clause of a handler, `resumed` is at the second use of the rest.
+It is left out where the body has the name of the rest for anything but a call, since
+another binding or a field may have that name.
+
 A type without a spelling, or with one of more than 64 bytes, leaves its place empty.
 For an index `xs[i]` that nothing proves these are the types of `xs` and `i`, and behind
 `stated` it is the source of an equality. Where a type lacks a field, the names of those
