@@ -489,6 +489,9 @@ rules in [atomics.lyr](atomics.lyr) themselves, so the text cannot part from the
 In a clause of a handler, `resumed` is at the second use of the rest.
 It is left out where the body has the name of the rest for anything but a call, since
 another binding or a field may have that name.
+`dropped` is at a path that never calls the rest, `hole_rest` at a `_` written for it
+and `lost_rest` at a name for the rest of an operation that never comes back.
+[handlers.lyr](handlers.lyr) tells them apart by the detail of the word that it leaves.
 
 A type without a spelling, or with one of more than 64 bytes, leaves its place empty.
 For an index `xs[i]` that nothing proves these are the types of `xs` and `i`, and behind
