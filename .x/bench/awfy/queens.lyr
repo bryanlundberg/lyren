@@ -1,17 +1,16 @@
 // Queens of Are We Fast Yet: eight queens on a board, none of which can take another,
 // ten times in each of 1,000 rounds.
-let env.core.array.(vec)
+let env.core.array.(array, slice)
 let env.core.bool.(bool, false, true)
 let env.core.effect.(diverge, log, state)
-let env.core.mem.(alloc, arena, mut, ref)
+let env.core.mem.(mut, ref)
 let env.core.num.(u32)
-let env.std.vec
 
 let board := (
-  rows   : vec bool,
-  maxs   : vec bool,
-  mins   : vec bool,
-  queens : vec u32,
+  rows   : array bool 8,
+  maxs   : array bool 16,
+  mins   : array bool 16,
+  queens : array u32  8,
 )
 
 // How often a queen was looked for, and what the boards came to.
@@ -24,7 +23,7 @@ let main :=
   | () -> log "Queens ${rounds 1000 0}"
 
 // How many rounds gave the right answer.
-let rounds : u32 -> u32 -> u32 / alloc, state, diverge :=
+let rounds : u32 -> u32 -> u32 / state, diverge :=
   | 0 good -> good
   | n good -> (
     match benchmark () with
@@ -32,14 +31,14 @@ let rounds : u32 -> u32 -> u32 / alloc, state, diverge :=
       | _                   -> rounds (n - 1) good
   )
 
-let benchmark : () -> (bool, u32, u32) / alloc, state, diverge :=
+let benchmark : () -> (bool, u32, u32) / state, diverge :=
   | () -> (
     let t    := mut (tally (count := 0, checksum := 0));
     let done := all_placed 10 t;
     (done, t.count, t.checksum)
   )
 
-let all_placed : u32 -> mut tally -> bool / alloc, state, diverge :=
+let all_placed : u32 -> mut tally -> bool / state, diverge :=
   | 0 _ -> true
   | n t -> (
     match placed t with
@@ -47,87 +46,94 @@ let all_placed : u32 -> mut tally -> bool / alloc, state, diverge :=
       | false -> false
   )
 
-let placed : mut tally -> bool / alloc, state, diverge :=
+let placed : mut tally -> bool / state, diverge :=
   | t -> (
-    let r := arena 1000;
     let b := mut (
       board (
-        rows   := vec.empty_in r (),
-        maxs   := vec.empty_in r (),
-        mins   := vec.empty_in r (),
-        queens := vec.empty_in r (),
+        rows := [true, true, true, true, true, true, true, true],
+        maxs := [
+          true, true, true, true, true, true, true, true,
+          true, true, true, true, true, true, true, true,
+        ],
+        mins := [
+          true, true, true, true, true, true, true, true,
+          true, true, true, true, true, true, true, true,
+        ],
+        queens := [
+          0xffffffff, 0xffffffff, 0xffffffff, 0xffffffff,
+          0xffffffff, 0xffffffff, 0xffffffff, 0xffffffff,
+        ],
       )
     );
-    fill true       8  b.rows;
-    fill true       16 b.maxs;
-    fill true       16 b.mins;
-    fill 0xffffffff 8  b.queens;
-    let done := place 0 b t;
-    t.checksum := (t.checksum * 31 + queen 0 b) * 31 + queen 7 b & 65535;
+    let done := place 0
+      (mut b.rows[0..8]) (mut b.maxs[0..16]) (mut b.mins[0..16]) (mut b.queens[0..8]) t;
+    t.checksum := (t.checksum * 31 + b.queens[0]) * 31 + b.queens[7] & 65535;
     done
   )
 
-let fill : a -> u32 -> mut (vec a) -> () / alloc, state, diverge :=
-  | _ 0 _  -> ()
-  | x n xs -> (
-    vec.push x xs;
-    fill x (n - 1) xs
-  )
-
-let place : u32 -> mut board -> mut tally -> bool / state, diverge :=
-  | c b t -> (
+// The board lends what it has once, for all of its columns.
+let place :
+  u32 -> mut (slice bool) -> mut (slice bool) -> mut (slice bool) -> mut (slice u32) ->
+    mut tally -> bool / state, diverge :=
+  | c rows maxs mins queens t -> (
     t.count := t.count + 1;
-    try_row 0 c b t
+    try_row 0 c rows maxs mins queens t
   )
 
 // Put the queen of column c on the first row from r on that leaves a place for the
 // rest.
-let try_row : u32 -> u32 -> mut board -> mut tally -> bool / state, diverge :=
-  | r c b t when r < 8 -> (
-    match free r c b with
-      | false -> try_row (r + 1) c b t
+let try_row :
+  u32 -> u32 -> mut (slice bool) -> mut (slice bool) -> mut (slice bool) ->
+    mut (slice u32) -> mut tally -> bool / state, diverge :=
+  | r c rows maxs mins queens t when r < 8 -> (
+    match free r c rows maxs mins with
+      | false -> try_row (r + 1) c rows maxs mins queens t
       | true  -> (
-        put r c b.queens;
-        mark r c false b;
-        match last_or_placed c b t with
+        put r c queens;
+        mark r c false rows maxs mins;
+        match last_or_placed c rows maxs mins queens t with
           | true  -> true
           | false -> (
-            mark r c true b;
+            mark r c true rows maxs mins;
             let next := r + 1;
-            try_row next c b t
+            try_row next c rows maxs mins queens t
           )
       )
   )
-  | _ _ _ _ -> false
+  | _ _ _ _ _ _ _ -> false
 
-let free : u32 -> u32 -> ref board -> bool :=
-  | r c b -> match is_free r b.rows with
-    | false -> false
-    | true  -> match is_free (c + r) b.maxs with
-      | false -> false
-      | true  -> is_free (c + 7 - r) b.mins
+let free :
+  u32 -> u32 -> ref (slice bool) -> ref (slice bool) -> ref (slice bool) -> bool :=
+  | r c rows maxs mins ->
+    is_free r rows ∧ is_free (c + r) maxs ∧ is_free (c + 7 - r) mins
 
-let is_free : u32 -> ref (vec bool) -> bool :=
-  | i xs when i < vec.len xs -> xs[i]
+let is_free : u32 -> ref (slice bool) -> bool :=
+  | i xs when i < slice.len xs -> xs[i]
   | _ _ -> false
 
-let put : u32 -> a -> mut (vec a) -> () / state :=
-  | i x xs when i < vec.len xs -> (
-    xs[i] := x;
+let put : u32 -> u32 -> mut (slice u32) -> () / state :=
+  | r c queens when r < slice.len queens -> (
+    queens[r] := c;
   )
   | _ _ _ -> ()
 
-let mark : u32 -> u32 -> bool -> mut board -> () / state :=
-  | r c v b -> (
-    put r v b.rows;
-    put (c + r) v b.maxs;
-    put (c + 7 - r) v b.mins
+let mark :
+  u32 -> u32 -> bool -> mut (slice bool) -> mut (slice bool) -> mut (slice bool) ->
+    () / state :=
+  | r c v rows maxs mins -> (
+    set r v rows;
+    set (c + r) v maxs;
+    set (c + 7 - r) v mins
   )
 
-let last_or_placed : u32 -> mut board -> mut tally -> bool / state, diverge :=
-  | 7 _ _ -> true
-  | c b t -> place (c + 1) b t
+let set : u32 -> bool -> mut (slice bool) -> () / state :=
+  | i v xs when i < slice.len xs -> (
+    xs[i] := v;
+  )
+  | _ _ _ -> ()
 
-let queen : u32 -> ref board -> u32 :=
-  | r b when r < vec.len b.queens -> b.queens[r]
-  | _ _ -> 0
+let last_or_placed :
+  u32 -> mut (slice bool) -> mut (slice bool) -> mut (slice bool) -> mut (slice u32) ->
+    mut tally -> bool / state, diverge :=
+  | 7 _ _ _ _ _               -> true
+  | c rows maxs mins queens t -> place (c + 1) rows maxs mins queens t

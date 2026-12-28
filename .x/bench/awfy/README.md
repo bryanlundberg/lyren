@@ -107,8 +107,14 @@ asks for some differences, and a comparison should know them:
   ones each time.
 - Havlak numbers its blocks with a path of its own, where the original calls itself. About
   [1,900 calls](../../../lyren/build/next.md#native-programs) can wait for one another here.
-- The vecs of `sieve`, `permute` and the like grow by `vec.push`, where the original
-  asks for the whole array at once.
+- The vecs of `sieve` and `storage` get their items by `vec.append`: 40 at a time in
+  `sieve`, and in `storage` all of a leaf at once. The original asks for the whole array.
+  `permute`, `queens` and `towers` have arrays of the lengths that the original gives them.
+- `json` appends a part of its text to a string at once, as the original does.
+- `sieve`, `bounce`, `queens` and `nbody` lend their arrays as slices for the whole run, and
+  `json` lends its text. An array of C++ or a slice of Rust says the same: nothing in the run
+  makes it longer or puts it elsewhere. A slice is an address and a length in registers. Those
+  of a vec are in the memory, and each store into an item could have changed them.
 - `json` reads its text from the standard input before it starts. As a literal in the
   source it is longer than what Coda takes, `G9` in
   [its limits](../../../coda/graph/README.md), and `lyr build` would go on without Coda.
