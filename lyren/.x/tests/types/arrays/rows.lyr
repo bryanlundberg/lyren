@@ -301,7 +301,7 @@ let shown := (
   ),
 )
 
-// A slice of a row that a function borrowed. Native code would give the function a copy.
+// A slice of a row that a function borrowed stays tied to g across later allocations.
 let lent_on := (
   id := "TYP.ARRAY.176",
   source := raw """
@@ -324,6 +324,230 @@ let lent_on := (
   execute := (
     status := pass,
     value := "(3, 90)",
-    native := pending,
+    native := pass,
+  ),
+)
+
+// A borrowed row with a dynamic index checks bounds and keeps pointing into g.
+let lent_dynamic := (
+  id := "TYP.ARRAY.389",
+  source := raw """
+    let pick : ref (array u32 2) -> slice u32 2 :=
+      | r -> r[0..2]
+
+    let at : ref (array (array u32 2) 2) -> u32 -> u32 / fail bounds :=
+      | g i -> (
+        let s := pick g[i];
+        let z : array u32 2 := [90, 91];
+        s[0] * 100 + s[1] * 10 + z[0]
+      )
+
+    let main :=
+      | () -> (
+        let g : array (array u32 2) 2 := [[1, 2], [3, 4]];
+        let a := with attempt bounds
+          at g 1;
+        let b := with attempt bounds
+          at g 2;
+        (a, b)
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (
+    status := pass,
+    value := "(ok 430, err bounds)",
+    native := pass,
+  ),
+)
+
+// Nested grids and sub-slices preserve the exact offset across later allocations.
+let lent_nested_subslice := (
+  id := "TYP.ARRAY.390",
+  source := raw """
+    let tail : ref (array u32 3) -> slice u32 2 :=
+      | r -> r[1..3]
+
+    let main :=
+      | () -> (
+        let g : array (array (array u32 3) 2) 2 := [
+          [[1, 2, 3], [4, 5, 6]],
+          [[7, 8, 9], [10, 11, 12]],
+        ];
+        let s := tail g[1][0];
+        let z : array u32 3 := [90, 91, 92];
+        (s[0], s[1], z[0])
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (
+    status := pass,
+    value := "(8, 9, 90)",
+    native := pass,
+  ),
+)
+
+// Exclusive row loans return live mutable slices and support whole-row updates
+// and swaps.
+let lent_mut_row := (
+  id := "TYP.ARRAY.391",
+  source := raw """
+    let mut_pick : mut (array u32 2) -> mut (slice u32 2) :=
+      | r -> mut r[0..2]
+
+    let set_whole : mut (array u32 2) -> () / state :=
+      | r -> (
+        r := [77, 88];
+      )
+
+    let sw : mut (array u32 2) -> mut (array u32 2) -> () / state :=
+      | a b -> mem.swap a b
+
+    let main :=
+      | () -> (
+        let g := mut [[u32 1, 2], [3, 4]];
+        let s := mut_pick g[1];
+        s[0] := 55;
+        let z : array u32 2 := [90, 91];
+        set_whole g[0];
+        sw g[0] g[1];
+        (g[0][0], g[0][1], g[1][0], g[1][1], z[0])
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (
+    status := pass,
+    value := "(55, 4, 77, 88, 90)",
+    native := pass,
+  ),
+)
+
+// An exclusive element loan returned from a borrowed row writes directly into g.
+let lent_mut_element := (
+  id := "TYP.ARRAY.392",
+  source := raw """
+    let second : mut (array u32 2) -> mut u32 :=
+      | r -> mut r[1]
+
+    let main :=
+      | () -> (
+        let g := mut [[u32 1, 2], [3, 4]];
+        let p := second g[1];
+        let z : array u32 2 := [90, 91];
+        p := 44;
+        (g[1][0], g[1][1], z[0])
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (
+    status := pass,
+    value := "(3, 44, 90)",
+    native := pass,
+  ),
+)
+
+// A packed array field of a flat record element lends live shared and mutable slices.
+let lent_record_row := (
+  id := "TYP.ARRAY.393",
+  source := raw """
+    let crate := (
+      tag : u8,
+      xs  : array u8 3
+    )
+
+    let pick : ref (array u8 3) -> slice u8 2 :=
+      | r -> r[1..3]
+
+    let mut_pick : mut (array u8 3) -> mut (slice u8 2) :=
+      | r -> mut r[1..3]
+
+    let main :=
+      | () -> (
+        let cs : array crate 2 := mut [
+          (tag := 1, xs := [10, 20, 30]),
+          (tag := 2, xs := [40, 50, 60]),
+        ];
+        let ms := mut_pick cs[1].xs;
+        ms[0] := 55;
+        let s := pick cs[1].xs;
+        let z : array u8 3 := [90, 91, 92];
+        (s[0], s[1], cs[0].xs[2], cs[1].tag, z[0])
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (
+    status := pass,
+    value := "(55, 60, 30, 2, 90)",
+    native := pass,
+  ),
+)
+
+// Re-borrowing a row through helper calls, slices of rows, and clobbered frames
+// stays live.
+let lent_reborrow_and_frame := (
+  id := "TYP.ARRAY.394",
+  source := raw """
+    let pick : ref (array u32 2) -> slice u32 2 :=
+      | r -> r[0..2]
+
+    let bump_and_pick : mut (array u32 2) -> slice u32 2 / state :=
+      | r -> (
+        r[0] := r[0] + 10;
+        pick r
+      )
+
+    let from_slice : slice (array u32 2) 2 -> slice u32 2 :=
+      | rs -> pick rs[1]
+
+    let noise : u32 -> u32 :=
+      | k -> (
+        let tmp : array u32 4 := [k, k + 1, k + 2, k + 3];
+        tmp[3]
+      )
+
+    let main :=
+      | () -> (
+        let a : array u32 2 := [11, 12];
+        let g  := mut [[u32 1, 2], [3, 4], [5, 6]];
+        let s1 := pick a;
+        let (x, y, n, z0) := (
+          let s2 := bump_and_pick g[1];
+          let n  := noise 80;
+          let z : array u32 2 := [90, 91];
+          (s2[0], s2[1], n, z[0])
+        );
+        let s3 := from_slice g[1..3];
+        let w : array u32 2 := [92, 93];
+        (s1[0], x, y, s3[0], n, z0, w[0])
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (
+    status := pass,
+    value := "(11, 13, 4, 5, 83, 90, 92)",
+    native := pass,
   ),
 )

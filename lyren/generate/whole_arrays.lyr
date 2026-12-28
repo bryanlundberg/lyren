@@ -89,7 +89,7 @@ let replace_boxes : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
     let _     := emit_byte    g 32;
     let _     := emit_decimal g words;
     let _     := emit_byte    g 59;
-    set_region g block (union_of (region_of g block) (region_of g value))
+    add_region g block (region_of g value)
   )
 
 // The type of the array that such a place holds, or zero.
@@ -112,8 +112,8 @@ let whole_array_type : bytes -> bytes -> u32 -> u32 :=
 // e runs first, so a failure of it leaves the array as it was, and e may read it.
 let write_whole : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
   | g b target written held at -> (
-    let block := whole_block g b target;
-    let _     := match generation_failed g with
+    let (block, start) := whole_block g b target;
+    let _ := match generation_failed g with
       | true  -> 0
       | false -> expect g b written held;
     let (found, value) := match generation_failed g with
@@ -125,13 +125,15 @@ let write_whole : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
       | _ when opposite (still_lent g b target) ->
         failed_pair (refuse g violated_ownership (node_start b target))
       | _ -> (
-        let _ := fill_element g b held block 0 0 value at;
+        let _ := match boxed_array g held with
+          | true  -> replace_boxes g b held block value at
+          | false -> store_array_at g b block start held value at;
         (type_unit, 0)
       )
   )
 
-// The block of the place, if the program may write it.
-let whole_block : bytes -> bytes -> u32 -> u32 :=
+// The block and starting element offset of the place, if the program may write it.
+let whole_block : bytes -> bytes -> u32 -> (u32, u32) :=
   | g b target -> (
     let at    := node_start b target;
     let owner := named_owner g b target;
@@ -139,13 +141,16 @@ let whole_block : bytes -> bytes -> u32 -> u32 :=
       | 0 -> false
       | _ -> opposite (local_mutable g (owner - 1));
     match access_of g b target with
-      | unstated_place -> lacking g lacking_expression at
-      | shared_loan    -> refuse g violated_type at
+      | unstated_place -> failed_pair (lacking g lacking_expression at)
+      | shared_loan    -> failed_pair (refuse g violated_type at)
       | writable_place -> match fixed with
-        | true  -> refuse g violated_ownership at
+        | true  -> failed_pair (refuse g violated_ownership at)
         | false -> (
-          let (_, block) := lend_local g b target;
-          block
+          let (found, pair) := lend_local g b target;
+          let start := match is_loan found with
+            | true  -> zero_start g (pair + 1)
+            | false -> 0;
+          (pair, start)
         )
   )
 

@@ -16,7 +16,7 @@ evaluator say of them.
 | lent_replaced | An arm writes a whole vec that it names, then an element of it, exchanges it with another one and replaces that. | `heap-1 r-[1]` for the first vec, `heap-8` for the element and `heap-7 r-[1]` for the last one, then `value (1, 2, 6, 4, 9)` |
 | lent_rows | A call takes a row of a field as a `mut` input. One fails while another waits for its argument, and one fails after a write. | `heap 0` and `value (err bounds, 4, ok 2, (9, 2, 8), (9, 5, 8))` |
 | lent_traded | An input lends a row of its field on and replaces another, and two rows swap. | `heap 0` and `value ((9, 9, 8), [8, 4], 9, (6, 7, 5, 9))` |
-| lent_row_held | A function value would keep a row that it borrowed. | unsupported input at `bump` |
+| lent_row_held | A function value keeps a row that it borrowed. | `value (1, 8)` |
 | lent_wide | Calls change an element of 18 words and a field of 17 words. One fails after its write, and one while the element waits. | `heap 0` and `value ((ok 210, 100, 7, 224), (err "nine", 9, 126), (err "zero", 100, 117), (1, 65, 65, 5))` |
 | lent_wide_held | Calls change an element of 17 words of a vec and of an array in a field, and one of 16 words. The elements beside them keep their words. | `heap 0` and `value (((101, 116, 7, 223), (7, 223, 101, 116)), (1, 101, 116, 7, 223, 5), (1, 7, 122, 201, 215, 5))` |
 | lent_made | A list made for a recursive call. The caller drops it after the call. | `heap+N heap-N`, then `value 8` |
@@ -58,9 +58,9 @@ evaluator say of them.
 
 The checker rejects lent_shared and lent_cell_shape for type at the same offsets
 as the generator's verdicts and accepts the others. The
-evaluator gives the same values, and `value 6`, `value 4`, `value 3`, `value (1, 8)`,
-`value 6` and `value 2` for lent_after, lent_place, lent_behind, lent_row_held,
-lent_field_named and lent_field_boxes, `value 2` for lent_boxes_element,
+evaluator gives the same values, and `value 6`, `value 4`, `value 3`, `value 6` and
+`value 2` for lent_after, lent_place, lent_behind, lent_field_named and
+lent_field_boxes, `value 2` for lent_boxes_element,
 lent_boxes_tuple, lent_boxes_whole and lent_nodes_element, and `value 1` for
 lent_nodes_whole, lent_nodes_tuple and lent_nodes_record, where the record made for the
 loan ends first. It reaches limit 6 at lent_turns, and it does not support the clause of

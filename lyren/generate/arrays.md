@@ -127,10 +127,11 @@ skips empty slots. See [runtime_elements.lyr](runtime_elements.lyr) and the
   user](program.md) tells no event, so a box, a [vec](vecs.md) and an option, a
   result, a tuple or a record of these end before the call there, too. A declared sum
   does not, since it may hold itself.
-- **Loans.** An input `ref (array t n)` takes the same word as the array itself.
-  The rules are those of the [loan of a cell](lowering.md): the local stays
-  where it is and may not move while the later arguments run, and an array made
-  for the call is dropped after it.
+- **Loans.** An input `ref (array t n)` or `mut (array t n)` takes two words, the block
+  of the array and the index of its first element (0 for a whole array, or the row's
+  offset for an inner array). The rules are those of the [loan of a cell](lowering.md):
+  the local stays where it is and may not move while the later arguments run, and an
+  array made for the call is dropped after it.
 - **Elements.** `xs[i]` lends `xs`, runs `i` and reads the element. Boxes and optional
   boxes stay on loan, including through `slice.get` and `slice.at`. A call borrowing
   a box from a temporary array keeps the block until the call ends, even on failure.
@@ -236,13 +237,12 @@ The elements of an array may be arrays. They lie flat in the block of the outer 
   elements may end inside a word.
 - **Writes.** `g[i][j] := e;` checks `i`, then `j`, runs `e` and stores into the slice of
   the inner elements.
-- **Loans.** A call that borrows `g[i]` gets a copy, which ends after it. The checker lets
-  the result lead into `g`, so a result that may lead into the copy is unsupported.
-- **A row for a `mut` input.** `f g[i]` and `f p.g[i]` give the call a block with a copy
-  of the row, since such an input takes the number of a block. After the call, and also
-  where it fails, `block_fill` puts the bytes back into the row and the copy goes. So a
-  call costs two passes over the row. Other rows may be lent to the same call. See
-  [lent_rows.lyr](lent_rows.lyr).
+- **Loans.** A call that borrows `g[i]`, `g[i][j]` or `cs[i].xs` for a `ref (array t n)`
+  or `mut (array t n)` input gets the outer block and the row's starting element index,
+  with no copy. A slice or loan returned from the callee therefore points directly into
+  the outer array's live block, and a write or exchange (`r[j] := e;`, `r := e;`,
+  `mem.replace`, `mem.swap`) reaches the row in place. Other rows may be lent to the
+  same call. See [nested.lyr](nested.lyr).
 
 ## Records with arrays as elements
 
@@ -262,9 +262,11 @@ the outer array, each part at a multiple of its step. In a local, an argument an
   a block.
 - **Writes.** `cs[i].cells[j] := e;` and `cs[i].tag := e;` store into the outer block. A
   whole array or record goes in with `block_fill`, and its own blocks go after that.
-- **Loans.** `f cs[i]` and `f cs[i].cells` for a `mut` input go as a
-  [row](#inner-arrays) does. The call gets copies, and the bytes return after it, also
-  where it fails.
+- **Loans.** `f cs[i].cells` passes `(block, start)` directly in place as an
+  [inner array](#inner-arrays) does. `f cs[i]` for a `mut` or `ref` record input copies
+  each array field into a temporary block for the call, and for `mut` writes the bytes
+  back after it (also on failure), so a result that may lead into such a temporary copy
+  is unsupported. See [lent_rows.lyr](lent_rows.lyr).
 - **Clauses.** A clause that only reads `cs[1].cells[0]` holds a copy of that number, as for
   `xs[1]`, see [held elements](lowering.md).
 
@@ -611,9 +613,9 @@ limit 14.
   `(box u32, box u32)` or a word of 64 bits in front of the box.
 - `mem.swap` and `mem.replace` of an array in an element, as `cs[i].xs`, and an array of
   such records that `main` gives.
-- A call that borrows an inner array and gives back what may lead into it, as a slice or
-  a `mut` loan, see [inner arrays](#inner-arrays). So is a function value that keeps a
-  row, as `let h := f g[i];`, a row before `|>`, and one for a call that may pause.
+- A call that borrows a flat record element `cs[i]` (with arrays inside) and gives back
+  what may lead into it, as a slice or a `mut` loan, see
+  [records with arrays as elements](#records-with-arrays-as-elements).
 - `stack.array` of anything but integers, a move of one, and one that no `let` binds.
 - A write through a slice that a clause captures or any in a future.
 - A range of an array that no local holds and that is no constant table, as the

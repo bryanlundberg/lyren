@@ -30,9 +30,9 @@ say of them.
 | inner_packed | Rows of three octets that are written, copied and read. | `value (30, 40, 60, 7, 9, 3, 50)` |
 | inner_fails | A literal whose second or third row fails, which drops the rows before it. | `value (ok 12, err "three", err "three", 70)` |
 | inner_lent | A `mut` input takes an element of a row, and an index past either end. | `value (ok (), err bounds, err bounds, 1, 2, 3, 5)` |
-| inner_borrowed | A `ref` input takes a row, whose copy ends after the call. | `value (34, 23412, 1)` |
+| inner_borrowed | A `ref` input takes a row in place as `(block, start)` without copying. | `value (34, 23412, 1)` |
 | inner_shown | Three levels as a result. | `value [[[1, 2]], [[3, 4]]]` |
-| inner_escape | A function gives back a slice of the row that it borrowed. | unsupported expression at `pick` |
+| inner_escape | A function gives back a slice of the row that it borrowed. | `value (3, 90)` |
 | whole_shown | A result with arrays in a record, a tuple and other arrays. The machine knows how many blocks it has. | `value (pair (left [1, 2, 9], right ([-5, 7], true), more [[8], [3]]), [some 1, none])` |
 | whole_written | 10,003 turns that write and exchange two arrays through loans, and `mem.replace` of rows. | `value ([4, 5, 1, 2, 3], [4, 5, 1, 2, 3], [4, 5, 1, 2, 3], ([[2, 3], [2, 3]], [[7, 1], [2, 3]]))` |
 | whole_fails | The right side of `a := e;` fails, which leaves `a` as it was. | `value (ok (), [10, 6], err "zero", [12, 6])` |
@@ -63,6 +63,6 @@ and place_moved reach its limits, so the values of these four are worked out by 
 The checker accepts the three about arrays that end. The evaluator gives the same values
 for array_ends_views and array_ends_owner and reaches its limits in array_ends, so the
 values there are worked out by hand. It accepts the thirteen about inner arrays, and the
-evaluator gives the same values, and for the refused ones `value (3, 90)` for
-inner_escape, `value (1, 40, 6, 1)` for inner_exchanged and
+evaluator gives the same values, and for the refused ones `value (1, 40, 6, 1)` for
+inner_exchanged and
 `value [crate (cells [1, 2], tag 3), crate (cells [4, 5], tag 6)]` for inner_printed.

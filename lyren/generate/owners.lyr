@@ -219,9 +219,10 @@ let show_parts : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | g b part ty index operand -> match part with
     | 0 -> 0
     | _ -> (
-      let own := part_type g ty index;
-      let _   := show_product g b part own operand;
-      show_parts g b (next_sibling b part) ty (index + 1) (operand + words_of own)
+      let own   := part_type g ty index;
+      let value := shown_part_operand g b ty own operand (node_start b part);
+      let _     := show_product g b part own value;
+      show_parts g b (next_sibling b part) ty (index + 1) (operand + part_span ty own)
     )
 
 // Drop what a scope still holds above an entry, the newest first, and end it.
@@ -251,7 +252,10 @@ let lent_path : bytes -> bytes -> u32 -> (u32, u32) :=
         let (ty, operand) := lent_path g b (child_of b place);
         let label := sibling_of b (child_of b place);
         match is_product ty with
-          | true  -> field_words g b ty 0 (first_field g b ty) label operand
+          | true  -> (
+            let (part, word) := field_words g b ty 0 (first_field g b ty) label operand;
+            (part, shown_part_operand g b ty part word (node_start b place))
+          )
           | false -> (0, 0)
       )
       | _ when opposite (node_kind b place = tree_name) -> (0, 0)
@@ -319,14 +323,26 @@ let push_call_field :
   bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | g ty first offset taken expected count start at -> match true with
     | _ when generation_failed g -> 0
-    | _ when opposite (owned ty) -> push_words g taken (first + offset) 0 0 at
+    | _ when opposite (owned ty) -> push_field_words g taken (first + offset) 0 at
     | _ when words_of taken = 0  -> lacking g lacking_expression at
     | _ -> (
       let action := waiting_action g ty expected count start;
       match true with
         | _ when generation_failed g             -> 0
         | _ when opposite (shows_product action) -> lacking g lacking_expression at
-        | _ -> push_words g taken (first + offset) (action + offset * field_step) 0 at
+        | _ -> push_field_words g taken (first + offset)
+          (action + offset * field_step) at
+    )
+
+// A borrowed array field of a temporary record keeps the field's operand as its first
+// unwind entry (so `keep_lent` recovers the record start) and pushes 0 as its start.
+let push_field_words : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | g taken operand action at -> match is_array_loan taken with
+    | false -> push_words g taken operand action 0 at
+    | true  -> (
+      let _ := push_unwind g action operand at;
+      let _ := push_unwind g 0 (constant_operand 0) at;
+      2
     )
 
 // The inputs of a call end from the last to the first, but the callee drops those that

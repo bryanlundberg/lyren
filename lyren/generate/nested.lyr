@@ -7,8 +7,8 @@
 //   the inner elements, which has a block, a first place and a length.
 // - A literal and g[i] := e; copy the block of the new inner array into the outer one and
 //   give it back.
-// - f g[i] lends f a copy, which nobody can tell from the element while f reads it. It
-//   ends after the call, so a result that may lead into it is unsupported.
+// - f g[i] lends f a 2-word (block, start) view pointing directly into the outer block,
+//   so no copy is made and a returned slice or loan remains tied to the caller's array.
 let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
 let env.s0.mem.(bytes)
@@ -103,6 +103,163 @@ let contents_type : bytes -> u32 -> u32 :=
     | _ when is_array ty -> array_element g ty
     | _ when is_slice ty -> slice_element g ty
     | _                  -> 0
+
+// Pack a whole-array block handle as a 2-word array loan `(block, 0)` using aliases,
+// emitting no statement and burning no function variables.
+let whole_array_loan : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | g b block at -> (
+    let first := make_aliases g 2 at;
+    match first with
+      | 0 -> 0
+      | _ -> (
+        let (word, literal) := aliased_word g b block;
+        let _ := set_alias g first word literal (region_of g block);
+        let _ := set_alias g (first + 1) alias_literal 0 0;
+        first
+      )
+  )
+
+// Return 0 when `operand` is the alias of the constant 0, and `operand` otherwise.
+let zero_start : bytes -> u32 -> u32 :=
+  | g operand -> match is_alias operand with
+    | false -> operand
+    | true  -> match named_word g operand = alias_literal with
+      | false -> operand
+      | true  -> match load_word g (alias_record operand + 4) with
+        | 0 -> 0
+        | _ -> operand
+
+// Pack `operand` as `(operand, 0)` when `ty` is an array; leave other loans as 1 word.
+let array_loan_operand : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | g b ty operand at -> match is_array ty with
+    | true  -> whole_array_loan g b operand at
+    | false -> operand
+
+// Pack a temporary owned array as `(operand, 0)` when passed to a loan parameter.
+let array_loan_passed : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | g b found taken operand at -> match is_array found with
+    | false -> operand
+    | true  -> match is_loan taken with
+      | true  -> whole_array_loan g b operand at
+      | false -> operand
+
+// Whether `own` is a 1-word array field viewed through a `shows_product` (whose own
+// storage holds a single block handle, not a 2-word `(block, start)` loan).
+let shown_array_part : u32 -> u32 -> bool :=
+  | ty own -> match shows_product ty with
+    | false -> false
+    | true  -> match is_array_loan own with
+      | false -> false
+      | true  -> opposite (is_exclusive own)
+
+// Word stride of a part of type `own` inside a container of type `ty`.
+let part_span : u32 -> u32 -> u32 :=
+  | ty own -> match shown_array_part ty own with
+    | true  -> 1
+    | false -> words_of own
+
+// Pack a 1-word array field extracted from a `shows_product` into a 2-word
+// `(block, 0)`.
+let shown_part_operand : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | g b ty own operand at -> match shown_array_part ty own with
+    | true  -> whole_array_loan g b operand at
+    | false -> operand
+
+// Bind a pattern against a part extracted from a container `ty`.
+let bind_carried : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | g b pattern ty own operand ->
+    bind_copies g b pattern own
+      (shown_part_operand g b ty own operand (node_start b pattern))
+
+// Lend an inner array row (g[i], g[i][j], cs[i].xs, etc.) as a 2-word `(block, start)`
+// loan pointing directly into the outer block, with zero copying.
+let lend_inner_array : bytes -> bytes -> u32 -> (u32, u32) :=
+  | g b node -> (
+    let at := node_start b node;
+    let (element, part, (block, start, place), skipped) := flat_place g b node;
+    match generation_failed g with
+      | true  -> (0, 0)
+      | false -> (
+        let (width, more) := inner_steps g element part skipped;
+        let first := fresh_variable g at;
+        let _     := emit_binding g first;
+        let _     := emit_inner_start g b start place width more;
+        let _     := emit_byte g 59;
+        let pair  := make_aliases g 2 at;
+        match pair with
+          | 0 -> (0, 0)
+          | _ -> (
+            let (word, literal) := aliased_word g b block;
+            let _ := set_alias g pair word literal (region_of g block);
+            let _ := set_alias g (pair + 1) first 0 0;
+            (loan_of part, pair)
+          )
+      )
+  )
+
+// Borrow an inner array row for either a shared or exclusive array loan input.
+let lend_inner_whole : bytes -> bytes -> u32 -> u32 -> (u32, u32) :=
+  | g b argument expected -> (
+    let place := unwrapped b argument;
+    let at    := node_start b argument;
+    let _     := match is_exclusive expected with
+      | true  -> asks_writable g b (first_child b place) at
+      | false -> 0;
+    let (ty, pair) := match generation_failed g with
+      | true  -> (0, 0)
+      | false -> lend_inner_array g b place;
+    match true with
+      | _ when generation_failed g   -> (0, 0)
+      | _ when is_exclusive expected -> (exclusive_type ty, pair)
+      | _                            -> (ty, pair)
+  )
+
+// Copy a whole array `value` into `block` starting at element offset `start`
+// (counted in elements of `array_element g ty`) and drop `value`.
+let store_array_at :
+  bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | g b block start ty value at -> (
+    let _ := note_effect g;
+    let _ := reserve_wildcard g at;
+    let _ := emit_on_line g 0 "let _ := block_fill m ";
+    let _ := emit_operand g b block;
+    let _ := emit_byte g 32;
+    let _ := emit_array_offset g b start ty;
+    let _ := emit_byte g 32;
+    let _ := emit_operand g b value;
+    let _ := emit_byte g 32;
+    let _ := emit_decimal g (elements_size g ty 1);
+    let _ := emit_text g " + block_drop m ";
+    let _ := emit_operand g b value;
+    emit_byte g 59
+  )
+
+// Read a fresh block copy of an array of type `ty` from `block` at element offset
+// `start`.
+let read_array_at : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | g b block start ty at -> (
+    let made := fresh_variable g at;
+    let _    := emit_binding g made;
+    let _    := emit_text    g "block_part m ";
+    let _    := emit_operand g b block;
+    let _    := emit_byte g 32;
+    let _    := emit_array_offset g b start ty;
+    let _    := emit_byte g 32;
+    let _    := emit_decimal g (elements_size g ty 1);
+    let _    := emit_byte g 59;
+    made
+  )
+
+let emit_array_offset : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | g b start ty -> match start with
+    | 0 -> emit_byte g 48
+    | _ -> (
+      let single := elements_size g (array_element g ty) 1;
+      let _      := emit_byte g 40;
+      let _      := emit_operand g b     start;
+      let _      := emit_offset  g " * " single;
+      emit_byte g 41
+    )
 
 // What xs lends in xs[i]: a slice of the inner elements where xs is itself an element of
 // a local, and otherwise what lend_constant gives.
