@@ -1,20 +1,22 @@
 # Native Wasm replay
 
-Run `replay LOWER0 DIR` from the repository root on Linux x86-64.
-`LOWER0` is the path to the static seed executable. It reads a valid
-B0 v1 image on stdin and writes an ELF executable on stdout. LRP2 uses
-direct executable paths and an empty environment. Supply an empty, private,
-writable directory on a filesystem that permits execution. Keep the
-standard descriptors open. Use a fresh directory for each run.
+On Linux x86-64, follow the [native runner](../native/README.md#build)
+from the repository root with `--only "4" 2`. The runner starts suite 0 first
+and copies its `c0-wide` into the Wasm directory. Only the configure front end
+needs it. The nine files of C0 together with the root selector exceed the
+[plain compiler's source limit](../../../lyren/bootstrap/c0/core/README.md#units-with-more-tokens).
+The suite compiles the joined sources of all its tools directly.
 
-The runner builds C0, both Wasm emitters, the reference engine, the
+The suite builds C0, both Wasm emitters, the reference engine, the
 probe with the static reader, the configure front end and the planner
 once. The
 [lowerer of the workspace](../../../lyren/compiler/backends/native/README.md#file-filters-on-linux-x86-64)
-makes these tools. `LOWER0` starts its build and makes the programs of the cases.
-It forks one worker at a time to isolate the arena and stdin. All child
-tools execute natively. Only the runner needs LRP2 imports. A successful
-run exits 0 and prints `native Wasm replay passed`. Wrong argument count
+makes these tools. The first lowerer (`LOWER0`) starts its build and makes
+the programs of the cases. The suite forks one worker at a time to isolate
+the arena and stdin. All child tools execute natively. Only the runner
+needs LRP2 imports.
+
+A successful run exits 0 and prints `native Wasm replay passed`. Wrong argument count
 exits 2. Failures exit 1. Case 0 is tool preparation. Inspect the
 reported case, `DIR/tool.err`, and the last relevant files in `DIR` such
 as `data.b0`, `core.wasm`, `command.wasm`, `native.out`, `repeat.wasm`,
@@ -24,39 +26,35 @@ as `data.b0`, `core.wasm`, `command.wasm`, `native.out`, `repeat.wasm`,
 
 ## Build and run on Linux
 
-Set `LOWER0` to the supplied executable. The following terminal commands
-use the native process bindings and the Lyren host library.
+To run just the Wasm replay by hand, use Bash at the repository root on
+Linux x86-64. Start with a fresh private directory on a filesystem that permits
+execution. Keep the standard descriptors open. The arguments of `replay` are
+the first lowerer and the run directory (`DIR`). Build the wide compiler with
+the filter from the [first stage](../../../.x/first_stage.sh) and put it in
+the run directory.
 
-```sh
-set -e
-test -x "$LOWER0"
+```bash
+set -euo pipefail
 H=lyren/build/native
 C=lyren/bootstrap/c0/core
 N=lyren/compiler/backends/native
 T=tests/compiler/wasm
 mkdir -p .work/wasm
 D=$(mktemp -d .work/wasm/run.XXXXXX)
+bash .x/first_stage.sh "$D"
+mkdir "$D/run"
+bash .x/join.sh "$C"/{layout_wide,lexer,modules,image,signatures,expressions}.lyr \
+    "$C"/{variants,emit,clauses,b0_entry}.lyr |
+    "$D/c0" | "$D/filter" > "$D/run/c0-wide"
+chmod 700 "$D/run/c0-wide"
 
-"$LOWER0" < "$C/compiler.b0" > "$D/c0"
-chmod 700 "$D/c0"
-sed '/^[[:space:]]*\/\//d' "$C"/{layout,lexer,modules,image,signatures,expressions,variants,emit,clauses}.lyr "$N/process_entry.lyr" > "$D/bind.lyr"
-bash .x/join.sh "$N"/{process_table,linux_{x64,code,records,segments,threads,files,process}}.lyr | sed '/^[[:space:]]*\/\//d' > "$D/link.lyr"
-"$D/c0" < "$D/bind.lyr" > "$D/bind.b0"
-"$D/c0" < "$D/link.lyr" > "$D/link.b0"
-"$LOWER0" < "$D/bind.b0" > "$D/bind"
-# LOWER0 refuses the linker, which asks for more than one MiB of memory.
-cat "$N"/{linux_x64,lower_entry}.lyr | "$D/c0" | "$LOWER0" > "$D/lower"
-chmod 700 "$D/lower"
-"$D/lower" < "$D/link.b0" > "$D/link"
-chmod 700 "$D/bind" "$D/link"
-
-bash .x/join.sh "$N"/{process,host_process}.lyr "$H/host.lyr" tests/compiler/core.lyr \
+bash .x/join.sh "$N"/{process,host_process}.lyr "$H/host.lyr" \
+    tests/compiler/{core,memory}.lyr \
     "$T"/{cases,executions,sequences,profiles,observe,replay}.lyr > "$D/replay.lyr"
 "$D/bind" < "$D/replay.lyr" > "$D/replay.lrp"
 "$D/link" < "$D/replay.lrp" > "$D/replay"
 chmod 700 "$D/replay"
-mkdir "$D/run"
-"$D/replay" "$LOWER0" "$D/run"
+"$D/replay" "$D/lower" "$D/run"
 ```
 
 The binder produces LRP2 with 15 import indices followed by B0. The
@@ -96,9 +94,10 @@ harness or host self-test entry belongs in this translation unit.
 [Cases](cases.lyr) build the fixtures and independently classify B0 before
 either emitter sees it. [Executions](executions.lyr) hold the execution
 cases.
-Malformed B0 must cause exit 1 with empty stdout and stderr on both
-targets. Signals and launch errors fail the test. Malformed fixtures never
-reach the seed.
+Both emitters must reject malformed B0 with exit 1 and empty stderr.
+Only cases 33 and 43 write `image limit` and LF. The others write nothing.
+Signals and launch errors fail the test. Malformed fixtures never reach
+the native lowerer.
 
 [The streaming reader](module.lyr) and the [bodies](bodies.lyr) that it
 expects run in the probe, as on Darwin below: the replay sends `w` or `i`,
@@ -198,12 +197,15 @@ fixed.
 
 ## Native Apple silicon checks
 
-Use `H`, `C`, `N` and `T` as above, a new scratch directory and the supplied
-`MAC_C0` and `MAC_LOWER` executables. [probe.lyr](probe.lyr) replaces the
+Use Bash at the repository root after `./x boot`. Set `H`, `N` and `T` as in
+[the Linux recipe](#build-and-run-on-linux). [probe.lyr](probe.lyr) replaces the
 Linux entry and uses ordinary stdin/stdout. C0 drops unreachable imports.
 
-```sh
-set -e
+```bash
+set -euo pipefail
+tools=$(dirname "$(cat .work/boot-path)")/workspace-tools
+MAC_C0="$tools/c0"
+MAC_LOWER="$tools/darwin_arm64"
 mkdir -p .work/wasm
 D=$(mktemp -d .work/wasm/mac.XXXXXX)
 W=lyren/compiler/backends/wasm
@@ -213,8 +215,9 @@ bash .x/join.sh "$N"/{process,host_process}.lyr "$H/host.lyr" "$T/cases.lyr" \
 bash .x/join.sh "$W/wasm1.lyr" > "$D/wasm1.lyr"
 bash .x/join.sh "$W/wasi1.lyr" > "$D/wasi1.lyr"
 bash .x/join.sh lyren/build/plan.lyr > "$D/plan.lyr"
-sed '/^[[:space:]]*\/\//d' "$C"/{layout,lexer,modules,image,signatures,expressions,variants,emit,clauses}.lyr "$N/process_entry.lyr" > "$D/bind.lyr"
-bash .x/join.sh "$N"/{process_table,linux_{x64,code,records,segments,threads,files,process}}.lyr | sed '/^[[:space:]]*\/\//d' > "$D/link.lyr"
+source .x/first_stage.sh
+binder layout | dense > "$D/bind.lyr"
+first_linker > "$D/link.lyr"
 bash .x/join.sh "$T/engine/engine.lyr" > "$D/engine.lyr"
 ```
 
@@ -269,15 +272,23 @@ compile `tests/compiler/wasm/calls.lyr`, which must write `ABC{DEF?HIJYN@K(`
 and halt every way. For 18, 19, 21 and 140,
 use the Darwin lower and link commands on the fixture B0 and run with
 empty stdin. Run execution cases the same way with their input and check
-with `vID`. For 22–43 check exit 1 and both empty streams directly.
-For 72–75 append the rows of `.config.lyr`, `lyren/bootstrap/.config.lyr`
+with `vID`. For 22–43 check the [refusals](#cases) above.
+For 72–75 use the wide compiler for the configure front end. In the same
+shell as above, build `configure.b0` and follow the link steps with `P=configure`.
+
+```bash
+compiler layout lyren/compiler/build/root.lyr | "$tools/c0_wide" > "$D/configure.b0"
+```
+
+Append the rows of `.config.lyr`, `lyren/bootstrap/.config.lyr`
 and `lyren/compiler/.config.lyr` in that order to the request line, run
 `plan` on it and check its output with `eID`. Evaluate each file as a
 [module](../../../lyren/compiler/build/#evaluate-a-module) for its member
 name, `x86_64` and `x86_64`, with `lyren/std/build/build.lyr` and
 `host.lyr`, `layout.lyr` and `workspace.lyr` of `lyren/compiler/build/`
 before it. The root is evaluated for `package`, and only its rows before
-the `cache` row belong to the graph.
+the `cache` row belong to the graph. As in [make_graph](replay.lyr), leave
+out all rows that name `//std`.
 
 For cross-generation use the Linux concatenation command for `replay.lyr`
 and the Darwin builds of `bind` and `link` above. Verify the LRP2 prefix
