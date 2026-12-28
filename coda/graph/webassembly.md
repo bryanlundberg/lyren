@@ -250,6 +250,20 @@ again. [Emission](wasm.lyr) replaces each address with a byte count.
 | Equal types | [Once](wasm_types.lyr) in the type section |
 | The functions with the most calls | [First](rank.lyr), so that their number has one byte. The pass `rank` does that |
 
+The first scan also [counts literals](pool.lyr). A literal that gets a
+local in a function counts just once there. The scan visits functions in
+order, so a row needs to remember only the last function and its uses.
+Numbering the globals waits until the writer knows whether the
+[room](#room) needs one.
+
+For a literal of *L* bytes that leaves *N* copies, the global saves
+`N × (L − 2) − (L + 3)` bytes. Each copy becomes a two-byte `global.get`.
+The global costs the literal, its type, its mutability and an end.
+The writer replaces the copy count with the saving, or zero for a loss.
+It starts by asking for a saving of two bytes and doubles that cutoff
+until at most 112 globals qualify. It numbers them in order of first
+appearance, keeping ties together.
+
 ## What a host needs in the memory
 
 A host finds the address and the length of what it passes in the memory of the module. A command

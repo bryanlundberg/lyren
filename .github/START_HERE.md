@@ -306,6 +306,10 @@ keeps function addresses in the size table until it writes the bodies.
 [Suite 3](../tests/compiler/coda/graph/compile.txt) fills all 4,096 rows.
 [wasi_late_ref](../tests/compiler/coda/graph/wasi.txt) takes a reference to
 the first function in the last one.
+The same scan counts [shared constants](../coda/graph/pool.lyr). Each row
+holds the copy count, then the bytes saved and finally the global number
+plus one or zero. [Suite 51](../tests/compiler/coda/graph/runs.md) checks
+the globals before and after a local reduces the number of copies.
 
 [Room inputs](../coda/graph/webassembly.md#room) use the same addresses
 to skip callers already known to need the room.

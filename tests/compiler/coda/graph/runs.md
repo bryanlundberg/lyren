@@ -165,6 +165,16 @@ The suite also builds a compiler that writes an addition for each subtraction, t
 
 The lines of [brief.txt](brief.txt), `placed_*` of data.txt, `pooled_*` of floats.txt and `awaited_*` of atomics.txt show what makes a module for WebAssembly short, both in the code of the module itself and behind the passes. The makers of their answers are formulas in Python and an interpreter of its own.
 
+The same results are possible without [sharing a constant across
+functions](../../../../coda/graph/webassembly.md#one-place-for-many-functions).
+So [suite 51](runs.lyr) also checks the immutable globals for the `i64`
+and `f32` in [pooled](modules/pooled.coda) and the vector with lanes
+0, 1, 2 and 3 in [packed_lanes](modules/packed_lanes.coda).
+The five-byte literal `0.7:f32` has four copies across three functions.
+Replacing the first operand of the sum in `halved_plus` by another
+`0.7:f32` gives it a local there. Only three copies remain, so a global
+would save one byte and the writer omits it.
+
 [wasi.txt](wasi.txt) tests [wasi_main.lyr](../../../../coda/graph/wasi_main.lyr)
 (`//coda/graph:compile_wasi`) in the same engine: standalone WASI Preview 1 modules
 with `read`, `write`, `memory` (including out-of-bounds traps at its end `M * 65536`), `room`, `spend`, loops and preserved exports, as

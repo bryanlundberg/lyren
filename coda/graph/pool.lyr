@@ -10,7 +10,6 @@
 let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
 let env.s0.mem.(bytes, get, put)
-let env.package.graph.places
 
 let env.package.graph.cells
 
@@ -20,10 +19,6 @@ let env.package.graph.code
 
 let env.package.graph.table
 
-let env.package.graph.lanes
-
-let env.package.graph.imports
-
 let env.package.graph.binary
 
 let env.package.graph.constants
@@ -32,8 +27,9 @@ let env.package.graph.wasm_types
 
 // Sixteen bytes for each constant: the place of its first literal, how often it stands in
 // the code, the function that was last to take it, and how often that one does. In the end
-// the second cell has the number of its global plus one, or 0. The hash table has the number
-// of a row plus one, and is empty from the first constant on that is long enough.
+// the second cell holds first the bytes saved and then the number of the
+// global plus one, or 0. A hash slot holds a row number plus one. Clear
+// the slots on the first constant long enough to save anything.
 let rows      := wasm_types.stop
 
 let most_rows := 2048
@@ -71,48 +67,25 @@ let most_globals := 112
 // others.
 let most_looks := 8
 
-// Look at all functions before any of them is written. The module has so many other globals.
+// The action scan visits the functions in text order. Keep the function
+// address to count the copies that remain after sharing a local there.
+let {pub} start : bytes -> u32 :=
+  | b -> cells.clear b row_count section
+
+let {pub} begin_function : bytes -> u32 -> u32 :=
+  | b at -> cells.store4 b at_hand at
+
+// Wait for the choice of room parameter or global before numbering.
 let {pub} choose : bytes -> u32 -> u32 :=
   | b others -> (
-    let _ := cells.clear  b row_count    section;
-    let _ := cells.store4 b first_global others;
-    let _ := imports.stop b |> functions b;
-    number b 0 (cells.load4 b row_count) (enough b 2) 0
-      |> cells.store4 b global_count
+    let _     := cells.store4 b first_global others;
+    let count := cells.load4 b row_count;
+    let _     := price b 0 count;
+    let least := match count with
+      | _ when most_globals < count -> enough b 2
+      | _                           -> 2;
+    number b 0 count least 0 |> cells.store4 b global_count
   )
-
-let functions : bytes -> u32 -> u32 :=
-  | b at -> match at with
-    | _ when at = cells.load4 b places.code_end -> 0
-    | _ -> (
-      let _    := cells.store4 b at_hand at;
-      let list := code.blocks b at;
-      blocks b (cells.load b list) (list + 2) |> functions b
-    )
-
-let blocks : bytes -> u32 -> u32 -> u32 :=
-  | b left at -> match left with
-    | 0 -> at
-    | _ -> code.after_list b at |> instructions b |> blocks b (left - 1)
-
-let instructions : bytes -> u32 -> u32 :=
-  | b at -> (
-    let next := code.after b at;
-    match next - at with
-      | 0 -> code.after_ending b at
-      | _ -> (
-        let _ := match is_long b at with
-          | true  -> take_note b at
-          | false -> 0;
-        instructions b next
-      )
-  )
-
-// Whether a literal stands here that is no word.
-let is_long : bytes -> u32 -> bool :=
-  | b at -> match code.operation b at with
-    | 0 -> 0 < code.type b at
-    | _ -> code.operation b at = lanes.literal_word
 
 let length : bytes -> u32 -> u32 :=
   | b place -> constants.literal b place spare - spare
@@ -120,7 +93,8 @@ let length : bytes -> u32 -> u32 :=
 let row : u32 -> u32 :=
   | n -> rows + 16 * n
 
-let take_note : bytes -> u32 -> u32 :=
+// A literal other than an i32. Even an i64 can fit in two bytes.
+let {pub} take_note : bytes -> u32 -> u32 :=
   | b place -> match length b place with
     | long when long < 3 -> 0
     | long -> (
@@ -179,16 +153,30 @@ let slot_from : bytes -> u32 -> u32 -> u32 -> u32 :=
       | true  -> slot
       | false -> slot_from b place ((slot + looks + 1) % span) (looks + 1)
 
-// How many bytes a global saves, or 0. It has its type, whether it can change, its constant
-// and an end, and the two for its number.
-let saved : bytes -> u32 -> u32 :=
-  | b n -> (
-    let long := cells.load4 b (row n) |> length b;
-    let all  := cells.load4 b (row n + 4) * (long - 2);
-    match long + 3 < all with
-      | true  -> all - long - 3
-      | false -> 0
-  )
+// Replace the number of copies by the bytes a global would save.
+// One copy cannot pay for the global. The cutoff may need several
+// rounds, but none needs to encode the literal again.
+let price : bytes -> u32 -> u32 -> u32 :=
+  | b n count -> match n with
+    | _ when n = count -> 0
+    | _ -> (
+      let at := row n + 4;
+      let _  := cells.load4 b at |> saved b n |> cells.store4 b at;
+      price b (n + 1) count
+    )
+
+// The global costs the type, mutability, literal and end. Each copy
+// becomes a two-byte global.get.
+let saved : bytes -> u32 -> u32 -> u32 :=
+  | b n uses -> match uses with
+    | _ when uses < 2 -> 0
+    | _ -> (
+      let long := cells.load4 b (row n) |> length b;
+      let all  := uses * (long - 2);
+      match long + 3 < all with
+        | true  -> all - long - 3
+        | false -> 0
+    )
 
 // The least that a global has to save so that not too many constants get one.
 let enough : bytes -> u32 -> u32 :=
@@ -198,15 +186,16 @@ let enough : bytes -> u32 -> u32 :=
 
 let how_many : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | b n count least sum -> match n with
-    | _ when n = count -> sum
-    | _ -> match saved b n < least with
+    | _ when n = count          -> sum
+    | _ when most_globals < sum -> sum
+    | _ -> match cells.load4 b (row n + 4) < least with
       | true  -> how_many b (n + 1) count least sum
       | false -> how_many b (n + 1) count least (sum + 1)
 
 let number : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | b n count least k -> match n with
     | _ when n = count -> k
-    | _ -> match saved b n < least with
+    | _ -> match cells.load4 b (row n + 4) < least with
       | true  -> (
         let _ := cells.store4 b (row n + 4) 0;
         number b (n + 1) count least k
@@ -297,10 +286,11 @@ let {pub} take : bytes -> u32 -> u32 -> u32 :=
     | 0 -> constants.literal b place at
     | k -> binary.get_global b (cells.load4 b first_global + k - 1) at
 
+// At a literal only the i32 has both opcode and type zero.
 let global_of : bytes -> u32 -> u32 :=
-  | b place -> match is_long b place with
-    | false -> 0
-    | true  -> match cells.load4 b global_count with
+  | b place -> match cells.load b place with
+    | 0 -> 0
+    | _ -> match cells.load4 b global_count with
       | 0 -> 0
       | _ -> (
         let slot := slot_of b place;
