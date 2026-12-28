@@ -109,7 +109,7 @@ let late_result : bytes -> u32 -> u32 -> u32 -> u32 :=
       | _ -> (
         let _ := set_alias g first value 0 (region_of g value);
         let _ := set_alias g (first + 1) (value + 1) 0 (region_of g (value + 1));
-        keep_late g (first + 2) 0 count
+        keep_late g (first + 2) 1 0 count
       );
     let _ := match first with
       | 0 -> 0
@@ -117,12 +117,30 @@ let late_result : bytes -> u32 -> u32 -> u32 -> u32 :=
     first
   )
 
-let keep_late : bytes -> u32 -> u32 -> u32 -> u32 :=
-  | g first index count -> match index = count with
+// The same for a call that put the second word before the further ones in the machine,
+// so only the first word has a name.
+let spilled_result : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | g value count at -> (
+    let first := make_aliases g (count + 1) at;
+    let _     := match first with
+      | 0 -> 0
+      | _ -> (
+        let _ := set_alias g first value 0 (region_of g value);
+        keep_late g (first + 1) 0 0 count
+      );
+    let _ := match first with
+      | 0 -> 0
+      | _ -> note_late g (first + 1) count at;
+    first
+  )
+
+// Numbers from first on stand for the kept words from base on.
+let keep_late : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | g first base index count -> match index = count with
     | true  -> 0
     | false -> (
-      let _ := set_alias g (first + index) alias_kept (index + 1) 0;
-      keep_late g first (index + 1) count
+      let _ := set_alias g (first + index) alias_kept (base + index) 0;
+      keep_late g first base (index + 1) count
     )
 
 // Whether late words can still be read here: nothing was written since they were made,
@@ -368,7 +386,8 @@ let name_late : bytes -> u32 :=
 // Kept words that follow one another take one line, and a word of a cell takes its own.
 let name_rows : bytes -> u32 -> u32 -> u32 -> u32 :=
   | g number count at -> (
-    let kept := kept_run g number count 0;
+    let (_, base) := variable_word g number;
+    let kept := kept_run g number base count 0;
     match count with
       | 0 -> 0
       | _ when kept = 0 -> (
@@ -377,7 +396,7 @@ let name_rows : bytes -> u32 -> u32 -> u32 -> u32 :=
       )
       | _ -> (
         let names := begin_words g kept at;
-        let _     := emit_landed g kept 0;
+        let _     := emit_landed g kept base 0;
         let _     := stand_for g number names kept;
         name_rows g (number + kept) (count - kept) at
       )
@@ -385,15 +404,15 @@ let name_rows : bytes -> u32 -> u32 -> u32 -> u32 :=
 
 // How many of the numbers stand for the words that the last call kept, from the first
 // one on.
-let kept_run : bytes -> u32 -> u32 -> u32 -> u32 :=
-  | g number count index -> match index < count with
+let kept_run : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | g number base count index -> match index < count with
     | false -> index
     | true  -> (
       let (word, literal) := variable_word g (number + index);
       match true with
-        | _ when opposite (word = alias_kept)   -> index
-        | _ when opposite (literal = index + 1) -> index
-        | _                                     -> kept_run g number count (index + 1)
+        | _ when opposite (word = alias_kept)      -> index
+        | _ when opposite (literal = base + index) -> index
+        | _ -> kept_run g number base count (index + 1)
     )
 
 let stand_for : bytes -> u32 -> u32 -> u32 -> u32 :=

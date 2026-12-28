@@ -245,9 +245,12 @@ let lower_logical : bytes -> bytes -> u32 -> bool -> (u32, u32) :=
         let decided := match node_detail b node = operator_and with
           | true  -> 48
           | false -> 49;
-        // A function that pauses goes on inside such a step, see open_wrappers, which
-        // binds all three.
-        let narrow := opposite (pauses_itself g);
+        // The group of its own holds the whole right side, and C0 reads its ( as a level,
+        // which limit 7 does not count. So one that holds a further && or || goes
+        // without, and so does one near the limit, lest they add up to C0's own.
+        let narrow := match levels_taken g + 4 < generate_level_limit with
+          | false -> false
+          | true  -> opposite (holds_connective b (sibling_of b left));
         let (status, value) := match narrow with
           | false -> begin_step g at
           | true  -> (
@@ -264,7 +267,10 @@ let lower_logical : bytes -> bytes -> u32 -> bool -> (u32, u32) :=
         let _     := emit_byte g decided;
         let _     := emit_text g ", 0)";
         let right := sibling_of b left;
-        let (reached, past) := enter_wrapper g false status value;
+        let noted := match narrow with
+          | true  -> value + narrowed_wrapper
+          | false -> value;
+        let (reached, past) := enter_wrapper g false status noted;
         let other := lower_open g b right stated;
         let _     := leave_wrapper g false false status value reached past;
         let whole := agreed_type g b (left, ty) (right, other);
@@ -273,6 +279,22 @@ let lower_logical : bytes -> bytes -> u32 -> bool -> (u32, u32) :=
         (whole, value)
       )
   )
+
+// Whether an && or || stands in the node or below it.
+let holds_connective : bytes -> u32 -> bool :=
+  | b node -> match node_kind b node = tree_infix with
+    | true  -> match connects (node_detail b node) with
+      | true  -> true
+      | false -> one_holds_connective b (first_child b node)
+    | false -> one_holds_connective b (first_child b node)
+
+// The same for a node and those behind it.
+let one_holds_connective : bytes -> u32 -> bool :=
+  | b node -> match node with
+    | 0 -> false
+    | _ -> match holds_connective b node with
+      | true  -> true
+      | false -> one_holds_connective b (next_sibling b node)
 
 let lower_side : bytes -> bytes -> u32 -> bool -> (u32, u32) :=
   | g b node stated -> match stated with

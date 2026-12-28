@@ -139,7 +139,7 @@ let landed_value : bytes -> u32 -> u32 -> u32 -> bool -> u32 -> (u32, u32) :=
       | _ -> (
         let _     := before_names g;
         let rest  := begin_words g (further - 1) at;
-        let _     := emit_landed g (further - 1) 0;
+        let _     := emit_landed g (further - 1) 1 0;
         let _     := after_names g 0;
         let first := match rest = value + 2 with
           | true  -> value
@@ -154,8 +154,9 @@ let spread_owned : bytes -> u32 -> u32 -> u32 -> u32 :=
     | true  -> spread_result g ty first (region_of g value)
     | false -> 0
 
-let emit_landed : bytes -> u32 -> u32 -> u32 :=
-  | g count i -> match i = count with
+// The names take the kept words from base on.
+let emit_landed : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | g count base i -> match i = count with
     | true  -> (
       let _ := end_list g count;
       emit_byte g 59
@@ -163,8 +164,8 @@ let emit_landed : bytes -> u32 -> u32 -> u32 :=
     | false -> (
       let _ := emit_comma g count i;
       let _ := emit_text g "kept m ";
-      let _ := emit_decimal g (i + 1);
-      emit_landed g count (i + 1)
+      let _ := emit_decimal g (base + i);
+      emit_landed g count base (i + 1)
     )
 
 // Run what an erased input is given, see usages.lyr. By chapter 10 the call drops no
@@ -209,13 +210,29 @@ let begin_group : bytes -> u32 -> (u32, u32) :=
     (status, value)
   )
 
-// The same for a call. Where its value has no second word, a group of its own takes
-// the third one, so that C0 holds no name for it beside those behind the call. The
-// caller ends that group with close_narrow.
-let open_call : bytes -> bool -> bool -> u32 -> (u32, u32) :=
-  | g direct narrow at -> match true with
-    | _ when direct          -> open_group g direct at
-    | _ when opposite narrow -> open_group g direct at
+// How a call binds what it gets. A call_whole binds all three words. Where the value
+// has no second word, a group of its own takes the third one, so that C0 holds no name
+// for it beside those behind the call. Where the further words come late, see late.lyr,
+// that group puts the second one before them in the machine, so it comes late too.
+let call_whole  := 0
+
+let call_narrow := 1
+
+let call_spills := 2
+
+let call_form : bytes -> bool -> u32 -> u32 :=
+  | g direct ty -> match true with
+    | _ when direct               -> call_whole
+    | _ when further_words ty = 0 -> call_narrow
+    | _ when holds_owner ty       -> call_whole
+    | _ when comes_late g (further_words ty + 2) 1 -> call_spills
+    | _                                            -> call_whole
+
+// The same as open_group for a call in one of these forms. The caller ends the group of
+// its own with close_call_form.
+let open_call : bytes -> bool -> u32 -> u32 -> (u32, u32) :=
+  | g direct form at -> match true with
+    | _ when form = call_whole -> open_group g direct at
     | _ -> (
       let _ := note_waiting g;
       let (status, value) := begin_pair g at;
@@ -226,7 +243,22 @@ let open_call : bytes -> bool -> bool -> u32 -> (u32, u32) :=
 let emit_narrowing : bytes -> u32 :=
   | g -> emit_text g "(let (x, y, z) := "
 
+let close_call_form : bytes -> u32 -> u32 :=
+  | g form -> match true with
+    | _ when form = call_whole  -> 0
+    | _ when form = call_narrow -> emit_text g "; (x, y))"
+    | _                         -> emit_text g "; (x, y + keep_second m x z))"
+
 let close_narrow : bytes -> bool -> u32 :=
   | g narrow -> match narrow with
-    | true  -> emit_text g "; (x, y))"
+    | true  -> close_call_form g call_narrow
     | false -> 0
+
+// What a call in one of these forms gives, see landed_value.
+let landed_call : bytes -> u32 -> u32 -> u32 -> u32 -> bool -> u32 -> (u32, u32) :=
+  | g ty status value form direct at -> match true with
+    | _ when form = call_spills -> (
+      let first := spilled_result g value (further_words ty) at;
+      (ty, first)
+    )
+    | _                         -> landed_value g ty status value direct at

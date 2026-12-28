@@ -148,9 +148,11 @@ its value. Status 1 means it failed and already dropped what it held.
   second word goes to kept word 0 after a success. A failure has its own words there.
 - **Names of a step.** C0 counts every name that a `let` binds, `_` as well, so a
   call whose value has no second word takes the third one in a group of its own,
-  `let (v3, v4) := (let (x, y, z) := lr_f m v1; (x, y));`. A match, a part and an
-  `attempt` bind all three. An operation of the runtime and a check that stands
-  where it is used end no group and give a pair.
+  `let (v3, v4) := (let (x, y, z) := lr_f m v1; (x, y));`. Where the further words
+  [come late](parts.md), the group ends with `(x, y + keep_second m x z)` instead, so
+  the second word comes late in kept word 0. A match, a part and an `attempt` bind all
+  three, as does an `&&` or `||` whose right side holds another. An operation of the
+  runtime and a check that stands where it is used end no group and give a pair.
 - **Neighbors.** The words of a value need not be neighbors, see
   [aliases.lyr](aliases.lyr): the generator notes which operand each one is and
   writes that operand wherever the word is used, so no line copies them.
