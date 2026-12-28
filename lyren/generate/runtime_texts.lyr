@@ -57,20 +57,25 @@ let text_close : bytes -> u32 :=
 // straight to their room, which has whole words, so up to three bytes behind the part move
 // along. No text or block ends so close to the end of the machine that this leaves it.
 let text_of : bytes -> u32 -> u32 -> u32 :=
-  | m start length -> (
-    let (extent, list) := text_room length;
-    let free := match extent with
-      | 0 -> 0
-      | _ -> word_at m list;
-    let room := match free with
-      | 0 -> machine_built_bytes + word_at m 28
-      | _ -> free;
-    let _ := match free with
-      | 0 -> text_end m room extent
-      | _ -> set_word m list (word_at m free);
-    let _ := copy_words m start room ((length + 3) / 4);
-    text_kept m room length
-  )
+  | m start length -> match length with
+    | 0 -> text_kept m (machine_built_bytes + word_at m 28) 0
+    | _ -> text_housed m start length 16 text_rooms
+
+// The steps of room_from, and then the copy to a free room or behind all others.
+let text_housed : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | m start length extent list -> match extent < length with
+    | true  -> text_housed m start length (extent * 2) (list + 4)
+    | false -> (
+      let free := word_at m list;
+      let room := match free with
+        | 0 -> machine_built_bytes + word_at m 28
+        | _ -> free;
+      let _ := match free with
+        | 0 -> text_end m room extent
+        | _ -> set_word m list (word_at m free);
+      let _ := copy_words m start room ((length + 3) / 4);
+      text_kept m room length
+    )
 
 let text_again : bytes -> u32 -> u32 :=
   | m key -> (
@@ -155,24 +160,41 @@ let text_over : bytes -> u32 -> u32 -> u32 :=
       )
   )
 
-// A record for a text, in its key.
+// A record for a text, in its key. A text that comes or goes nearly always finds a free
+// record and leaves a room, so these paths call nothing and need no frame. What is rare
+// goes to a function of its own by a last call.
 let text_kept : bytes -> u32 -> u32 -> u32 :=
   | m start length -> (
-    let free  := word_at m machine_text_free;
-    let count := word_at m 24;
-    let key   := match free with
-      | 0 -> built_key count
-      | _ -> free;
-    // Not text_record, which refuses a free record in a test.
-    let record := machine_built_base + (key - built_key 0) * 8;
-    let _      := match free with
-      | _ when 0 < free -> set_word m machine_text_free (word_at m record)
-      | _ when count = machine_built_limit -> machine_full m "text space"
-      | _                                  -> set_word m 24 (count + 1);
-    let _ := set_word m record start;
-    let _ := set_word m (record + 4) length;
-    key
+    let free := word_at m machine_text_free;
+    match free with
+      | 0 -> text_added m start length
+      | _ -> (
+        let record := kept_record free;
+        let _      := set_word m machine_text_free (word_at m record);
+        let _      := set_word m record start;
+        let _      := set_word m (record + 4) length;
+        free
+      )
   )
+
+let text_added : bytes -> u32 -> u32 -> u32 :=
+  | m start length -> (
+    let count := word_at m 24;
+    match count = machine_built_limit with
+      | true  -> machine_full m "text space"
+      | false -> (
+        let key    := built_key count;
+        let record := kept_record key;
+        let _      := set_word m 24 (count + 1);
+        let _      := set_word m record start;
+        let _      := set_word m (record + 4) length;
+        key
+      )
+  )
+
+// The record of a built text, also of a free one, which text_record refuses in a test.
+let kept_record : u32 -> u32 :=
+  | key -> key * 8 + (machine_built_base - built_key 0 * 8)
 
 let text_drop : bytes -> u32 -> u32 :=
   | m key -> match text_owned m key with
@@ -181,21 +203,28 @@ let text_drop : bytes -> u32 -> u32 :=
       let record := text_record m key;
       let start  := word_at m record;
       let length := word_at m (record + 4);
-      let (extent, list) := text_room length;
-      let _ := match machine_spoils_texts with
+      let _      := match machine_spoils_texts with
         | true  -> text_spoiled m start length
         | false -> 0;
-      let _ := match true with
-        | _ when extent = 0 -> 0
-        | _ when start + extent = machine_built_bytes + word_at m 28 ->
-          set_word m 28 (start - machine_built_bytes)
-        | _ -> (
-          let _ := set_word m start (word_at m list);
-          set_word m list start
-        );
       let _ := set_word m record (word_at m machine_text_free);
       let _ := set_word m (record + 4) text_gone;
       let _ := set_word m machine_text_free key;
+      match length with
+        | 0 -> 0
+        | _ -> room_back m start length 16 text_rooms
+    )
+
+// The steps of room_from, and then the room goes back.
+let room_back : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | m start length extent list -> match true with
+    | _ when extent < length -> room_back m start length (extent * 2) (list + 4)
+    | _ when start + extent = machine_built_bytes + word_at m 28 -> (
+      let _ := set_word m 28 (start - machine_built_bytes);
+      0
+    )
+    | _ -> (
+      let _ := set_word m start (word_at m list);
+      let _ := set_word m list start;
       0
     )
 

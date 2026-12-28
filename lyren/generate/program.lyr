@@ -401,12 +401,23 @@ let block_drop : bytes -> u32 -> u32 :=
   | m block -> (
     let record := block * 4 - 4;
     let info   := get4 (m, record);
-    let _      := match info / 32 with
-      | 0      -> 0
-      | layout -> drop_box_words m block (layout / 2) (layout % 2 + 1);
-    let head := info % 32 * 4 + machine_block_base;
-    let _    := put4 (m, record, get4 (m, head));
-    put4 (m, head, block)
+    match info / 32 with
+      | 0 -> (
+        let head := info * 4 + machine_block_base;
+        let _    := put4 (m, record, get4 (m, head));
+        put4 (m, head, block)
+      )
+      | layout when layout % 2 = 0 -> boxes_drop m block (layout / 2) 1
+      | layout -> boxes_drop m block (layout / 2) 2
+  )
+
+// Drop the boxes, and then the block as one that has none.
+let boxes_drop : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | m block words width -> (
+    let _      := drop_box_words m block words width;
+    let record := block * 4 - 4;
+    let _      := put4 (m, record, get4 (m, record) % 32);
+    block_drop m block
   )
 
 // Every box, sum and function value goes through the functions below, and C0 keeps the
@@ -447,30 +458,48 @@ let slot_record : u32 -> u32 :=
 
 // Request one slot from the selected provider and initialize it with the
 // payload. Status 1 is a provider without capacity. Most requests go to the heap, which
-// is handle zero for good and never counts, and find a free slot.
+// is handle zero for good and never counts, and find a free slot. What that one still
+// owns goes last, when nothing else has to outlive a call.
 let slot_place : bytes -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | m layout tag first second -> match get4 (m, 0) with
+    | 0 -> match get4 (m, 8) with
+      | 0    -> slot_added m layout tag first second
+      | free -> (
+        let slot       := free * 16 + machine_slot_base;
+        let head       := get4 (m, slot);
+        let old_first  := get4 (m, slot + 4);
+        let old_second := get4 (m, slot + 8);
+        let next       := get4 (m, slot + 12);
+        let _          := put4 (m, slot, layout * 256 + tag * 65536);
+        let _          := put4 (m, slot + 4, first);
+        let _          := put4 (m, slot + 8, second);
+        match head / 256 % 256 with
+          | 0    -> (
+            let _ := put4 (m, 8, next);
+            (0, free)
+          )
+          | owns -> slot_emptied m free owns next old_first old_second
+      )
+    | _ -> slot_granted m layout tag first second
+
+// A slot that nobody had. A full table goes the way of the other providers.
+let slot_added : bytes -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
   | m layout tag first second -> (
-    let free := match get4 (m, 0) with
-      | 0 -> get4 (m, 8)
-      | _ -> 0;
-    match free with
-      | 0 -> (
-        let handle := grant_slot m;
-        match handle with
-          | 0 -> (noted_failure m 0, 0)
-          | _ -> (0, fill_slot m handle layout tag first second)
+    let used := get4 (m, 4);
+    match used = machine_slot_limit with
+      | true  -> slot_granted m layout tag first second
+      | false -> (
+        let _ := put4 (m, 4, used + 1);
+        (0, fill_slot m (used + 1) layout tag first second)
       )
-      | _ -> (
-        let slot := free * 16 + machine_slot_base;
-        let owns := get (m, slot + 1);
-        let _    := match owns with
-          | 0 -> put4 (m, 8, get4 (m, slot + 12))
-          | _ -> empty_slot m slot owns;
-        let _ := put4 (m, slot, layout * 256 + tag * 65536);
-        let _ := put4 (m, slot + 4, first);
-        let _ := put4 (m, slot + 8, second);
-        (0, free)
-      )
+  )
+
+let slot_granted : bytes -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | m layout tag first second -> (
+    let handle := grant_slot m;
+    match handle with
+      | 0 -> (noted_failure m 0, 0)
+      | _ -> (0, fill_slot m handle layout tag first second)
   )
 
 let fill_slot : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
@@ -515,8 +544,8 @@ let slot_free : bytes -> u32 -> u32 :=
   )
 
 // Drop a value. Its slot goes to the free list as it is, and the next one that takes
-// it drops what it owns, see empty_slot. So a drop takes the same short time for a leaf
-// and for a long list, and needs no nested calls.
+// it drops what it owns, see slot_emptied. So a drop takes the same short time for a
+// leaf and for a long list, and needs no nested calls.
 let slot_drop : bytes -> u32 -> u32 :=
   | m handle -> match true with
     | _ when last_handle < handle -> 0
@@ -561,33 +590,34 @@ let drain_slots : bytes -> u32 -> u32 :=
       drain_slots m second
     )
 
-// Take the first slot off the free list and drop what it owns. It leaves the list first,
-// since what it owns goes there.
-let empty_slot : bytes -> u32 -> u32 -> u32 :=
-  | m slot layout -> (
-    let next  := get4 (m, slot + 12);
-    let first := match layout / 2 % 2 with
-      | 1 -> get4 (m, slot + 4)
-      | _ -> immediate_base;
-    let behind := match last_handle < first with
-      | true  -> next
-      | false -> (
-        let _ := put4 (m, first * 16 + machine_slot_next, next);
-        first
-      );
-    let second := match layout / 8 % 2 with
-      | 1 -> get4 (m, slot + 8)
-      | _ -> immediate_base;
-    let _ := match last_handle < second with
-      | true  -> put4 (m, 8, behind)
-      | false -> (
-        let _ := put4 (m, second * 16 + machine_slot_next, behind);
-        put4 (m, 8, second)
-      );
+// Drop what the first slot of the free list owned, whose words these were, and take the
+// slot off the list. It leaves first, since what it owned goes there.
+let slot_emptied : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | m handle layout next first second -> (
+    let behind := match layout / 2 % 2 with
+      | 1 -> slot_listed m first next
+      | _ -> next;
+    let before := match layout / 8 % 2 with
+      | 1 -> slot_listed m second behind
+      | _ -> behind;
+    let _ := put4 (m, 8, before);
     match layout < 16 with
-      | true  -> 0
-      | false -> drop_blocks m slot layout
+      | true  -> (0, handle)
+      | false -> (
+        let _ := drop_block m (layout / 64) second;
+        let _ := drop_block m (layout / 16) first;
+        (0, handle)
+      )
   )
+
+// Put a slot in front of a list. The answer is the first one.
+let slot_listed : bytes -> u32 -> u32 -> u32 :=
+  | m handle next -> match last_handle < handle with
+    | true  -> next
+    | false -> (
+      let _ := put4 (m, handle * 16 + machine_slot_next, next);
+      handle
+    )
 
 // A handle, or zero from a provider without capacity. An arena counts every
 // request, since a drop gives it nothing back. An arena that still has some
@@ -616,8 +646,11 @@ let take_slot : bytes -> u32 :=
       | 0 -> fresh_slot m
       | _ -> (
         let slot := free * 16 + machine_slot_base;
-        let _    := empty_slot m slot (get (m, slot + 1));
-        free
+        let owns := get (m, slot + 1);
+        let next := get4 (m, slot + 12);
+        let (_, handle) :=
+          slot_emptied m free owns next (get4 (m, slot + 4)) (get4 (m, slot + 8));
+        handle
       )
   )
 

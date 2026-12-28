@@ -1,0 +1,269 @@
+// Values that own texts, slots and blocks come and go, so each takes the storage that
+// others left, in another order than they came. All that live are read after each
+// change, so a record, a room, a slot or a block that serves two of them shows. The
+// sizes lie around those where a value needs more room.
+let env.std.list
+let env.std.list.(cons, list, nil)
+let env.std.vec
+
+let desk := arena 4194304
+
+// The block of a number and a text belongs to the second word of a slot here, and in a
+// list to the first.
+let chain := (
+  | unlinked
+  | link (chain, (u32, string))
+)
+
+let owner := (
+  seed  : u32,
+  name  : string,
+  parts : list (u32, string),
+  links : chain,
+  row   : vec u32,
+  pair  : box (array (box u32) 2),
+  maybe : box (array (option (box u32)) 3),
+)
+
+let main :=
+  | () -> (
+    let kept : vec owner := mut (vec.empty_in desk ());
+    log "${filled 0 kept} kept, ${right 0 0 kept} right";
+    log "${changed 0 0 kept} right in 200 changes";
+    vec.truncate 5 kept;
+    log "${filled 5 kept} kept, ${right 0 0 kept} right";
+    log "${changed 200 0 kept} right in 200 changes";
+    log "${few 0 0} right, ${none_left 0 0} refused";
+    let held := mut (vec.empty_in desk ());
+    vec.push (last_of 0) held;
+    log "${turned 0 held} turns"
+  )
+
+let places := 24
+
+let made : u32 -> owner / alloc, fail oom, state, diverge :=
+  | seed ->
+    owner (
+      seed  := seed,
+      name  := text_of seed,
+      parts := reversed (reversed (parts_of (mod seed 4) seed) nil) nil,
+      links := links_of (mod seed 3) seed,
+      row   := row_of seed,
+      pair  := pair_of seed,
+      maybe := maybe_of seed,
+    )
+
+let pair_of : u32 -> box (array (box u32) 2) / alloc, fail oom :=
+  | seed -> box [box seed, box (seed + 1)]
+
+let maybe_of : u32 -> box (array (option (box u32)) 3) / alloc, fail oom :=
+  | seed -> box [some (box seed), none, some (box (seed + 2))]
+
+// 0 to 70 letters, and more of the lengths where a room is full.
+let length_of : u32 -> u32 :=
+  | seed -> match mod seed 8 with
+    | 0 -> 16
+    | 1 -> 17
+    | 2 -> 32
+    | 3 -> 33
+    | 4 -> 64
+    | 5 -> 65
+    | _ -> mod (seed * 13) 71
+
+let letters :
+  str :=
+  "abcdefghijklmnopqrstuvwxyz0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ-+abcdefghijklmnop"
+
+let part_of : u32 -> str :=
+  | seed -> (
+    let from := mod seed 10;
+    match str.slice from (from + length_of seed) letters with
+      | ok part -> part
+      | err _   -> "?"
+  )
+
+let text_of : u32 -> string / alloc, fail oom :=
+  | seed -> "${part_of seed}"
+
+let parts_of : u32 -> u32 -> list (u32, string) / alloc, fail oom, diverge :=
+  | 0 _    -> nil
+  | n seed -> cons ((seed + n, text_of (seed + n)), parts_of (n - 1) seed)
+
+let links_of : u32 -> u32 -> chain / alloc, fail oom, diverge :=
+  | 0 _    -> unlinked
+  | n seed -> link (links_of (n - 1) seed, (seed + n, text_of (seed + n)))
+
+let row_of : u32 -> vec u32 / alloc, fail oom, state, diverge :=
+  | seed -> (
+    let row := mut (vec.empty_in desk ());
+    numbers 0 (mod (seed * 5) 37) seed row;
+    row
+  )
+
+let numbers :
+  u32 -> u32 -> u32 -> mut (vec u32) -> () / alloc, fail oom, state, diverge :=
+  | n stop seed row when n < stop -> (
+    vec.push (seed + n) row;
+    numbers (n + 1) stop seed row
+  )
+  | _ _ _ _ -> ()
+
+let filled : u32 -> mut (vec owner) -> u32 / alloc, fail oom, state, diverge :=
+  | n kept when n < places -> (
+    vec.push (made n) kept;
+    filled (n + 1) kept
+  )
+  | n _ -> n
+
+// How many owners were right after each of 200 changes. A new one is there before the old
+// one ends, and every third change ends the old one first.
+let changed : u32 -> u32 -> mut (vec owner) -> u32 / alloc, fail oom, state, diverge :=
+  | n sum kept -> (
+    let at := mod (n * 7) places;
+    match mod n 3 with
+      | 0 -> (
+        let _ := vec.swap_remove at kept;
+        vec.push (made (n + 100)) kept;
+      )
+      | _ -> replaced at (made (n + 100)) kept;
+    let sum := sum + right 0 0 kept;
+    match mod (n + 1) 200 with
+      | 0 -> sum
+      | _ -> changed (n + 1) sum kept
+  )
+
+let replaced : u32 -> owner -> mut (vec owner) -> () / state :=
+  | n x kept when n < vec.len kept -> (
+    let _ := mem.replace kept[n] x;
+    ()
+  )
+  | _ _ _ -> ()
+
+let right : u32 -> u32 -> ref (vec owner) -> u32 / diverge :=
+  | n sum kept when n < vec.len kept -> (
+    match is_right kept[n] with
+      | true  -> right (n + 1) (sum + 1) kept
+      | false -> right (n + 1) sum kept
+  )
+  | _ sum _ -> sum
+
+let is_right : ref owner -> bool / diverge :=
+  | x -> (
+    let seed := x.seed + 0;
+    decide_bool (string.view x.name = part_of seed)
+      ∧ right_parts (mod seed 4) seed x.parts
+      ∧ right_links (mod seed 3) seed x.links
+      ∧ decide_bool (vec.len x.row = mod (seed * 5) 37)
+      ∧ right_row 0 seed x.row
+      ∧ right_pair seed x.pair
+      ∧ right_maybe seed x.maybe
+  )
+
+// An arena counts the slots that it gives, so each of these takes the other way to one.
+let few : u32 -> u32 -> u32 / alloc, fail oom, diverge :=
+  | n sum when n < 50 -> (
+    let room  := arena 3;
+    let parts := with (alloc room) (parts_of 3 n);
+    let sum   := match right_parts 3 n parts with
+      | true  -> sum + 1
+      | false -> sum;
+    few (n + 1) sum
+  )
+  | _ sum -> sum
+
+let none_left : u32 -> u32 -> u32 / alloc, fail oom, diverge :=
+  | n sum when n < 50 -> (
+    let room := arena 2;
+    let sum  := match with (attempt oom) (with (alloc room) (parts_of 3 n)) with
+      | ok _  -> sum
+      | err _ -> sum + 1;
+    none_left (n + 1) sum
+  )
+  | _ sum -> sum
+
+// More of everything than the machine has room for, each made before the last one ends.
+// So all storage has to come back, to where the next one of its size finds it.
+let last := (
+  texts : list string,
+  seats : list (box u32),
+  links : chain,
+  row   : box (array (box u32) 8),
+  maybe : box (array (option (box u32)) 4),
+)
+
+let turned : u32 -> mut (vec last) -> u32 / alloc, fail oom, state, diverge :=
+  | n held when (n < 1100000) ∧ (0 < vec.len held) -> (
+    let _ := mem.replace held[0] (last_of n);
+    turned (n + 1) held
+  )
+  | n _ -> n
+
+let last_of : u32 -> last / alloc, fail oom, diverge :=
+  | n ->
+    last (
+      texts := texts_of 4 n,
+      seats := seats_of 4,
+      links := links_of 4 n,
+      row   := row_boxes n,
+      maybe := maybe_boxes n,
+    )
+
+let row_boxes : u32 -> box (array (box u32) 8) / alloc, fail oom :=
+  | n -> box [box n, box 1, box 2, box 3, box 4, box 5, box 6, box 7]
+
+let maybe_boxes : u32 -> box (array (option (box u32)) 4) / alloc, fail oom :=
+  | n -> box [some (box n), some (box 1), some (box 2), some (box 3)]
+
+let texts_of : u32 -> u32 -> list string / alloc, fail oom, diverge :=
+  | 0 _    -> nil
+  | n seed -> cons ("${part_of (mod seed 2 * 2 + 3)}", texts_of (n - 1) seed)
+
+let seats_of : u32 -> list (box u32) / alloc, fail oom, diverge :=
+  | 0 -> nil
+  | n -> cons (box n, seats_of (n - 1))
+
+// A match takes each node apart, so its slot comes back with nothing to drop.
+let reversed :
+  list (u32, string) -> list (u32, string) ->
+    list (u32, string) / alloc, fail oom, diverge :=
+  | nil done               -> done
+  | (cons (x, later)) done -> reversed later (cons (x, done))
+
+let right_parts : u32 -> u32 -> ref (list (u32, string)) -> bool :=
+  | n _ nil -> decide_bool (n = 0)
+  | n seed (cons ((number, text), later)) ->
+    decide_bool (number = seed + n)
+      ∧ decide_bool (string.view text = part_of (seed + n))
+      ∧ right_parts (n - 1) seed later
+
+let right_links : u32 -> u32 -> ref chain -> bool :=
+  | n _ unlinked -> decide_bool (n = 0)
+  | n seed (link (later, (number, text))) ->
+    decide_bool (number = seed + n)
+      ∧ decide_bool (string.view text = part_of (seed + n))
+      ∧ right_links (n - 1) seed later
+
+let right_row : u32 -> u32 -> ref (vec u32) -> bool / diverge :=
+  | n seed row when n < vec.len row -> (
+    match decide_bool (row[n] = seed + n) with
+      | true  -> right_row (n + 1) seed row
+      | false -> false
+  )
+  | _ _ _ -> true
+
+let right_pair : u32 -> ref (box (array (box u32) 2)) -> bool :=
+  | seed (box xs) ->
+    decide_bool (number xs[0] = seed) ∧ decide_bool (number xs[1] = seed + 1)
+
+let right_maybe : u32 -> ref (box (array (option (box u32)) 3)) -> bool :=
+  | seed (box xs) ->
+    decide_bool (number_in xs[0] = seed)
+      ∧ decide_bool (number_in xs[1] = 0)
+      ∧ decide_bool (number_in xs[2] = seed + 2)
+
+let number : ref (box u32) -> u32 :=
+  | (box n) -> n + 0
+
+let number_in : ref (option (box u32)) -> u32 :=
+  | none     -> 0
+  | (some x) -> number x

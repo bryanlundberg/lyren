@@ -117,6 +117,13 @@ and one left reserved at the end is a fault too.
   rooms, since nobody knows its length before, and moves to a free room of its size.
 - **Records.** A free record has 4,294,967,295 as its length. The table takes no more
   records than the most texts that lived at once.
+- **Rare cases.** A text that comes finds a free record and a free room nearly every time.
+  What is rare, such as a new record, a full table or a new block, is the last call of
+  `text_kept`, `bytes_sized`, `block_drop` and `slot_place`. So they keep no register over
+  a call and need no frame. Coda writes a function with a single call in its place, so
+  two places lead to `slot_granted`: another provider and a full table.
+- **Reuse.** [reused.lyr](../../tests/next/vecs/reused.lyr) changes and reads back values
+  that own texts, slots and blocks, and turns over more of each than the machine holds.
 - **Growth.** `"${made}…"` at the last use of `made` keeps the room and the record of `made`
   if the new text still fits the room, or if no other text lies behind it. Otherwise it
   moves to a room of the next size, so a loop that adds to the end of a text seldom copies
