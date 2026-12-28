@@ -86,7 +86,7 @@ export function createSky(c,width,height,background,gpu,lines) {
   curtain.addColorStop(.89,'#0c0c1100')
   curtain.addColorStop(1,'#0c0c11ed')
 
-  return function draw([open,turn,title,launch],phase,dxTilt,dyTilt) {
+  return function draw([open,turn,stars,launch],phase,dxTilt,dyTilt) {
     c.drawImage(background,0,0,width,height)
     const project = transform(11,phase,{r:.065,z:1.09,dy:33,dx:24,dxTilt,dyTilt})
     const [cx,cy] = project([0,0,0,0])
@@ -128,6 +128,6 @@ export function createSky(c,width,height,background,gpu,lines) {
     }
     const x = small ? width*.16 : 779*sx
     const y = small ? height*.72 : 358*sy
-    lyra(c,x+dxTilt*6,y+dyTilt*6,small ? .69 : max(.69,.95*min(sx,sy)),title)
+    lyra(c,x+dxTilt*6,y+dyTilt*6,small ? .69 : max(.69,.95*min(sx,sy)),stars)
   }
 }

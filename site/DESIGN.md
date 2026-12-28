@@ -23,11 +23,13 @@ four-dimensional points. Keep the assembly diagram caption readable as HTML
 when [HTML in Canvas](https://github.com/WICG/html-in-canvas) is unavailable.
 
 The five tracks in [motion.lyr](core/motion.lyr) govern the aperture,
-camera, title, launch and plate separation. The intro lasts 3.2 seconds
-once per session. The default orbit takes 24 seconds. Escape skips the
-intro. Honor reduced motion, pause off-screen and keep navigation usable
-with only the static plate. For portrait compositions move the curve down
-to the last third of the cover.
+camera, constellation, launch and plate separation. The intro lasts 3.2
+seconds once per session. The default orbit takes 24 seconds. Escape skips the
+intro. It moves the sky alone: the title, the text and the links stand from
+the first paint on, and no script hides them or takes their clicks. Honor
+reduced motion, pause off-screen and keep navigation usable with only the
+static plate. For portrait compositions move the curve down to the last third
+of the cover.
 
 ## Reading and writing
 

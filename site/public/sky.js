@@ -15,8 +15,6 @@ async function field() {
 const $ = id => document.getElementById(id)
 const sky = $('sky')
 const cover = sky.parentElement
-const title = document.querySelector('.intro')
-const explore = document.querySelector('.explore')
 const replay = $('replay'), skip = $('skip'), pause = $('pause')
 const motion = matchMedia('(prefers-reduced-motion: reduce)')
 const ja = document.documentElement.lang === 'ja'
@@ -51,13 +49,9 @@ async function start() {
   function render() {
     const progress = Math.min(1,time/3200)
     const values = [0,1,2,3].map(k => sample(progress,k))
-    const alpha = values[2]
     paint(values,.034+Math.max(0,time-3200)/24000,x,y)
-    title.style.opacity = alpha
-    title.style.transform = 'translateY('+ (1-alpha)*10 +'px)'
-    title.inert = alpha < .5
     skip.hidden = progress >= 1
-    replay.hidden = pause.hidden = explore.hidden = !skip.hidden
+    replay.hidden = pause.hidden = !skip.hidden
     if (!seen && progress >= 1) {
       seen = true
       try { sessionStorage.setItem('lyren-intro','1') } catch {}
@@ -150,7 +144,5 @@ async function start() {
 // A failed table fetch or unsupported canvas leaves the static cover and links.
 start().catch(() => {
   sky.hidden = true
-  title.removeAttribute('style')
-  title.inert = explore.hidden = false
   skip.hidden = replay.hidden = pause.hidden = true
 })
