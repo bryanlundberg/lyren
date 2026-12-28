@@ -326,10 +326,12 @@ each variable once per remaining left list. The
 single run and alternating factors in 324 products.
 When the product of the coefficient totals
 fits in one limb, the index stores one coefficient per distinct product.
-Large squares can [pack exponents](../lyren/compiler/dependent/products.lyr)
-for up to 13 variables at input degree two and six at degree 15.
-[Square rows](../tests/compiler/evidence/rows.lyr) test the variable limit
-in base five and a potential carry at degree 16.
+Large products can [pack exponents](../lyren/compiler/dependent/products.lyr)
+in a shared base one greater than the sum of the two maximum degrees
+([#3927](https://github.com/ubugeeei-prod/lyren/issues/3927)).
+[Suite 35](../tests/compiler/evidence/rows.lyr) checks squares and
+rectangular products at the 13-variable limit in base five, the fallback
+at 14 and a potential carry at degree 16.
 When the degree bound leaves room, the checker reads the groups directly. The
 [arena](../lyren/compiler/dependent/arena.lyr) uses the high bits of the
 hash to share product tails. [The fourth power check](../tests/compiler/evidence/shared.lyr)

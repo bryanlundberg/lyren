@@ -120,26 +120,31 @@ table at the cursor up to 2P+1 of the remaining words. At least P+1
 slots fit, so linear probing always finds a free slot or a matching
 product. A hash match still requires checking all factor counts.
 
-For a square with a pair bound of at least 128, try caching the factor
-counts as one word per term. Count the factors in the longest term
-and take d to be at least one. Assign each fresh variable a digit
-in base r = 2d+1 by record identity. In a pair each exponent is at
-most 2d, so adding the two codes cannot carry between digits. The
-constant has code zero. Add one to the combined code so zero can
-select ordinary factor comparison. Only a full code match joins two
-groups, even when different codes hash to the same slot.
+For a pair bound of at least 128, try caching the factor counts as
+one word per term. Let d and e be the largest degrees on the left
+and right, each at least one. Assign each fresh variable a digit
+in base r = d+e+1 by record identity, using the same assignment on
+both sides. In a pair each exponent is at most d+e, so adding the
+two codes cannot carry between digits. The constant has code zero.
+Add one to the combined code so zero can select ordinary factor
+comparison. Only a full code match joins two groups, even when
+different codes hash to the same slot.
 
 For k digits the code including the offset is at most r^k. Divide
 4294967295 repeatedly by r to count how many digits fit without
-overflow. Degree two allows 13 variables, degree four allows ten,
-and degree 15 still allows six.
+overflow. For a square, degree two allows 13 variables, degree four
+allows ten, and degree 15 still allows six.
 
 Use a parallel word per slot for these codes. After that array, keep
 one identity per digit and three words per term for the original
-product, coefficient and digit vector. Check every write against the
-reserved triples. No slot is filled until the whole input fits. If
-space, degree or variable count rules out packing, use the original
-lists. Both paths keep the first pair's factor order for display.
+product, coefficient and digit vector. For a square, cache the terms
+once and start each row at its diagonal. Otherwise append the right
+terms after the left terms and start every row at the first right term.
+The two ranges are disjoint, so no pair doubles its contribution.
+Check every write against the reserved triples. No slot is filled until
+the whole input fits. If space, degree or variable count rules out
+packing, use the original lists. Both paths keep the first pair's
+factor order for display.
 
 After the table's last use, read the triples upwards in reverse order
 of first occurrence. Read all three words before allocating the group.

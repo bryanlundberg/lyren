@@ -20,9 +20,12 @@ let {super} accumulate : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> bool -> u32
     match base with
       | 0 -> 0
       | _ -> (
-        let start := match square with
-          | true  -> square_groups b base width x pairs end
-          | false -> collect b base width x y end;
+        let right := match square with
+          | true  -> 0
+          | false -> y;
+        let start := match pairs < 128 with
+          | true  -> collect b base width x right end
+          | false -> groups b base width x right pairs end;
         build_groups b base start end zero
       )
   )
@@ -55,27 +58,31 @@ let collect_row :
       collect_row b table width ys p hash more more next
     )
 
-// A square reuses each term in many pairs. Cache its exponent vector
-// once when there is room for a parallel key array and the term cache.
-// A failed encoding has touched no slots, so ordinary collection is safe.
-let square_groups : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | b table width x pairs end -> match pairs < 128 with
-    | true  -> collect b table width x 0 end
-    | false -> (
-      let radix := 2 * max_degree b x 1 + 1;
-      let keys  := table + 8 * width;
-      let start := digits radix 4294967295 keys;
-      let limit := end - 12 * pairs;
-      match limit < start with
-        | true  -> collect b table width x 0 end
-        | false -> (
-          let _    := clear_keys b keys start;
-          let stop := encode_terms b x keys start radix start limit;
-          match stop with
-            | 0 -> collect b table width x 0 end
-            | _ -> rows b table width start stop end
-        )
-    )
+// Encode both sums with one set of digits. A square (y = 0) needs
+// only the left cache. No slot is filled until both inputs fit.
+let groups : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b table width x y pairs end -> (
+    let d := max_degree b x 1;
+    let e := match y with
+      | 0 -> d
+      | _ -> max_degree b y 1;
+    let radix := d + e + 1;
+    let keys  := table + 8 * width;
+    let start := digits radix 4294967295 keys;
+    let limit := end - 12 * pairs;
+    match limit < start with
+      | true  -> collect b table width x y end
+      | false -> (
+        let _     := clear_keys b keys start;
+        let split := encode_terms b x keys start radix start limit;
+        let stop  := match split with
+          | 0 -> 0
+          | _ -> encode_terms b y keys start radix split limit;
+        match stop with
+          | 0 -> collect b table width x y end
+          | _ -> rows b table width start split stop end
+      )
+  )
 
 // Every factor occupies a record or a reference in a product list.
 // Twice the longest list in the arena fits in a word.
@@ -125,8 +132,8 @@ let encode_terms : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
           )
     )
 
-// Starting at one leaves zero for failure. At input degree d each
-// digit in a pair is at most 2*d, strictly less than the radix.
+// Starting at one leaves zero for failure. Each pair digit is at most
+// the sum of the input degrees, strictly less than the radix.
 let encode : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | b keys start radix p code -> match tag_of b p with
     | 0    -> code
@@ -148,12 +155,17 @@ let weight : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
       | key when key = v -> place
       | _                -> weight b (at + 4) stop v radix (place * radix)
 
-let rows : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | b table width row stop end -> match row = stop with
+// A rectangle starts each row at the first right term. Its two
+// ranges never overlap, so only a square can reach row = col.
+let rows : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b table width row split stop end -> match row = split with
     | true  -> end
     | false -> (
-      let next := columns b table width row row stop (load32 b (row + 4)) end;
-      rows b table width (row + 12) stop next
+      let col := match split = stop with
+        | true  -> row
+        | false -> split;
+      let next := columns b table width row col stop (load32 b (row + 4)) end;
+      rows b table width (row + 12) split stop next
     )
 
 let columns : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=

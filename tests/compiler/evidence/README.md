@@ -267,6 +267,14 @@ With t the square of a sum of 13 variables, the pair codes fit in
 For `t = a^16 + b*(b+1)^14`, base 33 keeps the exponent of a in a^32
 from carrying into the digit for b.
 
+The rectangular rows distribute a sum of degree one over a sum of
+degree three. In base five the fourth power of a cannot carry into
+the next variable. Only the right sum introduces l and m, the 12th
+and 13th variables. Adding n forces a return to factor comparison
+after the left sum has been encoded. The reference splits the left
+sum in two, so each product has a pair bound of at most 7 × 17 = 119,
+below the threshold of 128. An extra copy of a*b must give E38.
+
 For sums S of 12, 19, 24, 26, 27 and 28 distinct variables, compare `(S*S)*(S*S)` with
 `S*(S*(S*S))` and reject an extra unit. With 19 variables, S squared
 has 190 terms. Its square needs 18,145 pairs with repetition in place
