@@ -5,34 +5,37 @@ let env.core.num.(u32)
 let env.s0.mem.(bytes)
 
 let evaluate_infix : bytes -> bytes -> u32 -> u32 :=
-  | b v node -> match operation_of (node_detail b node) with
-    | foreign -> lacking v lacking_expression (node_start b node)
-    | _       -> run_infix b v node (open_node v node) 0 (node_start b node)
+  | b v node -> (
+    let form := operation_of (node_detail b node);
+    match form with
+      | foreign -> lacking v lacking_expression (node_start b node)
+      | _       -> run_infix b v node form (open_node v node) 0 (node_start b node)
+  )
 
 let resume_infix : bytes -> bytes -> u32 -> u32 -> u32 :=
   | b v pause at -> (
     let node := value_first v (value_first v pause);
-    run_infix b v node in_open pause at
+    run_infix b v node (operation_of (node_detail b node)) in_open pause at
   )
 
 // Keep the recursion mark only while this task is running. A sibling can
 // visit the same operation between turns.
-let run_infix : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | b v node open pause at -> (
+let run_infix : bytes -> bytes -> u32 -> operation -> u32 -> u32 -> u32 -> u32 :=
+  | b v node form open pause at -> (
     let active := known_number v node;
     let _      := keep_number v node 1;
     let result := match pause with
       | 0 -> (
         let left := first_child b node;
         // Only a recursive visit can hand a numeric call its last position.
-        let last := match operation_of (node_detail b node) with
+        let last := match form with
           | connective -> last_node v node
           | _ -> match active with
             | 0 -> 0
             | _ -> last_node v node;
         let _     := hand_open v open left;
         let given := evaluate b v left take_consume;
-        after_left b v node last open given
+        after_left b v node form last open given
       )
       | _ -> (
         let rest  := value_first  v pause;
@@ -40,8 +43,8 @@ let run_infix : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
         let saved := value_third  v rest;
         let given := resume_pause b v (value_third v pause) at;
         match first = not_given with
-          | true  -> after_left  b v node saved open  given
-          | false -> after_right b v node first saved given
+          | true  -> after_left  b v node form saved open  given
+          | false -> after_right b v node form first saved given
       );
     let _ := keep_number v node active;
     result
@@ -62,14 +65,14 @@ let computes : bytes -> u32 -> bool :=
     | 27 -> node_detail b node = 126
     | _  -> false
 
-let after_left : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | b v node last open given -> (
+let after_left : bytes -> bytes -> u32 -> operation -> u32 -> u32 -> u32 -> u32 :=
+  | b v node form last open given -> (
     let at := node_start b node;
     match run_halted v with
       | true  -> 0
       | false -> match paused v given with
         | true  -> pause_infix v node not_given last given at
-        | false -> match operation_of (node_detail b node) with
+        | false -> match form with
           | connective -> evaluate_logical b v node last open given
           | shifting   -> (
             let left  := first_child b node;
@@ -78,13 +81,13 @@ let after_left : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
             let right := next_sibling b left;
             let _     := hand_open v open right;
             let count := evaluate b v right take_consume;
-            after_right b v node first word count
+            after_right b v node form first word count
           )
           | _ -> (
             let first := read_operand v given at;
             let (second, shown) :=
               right_number b v (first_child b node) first last open;
-            after_right b v node first shown second
+            after_right b v node form first shown second
           )
   )
 
@@ -94,8 +97,8 @@ let pause_infix : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
     pause_step v step_infix rest inner at
   )
 
-let after_right : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | b v node first shown given -> (
+let after_right : bytes -> bytes -> u32 -> operation -> u32 -> u32 -> u32 -> u32 :=
+  | b v node form first shown given -> (
     let at := node_start b node;
     match run_halted v with
       | true  -> 0
@@ -103,7 +106,7 @@ let after_right : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
         | true  -> pause_infix v node first shown given at
         | false -> (
           let second := read_operand v given at;
-          match operation_of (node_detail b node) with
+          match form with
             | shifting -> finish_shift   b v node first shown second
             | _        -> finish_numbers b v node first shown second
         )

@@ -101,3 +101,40 @@ Both filters gave the same bytes and status for each of the 12,386 `.lyr` files 
 parse filter reads: with request `T`, with and without the answers of the checker, with
 request `K`, and once more with a limit of 400 steps, which stopped 400 of the runs. The
 few runs that end without a result do so before and after.
+
+## Classify an infix operator once per turn · 2026-12-28
+
+[Infix evaluation](../../lyren/interpret/operators.lyr) asked what the operator
+does up to four times, including after each operand. The node stays the same.
+The evaluator now passes the answer along and reads it again when a
+[paused operand](../../lyren/.x/tests/evaluation/units/operand_turns.lyr) resumes.
+
+The two `next_run` filters used the same Coda tools on an 11-core Apple M3 Pro,
+macOS 27.2.1, arm64. The evaluator at `550f0ef5a6` still joined to the same
+bytes as at `6d48b123f5`, where the inputs were captured. For each program
+in [tests/next](../../tests/next/), save the request `P` sent to `next_run`
+by `lyr exec --interpret`. For the two execution cases ending in `_budget`,
+prefix the tree from request `I` of `lsp_parse` with `L`. Keep the usual limits.
+The three budgets exhaust steps and hash_maps/walks exhausts values.
+
+Run one process at a time with `/usr/bin/time -l`, reading the saved file and
+writing a regular file. After one warm-up each, alternate which runs first
+for 20 pairs. One-minute load averages ranged from 2.49 to 2.77. The table
+gives SHA-256 prefixes, median retired instructions in millions and median
+elapsed milliseconds including the timer, with the middle half in brackets.
+
+| Program | Input | Millions, before → after | Before, ms | After, ms |
+| --- | --- | ---: | ---: | ---: |
+| budget | `bf4b7b524af4` | 1301.45 → 1282.29 | 72.89 [70.81–73.93] | 72.58 [70.76–74.38] |
+| heaps/walks | `ee7601dee056` | 1561.95 → 1549.36 | 108.25 [105.12–109.84] | 108.14 [104.54–108.84] |
+| hash_maps/walks | `e647dcab8379` | 1666.23 → 1649.39 | 116.97 [114.04–119.86] | 115.51 [113.41–117.33] |
+| map/walks | `3c0f565f06c7` | 839.91 → 837.90 | 54.00 [53.49–54.95] | 54.79 [53.88–55.70] |
+| trace_budget | `0b2e4f152531` | 1814.19 → 1799.86 | 116.45 [115.93–120.79] | 116.74 [115.42–120.25] |
+| call_budget | `022e50267519` | 1528.83 → 1528.83 | 68.75 [67.97–69.14] | 68.84 [68.38–69.26] |
+| text/patterns | `3385d8a2ef1a` | 88.08 → 87.39 | 8.92 [8.79–9.03] | 8.62 [8.48–8.76] |
+| encoding/json/numbers | `6465feac530a` | 143.81 → 142.10 | 14.33 [13.92–14.81] | 14.16 [13.73–14.65] |
+
+Each pair saved instructions except on the call_budget control, where the
+difference was below 0.01% at the median. Elapsed times varied both ways.
+Median peak resident sizes matched. Every run gave the same trace bytes
+and exit status, including the registers at each limit.
