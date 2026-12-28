@@ -1,5 +1,6 @@
 // Optional integration runner. The build and normal tests have no dependency
 // on Playwright or a PNG codec.
+import assert from 'node:assert/strict'
 import { createServer } from 'node:http'
 import { once } from 'node:events'
 import { copyFile, mkdir, mkdtemp, readFile, realpath, writeFile } from 'node:fs/promises'
@@ -71,6 +72,40 @@ function outsideCheckout(path) {
   return path
 }
 
+async function checkSkipLink(page, origin) {
+  for (const [path, name] of [['/', 'Skip to content'], ['/ja/', '本文へ']]) {
+    await page.goto(origin + path)
+    const link = page.getByRole('link', { name, exact: true })
+    // Clipping preserves the accessible name and the box Playwright sees.
+    const hidden = async () => {
+      const style = await link.evaluate(el => {
+        const { position, clipPath, pointerEvents } = getComputedStyle(el)
+        return [position, clipPath, pointerEvents]
+      })
+      assert.deepEqual(style, ['fixed', 'inset(50%)', 'none'], path)
+    }
+    await hidden()
+    await page.keyboard.press('Tab')
+    assert.ok(await link.evaluate(el => {
+      const box = el.getBoundingClientRect()
+      const mast = document.querySelector('.mast').getBoundingClientRect()
+      return el.matches(':focus-visible') && box.top > mast.bottom &&
+        document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2) === el
+    }), name)
+    await page.keyboard.press('Tab')
+    await hidden()
+    await page.keyboard.press('Shift+Tab')
+    await page.keyboard.press('Enter')
+    await page.waitForSelector('main#main:target')
+    await hidden()
+    await page.keyboard.press('Tab')
+    assert.ok(await page.locator('main :focus').count(), name)
+    const box = await link.boundingBox()
+    await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2)
+    await hidden()
+  }
+}
+
 async function main() {
   if (options.help) {
     console.log('node site/browser.mjs [--record NEW_DIR | --compare DIR] ' +
@@ -132,15 +167,12 @@ async function main() {
         await writeFile(join(output, name + '.diff.png'), PNG.sync.write(mask))
       }
     }
-    const report = await runJourney(page, scenario, {
-      origin: origin ?? 'http://127.0.0.1:' + server.address().port,
-      snapshot
-    })
+    const base = origin ?? 'http://127.0.0.1:' + server.address().port
+    const report = await runJourney(page, scenario, { origin: base, snapshot })
     const reader = await readFile(join(generated, 'reader_journey.wasm'))
-    const journey = await runJourney(page, reader, {
-      origin: origin ?? 'http://127.0.0.1:' + server.address().port
-    })
+    const journey = await runJourney(page, reader, { origin: base })
     console.log(JSON.stringify(journey))
+    await checkSkipLink(page, base)
     await context.close()
     if (failures.length) throw Error(failures.join('\n'))
     if (record) {
