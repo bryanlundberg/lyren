@@ -9,6 +9,7 @@ let env.core.(
   mem.(ref),
   num.(f64),
   option.(none, option, some),
+  simd.(simd),
 )
 let env.std.(math.angle, num.wide)
 
@@ -32,50 +33,167 @@ let {pub} less : ref vector -> ref vector -> vector :=
 let {pub} by : f64 -> ref vector -> vector :=
   | k a -> of (k * a.x) (k * a.y) (k * a.z)
 
+let parts := simd f64 3
+
+// Reuse the Veltkamp halves across the products of each coordinate.
+let split := (
+  value : parts,
+  high  : parts,
+  low   : parts,
+)
+
 // The inner product, which is 0 for two vectors at a right angle.
 let {pub} dot : ref vector -> ref vector -> f64 :=
-  | a b -> wide.near (inner a b)
+  | a b -> inner (halves (lanes a)) (halves (lanes b))
 
-let inner : ref vector -> ref vector -> (f64, f64) :=
-  | a b ->
-    wide.product a.x b.x
-      |> wide.plus (wide.product a.y b.y)
-      |> wide.plus (wide.product a.z b.z)
+let inner : split -> split -> f64 :=
+  | a b -> wide.near (total (product a b))
+
+let total : (parts, parts) -> (f64, f64) :=
+  | (h, l) ->
+    (simd.lane 0 h, simd.lane 0 l)
+      |> joined (simd.lane 1 h, simd.lane 1 l)
+      |> joined (simd.lane 2 h, simd.lane 2 l)
+
+// Keep both rounding steps of wide.plus without building extra
+// pairs in the evaluator.
+let joined : (f64, f64) -> (f64, f64) -> (f64, f64) :=
+  | (a, b) (c, d) -> (
+    let (s, e) := wide.sum a c;
+    let (t, f) := wide.sum b d;
+    let y := e + t;
+    let h := s + y;
+    let l := y - (h - s) + f;
+    let r := h + l;
+    (r, l - (r - h))
+  )
+
+let product : split -> split -> (parts, parts) :=
+  | x y -> (
+    let p := x.value * y.value;
+    let r := p - x.high * y.high - x.low * y.high - x.high * y.low;
+    (p, x.low * y.low - r)
+  )
+
+let factor : f64 := 134217729
+
+let splitter := simd.splat 3 factor
+
+let halves : parts -> split :=
+  | x -> (
+    let t := x * splitter;
+    let h := t - (t - x);
+    split (value := x, high := h, low := x - h)
+  )
+
+let lanes : ref vector -> parts :=
+  | a -> (
+    let xy := simd.shuffle (0, 1) (simd.splat 1 a.x) (simd.splat 1 a.y);
+    simd.shuffle (0, 1, 2) xy (simd.splat 2 a.z)
+  )
 
 // The vector at a right angle to a and b, in this order after the right hand. Its
 // size is the area between them.
 let {pub} cross : ref vector -> ref vector -> vector :=
-  | a b -> of (area a.y a.z b.y b.z) (area a.z a.x b.z b.x) (area a.x a.y b.x b.y)
+  | a b -> unpack (outer (halves (lanes a)) (halves (lanes b)))
 
-// p * s - q * r, rounded once.
-let area : f64 -> f64 -> f64 -> f64 -> f64 :=
-  | p q r s ->
-    wide.product p s
-      |> wide.less (wide.product q r)
-      |> wide.near
+// Form the areas in z, x, y order so only the result needs rotating back.
+let outer : split -> split -> parts :=
+  | a b -> (
+    let p := product a (rotate b);
+    let q := product (rotate a) b;
+    let v := difference q p;
+    simd.shuffle (1, 2, 0) v v
+  )
+
+let rotate : split -> split :=
+  | a ->
+    split (
+      value := simd.shuffle (1, 2, 0) a.value a.value,
+      high  := simd.shuffle (1, 2, 0) a.high  a.high,
+      low   := simd.shuffle (1, 2, 0) a.low   a.low,
+    )
+
+let unpack : parts -> vector :=
+  | v -> of (simd.lane 0 v) (simd.lane 1 v) (simd.lane 2 v)
+
+let zero := simd.splat 3 (f64 0)
+
+// Follow wide.less and wide.near independently in each lane.
+let difference : (parts, parts) -> (parts, parts) -> parts :=
+  | (a, b) (c, d) -> (
+    let (s, e) := sum (zero - a) c;
+    let (t, f) := sum (zero - b) d;
+    let y := e + t;
+    let h := s + y;
+    let l := y - (h - s) + f;
+    let r := h + l;
+    r + (l - (r - h))
+  )
+
+let sum : parts -> parts -> (parts, parts) :=
+  | x y -> (
+    let s := x + y;
+    let t := s - x;
+    (s, x - (s - t) + (y - t))
+  )
 
 // The length.
 let {pub} size : ref vector -> f64 :=
-  | a ->
-    inner a a
-      |> wide.root
-      |> wide.near
+  | a -> wide.near (length (lanes a))
+
+// Reuse the mixed product, but keep both subtractions of wide.product.
+let length : parts -> (f64, f64) :=
+  | x -> (
+    let a := halves x;
+    let p := x * x;
+    let m := a.low * a.high;
+    let l := a.low * a.low - (p - a.high * a.high - m - m);
+    wide.root (total (p, l))
+  )
 
 // The vector of size 1 in the same direction, or none for the zero vector.
 let {pub} unit : ref vector -> option vector :=
-  | a -> match inner a a |> wide.root with
-    | (r, _) when r ≤ 0 -> none
-    | r                 -> some (of (part a.x r) (part a.y r) (part a.z r))
+  | a -> (
+    let x := lanes a;
+    match length x with
+      | (r, _) when r ≤ 0 -> none
+      | r                 -> some (unpack (divide x r))
+  )
 
-let part : f64 -> (f64, f64) -> f64 :=
-  | x r ->
-    (x, 0)
-      |> wide.over r
-      |> wide.near
+// Correct all three quotients as in wide.over. Adding zero to the dividend
+// still matters for a negative zero.
+let divide : parts -> (f64, f64) -> parts :=
+  | x (a, b) -> (
+    let d := simd.splat 3 (a + b);
+    let y := divisor a;
+    let q := (x + zero) / d;
+    let (p, e) := product (halves q) y;
+    let t := e + (q * simd.splat 3 b + zero * y.value);
+    let h := p + t;
+    let r := difference (h, t - (h - p)) (x, zero) / d;
+    let s := q + r;
+    s + (r - (s - q))
+  )
+
+let divisor : f64 -> split :=
+  | a -> (
+    let t := a * factor;
+    let h := t - (t - a);
+    split (
+      value := simd.splat 3 a,
+      high  := simd.splat 3 h,
+      low   := simd.splat 3 (a - h),
+    )
+  )
 
 // The angle between two vectors, from 0 to pi, also where it is small. It is 0 if one
 // of them is zero.
 let {pub} between : ref vector -> ref vector -> f64 :=
-  | a b -> angle.toward (dot a b) (size (cross a b))
+  | a b -> (
+    let x := halves (lanes a);
+    let y := halves (lanes b);
+    angle.toward (inner x y) (wide.near (length (outer x y)))
+  )
 
 let env.module := env.std.num.vector
