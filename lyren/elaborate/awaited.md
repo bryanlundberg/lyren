@@ -197,9 +197,11 @@ so no move goes back with a type, see
 parse filter joins such a clause whose patterns choose into a match, as it does for an
 argument (join_arguments in [arms.lyr](arms.lyr)), so `(| some n -> n | none -> 0) x`
 covers both cases, `(| 0 -> 1 | n -> n) x` tests the number that `x` tells, and a
-record pattern takes the record apart. An input that takes a function or a loan, and a
-tuple of names, wait as before. See
-[INF.APP.148–163](../.x/tests/inference/application/heads.lyr). A local that keeps such
+record pattern takes the record apart. A tuple of names chooses nothing, so it stays an
+input and takes the told type apart as a written one, as `(a, b)` in
+`(| (a, b) -> a + b) (u32 1, u32 2)` does. An input that takes a function or a loan
+waits as before. See
+[INF.APP.148–168](../.x/tests/inference/application/heads.lyr). A local that keeps such
 clauses, as `let pick := (| 0 -> 1 | n -> n)`, applies none of them where it stands, so
 they still need a name and a match, as
 [nameless.lyr](../../tests/next/untyped/nameless.lyr) shows.
