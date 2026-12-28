@@ -34,8 +34,10 @@ so this unit does not carry them. Joined, it takes 254,000 bytes and
    over a declaration, and a constructor stands for its sum. A label
    names a field: `left` in `node (left : tree, right : tree)` refers to
    no declaration, and in the pattern `node (left := l, right := r)` only
-   `l` and `r` are bound, so a function may share a label's name. The name
-   of an effect after a result, as `log` in `u32 -> u32 / log`, is no
+   `l` and `r` are bound, so a function may share a label's name. The labels of a
+   product in any other type name nothing either, as in `option (left : tree, n : u32)`,
+   and behind its component the label is what the name means. The name of an effect
+   after a result, as `log` in `u32 -> u32 / log`, is no
    reference either, so a function may be called `log`, while `failure` in
    `/ fail failure` is one, and so is the name of a declared row. In `x / log y`
    the slash divides. The
@@ -142,10 +144,7 @@ positively.
   a record whose initializer calls a function that names the record.
   Chapter 08 checks types for positivity and code for termination, and
   the filter decides no group that needs both: it is unsupported
-  `recursion` at its first function or value, never accepted. The
-  labels of a product nested in a type, as in `option (left : tree,
-  right : tree)`, still read as references, so a function named `left`
-  lands in such a group.
+  `recursion` at its first function or value, never accepted.
 
 A rejection carries the offset of the offending occurrence. An
 initializer that states its type, as `next := (none : option link)`,
