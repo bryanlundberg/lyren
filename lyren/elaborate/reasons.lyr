@@ -124,15 +124,7 @@ let print_awaited : bytes -> bytes -> u32 -> u32 :=
 let print_unlisted : bytes -> bytes -> u32 -> u32 -> u32 :=
   | b e name found -> (
     let _ := match is_operation name with
-      | true  -> (
-        let index := (name - first_operation) % operation_span - 1;
-        let node  := declaration_name e index;
-        let start := node_start b node;
-        let stop  := node_end   b node;
-        match stop - start < shown_type_limit with
-          | true  -> print_name b start stop
-          | false -> write 9
-      )
+      | true  -> print_entry b e name
       | false -> (
         let _ := write 9;
         match is_request name with
@@ -141,27 +133,68 @@ let print_unlisted : bytes -> bytes -> u32 -> u32 -> u32 :=
       );
     let head := syntax_node_base + (load_word e told_call - 1) * 20;
     let _    := print_short b (node_start b head) (node_end b head);
-    print_row b e found
+    match may_add b e name found with
+      | true  -> print_row b e found
+      | false -> (
+        let _ := write 9;
+        write 45
+      )
+  )
+
+// Whether the reader can add this effect to the row. Else a - stands for the row.
+let may_add : bytes -> bytes -> u32 -> u32 -> bool :=
+  | b e name found -> match is_operation name with
+    | false -> true
+    | true  -> match row_means b e name with
+      | false -> false
+      | true  -> alike_count b e (names_of (row_behind e found)) name 0 < 2
+
+let alike_count : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b e names name count -> match names with
+    | 0 -> count
+    | _ -> (
+      let more := match spelled_alike b e name (first_name e names) with
+        | true  -> count + 1
+        | false -> count;
+      alike_count b e (later_names e names) name more
+    )
+
+// A TAB and an operation as a row names it, or nothing behind it without a spelling.
+let print_entry : bytes -> bytes -> u32 -> u32 :=
+  | b e name -> (
+    let _   := write 9;
+    let out := alloc spelling_size;
+    let end := spell_entry b e out 1 name;
+    match true with
+      | _ when end = 0 -> 0
+      | _ when shown_type_limit < end - 1 -> 0
+      | _                                 -> print_spelling out 1 end
   )
 
 // A TAB and the row of a function, which stands behind the last of its inputs.
 let print_row : bytes -> bytes -> u32 -> u32 :=
-  | b e ty -> (
+  | b e ty -> match row_behind e ty with
+    | 0   -> 0
+    | row -> (
+      let _   := write 9;
+      let _   := store_word e spelled_loosely 1;
+      let out := alloc spelling_size;
+      let end := spell_effects b e out 1 row;
+      match true with
+        | _ when end = 0 -> 0
+        | _ when shown_type_limit < end - 1 -> 0
+        | _                                 -> print_spelling out 1 end
+    )
+
+// The first row of effects along the results of a function type, or zero.
+let row_behind : bytes -> u32 -> u32 :=
+  | e ty -> (
     let t := resolve e ty;
     match type_kind e t = type_arrow with
       | false -> 0
       | true  -> match type_effects e t with
-        | 0   -> print_row b e (type_second e t)
-        | row -> (
-          let _   := write 9;
-          let _   := store_word e spelled_loosely 1;
-          let out := alloc spelling_size;
-          let end := spell_effects b e out 1 row;
-          match true with
-            | _ when end = 0 -> 0
-            | _ when shown_type_limit < end - 1 -> 0
-            | _                                 -> print_spelling out 1 end
-        )
+        | 0   -> row_behind e (type_second e t)
+        | row -> row
   )
 
 let print_reason_word : u32 -> u32 :=

@@ -450,12 +450,18 @@ rejected type@39 expects	u32	string
 
 For a call that exceeds a written row, `unlisted` gives one missing effect, the name
 at the call and the [whole row](whole_rows.lyr) of the body, as in
-`unlisted	diverge	between	 / log, diverge`. The place is still the signature. [The call](writes.lyr) records the effect after
-substitution. [Nested computations](effects.lyr) save and restore that call
-with their row. A handler can therefore answer a request without its argument
-being blamed for an effect that escapes elsewhere. The checker falls back to
-`row` when it has no such call, for instance for a failure with a payload or
-an operation with type arguments.
+`unlisted	diverge	between	 / log, diverge`. An operation with type arguments stands
+with them, as in `ask u32`. The place is still the signature. [The call](writes.lyr)
+records the effect after substitution. [Nested computations](effects.lyr) save and
+restore that call with their row. A handler can therefore answer a request without its
+argument being blamed for an effect that escapes elsewhere. The checker falls back to
+`row` when it has no such call, for instance for a failure with a payload. A type
+argument without a complete spelling leaves the effect and the row out.
+
+No row is advised, and `-` stands for it, where the name would not mean the operation:
+the row would hold two operations of one name, the unit declares another of that name,
+or the operation is private to another module. The imports of a module are gone when
+the reason is written, so another operation counts even where none imports it.
 
 A type without a spelling, or with one of more than 64 bytes, leaves its place empty.
 For an index `xs[i]` that nothing proves these are the types of `xs` and `i`, and behind

@@ -1,7 +1,8 @@
 // The whole row of a body as a reader is to write it, see print_row in reasons.lyr.
 // Chapter 21 gives several effects no order, so nothing compares this spelling: what a
 // handler or the host answers, then what the program does itself and the failures last.
-// A row with a letter, a region or an operation with parameters is _.
+// A row with a letter or a region is _, and so is one with an operation whose type
+// arguments have no complete spelling.
 let env.core.bool.(true)
 let env.core.num.(u32)
 let env.s0.mem.(bytes, size)
@@ -39,16 +40,122 @@ let spell_asked : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
       let name  := first_name e names;
       let start := spell_comma out slash i;
       let next  := match true with
-        | _ when is_applied name   -> 0
         | _ when is_request name   ->
           spell_text out start (request_text (name - first_request)) 0
-        | _ when is_operation name -> (
-          let index := (name - first_operation) % operation_span - 1;
-          spell_node b out start (declaration_name e index)
-        )
+        | _ when is_operation name -> match true with
+          | _ when asked_again b e (later_names e names) name -> 0
+          | _ when opposite (row_means b e name)              -> 0
+          | _ -> spell_entry b e out start name
         | _                        -> i;
       spell_asked b e out slash next (later_names e names)
     )
+
+// Whether these names hold an operation that is spelled as this one.
+let asked_again : bytes -> bytes -> u32 -> u32 -> bool :=
+  | b e names name -> match names with
+    | 0 -> false
+    | _ when spelled_alike b e name (first_name e names) -> true
+    | _ -> asked_again b e (later_names e names) name
+
+// Whether a row that names this operation at the declaration of the verdict means it, or
+// at least leads to the message with its import. The imports are gone by now, so another
+// operation of that name anywhere in the unit counts.
+let row_means : bytes -> bytes -> u32 -> bool :=
+  | b e name -> (
+    let own  := operation_node e name;
+    let at   := declared_at b e (verdict_offset e) 0 0;
+    let home := name_module b (declaration_name e at);
+    match true with
+      | _ when name_taken b e own home 0 -> false
+      | _ when name_module b own = home  -> true
+      | _                                -> written_public b (node_start b own)
+  )
+
+// The last declaration whose name starts up to here.
+let declared_at : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b e at index found -> match index < declaration_count e with
+    | false -> found
+    | true  -> (
+      let start := node_start b (declaration_name e index);
+      let later := match true with
+        | _ when at < start -> found
+        | _ when start < node_start b (declaration_name e found) -> found
+        | _                                                      -> index;
+      declared_at b e at (index + 1) later
+    )
+
+// Whether another operation has this name, or anything else of the module home.
+let name_taken : bytes -> bytes -> u32 -> u32 -> u32 -> bool :=
+  | b e own home index -> match index < declaration_count e with
+    | false -> false
+    | true  -> (
+      let other := declaration_name e index;
+      match true with
+        | _ when other = own -> name_taken b e own home (index + 1)
+        | _ when opposite (same_name b own other) ->
+          name_taken b e own home (index + 1)
+        | _ when name_module b other = home   -> true
+        | _ when declares_operation b e index -> true
+        | _                                   -> name_taken b e own home (index + 1)
+    )
+
+let declares_operation : bytes -> bytes -> u32 -> bool :=
+  | b e index -> match request_head b e index with
+    | 0    -> false
+    | head -> match word_code b head with
+      | 240 -> true
+      | 241 -> true
+      | _   -> false
+
+// Whether {pub} stands in front of the name that starts here.
+let written_public : bytes -> u32 -> bool :=
+  | b start -> (
+    let end := blanks_before b start;
+    match true with
+      | _ when opposite (source_byte b (end - 1) = 125) -> false
+      | _ when opposite (source_byte b (end - 2) = 98)  -> false
+      | _ when opposite (source_byte b (end - 3) = 117) -> false
+      | _ when opposite (source_byte b (end - 4) = 112) -> false
+      | _                                               -> source_byte b (end - 5) = 123
+  )
+
+let blanks_before : bytes -> u32 -> u32 :=
+  | b i -> match source_byte b (i - 1) with
+    | 9  -> blanks_before b (i - 1)
+    | 32 -> blanks_before b (i - 1)
+    | 10 -> blanks_before b (i - 1)
+    | 13 -> blanks_before b (i - 1)
+    | _  -> i
+
+// An operation as a row names it, with a type for each parameter. A row that somebody
+// is to write may not hold the _ or number of a loose spelling, so the types are
+// spelled strictly, and one without a complete spelling leaves no entry.
+let spell_entry : bytes -> bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b e out i name -> (
+    let named := spell_node b out i (operation_node e name);
+    match is_applied name with
+      | false -> named
+      | true  -> (
+        let loose := load_word e spelled_loosely;
+        let _     := store_word e spelled_loosely 0;
+        let types := type_of_name e name;
+        let index := (plain_entry e name - first_operation) % operation_span - 1;
+        let given := match takes_several e index with
+          | false -> spell_part  b e out named types
+          | true  -> spell_parts b e out named types;
+        let _ := store_word e spelled_loosely loose;
+        given
+      )
+  )
+
+// Whether the row of a declared operation gives its entry several parameters. That row
+// has a type parameter of its own for each, so only several of them make a product.
+let takes_several : bytes -> u32 -> bool :=
+  | e index -> (
+    let row   := row_behind e (declaration_type e index);
+    let entry := first_name e (names_of row);
+    type_kind e (type_of_name e entry) = type_product
+  )
 
 let own_effect : u32 -> (u32, bytes) :=
   | 0 -> (effect_log, "log")
