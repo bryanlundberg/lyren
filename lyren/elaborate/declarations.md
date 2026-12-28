@@ -141,9 +141,9 @@ overload sets. The [other rules](rules.md) hold inside them.
   pattern `(p, q)` takes one apart. [Products](products.md) gives their rules.
 - **Generalization.** A written type can give a reusable top-level value parameters.
   In `let empty : option a := none` the initialiser must work for every `a`. Each
-  use chooses its own type and must be able to copy the value if it takes it.
-  Initialisation runs once. A mutable place, shared cell, live loan or linear duty
-  cannot acquire fresh types at each use.
+  use, also `empty {a := box u32}`, chooses its own type and must be able to copy the
+  value if it takes it. Initialisation runs once. A mutable place, shared cell, live
+  loan or linear duty cannot acquire fresh types at each use.
   See the [cases](../.x/tests/inference/names/schemes.lyr).
   A use of `let v := none` or `let f := | (x : u32) -> none` still gives unsupported
   `generic`. Full Lyren generalises the unknown. A result annotation settles it here.
