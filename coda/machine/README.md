@@ -72,9 +72,19 @@ it, since the processor keeps the result in its flags.
 
 [Wire v2](../graph/wire.md) puts each literal right in front of what uses it. So the
 literals that a switch hands to its edges stand between it and its comparison. Before
-anything else looks at a function, [tests.lyr](tests.lyr) moves such a comparison of two
-words behind them. That changes the numbers of these values, so every operand that names
-one follows.
+allocation, [tests.lyr](tests.lyr) can move a comparison of two words past
+them. It can also pass other word operations that produce a single value
+without trapping or reading the comparison. The moved values change
+numbers, so every operand that names one follows.
+
+The comparison must be defined in the body of this block and at least
+one more value must follow it. If the inputs end just before value `first`
+and the block ends just before `stop`, only a switch on a value `v` with
+`first ≤ v` and `v + 2 ≤ stop` needs a scan. These are value numbers.
+One instruction can define several values or none. [flow.lyr](../graph/flow.lyr)
+gets `stop` from the next block in module order, even if unreachable, or
+from the function's value count for the final block. [Register weights](weights.lyr)
+use the same boundary.
 
 ## How a spot is chosen
 

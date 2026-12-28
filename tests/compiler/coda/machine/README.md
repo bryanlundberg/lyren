@@ -280,6 +280,14 @@ ANSWER is a wrong result, a refusal of the
 [witness](../../../../coda/machine/README.md#witness), or the reason why the model
 stopped. It shows that a run notices the mistake.
 
+In [switch_bounds](../graph/modules/switch_bounds.coda) the last block
+defines values 3 and 4. The comparison meets both
+[bounds](../../../../coda/machine/README.md#where-values-live) exactly,
+so it can still move past the sum. On inputs 1 and 4
+the edge should pass 5. If `sum_keeps_number` leaves the edge reading
+value 4 after the move, that value is the comparison and the answer is 1.
+Skipping the move would hide this mistake.
+
 `words_refused` makes the [aarch64 lowerer](../../../../coda/arch/aarch64/lower.lyr)
 refuse a function when it skips the search for
 [words that hold floats](../../../../coda/machine/README.md#words-that-are-bits-of-floats).

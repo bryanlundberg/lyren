@@ -1,11 +1,10 @@
 // A switch tests the flags of a comparison only if that stands right in front of it,
 // see subject_of in forms.lyr, and else a 0 or 1 in a register. Wire v2 puts each
 // literal right in front of what uses it, so those that a switch hands to its edges
-// come between the two. Such a comparison moves behind them here, before anything else
-// looks at the function. That is sound, since a literal computes nothing and cannot
-// trap, and the comparison reads none of those that it passes.
+// come between the two. The comparison can move past them and other pure word
+// operations that cannot trap or read its result. It reads none of their results.
 //
-// Values are numbered by their places. The comparison and the literals change their
+// Values are numbered by their places. The comparison and the values it passes change their
 // numbers, so every operand of the function that names one of them follows. The blocks
 // and endings stay where they are.
 let env.core.bool.(bool, false, true)
@@ -36,45 +35,50 @@ let {pub} renamed : u32 -> u32 :=
 
 // Move the comparisons of the blocks that are reached.
 let {pub} adjoin : bytes -> u32 -> u32 -> u32 :=
-  | b at reached -> match blocks b reached 0 false with
-    | false -> 0
-    | true  -> code.blocks b at |> cells.load b |> rename b 0
+  | b at reached -> (
+    let count := code.blocks b at |> cells.load b;
+    match blocks b count reached 0 false with
+      | false -> 0
+      | true  -> rename b 0 count
+  )
 
 // Whether any comparison has moved. The table is only cleared for the first one, since
 // most functions have none.
-let blocks : bytes -> u32 -> u32 -> bool -> bool :=
-  | b reached k moved -> match k with
+let blocks : bytes -> u32 -> u32 -> u32 -> bool -> bool :=
+  | b count reached k moved -> match k with
     | _ when k = reached -> moved
     | _ -> (
       let n    := flow.nth b reached k;
       let last := flow.ending b n;
-      let next := match code.finish b last with
-        | words.switch   -> switch b n last moved
-        | words.return   -> moved
-        | words.jump     -> moved
-        | words.tail     -> moved
-        | words.trap     -> moved
-        | words.tail_ref -> moved
-        | words.endless  -> moved;
-      blocks b reached (k + 1) next
+      let next := match code.operation b last with
+        | 24 -> switch b count n last moved
+        | _  -> moved;
+      blocks b count reached (k + 1) next
     )
 
-let switch : bytes -> u32 -> u32 -> bool -> bool :=
-  | b n last moved -> (
+// A comparison here defines a value after the block inputs. Every instruction
+// it can pass defines one more value. Both must fit before the next block.
+let switch : bytes -> u32 -> u32 -> u32 -> bool -> bool :=
+  | b count n last moved -> (
     let list    := flow.start b n;
     let first   := flow.first_value b n + cells.load b list;
     let subject := cells.load b (last + 2);
-    let (from, v, stop) :=
-      before b (code.after_list b list) first last subject 0 0;
-    match is_apart b from v stop subject with
-      | false -> moved
-      | true  -> (
-        let _ := match moved with
-          | true  -> 0
-          | false -> forget b;
-        let _ := turn b from last;
-        let _ := follow b n v stop;
-        true
+    match subject with
+      | _ when subject < first -> moved
+      | _ when flow.after_values b n count < subject + 2 -> moved
+      | _ -> (
+        let (from, v, stop) :=
+          before b (code.after_list b list) first last subject 0 0;
+        match is_apart b from v stop subject with
+          | false -> moved
+          | true  -> (
+            let _ := match moved with
+              | true  -> 0
+              | false -> forget b;
+            let _ := turn b from last;
+            let _ := follow b n v stop;
+            true
+          )
       )
   )
 
@@ -128,7 +132,7 @@ let pure_pair : bytes -> u32 -> u32 -> bool :=
         | true  -> false
         | false -> true
 
-// Put the comparison at `from`, which has three cells, behind the literals up to the
+// Put the comparison at `from`, which has three cells, behind the operations up to the
 // ending at `stop`.
 let turn : bytes -> u32 -> u32 -> u32 :=
   | b from stop -> (
@@ -141,23 +145,23 @@ let turn : bytes -> u32 -> u32 -> u32 :=
     cells.store b (to + 4) right
   )
 
-// The comparison v of block n now comes behind the literals up to `stop`. Note the new
+// The comparison v of block n now comes behind the values up to `stop`. Note the new
 // numbers, and move what is known about each value along.
 let follow : bytes -> u32 -> u32 -> u32 -> u32 :=
   | b n v stop -> (
     let kind := homes.type b v;
     let _    := cells.store b (renamed v) stop;
-    let _    := literals b n (v + 1) stop;
+    let _    := shifted b n (v + 1) stop;
     homes.set b (stop - 1) n kind
   )
 
-let literals : bytes -> u32 -> u32 -> u32 -> u32 :=
+let shifted : bytes -> u32 -> u32 -> u32 -> u32 :=
   | b n v stop -> match v with
     | _ when v = stop -> 0
     | _ -> (
       let _ := cells.store b (renamed v) v;
       let _ := homes.type b v |> homes.set b (v - 1) n;
-      literals b n (v + 1) stop
+      shifted b n (v + 1) stop
     )
 
 // Give each operand of the function the new number of its value.

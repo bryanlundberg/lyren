@@ -289,6 +289,11 @@ among values defined together. Only earlier values can lose their spots.
 of a single constant or the last block input from the frame and makes two
 block inputs collide. Each mistake must be refused at its definition.
 
+The [switch walk](../coda/machine/README.md#where-values-live) skips a
+block unless its body can define both the comparison and a later value.
+[Suite 55](../tests/compiler/coda/machine/README.md#wrong-lowerers) checks
+the final block with exactly one sum after the comparison.
+
 The [Coda passes](../coda/graph/README.md#optimize-a-module) now reuse
 dominating quotients and recognize two integer reductions. The `inputs`
 pass revisits the users of a changed value and keeps one argument from
