@@ -76,6 +76,22 @@ floating format, a type as a value, a prelude word that the unit declares itself
 no `target`. The last six are refused and give the line of request `C`. One of them is an array
 of no elements where a slice is expected, which once kept the checker busy without end.
 
+## Storage in a linear value
+
+For [#3949](https://github.com/ubugeeei-prod/lyren/issues/3949), `linear_matrix` in
+[spelled.lyr](spelled.lyr) checks `drop (linear v)` with a function input `v`.
+On `08072f579` a record with a second field of type `box u32` was accepted.
+Request `W` must now give `unsupported region` at `v` with reason `linear_arena`,
+as it does for the box alone. The [checker rule](../../../lyren/elaborate/rules.md)
+also excludes a vector.
+
+Suite 45 tries `u32`, `box u32` and `vector u32` directly and in 17 containers.
+The number alone must pass wherever the container itself is allowed. An outer
+box always owns storage. A clause capturing the input reaches the earlier
+`unsupported generic` check for loans. The recursive sum puts its self-reference
+before the payload, and one record is used at `bool` before the tested argument.
+The other contents and rules of #3949 still need their own expectations.
+
 ## Index values
 
 The same [replay](spelled.lyr) checks the

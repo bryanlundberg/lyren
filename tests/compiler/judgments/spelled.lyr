@@ -397,3 +397,72 @@ let spelled_types : bytes -> bytes -> bytes :=
     let _ := dimension_roles dir buffer;
     "37 types of target are spelled whole, and 25 units give a verdict alone\n"
   )
+
+// Put the same type between the two halves of each unit. A parameter of a
+// function supplies the value so no allocation or region exit can refuse it
+// before linear does. In a recursive sum the walk meets the cycle first.
+let linear_shape : u32 -> (bytes, bytes) :=
+  | row -> match row with
+    | 0  -> ("let test : ", "")
+    | 1  -> ("let pack := (tag : bool, x : ", ")\nlet test : pack")
+    | 2  -> (
+      "let inner := (x : ",
+      ",)\nlet pack := (x : inner,)\nlet test : pack"
+    )
+    | 3  -> ("let pack := | a -> (tag : a, x : ", ")\nlet test : pack bool")
+    | 4  -> (
+      append_bytes "let pack := | a -> (x : a,)\n"
+        "let plain : pack bool -> () := | v -> drop (linear v)\nlet test : pack (",
+      ")"
+    )
+    | 5  -> ("let pack := new (", ")\nlet test : pack")
+    | 6  -> ("let pack := (| skip | hold (", "))\nlet test : pack")
+    | 7  -> ("let pack := | a -> (| skip a | hold (", "))\nlet test : pack bool")
+    | 8  -> ("let pack := (| skip | next pack | hold (", "))\nlet test : pack")
+    | 9  -> ("let test : (tag : bool, x : ", ")")
+    | 10 -> ("let test : (bool, ",       ")")
+    | 11 -> ("let test : option (",      ")")
+    | 12 -> ("let test : result bool (", ")")
+    | 13 -> ("let test : box (",         ")")
+    | 14 -> ("let test : array (", ") 2")
+    | 15 -> ("let test : ", "")
+    | 16 -> ("let test : cell (", ")")
+    | _  -> ("let pack := | a -> (| skip | hold a)\nlet test : pack (", ")")
+
+// A box around a number still owns storage. A function that captures any
+// of the three inputs meets the earlier rule against a possible loan.
+let linear_case : bytes -> bytes -> u32 -> bytes -> bool -> u32 :=
+  | dir buffer row content storage -> (
+    let (before, after) := linear_shape row;
+    let head := append_bytes before (append_bytes content after);
+    let body := append_bytes head " -> () := | v -> drop (linear ";
+    let at   := digits (size body);
+    let tail := match row with
+      | 15 -> "(| () -> v))\n"
+      | _  -> "v)\n";
+    let source   := append_bytes body tail;
+    let expected := match row with
+      | 15             -> append_bytes "unsupported generic@" (append_bytes at "\n")
+      | _ when storage -> linear_region at
+      | 13             -> linear_region at
+      | _              -> "accepted\n";
+    match spelled_line dir buffer "W" source expected with
+      | true  -> 0
+      | false -> (
+        let _ := show source;
+        fail (append_bytes "expected " expected)
+      )
+  )
+
+let linear_region : bytes -> bytes :=
+  | at -> append_bytes "unsupported region@" (append_bytes at " linear_arena\n")
+
+let linear_matrix : bytes -> bytes -> u32 -> u32 :=
+  | dir buffer row -> match row with
+    | 18 -> 0
+    | _  -> (
+      let _ := linear_case dir buffer row "u32"        false;
+      let _ := linear_case dir buffer row "box u32"    true;
+      let _ := linear_case dir buffer row "vector u32" true;
+      linear_matrix dir buffer (row + 1)
+    )

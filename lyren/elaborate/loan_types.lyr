@@ -331,8 +331,9 @@ let loan_free : bytes -> u32 -> bool :=
   | e ty -> free_of e ty any_loan
 
 // What a walk over a type looks for: a loan of any sort, only a function, only a
-// pending future, or a vector. Functions and futures may retain loans, and the walk for
-// the one does not stop at the other. A task, kind 51, is a future that its scope runs.
+// pending future, a vector or either owner. Functions and futures may retain loans,
+// and the walk for one continues through the other. A task, kind 51, is a future that
+// its scope runs.
 // A function that runs once at most may own a future. A later future may also be what a
 // function gives, or stand behind a loan. The next two are for what a call may store,
 // see stores.lyr: a place that takes a loan in what somebody else lends, and a loan
@@ -346,6 +347,7 @@ let sought := (
   | a_future
   | a_later_future
   | a_vector
+  | box_or_vector
   | a_bound_value
   | a_store
   | a_link
@@ -402,8 +404,8 @@ let free_part : bytes -> u32 -> u32 -> sought -> u32 -> u32 -> u32 -> u32 :=
     | 28 -> free_holder e t what inside depth left
     | 15 -> free_cell   e t what inside depth left
     | 27 -> free_within e (type_first e t) what inside depth left
-    | 29 -> free_within e (type_first e t) what inside depth left
-    | 30 -> free_vector e t what inside depth left
+    | 29 -> free_storage e t what inside depth left
+    | 30 -> free_storage e t what inside depth left
     | 45 -> left
     | 46 -> free_within e (type_first e t) what inside depth left
     | 51 -> free_holder e t what inside depth left
@@ -452,6 +454,7 @@ let free_cell : bytes -> u32 -> sought -> u32 -> u32 -> u32 -> u32 :=
       | a_future       -> free_within e held what     inside depth left
       | a_later_future -> free_within e held what     inside depth left
       | a_vector       -> free_within e held what     inside depth left
+      | box_or_vector  -> free_within e held what     inside depth left
       | a_bound_value  -> free_within e held what     inside depth left
       | an_outsider    -> free_within e held what     inside depth left
       | a_place        -> free_within e held what     inside depth left
@@ -477,6 +480,7 @@ let stores_nothing : bytes -> u32 -> sought -> bool :=
       | a_function     -> false
       | a_future       -> type_kind e t = type_meta
       | a_vector       -> false
+      | box_or_vector  -> false
       | a_bound_value  -> false
       | an_outsider    -> type_kind e t = type_parameter
       | a_later_future -> false
@@ -528,6 +532,7 @@ let free_holder : bytes -> u32 -> sought -> u32 -> u32 -> u32 -> u32 :=
         | 14 -> 0
         | 51 -> 0
         | _  -> left
+      | box_or_vector  -> left
       | a_vector -> match kind with
         | 10 -> 0
         | 14 -> 0
@@ -535,17 +540,20 @@ let free_holder : bytes -> u32 -> sought -> u32 -> u32 -> u32 -> u32 :=
         | _  -> left
   )
 
-// An element of a vector holds no loan, but its type may still be open.
-let free_vector : bytes -> u32 -> sought -> u32 -> u32 -> u32 -> u32 :=
+// linear excludes both owners. A write asks only for a vector, even in a box.
+let free_storage : bytes -> u32 -> sought -> u32 -> u32 -> u32 -> u32 :=
   | e t what inside depth left -> (
     let element := type_first e t;
     match what with
-      | a_vector       -> 0
-      | an_outsider    -> free_within e element what inside depth left
-      | any_loan       -> free_within e element what inside depth left
-      | a_place        -> free_within e element what inside depth left
-      | a_function     -> free_within e element what inside depth left
-      | a_future       -> free_within e element what inside depth left
+      | box_or_vector -> 0
+      | a_vector    -> match type_kind e t with
+        | 30 -> 0
+        | _  -> free_within e element what inside depth left
+      | an_outsider -> free_within e element what inside depth left
+      | any_loan    -> free_within e element what inside depth left
+      | a_place     -> free_within e element what inside depth left
+      | a_function  -> free_within e element what inside depth left
+      | a_future    -> free_within e element what inside depth left
       | a_later_future -> free_within e element what inside depth left
       | a_bound_value  -> free_within e element what inside depth left
       | a_store        -> free_within e element what inside depth left
@@ -571,62 +579,43 @@ let kept_type := (
 
 let free_declared : bytes -> u32 -> sought -> u32 -> u32 -> u32 :=
   | e index what depth budget -> (
-    let place := match free_digit what with
-      | 0 -> free_bound + index
-      | _ -> free_answers + index * 2;
-    free_kept e (kept_sum index) place what depth budget
+    let (offset, digit) := free_slot what;
+    let byte := match offset with
+      | 2 -> free_bound + index
+      | _ -> free_answers + index * 2 + offset;
+    free_kept e (kept_sum index) byte digit what depth budget
   )
 
 let free_record : bytes -> u32 -> sought -> u32 -> u32 -> u32 -> u32 :=
   | e t what inside depth budget -> (
     let kept := kept_record (t, inside);
-    match free_digit what with
-      | 0 -> free_parts e kept what depth budget
-      | _ -> free_kept e kept (t + 12) what depth budget
+    let (offset, digit) := free_slot what;
+    match seeks_bound what with
+      | true  -> free_parts e kept what depth budget
+      | false -> free_kept e kept (t + 12 + offset) digit what depth budget
   )
 
-let free_kept : bytes -> kept_type -> u32 -> sought -> u32 -> u32 -> u32 :=
-  | e kept place what depth budget -> (
-    let own   := free_digit what;
-    let digit := match own with
-      | 0 when seeks_place what -> 4
-      | 0 -> 1
-      | _ -> own;
-    let (byte, low) := match digit < 256 with
-      | true  -> (place, digit)
-      | false -> (place + 1, digit / 256);
-    match load_half e place / digit % 4 with
+let free_kept : bytes -> kept_type -> u32 -> u32 -> sought -> u32 -> u32 -> u32 :=
+  | e kept byte digit what depth budget -> (
+    match get (e, byte) / digit % 4 with
       | 1 -> 0
       | 2 -> budget
       | 3 -> budget
       | _ -> (
         let unsure := load_word e free_unsure;
         let _      := store_word e free_unsure 0;
-        let outer  := enter_walk e byte low;
+        let outer  := enter_walk e byte digit;
         let left   := free_parts e kept what depth budget;
         let answer := match load_word e free_unsure with
           | 0 -> free_answer kept left outer depth budget
           | _ -> 0;
-        let _ := leave_walk e byte low outer answer 2;
+        let _ := leave_walk e byte digit outer answer 2;
         let _ := match unsure with
           | 0 -> 0
           | _ -> store_word e free_unsure 1;
         left
       )
   )
-
-let seeks_place : sought -> bool :=
-  | what -> match what with
-    | a_place        -> true
-    | any_loan       -> false
-    | a_function     -> false
-    | a_future       -> false
-    | a_later_future -> false
-    | a_vector       -> false
-    | a_bound_value  -> false
-    | a_store        -> false
-    | a_link         -> false
-    | an_outsider    -> false
 
 let free_parts : bytes -> kept_type -> sought -> u32 -> u32 -> u32 :=
   | e kept what depth budget -> match kept with
