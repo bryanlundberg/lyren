@@ -1,0 +1,90 @@
+// Large-count fast-path boundaries (2^26, 2^52, 2^53, u64 max - 1),
+// ill-conditioned cancellation, NaN and infinities. Each line prints the count and
+// the bits of the mean, both variances and the whole deviation, or 7 for none.
+let env.core.(
+  arith.(bits),
+  effect.(log),
+  num.(f64, u32, u64),
+  option.(none, option, some),
+)
+let env.std.(stats, stats.(drawn, extent, sample, whole))
+
+let main :=
+  | () -> (
+    step_grown 67108863         671088630         1000;
+    step_grown 67108864         671088640         1000;
+    step_grown 67108863         67108863000000000 1000000001;
+    step_grown 67108864         67108864000000000 1000000001;
+    step_grown 4503599627370495 45035996273704950 1000;
+    step_grown 4503599627370496 45035996273704960 1000;
+    query_at 4503599627370495;
+    query_at 4503599627370496;
+    query_at 4503599627370497;
+    query_at 9007199254740992;
+    query_at 18446744073709551614;
+    show (triple 1000000001 1000000002 1000000003);
+    show (triple (1e15 + 0.1) (1e15 + 0.2) (1e15 + 0.3));
+    show (quad 106475839 228506453 75977827  181313727);
+    show (quad 473924065 391667398 179306010 288490945);
+    show (pair 1e999 1);
+    show (pair (-1e999) 1);
+    show (pair 1e999 (-1e999));
+    show (pair (bits.f64 0x7ff8000000000000) 1);
+    u32 0
+  )
+
+let step_grown : u64 -> f64 -> f64 -> u32 / log :=
+  | n sum x -> (
+    let s := sample (
+      count      := n,
+      sum        := sum,
+      sum_low    := 0,
+      spread     := 0,
+      spread_low := 0
+    );
+    show (s |> stats.add x)
+  )
+
+let query_at : u64 -> u32 / log :=
+  | n ->
+    show (
+      sample (
+        count      := n,
+        sum        := 1e20,
+        sum_low    := 1234.5,
+        spread     := 1e18,
+        spread_low := 0.75
+      )
+    )
+
+let pair : f64 -> f64 -> sample :=
+  | x y ->
+    stats.empty ()
+      |> stats.add x
+      |> stats.add y
+
+let triple : f64 -> f64 -> f64 -> sample :=
+  | x y z -> pair x y |> stats.add z
+
+let quad : f64 -> f64 -> f64 -> f64 -> sample :=
+  | a b c d -> triple a b c |> stats.add d
+
+let show : sample -> u32 / log :=
+  | s -> (
+    let m  := bit (stats.mean s);
+    let vw := q_var whole s;
+    let vd := q_var drawn s;
+    let dw := q_dev whole s;
+    log "${s.count} ${m} ${vw} ${vd} ${dw}";
+    u32 0
+  )
+
+let q_var : extent -> sample -> u64 :=
+  | k s -> bit (stats.variance k s)
+
+let q_dev : extent -> sample -> u64 :=
+  | k s -> bit (stats.deviation k s)
+
+let bit : option f64 -> u64 :=
+  | some x -> bits.u64 x
+  | none   -> 7

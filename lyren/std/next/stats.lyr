@@ -10,6 +10,7 @@
 // keep the numbers. Neither is the sample of two samples together, since a native
 // function takes 14 words and two of them have 20.
 let env.core.(
+  arith.(bits),
   mem.(ref),
   num.(f64, u64),
   option.(none, option, some),
@@ -38,7 +39,7 @@ let {pub} empty : () -> sample :=
 // The sample with one more number, as in stats.empty () |> stats.add 3.
 let {pub} add : f64 -> ref sample -> sample :=
   | x s -> (
-    let sum    := (s.sum, s.sum_low) |> wide.plus (x, 0);
+    let sum    := plus_one x (s.sum, s.sum_low);
     let spread := (s.spread, s.spread_low) |> wide.plus (grown s.count x sum);
     of_sums (s.count + 1) sum spread
   )
@@ -49,41 +50,61 @@ let of_sums : u64 -> (f64, f64) -> (f64, f64) -> sample :=
 
 // What x adds to the spread of the n numbers before it, given the sum with x. With m
 // for n + 1 that is (m * x - sum)^2 / (n * m). A first number adds nothing, and x - x
-// says so unless x is NaN or infinite.
+// says so unless x is NaN or infinite. Below 2^26, m has at most 26 significant bits
+// and n * m < 2^52 fits in one f64.
 let grown : u64 -> f64 -> (f64, f64) -> (f64, f64) :=
   | n x sum -> match n with
     | 0 -> (x - x, 0)
-    | _ -> (
-      let m := wide.of_u64 (n + 1);
-      let t :=
-        m
-          |> wide.times (x, 0)
-          |> wide.less sum;
-      let both := wide.of_u64 n |> wide.times m;
-      t
-        |> wide.times t
-        |> wide.over both
-    )
+    | _ when n < 67108864         -> grown_small (exact_f64 n) x sum
+    | _ when n < 4503599627370496 -> grown_mid   (exact_f64 n) x sum
+    | _                           -> grown_large n x sum
+
+let grown_small : f64 -> f64 -> (f64, f64) -> (f64, f64) :=
+  | fn x sum -> (
+    let fm   := fn + 1;
+    let both := fn * fm;
+    let t    := less sum (product_split fm x);
+    over_one both (square t)
+  )
+
+let grown_mid : f64 -> f64 -> (f64, f64) -> (f64, f64) :=
+  | fn x sum -> (
+    let fm   := fn + 1;
+    let t    := less sum (wide.product fm x);
+    let both := wide.product fn fm;
+    over_pair both (square t)
+  )
+
+let grown_large : u64 -> f64 -> (f64, f64) -> (f64, f64) :=
+  | n x sum -> (
+    let m := wide.of_u64 (n + 1);
+    let t :=
+      m
+        |> wide.times (x, 0)
+        |> wide.less sum;
+    let both := wide.of_u64 n |> wide.times m;
+    square t |> wide.over both
+  )
 
 // The mean, or none without a number.
 let {pub} mean : ref sample -> option f64 :=
   | s -> match s.count with
     | 0 -> none
-    | n -> some (wide.near ((s.sum, s.sum_low) |> wide.over (wide.of_u64 n)))
+    | n -> some (near_divide n (s.sum, s.sum_low))
 
 // The mean of the squared distances to the mean. For numbers that are drawn from more
 // it divides by one less than their count, after Bessel, and needs two of them.
 let {pub} variance : extent -> ref sample -> option f64 :=
   | kind s -> match divisor kind s.count with
     | 0 -> none
-    | n -> some (wide.near ((s.spread, s.spread_low) |> wide.over (wide.of_u64 n)))
+    | n -> some (near_divide n (s.spread, s.spread_low))
 
 // The square root of the variance.
 let {pub} deviation : extent -> ref sample -> option f64 :=
   | kind s -> match divisor kind s.count with
     | 0 -> none
     | n -> (
-      let square := (s.spread, s.spread_low) |> wide.over (wide.of_u64 n);
+      let square := divide n (s.spread, s.spread_low);
       some (wide.near (wide.root square))
     )
 
@@ -91,5 +112,112 @@ let divisor : extent -> u64 -> u64 :=
   | kind n -> match kind with
     | drawn when 0 < n -> n - 1
     | _                -> n
+
+let near_divide : u64 -> (f64, f64) -> f64 :=
+  | n x -> match n with
+    | _ when n ≤ 4503599627370496 -> (
+      let d    := exact_f64 n;
+      let q    := wide.near x / d;
+      let rest := near_less (wide.product q d) x;
+      q + rest / d
+    )
+    | _                           -> wide.near (x |> wide.over (wide.of_u64 n))
+
+let divide : u64 -> (f64, f64) -> (f64, f64) :=
+  | n x -> match n with
+    | _ when n ≤ 4503599627370496 -> over_one (exact_f64 n) x
+    | _                           -> x |> wide.over (wide.of_u64 n)
+
+// A pair plus a single f64, avoiding the second TwoSum of wide.plus.
+let plus_one : f64 -> (f64, f64) -> (f64, f64) :=
+  | x (a, b) -> (
+    let (hi, lo) := wide.sum a x;
+    let y := lo + b;
+    let s := hi + y;
+    (s, y - (s - hi))
+  )
+
+// m * x exactly when m is an exact integer at most 2^26, splitting only x.
+let product_split : f64 -> f64 -> (f64, f64) :=
+  | m x -> (
+    let p  := m * x;
+    let t  := x * 134217729;
+    let hi := t - (t - x);
+    let lo := x - hi;
+    (p, m * lo - (p - m * hi))
+  )
+
+// (a, b)^2 to ~106 bits, splitting a once and doubling the cross term.
+let square : (f64, f64) -> (f64, f64) :=
+  | (a, b) -> (
+    let p  := a * a;
+    let t  := a * 134217729;
+    let hi := t - (t - a);
+    let lo := a - hi;
+    let e  := lo * lo - (p - hi * hi - 2 * (hi * lo));
+    let y  := e + 2 * (a * b);
+    let s  := p + y;
+    (s, y - (s - p))
+  )
+
+// x / d for a single f64 divisor d >= 1.
+let over_one : f64 -> (f64, f64) -> (f64, f64) :=
+  | d x -> (
+    let q    := wide.near x / d;
+    let rest := near_less (wide.product q d) x;
+    let y    := rest / d;
+    let s    := q + y;
+    (s, y - (s - q))
+  )
+
+// x / y for a pair divisor y, without an out-of-line refinement call.
+let over_pair : (f64, f64) -> (f64, f64) -> (f64, f64) :=
+  | (d0, d1) x -> (
+    let d := d0 + d1;
+    let q := wide.near x / d;
+    let (p0, p1) := wide.product q d0;
+    let r    := p1 + q * d1;
+    let ps   := p0 + r;
+    let pe   := r - (ps - p0);
+    let rest := near_less (ps, pe) x;
+    let y    := rest / d;
+    let s    := q + y;
+    (s, y - (s - q))
+  )
+
+// Rounded sum of x - y, skipping the final renormalization when only near is used.
+let near_less : (f64, f64) -> (f64, f64) -> f64 :=
+  | (c, d) (a, b) -> (
+    let (s0, s1) := diff a c;
+    let (t0, t1) := diff b d;
+    let u := s1 + t0;
+    let f := s0 + u;
+    f + (u - (f - s0) + t1)
+  )
+
+// x - y as in x |> less y, without negating y via 0 - y.
+let less : (f64, f64) -> (f64, f64) -> (f64, f64) :=
+  | (c, d) (a, b) -> (
+    let (s0, s1) := diff a c;
+    let (t0, t1) := diff b d;
+    let u  := s1 + t0;
+    let f0 := s0 + u;
+    let f1 := u - (f0 - s0);
+    let v  := f1 + t1;
+    let g0 := f0 + v;
+    (g0, v - (g0 - f0))
+  )
+
+// x - y, exactly, using Knuth's TwoSum on (x, -y) with negation folded into the ops.
+let diff : f64 -> f64 -> (f64, f64) :=
+  | x y -> (
+    let s := x - y;
+    let t := s - x;
+    (s, x - (s - t) - (y + t))
+  )
+
+// A whole number up to 2^52, from the bits of its sum with 2^52.
+let exact_f64 : u64 -> f64 :=
+  | n -> bits.f64 (n + 0x4330000000000000) - 0x1p52
 
 let env.module := env.std.stats
