@@ -65,7 +65,7 @@ let {pub} is_one : bytes -> u32 -> bool :=
       | 0 -> 0
       | _ -> (
         let _ := cells.store4 b unasked 0;
-        values_to b (count - 1) |> look b count
+        cells.load b places.value_count |> look b count
       );
     is_bit b v
   )
@@ -86,14 +86,14 @@ let most_rounds := 16
 let most_sweeps := 16
 
 // Look at all functions before any of them is written.
-let {pub} choose : bytes -> u32 :=
-  | b -> (
-    let _ := each_name b 4294967295;
-    let _ := open_imports b imports.first;
-    match setting.is_brief b with
-      | true  -> each_name b 0
-      | false -> rounds b most_rounds
-  )
+let {pub} choose : bytes -> u32 -> u32 -> u32 :=
+  | b sizes count -> match setting.is_brief b with
+    | true  -> each_name b 0
+    | false -> (
+      let _ := each_name b 4294967295;
+      let _ := open_imports b imports.first;
+      rounds b sizes count most_rounds
+    )
 
 // Set the results of all names, and up to three bytes behind them.
 let each_name : bytes -> u32 -> u32 :=
@@ -117,31 +117,42 @@ let open_imports : bytes -> u32 -> u32 :=
     )
 
 // Without an end in sight nobody can rely on what is there.
-let rounds : bytes -> u32 -> u32 :=
-  | b left -> match left with
+let rounds : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b sizes count left -> match left with
     | 0 -> each_name b 0
     | _ -> (
       let _ := cells.store4 b fewer 0;
-      let _ := imports.stop b |> functions b;
+      let _ := functions b sizes count;
       match cells.load4 b fewer with
         | 0 -> 0
-        | _ -> rounds b (left - 1)
+        | _ -> rounds b sizes count (left - 1)
     )
 
-let functions : bytes -> u32 -> u32 :=
-  | b at -> match at with
-    | _ when at = cells.load4 b places.code_end -> 0
+// The scan kept the addresses in the size table. A function without
+// results or without a remaining bit needs no walk of its blocks.
+let functions : bytes -> u32 -> u32 -> u32 :=
+  | b sizes left -> match left with
+    | 0 -> 0
     | _ -> (
-      let next  := flow.survey b at;
-      let count := code.blocks  b at |> cells.load b;
-      let some  := code.results b at |> cells.load b;
-      let _     := match some * get (b, results + cells.load b at) with
+      let at  := cells.load4 b sizes;
+      let f   := cells.load  b at;
+      let had := get (b, results + f);
+      let _   := match had with
         | 0 -> 0
+        | _ when cells.load b (code.results b at) = 0 -> 0
         | _ -> (
-          let _ := number b 0 count 0 |> look b count;
-          endings b (cells.load b at) 0 count
+          let _     := flow.survey b at;
+          let count := code.blocks b at |> cells.load b;
+          let _     := number b 0 count 0 |> look b count;
+          let now   := endings b 0 count had;
+          match now with
+            | _ when now = had -> 0
+            | _ -> (
+              let _ := cells.store4 b fewer 1;
+              put (b, results + f, now)
+            )
         );
-      functions b next
+      functions b (sizes + 4) (left - 1)
     )
 
 // Tell flow.lyr the first value of each block. Return how many values there are.
@@ -161,26 +172,23 @@ let number_in : bytes -> u32 -> u32 -> u32 -> u32 :=
       number_in b last more next
     )
 
-// Take back what a function returns.
+// Intersect the possible bits of all exits, then publish the result once.
+// A tail call to this function reads the old mask. Every bit still in the
+// intersection was already in that mask, so it cannot take another away.
+// Once the intersection is empty, no later exit can change it.
 let endings : bytes -> u32 -> u32 -> u32 -> u32 :=
-  | b f n count -> match n with
-    | _ when n = count -> 0
+  | b n count mask -> match mask with
+    | 0                -> 0
+    | _ when n = count -> mask
     | _ -> (
       let last := flow.ending b n;
-      let all  := match code.finish b last with
-        | words.return   -> returned b (last + 4) (code.after_ending b last) 1 0
-        | words.tail     -> get (b, results + cells.load b (last + 2))
+      let next := match code.finish b last with
+        | words.return   ->
+          returned b (last + 4) (code.after_ending b last) 1 0 |> meet mask
+        | words.tail     -> get (b, results + cells.load b (last + 2)) |> meet mask
         | words.tail_ref -> 0
-        | _              -> 255;
-      let had := get (b, results + f);
-      let now := common had all 128 0;
-      let _   := match now with
-        | _ when now = had -> 0
-        | _ -> (
-          let _ := cells.store4 b fewer 1;
-          put (b, results + f, now)
-        );
-      endings b f (n + 1) count
+        | _              -> mask;
+      endings b (n + 1) count next
     )
 
 let returned : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
@@ -192,22 +200,30 @@ let returned : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
         | true  -> returned b (at + 2) stop (2 * bit) (all + bit)
         | false -> returned b (at + 2) stop (2 * bit) all
 
-// The bits that two bytes have in common.
-let common : u32 -> u32 -> u32 -> u32 -> u32 :=
-  | x y bit all -> match bit with
-    | 0 -> all
-    | _ -> match x / bit % 2 + y / bit % 2 with
-      | 2 -> common x y (bit / 2) (all + bit)
-      | _ -> common x y (bit / 2) all
+// The bits that two bytes have in common. All bits survive the first
+// intersection with 255. Otherwise stop when either byte runs out.
+let meet : u32 -> u32 -> u32 :=
+  | x y -> match x with
+    | 255          -> y
+    | _ when x = y -> x
+    | _            -> common x y 1 0
 
-// Find the values of the function that flow.lyr has at hand. It has COUNT blocks and so many
-// values.
+let common : u32 -> u32 -> u32 -> u32 -> u32 :=
+  | x y bit all -> match x with
+    | 0            -> all
+    | _ when y = 0 -> all
+    | _            -> common (x / 2) (y / 2) (bit * 2) (all + bit * (x % 2) * (y % 2))
+
+// Find the values of the function that flow.lyr has at hand.
 let look : bytes -> u32 -> u32 -> u32 :=
   | b count all -> (
     let _ := cells.store4 b value_count all;
     let _ := fill b values (values + all) 16843009;
     let _ := inputs b 0 (flow.start b 0 |> cells.load b);
-    sweeps b count most_sweeps
+    // With just the entry, every operand is already known in text order.
+    match count with
+      | 1 -> blocks b 0 count
+      | _ -> sweeps b count most_sweeps
   )
 
 let inputs : bytes -> u32 -> u32 -> u32 :=

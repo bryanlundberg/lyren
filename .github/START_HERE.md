@@ -282,6 +282,12 @@ keeps function addresses in the size table until it writes the bodies.
 [wasi_late_ref](../tests/compiler/coda/graph/wasi.txt) takes a reference to
 the first function in the last one.
 
+[Boolean results](../coda/graph/webassembly.md#shorter-instructions) can
+lose bits at each exit. A function with none left needs no further walk.
+[result_bits](../tests/compiler/coda/graph/modules/result_bits.coda) in
+[brief.txt](../tests/compiler/coda/graph/brief.txt) distinguishes 1 from 7
+in the first and eighth results across tail calls.
+
 The [allocator](../coda/machine/needs.lyr) looks for uses from above only
 among values numbered before the last block.
 [Suite 55](../tests/compiler/coda/machine/README.md#wrong-allocators) checks

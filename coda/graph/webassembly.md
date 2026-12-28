@@ -138,6 +138,13 @@ changes. If 16 rounds do not settle the results, or if the module [is
 long](#a-module-that-is-long), the writer assumes nothing about call results. It still checks
 local values.
 
+For each of the first eight results a bit records whether every exit still
+allows that shortcut. Intersecting the bits can only clear them. Once none
+remain, the next round skips the body using its [address](#one-place-for-many-functions).
+A tail call to the same function cannot clear any bit still in the running
+intersection. Within a single block, the verified operands precede their
+uses and there is no edge back to the entry, so one sweep suffices.
+
 A signed division by a literal other than -1 needs no code around it, for only that one is no
 division in WebAssembly.
 
