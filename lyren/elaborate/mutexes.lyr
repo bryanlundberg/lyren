@@ -467,19 +467,94 @@ let wait_lock : bytes -> u32 -> u32 :=
         | _ when elaborate_failed e -> 0
         | _ when flow_ended e       -> 0
         | _ when 0 < load_word e duties_pending / pending_guard ->
-          reject_rule e rule_ownership nowhere
-        | _ when named_guard e floor -> reject_rule e rule_ownership nowhere
-        | _                          -> note_lock e lock_waits lock_held nowhere
+          reject_because e reason_waits_argument 0 rule_ownership nowhere
+        | _ -> wait_beside e (named_guard e floor)
     )
 
-// Whether a name from index on still has a guard, on some path to here.
-let named_guard : bytes -> u32 -> bool :=
+let wait_beside : bytes -> u32 -> u32 :=
+  | e held -> match held with
+    | 0 -> note_lock e lock_waits lock_held nowhere
+    | _ -> refuse_wait e (held - 1)
+
+// What helps differs with the guard that is found. One that this body took stands in the
+// way until a helper takes it, and one that it was given until drop ends it. Neither
+// helps where the declaration took a lock and the guard is not of its taking, since such
+// a declaration may not wait at all.
+let refuse_wait : bytes -> u32 -> u32 :=
+  | e index -> (
+    let reason := wait_reason e index;
+    let _      := note_reason e reason (noted_binding e index) 0;
+    let _      := reject_rule e rule_ownership nowhere;
+    match reason = reason_waits_here with
+      | true  -> doubt_taken e (newer (scope_floor e) (capture_floor e))
+      | false -> 0
+  )
+
+// A body that was given a guard may hold it under another name, which it did not take.
+// This looks behind the verdict, which it cannot change.
+let doubt_taken : bytes -> u32 -> u32 :=
+  | e floor -> (
+    let saved := open_verdict e;
+    let given := given_below e floor;
+    let _     := close_verdict e saved;
+    match given with
+      | true  -> store_word e told_reason reason_waits_kept
+      | false -> 0
+  )
+
+// Whether an input of the body, from index on, holds a guard.
+let given_below : bytes -> u32 -> bool :=
+  | e index -> match index < binding_count e with
+    | false -> false
+    | true  -> match holds_given e index with
+      | true  -> true
+      | false -> given_below e (index + 1)
+
+let holds_given : bytes -> u32 -> bool :=
+  | e index -> match is_input e index true with
+    | true  -> contains e (binding_type e index) content_guard
+    | false -> false
+
+let wait_reason : bytes -> u32 -> u32 :=
+  | e index -> (
+    let ty    := resolve e (binding_type e index);
+    let given := is_input e index true;
+    let taken := 0 < load_word e lock_state / lock_held % 2;
+    match true with
+      | _ when opposite taken -> given_reason e ty
+      | _ when given          -> reason_waits_kept
+      | _                     -> reason_waits_here
+  )
+
+// Only a guard by itself ends with drop, not a loan of one.
+let given_reason : bytes -> u32 -> u32 :=
+  | e ty -> match type_kind e ty = type_guard with
+    | true  -> reason_waits_given
+    | false -> reason_waits_kept
+
+// The name node of a binding for a reason, and one more than that where a later binding
+// of the same name hides it, so that advice by the name would reach another one.
+let noted_binding : bytes -> u32 -> u32 :=
+  | e index -> match hidden_later e index (index + 1) with
+    | true  -> binding_name e index + 1
+    | false -> binding_name e index
+
+let hidden_later : bytes -> u32 -> u32 -> bool :=
+  | e index later -> match later < binding_count e with
+    | false -> false
+    | true  -> match load_word e (hidden_row later) / 2097152 = index + 1 with
+      | true  -> true
+      | false -> hidden_later e index (later + 1)
+
+// The first name from index on that still has a guard, on some path to here, counted
+// from one, or zero.
+let named_guard : bytes -> u32 -> u32 :=
   | e index -> match true with
-    | _ when load_word e lock_state < lock_made -> false
-    | _ when opposite (index < binding_count e) -> false
+    | _ when load_word e lock_state < lock_made -> 0
+    | _ when opposite (index < binding_count e) -> 0
     | _ when name_state e index % state_perhaps = state_moved ->
       named_guard e (index + 1)
-    | _ when contains e (binding_type e index) content_guard  -> true
+    | _ when contains e (binding_type e index) content_guard  -> index + 1
     | _ -> named_guard e (index + 1)
 
 let note_lock : bytes -> u32 -> u32 -> u32 -> u32 :=

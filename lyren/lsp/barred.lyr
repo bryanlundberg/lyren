@@ -1,0 +1,78 @@
+// Messages about what a lock that is held bars.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes)
+
+let barred_text : bytes -> bytes -> (u32, u32) -> (u32, u32) -> (u32, u32) -> u32 :=
+  | out text word first second -> match true with
+    | _ when part_is text word "waits_here"     -> waits_text out text first 1
+    | _ when part_is text word "waits_given"    -> waits_text out text first 2
+    | _ when part_is text word "waits_kept"     -> waits_text out text first 0
+    | _ when part_is text word "waits_argument" -> argument_text out
+    | _                                         -> 0
+
+let names_barred : bytes -> (u32, u32) -> bool :=
+  | text word -> match true with
+    | _ when part_is text word "waits_here"  -> true
+    | _ when part_is text word "waits_given" -> true
+    | _ when part_is text word "waits_kept"  -> true
+    | _                                      -> part_is text word "waits_argument"
+
+// way is 1 where the function took a lock itself and 2 where it was given the guard.
+let waits_text : bytes -> bytes -> (u32, u32) -> u32 -> u32 :=
+  | out text name way -> (
+    let _ := put_text out "This may wait while " 0;
+    let _ := put_lock_name out text name;
+    let _ := put_text out " still holds a lock, and no lock is held over a wait" 0;
+    match way with
+      | 1 -> (
+        let _ := put_text out ". Take the lock in a function of its own that gives " 0;
+        put_text out "back what it read, and wait in its caller" 0
+      )
+      | 2 when is_hidden text name -> 0
+      | 2 when has_part name       -> (
+        let _ := put_text out ". Read what you need from " 0;
+        let _ := put_part out text name;
+        let _ := put_text out ", and end it with drop " 0;
+        let _ := put_part out text name;
+        put_text out " on every path before this" 0
+      )
+      | 2                          -> (
+        let _ := put_text out ". Read what you need from it, and end that guard " 0;
+        put_text out "with drop on every path before this" 0
+      )
+      | _                    -> 0
+  )
+
+// A * stands before a name that another one hides, so no advice may use it.
+let is_hidden : bytes -> (u32, u32) -> bool :=
+  | text name -> match has_part name with
+    | true  -> part_starts text name "*"
+    | false -> false
+
+let put_lock_name : bytes -> bytes -> (u32, u32) -> u32 :=
+  | out text name -> match true with
+    | _ when is_hidden text name -> put_earlier out text name
+    | _ when has_part name       -> put_part out text name
+    | _                          -> put_text out "a value" 0
+
+let put_earlier : bytes -> bytes -> (u32, u32) -> u32 :=
+  | out text name -> (
+    let (from, stop) := name;
+    let bare := (from + 1, stop);
+    match has_part bare with
+      | false -> put_text out "a value that another of its name hides," 0
+      | true  -> (
+        let _ := put_text out "an earlier " 0;
+        let _ := put_part out text bare;
+        let _ := put_text out ", which another " 0;
+        let _ := put_part out text bare;
+        put_text out " hides," 0
+      )
+  )
+
+let argument_text : bytes -> u32 :=
+  | out -> (
+    let _ := put_text out "This may wait while a value that is still being put " 0;
+    put_text out "together holds a lock, and no lock is held over a wait" 0
+  )

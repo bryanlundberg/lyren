@@ -548,6 +548,10 @@ names the rule. To add a reason, give it a number and a word, in the order of th
 numbers, and its sentence in the editor filter. The sentence has to be true wherever the
 reason is noted: replay the rejected programs of the corpora and read it for each.
 
+For a wait while a lock is held, `waits_here`, `waits_given` and `waits_kept` name the
+holder, by whether the declaration took a lock itself, was given the guard or neither,
+see [barred.lyr](barred.lyr).
+
 For [regions](regions.md), `unclear_region` records which lifetime the checker
 cannot establish. For instance `unsupported region@33 local_arena` tells the
 [editor and CLI](../lsp/verdicts.lyr) that a result may depend on a local
