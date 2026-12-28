@@ -6,14 +6,52 @@
 // see chosen_failure. attempt around failures of several types gives a sum of them, see
 // captures.lyr. Where a sequence discards the result, the scope gives v or x itself,
 // since dropping ok v or err x drops v or x. A handler alloc p selects storage, see
-// with_storage, scope runs tasks, see tasks.lyr, and unsafe gives the value of its
+// install_handler, scope runs tasks, see tasks.lyr, and unsafe gives the value of its
 // body, whose accesses the run checks anyway. Any other handler is a function that
 // takes the body, see requests.lyr.
 let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
 let env.s0.mem.(bytes, put)
 
-let tree_scope := 28
+let tree_scope    := 28
+
+let value_attempt := 70
+
+// A written type is a tree node. For a parameter such as a in (x : a),
+// keep the class and head of the input before the call frame goes away.
+// Value addresses lie above every tree node. No loan of x survives.
+let attempt_selector : bytes -> bytes -> u32 -> u32 :=
+  | b v ty -> match node_kind b ty = tree_name with
+    | false -> ty
+    | true  -> (
+      let (class, _) := type_class b v ty 0;
+      match class with
+        | 0 -> input_selector b v ty (run_binding_count v)
+        | _ -> ty
+    )
+
+let input_selector : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b v ty end -> match end = load_word v 20 with
+    | true  -> ty
+    | false -> (
+      let name := run_binding_name v (end - 1);
+      let kind := binder_type b v name;
+      match true with
+        | _ when opposite (node_kind b kind = tree_name) ->
+          input_selector b v ty (end - 1)
+        | _ when same_name b ty kind -> (
+          let x     := run_binding_value v (end - 1);
+          let class := value_class v x;
+          let head  := match class with
+            | 5  -> value_first v x + 1
+            | 22 -> sum_of b v (value_first v x) 0
+            | 2  -> value_second v x
+            | 24 -> value_second v x
+            | _  -> 0;
+          new_value v value_attempt class head 0 (node_start b ty)
+        )
+        | _                          -> input_selector b v ty (end - 1)
+    )
 
 // What a sequence does with the value that a scope in it gives.
 let result_use := (
@@ -52,14 +90,15 @@ let run_scoped : bytes -> bytes -> u32 -> u32 -> result_use -> u32 :=
           | _ when node_fact b scope = cleanup_prefix -> 0
           | _ when node_detail b scope = scope_works  -> 0
           | _ -> hand_open v (open_node v scope) body;
+        let taken := attempt_selector b v (taken_type b scope);
         let value := evaluate b v body take_consume;
-        finish_attempt b v value (taken_type b scope) keep at
+        finish_attempt b v value taken keep at
       )
       | 50 -> evaluate b v body how
       | 79 -> match counted b v (first_child b scope |> inside_parentheses b) with
         | false -> 0
         | true  -> tasks_within b v body (open_node v scope) at
-      | _  -> with_storage b v scope how
+      | _  -> install_handler b v scope how use 0 (open_node v scope)
   )
 
 // The n of with (scope n) (body) runs before the body. The run has one worker, which
@@ -97,29 +136,19 @@ let handler_word : bytes -> bytes -> u32 -> u32 :=
 let taken_type : bytes -> u32 -> u32 :=
   | b scope -> first_child b scope |> inside_parentheses b |> attempted_type b
 
-// let _ := with attempt; or let _ := with (attempt e); protects the elements after
-// it, which are a sequence of their own.
-let opens_attempt : bytes -> bytes -> u32 -> bool :=
-  | b v element -> (
-    let patterns := first_child b element;
-    let name     := first_child b patterns;
-    match node_detail b element with
-      | _ when opposite (node_kind b element = tree_binding) -> false
-      | _ when 0 < next_sibling b name    -> false
-      | _ when opposite (wildcard b name) -> false
-      | 7 -> handler_word b v (inside_parentheses b (next_sibling b patterns)) = 40
-      | _ -> false
-  )
+// let _ := with h; protects the rest of the sequence. unsafe changes
+// nothing at run time and needs no new frame.
+let opens_handler : bytes -> bytes -> u32 -> bool :=
+  | b v element -> match node_kind b element = tree_binding with
+    | false -> false
+    | true  -> match handler_binding b element with
+      | 0 -> false
+      | h -> opposite (handler_word b v (inside_parentheses b h) = 50)
 
-let attempt_rest : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
-  | b v element sequence open -> (
-    let at      := node_start b element;
-    let handler := next_sibling b (first_child b element) |> inside_parentheses b;
-    let value   := match run_enter v at with
-      | false -> 0
-      | true  -> run_leave v (local_rest b v (next_sibling b element) sequence open at);
-    finish_attempt b v value (attempted_type b handler) result_kept at
-  )
+let run_handler_rest : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b v element sequence open at -> match run_enter v at with
+    | false -> 0
+    | true  -> run_leave v (local_rest b v (next_sibling b element) sequence open at)
 
 // The scope goes on after the last element, which so never takes over its frame.
 let local_rest : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
@@ -165,8 +194,9 @@ let caught : bytes -> bytes -> u32 -> u32 -> result_use -> u32 -> u32 :=
     let choice  := match true with
       | _ when failure = 0 -> takes_failure
       | _ when value_kind v failure = value_left -> passes_failure
-      | _ when taken = 0 -> takes_failure
-      | _                -> chosen_failure b v taken failure;
+      | _ when taken = 0              -> takes_failure
+      | _ when taken < run_value_base -> chosen_failure b v taken failure
+      | _ -> select_class b v 0 failure (value_first v taken) (value_second v taken);
     match true with
       | _ when run_failed v -> 0
       | _ when ends_scope v (load_word v run_open_tasks) -> 0
@@ -229,6 +259,11 @@ let chosen_failure : bytes -> bytes -> u32 -> u32 -> selection :=
 let chosen_by_class : bytes -> bytes -> u32 -> u32 -> selection :=
   | b v taken payload -> (
     let (class, head) := type_class b v taken 0;
+    select_class b v taken payload class head
+  )
+
+let select_class : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> selection :=
+  | b v taken payload class head -> (
     let bare   := unsettled_number v payload;
     let scalar := value_second v payload;
     match class with

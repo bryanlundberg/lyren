@@ -134,26 +134,42 @@ let drop_box : bytes -> bytes -> u32 -> u32 -> u32 :=
       )
   )
 
-// with h (e) for a handler alloc p: h runs once under the surrounding
-// provider, then p serves the requests of e, and the surrounding provider
-// serves again on every exit. The scope owns the arenas that h made. It
-// lends a place that e names where an argument does, as parentheses do.
-let with_storage : bytes -> bytes -> u32 -> u32 -> u32 :=
-  | b v scope how -> (
-    let handler  := first_child b scope;
+// Evaluate h under the surrounding provider before installing it around
+// either an explicit body or the rest of a sequence. Both scopes own the
+// arenas made by h and restore the previous provider on every exit.
+let install_handler :
+  bytes -> bytes -> u32 -> u32 -> result_use -> u32 -> u32 -> u32 :=
+  | b v scope how use sequence open -> (
+    let handler := match sequence with
+      | 0 -> first_child b scope
+      | _ -> handler_binding b scope;
     let at       := node_start b scope;
     let previous := load_word v 72;
     let before   := load_word v 76;
     let made     := evaluate b v handler take_loan;
     let arenas   := claim v before;
-    let result   := match value_kind v made with
-      | 31 -> (
-        let _ := store_word v 72 (value_first v made);
-        evaluate b v (scope_body_of b scope) how
+    let kind     := value_kind v made;
+    let _        := match kind with
+      | 31 -> store_word v 72 (value_first v made)
+      | _  -> 0;
+    let value := match true with
+      | _ when run_halted v -> 0
+      | _ when 0 < sequence -> match kind with
+        | 31 -> run_handler_rest b v scope sequence open at
+        | 70 -> run_handler_rest b v scope sequence open at
+        | _  -> lacking v lacking_expression at
+      | _ when kind = value_handler -> evaluate b v (scope_body_of b scope) how
+      | _ when kind = value_attempt -> (
+        let body := scope_body_of b scope;
+        let _    := hand_open v open body;
+        evaluate b v body take_consume
       )
       | _ when node_kind b (next_sibling b handler) = tree_clauses ->
         apply_value b v made (next_sibling b handler) at
       | _ -> lacking v lacking_expression at;
+    let result := match kind = value_attempt with
+      | true  -> finish_attempt b v value (value_first v made) use at
+      | false -> value;
     let _ := store_word v 72 previous;
     let _ := end_arenas v arenas at;
     result

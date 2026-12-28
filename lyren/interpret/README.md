@@ -390,7 +390,14 @@ payload, while an `e` that completes gives `ok` of its value, and the
 run goes on after the scope. Where a sequence discards the result, the
 scope gives the payload itself, which the discard drops in the running
 frame, as dropping `ok v` or `err x` drops `v` or `x`. `alloc p` selects
-the provider of [boxes](storage.md), and another handler is unsupported 1.
+the provider of [boxes](storage.md).
+
+Binding, returning or capturing `attempt`, `attempt t` or `alloc p` installs
+nothing. Both `with h (e)` and `let _ := with h;` evaluate `h` once outside
+its own scope. A selector returned by `| (x : a) -> attempt a` keeps the
+class and head of the input type, without retaining the input. See
+[EFF.HANDLE.238 and 240](../.x/tests/effects/handlers/selected.lyr).
+
 EFF.FAIL.121 to 127 trace kept results. Around [failures of several
 types](../elaborate/results.md#several-failures) the checker says in which order the
 types stand in the sum. The evaluator finds the payload among them by its head, as

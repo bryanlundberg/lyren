@@ -26,7 +26,7 @@ let local_sequence : bytes -> bytes -> u32 -> u32 :=
 let evaluate_sequence : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | b v element sequence last open given -> (
     let trailing := node_detail b sequence;
-    let protects := opens_attempt b v element;
+    let protects := opens_handler b v element;
     let later    := match protects with
       | true  -> 0
       | false -> next_sibling b element;
@@ -36,7 +36,8 @@ let evaluate_sequence : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32
     let _     := hand_open v open element;
     let value := match true with
       | _ when opposite (given = not_given) -> given
-      | _ when protects -> attempt_rest b v element sequence open
+      | _ when protects ->
+        install_handler b v element take_consume result_kept sequence open
       | _               -> sequence_element b v element later trailing;
     match true with
       | _ when run_halted v   -> 0
@@ -54,8 +55,8 @@ let evaluate_sequence : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32
 // The value that an element of a sequence gives, which the sequence then
 // discards: that of let _ := e; is e's own, so it is dropped before the
 // next element, and a named local keeps its value and gives unit. A pattern
-// goes to evaluate_opening. let _ := with h; for any h but unsafe is unsupported here,
-// as it is for the checker. evaluate_sequence runs one with attempt. The written type of let x : u8 := 3; gives the
+// goes to evaluate_opening. evaluate_sequence installs a handler around the
+// rest of a sequence. The written type of let x : u8 := 3; gives the
 // number its width, see written_as. let x := mut (e); introduces a place that
 // holds e. An initializer that goes on after a pause has its value already, which is given.
 let evaluate_local : bytes -> bytes -> u32 -> u32 -> u32 :=
@@ -85,7 +86,7 @@ let evaluate_named : bytes -> bytes -> u32 -> u32 -> u32 :=
     let _      := hand_open v (open_node v binding) initializer;
     let made   := match true with
       | _ when opposite (given = not_given) -> given
-      | _ when opposite plain -> match opens_unsafe b v binding initializer with
+      | _ when opposite plain -> match 0 < handler_binding b binding with
         | true  -> shared_value shared_unit
         | false -> lacking v lacking_expression at
       | _ when reserves_empty b v initializer -> unfilled v written at
@@ -179,17 +180,19 @@ let bind_opening : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
       )
   )
 
-// Whether a binding is let _ := with unsafe; which protects the rest of its
-// sequence. It changes nothing at run time, where every access is checked.
-let opens_unsafe : bytes -> bytes -> u32 -> u32 -> bool :=
-  | b v binding handler -> (
-    let name := first_child b (first_child b binding);
-    match node_detail b binding with
-      | _ when 0 < next_sibling b name    -> false
-      | _ when opposite (wildcard b name) -> false
-      | 7 -> handler_word b v (inside_parentheses b handler) = 50
-      | _ -> false
-  )
+// The h of let _ := with h; or zero. Only unsafe reaches evaluate_named,
+// where every access is checked anyway.
+let handler_binding : bytes -> u32 -> u32 :=
+  | b binding -> match node_detail b binding with
+    | 7 -> (
+      let patterns := first_child b binding;
+      let name     := first_child b patterns;
+      match true with
+        | _ when 0 < next_sibling b name -> 0
+        | _ when wildcard b name         -> next_sibling b patterns
+        | _                              -> 0
+    )
+    | _ -> 0
 
 // What let x := e; evaluates. mut e gives the value of e, and mut xs[a..b] a loan, as
 // mut p does of a place that may change.
