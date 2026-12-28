@@ -653,10 +653,9 @@ writes one there for a test that always fails.
 In the report `inline`, `embed`, `spare`, `absorb`, `move`, `jumps` and `loop` count calls, `thread` counts
 edges, `once` loops, and `halt` the blocks that end earlier. `given` counts the inputs that
 a function loses, its calls that give less and the load, and `unread` the same for results.
-`answers` counts the numbers behind calls. `uncalled` has a line with the
-number 1 for each function that goes. `too large` stands for a function that would
-have more than 131,072 bytes of cells or 4,096 blocks, or for which the module has no
-room: a pass can make it three times as large at most.
+`answers` counts the numbers behind calls. `uncalled` reports 1 per function removed.
+`too large` means a function would exceed 131,072 bytes of cells or 4,096 blocks,
+or would not fit in the module. A pass can at most triple the module's size.
 
 ## Files
 
