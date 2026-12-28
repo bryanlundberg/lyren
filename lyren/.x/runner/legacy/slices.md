@@ -481,7 +481,7 @@ in tests/cases, besides P08, P17 and the boundary families.
 
 ## Boundary families
 
-The boundary families C, F, N, I, U and X moved whole, each into the
+The boundary families C, F, N, I, T, U and X moved whole, each into the
 shards of its rule. Each case has a boundary ID alone, and each source
 had one ID. None is pending: the checks job's literal adapter reproduces
 every one from the decoded sources, and a copy with one wrong
@@ -517,6 +517,17 @@ as the signed -128 and `X128` for `bytes "\x80"` written as the UTF-8 c2
   The comment above each operand pair derives its four values. The
   operands are unconstrained whole numbers, so `div (-128) (-1)` is 128
   at arbitrary precision, while R130 keeps -128 at i8.
+- T, `let s : str := "\xHH"` for each octet from 00 to ff, joined SYN.LIT in
+  eight shards named for the hex range, from text_octets_00_1f.lyr to
+  text_octets_e0_ff.lyr. Chapter 3 keeps `\xHH` for bytes literals and
+  rejects it in an ordinary text for every octet, so each case is
+  rejected, also for the octets of ASCII that a text holds as they are.
+  The sources bind with `:=`, so they are `dialect := next`. When the
+  slice moved, the runner's [compiler adapter](../../../../tests/corpus/README.md#compiler-adapter)
+  `next` passed all 256: the next checker answers `rejected literal@16`,
+  at the backslash, and a copy that expects T065 to be accepted fails with
+  `T065 FAIL observation mismatch`. `"a"`, `"\u{41}"` and `"\0"` in their
+  place are accepted. This leaves R204, P08 and P17 in tests/cases.
 - U, `(u8 n) + 1` for each n from 0 to 254, joined RUN.NUM in eight
   shards named for the hex range of n, from byte_successors_00_1f.lyr to
   byte_successors_e0_fe.lyr. Chapter 14 reduces unsigned addition modulo

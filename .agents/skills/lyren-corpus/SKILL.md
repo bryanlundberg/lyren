@@ -13,10 +13,12 @@ equality and the intended observation individually. Do not globally replace
 equals signs. Keep positive and negative controls around a rejection.
 
 1. Inspect the row, original source bytes, applicable chapter and adapter.
-   For example, `grep -F '"T065"' tests/cases.jsonl` and
-   `od -An -tx1 tests/cases/T065.lyr`. Preserve invalid UTF-8 and absent
+   For example, `grep -F '"R204"' tests/cases.jsonl` and
+   `od -An -tx1 tests/cases/R204.lyr`. Preserve invalid UTF-8 and absent
    final newlines. Recompute the exact file hash with `sha256sum` or
    `shasum -a 256`. Update only that manifest row and justified expectations.
+   A moved ID such as T065 has its source in a shard of `lyren/.x/tests`
+   instead, see step 3.
 2. T rejects every text octet escape. X returns the exact octet. Runtime
    UTF-8 decoding is a separate [standard library test](../../../lyren/std/spec.lyr).
    Run the [four-input checker probe](../../../tests/corpus/README.md#next-dialect-literal-probe)
