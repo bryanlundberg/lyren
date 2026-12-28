@@ -615,6 +615,8 @@ of a `mut` input, `ptr.from_mut x`, a range `mut xs[a..b]`, `xs[i] := e;` and th
   option, a result, a cell, a box, an atomic cell, an owner of a nominal type, an array,
   a vec or a [function](updates.md#functions-in-a-place), and its type may be
   [told later](updates.md#types-told-later). It may hold no loan, which a write could store.
+- `let x : t := mut mem.uninit;` makes a place that is [still
+  empty](updates.md#places-without-a-first-value).
 - Unsupported are a place for a future, a task, a provider or a value of a type
   parameter, and `mut p.0`. `ptr.write` through `ptr.from_mut x` changes a number or
   a truth value, and other types only pass the checker.

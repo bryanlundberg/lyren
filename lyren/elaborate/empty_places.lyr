@@ -1,0 +1,86 @@
+// Places without a first value, chapter 26: let x : t := mut mem.uninit; reserves a local
+// of the type t that holds nothing yet. It begins as one whose value moved away, see
+// flow.lyr, so the rules of moves decide each read, loan, write, join and cleanup.
+//
+// A name whose uses copy never moves, so its state alone would not tell that it is empty.
+// The local has a bit of its own for that.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes, get, put)
+
+// Beside place_mutable and place_open in the open table, see places.lyr.
+let place_unfilled := 16
+
+// Whether a local began without a value. It keeps this bit once a write fills it.
+let starts_empty : bytes -> u32 -> bool :=
+  | e index -> mask_has (get (e, elaborate_open + index + 1)) place_unfilled
+
+let begin_empty : bytes -> u32 -> u32 :=
+  | e index -> (
+    let place := elaborate_open + index + 1;
+    let _     := put (e, place, with_flag (get (e, place)) place_unfilled);
+    mark_taken e index
+  )
+
+// Whether a node is mem.uninit of the prelude. A local or a declaration takes the name
+// mem.
+let reserves_empty : bytes -> bytes -> u32 -> bool :=
+  | b e node -> match names_uninit b node with
+    | false -> false
+    | true  -> prelude_head b e (first_child b node) word_mem
+
+// The type of such a local, which has to be written. Nothing else has mem.uninit.
+let empty_type : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b e name value signature -> (
+    let at    := node_start b value;
+    let typed := match signature with
+      | 0 -> false
+      | _ -> opposite (wildcard b name);
+    match typed with
+      | false -> refuse_empty e at
+      | true  -> (
+        let ty := type_of_tree b e (first_child b signature);
+        match true with
+          | _ when elaborate_failed e -> 0
+          | _ when known_layout e ty  -> mark_type e value ty
+          | _                         -> unsupported e missing_expression at
+      )
+  )
+
+// Storage is no value, so no other place takes it.
+let refuse_empty : bytes -> u32 -> u32 :=
+  | e at -> reject_because e reason_storage 0 rule_ownership at
+
+// Whether a call is mut mem.uninit. The local that it may stand for never asks this.
+let lends_empty : bytes -> bytes -> u32 -> u32 -> bool :=
+  | b e head argument -> match prelude_head b e head word_mut with
+    | false -> false
+    | true  -> reserves_empty b e (unwrapped b argument)
+
+// Chapter 26 asks for a layout that is known without the first value. An array would be
+// filled by its elements and a function has no first value to tell what it retains, so
+// both wait, and so does a refinement, whose first value follows no other one.
+let known_layout : bytes -> u32 -> bool :=
+  | e ty -> match true with
+    | _ when is_open e ty -> false
+    | _ when holds_kind e ty type_parameter -> false
+    | _ when holds_kind e ty type_applied   -> false
+    | _ when holds_kind e ty type_array     -> false
+    | _ when holds_kind e ty type_refined   -> false
+    | _                                     -> loan_free e ty
+
+// Whether a write names a part of a local that has no value at all. Chapter 26 lets the
+// parts come one by one, which needs a record of each, so this waits.
+let fills_first_part : bytes -> bytes -> u32 -> bool :=
+  | b e place -> (
+    let root  := projected_place b e place;
+    let found := match node_kind b root = tree_name with
+      | true  -> find_local b e root
+      | false -> 0;
+    match true with
+      | _ when place = root -> false
+      | _ when found = 0    -> false
+      | _ when opposite (starts_empty e (found - 1))  -> false
+      | _ when opposite (binding_moved e (found - 1)) -> false
+      | _ -> opposite (is_parted e (found - 1))
+  )

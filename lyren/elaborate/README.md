@@ -193,7 +193,8 @@ start with `lyren/syntax/arena.lyr`, [tree.lyr](tree.lyr) and the first six of t
     [exchanges.lyr](exchanges.lyr) [`mem.replace` and `mem.swap`](updates.md#replacing-and-swapping), and
     [updates.lyr](updates.lyr) the [writes](updates.md) `x := e;` and
     `p.y := e;`, into which the parse filter splits `(x, y) := e;` in
-    [together.lyr](together.lyr). It writes `(..p, y := e)` out too, see
+    [together.lyr](together.lyr), and [empty_places.lyr](empty_places.lyr) the places
+    [without a first value](updates.md#places-without-a-first-value). It writes `(..p, y := e)` out too, see
     [spreads](products.md#spreads). [spans.lyr](spans.lyr) tells the parts of a place
     apart, for these and for loans of a field.
 45. [regions.lyr](regions.lyr), [storage.lyr](storage.lyr),

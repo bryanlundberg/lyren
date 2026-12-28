@@ -76,6 +76,55 @@ error, and one of any other name an ownership error.
 - Unsupported are a value that holds a loan, a linear value, a future, a provider or an
   atomic, a value of a type parameter and a write through a loan in a field.
 
+## Places without a first value
+
+`let x : t := mut mem.uninit;` reserves a place that holds nothing yet, by [chapter
+26](../.x/spec/26-destruction.md#initially-empty-places):
+
+```lyren full
+let env.core.bool.(bool, false, true)
+let env.core.effect.(state)
+let env.core.mem.(mem, mut)
+let env.core.num.(u32)
+
+let pick : bool -> u32 / state :=
+  | flag -> (
+    let x : u32 := mut mem.uninit;
+    match flag with
+      | true  -> (
+        x := 2;
+      )
+      | false -> (
+        x := 3;
+      );
+    x + 0
+  )
+
+let main :=
+  | () -> pick true * 10 + pick false
+```
+
+This gives 23. The place begins as one whose value moved away, so each rule of those holds,
+and the first write fills it and drops nothing. A type that copies never moves, so a bit
+beside the state of the name says that it began empty, see
+[empty_places.lyr](empty_places.lyr).
+
+- A use, a loan, a capture or an exchange that may come before the first write is an
+  ownership error with the reason `empty`. So is one after a match with an arm that leaves
+  the place empty, after an attempt that may fail before the write, and in delayed work
+  that a failure or a cancellation may run before it.
+- `mem.uninit` is no value. Anywhere but behind the `mut` of a local with a written type it
+  is an ownership error with the reason `storage`.
+- Unsupported are an array, also in a tuple or an option, a function, a loan, a refinement
+  and a type parameter as the type, and a write of a field or an element of a place
+  that is still empty. Chapter 26 lets the fields come one by one, as MEM.PLACE.169 and 170
+  show, which are pending.
+
+The cases are [the ones that run](../.x/tests/ownership/places/empty_runs.lyr), [their
+types](../.x/tests/ownership/places/empty_types.lyr), [uses that come too
+early](../.x/tests/ownership/places/empty_uses.lyr) and [other places for
+`mem.uninit`](../.x/tests/ownership/places/empty_storage.lyr).
+
 ## Several places at once
 
 `(x, y) := (y, x);` swaps two places. All of `e` runs before the first write, so its
