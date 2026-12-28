@@ -101,7 +101,7 @@ let links_through : bytes -> u32 -> u32 -> u32 -> u32 -> bool -> (u32, u32, bool
         | _ when equal_chunk b at "module := env." 0 14 ->
           (wanted, with_module b (at + 14) known)
         | _ when wanted = 0 -> (wanted, known)
-        | _                 -> (with_module b at wanted, known);
+        | _                 -> (with_import b at wanted, known);
       let short := match scope_at_let b i with
         | true  -> true
         | false -> narrow;
@@ -169,6 +169,77 @@ let scope_end : bytes -> u32 -> u32 :=
     | 10  -> i
     | 125 -> i
     | _   -> scope_end b (i + 1)
+
+// The modules of an import whose path behind env. starts at i. A list can hold paths and
+// lists of its own, as in env.std.(map, regex.(compile, parser.(parse))), which leads to
+// std.map, std.regex and std.regex.parser.
+let with_import : bytes -> u32 -> u32 -> u32 :=
+  | b i text -> (
+    let open := path_letters b i;
+    match get (b, open) with
+      | 40 -> (
+        let front := with_line (literal "") b i open;
+        let (_, more) := with_listed b (open + 1) front text;
+        more
+      )
+      | _  -> with_module b i text
+  )
+
+// Read the elements of a list from i on, whose path is the line front, up to where the
+// list ends. A plain name leads to the module in front of the list, and in std, core and
+// deps, which are no modules, to one of that name.
+let with_listed : bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | b i front text -> (
+    let end  := path_letters b i;
+    let last := get (b, end);
+    match last with
+      | 0               -> (end, text)
+      | 41 when end = i -> (end + 1, text)
+      | 47              -> with_listed b (behind_line b end) front text
+      | 40 -> (
+        let inner := with_line (slice front 0 (length front - 1)) b i end;
+        let (next, more) := with_listed b (end + 1) inner text;
+        with_listed b next front more
+      )
+      | _ when end = i -> with_listed b (end + 1) front text
+      | _              -> with_listed b end front (with_element b i end front text)
+  )
+
+let behind_line : bytes -> u32 -> u32 :=
+  | b i -> match get (b, i) with
+    | 0  -> i
+    | 10 -> i + 1
+    | _  -> behind_line b (i + 1)
+
+let with_element : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b i end front text -> (
+    let above := length front - 2;
+    let whole := match find_dot b i end with
+      | true  -> true
+      | false -> holds_modules (buffer front);
+    let line := match whole with
+      | true  -> with_line (slice front 0 (above + 1)) b i end
+      | false -> append (slice front 0 above) (lf 0);
+    match has_line (buffer text) 0 (buffer line) 0 (length line - 1) with
+      | true  -> text
+      | false -> append text line
+  )
+
+let find_dot : bytes -> u32 -> u32 -> bool :=
+  | b i end -> match i < end with
+    | false -> false
+    | true  -> match get (b, i) with
+      | 46 -> true
+      | _  -> find_dot b (i + 1) end
+
+// Whether the path in the line of a list is one that only holds modules. That of
+// env.(core.num, std.map) is empty.
+let holds_modules : bytes -> bool :=
+  | line -> match true with
+    | _ when get (line, 0) = 10               -> true
+    | _ when equal_chunk line 0 "std.\n" 0 5  -> true
+    | _ when equal_chunk line 0 "core.\n" 0 6 -> true
+    | _                                       -> equal_chunk line 0 "deps.\n" 0 6
 
 // The path of a list of names ends in front of the dot before the list. A line that ends
 // behind env. names no module yet.

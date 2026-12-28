@@ -1,0 +1,216 @@
+// Nested imports. One let can take names from several modules, whose paths share their
+// front, to any depth:
+//
+//     let env.core.(num.(u32), option.(none, option, some))
+//
+// By chapter 17 such a list means an import for each element. So this writes those into
+// the tree before link.lyr reads the imports, and no other file knows of nested lists.
+// An import that stands for an element starts where the element does, and so does what a
+// check says about it.
+//
+// A plain name in a list is one of the module in front of it. env, env.core, env.std and
+// env.deps are no modules. They only hold some, so env.std.(map, set) takes two modules.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes, get, put)
+
+// Open the imports at the top of each module of the table and of the last one.
+let open_modules : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b l row last -> match row = load_word l 0 with
+    | true  -> open_imports b last 0
+    | false -> (
+      let _ := open_imports b (load_word l (row + 4)) (load_word l (row + 8));
+      open_modules b l (row + module_row_size) last
+    )
+
+// From node on up to the first declaration that is no import, or to the header. The first
+// path of an open import can hold a list itself, so the same node comes again.
+let open_imports : bytes -> u32 -> u32 -> u32 :=
+  | b node header -> match node = header with
+    | true  -> 0
+    | false -> match shape_of b node with
+      | no_import     -> 0
+      | single_import -> open_imports b (next_sibling b node) header
+      | nested_import first -> (
+        let path := first_child b (bound_pattern b node);
+        let _    := import_each b node path first;
+        open_imports b node header
+      )
+
+// What a declaration imports: nothing, names or a module in one path, or elements from the
+// first one on that need an import each.
+let import_shape := (
+  | no_import
+  | single_import
+  | nested_import u32
+)
+
+let shape_of : bytes -> u32 -> import_shape :=
+  | b declaration -> match bound_pattern b declaration with
+    | 0 -> no_import
+    | select when opposite (node_kind b select = tree_select) -> no_import
+    | select -> match next_sibling b select with
+      | 0 -> path_shape b (first_child b select) (first_listed b select)
+      | _ -> no_import
+
+let path_shape : bytes -> u32 -> u32 -> import_shape :=
+  | b path first -> match true with
+    | _ when first = 0 -> single_import
+    | _ when opposite (all_open b first (holds_modules b path)) -> single_import
+    | _ when holds_modules b path -> nested_import first
+    | _ when lists_path b first   -> nested_import first
+    | _                           -> single_import
+
+// The first element in the parentheses of an import, or zero.
+let first_listed : bytes -> u32 -> u32 :=
+  | b select -> match next_sibling b (first_child b select) with
+    | 0 -> 0
+    | group when opposite (node_kind b group = tree_group) -> 0
+    | group -> match first_child b group with
+      | 0 -> 0
+      | inner when node_kind b inner = tree_tuple -> first_child b inner
+      | inner -> inner
+
+// Whether each element is a name, a rename or a path. Any other list stays as it is, and
+// the checker reports it. So does a list behind a path that only holds modules if it gives
+// one of them another name, which no import does.
+let all_open : bytes -> u32 -> bool -> bool :=
+  | b element holds -> match element with
+    | 0 -> true
+    | _ -> (
+      let first := first_child b element;
+      let opens := match node_kind b element with
+        | 1             -> true
+        | 25 when holds -> false
+        | 25            -> renames b first (next_sibling b first)
+        | 26            -> names_only b first
+        | _             -> false;
+      match opens with
+        | true  -> all_open b (next_sibling b element) holds
+        | false -> false
+    )
+
+let renames : bytes -> u32 -> u32 -> bool :=
+  | b local name -> match node_kind b local with
+    | 1 -> node_kind b name = tree_name
+    | _ -> false
+
+let names_only : bytes -> u32 -> bool :=
+  | b path -> match node_kind b path with
+    | 1  -> true
+    | 26 -> (
+      let front := first_child b path;
+      match node_kind b (next_sibling b front) with
+        | 1 -> names_only b front
+        | _ -> false
+    )
+    | _  -> false
+
+let lists_path : bytes -> u32 -> bool :=
+  | b element -> match element with
+    | 0 -> false
+    | _ -> match node_kind b element = tree_select with
+      | true  -> true
+      | false -> lists_path b (next_sibling b element)
+
+// Whether a path is none of a module but only leads to some.
+let holds_modules : bytes -> u32 -> bool :=
+  | b path -> match true with
+    | _ when node_kind b path = tree_name -> node_fact b path = prelude_env
+    | _ when leads_to_core b path         -> true
+    | _ when first_part b path 3 (packed 115 116 100 0) -> true
+    | _ -> first_part b path 4 (packed 100 101 112 115)
+
+// The declaration takes the first element, and a new one behind it each of the others.
+let import_each : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b declaration path element -> (
+    let later := next_sibling b element;
+    let _     := store_word b (element + 16) 0;
+    let _     := bind_import b declaration (import_of b path element);
+    match later with
+      | 0 -> 0
+      | _ -> import_each b (declared_again b declaration) path later
+  )
+
+let bind_import : bytes -> u32 -> u32 -> u32 :=
+  | b declaration select -> (
+    let head := first_child b declaration;
+    match node_kind b head = tree_group with
+      | true  -> (
+        let _ := link_after b head select;
+        adopt b declaration head
+      )
+      | false -> adopt b declaration select
+  )
+
+// A declaration behind this one with the same scope, which binds nothing yet.
+let declared_again : bytes -> u32 -> u32 :=
+  | b declaration -> (
+    let start := node_start b declaration;
+    let made  := new_node b tree_declaration 0 start (node_end b declaration);
+    let head  := first_child b declaration;
+    let _     := link_after b made (next_sibling b declaration);
+    let _     := link_after b declaration made;
+    match node_kind b head = tree_group with
+      | true  -> adopt b made (copy_tree b head)
+      | false -> made
+  )
+
+// The import that stands for an element behind a path.
+let import_of : bytes -> u32 -> u32 -> u32 :=
+  | b path element -> match true with
+    | _ when node_kind b element = tree_select     -> put_behind b path element
+    | _ when node_kind b element = tree_assignment -> list_behind b path element
+    | _ when holds_modules b path -> put_behind b path element
+    | _                           -> list_behind b path element
+
+// The path a.b behind env.core is env.core.a.b. The names stay the nodes that they are.
+let put_behind : bytes -> u32 -> u32 -> u32 :=
+  | b path node -> match node_kind b node = tree_select with
+    | false -> select_from b path node
+    | true  -> (
+      let front  := first_child b node;
+      let member := next_sibling b front;
+      let _      := store_word b (front + 16) 0;
+      let whole  := put_behind b path front;
+      let _      := link_after b whole member;
+      adopt b node whole
+    )
+
+let list_behind : bytes -> u32 -> u32 -> u32 :=
+  | b path element -> (
+    let start := node_start b element;
+    let group := new_node b tree_group 40 start (node_end b element);
+    select_from b path (adopt b group element)
+  )
+
+let select_from : bytes -> u32 -> u32 -> u32 :=
+  | b path member -> (
+    let front  := copy_tree b path;
+    let _      := link_after b front member;
+    let select := new_node b tree_select 46 (node_start b member) (node_end b member);
+    adopt b select front
+  )
+
+// A node with all that is below it. It has no sibling.
+let copy_tree : bytes -> u32 -> u32 :=
+  | b node -> (
+    let kind  := node_kind  b node;
+    let start := node_start b node;
+    let made  := new_node b kind (node_detail b node) start (node_end b node);
+    let _     := match made with
+      | 0 -> 0
+      | _ -> put (b, made + 3, get (b, node + 3));
+    match first_child b node with
+      | 0     -> made
+      | first -> adopt b made (copy_list b first)
+  )
+
+let copy_list : bytes -> u32 -> u32 :=
+  | b node -> (
+    let made := copy_tree b node;
+    let _    := match next_sibling b node with
+      | 0    -> 0
+      | next -> link_after b made (copy_list b next);
+    made
+  )

@@ -206,6 +206,9 @@ let main :=
   other comment belongs to the declaration below it, and the imports go above both.
 - If the file has an import of that module already, the words join it. An import with a
   scope such as `{pub}` stays as it is, since what joins it would be public too.
+- A [list of lists](../.x/spec/17-library.md#lists-of-imports) such as
+  `let env.core.(num.(u32), option.(some))` takes the list of a new module in its place
+  between the others, on a line of its own if the others have one.
 - A name that a declaration or a local has is no word there, so nothing is imported for it.
 - `lyr fix --dependent proof.lyr` is for a proof, whose words are more: `elim`, `max`,
   `path`, `transport`, `ua`, `glue` and `unglue`. In a program such a name is one that the

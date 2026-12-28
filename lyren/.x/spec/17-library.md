@@ -43,6 +43,36 @@ them, and an import after another declaration is an error. No name is
 imported implicitly, so a reader finds the origin of every name at the
 top of the file that uses it.
 
+### Lists of imports
+
+A list of an import may hold a list of its own for each of several modules, to any depth.
+So one line says what a file takes of `env.core`, and one what it takes of `env.std`:
+
+```lyren
+let env.core.(io.(println), num.(u32), option.(none, some))
+let env.std.(list, list.(list, sum_of := fold), option.(or_value))
+```
+
+Each element stands for the import that has the path in front of the list and the element
+behind it:
+
+| Element | Meaning |
+| --- | --- |
+| `name` | That name of the module in front of the list |
+| `local := name` | The same name, called `local` in this file |
+| `path.(name, …)` | A list for the module below, as an import of its own |
+| `first.second` | The whole module `first.second`, called `second` |
+| `name` behind `env`, `env.core`, `env.std` or `env.deps` | The whole module `name` |
+
+The last row is the only one that depends on the path. Those four hold modules and have no
+names of their own, so `env.std.(list)` can mean nothing else than the module. Anywhere
+else a plain name is a name of the module in front, and `env.demo.(right)` is an error if
+only a module `env.demo.right` exists.
+
+An error stands at the element and not at the import. A new name for a whole module, or
+for a list, is not supported yet. Neither are these lists in S0 and in the files of the
+dependent checker, where each module has an import of its own.
+
 ### Declared words
 
 A program meets `u32`, `some` or `log` and has to find where it comes from. So each such

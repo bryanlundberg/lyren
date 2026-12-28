@@ -2,9 +2,11 @@
 // env.core.num.(u8, u16) does.
 //
 // If the source imports words of that module already, those of the row join them.
-// Otherwise the row becomes a line of its own among the imports, in the order of their
-// paths. A source without imports gets the line behind the comment that heads it, or
-// above everything if that comment belongs to the first declaration.
+// Otherwise the row joins an import that holds a list for each of several modules, as
+// env.core.(num.(u32), text.(string)) does, or becomes a line of its own among the
+// imports. Either has the order of the paths. A source without imports gets the line behind
+// the comment that heads it, or above everything if that comment belongs to the first
+// declaration.
 //
 // The driver frees nothing, so the loops compare numbers, see links.lyr.
 let env.core.bool.(bool, false, true)
@@ -25,7 +27,15 @@ let edit_import : bytes -> u32 -> u32 -> import_row -> import_edit :=
     let list  := list_of b start end row;
     match list with
       | _ when names_path b start -> edit_import b (past_import b start end) end row
-      | 0 -> own_line b begin start end row
+      | 0 -> (
+        let (around, from) := list_around b start end row;
+        match around with
+          | 0 -> own_line b begin start end row
+          | _ -> (
+            let import_row (text, _, path, to) := row;
+            new_element b around around (import_row (text, from, path, to))
+          )
+      )
       | _ -> longer_list b list row
   )
 
@@ -60,7 +70,7 @@ let past_import : bytes -> u32 -> u32 -> u32 :=
       | _ -> (
         let last := past_path b path end;
         match get (b, last) with
-          | 40 when get (b, last - 1) = 46 -> past_list b last end + 1
+          | 40 when get (b, last - 1) = 46 -> past_list b (last + 1) end + 1
           | 32 when names_path b i         -> past_path b (last + 4) end
           | _                              -> last
       )
@@ -89,12 +99,14 @@ let name_letters : bytes -> u32 -> u32 :=
       | false -> name_letters b (last + 1)
   )
 
-// The place of the parenthesis that closes a list, or the end. No name has one.
+// The place of the parenthesis that closes a list, or the end. An element with a list of
+// its own has a pair of them.
 let past_list : bytes -> u32 -> u32 -> u32 :=
   | b i end -> match i < end with
     | false -> i
     | true  -> match get (b, i) with
       | 41 -> i
+      | 40 -> past_list b (past_list b (i + 1) end + 1) end
       | 47 -> past_list b (feed_from b i end) end
       | _  -> past_list b (i + 1) end
 
@@ -114,20 +126,131 @@ let list_of : bytes -> u32 -> u32 -> import_row -> u32 :=
 let gives_row : bytes -> u32 -> import_row -> u32 :=
   | b i row -> match names_env b i with
     | false -> 0
-    | true  -> (
-      let last := path_letters b (i + 4);
-      match get (b, last) with
-        | 40 when has_path b (i + 4) (last - i - 4) row -> last + 1
-        | _                                             -> 0
-    )
+    | true  -> gives_path b (i + 4) row
 
-// Whether the n bytes from i on are the path of the row and the dot behind it.
-let has_path : bytes -> u32 -> u32 -> import_row -> bool :=
-  | b i n row -> (
+// The same for a path at i alone. The list behind the front of the path of the row may
+// have an element with the rest of it, as env.core.(num.(u8), text.(string)) has for
+// core.num.
+let gives_path : bytes -> u32 -> import_row -> u32 :=
+  | b i row -> (
+    let import_row (text, from, path, to) := row;
+    let last  := path_letters b i;
+    let taken := last - i;
+    let rest  := from + taken;
+    match get (b, last) with
+      | 40 when path + 1 < rest -> 0
+      | 40 when equal_chunk b i text from taken -> match rest - path with
+        | 1 -> last + 1
+        | _ -> gives_element b (last + 1) (size b) (import_row (text, rest, path, to))
+      | _                                       -> 0
+  )
+
+let gives_element : bytes -> u32 -> u32 -> import_row -> u32 :=
+  | b i end row -> (
+    let next := past_comments b i end;
+    match get (b, next) with
+      | _ when next = end -> 0
+      | 41                -> 0
+      | 44                -> gives_element b (next + 1) end row
+      | _ -> match gives_path b next row with
+        | 0     -> gives_element b (past_element b next end) end row
+        | names -> names
+  )
+
+// The comma or the parenthesis behind an element.
+let past_element : bytes -> u32 -> u32 -> u32 :=
+  | b i end -> match i < end with
+    | false -> end
+    | true  -> match get (b, i) with
+      | 41 -> i
+      | 44 -> i
+      | 40 -> past_element b (past_list b (i + 1) end + 1) end
+      | 47 -> past_element b (feed_from b i end) end
+      | _  -> past_element b (i + 1) end
+
+// Where a list begins that holds lists and whose path is the front of the one of the row,
+// and where the rest of the path begins in the row. Two zeros if no import has one.
+let list_around : bytes -> u32 -> u32 -> import_row -> (u32, u32) :=
+  | b i end row -> (
+    let next  := past_import b i end;
+    let taken := match names_env b i with
+      | true  -> path_letters b (i + 4) - i - 4
+      | false -> 0;
+    match next with
+      | 0 -> (0, 0)
+      | _ when holds_row b (i + 4) taken row -> (
+        let import_row (_, from, _, _) := row;
+        (i + 5 + taken, from + taken)
+      )
+      | _ -> list_around b (past_comments b next end) end row
+  )
+
+let holds_row : bytes -> u32 -> u32 -> import_row -> bool :=
+  | b i taken row -> (
     let import_row (text, from, path, _) := row;
-    match path - from + 1 - n with
-      | 0 -> equal_chunk b i text from n
-      | _ -> false
+    let open := i + taken;
+    match get (b, open) with
+      | 40 when taken = 0               -> false
+      | 40 when path + 1 < from + taken -> false
+      | 40 when equal_chunk b i text from taken -> holds_list b (open + 1) (size b)
+      | _                                       -> false
+  )
+
+// Whether an element of the list has a list of its own.
+let holds_list : bytes -> u32 -> u32 -> bool :=
+  | b i end -> match i < end with
+    | false -> false
+    | true  -> match get (b, i) with
+      | 40 -> true
+      | 41 -> false
+      | 47 -> holds_list b (feed_from b i end) end
+      | _  -> holds_list b (i + 1) end
+
+// Put the rest of a row in front of the first element from i on with a later path, or
+// behind the last one. Elements that have a line each stay so.
+let new_element : bytes -> u32 -> u32 -> import_row -> import_edit :=
+  | b at i row -> (
+    let import_row (text, from, path, to) := row;
+    let next := past_comments b i (size b);
+    match get (b, next) with
+      | 44 -> new_element b (next + 1) (next + 1) row
+      | 41 -> element_text row at (last_edges b at next)
+      | _ when sorts_behind b next (path_letters b next) text from path ->
+        element_text row next (first_edges b next)
+      | _ -> (
+        let stop := past_element b next (size b);
+        new_element b stop stop row
+      )
+  )
+
+// What stands in front of an element and behind it.
+let edges := new (bytes, bytes)
+
+let first_edges : bytes -> u32 -> edges :=
+  | b next -> match starts_line b next with
+    | true  -> edges ("", ",\n  ")
+    | false -> edges ("", ", ")
+
+let last_edges : bytes -> u32 -> u32 -> edges :=
+  | b at close -> match get (b, at - 1) with
+    | 44 -> match at = close with
+      | true  -> edges (" ",    ",")
+      | false -> edges ("\n  ", ",")
+    | _  -> edges (", ", "")
+
+let starts_line : bytes -> u32 -> bool :=
+  | b i -> match get (b, i - 1) with
+    | 10 -> true
+    | 32 -> starts_line b (i - 1)
+    | _  -> false
+
+let element_text : import_row -> u32 -> edges -> import_edit :=
+  | row at (edges (front, back)) -> (
+    let import_row (text, from, _, to) := row;
+    let room := alloc (to - from + size front + size back);
+    let head := write_part front room 0 (size front) 0;
+    let end  := write_part text room from to head;
+    import_edit (at, at, room, write_part back room 0 (size back) end)
   )
 
 let own_line : bytes -> u32 -> u32 -> u32 -> import_row -> import_edit :=

@@ -282,21 +282,63 @@ function choose(path) {
 
 # Collect the modules that a file imports, each behind its own imports. A
 # listed variant stands for its module.
-function follow(path, row, file, own, around) {
+function follow(path, row, rows, i, n, file, own, around) {
     locate(path)
     own = package
     around = scope
     while ((getline row < path) > 0) {
         if (row !~ /^let /) continue
         if (row !~ /^let ([{][^}]*[}] )?env[.]/) break
-        sub(/env[.]package/, "env." own, row)
-        file = imported(row, around)
-        if (file == "" || locate(file) in known) continue
-        known[locate(file)] = 1
-        follow(file)
-        unit[++units] = file
+        n = split(flat(whole(path, row)), rows, "\n")
+        for (i = 1; i <= n; i++) {
+            row = rows[i]
+            sub(/env[.]package/, "env." own, row)
+            file = imported(row, around)
+            if (file == "" || locate(file) in known) continue
+            known[locate(file)] = 1
+            follow(file)
+            unit[++units] = file
+        }
     }
     close(path)
+}
+
+# An import with the lines that its list takes, without comments and blanks.
+function whole(path, row, text, more) {
+    text = row
+    sub(/\/\/.*/, "", text)
+    while (gsub(/[(]/, "(", text) > gsub(/[)]/, ")", text) && (getline more < path) > 0) {
+        sub(/\/\/.*/, "", more)
+        text = text more
+    }
+    sub(/^let ([{][^}]*[}] *)?/, "", text)
+    gsub(/[ \t\r]/, "", text)
+    return text
+}
+
+# A line for each module in the list of an import, as in env.std.(map, text.(ascii)), and
+# in the lists in it. A plain name stands for a module only behind env, env.core, env.std
+# and env.deps.
+function flat(text, open, front, list, i, c, depth, part, rows) {
+    open = index(text, ".(")
+    if (!open) return "let " text
+    front = substr(text, 1, open - 1)
+    list = substr(text, open + 2)
+    for (i = 1; i <= length(list) && depth >= 0; i++) {
+        c = substr(list, i, 1)
+        if (c == "(") depth++
+        if (c == ")") depth--
+        if (depth > 0 || (depth == 0 && c != ",")) {
+            part = part c
+            continue
+        }
+        sub(/^[a-z0-9_]*:=/, "", part)
+        if (part ~ /[.]/ || front ~ /^env([.](core|std|deps))?$/)
+            rows = rows (part == "" ? "" : flat(front "." part) "\n")
+        else if (part != "") rows = rows "let " front "\n"
+        part = ""
+    }
+    return rows
 }
 
 # Put a file into the arguments, or the files that a list names in place of the

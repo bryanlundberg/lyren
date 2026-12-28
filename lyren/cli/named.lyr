@@ -211,18 +211,28 @@ let keep_declaration : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u3
 let wait_for_names : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | b words rows whose i end n -> (
     let start := past_blanks b i end;
-    let last  := listed_stop b start end;
-    let hash  := hash_from b start last 0;
-    let more  := match n < waiting_rows with
-      | true  -> wait_for rows n hash whose 0
-      | false -> (
-        let _ := note_word words 0 hash;
-        n
-      );
-    match get (b, last) with
-      | 44 -> wait_for_names b words rows whose (last + 1) end more
+    let last  := import_stop b start end;
+    let sign  := past_blanks b last end;
+    let more  := match true with
+      | _ when get (b, last) = 40 ->
+        wait_for_names b words rows whose (last + 1) end n
+      | _ when start = last -> n
+      | _ -> wait_for_name words rows whose (hash_from b (word_start b last) last 0) n;
+    let next := match get (b, last) with
+      | 40 -> past_blanks b (list_stop b (last + 1) end 0) end
+      | _  -> sign;
+    match get (b, next) with
+      | 44 -> wait_for_names b words rows whose (next + 1) end more
       | _  -> more
   )
+
+let wait_for_name : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | words rows whose hash n -> match n < waiting_rows with
+    | true  -> wait_for rows n hash whose 0
+    | false -> (
+      let _ := note_word words 0 hash;
+      n
+    )
 
 // Take away each row whose word came up, until no more do.
 let name_waiting : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
@@ -254,9 +264,10 @@ let name_waiting : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
     )
 
 // What a declaration is as an import. One that says only which names it takes has the place
-// behind the parenthesis of its list. A name in it costs a node, and so does each part of
-// the path. So a name stands in the unit only if the file uses it, or for a public import
-// if any file does. An import that gives a name another one is not read further.
+// behind the parenthesis of its list, which may hold modules and their lists as well. A
+// name in it costs a node, and so does each part of the path. So a name stands in the unit
+// only if the file uses it, or for a public import if any file does. An import that gives
+// a name another one is not read further.
 let import_shape := (
   | no_import
   | other_import
@@ -272,7 +283,7 @@ let import_form : bytes -> u32 -> u32 -> import_shape :=
       | _ when load_word b start - env_letters = 0 -> (
         let last := import_stop b start end;
         match get (b, last) with
-          | 40 -> match ends_there b (list_stop b (last + 1) end) end with
+          | 40 -> match ends_there b (list_stop b (last + 1) end 0) end with
             | true  -> name_list (last + 1)
             | false -> other_import
           | _  -> match ends_there b last end with
@@ -303,18 +314,22 @@ let import_stop : bytes -> u32 -> u32 -> u32 :=
       | _ when in_word (get (b, i)) -> import_stop b (i + 1) end
       | _                           -> i
 
-// Behind the parenthesis that ends a list of words, or in front of any other byte. Zero
-// if the list has no end.
-let list_stop : bytes -> u32 -> u32 -> u32 :=
-  | b i end -> match i < end with
+// Behind the parenthesis that ends a list of names and paths, or in front of any other
+// byte. Zero if the list has no end. depth counts the lists around the one at i.
+let list_stop : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b i end depth -> match i < end with
     | false -> 0
     | true  -> match get (b, i) with
-      | 41 -> i + 1
-      | 44 -> list_stop b (i + 1) end
-      | 32 -> list_stop b (i + 1) end
-      | 10 -> list_stop b (i + 1) end
-      | 13 -> list_stop b (i + 1) end
-      | _ when in_word (get (b, i)) -> list_stop b (i + 1) end
+      | 41 -> match depth with
+        | 0 -> i + 1
+        | _ -> list_stop b (i + 1) end (depth - 1)
+      | 40 when get (b, i - 1) = 46 -> list_stop b (i + 1) end (depth + 1)
+      | 44 -> list_stop b (i + 1) end depth
+      | 46 -> list_stop b (i + 1) end depth
+      | 32 -> list_stop b (i + 1) end depth
+      | 10 -> list_stop b (i + 1) end depth
+      | 13 -> list_stop b (i + 1) end depth
+      | _ when in_word (get (b, i)) -> list_stop b (i + 1) end depth
       | _                           -> i
 
 // Whether only blanks and comments stand between a place other than 0 and the end.
@@ -339,13 +354,14 @@ let past_blanks : bytes -> u32 -> u32 -> u32 :=
       | 13 -> past_blanks b (i + 1) end
       | _  -> i
 
-// The comma or the parenthesis behind a word of a list.
+// Behind an element of a list: a name, a path or a path with a list.
 let listed_stop : bytes -> u32 -> u32 -> u32 :=
-  | b i end -> match true with
-    | _ when end < i + 1     -> i
-    | _ when get (b, i) = 41 -> i
-    | _ when get (b, i) = 44 -> i
-    | _                      -> listed_stop b (i + 1) end
+  | b i end -> (
+    let last := import_stop b i end;
+    match get (b, last) with
+      | 40 -> list_stop b (last + 1) end 0
+      | _  -> last
+  )
 
 // Where the name stands in a declaration that has a type before its :=, or zero.
 let typed_name : bytes -> u32 -> u32 -> u32 :=
