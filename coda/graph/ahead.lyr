@@ -154,41 +154,35 @@ let has_switch : bytes -> u32 -> bool :=
       | _  -> true
 
 // A literal in the comparison or at the start of a countdown can bound the rounds.
-let {pub} can_reach : bytes -> u32 -> bool :=
-  | b n -> match cells.load b even.from with
-    | from when from = even.nothing -> count_can_reach b n
-    | from -> (
-      let to := cells.load b even.to;
-      match true with
-        | _ when stand.is_i32_literal b to   -> misses (stand.word_of b to < n)
-        | _ when stand.is_i32_literal b from ->
-          misses (4294967295 - stand.word_of b from < n)
-        | _                                  -> true
-    )
-
 // The switch can read a header input directly, including after remaining.lyr.
 // Only a single jump in gives one starting value for that input.
-let count_can_reach : bytes -> u32 -> bool :=
+let {pub} can_reach : bytes -> u32 -> bool :=
   | b n -> (
-    let last := cells.load b even.latch |> flow.ending b;
-    let h    := cells.load b (last + 2);
-    let slot := cells.load b even.to - flow.first_value b h;
-    match slot < cells.load b (flow.start b h) with
-      | false -> true
-      | true  -> match rings.way_in b h with
-        | 0 -> true
-        | p -> entry_can_reach b (flow.ending b (p - 1)) slot n
+    let from := cells.load b even.from;
+    let to   := cells.load b even.to;
+    match from with
+      | _ when from = even.nothing -> (
+        let last  := cells.load b even.latch |> flow.ending b;
+        let h     := cells.load b (last + 2);
+        let slot  := to - flow.first_value b h;
+        let bound := match rings.way_in b h with
+          | 0 -> false
+          | _ when misses (slot < cells.load b (flow.start b h)) -> false
+          | p -> (
+            let jump  := flow.ending b (p - 1);
+            let start := cells.load b (jump + 6 + 2 * slot);
+            match true with
+              | _ when misses (code.operation b jump = 23)   -> false
+              | _ when misses (stand.is_i32_literal b start) -> false
+              | _ -> stand.word_of b start < n
+          );
+        misses bound
+      )
+      | _ when stand.is_i32_literal b to   -> misses (stand.word_of b to < n)
+      | _ when stand.is_i32_literal b from ->
+        misses (4294967295 - stand.word_of b from < n)
+      | _                                  -> true
   )
-
-let entry_can_reach : bytes -> u32 -> u32 -> u32 -> bool :=
-  | b jump slot n -> match code.operation b jump with
-    | 23 -> (
-      let start := cells.load b (jump + 6 + 2 * slot);
-      match stand.is_i32_literal b start with
-        | true  -> misses (stand.word_of b start < n)
-        | false -> true
-    )
-    | _  -> true
 
 // One jump leads back to the first block. If more than two edges come from outside, the
 // loop has its fast copy already.
@@ -373,10 +367,7 @@ let note_ends : bytes -> u32 -> u32 -> u32 :=
     )
 
 let is_trap : bytes -> u32 -> bool :=
-  | b n -> flow.start b n |> code.after_list b |> code.operation b |> is_trapping
-
-let is_trapping : u32 -> bool :=
-  | op -> op = 26
+  | b n -> code.operation b (code.after_list b (flow.start b n)) = 26
 
 // Whether a switch asks for a limit and not for one of two ways to go on. If the condition
 // does not hold, it leaves the loop, or else the next block reads or writes at the number

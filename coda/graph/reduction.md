@@ -191,9 +191,13 @@ and [abreast](abreast.lyr) recognise a count down to zero.
 Only the comparison and the step may read i. Only the switch may read the
 comparison, and only the jump may read the step. [regroup.lyr](regroup.lyr)
 counts readers up to three to distinguish two from more. The literal a may have
-other readers. [rewrite.lyr](rewrite.lyr) writes a new literal at the entry jump
-and changes just that argument. It asks `remaining.step` to write the subtraction
-with the block input on the left. See the
+other readers. [The step test](remaining.lyr) strips at most one addition with
+`even.without`. With two additions the intermediate result could still read the
+old counter, as in `remaining_two_adds` in [the pass cases](../../tests/compiler/coda/graph/remaining.txt).
+[rewrite.lyr](rewrite.lyr) writes a new literal at the entry jump
+and changes just that argument. It writes the subtraction with the block input on
+the left. The countdown tests stay inside `shift`, `rewrite` and `ahead` so the
+bound optimizer needs no function slot that it did not have before. See the
 [examples](../../tests/compiler/coda/graph/modules/remaining.coda).
 
 ## A value that few ways read

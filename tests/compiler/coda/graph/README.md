@@ -290,10 +290,11 @@ unsigned comparison `x / n < k`. Suite 52 requires the exact output of `fold dea
 returns 0. The original traps for `zero` and returns 1 for `overflow`. See
 [#3987](https://github.com/ubugeeei-prod/lyren/issues/3987).
 
-[Suite 52](passes.lyr) sends the requests in [passes.txt](passes.txt) and
-[bounds.txt](bounds.txt) to the [optimizer](../../../../coda/graph/README.md#optimize-a-module).
-Keep the bit and loop bounds examples in the second table. Both replay
-and the scenario audit use [the same reader](modules.lyr).
+[Suite 52](passes.lyr) sends the requests in [passes.txt](passes.txt),
+[bounds.txt](bounds.txt) and [remaining.txt](remaining.txt) to the
+[optimizer](../../../../coda/graph/README.md#optimize-a-module).
+Keep the bit and loop bounds examples in bounds.txt and the countdown rows
+in remaining.txt. Both replay and the scenario audit use [the same reader](modules.lyr).
 Each row is `NAME | MODULE | EDIT | REQUEST | ANSWER`, with MODULE and EDIT as in
 cases.txt. For `stretched`, `d` gives the length of a chain whose blocks read values
 of the first block. With `p`, a loop scales a sum near the value limit.
