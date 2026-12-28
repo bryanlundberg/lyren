@@ -136,10 +136,97 @@ let call_overload :
       | _ when 0 < ty    -> 0
       | _ when start = 0 -> 0
       | _                -> explicit_number g b (unwrapped b start);
-    let selected := select_overload g b code wanted at;
+    let selected := match select_overload g b code wanted at with
+      | 0 when wanted = 0 -> literal_overload g b code start at
+      | found             -> found;
     match selected with
       | 0 -> failed_pair (lacking g lacking_input at)
       | _ -> call_defined g b 0 0 selected start early node
+  )
+
+// A numeral or a text literal as the first argument tells its clause, chapter 04: the
+// one whose first input writes a number type, or the one for str, which lends the
+// literal, and else the one for string, which the literal builds, as in MEM.TEXT.021
+// and 022. A second such clause tells nothing. Only the words of the prelude are read,
+// so no type that this generator lacks is lowered on the way.
+let literal_overload : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | g b code start at -> match start with
+    | 0 -> 0
+    | _ -> (
+      let literal := unwrapped b start;
+      let clauses := first_child b (code_value g code);
+      let picked  := match true with
+        | _ when numeral_node b literal -> unique_number b clauses 0
+        | _ when opposite (node_kind b literal = tree_string) -> 0
+        | _ when some_text b clauses type_str -> unique_text b clauses type_str    0
+        | _                                   -> unique_text b clauses type_string 0;
+      match picked with
+        | 0 -> 0
+        | _ -> declared_overload g b code picked at
+    )
+
+let unique_number : bytes -> u32 -> u32 -> u32 :=
+  | b clause found -> match clause with
+    | 0 -> found
+    | _ when takes_number b clause -> match true with
+      | _ when 0 < found                 -> 0
+      | _ when 0 < clause_guard b clause -> 0
+      | _ -> unique_number b (next_sibling b clause) clause
+    | _                            -> unique_number b (next_sibling b clause) found
+
+let unique_text : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b clause ty found -> match clause with
+    | 0 -> found
+    | _ when takes_text b clause ty -> match true with
+      | _ when 0 < found                 -> 0
+      | _ when 0 < clause_guard b clause -> 0
+      | _ -> unique_text b (next_sibling b clause) ty clause
+    | _                             -> unique_text b (next_sibling b clause) ty found
+
+// Whether a clause from this one on takes the text type ty first.
+let some_text : bytes -> u32 -> u32 -> bool :=
+  | b clause ty -> match clause with
+    | 0 -> false
+    | _ when takes_text b clause ty -> true
+    | _                             -> some_text b (next_sibling b clause) ty
+
+let takes_number : bytes -> u32 -> bool :=
+  | b clause -> match written_first b clause with
+    | 0       -> false
+    | written -> 0 < number_word b written
+
+let takes_text : bytes -> u32 -> u32 -> bool :=
+  | b clause ty -> match written_first b clause with
+    | 0       -> false
+    | written -> text_type b written = ty
+
+// The type that the first input of a clause writes, or zero.
+let written_first : bytes -> u32 -> u32 :=
+  | b clause -> match first_child b (first_child b clause) with
+    | 0     -> 0
+    | first -> match input_written b first with
+      | 0       -> 0
+      | written -> unwrapped b written
+
+// The declaration that runs the clause picked of the set code, as its index plus one.
+let declared_overload : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | g b code picked at -> (
+    let index := overload_declaration g b (code - 1) picked at;
+    match generation_failed g with
+      | true  -> 0
+      | false -> index + 1
+  )
+
+// The guard of a clause, or zero: what stands between its patterns and its body.
+let clause_guard : bytes -> u32 -> u32 :=
+  | b clause -> (
+    let after := next_sibling b (first_child b clause);
+    let body  := match node_kind b after = tree_result with
+      | true  -> next_sibling b after
+      | false -> after;
+    match node_kind b body = tree_guard with
+      | true  -> body
+      | false -> 0
   )
 
 let explicit_number : bytes -> bytes -> u32 -> u32 :=
@@ -194,28 +281,17 @@ let select_overload : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
       let picked  := unique_clause g b clauses wanted 0;
       match picked with
         | 0 -> 0
-        | _ -> (
-          let index := overload_declaration g b (code - 1) picked at;
-          match generation_failed g with
-            | true  -> 0
-            | false -> index + 1
-        )
+        | _ -> declared_overload g b code picked at
     )
 
 // Skipping a matching guarded clause would select its fallback unconditionally.
 let unique_clause : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
   | g b clause wanted found -> match clause with
     | 0 -> found
-    | _ when clause_matches g b clause wanted -> (
-      let after := next_sibling b (first_child b clause);
-      let body  := match node_kind b after = tree_result with
-        | true  -> next_sibling b after
-        | false -> after;
-      match true with
-        | _ when 0 < found -> 0
-        | _ when node_kind b body = tree_guard -> 0
-        | _ -> unique_clause g b (next_sibling b clause) wanted clause
-    )
+    | _ when clause_matches g b clause wanted -> match true with
+      | _ when 0 < found                 -> 0
+      | _ when 0 < clause_guard b clause -> 0
+      | _ -> unique_clause g b (next_sibling b clause) wanted clause
     | _ -> unique_clause g b (next_sibling b clause) wanted found
 
 let clause_matches : bytes -> bytes -> u32 -> u32 -> bool :=
