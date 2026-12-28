@@ -209,7 +209,9 @@ The message of N30 comes from one of three places, and the first that has words 
    escape gets wrong, as in `U+D800 is a surrogate and no scalar`, `No scalar has the
    number 110000`, `After the digit f, g is no second one` or `No text has an octet by
    itself`, and the error covers the escape as written, `\u{d800}` from its backslash
-   to its brace.
+   to its brace. Behind any other character a backslash mostly stands for one in the
+   text, as in a path or a pattern, so `\q` says `No such escape exists. Double the
+   backslash, or write raw before the string`.
 
 Before all three [uneven.lyr](uneven.lyr) looks for a clause around the verdict that has
 another number of inputs than the written type or the clause beside it, since what the
