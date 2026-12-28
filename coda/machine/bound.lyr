@@ -8,10 +8,12 @@
 // cycle of tail calls alone does no harm. A signature stands for the functions that a
 // reference with it can name, see calls_out.lyr, and is searched like a function.
 //
-// The stack is the stretch of `main` and one more for each call whose charge is held.
+// The stack of a run is the stretch of `main`, or of the function that a thread starts
+// with, and one more for each call whose charge is held.
 // All of these charges together are at most the room. So at most
 //
-//   stretch of main + the largest (stretch of the callee / charge of the call) * room
+//   stretch of the first function
+//     + the largest (stretch of the callee / charge of the call) * room
 //
 // bytes are in use at once. If the calls of a module form no cycle at all, the deepest
 // way through all of them is the bound, whatever the charges say.
@@ -39,16 +41,30 @@ let {pub} of : bytes -> u32 -> u32 -> u32 :=
   | b main most -> (
     let even := calls_out.collect b main;
     match stretches b every_call with
-      | true  -> stretch b main |> must_fit most
+      | true  -> first_stretch b main |> must_fit most
       | false -> match even with
         | false -> text.stop "unsupported recursion with an uneven charge"
         | true  -> match stretches b free_call with
           | false -> text.stop "unsupported recursion without a charge"
           | true  -> (
-            let first := stretch b main |> must_fit most;
+            let first := first_stretch b main |> must_fit most;
             first + held b 0 0 (most - first)
           )
   )
+
+// All threads get as much, so the one that needs the most decides.
+let first_stretch : bytes -> u32 -> u32 :=
+  | b main -> stretch b main |> started b 0 (names.count b)
+
+let started : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b f count most -> match f with
+    | _ when f = count -> most
+    | _ -> (
+      let more := match calls_out.is_started b f with
+        | true  -> stretch b f |> larger most
+        | false -> most;
+      started b (f + 1) count more
+    )
 
 let must_fit : u32 -> u32 -> u32 :=
   | most n -> match most < n with
