@@ -250,6 +250,10 @@ restores the blocks after a function moves.
 The [lifter](../coda/lift/README.md) indexes function heads in the two
 bytes it already has per record. [Suite 62](../tests/compiler/coda/lift/)
 distinguishes calls to stack heights and branches to function heads.
+After the last body, the [Wire v2 tables](../coda/lift/wire_tables.lyr)
+borrow that space for four stable passes over large tables.
+[`byte_keys`](../tests/compiler/coda/lift/programs/byte_keys.lyr) checks
+the resulting constant order against conversion from JSON.
 
 [Profiles by function](../.x/profile/README.md) work for the programs of Lyren, Coda and
 Tono. [Their first results](../.x/bench/functions.md) say what is left: `optimize` and

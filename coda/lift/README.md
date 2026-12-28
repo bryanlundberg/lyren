@@ -58,6 +58,13 @@ for the numbers that it learns last. It says whether everything fits before it w
 first byte, so a refusal stands alone. The tables take 5 MiB, for which it asks only behind
 a `2`.
 
+Once the last body is written, the [tables](wire_tables.lyr) can use the
+space of the [record index](room.lyr). Already ordered keys need no work
+after one scan. For fewer than 256 entries a heap avoids the setup of
+counting by byte. Larger tables take four stable passes from the low byte
+to the high byte. Each key travels with the address that needs its final
+number. Four passes leave the entries back in their original buffer.
+
 ## What becomes of an image
 
 An image of C0 starts with 246 records: a trap, seven routines and the entry.

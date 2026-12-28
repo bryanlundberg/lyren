@@ -30,6 +30,14 @@ numbers_zero | numbers | 1000000 < 5 0 > 5,5,0,0,0,1, | trap
 
 No line states how many units a program spends, because that changes with C0.
 
+[byte_keys.lyr](programs/byte_keys.lyr) puts all 256 octets in alternating
+order from the two ends, then four pairs that sum to zero modulo 2^32.
+The total is 32640, which leaves 1 modulo 127, so it writes ASCII 65.
+The larger words exercise all four bytes of the
+[constant keys](../../../../coda/lift/wire_tables.lyr).
+Compare the binary module with conversion from JSON to catch an ordering
+error even when the sum stays the same.
+
 [joined.lyr](programs/joined.lyr) has two sums that become an `and`,
 [multiplied.lyr](programs/multiplied.lyr) one product that becomes a `mul` of 64 bits, and
 [powers.lyr](programs/powers.lyr) one power of two that becomes a `shl`. All have others

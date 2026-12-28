@@ -28,13 +28,74 @@ let enter : bytes -> u32 -> u32 -> u32 -> u32 :=
 let settle : bytes -> u32 -> u32 -> u32 :=
   | b k n -> cells.store4 b (cells.load4 b (entry k + 4)) n
 
-// Sort so many entries. A heap has the last of them at its top.
+// The heap costs less on short tables. Skip both sorts when the keys
+// already have their order, as often happens with repeated signatures.
 let sort : bytes -> u32 -> u32 :=
-  | b count -> (
-    let _ := heap b (count / 2) count;
-    drain b count
+  | b count -> match true with
+    | _ when ordered b 1 count -> 0
+    | _ when count < 256 -> (
+      let _ := heap b (count / 2) count;
+      drain b count
+    )
+    | _ -> (
+      let temp := room.ways + 1024;
+      let span := count * 8;
+      let _    := by_byte b room.entries temp span 0;
+      let _    := by_byte b temp room.entries span 1;
+      let _    := by_byte b room.entries temp span 2;
+      by_byte b temp room.entries span 3
+    )
+
+let ordered : bytes -> u32 -> u32 -> bool :=
+  | b i count -> match i < count with
+    | false -> true
+    | true  -> match key_at b i < key_at b (i - 1) with
+      | true  -> false
+      | false -> ordered b (i + 1) count
+
+// The bodies are complete. Borrow ways for 256 counts and a second
+// table of at most 16384 entries of eight bytes each. The keys are
+// little-endian. Each stable pass keeps the order of the lower bytes.
+let by_byte : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b source dest span digit -> (
+    let _ := cells.clear b room.ways (room.ways + 1024);
+    let _ := count_bytes b (source + digit) (source + digit + span);
+    let _ := offsets_from b room.ways dest;
+    scatter b source (source + span) digit
   )
 
+let count_bytes : bytes -> u32 -> u32 -> u32 :=
+  | b at stop -> match at = stop with
+    | true  -> 0
+    | false -> (
+      let row := room.ways + 4 * get (b, at);
+      let _   := cells.store4 b row (cells.load4 b row + 1);
+      count_bytes b (at + 8) stop
+    )
+
+// Replace each count by the next free address for that byte.
+let offsets_from : bytes -> u32 -> u32 -> u32 :=
+  | b row at -> match row = room.ways + 1024 with
+    | true  -> 0
+    | false -> (
+      let count := cells.load4 b row;
+      let _     := cells.store4 b row at;
+      offsets_from b (row + 4) (at + 8 * count)
+    )
+
+let scatter : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b at stop digit -> match at = stop with
+    | true  -> 0
+    | false -> (
+      let row  := room.ways + 4 * get (b, at + digit);
+      let dest := cells.load4 b row;
+      let _    := cells.store4 b row (dest + 8);
+      let _    := cells.store4 b dest (cells.load4 b at);
+      let _    := cells.store4 b (dest + 4) (cells.load4 b (at + 4));
+      scatter b (at + 8) stop digit
+    )
+
+// A heap has the last entry at its top.
 let heap : bytes -> u32 -> u32 -> u32 :=
   | b left count -> match left with
     | 0 -> 0
