@@ -498,11 +498,13 @@ The [passes on calls](#passes-on-calls) come first, as `inline inline loop uncal
 A program of C0 needs fewer of them. The line `all` stands for `some` with these:
 
 ```text
-ranges halt inputs inline share thread line embed uncalled fold share thread line embed inline uncalled loads given fold
-share ranges dead line embed uncalled thread line loads checks gather dead line embed move uncalled inline move uncalled
-jumps move uncalled jumps move uncalled inputs share ranges dead thread frames fold given once loads fold share dead
-embed uncalled thread line loads inputs fold share ranges checks gather line dead inputs fold dead hoist ahead seek line
-charges dead uncalled
+ranges halt answers inputs inline share thread line expand uncalled fold share thread
+line expand inline uncalled loads given fold share ranges dead line expand uncalled
+thread line loads checks gather dead line expand move uncalled inline move uncalled
+jumps move uncalled jumps move uncalled inputs share ranges dead thread frames fold
+given once loads fold share dead expand uncalled thread line loads inputs fold share
+ranges pairs fold inputs fold loads dead share fold checks gather line dead inputs fold
+dead hoist ahead seek line charges repeat dead uncalled
 ```
 
 `./x boot` and [`lyr build`](../arch/x64/README.md#programs-of-lyr-build) use it.

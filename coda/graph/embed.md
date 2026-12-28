@@ -29,13 +29,13 @@ A function that computes with floats counts for half of its weight for the same 
 machine keeps no float in a register over a call, so a loop with floats of its own writes
 them to the frame around each one.
 
-The last `gather` of `all` comes once `loads`, `fold` and `dead` have cleaned up what the
+The last `expand` of `all` comes once `loads`, `fold` and `dead` have cleaned up what the
 others brought. A function that took another one with it can be light enough only then.
 
 A tail call in the function becomes a call. It takes the frame that the function had, so
 no run needs more frames.
 
-The usual order [runs it four times](../../.x/bench/optimizer.md#a-row-with-two-ends--2026-12-26)
+The usual order [runs it five times](../../.x/bench/optimizer.md#a-row-with-two-ends--2026-12-26)
 as `expand`, see [below](#small-modules). Programs have small functions that call each other.
 More of them are light each time.
 
@@ -83,7 +83,7 @@ and writes a field weighs 12. `havlak` called such a one at 76 places, and each 
 more instructions than its body. These are the millions of instructions and the bytes of two
 programs with other weights, and then with other totals. They were counted on 2026-12-28,
 before `move` took more than tail calls and before the order had [answers](answers.md) and
-its last `gather`:
+its last `expand`:
 
 | Always up to | Most units after it | `cd` | Bytes | `havlak` | Bytes |
 | ---: | ---: | ---: | ---: | ---: | ---: |
