@@ -5,7 +5,7 @@
 Loops need control flow first, then trip counts. Rows that need `arrays` also
 wait for indexed storage. L2 is partially implemented for pure values in
 [hoist.lyr](../graph/hoist.lyr), and L7 in [once.lyr](../graph/once.lyr) for questions
-that leave the loop.
+that leave the loop and in [assured.lyr](../graph/assured.md) for checks of addresses.
 
 ## Loops
 
@@ -17,7 +17,7 @@ that leave the loop.
 | L4 | **Fewer and cheaper counters**<br>strength reduction, exit test on another counter | [LLVM loop-reduce], [LLVM indvars], [LLVM loop-term-fold], [JSC pre and post increments] | loops, target | LLVM drops or proves `nsw` on the new counter. Coda proves that the new counter visits each address once. | Missing | M |
 | L5 | **Unrolling**<br>full, partial, with jam | [LLVM loop-unroll], [LLVM loop-unroll-and-jam], [MLIR affine-loop-unroll], [MLIR affine-loop-unroll-jam], [V8 loop unrolling], [JSC loop unrolling], [Zig language reference] | loops | Require four consecutive checked bytes before each wide load. | Partial. [Four bytes per turn](../graph/reduction.lyr) for a byte sum with a scalar suffix | M |
 | L6 | **Peeling**<br>first or last steps apart | [LLVM loop-peel], [MLIR scf-for-loop-peeling], [V8 loop peeling] | loops | None. | Missing | S |
-| L7 | **Unswitching**<br>an invariant test outside, two loops inside | [LLVM simple-loop-unswitch], [MLIR scf-for-loop-specialization] | loops | LLVM freezes the condition because it may be `poison`. Not needed in Coda. | Partial: [`once`](../graph/frames.md#a-question-asked-once) asks before the loop if one side leaves it, so no second loop is needed | S |
+| L7 | **Unswitching**<br>an invariant test outside, two loops inside | [LLVM simple-loop-unswitch], [MLIR scf-for-loop-specialization] | loops | LLVM freezes the condition because it may be `poison`. Not needed in Coda. | Partial: [`assured`](../graph/assured.md) for the checks of addresses, and [`once`](../graph/frames.md#a-question-asked-once) asks before the loop if one side leaves it, so no second loop is needed | S |
 | L8 | **Loops without results**<br>deleted | [LLVM loop-deletion] | loops, summary | LLVM deletes a loop that may run forever if it is marked `mustprogress`. Coda deletes only a loop that is certified to end ([F13](facts.md#f13-evaluation-at-compile-time)). | Missing | S |
 | L9 | **Fusion**<br>one loop for several passes | [LLVM loop-fusion], [MLIR affine-loop-fusion], [MLIR linalg-fuse-elementwise-ops], [MLIR scf-parallel-loop-fusion] | loops, state, arrays | None. Dependences decide. Lyren fuses earlier, on iterators ([F10](facts.md#f10-fused-traversals)). | Partial: the [word traversals](../../lyren/std/iter/README.md) pull one item at a time | M |
 | L10 | **Distribution and split bounds**<br>several loops for one | [LLVM loop-distribute], [LLVM loop-bound-split] | loops, state, arrays | LLVM may add an overlap test. Loans remove most of them ([F2](facts.md#f2-independent-memory-from-loans)). | Missing | M |

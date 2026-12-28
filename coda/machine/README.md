@@ -470,7 +470,7 @@ parts:
   two may be the same multiple of others. Then the sum is less than `end`, if m itself is not
   greater.
 
-This can save a comparison in the copy of a loop whose tests hold.
+This can save a comparison in the [copy of a loop](../graph/assured.md) whose tests hold.
 Each access has 64 visits for values and incoming edges together, with at most eight
 levels of operations. Before looking up both answers of a switch the search reserves
 two visits per arm, including the default. If the proof runs out of visits, the check

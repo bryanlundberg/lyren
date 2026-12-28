@@ -1,0 +1,104 @@
+# Checks that a loop asks in front
+
+A loop over an array checks each address before it reads there, in every turn:
+
+```text
+block 1 (i)   switch i < n      0: the way out, else block 2
+block 2 ()    p = 4 * (base + i);  check p < room;  x = load32 (memory + p)
+              jump 1 (i + 1)
+```
+
+Here base and n stay the same as long as the loop runs. If all n items are inside of the
+memory, no check in it can fail. [`assured`](README.md#optimize-a-module) asks that once:
+
+```text
+test 1 (i)    switch n < room / 4              0: old, else test 2
+test 2 ()     switch base < room / 4 - n       0: old, else new
+new ()        jump copy 1 (i)
+old ()        jump 1 (i)
+copy 1 (j)    switch j < n                     0: the way out, else copy 2
+copy 2 ()     p = 4 * (base + j);  x = load32 (memory + p);  jump copy 1 (j + 1)
+```
+
+## Why there are two loops
+
+A check in front of the loop could trap where the program did not: the loop may have no
+turn, the access may stand behind a condition, and the last item may never be read. It could
+also trap before a byte is written or a unit is spent. A test decides nothing but which of
+the two loops runs. They do the same as long as no check fails, and where one could fail the
+old loop runs. So each trap stays where it was, and none is new.
+
+## What a loop demands
+
+[limits.lyr](limits.lyr) asks for each `check (lt_u p room)` whether p stays below that
+literal, and goes from p to what it is made of:
+
+| Value | It stays below a limit if |
+| --- | --- |
+| A literal | It is below |
+| One from outside of the loop | That is *demanded*, so a test asks for it |
+| One that a switch in the loop has compared with y | y is a literal that is low enough, which comes first since it demands nothing, or comes from outside and is below the limit itself |
+| An input of the first block | The first turn starts below, which is demanded, and each turn hands on a value that is below |
+| `x + y`, and x is known to be at most k | x is, and y is below the limit less k |
+| `base + m * i`, and i is at most n | n is below the limit divided by m, and base below the limit less m * n |
+| `x * m` | x is below the limit divided by m, rounded up |
+| A `load8`, a `load16`, a remainder by a literal or an `and` with one | The greatest number of that is |
+
+All of this counts without a sign, and every sum and product stays below 2^32, so none of
+them wraps. A bound that wraps would say nothing about the address.
+
+A loop gets a copy if
+
+- one block leads to it, and no other loop is inside of it,
+- it has at most 64 bytes of code and 160 more for each check that goes, so a long loop with
+  one check stays as it is,
+- there are at most twice as many demands as checks that go, and at most 16,
+- and no block behind it reads a value from it. If only the first block ends the loop and
+  does nothing that a run could tell, the copy goes back to the old loop for the last turn
+  instead.
+
+A literal that a block behind the loop shares with it would be such a value.
+[`hoist`](README.md#optimize-a-module) puts it in front of the loop, unless the loop has a
+call, over which it could need a register. The literal uses one of the same twelve
+places as other moves into the block in front.
+
+A switch may send different values back to the same loop input. The incoming list
+groups the edges by source. Both searches in [limits.lyr](limits.lyr) read the switch
+once per source and check each matching case and the default. The `turned` cases in
+[passes.txt](../../tests/compiler/coda/graph/passes.txt) keep the check if either
+way passes the running sum in place of the bounded index.
+
+## What a lowerer has to know
+
+An access without a check in front of it is compared with the end of the memory by the
+lowerer. So it has to find out again that the address is inside.
+[within.lyr](../machine/README.md#accesses-that-are-inside) does that from the tests and the
+switches alone. The format has [no word](../optimizations/rule.md#what-coda-cannot-say) that
+says so.
+
+## What it brings
+
+Retired instructions of programs of the full dialect on an Apple M5, with the same output:
+
+| Program | Before | After | Object file |
+| --- | --- | --- | --- |
+| heapsort | 631 M | 534 M | +3.8 % |
+| sieve | 955 M | 824 M | +1.5 % |
+| nbody | 247 M | 221 M | +6.8 % |
+| fannkuch-redux | 286 M | 277 M | +2.0 % |
+
+Mandelbrot, binary-trees, spectral-norm and a hash of short texts stay within 0.7 %, which
+is also how far two runs differ. Their hot loops have no such accesses, or their addresses
+come from the memory in each turn. Their files grow by 0.3 to 1.0 %.
+
+## Files
+
+| File | Contents |
+| --- | --- |
+| [assured.lyr](assured.lyr) | Which loops get a copy |
+| [limits.lyr](limits.lyr) | What a value has to do to stay below a limit |
+| [twice.lyr](twice.lyr), [annex.lyr](annex.lyr) | The tests and the copy, and how blocks are written behind a function |
+| [rings.lyr](rings.lyr) | The loops of a function |
+
+The module `fitting` of the [suite](../../tests/compiler/coda/graph/README.md#passes) has a
+function for each rule.

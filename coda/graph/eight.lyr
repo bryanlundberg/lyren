@@ -7,13 +7,15 @@ let env.package.graph.places
 
 let env.package.graph.cells
 
-let env.package.graph.code
-
 let env.package.graph.flow
 
 let env.package.graph.stand
 
-let env.package.graph.pen
+let env.package.graph.annex
+
+let env.package.graph.annex.(choose, choose_alone, edge, edge_alone, jump, number)
+
+let env.package.graph.annex.(open_with, pair, put_cell, single, word)
 
 let env.package.graph.seek
 
@@ -21,57 +23,15 @@ let env.package.graph.seek
 // or 0.
 let moved := stand.spare
 
-// The number of the next value, and in four bytes where the next instruction goes.
-let {pub} next_value := stand.rest + 40
-
-let {pub} place      := stand.rest + 44
-
 // Write the function at a place and return the place after it.
 let {pub} function : bytes -> u32 -> u32 -> u32 :=
-  | b at to -> (
-    let list  := code.blocks b at;
-    let count := cells.load b list;
-    let stop  := flow.ending b (count - 1) |> code.after_ending b;
-    let found := cells.load b seek.loop_count;
-    let _     := pen.start b;
-    let end   := pen.copy b at stop to;
-    match pen.space_of b with
-      | places.overflows -> to
-      | places.fits -> (
-        let _ := cells.store b (list - at + to) (count + 4 * found);
-        let _ := lead b seek.ways (flow.order b 0) (to - at);
-        let _ := cells.store4 b place end;
-        let _ := cells.load b places.value_count |> cells.store b next_value;
-        let _ := each_loop b found 0;
-        cells.load4 b place
-      )
-  )
-
-// Each edge into a loop from outside leads to the new blocks now. A table has the first of
-// them for each block where a loop starts, or 0.
-let {pub} lead : bytes -> u32 -> u32 -> u32 -> u32 :=
-  | b ways left distance -> match left with
-    | 0 -> 0
-    | _ -> (
-      let n := cells.load b (places.sequence + 2 * (left - 1));
-      let (entry, count) := flow.ending b n |> code.first_edge b;
-      let _ := lead_edges b ways n entry count distance;
-      lead b ways (left - 1) distance
-    )
-
-let lead_edges : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | b ways n way left distance -> match left with
-    | 0 -> 0
-    | _ -> (
-      let h  := cells.load b way;
-      let to := cells.load b (ways + 2 * h);
-      let _  := match to with
-        | 0 -> 0
-        | _ -> match flow.dominates b h n with
-          | true  -> 0
-          | false -> cells.store b (way + distance) to;
-      let (following, rest) := code.next_edge b way left;
-      lead_edges b ways n following rest distance
+  | b at to -> match annex.begin b at to with
+    | places.overflows -> to
+    | places.fits -> (
+      let found := cells.load b seek.loop_count;
+      let _     := annex.lead b seek.ways at to;
+      let _     := each_loop b found 0;
+      annex.finish b at to (annex.block_count b at + 4 * found)
     )
 
 let each_loop : bytes -> u32 -> u32 -> u32 :=
@@ -104,52 +64,6 @@ let start : bytes -> u32 -> u32 -> (u32, u32) :=
         edge b (way + 1) i
       );
     (ones, high)
-  )
-
-// A block with one input. Return its number.
-let open_with : bytes -> u32 :=
-  | b -> (
-    let _ := put_cell b 1;
-    let _ := put_cell b 0;
-    new_value b
-  )
-
-let {pub} put_cell : bytes -> u32 -> u32 :=
-  | b x -> cells.load4 b place |> pen.cell b x |> cells.store4 b place
-
-let {pub} new_value : bytes -> u32 :=
-  | b -> (
-    let v := cells.load b next_value;
-    let _ := cells.store b next_value (v + 1);
-    v
-  )
-
-// An instruction with two inputs or one, a number, and a word of 64 bits from its
-// halves.
-let {pub} pair : bytes -> u32 -> u32 -> u32 -> u32 :=
-  | b op x y -> (
-    let _ := cells.load4 b place |> pen.three b op x y |> cells.store4 b place;
-    new_value b
-  )
-
-let {pub} single : bytes -> u32 -> u32 -> u32 :=
-  | b op x -> (
-    let _ := put_cell b op;
-    let _ := put_cell b x;
-    new_value b
-  )
-
-let {pub} number : bytes -> u32 -> u32 :=
-  | b n -> pair b 0 (n % 65536) (n / 65536)
-
-let {pub} word : bytes -> u32 -> u32 -> u32 :=
-  | b low high -> (
-    let _ := cells.load4 b place
-      |> pen.cell b 256
-      |> pen.word b low
-      |> pen.word b high
-      |> cells.store4 b place;
-    new_value b
   )
 
 // A number below 256 in each byte of a word.
@@ -272,44 +186,3 @@ let each_byte : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
         | _ -> pair b 265 some here;
       each_byte b x ones high (k + 1) next
     )
-
-// The endings: a jump, and a switch with one case, for zero. The last edge is still to
-// come.
-let jump : bytes -> u32 -> u32 -> u32 :=
-  | b n v -> (
-    let _ := put_cell b 23;
-    edge b n v
-  )
-
-let choose : bytes -> u32 -> u32 -> u32 -> u32 :=
-  | b v n x -> (
-    let _ := open_switch b v;
-    edge b n x
-  )
-
-let choose_alone : bytes -> u32 -> u32 -> u32 :=
-  | b v n -> (
-    let _ := open_switch b v;
-    edge_alone b n
-  )
-
-let {pub} open_switch : bytes -> u32 -> u32 :=
-  | b v ->
-    cells.load4 b place
-      |> pen.cell b 24
-      |> pen.cell b v
-      |> pen.cell b 1
-      |> pen.word b 0
-      |> cells.store4 b place
-
-// To block n with one value or none.
-let edge : bytes -> u32 -> u32 -> u32 :=
-  | b n v ->
-    cells.load4 b place
-      |> pen.cell b n
-      |> pen.cell b 1
-      |> pen.cell b v
-      |> cells.store4 b place
-
-let {pub} edge_alone : bytes -> u32 -> u32 :=
-  | b n -> cells.load4 b place |> pen.cell b n |> pen.cell b 0 |> cells.store4 b place

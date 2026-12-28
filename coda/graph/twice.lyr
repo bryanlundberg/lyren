@@ -1,0 +1,284 @@
+// Write the function whose loops get a copy, see assured.lyr. Its own blocks stay as they are,
+// but for the ways into those loops. These come behind them for each loop:
+//
+//   a test for each demand   the first has the inputs of the loop, and a 0 leads to `old`
+//   new ()                   jump to the copy
+//   old ()                   jump to the loop as it was
+//   the copy                 the blocks of the loop without the checks that are sure
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes)
+let env.package.graph.places
+
+let env.package.graph.cells
+
+let env.package.graph.homes
+
+let env.package.graph.code
+
+let env.package.graph.flow
+
+let env.package.graph.stand
+
+let env.package.graph.annex
+
+let env.package.graph.annex.(pair, put_cell)
+
+let env.package.graph.limits
+
+let env.package.graph.assured
+
+// Two bytes for each value: its number in the copy at hand, or 0 if the copy reads the same
+// one.
+let moved := stand.spare
+
+// Two bytes for each block of the loop at hand: its number in the copy.
+let copied := assured.ways + 2 * places.block_room
+
+let moved_to : bytes -> u32 -> u32 :=
+  | b v -> match cells.load b (moved + 2 * v) with
+    | 0 -> v
+    | w -> w
+
+let copy_of : bytes -> u32 -> u32 :=
+  | b n -> cells.load b (copied + 2 * n)
+
+// Write the function at a place and return the place after it.
+let {pub} function : bytes -> u32 -> u32 -> u32 :=
+  | b at to -> match annex.begin b at to with
+    | places.overflows -> to
+    | places.fits -> (
+      let more := cells.load b assured.block_sum;
+      let _    := annex.lead b assured.ways at to;
+      let _    := each_loop b (cells.load b assured.loop_count) 0;
+      annex.finish b at to (annex.block_count b at + more)
+    )
+
+let each_loop : bytes -> u32 -> u32 -> u32 :=
+  | b found k -> match k with
+    | _ when k = found -> 0
+    | _ -> (
+      let h     := cells.load b (assured.rows + 2 * k);
+      let way   := cells.load b (assured.ways + 2 * h);
+      let _     := assured.looks b h;
+      let _     := cells.clear b moved (moved + 2 * cells.load b places.value_count);
+      let start := assured.first_of b h;
+      let stop  := start + flow.weight b h;
+      let _     := number_blocks b h start stop (way + assured.tests_of b);
+      let first := cells.load b annex.next_value;
+      let _     := open_like b h;
+      let count := cells.load b limits.demand_count;
+      let _     := tests b h first (way + 1) count 0;
+      let _     := copy_of b h |> lead b h first;
+      let _     := put_cell b 0;
+      let _     := lead b h first h;
+      let _     := blocks b h start stop;
+      each_loop b found (k + 1)
+    )
+
+let number_blocks : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b h k stop to -> match k with
+    | _ when k = stop -> 0
+    | _ -> (
+      let n := flow.nth b (flow.order b 0) k;
+      match limits.is_inside b h n with
+        | false -> number_blocks b h (k + 1) stop to
+        | true  -> (
+          let _ := cells.store b (copied + 2 * n) to;
+          number_blocks b h (k + 1) stop (to + 1)
+        )
+    )
+
+// A block with the inputs of another one, whose numbers come next.
+let open_like : bytes -> u32 -> u32 :=
+  | b n -> (
+    let list := flow.start b n;
+    let _    := code.after_list b list |> annex.copy b list;
+    more_values b (cells.load b list)
+  )
+
+let more_values : bytes -> u32 -> u32 :=
+  | b count ->
+    cells.load b annex.next_value + count |> cells.store b annex.next_value
+
+// Write the tests from k on, and open the block behind each of them. The first one stands in
+// the block with the inputs of the loop. A 0 leads to the last block of the tests.
+let tests : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b h first next count k -> match k with
+    | _ when k = count -> 0
+    | _ -> (
+      let row   := limits.row_of k;
+      let v     := cells.load b row;
+      let limit := cells.load4 b (row + 4);
+      let same  := earlier b limit 0;
+      let whole := match same with
+        | _ when same = k -> annex.number b limit
+        | _               -> cells.load b (limits.row_of same + 2);
+      let _     := cells.store b (row + 2) whole;
+      let bound := cells.load b (row + 10) |> rest_of b whole (cells.load b (row + 8));
+      let x     := match homes.block b v with
+        | _ when homes.block b v = h -> first + (v - flow.first_value b h)
+        | _                          -> v;
+      let less := pair b 16 x bound;
+      let _    := annex.choose_alone b less (next + count - k);
+      let _    := annex.edge_alone b next;
+      let _    := put_cell b 0;
+      tests b h first (next + 1) count (k + 1)
+    )
+
+// What so many times n leave of a limit.
+let rest_of : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b whole n times -> match times with
+    | 0 -> whole
+    | 1 -> pair b 2 whole n
+    | _ -> annex.number b times |> pair b 3 n |> pair b 2 whole
+
+// The first demand with a limit. Its literal is there for the others too.
+let earlier : bytes -> u32 -> u32 -> u32 :=
+  | b limit k -> match cells.load4 b (limits.row_of k + 4) = limit with
+    | true  -> k
+    | false -> earlier b limit (k + 1)
+
+// Jump to block n with the inputs of the loop, which have the numbers from `first` on.
+let lead : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b h first n -> (
+    let count := cells.load b (flow.start b h);
+    let _     := put_cell b 23;
+    let _     := put_cell b n;
+    let _     := put_cell b count;
+    count_up b first (first + count)
+  )
+
+let count_up : bytes -> u32 -> u32 -> u32 :=
+  | b v stop -> match v with
+    | _ when v = stop -> 0
+    | _ -> (
+      let _ := put_cell b v;
+      count_up b (v + 1) stop
+    )
+
+// Write the copy of each block of the loop. They keep their order, so a value stands before
+// its uses.
+let blocks : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b h k stop -> match k with
+    | _ when k = stop -> 0
+    | _ -> (
+      let n := flow.nth b (flow.order b 0) k;
+      let _ := match limits.is_inside b h n with
+        | false -> 0
+        | true  -> (
+          let list := flow.start b n;
+          let some := cells.load b list;
+          let _    := open_like b n;
+          let _    := own b (flow.first_value b n) some;
+          let last := flow.ending b n;
+          let v    := flow.first_value b n + some;
+          let _    := instructions b (code.after_list b list) last v;
+          ending b h last
+        );
+      blocks b h (k + 1) stop
+    )
+
+// So many values from v on have the last new numbers.
+let own : bytes -> u32 -> u32 -> u32 :=
+  | b v count -> match count with
+    | 0 -> 0
+    | _ -> (
+      let _ := cells.load b annex.next_value - count |> cells.store b (moved + 2 * v);
+      own b (v + 1) (count - 1)
+    )
+
+let instructions : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b at last v -> match at with
+    | _ when at = last -> 0
+    | _ -> (
+      let (next, w) := code.step b at v;
+      let _ := match assured.is_gone b at with
+        | true  -> 0
+        | false -> (
+          let _ := renumbered b at next;
+          let _ := more_values b (w - v);
+          own b v (w - v)
+        );
+      instructions b next last w
+    )
+
+// Copy an instruction, and give its operands their new numbers there.
+let renumbered : bytes -> u32 -> u32 -> u32 :=
+  | b at next -> (
+    let start := cells.load4 b annex.place;
+    let _     := annex.copy b at next;
+    match cells.load4 b annex.place - start with
+      | 0 -> 0
+      | _ -> (
+        let (one, from, stop) := code.operands b at;
+        let _ := match one with
+          | 0 -> 0
+          | _ -> renumber b (start - at) one (one + 2);
+        renumber b (start - at) from stop
+      )
+  )
+
+let renumber : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b distance from stop -> match from with
+    | _ when from = stop -> 0
+    | _ -> (
+      let _ := cells.load b from |> moved_to b |> cells.store b (from + distance);
+      renumber b distance (from + 2) stop
+    )
+
+// A block of a loop ends with a jump or a switch.
+let ending : bytes -> u32 -> u32 -> u32 :=
+  | b h at -> match code.operation b at with
+    | 24 -> (
+      let _ := put_cell b 24;
+      let _ := cells.load b (at + 2) |> moved_to b |> put_cell b;
+      let _ := cells.load b (at + 4) |> put_cell b;
+      cases b h (at + 6) (cells.load b (at + 4))
+    )
+    | _  -> (
+      let _ := put_cell b 23;
+      edge b h (at + 2)
+    )
+
+let cases : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b h at left -> match left with
+    | 0 -> edge b h at
+    | _ -> (
+      let _ := annex.copy b at (at + 4);
+      let _ := edge b h (at + 4);
+      cases b h (code.after_edge b (at + 4)) (left - 1)
+    )
+
+// An edge inside of the copy, or one that leaves it as the loop did, or that takes its last
+// turn in the old loop.
+let edge : bytes -> u32 -> u32 -> u32 :=
+  | b h way -> (
+    let n     := cells.load b way;
+    let count := cells.load b (way + 2);
+    match true with
+      | _ when limits.is_inside b h n  -> hand_on b (copy_of b n) count way
+      | _ when assured.ends_in_old b h -> (
+        let first := flow.first_value b h |> moved_to b;
+        let some  := cells.load b (flow.start b h);
+        let _     := put_cell b h;
+        let _     := put_cell b some;
+        count_up b first (first + some)
+      )
+      | _                              -> hand_on b n count way
+  )
+
+let hand_on : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b n count way -> (
+    let _ := put_cell b n;
+    let _ := put_cell b count;
+    values b (way + 4) (code.after_edge b way)
+  )
+
+let values : bytes -> u32 -> u32 -> u32 :=
+  | b from stop -> match from with
+    | _ when from = stop -> 0
+    | _ -> (
+      let _ := cells.load b from |> moved_to b |> put_cell b;
+      values b (from + 2) stop
+    )

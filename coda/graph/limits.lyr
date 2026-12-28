@@ -1,0 +1,479 @@
+// Whether a value of a loop stays below a limit in each turn, and what that demands of the
+// values from outside of the loop.
+//
+//   i is below the limit          n has to be, if a switch says that i is below n here
+//   4 * x is below the limit      x has to be below a fourth
+//   x + 8 is below the limit      x has to be below the limit less 8
+//   base + 2 * i is below it      base has to be below the limit less 2 * n, and 2 * n has
+//                                 to be below the limit itself
+//
+// No sum and no product on the way wraps then. assured.lyr asks for the demands in front of
+// the loop. See assured.md.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes)
+let env.package.graph.places
+
+let env.package.graph.cells
+
+let env.package.graph.homes
+
+let env.package.graph.code
+
+let env.package.graph.flow
+
+let env.package.graph.stand
+
+let env.package.graph.rings
+
+// How many demands the loop at hand has.
+let {pub} demand_count := rings.stop
+
+// 1 while `need` asks about the turn before.
+let turning := demand_count + 4
+
+// Twelve bytes for each demand: a value from outside of the loop or an input of its first
+// block, two bytes for twice.lyr, and the limit that it has to stay below. If the factor at
+// the end is not 0, that many times the value in front of it comes off the limit first.
+let {pub} demands      := demand_count + 8
+
+let {pub} most_demands := 16
+
+let {pub} row_of : u32 -> u32 :=
+  | k -> demands + 12 * k
+
+// The same demands as they were before the check at hand, and the first place behind these.
+let before     := demands + 12 * most_demands
+
+let {pub} stop := before + 12 * most_demands
+
+// How many operations lead from an address to the values that it is made of, and how many
+// blocks above an access can have a switch that says something.
+let most_steps := 6
+
+let most_above := 8
+
+let {pub} begin : bytes -> u32 :=
+  | b -> cells.clear b demand_count demands
+
+// More than any number that `known` knows.
+let unknown := 4294967295
+
+let {pub} misses : bool -> bool :=
+  | test -> match test with
+    | true  -> false
+    | false -> true
+
+let {pub} is_inside : bytes -> u32 -> u32 -> bool :=
+  | b h n -> rings.is_member b n (h + 1)
+
+// Whether an instruction is this one with its type.
+let {pub} is_cell : bytes -> u32 -> u32 -> bool :=
+  | b d cell -> match d with
+    | 0 -> false
+    | _ -> cells.load b d = cell
+
+let {pub} is_literal : bytes -> u32 -> bool :=
+  | b place -> cells.load b place |> is_number b
+
+let is_number : bytes -> u32 -> bool :=
+  | b v -> match stand.resolve b v |> stand.meaning_of with
+    | stand.known       -> true
+    | stand.other_value -> false
+
+let {pub} number_at : bytes -> u32 -> u32 :=
+  | b place -> cells.load b place |> number_of b
+
+let number_of : bytes -> u32 -> u32 :=
+  | b v -> stand.resolve b v |> stand.low b
+
+let is_outer : bytes -> u32 -> u32 -> bool :=
+  | b h v -> misses (homes.block b v |> is_inside b h)
+
+let is_input : bytes -> u32 -> u32 -> bool :=
+  | b h v -> match stand.definition b v with
+    | 0 -> homes.block b v = h
+    | _ -> false
+
+// Whether x is below a limit in block n, and what that demands. If it is not, the demands of
+// the loop are those from before.
+let {pub} holds : bytes -> u32 -> u32 -> u32 -> u32 -> bool :=
+  | b h n x limit -> (
+    let count := cells.load b demand_count;
+    let _     := cells.copy b demands before before;
+    match need b h n x limit most_steps with
+      | true  -> true
+      | false -> (
+        let _ := cells.copy b before stop demands;
+        let _ := cells.store b demand_count count;
+        false
+      )
+  )
+
+// Whether v is below a limit in block n if the demands hold. No sum and no product on the
+// way to it wraps then.
+// A number that bounds v demands nothing, so it comes before a value that does. The value
+// could be greater than the number, and then the demand would fail for no reason.
+let need : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> bool :=
+  | b h n v limit left -> match limit with
+    | 0 -> false
+    | _ when is_number b v  -> number_of b v < limit
+    | _ when is_outer b h v -> demand b v limit
+    | _ when left = 0       -> false
+    | _ when told_number b h n v most_above < limit -> true
+    | _ when is_told b h n v limit -> true
+    | _ when is_input b h v        -> each_turn b h v limit (left - 1)
+    | _ -> stand.definition b v |> made b h n limit (left - 1)
+
+let made : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> bool :=
+  | b h n limit left d -> match d with
+    | _ when is_cell b d 1 -> (
+      let x  := cells.load b (d + 2);
+      let y  := cells.load b (d + 4);
+      let kx := known b h n x left;
+      let ky := known b h n y left;
+      match limit with
+        | _ when kx < limit -> both b h n left x (kx + 1) y (limit - kx)
+        | _ when ky < limit -> both b h n left y (ky + 1) x (limit - ky)
+        | _ -> match spans b h n x y limit with
+          | true  -> true
+          | false -> spans b h n y x limit
+    )
+    | _ when is_cell b d 3 -> match is_literal b (d + 4) with
+      | true  -> scaled b h n (cells.load b (d + 2)) (number_at b (d + 4)) limit left
+      | false -> match is_literal b (d + 2) with
+        | true  -> scaled b h n (cells.load b (d + 4)) (number_at b (d + 2)) limit left
+        | false -> false
+    | _                    -> natural b d < limit
+
+let both : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> bool :=
+  | b h n left x below_x y below_y -> match need b h n x below_x left with
+    | false -> false
+    | true  -> need b h n y below_y left
+
+let scaled : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> bool :=
+  | b h n x k limit left -> match k with
+    | 0 -> false
+    | _ -> need b h n x ((limit - 1) / k + 1) left
+
+// The greatest number that an operation can give for any inputs, as far as this counts.
+let natural : bytes -> u32 -> u32 :=
+  | b d -> match d with
+    | 0 -> unknown
+    | _ -> match cells.load b d with
+      | 27 -> 255
+      | 40 -> 65535
+      | 5  -> match is_literal b (d + 4) with
+        | false -> unknown
+        | true  -> number_at b (d + 4) - 1
+      | 8  -> match is_literal b (d + 4) with
+        | false -> unknown
+        | true  -> number_at b (d + 4)
+      | _  -> unknown
+
+// What a value from outside of the loop, or an input at the first turn, has to be below.
+let demand : bytes -> u32 -> u32 -> bool :=
+  | b v limit -> place_of b v 0 0 |> demand_at b v limit
+
+let demand_at : bytes -> u32 -> u32 -> u32 -> bool :=
+  | b v limit k -> note b v limit 0 0 k
+
+let note : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> bool :=
+  | b v limit n times k -> (
+    let row   := row_of k;
+    let count := cells.load b demand_count;
+    match k with
+      | _ when k = most_demands -> false
+      | _ when k = count -> (
+        let _ := cells.store b row v;
+        let _ := cells.store4 b (row + 4) limit;
+        let _ := cells.store4 b (row + 8) (n + 65536 * times);
+        let _ := cells.store b demand_count (count + 1);
+        true
+      )
+      | _ when limit < cells.load4 b (row + 4) -> (
+        let _ := cells.store4 b (row + 4) limit;
+        true
+      )
+      | _                                      -> true
+  )
+
+let place_of : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b v off k -> match k with
+    | _ when k = cells.load b demand_count        -> k
+    | _ when misses (cells.load b (row_of k) = v) -> place_of b v off (k + 1)
+    | _ when cells.load4 b (row_of k + 8) = off   -> k
+    | _                                           -> place_of b v off (k + 1)
+
+// An index that is a multiple of i, and the same words for each i below n: the sum with
+// `base` is below the limit if that is below what so many times n leaves of it.
+let spans : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> bool :=
+  | b h p x base limit -> match is_outer b h base with
+    | false -> false
+    | true  -> (
+      match span b h p x 1 most_steps with
+        | open -> false
+        | up_to (n, times) -> match demand b n ((limit - 1) / times + 1) with
+          | false -> false
+          | true  -> place_of b base (n + 65536 * times) 0 |> note b base limit n times
+    )
+
+// What an index can reach: so many times a value from outside, or nobody knows.
+let reach := (
+  | open
+  | up_to (u32, u32)
+)
+
+let span : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> reach :=
+  | b h p x times left -> match told_value b h p x most_above with
+    | bound n -> up_to (n, times)
+    | free    -> match left with
+      | 0 -> open
+      | _ -> stand.definition b x |> span_product b h p times left
+
+let span_product : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> reach :=
+  | b h p times left d -> match is_cell b d 3 with
+    | false -> open
+    | true  -> match is_literal b (d + 4) with
+      | false -> open
+      | true  -> match number_at b (d + 4) with
+        | 0 -> open
+        | k when 65535 / times < k -> open
+        | k -> span b h p (cells.load b (d + 2)) (times * k) (left - 1)
+
+// Whether a value from outside bounds v, which then has to be below the limit itself.
+let is_told : bytes -> u32 -> u32 -> u32 -> u32 -> bool :=
+  | b h p v limit -> match told_value b h p v most_above with
+    | free    -> false
+    | bound y -> demand b y limit
+
+// A value from outside that v is not greater than, by a switch above block p.
+let told_bound := (
+  | free
+  | bound u32
+)
+
+let told_value : bytes -> u32 -> u32 -> u32 -> u32 -> told_bound :=
+  | b h p v left -> match left with
+    | 0            -> free
+    | _ when p = h -> free
+    | _ -> match told b p |> greater_one b h v with
+      | bound y -> bound y
+      | free    -> told_value b h (flow.parent b p) v (left - 1)
+
+let is_steady : bytes -> u32 -> u32 -> bool :=
+  | b h y -> match is_number b y with
+    | true  -> false
+    | false -> is_outer b h y
+
+// What a comparison says v is not greater than, if that comes from outside.
+let greater_one : bytes -> u32 -> u32 -> answer -> told_bound :=
+  | b h v it -> match it with
+    | silent -> free
+    | apart (x, y, _) -> match is_steady b h y with
+      | false -> free
+      | true  -> match x = v with
+        | true  -> bound y
+        | false -> free
+
+// What a switch says in a block that only one of its two ways leads to: that the first
+// value is so much below the second one, or more. That is 1 for `less`, and 0 where the
+// second one is not less.
+let answer := (
+  | silent
+  | apart (u32, u32, u32)
+)
+
+let told : bytes -> u32 -> answer :=
+  | b p -> (
+    let e := rings.first_way b p;
+    match e with
+      | 0 -> silent
+      | _ -> match rings.next_way b e with
+        | 0 -> rings.way_from b e |> flow.ending b |> says b p
+        | _ -> silent
+  )
+
+let says : bytes -> u32 -> u32 -> answer :=
+  | b p last -> match code.operation b last with
+    | 24 when cells.load b (last + 4) = 1 -> (
+      let d := cells.load b (last + 2) |> stand.definition b;
+      match cells.load4 b (last + 6) with
+        | 0 when is_cell b d 16 -> compares b d (cells.load b (last + 10) = p)
+        | _                     -> silent
+    )
+    | _                                   -> silent
+
+let compares : bytes -> u32 -> bool -> answer :=
+  | b d fails -> (
+    let x := cells.load b (d + 2);
+    let y := cells.load b (d + 4);
+    match fails with
+      | true  -> apart (y, x, 0)
+      | false -> apart (x, y, 1)
+  )
+
+// An input of the first block is below the limit if that holds at the first turn, and for
+// what each turn gives to the next one. The last turn could be the first, so nothing that
+// follows from this may ask for another input.
+let each_turn : bytes -> u32 -> u32 -> u32 -> u32 -> bool :=
+  | b h v limit left -> match cells.load b turning with
+    | 0 -> (
+      let _    := cells.store b turning 1;
+      let fits := rings.first_way b h |> over_ways b h v limit left;
+      let _    := cells.store b turning 0;
+      fits
+    )
+    | _ -> false
+
+// rings.record_edges finishes a block before starting another. Its edges
+// into h are consecutive in the incoming list, even when cases for other
+// targets intervene. Both walks below read all of them at the source.
+let next_source : bytes -> u32 -> u32 -> u32 :=
+  | b n e -> match rings.next_way b e with
+    | 0 -> 0
+    | k when rings.way_from b k = n -> next_source b n k
+    | k -> k
+
+let over_ways : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> bool :=
+  | b h v limit left e -> match e with
+    | 0 -> true
+    | _ -> (
+      let n := rings.way_from b e;
+      let (way, count) := flow.ending b n |> code.first_edge b;
+      match over_edges b h n v limit left way count with
+        | false -> false
+        | true  -> next_source b n e |> over_ways b h v limit left
+    )
+
+let over_edges : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> bool :=
+  | b h n v limit left way count -> match count with
+    | 0 -> true
+    | _ -> (
+      let (following, rest) := code.next_edge b way count;
+      let fits := match cells.load b way = h with
+        | false -> true
+        | true  -> handed b h n v limit left (handed_on b h way v);
+      match fits with
+        | false -> false
+        | true  -> over_edges b h n v limit left following rest
+    )
+
+let handed_on : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b h way v -> cells.load b (way + 4 + 2 * (v - flow.first_value b h))
+
+let handed : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> bool :=
+  | b h n v limit left x -> match is_inside b h n with
+    | true  -> match x = v with
+      | true  -> true
+      | false -> need b h n x limit left
+    | false -> demand b v limit
+
+// The greatest number that v can be in block n by numbers alone, or `unknown`. An input of
+// the first block has it if the first turn does not start above.
+let known : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b h n v left -> match left with
+    | _ when is_number b v  -> number_of b v
+    | _ when is_outer b h v -> unknown
+    | 0 -> unknown
+    | _ -> match told_number b h n v most_above with
+      | k when k < unknown    -> k
+      | _ when is_input b h v -> least_turn b h v (left - 1)
+      | _                     -> stand.definition b v |> known_result b h n (left - 1)
+
+let known_result : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b h n left d -> match d with
+    | _ when is_cell b d 1 -> (
+      let x := known b h n (cells.load b (d + 2)) left;
+      let y := known b h n (cells.load b (d + 4)) left;
+      match x with
+        | _ when unknown - y < x -> unknown
+        | _                      -> x + y
+    )
+    | _ when is_cell b d 3 -> (
+      let x := known b h n (cells.load b (d + 2)) left;
+      let y := known b h n (cells.load b (d + 4)) left;
+      product x y
+    )
+    | _                    -> natural b d
+
+let product : u32 -> u32 -> u32 :=
+  | x y -> match x with
+    | 0 -> 0
+    | _ when unknown / x < y -> unknown
+    | _                      -> x * y
+
+let told_number : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b h p v left -> match left with
+    | 0            -> unknown
+    | _ when p = h -> unknown
+    | _ ->
+      told_number b h (flow.parent b p) v (left - 1)
+        |> lesser (told b p |> number_told b v)
+
+// The greatest number that v can be by a comparison with a number. Nothing is less than 0, so
+// no run comes behind that, and nobody has to know.
+let number_told : bytes -> u32 -> answer -> u32 :=
+  | b v it -> match it with
+    | silent -> unknown
+    | apart (x, y, gap) -> match x = v with
+      | false -> unknown
+      | true  -> less_by gap (number_or_unknown b y)
+
+let number_or_unknown : bytes -> u32 -> u32 :=
+  | b y -> match is_number b y with
+    | true  -> number_of b y
+    | false -> unknown
+
+let less_by : u32 -> u32 -> u32 :=
+  | gap k -> match k with
+    | _ when k = unknown -> unknown
+    | _ when k < gap     -> unknown
+    | _                  -> k - gap
+
+let lesser : u32 -> u32 -> u32 :=
+  | x y -> match x < y with
+    | true  -> x
+    | false -> y
+
+let least_turn : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b h v left -> match cells.load b turning with
+    | 0 -> (
+      let _ := cells.store b turning 1;
+      let k := rings.first_way b h |> most_over b h v left 0;
+      let _ := cells.store b turning 0;
+      k
+    )
+    | _ -> unknown
+
+let most_over : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b h v left most e -> match e with
+    | 0 -> most
+    | _ -> (
+      let n := rings.way_from b e;
+      let k := match is_inside b h n with
+        | false -> most
+        | true  -> (
+          let (way, count) := flow.ending b n |> code.first_edge b;
+          most_handed b h n v left most way count
+        );
+      next_source b n e |> most_over b h v left k
+    )
+
+let most_handed : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b h n v left most way count -> match count with
+    | 0 -> most
+    | _ -> (
+      let (following, rest) := code.next_edge b way count;
+      let k := match cells.load b way = h with
+        | false -> most
+        | true  -> match handed_on b h way v with
+          | x when x = v -> most
+          | x            -> known b h n x left |> greater most;
+      most_handed b h n v left k following rest
+    )
+
+let greater : u32 -> u32 -> u32 :=
+  | x y -> match x < y with
+    | true  -> y
+    | false -> x
