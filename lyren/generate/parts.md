@@ -52,6 +52,16 @@ The first number is the one of the function among the declarations.
   [late.lyr](late.lyr).
 - **More than eight drops** in one place are one sum of calls, which takes one name.
 
+## Names of a step
+
+C0 counts every name that a `let` binds, `_` as well. So a call whose value has no second
+word takes the third one in a group of its own:
+`let (v3, v4) := (let (x, y, z) := lr_f m v1; (x, y));`. Where the further words come
+late, the group ends with `(x, y + keep_second m x z)` instead, so the second word comes
+late in kept word 0. A match, a part and an `attempt` bind all three, as does an `&&` or
+`||` whose right side holds another. An operation of the runtime and a check that stands
+where it is used end no group and give a pair.
+
 ## What still ends with a limit
 
 A single expression has to fit a function: each step in it that can fail opens a group for
