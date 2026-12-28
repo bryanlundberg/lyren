@@ -83,7 +83,9 @@ The allocator is quick. It gives each value one spot, and no code moves it to an
 2. [wishes.lyr](wishes.lyr) finds the values that live across a call, and for
    each value a spot that would save a move. A value wishes the register that
    it arrives in or is passed in. An input of a block and the operand on the
-   edge wish each other's spot. The first walk records where to resume after
+   edge wish each other's spot. On processors whose operations change their
+   first operand, a value passes its wish back to an operand whose spot it can
+   inherit without a copy. The first walk records where to resume after
    the first `call`, `call_ref`, `spawn` or `join` in each block and the range
    of results it makes. The second walk starts there. A read of a value
    defined before the latest call crosses that call. The results of the

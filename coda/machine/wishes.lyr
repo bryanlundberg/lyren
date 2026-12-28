@@ -1,7 +1,7 @@
 // What each value asks for before the spots are chosen: whether it needs a
 // spot at all, whether it lives across a call, and which spot would save a
 // move.
-let env.core.bool.(false, true)
+let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
 let env.s0.mem.(bytes, get, put)
 let env.package.graph.places
@@ -71,15 +71,79 @@ let raise : bytes -> u32 -> trait -> u32 :=
 
 let {pub} function : bytes -> u32 -> u32 -> u32 :=
   | b at reached -> (
-    let _    := cells.load b places.value_count |> tables.forget b;
-    let _    := cells.store b tables.calls 0;
-    let list := code.inputs b at;
-    let _    := arrivals b 0 (cells.load b list) passing.nothing;
-    let _    := look b reached 0;
+    let count := cells.load b places.value_count;
+    let _     := tables.forget b count;
+    let _     := cells.store b tables.calls 0;
+    let list  := code.inputs b at;
+    let _     := arrivals b 0 (cells.load b list) passing.nothing;
+    let _     := look b reached 0;
+    let _     := match bank.changes_first with
+      | true  -> carry_wishes b count
+      | false -> 0;
     match cells.load b tables.calls with
       | 0 -> 0
       | _ -> cross b reached 0
   )
+
+// On processors whose operations overwrite their first operand, pass a value's
+// wish back to an operand whose spot it can inherit without a copy.
+let carry_wishes : bytes -> u32 -> u32 :=
+  | b left -> match left with
+    | 0 -> 0
+    | _ -> (
+      let v  := left - 1;
+      let to := cells.load b (tables.wishes + 2 * v);
+      let _  := match to with
+        | 0 -> 0
+        | _ -> carry_one b v to;
+      carry_wishes b v
+    )
+
+let carry_one : bytes -> u32 -> u32 -> u32 :=
+  | b v to -> match constants.definition b v with
+    | 0  -> 0
+    | at -> match code.form b at with
+      | words.pair      -> carry_pair  b v at to
+      | words.on_floats -> carry_float b v at to
+      | _               -> 0
+
+let carry_pair : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b v at to -> match code.operation b at |> words.arithmetic_of with
+    | words.add -> carry_both b v at to
+    | words.mul -> carry_both b v at to
+    | words.and -> carry_both b v at to
+    | words.or  -> carry_both b v at to
+    | words.xor -> carry_both b v at to
+    | words.sub -> carry_operand b v (cells.load b (at + 2)) to
+    | _         -> 0
+
+let carry_float : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b v at to -> match code.operation b at |> words.floating_of with
+    | words.fadd -> carry_both b v at to
+    | words.fmul -> carry_both b v at to
+    | words.fsub -> carry_operand b v (cells.load b (at + 2)) to
+    | words.fdiv -> carry_operand b v (cells.load b (at + 2)) to
+    | _          -> 0
+
+let carry_both : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b v at to -> (
+    let _ := carry_operand b v (cells.load b (at + 2)) to;
+    carry_operand b v (cells.load b (at + 4)) to
+  )
+
+let carry_operand : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b v x to -> match constants.is_known b x with
+    | true  -> 0
+    | false -> match marks.kind b x = marks.kind b v with
+      | false -> 0
+      | true  -> match is_ready to x with
+        | true  -> wish b x to
+        | false -> 0
+
+let is_ready : u32 -> u32 -> bool :=
+  | to x -> match to < 256 with
+    | true  -> true
+    | false -> to - 256 < x
 
 // A wish is a spot, or a value plus 256 whose spot would do. The first one
 // counts.
