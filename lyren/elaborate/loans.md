@@ -372,6 +372,9 @@ These uses are `unsupported region`, and never accepted.
   `with_handle : handle -> (ref handle -> b) -> b`. The spec refuses it. A type
   parameter of the function around cannot name the region of that loan, so a function
   may hand such a callback on, and the call that says what it stands for is judged.
+  Where such a function is a value and not the head of a call, as in `(id with_handle)`,
+  a field or an argument, only the type of that use goes on. So there the type parameter
+  has to stand for a type without loans and functions, see [loanless.lyr](loanless.lyr).
 - How long a temporary that owns something lives once the call that borrowed
   it has ended, as in `size (view (handle 1))`. A match on such a loan and
   a pattern that looks through one are uses too, as in `match view (handle 1) with`. A

@@ -167,3 +167,47 @@ let hand_notes : bytes -> u32 -> u32 -> u32 -> u32 :=
       unclear_region e reason_bound_type at
     | _ when opposite (keeps_sent e noted ty)    -> unsupported e missing_effect_set at
     | _                                          -> 0
+
+// A direct call looks up the declared type of its head to see which loans a callback may
+// give back, see through_input. For lend : (ref t -> a) -> a the parameter a holds no
+// loan of the callback's own region. A use of lend as a value has no such call: what
+// takes it knows only the type of this use, which names no region there. So this use
+// asks for a type without loans. declared and used are the same type before and in it.
+let value_callbacks : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | e declared used at -> (
+    let t := resolve e declared;
+    let u := resolve e used;
+    match true with
+      | _ when elaborate_failed e -> 0
+      | _ when opposite (type_kind e t = type_arrow) -> 0
+      | _ when opposite (type_kind e u = type_arrow) -> 0
+      | _ when opposite (elaborate_step e at)        -> 0
+      | _ -> (
+        let _ := ask_callback e (type_first e t) (type_first e u) false at;
+        value_callbacks e (type_second e t) (type_second e u) at
+      )
+  )
+
+// lends tells whether an earlier input of this callback is a loan without a region.
+let ask_callback : bytes -> u32 -> u32 -> bool -> u32 -> u32 :=
+  | e declared used lends at -> (
+    let t           := resolve e declared;
+    let u           := resolve e used;
+    let both_arrows := match type_kind e t = type_arrow with
+      | true  -> type_kind e u = type_arrow
+      | false -> false;
+    match both_arrows with
+      | true  -> (
+        let into := marks_of e (type_first e t) mark_loan;
+        let here := match lends with
+          | true  -> true
+          | false -> mask_has into mark_loan;
+        ask_callback e (type_second e t) (type_second e u) here at
+      )
+      | false -> match true with
+        | _ when opposite lends -> 0
+        | _ when marks_of e t mark_loan % mark_region = 0 -> 0
+        | _ when asks_free e u      -> 0
+        | _ when elaborate_failed e -> 0
+        | _                         -> unclear_region e reason_free_type at
+  )
