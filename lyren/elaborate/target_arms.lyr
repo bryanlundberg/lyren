@@ -1,0 +1,94 @@
+// A function of another language for several targets, chapter 35: a match over
+// env.target.name whose arms name one target each and have foreign (...) as their body.
+// The build knows its target, so it takes one arm, but the checker reads all of them.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes)
+
+let check_target_arms : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b e index value ty -> (
+    let first := first_arm b value;
+    match all_foreign b e first with
+      | true  -> check_each_arm b e index first first ty
+      | false -> meaningless e (node_start b (foreign_among b e first))
+  )
+
+// The linker finds the function of each arm, so none has a value of the program. foreign
+// is the body of a declaration only if this holds.
+let all_foreign : bytes -> bytes -> u32 -> bool :=
+  | b e arm -> match arm with
+    | 0 -> true
+    | _ when foreign_body b e (arm_value b arm) -> all_foreign b e (next_sibling b arm)
+    | _                                         -> false
+
+let check_each_arm : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b e index first arm ty -> match arm with
+    | 0 -> 0
+    | _ when elaborate_failed e -> 0
+    | _ when opposite (elaborate_step e (node_start b arm)) -> 0
+    | _ -> (
+      let _ := check_target_arm b e index first arm ty;
+      check_each_arm b e index first (next_sibling b arm) ty
+    )
+
+// One text without a guard selects an arm, and no earlier arm has the same.
+let check_target_arm : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b e index first arm ty -> (
+    let patterns := first_child b arm;
+    let selected := arm_target b arm;
+    let slot     := next_sibling b patterns;
+    let second   := next_sibling b (first_child b patterns);
+    match true with
+      | _ when 0 < second -> reject_rule e rule_type (node_start b second)
+      | _ when opposite (node_kind b selected = tree_text) ->
+        reject_rule e rule_type (node_start b selected)
+      | _ when opposite (quoted b e selected)    -> 0
+      | _ when names_target b first arm selected ->
+        reject_because e reason_unreached 0 rule_coverage (node_start b arm)
+      | _ when node_kind b slot = tree_guard     ->
+        reject_rule e rule_stage (node_start b slot)
+      | _ when opposite (slot = arm_value b arm) ->
+        unsupported e missing_type_form (node_start b slot)
+      | _ -> check_foreign b e index slot selected ty
+  )
+
+let arm_target : bytes -> u32 -> u32 :=
+  | b arm -> unwrapped b (first_child b (first_child b arm))
+
+// Whether an arm before last has this text.
+let names_target : bytes -> u32 -> u32 -> u32 -> bool :=
+  | b arm last selected -> match arm = last with
+    | true  -> false
+    | false -> (
+      let earlier := arm_target b arm;
+      let start   := binding_start b earlier;
+      match same_binding_text b earlier selected start (binding_start b selected) with
+        | true  -> true
+        | false -> names_target b (next_sibling b arm) last selected
+    )
+
+// The environment of C in the metadata has to be the one of the target that the arm
+// names. The two have names of their own, and a target without a C profile has none.
+let check_environment : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b e selected target -> match true with
+    | _ when selected = 0                 -> 0
+    | _ when opposite (quoted b e target) -> 0
+    | _ when suits_target b selected target -> 0
+    | _ -> reject_rule e rule_type (node_start b target)
+
+let suits_target : bytes -> u32 -> u32 -> bool :=
+  | b selected target -> match true with
+    | _ when denotes b selected "x64_linux" -> denotes b target "x86_64-linux-none"
+    | _ when denotes b selected "thumbv7m_board" -> denotes b target "thumbv7m-none-eabi"
+    | _ -> false
+
+// How the arms of an earlier declaration bind a symbol, see bound_way.
+let bound_arms : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b e arm own -> match arm with
+    | 0 -> binds_nothing
+    | _ -> (
+      let way := bound_alone b e (arm_value b arm) own;
+      match way = binds_nothing with
+        | true  -> bound_arms b e (next_sibling b arm) own
+        | false -> way
+    )

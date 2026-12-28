@@ -223,7 +223,8 @@ proofs of a unit and gives it the verdict `internal` if they are in doubt.
    subject and that each is reachable.
 6. [external.lyr](external.lyr) checks an external binding's metadata
    record, and [pairs.lyr](pairs.lyr) the import against the export of a
-   symbol.
+   symbol. [target_arms.lyr](target_arms.lyr) checks a foreign function with an
+   [arm for each target](bindings.md#arms-for-targets).
 7. [bounds.lyr](bounds.lyr) checks what an array may hold and that an index is
    below the length, by its type or by a proof. It decides what becomes of a place
    without a proof.

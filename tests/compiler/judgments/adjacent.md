@@ -310,6 +310,7 @@ The programs beside the scenarios of the [replay](README.md).
 | [vector_below](cases/vector_below.lyr) | taken | An index of -2 ** 64 ends the read with `bounds`. Before: its lowest 64 bits, which are zero, read the first element. |
 | [captured_told](cases/captured_told.lyr) | sum_failed | An attempt around two options gives `(option bool \| option u16)`. The 2 shows which one it is, so the run gives `err (inr (some 2))`. |
 | [captured_alike](cases/captured_alike.lyr) | captured_told | `none` shows neither. The run is unsupported and does not take the first one. |
+| [target_name](cases/target_name.lyr) | kind_delayed | `env.target.name` has no value outside the [arms for targets](../../../lyren/elaborate/bindings.md#arms-for-targets): unsupported. |
 
 The cases of `nat` and `int` have [a page of their own](integers.md), and so do
 those of [atomic cells](atomics.md) and of

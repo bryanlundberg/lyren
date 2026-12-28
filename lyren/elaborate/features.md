@@ -18,7 +18,8 @@ let main :=
 
 - `cpu.find f` and `env.target.find f` have the type `option (has f)`. They have no
   effect. `env.target.find` needs no import, and `let env.target` gives it as
-  `target.find`.
+  `target.find`. The same holds for `env.target.name`, which only
+  [arms for targets](bindings.md#arms-for-targets) read.
 - Nothing else makes a `has f`, so a call of `wide` stands behind a test. A number in its
   place is a type error. The evidence copies, and a record, a cell or a function may keep
   it.

@@ -424,6 +424,7 @@ Each case changes one thing next to a row or another case.
 | [foreign_unused](cases/foreign_unused.lyr) | foreign_call | A unit may declare a foreign function that its run never calls. |
 | [foreign_main](cases/foreign_main.lyr) | foreign_unused | A foreign `main` has no body to run: `unsupported 4`. |
 | [foreign_stage](cases/foreign_stage.lyr) | foreign_call | A build runs no foreign code: `comptime unsupported 2`, and `main` never runs. |
+| [foreign_arms](cases/foreign_arms.lyr) | foreign_call | `twice` has `foreign` in an [arm for a target](../../../lyren/elaborate/bindings.md#arms-for-targets): `unsupported 2` at the call too. |
 | [ptr_live_input](cases/ptr_live_input.lyr) | sequence_complete | The pointer is read while the input `n` lives. |
 | [ptr_ended_input](cases/ptr_ended_input.lyr) | ptr_live_input | `n` ends with the call, and the read stops: `invalid 8`. |
 | [ptr_new_input](cases/ptr_new_input.lyr) | ptr_ended_input | A later place does not revive the pointer, though it holds the same number: `invalid 8`. |

@@ -94,9 +94,46 @@ alone: nothing lowers a callback to C yet, and no program [calls](#calls) one.
 Anywhere but as the whole body of a declaration `foreign` names nothing, a scope
 error, unless the unit declares that name itself.
 
-[ABI.CALL](../.x/tests/abi/calls/foreign.lyr) shows each rule. A match with a
-`foreign` body in an arm is unsupported: the checker does not read `env.target.name`
-yet, which [ABI.EDGE](../.x/tests/abi/boundaries/signatures.lyr) keeps pending.
+[ABI.CALL](../.x/tests/abi/calls/foreign.lyr) shows each rule.
+
+### Arms for targets
+
+A function that several targets have is a match over `env.target.name`, with `foreign`
+as the body of each arm, see
+[chapter 35](../.x/spec/35-abi.md#foreign-target-arms-and-callback-loans):
+
+```lyren
+let send : u32 -> u32 := match env.target.name with
+  | "x64_linux" ->
+    foreign (
+      symbol     := "ly_send",
+      target     := "x86_64-linux-none",
+      convention := "sysv64",
+      failure    := "infallible",
+    )
+  | "thumbv7m_board" ->
+    foreign (
+      symbol     := "ly_send",
+      target     := "thumbv7m-none-eabi",
+      convention := "aapcs32-base",
+      failure    := "infallible",
+    )
+```
+
+[target_arms.lyr](target_arms.lyr) checks every arm by the rules above, whatever the
+build selects, since the checker knows no target. An arm names its target as one text.
+Another pattern is a type error and a target that an earlier arm has a coverage error at
+the arm. A guard is a stage error, as the build has no value of a run. The arms need not
+cover all targets.
+
+An arm names a target by its [name](../.x/spec/35-abi.md#names-of-targets) and `foreign`
+an environment of C. `x64_linux` has `x86_64-linux-none` and `thumbv7m_board` has
+`thumbv7m-none-eabi`. Any other pair is a type error at the `target` field, also for a
+target such as `aarch64_macos`, for which the chapter has no C profile yet.
+
+If one arm has another body, or if the match is over another value, `foreign` is a scope
+error there. `env.target.name` is unsupported in any other place.
+[ABI.EDGE](../.x/tests/abi/boundaries/targets.lyr) shows these rules.
 
 ## Calls
 
@@ -104,7 +141,9 @@ The [evaluator](../interpret/README.md#outcomes) and the
 [generator](../generate/README.md) run no foreign code. Each stops with `unsupported`
 where a program names a foreign function, also behind an alias or in an argument. A
 program that only declares one runs, and an export changes nothing.
-`foreign_argument` of [tree.lyr](tree.lyr) finds the body for both.
+`foreign_head` of [tree.lyr](tree.lyr) finds the body for both, also in the arms for
+targets. So no call needs the target of the build yet, and a call for a target that no
+arm names is `unsupported` as any other one.
 
 A signature that names `unsafe` leaves the assumptions about the foreign code to the
 caller, as `ptr.read` does. The caller names the effect or takes the obligation with
