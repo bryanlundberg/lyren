@@ -249,14 +249,18 @@ let go_to : bytes -> u32 -> u32 :=
 // Do what record i says. Return the record behind it.
 let step : bytes -> u32 -> image.record -> u32 :=
   | b i r -> match r with
-    | image.number n -> match n with
-      | _ when runtime.moves_frame b (i + 1) -> frame_ends b i n
-      | 1 when image.code_at b (i + 1) = 16  -> bytes_left b i
-      | 3   -> match runtime.word_place b i with
+    | image.number n -> match image.code_at b (i + 1) with
+      | 14 -> match runtime.routine_at (image.operand b (i + 1)) with
+        | runtime.move       -> frame_ends b i n
+        | runtime.store_slot -> slot_pair b i n runtime.store_slot
+        | runtime.load_slot  -> slot_pair b i n runtime.load_slot
+        | _                  -> literal b i n
+      | 16 when n = 1  -> bytes_left b i
+      | _ when n = 3   -> match runtime.word_place b i with
         | runtime.behind k -> word_index b k
         | runtime.nowhere  -> literal b i n
-      | 177 -> digits_from b i
-      | _   -> literal b i n
+      | _ when n = 177 -> digits_from b i
+      | _              -> literal b i n
     | image.drop     -> values.pop b |> one b i
     | image.copy     -> (
       let v := values.pop b;
@@ -318,6 +322,22 @@ let step : bytes -> u32 -> image.record -> u32 :=
       i + 1
     )
     | image.halt   -> refuse b
+
+// Only a join at the call can supply a different offset. Otherwise the
+// push and pop cancel. Report a bad slot at the call as before.
+let slot_pair : bytes -> u32 -> u32 -> runtime.routine -> u32 :=
+  | b i n routine -> match joins.start_at b (i + 1) with
+    | joins.join _ -> literal b i n
+    | joins.plain  -> (
+      let _    := values.count_offset b;
+      let _    := cells.store4 b room.here (i + 1);
+      let _    := run b (1 + runtime.records_of routine);
+      let slot := n - runtime.first_slot;
+      let _    := match routine with
+        | runtime.store_slot -> values.pop b |> values.set_slot b slot
+        | _                  -> values.in_slot b slot |> values.push b;
+      i + 2
+    )
 
 let literal : bytes -> u32 -> u32 -> u32 :=
   | b i n -> values.literal b n |> values.push b |> one b i

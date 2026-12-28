@@ -256,7 +256,9 @@ of the segment counts. [`waiting`](../tests/compiler/coda/lift/programs/waiting.
 needs callers both above and below the function that returns.
 [Joins](../coda/lift/joins.lyr) keep only the prefix of frame slots
 shared by all incoming ways. The [edits to arms](../tests/compiler/coda/lift/)
-check for old values after a reset, a gap and a join.
+check for old values after a reset, a gap and a join. The [walk](../coda/lift/body.lyr)
+uses a literal offset directly unless a branch can reach the slot call
+without passing through the literal.
 The [constant search](../coda/lift/wire.lyr) uses an odd increment per
 key. [Four colliding words](../tests/compiler/coda/lift/programs/collisions.lyr)
 exercise the wrap from the last slot to the first and repeated lookups.

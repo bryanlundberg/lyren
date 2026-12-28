@@ -107,6 +107,14 @@ leaving the second one empty at 288. In `slot_join_gap` only the arm
 with `half` writes the second slot. The joined value goes to the third
 one, so the read at 298 must fail even after the prefix grows again.
 
+In `slot_store_join`, exchanging the two copies of `half` at 291 leaves
+two words for the store at 296. The other way supplies 3 and 36. The
+offset now comes from a block input. In `slot_load_join` the product
+at 291 meets the offset 36 at the read at 298. Both calls must refuse
+the input even though the preceding literal names a valid slot.
+In `slot_store_odd` the offset is always 33. Blame the store at 296,
+one record after the literal.
+
 In `turns` the test at 280 leaves one word. In `empty_unless` the drop
 at 281 takes it, so a second test at 282 has no condition. In `short_call`
 the call at 281 needs two words even while the result of `count` is

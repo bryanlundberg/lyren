@@ -104,6 +104,13 @@ one way. Keep the shorter length and compare the slots inside it, where
 two constants can still have the same word under different numbers.
 Opening the join restores that length along with the saved slots.
 
+When a literal gives the offset for the very next slot read or write,
+the [walk](body.lyr) can use it directly. The literal still takes a
+value and one word of stack space for the limit checks. Charge the same
+segment for both records and the work of the routine. If a branch leads
+to the call itself, open the join first. Another way may supply a
+different offset, even when the literal just before the call is valid.
+
 | In the image | In the module |
 | --- | --- |
 | A slot of a frame, a word on the stack | The value itself, without any instruction |
