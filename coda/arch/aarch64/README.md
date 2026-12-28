@@ -54,6 +54,22 @@ stands in the same block. The factor can be 2, 4 or 8, also as a shift, and the 
 the width of the product. [scales.lyr](scales.lyr) finds these sums behind zeros.lyr, so
 an index of 32 bits in an address of 64 needs no instruction of its own.
 
+The [generator](../../../lyren/generate/lowering.md) adds 2^31 to both sides of
+a signed comparison of 32 bits so S0 can compare them as unsigned words. This
+flips only the sign bit. When one side is a literal, [scales.lyr](scales.lyr)
+undoes the flip on that literal and compares the other word directly with it
+using signed order. The sum must be in this block with no other reader, and
+the recovered literal must fit in 12 unsigned bits. The
+[tests](../../../tests/compiler/coda/graph/modules/compared.json) include a
+sum that an edge still needs and a comparison on 64 bits. Both keep the sum.
+
+For [#3829](https://github.com/ubugeeei-prod/lyren/issues/3829), build
+`lyr build --dialect full .x/bench/awfy/bounce.lyr --out .work/bounce` after
+`./x boot` on each revision. In `otool -tvV .work/bounce` the tests of position
+now compare with 500 and 0 directly. On an M2 Max against `ac8e465f8`, nine
+alternating pairs after a warm-up under `/usr/bin/time -l` gave median retired
+instruction counts of 755.54 and 644.11 million. Both printed `Bounce 1500`.
+
 ## Floats and vectors
 
 A [float](../../graph/floats.md) and a [vector](../../graph/vectors.md) live in v registers,

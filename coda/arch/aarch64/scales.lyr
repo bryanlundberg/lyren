@@ -10,6 +10,9 @@
 //
 // The type of an operation is 0 or 1, and two times k comes on top of that. No operand
 // of such a sum is a literal, so only operations.lyr asks for its type.
+//
+// The same count of readers lets a signed comparison take the place of a sum
+// and an unsigned comparison, see compare below.
 let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
 let env.s0.mem.(bytes, put)
@@ -30,8 +33,8 @@ let env.package.machine.constants
 let reads : u32 -> u32 :=
   | v -> tables.wishes + 2 * v
 
-// Change the sums of a function that has one for `asks`. The definitions of literals
-// and products are known, see zeros.lyr.
+// Change the sums of a function that has one for `asks`. The definitions of literals,
+// sums and products are known, see zeros.lyr.
 let {pub} function : bytes -> u32 -> u32 :=
   | b reached -> (
     let count := cells.load b places.value_count;
@@ -112,7 +115,11 @@ let sums : bytes -> u32 -> u32 -> u32 -> u32 :=
         let _ := sum b start at;
         sums b start (at + 6) stop
       )
-      | _ -> sums b start (code.after b at) stop
+      | 16 when code.type b at = 0 -> (
+        let _ := compare b start at;
+        sums b start (at + 6) stop
+      )
+      | _                          -> sums b start (code.after b at) stop
 
 let sum : bytes -> u32 -> u32 -> u32 :=
   | b start at -> match own b start at (at + 4) with
@@ -133,10 +140,12 @@ let own : bytes -> u32 -> u32 -> u32 -> u32 :=
       | _                                       -> shift b at place
   )
 
-// Whether a sum has a product that it could take, as 0 or another number.
+// Whether a sum could lose a product or the addition of the sign bit.
 let {pub} asks : bytes -> u32 -> u32 :=
-  | b at -> match shift b at (at + 4) with
-    | 0 -> shift b at (at + 2)
+  | b at -> match bias b at with
+    | 0 -> match shift b at (at + 4) with
+      | 0 -> shift b at (at + 2)
+      | k -> k
     | k -> k
 
 // The k of a product that is the operand at a place, or 0. The other operand is no
@@ -194,3 +203,44 @@ let scale : bytes -> u32 -> u32 -> u32 -> u32 :=
     let _    := cells.load b y |> cells.store b (at + 4);
     put (b, at + 1, code.type b at + 2 * k)
   )
+
+// Adding the sign bit modulo 2^32 flips just that bit. So the unsigned order
+// of x + 2^31 and k + 2^31 is the signed order of x and k, in either direction.
+// The generator uses this for signed comparisons in S0.
+let sign_bit := 2147483648
+
+// The place of x in an i32 sum with the sign bit, or 0.
+let bias : bytes -> u32 -> u32 :=
+  | b at -> match cells.load b at with
+    | 1 -> match literal_of b at with
+      | 0     -> 0
+      | place -> match cells.load b place |> constants.low b with
+        | sign when sign = sign_bit -> 2 * at + 6 - place
+        | _                         -> 0
+    | _ -> 0
+
+// Turn lt_u (16) into lt_s (17) with a 12-bit immediate. The sum and
+// an i32 literal both take three cells and define one word. Reuse the sum for k
+// only when this comparison is its only reader. The old literals can be shared.
+let compare : bytes -> u32 -> u32 -> u32 :=
+  | b start at -> match literal_of b at with
+    | 0     -> 0
+    | place -> (
+      let k    := constants.low b (cells.load b place) - sign_bit;
+      let side := 2 * at + 6 - place;
+      let v    := cells.load b side;
+      let from := constants.definition b v;
+      match k with
+        | _ when 4095 < k     -> 0
+        | _ when from < start -> 0
+        | _ when cells.load b (reads v) = 1 -> match bias b from with
+          | 0 -> 0
+          | x -> (
+            let _ := cells.load b x |> cells.store b side;
+            let _ := cells.store b place v;
+            let _ := cells.store b from  0;
+            let _ := cells.store4 b (from + 2) k;
+            cells.store b at 17
+          )
+        | _                                 -> 0
+    )
