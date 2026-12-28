@@ -589,6 +589,8 @@ A step is a measure of work. An evaluation takes one, and so does each of these:
   inputs that a partial application or a clause value looks through
 - an arm that does not match, a clause that a call selects, three inputs that it
   names, or an input that a partial application kept
+- a call in a [batched countdown](calls.md#counting-down-in-one-frame) or an
+  edge followed to another clause while searching for the cycle
 - an argument or an input of a function type that the search for a
   [type letter](#ownership-at-run-time) reads
 - a source byte that a capture check scans, or a node that the lending walk visits

@@ -148,6 +148,7 @@ Each case changes one thing next to a row or another case.
 | [tail_values](cases/tail_values.lyr) | tail_loop | So do 100 clause values and partial applications that call each other in last position. |
 | [tail_owner](cases/tail_owner.lyr) | tail_loop | A frame that owns a handle stays until the call in last position ends, and drops it then: `drops use,hold`. |
 | [tail_spin](cases/tail_spin.lyr) | tail_loop | A zero stride reaches the step limit in one frame. |
+| [tail_limit](cases/tail_limit.lyr) | tail_spin | Batching a countdown from the largest `u32` reaches the step limit without wrapping the step count. |
 | [depth_calls](cases/depth_calls.lyr) | depth_within | Calls that each add to the value of the next one end with `limit 7`, where they used to run out of the evaluator's frames and print nothing. |
 | [depth_mutual](cases/depth_mutual.lyr) | depth_calls | Two functions with `/ diverge` take turns on the same input and reach `limit 7` with additions waiting. |
 | [depth_sum](cases/depth_sum.lyr) | depth_calls | With `/ diverge`, 40 calls fit and give 39. |

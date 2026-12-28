@@ -85,10 +85,10 @@ runs in a frame of its own, one level deeper.
 ## Counting down in one frame
 
 Reusing the frame still leaves a step for every expression and a fresh
-value for every subtraction. After 1,024 transfers, enough to visit every
-declaration in a cycle, the evaluator looks for complete rounds it can
-run together. It uses the bindings and numbers already found by ordinary
-evaluation. Each clause must take one number and match it against zero,
+value for every subtraction. Every 1,024 transfers, the evaluator looks
+for complete rounds it can run together. It checks each node of the cycle
+for the bindings and numbers found by ordinary evaluation. Each clause
+must take one number and match it against zero,
 then call a declaration with that number minus a positive `u32` literal
 in the unguarded fallback arm.
 
