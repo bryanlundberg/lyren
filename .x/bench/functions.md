@@ -103,3 +103,43 @@ copies the edges that it added. That leaves 37,342 expressions.
 
 The edges of each use still count, since the limit on them and the depth of a use decide
 what is refused. Leaving them out would be faster and would accept more.
+
+## Reading the call marks of `next_generate` · 2026-12-28
+
+When a function changes, the generator may have to lower its callers again. It
+used to search each row of call marks for a stale read, even when nothing had
+changed. [passes.lyr](../../lyren/generate/passes.lyr) now keeps one byte per
+reader in a gap in the arena. It clears the byte before lowering the function,
+so a change during that pass can mark the same reader again.
+
+Reachability, pauses and drafts still need to know which functions a reader called.
+[recursion.lyr](../../lyren/generate/recursion.lyr) skips four marks at a time only
+when all four are zero. It leaves the last one to three bytes to the usual tests.
+
+Callgrind 3.19, x86-64 Linux in Docker on an Apple M5 Max, `9a397f2a4` with and
+without this change. The first seven inputs are the bytes that `lyr build` sent to
+the [generator](../../lyren/generate/README.md) for each file, with request `P` and
+the default 256 MiB. Each pair ran three times in turn. All three counts agreed
+for each version. The status and both output streams matched, including the
+refusal of hello. The host was busy, so the table gives only instruction counts.
+
+| Input | Request SHA-256 | Instructions | Change |
+| --- | --- | ---: | ---: |
+| [JSON numbers](../../tests/next/encoding/json/numbers.lyr) | `7d3ad6cd36c0` | 198,904,685 → 188,523,007 | −5.22 % |
+| [havlak](awfy/havlak.lyr) | `e9c2f0254263` | 58,870,905 → 57,174,521 | −2.88 % |
+| [groups](../../tests/next/hash_maps/groups.lyr) | `a0f3dff2ded5` | 55,142,081 → 53,964,815 | −2.13 % |
+| [map](../../tests/next/map/few.lyr) | `ad8a7735d783` | 60,855,650 → 60,657,930 | −0.32 % |
+| [walks](../../tests/next/heaps/walks.lyr) | `684f391ae644` | 12,576,541 → 12,491,375 | −0.68 % |
+| [mandelbrot](awfy/mandelbrot.lyr) | `4565ef28d7fa` | 1,520,587 → 1,521,091 | +0.033 % |
+| [hello, refused](../../tests/next/hello.lyr) | `2661c678bf87` | 355,786 → 355,722 | −0.018 % |
+| main returning 42 | `ddf6fb15be30` | 261,054 → 261,101 | +0.018 % |
+| Tree with 256 declarations | `98a87246a0df` | 13,993,148 → 10,624,021 | −24.08 % |
+| Tree with 1,024 declarations | `031147e20730` | 104,374,194 → 48,825,995 | −53.22 % |
+
+The small control used `P` with 16 MiB for `let main := | () -> 42`. The last
+two rows used `G` on a tree of functions of type `u32 -> u32`, numbered from
+zero. The last declaration in each count is `main`, which logs the result of
+`f0 4`. Function `i` calls its children `2i + 1` and `2i + 2`, passing the result
+of the second to the first. A single child gets the input directly. A leaf adds
+its number to the input. This keeps every declaration reachable with only one or
+two calls in each internal row.

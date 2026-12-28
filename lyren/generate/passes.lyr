@@ -19,42 +19,47 @@
 // begin early change only between two runs, see taken.lyr. Pauses are known after the
 // passes, see settle_pauses. A limit that was met ends the run.
 //
-// A read is a bit beside those of the calls, see call_mark. The next one says that what
-// was read is no longer true, or was read before it was known.
+// A read is a bit beside those of the calls, see call_mark. A change to any of
+// them makes the whole reader stale until its next pass.
 let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
 let env.s0.mem.(bytes, get, put)
 
-let called_read  := 8
+let called_read := 8
 
-let called_stale := 16
+// The initial tables kept by taken.lyr include these bytes, so a new run starts
+// with no stale readers. Clear each byte before its pass can mark it again.
+let generate_stale     := 6272
+
+let generate_stale_end := generate_stale + generate_declaration_limit
 
 // The function that is being lowered asks what is known of index. It repeats itself
 // where it calls itself, see settle.
 let note_read : bytes -> u32 -> u32 :=
   | g index -> match load_word g 92 with
     | 0 -> 0
-    | _ when load_word g 92 = index + 1 -> 0
-    | _ -> match being_lowered g index with
-      | true  -> mark_stale g (load_word g 92 - 1) index
-      | false -> mark_read  g (load_word g 92 - 1) index
+    | n when n = index + 1 -> 0
+    | n -> match being_lowered g index with
+      | true  -> mark_stale g (n - 1)
+      | false -> add_mark g (n - 1) index called_read
 
-let mark_read : bytes -> u32 -> u32 -> u32 :=
-  | g reader index -> add_mark g (call_mark reader index) called_read
+let mark_stale : bytes -> u32 -> u32 :=
+  | g reader -> put (g, generate_stale + reader, 1)
 
-let mark_stale : bytes -> u32 -> u32 -> u32 :=
-  | g reader index -> add_mark g (call_mark reader index) called_stale
-
-let add_mark : bytes -> u32 -> u32 -> u32 :=
-  | g mark bit -> match mask_has (get (g, mark)) bit with
-    | true  -> 0
-    | false -> put (g, mark, get (g, mark) + bit)
+let add_mark : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | g reader index bit -> (
+    let mark := call_mark reader index;
+    let bits := get (g, mark);
+    match mask_has bits bit with
+      | true  -> 0
+      | false -> put (g, mark, bits + bit)
+  )
 
 // What index read is read anew.
 let forget_reads : bytes -> u32 -> u32 -> u32 :=
-  | g reader index -> match index < declared_count g with
-    | false -> 0
-    | true  -> (
+  | g reader start -> match skip_empty_marks g reader start with
+    | index when index = declared_count g -> 0
+    | index -> (
       let mark := call_mark reader index;
       let _    := put (g, mark, get (g, mark) % called_read);
       forget_reads g reader (index + 1)
@@ -66,17 +71,10 @@ let tell_readers : bytes -> u32 -> u32 -> u32 :=
     | false -> 0
     | true  -> (
       let _ := match mask_has (get (g, call_mark reader index)) called_read with
-        | true  -> mark_stale g reader index
+        | true  -> mark_stale g reader
         | false -> 0;
       tell_readers g index (reader + 1)
     )
-
-let read_stale : bytes -> u32 -> u32 -> bool :=
-  | g reader index -> match index < declared_count g with
-    | false -> false
-    | true  -> match mask_has (get (g, call_mark reader index)) called_stale with
-      | true  -> true
-      | false -> read_stale g reader (index + 1)
 
 // What a call reads of a function beside its type and its state.
 let known_facts := new (u32, u32, u32, u32, u32, u32)
@@ -118,6 +116,7 @@ let lower_again : bytes -> bytes -> u32 -> bool :=
     let found := declared_meaning g index;
     let state := declared_state   g index;
     let facts := facts_of g index;
+    let _     := put (g, generate_stale + index, 0);
     let _     := forget_reads g index 0;
     let ty    := lower_drafted g b index;
     let same  := match true with
@@ -163,22 +162,17 @@ let settle_unit : bytes -> bytes -> u32 -> u32 :=
 // Return how many functions this pass lowered. One that calls itself, see
 // recursive_type, is lowered once more if anything changed.
 let settle_functions : bytes -> bytes -> u32 -> u32 -> u32 :=
-  | g b index changed -> (
-    let stale := match true with
-      | _ when index = declared_count g -> false
-      | _ when generation_failed g      -> false
-      | _ when declared_kind g index = kind_function -> read_stale g index 0
-      | _                                            -> false;
-    match true with
-      | _ when index = declared_count g -> changed
-      | _ when stale -> (
+  | g b index changed -> match true with
+    | _ when index = declared_count g -> changed
+    | _ when generation_failed g      -> changed
+    | _ -> match get (g, generate_stale + index) with
+      | 1 when declared_kind g index = kind_function -> (
         let _ := store_word g 96 0;
         let _ := match lower_again g b index with
           | true  -> 0
           | false -> match load_word g 96 with
             | 0 -> 0
-            | _ -> mark_stale g index index;
+            | _ -> mark_stale g index;
         settle_functions g b (index + 1) (changed + 1)
       )
-      | _            -> settle_functions g b (index + 1) changed
-  )
+      | _ -> settle_functions g b (index + 1) changed

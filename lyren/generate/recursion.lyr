@@ -208,17 +208,19 @@ let emit_callee : bytes -> bytes -> u32 -> u32 :=
 let mark_callee : bytes -> u32 -> u32 :=
   | g index -> match load_word g 92 with
     | 0 -> 0
-    | _ when load_word g 92 = index + 1 -> 0
-    | _ -> (
-      let mark := call_mark (load_word g 92 - 1) index;
-      let way  := call_place g;
-      match mask_has (get (g, mark)) way with
-        | true  -> 0
-        | false -> put (g, mark, get (g, mark) + way)
-    )
+    | n when n = index + 1 -> 0
+    | n -> add_mark g (n - 1) index (call_place g)
 
 let call_mark : u32 -> u32 -> u32 :=
   | caller index -> generate_call_base + caller * generate_declaration_limit + index
+
+// A zero word has no marks of any kind. Leave a short tail to the byte tests.
+let skip_empty_marks : bytes -> u32 -> u32 -> u32 :=
+  | g caller index -> match index + 3 < declared_count g with
+    | false -> index
+    | true  -> match load_word g (call_mark caller index) with
+      | 0 -> skip_empty_marks g caller (index + 4)
+      | _ -> index
 
 // Zeros for the inputs that a member lacks, after count words.
 let emit_padding : bytes -> bytes -> u32 -> u32 -> u32 :=
@@ -448,14 +450,12 @@ let reach_all : bytes -> u32 -> u32 :=
     )
 
 let reach_callees : bytes -> u32 -> u32 -> u32 :=
-  | g caller index -> match index < declared_count g with
-    | false -> 0
-    | true  -> (
-      let called := get (g, call_mark caller index) % called_read;
-      let known  := get (g, call_mark index index);
-      let _      := match called with
-        | 0                -> 0
-        | _ when 0 < known -> 0
+  | g caller start -> match skip_empty_marks g caller start with
+    | index when index = declared_count g -> 0
+    | index -> (
+      let _ := match get (g, call_mark caller index) % called_read with
+        | 0 -> 0
+        | _ when 0 < get (g, call_mark index index) -> 0
         | _ -> (
           let _ := put (g, call_mark index index, 1);
           reach_callees g index 0
