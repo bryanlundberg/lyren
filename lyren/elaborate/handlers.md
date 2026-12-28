@@ -48,8 +48,13 @@ unit gets wrong.
 - A `str` or `bytes` is a loan that no table shows once it is an input. An operation
   that never comes back takes one that nobody owns, as a literal. Its handler gets it
   after the function or clause value of the request has ended, so lending a local of
-  that is rejected `region`, and any other loan there, or such an operation as a value,
-  is unsupported, see `lost_request` in [requests.lyr](requests.lyr). What a request
+  that is rejected `region`, see `lost_request` in [requests.lyr](requests.lyr). It may
+  lend a place from around the computation of `with h (body)` where the request stands
+  right in `body`, outside of a clause value or a future, and `h` is a function of the
+  unit that takes the computation alone, answers the operation and gives an answer that
+  shows no function. The answer then holds the loan in any part, as
+  [EFF.HANDLE.192–194](../.x/tests/effects/handlers/lent.lyr) show. Any other loan
+  there, or such an operation as a value, is unsupported. What a request
   that comes back lends may have ended after `k`, so to name it there is rejected
   `region`. The work after `k` names nothing else of its clause whose type has room for
   a loan. See [settled.lyr](settled.lyr).

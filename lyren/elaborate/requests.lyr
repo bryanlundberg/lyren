@@ -410,26 +410,127 @@ let may_be_lost : bytes -> u32 -> bool :=
 // A request that never comes back leaves every frame up to its handler, so the
 // handler gets what it lends after the bindings of the innermost body have ended:
 // those from the floor of the declaration or of the clause value on. A loan of one of
-// them is an error. Any other loan, as one of a loan input or of a local that holds
-// one, may outlive the handler or not, which no table shows once it is an input
-// there, so it is unsupported. A text that nobody owns passes.
+// them is an error, and one that may be is unsupported. Where the request stands right
+// in the computation of a handler call that answers it, any other loan is of a place
+// that outlives the call, and the result of the call keeps it, see note_answered.
+// Elsewhere such a loan, as one of a loan input or of a local that holds one, may
+// outlive the handler or not, which no table shows once it is an input there, so it
+// is unsupported. A text that nobody owns passes.
 let lost_request : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | b e head base payload made -> match true with
     | _ when 0 < find_local b e head -> made
     | _ when opposite (is_lost (operation_entry b e head)) -> made
     | _ -> (
       let floor := newer (scope_floor e) (capture_floor e);
-      let (sure, _) := newest_owners e base 0 0 all_loans;
+      let (sure, perhaps) := newest_owners e base 0 0 all_loans;
       let at   := node_start b payload;
       let held := match base < loan_count e with
         | true  -> true
         | false -> 0 < lending_name b e payload 0;
       let _ := match true with
-        | _ when floor < sure -> reject_rule e rule_region at
-        | _ when held         -> unclear_region e reason_failure_loan at
-        | _                   -> 0;
+        | _ when floor < sure           -> reject_rule e rule_region at
+        | _ when opposite held          -> 0
+        | _ when floor < perhaps        -> unclear_region e reason_failure_loan at
+        | _ when answered_here b e head -> note_answered e base at
+        | _                             -> unclear_region e reason_failure_loan at;
       made
     )
+
+// Whether the innermost handler call answers the operation of a request that stands
+// right in the body of its computation. A clause value or a future between them may
+// run after the call, under another handler, so the request stands right in it only
+// if neither does.
+let answered_here : bytes -> bytes -> u32 -> bool :=
+  | b e head -> (
+    let body  := load_word e elaborate_answered_body;
+    let f     := resolve e (load_word e elaborate_answered_handler);
+    let entry := operation_entry b e head;
+    match true with
+      | _ when body = 0 -> false
+      | _ when opposite (type_kind e f = type_arrow) -> false
+      | _ when opposite (answers_entry e f entry)    -> false
+      | _                                            -> stands_right_in b e body head
+  )
+
+// Whether a handler of this type answers the entry: the row of the computation that it
+// takes names the entry, which no letter beside it holds.
+let answers_entry : bytes -> u32 -> u32 -> bool :=
+  | e f entry -> (
+    let computation := resolve e (type_first e f);
+    has_name e (names_of (last_effects e computation)) entry
+  )
+
+// Whether target is node, a later sibling of it or stands in one of them, outside of
+// every clause value and future. Only a node whose text holds the start of target is
+// entered, and each takes a step.
+let stands_right_in : bytes -> bytes -> u32 -> u32 -> bool :=
+  | b e node target -> match true with
+    | _ when node = 0      -> false
+    | _ when node = target -> true
+    | _ when opposite (holds_start b node target) ->
+      stands_right_in b e (next_sibling b node) target
+    | _ when defers b e node               -> false
+    | _ when opposite (elaborate_step e 0) -> false
+    | _ -> stands_right_in b e (first_child b node) target
+
+let holds_start : bytes -> u32 -> u32 -> bool :=
+  | b node target -> match node_start b target < node_start b node with
+    | true  -> false
+    | false -> node_start b target < node_end b node
+
+// A clause value runs when somebody calls it, and a future when somebody awaits it.
+let defers : bytes -> bytes -> u32 -> bool :=
+  | b e node -> match node_kind b node with
+    | 12 -> true
+    | 7  -> prelude_head b e (unwrapped b (first_child b node)) word_future
+    | _  -> false
+
+// The handler gets what the request lends and may give it back in its answer, in any
+// part of it, which no type shows. So each loan of a place that a name holds is noted
+// for the answer, see hold_answered in scoped.lyr, and any other loan, or one more
+// than the rows hold, is unsupported.
+let note_answered : bytes -> u32 -> u32 -> u32 :=
+  | e i at -> match i < loan_count e with
+    | false -> 0
+    | true  -> (
+      let _ := match loan_holder e i with
+        | 0 -> answered_place e i at
+        | _ -> 0;
+      note_answered e (i + 1) at
+    )
+
+let answered_place : bytes -> u32 -> u32 -> u32 :=
+  | e i at -> match sort_of (loan_place e i) with
+    | name_place _     -> keep_answered e i at
+    | computed_place _ -> keep_answered e i at
+    | read_place _     -> unclear_region e reason_failure_loan at
+    | no_place -> match loan_place e i = place_unused with
+      | true  -> 0
+      | false -> unclear_region e reason_failure_loan at
+
+// A row holds the place, the flags of the loan without its part and argument, and its
+// elements.
+let keep_answered : bytes -> u32 -> u32 -> u32 :=
+  | e i at -> (
+    let count := load_word e elaborate_answered_count;
+    let flags := loan_flags e i;
+    let kept  := flags % loan_owing + flags / loan_slot % 2 * loan_slot;
+    let row   := answer_row count;
+    let elements (first, last, fields) := loan_elements e i;
+    match count < elaborate_answered_limit with
+      | false -> unclear_region e reason_failure_loan at
+      | true  -> (
+        let _ := store_word e row (loan_place e i);
+        let _ := store_word e (row + 4)  kept;
+        let _ := store_word e (row + 8)  first;
+        let _ := store_word e (row + 12) last;
+        let _ := store_word e (row + 16) fields;
+        store_word e elaborate_answered_count (count + 1)
+      )
+  )
+
+let answer_row : u32 -> u32 :=
+  | i -> elaborate_answered_rows + i * 20
 
 // Such an operation is requested where it is named, so no other use of it may take a
 // loan, as let g := stop; or apply stop t does: no request would show it.
