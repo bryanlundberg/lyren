@@ -55,7 +55,11 @@ The allocator is quick. It gives each value one spot, and no code moves it to an
    defined, so a value only has to avoid what lives at its definition.
 4. A value gets the register that it wishes if that is free and a call does not
    change it too early. Else it gets the last free one of those that a call may
-   change, or the first free one of the others if it lives across a call.
+   change, or the first free one of the others if it lives across a call. Where an operation
+   [changes its first operand](../arch/x64/bank.lyr) into the result, the register of that
+   operand comes before these if the operand ends there, and so does that of the second one if
+   the two can change sides. If they cannot, any other free register is better than the second
+   one, since that has to wait until the first operand is in its place.
 5. If all of these are taken, [weights.lyr](weights.lyr) says how many instructions use
    each value, where one in a loop counts eight times. The value takes the register of
    another one that has less than four times its weight and does not end soon. That one

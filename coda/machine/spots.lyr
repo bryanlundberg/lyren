@@ -24,6 +24,8 @@ let env.package.graph.text
 
 let env.package.graph.code
 
+let env.package.graph.words
+
 let env.package.graph.flow
 
 let env.package.graph.marks
@@ -66,7 +68,7 @@ let blocks : bytes -> u32 -> u32 -> u32 :=
       let list := flow.start b n;
       let v    := flow.first_value b n;
       let next := v + cells.load b list;
-      let _    := choose_all b v next 0;
+      let _    := choose_all b v next 0 0;
       let _    := body b (code.after_list b list) (flow.ending b n) next 1;
       blocks b reached (k + 1)
     )
@@ -126,7 +128,7 @@ let body : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
       let (from, end)    := operands.of b at;
       let (start, _)     := operands.of b other;
       let _ := release_both b 1 from end start i;
-      let _ := choose_all b v (v + 1) i;
+      let _ := choose_all b v (v + 1) i 0;
       let _ := release_both b 0 from end start i;
       body b (code.after b other) stop (v + 2) (i + 2)
     )
@@ -136,7 +138,7 @@ let body : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
       let (reference, behind) := operands.called b at;
       let _    := release b reference behind i;
       let next := v + code.defined b at;
-      let _    := choose_all b v next i;
+      let _    := choose_all b v next i at;
       let _    := release_if b 1 from end i;
       body b (code.after b at) stop next (i + 1)
     )
@@ -189,26 +191,136 @@ let release : bytes -> u32 -> u32 -> u32 -> u32 :=
       release b (at + 2) stop i
     )
 
-// The values that instruction i defines. Those of a block come before the first one. The
+// The values that instruction i defines, which stands at this place. Those of a block come
+// before the first one and have a 0 there, as do two operations that are one instruction. The
 // upper half of a pair has its spot already.
-let choose_all : bytes -> u32 -> u32 -> u32 -> u32 :=
-  | b v stop i -> match v with
+let choose_all : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b v stop i at -> match v with
     | _ when v = stop -> 0
     | _ -> (
       let _ := match pairs.first b v with
-        | _ when pairs.first b v = v -> marks.kind b v |> choose b v (pairs.mate b v) i
+        | _ when pairs.first b v = v -> (
+          let kind := marks.kind b v;
+          choose b v (pairs.mate b v) i at kind
+        )
         | _                          -> 0;
-      choose_all b (v + 1) stop i
+      choose_all b (v + 1) stop i at
     )
 
-let choose : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | b v w i kind -> match wishes.either b v w with
+let choose : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b v w i at kind -> match wishes.either b v w with
     | wishes.unneeded -> 0
     | wishes.needed   ->
-      wishes.of b v |> any_spot b v kind |> better b v kind i 1 |> settle_both b v w
-    | wishes.crossing ->
-      wishes.of b v |> kept_spot b v kind |> better b v kind i bank.first_kept
+      wished b v at kind |> any_beside b v at kind |> better b v kind i 1
         |> settle_both b v w
+    | wishes.crossing ->
+      wished b v at kind |> kept_spot b v kind |> better b v kind i bank.first_kept
+        |> settle_both b v w
+
+// The spot that a value wishes. If that is taken and the processor makes the result out of the
+// first operand, then the spot of that one saves a move, if the operand ends here. That of the
+// second one does the same where the two can change sides.
+let wished : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b v at kind -> (
+    let wish := wishes.of b v;
+    match at * changes_first 0 with
+      | 0 -> wish
+      | _ when is_free b kind wish -> wish
+      | _                          -> of_operand b at kind
+  )
+
+let changes_first : u32 -> u32 :=
+  | _ -> match bank.changes_first with
+    | true  -> 1
+    | false -> 0
+
+// The spot of an operand that the result can take, or 0.
+let of_operand : bytes -> u32 -> u32 -> u32 :=
+  | b at kind -> (
+    let (from, end) := operands.of b at;
+    let first := match from with
+      | _ when from = end -> 0
+      | _                 -> cells.load b from |> tables.spot b;
+    match is_free b kind first with
+      | true  -> first
+      | false -> match second_of b at with
+        | commuting spot -> spot
+        | fixed _        -> 0
+        | absent         -> 0
+  )
+
+let is_free : bytes -> u32 -> u32 -> bool :=
+  | b kind spot -> match seats.is_wide kind with
+    | true  -> is_open_wide b spot
+    | false -> is_open b spot
+
+// The spot of the second operand, and whether it can be the first one as well.
+let second := (
+  | absent
+  | commuting u32
+  | fixed     u32
+)
+
+let second_of : bytes -> u32 -> second :=
+  | b at -> (
+    let op   := code.operation b at;
+    let spot := cells.load b (at + 4) |> tables.spot b;
+    match code.form b at with
+      | words.pair -> match words.arithmetic_of op with
+        | words.add -> commuting spot
+        | words.mul -> commuting spot
+        | words.and -> commuting spot
+        | words.or  -> commuting spot
+        | words.xor -> commuting spot
+        | words.sub -> fixed spot
+        | _         -> absent
+      | words.on_floats -> match words.floating_of op with
+        | words.fadd -> commuting spot
+        | words.fmul -> commuting spot
+        | words.fsub -> fixed spot
+        | words.fdiv -> fixed spot
+        | _          -> absent
+      | _               -> absent
+  )
+
+// A free spot, but not that of a second operand which has to stay where it is until the first
+// one is in its place. If that is the last free register, it is still better than a slot.
+let any_beside : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b v at kind wish -> (
+    let spot := avoided b at;
+    match is_free b kind spot with
+      | false -> any_spot b v kind wish
+      | true  -> match spot with
+        | _ when spot = wish -> spot
+        | _                  -> last_register kind |> any_but b v kind wish spot
+  )
+
+// Look for another free register up to this one before any is taken. Without one the search
+// would go on to the slots, and that can end the lowerer.
+let any_but : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b v kind wish spot k -> match k with
+    | 0               -> spot
+    | _ when k = spot -> any_but b v kind wish spot (k - 1)
+    | _ when is_free b kind k -> (
+      let _     := put (b, tables.taken + spot, 1);
+      let other := any_spot b v kind wish;
+      let _     := put (b, tables.taken + spot, 0);
+      other
+    )
+    | _                       -> any_but b v kind wish spot (k - 1)
+
+let last_register : u32 -> u32 :=
+  | kind -> match seats.is_wide kind with
+    | true  -> bank.first_wide + bank.wides - 1
+    | false -> bank.last_kept
+
+let avoided : bytes -> u32 -> u32 :=
+  | b at -> match at * changes_first 0 with
+    | 0 -> 0
+    | _ -> match second_of b at with
+      | fixed spot  -> spot
+      | commuting _ -> 0
+      | absent      -> 0
 
 let settle_both : bytes -> u32 -> u32 -> u32 -> u32 :=
   | b v w spot -> (
