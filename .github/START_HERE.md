@@ -185,6 +185,10 @@ updated record to direct callers. At the
 an S0 caller passes `(update := p,)` and keeps the returned record. Suite 67
 checks imported calls, stale callers and the refusal of inputs needing proof.
 
+The [reactive library](../lyren/std/reactive/README.md#checked-transitions)
+checks request settlement and notification consumption. Run
+`lyr test //std/web:client_spec` for stale replies and repeated notifications.
+
 The [frame graph](../lyren/coda/frame_graph.lyr) finds strongly connected
 components first for declarations, then for Wire calls after resolving
 their targets. Both searches keep the return path in the same table.

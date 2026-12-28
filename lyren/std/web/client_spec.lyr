@@ -26,6 +26,19 @@ let number : bool -> u32 :=
     | true  -> 1
     | false -> 0
 
+let requeued : () -> bool :=
+  | () -> (
+    let graph := alloc signal.graph_size;
+    let _     := signal.watch graph 0 0;
+    let _     := signal.change graph 0;
+    match signal.take graph 0 with
+      | false -> false
+      | true  -> (
+        let _ := signal.change graph 0;
+        signal.take graph 0
+      )
+  )
+
 let last_row : u32 -> u32 :=
   | count -> (
     let graph := alloc signal.graph_size;
@@ -59,6 +72,21 @@ let duplicate : () -> u32 :=
     again + 10 * number accepted
   )
 
+// A late failure cannot consume the next request or replace its result.
+let out_of_order : () -> u32 :=
+  | () -> (
+    let (_, first) := resource.begin 0;
+    let (phase, second) := resource.begin first;
+    let (waiting, stale) := resource.settle phase second first false;
+    let (ready, accepted) := resource.settle waiting second second true;
+    let (last, extra) := resource.settle ready second second false;
+    match true with
+      | _ when stale    -> 0
+      | _ when extra    -> 0
+      | _ when accepted -> last
+      | _               -> 0
+  )
+
 let cancelled : () -> u32 :=
   | () -> (
     let (idle, next) := resource.cancel 1;
@@ -74,6 +102,9 @@ env.test (
 
   | it "queues each live effect once"
     | expect (scheduled ()) to_be 1
+
+  | it "keeps the subscription after consuming a notification"
+    | expect (number (requeued ())) to_be 1
 
   | it "queues the last row only when the full graph is live"
     | expect (last_row 0)   to_be 0
@@ -94,6 +125,9 @@ env.test (
     | expect (status 3) to_be 2
     | expect (duplicate ()) to_be 3
     | expect (cancelled ()) to_be 0
+
+  | it "ignores a stale failure and a second reply after success"
+    | expect (out_of_order ()) to_be 2
 
   | it "preserves the order of field errors"
     | expect (project "")       to_be 1

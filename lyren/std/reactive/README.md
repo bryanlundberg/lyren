@@ -60,6 +60,21 @@ Neither phase admits another reply. Cancellation enters `idle`. Generations
 are 32-bit words, so a host must retire outstanding tickets before reusing
 their values after wraparound.
 
+## Checked transitions
+
+The host supplies the phase, ticket and graph bytes. The runtime checks
+those inputs first. Inside the accepted branches, the checker verifies two
+[transitions](../../elaborate/transitions.md) on local records.
+
+- `settle` starts at `pending`. Each arm writes either `ready` or `failed`
+  before returning the phase. A stale ticket leaves the incoming phase alone.
+- `take` consumes a marked flag by writing `1 → 0`. The subscription remains,
+  so another change can queue the same effect again.
+
+To check the boundary, change the failure arm in [resource.lyr](resource.lyr)
+to write `pending`, or make [signal.lyr](signal.lyr) write `1` to `work.flag`.
+Each value fits its field, but the checker rejects the transition.
+
 ## Checks
 
 Run `lyr test //std/web:client_spec` for the [functional cases](../web/client_spec.lyr).
