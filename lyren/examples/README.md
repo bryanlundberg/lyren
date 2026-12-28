@@ -43,10 +43,10 @@ same function without a port, with a script of requests.
 
 ## [frontend](frontend/README.md)
 
-Follow an input event through a state change and the next render.
+Show votes on a web page whose buttons are values of the type `message`.
 
-Change the ferry departure on the generated board. Follow a connection
-from timetable lookup through the transfer calculation to the rendered wait.
+Follow one click from `button vote` through `change` to the next page. Then click the
+same page without a browser, with a script.
 
 ## [galois](galois/README.md)
 

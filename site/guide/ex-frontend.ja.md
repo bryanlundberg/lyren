@@ -1,203 +1,144 @@
 # フロントエンドを作る
 
-テキストからリリース用のチェックリストを組み立てます．[Night shift を開いて](/board/)，完了の記録，絞り込み，リセットを試してください．
+Web ページは状態から決まる関数で，クリックは値です．このページは紅茶とコーヒーの票を数えます．HTML を文字列として扱う箇所はありません．
 
-:::hint 非表示になった行のチェックは残る？
-Open と All を切り替えて，どの入力欄が状態を持っているか観察します．
+:::hint JavaScript はどこ？
+ありません．クリックするとフォームがプログラムに届きます．プログラムは票を数え，ページをもう一度表示します．
 :::
 
-入力イベントが状態を変え，次の画面に反映されるまでを追います．[プロジェクトを開く](https://github.com/ubugeeei-prod/lyren/tree/main/lyren/examples/frontend)
+[プロジェクトを開く](https://github.com/ubugeeei-prod/lyren/tree/main/lyren/examples/frontend)
 
 ```lyren
-let env.core.bool.(bool, false, true)
+// A poll as a web page. view says what stands on it, and change what a click does.
+let env.core.mem.(ref)
 let env.core.num.(u32)
-let env.s0.io.(read, write)
-let env.s0.mem.(alloc, bytes, get, put, size)
+let env.core.text.(string)
+let env.std.html.(button, css, h1, html, li, progress, text, ul)
+let env.std.html.live
 
-// One task per line. A leading ! marks a priority task.
+let votes := (
+  tea    : u32,
+  coffee : u32,
+)
+
+let message := (
+  | tea
+  | coffee
+)
+
 let main :=
-  | () -> (
-    let first := read 0;
-    match first with
-    | 0 -> style ()
-    | 1 -> board true (read 0)
-    | _ -> board false first
-  )
+  | () -> votes (tea := 0, coffee := 0) |> live.serve 8080 "Tea or coffee?" view change
 
-let board : bool -> u32 -> u32 :=
-  | external first -> (
-    let _ := head ();
-    let _ := match external with
-      | true  -> say (bytes "<link rel='stylesheet' href='board.css'>")
-      | false -> (
-        let _ := say (bytes "<style>");
-        let _ := style ();
-        say (bytes "</style>")
-      );
-    let _ := say (bytes "</head><body>");
-    let _ := toolbar ();
-    let _ := rows (alloc 160) 0 0 first;
-    let _ := say (bytes "</ol><footer><button type='reset'>Reset board</butt");
-    say (bytes "on></footer></form></main></body></html>\n")
-  )
+let change : message -> ref votes -> votes :=
+  | tea v    -> votes (..v, tea    := v.tea    + 1)
+  | coffee v -> votes (..v, coffee := v.coffee + 1)
 
-let rows : bytes -> u32 -> u32 -> u32 -> u32 :=
-  | buf n count ch -> match count with
-    | 24 -> 0
-    | _  -> (
-      match ch with
-        | 4294967295 -> row buf n
-        | 10 -> (
-          let _    := row buf n;
-          let used := match n with
-            | 0 -> 0
-            | _ -> 1;
-          rows buf 0 (count + used) (read 0)
-        )
-        | _ when ch < 32      -> rows buf n count (read 0)
-        | _ when 126 < ch     -> rows buf n count (read 0)
-        | _ when n = size buf -> rows buf n count (read 0)
-        | _ -> (
-          let _ := put (buf,(n,ch));
-          rows buf (n + 1) count (read 0)
-        )
-    )
+let view : ref votes -> () / html message :=
+  | v ->
+    looks ()
+    with h1
+      text "Tea or coffee?"
+    with ul
+      row "Tea"    tea    v.tea    (v.tea + v.coffee)
+      row "Coffee" coffee v.coffee (v.tea + v.coffee)
 
-let row : bytes -> u32 -> u32 :=
-  | buf n -> match n with
-    | 0 -> 0
-    | _ -> (
-      let urgent := get (buf,0) = 33;
-      let _      := match urgent with
-        | true  -> say (bytes "<li class='urgent'>")
-        | false -> say (bytes "<li>");
-      let _     := say (bytes "<label><input type='checkbox'><span>");
-      let start := match urgent with
-        | true  -> 1
-        | false -> 0;
-      let _ := match start = n with
-        | true  -> say (bytes "Untitled")
-        | false -> escape buf start n;
-      let _ := say (bytes "</span>");
-      let _ := match urgent with
-        | true  -> say (bytes "<small>Priority</small>")
-        | false -> 0;
-      say (bytes "</label></li>\n")
-    )
+let row : string -> message -> u32 -> u32 -> () / html message :=
+  | name vote count all -> with li
+    with button vote
+      text "${name}"
+    progress count all
+    text " ${count}"
 
-let escape : bytes -> u32 -> u32 -> u32 :=
-  | buf i n -> match i = n with
-    | true  -> 0
-    | false -> (
-      let ch := get (buf,i);
-      let _  := match ch with
-        | 38 -> say (bytes "&amp;")
-        | 60 -> say (bytes "&lt;")
-        | 62 -> say (bytes "&gt;")
-        | _  -> write ch;
-      escape buf (i + 1) n
-    )
-
-let head : () -> u32 :=
-  | () -> (
-    let _ := say (bytes "<!doctype html><html lang='en'><head><meta charset=");
-    let _ := say (bytes "'utf-8'>");
-    let _ := say (bytes "<meta name='viewport' content='width=device-width,i");
-    let _ := say (bytes "nitial-scale=1'>");
-    say (bytes "<title>Night shift | Lyren</title>")
-  )
-
-let style : () -> u32 :=
-  | () -> (
-    let _ := say (bytes ":root{color-scheme:dark;accent-color:#ebc38c}");
-    let _ := say (bytes "body{margin:0;background:#0c0c11;color:#eeeae2;font");
-    let _ := say (bytes ":1rem/1.6 system-ui}");
-    let _ := say (bytes "main{max-width:42rem;margin:10vh auto;padding:1.25r");
-    let _ := say (bytes "em}");
-    let _ := say (bytes "h1{font:normal clamp(2.5rem,8vw,4rem)/1.1 Georgia;m");
-    let _ := say (bytes "argin:1rem 0 2rem}");
-    let _ := say (bytes "small,header{color:#ebc38c;font:12px monospace;lett");
-    let _ := say (bytes "er-spacing:.1em}");
-    let _ := say (bytes "fieldset{display:flex;flex-wrap:wrap;gap:.75rem;bor");
-    let _ := say (bytes "der:0;padding:0}");
-    let _ := say (bytes "legend{color:#aba7b1;margin-bottom:.5rem}");
-    let _ := say (bytes "label,button,input{cursor:pointer}input{margin:0 .5");
-    let _ := say (bytes "5rem 0 0}");
-    let _ := say (bytes "ol{padding:0;list-style:none;margin:2rem 0;border-t");
-    let _ := say (bytes "op:1px solid #57545c}");
-    let _ := say (bytes "li{border-bottom:1px solid #323039}span{overflow-wr");
-    let _ := say (bytes "ap:anywhere}");
-    let _ := say (bytes "li label{display:flex;gap:.5rem;align-items:center;");
-    let _ := say (bytes "padding:1rem .25rem}");
-    let _ := say (bytes "li:focus-within,li:hover{background:#1c1a20}small{m");
-    let _ := say (bytes "argin-left:auto}");
-    let _ := say (bytes "input:checked+span{text-decoration:line-through;col");
-    let _ := say (bytes "or:#aaa6b1}");
-    let _ := say (bytes "form:has(#open:checked) li:has(:checked){display:no");
-    let _ := say (bytes "ne}");
-    let _ := say (bytes "form:has(#priority:checked) li:not(.urgent){display");
-    let _ := say (bytes ":none}");
-    let _ := say (bytes "form:has(#open:checked) ol:not(:has(input:not(:chec");
-    let _ := say (bytes "ked)))::after,");
-    let _ := say (bytes "form:has(#priority:checked) ol:not(:has(.urgent))::");
-    let _ := say (bytes "after{content:'No matching tasks'}");
-    let _ := say (bytes "button{font:inherit;background:none;border:1px soli");
-    let _ := say (bytes "d #57545c;padding:.4rem 1rem}");
-    let _ := say (bytes "button:hover{border-color:#ebc38c;color:#ebc38c}");
-    let _ := say (bytes "@media(prefers-reduced-motion:no-preference){li,but");
-    say (bytes "ton,span{transition:color .2s,background .2s}}")
-  )
-
-let toolbar : () -> u32 :=
-  | () -> (
-    let _ := say (bytes "<main><header>LYREN / RELEASE DESK</header><h1>Nigh");
-    let _ := say (bytes "t shift</h1><form>");
-    let _ := say (bytes "<fieldset><legend>Show tasks</legend>");
-    let _ := say (bytes "<label><input type='radio' name='view' checked>All<");
-    let _ := say (bytes "/label>");
-    let _ := say (bytes "<label><input type='radio' name='view' id='open'>Op");
-    let _ := say (bytes "en</label>");
-    let _ := say (bytes "<label><input type='radio' name='view' id='priority");
-    say (bytes "'>Priority</label></fieldset><ol>")
-  )
-
-let say : bytes -> u32 :=
-  | s -> send s 0
-
-let send : bytes -> u32 -> u32 :=
-  | s i -> match i = size s with
-    | true  -> 0
-    | false -> (
-      let _ := write (get (s,i));
-      send s (i + 1)
-    )
-
+let looks : () -> () / html a :=
+  | () -> css """
+    body     { font: 20px system-ui; margin: 4em auto; width: 20em }
+    ul       { display: grid; gap: 1em; padding: 0 }
+    li       { display: flex; align-items: center; gap: 1em }
+    button   { font: inherit; padding: 0.4em; width: 6em }
+    progress { accent-color: seagreen; flex: 1; height: 1em }
+    """
 ```
 
-:::play ex-frontend
-Playground で開く
-:::
+## 動かす {#run}
 
-## 作業リストを編集する {#input}
+ビルドして起動し，表示されたアドレスをブラウザで開きます．
 
-実行結果は HTML 文書です．出力を board.html として保存すると，自分のリストをブラウザで開けます．優先したい行の先頭に ! を付けます．各行で保持するのは印字可能な ASCII の先頭160バイト，空行を除いて最大24件です．公開版も同じ入力例から生成しています．
+```text
+$ lyr build lyren/examples/frontend/poll.lyr --out .work/poll
+$ .work/poll
+http://127.0.0.1:8080/
+```
 
-## 項目名をテキストとして扱う {#render}
+ボタンが 2 つ並び，それぞれに棒グラフと票数が付いています．クリックすると，新しい票数のページになります．このページを開けるのは同じコンピュータのブラウザだけで，どのブラウザにも同じ票数が見えます．
 
-出力で２番目の項目を探してください．& と山括弧は span に書き出す前にエスケープします．開始タグは優先度に応じて２つの定数から選びます．このエスケープ処理が想定している挿入先はテキストノードです．
+## ブラウザなしでクリックする {#script}
 
-## 操作を追う {#state}
+`view` も `change` もブラウザのことを知りません．だから台本からもクリックできます．`main` を次のものに替えてください．そのプログラムが [script.lyr](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/examples/frontend/script.lyr) です．
 
-Open を選んで先頭を完了にすると，フォームが Open の条件に一致し，行にはチェック済みの入力欄があります．両方が成り立つ行を CSS が隠します．All に戻すと，チェックは残っています．Priority は完了状態を問わず優先項目を表示します．Reset で最初の選択状態に戻ります．
+```lyren
+let env.std.html
+let env.std.io.(print)
 
-## 配信用にファイルを分ける {#publish}
+let main :=
+  | () -> html.play view change (votes (tea := 0, coffee := 0)) script |> print
 
-ビルドでは先頭に値０のバイトを送るとスタイルシート，値１のバイトを送ると board.css を参照する HTML を出力します．これでサイトのスタイルシートの制限を公開版にも適用できます．通常のテキスト入力では単体で開けるファイルになります．状態はフォーム内にあり，アカウントや保存サービスは利用しません．
+let script := """
+  click Tea
+  click Coffee
+  click Tea
+  click Milk
+  """
+```
 
-:::answer 未完了の優先項目だけを表示する
-Priority のときはチェック済みの入力欄を含む行も隠します．空表示の条件も，未チェックの入力欄を含む優先行が存在するかで判定します．前者だけ変更すると最後の優先項目を完了した際に空白のリストが残ります．
-:::
+最初に読める内容と，クリックするたびに読める内容を出力します．
+
+```text
+Tea or coffee?
+[Tea] 0
+[Coffee] 0
+> click Tea
+Tea or coffee?
+[Tea] 1
+[Coffee] 0
+> click Coffee
+Tea or coffee?
+[Tea] 1
+[Coffee] 1
+> click Tea
+Tea or coffee?
+[Tea] 2
+[Coffee] 1
+> click Milk
+no button has this name
+```
+
+これだけで，ボタンも含めてページ全体をテストできます．牛乳のボタンは誰も作っていないので，台本はそう答えます．
+
+## ページを読む {#view}
+
+`with` が要素を開き，その下の行が中身になります．`row` は部品です．ただの関数なので，紅茶に 1 回，コーヒーに 1 回呼び出します．部品は関数が受け取れるものなら何でも受け取れます．ここでは名前，メッセージ，2 つの数です．
+
+`css` には普通のスタイルシートをそのまま書きます．対象のすぐそばに書けて，部品を何度使ってもページには 1 回だけ入ります．
+
+## クリックを追う {#click}
+
+1. `button vote` は，そのボタンがどの `message` を表すかを決めます．最初の行では `tea` です．
+2. クリックすると，`tea` と今の票数を渡して `change` が呼ばれます．
+3. `change` は次の票数を返します．古い票数は変わりません．
+4. `view` が次の票数のページを表示します．
+
+型 `() / html message` は，このページが送れるのは `message` だけだと述べています．ほかの値を持つボタンはコンパイルできません．
+
+## ライブラリの仕事 {#library}
+
+| 書かなくてよいもの | ライブラリがすること |
+| --- | --- |
+| `<` の代わりの `&lt;` | すべてのテキストと属性をエスケープする |
+| 閉じタグ | ブロックが終わる所で要素を閉じる |
+| ボタンと処理を結ぶ名前 | クリックされたボタンのメッセージを見つける |
+| ルートとフォーム | ページ全体を 1 つのフォームにし，届いた内容を読み取る |
+| 防御 | 別のサイトが送るクリックを拒み，自分のものでないホスト名には答えない |
 
 :::sources
-[S0](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/.x/spec/s0/README.md)
+[env.std.html](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/std/next/html.md) · [攻撃を想定したテスト](https://github.com/ubugeeei-prod/lyren/blob/main/tests/next/html/attacks.lyr) · [Web サーバー](/ja/learn/ex-server/)
 :::

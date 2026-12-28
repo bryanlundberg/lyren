@@ -121,6 +121,8 @@ the project printed. The pages about dependent types, from 66 on, show programs 
 them with these files and with the transcript of their answers.
 When adding a topic, raise `page_count`, then update the chapter search terms and the
 [frame tests](tests/frames.lyr).
+A page that moves gets lines in [public/_redirects](public/_redirects), one with and one
+without the last slash.
 
 ## Implementation
 
