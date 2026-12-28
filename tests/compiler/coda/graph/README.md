@@ -207,6 +207,7 @@ the steps of `compile`.
 | [texts](modules/texts.coda) | Exports with strings and what a host calls around them, for [components](../component/README.md#what-stays) |
 | [texts_echo](modules/texts_echo.coda), [texts_title](modules/texts_title.coda), [texts_count](modules/texts_count.coda) | What some of these exports need of it, reduced by hand |
 | [frames](modules/frames.coda) | Functions that give back all room that they take, over branches, loops and calls |
+| [frames_chain](modules/frames_chain.coda) | A loop inside of another one that calls behind it. The inner one gives back what it takes, so its charges [wait](../../../../coda/graph/frames.md), although the two ways into the outer one owe different amounts |
 | [unlike](modules/unlike.coda), [tilted](modules/tilted.coda) | A function that takes 65,535 bytes of room on one way and fewer on the other, and one with 300 and 100 bytes |
 | [nested](modules/nested.coda) | Two calls that fill the room, tail calls in a circle, and cycles of calls whose charges show no bound |
 | [wide](modules/wide.coda) | More calls than a stack of 8 MiB holds, and all of them have room |

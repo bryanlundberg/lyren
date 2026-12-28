@@ -46,8 +46,10 @@ let rows     := stand.charge_stop
 
 let row_size := 24
 
-// 1 if a block or one behind it has to know what is lost.
+// 1 if a block or one behind it has to know what is lost, or 2 if all ways to it pay.
 let caring := 22
+
+let agreed := 2
 
 // 1 if a block pays the difference before its ending.
 let paying := 23
@@ -156,7 +158,7 @@ let mark : bytes -> u32 -> u32 -> u32 :=
   | b n which -> put (b, row n + which, 1)
 
 let is_marked : bytes -> u32 -> u32 -> bool :=
-  | b n which -> get (b, row n + which) = 1
+  | b n which -> 0 < get (b, row n + which)
 
 // From here on so much is lost, whatever it was before.
 let settle : bytes -> u32 -> u32 -> u32 :=
@@ -334,14 +336,29 @@ let leads_on : bytes -> u32 -> u32 -> bool :=
     )
 
 // The first way to a block says what is lost there. Where another one says something else,
-// nothing waits: each way pays the difference. So the numbers of a block change at most
-// twice, but a long chain could take many rounds.
+// nothing waits: each way pays the difference. What the blocks behind it heard in this round
+// may no longer be so. So the next round starts again with nothing but the places where the
+// ways pay. There are more of them after each round, and a long chain could take many.
 let agree : bytes -> u32 -> u32 -> u32 :=
   | b reached left -> match left with
     | 0 -> give_up b reached 0
-    | _ -> match round b reached 0 0 with
-      | 0 -> 0
-      | _ -> agree b reached (left - 1)
+    | _ -> (
+      let _ := unsay b reached 1;
+      match round b reached 0 0 with
+        | 0 -> 0
+        | _ -> agree b reached (left - 1)
+    )
+
+let unsay : bytes -> u32 -> u32 -> u32 :=
+  | b reached k -> match k with
+    | _ when k = reached -> 0
+    | _ -> (
+      let n := flow.nth b reached k;
+      let _ := match get (b, row n + caring) with
+        | 1 -> cells.store4 b (row n + 8) 0
+        | _ -> 0;
+      unsay b reached (k + 1)
+    )
 
 let round : bytes -> u32 -> u32 -> u32 -> u32 :=
   | b reached k changes -> match k with
@@ -407,8 +424,14 @@ let pay_at : bytes -> u32 -> u32 -> u32 :=
     | 0 -> 1
     | _ -> (
       let (following, rest) := code.next_edge b way left;
-      let place := cells.load b way |> row;
-      let _     := cells.store4 b (place + 8) (cells.load4 b place + 1);
+      let t     := cells.load b way;
+      let place := row t;
+      let _     := match is_marked b t caring with
+        | true  -> (
+          let _ := put (b, place + caring, agreed);
+          cells.store4 b (place + 8) (cells.load4 b place + 1)
+        )
+        | false -> 0;
       pay_at b following rest
     )
 
