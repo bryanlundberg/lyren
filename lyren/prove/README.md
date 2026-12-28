@@ -69,6 +69,14 @@ pattern `(3, 4)` would say of one value that it is 3 and 4, and everything would
 A step that is missing would let two values pass for one, too. So a table without room
 for all steps answers no question, and neither does one in which a step names step 0.
 
+When a pattern names an unknown integer component, the
+[reader](../elaborate/matched.lyr) gives that name a fresh result step.
+For example, in [a choice of pairs](../../tests/soundness/numbers/pair_bound_matched.lyr)
+the first number can only be 2 or 3. The reader loses that information at the
+match, so a model that chooses 9 cannot refute `i < 4`. The claim stays open.
+A [guard on the same name](../../tests/soundness/numbers/pair_bound_guard_twin.lyr)
+can still prove it. A guard on another component says nothing about this one.
+
 ## Machine numbers and exact ones
 
 Tono computes with naturals, which never wrap. `i + 1` for `i : u32` wraps to 0 at the
