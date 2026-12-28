@@ -48,11 +48,13 @@ A unit that ends with `limit nesting` or `limit depth` is read once more from th
 names, so no check nests another one, and a chain of 1,000 functions below their callers is
 accepted. Every other unit is read once and keeps its verdict and its types.
 
-The order comes from the names in the signature and the value of each declaration. A name
-that a declaration also gives to one of its locals or fields counts nowhere in it, so
-[ring_local](../../tests/compiler/guards/cases/ring_local.lyr) is no ring. A use that this
-leaves out is checked where it stands, as in the first reading. So is what stands for a
-declaration without its name, as an operation of a type that `default ()` runs.
+The order comes from the names in the signature and the value of each declaration. A local
+hides the declaration of its name from where the checker binds it to the end of its scope,
+so [ring_local](../../tests/compiler/guards/cases/ring_local.lyr) is no ring. Its type and
+its value may still use the declaration, as in
+[nesting_hidden](../../tests/compiler/guards/cases/nesting_hidden.lyr). The label of a
+field is no use either. What stands for a declaration without its name, as an operation of
+a type that `default ()` runs, is checked at its use as before.
 
 Everything that the first reading noted is forgotten but one thing. A proof that a call
 gives, as `{h := k}`, was taken out of the tree, so the call keeps its mark, which leads to
