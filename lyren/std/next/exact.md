@@ -183,7 +183,9 @@ value ("41.83", "3 pay 10.46, others 10.45")
 
 [many.lyr](../../../tests/next/decimal/many.lyr) compares 4,900 answers with those of
 Python's `decimal`, and [edges.lyr](../../../tests/next/decimal/edges.lyr) each rounding
-of a tie and the ends of the range. The
+of a tie and the ends of the range.
+[places.lyr](../../../tests/next/decimal/places.lyr) has decimals of equal places and
+roundings to fewer and to more places. The
 [transcript](../../../tests/next/decimal/transcript.txt) runs them as native programs
 and shows the error for a quotient without a rounding.
 
