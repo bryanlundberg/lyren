@@ -211,7 +211,7 @@ let held := (
   execute := (
     status := pass,
     value := "(9, 3, 3)",
-    native := pending,
+    native := pass,
   ),
 )
 
@@ -480,5 +480,184 @@ let beyond := (
     rule := type_mismatch,
     at := (line := 4, text := "2]"),
     message := "A row has two elements.",
+  ),
+)
+
+let while_held := (
+  id := "TYP.ARRAY.354",
+  source := raw """
+    let main :=
+      | () -> (
+        let g := mut [[u32 1, 2], [3, 4]];
+        let f : u32 -> array u32 2 := (| _ -> g[1]);
+        g[1][0] := 8;
+        f 0
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := overlapping_loans,
+    at := (line := 5, text := "g[1][0] := 8"),
+    message := "The clause still reads the row that the assignment changes.",
+  ),
+)
+
+let after_call := (
+  id := "TYP.ARRAY.355",
+  source := raw """
+    let main :=
+      | () -> (
+        let g := mut [[u32 1, 2], [3, 4]];
+        let f : u32 -> array u32 2 := (| _ -> g[1]);
+        let r := f 0;
+        g[1][0] := 8;
+        (r, g[1])
+      )
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (status := pass, value := "([3, 4], [8, 4])", native := pass),
+)
+
+let chosen_row := (
+  id := "TYP.ARRAY.356",
+  source := raw """
+    let main :=
+      | () -> (
+        let g := [[u8 1, 2, 3, 4], [5, 6, 7, 8], [9, 10, 11, 12]];
+        let f : u32 -> array u8 4 := (
+          | i -> match i with
+            | k when k < 3 -> g[k]
+            | _            -> [0, 0, 0, 0]
+        );
+        (f 2, f 0, f 3)
+      )
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (
+    status := pass,
+    value := "([9, 10, 11, 12], [1, 2, 3, 4], [0, 0, 0, 0])",
+    native := pass,
+  ),
+)
+
+let deep_row := (
+  id := "TYP.ARRAY.357",
+  source := raw """
+    let main :=
+      | () -> (
+        let g := [[[u64 1, 2], [3, 4]], [[5, 6], [4294967297, 8]]];
+        let f : u32 -> array u64 2 := (| _ -> g[1][1]);
+        (f 0, f 1)
+      )
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (
+    status := pass,
+    value := "([4294967297, 8], [4294967297, 8])",
+    native := pass,
+  ),
+)
+
+let forwarded := (
+  id := "TYP.ARRAY.358",
+  source := raw """
+    let keep : (u32 -> array bool 2) -> (u32 -> array bool 2) :=
+      | f -> f
+
+    let call : (u32 -> array bool 2) -> array bool 2 :=
+      | f -> f 0
+
+    let main :=
+      | () -> (
+        let g := [[true, false], [false, true]];
+        let f : u32 -> array bool 2 := (| _ -> g[1]);
+        (call (keep f), call f)
+      )
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (
+    status := pass,
+    value := "([false, true], [false, true])",
+    native := pass,
+  ),
+)
+
+let returned := (
+  id := "TYP.ARRAY.359",
+  source := raw """
+    let make : u32 -> (u32 -> array u32 2) :=
+      | n -> (
+        let g := [[n, 1], [2, n]];
+        (| _ -> g[1])
+      )
+
+    let main :=
+      | () -> (
+        let f := make 7;
+        (f 0, f 1)
+      )
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (status := pass, value := "([2, 7], [2, 7])", native := pass),
+)
+
+let pairs := (
+  id := "TYP.ARRAY.360",
+  source := raw """
+    let main :=
+      | () -> (
+        let g := [[(u32 1, true)], [(2, false)]];
+        let f : u32 -> array (u32, bool) 1 := (| _ -> g[1]);
+        (f 0, f 1)
+      )
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (status := pass, value := "([(2, false)], [(2, false)])", native := pass),
+)
+
+let records := (
+  id := "TYP.ARRAY.361",
+  source := raw """
+    let item := (
+      n : u32,
+      b : bool
+    )
+
+    let main :=
+      | () -> (
+        let g := [[item (n := 1, b := true)], [item (n := 2, b := false)]];
+        let f : u32 -> array item 1 := (| _ -> g[1]);
+        let r := f 0;
+        (r[0].n, r[0].b)
+      )
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (status := pass, value := "(2, false)", native := pass),
+)
+
+let writer := (
+  id := "TYP.ARRAY.362",
+  source := raw """
+    let main :=
+      | () -> (
+        let g := mut [[u32 1, 2], [3, 4]];
+        let f : u32 -> array u32 2 / state := (
+          | n -> (
+            g[1][0] := n;
+            g[1]
+          )
+        );
+        let r := f 8;
+        let q := f 9;
+        (r, q, g)
+      )
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (
+    status := pass,
+    value := "([8, 4], [9, 4], [[1, 2], [9, 4]])",
+    native := pass,
   ),
 )

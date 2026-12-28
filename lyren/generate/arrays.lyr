@@ -299,9 +299,8 @@ let reads_item : bytes -> bytes -> u32 -> bool :=
     | false -> false
     | true  -> 0 < inner_type g b (first_child b (unwrapped b node))
 
-// Behind a local that a clause borrowed, an element at a numeral that copied_part does not
-// hold is unsupported. The checker takes it as a copy, so the clause may outlive the array.
-// One that writes a part of the local holds a loan of it and cannot.
+// A clause that reads a row by value may outlive the array. One that writes
+// the array borrows it instead.
 let read_index : bytes -> bytes -> u32 -> (u32, u32) :=
   | g b node -> (
     let operand := first_child b node;
@@ -311,7 +310,7 @@ let read_index : bytes -> bytes -> u32 -> (u32, u32) :=
       | 0 -> false
       | _ -> outlives_path g b node;
     let (found, place) := match copied with
-      | true  -> not_lowered g (node_start b operand)
+      | true  -> capture_element g b node
       | false -> lend_holder g b operand;
     let (ty, _, _, _) := viewed g found place;
     match true with
@@ -535,16 +534,17 @@ let bounded_numeral : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
 // Read the words of an element into variables in a row, see emit_place.
 let read_element : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | g b block start place ty at -> match words_of ty with
-    | _ when is_array ty -> read_inner g b block start place ty at
     | 0 -> 0
     | _ -> read_part g b (block, start, place) ty 0 (words_of ty) at
 
 // Read some words of an element that lie behind the skipped ones.
 let read_part : bytes -> bytes -> (u32, u32, u32) -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | g b (block, start, place) element skipped words at ->
-    match element_waits g element skipped words with
-    | true  -> late_element g (block, start, place) element skipped words at
-    | false -> (
+    match true with
+    | _ when is_array element -> read_inner g b block start place element at
+    | _ when element_waits g element skipped words ->
+      late_element g (block, start, place) element skipped words at
+    | _ -> (
       let first := begin_words g words at;
       let _     := match is_whole g element with
         | true  -> emit_whole_load g b element (of_block block) start place

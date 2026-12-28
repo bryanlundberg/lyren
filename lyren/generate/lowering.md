@@ -417,9 +417,9 @@ its value. Status 1 means it failed and already dropped what it held.
   array or a [slice](arrays.md#slices), with numerals alone,
   may outlive the owner, so it holds a copy of that element and no loan, see
   [copied_parts.lyr](copied_parts.lyr). Each path that it spells is one of its 8 values.
-  An element that is no number, bool, text, option or tuple without an owner is
-  unsupported `expression`. A clause that writes an element holds the loan and reads the
-  others through it. So does one that reads an element of a vec or a box in an element.
+  A [row](arrays.md#inner-arrays) read by value gets a block of its own. A clause
+  that writes an element holds the loan and reads the others through it. So does
+  one that reads an element of a vec or a box in an element.
 - **Arrows.** A function meets an arrow where one is written: at an input, a result or a
   binding. It is typed there, whether anything calls it or not, and the two tell each
   other what their type parameters stand for. In `pick greet "hey" "you"` with `pick :

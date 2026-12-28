@@ -91,11 +91,11 @@ skips empty slots. See [runtime_elements.lyr](runtime_elements.lyr) and the
   array, it borrows it instead, and each use by value there makes a copy, see
   `copies_lent` in [lending.lyr](lending.lyr). The same holds for a value with arrays in
   it, such as a record, if the function writes any part. A clause that reads a field by
-  value, as in `total p.xs`, holds a copy of the field alone, so it may outlive `p`. An
-  element of an array of arrays, as `m[1]`, is still unsupported there. An option, a
-  tuple, a result, a sum or a record with an array in it copies as well. It moves where
-  the use is surely the last one: nothing behind it names the value, and no other local
-  in scope may lead into it. Any other use by value copies its words and the blocks of
+  value, as in `total p.xs`, holds a copy of the field alone, so it may outlive `p`.
+  A row at a fixed index follows the same rule. See [inner arrays](#inner-arrays).
+  An option, tuple, result, sum or record with an array in it copies as well. It moves
+  at its last use if nothing behind it names the value and no other local in scope
+  may lead into it. Any other use by value copies its words and the blocks of
   its arrays, see [value_copies.lyr](value_copies.lyr). A sum of the unit with an array
   lies in a slot. Its copy is a call of a helper, one for each such sum, as in `copy_u2
   m v6`. The helper gives a constructor with a payload a slot and blocks of its own. A
@@ -225,6 +225,9 @@ The elements of an array may be arrays. They lie flat in the block of the outer 
   is three words, and copies one element. An element for a `mut` input goes the same way,
   so what the call writes reaches the block.
 - **By value.** `g[i]` alone is `block_part`, a block with a copy of the inner array.
+- **Captures.** A clause that returns `g[1]` by value holds a copy of the row. Each
+  call gives a fresh copy. With a computed index the clause borrows the array and
+  selects the row at the call. See [the nested cases](../.x/tests/types/arrays/nested.lyr).
 - **Found.** `slice.at i s` and the option of `slice.get i s` own such a copy where the
   element is an array, and nobody can tell it from the loan. A call at the end of an arm
   that also lends `s` waits for its result then, see [the last call](#values).
