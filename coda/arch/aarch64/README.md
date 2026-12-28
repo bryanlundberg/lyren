@@ -36,6 +36,13 @@ zero is a trap in Coda and zero on this processor, so there is a test in front o
 It is left out only for a literal other than zero. An operation without a use
 has no code, except for the test of a division.
 
+A number of 64 bits can take four instructions, one for each quarter. From three on,
+`ldr` reads it from [behind the function](behind.lyr) instead, where each number stands
+once. That takes one instruction and needs no register before the use, so it also serves
+a function with calls. `ldr` gets 1 MiB far, so a function with more than 65,536 bytes of
+cells makes its literals in the code. One with more than 64 such numbers makes the
+others there.
+
 A module has a literal of its own for each use. Where no instruction holds it and it takes
 two to make, [alike.lyr](alike.lyr) lets a later use in the same or a dominated block read the
 register of the first one. A function with a call keeps them apart, since the value would
@@ -43,8 +50,8 @@ need a register that the function has to save. At most four literals of a functi
 
 A literal that a loop uses would still be made in every turn. So [early.lyr](early.lyr) first
 moves one of each such number to the end of block 0, which comes before every loop, since no
-edge leads to it. It takes the numbers of the deepest loops first and then those with the most
-uses, and they count against the same four. A function of more than 1,024 blocks or 4,095
+edge leads to it. It takes the numbers of the deepest loops first and then those with the
+most uses, and they count against the same four. A function of more than 1,024 blocks or 4,095
 edges stays as it is.
 
 `and`, `or` and `xor` hold a literal in themselves if it is a run of ones that repeats, as
@@ -614,6 +621,7 @@ The programs for this processor are in [targets](../../targets/README.md#program
 | [charges.lyr](charges.lyr) | Units and room |
 | [debts.lyr](debts.lyr) | Deferred payments and the trap exit |
 | [alike.lyr](alike.lyr) | Literals that are made once for several uses |
+| [behind.lyr](behind.lyr) | Literals of 64 bits that stand behind their function |
 | [early.lyr](early.lyr) | Literals of loops that are made in front of them |
 | [lower.lyr](lower.lyr) | The names of the [shared lowerer](../../machine/README.md#registers-only) |
 | [streams.lyr](streams.lyr) | The buffers for input and output |

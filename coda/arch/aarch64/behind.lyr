@@ -1,0 +1,99 @@
+// Literals that stand behind the code of their function.
+//
+// A literal of 64 bits can take four instructions, one for each quarter. `ldr` reads it
+// from behind the function with one instruction, wherever it is used, and needs no
+// register before that. Each number stands there once, however many instructions read
+// it. Until its place is known, those instructions wait for it as branches do for a
+// block.
+//
+// `ldr` gets 1 MiB far, as a branch with a condition does. So the literals of a
+// function with more than `most_cells` bytes of cells stay in its code.
+let env.core.bool.(false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes)
+let env.package.graph.cells
+
+let env.package.machine.tables
+
+let env.package.machine.jumps
+
+let env.package.arch.encoder
+
+// How many literals there are, or `closed` for a function that keeps them in its code.
+// This number is there before the registers are chosen, so it stands behind the notes of
+// alike.lyr, which are done by then.
+let count := tables.rooms + 20
+
+// Twelve bytes for each literal: both halves, and the place that the instructions wait
+// for. The choice of the registers used the same room and is over once code is written.
+let row : u32 -> u32 :=
+  | k -> tables.behind + 12 * k
+
+let most       := 64
+
+let closed     := 65
+
+let most_cells := 65536
+
+// Fewer instructions are not worth the way to the memory.
+let least_price := 3
+
+// Get ready for a function from one place to another.
+let {pub} begin : bytes -> u32 -> u32 -> u32 :=
+  | b at stop -> match stop - at < most_cells with
+    | true  -> cells.store4 b count 0
+    | false -> cells.store4 b count closed
+
+// Bring a literal into register d.
+let {pub} literal : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b d low high to -> match found b low high with
+    | k when k = most -> encoder.literal b d low high to
+    | k               -> jumps.branch b (encoder.load_near d) (row k + 8) to
+
+// The row of a literal, or `most` for one that stays in the code.
+let found : bytes -> u32 -> u32 -> u32 :=
+  | b low high -> match encoder.price low high < least_price with
+    | true  -> most
+    | false -> match cells.load4 b count with
+      | known when known = closed -> most
+      | _                         -> find b low high 0
+
+let find : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b low high k -> match k with
+    | _ when k = most                -> most
+    | _ when k = cells.load4 b count -> add b low high k
+    | _ -> match cells.load4 b (row k) = low with
+      | false -> find b low high (k + 1)
+      | true  -> match cells.load4 b (row k + 4) = high with
+        | false -> find b low high (k + 1)
+        | true  -> k
+
+let add : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b low high k -> (
+    let _ := cells.store4 b (row k) low;
+    let _ := cells.store4 b (row k + 4) high;
+    let _ := cells.store4 b (row k + 8) 0;
+    let _ := cells.store4 b count (k + 1);
+    k
+  )
+
+// Write the literals behind the function, at multiples of eight.
+let {pub} close : bytes -> u32 -> u32 :=
+  | b to -> match cells.load4 b count with
+    | 0 -> to
+    | known when known = closed -> to
+    | known -> apart b to |> each b known 0
+
+let apart : bytes -> u32 -> u32 :=
+  | b to -> match to % 8 with
+    | 0 -> to
+    | _ -> encoder.word b 0 to
+
+let each : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b known k to -> match k with
+    | _ when k = known -> to
+    | _ ->
+      jumps.settle b (row k + 8) to
+        |> encoder.word b (cells.load4 b (row k))
+        |> encoder.word b (cells.load4 b (row k + 4))
+        |> each b known (k + 1)
