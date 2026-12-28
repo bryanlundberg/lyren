@@ -10,7 +10,8 @@ let env.s0.mem.(bytes)
 // string with its backslash and ${ kept, and a multiline string without
 // its framing line breaks and closing indentation. The range is the
 // token's, so its closing quote still shows it and the byte after it
-// does not. A name, a literal with a hole, the end of the text and a
+// does not. A literal that is one hole shows no text around it, also from
+// inside the hole, see hole_hovers. A name, the end of the text and a
 // position past it show nothing, and a malformed position fails.
 let literal_hovers :=
   | (path : bytes) -> (
@@ -33,8 +34,9 @@ let literal_hovers :=
     let _     := shows c "5" (point (2, 15)) kept (span (point (2, 9), point (2, 21)));
     let lines := "Contents: 4 bytes, 4 scalars\\n\\\"x\\\\n y\\\"";
     let _     := shows c "6" (point (5, 2)) lines (span (point (4, 9), point (7, 5)));
-    let _     := shows_nothing c "7"  (point (9,  11));
-    let _     := shows_nothing c "8"  (point (9,  9));
+    let empty := "Contents: 0 bytes, 0 scalars and 1 hole\\n\\\"${\xe2\x80\xa6}\\\"";
+    let _     := shows c "7" (point (9, 11)) empty (span (point (9, 9), point (9, 15)));
+    let _     := shows c "8" (point (9, 9))  empty (span (point (9, 9), point (9, 15)));
     let _     := shows_nothing c "9"  (point (9,  15));
     let _     := shows_nothing c "10" (point (12, 0));
     let bad   := literal "{\"line\":0,\"character\":\"x\"}";
@@ -63,10 +65,13 @@ let hover_in : client -> bytes -> bytes -> u32 -> u32 :=
 
 // The reply of request id: plain text that is already JSON, over range.
 let hover_reply : bytes -> bytes -> u32 -> u32 :=
+  | id value range -> hover_text id (literal value) range
+
+let hover_text : bytes -> u32 -> u32 -> u32 :=
   | id value range -> (
     let head := cat (literal "{\"jsonrpc\":\"2.0\",\"id\":") (literal id) (literal ",");
     let kind := literal "\"result\":{\"contents\":{\"kind\":\"plaintext\",\"value\":\"";
-    let body := cat head kind (literal value);
+    let body := cat head kind value;
     cat body (literal "\"},\"range\":") (append range (literal "}}"))
   )
 
@@ -225,8 +230,7 @@ let rounded : bytes -> u32 -> bytes :=
 // contents keep. syntax_nested: a string in a hole has a hole of its own,
 // so the literal is one token without errors, the checker accepts it,
 // since the inner 1 renders in decimal and the inner string as its text,
-// and hover over the literal shows nothing, since one with holes has no
-// contents before it runs.
+// and hover over the literal shows its text around the hole.
 let quote_runs :=
   | (path : bytes) -> (
     let c      := next_client path;
@@ -238,15 +242,16 @@ let quote_runs :=
     let _      := exact (receive c) (next_published "x" 1 0);
     let run    := "Contents: 5 bytes, 5 scalars\\n\\\"a\\\\\\\"\\\\\\\"\\\\\\\"b\\\"";
     let _      := shows c "1" (point (1, 3)) run (span (point (0, 9), point (2, 6)));
-    let _      := shows_nothing c "2" (point (4, 11));
+    let around := "Contents: 1 byte, 1 scalar and 1 hole\\n\\\"a${\xe2\x80\xa6}\\\"";
+    let _ := shows c "2" (point (4, 11)) around (span (point (4, 9), point (4, 22)));
     finish c 0
   )
 
 // Inside a hole the literal of its expression answers: the numeral 1.5
 // shows its bits and the string "in" its contents, and a numeral in a
 // hole of a string in a hole shows its own. The text around the holes,
-// the hole's ${ and a name in it show nothing, since the literal with
-// holes has no contents.
+// the hole's ${ and a name in it show the string with its text around the
+// holes, and so does the text of the string in a hole.
 let hole_literals :=
   | (path : bytes) -> (
     let c      := next_client path;
@@ -259,16 +264,26 @@ let hole_literals :=
     let _      := contains tenth "none, the value has a fraction\"}";
     let _      := contains tenth "\"start\":{\"line\":0,\"character\":13}";
     let inner  := "Contents: 2 bytes, 2 scalars\\n\\\"in\\\"";
-    let _ := shows c "2" (point (0, 21)) inner (span (point (0, 20), point (0, 24)));
-    let _ := shows_nothing c "3" (point (0, 10));
-    let _ := shows_nothing c "4" (point (0, 12));
-    let _ := shows_nothing c "5" (point (0, 27));
-    let seven := hover_at c "6" (point (2, 17));
-    let _     := contains seven "\"value\":\"7 rounded to nearest, ties to even";
-    let _     := contains seven "\"end\":{\"line\":2,\"character\":18}";
-    let _     := shows_nothing c "7" (point (2, 14));
+    let _    := shows c "2" (point (0, 21)) inner (span (point (0, 20), point (0, 24)));
+    let mark := literal "${\xe2\x80\xa6}";
+    let counted := literal "Contents: 2 bytes, 2 scalars and 3 holes\\n\\\"x";
+    let rest    := cat (literal "y") mark (append mark (literal "\\\""));
+    let three   := cat counted mark rest;
+    let whole   := span (point (0, 9), point (0, 30));
+    let _       := shows_text c "3" (point (0, 10)) three whole;
+    let _       := shows_text c "4" (point (0, 12)) three whole;
+    let _       := shows_text c "5" (point (0, 27)) three whole;
+    let seven   := hover_at c "6" (point (2, 17));
+    let _       := contains seven "\"value\":\"7 rounded to nearest, ties to even";
+    let _       := contains seven "\"end\":{\"line\":2,\"character\":18}";
+    let b7      := "Contents: 1 byte, 1 scalar and 1 hole\\n\\\"b${\xe2\x80\xa6}\\\"";
+    let _       := shows c "7" (point (2, 14)) b7 (span (point (2, 13), point (2, 20)));
     finish c 0
   )
+
+// shows with a value that cat joined of pieces, for one too long for a line.
+let shows_text : client -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | c id at value range -> exact (hover_at c id at) (hover_text id value range)
 
 // R192: the data chapter reads the sign before the range, so 128 fits u8
 // and not i8, while -128, its minus right against it, fits i8 and shows
@@ -390,5 +405,32 @@ let char_hovers :=
     let _     := shows_nothing c "4" (point (6, 10));
     let brace := "Scalar: U+007D, 1 byte\\n'}'";
     let _ := shows c "5" (point (8, 13)) brace (span (point (8, 12), point (8, 15)));
+    finish c 0
+  )
+
+// syntax_fragment: a string with holes shows its text around them as fragments.lyr
+// of the syntax library decodes it, escapes shown again and ${…} where each hole
+// stands, and counts the text alone. A multiline string loses its framing and its
+// closing indentation there, too. A literal in a hole still answers for itself, and
+// a fragment with an escape that the text rules refuse leaves the string without one.
+let hole_hovers :=
+  | (path : bytes) -> (
+    let c       := next_client path;
+    let line    := literal "let g := \\\"a${s}b\\\\t${1}\\\"\\n\\n";
+    let m_open  := literal "let m := \\\"\\\"\\\"\\n  x ${s}\\n";
+    let m_rest  := literal "  y\\n  \\\"\\\"\\\"\\n\\n";
+    let bad     := literal "let q := \\\"${s}\\\\q\\\"";
+    let _       := open_document c "x" "1" (cat line (append m_open m_rest) bad);
+    let _       := receive c;
+    let mark    := literal "${\xe2\x80\xa6}";
+    let counted := literal "Contents: 3 bytes, 3 scalars and 2 holes\\n\\\"a";
+    let two     := cat counted mark (cat (literal "b\\\\t") mark (literal "\\\""));
+    let _ := shows_text c "1" (point (0, 9)) two (span (point (0, 9), point (0, 23)));
+    let held  := literal "Contents: 4 bytes, 4 scalars and 1 hole\\n\\\"x ";
+    let lines := cat held mark (literal "\\\\ny\\\"");
+    let _ := shows_text c "2" (point (3, 2)) lines (span (point (2, 9), point (5, 5)));
+    let _ := shows_nothing c "3" (point (7, 9));
+    let one := hover_at c "4" (point (0, 20));
+    let _   := contains one "\"value\":\"1 rounded to nearest, ties to even";
     finish c 0
   )

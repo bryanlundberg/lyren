@@ -402,9 +402,15 @@ fraction`.
 
 Inside a hole the literal of its expression answers, so in
 `"x${1.5}y${"in"}"` the `1.5` shows its bits and `"in"` its contents,
-also in a hole of a string in a hole. Hover anywhere else, or over the
-rest of a literal with a hole or over one with a rejected escape,
-answers `null`, since such a literal has no contents before it runs.
+also in a hole of a string in a hole. Over the rest of a literal with
+holes, a name in a hole included, the hover shows the text around the
+holes as the syntax library's [fragments](../syntax/literals.md) decode
+it, with `${…}` where each hole stands, and counts the text alone:
+`"a${s}b\t${1}"` shows `Contents: 3 bytes, 3 scalars and 2 holes` and
+`"a${…}b\t${…}"`. A multiline string loses its framing and closing
+indentation there, too. Past 4,096 bytes of text or 256 holes the whole
+fragments before the limit show, and an ellipsis. A fragment with a
+rejected escape answers `null`, and so does hover anywhere else.
 
 Formatting a next-dialect source runs the same filter as
 `lyr fmt`. A source gets its [layout](../syntax/README.md#layout)
