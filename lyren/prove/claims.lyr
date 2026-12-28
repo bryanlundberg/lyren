@@ -1,6 +1,6 @@
 // Whether a statement holds by what is known, or some values satisfy all of that and not
 // the statement. goals.lyr asks this for the proof that a call owes.
-let env.core.bool.(false, true)
+let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
 let env.s0.mem.(bytes, slack)
 let env.package.facts
@@ -54,11 +54,69 @@ let {package} answer_branches : prover -> u32 -> answer -> answer :=
       | open    -> match steps.deferred p question with
         | true  -> open
         | false -> (
-          let _     := terms.tell_sides p 1;
-          let shown := answer_claim tools question;
-          let _     := terms.tell_sides p 0;
-          shown
+          let split := match steps.second p question with
+            | 0 -> split_match tools question (facts.first_usable p) (facts.count p) 2
+            | _ -> open;
+          match split with
+            | proved  -> proved
+            | refuted -> refuted
+            | open    -> (
+              let _     := terms.tell_sides p 1;
+              let shown := answer_claim tools question;
+              let _     := terms.tell_sides p 0;
+              shown
+            )
         )
+  )
+
+// Try a match that supplied a number of the claim, then one nested match.
+// A model of either arm refutes the claim, while a proof must cover both.
+let split_match : prover -> u32 -> u32 -> u32 -> u32 -> answer :=
+  | tools question start stop depth -> (
+    let p := search.steps_of tools;
+    match true with
+      | _ when depth = 0 -> open
+      | _ when slack () < solver_calls + claim_calls -> open
+      | _ when stop = start -> open
+      | _ -> (
+        let i := stop - 1;
+        let (step, way) := facts.fact_at p i;
+        match match_fact p step way question depth with
+          | false -> split_match tools question start i depth
+          | true  -> (
+            let first := in_arm tools question i (steps.first p step) depth;
+            match first with
+              | refuted -> refuted
+              | _ -> match in_arm tools question i (steps.second p step) depth with
+                | proved  -> first
+                | refuted -> refuted
+                | open    -> open
+          )
+      )
+  )
+
+let match_fact : bytes -> u32 -> side -> u32 -> u32 -> bool :=
+  | p step way question depth -> match way with
+    | refused  -> false
+    | affirmed -> match steps.statement_kind p step with
+      | either -> match steps.form_of p step with
+        | 0                -> false
+        | _ when depth = 1 -> true
+        | _                -> steps.may_help p step question
+      | _      -> false
+
+let in_arm : prover -> u32 -> u32 -> u32 -> u32 -> answer :=
+  | tools question i arm depth -> (
+    let p      := search.steps_of tools;
+    let before := facts.narrow p;
+    let result := match facts.choose_arm p before i arm with
+      | 0     -> open
+      | start -> match answer_claim tools question with
+        | proved  -> proved
+        | refuted -> refuted
+        | open    -> split_match tools question start (facts.count p) (depth - 1);
+    let _ := facts.widen p before;
+    result
   )
 
 // Whether a statement holds, or does not. A goal of Tono is one comparison, so both

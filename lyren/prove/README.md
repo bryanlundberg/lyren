@@ -72,9 +72,9 @@ for all steps answers no question, and neither does one in which a step names st
 
 When a pattern names an unknown integer component, the
 [reader](../elaborate/matched.lyr) gives that name a fresh result step.
-For example, in [a choice of pairs](../../tests/soundness/numbers/pair_bound_matched.lyr)
-the first number can only be 2 or 3. The reader loses that information at the
-match, so a model that chooses 9 cannot refute `i < 4`. The claim stays open.
+For example, a [call that returns a pair](../../tests/soundness/numbers/pair_bound_call.lyr)
+may always give 2 as its first component. The reader does not see the body at
+the call, so a model that chooses 9 cannot refute `i < 4`. The claim stays open.
 A [guard on the same name](../../tests/soundness/numbers/pair_bound_guard_twin.lyr)
 can still prove it. A guard on another component says nothing about this one.
 
@@ -166,7 +166,14 @@ The statement about a match is tried only for a number that comes from that matc
 takes none of the two. So a match elsewhere hides no other case.
 
 A claim that stays open may be false in one arm alone, such as `i < 4` where a match gives
-`k` for `true` and 3 for `false`. So it is asked again with all that the arms say. Tono
+`k` for `true` and 3 for `false`. For a required claim without explicit evidence,
+[claims.lyr](claims.lyr) can try the arms separately. It replaces the match
+fact with one arm at a time, keeping all other facts. It can do this once more
+for a match inside the arm. Both sides must prove the claim. A model satisfying
+all the facts on either side can refute it. If the facts do not fit or the
+answer stays open, the prover can still try all the arms together.
+
+When the prover asks about all the arms together, Tono
 takes no conjunction inside a disjunction. For `(a ∧ b) ∨ (c ∧ d)` a new number `s` is 0
 or 1 for the side that holds. The facts are then `a` and `b` unless `0 < s`, and `c` and
 `d` unless `s ≤ 0`. A truth value of which nothing is known is such a number too. This
@@ -201,12 +208,15 @@ requires `i < 4`. When a match on a Boolean input gives `i` directly, the prover
 can check each arm. It proves the bound for 2 and 3. Replacing 3 with 9 gives
 a counterexample in the second arm.
 
-Now let the arms give `(2, k)` and `(3, k)` and take the result apart with
-`let (i, _)`. The reader loses the link between `i` and the arms. With the
-[pair rule from #4861](https://github.com/ubugeeei-prod/lyren/pull/4861),
-the prover treats `i` as an unknown result. Splitting the cases leaves the
-bound open even if the second pair is `(9, k)`. A value the solver picks for
-`i` need not come from either arm.
+Now let the [arms give pairs](../../tests/soundness/numbers/pair_bound_matched.lyr)
+`(2, k)` and `(3, k)` and take the result apart with `let (i, _)`. For a tuple
+of integers the reader gives each component its own step, following at most
+eight links through nested products and their tails. It equates all the
+components under the same guard. The proof for `i` still holds, and changing
+3 to 9 still refutes it. For [two components](../../tests/soundness/numbers/pair_bound_same_arm_twin.lyr)
+chosen from `(1, 2)` and `(7, 8)`, the pair `(7, 2)` is never a choice.
+An [arm returning a call](../../tests/soundness/numbers/pair_bound_arm_call.lyr)
+can still leave the components unknown.
 
 A guard can supply the missing fact. In a match on a call returning a pair,
 let `(i, _) when i < 4 -> i` be the first arm and `_ -> 3` the second. The

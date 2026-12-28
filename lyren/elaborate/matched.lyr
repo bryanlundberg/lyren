@@ -13,11 +13,10 @@ let read_match : bytes -> bytes -> bytes -> u32 -> u32 :=
   | b e p node -> (
     let subject := first_child b node;
     let step    := read_operand b e p subject;
-    let counts  := gives_integer b e node;
-    let made    := carrier_value b e p node;
-    let number  := match counts with
-      | true  -> made
-      | false -> 0;
+    let number  := match_numbers b e p node;
+    let made    := match number with
+      | 0 -> carrier_value b e p node
+      | _ -> number;
     let before := steps.doubts     p;
     let _      := steps.open_block p;
     let kept   := keep_current e;
@@ -33,9 +32,53 @@ let read_match : bytes -> bytes -> bytes -> u32 -> u32 :=
       | _ -> steps.hold p ran;
     let _      := doubt_again p before;
     let result := know_refined b e p node made;
-    match counts with
-      | true  -> result
-      | false -> steps.as_result p result
+    match number with
+      | 0 -> steps.as_result p result
+      | _ -> result
+  )
+
+// Give each integer of a tuple its own step. Keep the shape of read_product so
+// a nested pattern takes out exactly the number that the arm gave it.
+let match_numbers : bytes -> bytes -> bytes -> u32 -> u32 :=
+  | b e p node -> match gives_integer b e node with
+    | true  -> carrier_value b e p node
+    | false -> match stated_type b e node with
+      | 0 -> 0
+      | ty when type_kind e ty = type_product -> tuple_numbers e p ty 8
+      | _                                     -> 0
+
+let tuple_numbers : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | e p ty depth -> match depth with
+    | 0 -> 0
+    | _ -> (
+      let head := resolve e (type_first e ty);
+      let tail := type_second e ty;
+      let part := match true with
+        | _ when integer_type e head             -> some_number e p head
+        | _ when type_kind e head = type_product -> tuple_numbers e p head (depth - 1)
+        | _                                      -> 0;
+      match part with
+        | 0               -> 0
+        | _ when tail = 0 -> steps.add_pair p part 0
+        | _ -> match tuple_numbers e p tail (depth - 1) with
+          | 0    -> 0
+          | rest -> steps.add_pair p part rest
+    )
+
+// All the components come from the same arm. Keep their equalities together
+// under its guard, including when the arm gives a tuple of unknown origin.
+let gives_numbers : bytes -> u32 -> steps.part -> u32 :=
+  | p made value -> (
+    let (head, rest) := steps.components p (steps.known made);
+    match head with
+      | steps.unknown     -> steps.compare p steps.equal made (steps.step_of p value)
+      | steps.known first -> (
+        let (one, others) := steps.components p value;
+        let here := gives_numbers p first one;
+        match rest with
+          | steps.unknown    -> here
+          | steps.known next -> steps.add_both p here (gives_numbers p next others)
+      )
   )
 
 // Behind an arm nothing says any more what a number inside of it stands for, so the
@@ -77,7 +120,7 @@ let read_arms :
       match number with
         | 0 -> 0
         | _ -> (
-          let gives := steps.compare p steps.equal number value |> both_told p taken;
+          let gives := gives_numbers p number (steps.known value) |> both_told p taken;
           let here  := steps.told_also p gives told;
           match later with
             | 0 -> here
