@@ -139,15 +139,14 @@ overload sets. The [other rules](rules.md) hold inside them.
   as an option does. [Results](results.md) gives its rules.
 - **Products.** `(a, b)` has the type `(t, u)`, `(a,)` the type `(t,)`, and a
   pattern `(p, q)` takes one apart. [Products](products.md) gives their rules.
-- **Generalization.** Full Lyren generalizes a pure binding whose type keeps an unknown,
-  as `let v := none`, and each use instantiates it. Apart from the type parameters of a
-  function, below, this checker has no generalization, so a use of such a declaration
-  whose value, option, nominal representation or function result is still unknown is
-  unsupported `generic`, never checked at the first use's type: `let f := | (x : u32) ->
-  none` used at `option u32` and `option bool` is no type error. The declaration alone
-  still checks, and a result annotation leaves nothing unknown. The search follows a
-  function's result through any number of inputs as a loop, so a function of 50 inputs
-  ends with `generic`, not `limit depth`.
+- **Generalization.** A written type can give a reusable top-level value parameters.
+  In `let empty : option a := none` the initialiser must work for every `a`. Each
+  use chooses its own type and must be able to copy the value if it takes it.
+  Initialisation runs once. A mutable place, shared cell, live loan or linear duty
+  cannot acquire fresh types at each use.
+  See the [cases](../.x/tests/inference/names/schemes.lyr).
+  A use of `let v := none` or `let f := | (x : u32) -> none` still gives unsupported
+  `generic`. Full Lyren generalises the unknown. A result annotation settles it here.
 - **Type parameters.** An unbound letter from `a` to `z` or from `α` to `ω` introduces a
   type parameter where it first occurs in the written signature of a function, as in
   `let same : a -> a := ...`, or, without a signature, in the typed inputs and the
@@ -165,20 +164,20 @@ overload sets. The [other rules](rules.md) hold inside them.
   checked against a type meets it first, so `same 255` in the body of `| () : u8 -> same
   255` is an octet and `same 256` a type error there. Using a moved value of a
   parameter's type again asks that the [parameter copies](#copies-of-a-type-parameter).
-  A new letter anywhere else but in the type of a [local function](#local-functions)
-  stays unsupported `generic`: in a clause under a signature, which full Lyren compares
-  with it up to the names of the parameters, in the signature of a value, in several
-  clauses, a body, a clause value, a record field or a nominal representation. Chapter
-  10 reserves later names, so the first `a` in `(x : a) (a : u32)` is a scope error.
+  A lone clause may rename signature parameters one to one. Under `a -> a`,
+  `| (x : b) : b -> x` gives `b` the meaning of `a` before checking the body.
+  New letters in overloads, a body, a clause value, a record field or a nominal
+  representation stay unsupported `generic`. See [local functions](#local-functions).
+  Chapter 10 reserves later names, so the first `a` in `(x : a) (a : u32)` is a scope error.
   Hiding a signature parameter in a typed clause stays unsupported `generic`. An untyped
   clause can hide it, as in `| a -> a` for `a -> a`. A local names a value, which no
   type of this fragment reads: unsupported `type`. A parameter named as a value is
   unsupported `expression`, and several clauses under a generic signature or inside a
   generic function are unsupported `generic`, since a use would have to instantiate
   every candidate, unless they are clauses by pattern.
-- **Effect parameters.** An unbound letter after a slash introduces an effect parameter
-  in the same places, as `e` in `map : (a -> b / e) -> option a -> option b / e`. It
-  stands for all the effects that a function passed there has. The body may do what the
+- **Effect parameters.** An unbound letter after a slash in a function signature
+  introduces an effect parameter. In `map : (a -> b / e) -> option a -> option b / e`,
+  `e` stands for the effects of the function passed there. The body may do what the
   signature writes and what the functions with that letter do, so it may call `f`, and a
   `log` of its own is an effect error. Each use has a row of its own, so `map` with a
   pure function is pure and `map log` logs. So has a recursive use under a signature.

@@ -1,9 +1,58 @@
-// The type parameters that a signature-free function takes for what its body leaves
-// open, see awaited.md. awaited.lyr asks for them at the end of a declaration and
-// local_types.lyr at the end of a local.
+// The type letters of a clause, under a signature and without one.
 let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
 let env.s0.mem.(bytes)
+
+// A clause spelling has a link in the parameter chain until the body ends.
+// Keep even an unchanged spelling so that a and b cannot both name the same
+// parameter. Only the interface may solve a new spelling, never the body.
+let clause_letter : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | e name found at -> (
+    let ty := match found with
+      | 0 -> fresh_meta e at
+      | _ -> parameter_alone e found at;
+    let link := new_type e 0 name (load_word e 120) ty at;
+    let _    := store_word e 120 link;
+    ty
+  )
+
+let check_letters : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b e result stated -> match load_word e 124 with
+    | 2 -> (
+      let first := parameters_of e (load_word e top_declaration);
+      check_spellings b e (load_word e 120) first result stated
+    )
+    | _ -> 0
+
+// The inputs have already met their domains. A letter first written in the
+// result can only come from the corresponding part of the stated result.
+let check_spellings : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b e link first result stated -> match true with
+    | _ when elaborate_failed e -> 0
+    | _ when link = first       -> 0
+    | _ when link = 0           -> 0
+    | _ when 0 < type_kind e link ->
+      check_spellings b e (type_second e link) first result stated
+    | _ -> (
+      let prior := type_second e link;
+      let ty    := resolve e (type_effects e link);
+      let at    := node_start b (type_first e link);
+      match type_kind e ty with
+        | 11 when 0 < stated -> match unify e result stated with
+          | true  -> check_spellings b e link first result 0
+          | false -> reject_rule e rule_type at
+        | 42 when unique_spelling e prior ty ->
+          check_spellings b e prior first result stated
+        | _                                  -> reject_rule e rule_type at
+    )
+
+let unique_spelling : bytes -> u32 -> u32 -> bool :=
+  | e link ty -> match true with
+    | _ when link = 0             -> false
+    | _ when link = ty            -> true
+    | _ when 0 < type_kind e link -> unique_spelling e (type_second e link) ty
+    | _ when resolve e (type_effects e link) = ty -> false
+    | _ -> unique_spelling e (type_second e link) ty
 
 // A product pattern visits the same steps as a list of inputs. Check that
 // every leaf is a name before changing the first unknown.
