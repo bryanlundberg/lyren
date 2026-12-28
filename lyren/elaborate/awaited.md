@@ -20,6 +20,11 @@ the last argument, see [declarations](declarations.md). That argument is checked
 unless locals stand on both sides, whose uses keep the order in which they run. Then a
 last argument that is a local gives the type of its binding before the clause value is
 checked, so `n` is a `u32` in `map (| n -> n + bonus) lengths` for `lengths : list u32`.
+A constructor applied to such locals, a tuple of them or a record written there tells
+its type as well, so a pattern takes a rule apart in
+`map (| (id := _, level := l) -> l + bonus) (cons (first, nil))`, see
+[INF.APP.114–119](../.x/tests/inference/application/constructions.lyr). Only
+constructors and type names are read, so no function is checked before its first use.
 No move and no loan goes back with it. If the input expects a declared sum,
 an option or a result, a local with a different known head is already a type
 error. For example, no choice of `a` makes a text fit `list a`, so the error
