@@ -47,6 +47,7 @@ value ok 2
 | A `bool` | `flag b` |
 | An `i64` | `integer n` |
 | An `f64` | `real x` |
+| A `string` | `words t`. The statement takes the text |
 | A `str` | `words t`, with a copy of the text |
 | `null` or another `value` | Itself |
 
@@ -80,6 +81,8 @@ $ lyr exec among.lyr
 value ok "select id from people where age in (0, ?, ?, ?)"
 ```
 
+- A `string` that is needed after the statement goes in as `${string.view name}`, which is a
+  `str`. Without that the next use is an error of the type check.
 - A numeral in a hole needs a type, as in `${i64 7}`, since both an `i64` and an `f64`
   could stand there.
 - A program that writes a `?` of its own into the text has one more `?` than values, also
