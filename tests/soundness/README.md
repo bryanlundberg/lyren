@@ -115,6 +115,37 @@ An attack that is only `unsupported` waits for a feature. When the feature comes
 has to be refused by a rule, and this is the first place to look. A twin that is not
 native yet has no program from the generator, so only the evaluator has run it.
 
+## What a type hides
+
+Many rules ask what a type holds: a cell at the top level, a guard over an `await`, a
+value with a duty that nobody uses. Each has to look into records, sums, pairs and all
+other types that hold one. Twice a declared record hid its content from such a rule.
+
+So the suite writes programs itself, from the parts in
+[contents.txt](../compiler/soundness/contents.txt): 11 contents, such as a cell, a
+guard, a loan and a linear value, 15 containers, such as a record, a generic sum and a
+function that captures, and 21 rules, such as the top level, `rc.new`, a task and a
+second use. If the checker refuses a content in a rule, it has to refuse every container
+with that content there, too. It may say other words.
+
+```text
+contents: 1435 programs, 0 pairs of a content and a rule wrong
+```
+
+| Line | Meaning |
+| --- | --- |
+| `cell in record in top: HOLE: it is accepted, but cell alone is refused` | The container hides its content from the rule. The program stands below the line |
+| `...: it is refused, so the parts have a slip` | A number in a rule, a local container of a number or a content that is only dropped is refused. So the parts are wrong, or the checker is too strict |
+| `...: it is refused, but not for the attack` | The text does not parse, or a name is not declared |
+
+A new type that can hold others is a new `container`, and one that a rule treats
+apart is a new `content`. If a change lets a declared type hold more than before, look
+here first. `fine` lines name what a container may do although its content may not, with
+the reason above them.
+
+This shows only that a container is as strict as its content. Whether a content is
+refused where it should be is up to the attacks.
+
 ## The other corpora
 
 The suites of the [evaluator](../compiler/execution/README.md), of the

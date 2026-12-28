@@ -15,6 +15,7 @@ let env.package.compiler.native.checks.(checked, digits, expect_exit, path_arg)
 let env.package.compiler.native.checks.(require, save, show)
 let env.package.compiler.native.texts.(slice)
 let env.package.compiler.native.units.(source_part, write_part)
+let env.package.compiler.soundness.contents
 let env.package.compiler.soundness.corpora
 let env.package.compiler.soundness.heads
 let env.package.compiler.soundness.judge
@@ -34,8 +35,10 @@ let main : u32 -> u32 :=
     let dir    := append_bytes (path_arg 2) "/";
     let _      := tools.built dir;
     let held   := attacks_hold dir;
+    let sealed := contents_hold dir;
     let differ := corpus dir;
-    let _      := require held "an attack or a twin is wrong";
+    let _      := require held   "an attack or a twin is wrong";
+    let _      := require sealed "a container hides what it holds";
     require (differ = 0) "the evaluator and the native program differ"
   )
 
@@ -49,11 +52,14 @@ let attacks_hold : bytes -> bool :=
         let _ := process_exit (attacks dir);
         false
       )
-      | _ -> match wait_process pid with
-        | exited code -> code = 0
-        | signaled _  -> false
-        | failed _    -> false
+      | _ -> ends_well pid
   )
+
+let ends_well : u32 -> bool :=
+  | pid -> match wait_process pid with
+    | exited code -> code = 0
+    | signaled _  -> false
+    | failed _    -> false
 
 let attacks : bytes -> u32 :=
   | dir -> (
@@ -101,6 +107,58 @@ let corpus : bytes -> u32 :=
     let _ := require (0 < same) "no program of the corpora ran";
     bad
   )
+
+// Put what a type can hold into what can hold it, see contents.lyr. The directories of
+// the workers are there since the attacks, and this has a process of its own, too.
+let contents_hold : bytes -> bool :=
+  | dir -> (
+    let pid := checked (host_fork 0) "contents fork";
+    match pid with
+      | 0 -> (
+        let _ := process_exit (contents_end dir);
+        false
+      )
+      | _ -> ends_well pid
+  )
+
+let contents_end : bytes -> u32 :=
+  | dir -> (
+    let ran   := contents_from dir (judge.read_text contents.parts_path) 0;
+    let count := ran % contents.wrong_one;
+    let _     := require (0 < count) "no program of the contents ran";
+    let said  := concat ["contents: ", digits count, " programs, "];
+    let _     := show (concat [said, digits (ran / contents.wrong_one)]);
+    let _     := show " pairs of a content and a rule wrong\n";
+    match ran < contents.wrong_one with
+      | true  -> 0
+      | false -> 1
+  )
+
+let contents_from : bytes -> bytes -> u32 -> u32 :=
+  | dir text w -> match w with
+    | _ when w = workers_most -> 0
+    | _ -> (
+      let part := part_of dir w;
+      let pid  := checked (host_fork 0) "contents worker fork";
+      match pid with
+        | 0 -> (
+          let content := contents.entry_from text "content " 0;
+          let rule    := contents.entry_from text "rule "    0;
+          let ran     := contents.pairs_from part text workers_most w content rule 0;
+          let _       := save (append_bytes part "ran") (digits ran);
+          process_exit 0
+        )
+        | _ -> (
+          let rest := contents_from dir text (w + 1);
+          let _    := expect_exit pid 0 "contents worker";
+          rest + number_in (judge.read_within 64 (append_bytes part "ran")) 0 0
+        )
+    )
+
+let number_in : bytes -> u32 -> u32 -> u32 :=
+  | text i n -> match i with
+    | _ when i = size text -> n
+    | _                    -> number_in text (i + 1) (n * 10 + get (text, i) - 48)
 
 let areas : [bytes] := [
   "kernel",

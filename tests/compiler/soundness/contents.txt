@@ -1,0 +1,292 @@
+// What a type can hold, what can hold it, and where the checker asks what a type holds.
+// contents.lyr puts each content into each container and that into each rule, and
+// the README of tests/soundness says what has to come out. Empty lines end an entry.
+//
+//   content NAME, container NAME, rule NAME
+//     top    declarations of the program
+//     type   how to write the type, in parentheses if it has more than one word
+//     value  an expression of that type
+//     main   the body of main. The one of a content holds that of the container and the
+//            rule at @main, which may use names of the content.
+//
+//   skip NAME RULE               this content or container makes no program with the rule
+//   fine CONTENT CONTAINER RULE  the container may do what its content may not
+//
+// @type and @value stand for those of the content in a container, and for those of the
+// container in a rule.
+
+content number
+type  u32
+value u32 1
+
+content cell
+type  (cell u32)
+value cell (u32 1)
+
+content mutex
+type  (mutex u32)
+value mutex.new (u32 1)
+
+content rw_lock
+type  (rw_lock u32)
+value rw_lock.new (u32 1)
+
+content loan
+top   let token := new u32
+type  (ref token)
+value ref t
+main  let t := token 7;
+main  @main
+
+content owner
+top   let token := new u32
+type  token
+value token 7
+
+content arrow
+top   let inc : u32 -> u32 :=
+top     | n -> n + 1
+type  (u32 -> u32)
+value inc
+
+content guard
+type  (guard u32)
+value g
+main  let m := mutex.new (u32 7);
+main  match mutex.try_lock m with
+main    | ok g  -> (
+main  @main
+main    )
+main    | err _ -> 0
+
+content linear
+top   let token := new u32
+type  (linear token)
+value linear (token 7)
+
+content future
+type  (future u32)
+value future (u32 1)
+
+content rc
+type  (rc u32)
+value rc.new (u32 1)
+
+container alone
+type  @type
+value @value
+
+container record
+top   let pack := (
+top     held : @type,
+top     n    : u32
+top   )
+type  pack
+value pack (held := @value, n := 1)
+
+container nested
+top   let pack := (
+top     held : @type,
+top     n    : u32
+top   )
+top   let outer := (
+top     pack : pack,
+top     m    : u32
+top   )
+type  outer
+value outer (pack := pack (held := @value, n := 1), m := 2)
+
+container generic_record
+top   let pack := | a -> (
+top     held : a,
+top     n    : u32
+top   )
+type  (pack @type)
+value pack (held := @value, n := 1)
+
+container newtype
+top   let wrap := new @type
+type  wrap
+value wrap (@value)
+
+container sum
+top   let maybe := (
+top     | full @type
+top     | empty
+top   )
+type  maybe
+value full (@value)
+
+container generic_sum
+top   let maybe := | a -> (
+top     | full a
+top     | empty
+top   )
+type  (maybe @type)
+value full (@value)
+
+container recursive
+top   let chain := (
+top     | stop
+top     | link (@type, box chain)
+top   )
+type  chain
+value link (@value, box stop)
+
+container pair
+type  (@type, u32)
+value (@value, u32 1)
+
+container option
+type  (option @type)
+value some (@value)
+
+container result
+type  (result @type u16)
+value ok (@value)
+
+container box
+type  (box @type)
+value box (@value)
+
+container array
+type  (array @type 1)
+value [@value]
+
+container capture
+top   let look : ref @type -> u32 :=
+top     | _ -> 0
+type  (u32 -> u32)
+value (| (n : u32) -> n + look (ref y))
+main  let y := @value;
+
+container labels
+type  (held : @type, n : u32)
+value (held := @value, n := u32 1)
+
+rule local
+main  let x : @type := @value;
+main  u32 0
+
+rule top
+top   let shared : @type := @value
+main  u32 0
+
+rule rc
+main  let x := rc.new (@value);
+main  u32 0
+
+rule arc
+main  let x := arc.new (@value);
+main  u32 0
+
+rule mutex
+main  let x := mutex.new (@value);
+main  u32 0
+
+rule cell
+main  let x := cell (@value);
+main  u32 0
+
+rule vector
+top   let r := arena 64
+main  let x := mut (vector.empty_in r ());
+main  vector.push (@value) x;
+main  u32 0
+
+rule linear
+main  let x := linear (@value);
+main  drop x;
+main  u32 0
+
+rule drop
+main  let x := @value;
+main  drop x;
+main  u32 0
+
+rule result
+top   let same : @type -> @type :=
+top     | x -> x
+main  let x := same (@value);
+main  u32 0
+
+rule wait
+main  let x := @value;
+main  let job := future (u32 1);
+main  let n := job.await;
+main  n
+
+rule fork
+top   let eat : @type -> u32 :=
+top     | _ -> 0
+main  let x := @value;
+main  let job := fork (future (eat x));
+main  job.await
+
+rule captured
+top   let eat : @type -> u32 :=
+top     | _ -> 0
+main  let x := @value;
+main  let f : u32 -> u32 := | n -> n + eat x;
+main  f 1
+
+rule future
+top   let eat : @type -> u32 :=
+top     | _ -> 0
+main  let x := @value;
+main  let job := future (eat x);
+main  job.await
+
+rule twice
+top   let eat : @type -> u32 :=
+top     | _ -> 0
+main  let x := @value;
+main  eat x + eat x
+
+rule letter
+top   let lose : a -> u32 :=
+top     | _ -> 0
+main  lose (@value)
+
+rule copied
+top   let two : a -> (a, a) :=
+top     | x -> (x, x)
+main  let x := two (@value);
+main  u32 0
+
+rule scope
+main  let x := with (alloc (arena 8)) (@value);
+main  u32 0
+
+rule arm
+top   let eat : @type -> u32 :=
+top     | _ -> 0
+main  let x := @value;
+main  match u32 1 with
+main    | 1 -> eat x
+main    | _ -> 0
+
+rule ignored
+top   let eat : @type -> u32 :=
+top     | x -> 0
+main  eat (@value)
+
+rule erased
+top   let eat : (x @ 0 : @type) -> u32 :=
+top     | _ -> 0
+main  eat (@value)
+
+// These need a local.
+skip loan top
+skip guard top
+skip capture top
+
+// The function borrows what it captures, so it may be called twice.
+fine cell capture twice
+fine mutex capture twice
+fine rw_lock capture twice
+fine owner capture twice
+fine rc capture twice
+
+// What it borrows was made in front of the arena.
+fine rc capture scope

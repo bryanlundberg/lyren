@@ -1,0 +1,274 @@
+// What a checker refuses for a value it has to refuse for whatever holds the value. The
+// parts of the programs stand in contents.txt. Each content goes into each rule alone.
+// If that is refused, each container with the content goes there, and none of them may
+// be accepted.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(alloc, bytes, size)
+let env.deps.compiler.backends.native.host_process.(host_fork)
+let env.deps.compiler.backends.native.process.(process_exit)
+let env.deps.driver.native.host.(append_bytes, exited, failed, signaled, wait_process)
+let env.package.compiler.native.checks.(checked, save, show)
+let env.package.compiler.native.texts.(slice)
+let env.package.compiler.native.units.(source_part)
+let env.package.compiler.soundness.judge
+let env.package.compiler.soundness.judge.(accepts, rejects, withholds)
+let env.package.compiler.soundness.texts.(concat, line_at, place_of)
+let env.package.compiler.soundness.texts.(same_text, starts_with)
+
+let {super} parts_path := "tests/compiler/soundness/contents.txt"
+
+// What came of a program: the checker accepts it, or the code of judge.lyr.
+let taken := 1
+
+// What a count of programs has on top for something that is wrong.
+let {super} wrong_one := 65536
+
+let refused_slip      := ": it is refused, so the parts have a slip"
+
+// Judge every pair of a content and a rule from the pair i on whose number leaves w.
+// Give how many programs ran, and wrong_one more for each pair that is wrong.
+let {super} pairs_from : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | part text workers w content rule i -> match true with
+    | _ when content = size text -> 0
+    | _ when rule = size text    -> (
+      let next := entry_from text "content " (after text content);
+      pairs_from part text workers w next (entry_from text "rule " 0) i
+    )
+    | _ -> (
+      let ran := match true with
+        | _ when i % workers = w -> pair_apart part text content rule
+        | _                      -> 0;
+      let next := entry_from text "rule " (after text rule);
+      ran + pairs_from part text workers w content next (i + 1)
+    )
+
+// The first line from at on that starts with this word, or the end of the text.
+let {super} entry_from : bytes -> bytes -> u32 -> u32 :=
+  | text kind at -> match true with
+    | _ when at = size text -> at
+    | _ when starts_with (line_at text at) kind -> at
+    | _                                         -> entry_from text kind (after text at)
+
+let after : bytes -> u32 -> u32 :=
+  | text at -> (
+    let end := place_of text 10 at;
+    match end < size text with
+      | true  -> end + 1
+      | false -> end
+  )
+
+// The memory of a pair goes away with its process, which ends with the number of its
+// programs, or with some_wrong more.
+let some_wrong := 64
+
+let pair_apart : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | part text content rule -> (
+    let pid := checked (host_fork 0) "pair fork";
+    match pid with
+      | 0 -> (
+        let ran := pair part text content rule;
+        process_exit (match ran < wrong_one with
+          | true  -> ran
+          | false -> some_wrong + ran % wrong_one)
+      )
+      | _ -> match wait_process pid with
+        | exited code -> match code < some_wrong with
+          | true  -> code
+          | false -> wrong_one + code - some_wrong
+        | signaled _  -> wrong_one
+        | failed _    -> wrong_one
+  )
+
+// Every rule takes a number, every container of a number can be a local, and drop takes
+// any content. Otherwise a refusal would tell of a slip in the parts and not of the
+// content.
+let pair : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | part text content rule -> (
+    let held    := name_at text content;
+    let asked   := name_at text rule;
+    let alone   := entry_from text "container " 0;
+    let others  := entry_from text "container " (after text alone);
+    let number  := same_text held "number";
+    let program := composed text content alone rule;
+    match true with
+      | _ when noted text ["skip ", held, " ", asked] -> 0
+      | _ -> (
+        let code   := judged part program;
+        let passes := code = taken;
+        let every  := match number with
+          | true  -> same_text asked "local"
+          | false -> false;
+        let needed := match number with
+          | true  -> true
+          | false -> same_text asked "drop";
+        match passes with
+          | true  -> (
+            match every with
+              | true  -> 1 + holders part text content others rule true
+              | false -> 1
+          )
+          | false -> match true with
+            | _ when needed       -> complain part [held, " in ", asked, refused_slip]
+            | _ when refuses code -> 1 + holders part text content others rule false
+            | _ -> complain part [held, " in ", asked, ": ", reason part]
+      )
+  )
+
+// Put the containers from this one on around the content. All programs have to be
+// accepted, or all refused.
+let holders : bytes -> bytes -> u32 -> u32 -> u32 -> bool -> u32 :=
+  | part text content container rule wanted -> match container with
+    | _ when container = size text -> 0
+    | _ -> (
+      let held    := name_at text content;
+      let holder  := name_at text container;
+      let asked   := name_at text rule;
+      let program := concat [held, " in ", holder, " in ", asked];
+      let ran     := match true with
+        | _ when noted text ["skip ", holder, " ", asked]            -> 0
+        | _ when noted text ["fine ", held, " ", holder, " ", asked] -> 0
+        | _ -> (
+          let code := judged part (composed text content container rule);
+          let hole := concat ["HOLE: it is accepted, but ", held, " alone is refused"];
+          let passes := code = taken;
+          match true with
+            | _ when wanted -> (
+              match passes with
+                | true  -> 1
+                | false -> complain part [program, refused_slip]
+            )
+            | _ when passes -> complain part [program, ": ", hole]
+            | _ when refuses code -> 1
+            | _                   -> complain part [program, ": ", reason part]
+        );
+      let next := entry_from text "container " (after text container);
+      ran + holders part text content next rule wanted
+    )
+
+let refuses : u32 -> bool :=
+  | code -> match true with
+    | _ when code = judge.by_rule     -> true
+    | _ when code = judge.unsupported -> true
+    | _                               -> false
+
+let reason : bytes -> bytes :=
+  | part -> line_at (judge.read_within 4096 (append_bytes part "why")) 0
+
+// Name a program that is wrong and show it.
+let complain : bytes -> [bytes] -> u32 :=
+  | part words -> (
+    let _ := show (concat ["contents: ", concat words, "\n"]);
+    let _ := source_part 2 (alloc 4096) (append_bytes part "program");
+    wrong_one + 1
+  )
+
+// The checker runs in a process of its own, as in replay.lyr.
+let judged : bytes -> bytes -> u32 :=
+  | part program -> (
+    let _   := save (append_bytes part "why") "a tool of the suite failed";
+    let pid := checked (host_fork 0) "contents fork";
+    match pid with
+      | 0 -> process_exit (verdict_on part program)
+      | _ -> match wait_process pid with
+        | exited code -> code
+        | signaled _  -> judge.wrong
+        | failed _    -> judge.wrong
+  )
+
+let verdict_on : bytes -> bytes -> u32 :=
+  | part program -> (
+    let _    := save (append_bytes part "program") program;
+    let _    := judge.must part "parse" "I" "program";
+    let line := judge.checked_line part;
+    match judge.verdict_of line with
+      | accepts   -> taken
+      | rejects   -> judge.refusal part line
+      | withholds -> judge.refusal part line
+  )
+
+let noted : bytes -> [bytes] -> bool :=
+  | text words -> stands_from text (concat words) 0
+
+let stands_from : bytes -> bytes -> u32 -> bool :=
+  | text line at -> match true with
+    | _ when at = size text -> false
+    | _ when same_text (line_at text at) line -> true
+    | _                                       -> stands_from text line (after text at)
+
+let name_at : bytes -> u32 -> bytes :=
+  | text at -> (
+    let line := line_at text at;
+    slice line (place_of line 32 0 + 1) (size line)
+  )
+
+// The whole program. The scope lets a rule start a task. The parts of a container are
+// about the content, those of a rule about the container with its content, and the
+// main of a content goes around both.
+let composed : bytes -> u32 -> u32 -> u32 -> bytes :=
+  | text content container rule -> (
+    let inner := after text content;
+    let outer := after text container;
+    let asked := after text rule;
+    let given := (lines_of text "type  " inner, lines_of text "value " inner);
+    let type  := put_in (lines_of text "type  " outer) given;
+    let value := put_in (lines_of text "value " outer) given;
+    let whole := (type, value);
+    let first := lines_of text "top   " inner;
+    let more  := put_in (lines_of text "top   " outer) given;
+    let last  := put_in (lines_of text "top   " asked) whole;
+    let steps := put_in (lines_of text "main  " outer) given;
+    let ends  := put_in (lines_of text "main  " asked) whole;
+    let both  := concat [steps, "\n", ends];
+    let body  := lines_of text "main  " inner;
+    let main  := match size body with
+      | 0 -> both
+      | _ -> filled body "@main" both 0;
+    let start := concat [first, "\n\n", more, "\n\n", last, "\n\n"];
+    concat [start, "let main :=\n  | () -> with (scope 2) (\n", main, "\n  )\n"]
+  )
+
+let put_in : bytes -> (bytes, bytes) -> bytes :=
+  | text (type, value) -> filled (filled text "@type" type 0) "@value" value 0
+
+// What the lines of an entry from at on say behind this key of six bytes.
+let lines_of : bytes -> bytes -> u32 -> bytes :=
+  | text key at -> (
+    let line := line_at text at;
+    match size line with
+      | 0 -> ""
+      | _ -> (
+        let rest := lines_of text key (after text at);
+        let said := match starts_with line key with
+          | true  -> slice line 6 (size line)
+          | false -> "";
+        match true with
+          | _ when size said = 0 -> rest
+          | _ when size rest = 0 -> said
+          | _                    -> concat [said, "\n", rest]
+      )
+  )
+
+// The text from at on with the given one in the place of each name.
+let filled : bytes -> bytes -> bytes -> u32 -> bytes :=
+  | text name given at -> (
+    let sign := place_of text 64 at;
+    match size text - sign with
+      | 0 -> slice text at (size text)
+      | _ -> (
+        let end  := least (sign + size name) (size text);
+        let here := same_text (slice text sign end) name;
+        let next := match here with
+          | true  -> end
+          | false -> sign + 1;
+        let word := match here with
+          | true  -> given
+          | false -> "@";
+        concat [slice text at sign, word, filled text name given next]
+      )
+  )
+
+let least : u32 -> u32 -> u32 :=
+  | end most -> match end < most with
+    | true  -> end
+    | false -> most
