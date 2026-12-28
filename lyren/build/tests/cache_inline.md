@@ -1,0 +1,140 @@
+# Native checks for inline cache reads
+
+[inline.lyr](inline.lyr) runs the [native replay](cache_batch.md#compare-native-reads-with-the-proof)
+in the Linux and Darwin workflows. The packaged driver runs three cold
+workers. A private build of the helper replaces only the path to curl.
+The test compares one ordered request against three single-target directory
+writers and every installed B0 against the corresponding clean compilation.
+It exercises the binary parser, host hash provider, parent and worker pipes
+and installation. The optional loopback run uses the original helper too.
+
+[inline_reads.lyr](inline_reads.lyr) [traces](read_trace.lyr) each cursor,
+slice, range, buffer size and digit load in a separate helper. The
+[read proof](../../../tests/dependent/cache_reads.lyr) relates the eight
+field ranges and observed bytes to the original record.
+
+[inline_origins.lyr](inline_origins.lyr) [traces](origin_trace.lyr) slot loads
+and `checked_part`. The [origin proof](../../../tests/dependent/cache_origins.lyr)
+checks every frame and omission against the widths, payload, claims and
+independent hashes. A failed last provider result must suppress the reply.
+
+[inline_provider.lyr](inline_provider.lyr) [traces](provider_trace.lyr)
+the four-hit packet. It matches labels to arguments, stored digests to
+input lines and independent hashes, and output to the origin run. The
+[provider proof](../../../tests/dependent/cache_provider.lyr) checks slot
+offsets, decimal names and the final cursor. Swapping lines for identical
+bodies must suppress the reply. With variable-width names `part_keys`
+rejects all short prefixes and single NUL substitutions.
+
+## Inline file staging
+
+[inline_staging.lyr](inline_staging.lyr) builds another copy of the
+origin helper with [probes](staging_trace.lyr). Run the
+[inline replay](cache_batch.md#compare-native-reads-with-the-proof)
+to produce `stage-0.bin` through `stage-6.bin` and `staging.lyr`.
+The first five runs reject a zero first width, three truncated payloads
+and one trailing byte. They stage zero through four files respectively.
+No hash command may run. The next run removes the last LF from the real
+provider result. Only the final run may return the index and frames.
+Its stdout must match `origin-2.bin`. Its staging log must be identical
+to the preceding run, including the releases after provider rejection.
+
+The helper writes the borrowed destination to fd 3, then seven u32s per
+row giving the source address, width, new file number, cursor, both
+`dup2` operands and the argument to `hash_arg`. At provider entry the
+probe checks each slot's cursor before seeking and records the descriptor,
+length and exact file bytes. It restores the cursor before the command.
+After each successful close the probe requires EBADF on seek and records
+the closed number. The fixture checks that the borrowed destination still
+supports seeking and closes it separately.
+
+The [proof](../../../tests/dependent/cache_staging.lyr) uses the opened
+numbers with independently specified input bytes. It checks the calls,
+distinctness, file views and reverse close order. Removing one release
+or changing the final byte of a file view must give E37.
+
+## Hash inputs after exec
+
+[inline_exec.lyr](inline_exec.lyr) starts the [child probe](descriptor_trace.lyr)
+through `start_capture`. Before opening files it seeks on descriptors 3
+through 31. Zero means EBADF, one means position zero and two means any
+other result. The fixture checks only the four inputs and five private
+descriptors and rejects any of those outside this range.
+
+Each `exec0.bin` through `exec3.bin` holds this 32-byte table and the
+four file views in argument order. Compare with the parent before
+hashing. The child restores all four cursors. The first run then execs
+the real provider. The others replay its accepted stdout with exit 7,
+one byte on stderr or both. Each `capture-*.bin` inserts the record
+and capture descriptors, raw status, length-prefixed stdout and stderr
+and a word on entry to the parser before the four close events.
+Only the first run may enter the parser or return an index.
+
+The parent checks for ECHILD on a second wait and EBADF on both
+capture descriptors after `finish_capture`. In `exec.lyr` the
+[proof](../../../tests/dependent/cache_exec.lyr) checks the inherited
+views and all four parser decisions. Giving the diagnostic channel
+the second input's actual descriptor, changing a body byte or reversing
+any one of the four decisions must give E37.
+
+Two more runs combine the child, parser and output probes. The
+[pipeline proof](../../../tests/dependent/cache_pipeline.lyr) checks
+`whole.lyr` (four frames) and `mixed.lyr` (two omissions) against
+[three independent observations](../../../tests/dependent/cache_sample.lyr).
+
+## Inline packet checks
+
+Before the builds the test calls operation 60 directly. For 46 small
+packets it compares the entire output with an independently assembled
+index and checked frames. The [framing proof](../../../tests/dependent/cache_frames.lyr)
+checks a partition or rules out every partition. [inline_words.lyr](inline_words.lyr)
+reads each width as four bytes and again with the native word load.
+The proof must account for both readings. Another 51 packets exercise
+the size guard, including every short inline header and the 8 MiB limit.
+
+[inline_index.lyr](inline_index.lyr) tries every key list length from
+0 through 320 bytes. Only 128, 192 and 256 may reach the transport,
+and only with valid fields. It then exercises ordinary replies, the boundaries
+of each index field, the four tag positions and all 256 byte values in
+action fields. The native reply selects which claim the checker must
+verify against the [index model](../../../tests/dependent/cache_index.lyr).
+The helper checks syntax here. The driver checks which action a row names.
+
+For each well-framed build the test projects claims from the fixture and reads
+the actual outcome from the driver's ordered JSON records and files. The
+checker must accept three equalities and reject a changed hit with E38.
+The budget suite also requires E37 when a hit's proof demands a conflicting row.
+
+[inline_selection.lyr](inline_selection.lyr) repeats each well-framed build with
+probes in a private [helper](transfer_trace.lyr) and [driver](delivery_trace.lyr).
+It compares the three [inherited files](descriptor_trace.lyr) with the staged
+bytes and checks the [handoff](../../../tests/dependent/cache_handoff.lyr) twice.
+The [transfer proof](../../../tests/dependent/cache_transfer.lyr) uses that same
+run for the [selection proof](../../../tests/dependent/cache_selection.lyr),
+both messages, status and file. The reports and all three B0 files must match
+the control. A changed digest or fallback image must fail with E37 even on a miss.
+The [comparison proof](../../../tests/dependent/cache_comparison.lyr) covers
+the word arithmetic. The replay changes each of the 64 action bytes and each
+of the 64 digest bytes separately and checks that the next exact match wins.
+
+[inline_windows.lyr](inline_windows.lyr) builds a separate copy of the
+[record store](../native/records.lyr) with [probes](window_trace.lyr)
+on the window and word calls. It checks the exact load sequence for a
+match and every first differing byte on all four combinations of resident
+and file records. The [window proof](../../../tests/dependent/cache_windows.lyr)
+checks the returned bases and every word in the full comparisons. Neither
+the packaged driver nor the HTTP helpers contain the probes.
+
+The 61 packets cover six row orders and eight sets of damaged bodies,
+four duplicate cases, one unrelated key and eight more cases in which
+two actions share a digest. Six malformed packets separately require
+local builds without retries. The replay checks the mapping of bytes to
+labels on these fixtures. The probes, native loads, digest provider,
+compiler, checker and host operations remain outside the proof.
+
+## Test reports
+
+The same replay runs [inline_results.lyr](inline_results.lyr) against a
+shared directory. It checks the [proof and native guards](../shared_results.md#what-the-proof-covers)
+for cached test reports, including missing results and incorrect lane receipts.
+These cases use the packaged driver and need no HTTP server.

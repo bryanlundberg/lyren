@@ -373,7 +373,7 @@ cursor, next cursor, returned handle, write offset, stored handle and
 offset and input cursor. `provider.lyr` checks these assignments and
 the raw labels. `labels.bin` has one success followed by 633 refusals
 for an extra LF, every short prefix and every single NUL substitution.
-The [staging](README.md#inline-file-staging) and [child](README.md#hash-inputs-after-exec)
+The [staging](cache_inline.md#inline-file-staging) and [child](cache_inline.md#hash-inputs-after-exec)
 probes check file contents across exec, releases and provider failures.
 
 The first 46 requests call operation 60 directly. They use the four bytes
