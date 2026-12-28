@@ -34,7 +34,8 @@ from a later one, and all share the same arena. Other packages can import the
    binder creates a fresh identity even for repeated partial applications.
 5. [kernel.lyr](kernel.lyr) derives types from closed normal values and
    rechecks arguments and results of transparent calls in their lexical scopes.
-   Before it come [arithmetic.lyr](arithmetic.lyr), [monomials.lyr](monomials.lyr)
+   Before it come [rows.lyr](rows.lyr) for [effects](rows.md) and
+   [arithmetic.lyr](arithmetic.lyr), [monomials.lyr](monomials.lyr)
    and [products.lyr](products.lyr) for [natural numbers](numbers.md),
    [composition.lyr](composition.lyr), which [closes boxes](paths.md#composition),
    [transport.lyr](transport.lyr), which [moves values](paths.md#transport), and
@@ -53,15 +54,14 @@ from a later one, and all share the same arena. Other packages can import the
    [groups.lyr](groups.lyr) gives the order in which declarations are checked.
 8. [check.lyr](check.lyr) selects clauses and checks terms, arguments and usage.
 9. [signatures.lyr](signatures.lyr) types a declaration, by its signature if it has one.
-10. [declarations.lyr](declarations.lyr) reads all declarations of a unit, checks
-   each one after those that it uses, then submits every definition to the
-   kernel, including both overload arms.
+10. [declarations.lyr](declarations.lyr) reads all declarations of a unit, checks each
+   after those that it uses, then submits all to the kernel, with both overload arms.
 11. [facts.lyr](facts.lyr) iterates checked occurrences and holds what the
    entries add: reading a request into the arena and the standalone
    error trap. The solver's kernel adapter stops before this file.
 
-[display.lyr](display.lyr) renders normal forms and diagnostic details as the separate
-`//compiler:display` library. Only units that print types link it. Append
+[display.lyr](display.lyr), behind `display_rows.lyr`, renders normal forms and details as the
+separate `//compiler:display` library. Only units that print types link it. Append
 [main.lyr](main.lyr) for the standalone checker. For [specialization](specialize.md),
 append `specialize.lyr` and `specialize_main.lyr`. The [editor](../../lsp/README.md)
 router selects the grammar with [dialect.lyr](dialect.lyr). The renderer uses
@@ -188,7 +188,7 @@ group       = "(" binder+ ":" (expr | "level") ")" | implicit
 implicit    = "{" binder+ ":" (expr | "level") "}"
 binder      = name ["@" quantity]
 quantity    = "0" | "1" | name | "(" quantity ")"
-expr        = clause [clause] | ["∀"] group+ "->" expr | equality ["->" expr]
+expr        = clause [clause] | ["∀"] group+ "->" codomain | equality ["->" codomain]
 result      = ["∀"] group+ "->" result | equality
 equality    = pipeline ["=" pipeline]
 pipeline    = join ("|>" application)*
@@ -220,8 +220,8 @@ Keywords and a lone `_` are reserved.
 `x |> f a` is `f a x`. Application and pipes associate left, arrows right.
 Parenthesize an arrow in a clause result, as in `: (a -> a) -> f`.
 Parentheses also group one argument, so `id 1 (type 0) bool` supplies three.
-Use `(u + 1)` for a successor and `max u v` for a maximum, as in
-`type (max u (v + 1))`. A `: level` alias also accepts a bare `u + 1`.
+A codomain is an expression that can end in [a row of effects](rows.md), as `u32 / log`.
+Write `type (max u (v + 1))` for levels. A `: level` alias also accepts a bare `u + 1`.
 
 A body behind the arrow of a clause and a value behind `:=` can stand in a
 [block](../../.x/spec/s0/blocks.md), by the same rules as in S0:

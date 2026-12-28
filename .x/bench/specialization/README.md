@@ -54,7 +54,7 @@ b=.x/bench/specialization
 d=lyren/compiler/dependent
 cat "$b"/{case,generate}.lyr > "$w/generate.lyr"
 bash .x/join.sh "$d"/{arena,syntax,terms,faces,substitution,arithmetic}.lyr \
-  "$d"/{monomials,products,composition,transport,glue,kernel,kernel_paths,kernel_sums}.lyr \
+  "$d"/{monomials,products,composition,transport,glue,rows,kernel{,_paths,_sums}}.lyr \
   "$d"/{higher,kernel_{glue,ends,uses,calls},calls,uses,numbers,paths,univalence}.lyr \
   "$d"/{modules,pairs,sums}.lyr \
   "$d"/{groups,check,signatures,declarations,facts,specialize}.lyr \

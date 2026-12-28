@@ -6,7 +6,7 @@ that is damaged after the checker accepted it. These are the cases of
 
 [The kernel probe](../../../lyren/compiler/dependent/tests/mutations.lyr)
 takes a single raw byte. Compile the core followed by the probe's cases and the
-probe. The module `cases` has thirteen variants.
+probe. The module `cases` has fourteen variants.
 [cases.kernel.lyr](../../../lyren/compiler/dependent/tests/cases.kernel.lyr)
 imports `pairs.lyr` and has the bytes below 122,
 [cases.sums.lyr](../../../lyren/compiler/dependent/tests/cases.sums.lyr)
@@ -29,6 +29,8 @@ sums with paths,
 [glued types](glued.md),
 [cases.lines.lyr](../../../lyren/compiler/dependent/tests/cases.lines.lyr) that of
 [lines of types](glued.md#lines-of-types),
+[cases.rows.lyr](../../../lyren/compiler/dependent/tests/cases.rows.lyr) that of
+[rows](../../../lyren/compiler/dependent/rows.md#damaged-evidence),
 [cases.uses.lyr](../../../lyren/compiler/dependent/tests/cases.uses.lyr) that of
 [usages](usages.md) and [cases.scopes.lyr](../../../lyren/compiler/dependent/tests/cases.scopes.lyr)
 that of [active scopes](usages.md#active-scope-and-call-arguments),

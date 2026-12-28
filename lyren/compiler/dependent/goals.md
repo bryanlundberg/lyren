@@ -7,7 +7,7 @@ a cursor on `witness` in `identity (p n) witness` has the hypotheses
 `(p n)`, the domain of `identity` instantiated at `p n`.
 
 Build the reporter like the CLI filter. Join `dialect.lyr`, the checker
-sources, `display.lyr`, `goals.lyr` and `goals_main.lyr` with
+sources, `display_rows.lyr`, `display.lyr`, `goals.lyr` and `goals_main.lyr` with
 [join.sh](../../../.x/join.sh) and compile with the
 [wide compiler](../../bootstrap/c0/core/README.md#units-with-more-tokens). Its
 input is the cursor as a little-endian u32 byte offset, then the source.

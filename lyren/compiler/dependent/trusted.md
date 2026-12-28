@@ -28,7 +28,7 @@ That the records say what the source says is the word of the elaborator alone.
 ## Code that both halves use
 
 One fault here deceives both halves at once, so this is where a mistake costs most. It
-is about 3,140 of the 4,720 lines that the kernel runs, without comments and blank
+is about 3,170 of the 4,780 lines that the kernel runs, without comments and blank
 lines.
 Normal forms of numbers and the orders of proofs have 980 of them,
 [composition.lyr](composition.lyr) and [transport.lyr](transport.lyr) 420, and
@@ -67,6 +67,8 @@ For each row a copy of the checker got the fault, and accepted the statement.
 | | `moved_glued` moves an element as if it were its base | A light that is switched on its way stays as it was |
 | | `inverse_of` gives back its input for a line of types | One of two switches that are joined is lost |
 | Ends of paths, [kernel_ends.lyr](kernel_ends.lyr) | `chosen` finds nothing else that a dimension moves | An erased input chooses which of two paths a value takes |
+| [Rows](rows.md), [rows.lyr](rows.lyr) | `same_codomain` skips the row | A function that logs is a pure one |
+| | `same_entry` skips what a failure carries | `fail u32` is `fail bool` |
 | Pairs, substitution.lyr | `same_components` skips the second ones | `(p.0, p.0) = p` |
 | Projections, substitution.lyr | `project` takes the other component | `(1, 2).0 = 2` |
 | Induction, [kernel_sums.lyr](kernel_sums.lyr) | A method gets its own claim | Any claim about the elements of a sum |
@@ -89,7 +91,7 @@ conformance case already notice the fault.
 The kernel checks the evidence in kernel.lyr, [kernel_paths.lyr](kernel_paths.lyr),
 kernel_sums.lyr, [kernel_glue.lyr](kernel_glue.lyr), [kernel_uses.lyr](kernel_uses.lyr),
 [kernel_calls.lyr](kernel_calls.lyr), [kernel_ends.lyr](kernel_ends.lyr),
-arithmetic.lyr and arena.lyr. The elaborator has the
+arithmetic.lyr, rows.lyr and arena.lyr. The elaborator has the
 same rules in code of its own. So a fault here lets damaged records pass, but no source.
 The elaborator also calls `chooses` in kernel_uses.lyr with all of kernel_ends.lyr.
 It also asks the kernel to check [bindings, visits, lookups and multipliers](#source-demand)
@@ -119,6 +121,7 @@ a test and on what holds for all terms here: a substitution keeps a type and an 
 | `verify_chain`, `derive_step` | Has an opaque definition its type, and was it verified before the term that uses it? |
 | `derive_number`, `derive_order` | Are all parts of a sum, a product and an order numbers? |
 | `derive_bound`, `derive_joint`, `derive_scaled` | Does an order follow from the proof that it names, and are the parts of a proof proofs? |
+| `derive_codomain`, `step_spine` | Has a row only effects that exist, with a type for each failure alone, and does no call have a result with a row? |
 | `derive_refuted` | Can no number satisfy the order, and is the motive about its proof? |
 | `derive_recursion` | Has an induction over nat a motive, two methods and a number of the right types? |
 | `verify_scope`, `switch_scope` | Is this the scope that the enclosing binder set up? |

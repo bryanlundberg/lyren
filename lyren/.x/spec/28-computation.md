@@ -123,6 +123,14 @@ let retry : (string -> string / (web, e)) -> string -> string / web, log, e
 Such a name is no value and no type. Reject a row that holds itself, also through
 others, and an unbound letter in the declaration, since no function binds it.
 
+Two function types are one by conversion if their inputs and results are and each entry
+of either row has its like in the other one. Two failures are alike if their types
+convert. So `refl` proves `(a -> b / (log, io)) = (a -> b / (io, log))` and not
+`(a -> b) = (a -> b / log)`, although the wider allowance admits every pure function.
+A function type lives in the maximum of the universes of its input, its result and the
+types that its failures carry. The [kernel](../../compiler/dependent/rows.md) takes no
+call that asks for effects for a term, so none has an equality of its own.
+
 ### Joining latent effects
 
 With no expected type, solve reachable alternatives together, including

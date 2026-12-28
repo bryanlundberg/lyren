@@ -135,12 +135,12 @@ cat "$core"/{layout_wide,lexer,modules,image,signatures,expressions}.lyr \
   "$work/c0" | "$work/lower" > "$work/c0_wide"
 chmod 700 "$work/c0_wide"
 bash .x/join.sh "$dependent"/{dialect,arena,syntax,terms,faces,substitution}.lyr \
-  "$dependent"/{arithmetic,monomials,products,composition,transport,glue,kernel}.lyr \
+  "$dependent"/{arithmetic,monomials,products,composition,transport,glue,rows,kernel}.lyr \
   "$dependent"/{kernel_paths,kernel_sums,higher,kernel_glue}.lyr \
   "$dependent"/{kernel_{ends,uses,calls},calls,uses}.lyr \
   "$dependent"/{numbers,paths,univalence,modules,pairs,sums,groups,check}.lyr \
   "$dependent"/{signatures,declarations}.lyr \
-  "$dependent"/{facts,display,goals,goals_main}.lyr \
+  "$dependent"/{facts,display_rows,display,goals,goals_main}.lyr \
   > "$work/goals.lyr"
 "$work/c0_wide" < "$work/goals.lyr" > "$work/goals.b0"
 "$work/lift" < "$work/goals.b0" > "$work/goals.coda"

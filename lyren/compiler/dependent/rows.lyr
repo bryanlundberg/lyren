@@ -1,0 +1,247 @@
+// Rows of function types (spec 28), see rows.md. The codomain of a -> t / log is t with
+// a chain of entries (94). An entry (95) holds the type that a failure carries or zero,
+// the entry before it and a numeral for its effect. The codomain of a -> t / () is t.
+//
+// No term has a type with a row. A call that asks for effects gives no value while the
+// checker runs, so neither the checker nor its kernel takes one for a term. Two rows are
+// one if they have the same entries, in any order and any number.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes, size)
+let env.package.dependent.arena
+let env.package.dependent.arena.(
+  at_pos, first, here, node, second, tag_of, third, token
+)
+let env.package.dependent.check.(infer, mismatch)
+let env.package.dependent.kernel
+let env.package.dependent.kernel.(invalid_evidence, sort_rank)
+let env.package.dependent.substitution.(convertible)
+let env.package.dependent.syntax
+let env.package.dependent.syntax.(advance, expect)
+let env.package.dependent.terms
+let env.package.dependent.terms.(maximum, spells, typed, universe)
+
+// The codomain ty of an arrow with the row that follows it, if any.
+let {super} requested : bytes -> u32 -> u32 :=
+  | b ty -> match token b with
+    | 47 -> (
+      let _   := advance b;
+      let row := effects b 0;
+      match row with
+        | 0 -> ty
+        | _ -> node b 94 (at_pos b ty) ty row 0
+    )
+    | _  -> ty
+
+// One effect, or several in parentheses. They follow those in row.
+let effects : bytes -> u32 -> u32 :=
+  | b row -> match token b with
+    | 40 -> (
+      let _   := arena.nest b;
+      let _   := advance b;
+      let all := match token b with
+        | 41 -> row
+        | _  -> further_effects b row;
+      let _ := expect b 41;
+      arena.unnest b all
+    )
+    | 1  -> effect b row
+    | _  -> arena.reject b 31 (here b)
+
+let further_effects : bytes -> u32 -> u32 :=
+  | b row -> (
+    let all := effects b row;
+    match token b with
+      | 44 -> (
+        let _ := advance b;
+        further_effects b all
+      )
+      | _  -> all
+  )
+
+// The effect that carries a type, the last one in effect_name.
+let failure := 14
+
+let effect : bytes -> u32 -> u32 :=
+  | b row -> (
+    let start   := here b;
+    let end     := word_end b;
+    let kind    := effect_at b start (end - start) 1;
+    let _       := expect b 1;
+    let payload := match kind with
+      | _ when kind = failure -> syntax.atom b
+      | _                     -> 0;
+    node b 95 start payload row (node b 2 start kind 0 0)
+  )
+
+// Where a word ends that can have a second part, as fs.read. The last name is the token.
+let word_end : bytes -> u32 :=
+  | b -> (
+    let end := arena.load32 b 12;
+    match arena.source b end with
+      | 46 -> (
+        let _ := advance b;
+        let _ := advance b;
+        arena.load32 b 12
+      )
+      | _  -> end
+  )
+
+let effect_at : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b start n kind -> (
+    let name := effect_name kind;
+    match size name with
+      | 0 -> arena.reject b 32 start
+      | length when length = n -> match spells b start name 0 with
+        | true  -> kind
+        | false -> effect_at b start n (kind + 1)
+      | _                      -> effect_at b start n (kind + 1)
+  )
+
+// The effects that this checker knows. A row of the source can also name an effect that
+// the unit declares, a letter for other rows or the state of a region. This grammar
+// declares none of them, so such a name is unknown here.
+let {super} effect_name : u32 -> bytes :=
+  | 1  -> "log"
+  | 2  -> "io"
+  | 3  -> "alloc"
+  | 4  -> "async"
+  | 5  -> "sync"
+  | 6  -> "unsafe"
+  | 7  -> "diverge"
+  | 8  -> "process"
+  | 9  -> "clock"
+  | 10 -> "random"
+  | 11 -> "net"
+  | 12 -> "fs.read"
+  | 13 -> "fs.write"
+  | 14 -> "fail"
+  | _  -> ""
+
+// The checked entry of a written codomain with a row, for its function type alone. That
+// type lives in a universe with all types that the failures carry.
+let {super} codomain : bytes -> u32 -> u32 -> u32 :=
+  | b env term -> (
+    let entry := infer b env (first b term);
+    let rank  := terms.sort b entry (at_pos b term);
+    let (row, most) := checked_row b env (second b term) rank;
+    typed b (node b 94 0 (first b entry) row 0) (universe b most)
+  )
+
+let checked_row : bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | b env row rank -> match row with
+    | 0 -> (0, rank)
+    | _ -> (
+      let _ := arena.enter b;
+      let (rest, most) := checked_row b env (second b row) rank;
+      let written := first b row;
+      let entry   := match written with
+        | 0 -> 0
+        | _ -> infer b env written;
+      let held := match written with
+        | 0 -> most
+        | _ -> maximum b most (terms.sort b entry (at_pos b written));
+      let checked := node b 95 0 (first b entry) rest (third b row);
+      let _       := arena.leave b 0;
+      (checked, held)
+    )
+
+// A call whose function has a row is no term.
+let {super} refuse_call : bytes -> u32 -> u32 -> u32 :=
+  | b head entry -> (
+    let ty := second b entry;
+    match tag_of b ty with
+      | 94 -> mismatch b head ty (first b ty) 38
+      | _  -> entry
+  )
+
+// The type, or zero if it has a row and so belongs to a function type.
+let {super} plain : bytes -> u32 -> u32 :=
+  | b ty -> match tag_of b ty with
+    | 94 -> 0
+    | _  -> ty
+
+// Whether the functions of this type ask for effects. No clause can call one for its
+// value, so an operation that computes by the type of a function stops here.
+let {super} asks : bytes -> u32 -> bool :=
+  | b ty -> tag_of b (third b ty) = 94
+
+// The level of a codomain with a row, or zero if a level in it is unknown.
+let {super} sort_of : bytes -> u32 -> u32 -> u32 :=
+  | b env ty -> sort_with b env (second b ty) (terms.sort_of b env (first b ty))
+
+let sort_with : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b env row rank -> match true with
+    | _ when row = 0         -> rank
+    | _ when rank = 0        -> 0
+    | _ when first b row = 0 -> sort_with b env (second b row) rank
+    | _ -> match terms.sort_of b env (first b row) with
+      | 0    -> 0
+      | held -> sort_with b env (second b row) (maximum b rank held)
+
+// Whether two codomains with a row are one.
+let {super} same_codomain : bytes -> u32 -> u32 -> bool :=
+  | b x y -> match convertible b (first b x) (first b y) with
+    | true  -> same_row b (second b x) (second b y)
+    | false -> false
+
+// Failures can carry functions with rows of their own. So the types of two single
+// failures are compared once and not for each direction.
+let same_row : bytes -> u32 -> u32 -> bool :=
+  | b x y -> match within b x y false with
+    | true  -> within b y x (failures b x 0 + failures b y 0 = 2)
+    | false -> false
+
+let failures : bytes -> u32 -> u32 -> u32 :=
+  | b row n -> match row with
+    | 0 -> n
+    | _ when first b row = 0 -> failures b (second b row) n
+    | _                      -> failures b (second b row) (n + 1)
+
+let within : bytes -> u32 -> u32 -> bool -> bool :=
+  | b row other compared -> match row with
+    | 0 -> true
+    | _ when has_entry b other row compared -> within b (second b row) other compared
+    | _                                     -> false
+
+let has_entry : bytes -> u32 -> u32 -> bool -> bool :=
+  | b row entry compared -> match row with
+    | 0 -> false
+    | _ when same_entry b row entry compared -> true
+    | _ -> has_entry b (second b row) entry compared
+
+let same_entry : bytes -> u32 -> u32 -> bool -> bool :=
+  | b x y compared -> match first b (third b x) = first b (third b y) with
+    | false -> false
+    | true  -> match first b x with
+      | 0               -> true
+      | _ when compared -> true
+      | held            -> convertible b held (first b y)
+
+// The kernel's rule. A codomain with a row stands in a function type alone, so derive has
+// no rule for one. It has the level of its type and of those that its failures carry.
+let {super} derive_codomain : bytes -> u32 -> u32 -> u32 :=
+  | b scope ty -> match tag_of b ty with
+    | 94 when 0 < second b ty -> (
+      let rank := sort_rank b (kernel.derive b scope (first b ty));
+      derive_row b scope (second b ty) rank
+    )
+    | _                       -> sort_rank b (kernel.derive b scope ty)
+
+let derive_row : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b scope row rank -> match row with
+    | _ when arena.failed b -> 0
+    | 0 -> rank
+    | _ -> (
+      let kind := third b row;
+      let held := first b row;
+      let most := match true with
+        | _ when 0 < tag_of b row - 95  -> invalid_evidence b
+        | _ when 0 < tag_of b kind - 2  -> invalid_evidence b
+        | _ when first b kind = failure ->
+          maximum b rank (sort_rank b (kernel.derive b scope held))
+        | _ when failure - 2 < first b kind - 1 -> invalid_evidence b
+        | _ when 0 < held -> invalid_evidence b
+        | _               -> rank;
+      derive_row b scope (second b row) most
+    )

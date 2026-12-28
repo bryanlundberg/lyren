@@ -94,6 +94,6 @@ number their [rounds](kernel.lyr), and a result of another round never counts.
 
 No package builds this filter yet. The tool that needs it adds an entry to the
 [configuration](../.config.lyr), with `dependent_core`, `display` and this file. By hand,
-give the files of the [checker](README.md#checker-source-order), `display.lyr` and
+give the files of the [checker](README.md#checker-source-order), `display_rows.lyr`, `display.lyr` and
 `requests.lyr` to [join.sh](../../../.x/join.sh), as
 [suite 66](../../../tests/compiler/requests/README.md) does.
