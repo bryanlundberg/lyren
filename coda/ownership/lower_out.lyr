@@ -1,6 +1,7 @@
-// What the lowerer writes. The first pass over a module is quiet and only finds out whether
-// the lowered one keeps the limits, so a tool that refuses it has written nothing.
-let env.core.bool.(false, true)
+// The text that the lowerer writes, in the ASCII notation of Wire v2, which `coda_asm`
+// reads. The first pass over a module is quiet and only finds out whether the lowered one
+// keeps the limits, so a tool that refuses it has written nothing.
+let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
 let env.s0.io.(write)
 let env.s0.mem.(bytes, get)
@@ -14,7 +15,7 @@ let env.package.graph.words
 
 let env.package.graph.names
 
-let env.package.graph.vocabulary
+let env.package.graph.notation
 
 let env.package.ownership.lower_space
 
@@ -42,88 +43,114 @@ let {pub} say : bytes -> bytes -> u32 :=
     | 0 -> text.show letters
     | _ -> 0
 
-let {pub} word : bytes -> u32 -> u32 :=
-  | b n -> match get (b, lower_space.quiet) with
-    | 0 -> (
-      let _ := write 34;
-      let _ := vocabulary.print b n;
-      write 34
+// Word k of notation.lyr.
+let word : bytes -> u32 -> u32 :=
+  | b k -> spelled b (lower_space.spellings + notation.entry_size * k)
+
+let spelled : bytes -> u32 -> u32 :=
+  | b at -> match get (b, at) with
+    | 0 -> 0
+    | c -> (
+      let _ := char b c;
+      spelled b (at + 1)
     )
-    | _ -> 0
+
+// The words of operations in ASCII stand behind the canonical ones.
+let {pub} mnemonic : bytes -> u32 -> u32 :=
+  | b op -> match op with
+    | 191 -> word b notation.mul_high_word
+    | _   -> word b (op + notation.ascii_words)
+
+// An arrow in ASCII, which stands behind the canonical one.
+let {pub} arrow : bytes -> u32 -> u32 :=
+  | b k -> word b (k + 1)
 
 let {pub} type : bytes -> u32 -> u32 :=
-  | b n -> word b (words.first_type + n)
+  | b n -> word b (notation.first_type + n)
 
 let {pub} name : bytes -> u32 -> u32 :=
-  | b n -> match get (b, lower_space.quiet) with
-    | 0 -> (
-      let _ := write 34;
-      let _ := names.print b n;
-      write 34
-    )
-    | _ -> 0
-
-// A comma, except in front of the first item.
-let {pub} separate : bytes -> u32 -> u32 :=
-  | b k -> match k with
-    | 0 -> 0
-    | _ -> char b 44
-
-let {pub} more : bytes -> u32 -> u32 :=
   | b n -> (
-    let _ := char b 44;
-    decimal b n
+    let _ := char b 64;
+    match get (b, lower_space.quiet) with
+      | 0 -> names.print b n
+      | _ -> 0
   )
 
 // The name of a function of the runtime. No other function of the module has it.
 let {pub} helper : bytes -> bytes -> u32 :=
   | b stem -> (
-    let n := cells.load4 b lower_space.suffix;
-    let _ := char b 34;
+    let _ := char b 64;
     let _ := say b stem;
-    let _ := match n with
+    match cells.load4 b lower_space.suffix with
       | 0 -> 0
-      | _ -> (
+      | n -> (
         let _ := char b 95;
         decimal b n
-      );
-    char b 34
+      )
   )
+
+let {pub} label : bytes -> u32 -> u32 :=
+  | b n -> (
+    let _ := char b 94;
+    decimal b n
+  )
+
+let {pub} space : bytes -> u32 :=
+  | b -> char b 32
+
+// A comma, except in front of the first item.
+let {pub} separate : bytes -> u32 -> u32 :=
+  | b k -> match k with
+    | 0 -> 0
+    | _ -> (
+      let _ := char b 44;
+      space b
+    )
+
+let {pub} opening : bytes -> u32 :=
+  | b -> char b 40
+
+let {pub} closing : bytes -> u32 :=
+  | b -> char b 41
+
+let {pub} indent : bytes -> u32 -> u32 :=
+  | b spaces -> match spaces with
+    | 0 -> 0
+    | _ -> (
+      let _ := space b;
+      indent b (spaces - 1)
+    )
+
+let {pub} close : bytes -> u32 :=
+  | b -> char b 10
 
 // Take room for the cells of a reader. A function has as much of it as places.lyr says.
 let {pub} take_cells : bytes -> u32 -> u32 :=
   | b more_bytes -> (
     let n := cells.load4 b lower_space.taken_here + more_bytes;
-    let _ := match n < places.function_room with
-      | true  -> 0
-      | false -> text.stop "unsupported size";
+    let _ := must (n < places.function_room);
     cells.store4 b lower_space.taken_here n
   )
 
-// Begin an instruction of the body with its word.
-let {pub} open : bytes -> u32 -> u32 :=
-  | b op -> (
-    let count := cells.load4 b lower_space.body_count;
-    let _     := match count < places.length_room with
-      | true  -> 0
-      | false -> text.stop "unsupported size";
-    let _ := cells.store4 b lower_space.body_count (count + 1);
-    let _ := take_cells b 10;
-    let _ := separate b count;
-    let _ := char b 91;
-    word b op
+let must : bool -> u32 :=
+  | true  -> 0
+  | false -> text.stop "unsupported size"
+
+// An instruction of the body, for which a reader takes this much at least.
+let one_more : bytes -> u32 :=
+  | b -> (
+    let count := cells.load4 b lower_space.body_count + 1;
+    let _     := must (count - 1 < places.length_room);
+    let _     := cells.store4 b lower_space.body_count count;
+    take_cells b 10
   )
 
-let {pub} close : bytes -> u32 :=
-  | b -> char b 93
-
-// The number of the next value of the lowered function.
+// The number of the next value of the lowered function. A reader also makes a value of
+// each use of a literal.
 let {pub} fresh : bytes -> u32 :=
   | b -> (
     let v := cells.load4 b lower_space.next_value;
-    let _ := match v < places.value_room with
-      | true  -> 0
-      | false -> text.stop "unsupported size";
+    let _ := must (v + cells.load4 b lower_space.literal_uses < places.value_room);
     let _ := cells.store4 b lower_space.next_value (v + 1);
     v
   )
@@ -131,57 +158,204 @@ let {pub} fresh : bytes -> u32 :=
 let {pub} const : bytes -> u32 -> u32 :=
   | b n -> literal b 0 n 0
 
-// A literal of a type, whose high half is for i64 and f64.
+// A literal of a type, whose high half is for i64 and f64. It gets a number that no value
+// has, and stands in the text where something uses it.
 let {pub} literal : bytes -> u32 -> u32 -> u32 -> u32 :=
   | b kind low high -> (
-    let _ := open b words.const;
-    let _ := char b 44;
-    let _ := type b kind;
-    let _ := char b 44;
-    let _ := signed b low;
-    let _ := match words.is_wide kind with
-      | false -> 0
-      | true  -> (
-        let _ := char b 44;
-        signed b high
-      );
-    let _ := close b;
-    fresh b
+    let k  := cells.load4 b lower_space.literal_count;
+    let _  := must (k < lower_space.literal_room);
+    let _  := cells.store4 b lower_space.literal_count (k + 1);
+    let at := lower_space.literal k;
+    let _  := cells.store4 b at kind;
+    let _  := cells.store4 b (at + 4) low;
+    let _  := cells.store4 b (at + 8) high;
+    lower_space.first_literal + k
   )
 
-// Do an operation with one, two or three values. The first two give the new value.
+let {pub} operand : bytes -> u32 -> u32 :=
+  | b v -> match v < lower_space.first_literal with
+    | true  -> value b v
+    | false -> (
+      let uses := cells.load4 b lower_space.literal_uses + 1;
+      let _    := cells.store4 b lower_space.literal_uses uses;
+      let n    := cells.load4 b lower_space.next_value + uses;
+      let _    := must (n - 1 < places.value_room);
+      let _    := one_more b;
+      let at   := lower_space.literal (v - lower_space.first_literal);
+      let low  := cells.load4 b (at + 4);
+      let high := cells.load4 b (at + 8);
+      spelled_out b (cells.load4 b at) low high
+    )
+
+let {pub} value : bytes -> u32 -> u32 :=
+  | b v -> (
+    let _ := char b 37;
+    decimal b v
+  )
+
+// An integer names its type behind it. A float has all of its bits, so none is rounded.
+let spelled_out : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b kind low high -> match kind with
+    | 0 -> (
+      let _ := signed b low;
+      typed b kind
+    )
+    | 1 -> (
+      let _ := char b 48;
+      let _ := char b 120;
+      let _ := hex b high 8;
+      let _ := hex b low  8;
+      typed b kind
+    )
+    | 2 -> (
+      let _ := word b notation.f32_bits;
+      hex b low 8
+    )
+    | _ -> (
+      let _ := word b notation.f64_bits;
+      let _ := hex b high 8;
+      hex b low 8
+    )
+
+let typed : bytes -> u32 -> u32 :=
+  | b kind -> (
+    let _ := char b 58;
+    type b kind
+  )
+
+let hex : bytes -> u32 -> u32 -> u32 :=
+  | b n digits -> match digits with
+    | 0 -> 0
+    | _ -> (
+      let _ := hex b (n / 16) (digits - 1);
+      match n % 16 < 10 with
+        | true  -> char b (48 + n % 16)
+        | false -> char b (87 + n % 16)
+    )
+
+// Another operand of a list, where k others stand in front of it.
+let {pub} more : bytes -> u32 -> u32 -> u32 :=
+  | b k v -> (
+    let _ := separate b k;
+    operand b v
+  )
+
+// The same for an address, which stands in brackets.
+let {pub} address : bytes -> u32 -> u32 -> u32 :=
+  | b k v -> (
+    let _ := separate b k;
+    let _ := char b 91;
+    let _ := operand b v;
+    char b 93
+  )
+
+// Begin a line of the body for an instruction without a result.
+let {pub} begin : bytes -> u32 :=
+  | b -> (
+    let _ := one_more b;
+    indent b 4
+  )
+
+// The same for one that gives so many new values. Return the first one.
+let {pub} give : bytes -> u32 -> u32 :=
+  | b count -> (
+    let _     := begin b;
+    let first := cells.load4 b lower_space.next_value;
+    let _     := results b count 0;
+    first
+  )
+
+let results : bytes -> u32 -> u32 -> u32 :=
+  | b count k -> match k with
+    | _ when count = 0 -> 0
+    | _ when k = count -> (
+      let _ := space b;
+      let _ := char b 58;
+      let _ := char b 61;
+      space b
+    )
+    | _ -> (
+      let _ := separate b k;
+      let _ := fresh b |> value b;
+      results b count (k + 1)
+    )
+
+// Begin the instruction with its word.
+let {pub} open : bytes -> u32 -> u32 :=
+  | b op -> (
+    let _ := begin b;
+    let _ := mnemonic b op;
+    space b
+  )
+
+// The same for one that gives a value, which it returns.
+let {pub} open_new : bytes -> u32 -> u32 :=
+  | b op -> (
+    let v := give b 1;
+    let _ := mnemonic b op;
+    let _ := space b;
+    v
+  )
+
+// Do an operation with one or two values, which gives a new one.
 let {pub} one : bytes -> u32 -> u32 -> u32 :=
   | b op x -> (
-    let _ := act b op x;
-    fresh b
+    let v := open_new b op;
+    let _ := operand b x;
+    let _ := close b;
+    v
   )
 
 let {pub} two : bytes -> u32 -> u32 -> u32 -> u32 :=
   | b op x y -> (
-    let _ := act_two b op x y;
-    fresh b
+    let v := give b 1;
+    let _ := operand b x;
+    let _ := space b;
+    let _ := mnemonic b op;
+    let _ := space b;
+    let _ := operand b y;
+    let _ := close b;
+    v
   )
 
-let {pub} act : bytes -> u32 -> u32 -> u32 :=
+// What a place of the memory holds.
+let {pub} loaded : bytes -> u32 -> u32 -> u32 :=
   | b op x -> (
-    let _ := open b op;
-    let _ := more b x;
+    let v := open_new b op;
+    let _ := address b 0 x;
+    let _ := close b;
+    v
+  )
+
+let {pub} check : bytes -> u32 -> u32 :=
+  | b x -> (
+    let _ := open b 31;
+    let _ := operand b x;
     close b
   )
 
-let {pub} act_two : bytes -> u32 -> u32 -> u32 -> u32 :=
+let {pub} store : bytes -> u32 -> u32 -> u32 -> u32 :=
   | b op x y -> (
     let _ := open b op;
-    let _ := more b x;
-    let _ := more b y;
+    let _ := address b 0 x;
+    let _ := more b 1 y;
     close b
   )
 
-let {pub} act_three : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | b op x y z -> (
-    let _ := open b op;
-    let _ := more b x;
-    let _ := more b y;
-    let _ := more b z;
+let {pub} copy : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b to from count -> (
+    let _ := open b 44;
+    let _ := address b 0 to;
+    let _ := address b 1 from;
+    let _ := more b 2 count;
+    close b
+  )
+
+let {pub} fill : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b to byte count -> (
+    let _ := open b 45;
+    let _ := address b 0 to;
+    let _ := more b 1 byte;
+    let _ := more b 2 count;
     close b
   )

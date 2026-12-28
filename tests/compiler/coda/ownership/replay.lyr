@@ -14,7 +14,7 @@ let main : u32 -> u32 :=
     let _     := in_child dir "tools" built;
     let _     := in_child dir "sum"   wire_ok;
     let count := every_line dir (own_file "cases.txt") verified;
-    let _     := report count " F2 cases verified, lowered to Wire v1 and checked\n";
+    let _     := report count " F2 cases verified, lowered and checked\n";
     let pairs := every_line dir (own_file "pairs.txt") paired;
     let _     := report pairs " pairs of modules got their answers in both formats\n";
     let rules := every_line dir (own_file "rules.txt") refused_alike;
@@ -23,7 +23,7 @@ let main : u32 -> u32 :=
     let _     := report calls " modules with imports got their answers\n";
     let _     := in_child dir "much" much_to_see;
     let runs  := every_line dir (own_file "runs.txt") evaluated;
-    let _     := report runs " F2 runs matched evaluate and lowered Wire v1\n";
+    let _     := report runs " F2 runs matched evaluate and the lowered module\n";
     let _     := in_child dir "lower_promote" promote_checks;
     let _     := in_child dir "lower_wasm"    wasm_checks;
     let _     := in_child dir "lower_native"  native_checks;
@@ -122,15 +122,22 @@ let build_tools : bytes -> u32 :=
     build_engine dir
   )
 
-// Baseline: a valid Wire v1 module is accepted by the verifier and round-trips
-// through `lower_owned` into valid Wire v1.
+// Baseline: a valid Wire v1 module is accepted by the verifier, and so is what the
+// lowerer makes of it.
 let check_wire_v1_baseline : bytes -> u32 :=
   | dir -> (
-    let sum  := "coda/examples/sum.json";
-    let _    := observe_file dir (append_bytes dir "check") sum 0 (alloc 0);
-    let wire := append_bytes dir "sum.wire.json";
-    let _    := run dir (append_bytes dir "lower_owned") sum wire 0;
-    observe_file dir (append_bytes dir "check") wire 0 (alloc 0)
+    let sum := "coda/examples/sum.json";
+    let _   := observe_file dir (append_bytes dir "check") sum 0 (alloc 0);
+    observe_file dir (append_bytes dir "check") (lowered dir sum "sum") 0 (alloc 0)
+  )
+
+// Flat memory in the place of the owned memory of a module. The lowerer writes a text
+// of Wire v2, and the path is that of the same module in Wire v1.
+let lowered : bytes -> bytes -> bytes -> bytes :=
+  | dir module name -> (
+    let text := append_bytes dir (append_bytes name ".coda");
+    let _    := run dir (append_bytes dir "lower_owned") module text 0;
+    from_text dir text name
   )
 
 // Each line is `NAME | MODULE | ANSWER`. The verifier has to give this answer about the
@@ -287,21 +294,18 @@ let check_case_lower : bytes -> bytes -> bytes -> bytes -> bytes -> bytes -> u32
       | false -> expect_verdict dir low path expected
       | true  -> match is_import_case name with
         | true  -> observe_file dir low path 1 "unsupported imports\n"
-        | false -> check_lowered dir path low graph
+        | false -> check_lowered dir path graph
 
-let check_lowered : bytes -> bytes -> bytes -> bytes -> u32 :=
-  | dir path low graph -> (
-    let wire := append_bytes dir "lowered.json";
-    let _    := run dir low path wire 0;
+let check_lowered : bytes -> bytes -> bytes -> u32 :=
+  | dir path graph -> (
+    let wire := lowered dir path "lowered";
     let _    := observe_file dir graph wire 0 (alloc 0);
     let opt  := through_passes dir wire;
     let _    := observe_file dir graph opt 0 (alloc 0);
-    let _    := run dir low (in_second dir path) wire 0;
-    observe_file dir graph wire 0 (alloc 0)
+    observe_file dir graph (lowered dir (in_second dir path) "lowered") 0 (alloc 0)
   )
 
-// The module in Wire v2. What the lowerer makes of it is in Wire v1 as well, but its
-// literals stand elsewhere.
+// The module in Wire v2. Its literals stand elsewhere in the graph.
 let in_second : bytes -> bytes -> bytes :=
   | dir path -> in_second_as dir path "second.cw"
 
@@ -323,7 +327,7 @@ let expect_verdict : bytes -> bytes -> bytes -> bytes -> u32 :=
 
 // Each line is `NAME | MODULE | REQUEST | ANSWER`.
 // Runs coda/graph:evaluate in both formats, and for every deterministic scalar-export run without `@ALLOCS`
-// also checks lowered Wire v1 (both unoptimized and after `through_passes`) via
+// also checks the lowered module (both unoptimized and after `through_passes`) via
 // coda/graph:evaluate for exact differential agreement.
 let check_run : bytes -> bytes -> u32 :=
   | dir line -> (
@@ -343,17 +347,16 @@ let check_run_lowered : bytes -> bytes -> bytes -> bytes -> bytes -> bytes -> u3
   | dir mod_name path req ans expected -> match should_diff_lower mod_name req ans with
       | false -> 0
       | true  -> (
-        let wire := append_bytes dir "lowered.json";
-        let _    := run dir (append_bytes dir "lower_owned") path wire 0;
+        let wire := lowered dir path "lowered";
         let greq := boost_fuel req;
         let _    := observe_file dir (append_bytes dir "run")
           (with_request dir greq wire) 0 expected;
         let opt := through_passes dir wire;
         let _   := observe_file dir (append_bytes dir "run")
           (with_request dir greq opt) 0 expected;
-        let _ := run dir (append_bytes dir "lower_owned") (in_second dir path) wire 0;
+        let again := lowered dir (in_second dir path) "lowered";
         observe_file dir (append_bytes dir "run")
-          (with_request dir greq wire) 0 expected
+          (with_request dir greq again) 0 expected
       )
 
 // The lowerer gives a pointer of the export no object, and knows neither shared grants nor
@@ -372,7 +375,7 @@ let should_diff_lower : bytes -> bytes -> bytes -> bool :=
       | _   -> true
     | _                   -> true
 
-// Raise fuel for lowered Wire v1 evaluation while keeping any `/UNITS`, `<`, `>`.
+// Raise fuel for the evaluation of a lowered module while keeping any `/UNITS`, `<`, `>`.
 let boost_fuel : bytes -> bytes :=
   | req -> (
     let sp    := find req 32 0;
@@ -404,30 +407,28 @@ let check_promotion : bytes -> u32 :=
 
 let must_promote : bytes -> bytes -> u32 :=
   | dir name -> (
-    let wire := append_bytes dir "prom.json";
-    let _    := run dir (append_bytes dir "lower_owned") (own_module dir name) wire 0;
-    let txt  := load wire;
-    let _    := require (count_of txt "\"memory\"" 0 0 = 0)
+    let text := lowered_text dir name;
+    let _    := require (count_of text "\n  memory " 0 0 = 0)
       (append_bytes "promoted module must omit memory: " name);
-    let _ := require (count_of txt "\"load" 0 0 = 0)
+    let _ := require (count_of text ":= ld" 0 0 = 0)
       (append_bytes "promoted module must omit load: " name);
-    require (count_of txt "\"store" 0 0 = 0)
+    require (count_of text "\n    st" 0 0 = 0)
       (append_bytes "promoted module must omit store: " name)
   )
 
 let must_keep_memory : bytes -> bytes -> u32 :=
+  | dir name -> require (0 < count_of (lowered_text dir name) "\n  memory " 0 0)
+    (append_bytes "escaping/memory module must keep memory: " name)
+
+let lowered_text : bytes -> bytes -> bytes :=
   | dir name -> (
-    let wire := append_bytes dir "mem.json";
-    let _    := run dir (append_bytes dir "lower_owned") (own_module dir name) wire 0;
-    let txt  := load wire;
-    require (0 < count_of txt "\"memory\"" 0 0)
-      (append_bytes "escaping/memory module must keep memory: " name)
+    let _ := lowered dir (own_module dir name) "prom";
+    append_bytes dir "prom.coda" |> load
   )
 
 let diff_ptr_export : bytes -> bytes -> bytes -> bytes -> u32 :=
   | dir name req want -> (
-    let wire := append_bytes dir "ptr.json";
-    let _    := run dir (append_bytes dir "lower_owned") (own_module dir name) wire 0;
+    let wire := lowered dir (own_module dir name) "ptr";
     observe_file dir (append_bytes dir "run") (with_request dir req wire) 0 want
   )
 
@@ -463,14 +464,13 @@ let check_wasm_lowered : bytes -> u32 :=
 
 let wasm_one : bytes -> bytes -> bytes -> bytes -> u32 :=
   | dir name req want -> (
-    let wire := append_bytes dir "wasm-in.json";
-    let _    := run dir (append_bytes dir "lower_owned") (own_module dir name) wire 0;
+    let wire := lowered dir (own_module dir name) "wasm-in";
     let _    := compiled dir wire;
     must_answer dir req want
   )
 
-// Lower selected F2 modules to Wire v1, wrap with wrap.lyr, compile to native
-// Linux x86-64 binaries via //coda/targets:x64_linux, execute and compare with run.
+// Lower selected F2 modules, wrap with wrap.lyr, compile to native Linux x86-64 binaries
+// via //coda/targets:x64_linux, execute and compare with run.
 let check_native_lowered : bytes -> u32 :=
   | dir -> (
     let _ := native_one dir "f2_01_accept"   "100 f2_01 42" 0;
@@ -491,8 +491,7 @@ let check_native_lowered : bytes -> u32 :=
 
 let native_one : bytes -> bytes -> bytes -> u32 -> u32 :=
   | dir name req want_status -> (
-    let wire := append_bytes dir "nat-in.json";
-    let _    := run dir (append_bytes dir "lower_owned") (own_module dir name) wire 0;
+    let wire := lowered dir (own_module dir name) "nat-in";
     let mod  := wrap_module dir wire req;
     let exe  := append_bytes dir "native-bin";
     let _    := run dir (append_bytes dir "program") mod exe 0;

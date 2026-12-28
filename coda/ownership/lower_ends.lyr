@@ -15,6 +15,8 @@ let env.package.graph.code
 
 let env.package.graph.flow
 
+let env.package.graph.notation
+
 let env.package.ownership.lower_space
 
 let env.package.ownership.lower_space.(nothing)
@@ -22,54 +24,43 @@ let env.package.ownership.lower_space.(nothing)
 let env.package.ownership.lower_plan
 
 let env.package.ownership.lower_out.(
-  act_two, char, close, const, decimal, fresh, helper, literal, more, name, open,
-  separate, signed, take_cells, word
+  arrow, char, close, closing, const, give, helper, indent, label, literal, more,
+  opening, operand, signed, space, store, take_cells
 )
 
 let env.package.ownership.lower_code
 
 let store32 := 34
 
-let return  := 22
-
-let switch  := 24
-
-// The body ends here, and the ending begins.
+// The ending begins with this arrow.
 let begin : bytes -> u32 -> u32 :=
-  | b op -> (
-    let _ := char b 93;
-    let _ := char b 44;
-    let _ := word b words.end;
-    let _ := char b 58;
-    let _ := char b 91;
-    word b op
+  | b k -> (
+    let _ := indent b 4;
+    let _ := arrow b k;
+    space b
   )
 
 let {pub} ending : bytes -> u32 -> u32 -> u32 -> u32 :=
   | b f n at -> match code.operation b at with
     | 22  -> (
       let _ := leave b n;
-      let _ := begin b return;
+      let _ := begin b notation.back;
       let _ := lower_code.list b (at + 2);
       close b
     )
     | 23  -> (
-      let _ := begin b 23;
-      let _ := char b 44;
+      let _ := begin b notation.arrow;
       let _ := edge b (at + 2) 0 0;
       close b
     )
     | 24  -> choice b at
     | 25  -> (
       let _ := leave b n;
-      let _ := begin b 25;
-      let _ := char b 44;
-      let _ := cells.load b (at + 2) |> name b;
-      let _ := lower_code.list b (at + 4);
-      close b
+      let _ := begin b notation.tail;
+      lower_code.called b at (at + 4)
     )
     | 26  -> (
-      let _ := begin b 26;
+      let _ := begin b notation.trap;
       close b
     )
     | 156 -> allocation b at
@@ -84,109 +75,130 @@ let leave : bytes -> u32 -> u32 :=
       | 0 -> 0
       | _ -> (
         let top := lower_space.runtime b |> const b;
-        cells.load4 b lower_space.saved |> act_two b store32 top
+        cells.load4 b lower_space.saved |> store b store32 top
       )
 
 // An edge with its own values, then so many from one on, then the bytes of the slots that
 // the block gets.
 let edge : bytes -> u32 -> u32 -> u32 -> u32 :=
   | b at first count -> (
-    let _ := char b 91;
-    let _ := inner b at first count;
-    char b 93
+    let given := target b at |> following b first count;
+    slots b (cells.load b at) given
   )
 
-// The same in a case, which has the edge without brackets of its own.
-let inner : bytes -> u32 -> u32 -> u32 -> u32 :=
-  | b at first count -> (
-    let _ := target b at;
-    let _ := following b first count;
-    slots b (cells.load b at)
-  )
-
+// The block and its own values. This and what follows return how many values there are.
 let target : bytes -> u32 -> u32 :=
   | b at -> (
-    let _ := cells.load b at |> decimal b;
+    let _ := cells.load b at |> label b;
+    let _ := opening b;
     lower_code.list b (at + 2)
   )
 
-let following : bytes -> u32 -> u32 -> u32 :=
-  | b first count -> match count with
-    | 0 -> 0
+let following : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b first count so_far -> match count with
+    | 0 -> so_far
     | _ -> (
-      let _ := more b first;
-      following b (first + 1) (count - 1)
+      let _ := more b so_far first;
+      following b (first + 1) (count - 1) (so_far + 1)
     )
 
-let slots : bytes -> u32 -> u32 :=
-  | b n -> cells.load4 b lower_space.slot_count |> slots_from b n 0
+let slots : bytes -> u32 -> u32 -> u32 :=
+  | b n so_far -> (
+    let _ := slots_from b n 0 (cells.load4 b lower_space.slot_count) so_far;
+    closing b
+  )
 
-let slots_from : bytes -> u32 -> u32 -> u32 -> u32 :=
-  | b n k count -> match k with
+let slots_from : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b n k count so_far -> match k with
     | _ when k = count -> 0
-    | _ -> (
-      let _ := match lower_plan.is_handed b k n with
-        | false -> 0
-        | true  -> (
-          let _ := take_cells b 2;
-          lower_plan.current b k |> more b
-        );
-      slots_from b n (k + 1) count
-    )
+    | _ -> match lower_plan.is_handed b k n with
+      | false -> slots_from b n (k + 1) count so_far
+      | true  -> (
+        let _ := take_cells b 2;
+        let _ := lower_plan.current b k |> more b so_far;
+        slots_from b n (k + 1) count (so_far + 1)
+      )
 
 let choice : bytes -> u32 -> u32 :=
   | b at -> (
-    let _    := begin b switch;
-    let _    := cells.load b (at + 2) |> lower_space.value_of b |> more b;
-    let _    := char b 44;
-    let _    := char b 91;
-    let last := cases b (at + 6) (cells.load b (at + 4)) 0;
-    let _    := char b 93;
-    let _    := char b 44;
+    let _    := cells.load b (at + 2) |> lower_space.value_of b |> switch b;
+    let last := cases b (at + 6) (cells.load b (at + 4));
+    let _    := otherwise b;
     let _    := edge b last 0 0;
+    end_switch b
+  )
+
+let switch : bytes -> u32 -> u32 :=
+  | b v -> (
+    let _ := indent b 4;
+    let _ := char b 63;
+    let _ := space b;
+    let _ := operand b v;
+    let _ := space b;
+    let _ := char b 123;
+    space b
+  )
+
+// The arrow behind the number of a case.
+let arm : bytes -> u32 -> u32 :=
+  | b n -> (
+    let _ := signed b n;
+    let _ := space b;
+    let _ := arrow b notation.arm;
+    space b
+  )
+
+let next_arm : bytes -> u32 :=
+  | b -> (
+    let _ := char b 44;
+    space b
+  )
+
+let otherwise : bytes -> u32 :=
+  | b -> (
+    let _ := char b 95;
+    let _ := space b;
+    let _ := arrow b notation.arm;
+    space b
+  )
+
+let end_switch : bytes -> u32 :=
+  | b -> (
+    let _ := space b;
+    let _ := char b 125;
     close b
   )
 
 // Write the cases and return the place of the edge behind them.
-let cases : bytes -> u32 -> u32 -> u32 -> u32 :=
-  | b at left k -> match left with
+let cases : bytes -> u32 -> u32 -> u32 :=
+  | b at left -> match left with
     | 0 -> at
     | _ -> (
-      let _ := separate b k;
-      let _ := char b 91;
-      let _ := cells.load4 b at |> signed b;
-      let _ := char b 44;
-      let _ := inner b (at + 4) 0 0;
-      let _ := char b 93;
-      cases b (code.after_edge b (at + 4)) (left - 1) 1
+      let _ := cells.load4 b at |> arm b;
+      let _ := edge b (at + 4) 0 0;
+      let _ := next_arm b;
+      cases b (code.after_edge b (at + 4)) (left - 1)
     )
 
 // The runtime gives whether there was room, and the pointer.
 let allocation : bytes -> u32 -> u32 :=
   | b at -> (
-    let extent  := cells.load b (at + 2) |> lower_space.value_of b;
-    let align   := cells.load4 b (at + 4) |> const b;
-    let _       := open b 21;
-    let _       := char b 44;
-    let _       := helper b "owned_alloc";
-    let _       := more b extent;
-    let _       := more b align;
-    let _       := close b;
-    let good    := fresh b;
-    let pointer := fresh b;
-    let _       := begin b switch;
-    let _       := more b good;
-    let _       := char b 44;
-    let _       := char b 91;
-    let _       := char b 91;
-    let _       := decimal b 0;
-    let _       := char b 44;
-    let _       := inner b (code.after_edge b (at + 10)) 0 0;
-    let _       := char b 93;
-    let _       := char b 93;
-    let _       := char b 44;
-    let _       := edge b (at + 10) pointer 1;
-    close b
+    let extent := cells.load b (at + 2) |> lower_space.value_of b;
+    let align  := cells.load4 b (at + 4) |> const b;
+    let good   := give b 2;
+    let _      := helper b "owned_alloc";
+    let _      := opening b;
+    let _      := more b 0 extent;
+    let _      := more b 1 align;
+    let _      := closing b;
+    let _      := close b;
+    let _      := switch b good;
+    let _      := arm b 0;
+    let _      := edge b (code.after_edge b (at + 10)) 0 0;
+    let _      := next_arm b;
+    let _      := otherwise b;
+    let _      := edge b (at + 10) (good + 1) 1;
+    end_switch b
   )
 
 // The place of value k of a `return_as` in the pool.
@@ -208,7 +220,7 @@ let return_as : bytes -> u32 -> u32 -> u32 -> u32 :=
     let _    := pad b y z   2 nothing;
     let _    := pad b z end 3 nothing;
     let _    := take_cells b (2 * end);
-    let _    := begin b return;
+    let _    := begin b notation.back;
     let _    := pooled b 0 end;
     close b
   )
@@ -239,7 +251,7 @@ let pooled : bytes -> u32 -> u32 -> u32 :=
   | b k end -> match k with
     | _ when k = end -> 0
     | _ -> (
-      let _ := cells.load b (lower_space.pool + 2 * k) |> more b;
+      let _ := cells.load b (lower_space.pool + 2 * k) |> more b k;
       pooled b (k + 1) end
     )
 
@@ -274,30 +286,15 @@ let invoke : bytes -> u32 -> u32 :=
   | b at -> (
     let results := cells.load b (at + 2) |> names.code b |> code.results b;
     let (x, y, z, end) := lower_plan.rooms b results;
+    let first := give b end;
     let _     := lower_code.called b at (at + 4);
-    let first := fresh b;
-    let _     := all_fresh b (end - 1);
     let (one, left) := code.first_edge b at;
-    let _    := begin b switch;
-    let _    := more b first;
-    let _    := char b 44;
-    let _    := char b 91;
+    let _    := switch b first;
     let last := outcomes b results one left 0 first x y z;
-    let _    := char b 93;
-    let _    := char b 44;
-    let _    := char b 91;
+    let _    := otherwise b;
     let _    := taken b results last (left - 1) first x y z;
-    let _    := char b 93;
-    close b
+    end_switch b
   )
-
-let all_fresh : bytes -> u32 -> u32 :=
-  | b count -> match count with
-    | 0 -> 0
-    | _ -> (
-      let _ := fresh b;
-      all_fresh b (count - 1)
-    )
 
 // Write all outcomes but the last one and return the place of its edge.
 let outcomes :
@@ -305,12 +302,9 @@ let outcomes :
   | b results at left k first x y z -> match left with
     | 1 -> at
     | _ -> (
-      let _ := separate b k;
-      let _ := char b 91;
-      let _ := decimal b k;
-      let _ := char b 44;
+      let _ := arm b k;
       let _ := taken b results at k first x y z;
-      let _ := char b 93;
+      let _ := next_arm b;
       let (next, behind) := code.next_edge b at left;
       outcomes b results next behind (k + 1) first x y z
     )
@@ -318,35 +312,35 @@ let outcomes :
 // The edge of outcome k, which gets the values of that from their rooms.
 let taken : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | b results at k first x y z -> (
-    let list := lower_plan.outcome b results k;
-    let _    := target b at;
-    let _    := roomed b (list + 2) (code.after_list b list)
+    let list  := lower_plan.outcome b results k;
+    let given := target b at |> roomed b (list + 2) (code.after_list b list)
       (first + 1) (first + x) (first + y) (first + z);
-    slots b (cells.load b at)
+    slots b (cells.load b at) given
   )
 
-let roomed : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | b at end w x y z -> match at with
-    | _ when at = end -> 0
+let roomed :
+  bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b at end w x y z k -> match at with
+    | _ when at = end -> k
     | _ when cells.load b at |> lower_plan.is_nothing b ->
-      roomed b (at + 2) end w x y z
+      roomed b (at + 2) end w x y z k
     | _ -> (
       let _ := take_cells b 2;
       match cells.load b at |> lower_plan.lowered b with
         | 0 -> (
-          let _ := more b w;
-          roomed b (at + 2) end (w + 1) x y z
+          let _ := more b k w;
+          roomed b (at + 2) end (w + 1) x y z (k + 1)
         )
         | 1 -> (
-          let _ := more b x;
-          roomed b (at + 2) end w (x + 1) y z
+          let _ := more b k x;
+          roomed b (at + 2) end w (x + 1) y z (k + 1)
         )
         | 2 -> (
-          let _ := more b y;
-          roomed b (at + 2) end w x (y + 1) z
+          let _ := more b k y;
+          roomed b (at + 2) end w x (y + 1) z (k + 1)
         )
         | _ -> (
-          let _ := more b z;
-          roomed b (at + 2) end w x y (z + 1)
+          let _ := more b k z;
+          roomed b (at + 2) end w x y (z + 1) (k + 1)
         )
     )

@@ -8,15 +8,17 @@ there. `lower` makes one [without owned memory](#lowered-to-flat-memory) of it, 
 ## Lowered to flat memory
 
 `lower` takes a module of F2 in either format, refuses it as
-[`verify`](../graph/owned.md) of the graph does, and writes one of Wire v1 without owned
-memory, which every tool reads:
+[`verify`](../graph/owned.md) of the graph does, and writes one without owned memory. That
+is a [text of Wire v2](../graph/asm.md), so `coda_asm` makes the module of it that every
+tool reads:
 
 ```sh
 lyr build //coda/ownership:lower --profile release
 lyr build //coda/graph:coda_asm --profile release
 M=tests/compiler/coda/ownership/modules
 .work/release/coda+graph/coda_asm < "$M/f2_01_accept.coda" |
-  .work/release/coda+ownership/lower
+  .work/release/coda+ownership/lower > flat.coda
+.work/release/coda+graph/coda_asm < flat.coda > flat.cw
 ```
 
 | Here | There |

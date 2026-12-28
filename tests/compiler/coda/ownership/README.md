@@ -22,11 +22,11 @@ NAME | MODULE | ANSWER
   it, so nothing makes a `.cw` module of it for the other tools.
 - `ANSWER` is what `coda/graph:verify` says about the module in either format: `valid` for
   exit status 0 with silent stdout, or an exact refusal line with exit status 1.
-- Every `valid` module is also lowered by `//coda/ownership:lower`
-  to Wire v1 JSON, verified by `//coda/graph:verify`, optimized by
-  `//coda/graph:optimize` and re-verified. Invalid F2 modules are confirmed to
-  be refused by `//coda/ownership:lower` with their exact `P`/`G`/`F` code
-  before emitting any JSON.
+- Every `valid` module is also lowered by `//coda/ownership:lower` to a text of
+  Wire v2, assembled by `//coda/graph:coda_asm`, verified by
+  `//coda/graph:verify`, optimized by `//coda/graph:optimize` and re-verified.
+  Invalid F2 modules are confirmed to be refused by `//coda/ownership:lower` with
+  their exact `P`/`G`/`F` code before it writes any text.
 
 Each line of [pairs.txt](pairs.txt) holds `//coda/ownership:pair` to its answer about two
 modules:
@@ -85,10 +85,10 @@ NAME | MODULE | REQUEST | ANSWER
 - Every deterministic scalar-export run without `@ALLOCS` is differentially
   checked against `//coda/ownership:lower` -> `//coda/graph:evaluate` both
   before and after `//coda/graph:optimize`.
-- Verifies non-escaping scalar `slot` promotion omits `"memory"`, `load*` and
-  `store*` completely (`f2_01_accept`, `f2_03_accept`, `eval_slot_loop`,
+- Verifies non-escaping scalar `slot` promotion omits `memory`, `ld*` and `st*`
+  completely (`f2_01_accept`, `f2_03_accept`, `eval_slot_loop`,
   `lower_promote_slot`), while escaping/memory modules keep flat memory.
-- Compiles lowered F2 Wire v1 modules with `//coda/graph:compile` (WebAssembly
+- Compiles lowered F2 modules with `//coda/graph:compile` (WebAssembly
   reference engine) and `//coda/targets:x64_linux` (native Linux x86-64 binaries
   wrapped with `wrap.lyr`) and confirms exact execution agreement.
 

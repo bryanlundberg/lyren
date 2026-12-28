@@ -20,6 +20,8 @@ let env.package.graph.flow
 
 let env.package.graph.homes
 
+let env.package.graph.notation
+
 let env.package.graph.signatures
 
 let env.package.graph.owned_code
@@ -30,9 +32,11 @@ let env.package.ownership.lower_space.(nothing, set_value, value_of)
 
 let env.package.ownership.lower_plan
 
+let env.package.ownership.lower_out
+
 let env.package.ownership.lower_out.(
-  act, act_three, act_two, char, close, const, fresh, helper, literal, more, name, one,
-  open, take_cells, two, type
+  begin, char, check, close, closing, const, give, helper, literal, mnemonic, more,
+  name, one, open, open_new, opening, operand, space, take_cells, two, type
 )
 
 let sub       := 2
@@ -50,10 +54,6 @@ let extend_u  := 19
 let from_bits := 55
 
 let bits      := 54
-
-let copy      := 44
-
-let fill      := 45
 
 let load_width : u32 -> u32 :=
   | n -> match n with
@@ -118,7 +118,7 @@ let {pub} instruction : bytes -> u32 -> u32 -> u32 -> u32 :=
     | words.acting   -> action b at v
     | words.charging -> (
       let _ := code.operation b at |> open b;
-      let _ := cells.load4 b (at + 2) |> more b;
+      let _ := cells.load4 b (at + 2) |> lower_out.decimal b;
       close b
     )
     | words.on_floats -> on_floats b at v
@@ -127,61 +127,88 @@ let {pub} instruction : bytes -> u32 -> u32 -> u32 -> u32 :=
 let on_floats : bytes -> u32 -> u32 -> u32 :=
   | b at v -> (
     let op := code.operation b at;
-    let _  := open b op;
-    let _  := match words.states_type op with
-      | false -> 0
-      | true  -> (
-        let _ := char b 44;
-        code.result_type b at |> type b
-      );
-    let _ := code.after b at |> each b (at + 2);
-    let _ := close b;
-    fresh b |> set_value b v
+    match words.taken op with
+      | 2 -> named b (at + 4) |> two b op (named b (at + 2)) |> set_value b v
+      | _ -> match words.states_type op with
+        | false -> named b (at + 2) |> one b op |> set_value b v
+        | true  -> (
+          let new := give b 1;
+          let _   := mnemonic b op;
+          let _   := char b 46;
+          let _   := code.result_type b at |> type b;
+          let _   := space b;
+          let _   := named b (at + 2) |> operand b;
+          let _   := close b;
+          set_value b v new
+        )
   )
 
-// The values from one cell up to another, those that are nothing left out.
-let each : bytes -> u32 -> u32 -> u32 :=
-  | b at end -> match at with
-    | _ when at = end -> 0
+// The values from one cell up to another, those that are nothing left out. k others stand
+// in front of them, and bit i of `brackets` says that value i is an address. Return how
+// many there are then.
+let each : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b at end k brackets -> match at with
+    | _ when at = end -> k
     | _ -> (
       let v := cells.load b at;
-      let _ := match homes.type b v |> lower_plan.is_nothing b with
-        | true  -> 0
-        | false -> value_of b v |> more b;
-      each b (at + 2) end
+      match homes.type b v |> lower_plan.is_nothing b with
+        | true  -> each b (at + 2) end k brackets
+        | false -> (
+          let _ := match brackets % 2 with
+            | 0 -> value_of b v |> more b k
+            | _ -> value_of b v |> lower_out.address b k;
+          each b (at + 2) end (k + 1) (brackets / 2)
+        )
     )
 
 let {pub} list : bytes -> u32 -> u32 :=
   | b at -> (
     let _ := take_cells b (2 * cells.load b at);
-    code.after_list b at |> each b (at + 2)
+    each b (at + 2) (code.after_list b at) 0 0
+  )
+
+let {pub} arguments : bytes -> u32 -> u32 :=
+  | b at -> (
+    let _ := opening b;
+    let _ := list b at;
+    closing b
   )
 
 let call : bytes -> u32 -> u32 -> u32 :=
   | b at v -> (
-    let _       := called b at (at + 4);
     let results := cells.load b (at + 2) |> names.code b |> code.results b;
-    code.after_list b results |> given b v (results + 2)
+    let end     := code.after_list b results;
+    let first   := lasting b (results + 2) end 0 |> give b;
+    let _       := called b at (at + 4);
+    given b v first (results + 2) end
   )
 
-// Call the function whose name stands two cells behind a place, with a list of values.
+// How many types from one cell up to another are something.
+let {pub} lasting : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b at end k -> match at with
+    | _ when at = end -> k
+    | _ when cells.load b at |> lower_plan.is_nothing b -> lasting b (at + 2) end k
+    | _ -> lasting b (at + 2) end (k + 1)
+
+// The function whose name stands two cells behind a place, with a list of values.
 let {pub} called : bytes -> u32 -> u32 -> u32 :=
   | b at values -> (
-    let _ := open b 21;
-    let _ := char b 44;
     let _ := cells.load b (at + 2) |> name b;
-    let _ := list b values;
+    let _ := arguments b values;
     close b
   )
 
-let given : bytes -> u32 -> u32 -> u32 -> u32 :=
-  | b v at end -> match at with
+// The results of a call have consecutive numbers from `new` on.
+let given : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b v new at end -> match at with
     | _ when at = end -> 0
+    | _ when cells.load b at |> lower_plan.is_nothing b -> (
+      let _ := set_value b v nothing;
+      given b (v + 1) new (at + 2) end
+    )
     | _ -> (
-      let _ := match cells.load b at |> lower_plan.is_nothing b with
-        | true  -> set_value b v nothing
-        | false -> fresh b |> set_value b v;
-      given b (v + 1) (at + 2) end
+      let _ := set_value b v new;
+      given b (v + 1) (new + 1) (at + 2) end
     )
 
 // An action on the memory of the module, which now has more pages than it asked for.
@@ -193,12 +220,14 @@ let action : bytes -> u32 -> u32 -> u32 :=
       | 0 -> 0
       | _ when pages = cells.load4 b lower_space.all_pages -> 0
       | _                                                  -> guard b op at;
-    let _ := open b op;
-    let _ := code.after b at |> each b (at + 2);
+    let new := match words.given op with
+      | 0 -> open b op
+      | _ -> open_new b op;
+    let _ := each b (at + 2) (code.after b at) 0 (notation.addresses op);
     let _ := close b;
     match words.given op with
       | 0 -> 0
-      | _ -> fresh b |> set_value b v
+      | _ -> set_value b v new
   )
 
 let guard : bytes -> u32 -> u32 -> u32 :=
@@ -223,14 +252,14 @@ let guard_word : bytes -> u32 -> u32 -> u32 :=
   | b at extent ->
     const b (lower_space.runtime b - extent + 1)
       |> two b lt_u (named b (at + 2))
-      |> act b 31
+      |> check b
 
 let guard_range : bytes -> u32 -> u32 -> u32 :=
   | b from count -> (
     let end  := const b (lower_space.runtime b);
-    let _    := const b (lower_space.runtime b + 1) |> two b lt_u from |> act b 31;
+    let _    := const b (lower_space.runtime b + 1) |> two b lt_u from |> check b;
     let rest := two b sub end from;
-    const b 1 |> two b add rest |> two b lt_u count |> act b 31
+    const b 1 |> two b add rest |> two b lt_u count |> check b
   )
 
 // How many bytes an instruction names with an i64, as an i32. The rules say that an object
@@ -254,12 +283,12 @@ let on_objects : bytes -> u32 -> u32 -> u32 -> u32 :=
     | 148 -> load b at v
     | 149 -> store b at v
     | 150 -> (
-      let _ := amount b (at + 6) |> act_three b copy (named b (at + 2))
+      let _ := amount b (at + 6) |> lower_out.copy b (named b (at + 2))
         (named b (at + 4));
       set_value b v nothing
     )
     | 151 -> (
-      let _ := amount b (at + 6) |> act_three b fill (named b (at + 2))
+      let _ := amount b (at + 6) |> lower_out.fill b (named b (at + 2))
         (named b (at + 4));
       set_value b v nothing
     )
@@ -298,10 +327,11 @@ let address : bytes -> u32 -> u32 -> u32 :=
 
 let call_free : bytes -> u32 -> u32 :=
   | b pointer -> (
-    let _ := open b 21;
-    let _ := char b 44;
+    let _ := begin b;
     let _ := helper b "owned_free";
-    let _ := more b pointer;
+    let _ := opening b;
+    let _ := operand b pointer;
+    let _ := closing b;
     close b
   )
 
@@ -325,7 +355,7 @@ let load : bytes -> u32 -> u32 -> u32 :=
 
 let loaded : bytes -> u32 -> u32 -> u32 :=
   | b wanted pointer -> (
-    let v := one b (load_width wanted) pointer;
+    let v := lower_out.loaded b (load_width wanted) pointer;
     match wanted < 4 with
       | true  -> v
       | false -> one b from_bits v
@@ -336,7 +366,8 @@ let store : bytes -> u32 -> u32 -> u32 :=
     let wanted := owned_code.width b at;
     let value  := named b (at + 8);
     let _      := match cells.load b (at + 6) |> kept_slot b with
-      | 0 -> stored b wanted value |> act_two b (store_width wanted) (named b (at + 6))
+      | 0 -> stored b wanted value
+        |> lower_out.store b (store_width wanted) (named b (at + 6))
       | k -> narrowed b wanted value |> lower_plan.set_current b (k - 1);
     set_value b v nothing
   )
@@ -361,11 +392,11 @@ let between : bytes -> u32 -> u32 -> u32 -> u32 :=
     let _     := match pages = cells.load4 b lower_space.all_pages with
       | true  -> 0
       | false -> literal b 1 (lower_space.runtime b + 1) 0
-        |> two b lt_u count |> act b 31;
+        |> two b lt_u count |> check b;
     let short := one b wrap count;
     let _     := match pages = cells.load4 b lower_space.all_pages with
       | true  -> 0
       | false -> guard_range b (named b flat) short;
-    let _ := act_three b copy (named b (at + 2)) (named b (at + 4)) short;
+    let _ := lower_out.copy b (named b (at + 2)) (named b (at + 4)) short;
     set_value b v nothing
   )
