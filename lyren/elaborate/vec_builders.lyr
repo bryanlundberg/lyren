@@ -1,0 +1,107 @@
+// A constructor that allocates an empty vec, adds one item through a
+// checked helper and returns that same local. Do not infer a postcondition
+// from its name, its type alone, or a push whose result is ignored.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes)
+
+let single_vec : bytes -> bytes -> u32 -> bool :=
+  | b e node -> match node_kind b node = tree_apply with
+    | false -> false
+    | true  -> (
+      let head    := first_child b node;
+      let meaning := marked_meaning e head;
+      match true with
+        | _ when opposite (node_kind b head = tree_name) -> false
+        | _ when opposite (names_declaration meaning)    -> false
+        | _ when opposite (type_kind e (marked_type b e node) = type_vec) -> false
+        | _ -> match only_clause b (declared_value e meaning) with
+          | 0      -> false
+          | clause -> single_body b e (unwrapped b (clause_body b clause))
+    )
+
+let single_body : bytes -> bytes -> u32 -> bool :=
+  | b e body -> match node_kind b body = tree_sequence with
+    | false -> false
+    | true  -> (
+      let first   := first_child b body;
+      let call    := next_sibling b first;
+      let pattern := first_child b first;
+      match true with
+        | _ when opposite (node_with b first tree_binding 0) -> false
+        | _ when opposite (node_kind b call = tree_apply)    -> false
+        | _ -> (
+          let init := lent_value b e (last_sibling b pattern);
+          match starts_empty b e init with
+            | true  -> single_add b e (plain_name b pattern) call
+            | false -> false
+        )
+    )
+
+let single_add : bytes -> bytes -> u32 -> u32 -> bool :=
+  | b e name call -> (
+    let head := first_child b call;
+    let item := next_sibling b head;
+    let dest := next_sibling b item;
+    let last := next_sibling b call;
+    match true with
+      | _ when name = 0 -> false
+      | _ when opposite (node_kind b item = tree_name)       -> false
+      | _ when opposite (node_kind b dest = tree_name)       -> false
+      | _ when opposite (node_kind b last = tree_name)       -> false
+      | _ when 0 < next_sibling b dest + next_sibling b last -> false
+      | _ when opposite (local_binder e dest = name)         -> false
+      | _ when opposite (local_binder e last = name)         -> false
+      | _ -> match growth_of b e head with
+        | push_or_fail -> true
+        | _            -> false
+  )
+
+let one_item : bytes -> u32 :=
+  | p -> (
+    let step := steps.add_free p length_form |> steps.as_result p;
+    let one  := steps.add_number p 1 length_form;
+    let _    := steps.hold p (steps.compare p steps.atmost one step);
+    step
+  )
+
+// Snapshot a moved local before reading the expression forgets its length.
+let moved_length : bytes -> bytes -> bytes -> u32 -> u32 :=
+  | b e p node -> match node_kind b node with
+    | 1 -> match loose_binder b e node with
+      | 0 -> 0
+      | binder -> (
+        let step := note_of e binder;
+        match load_word e sized_floor < step with
+          | false -> 0
+          | true  -> step
+      )
+    | 7 when single_vec b e node -> one_item p
+    | _                          -> 0
+
+// Only a nominal record constructor puts the given values into their
+// named fields. An ordinary function can rearrange them or ignore them.
+let read_inserted_field : bytes -> bytes -> bytes -> u32 -> u32 :=
+  | b e p node -> (
+    let base   := first_child b node;
+    let row    := inserted_item b e (unwrapped b base);
+    let source := match row with
+      | 0 -> 0
+      | _ -> load_word e (row + 8);
+    let value := read_value b e p node;
+    match true with
+      | _ when source = 0 -> value
+      | _ when opposite (type_kind e (marked_type b e node) = type_vec) -> value
+      | _ -> match made_record b e source with
+        | 0 -> value
+        | fields -> (
+          let meaning := marked_meaning e (first_child b source);
+          let index   := meaning - declared_meaning - 1;
+          let init    := initial_field b fields (next_sibling b base);
+          match true with
+            // Only kind_nominal from declarations.lyr introduces a record.
+            | _ when opposite (declaration_kind e index = 1) -> value
+            | _ when single_vec b e init -> one_item p
+            | _                          -> value
+        )
+  )

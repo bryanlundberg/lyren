@@ -1,0 +1,213 @@
+// A freshly built outer vec has a known next index until an operation
+// can change it by an unknown amount. Use the step of the outer length as
+// the key. An exclusive use clears that step, so no old entry can follow
+// the name into a different vec.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes)
+
+// The last 4 + 8 * 16 bytes of settle_arena_size in settle.lyr.
+let inserted_count  := 1014252
+
+let inserted_limit  := 8
+
+let inserted_stride := 16
+
+// Each row holds the key, index, inserted expression and saved length.
+// With no expression it records the next index. Running out loses facts.
+let inserted_row : u32 -> u32 :=
+  | i -> inserted_count + 4 + inserted_stride * i
+
+let save_insert : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | e key index source length -> (
+    let i := load_word e inserted_count;
+    match i < inserted_limit with
+      | false -> 0
+      | true  -> (
+        let row := inserted_row i;
+        let _   := store_word e row key;
+        let _   := store_word e (row + 4)  index;
+        let _   := store_word e (row + 8)  source;
+        let _   := store_word e (row + 12) length;
+        store_word e inserted_count (i + 1)
+      )
+  )
+
+// The initial call must denote the prelude operation, even if the program
+// has a field or a declaration with the same spelling.
+let starts_empty : bytes -> bytes -> u32 -> bool :=
+  | b e node -> match node_kind b node = tree_apply with
+    | false -> false
+    | true  -> (
+      let head := first_child b node;
+      let atom := first_child b head;
+      match true with
+        | _ when opposite (node_kind b head = tree_select)          -> false
+        | _ when opposite (marked_meaning e atom = prelude_meaning) -> false
+        | _ when opposite (word_code b atom = word_vec)             -> false
+        | _ -> match member_of b (next_sibling b atom) with
+          | makes_empty -> true
+          | _           -> false
+    )
+
+let start_outer : bytes -> bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b e p pattern rhs -> match plain_name b pattern with
+    | 0    -> 0
+    | name -> (
+      let ty := lent_type e (marked_type b e name);
+      match true with
+        | _ when opposite (type_kind e ty = type_vec) -> 0
+        | _ when steady b e name -> 0
+        | _                      -> start_vector b e p name ty (lent_value b e rhs)
+    )
+
+let start_vector : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b e p name ty initial -> match initial with
+    | 0 -> 0
+    | _ when starts_empty b e initial -> (
+      let kind := type_kind e (resolve e (type_first e ty));
+      match true with
+        | _ when kind = type_vec     -> start_index e p name
+        | _ when kind = type_record  -> start_index e p name
+        | _ when kind = type_nominal -> start_index e p name
+        | _                          -> 0
+    )
+    | _ when single_vec b e initial   -> note e name (one_item p)
+    | _                               -> 0
+
+// The index is a property of this straight-line construction. It is not a
+// new assumption about the initial length of any input.
+let start_index : bytes -> bytes -> u32 -> u32 :=
+  | e p name -> (
+    let key := steps.add_free p length_form |> steps.as_result p;
+    let _   := note e name key;
+    save_insert e key 0 0 0
+  )
+
+// Carry old entries through growth. Only an unconditional single push
+// gives the position of the next item.
+let carry_insertions : bytes -> u32 -> u32 -> growth -> u32 -> u32 -> u32 :=
+  | e old fresh how source length -> match true with
+    | _ when old = 0 -> 0
+    | _ when opposite (load_word e sized_floor < old) -> 0
+    | _ -> (
+      let next := advance_insertions e old fresh (load_word e inserted_count);
+      match next with
+        | 0   -> 0
+        | row -> (
+          let index := load_word e (row + 4);
+          match how with
+            | push_or_fail -> (
+              let _ := store_word e (row + 4) (index + 1);
+              save_insert e fresh index source length
+            )
+            | _            -> store_word e row 0
+        )
+    )
+
+let advance_insertions : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | e old fresh count -> match count with
+    | 0 -> 0
+    | _ -> (
+      let row  := inserted_row (count - 1);
+      let next := advance_insertions e old fresh (count - 1);
+      match load_word e row = old with
+        | false -> next
+        | true  -> (
+          let _ := store_word e row fresh;
+          match load_word e (row + 8) with
+            | 0 -> row
+            | _ -> next
+        )
+    )
+
+// A possible write through any element may reach a saved slot. At the
+// end of a conditional block forget keys made inside it, since its push
+// may never have happened. Neither case restores an older row.
+let forget_insertions : bytes -> u32 -> u32 -> u32 :=
+  | e from through -> clear_inserts e from through (load_word e inserted_count)
+
+let clear_inserts : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | e from through count -> match count with
+    | 0 -> 0
+    | _ -> (
+      let row := inserted_row (count - 1);
+      let key := load_word e row;
+      let _   := match true with
+        | _ when key < from    -> 0
+        | _ when through < key -> 0
+        | _                    -> store_word e row 0;
+      clear_inserts e from through (count - 1)
+    )
+
+let inserted_at : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | e key index count -> match count with
+    | 0 -> 0
+    | _ -> (
+      let row := inserted_row (count - 1);
+      match true with
+        | _ when opposite (load_word e row = key) ->
+          inserted_at e key index (count - 1)
+        | _ when load_word e (row + 8) = 0     -> inserted_at e key index (count - 1)
+        | _ when load_word e (row + 4) = index -> row
+        | _                                    -> inserted_at e key index (count - 1)
+    )
+
+let inserted_item : bytes -> bytes -> u32 -> u32 :=
+  | b e node -> match true with
+    | _ when load_word e inserted_count = 0                -> 0
+    | _ when opposite (node_kind b node = tree_index)      -> 0
+    | _ when opposite (plain_count b (place_index b node)) -> 0
+    | _ -> (
+      let key := match loose_binder b e (first_child b node) with
+        | 0      -> 0
+        | binder -> note_of e binder;
+      match load_word e sized_floor < key with
+        | false -> 0
+        | true  -> inserted_at e key (word_value b (place_index b node))
+          (load_word e inserted_count)
+    )
+
+let inserted_length : bytes -> bytes -> u32 -> u32 :=
+  | b e node -> match inserted_item b e node with
+    | 0   -> 0
+    | row -> load_word e (row + 12)
+
+// Known places have no index expression that could change the other
+// operand. Read both old lengths before the usual call invalidation.
+let before_exchange : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> resize :=
+  | b e p node atom first -> (
+    let second := next_sibling b first;
+    let left   := unwrapped b first;
+    let right  := unwrapped b second;
+    match true with
+      | _ when second = 0                -> no_relation
+      | _ when 0 < next_sibling b second -> no_relation
+      | _ when 0 < piped_input b node    -> no_relation
+      | _ when opposite (growing_place b e left) -> no_relation
+      | _ -> match exchange_member_of b atom with
+        | exchanges_contents -> match growing_place b e right with
+          | false -> no_relation
+          | true  ->
+            exchange_lengths
+              (left, known_length b e left, right, known_length b e right)
+        | replaces_contents  -> match inner_vec b e left with
+          | false -> no_relation
+          | true  -> exchange_lengths (left, 0, 0, moved_length b e p right)
+        | no_exchange -> no_relation
+  )
+
+let replacement_length : bytes -> bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b e p node place -> match inner_vec b e place with
+    | false -> 0
+    | true  -> moved_length b e p (unwrapped b (next_sibling b (first_child b node)))
+
+// Relate a fresh step to the incoming length here. A conditional write
+// may be skipped, so its equality belongs only to the block of the write.
+let install_length : bytes -> bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b e p place incoming -> match load_word e sized_floor < incoming with
+    | false -> 0
+    | true  -> (
+      let step := fresh_length b e p place |> steps.as_result p;
+      steps.hold p (steps.compare p steps.equal step incoming)
+    )

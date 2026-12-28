@@ -211,6 +211,30 @@ It still requires the checked bindings and the body. For instance,
 [returning on both arms](../../tests/soundness/numbers/length_after_add.lyr)
 leaves the check in place.
 
+For a fresh `let xs := mut (vec.empty_in r ());`, [the reader](inserted.lyr)
+also knows the next index. A push through the checked helper above puts
+[a moved vec](../../tests/soundness/numbers/moved_inner_twin.lyr) at that
+index. A later push [leaves the first vec alone](../../tests/soundness/numbers/inserted_inner.lyr).
+The outer and inner indices still need separate proofs. A push that may
+fail can preserve an earlier element but loses the next index.
+
+[A builder](vec_builders.lyr) can supply a nonempty vec. Its single clause
+must make a fresh vec, add one item with the checked helper and return that
+same local. [Ignoring refusal](../../tests/soundness/numbers/built_inner.lyr)
+does not suffice. For a nominal record inserted into the outer vec, only
+the initializer of [the selected field](../../tests/soundness/numbers/member_inner.lyr)
+can supply its bound.
+
+At a literal index, [assignment](../../tests/soundness/numbers/changed_inner_twin.lyr),
+[`mem.replace`](../../tests/soundness/numbers/replaced_inner_twin.lyr) and
+[`mem.swap`](../../tests/soundness/numbers/traded_inner_twin.lyr) take
+the incoming length when known. A possible write through an unknown index
+drops the saved elements. The body of `with alloc` runs here, so keep the
+incoming lengths and account for [writes inside it](../../tests/soundness/numbers/scoped_inner.lyr).
+The eight rows for next indices and inserted values belong to the current
+proof. A row made in a conditional arm cannot escape it. When the table fills,
+later insertions have to establish their bounds another way.
+
 For a direct `vec.pop xs` on a local with a known length, the reader relates
 the fresh length to the old one. An empty vec stays empty and any other loses
 one element. Thus `1 < vec.len xs` proves [`xs[0]` after one pop](../../tests/soundness/numbers/length_after_pop_twin.lyr).

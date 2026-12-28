@@ -19,8 +19,18 @@ let env.s0.mem.(bytes, slack)
 // How many times read_sized has recorded a length step for a loose binder.
 let sized_noted := 1014244
 
+// A storage provider evaluates the body here. Keep the incoming lengths
+// but read its operands for writes. Other handlers can run a body later.
+let allocation_body : bytes -> bytes -> u32 -> bool :=
+  | b e node -> match node_detail b node with
+    | 0 -> type_kind e (marked_type b e (first_child b node)) = type_alloc
+    | _ -> false
+
 let forget_lengths : bytes -> bytes -> u32 :=
-  | e p -> store_word e sized_floor (steps.count p)
+  | e p -> (
+    let _ := store_word e inserted_count 0;
+    store_word e sized_floor (steps.count p)
+  )
 
 // The binder of a name whose vec or slice may change, or zero for any other
 // expression.
@@ -136,12 +146,15 @@ let inner_vec : bytes -> bytes -> u32 -> bool :=
 
 let read_inner_length : bytes -> bytes -> bytes -> u32 -> u32 :=
   | b e p node -> match true with
-    | _ when slack () < reading_calls      -> read_value b e p node
-    | _ when opposite (inner_vec b e node) -> read_value b e p node
+    | _ when slack () < reading_calls       -> read_value b e p node
+    | _ when node_kind b node = tree_select -> read_inserted_field b e p node
+    | _ when opposite (inner_vec b e node)  -> read_value b e p node
     | _ -> (
       let _ := read_owned_part b e p node;
       let _ := doubt_return b e p node;
-      read_field_length b e p node |> steps.as_result p
+      match inserted_length b e node with
+        | 0    -> read_field_length b e p node |> steps.as_result p
+        | step -> step
     )
 
 // An element or range used in any other way may be lent exclusively.
@@ -149,7 +162,10 @@ let read_inner_length : bytes -> bytes -> bytes -> u32 -> u32 :=
 let read_used_element : bytes -> bytes -> bytes -> u32 -> u32 :=
   | b e p node -> (
     let value := read_owned_part b e p node;
-    let _     := match inner_owner b e node with
+    let _     := match loose_binder b e (first_child b node) with
+      | 0     -> 0
+      | owner -> forget_insertions e (note_of e owner) (note_of e owner);
+    let _ := match inner_owner b e node with
       | 0      -> 0
       | binder -> pass_paths b e binder;
     value
@@ -157,23 +173,26 @@ let read_used_element : bytes -> bytes -> bytes -> u32 -> u32 :=
 
 let resize := (
   | no_relation
-  | pop_length  (u32, u32)
-  | cut_length  (u32, u32, u32)
-  | grow_length (u32, u32, u32, growth)
+  | pop_length       (u32, u32)
+  | cut_length       (u32, u32, u32)
+  | grow_length      (u32, u32, u32, growth, u32, u32)
+  | exchange_lengths (u32, u32, u32, u32)
 )
 
 // A direct prelude call can relate two lengths. In all other cases
 // the usual rules for passing a name or a path still apply.
-let before_shrinking : bytes -> bytes -> bytes -> u32 -> resize :=
-  | b e p head -> match node_kind b head = tree_select with
+let before_resize : bytes -> bytes -> bytes -> u32 -> u32 -> resize :=
+  | b e p node head -> match node_kind b head = tree_select with
     | false -> no_relation
     | true  -> (
       let atom  := first_child b head;
       let first := next_sibling b head;
       match true with
         | _ when first = 0 -> no_relation
-        | _ when opposite (word_code b atom = word_vec)             -> no_relation
         | _ when opposite (marked_meaning e atom = prelude_meaning) -> no_relation
+        | _ when word_code b atom = word_mem ->
+          before_exchange b e p node atom first
+        | _ when opposite (word_code b atom = word_vec) -> no_relation
         | _ -> shrink_operation b e p atom first
     )
 
@@ -190,7 +209,9 @@ let shrink_operation : bytes -> bytes -> bytes -> u32 -> u32 -> resize :=
 
 let known_length : bytes -> bytes -> u32 -> u32 :=
   | b e node -> match inner_vec b e node with
-    | true  -> find_field b e node (load_word e field_count)
+    | true  -> match inserted_length b e node with
+      | 0    -> find_field b e node (load_word e field_count)
+      | step -> step
     | false -> match loose_binder b e node with
       | 0      -> 0
       | binder -> note_of e binder
@@ -225,8 +246,16 @@ let cut_limit : bytes -> bytes -> bytes -> u32 -> u32 :=
 let after_resize : bytes -> bytes -> bytes -> resize -> u32 -> u32 :=
   | b e p change step -> match change with
     | no_relation -> step
-    | grow_length (node, old, amount, how) ->
-      note_growth p old (fresh_length b e p node) amount how step
+    | exchange_lengths (left, one, right, other) -> (
+      let _ := install_length b e p left  other;
+      let _ := install_length b e p right one;
+      step
+    )
+    | grow_length (node, old, amount, how, source, length) -> (
+      let fresh := fresh_length b e p node;
+      let _     := carry_insertions e old fresh how source length;
+      note_growth p old fresh amount how step
+    )
     | pop_length (node, old) -> (
       let _ := match load_word e sized_floor < old with
         | true  -> note_pop p old (fresh_length b e p node)
