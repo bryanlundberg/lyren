@@ -315,6 +315,11 @@ way into a loop as well as the parts of the address. A counter that can go below
 may still reach a small address by wrapping. The [rounds cases](../../../tests/compiler/coda/graph/modules/rounds.coda)
 exercise both sides of that limit.
 
+A [guard on the last address](../../machine/spans.lyr) can also justify a
+distance. It must rule out a wrap when adding the literal to the address.
+The operand of a wide sum can already be a word of 32 bits here, since
+[zeros.lyr](zeros.lyr) removes the extension.
+
 A sum that something else needs stays as it is, and its accesses take it. An access with no
 such limit keeps its sum, too.
 

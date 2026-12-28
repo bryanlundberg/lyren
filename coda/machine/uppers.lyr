@@ -61,7 +61,10 @@ let edge_room  := 2048
 let edges_lost := fact_count + 4
 
 // Values, incoming edges and switch arms share one budget per access.
-let {pub} patience      := fact_count + 6
+let {pub} patience := fact_count + 6
+
+// The last word before fact 1 is for the whole function, across all accesses.
+let span_budget         := fact_count + 8
 
 let {pub} most_patience := 64
 
@@ -146,6 +149,7 @@ let {pub} edge : bytes -> u32 -> u32 -> u32 :=
 
 let {pub} start_facts : bytes -> u32 -> u32 -> u32 :=
   | b count reached -> (
+    let _ := cells.store b span_budget 4096;
     let _ := cells.clear b (known    0) (known    count);
     let _ := cells.clear b (compared 0) (compared count);
     let _ := cells.store b edges_lost 0;
@@ -189,6 +193,45 @@ let list_edge : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
         cells.store b fact_count (i + 1)
       )
   )
+
+// Every search and each node of a guard spend from this one allowance.
+let {pub} try_span : bytes -> bool :=
+  | b -> match cells.load b span_budget with
+    | 0 -> false
+    | n -> (let _ := cells.store b span_budget (n - 1); true)
+
+let {pub} only_way : bytes -> u32 -> bool :=
+  | b n -> cells.load b (ways n) = 1
+
+// Give the two facts for the entry and the way back. Neither can stand
+// for the implicit entry into block zero.
+let {pub} loop_edges : bytes -> u32 -> (u32, u32) :=
+  | b h -> match h with
+    | 0 -> (0, 0)
+    | _ when cells.load b edges_lost = 0 -> (
+      let i := cells.load b (edge_into h);
+      match i with
+        | 0 -> (0, 0)
+        | _ when i = no_edge -> (0, 0)
+        | _                  -> two_edges b h i (cells.load b (fact i + 2))
+    )
+    | _                                  -> (0, 0)
+
+let two_edges : bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | b h i j -> match j with
+    | _ when j = no_edge -> (0, 0)
+    | _ when cells.load b (fact j + 2) = no_edge -> (
+      let first  := flow.dominates b h (cells.load b (fact i));
+      let second := flow.dominates b h (cells.load b (fact j));
+      match first with
+        | false -> match second with
+          | true  -> (i, j)
+          | false -> (0, 0)
+        | true  -> match second with
+          | false -> (j, i)
+          | true  -> (0, 0)
+    )
+    | _                                          -> (0, 0)
 
 // Note that v is below a limit in block n and below it.
 let {pub} note : bytes -> u32 -> u32 -> u32 -> u32 :=

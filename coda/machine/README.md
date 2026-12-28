@@ -549,6 +549,18 @@ parts:
 
 The least number that one of these gives counts.
 
+[spans.lyr](spans.lyr) can also use a [guard before a loop](../graph/checks.md).
+For a start `p`, a step `s` and `n` rounds, `extend(p) + extend(n - 1) * s`
+fits in 64 bits. Its bound must leave room for the offset and the whole access.
+The guard leads to the loop directly or through a jump with no other way in.
+The first block has one way in and one way back. Only the continuing arm
+of its test can enter the body. The body must dominate both the access and
+the way back. That way adds `s` to the address and changes the counter by
+one towards zero or an unsigned end. Hence each access takes place in the
+first `n` rounds. See the
+[counterexamples](../../tests/compiler/coda/graph/modules/counted_past.coda).
+All accesses and parts of guards share 4,096 attempts per function.
+
 This can save a comparison in the [copy of a loop](../graph/assured.md) whose tests hold.
 Each access has 64 visits for values and incoming edges together, with at most eight
 levels of operations. Before looking up both answers of a switch the search reserves
@@ -622,6 +634,7 @@ of the program. The last two also import its
 | [compute.lyr](compute.lyr) | Operations, conversions and comparisons |
 | [widths.lyr](widths.lyr) | How many bytes an access takes |
 | [uppers.lyr](uppers.lyr) | Bounds on values from their parts, comparisons and incoming edges |
+| [spans.lyr](spans.lyr) | How the guard of a loop bounds an address at each turn |
 | [within.lyr](within.lyr) | Which [accesses are inside](#accesses-that-are-inside) by what stands before them |
 | [tests.lyr](tests.lyr) | Moves a comparison up to the switch that reads it, past the literals in between |
 | [upward.lyr](upward.lyr) | Moves literals of loops to blocks above them |

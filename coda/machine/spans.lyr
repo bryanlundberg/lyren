@@ -1,0 +1,299 @@
+// The wide guard that fast.lyr puts in front of a loop bounds its last
+// address. Match the counter in the test itself and the two edges which
+// give it its first and next values. No other comparison counts the turns.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes)
+let env.package.graph.cells
+
+let env.package.graph.code
+
+let env.package.graph.flow
+
+let env.package.graph.homes
+
+let env.package.machine.constants
+
+let env.package.machine.uppers.(
+  fact, kind, loop_edges, offset_of, only_way, root_of, try_span
+)
+
+// A value number outside the function.
+let absent    := 65535
+
+let direction := (
+  | down
+  | up_to u32
+)
+
+let {pub} covers : bytes -> u32 -> u32 -> u32 -> bool :=
+  | b n v end -> match try_span b with
+    | false -> false
+    | true  -> (
+      let d := offset_of b v;
+      let p := root_of b v;
+      match d < end with
+        | false -> false
+        | true  -> root b n p (end - d)
+    )
+
+let root : bytes -> u32 -> u32 -> u32 -> bool :=
+  | b n p limit -> match constants.definition b p with
+    | 0 -> address b n p absent limit
+    | at when kind b at = 1 -> (
+      let x := cells.load b (at + 2);
+      let y := cells.load b (at + 4);
+      match address b n x y limit with
+        | true  -> true
+        | false -> address b n y x limit
+    )
+    | _                     -> false
+
+let address : bytes -> u32 -> u32 -> u32 -> u32 -> bool :=
+  | b n p base limit -> (
+    let h := homes.block b p;
+    match input b h p with
+      | false -> false
+      | true  -> (
+        let (entry, back) := loop_edges b h;
+        match entry with
+          | 0 -> false
+          | _ -> counted b n h entry back p base limit
+      )
+  )
+
+let input : bytes -> u32 -> u32 -> bool :=
+  | b h v -> v - flow.first_value b h < cells.load b (flow.start b h)
+
+let given : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b h edge v -> (
+    let way := cells.load4 b (fact edge + 4);
+    cells.load b (way + 4 + 2 * (v - flow.first_value b h))
+  )
+
+// The nonzero arm must be the only way into the body. It has to dominate
+// both the access and the way back. Otherwise the zero arm might still
+// take another turn, or join the body before the access.
+let counted : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> bool :=
+  | b n h entry back p base limit -> (
+    let last := flow.ending b h;
+    match nonzero b last with
+      | 0   -> false
+      | way -> (
+        let body := cells.load b way;
+        let from := cells.load b (fact back);
+        match leads b h body n from with
+          | false -> false
+          | true  -> (
+            let v := cells.load b (last + 2);
+            match constants.definition b v with
+              | 0 -> changes b h entry back p base limit v down
+              | at when kind b at = 16 ->
+                changes b h entry back p base limit (cells.load b (at + 2))
+                  (up_to (cells.load b (at + 4)))
+              | _                      -> false
+          )
+      )
+  )
+
+let changes :
+  bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> direction -> bool :=
+  | b h entry back p base limit c stop -> match input b h c with
+    | false -> false
+    | true  -> match increment b p (given b h back p) with
+      | 0 -> false
+      | step when advances b c stop (given b h back c) -> (
+        let start := given b h entry p;
+        let first := given b h entry c;
+        guarded b entry (start, base, step, limit) first stop
+      )
+      | _                                              -> false
+
+let leads : bytes -> u32 -> u32 -> u32 -> u32 -> bool :=
+  | b h body n from -> match body with
+    | _ when body = h -> false
+    | _ when only_way b body -> match flow.dominates b body n with
+      | false -> false
+      | true  -> flow.dominates b body from
+    | _                      -> false
+
+let nonzero : bytes -> u32 -> u32 :=
+  | b last -> match code.operation b last with
+    | 24 -> (
+      let (way, left) := code.first_edge b last;
+      match left with
+        | 2 when cells.load4 b (way - 4) = 0 -> code.after_edge b way
+        | _                                  -> 0
+    )
+    | _  -> 0
+
+let advances : bytes -> u32 -> direction -> u32 -> bool :=
+  | b c stop next -> match stop with
+    | down    -> before_one b next = c
+    | up_to _ -> increment b c next = 1
+
+let increment : bytes -> u32 -> u32 -> u32 :=
+  | b p next -> match constants.definition b next with
+    | 0 -> 0
+    | at when kind b at = 1 -> (
+      let x := cells.load b (at + 2);
+      let y := cells.load b (at + 4);
+      match p with
+        | _ when p = x -> literal b y
+        | _ when p = y -> literal b x
+        | _            -> 0
+    )
+    | _                     -> 0
+
+let literal : bytes -> u32 -> u32 :=
+  | b v -> match constants.is_known b v with
+    | false -> 0
+    | true  -> constants.low b v
+
+let before_one : bytes -> u32 -> u32 :=
+  | b v -> match constants.definition b v with
+    | 0  -> absent
+    | at -> match kind b at with
+      | 2 when literal b (cells.load b (at + 4)) = 1 -> cells.load b (at + 2)
+      | 1 when literal b (cells.load b (at + 4)) = 4294967295 ->
+        cells.load b (at + 2)
+      | _                                                     -> absent
+
+// The outside edge either takes the guard itself or follows it through
+// a block that can only be entered by that arm.
+let guarded :
+  bytes -> u32 -> (u32, u32, u32, u32) -> u32 -> direction -> bool :=
+  | b entry target first stop -> (
+    let n    := cells.load b (fact entry);
+    let last := flow.ending b n;
+    match code.operation b last with
+      | 24 when nonzero b last = cells.load4 b (fact entry + 4) ->
+        asks b (cells.load b (last + 2)) target first stop 12
+      | 23 when only_way b n -> match n with
+        | 0 -> false
+        | _ -> (
+          let gate := flow.parent b n |> flow.ending b;
+          match nonzero b gate with
+            | 0 -> false
+            | way when cells.load b way = n ->
+              asks b (cells.load b (gate + 2)) target first stop 12
+            | _                             -> false
+        )
+      | _                    -> false
+  )
+
+let asks :
+  bytes -> u32 -> (u32, u32, u32, u32) -> u32 -> direction -> u32 -> bool :=
+  | b value target first stop depth -> match depth with
+    | 0 -> false
+    | _ when try_span b -> match constants.definition b value with
+      | 0  -> false
+      | at -> (
+        let x := cells.load b (at + 2);
+        match kind b at with
+          | 272 -> below b x (cells.load b (at + 4)) target first stop
+          | 8   -> either b x (cells.load b (at + 4)) target first stop (depth - 1)
+          | _   -> false
+      )
+    | _                 -> false
+
+let either :
+  bytes -> u32 -> u32 -> (u32, u32, u32, u32) -> u32 -> direction -> u32 -> bool :=
+  | b x y target first stop depth -> match asks b x target first stop depth with
+    | true  -> true
+    | false -> match x with
+      | _ when x = y -> false
+      | _            -> asks b y target first stop depth
+
+// Even (2^32 - 1)^2 + (2^32 - 1) fits in i64 as an unsigned number.
+// Thus a bound on this sum also proves that the address never wraps.
+let below :
+  bytes -> u32 -> u32 -> (u32, u32, u32, u32) -> u32 -> direction -> bool :=
+  | b sum bound (start, base, step, limit) first stop -> match wide b bound with
+    | 0 -> false
+    | cap when limit < cap -> false
+    | _ -> match constants.definition b sum with
+      | 0 -> false
+      | at when kind b at = 257 -> (
+        let x := cells.load b (at + 2);
+        let y := cells.load b (at + 4);
+        match starts b x start base with
+          | false -> false
+          | true  -> counts b y step first stop
+      )
+      | _                       -> false
+
+// A positive literal of at most 32 bits, or the extension of one.
+let wide : bytes -> u32 -> u32 :=
+  | b v -> match constants.is_known b v with
+    | true  -> match constants.high b v with
+      | 0 -> constants.low b v
+      | _ -> 0
+    | false -> match extended b v with
+      | x when x = absent -> 0
+      | x                 -> literal b x
+
+// zeros.lyr on x86-64 has already given the wide operation the i32
+// operand of an extension. The other processors still have the extension.
+let extended : bytes -> u32 -> u32 :=
+  | b v -> match homes.type b v with
+    | 0 -> v
+    | _ -> match constants.definition b v with
+      | 0 -> absent
+      | at when code.operation b at = 19 -> cells.load b (at + 2)
+      | _                                -> absent
+
+// Matching the value numbers used outside the loop also keeps a base
+// and a stop invariant throughout it. Literals can have their own numbers.
+let starts : bytes -> u32 -> u32 -> u32 -> bool :=
+  | b x start base -> match extended b x with
+    | v when v    = absent -> false
+    | v when base = absent -> same b v start
+    | v -> match constants.definition b v with
+      | 0 -> false
+      | at when kind b at = 1 -> (
+        let p := cells.load b (at + 2);
+        let q := cells.load b (at + 4);
+        match base with
+          | _ when base = p -> same b q start
+          | _ when base = q -> same b p start
+          | _               -> false
+      )
+      | _                     -> false
+
+let same : bytes -> u32 -> u32 -> bool :=
+  | b x y -> match x with
+    | _ when x = y -> true
+    | _ when constants.is_known b x -> match constants.is_known b y with
+      | false -> false
+      | true  -> constants.low b x = constants.low b y
+    | _                             -> false
+
+let counts : bytes -> u32 -> u32 -> u32 -> direction -> bool :=
+  | b y step first stop -> match constants.definition b y with
+    | 0 -> false
+    | at when kind b at = 259 -> (
+      let k := cells.load b (at + 2);
+      match wide b k = step with
+        | true  -> rounds b (cells.load b (at + 4)) first stop
+        | false -> false
+    )
+    | _ when step = 1 -> rounds b y first stop
+    | _               -> false
+
+let rounds : bytes -> u32 -> u32 -> direction -> bool :=
+  | b v first stop -> match extended b v with
+    | x when x = absent -> false
+    | x -> match before_one b x with
+      | n when n = absent -> false
+      | n -> match stop with
+        | down        -> same b n first
+        | up_to bound -> difference b n first bound
+
+let difference : bytes -> u32 -> u32 -> u32 -> bool :=
+  | b n first stop -> match constants.definition b n with
+    | 0 -> false
+    | at when kind b at = 2 -> match cells.load b (at + 2) = stop with
+      | false -> false
+      | true  -> same b (cells.load b (at + 4)) first
+    | _                     -> false
