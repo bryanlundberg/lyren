@@ -122,6 +122,8 @@ own, see [open_numbers.lyr](open_numbers.lyr). It is one number that nobody know
 - No use solves it, also where the type has parameters that a use does solve. An
   argument takes its place in all that comes behind the input. In
   `need : a -> (x : nat) -> path x 8 -> u32`, `need true 7` takes a `path 7 8`.
+- A value has its number to itself. In `| g -> [g, n]` the type of `g` follows from that
+  of `n`, and `g` is still any number.
 - A pattern that takes a pair apart makes a new one, as two pairs of one type may start
   with different numbers. So an index of one pair does not fit the array of the other.
 - A function has other numbers in each run. Its type may not name one that its body made,
