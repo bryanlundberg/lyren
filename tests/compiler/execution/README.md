@@ -448,6 +448,13 @@ Each case changes one thing next to a row or another case.
 | [ptr_part_ended](cases/ptr_part_ended.lyr) | ptr_part_array | The array ends with its group: `invalid 8`. |
 | [ptr_payload_ended](cases/ptr_payload_ended.lyr) | ptr_bound_payload | The copy `n` ends with its arm: `invalid 8`. |
 | [ptr_box](cases/ptr_box.lyr) | ptr_bound_payload | A pointer to a value with an owner in it is not followed yet: `unsupported 1`. |
+| [ptr_past_read](cases/ptr_past_read.lyr) | ptr_past_back | The end of the place is an address with nothing to read: `invalid 10`. |
+| [ptr_past_back](cases/ptr_past_back.lyr) | ptr_past_read | One step back from the end reads 42. |
+| [ptr_past_write](cases/ptr_past_write.lyr) | ptr_past_back | A write one byte into the place would pass its end: `invalid 10`. |
+| [ptr_narrowed](cases/ptr_narrowed.lyr) | ptr_narrowed_after | A write through `p` ends what `ptr.as_const p` gave before: `invalid 9`. |
+| [ptr_narrowed_after](cases/ptr_narrowed_after.lyr) | ptr_narrowed | With the conversion after the write, the read gives 7. |
+| [ptr_ended_origin](cases/ptr_ended_origin.lyr) | ptr_ended_input | An address and the pointer that it came from revive no place that has ended: `invalid 8`. |
+| [ptr_register](cases/ptr_register.lyr) | ptr_live_input | Nothing gives a program the register of a device yet: `unsupported 2`. |
 | [slice_owner](cases/slice_owner.lyr) | sequence_complete | The option lends an element with a box in it, so the vector alone drops each box. The run ended as `invalid 2` where the option held the element itself. |
 
 ## Controls

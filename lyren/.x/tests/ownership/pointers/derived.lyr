@@ -1,0 +1,201 @@
+// MEM.ADDR - 23, Pointer signatures. What a derived pointer may do and what deriving it
+// asks for. P stands for one pointer type in each signature, so no address, distance or
+// transform changes a permission.
+
+// A derivation gives the pointer type that it took, so this one still writes.
+let writes_on := (
+  id := "MEM.ADDR.032",
+  source := raw """
+    let clear : ptr_mut u32 -> () / fail bounds, unsafe :=
+      | p -> ptr.write (ptr.offset p 0) 0
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+)
+
+let widened_address := (
+  id := "MEM.ADDR.033",
+  source := raw """
+    let bad : ptr u32 -> ptr_mut u32 / fail bounds :=
+      | p -> ptr.with_address p 4096
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := permission,
+    at := (line := 2, text := "ptr.with_address"),
+    message := "An address recovers no permission.",
+  ),
+)
+
+let widened_map := (
+  id := "MEM.ADDR.034",
+  source := raw """
+    let bad : ptr u32 -> ptr_mut u32 / address_observation, fail bounds :=
+      | p -> ptr.map_address p (| a -> a)
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := permission,
+    at := (line := 2, text := "ptr.map_address"),
+    message := "A transform recovers no permission.",
+  ),
+)
+
+let narrowed_write := (
+  id := "MEM.ADDR.035",
+  source := raw """
+    let bad : ptr_mut u32 -> () / unsafe :=
+      | p -> ptr.write (ptr.as_const p) 0
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := permission,
+    at := (line := 2, text := "(ptr.as_const p)"),
+    message := "The conversion to a shared pointer has no way back.",
+  ),
+)
+
+// P is the same pointer type throughout a row, also where the other one could do less.
+let implicit_narrowing := (
+  id := "MEM.ADDR.036",
+  source := raw """
+    let bad : ptr_mut u32 -> ptr u32 / fail bounds :=
+      | p -> ptr.offset p 0
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := permission,
+    at := (line := 2, text := "ptr.offset"),
+    message := "Only ptr.as_const gives up a permission.",
+  ),
+)
+
+let hidden_refusal := (
+  id := "MEM.ADDR.037",
+  source := raw """
+    let bad : ptr u32 -> ptr u32 :=
+      | p -> ptr.offset p 0
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := unhandled_failure,
+    at := (line := 1, text := ":"),
+    message := "The derivation may fail with bounds.",
+  ),
+)
+
+let observed := (
+  id := "MEM.ADDR.038",
+  source := raw """
+    let place : ptr u32 -> u64 / address_observation :=
+      | p -> p |> ptr.address
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+)
+
+// The boundary takes the obligations of an access and hides no observation.
+let hidden_observation := (
+  id := "MEM.ADDR.039",
+  source := raw """
+    let bad : ptr u32 -> u64 :=
+      | p -> with unsafe (ptr.address p)
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := effect,
+    at := (line := 1, text := ":"),
+    message := "Reading an address is an effect of its own.",
+  ),
+)
+
+// The effects of the transform are those of the call.
+let logging_map := (
+  id := "MEM.ADDR.040",
+  source := raw """
+    let bad : ptr u32 -> ptr u32 / address_observation, fail bounds :=
+      | p -> ptr.map_address p (
+        | a -> (
+          log "seen";
+          a
+        )
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := effect,
+    at := (line := 1, text := ":"),
+    message := "The transform logs.",
+  ),
+)
+
+let admitted_map := (
+  id := "MEM.ADDR.041",
+  source := raw """
+    let traced : ptr u32 -> ptr u32 / address_observation, log, fail bounds :=
+      | p -> ptr.map_address p (
+        | a -> (
+          log "seen";
+          a
+        )
+      )
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+)
+
+// No integer is a pointer, and none becomes one without an origin.
+let forged := (
+  id := "MEM.ADDR.042",
+  source := raw """
+    let bad : u64 -> ptr u32 / fail bounds :=
+      | address -> ptr.with_address address 0
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := argument_type,
+    at := (line := 2, text := "address 0"),
+    message := "A number has no origin.",
+  ),
+)
+
+let unsigned_distance := (
+  id := "MEM.ADDR.043",
+  source := raw """
+    let bad : ptr u32 -> u64 -> ptr u32 / fail bounds :=
+      | p count -> ptr.offset p count
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := argument_type,
+    at := (line := 2, text := "ptr.offset p count"),
+    message := "A distance has a sign.",
+  ),
+)
+
+let generic_step := (
+  id := "MEM.ADDR.044",
+  source := raw """
+    let step : ptr a -> ptr a / fail bounds :=
+      | p -> ptr.offset p 1
+
+    let next : ptr_mut u8 -> ptr u8 / fail bounds :=
+      | p -> step (ptr.as_const p)
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+)
