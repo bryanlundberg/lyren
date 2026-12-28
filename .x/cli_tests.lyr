@@ -343,7 +343,8 @@ let coda_next_check : u32 -> u32 -> u32 :=
     let head  := literal "let main :=\n  | () -> ((), true, false, ";
     let ints  := literal "u32 4294967295, i32 (-2147483648), ";
     let wide  := literal "u64 18446744073709551615, i64 (-9223372036854775808))\n";
-    let _     := save (join dir (literal "coda_pure.lyr")) (cat head ints wide);
+    let core  := "bool.(false, true), num.(i32, i64, u32, u64)";
+    let _     := save_with_core dir "coda_pure.lyr" core (cat head ints wide);
     let args  := "coda_pure.lyr\t--out\tcoda_pure";
     let way   := program_report dir driver args "   Built  " "coda_pure";
     let w1    := literal "value ((), true, false, 4294967295, -2147483648, ";
@@ -386,13 +387,21 @@ let coda_next_check : u32 -> u32 -> u32 :=
       )
   )
 
+// The full-dialect programs below import the core names each one uses.
+let save_with_core : u32 -> bytes -> bytes -> u32 -> u32 :=
+  | dir path names body -> (
+    let head := cat (literal "let env.core.(") (literal names) (literal ")\n\n");
+    save (join dir (literal path)) (append head body)
+  )
+
 // A program with vecs goes through Coda as well.
 let vec_unit : u32 -> u32 -> u32 :=
   | dir driver -> (
     let head := literal "let main : () -> u32 :=\n  | () -> (\n";
     let sum  := literal "    let v := simd.splat 16 (u8 3) + simd.splat 16 (u8 4);\n";
     let body := literal "    u32 (simd.lane 0 v)\n  )\n";
-    let _    := save (join dir (literal "lanes.lyr")) (cat head sum body);
+    let core := "num.(u8, u32), simd.(simd)";
+    let _    := save_with_core dir "lanes.lyr" core (cat head sum body);
     let args := "lanes.lyr\t--out\tlanes";
     let way  := program_report dir driver args "   Built  " "lanes";
     let _    := way_is through_coda way;
@@ -407,7 +416,7 @@ let staged_number : u32 -> u32 -> u32 :=
     let head := literal "let width : u64 := comptime (u64 4294967296 * 3)\n\n";
     let body := literal
       "let main := | () -> (width, comptime (u64 18446744073709551615))\n";
-    let _    := save (join dir (literal "wide.lyr")) (append head body);
+    let _    := save_with_core dir "wide.lyr" "num.(u64)" (append head body);
     let args := "wide.lyr\t--out\twide";
     let way  := program_report dir driver args "   Built  " "wide";
     let _    := way_is through_coda way;
@@ -453,7 +462,8 @@ let failing_main : u32 -> u32 -> u32 :=
     let head := literal "let part : u32 -> u32 / fail zero_divisor :=\n";
     let body := literal "  | n -> div 1 n\n\nlet main :=\n  | () -> ";
     let unit := cat head body (literal "(log \"first\"; part 0)\n");
-    let _    := save (join dir (literal "fails.lyr")) unit;
+    let core := "arith.(div), effect.(fail, log), failure.(zero_divisor), num.(u32)";
+    let _    := save_with_core dir "fails.lyr" core unit;
     let args := "fails.lyr\t--out\tfails";
     let way  := program_report dir driver args "   Built  " "fails";
     let bin  := file (join dir (literal "fails"));
@@ -485,7 +495,8 @@ let many_cells : u32 -> u32 -> u32 :=
     let again := literal "    | _ -> turns (n - 1) (turn 100 acc)\n\n";
     let entry := literal "let main :=\n  | () -> turns 3000 0\n";
     let unit  := cat (cat cells use next) turns (append again entry);
-    let _     := save (join dir (literal "cells.lyr")) unit;
+    let core  := "effect.(diverge, state), mem.(cell), num.(u32)";
+    let _     := save_with_core dir "cells.lyr" core unit;
     let args  := "cells.lyr\t--out\tcells";
     let way   := program_report dir driver args "   Built  " "cells";
     let bin   := file (join dir (literal "cells"));
@@ -507,7 +518,8 @@ let boxed_value : u32 -> u32 -> u32 :=
   | dir driver -> (
     let head := literal "let main : () -> u32 / alloc, fail oom :=\n";
     let body := literal "  | () -> (\n    let _ := box (u32 10);\n    42\n  )\n";
-    let _    := save (join dir (literal "boxed.lyr")) (append head body);
+    let core := "effect.(fail), failure.(oom), mem.(alloc, box), num.(u32)";
+    let _    := save_with_core dir "boxed.lyr" core (append head body);
     let args := "boxed.lyr\t--out\tboxed";
     let way  := program_report dir driver args "   Built  " "boxed";
     let bin  := file (join dir (literal "boxed"));
@@ -531,7 +543,8 @@ let lifted_list : u32 -> u32 -> u32 :=
     let head := literal "let sum : nums -> u32 :=\n  | nil -> 0\n";
     let more := literal "  | (cons (n, rest)) -> n + sum rest\n\n";
     let body := literal "let main :=\n  | () -> sum (cons (40, cons (2, nil)))\n";
-    let _ := save (join dir (literal "lifted.lyr")) (append nums (cat head more body));
+    let core := "num.(u32)";
+    let _    := save_with_core dir "lifted.lyr" core (append nums (cat head more body));
     let args := "lifted.lyr\t--out\tlifted";
     let _    := program_report dir driver args "   Built  " "lifted"
       |> way_is through_b0;
@@ -555,7 +568,8 @@ let two_tasks : u32 -> u32 -> u32 :=
     let two   := literal "    let b := fork (future (sum 2000 0));\n";
     let last  := literal "    (a.await, b.await)\n  )\n";
     let unit  := cat (cat head zero next) scope (cat one two last);
-    let _     := save (join dir (literal "tasks.lyr")) unit;
+    let core  := "effect.(diverge), num.(u32), task.(fork, future, scope)";
+    let _     := save_with_core dir "tasks.lyr" core unit;
     let args  := "tasks.lyr\t--out\ttasks";
     let _ := program_report dir driver args "   Built  " "tasks" |> way_is through_b0;
     let shown := command dir (join dir (literal "tasks"));
