@@ -1,9 +1,9 @@
 // Which declarations of the library a unit needs, see joined.lyr.
 //
 // A word names something of its own file, unless it stands behind a dot, as in vec.len, or
-// an import lists it. Behind a dot it counts for the modules whose name is the word in
-// front of the dot, since a module has no other name in a program. A word that an import
-// lists counts for the whole unit.
+// an import lists it. Then it counts for the modules whose name is the word in front of the
+// dot or of the list, since a module has no other name in a program. The words of an import
+// that gives a name another one count for the whole unit.
 //
 // A set of words is a table of bytes, and the key of each word has the module that it
 // counts for: the hash of its name for one of the library, the number of the file for
@@ -29,6 +29,12 @@ let note_word : bytes -> u32 -> u32 -> u32 :=
     let _   := put (words, key % word_flags, 1);
     put (words, key / 16384, 1)
   )
+
+// Whether a file names a word or all of the unit does.
+let names_word : bytes -> u32 -> u32 -> bool :=
+  | words whose hash -> match is_noted words whose hash with
+    | true  -> true
+    | false -> is_noted words 0 hash
 
 let is_noted : bytes -> u32 -> u32 -> bool :=
   | words whose hash -> match hash with
@@ -231,21 +237,66 @@ let note_own : bytes -> bytes -> u32 -> u32 -> u32 -> file_lines -> u32 :=
         | no_import     -> note_lines b words whose i next lines
         | other_import  -> note_lines b words 0     i next lines
         | module_import -> 0
-        | name_list at  -> note_lines b words 0 at next lines;
+        | name_list at  -> note_names b words (list_source b at) at next;
       note_own b words whose next end lines
     )
 
-// What waits for a word. A row has the hash of the word, the module of the file and the
-// place of a declaration that a word of the unit or for this module names. It has 0 for a
-// name that an import of the file lists: once the file uses it, it is a word of the unit.
-// Past the last row nothing waits, so everything there stays in the unit.
+// Note the names of the list from i on for the module that they come from.
+let note_names : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b words from i end -> (
+    let start := past_blanks b i end;
+    let last  := import_stop b start end;
+    let _     := match true with
+      | _ when get (b, last) = 40 ->
+        note_names b words (list_source b (last + 1)) (last + 1) end
+      | _ when start = last -> 0
+      | _                   -> note_word words from (path_word b start last);
+    let next := past_blanks b (listed_stop b start end) end;
+    match get (b, next) with
+      | 44 -> note_names b words from (next + 1) end
+      | _  -> 0
+  )
+
+// The hash of the last word of a path.
+let path_word : bytes -> u32 -> u32 -> u32 :=
+  | b start end -> hash_from b (word_start b start end) end 0
+
+// Where the last name of a path from start to i starts: after its last dot, or start.
+let word_start : bytes -> u32 -> u32 -> u32 :=
+  | b start i -> match true with
+    | _ when i = start           -> start
+    | _ when get (b, i - 1) = 46 -> i
+    | _                          -> word_start b start (i - 1)
+
+// The same for the path in front of a list, whose names stand behind a dot and a
+// parenthesis.
+let list_source : bytes -> u32 -> u32 :=
+  | b at -> hash_from b (word_front b (at - 2)) (at - 2) 0
+
+let word_front : bytes -> u32 -> u32 :=
+  | b i -> (
+    let c := get (b, i - 1);
+    match true with
+      | _ when in_word c -> word_front b (i - 1)
+      | _ when 127 < c   -> word_front b (i - 1)
+      | _                -> i
+  )
+
+// What waits for a word. A row has the hash of the word, the module of the file, the place
+// of a declaration that has this name and 0. For a name that an import of the file lists it
+// has 0 and the module that the name comes from: once something names it here, it names it
+// there. Past the last row nothing waits, so everything there stays in the unit.
 let waiting_rows := 16384
 
-let wait_for : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | rows n hash whose place -> (
-    let _ := store_word rows (12 * n) hash;
-    let _ := store_word rows (12 * n + 4) whose;
-    let _ := store_word rows (12 * n + 8) place;
+let waiting_size := 16
+
+let wait_for : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | rows n hash whose place from -> (
+    let at := waiting_size * n;
+    let _  := store_word rows at hash;
+    let _  := store_word rows (at + 4)  whose;
+    let _  := store_word rows (at + 8)  place;
+    let _  := store_word rows (at + 12) from;
     n + 1
   )
 
@@ -262,7 +313,7 @@ let read_library : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
       let spot := typed_name b i next;
       let more := match true with
         | _ when 0 < spot * (waiting_rows - n) ->
-          wait_for rows n (hash_from b spot next 0) whose i
+          wait_for rows n (hash_from b spot next 0) whose i 0
         | _ -> keep_declaration b words rows whose i next n;
       read_library b words rows whose next end more
     )
@@ -300,61 +351,53 @@ let keep_declaration : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u3
         n
       )
       | module_import -> n
-      | name_list at  -> wait_for_names b words rows whose at end n
+      | name_list at  -> wait_for_names b words rows whose (list_source b at) at end n
   )
 
-let wait_for_names : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | b words rows whose i end n -> (
+let wait_for_names :
+  bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b words rows whose from i end n -> (
     let start := past_blanks b i end;
     let last  := import_stop b start end;
-    let sign  := past_blanks b last end;
     let more  := match true with
-      | _ when get (b, last) = 40 ->
-        wait_for_names b words rows whose (last + 1) end n
+      | _ when get (b, last) = 40 -> (
+        let inner := list_source b (last + 1);
+        wait_for_names b words rows whose inner (last + 1) end n
+      )
       | _ when start = last -> n
-      | _ ->
-        wait_for_name words rows whose (hash_from b (word_start b start last) last 0) n;
-    let next := match get (b, last) with
-      | 40 -> past_blanks b (list_stop b (last + 1) end 0) end
-      | _  -> sign;
+      | _ -> wait_for_name words rows whose from (path_word b start last) n;
+    let next := past_blanks b (listed_stop b start end) end;
     match get (b, next) with
-      | 44 -> wait_for_names b words rows whose (next + 1) end more
+      | 44 -> wait_for_names b words rows whose from (next + 1) end more
       | _  -> more
   )
 
-let wait_for_name : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
-  | words rows whose hash n -> match n < waiting_rows with
-    | true  -> wait_for rows n hash whose 0
+let wait_for_name : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | words rows whose from hash n -> match n < waiting_rows with
+    | true  -> wait_for rows n hash whose 0 from
     | false -> (
-      let _ := note_word words 0 hash;
+      let _ := note_word words from hash;
       n
     )
 
-// Take away each row whose word came up, until no more do.
+// Take away each row whose word came up, until no more do. The last row takes its place.
 let name_waiting : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
   | b words rows i n found -> match i < n with
     | false -> match found with
       | 0 -> n
       | _ -> name_waiting b words rows 0 n 0
     | true  -> (
-      let hash  := load_word rows (12 * i);
-      let whose := load_word rows (12 * i + 4);
-      let place := load_word rows (12 * i + 8);
-      let came  := match is_noted words whose hash with
-        | true  -> true
-        | false -> match place with
-          | 0 -> false
-          | _ -> is_noted words 0 hash;
-      match came with
+      let at    := waiting_size * i;
+      let hash  := load_word rows at;
+      let whose := load_word rows (at + 4);
+      match names_word words whose hash with
         | false -> name_waiting b words rows (i + 1) n found
         | true  -> (
-          let _ := match place with
-            | 0 -> note_word words 0 hash
+          let place := load_word rows (at + 8);
+          let _     := match place with
+            | 0 -> note_word words (load_word rows (at + 12)) hash
             | _ -> keep_declaration b words rows whose place (next_of b place) 0;
-          let last := 12 * (n - 1);
-          let word := load_word rows last;
-          let own  := load_word rows (last + 4);
-          let _    := wait_for rows i word own (load_word rows (last + 8));
+          let _ := copy_run rows (waiting_size * (n - 1)) rows at waiting_size;
           name_waiting b words rows i (n - 1) (found + 1)
         )
     )
