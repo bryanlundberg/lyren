@@ -20,6 +20,8 @@ let env.package.graph.flow
 
 let env.package.graph.stand
 
+let env.package.graph.pressure
+
 let env.package.graph.starts
 
 let env.package.graph.graft
@@ -287,10 +289,6 @@ let calls : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> (u32, u32, u32) :=
       )
   )
 
-// Leave room for a spill of every value in the smallest frame. A module
-// with vectors may need two slots per value.
-let slots := 200
-
 // Only an ordinary call makes the two frames live together. Its mark belongs
 // to this call alone, so the count and the rewrite see the same decision.
 let at_call : bytes -> u32 -> u32 :=
@@ -298,7 +296,7 @@ let at_call : bytes -> u32 -> u32 :=
     | 0 -> 0
     | mark when get (b, needs + f) = 3 -> (
       let host := stand.name b;
-      let room := slots / (1 + get (b, places.vectors));
+      let room := pressure.room b;
       match true with
         | _ when cells.load4 b (width host) + cells.load4 b (width f) < room + 1 -> mark
         | _ when peak b host + peak b f < room + 1 -> mark
@@ -313,99 +311,13 @@ let at_call : bytes -> u32 -> u32 :=
 // cannot settle a call, find a bound once for each function.
 let measured := places.value_room + 1
 
-// Two words per value in the scratch space of this pass. The last position
-// can be the one past the final value, so ending has one more entry.
-let beyond := places.value_room + 1
-
-let last_use : u32 -> u32 :=
-  | v -> width places.name_room + 4 * v
-
-let ending : u32 -> u32 :=
-  | v -> last_use places.value_room + 4 * v
-
 let peak : bytes -> u32 -> u32 :=
   | b f -> match cells.load4 b (width f) with
     | count when places.value_room < count -> count - measured
     | count -> (
-      let _    := cells.clear b (last_use 0) (last_use count);
-      let _    := cells.clear b (ending 0) (ending (count + 1));
-      let list := names.code b f |> code.blocks b;
-      let _    := uses b (list + 2) (cells.load b list) 0;
-      let most := sweep b 0 count 0 0 0;
+      let most := pressure.peak b (names.code b f) count;
       let _    := cells.store4 b (width f) (measured + most);
       most
-    )
-
-// Within a block, number a use by how many values precede it. An operand
-// from another block counts for the whole function, even around a loop.
-let uses : bytes -> u32 -> u32 -> u32 -> u32 :=
-  | b at left first -> match left with
-    | 0 -> 0
-    | _ -> (
-      let v := first + cells.load b at;
-      let (last, next) := reads b (code.after_list b at) first v;
-      let (apart, from, stop) := code.last_operands b last;
-      let _ := operands b first next apart from stop;
-      let (way, count) := code.first_edge b last;
-      let _ := edges b first next way count;
-      uses b (code.after_ending b last) (left - 1) next
-    )
-
-let reads : bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
-  | b at first v -> (
-    let (next, more) := code.step b at v;
-    match next with
-      | _ when next = at -> (at, v)
-      | _ -> (
-        let (apart, from, stop) := code.operands_to b at next;
-        let _ := operands b first v apart from stop;
-        reads b next first more
-      )
-  )
-
-let edges : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | b first v way left -> match left with
-    | 0 -> 0
-    | _ -> (
-      let _ := operands b first v 0 (way + 4) (code.after_edge b way);
-      let (next, rest) := code.next_edge b way left;
-      edges b first v next rest
-    )
-
-let operands : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | b first v apart at stop -> match at with
-    | _ when at = stop -> match apart with
-      | 0 -> 0
-      | _ -> read_at b first v (cells.load b apart)
-    | _ -> (
-      let _ := read_at b first v (cells.load b at);
-      operands b first v apart (at + 2) stop
-    )
-
-let read_at : bytes -> u32 -> u32 -> u32 -> u32 :=
-  | b first v w -> match w - first < v - first with
-    | false -> cells.store4 b (last_use w) beyond
-    | true  -> match cells.load4 b (last_use w) with
-      | last when last = beyond -> 0
-      | _                       -> cells.store4 b (last_use w) v
-
-// A local stops counting at the first definition after its last use. Schedule that
-// subtraction when the value first counts, and keep the greatest total.
-let sweep : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | b v count live most across -> match v with
-    | _ when v = count -> most + across
-    | _ -> (
-      let rest := live - cells.load4 b (ending v);
-      match cells.load4 b (last_use v) with
-        | 0 -> sweep b (v + 1) count rest most across
-        | last when last = beyond -> sweep b (v + 1) count rest most (across + 1)
-        | last -> (
-          let _    := cells.store4 b (ending last) (cells.load4 b (ending last) + 1);
-          let high := match most < rest + 1 with
-            | true  -> rest + 1
-            | false -> most;
-          sweep b (v + 1) count (rest + 1) high across
-        )
     )
 
 let one : u32 -> u32 :=

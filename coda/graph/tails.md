@@ -88,6 +88,25 @@ move. With 101 reads each the call stays. With 120 the call must also stay throu
 The [Darwin threads suite](../../tests/compiler/darwin/README.md#programs-with-threads)
 lowers and runs a chain of such calls.
 
+## Values kept by sharing
+
+Even in a function without calls, sharing can keep a value alive across
+a loop. In `x93` of [crowded.lyr](../../tests/compiler/coda/graph/crowded.lyr)
+the loop needs 93 masks that the block before it also computes. Each mask
+dies at its `xor`. Reusing all of them keeps them beside the 93 results
+from each block. Then no [lowerer](../targets/README.md) has enough slots.
+
+When the number of values alone cannot settle it, `share` asks for the
+same [bound](pressure.lyr) as `move`. Two lives that meet in one block can
+become one without raising the peak. A value that already counts throughout
+the function can also stand for another at no cost, or give its place to
+the value that stands for it. Otherwise the earlier value takes one more
+place, once for all its new uses. A sum used in other sums and a quotient
+used for a remainder need the same check.
+
+In `x93` the bound is 188. The first six masks and their six literals
+can be shared. The rest stay in the loop.
+
 ## Repeated literals
 
 A [split pass](groups.md#a-pass-in-several-requests) can have the bodies of

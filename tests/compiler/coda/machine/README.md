@@ -327,6 +327,11 @@ looks at these registers after every run, also after a trap and without room.
 
 ## Programs
 
+The two sets of masked bytes in [crowded.lyr](../graph/crowded.lyr) must fit
+both before and after the passes. In `x93` the model and interpreter must
+agree even though [sharing all the masks](../../../../coda/graph/tails.md#values-kept-by-sharing)
+would run the lowerer out of slots.
+
 [loop_budget.lyr](loop_budget.lyr) inspects the mark on the first load after
 verification and address analysis. With 61 back edges, the input, its initial
 literal and the 62 incoming edges use all 64 visits. One more edge keeps the

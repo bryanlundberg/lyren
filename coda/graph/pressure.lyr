@@ -1,0 +1,176 @@
+// A bound on the values that need a spot at once, before register allocation.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes, get)
+let env.package.graph.places
+
+let env.package.graph.cells
+
+let env.package.graph.code
+
+let env.package.graph.homes
+
+let env.package.graph.stand
+
+let env.package.graph.regroup
+
+// The smallest frame has 200 slots. A vector can take two.
+let {pub} room : bytes -> u32 :=
+  | b -> 200 / (1 + get (b, places.vectors))
+
+let {pub} fits : bytes -> bool :=
+  | b -> cells.load b places.value_count < room b + 1
+
+// The two tables follow the reader counts of regroup.lyr. A last use can be
+// just past the final value, so ending has one more entry.
+let beyond := places.value_room + 1
+
+let used   := regroup.after_readers
+
+let last_use : u32 -> u32 :=
+  | v -> used + 4 + 4 * v
+
+let ending : u32 -> u32 :=
+  | v -> last_use places.value_room + 4 * v
+
+let {pub} peak : bytes -> u32 -> u32 -> u32 :=
+  | b at count -> (
+    let _    := cells.clear b (last_use 0) (last_use count);
+    let _    := cells.clear b (ending 0) (ending (count + 1));
+    let list := code.blocks b at;
+    let _    := uses b (list + 2) (cells.load b list) 0;
+    sweep b 0 count 0 0 0
+  )
+
+// Within a block, number a use by how many values precede it. An operand
+// from another block counts for the whole function, even around a loop.
+let uses : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b at left first -> match left with
+    | 0 -> 0
+    | _ -> (
+      let v := first + cells.load b at;
+      let (last, next) := reads b (code.after_list b at) first v;
+      let (apart, from, stop) := code.last_operands b last;
+      let _ := operands b first next apart from stop;
+      let (way, count) := code.first_edge b last;
+      let _ := edges b first next way count;
+      uses b (code.after_ending b last) (left - 1) next
+    )
+
+let reads : bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | b at first v -> (
+    let (next, more) := code.step b at v;
+    match next with
+      | _ when next = at -> (at, v)
+      | _ -> (
+        let (apart, from, stop) := code.operands_to b at next;
+        let _ := operands b first v apart from stop;
+        reads b next first more
+      )
+  )
+
+let edges : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b first v way left -> match left with
+    | 0 -> 0
+    | _ -> (
+      let _ := operands b first v 0 (way + 4) (code.after_edge b way);
+      let (next, rest) := code.next_edge b way left;
+      edges b first v next rest
+    )
+
+let operands : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b first v apart at stop -> match at with
+    | _ when at = stop -> match apart with
+      | 0 -> 0
+      | _ -> read_at b first v (cells.load b apart)
+    | _ -> (
+      let _ := read_at b first v (cells.load b at);
+      operands b first v apart (at + 2) stop
+    )
+
+let read_at : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b first v w -> match w - first < v - first with
+    | false -> cells.store4 b (last_use w) beyond
+    | true  -> match cells.load4 b (last_use w) with
+      | last when last = beyond -> 0
+      | _                       -> cells.store4 b (last_use w) v
+
+// A local stops counting at the first definition after its last use. Schedule that
+// subtraction when the value first counts, and keep the greatest total.
+let sweep : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b v count live most across -> match v with
+    | _ when v = count -> most + across
+    | _ -> (
+      let rest := live - cells.load4 b (ending v);
+      match cells.load4 b (last_use v) with
+        | 0 -> sweep b (v + 1) count rest most across
+        | last when last = beyond -> sweep b (v + 1) count rest most (across + 1)
+        | last -> (
+          let _    := cells.store4 b (ending last) (cells.load4 b (ending last) + 1);
+          let high := match most < rest + 1 with
+            | true  -> rest + 1
+            | false -> most;
+          sweep b (v + 1) count (rest + 1) high across
+        )
+    )
+
+// Measure only when a large function would use an earlier value again.
+let {pub} begin : bytes -> u32 :=
+  | b -> cells.store4 b used beyond
+
+let current : bytes -> u32 :=
+  | b -> match cells.load4 b used with
+    | n when n = beyond -> (
+      let n := peak b (stand.start_of b) (cells.load b places.value_count);
+      let _ := cells.store4 b used n;
+      n
+    )
+    | n -> n
+
+// Replace v and all its uses, or just read an earlier operand at v.
+let {pub} shared : bytes -> u32 -> u32 -> u32 :=
+  | b v found -> match found with
+    | 0             -> 0
+    | _ when fits b -> found
+    | _ -> (
+      let now  := current b;
+      let last := cells.load4 b (last_use v);
+      match last with
+        | 0 -> found
+        | _ when keep b now (found - 1) v last -> found
+        | _                                    -> 0
+    )
+
+let {pub} operand : bytes -> u32 -> u32 -> bool :=
+  | b v w -> match fits b with
+    | true  -> true
+    | false -> keep b (current b) w v v
+
+// Lives that meet need no extra place. Otherwise count the earlier value
+// throughout, however many more take it. A root made by regroup has its
+// own mark in the space of ending, which the sweep has finished with.
+let keep : bytes -> u32 -> u32 -> u32 -> u32 -> bool :=
+  | b now w v last -> (
+    let at := last_use w;
+    match cells.load4 b at with
+      | n when n = beyond -> true
+      | n when meet b w n v last -> (
+        let _ := match n < last with
+          | true  -> cells.store4 b at last
+          | false -> 0;
+        true
+      )
+      | _ when now < room b -> (
+        let _ := cells.store4 b at beyond;
+        let _ := cells.store4 b used (now + 1);
+        true
+      )
+      | _                   -> false
+  )
+
+let meet : bytes -> u32 -> u32 -> u32 -> u32 -> bool :=
+  | b w n v last -> match true with
+    | _ when regroup.made < w + 1 -> false
+    | _ when last = beyond        -> true
+    | _ when n < v                -> false
+    | _                           -> homes.block b w = homes.block b v

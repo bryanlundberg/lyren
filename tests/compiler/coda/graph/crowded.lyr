@@ -10,6 +10,8 @@
 //   t   the same, but the switch tests the next address
 //   l   so many literals that a block behind the loop reads too
 //   m   the same behind a sum, which takes one of the twelve places in front of the loop
+//   x   two sets of bytes that live together, with equal masks in the two sets
+//   g   two uses of a sum and one of a quotient, then a peak that folding lowers
 let env.core.bool.(false, true)
 let env.core.num.(u32)
 let env.s0.io.(read, write)
@@ -21,6 +23,8 @@ let main : u32 -> u32 :=
     | 115 -> switches (number 0)
     | 108 -> literals (number 0) 0
     | 109 -> literals (number 0) 1
+    | 120 -> masked_bytes (number 0)
+    | 103 -> reused (number 0)
     | c   -> sums_before (number (c - 48))
 
 // All cases return the same input. Both walks for the sum must see each
@@ -105,6 +109,80 @@ let uses : u32 -> u32 -> u32 :=
         let _ := write 44;
         uses (v + 1) last
       )
+  )
+
+// The sums of the first byte and a number die after each xor.
+// Sharing them with the loop keeps them alive beside both sets of results.
+let masked_bytes : u32 -> u32 :=
+  | 0 -> 1
+  | n -> (
+    let _ := show "{\"version\":1,\"memory\":1,\"exports\":[\"main\"],\"functions\":[";
+    let _ := show "{\"name\":\"main\",\"results\":[],\"blocks\":[";
+    let _ := show "{\"args\":[],\"body\":[[\"const\",\"i32\",0],[\"load8\",0],";
+    let _ := with_masks 2 0 n;
+    let _ := show "],\"end\":[\"jump\",[1]]},{\"args\":[],\"body\":[";
+    let _ := with_masks (5 * n + 2) 0 n;
+    let _ := write 44;
+    let _ := check_bytes (5 * n + 6) n;
+    let _ := show "],\"end\":[\"switch\",1,[[1,1]],[2]]},{\"args\":[],\"body\":[";
+    let _ := check_bytes 6 n;
+    show "],\"end\":[\"return\"]}]}]}\n"
+  )
+
+let with_masks : u32 -> u32 -> u32 -> u32 :=
+  | v i n -> (
+    let _ := show "[\"const\",\"i32\",";
+    let _ := decimal (v + 1);
+    let _ := show "],[\"load8\",";
+    let _ := decimal v;
+    let _ := show "],[\"const\",\"i32\",";
+    let _ := decimal (i + 1001);
+    let _ := show "],";
+    let _ := on_two "add" 1 (v + 2);
+    let _ := write 44;
+    let _ := on_two "xor" (v + 1) (v + 3);
+    match i + 1 with
+      | j when j = n -> 0
+      | j -> (
+        let _ := write 44;
+        with_masks (v + 5) j n
+      )
+  )
+
+let check_bytes : u32 -> u32 -> u32 :=
+  | v left -> (
+    let _ := show "[\"check\",";
+    let _ := decimal v;
+    let _ := write 93;
+    match left with
+      | 1 -> 0
+      | _ -> (
+        let _ := write 44;
+        check_bytes (v + 5) (left - 1)
+      )
+  )
+
+// The sum at 5 can serve both additions, so it takes one extra place.
+// A second place would let the remainder use the quotient at 4.
+let reused : u32 -> u32 :=
+  | 0 -> 1
+  | n -> (
+    let _ := show "{\"version\":1,\"exports\":[\"main\"],\"functions\":[";
+    let _ := show "{\"name\":\"main\",\"results\":[],\"blocks\":[";
+    let _ := show "{\"args\":[],\"body\":[";
+    let _ := repeat "[\"read\"]," 4;
+    let _ := show "[\"div_u\",0,1],[\"write\",4],[\"add\",2,3],[\"write\",5],";
+    let _ := show "[\"const\",\"i32\",1],[\"add\",3,6],[\"add\",2,7],[\"write\",8],";
+    let _ := show "[\"const\",\"i32\",2],[\"add\",3,9],[\"add\",2,10],[\"write\",11],";
+    let _ := show "[\"rem_u\",0,1],[\"write\",12],";
+    let _ := repeat "[\"read\"]," n;
+    let _ := show "[\"const\",\"i32\",0],";
+    let _ := on_two "add" 13 (13 + n);
+    let _ := show ",[\"write\",";
+    let _ := decimal (14 + n);
+    let _ := show "],";
+    let _ := uses 13 (12 + n);
+    show "],\"end\":[\"return\"]}]}]}\n"
   )
 
 let sums_before : u32 -> u32 :=

@@ -85,6 +85,7 @@ new code has to come first:
 | A [shorter form](shorter.md) that has a literal of its own | An equal literal can stand above it, and only the new code shows both |
 | A remainder that uses a quotient | The note stands where `ranges` has its own, and `dead` does not read it |
 | A switch that only goes one way | `dead` takes each block for one that can run |
+| A change before `share` in a function with more values than [places in the frame](tails.md#values-kept-by-sharing) | The change can move the last use of a value and with it the peak |
 
 A pass that works on this has to know what [rewrite.lyr](rewrite.lyr) will do:
 
