@@ -24,18 +24,19 @@ type.
 Request `E` writes, for a unit that `C` accepts, what the reference evaluator reads
 after the tree image and the generator after its table. After `LTR9` comes a count of
 `default` calls and [dictionary places](dictionaries.md), then a pair for each. A call
-names its node and the nominal declaration whose unit entry it runs. A dictionary
-place names its node and the name chosen for it. Next come the node and type of each
-numeral checked against a type or given one by its uses or by default. A local name in
-this list reads the bound numeral at the indicated integer width, and the name of a
-declaration that
-[varies](fractions.md#declarations-that-vary) its value at that type. A zero ends the
-list. Next comes each product and each numeral that makes a value of the type
+names its node and the nominal declaration whose unit entry it runs. A dictionary place
+names its node and the name chosen for it. Next come the node and type of each numeral
+checked against a type or given one by its uses or by default. A local name in this list
+reads the bound numeral at the indicated integer width, and the name of a declaration
+that [varies](fractions.md#declarations-that-vary) its value at that type. A zero ends
+the list. Next comes each product and each numeral that makes a value of the type
 [expected](products.md#expected-records) and the name node of the declaration of that
-type, and a zero, then the argument of each conversion of an integer and the type that
-it has there, and a zero, all as little-endian words. The type is its width, with 65,536
-more for a sign and 262,144 more for a floating one, and 262,166 for a `rational`. A
-numeral of a `fin` or of a fast type has no row.
+type. Between these rows stands each name of a declared overload set, or of a type with
+clauses, with the first clause of the group that the use chose. A zero ends them. Then
+comes the argument of each conversion of an integer and the type that it has there, and
+a zero. All of them are little-endian words. The type is its width, with 65,536 more for
+a sign and 262,144 more for a floating one, and 262,166 for a `rational`. A numeral of a
+`fin` or of a fast type has no row.
 
 The next list marks `xs[i]` with a nonliteral index, shifts with a nonliteral count and
 divisions that needed proof. Each index or count is in bounds and each divisor is

@@ -61,10 +61,11 @@ inference_head the two candidates have different results, and only the
 meters candidate's fits the caller's annotation. The cases that
 [replay.lyr](replay.lyr) lists as running go on to the
 [reference evaluator](../../../lyren/interpret/) with request `R` once
-the checker accepts them, and its observation follows the verdict. The
-evaluator reads no selection of the checker's: the argument's value
-selects the one candidate whose input may take it, which is the
-checker's choice wherever only one may. Case dispatch runs the seconds
+the checker accepts them, and its observation follows the verdict. This
+replay keeps the [answers](../../../lyren/elaborate/requests.md) of the
+checker back, so the evaluator does not know its selection here: the
+argument's value selects the one candidate whose input may take it, which is
+the checker's choice wherever only one may. Case dispatch runs the seconds
 candidate, where running the first clause would give the meters
 candidate's 1, and case chosen_call the candidate a written type chose:
 

@@ -1,0 +1,90 @@
+// Which clause of an overload set, or of a type with clauses, a use runs. The checker
+// chooses by the type of the argument and tells it for each name of a set, see
+// tell_clause in lyren/elaborate/candidates.lyr. A set that a local holds and a unit
+// without the checker's answers have no such row. There the value of the argument
+// chooses, as far as it tells its type.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes)
+
+// The clause that the checker chose for the use of a name, or zero. It stands in the
+// word that a numeral has for its scalar. Every node lies above the words of scalars.
+let told_clause : bytes -> u32 -> u32 :=
+  | v name -> (
+    let word := load_word v (scalar_row name);
+    match word < syntax_node_base with
+      | true  -> 0
+      | false -> word
+  )
+
+// The function or the type that a name gives, which keeps the clause of this use.
+let with_clause : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | v value clause at -> match value_kind v value with
+    | 8  -> new_value v value_function (value_first v value) clause 0 at
+    | 10 -> new_value v value_constructor (value_first v value) 0 clause at
+    | _  -> value
+
+// Whether a callee keeps the clause that it runs.
+let knows_clause : bytes -> u32 -> bool :=
+  | v callee -> match value_kind v callee with
+    | 8  -> 0 < value_second v callee
+    | 17 -> knows_clause v (value_first v callee)
+    | _  -> false
+
+// The clause itself unless a guard may pass the argument on to a clause that nothing
+// here shows to have the same head.
+let readable_group : bytes -> bytes -> u32 -> u32 :=
+  | b v clause -> match clause_guard b clause with
+    | 0 -> clause
+    | _ -> (
+      let (class, _) := input_class b v (first_input b clause);
+      match class with
+        | 0 -> 0
+        | _ -> clause
+    )
+
+// Whether every clause from clause on takes its first input as mode says,
+// so that an argument runs alike whichever candidate it selects.
+let lends_alike : bytes -> u32 -> u32 -> bool :=
+  | b clause mode -> match clause with
+    | 0 -> true
+    | _ -> match input_mode b (first_input b clause) = mode with
+      | false -> false
+      | true  -> lends_alike b (next_sibling b clause) mode
+
+// Whether the clauses from clause on all lend, or all take, their one
+// input, as a lone clause does with each of its inputs, so that a call
+// knows how an argument goes in.
+let takes_alike : bytes -> u32 -> bool :=
+  | b clause -> match next_sibling b clause with
+    | 0 -> true
+    | _ -> lends_alike b clause (input_mode b (first_input b clause))
+
+// The clauses of one head are one function, as chapter 04 makes them, so
+// the value selects that head's group and its first clause, found, when
+// every clause from clause on that may take the value has the head of
+// found. Otherwise it gives zero: a number that a u8 and a u32 input both
+// take selects neither, since the evaluator keeps no type of the
+// argument, and neither does a value that an input of a type it does not
+// read may take as well.
+let select_clause : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b v clause value found -> (
+    let takes := match clause with
+      | 0 -> false
+      | _ -> takes_value b v (first_input b clause) value;
+    let later := next_sibling b clause;
+    match true with
+      | _ when clause = 0                -> found
+      | _ when opposite takes            -> select_clause b v later value found
+      | _ when found = 0                 -> select_clause b v later value clause
+      | _ when one_head b v found clause -> select_clause b v later value found
+      | _                                -> 0
+  )
+
+// The first clause of the group a call runs: a lone clause, the one that the checker
+// told or the group of an overload set that the argument bound at base selects.
+let chosen_clause : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b v callee clause base -> match true with
+    | _ when knows_clause v callee     -> readable_group b v clause
+    | _ when next_sibling b clause = 0 -> clause
+    | _ -> select_clause b v clause (run_binding_value v base) 0

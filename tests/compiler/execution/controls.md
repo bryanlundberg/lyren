@@ -198,6 +198,8 @@ Each of these changes made the replay fail when its cases were added.
 - Telling a u8 input from a u32 one by the value's kind. Case set_widths
   then guesses the u32 candidate and gives 2, where the checker chose
   the u8 one.
+- Before the checker told the clause of each use, set_modes and set_slice stopped as
+  `unsupported 2` and capture_set_modes as `unsupported 5`.
 - Before groups ran, every group case stopped as `unsupported 2`, since
   two clauses of one head both take the argument.
 - Running a group's first clause without its guard. Case group_hit then

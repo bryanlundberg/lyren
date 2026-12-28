@@ -275,8 +275,8 @@ Each case changes one thing next to a row or another case.
 | [set_result](cases/set_result.lyr) | set_constant | The numeral of a clause whose result is written `u32` carries that width, so `widen (size ())` runs the `u32` clause: `value 2`. Before: `unsupported 2`. |
 | [set_function](cases/set_function.lyr) | set_option | A function selects the candidate whose input is an arrow. |
 | [set_closure](cases/set_closure.lyr) | set_order | A clause value of two candidates is a set too. |
-| [set_modes](cases/set_modes.lyr) | set_order | Candidates that lend and take their argument unlike stay `unsupported 2`, before the argument runs. |
-| [set_slice](cases/set_slice.lyr) | set_modes | A slice is a loan of an array value, so nothing tells the candidate for the array from the one for the slice: `unsupported 2`. |
+| [set_modes](cases/set_modes.lyr) | set_order | One candidate takes its argument and the other lends it. The checker tells the clause, so the handle is lent: `value 2`. Before: `unsupported 2`. |
+| [set_slice](cases/set_slice.lyr) | set_modes | A slice is a loan of an array value, so only the clause that the checker tells separates the candidates: `value 2`. Before: `unsupported 2`. |
 | [set_constructor](cases/set_constructor.lyr) | set_option | A constructor clause is selected as a candidate is, so `none` selects the clause that takes an option. |
 | [set_depth](cases/set_depth.lyr) | depth_within | A chain of 28 sets selects the u32 candidate at every level and gives the leaf's value. |
 | [set_frames](cases/set_frames.lyr) | depth_calls | A chain of 62 sets, each of which adds to the value of the next one, ends with `limit 7`: selecting at the deepest level stays within the evaluator's frames. |
@@ -291,7 +291,7 @@ Each case changes one thing next to a row or another case.
 | [group_frames](cases/group_frames.lyr) | set_frames | A chain of 62 such groups ends with `limit 7`, since a guard takes a level of its own. |
 | [group_implicit](cases/group_implicit.lyr) | group_hit | A lone clause whose first input is `{e : effect}` is a group of its own and runs. |
 | [capture_set](cases/capture_set.lyr) | capture_consume | A clause value hands its maker's handle to a set whose clauses all take their input, so it owns the handle, and the set's frame drops it. |
-| [capture_set_modes](cases/capture_set_modes.lyr) | capture_set | A set whose clauses take and lend their input unlike leaves the use untold: `unsupported 5`. |
+| [capture_set_modes](cases/capture_set_modes.lyr) | capture_set | The clause that the checker tells takes the handle, whatever the other one does with its input: `value 1`. Before: `unsupported 5`. |
 | [sum_frames](cases/sum_frames.lyr) | depth_within | A sum of 7 levels passed down 58 functions that each add to the value of the next one ends with `limit 7`: its levels reserve frames for the walks of it. Before, the filter ran out of them and printed nothing. |
 | [sum_deepest](cases/sum_deepest.lyr) | sum_frames | A list of 63 cells and its `nil` are 64 levels, the most that a value nests. `main` drops it, one handle for each cell. |
 | [sum_deeper](cases/sum_deeper.lyr) | sum_deepest | The 64th cell ends the run with `limit 7`. A generated program holds [deeper values](../placement/README.md#depth-of-a-drop). |

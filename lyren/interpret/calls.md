@@ -35,33 +35,27 @@ the caller's scope, then runs the clause in a frame of its own. As
 - Arguments left over apply to the call's value, as application
   associates left. `make (note "a" 5) (note "b" 9)` runs `make`'s body
   before it evaluates the second argument, and logs `a,made,b`.
-- A callee of several clauses takes one input, and its clauses form a
-  group for each head of that input's type, an overload set when there
-  are several heads. The checker selected the group whose head the
-  argument's static type has, which the image does not carry. So the
-  argument runs first, as any argument does, and its value selects the
-  group whose input may take it, by a class that every type of one head
-  shares: unit, a Boolean, a number of any integer type or a `fin`,
-  text, an option, a function, a cell, or a nominal value of one declaration, read through
-  aliases and through `ref` and `mut`. A number that a constructor such
-  as `u8 n` or `i8 n` made, or an addition, carries its scalar, see
-  [Addition](operators.md#addition), and takes only an input of that scalar. So does
-  a top-level number whose signature writes its scalar, as
-  `let big : u32 := 256`, so `widen big`
-  runs the `u32` clause of `widen`, the value of a call whose clause
-  writes its result scalar, as `| () : u32 -> 256` for
-  `widen (size ())`, and a numeral bound to an input that writes its
-  scalar, as the 7 of `relay 7` for `| (x : u8) -> describe x`, once the
-  clause that binds it is chosen. Where one head alone may take the
-  value, it is the checker's choice. A value that two heads may take, as
-  a numeral typed by its context, which a `u8` and a `u32` input both
-  take, selects none, and the call is unsupported 2 rather than guessed.
-  So is a set whose
-  clauses do not all lend, or all take, their argument, before it runs,
-  since how it runs depends on the clause. The
-  [inference replay](../../tests/compiler/inference/) pins the choice
-  with case dispatch, where the first clause would give another
-  candidate's value.
+- A callee of several clauses takes one input, and its clauses form a group for each
+  head of that input's type, an overload set when there are several heads. The checker
+  chose the group by the type of the argument, and its [answers](../elaborate/requests.md)
+  give each name of a declared set, and of a type with clauses, the first clause of that
+  group. The function that such a name gives [keeps the clause](chosen.lyr), so it runs
+  also where the set is passed on, as `kind` in `use kind` for an input
+  `str -> u32`. The clause tells how the argument goes in, too: one group may take a
+  `u32` and another one a `ref string`.
+- A set that a local holds has no such row, and neither has anything in a unit that comes
+  without the answers. There the argument runs first, and its value selects the group
+  whose input may take it, by a class that every type of one head shares: unit, a
+  Boolean, a number of any integer type or a `fin`, text, an option, a function, a cell,
+  or a nominal value of one declaration, read through aliases and through `ref` and
+  `mut`. A number that a constructor such as `u8 n` made, an addition, a call or a value
+  with a written type gave, or an input with a written type took, carries its scalar, see
+  [Addition](operators.md#addition), and takes only an input of that scalar.
+  A value that two heads may take, as a text for `str` and `string` or a numeral typed
+  by its context for `u8` and `u32`, selects none, and the call is unsupported 2 rather
+  than guessed. So is a set whose clauses do not all lend, or all take, their argument.
+  The [inference replay](../../tests/compiler/inference/) pins this choice with case
+  dispatch, where the first clause would give another candidate's value.
 - The clauses of a group are one function, as
   [clauses](../.x/spec/04-typed-clauses.md) make them, in source order,
   also around another head's clauses. Each names the argument after its

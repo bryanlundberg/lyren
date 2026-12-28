@@ -180,9 +180,59 @@ let candidates : bytes -> bytes -> u32 -> clause_goal -> u32 -> u32 -> u32 :=
           reject_because e reason_unreached 0 rule_coverage at
         | _                                -> join_group b e earlier arrow guard at;
       let next := match earlier with
-        | 0 -> new_type e type_candidate arrow list guard at
+        | 0 -> new_candidate e arrow list guard clause at
         | _ -> list;
       candidates b e (next_sibling b clause) goal next (count + 1)
+    )
+
+// A candidate and, in a record of its own that names the candidate, the clause that its
+// group begins with.
+let new_candidate : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | e arrow list guard clause at -> (
+    let made := new_type e type_candidate arrow list guard at;
+    let _    := new_type e 0 clause made 0 at;
+    made
+  )
+
+// The first clause of a candidate's group, or zero where the unit has none for it, as
+// for ptr.read.
+let candidate_clause : bytes -> u32 -> u32 :=
+  | e candidate -> (
+    let row := candidate + 16;
+    match true with
+      | _ when opposite (row < load_word e 12) -> 0
+      | _ when 0 < load_word e row             -> 0
+      | _ when type_second e row = candidate   -> type_first e row
+      | _                                      -> 0
+  )
+
+// The later stages keep fewer types than this filter: the evaluator holds a str and a
+// string in the same way. So a use of a declared set, or of a type with clauses, tells
+// them which clause it chose. A local set gives its uses no such row.
+let tell_clause : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b e head chosen -> (
+    let name   := unwrapped b head;
+    let clause := candidate_clause e chosen;
+    match true with
+      | _ when clause = 0 -> 0
+      | _ when opposite (node_kind b name = tree_name) -> 0
+      | _ when 0 < find_local b e name                 -> 0
+      | _ -> defer b e (chooses_clause name) clause
+  )
+
+// The same where a set stands for a function of the type that is expected there.
+let tell_chosen : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b e node expected found -> match type_kind e (resolve e found) = type_candidate with
+    | false -> 0
+    | true  -> (
+      let wanted := resolve e expected;
+      match type_kind e wanted = type_arrow with
+        | false -> 0
+        | true  -> (
+          let domain := resolve e (type_first e wanted);
+          let (chosen, _) := candidates_for e (resolve e found) domain;
+          tell_clause b e node chosen
+        )
     )
 
 // Whether a parameter in scope, from this one on, stands for a type.
@@ -293,6 +343,7 @@ let apply_candidate : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
         let _ := run_arrow e (type_effects e arrow);
         let _ := supply e arrow (known_runs e found + 1);
         let _ := give_duty e arrow duty;
+        let _ := tell_clause b e head chosen;
         type_second e arrow
       )
   )
