@@ -62,6 +62,10 @@ words with the even and the odd bytes apart. Both look at the length once for a 
 
 The [suite](spec.lyr) compares both sums with Python's `zlib`,
 from each of the first places of a row to each one behind, and joins the sums of two
-parts at every place. [long.lyr](../../../tests/next/checksum/long.lyr) takes 300,000
+parts at every place. It takes rows of 257, 258, 5,552 and 5,553 bytes with every bit
+set, where a sum of Adler-32 first passes 65,521 and where the first remainder is
+taken. More rows stop the evaluator of `lyr test --mutate`, which leaves three changes:
+each moves the place where a loop gives the last bytes to the loop for single ones.
+[long.lyr](../../../tests/next/checksum/long.lyr) takes 300,000
 bytes with every bit set. The [transcript](../../../tests/next/checksum/transcript.txt)
 runs them.
