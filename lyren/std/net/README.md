@@ -6,8 +6,14 @@ HTTP have [a package of their own](http/README.md).
 
 ## Addresses
 
-[address.lyr](address.lyr) has the addresses of IPv4 and IPv6, and
-[block.lyr](block.lyr) the blocks such as `10.0.0.0/8` that hold many of them.
+For new code use [blocks in the full dialect](../next/address.md#blocks).
+Its `block.parse` reads a `str` and fails with a `block.problem`. The
+[block cases](../../../tests/next/net/block/cases.lyr) run in the evaluator and
+as native code. A prefix length must use the shortest decimal spelling and fit
+the address. A bad length points to the byte after the slash.
+
+The S0 byte interface remains available. [address.lyr](address.lyr) has IPv4
+and IPv6 addresses. [block.lyr](block.lyr) has blocks such as `10.0.0.0/8`.
 This program lets the clients of a local network in:
 
 ```lyren
