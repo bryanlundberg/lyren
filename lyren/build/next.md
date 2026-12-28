@@ -231,6 +231,8 @@ let {pub} app := package (
 `lyr build //app:hello`, `lyr build` and `lyr test //app:hello` make a
 [native program](#native-programs) of the host at `.work/PROFILE/app/hello`. Its profile
 needs `backend := native`, with or without `optimize`, which changes nothing here.
+`lyr test` runs its target here, so it makes that program for any profile. A `suite` of
+the full dialect, as `//std/flags:spec`, is such a target.
 
 An S0 `binary`, `library` or `suite` can depend on a `lib` in a `dialect := full`
 package, and single-file S0 commands (`lyr check`, `exec`, `types`, `test`) can import

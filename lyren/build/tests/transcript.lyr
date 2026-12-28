@@ -3,7 +3,7 @@
 // the next one are its stdout, its stderr and its exit status in brackets.
 let env.core.bool.(false, true)
 let env.core.num.(u32)
-let env.s0.mem.(bytes, get, put)
+let env.s0.mem.(bytes, get, put, size)
 
 // The modules of the next dialect for files, texts and items. One function holds only
 // so many names, so those for encodings and HTTP follow in the next one, and those for
@@ -166,15 +166,41 @@ let replace_spaces : bytes -> u32 -> u32 :=
     | _  -> replace_spaces b (i + 1)
 
 // A unit has only what it names of the library, so a program finds no mistake in the rest
-// of a module. Here each module is the last file of its unit, which stays whole.
+// of a module. Here each module is the last file of its unit, which stays whole. The
+// modules are those of next and of each package that has left S0.
 let check_library : u32 -> u32 :=
   | driver -> (
-    let find  := literal "/usr/bin/find\tlyren/std/next\t-name\t[a-z]*.lyr";
-    let code  := capture_in find 0 (literal ".");
-    let paths := stream 1;
-    let _     := ensure (code = 0) "Nothing lists the library.\n";
-    let _     := ensure (0 < length paths) "The library has no module.\n";
+    let _     := check_folder driver (literal "lyren/std/next");
+    let apart := "\t--exclude-dir=next\t--exclude-dir=core";
+    let grep  := append (literal "grep\t-rl\t--include=.config.lyr") (literal apart);
+    let rows  := listed (append grep (literal "\tdialect *:= full\tlyren/std"));
+    check_packages driver rows (buffer rows) 0
+  )
+
+let check_packages : u32 -> u32 -> bytes -> u32 -> u32 :=
+  | driver rows b i -> match get (b, i) with
+    | 0 -> 0
+    | _ -> (
+      let end := line_end b i;
+      let _   := slice rows i (end - size "/.config.lyr") |> check_folder driver;
+      check_packages driver rows b (end + 1)
+    )
+
+// The suites of a package may be in S0, and lyr test checks them.
+let check_folder : u32 -> u32 -> u32 :=
+  | driver folder -> (
+    let names := literal "\t-name\tspec*\t-prune\t-o\t-name\t[a-z]*.lyr\t-print";
+    let paths := listed (cat (literal "/usr/bin/find\t") folder names);
     check_modules driver paths (buffer paths) 0
+  )
+
+let listed : u32 -> u32 :=
+  | args -> (
+    let code := capture_in args 0 (literal ".");
+    let rows := stream 1;
+    let _    := ensure (code = 0) "Nothing lists the library.\n";
+    let _    := ensure (0 < length rows) "The library has no module.\n";
+    rows
   )
 
 let check_modules : u32 -> u32 -> bytes -> u32 -> u32 :=

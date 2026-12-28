@@ -52,6 +52,8 @@ Where two answers stand in one module, one of them has names of its own, as
 ## Packages
 
 The library is split by subject. Each directory below has its own guide. The
+library [moves to the full language](next/README.md) step by step. A directory with
+`dialect := full` in its `.config.lyr`, as [flags](flags/README.md), has done so. The
 ones that the [configuration](.config.lyr) of `std` lists are
 [nested packages](build/README.md#nested-packages), so `//std/num:division` is
 a library that any package can name. The others hold sources that a program

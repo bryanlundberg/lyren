@@ -1,60 +1,84 @@
-let env.core.bool.(false, true)
-let env.core.num.(u32)
-let env.s0.mem.(bytes)
-let env.package.cmp.(same)
+// What env.std.flags reads from arguments. The options are the switch dry-run and the
+// settings seed and o.
+let env.std.flags
+let env.std.flags.(setting, switch)
+let env.std.list
+let env.std.list.(cons, list, nil)
 
-let env.package.flags
+let env.std.testing.(expect, it, missed, suite)
 
-let env.package.text.copy.(append, join)
-
-let is : bytes -> bytes -> u32 :=
-  | wanted text -> match same wanted text with
-    | true  -> 1
-    | false -> 0
-
-// The value of an option, the operands or the problem as one text.
-let shown : bytes -> [bytes] -> bytes :=
-  | name arguments -> (
-    let options := [flags.switch "dry-run", flags.setting "seed", flags.setting "o"];
-    match flags.parse options arguments with
-      | flags.items found -> (
-        let value := match flags.value_of name found with
-          | flags.found text -> append "=" text
-          | flags.missing    -> "none";
-        join " " [value, ..flags.operands found]
-      )
-      | flags.unknown     wrong -> append "unknown "     wrong
-      | flags.no_value    wrong -> append "no value "    wrong
-      | flags.extra_value wrong -> append "extra value " wrong
+let main :=
+  | () -> with suite (
+    with (it "gives a setting the next argument or the text after =") (
+      shown "seed" (two "--seed" "4") "=4";
+      shown "seed" (one "--seed=4")   "=4";
+      shown "seed" (one "--seed=")    "=";
+      shown "seed" (one "--seed=a=b") "=a=b";
+      shown "seed" (two "--seed" "--dry-run") "=--dry-run";
+      shown "o" (two "-o" "file") "=file"
+    );
+    with (
+      it "lets the last option win"
+    ) (shown "seed" (three "--seed" "4" "-seed=5") "=5");
+    with (it "keeps operands in their order") (
+      shown "seed" (four "a" "--dry-run" "b" "-") "none a b -";
+      shown "dry-run" (three "a" "--dry-run" "b") "= a b";
+      shown "seed" (four "a" "--" "--seed" "--") "none a --seed --";
+      shown "seed" nil "none"
+    );
+    with (it "tells an operand with = from an option that it does not know") (
+      shown "seed" (one "seeds=4")   "none seeds=4";
+      shown "seed" (one "--seeds=4") "unknown seeds"
+    );
+    with (it "names the first option that is wrong") (
+      shown "seed" (three "--seeds" "4" "--x") "unknown seeds";
+      shown "seed" (two "a" "--seed") "no value seed";
+      shown "seed" (one "--dry-run=yes") "extra value dry-run";
+      shown "seed" (two "---seed" "4") "unknown -seed"
+    );
+    with (it "takes an empty argument and a dash alone as operands") (
+      shown "seed" (two "" "-") "none  -";
+      shown "seed" (two "--seed" "") "=";
+      shown "seed" (one "-=4") "unknown "
+    )
   )
 
-env.test (
-  let env.test.(expect, to_be);
+let one : str -> list str / alloc, fail oom :=
+  | a -> cons (a, nil)
 
-  | it "gives a setting the next argument or the text after ="
-    | expect (shown "seed" ["--seed", "4"] |> is "=4") to_be 1
-    | expect (shown "seed" ["--seed=4"]   |> is "=4")   to_be 1
-    | expect (shown "seed" ["--seed="]    |> is "=")    to_be 1
-    | expect (shown "seed" ["--seed=a=b"] |> is "=a=b") to_be 1
-    | expect (shown "seed" ["--seed", "--dry-run"] |> is "=--dry-run") to_be 1
-    | expect (shown "o" ["-o", "file"] |> is "=file") to_be 1
+let two : str -> str -> list str / alloc, fail oom :=
+  | a b -> cons (a, cons (b, nil))
 
-  | it "lets the last option win"
-    | expect (shown "seed" ["--seed", "4", "-seed=5"] |> is "=5") to_be 1
+let three : str -> str -> str -> list str / alloc, fail oom :=
+  | a b c -> cons (a, two b c)
 
-  | it "keeps operands in their order"
-    | expect (shown "seed" ["a", "--dry-run", "b", "-"] |> is "none a b -") to_be 1
-    | expect (shown "dry-run" ["a", "--dry-run", "b"] |> is "= a b") to_be 1
-    | expect (shown "seed" ["a", "--", "--seed", "--"] |> is "none a --seed --") to_be 1
-    | expect (shown "seed" [] |> is "none") to_be 1
+let four : str -> str -> str -> str -> list str / alloc, fail oom :=
+  | a b c d -> cons (a, three b c d)
 
-  | it "distinguishes an operand containing = from an unknown option with a value"
-    | expect (shown "seed" ["seeds=4"]   |> is "none seeds=4")  to_be 1
-    | expect (shown "seed" ["--seeds=4"] |> is "unknown seeds") to_be 1
+// The value of an option and then the operands, or the problem, as one text.
+let shown : str -> list str -> str -> () / alloc, fail oom, missed :=
+  | name arguments wanted -> (
+    let options := cons (
+      switch "dry-run",
+      cons (setting "seed", cons (setting "o", nil))
+    );
+    match with (attempt flags.problem) (flags.parse options arguments) with
+      | err why  -> expect "${told why.what}${why.name}" "${wanted}"
+      | ok found -> (
+        let value := valued (flags.value_of name found);
+        let all   := list.fold after value (flags.operands found);
+        expect all "${wanted}"
+      )
+  )
 
-  | it "names the first option that is wrong"
-    | expect (shown "seed" ["--seeds", "4", "--x"] |> is "unknown seeds") to_be 1
-    | expect (shown "seed" ["a", "--seed"] |> is "no value seed") to_be 1
-    | expect (shown "seed" ["--dry-run=yes"] |> is "extra value dry-run") to_be 1
-    | expect (shown "seed" ["---seed", "4"] |> is "unknown -seed") to_be 1
-)
+let valued : option str -> string :=
+  | some value -> "=${value}"
+  | none       -> "none"
+
+let after : string -> str -> string :=
+  | line argument -> "${line} ${argument}"
+
+let told : flags.flaw -> str :=
+  | flags.unknown     -> "unknown "
+  | flags.no_value    -> "no value "
+  | flags.extra_value -> "extra value "
