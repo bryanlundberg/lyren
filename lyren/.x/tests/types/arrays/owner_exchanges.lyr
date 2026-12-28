@@ -128,3 +128,84 @@ let exchanged_slots := (
     native := pass,
   ),
 )
+
+// mem.replace and mem.swap through an exclusive array loan parameter (including a
+// captured array in a clause) must not hit slice region checks.
+let exchanged_array_loans := (
+  id := "TYP.ARRAY.395",
+  source := raw """
+    let peek : ref (box u32) -> u32 :=
+      | (box n) -> n + 0
+
+    let renew : mut (array (box u32) 2) -> box u32 -> u32 / state :=
+      | r b -> (
+        let old := mem.replace r[0] b;
+        peek old
+      )
+
+    let trade : mut (array (box u32) 2) -> mut (box u32) -> () / state :=
+      | r s -> mem.swap r[0] s
+
+    let main :=
+      | () -> (
+        let xs := mut [box (u32 1), box 2];
+        let v1 := renew xs (box 5);
+        let s  := mut (box (u32 9));
+        trade xs s;
+        let ys := mut [box (u32 10), box 20];
+        let f : box u32 -> u32 / state :=
+          | b -> (
+            let old := mem.replace ys[0] b;
+            peek old
+          );
+        let v2 := f (box 30);
+        (v1, peek xs[0], peek xs[1], peek s, v2, peek ys[0], peek ys[1])
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (
+    status := pass,
+    value := "(1, 9, 2, 5, 10, 30, 20)",
+    native := pass,
+  ),
+)
+
+// mem.replace and mem.swap on borrowed rows with both start = 0 and start != 0.
+let exchanged_row_loans := (
+  id := "TYP.ARRAY.396",
+  source := raw """
+    let swap_row : mut (array u32 2) -> mut u32 -> u32 / state :=
+      | r s -> (
+        let old := mem.replace r[0] 77;
+        mem.swap r[1] s;
+        old
+      )
+
+    let main :=
+      | () -> (
+        let a  := mut [u32 1, 2];
+        let s0 := mut (u32 88);
+        let v0 := swap_row a s0;
+        let g  := mut [[u32 10, 20], [30, 40]];
+        let s1 := mut (u32 99);
+        let v1 := swap_row g[0] s1;
+        let s2 := mut (u32 66);
+        let v2 := swap_row g[1] s2;
+        (v0, a[0], a[1], s0, v1, g[0][0], g[0][1], s1, v2, g[1][0], g[1][1], s2)
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (
+    status := pass,
+    value := "(1, 77, 88, 2, 10, 77, 99, 20, 30, 77, 66, 40)",
+    native := pass,
+  ),
+)

@@ -66,25 +66,53 @@ let region_record : bytes -> u32 -> u32 :=
 let set_region : bytes -> u32 -> u32 -> u32 :=
   | g variable region -> store_word g (region_record g variable) region
 
-// Add the providers of more to what block reaches. When block is an alias (such as the
-// 2-word loan pair that lend_local makes for an array local), also update the variable
-// that the alias stands for.
+// Add the providers of more to what block reaches. When block is an alias (or another
+// live alias of this function stands for the same underlying variable or cell record),
+// update every live alias referencing it as well so values built earlier from the same
+// block cannot escape a local provider.
 let add_region : bytes -> u32 -> u32 -> u32 :=
-  | g block more -> (
-    let both := union_of (region_of g block) more;
-    let _    := set_region g block both;
-    match is_alias block with
-      | false -> 0
-      | true  -> (
-        let (word, literal) := variable_word g block;
-        let target := match word = alias_read with
-          | true  -> literal
-          | false -> word;
-        match is_variable target with
-          | true  -> set_region g target (union_of (region_of g target) more)
-          | false -> 0
-      )
+  | g block more -> match more with
+    | 0 -> 0
+    | _ -> (
+      let _      := set_region g block (union_of (region_of g block) more);
+      let target := region_target g block;
+      match is_variable target with
+        | false -> 0
+        | true  -> (
+          let _      := reach_target g target more;
+          let origin := origin_of g target;
+          match is_variable origin with
+            | true  -> reach_target g origin more
+            | false -> 0
+        )
+    )
+
+let region_target : bytes -> u32 -> u32 :=
+  | g operand -> match is_alias operand with
+    | false -> operand
+    | true  -> (
+      let (word, literal) := variable_word g operand;
+      match word = alias_read with
+        | true  -> literal
+        | false -> word
+    )
+
+let reach_target : bytes -> u32 -> u32 -> u32 :=
+  | g target more -> (
+    let _ := set_region g target (union_of (region_of g target) more);
+    reach_aliases g target more (aliases_around g) (aliases_used g)
   )
+
+let reach_aliases : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | g target more index stop -> match index < stop with
+    | false -> 0
+    | true  -> (
+      let number := alias_first + index;
+      let _      := match region_target g number = target with
+        | true  -> set_region g number (union_of (region_of g number) more)
+        | false -> 0;
+      reach_aliases g target more (index + 1) stop
+    )
 
 // A literal and the absent operand reach no provider.
 let region_of : bytes -> u32 -> u32 :=

@@ -7,7 +7,7 @@ evaluator say of them.
 | Program | Shows | Observed |
 | --- | --- | --- |
 | write_elements | The index runs, then the right side, which may read or write the array, and then the write. Elements of one, two and no words. | `log value 4`, then `value ((5, 35, 30, 4), (1, 4294967298))` |
-| write_escape_element, write_escape_swap, write_escape_whole | An element write, a whole-array swap, and a whole-array write storing a local arena's box into an outer array local. | rejected region at `a` |
+| write_escape_element, write_escape_field, write_escape_field_replace, write_escape_field_swap, write_escape_swap, write_escape_whole | An element write, record-field element write/replace/swap, a whole-array swap, and a whole-array write storing a local arena's box into an outer array or record local. | rejected region at `a` |
 | write_kinds | Elements that are tuples, options and a `fin`. | `value ((1, true, 2), (7, true, 18446744073709551615), some 5, none, some 3)` |
 | write_loans | Writes through exclusive inputs, a returned loan and a loan of a loan, which the owner reads. | `value (1011, 2128, 6050, 20, 28)` |
 | write_failure | The right side fails after an earlier write, and the array of the caller is dropped. | `fail zero_divisor` |

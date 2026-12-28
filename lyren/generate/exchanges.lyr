@@ -30,7 +30,7 @@ let lower_exchange : bytes -> bytes -> u32 -> (u32, u32) :=
 
 let replace_held : bytes -> bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
   | g b target written at -> (
-    let (held, block, start, place) := exchanged_place g b target;
+    let (held, (block, start, place), is_view) := exchanged_place g b target;
     let _ := match generation_failed g with
       | true  -> 0
       | false -> expect g b written held;
@@ -40,8 +40,8 @@ let replace_held : bytes -> bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
     let _ := match true with
       | _ when generation_failed g -> 0
       | _ when checked_type g b written found held = 0 -> 0
-      | _ when 0 < start -> check_slice_region g block held value at
-      | _                -> 0;
+      | _ when is_view -> check_slice_region g block held value at
+      | _              -> 0;
     match true with
       | _ when generation_failed g -> (0, 0)
       | _ when slice_row_block g held block ->
@@ -55,10 +55,10 @@ let replace_held : bytes -> bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
 
 let swap_held : bytes -> bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
   | g b left right at -> (
-    let (held, block, start, place) := exchanged_place g b left;
-    let (other, other_block, other_start, other_place) :=
+    let (held, (block, start, place), is_view) := exchanged_place g b left;
+    let (other, (other_block, other_start, other_place), other_is_view) :=
       match generation_failed g with
-        | true  -> (0, 0, 0, 0)
+        | true  -> (0, (0, 0, 0), false)
         | false -> exchanged_place g b right;
     let first_row  := slice_row_block g held block;
     let second_row := slice_row_block g held other_block;
@@ -75,17 +75,17 @@ let swap_held : bytes -> bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
         let one  := read_held g b held block start place at;
         let two  := read_held g b held other_block other_start other_place at;
         let same := match true with
-          | _ when start = 0       -> false
-          | _ when other_start = 0 -> false
-          | _                      -> block = other_block;
+          | _ when opposite is_view       -> false
+          | _ when opposite other_is_view -> false
+          | _                             -> block = other_block;
         let _ := match true with
-          | _ when same      -> 0
-          | _ when 0 < start -> check_slice_region g block held two at
-          | _                -> 0;
+          | _ when same    -> 0
+          | _ when is_view -> check_slice_region g block held two at
+          | _              -> 0;
         let _ := match true with
-          | _ when same            -> 0
-          | _ when 0 < other_start -> check_slice_region g other_block held one at
-          | _                      -> 0;
+          | _ when same          -> 0
+          | _ when other_is_view -> check_slice_region g other_block held one at
+          | _                    -> 0;
         match generation_failed g with
           | true  -> (0, 0)
           | false -> (
@@ -151,7 +151,7 @@ let swap_row_place :
   bytes -> bytes -> u32 -> (u32, u32, u32) -> u32 -> u32 -> (u32, u32) :=
   | g b held (block, start, place) record at -> (
     let row := read_old_element g b block start place type_word at;
-    let (_, from) := read_place g (place_of_type held) record at;
+    let (_, from) := read_stored g (place_of_type held) record at;
     let _ := check_slice_region g block held from at;
     match generation_failed g with
       | true  -> (0, 0)
@@ -169,9 +169,10 @@ let swap_row_place :
       )
   )
 
-// The type of what a place holds, and the block, the start and the place of an
-// element, see emit_place, or zeros and the first record of any other place.
-let exchanged_place : bytes -> bytes -> u32 -> (u32, u32, u32, u32) :=
+// The type of what a place holds, the block, the start and the place of an element,
+// see emit_place, or zeros and the first record of any other place, and whether the
+// target is an element of a slice.
+let exchanged_place : bytes -> bytes -> u32 -> (u32, (u32, u32, u32), bool) :=
   | g b target -> (
     let place := unwrapped b target;
     let whole := whole_array_type g b place;
@@ -187,7 +188,7 @@ let exchanged_place : bytes -> bytes -> u32 -> (u32, u32, u32, u32) :=
     match true with
       | _ when 0 < whole -> (
         let (block, start) := whole_block g b place;
-        (whole, block, start, 0)
+        (whole, (block, start, 0), false)
       )
       | _ when part           -> exchanged_part g b place
       | _ when opposite index -> named_exchange g b target
@@ -204,17 +205,17 @@ let has_own_block : bytes -> u32 -> bool :=
 
 // An element with owners or a field of an element, whose words have places where they
 // lie, see name_element. The checker keeps the element there until the exchange is done.
-let exchanged_part : bytes -> bytes -> u32 -> (u32, u32, u32, u32) :=
+let exchanged_part : bytes -> bytes -> u32 -> (u32, (u32, u32, u32), bool) :=
   | g b place -> (
     let (ty, first) := name_element g b place;
     match generation_failed g with
-      | true  -> (0, 0, 0, 0)
-      | false -> (owned_in ty, 0, 0, first)
+      | true  -> (0, (0, 0, 0), false)
+      | false -> (owned_in ty, (0, 0, first), false)
   )
 
 // A local or a field, which has records, or what a call, a block or a match gives, which
 // has a place.
-let named_exchange : bytes -> bytes -> u32 -> (u32, u32, u32, u32) :=
+let named_exchange : bytes -> bytes -> u32 -> (u32, (u32, u32, u32), bool) :=
   | g b target -> (
     let place := unwrapped b target;
     let (part, first) := match node_kind b place = tree_select with
@@ -225,8 +226,8 @@ let named_exchange : bytes -> bytes -> u32 -> (u32, u32, u32, u32) :=
       | _ when gives_place b place -> lower g b target
       | _                          -> named_place g b place;
     match true with
-      | _ when is_storage ty -> (owned_in ty, 0, 0, record)
-      | _ when is_array part -> (part, 0, 0, first)
+      | _ when is_storage ty -> (owned_in ty, (0, 0, record), false)
+      | _ when is_array part -> (part, (0, 0, first), false)
       | _                    -> no_place g (node_start b place)
   )
 
@@ -238,15 +239,15 @@ let gave_away : bytes -> u32 -> bool :=
     | _ when opposite (places_owner (local_type g (local - 1))) -> false
     | _ -> load_word g (local_record (local - 1) + 12) = 0
 
-let no_place : bytes -> u32 -> (u32, u32, u32, u32) :=
+let no_place : bytes -> u32 -> (u32, (u32, u32, u32), bool) :=
   | g at -> (
     let _ := lacking g lacking_expression at;
-    (0, 0, 0, 0)
+    (0, (0, 0, 0), false)
   )
 
 // What a clause exchanges in an array around it lies in the block that it has on loan.
 // The checker has seen that the loan is exclusive.
-let exchanged_element : bytes -> bytes -> u32 -> (u32, u32, u32, u32) :=
+let exchanged_element : bytes -> bytes -> u32 -> (u32, (u32, u32, u32), bool) :=
   | g b node -> (
     let operand := first_child b node;
     let index   := child_of b (next_sibling b operand);
@@ -269,21 +270,24 @@ let exchanged_element : bytes -> bytes -> u32 -> (u32, u32, u32, u32) :=
     let (found, block) := match plain with
       | true  -> lend_holder g b operand
       | false -> failed_pair (lacking g lacking_expression at);
-    let (_, element, extent, start) := match generation_failed g with
+    let (whole, element, extent, start) := match generation_failed g with
       | true  -> (0, 0, 0, 0)
       | false -> viewed g found block;
+    let is_view := match inner_type g b operand with
+      | 0 -> is_slice whole
+      | _ -> is_slice (path_type g b (outer_holder g b operand));
     match true with
-      | _ when generation_failed g                 -> (0, 0, 0, 0)
+      | _ when generation_failed g                 -> (0, (0, 0, 0), false)
       | _ when opposite (trades_element g element) -> no_place g at
       | _ -> (
         let place := lower_proved g b node index (length_from extent block);
-        (element, block, start, place)
+        (element, (block, start, place), is_view)
       )
   )
 
 // An element of a vec lies in its buffer. The checker lets nothing push or pop until
 // the exchange is done, so the buffer stays where it is.
-let exchanged_in_buffer : bytes -> bytes -> u32 -> (u32, u32, u32, u32) :=
+let exchanged_in_buffer : bytes -> bytes -> u32 -> (u32, (u32, u32, u32), bool) :=
   | g b node -> (
     let operand := first_child b node;
     let index   := child_of b (next_sibling b operand);
@@ -297,9 +301,9 @@ let exchanged_in_buffer : bytes -> bytes -> u32 -> (u32, u32, u32, u32) :=
       | true  -> (
         let (element, block, start, place) := place_in_buffer g b operand index at;
         match true with
-          | _ when generation_failed g     -> (0, 0, 0, 0)
+          | _ when generation_failed g     -> (0, (0, 0, 0), false)
           | _ when has_own_block g element -> no_place g at
-          | _                              -> (element, block, start, place)
+          | _                              -> (element, (block, start, place), false)
       )
   )
 
@@ -319,7 +323,7 @@ let trades_element : bytes -> u32 -> bool :=
 let read_held : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | g b held block start place at -> match block with
     | 0 -> (
-      let (_, value) := read_place g (place_of_type held) place at;
+      let (_, value) := read_stored g (place_of_type held) place at;
       value
     )
     | _ when boxed_array g held -> take_boxes g held block at

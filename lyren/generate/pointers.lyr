@@ -239,9 +239,11 @@ let used_type : bytes -> u32 -> u32 :=
       | false -> ty
   )
 
-let read_place : bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
+// Read the stored cell records of a place, returning its owned type and first word.
+// An array place stores one block handle; `read_place` wraps that into a 2-word loan.
+let read_stored : bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
   | g ty record at -> (
-    let count := words_of (held_in ty);
+    let count := words_of (owned_in ty);
     let first := match count with
       | 0 -> 0
       | _ when comes_late g count count -> late_reads g record count at
@@ -250,7 +252,17 @@ let read_place : bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
         let _ := read_records g record count at;
         after_names g record
       );
-    (held_in ty, first)
+    (owned_in ty, first)
+  )
+
+let read_place : bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | g ty record at -> (
+    let (_, first) := read_stored g ty record at;
+    let held  := held_in ty;
+    let value := match is_array_loan held with
+      | true  -> loan_pair g first at
+      | false -> first;
+    (held, value)
   )
 
 // A call may give the place of a value, which an operator or a field reads.
@@ -383,7 +395,7 @@ let reaches_owner : bytes -> u32 -> u32 -> u32 -> bool :=
 // variables.
 let take_place : bytes -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
   | g ty record count at -> (
-    let (_, first) := read_place g ty record at;
+    let (_, first) := read_stored g ty record at;
     let _ := reserve_wildcard g at;
     let _ := emit_on_line g 0 "let _ := ";
     let _ := emit_place_drop g record count;
@@ -422,7 +434,7 @@ let slots_from : bytes -> u32 -> u32 -> bool :=
 // is, and the next write drops nothing.
 let vacate_place : bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
   | g ty record at -> (
-    let (_, first) := read_place g ty record at;
+    let (_, first) := read_stored g ty record at;
     let held := owned_in ty;
     let _    := note_effect g;
     let _    := match contains_cell g held with
