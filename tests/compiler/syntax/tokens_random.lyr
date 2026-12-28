@@ -24,10 +24,11 @@ let tokens_random : bytes -> bytes -> u32 -> u32 -> u32 :=
     )
 
 // Bytes that open and close literals, holes, comments, numbers and UTF-8
-// sequences, with the raw prefix, an exponent mark and sign, a U+202E, a
-// combining acute and a byte order mark among them.
+// sequences, with the raw prefix, an exponent mark and sign, the single
+// quotes of character literals, a U+202E, a combining acute and a byte
+// order mark among them.
 let tokens_alphabet : u32 -> bytes :=
-  | _ -> "\"\"\"$${{}\\\n\r \t//raw x1.|()e-\xe2\x80\xae\xef\xbb\xbf\xcc\x81\xff"
+  | _ -> "\"\"\"$${{}\\\n\r \t//raw x1.|()e-''\xe2\x80\xae\xef\xbb\xbf\xcc\x81\xff"
 
 // Fill the arena's source with length bytes drawn from the alphabet. The
 // ZX81 generator keeps every product within u32.
@@ -42,8 +43,9 @@ let tokens_draw : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
     )
 
 // Each token starts where the trivia after the one before it ends and
-// spans at least one byte, until the end token, kind 0, and every string
-// token, kind 3, is well-formed UTF-8.
+// spans at least one byte, until the end token, kind 0. Every string
+// token, kind 3, is well-formed UTF-8, and so is every character literal,
+// kind 29, which also starts and ends with a single quote.
 let tokens_ordered : bytes -> u32 -> u32 -> u32 -> bool :=
   | b i previous n -> match i with
     | _ when i = token_count b -> false
@@ -55,8 +57,9 @@ let tokens_ordered : bytes -> u32 -> u32 -> u32 -> bool :=
         | _ when opposite (tokens_trivia b previous start) -> false
         | 0 -> tokens_last b i n
         | _ when end < start + 1 -> false
-        | 3 when opposite (tokens_formed b start end) -> false
-        | _                                           -> tokens_ordered b (i + 1) end n
+        | 3 when opposite (tokens_formed b start end)  -> false
+        | 29 when opposite (tokens_quoted b start end) -> false
+        | _                                            -> tokens_ordered b (i + 1) end n
     )
 
 // Only spaces, tabs, line breaks, line comments of well-formed UTF-8 and a
@@ -138,3 +141,13 @@ let tokens_continued : bytes -> u32 -> u32 -> bool :=
     | _ when i = end -> true
     | _ when source_byte b i - 128 < 64 -> tokens_continued b (i + 1) end
     | _                                 -> false
+
+// A character literal: two single quotes at least, one at each end, around
+// well-formed UTF-8.
+let tokens_quoted : bytes -> u32 -> u32 -> bool :=
+  | b start end -> match true with
+    | _ when end < start + 2 -> false
+    | _ when source_byte b start = 39 -> match source_byte b (end - 1) with
+      | 39 -> tokens_formed b start end
+      | _  -> false
+    | _                               -> false
