@@ -1,9 +1,12 @@
 # Compression
 
-[deflate.lyr](deflate.lyr) · [huffman.lyr](huffman.lyr) · [Suite](spec.lyr) · [Standard library](../README.md)
+[deflate.lyr](deflate.lyr) · [huffman.lyr](huffman.lyr) · [zlib.lyr](zlib.lyr) ·
+[Suite](spec.lyr) · [Suite of zlib](zlib_spec.lyr) · [Standard library](../README.md)
 
 Smaller forms of bytes, and what they stand for. `env.std.compress.deflate` unpacks
 DEFLATE of RFC 1951, the form inside of gzip, zlib, ZIP and PNG.
+`env.std.compress.zlib` reads [the frame of zlib](#the-frame-of-zlib) around such a
+stream and checks its sum.
 
 ```text
 $ cat page.lyr
@@ -69,6 +72,79 @@ the program. It fails with one of these:
 - A raw stream has no checksum, so damage can go unnoticed. The formats around it have
   [one](../checksum/README.md).
 
+## The frame of zlib
+
+A frame of RFC 1950 is what `compress` of zlib writes, what a PNG file keeps its pixels
+in, and what a server sends for `Content-Encoding: deflate`. Two bytes say the method,
+then comes the stream, then the [Adler-32 sum](../checksum/README.md) of the unpacked
+bytes.
+
+```text
+$ cat frames.lyr
+// The program of the page: what three frames of zlib stand for.
+let env.core.(
+  array.(vec),
+  effect.(attempt, fail, log),
+  failure.(oom),
+  io.(println),
+  mem.(alloc, arena, mut),
+  result.(err, ok),
+  text.(bytes, str, string),
+)
+let env.std.(compress.deflate, compress.deflate.(flaw), compress.zlib)
+
+let main :=
+  | () -> (
+    tell (bytes "x\x9cKT(\xca/NU\xc8,VHDc\x01\x00v\xa2\x08\xe7");
+    tell (bytes "x\x9cKT(\xca/NU\xc8,VHDc\x01\x00v\xa2\x08\xe6");
+    tell (bytes "x\x9cKT(\xca/NU")
+  )
+
+let tell : bytes -> () / alloc, fail oom, log :=
+  | packed -> (
+    let room := arena 1000;
+    let xs   := mut (vec.empty_in room ());
+    match with (attempt flaw) (zlib.into 1000 xs packed) with
+      | ok ()   -> println (text_of (vec.view xs))
+      | err why -> println "${deflate.explain why}"
+  )
+
+let text_of : bytes -> string :=
+  | data -> match str.from_utf8 data with
+    | ok text -> "${text}"
+    | err at  -> "no text from byte ${at} on"
+$ lyr exec frames.lyr
+a rose is a rose is a rose
+the packed bytes are damaged
+the packed bytes end too early
+value ()
+```
+
+| Name | Type | Meaning |
+| --- | --- | --- |
+| `zlib.into limit xs packed` | `() / alloc, fail oom, fail flaw, state r` | Puts what a whole frame stands for behind the bytes of the vec `xs` |
+| `zlib.frame limit xs start data` | `u32 / alloc, fail oom, fail flaw, state r` | The same for a frame that starts at a byte of the data. The answer is the index of the byte behind its sum. |
+
+The flaws are those of `deflate`, and `xs` has what it had before after each of them.
+
+| Flaw | When |
+| --- | --- |
+| `cut` | The bytes end in the head, in the stream or in the sum |
+| `damaged at` | The byte at this index is no head of RFC 1950, the stream is damaged there, or the four bytes from there on are not the sum of the unpacked bytes |
+| `too_large` | The data is larger than the limit |
+
+- `damaged` at the first byte of a frame means a method that is not 8 or a window above
+  32,768 bytes. At the second byte it means that 31 does not divide the two bytes, or
+  that the frame needs a dictionary. The reader has no way to take one.
+- `into` takes bytes behind the sum as damage. A program that reads frames after each
+  other takes `frame`.
+- Packing is not written yet, and neither is the frame of gzip.
+
+The [suite of zlib](zlib_spec.lyr) has frames of zlib 1.2.12 at three levels and with
+three windows. It takes every shorter part of three frames and changes every bit of
+three, one at a time, and the answers are those of zlib. Nine changes of the module,
+each tried alone, make a group of the suite fail.
+
 ## How it works
 
 A stream is a row of blocks, and each has codes of its own, in which a frequent symbol
@@ -92,5 +168,5 @@ changed afterwards, gave the same answers as Python's `zlib` and the same places
 damage as the S0 version before. For 693 KB that stand for 2 MB of words the program
 takes 24 ms on an Apple M5 Pro, where the S0 version took 51 ms.
 
-The [transcript](../../../tests/next/compress/transcript.txt) runs the program above with
-the evaluator and as a native program.
+The [transcript](../../../tests/next/compress/transcript.txt) runs both programs of this
+page with the evaluator and as native programs.
