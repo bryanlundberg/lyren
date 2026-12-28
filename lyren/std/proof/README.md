@@ -83,7 +83,11 @@ opaque. No program computes with one, and a statement that uses it stays small.
 [set.lyr](set.lyr) proves that a type is a set if its equality can be decided. `decision a`
 is `yes` with a proof of `a` or `no` with a proof that there is none. `decides a` decides
 `x = y` for all elements, and `of_decision` turns that into `is_set a`. `nat_decided` and
-`nat_set` are both for the natural numbers.
+`nat_set` are both for the natural numbers. For booleans use `bool_decided` and
+`bool_set`. A finite enumeration can use `by_codes code read back`, where
+`back x` proves `read (code x) = x`. The [three-way
+comparison](../../../tests/dependent/library/enum.lyr) needs one case per
+constructor instead of a separate proof for every pair of constructors.
 
 ## Subsets
 

@@ -320,6 +320,15 @@ p.1          : b p.0
   these labels in this order. The kernel sees no labels in either.
 - Spread and patterns need the full rules of chapter 2 and are rejected here.
 
+## Boolean induction
+
+For `p : bool -> type u`, the dependent checker accepts
+`elim p : p false -> p true -> ∀ (x : bool) -> p x`. The motive is erased.
+Both methods and the input are unrestricted. At `false` the result is the
+first method, at `true` the second. At a neutral input the elimination stays
+until substitution exposes a literal. The kernel checks both methods at
+their respective fibers and the input at `bool`.
+
 ## Declared sums
 
 The [checker](../../compiler/dependent/sums.md) reads a [sum with named
