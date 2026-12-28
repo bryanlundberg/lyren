@@ -1,0 +1,67 @@
+// Whether a function that crosses to C is closed. Chapter 35 permits no uninstantiated
+// generics, so neither its type nor its clauses leave a type or an effect to a caller.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes)
+
+// The kind of a declaration does not tell all: an alias of a generic function is a
+// value, and {e : effect} in a clause makes no parameter. place_type asks nothing about
+// what lies below two pointers. The rules for the signature come first, since they may
+// reject it for good.
+let check_closed : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b e index at -> (
+    let value  := unwrapped b (declaration_value e index);
+    let clause := match node_kind b value = tree_clauses with
+      | true  -> first_child b value
+      | false -> 0;
+    let open := match true with
+      | _ when elaborate_failed e -> false
+      | _ when declaration_kind e index = kind_generic -> true
+      | _ when braced_clause b clause -> true
+      | _                             -> open_letters e (declaration_type e index);
+    match open with
+      | true  -> unsupported e missing_generic at
+      | false -> 0
+  )
+
+// Whether a clause from this one on has a binder in braces. Its type does not show one
+// that nothing uses, as in | {e : effect} (x : u32) -> x.
+let braced_clause : bytes -> u32 -> bool :=
+  | b clause -> match clause with
+    | 0 -> false
+    | _ when braced_input b (first_child b (first_child b clause)) -> true
+    | _ -> braced_clause b (next_sibling b clause)
+
+let braced_input : bytes -> u32 -> bool :=
+  | b pattern -> match pattern with
+    | 0 -> false
+    | _ when in_braces b pattern -> true
+    | _                          -> braced_input b (next_sibling b pattern)
+
+// Whether a type leaves a type or an effect open in any part, also in what a failure or
+// a request of a function inside carries. A declared record or sum names no letter but
+// in its arguments, which are parts.
+let open_letters : bytes -> u32 -> bool :=
+  | e ty -> (
+    let t    := resolve e ty;
+    let kind := type_kind e t;
+    let word := latent_effects e t;
+    match true with
+      | _ when t = 0                 -> false
+      | _ when kind = type_meta      -> true
+      | _ when kind = type_parameter -> true
+      | _ when holds_letter e word   -> true
+      | _ when opposite (holds_part kind) -> false
+      | _ when opposite (branch e 0)      -> false
+      | _ when ascended e (open_payloads e (next_typed e (names_of word))) -> true
+      | _ when opposite (branch e 0) -> false
+      | _ when ascended e (open_letters e (type_first e t)) -> true
+      | _ when holds_second kind -> open_letters e (type_second e t)
+      | _                        -> false
+  )
+
+let open_payloads : bytes -> u32 -> bool :=
+  | e names -> match names with
+    | 0 -> false
+    | _ when open_letters e (type_of_name e (first_name e names)) -> true
+    | _ -> open_payloads e (next_typed e (later_names e names))

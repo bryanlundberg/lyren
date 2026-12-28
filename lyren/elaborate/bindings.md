@@ -28,9 +28,11 @@ an integer of 8, 16, 32 or 64 bits, `f32`, `f64`, a raw pointer or a record
 of these under `layout c`. A lone unit input states no parameters
 and a unit result no value. A `bool`, an option, a `fin`, any other number
 type, a packed record and a type parameter, also below a pointer, have no
-place, a type error at the subject. An effect letter below pointers, as in
-`ptr (ptr (u32 -> u32 / e))`, is unsupported. An input `slice t`, `ref (slice t)`
-or `mut (slice t)` crosses as a pointer and a length, so `t` needs a place instead.
+place, a type error at the subject. An effect that stays open below pointers, as in
+`ptr (ptr (u32 -> u32 / e))`, is unsupported, also if the subject is an alias or a
+wrapper of the function that names it. So is a clause with a binder in braces, as
+`| {e : effect} (x : u32) -> x`. An input `slice t`, `ref (slice t)` or
+`mut (slice t)` crosses as a pointer and a length, so `t` needs a place instead.
 Any other loan, a slice elsewhere, a text, a box, a function and a nominal
 wrapper would cross through a lowering that the checker does not know, so they
 are unsupported. So are a pointer to a text, a slice or a function, which may

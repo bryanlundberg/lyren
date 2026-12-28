@@ -253,7 +253,8 @@ through stores and matches. After masks.lyr come these.
    subject and that each is reachable.
 6. [external.lyr](external.lyr) checks an external binding's metadata
    record, [defined_bits.lyr](defined_bits.lyr) how much of its result a routine
-   writes, and [pairs.lyr](pairs.lyr) the import against the export of a symbol.
+   writes, [closed.lyr](closed.lyr) that its type leaves nothing open to a caller,
+   and [pairs.lyr](pairs.lyr) the import against the export of a symbol.
    [target_arms.lyr](target_arms.lyr) checks a foreign function with an
    [arm for each target](bindings.md#arms-for-targets).
 7. [bounds.lyr](bounds.lyr) checks what an array may hold and that an index is
