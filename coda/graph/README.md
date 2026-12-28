@@ -588,21 +588,21 @@ between the store and the load, then the loaded number is known. This makes the
 address of the arena a literal in the whole program.
 
 `halt` finds the functions in which no path leads to a `return`, or to a tail call of a
-function that may come back. Such a path ends in a trap, turns in a loop for ever or
-calls another function of this kind. The pass looks through the module at most four
-times for those. A function that only calls itself for ever is not one of them, since
-its tail call counts as one that may come back. Most of these functions write an error
-and stop. What a caller has behind the call then needs no register and no way back into
-the rest of its code, and `ranges` knows more behind the test in front of it. The
-literal 0 has to stand in the block of the check. So `ranges` comes first, since it
-writes one there for a test that always fails.
+function that may come back. Such a path ends in a trap, turns in a loop for ever or calls
+another function of this kind. The pass looks through the module at most four times for
+those. A function that only calls itself for ever is not one of them, since its tail call
+counts as one that may come back. Most of these functions write an error and stop. What a
+caller has behind the call then needs no register and no way back into the rest of its code,
+and `ranges` knows more behind the test in front of it. The literal 0 has to stand in the
+block of the check. So `ranges` comes first, since it writes one there for a test that
+always fails.
 
 In the report `inline`, `embed`, `move`, `jumps` and `loop` count calls, `thread` counts
 edges, `once` loops, and `halt` the blocks that end earlier. `given` counts the inputs that
 a function loses, its calls that give less and the load. `uncalled` has a line with the
-number 1 for each function that goes. `too large` stands for a function that would
-have more than 131,072 bytes of cells or 4,096 blocks, or for which the module has no
-room: a pass can make it three times as large at most.
+number 1 for each function that goes. `too large` stands for a function that would have more
+than 131,072 bytes of cells or 4,096 blocks, or for which the module has no room: a pass can
+make it three times as large at most.
 
 ## Files
 
