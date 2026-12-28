@@ -147,8 +147,10 @@ A dictionary key contains the protocol origin, nominal head and checked
 parameters. Resolve an explicit argument first, then a unique lexical
 candidate, then the canonical defining-origin dictionary. A tie within
 the selected tier fails. No priority from file order or import order.
-Only the nominal owner may register a canonical implementation. For
-structural or built-in heads the protocol owner controls it. Require
+Only the nominal owner may register a canonical implementation, which is
+the module that declares the type. The first type argument of the protocol
+has the head of the key. For structural or built-in heads the protocol
+owner controls it. Require
 disjoint heads at registration, rejecting unresolved potential overlap.
 Diamond imports deduplicate identical evidence. An alternative for a
 foreign type is an explicit ordinary value. Record chosen and absent
@@ -247,8 +249,9 @@ Importing a value by name creates no second candidate.
 
 Inside a block the binder supplies lexical evidence from the end of
 its initializer to the end of the block. A function's implicit parameters
-participate in the same lexical tier. Two distinct applicable lexical
-values require explicit selection, even across nested scopes. Lexical
+participate in the same lexical tier. Two applicable lexical bindings
+require explicit selection, even across nested scopes and even where
+both name one value, since no rule compares values here. Lexical
 evidence never registers a global instance. A named alternate such as
 a product monoid can always be passed explicitly. Keep sum and product
 explicit when neither is canonical. No priority from their names.
