@@ -380,8 +380,9 @@ Only the first run may enter the parser or return an index.
 The parent checks for ECHILD on a second wait and EBADF on both
 capture descriptors after `finish_capture`. In `exec.lyr` the
 [proof](../../../tests/dependent/cache_exec.lyr) checks the inherited
-views and all four parser decisions. Changing a body byte or admitting
-a nonzero status or nonempty stderr must give E37.
+views and all four parser decisions. Giving the diagnostic channel
+the second input's actual descriptor, changing a body byte or reversing
+any one of the four decisions must give E37.
 
 ### Inline packet checks
 
