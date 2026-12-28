@@ -65,8 +65,10 @@ applies is a function before its use, so the clause value of
 not as a loan of what might be any type. Where that call is the first use of the input
 that waits, the calls of the input count from it, so `apply := | f x -> f x` takes a
 function that runs once, as `(a -> b) -> a -> b` does. Where it calls the input twice,
-a function that runs once is still unsupported there, while the written form rejects
-it: [limits.lyr](limits.lyr) rejects that only for a written input. An input that is a
+as `twice := | f x -> f (f x)` does, a function that runs once is an ownership error
+at the call, as for the written form: once the letters are given, each input has the
+type found, as a written one has, see state_inputs in [sorts.lyr](sorts.lyr), and
+[limits.lyr](limits.lyr) rejects the call. An input that is a
 function has no effects, as in `(a -> b) -> a -> b`, so `apply` takes no function that
 logs. Write `(a -> b / e) -> a -> b / e` for one that does. A local function takes
 parameters of its own the same way, see [local_types.lyr](local_types.lyr), but not yet
