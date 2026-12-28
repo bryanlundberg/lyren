@@ -196,7 +196,9 @@ place, also after a write through a pointer from before, which
 arrow, so a named one keeps the answer that it had. A body that runs later may also run
 again. If it starts a task and lends such a place behind a read, the next run may send
 what this one wrote, so that is `unsupported sync`. In a straight line a write behind the
-end of the task is fine.
+end of the task is fine. The task takes only the part that the path copies.
+Each function in a mutable place keeps the send state it had before this use.
+A later assignment can then give the place another function (EFF.TASK.874).
 
 Two records of a declared type with a parameter have to agree both ways, since the
 parameter may stand behind a loan in it. So a record with a function that meets another
@@ -236,9 +238,9 @@ told what becomes of its inputs. A call of it by its name makes no type for a fu
 that it takes and leaves no link. An argument may be the first to use a function whose
 check is still running. From there on the call leaves links again.
 [slots.lyr](slots.lyr) uses the arrow of the input itself while it checks the argument.
-Before that, these rules cost
-[walks.lyr](../../tests/next/sorted_maps/walks.lyr) 1,285 types, and it passed the
-[limit](limits.md). They cost it 203 now.
+For [walks.lyr](../../tests/next/sorted_maps/walks.lyr) with its imports, the
+checker uses 473 more records for these rules. That leaves 3,920 below the
+[limit](limits.md).
 
 A written `future t` does not tell what it keeps. So it never crosses, whatever a call
 gives for it, and each call that takes one may still await it here.
@@ -262,6 +264,7 @@ declarations. The check of a declaration may begin in the middle of an argument.
 | `crossing_follows` | `follow_links_sent`, `walk_links` | `walk_links`, also after a verdict |
 | `crossing_taken` | `own_values`, `own_snapshot`, `takes_values` | itself |
 | `crossing_lends` | `claim_place`, `fits_lent` | `end_claims`, `fits_lent`, `end_links` |
+| `crossing_part` | `focus_read` | `focus_off`, after the receiver |
 | `calls_held_so` | `start_holding`, `hold_answer`, `bring_answer`, `construct` | `close_input`, `apply_candidate`, `construct`, `end_links` |
 
 `crossing_links` is the exception. It has the links of the whole unit, since a member of a
@@ -271,7 +274,10 @@ each declaration. `crossing_open`, `crossing_count` and `crossing_changed` are o
 [bodies that run later](crossing.lyr), which put them back at their end.
 
 The checker keeps the capture and send states of an arrow above the low bit of the
-[vec walk](vecs.lyr) byte for its type. The arrow itself needs the bits of its first
+[vec walk](vecs.lyr) byte for its type. [Each new record](types.lyr) starts with a
+clear byte, even at a place that a temporary type gave back. The settling filter
+uses that space for more records, so it leaves the byte alone.
+The arrow itself needs the bits of its first
 word for arena ownership, input usage and overlapping calls. A use may not
 write them on the type of a checked declaration. Either the arrow is a slot, whose states
 `close_slots` puts back, or the use has a copy from `apart_inside`. A copy takes a link from

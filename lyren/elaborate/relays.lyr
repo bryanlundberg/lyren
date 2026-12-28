@@ -11,6 +11,25 @@ let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
 let env.s0.mem.(bytes, get, put)
 
+// The registers between crossing_links and crossing_part of arena.lyr.
+let crossing_turned  := 87900
+
+let crossing_within  := 87904
+
+let crossing_head    := 87908
+
+let crossing_known   := 87912
+
+let crossing_slot    := 87916
+
+let crossing_made    := 87920
+
+let crossing_follows := 87924
+
+let crossing_taken   := 87928
+
+let crossing_lends   := 87932
+
 let link_sent : bytes -> u32 -> u32 -> u32 -> u32 :=
   | e goes along at ->
     store_word e crossing_links
@@ -190,9 +209,6 @@ let apart_arrow : bytes -> u32 -> left_link -> u32 :=
     let second := apart_inside e (type_second e t) linked;
     let made   := renoted e t (noted_word e t) first second 0;
     let _      := copy_arrow_erasure e t made 0 0;
-    let _      := match has_read e (load_word e crossing_links) t with
-      | true  -> link_sent e made t link_read
-      | false -> 0;
     made
   )
 
@@ -364,22 +380,33 @@ let link_input : bytes -> u32 -> u32 :=
     | _ when free_of e (binding_type e index) a_function -> 0
     | _ -> link_made e (binding_type e index)
 
-// A task captures a local. A function that was made here may hold any input. What a place
-// gets later is not what the task got, so its note goes, see read_again.
+// A function made here may hold any input. Sending a local sends those too.
 let send_binding : bytes -> u32 -> arrival -> u32 :=
-  | e index how -> (
-    let ty := binding_type e index;
-    let _  := mark_crossed e ty how goes_surely passage_levels;
+  | e index how -> send_part e index (binding_type e index) how
+
+// A task takes the current value of a mutable local. Send what each of its
+// functions holds, then leave the place as it was for a later write. A read
+// in a body that runs again has its own check in read_again.
+let send_part : bytes -> u32 -> u32 -> arrival -> u32 :=
+  | e index ty how -> (
+    let once := match bound_as_input e index with
+      | true  -> false
+      | false -> is_mutable e (index + 1);
+    let _ := mark_crossed e once ty how goes_surely passage_levels;
     match true with
       | _ when bound_as_input e index -> 0
-      | _ when holds_function e ty    -> (
-        let _ := send_made e;
-        match is_mutable e (index + 1) with
-          | true  -> set_sent e (resolve e ty) 0
-          | false -> 0
-      )
+      | _ when holds_function e ty    -> send_made e
       | _                             -> 0
   )
+
+let mark_arrow : bytes -> bool -> u32 -> u32 -> u32 :=
+  | e once t level -> match once with
+    | false -> send_function e t level
+    | true  -> (
+      let before := sent_level e t;
+      let _      := send_function e t level;
+      set_sent e t before
+    )
 
 let holds_function : bytes -> u32 -> bool :=
   | e ty -> match contains e ty content_code with
@@ -485,7 +512,7 @@ let send_type : bytes -> u32 -> u32 -> u32 -> u32 :=
     | _ when along = source_here   -> send_made e
     | _ when type_kind e along = 0 -> send_function e along goes_perhaps
     | _ -> (
-      let _ := mark_crossed e along for_itself level passage_levels;
+      let _ := mark_crossed e false along for_itself level passage_levels;
       refuse_told e along at level
     )
 
